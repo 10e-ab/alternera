@@ -47,6 +47,7 @@ defmodule ReactiveProxy.Testing.TestExecution do
         :test_id,
         :http_exchange_id,
         :scenario_execution_id,
+        :environment_id,
         :match_type,
         :matched_conditions,
         :execution_type,
@@ -58,6 +59,7 @@ defmodule ReactiveProxy.Testing.TestExecution do
         :response_time_ms,
         :request_snapshot,
         :response_snapshot,
+        :variables_used,
         # Request test fields
         :triggered_by,
         :request_sent_at,
@@ -216,6 +218,12 @@ defmodule ReactiveProxy.Testing.TestExecution do
       description "Timestamp when the response was received"
     end
 
+    # Variable substitution tracking
+    attribute :variables_used, :map do
+      default %{}
+      description "Map of variable names to their (masked) values used in this execution"
+    end
+
     create_timestamp :inserted_at
   end
 
@@ -234,6 +242,10 @@ defmodule ReactiveProxy.Testing.TestExecution do
 
     belongs_to :scenario_execution, ReactiveProxy.Testing.ScenarioExecution do
       description "The scenario execution this test execution was part of (if any)"
+    end
+
+    belongs_to :environment, ReactiveProxy.Testing.Environment do
+      description "The environment active during this execution (if any)"
     end
   end
 

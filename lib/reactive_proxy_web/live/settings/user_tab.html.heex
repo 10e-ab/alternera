@@ -1,0 +1,63 @@
+<div class="bg-white dark:bg-gray-800 shadow rounded-lg p-6">
+  <h2 class="text-lg font-semibold mb-4 text-gray-900 dark:text-white">
+    Personal Preferences
+  </h2>
+
+  <.form for={@user_form} phx-submit="save_user_settings" phx-target={@myself} class="space-y-4">
+    <div>
+      <label
+        for="timezone"
+        class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+      >
+        Display Timezone
+      </label>
+      <select
+        name="timezone"
+        id="timezone"
+        class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+      >
+        <%= for {value, label} <- @timezone_options do %>
+          <option value={value} selected={@user_form[:timezone].value == value}>
+            {label}
+          </option>
+        <% end %>
+      </select>
+    </div>
+
+    <div>
+      <label class="flex items-center">
+        <input
+          type="checkbox"
+          name="auto_pause_on_expand"
+          value="true"
+          checked={@user_form[:auto_pause_on_expand].value}
+          class="mr-2 rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600"
+        />
+        <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
+          Auto-pause monitor when expanding rows
+        </span>
+      </label>
+      <p class="text-xs text-gray-500 dark:text-gray-400 mt-1 ml-6">
+        Automatically pause real-time updates when you expand a request for detailed viewing
+      </p>
+    </div>
+
+    <div class="pt-4">
+      <.reactive_button type="submit">
+        Save Preferences
+      </.reactive_button>
+    </div>
+  </.form>
+
+  <div class="mt-6 pt-6 border-t border-gray-200 dark:border-gray-700">
+    <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-3">
+      Theme Preference
+    </label>
+    <div class="w-fit">
+      <Layouts.theme_toggle />
+    </div>
+    <p class="text-xs text-gray-500 dark:text-gray-400 mt-3">
+      Choose between light, dark, or system theme (follows your OS setting)
+    </p>
+  </div>
+</div>

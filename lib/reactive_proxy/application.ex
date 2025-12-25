@@ -37,6 +37,8 @@ defmodule ReactiveProxy.Application do
       # Core infrastructure (independent services)
       ReactiveProxyWeb.Telemetry,
       ReactiveProxy.Repo,
+      # Cloak vault for encrypting sensitive data (variables/secrets)
+      ReactiveProxy.Vault,
       {Oban, Application.fetch_env!(:reactive_proxy, Oban)},
       {DNSCluster, query: Application.get_env(:reactive_proxy, :dns_cluster_query) || :ignore},
       {Phoenix.PubSub, name: ReactiveProxy.PubSub},

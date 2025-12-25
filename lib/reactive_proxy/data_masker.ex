@@ -322,6 +322,102 @@ defmodule ReactiveProxy.DataMasker do
   """
   def mask_value, do: @mask_value
 
+  # Common patterns for sensitive header/query param names.
+  # These are checked case-insensitively.
+  @sensitive_patterns [
+    "secret",
+    "password",
+    "passwd",
+    "token",
+    "api_key",
+    "apikey",
+    "api-key",
+    "auth",
+    "authorization",
+    "bearer",
+    "credential",
+    "private",
+    "access_key",
+    "accesskey",
+    "session",
+    "cookie",
+    "jwt",
+    "x-api-key",
+    "x-auth",
+    "x-token",
+    "client_secret",
+    "client-secret"
+  ]
+
+  @doc """
+  Check if a header or query param key name is considered sensitive.
+  A key is sensitive if:
+  1. It matches any pattern in the configured mask_headers/mask_query_params list, OR
+  2. It contains any common sensitive pattern (secret, password, token, etc.)
+
+  ## Examples
+
+      iex> ReactiveProxy.DataMasker.sensitive_key?("client-secret")
+      true
+      iex> ReactiveProxy.DataMasker.sensitive_key?("Authorization")
+      true
+      iex> ReactiveProxy.DataMasker.sensitive_key?("Content-Type")
+      false
+  """
+  def sensitive_key?(key, tenant_id \\ nil)
+
+  def sensitive_key?(key, tenant_id) when is_binary(key) do
+    normalized_key = String.downcase(key)
+
+    # First check built-in sensitive patterns (always checked)
+    matches_pattern =
+      Enum.any?(@sensitive_patterns, fn pattern ->
+        String.contains?(normalized_key, pattern)
+      end)
+
+    if matches_pattern do
+      true
+    else
+      # Only check configured mask lists if we have a valid tenant_id
+      if tenant_id do
+        mask_headers = Settings.get_mask_headers(tenant_id)
+        mask_query_params = Settings.get_mask_query_params(tenant_id)
+        configured_keys = Enum.map(mask_headers ++ mask_query_params, &String.downcase/1)
+        normalized_key in configured_keys
+      else
+        false
+      end
+    end
+  end
+
+  def sensitive_key?(_, _), do: false
+
+  @doc """
+  Check if a specific header key should be masked (either configured or matches patterns).
+  """
+  def header_should_mask?(header_name, tenant_id \\ nil) do
+    sensitive_key?(header_name, tenant_id)
+  end
+
+  @doc """
+  Check if a specific query param key should be masked (either configured or matches patterns).
+  """
+  def query_param_should_mask?(param_name, tenant_id \\ nil) do
+    sensitive_key?(param_name, tenant_id)
+  end
+
+  @doc """
+  Mask a single value if the key is sensitive.
+  Returns the masked value or original value.
+  """
+  def maybe_mask_value(key, value, tenant_id \\ nil) do
+    if sensitive_key?(key, tenant_id) do
+      @mask_value
+    else
+      value
+    end
+  end
+
   @doc """
   Mask body content for records with new body storage structure.
   Only masks text_body - ignores binary_body and file-stored bodies.

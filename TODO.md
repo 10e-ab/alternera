@@ -19,6 +19,7 @@
 - [ ] Show in the scenario view that the verify steps is async(We also need to change back to use async verify steps)
 - [ ] Create reusable components for the filters
 - [ ] Add tab for executions in /tests
+- [ ] The Copy test in the Tests page(details and edit) is not working
 
 ### High Priority
 

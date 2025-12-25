@@ -1,0 +1,290 @@
+defmodule ReactiveProxy.Testing.VariableSubstitutor do
+  @moduledoc """
+  Handles variable substitution in test/probe fields.
+
+  Variables are referenced using `{{VARIABLE_NAME}}` syntax.
+  Variable names must be uppercase with underscores and numbers only (e.g., API_KEY, BASE_URL_V2).
+
+  ## Resolution Order
+
+  When loading variables, the resolution order is:
+  1. Environment-specific variables (from active environment)
+  2. Global variables
+
+  Environment variables override global variables with the same key.
+
+  ## Secret Handling
+
+  Secret values are decrypted only when needed for substitution.
+  For logging/display, secrets are masked back to `{{VARIABLE_NAME}}` format.
+  """
+
+  alias ReactiveProxy.Testing.Variable
+
+  require Logger
+
+  # Pattern for {{VARIABLE_NAME}} - only uppercase letters, numbers, and underscores
+  @variable_pattern ~r/\{\{([A-Z0-9_]+)\}\}/
+
+  @doc """
+  Extracts all variable names from a string.
+
+  Returns a unique list of variable names found in the string.
+
+  ## Examples
+
+      iex> extract_variables("{{BASE_URL}}/{{VERSION}}")
+      ["BASE_URL", "VERSION"]
+
+      iex> extract_variables("no variables")
+      []
+  """
+  @spec extract_variables(String.t() | nil) :: [String.t()]
+  def extract_variables(nil), do: []
+
+  def extract_variables(string) when is_binary(string) do
+    @variable_pattern
+    |> Regex.scan(string)
+    |> Enum.map(fn [_full, name] -> name end)
+    |> Enum.uniq()
+  end
+
+  @doc """
+  Substitutes variables in a string with their values.
+
+  Unmatched variables are left unchanged (e.g., `{{MISSING}}` stays as `{{MISSING}}`).
+
+  ## Examples
+
+      iex> substitute("{{BASE_URL}}/api", %{"BASE_URL" => "https://example.com"})
+      "https://example.com/api"
+  """
+  @spec substitute(String.t() | nil, map()) :: String.t() | nil
+  def substitute(nil, _variables), do: nil
+  def substitute("", _variables), do: ""
+
+  def substitute(string, variables) when is_binary(string) and is_map(variables) do
+    Regex.replace(@variable_pattern, string, fn _full_match, var_name ->
+      Map.get(variables, var_name, "{{#{var_name}}}")
+    end)
+  end
+
+  @doc """
+  Recursively substitutes variables in a map.
+
+  Handles nested maps and lists. Non-string values are preserved.
+
+  ## Examples
+
+      iex> substitute_map(%{"url" => "{{BASE_URL}}"}, %{"BASE_URL" => "https://example.com"})
+      %{"url" => "https://example.com"}
+  """
+  @spec substitute_map(map() | nil, map()) :: map() | nil
+  def substitute_map(nil, _variables), do: nil
+  def substitute_map(map, _variables) when map == %{}, do: %{}
+
+  def substitute_map(map, variables) when is_map(map) and is_map(variables) do
+    Map.new(map, fn {key, value} ->
+      {key, substitute_value(value, variables)}
+    end)
+  end
+
+  defp substitute_value(value, variables) when is_binary(value) do
+    substitute(value, variables)
+  end
+
+  defp substitute_value(value, variables) when is_map(value) do
+    substitute_map(value, variables)
+  end
+
+  defp substitute_value(value, variables) when is_list(value) do
+    Enum.map(value, &substitute_value(&1, variables))
+  end
+
+  defp substitute_value(value, _variables), do: value
+
+  @doc """
+  Masks secret values in a string, replacing them with their variable patterns.
+
+  This is used for logging and displaying executed requests without exposing secrets.
+
+  ## Examples
+
+      iex> mask_secrets("Bearer secret-key-123", %{"API_KEY" => "secret-key-123"}, ["API_KEY"])
+      "Bearer {{API_KEY}}"
+  """
+  @spec mask_secrets(String.t() | nil, map(), [String.t()]) :: String.t() | nil
+  def mask_secrets(nil, _variables, _secret_keys), do: nil
+  def mask_secrets("", _variables, _secret_keys), do: ""
+  def mask_secrets(string, _variables, []), do: string
+
+  def mask_secrets(string, variables, secret_keys) when is_binary(string) do
+    Enum.reduce(secret_keys, string, fn key, acc ->
+      case Map.get(variables, key) do
+        nil -> acc
+        "" -> acc
+        value -> String.replace(acc, value, "{{#{key}}}")
+      end
+    end)
+  end
+
+  @doc """
+  Loads all variables for a tenant, optionally filtered by environment.
+
+  Returns a map of variable names to their values (secrets are decrypted).
+
+  ## Arguments
+
+  - `tenant_id` - The tenant UUID
+  - `environment_id` - Optional environment UUID. If nil, only global variables are loaded.
+
+  ## Resolution Order
+
+  Environment variables override global variables with the same key.
+  """
+  @spec load_variables(String.t(), String.t() | nil) :: map()
+  def load_variables(tenant_id, environment_id) do
+    {variables, _secret_keys} = load_variables_with_secrets(tenant_id, environment_id)
+    variables
+  end
+
+  @doc """
+  Loads variables and returns both the variable map and the list of secret keys.
+
+  This is useful when you need to mask secrets after substitution.
+
+  ## Returns
+
+  A tuple of `{variables_map, secret_keys_list}`
+  """
+  @spec load_variables_with_secrets(String.t(), String.t() | nil) :: {map(), [String.t()]}
+  def load_variables_with_secrets(tenant_id, environment_id) do
+    # Load global variables first
+    global_vars = load_global_variables(tenant_id)
+
+    # Load environment-specific variables if environment_id provided
+    env_vars =
+      if environment_id do
+        load_environment_variables(tenant_id, environment_id)
+      else
+        []
+      end
+
+    # Build variable map with environment overriding global
+    {variables, secret_keys} =
+      (global_vars ++ env_vars)
+      |> Enum.reduce({%{}, []}, fn var, {vars_acc, secrets_acc} ->
+        value = Variable.get_decrypted_value(var)
+
+        new_secrets =
+          if var.is_secret && var.key not in secrets_acc do
+            [var.key | secrets_acc]
+          else
+            secrets_acc
+          end
+
+        {Map.put(vars_acc, var.key, value), new_secrets}
+      end)
+
+    {variables, secret_keys}
+  end
+
+  defp load_global_variables(tenant_id) do
+    require Ash.Query
+
+    case ReactiveProxy.Testing.Variable
+         |> Ash.Query.for_read(:list_global)
+         |> Ash.read(tenant: tenant_id, authorize?: false) do
+      {:ok, vars} ->
+        vars
+
+      {:error, error} ->
+        Logger.error("Failed to load global variables: #{inspect(error)}")
+        []
+    end
+  end
+
+  defp load_environment_variables(tenant_id, environment_id) do
+    require Ash.Query
+
+    case ReactiveProxy.Testing.Variable
+         |> Ash.Query.for_read(:list_by_environment, %{environment_id: environment_id})
+         |> Ash.read(tenant: tenant_id, authorize?: false) do
+      {:ok, vars} ->
+        vars
+
+      {:error, error} ->
+        Logger.error("Failed to load environment variables: #{inspect(error)}")
+        []
+    end
+  end
+
+  @doc """
+  Validates that all variables referenced in a string are present in the variables map.
+
+  ## Returns
+
+  - `:ok` if all variables are present
+  - `{:error, {:missing_variables, list}}` if some variables are missing
+  """
+  @spec validate_all_variables_present(String.t() | nil, map()) ::
+          :ok | {:error, {:missing_variables, [String.t()]}}
+  def validate_all_variables_present(nil, _variables), do: :ok
+  def validate_all_variables_present("", _variables), do: :ok
+
+  def validate_all_variables_present(string, variables) when is_binary(string) do
+    required = extract_variables(string)
+
+    missing =
+      required
+      |> Enum.reject(&Map.has_key?(variables, &1))
+
+    if missing == [] do
+      :ok
+    else
+      {:error, {:missing_variables, missing}}
+    end
+  end
+
+  @doc """
+  Validates all variables in multiple fields are present.
+
+  Takes a list of strings to check and returns the first error found.
+  """
+  @spec validate_fields([String.t() | nil], map()) ::
+          :ok | {:error, {:missing_variables, [String.t()]}}
+  def validate_fields(fields, variables) do
+    all_required =
+      fields
+      |> Enum.flat_map(&extract_variables/1)
+      |> Enum.uniq()
+
+    missing =
+      all_required
+      |> Enum.reject(&Map.has_key?(variables, &1))
+
+    if missing == [] do
+      :ok
+    else
+      {:error, {:missing_variables, missing}}
+    end
+  end
+
+  @doc """
+  Gets the active environment ID for a tenant.
+
+  Returns nil if no environment is active.
+  """
+  @spec get_active_environment_id(String.t()) :: String.t() | nil
+  def get_active_environment_id(tenant_id) do
+    require Ash.Query
+
+    case ReactiveProxy.Testing.Environment
+         |> Ash.Query.for_read(:get_active)
+         |> Ash.read_one(tenant: tenant_id, authorize?: false) do
+      {:ok, nil} -> nil
+      {:ok, env} -> env.id
+      {:error, _} -> nil
+    end
+  end
+end

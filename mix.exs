@@ -57,6 +57,7 @@ defmodule ReactiveProxy.MixProject do
       {:open_api_spex, "~> 3.0"},
       {:ash_cloak, "~> 0.1"},
       {:cloak, "~> 1.0"},
+      {:cloak_ecto, "~> 1.3"},
       {:ash_ai, "~> 0.2"},
       {:tidewave, "~> 0.3.2", only: [:dev]},
       {:mishka_chelekom, "~> 0.0", only: [:dev]},

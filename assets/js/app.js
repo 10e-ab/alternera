@@ -23,6 +23,7 @@ import { LiveSocket } from "phoenix_live_view";
 import { hooks as colocatedHooks } from "phoenix-colocated/reactive_proxy";
 import Sortable from "sortablejs";
 import TimelineChart from "./hooks/timeline_chart";
+import VariableInput from "./hooks/variable_input";
 
 // Download hook to handle file downloads from LiveView
 const DownloadHook = {
@@ -1721,6 +1722,31 @@ const ScrollToTop = {
   }
 };
 
+// Toggle password/text visibility for sensitive inputs
+const TogglePasswordVisibility = {
+  mounted() {
+    this.el.addEventListener("click", (e) => {
+      e.preventDefault();
+      const targetId = this.el.dataset.target;
+      const input = document.getElementById(targetId);
+      if (input) {
+        const eyeClosed = this.el.querySelector(".eye-closed");
+        const eyeOpen = this.el.querySelector(".eye-open");
+
+        if (input.type === "password") {
+          input.type = "text";
+          if (eyeClosed) eyeClosed.classList.add("hidden");
+          if (eyeOpen) eyeOpen.classList.remove("hidden");
+        } else {
+          input.type = "password";
+          if (eyeClosed) eyeClosed.classList.remove("hidden");
+          if (eyeOpen) eyeOpen.classList.add("hidden");
+        }
+      }
+    });
+  }
+};
+
 const csrfToken = document
   .querySelector("meta[name='csrf-token']")
   .getAttribute("content");
@@ -1746,6 +1772,8 @@ const liveSocket = new LiveSocket("/live", Socket, {
     PrettifyJson: PrettifyJson,
     TimelineChart: TimelineChart,
     OverflowTabs: OverflowTabs,
+    VariableInput: VariableInput,
+    TogglePasswordVisibility: TogglePasswordVisibility,
   },
 });
 // Show progress bar on live navigation and form submits

@@ -3,9 +3,12 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   require Logger
 
   import ReactiveProxyWeb.NotificationHelpers
+  alias ReactiveProxy.DataMasker
   alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.Testing
   alias ReactiveProxy.Testing.TestMatcher
+  alias ReactiveProxy.Testing.Variable
+  alias ReactiveProxy.Testing.Environment
 
   # Helper functions for JSONPath and XPath extraction
 
@@ -646,16 +649,73 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     condition_match_status =
       build_condition_match_status(socket, exchange_data, should_update_test)
 
+    # Load variables for autocomplete
+    available_variables = load_available_variables(assigns.tenant_id)
+
     socket =
       socket
       |> assign(:exchange_data, exchange_data)
       |> assign(:condition_match_status, condition_match_status)
+      |> assign(:available_variables, available_variables)
       |> assign_new(:condition_validation_errors, fn -> %{} end)
       |> assign_new(:show_ignore_rules, fn -> false end)
 
     Logger.debug("[TestEditor.update] ===== UPDATE END =====")
     {:ok, socket}
   end
+
+  defp load_available_variables(tenant_id) do
+    # Load active environment's variables and global variables
+    active_env_id = get_active_environment_id(tenant_id)
+    env_variables = load_env_variables(tenant_id, active_env_id)
+    global_variables = load_global_variables(tenant_id)
+
+    # Combine and format for the variable_input component
+    (env_variables ++ global_variables)
+    |> Enum.uniq_by(& &1.key)
+    |> Enum.map(fn var ->
+      %{
+        key: var.key,
+        description: var.description,
+        is_secret: var.is_secret,
+        value: if(var.is_secret, do: nil, else: var.value)
+      }
+    end)
+  end
+
+  defp get_active_environment_id(tenant_id) do
+    case Environment.by_tenant(tenant_id, tenant: tenant_id, authorize?: false) do
+      {:ok, environments} ->
+        case Enum.find(environments, & &1.is_active) do
+          nil -> nil
+          env -> env.id
+        end
+
+      {:error, _} ->
+        nil
+    end
+  end
+
+  defp load_env_variables(_tenant_id, nil), do: []
+
+  defp load_env_variables(tenant_id, environment_id) do
+    case Variable.list_by_environment(environment_id, tenant: tenant_id, authorize?: false) do
+      {:ok, variables} -> variables
+      {:error, _} -> []
+    end
+  end
+
+  defp load_global_variables(tenant_id) do
+    case Variable.by_tenant(tenant_id, tenant: tenant_id, authorize?: false) do
+      {:ok, variables} -> Enum.filter(variables, & &1.is_global)
+      {:error, _} -> []
+    end
+  end
+
+  # Check if a value contains variable placeholders
+  defp has_variable?(nil), do: false
+  defp has_variable?(value) when is_binary(value), do: String.contains?(value, "{{")
+  defp has_variable?(_), do: false
 
   defp log_incoming_test(test) do
     Logger.debug(
@@ -3084,21 +3144,23 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
                 <div class="space-y-4">
                   <div>
-                    <label
-                      for="test_target_url"
-                      class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
-                    >
-                      Target URL <span class="text-red-500">*</span>
-                    </label>
-                    <input
-                      type="url"
+                    <.variable_input
                       id="test_target_url"
                       name="test[target_url]"
                       value={Map.get(@test, :target_url, "")}
+                      label="Target URL"
+                      placeholder="https://api.example.com/endpoint or {{BASE_URL}}/path"
+                      variables={@available_variables}
+                      class="w-full px-3 py-2"
                       required
-                      class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                      placeholder="https://api.example.com/endpoint"
                     />
+                    <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                      Use
+                      <code class="px-1 py-0.5 bg-gray-100 dark:bg-gray-700 rounded text-purple-600 dark:text-purple-400">
+                        {"{{VARIABLE}}"}
+                      </code>
+                      syntax to reference environment variables
+                    </p>
                   </div>
 
                   <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -3181,15 +3243,34 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
                           placeholder="Header-Name"
                           class="flex-1 px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                         />
-                        <input
-                          type="text"
-                          value={value}
-                          phx-blur="update_request_header_value"
-                          phx-value-name={name}
-                          phx-target={@myself}
-                          placeholder="value"
-                          class="flex-1 px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                        />
+                        <div class="flex-1 relative">
+                          <input
+                            type={if DataMasker.sensitive_key?(name), do: "password", else: "text"}
+                            value={value}
+                            phx-blur="update_request_header_value"
+                            phx-value-name={name}
+                            phx-target={@myself}
+                            placeholder="value"
+                            id={"header-value-#{name}"}
+                            class={[
+                              "w-full px-2 py-1 text-sm border rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white",
+                              DataMasker.sensitive_key?(name) &&
+                                "pr-8 border-amber-400 dark:border-amber-500"
+                            ]}
+                          />
+                          <button
+                            :if={DataMasker.sensitive_key?(name)}
+                            type="button"
+                            phx-hook="TogglePasswordVisibility"
+                            id={"toggle-header-#{name}"}
+                            data-target={"header-value-#{name}"}
+                            class="absolute inset-y-0 right-0 flex items-center pr-2 text-gray-400 hover:text-gray-600 dark:hover:text-gray-300"
+                            title="Toggle visibility"
+                          >
+                            <.icon name="hero-eye-slash" class="w-4 h-4 eye-closed" />
+                            <.icon name="hero-eye" class="w-4 h-4 eye-open hidden" />
+                          </button>
+                        </div>
                         <button
                           type="button"
                           phx-click="remove_request_header"
@@ -3238,15 +3319,34 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
                           placeholder="param_name"
                           class="flex-1 px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                         />
-                        <input
-                          type="text"
-                          value={value}
-                          phx-blur="update_request_query_param_value"
-                          phx-value-name={name}
-                          phx-target={@myself}
-                          placeholder="value"
-                          class="flex-1 px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                        />
+                        <div class="flex-1 relative">
+                          <input
+                            type={if DataMasker.sensitive_key?(name), do: "password", else: "text"}
+                            value={value}
+                            phx-blur="update_request_query_param_value"
+                            phx-value-name={name}
+                            phx-target={@myself}
+                            placeholder="value"
+                            id={"query-param-value-#{name}"}
+                            class={[
+                              "w-full px-2 py-1 text-sm border rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white",
+                              DataMasker.sensitive_key?(name) &&
+                                "pr-8 border-amber-400 dark:border-amber-500"
+                            ]}
+                          />
+                          <button
+                            :if={DataMasker.sensitive_key?(name)}
+                            type="button"
+                            phx-hook="TogglePasswordVisibility"
+                            id={"toggle-query-param-#{name}"}
+                            data-target={"query-param-value-#{name}"}
+                            class="absolute inset-y-0 right-0 flex items-center pr-2 text-gray-400 hover:text-gray-600 dark:hover:text-gray-300"
+                            title="Toggle visibility"
+                          >
+                            <.icon name="hero-eye-slash" class="w-4 h-4 eye-closed" />
+                            <.icon name="hero-eye" class="w-4 h-4 eye-open hidden" />
+                          </button>
+                        </div>
                         <button
                           type="button"
                           phx-click="remove_request_query_param"
@@ -3275,9 +3375,20 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
                       id="test_request_body"
                       name="test[request_text_body]"
                       rows="4"
-                      class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono text-sm"
-                      placeholder="Request body content (optional)"
+                      class={[
+                        "w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono text-sm",
+                        has_variable?(Map.get(@test, :request_text_body)) &&
+                          "border-purple-400 dark:border-purple-500 bg-purple-50 dark:bg-purple-900/20"
+                      ]}
+                      placeholder="Request body content (optional). Use {{VARIABLE}} for substitution."
                     ><%= Map.get(@test, :request_text_body, "") %></textarea>
+                    <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                      Variables like
+                      <code class="px-1 py-0.5 bg-gray-100 dark:bg-gray-700 rounded text-purple-600 dark:text-purple-400">
+                        {"{{API_KEY}}"}
+                      </code>
+                      will be replaced at execution time
+                    </p>
                   </div>
                 </div>
               </div>
@@ -4056,16 +4167,39 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
                       <span class="text-gray-400">:</span>
 
-                      <input
-                        type="text"
-                        value={Map.get(header, "value", "")}
-                        phx-blur="update_response_header"
-                        phx-value-key={key}
-                        phx-value-field="value"
-                        phx-target={@myself}
-                        placeholder="header value"
-                        class="flex-[2] px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                      />
+                      <div class="flex-[2] relative">
+                        <input
+                          type={
+                            if DataMasker.sensitive_key?(Map.get(header, "name", "")),
+                              do: "password",
+                              else: "text"
+                          }
+                          value={Map.get(header, "value", "")}
+                          phx-blur="update_response_header"
+                          phx-value-key={key}
+                          phx-value-field="value"
+                          phx-target={@myself}
+                          placeholder="header value"
+                          id={"response-header-value-#{key}"}
+                          class={[
+                            "w-full px-2 py-1 text-sm border rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white",
+                            DataMasker.sensitive_key?(Map.get(header, "name", "")) &&
+                              "pr-8 border-amber-400 dark:border-amber-500"
+                          ]}
+                        />
+                        <button
+                          :if={DataMasker.sensitive_key?(Map.get(header, "name", ""))}
+                          type="button"
+                          phx-hook="TogglePasswordVisibility"
+                          id={"toggle-response-header-#{key}"}
+                          data-target={"response-header-value-#{key}"}
+                          class="absolute inset-y-0 right-0 flex items-center pr-2 text-gray-400 hover:text-gray-600 dark:hover:text-gray-300"
+                          title="Toggle visibility"
+                        >
+                          <.icon name="hero-eye-slash" class="w-4 h-4 eye-closed" />
+                          <.icon name="hero-eye" class="w-4 h-4 eye-open hidden" />
+                        </button>
+                      </div>
 
                       <button
                         type="button"

@@ -11,6 +11,7 @@ defmodule ReactiveProxy.Testing.ProbeExecutor do
   alias ReactiveProxy.Testing.Assertions.Evaluator
   alias ReactiveProxy.Testing.Test
   alias ReactiveProxy.Testing.TestExecution
+  alias ReactiveProxy.Testing.VariableSubstitutor
 
   @proxy_host "127.0.0.1"
   @proxy_port 8888
@@ -32,8 +33,52 @@ defmodule ReactiveProxy.Testing.ProbeExecutor do
     scenario_execution_id = Keyword.get(opts, :scenario_execution_id)
     timeout = test.timeout_ms || @default_timeout
 
+    # Load variables for the tenant's active environment
+    active_env_id = get_active_environment_id(tenant_id)
+    variables = VariableSubstitutor.load_variables(tenant_id, active_env_id)
+
+    # Substitute variables in test configuration
+    case substitute_test_config(test, variables) do
+      {:ok, substituted_test, variables_used} ->
+        execute_with_substituted_config(
+          test,
+          substituted_test,
+          tenant_id,
+          active_env_id,
+          variables_used,
+          triggered_by,
+          actor,
+          scenario_execution_id,
+          timeout
+        )
+
+      {:error, :missing_variable, missing_var} ->
+        # Create a failed execution record for missing variable
+        create_missing_variable_execution(
+          test,
+          tenant_id,
+          active_env_id,
+          missing_var,
+          triggered_by,
+          actor,
+          scenario_execution_id
+        )
+    end
+  end
+
+  defp execute_with_substituted_config(
+         original_test,
+         substituted_test,
+         tenant_id,
+         environment_id,
+         variables_used,
+         triggered_by,
+         actor,
+         scenario_execution_id,
+         timeout
+       ) do
     Logger.info(
-      "[ProbeExecutor] Executing probe test #{test.id} (#{test.name}) to #{test.target_url}"
+      "[ProbeExecutor] Executing probe test #{original_test.id} (#{original_test.name}) to #{substituted_test.target_url}"
     )
 
     request_sent_at = DateTime.utc_now()
@@ -41,7 +86,7 @@ defmodule ReactiveProxy.Testing.ProbeExecutor do
 
     result =
       try do
-        execute_request(test, tenant_id, timeout, scenario_execution_id)
+        execute_request(substituted_test, tenant_id, timeout, scenario_execution_id)
       catch
         kind, reason ->
           Logger.error("[ProbeExecutor] Request failed with #{kind}: #{inspect(reason)}")
@@ -55,7 +100,7 @@ defmodule ReactiveProxy.Testing.ProbeExecutor do
     {execution_result, assertion_results, failure_reason, response_snapshot} =
       case result do
         {:ok, response} ->
-          evaluate_response(test, response)
+          evaluate_response(original_test, response)
 
         {:error, :timeout, message} ->
           {:timeout, %{}, message, %{}}
@@ -67,8 +112,10 @@ defmodule ReactiveProxy.Testing.ProbeExecutor do
     # Create the test execution record
     execution_attrs = %{
       tenant_id: tenant_id,
-      test_id: test.id,
+      test_id: original_test.id,
       scenario_execution_id: scenario_execution_id,
+      environment_id: environment_id,
+      variables_used: variables_used,
       match_type: :conditions,
       matched_conditions: %{},
       execution_type: :probe,
@@ -86,7 +133,7 @@ defmodule ReactiveProxy.Testing.ProbeExecutor do
     case Ash.create(TestExecution, execution_attrs, tenant: tenant_id, authorize?: false) do
       {:ok, execution} ->
         # Update the test's last execution info
-        update_test_execution_status(test, execution_result, actor)
+        update_test_execution_status(original_test, execution_result, actor)
 
         # Note: Mock/spy executions are now linked to scenario_execution_id at creation time
         # via the REACTIVE-PROXY-SCENARIO-EXECUTION-ID header (recorded synchronously)
@@ -271,4 +318,130 @@ defmodule ReactiveProxy.Testing.ProbeExecutor do
 
   defp body_size(body) when is_binary(body), do: byte_size(body)
   defp body_size(_), do: 0
+
+  # Get the active environment ID for a tenant
+  defp get_active_environment_id(tenant_id) do
+    case ReactiveProxy.Testing.Environment.get_active(tenant: tenant_id, authorize?: false) do
+      {:ok, env} -> env.id
+      {:error, _} -> nil
+    end
+  end
+
+  # Substitute variables in test configuration (url, headers, body)
+  defp substitute_test_config(test, variables) do
+    # Track which variables are used
+    all_placeholders =
+      VariableSubstitutor.extract_variables(test.target_url || "") ++
+        extract_map_placeholders(test.request_headers) ++
+        VariableSubstitutor.extract_variables(test.request_text_body || "")
+
+    # Check for missing variables
+    missing =
+      all_placeholders
+      |> Enum.uniq()
+      |> Enum.find(fn var -> not Map.has_key?(variables, var) end)
+
+    if missing do
+      {:error, :missing_variable, missing}
+    else
+      # Substitute in all fields
+      substituted_url = VariableSubstitutor.substitute(test.target_url || "", variables)
+
+      substituted_headers =
+        VariableSubstitutor.substitute_map(test.request_headers || %{}, variables)
+
+      substituted_body = VariableSubstitutor.substitute(test.request_text_body || "", variables)
+
+      # Build variables_used map with masked values for secrets
+      variables_used =
+        all_placeholders
+        |> Enum.uniq()
+        |> Enum.map(fn var ->
+          case Map.get(variables, var) do
+            %{value: _value, is_secret: true} -> {var, "••••••••"}
+            %{value: value} -> {var, value}
+            _ -> {var, nil}
+          end
+        end)
+        |> Map.new()
+
+      # Create a modified test struct with substituted values
+      substituted_test = %{
+        test
+        | target_url: substituted_url,
+          request_headers: substituted_headers,
+          request_text_body: if(substituted_body == "", do: nil, else: substituted_body)
+      }
+
+      {:ok, substituted_test, variables_used}
+    end
+  end
+
+  # Extract variable placeholders from map values
+  defp extract_map_placeholders(nil), do: []
+
+  defp extract_map_placeholders(map) when is_map(map) do
+    map
+    |> Enum.flat_map(fn
+      {_key, value} when is_binary(value) ->
+        VariableSubstitutor.extract_variables(value)
+
+      _ ->
+        []
+    end)
+  end
+
+  # Create a failed execution record when a variable is missing
+  defp create_missing_variable_execution(
+         test,
+         tenant_id,
+         environment_id,
+         missing_var,
+         triggered_by,
+         actor,
+         scenario_execution_id
+       ) do
+    Logger.error(
+      "[ProbeExecutor] Missing variable '#{missing_var}' in test #{test.id} (#{test.name})"
+    )
+
+    now = DateTime.utc_now()
+
+    execution_attrs = %{
+      tenant_id: tenant_id,
+      test_id: test.id,
+      scenario_execution_id: scenario_execution_id,
+      environment_id: environment_id,
+      variables_used: %{},
+      match_type: :conditions,
+      matched_conditions: %{},
+      execution_type: :probe,
+      execution_result: :error,
+      assertion_results: %{},
+      failure_reason: "Missing variable: {{#{missing_var}}}",
+      execution_duration_ms: 0,
+      response_time_ms: 0,
+      request_snapshot: %{},
+      triggered_by: triggered_by,
+      request_sent_at: now,
+      response_received_at: now
+    }
+
+    case Ash.create(TestExecution, execution_attrs, tenant: tenant_id, authorize?: false) do
+      {:ok, execution} ->
+        update_test_execution_status(test, :error, actor)
+
+        Phoenix.PubSub.broadcast(
+          ReactiveProxy.PubSub,
+          "tenant:#{tenant_id}:tests",
+          {:test_execution, execution.test_id, execution.execution_result}
+        )
+
+        {:ok, execution}
+
+      {:error, error} ->
+        Logger.error("[ProbeExecutor] Failed to create execution record: #{inspect(error)}")
+        {:error, error}
+    end
+  end
 end

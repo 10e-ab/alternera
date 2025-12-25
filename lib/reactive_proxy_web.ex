@@ -88,6 +88,8 @@ defmodule ReactiveProxyWeb do
       use ReactiveProxyWeb.Components.MishkaComponents
       # HTTP exchange components
       import ReactiveProxyWeb.Components.HttpExchangeComponents
+      # Variable input with autocomplete
+      import ReactiveProxyWeb.Components.VariableInput
       # Reusable custom components
       import ReactiveProxyWeb.ReactiveStatusBadge
       import ReactiveProxyWeb.ReactiveAlertBox

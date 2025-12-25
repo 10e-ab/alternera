@@ -20,6 +20,23 @@ if System.get_env("PHX_SERVER") do
   config :reactive_proxy, ReactiveProxyWeb.Endpoint, server: true
 end
 
+# Cloak encryption vault configuration
+# CLOAK_KEY is optional in dev/test (will use a default key)
+# In production, CLOAK_KEY must be set to a Base64-encoded 32-byte key
+# Generate with: 32 |> :crypto.strong_rand_bytes() |> Base.encode64()
+config :reactive_proxy, ReactiveProxy.Vault,
+  ciphers: [
+    default: {
+      Cloak.Ciphers.AES.GCM,
+      tag: "AES.GCM.V1",
+      key:
+        Base.decode64!(
+          System.get_env("CLOAK_KEY") || Base.encode64(:crypto.strong_rand_bytes(32))
+        ),
+      iv_length: 12
+    }
+  ]
+
 # Storage path configuration from environment variables
 # These override the defaults set in config.exs
 storage_paths = [

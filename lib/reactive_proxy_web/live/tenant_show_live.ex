@@ -85,6 +85,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
       |> load_certificates(tenant)
       |> load_storage_stats(tenant)
       |> load_ca_certificates(tenant)
+      |> load_environments_and_variables(tenant)
       |> maybe_load_data_stats(active_tab)
 
     {:ok, socket}
@@ -167,6 +168,23 @@ defmodule ReactiveProxyWeb.TenantShowLive do
     |> assign(:data_stats, nil)
     |> assign(:storage_stats, %{file_count: 0, total_size_bytes: 0, total_size_mb: 0})
     |> assign(:show_cleanup_confirmation, false)
+    # Environment modal state
+    |> assign(:show_environment_modal, false)
+    |> assign(:editing_environment, nil)
+    |> assign(:environment_form, %{"name" => "", "description" => "", "color" => "#6B7280"})
+    |> assign(:environment_form_error, nil)
+    # Variable modal state
+    |> assign(:show_variable_modal, false)
+    |> assign(:editing_variable, nil)
+    |> assign(:variable_form, %{
+      "key" => "",
+      "value" => "",
+      "description" => "",
+      "is_secret" => "false",
+      "is_global" => "false",
+      "environment_id" => nil
+    })
+    |> assign(:variable_form_error, nil)
   end
 
   defp assign_cert_form_states(socket, show_extract_form, extract_form_data) do
@@ -1641,6 +1659,414 @@ defmodule ReactiveProxyWeb.TenantShowLive do
     {:noreply, socket}
   end
 
+  # Environment tab selection
+  def handle_event("select_env_tab", %{"id" => env_id}, socket) do
+    env_variables = load_env_variables(socket.assigns.tenant.id, env_id)
+
+    socket =
+      socket
+      |> assign(:selected_env_id, env_id)
+      |> assign(:env_variables, env_variables)
+
+    {:noreply, socket}
+  end
+
+  # Activate environment
+  def handle_event("activate_environment", %{"id" => env_id}, socket) do
+    tenant_id = socket.assigns.tenant.id
+
+    case ReactiveProxy.Testing.Environment.set_active(env_id,
+           tenant: tenant_id,
+           authorize?: false
+         ) do
+      {:ok, _env} ->
+        environments = load_environments(tenant_id)
+
+        socket =
+          socket
+          |> assign(:environments, environments)
+          |> notify_success("Environment activated")
+
+        {:noreply, socket}
+
+      {:error, error} ->
+        Logger.error("Failed to activate environment #{env_id}: #{inspect(error)}")
+        {:noreply, notify_error(socket, "Failed to activate environment")}
+    end
+  end
+
+  # Delete environment
+  def handle_event("delete_environment", %{"id" => env_id}, socket) do
+    tenant_id = socket.assigns.tenant.id
+
+    case Ash.get(ReactiveProxy.Testing.Environment, env_id,
+           tenant: tenant_id,
+           authorize?: false
+         ) do
+      {:ok, env} ->
+        case Ash.destroy(env, tenant: tenant_id, authorize?: false) do
+          :ok ->
+            environments = load_environments(tenant_id)
+            selected_env_id = if(environments != [], do: hd(environments).id, else: nil)
+
+            env_variables =
+              if selected_env_id, do: load_env_variables(tenant_id, selected_env_id), else: []
+
+            socket =
+              socket
+              |> assign(:environments, environments)
+              |> assign(:selected_env_id, selected_env_id)
+              |> assign(:env_variables, env_variables)
+              |> notify_success("Environment deleted")
+
+            {:noreply, socket}
+
+          {:error, error} ->
+            Logger.error("Failed to delete environment #{env_id}: #{inspect(error)}")
+            {:noreply, notify_error(socket, "Failed to delete environment")}
+        end
+
+      {:error, _} ->
+        {:noreply, notify_error(socket, "Environment not found")}
+    end
+  end
+
+  # Delete variable
+  def handle_event("delete_variable", %{"id" => var_id}, socket) do
+    tenant_id = socket.assigns.tenant.id
+
+    case Ash.get(ReactiveProxy.Testing.Variable, var_id,
+           tenant: tenant_id,
+           authorize?: false
+         ) do
+      {:ok, var} ->
+        case Ash.destroy(var, tenant: tenant_id, authorize?: false) do
+          :ok ->
+            socket = reload_variables(socket)
+            {:noreply, notify_success(socket, "Variable deleted")}
+
+          {:error, error} ->
+            Logger.error("Failed to delete variable #{var_id}: #{inspect(error)}")
+            {:noreply, notify_error(socket, "Failed to delete variable")}
+        end
+
+      {:error, _} ->
+        {:noreply, notify_error(socket, "Variable not found")}
+    end
+  end
+
+  # Environment modal handlers
+  def handle_event("show_create_environment_modal", _params, socket) do
+    socket =
+      socket
+      |> assign(:show_environment_modal, true)
+      |> assign(:editing_environment, nil)
+      |> assign(:environment_form, %{"name" => "", "description" => "", "color" => "#6B7280"})
+      |> assign(:environment_form_error, nil)
+
+    {:noreply, socket}
+  end
+
+  def handle_event("edit_environment", %{"id" => env_id}, socket) do
+    tenant_id = socket.assigns.tenant.id
+
+    case ReactiveProxy.Testing.Environment
+         |> Ash.get(env_id, tenant: tenant_id, authorize?: false) do
+      {:ok, env} ->
+        socket =
+          socket
+          |> assign(:show_environment_modal, true)
+          |> assign(:editing_environment, env)
+          |> assign(:environment_form, %{
+            "name" => env.name || "",
+            "description" => env.description || "",
+            "color" => env.color || "#6B7280"
+          })
+          |> assign(:environment_form_error, nil)
+
+        {:noreply, socket}
+
+      {:error, error} ->
+        require Logger
+        Logger.error("Failed to load environment #{env_id}: #{inspect(error)}")
+        {:noreply, notify_error(socket, "Environment not found")}
+    end
+  end
+
+  def handle_event("hide_environment_modal", _params, socket) do
+    {:noreply, assign(socket, :show_environment_modal, false)}
+  end
+
+  def handle_event("update_environment_form", %{"environment_form" => params}, socket) do
+    {:noreply, assign(socket, :environment_form, params)}
+  end
+
+  def handle_event("save_environment", %{"environment_form" => params}, socket) do
+    tenant_id = socket.assigns.tenant.id
+
+    case socket.assigns.editing_environment do
+      nil ->
+        # Creating new environment
+        create_attrs = %{
+          name: params["name"],
+          description: params["description"],
+          color: params["color"],
+          tenant_id: tenant_id
+        }
+
+        case ReactiveProxy.Testing.Environment
+             |> Ash.Changeset.for_create(:create, create_attrs,
+               tenant: tenant_id,
+               authorize?: false
+             )
+             |> Ash.create() do
+          {:ok, _env} ->
+            socket =
+              socket
+              |> assign(:show_environment_modal, false)
+              |> reload_environments_and_variables()
+              |> notify_success("Environment created")
+
+            {:noreply, socket}
+
+          {:error, error} ->
+            require Logger
+            Logger.error("Failed to create environment: #{inspect(error)}")
+            {:noreply, assign(socket, :environment_form_error, format_ash_error(error))}
+        end
+
+      env ->
+        # Updating existing environment
+        update_attrs = %{
+          name: params["name"],
+          description: params["description"],
+          color: params["color"]
+        }
+
+        case env
+             |> Ash.Changeset.for_update(:update, update_attrs,
+               tenant: tenant_id,
+               authorize?: false
+             )
+             |> Ash.update() do
+          {:ok, _updated_env} ->
+            socket =
+              socket
+              |> assign(:show_environment_modal, false)
+              |> reload_environments_and_variables()
+              |> notify_success("Environment updated")
+
+            {:noreply, socket}
+
+          {:error, error} ->
+            require Logger
+            Logger.error("Failed to update environment #{env.id}: #{inspect(error)}")
+            {:noreply, assign(socket, :environment_form_error, format_ash_error(error))}
+        end
+    end
+  end
+
+  # Variable modal handlers
+  def handle_event("show_create_variable_modal", params, socket) do
+    is_global = params["is-global"] == "true"
+    environment_id = params["environment-id"]
+
+    socket =
+      socket
+      |> assign(:show_variable_modal, true)
+      |> assign(:editing_variable, nil)
+      |> assign(:variable_form, %{
+        "key" => "",
+        "value" => "",
+        "description" => "",
+        "is_secret" => "false",
+        "is_global" => to_string(is_global),
+        "environment_id" => environment_id
+      })
+      |> assign(:variable_form_error, nil)
+
+    {:noreply, socket}
+  end
+
+  def handle_event("edit_variable", %{"id" => var_id}, socket) do
+    tenant_id = socket.assigns.tenant.id
+
+    case ReactiveProxy.Testing.Variable
+         |> Ash.get(var_id, tenant: tenant_id, authorize?: false) do
+      {:ok, var} ->
+        socket =
+          socket
+          |> assign(:show_variable_modal, true)
+          |> assign(:editing_variable, var)
+          |> assign(:variable_form, %{
+            "key" => var.key || "",
+            "value" => if(var.is_secret, do: "", else: var.value || ""),
+            "description" => var.description || "",
+            "is_secret" => to_string(var.is_secret),
+            "is_global" => to_string(var.is_global),
+            "environment_id" => var.environment_id
+          })
+          |> assign(:variable_form_error, nil)
+
+        {:noreply, socket}
+
+      {:error, error} ->
+        require Logger
+        Logger.error("Failed to load variable #{var_id}: #{inspect(error)}")
+        {:noreply, notify_error(socket, "Variable not found")}
+    end
+  end
+
+  def handle_event("hide_variable_modal", _params, socket) do
+    {:noreply, assign(socket, :show_variable_modal, false)}
+  end
+
+  def handle_event("update_variable_form", %{"variable_form" => params}, socket) do
+    {:noreply, assign(socket, :variable_form, params)}
+  end
+
+  def handle_event("save_variable", %{"variable_form" => params}, socket) do
+    tenant_id = socket.assigns.tenant.id
+    is_secret = params["is_secret"] == "true"
+    is_global = params["is_global"] == "true"
+    environment_id = if is_global, do: nil, else: params["environment_id"]
+
+    case socket.assigns.editing_variable do
+      nil ->
+        # Creating new variable
+        create_attrs = %{
+          key: params["key"],
+          value: params["value"],
+          description: params["description"],
+          is_secret: is_secret,
+          is_global: is_global,
+          environment_id: environment_id,
+          tenant_id: tenant_id
+        }
+
+        case ReactiveProxy.Testing.Variable
+             |> Ash.Changeset.for_create(:create, create_attrs,
+               tenant: tenant_id,
+               authorize?: false
+             )
+             |> Ash.create() do
+          {:ok, _var} ->
+            socket =
+              socket
+              |> assign(:show_variable_modal, false)
+              |> reload_variables()
+              |> notify_success("Variable created")
+
+            {:noreply, socket}
+
+          {:error, error} ->
+            require Logger
+            Logger.error("Failed to create variable: #{inspect(error)}")
+            {:noreply, assign(socket, :variable_form_error, format_ash_error(error))}
+        end
+
+      var ->
+        # Updating existing variable
+        # For secrets, only update value if a new value was provided
+        update_attrs =
+          if is_secret and params["value"] == "" do
+            %{
+              key: params["key"],
+              description: params["description"],
+              is_secret: is_secret,
+              is_global: is_global,
+              environment_id: environment_id
+            }
+          else
+            %{
+              key: params["key"],
+              value: params["value"],
+              description: params["description"],
+              is_secret: is_secret,
+              is_global: is_global,
+              environment_id: environment_id
+            }
+          end
+
+        case var
+             |> Ash.Changeset.for_update(:update, update_attrs,
+               tenant: tenant_id,
+               authorize?: false
+             )
+             |> Ash.update() do
+          {:ok, _updated_var} ->
+            socket =
+              socket
+              |> assign(:show_variable_modal, false)
+              |> reload_variables()
+              |> notify_success("Variable updated")
+
+            {:noreply, socket}
+
+          {:error, error} ->
+            require Logger
+            Logger.error("Failed to update variable #{var.id}: #{inspect(error)}")
+            {:noreply, assign(socket, :variable_form_error, format_ash_error(error))}
+        end
+    end
+  end
+
+  defp reload_variables(socket) do
+    tenant_id = socket.assigns.tenant.id
+    global_variables = load_global_variables(tenant_id)
+
+    env_variables =
+      if socket.assigns.selected_env_id,
+        do: load_env_variables(tenant_id, socket.assigns.selected_env_id),
+        else: []
+
+    socket
+    |> assign(:global_variables, global_variables)
+    |> assign(:env_variables, env_variables)
+  end
+
+  defp reload_environments_and_variables(socket) do
+    tenant_id = socket.assigns.tenant.id
+    environments = load_environments(tenant_id)
+    global_variables = load_global_variables(tenant_id)
+
+    # Select first environment if any exist
+    selected_env_id =
+      case environments do
+        [first | _] -> first.id
+        _ -> nil
+      end
+
+    env_variables =
+      if selected_env_id,
+        do: load_env_variables(tenant_id, selected_env_id),
+        else: []
+
+    socket
+    |> assign(:environments, environments)
+    |> assign(:global_variables, global_variables)
+    |> assign(:env_variables, env_variables)
+    |> assign(:selected_env_id, selected_env_id)
+  end
+
+  defp format_ash_error(%Ash.Error.Invalid{} = error) do
+    error.errors
+    |> Enum.map(fn
+      %{field: field, message: message} when not is_nil(field) ->
+        "#{field}: #{message}"
+
+      %{message: message} ->
+        message
+
+      err ->
+        inspect(err)
+    end)
+    |> Enum.join(", ")
+  end
+
+  defp format_ash_error(error) when is_binary(error), do: error
+  defp format_ash_error(error), do: inspect(error)
+
   defp build_section_update_params("basic", params), do: %{name: params["name"]}
 
   defp build_section_update_params("masking", params) do
@@ -2511,4 +2937,55 @@ defmodule ReactiveProxyWeb.TenantShowLive do
   end
 
   defp get_query_string(_), do: ""
+
+  # Environment and Variable loading
+  defp load_environments_and_variables(socket, tenant) do
+    environments = load_environments(tenant.id)
+    global_variables = load_global_variables(tenant.id)
+
+    # Select first environment if any exist
+    selected_env_id =
+      case environments do
+        [first | _] -> first.id
+        _ -> nil
+      end
+
+    env_variables =
+      if selected_env_id,
+        do: load_env_variables(tenant.id, selected_env_id),
+        else: []
+
+    socket
+    |> assign(:environments, environments)
+    |> assign(:global_variables, global_variables)
+    |> assign(:env_variables, env_variables)
+    |> assign(:selected_env_id, selected_env_id)
+  end
+
+  defp load_environments(tenant_id) do
+    case ReactiveProxy.Testing.Environment.by_tenant(tenant_id,
+           tenant: tenant_id,
+           authorize?: false
+         ) do
+      {:ok, environments} -> environments
+      {:error, _} -> []
+    end
+  end
+
+  defp load_global_variables(tenant_id) do
+    case ReactiveProxy.Testing.Variable.by_tenant(tenant_id, tenant: tenant_id, authorize?: false) do
+      {:ok, variables} -> Enum.filter(variables, & &1.is_global)
+      {:error, _} -> []
+    end
+  end
+
+  defp load_env_variables(tenant_id, environment_id) do
+    case ReactiveProxy.Testing.Variable.list_by_environment(environment_id,
+           tenant: tenant_id,
+           authorize?: false
+         ) do
+      {:ok, variables} -> variables
+      {:error, _} -> []
+    end
+  end
 end
