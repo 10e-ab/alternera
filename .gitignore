@@ -46,3 +46,4 @@ fly.toml
 FLY.md
 .elixir_ls/
 test/tmp/
+.vscode/

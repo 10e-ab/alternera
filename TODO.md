@@ -1,5 +1,6 @@
 # TODO List
 -  [x] Log rotation, we can have too large log files
+- [ ] It looks like we dont decompress gzip content when saving request/response bodies, see 4d6ca712-b9e6-46a5-857e-d6430aaad0a3
 
 ## UI/Frontend
 - [x] The Exchange tables does not flex well on smaller screens. The same goes for the details view
@@ -16,6 +17,8 @@
 - [ ] Add clean up of old execution results for tests
 - [ ] Add "Add to Scenario" button in Probe, Mock and Assert details view
 - [ ] Show in the scenario view that the verify steps is async(We also need to change back to use async verify steps)
+- [ ] Create reusable components for the filters
+- [ ] Add tab for executions in /tests
 
 ### High Priority
 
