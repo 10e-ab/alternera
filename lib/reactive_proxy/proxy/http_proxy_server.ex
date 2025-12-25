@@ -822,6 +822,14 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     end)
   end
 
+  defp get_content_encoding(headers) do
+    Enum.find_value(headers, nil, fn {key, value} ->
+      if String.downcase(key) == "content-encoding" do
+        String.downcase(to_string(value))
+      end
+    end)
+  end
+
   # Fetch tenant's large payload domain configuration
   defp get_tenant_large_payload_domains(nil), do: []
 
@@ -4170,15 +4178,17 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       {:streaming_response, {:headers, headers}} ->
         Logger.debug("Received response headers via streaming callback")
 
-        # Extract content-type and content-length from headers for collector
+        # Extract content-type, content-length, and content-encoding from headers for collector
         content_type = get_content_type(headers)
         content_length = get_content_length(headers)
+        content_encoding = get_content_encoding(headers)
 
-        # Update collector with content-type and expected size
+        # Update collector with content-type, expected size, and content-encoding for decompression
         updated_collector =
           state.collector
           |> Map.put(:content_type, content_type)
           |> Map.put(:expected_size, content_length)
+          |> ReactiveProxy.StreamingBodyCollector.set_content_encoding(content_encoding)
 
         # Send status line and headers with chunked encoding if this is a large/chunked response
         new_state =

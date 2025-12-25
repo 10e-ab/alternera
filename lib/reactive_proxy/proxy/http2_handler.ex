@@ -857,10 +857,15 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     # Update state with new HPACK state and mark headers sent
     stream_data = Map.get(state.streaming_responses, stream_id, %{})
 
+    # Extract content-encoding for streaming decompression
+    content_encoding = get_content_encoding_from_headers(headers)
+
+    # Update response collector with content-encoding for streaming decompression
     updated_stream_data =
       stream_data
       |> Map.put(:headers_sent, true)
       |> Map.put(:bytes_sent, 0)
+      |> maybe_update_collector_encoding(content_encoding)
 
     state
     |> Map.put(:send_hpack_state, new_send_hpack_state)
@@ -868,6 +873,29 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
       :streaming_responses,
       Map.put(state.streaming_responses, stream_id, updated_stream_data)
     )
+  end
+
+  defp get_content_encoding_from_headers(headers) do
+    Enum.find_value(headers, nil, fn {key, value} ->
+      if String.downcase(key) == "content-encoding" do
+        String.downcase(to_string(value))
+      end
+    end)
+  end
+
+  defp maybe_update_collector_encoding(stream_data, nil), do: stream_data
+
+  defp maybe_update_collector_encoding(stream_data, content_encoding) do
+    case Map.get(stream_data, :response_collector) do
+      nil ->
+        stream_data
+
+      collector ->
+        updated_collector =
+          ReactiveProxy.StreamingBodyCollector.set_content_encoding(collector, content_encoding)
+
+        Map.put(stream_data, :response_collector, updated_collector)
+    end
   end
 
   # Handle streaming data - send DATA frame immediately and capture body

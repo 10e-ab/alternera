@@ -1,6 +1,9 @@
 # TODO List
 -  [x] Log rotation, we can have too large log files
-- [ ] It looks like we dont decompress gzip content when saving request/response bodies, see 4d6ca712-b9e6-46a5-857e-d6430aaad0a3
+- [x] It looks like we dont decompress gzip content when saving request/response bodies, see 4d6ca712-b9e6-46a5-857e-d6430aaad0a3
+  - ✅ Implemented streaming gzip/deflate decompression using Erlang's :zlib module
+  - ✅ Added content-encoding detection in HTTP/1.1 and HTTP/2 handlers
+  - ✅ Response bodies are now stored decompressed with `response_body_decompressed: true` flag
 
 ## UI/Frontend
 - [x] The Exchange tables does not flex well on smaller screens. The same goes for the details view

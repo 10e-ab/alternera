@@ -19,13 +19,16 @@ defmodule ReactiveProxy.StreamingBodyCollector do
     :request_host,
     :save_large_payload_domains,
     :content_type,
+    :content_encoding,
     :expected_size,
     :current_size,
     :storage_mode,
     :buffer,
     :file_handle,
     :temp_file_path,
-    :first_chunk_analyzed
+    :first_chunk_analyzed,
+    :z_stream,
+    :was_decompressed
   ]
 
   @type t :: %__MODULE__{
@@ -34,13 +37,16 @@ defmodule ReactiveProxy.StreamingBodyCollector do
           request_host: String.t() | nil,
           save_large_payload_domains: list(String.t()),
           content_type: String.t() | nil,
+          content_encoding: String.t() | nil,
           expected_size: non_neg_integer() | nil,
           current_size: non_neg_integer(),
           storage_mode: :memory | :file,
           buffer: iodata() | nil,
           file_handle: File.io_device() | nil,
           temp_file_path: String.t() | nil,
-          first_chunk_analyzed: boolean()
+          first_chunk_analyzed: boolean(),
+          z_stream: reference() | nil,
+          was_decompressed: boolean()
         }
 
   @doc """
@@ -49,6 +55,7 @@ defmodule ReactiveProxy.StreamingBodyCollector do
   ## Options
   - `:content_length` - Expected content length if known
   - `:content_type` - Content type header value
+  - `:content_encoding` - Content encoding (gzip, deflate, etc.) for streaming decompression
   - `:tenant_id` - Tenant ID for storage organization
   - `:request_host` - Host being requested
   - `:save_large_payload_domains` - List of domains allowed for large payload file storage
@@ -57,9 +64,13 @@ defmodule ReactiveProxy.StreamingBodyCollector do
   def start_collection(record_id, opts \\ []) do
     content_length = Keyword.get(opts, :content_length)
     content_type = Keyword.get(opts, :content_type)
+    content_encoding = Keyword.get(opts, :content_encoding)
     tenant_id = Keyword.get(opts, :tenant_id)
     request_host = Keyword.get(opts, :request_host)
     save_large_payload_domains = Keyword.get(opts, :save_large_payload_domains, [])
+
+    # Initialize zlib stream for gzip/deflate decompression
+    {z_stream, will_decompress} = init_decompression_stream(content_encoding)
 
     # Always start in memory mode - we'll decide whether to switch to file later
     %__MODULE__{
@@ -68,19 +79,70 @@ defmodule ReactiveProxy.StreamingBodyCollector do
       request_host: request_host,
       save_large_payload_domains: save_large_payload_domains,
       content_type: content_type,
+      content_encoding: content_encoding,
       expected_size: content_length,
       current_size: 0,
       storage_mode: :memory,
       buffer: [],
       file_handle: nil,
       temp_file_path: nil,
-      first_chunk_analyzed: false
+      first_chunk_analyzed: false,
+      z_stream: z_stream,
+      was_decompressed: will_decompress
     }
+  end
+
+  # Initialize zlib decompression stream based on content encoding
+  defp init_decompression_stream(nil), do: {nil, false}
+  defp init_decompression_stream(""), do: {nil, false}
+  defp init_decompression_stream("identity"), do: {nil, false}
+
+  defp init_decompression_stream("gzip") do
+    z = :zlib.open()
+    # 31 = 15 (max window bits) + 16 (gzip format)
+    :zlib.inflateInit(z, 31)
+    {z, true}
+  end
+
+  defp init_decompression_stream("deflate") do
+    z = :zlib.open()
+    :zlib.inflateInit(z)
+    {z, true}
+  end
+
+  defp init_decompression_stream(encoding) do
+    Logger.debug(
+      "[COLLECTOR] Unsupported content encoding for streaming decompression: #{encoding}"
+    )
+
+    {nil, false}
+  end
+
+  @doc """
+  Updates the collector with content encoding and initializes decompression if needed.
+  Call this when response headers become available (after collection started).
+  """
+  @spec set_content_encoding(t(), String.t() | nil) :: t()
+  def set_content_encoding(%__MODULE__{z_stream: nil} = collector, content_encoding) do
+    {z_stream, will_decompress} = init_decompression_stream(content_encoding)
+
+    %{
+      collector
+      | content_encoding: content_encoding,
+        z_stream: z_stream,
+        was_decompressed: will_decompress
+    }
+  end
+
+  def set_content_encoding(%__MODULE__{} = collector, _content_encoding) do
+    # Already has a zlib stream, don't reinitialize
+    collector
   end
 
   @doc """
   Adds a chunk of data to the collector.
   Automatically switches to file storage if size threshold is exceeded.
+  If content-encoding is gzip/deflate, chunks are decompressed on the fly.
 
   Returns:
   - `{:ok, updated_collector}` - Chunk added successfully
@@ -90,7 +152,10 @@ defmodule ReactiveProxy.StreamingBodyCollector do
   @spec add_chunk(t(), binary()) ::
           {:ok, t()} | {:error, term()} | {:stop_collecting, term(), t()}
   def add_chunk(%__MODULE__{} = collector, chunk) when is_binary(chunk) do
-    chunk_size = byte_size(chunk)
+    # Decompress chunk if we have a zlib stream
+    {decompressed_chunk, collector} = maybe_decompress_chunk(collector, chunk)
+
+    chunk_size = byte_size(decompressed_chunk)
     new_total_size = collector.current_size + chunk_size
 
     # Check for maximum size limit - stop collecting but allow proxy to continue
@@ -102,27 +167,48 @@ defmodule ReactiveProxy.StreamingBodyCollector do
       {:stop_collecting, :size_limit_reached, collector}
     else
       # Analyze first chunk for content type detection if needed
-      collector = maybe_analyze_first_chunk(collector, chunk)
+      collector = maybe_analyze_first_chunk(collector, decompressed_chunk)
 
       # Add chunk using current storage mode
       case collector.storage_mode do
         :memory ->
-          handle_memory_chunk(collector, chunk, new_total_size)
+          handle_memory_chunk(collector, decompressed_chunk, new_total_size)
 
         :file ->
-          handle_file_chunk(collector, chunk, new_total_size)
+          handle_file_chunk(collector, decompressed_chunk, new_total_size)
       end
+    end
+  end
+
+  # Decompress chunk using zlib stream if available
+  defp maybe_decompress_chunk(%{z_stream: nil} = collector, chunk) do
+    {chunk, collector}
+  end
+
+  defp maybe_decompress_chunk(%{z_stream: z} = collector, chunk) do
+    try do
+      decompressed = :zlib.inflate(z, chunk)
+      {IO.iodata_to_binary(decompressed), collector}
+    rescue
+      error ->
+        Logger.warning("[COLLECTOR] Decompression failed: #{inspect(error)}, storing raw data")
+        # Close the zlib stream and disable decompression for remaining chunks
+        cleanup_zlib_stream(z)
+        {chunk, %{collector | z_stream: nil, was_decompressed: false}}
     end
   end
 
   @doc """
   Finalizes the collection and returns the storage result.
-  Cleans up any temporary resources.
+  Cleans up any temporary resources including zlib streams.
   """
   @spec finalize(t()) :: {:ok, ReactiveProxy.BodyStorage.storage_result()} | {:error, term()}
   def finalize(
         %__MODULE__{storage_mode: :memory, buffer: buffer, tenant_id: tenant_id} = collector
       ) do
+    # Clean up zlib stream if present
+    cleanup_zlib_stream(collector.z_stream)
+
     content = IO.iodata_to_binary(buffer)
 
     # CRITICAL: REDACT content before storing
@@ -165,6 +251,10 @@ defmodule ReactiveProxy.StreamingBodyCollector do
         byte_size(content)
       end
 
+    Logger.debug(
+      "[COLLECTOR] finalize: was_decompressed=#{inspect(collector.was_decompressed)}, content_encoding=#{inspect(collector.content_encoding)}"
+    )
+
     {:ok,
      %{
        storage_type: storage_type,
@@ -173,11 +263,14 @@ defmodule ReactiveProxy.StreamingBodyCollector do
        content_type: content_type,
        size: size,
        is_truncated: is_truncated,
-       was_decompressed: false
+       was_decompressed: collector.was_decompressed == true
      }}
   end
 
   def finalize(%__MODULE__{storage_mode: :file, temp_file_path: temp_path} = collector) do
+    # Clean up zlib stream if present
+    cleanup_zlib_stream(collector.z_stream)
+
     # PERFORMANCE: Don't read the file into memory and write it again
     # Instead, move the temp file directly to the final storage location
     with :ok <- close_file(collector),
@@ -198,7 +291,7 @@ defmodule ReactiveProxy.StreamingBodyCollector do
          content_type: content_type,
          size: collector.current_size,
          is_truncated: is_truncated,
-         was_decompressed: false
+         was_decompressed: collector.was_decompressed == true
        }}
     else
       {:error, reason} ->
@@ -210,6 +303,7 @@ defmodule ReactiveProxy.StreamingBodyCollector do
 
   def finalize(%__MODULE__{} = collector) do
     # Clean up any resources
+    cleanup_zlib_stream(collector.z_stream)
     close_file(collector)
     if collector.temp_file_path, do: File.rm(collector.temp_file_path)
     {:error, :invalid_state}
@@ -220,9 +314,22 @@ defmodule ReactiveProxy.StreamingBodyCollector do
   """
   @spec cancel(t()) :: :ok
   def cancel(%__MODULE__{} = collector) do
+    cleanup_zlib_stream(collector.z_stream)
     close_file(collector)
     if collector.temp_file_path, do: File.rm(collector.temp_file_path)
     :ok
+  end
+
+  # Clean up zlib stream resources
+  defp cleanup_zlib_stream(nil), do: :ok
+
+  defp cleanup_zlib_stream(z) do
+    try do
+      :zlib.inflateEnd(z)
+      :zlib.close(z)
+    rescue
+      _ -> :ok
+    end
   end
 
   # Private functions
