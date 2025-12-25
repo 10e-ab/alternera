@@ -5,7 +5,12 @@
       Change Password
     </h2>
 
-    <.form for={@password_form} phx-submit="change_password" phx-target={@myself} class="space-y-4 max-w-md">
+    <.form
+      for={@password_form}
+      phx-submit="change_password"
+      phx-target={@myself}
+      class="space-y-4 max-w-md"
+    >
       <div>
         <label
           for="current_password"
@@ -66,8 +71,8 @@
       </.reactive_button>
     </.form>
   </div>
-
-  <!-- SSL Certificate Download -->
+  
+<!-- SSL Certificate Download -->
   <div class="bg-white dark:bg-gray-800 shadow rounded-lg p-6">
     <h2 class="text-lg font-semibold mb-4 text-gray-900 dark:text-white">
       SSL Certificate

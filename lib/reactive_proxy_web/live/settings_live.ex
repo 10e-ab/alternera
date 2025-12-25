@@ -3,12 +3,16 @@ defmodule ReactiveProxyWeb.SettingsLive do
   Settings page for managing user preferences and tenant configuration.
   Split into user-level settings (password, timezone, auto-pause) and
   tenant-level settings (masking, redaction, ignored hosts).
+
+  Tab components handle their own state and events:
+  - UserTab: Personal preferences (timezone, auto-pause, theme)
+  - SecurityTab: Password change, SSL certificate download
+  - ApiTab: API key management
+  - CertificatesTab: SSL certificate viewing/download
   """
   use ReactiveProxyWeb, :live_view
   require Logger
   require Ash.Query
-  import ReactiveProxyWeb.NotificationHelpers
-  alias ReactiveProxy.SSL.{CertificateBundleBuilder, TenantCertificate}
 
   on_mount {ReactiveProxyWeb.LiveUserAuth, :live_user_required}
 
@@ -22,25 +26,6 @@ defmodule ReactiveProxyWeb.SettingsLive do
     # Get user's membership in the current tenant
     membership = get_user_membership(current_user, tenant)
 
-    # Initialize user settings form
-    user_form_data = %{
-      "timezone" => current_user.timezone || "UTC",
-      "auto_pause_on_expand" => current_user.auto_pause_on_expand || false
-    }
-
-    # Initialize password change form
-    password_form_data = %{
-      "current_password" => "",
-      "password" => "",
-      "password_confirmation" => ""
-    }
-
-    # Get list of common timezones
-    timezone_options = get_timezone_options()
-
-    # Load API keys for the current user in this tenant
-    api_keys = if tenant, do: load_user_api_keys(current_user.id, tenant.id), else: []
-
     # Read active tab from URL params, default to "user"
     active_tab = Map.get(params, "settings_tab", "user")
 
@@ -48,26 +33,13 @@ defmodule ReactiveProxyWeb.SettingsLive do
     url_params = Map.put(params, "settings_tab", active_tab)
     current_uri = build_settings_uri(url_params)
 
-    # Build tabs list (conditionally include rate limits for super admins)
-    base_tabs = [
+    # Build tabs list
+    tabs = [
       %{id: "user", label: "Personal Settings"},
       %{id: "security", label: "Security"},
       %{id: "api", label: "API & Integration"},
       %{id: "certificates", label: "SSL Certificates"}
     ]
-
-    tabs = base_tabs
-
-    # Load certificate data
-    {tenant_certificates, app_ca_info} =
-      if tenant do
-        {
-          load_tenant_certificates(tenant.id),
-          load_app_ca_info()
-        }
-      else
-        {[], nil}
-      end
 
     socket =
       socket
@@ -79,18 +51,8 @@ defmodule ReactiveProxyWeb.SettingsLive do
       |> assign(:current_tenant, tenant)
       |> assign(:current_membership, membership)
       |> assign(:tabs, tabs)
-      |> assign(:user_form, to_form(user_form_data))
-      |> assign(:password_form, to_form(password_form_data))
-      |> assign(:saved, false)
-      |> assign(:api_keys, api_keys)
-      |> assign(:new_api_key, nil)
-      |> assign(:show_api_keys, false)
-      |> assign(:api_key_name, "")
-      |> assign(:timezone_options, timezone_options)
       |> assign(:active_tab, active_tab)
       |> assign(:is_super_admin, current_user.is_super_admin || false)
-      |> assign(:tenant_certificates, tenant_certificates)
-      |> assign(:app_ca_info, app_ca_info)
 
     {:ok, socket}
   end
@@ -123,146 +85,13 @@ defmodule ReactiveProxyWeb.SettingsLive do
     {:noreply, push_patch(socket, to: path)}
   end
 
+  # Handle user update from UserTab
   @impl true
-  def handle_event("save_user_settings", params, socket) do
-    current_user = socket.assigns.current_user
-
-    # Update user preferences - safe because we're updating the authenticated user's own record
-    # The LiveView requires authentication and we're only updating current_user
-    case Ash.update(
-           current_user,
-           %{
-             timezone: params["timezone"],
-             auto_pause_on_expand: params["auto_pause_on_expand"] == "true"
-           },
-           action: :update_preferences,
-           # Safe: LiveView authenticated, updating own record only
-           authorize?: false
-         ) do
-      {:ok, updated_user} ->
-        {:noreply,
-         socket
-         |> assign(:current_user, updated_user)
-         |> assign(:current_scope, updated_user)
-         |> notify_success("User preferences updated successfully")
-         |> assign(:saved, true)}
-
-      {:error, error} ->
-        Logger.error("Failed to update user preferences: #{inspect(error)}")
-        {:noreply, notify_error(socket, "Failed to update user preferences")}
-    end
-  end
-
-  @impl true
-  def handle_event("change_password", %{"password_form" => params}, socket) do
-    current_user = socket.assigns.current_user
-
-    # Reload the user to ensure we have the hashed_password field
-    case Ash.get(ReactiveProxy.Accounts.User, current_user.id, authorize?: false) do
-      {:ok, user_with_password} ->
-        case Ash.update(user_with_password, params, action: :change_password, authorize?: false) do
-          {:ok, _updated_user} ->
-            # Clear the password form
-            password_form_data = %{
-              "current_password" => "",
-              "password" => "",
-              "password_confirmation" => ""
-            }
-
-            {:noreply,
-             socket
-             |> notify_success("Password changed successfully")
-             |> assign(:password_form, to_form(password_form_data))}
-
-          {:error, %Ash.Error.Invalid{errors: errors}} ->
-            error_messages =
-              errors
-              |> Enum.map_join(", ", fn error ->
-                field = Map.get(error, :field) || "password"
-                message = Map.get(error, :message) || "Invalid input"
-                "#{Phoenix.Naming.humanize(to_string(field))}: #{message}"
-              end)
-
-            {:noreply, notify_error(socket, error_messages)}
-
-          {:error,
-           %Ash.Error.Forbidden{errors: [%AshAuthentication.Errors.AuthenticationFailed{}]}} ->
-            {:noreply, notify_error(socket, "Current password is incorrect")}
-
-          {:error, error} ->
-            Logger.error("Password change error: #{inspect(error)}")
-            {:noreply, notify_error(socket, "Failed to change password. Please try again.")}
-        end
-
-      {:error, _} ->
-        {:noreply, notify_error(socket, "Failed to load user data")}
-    end
-  end
-
-  @impl true
-  def handle_event("create_api_key", %{"name" => name}, socket) do
-    current_user = socket.assigns.current_user
-    current_tenant = socket.assigns.current_tenant
-
-    expires_at =
-      DateTime.utc_now()
-      |> DateTime.add(365, :day)
-      |> DateTime.truncate(:second)
-
-    case Ash.create(
-           ReactiveProxy.Accounts.ApiKey,
-           %{
-             user_id: current_user.id,
-             tenant_id: current_tenant.id,
-             name: name,
-             expires_at: expires_at
-           },
-           actor: current_user
-         ) do
-      {:ok, api_key} ->
-        # Get the generated key from metadata - same as tenant_show_live.ex
-        generated_key = api_key.__metadata__[:plaintext_api_key]
-
-        {:noreply,
-         socket
-         |> assign(:api_keys, [api_key | socket.assigns.api_keys])
-         |> assign(:new_api_key, generated_key)
-         |> assign(:api_key_name, "")
-         |> notify_success("API key created successfully")}
-
-      {:error, error} ->
-        Logger.error("Failed to create API key: #{inspect(error)}")
-        {:noreply, notify_error(socket, "Failed to create API key")}
-    end
-  end
-
-  @impl true
-  def handle_event("delete_api_key", %{"id" => key_id}, socket) do
-    case find_and_delete_api_key(key_id, socket.assigns.api_keys) do
-      {:ok, deleted_key} ->
-        {:noreply,
-         socket
-         |> assign(:api_keys, Enum.reject(socket.assigns.api_keys, &(&1.id == deleted_key.id)))
-         |> notify_success("API key deleted successfully")}
-
-      {:error, _} ->
-        {:noreply, notify_error(socket, "Failed to delete API key")}
-    end
-  end
-
-  @impl true
-  def handle_event("update_api_key_name", %{"value" => name}, socket) do
-    {:noreply, assign(socket, :api_key_name, name)}
-  end
-
-  @impl true
-  def handle_event("toggle_api_keys", _params, socket) do
-    {:noreply, assign(socket, :show_api_keys, !socket.assigns.show_api_keys)}
-  end
-
-  @impl true
-  def handle_event("close_new_api_key", _params, socket) do
-    {:noreply, assign(socket, :new_api_key, nil)}
+  def handle_info({:user_updated, updated_user}, socket) do
+    {:noreply,
+     socket
+     |> assign(:current_user, updated_user)
+     |> assign(:current_scope, updated_user)}
   end
 
   # Private helper functions
@@ -325,135 +154,6 @@ defmodule ReactiveProxyWeb.SettingsLive do
     end
   end
 
-  # Allow super admins to access certificates even without tenant_admin role
-
-  defp load_user_api_keys(user_id, tenant_id) do
-    query =
-      ReactiveProxy.Accounts.ApiKey
-      |> Ash.Query.filter(user_id: user_id, tenant_id: tenant_id)
-      |> Ash.Query.load([:valid])
-
-    case Ash.read(query, authorize?: false) do
-      {:ok, keys} -> keys
-      _ -> []
-    end
-  end
-
-  defp find_and_delete_api_key(key_id, api_keys) do
-    case Enum.find(api_keys, &(&1.id == key_id)) do
-      nil ->
-        {:error, :not_found}
-
-      api_key ->
-        case Ash.destroy(api_key, authorize?: false) do
-          :ok -> {:ok, api_key}
-          error -> error
-        end
-    end
-  end
-
-  defp get_timezone_options do
-    [
-      # UTC
-      {"UTC", "UTC"},
-
-      # US & Canada
-      {"US/Eastern", "US/Eastern (New York)"},
-      {"US/Central", "US/Central (Chicago)"},
-      {"US/Mountain", "US/Mountain (Denver)"},
-      {"US/Pacific", "US/Pacific (Los Angeles)"},
-      {"US/Alaska", "US/Alaska"},
-      {"US/Hawaii", "US/Hawaii"},
-      {"Canada/Atlantic", "Canada/Atlantic (Halifax)"},
-      {"Canada/Newfoundland", "Canada/Newfoundland"},
-
-      # Europe
-      {"Europe/London", "Europe/London (GMT)"},
-      {"Europe/Dublin", "Europe/Dublin"},
-      {"Europe/Paris", "Europe/Paris (CET)"},
-      {"Europe/Berlin", "Europe/Berlin"},
-      {"Europe/Rome", "Europe/Rome"},
-      {"Europe/Madrid", "Europe/Madrid"},
-      {"Europe/Amsterdam", "Europe/Amsterdam"},
-      {"Europe/Brussels", "Europe/Brussels"},
-      {"Europe/Vienna", "Europe/Vienna"},
-      {"Europe/Stockholm", "Europe/Stockholm"},
-      {"Europe/Copenhagen", "Europe/Copenhagen"},
-      {"Europe/Oslo", "Europe/Oslo"},
-      {"Europe/Helsinki", "Europe/Helsinki"},
-      {"Europe/Athens", "Europe/Athens"},
-      {"Europe/Istanbul", "Europe/Istanbul"},
-      {"Europe/Moscow", "Europe/Moscow"},
-      {"Europe/Warsaw", "Europe/Warsaw"},
-      {"Europe/Prague", "Europe/Prague"},
-      {"Europe/Budapest", "Europe/Budapest"},
-      {"Europe/Lisbon", "Europe/Lisbon"},
-      {"Europe/Zurich", "Europe/Zurich"},
-
-      # Asia
-      {"Asia/Tokyo", "Asia/Tokyo (JST)"},
-      {"Asia/Shanghai", "Asia/Shanghai (CST)"},
-      {"Asia/Hong_Kong", "Asia/Hong Kong"},
-      {"Asia/Singapore", "Asia/Singapore"},
-      {"Asia/Seoul", "Asia/Seoul"},
-      {"Asia/Taipei", "Asia/Taipei"},
-      {"Asia/Bangkok", "Asia/Bangkok"},
-      {"Asia/Jakarta", "Asia/Jakarta"},
-      {"Asia/Manila", "Asia/Manila"},
-      {"Asia/Kuala_Lumpur", "Asia/Kuala Lumpur"},
-      {"Asia/Dubai", "Asia/Dubai (GST)"},
-      {"Asia/Jerusalem", "Asia/Jerusalem"},
-      {"Asia/Kolkata", "Asia/Kolkata (IST)"},
-      {"Asia/Mumbai", "Asia/Mumbai"},
-      {"Asia/Delhi", "Asia/Delhi"},
-      {"Asia/Karachi", "Asia/Karachi"},
-      {"Asia/Tehran", "Asia/Tehran"},
-      {"Asia/Baghdad", "Asia/Baghdad"},
-      {"Asia/Riyadh", "Asia/Riyadh"},
-
-      # Australia & Pacific
-      {"Australia/Sydney", "Australia/Sydney (AEDT)"},
-      {"Australia/Melbourne", "Australia/Melbourne"},
-      {"Australia/Brisbane", "Australia/Brisbane"},
-      {"Australia/Perth", "Australia/Perth (AWST)"},
-      {"Australia/Adelaide", "Australia/Adelaide"},
-      {"Australia/Darwin", "Australia/Darwin"},
-      {"Australia/Hobart", "Australia/Hobart"},
-      {"Pacific/Auckland", "Pacific/Auckland (NZDT)"},
-      {"Pacific/Fiji", "Pacific/Fiji"},
-      {"Pacific/Guam", "Pacific/Guam"},
-      {"Pacific/Honolulu", "Pacific/Honolulu"},
-
-      # South America
-      {"America/Sao_Paulo", "America/São Paulo (BRT)"},
-      {"America/Buenos_Aires", "America/Buenos Aires"},
-      {"America/Santiago", "America/Santiago"},
-      {"America/Lima", "America/Lima"},
-      {"America/Bogota", "America/Bogotá"},
-      {"America/Caracas", "America/Caracas"},
-      {"America/La_Paz", "America/La Paz"},
-      {"America/Montevideo", "America/Montevideo"},
-
-      # Central America & Caribbean
-      {"America/Mexico_City", "America/Mexico City"},
-      {"America/Cancun", "America/Cancún"},
-      {"America/Guatemala", "America/Guatemala"},
-      {"America/Costa_Rica", "America/Costa Rica"},
-      {"America/Panama", "America/Panama"},
-      {"America/Havana", "America/Havana"},
-      {"America/Jamaica", "America/Jamaica"},
-
-      # Africa
-      {"Africa/Cairo", "Africa/Cairo (EET)"},
-      {"Africa/Johannesburg", "Africa/Johannesburg"},
-      {"Africa/Lagos", "Africa/Lagos"},
-      {"Africa/Nairobi", "Africa/Nairobi"},
-      {"Africa/Casablanca", "Africa/Casablanca"},
-      {"Africa/Algiers", "Africa/Algiers"},
-      {"Africa/Tunis", "Africa/Tunis"}
-    ]
-  end
-
   # Build current URI to preserve query params from other pages
   defp build_settings_uri(params) do
     # Keep all params as settings page doesn't use any routing params
@@ -473,32 +173,4 @@ defmodule ReactiveProxyWeb.SettingsLive do
       "/settings"
     end
   end
-
-  # Load tenant-specific certificates
-  defp load_tenant_certificates(tenant_id) do
-    query = TenantCertificate
-
-    case Ash.read(query, authorize?: false, tenant: tenant_id) do
-      {:ok, certs} ->
-        certs
-
-      {:error, reason} ->
-        Logger.error("Failed to load tenant certificates: #{inspect(reason)}")
-        []
-    end
-  end
-
-  # Load application CA certificate information
-  defp load_app_ca_info do
-    case CertificateBundleBuilder.get_app_ca_info() do
-      {:ok, info} ->
-        info
-
-      {:error, reason} ->
-        Logger.error("Failed to load app CA info: #{inspect(reason)}")
-        nil
-    end
-  end
-
-  @impl true
 end
