@@ -11,7 +11,7 @@
 - [x] Remove priority for Probe
 - [x] HTTP Method is duplicated in then Probe form
 - [x] Indicate in the tests tables it the last execution failed or succeeded
-- [ ] We need support for sensitive headers in the Tests page when creating mocks and asserts
+- [x] We need support for sensitive headers in the Tests page when creating mocks and asserts
 - [ ] The new Mock button is in the filters section, it should be more visible since filters can be collapsed
 - [ ] Rules filters are not collapsible
 - [ ] Add clean up of old execution results for tests
