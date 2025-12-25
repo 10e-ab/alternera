@@ -426,20 +426,75 @@
                 class="row-details bg-gray-50 dark:bg-gray-800 px-6 py-4 border-t border-gray-300 dark:border-gray-600"
                 style={"display: #{if MapSet.member?(@expanded_rows, test.id), do: "block", else: "none"};"}
               >
-                <!-- Collapse header -->
-                <div class="flex items-center mb-4">
-                  <button
-                    type="button"
-                    class="collapse-btn flex items-center px-3 py-1.5 text-xs text-gray-600 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-600 rounded-md border border-gray-300 dark:border-gray-600 hover:border-gray-400 dark:hover:border-gray-500 transition-all duration-150 mr-3"
-                    title="Collapse details"
-                    aria-label="Collapse row details"
+                <!-- Collapse header with actions -->
+                <div class="flex items-center justify-between mb-4">
+                  <div class="flex items-center">
+                    <button
+                      type="button"
+                      class="collapse-btn flex items-center px-3 py-1.5 text-xs text-gray-600 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-600 rounded-md border border-gray-300 dark:border-gray-600 hover:border-gray-400 dark:hover:border-gray-500 transition-all duration-150 mr-3"
+                      title="Collapse details"
+                      aria-label="Collapse row details"
+                    >
+                      <.icon name="hero-chevron-up" class="w-3.5 h-3.5 mr-1" />
+                      <span class="hidden sm:inline">Collapse</span>
+                    </button>
+                    <h3 class="text-sm font-semibold text-gray-800 dark:text-gray-200">
+                      Test Details
+                    </h3>
+                  </div>
+
+                  <%!-- Actions Menu --%>
+                  <div
+                    class="relative actions-dropdown"
+                    phx-click-away={JS.hide(to: "#actions_menu_#{test.id}")}
                   >
-                    <.icon name="hero-chevron-up" class="w-3.5 h-3.5 mr-1" />
-                    <span class="hidden sm:inline">Collapse</span>
-                  </button>
-                  <h3 class="text-sm font-semibold text-gray-800 dark:text-gray-200">
-                    Test Details
-                  </h3>
+                    <button
+                      type="button"
+                      phx-click={JS.toggle(to: "#actions_menu_#{test.id}")}
+                      class="inline-flex items-center px-3 py-1.5 text-xs font-medium text-gray-700 dark:text-gray-200 bg-white dark:bg-gray-700 border border-gray-300 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-600 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 rounded-md shadow-sm"
+                    >
+                      <.icon name="hero-ellipsis-vertical" class="w-4 h-4" />
+                      <span class="ml-1">Actions</span>
+                    </button>
+
+                    <div
+                      id={"actions_menu_#{test.id}"}
+                      class="hidden absolute right-0 mt-2 w-56 rounded-md shadow-lg bg-white dark:bg-gray-800 ring-1 ring-black ring-opacity-5 divide-y divide-gray-100 dark:divide-gray-700 z-50"
+                    >
+                      <div class="py-1">
+                        <button
+                          type="button"
+                          phx-click="show_add_to_scenario"
+                          phx-target={@myself}
+                          phx-value-test-id={test.id}
+                          class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
+                        >
+                          <.icon
+                            name="hero-plus-circle"
+                            class="w-4 h-4 mr-2 text-purple-600 dark:text-purple-400"
+                          />
+                          <span>Add to Scenario</span>
+                        </button>
+
+                        <%!-- Only show Check Staleness for mock tests --%>
+                        <%= if test.type == :mock do %>
+                          <button
+                            type="button"
+                            phx-click="check_staleness"
+                            phx-target={@myself}
+                            phx-value-test-id={test.id}
+                            class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
+                          >
+                            <.icon
+                              name="hero-arrow-path"
+                              class="w-4 h-4 mr-2 text-blue-600 dark:text-blue-400"
+                            />
+                            <span>Check Staleness</span>
+                          </button>
+                        <% end %>
+                      </div>
+                    </div>
+                  </div>
                 </div>
 
                 <%!-- Test ID --%>
@@ -476,19 +531,6 @@
                       No conditions configured
                     </p>
                   <% end %>
-                </div>
-
-                <%!-- Update Check Button --%>
-                <div class="mb-4">
-                  <button
-                    type="button"
-                    phx-click="check_for_updates"
-                    phx-target={@myself}
-                    phx-value-test-id={test.id}
-                    class="px-3 py-1.5 text-xs bg-blue-600 text-white rounded hover:bg-blue-700"
-                  >
-                    Check for Updates
-                  </button>
                 </div>
 
                 <%!-- Pending Updates --%>
@@ -914,6 +956,152 @@
               class="mt-3 w-full inline-flex justify-center rounded-md border border-gray-300 shadow-sm px-4 py-2 bg-white text-base font-medium text-gray-700 hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 sm:mt-0 sm:w-auto sm:text-sm dark:bg-gray-600 dark:text-gray-200 dark:border-gray-500 dark:hover:bg-gray-500"
             >
               Close
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  <% end %>
+
+  <%!-- Add to Scenario Modal --%>
+  <%= if @show_add_to_scenario_modal && @add_to_scenario_test do %>
+    <div
+      class="fixed inset-0 z-50 overflow-y-auto"
+      aria-labelledby="add-to-scenario-modal-title"
+      role="dialog"
+      aria-modal="true"
+    >
+      <div class="flex min-h-screen items-end justify-center px-4 pt-4 pb-20 text-center sm:block sm:p-0">
+        <div
+          class="fixed inset-0 bg-gray-500 bg-opacity-75 transition-opacity"
+          phx-click="close_add_to_scenario"
+          phx-target={@myself}
+        >
+        </div>
+        <%!-- Spacer for vertical centering --%>
+        <span class="hidden sm:inline-block sm:align-middle sm:h-screen" aria-hidden="true">
+          &#8203;
+        </span>
+        <div class="relative z-10 inline-block align-bottom bg-white dark:bg-gray-800 rounded-lg text-left overflow-hidden shadow-xl transform transition-all sm:my-8 sm:align-middle sm:max-w-lg sm:w-full">
+          <div class="bg-white dark:bg-gray-800 px-4 pt-5 pb-4 sm:p-6 sm:pb-4">
+            <div class="flex items-center justify-between mb-4">
+              <h3
+                class="text-lg font-medium text-gray-900 dark:text-white"
+                id="add-to-scenario-modal-title"
+              >
+                Add to Scenario
+              </h3>
+              <button
+                type="button"
+                phx-click="close_add_to_scenario"
+                phx-target={@myself}
+                class="text-gray-400 hover:text-gray-500"
+              >
+                <.icon name="hero-x-mark" class="h-6 w-6" />
+              </button>
+            </div>
+
+            <div class="mb-4 p-3 bg-gray-50 dark:bg-gray-700 rounded-lg">
+              <p class="text-sm text-gray-600 dark:text-gray-400">Test:</p>
+              <p class="font-medium text-gray-900 dark:text-white">
+                {@add_to_scenario_test.name || "Unnamed Test"}
+              </p>
+              <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                Type: {String.capitalize(to_string(@add_to_scenario_test.type))}
+              </p>
+            </div>
+
+            <%= if length(@available_scenarios) == 0 do %>
+              <div class="text-center py-8">
+                <.icon name="hero-folder-open" class="mx-auto h-12 w-12 text-gray-400" />
+                <h3 class="mt-2 text-sm font-semibold text-gray-900 dark:text-white">
+                  No scenarios found
+                </h3>
+                <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
+                  Create a scenario first to add tests to it.
+                </p>
+              </div>
+            <% else %>
+              <%!-- Search input --%>
+              <div class="mb-3">
+                <div class="relative">
+                  <.icon
+                    name="hero-magnifying-glass"
+                    class="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400"
+                  />
+                  <input
+                    type="text"
+                    name="scenario_search"
+                    value={@scenario_search}
+                    placeholder="Search scenarios..."
+                    phx-keyup="search_scenarios"
+                    phx-target={@myself}
+                    phx-debounce="100"
+                    class="w-full pl-9 pr-3 py-2 text-sm border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-white placeholder-gray-400 focus:ring-2 focus:ring-purple-500 focus:border-purple-500"
+                  />
+                </div>
+              </div>
+
+              <% filtered_scenarios = filter_scenarios(@available_scenarios, @scenario_search) %>
+
+              <%= if length(filtered_scenarios) == 0 do %>
+                <div class="text-center py-4">
+                  <p class="text-sm text-gray-500 dark:text-gray-400">
+                    No scenarios match "{@scenario_search}"
+                  </p>
+                </div>
+              <% else %>
+                <div class="space-y-2 max-h-64 overflow-y-auto">
+                  <p class="text-sm text-gray-600 dark:text-gray-400 mb-2">
+                    Select a scenario ({length(filtered_scenarios)} found):
+                  </p>
+                  <%= for scenario <- filtered_scenarios do %>
+                    <% step_type = default_step_type_for_test(@add_to_scenario_test.type) %>
+                    <button
+                      type="button"
+                      phx-click="add_test_to_scenario"
+                      phx-target={@myself}
+                      phx-value-scenario-id={scenario.id}
+                      phx-value-step-type={step_type}
+                      class="w-full flex items-center justify-between p-3 rounded-lg border border-gray-200 dark:border-gray-600 hover:border-purple-500 dark:hover:border-purple-400 hover:bg-purple-50 dark:hover:bg-purple-900/20 transition-colors text-left"
+                    >
+                      <div>
+                        <p class="font-medium text-gray-900 dark:text-white">{scenario.name}</p>
+                        <p class="text-xs text-gray-500 dark:text-gray-400">
+                          {scenario.step_count} step(s)
+                          <%= if !scenario.enabled do %>
+                            <span class="ml-2 text-yellow-600 dark:text-yellow-400">
+                              (disabled)
+                            </span>
+                          <% end %>
+                        </p>
+                      </div>
+                      <div class="flex items-center gap-2">
+                        <span class={[
+                          "text-xs px-2 py-1 rounded",
+                          step_type_badge_class(step_type)
+                        ]}>
+                          {format_step_type(step_type)}
+                        </span>
+                        <.icon
+                          name="hero-chevron-right"
+                          class="w-4 h-4 text-gray-400 dark:text-gray-500"
+                        />
+                      </div>
+                    </button>
+                  <% end %>
+                </div>
+              <% end %>
+            <% end %>
+          </div>
+          <div class="bg-gray-50 dark:bg-gray-700 px-4 py-3 sm:px-6">
+            <button
+              type="button"
+              phx-click="close_add_to_scenario"
+              phx-target={@myself}
+              class="w-full inline-flex justify-center rounded-md border border-gray-300 shadow-sm px-4 py-2 bg-white text-base font-medium text-gray-700 hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-purple-500 sm:w-auto sm:text-sm dark:bg-gray-600 dark:text-gray-200 dark:border-gray-500 dark:hover:bg-gray-500"
+            >
+              Cancel
             </button>
           </div>
         </div>

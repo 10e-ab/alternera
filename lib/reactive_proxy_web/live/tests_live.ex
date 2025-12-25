@@ -10,7 +10,6 @@ defmodule ReactiveProxyWeb.TestsLive do
   alias ReactiveProxy.Testing.ProbeExecutor
   alias ReactiveProxy.Testing.Test
   alias ReactiveProxy.Testing.TestExecution
-  alias ReactiveProxy.Workers.TestStalenessChecker
   alias ReactiveProxyWeb.{JsonFormatter, XmlFormatter}
   alias ReactiveProxyWeb.Tests.ScenariosTab
   alias ReactiveProxyWeb.Tests.TestsListTab
@@ -499,40 +498,7 @@ defmodule ReactiveProxyWeb.TestsLive do
     {:noreply, socket}
   end
 
-  def handle_event("check_for_updates", %{"test-id" => test_id}, socket) do
-    tenant_id = socket.assigns.tenant_id
-    _current_user = socket.assigns.current_user
-    liveview_pid = self()
-
-    socket = notify_info(socket, "Checking for updates...")
-
-    # Run staleness check in a Task to avoid blocking the LiveView
-    Task.start(fn ->
-      # Simulate the worker job
-      fake_job = %Oban.Job{
-        args: %{"tenant_id" => tenant_id, "test_id" => test_id},
-        worker: "ReactiveProxy.Workers.TestStalenessChecker"
-      }
-
-      # Run the worker's perform function
-      case TestStalenessChecker.perform(fake_job) do
-        {:ok, result} ->
-          Logger.info("[Tests] Staleness check completed: #{inspect(result)}")
-          # Send message back to LiveView to update the UI
-          send(liveview_pid, {:staleness_check_complete, test_id, result})
-
-        {:error, error} ->
-          Logger.error("[Tests] Staleness check failed: #{inspect(error)}")
-
-          send(
-            liveview_pid,
-            {:staleness_check_complete, test_id, %{error: true, message: inspect(error)}}
-          )
-      end
-    end)
-
-    {:noreply, socket}
-  end
+  # Note: "check_for_updates" event removed - now handled by TestsListTab component's "check_staleness" event
 
   def handle_event("view_diff", %{"candidate-id" => candidate_id, "test-id" => test_id}, socket) do
     current_user = socket.assigns.current_user
@@ -1433,13 +1399,17 @@ defmodule ReactiveProxyWeb.TestsLive do
     {:noreply, socket}
   end
 
+  # PubSub handler for staleness check from TestStalenessChecker worker
+  # Note: This handles background/automated staleness checks and real-time updates from other sources.
+  # User-initiated staleness checks go through {:tests_list_staleness_check_complete, ...} which shows notifications.
   def handle_info({:staleness_check_complete, test_id, result}, socket) do
     current_user = socket.assigns.current_user
     tenant_id = socket.assigns.tenant_id
 
-    Logger.info("[Tests] Staleness check complete for test #{test_id}: #{inspect(result)}")
+    Logger.info("[Tests] PubSub staleness check complete for test #{test_id}: #{inspect(result)}")
 
     # Reload the test with update_candidates to get the latest state
+    # No notifications here - this is for background updates
     socket =
       case Test
            |> Ash.Query.filter(id == ^test_id)
@@ -1464,36 +1434,15 @@ defmodule ReactiveProxyWeb.TestsLive do
            |> Ash.read_one(actor: current_user, tenant: tenant_id) do
         {:ok, test} when not is_nil(test) ->
           # Update the stream with fresh test data
-          socket = stream_insert(socket, :tests, test)
-
-          # Notify user based on results
-          socket =
-            cond do
-              not result.test_found ->
-                notify_error(socket, "Test not found or not eligible for staleness check")
-
-              Map.get(result, :error, false) ->
-                notify_error(socket, "An error occurred while checking for updates")
-
-              result.candidates_created > 0 ->
-                notify_success(
-                  socket,
-                  "Found #{result.candidates_created} update(s) for this test"
-                )
-
-              true ->
-                notify_info(socket, "No updates found - your test is up to date")
-            end
-
-          socket
+          stream_insert(socket, :tests, test)
 
         {:ok, nil} ->
           Logger.warning("[Tests] Test #{test_id} not found when reloading after staleness check")
-          notify_error(socket, "Test not found")
+          socket
 
         {:error, error} ->
           Logger.error("[Tests] Failed to reload test #{test_id}: #{inspect(error)}")
-          notify_error(socket, "Failed to reload test data")
+          socket
       end
 
     {:noreply, socket}
@@ -1663,19 +1612,29 @@ defmodule ReactiveProxyWeb.TestsLive do
 
   # Handle TestsListTab staleness check completion
   def handle_info({:tests_list_staleness_check_complete, component_id, test_id, result}, socket) do
+    # Just forward to component - the old {:staleness_check_complete, ...} handler
+    # will also be triggered and handles the notification
     send_update(TestsListTab,
       id: component_id,
       staleness_check_complete: %{test_id: test_id, result: result}
     )
 
-    message =
+    # Notify based on result
+    socket =
       cond do
-        result[:error] -> "Check failed: #{result[:message]}"
-        result[:updates_found] > 0 -> "Found #{result[:updates_found]} update(s)"
-        true -> "No updates found"
+        not Map.get(result, :test_found, true) ->
+          notify_error(socket, "Test not found or not a mock type")
+
+        Map.get(result, :error, false) ->
+          notify_error(socket, "An error occurred while checking for updates")
+
+        Map.get(result, :candidates_created, 0) > 0 ->
+          notify_success(socket, "Found #{result.candidates_created} update(s) for this test")
+
+        true ->
+          notify_info(socket, "No updates found - your test is up to date")
       end
 
-    socket = notify_info(socket, message)
     {:noreply, socket}
   end
 

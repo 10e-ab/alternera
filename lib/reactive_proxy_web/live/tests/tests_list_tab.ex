@@ -8,6 +8,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   require Logger
   require Ash.Query
   alias ReactiveProxy.Testing.ProbeExecutor
+  alias ReactiveProxy.Testing.Scenario
   alias ReactiveProxy.Testing.Test
   alias ReactiveProxy.Testing.TestExecution
   alias ReactiveProxy.Workers.TestStalenessChecker
@@ -40,29 +41,64 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
      |> assign(:sort_direction, :asc)
      |> assign(:selected_execution, nil)
      |> assign(:running_probes, MapSet.new())
+     |> assign(:show_add_to_scenario_modal, false)
+     |> assign(:add_to_scenario_test, nil)
+     |> assign(:available_scenarios, [])
+     |> assign(:scenario_search, "")
      |> stream(:tests, [], reset: true)}
   end
 
   @impl true
   def update(assigns, socket) do
+    # Handle staleness check completion from send_update
     socket =
-      socket
-      |> assign(:tenant_id, assigns.tenant_id)
-      |> assign(:current_user, assigns.current_user)
-      |> assign(:timezone, assigns[:timezone] || "UTC")
-      |> assign(:test_type, assigns[:test_type] || :mock)
-      |> assign(:url_params, assigns[:url_params] || %{})
+      if Map.has_key?(assigns, :staleness_check_complete) do
+        handle_staleness_check_complete(socket, assigns.staleness_check_complete)
+      else
+        socket
+      end
+
+    # Handle probe completion from send_update
+    socket =
+      if Map.has_key?(assigns, :probe_complete) do
+        handle_probe_complete(socket, assigns.probe_complete)
+      else
+        socket
+      end
+
+    # Handle probe error from send_update
+    socket =
+      if Map.has_key?(assigns, :probe_error) do
+        handle_probe_error(socket, assigns.probe_error)
+      else
+        socket
+      end
+
+    # Only update core assigns if they are provided (not a partial update)
+    socket =
+      if Map.has_key?(assigns, :tenant_id) do
+        socket
+        |> assign(:id, assigns[:id])
+        |> assign(:tenant_id, assigns.tenant_id)
+        |> assign(:current_user, assigns.current_user)
+        |> assign(:timezone, assigns[:timezone] || "UTC")
+        |> assign(:test_type, assigns[:test_type] || :mock)
+        |> assign(:url_params, assigns[:url_params] || %{})
+      else
+        socket
+      end
 
     # Initialize on first update
     socket =
-      if not socket.assigns.initialized do
+      if not socket.assigns.initialized and Map.has_key?(assigns, :tenant_id) do
         socket
         |> assign(:initialized, true)
         |> load_filters_from_url(assigns[:url_params] || %{})
         |> load_tests()
       else
         # Check if test_type changed
-        if socket.assigns[:test_type] != assigns[:test_type] do
+        if Map.has_key?(assigns, :test_type) and
+             socket.assigns[:test_type] != assigns[:test_type] do
           socket
           |> assign(:test_type, assigns[:test_type])
           |> assign(:current_page, 1)
@@ -73,6 +109,27 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
       end
 
     {:ok, socket}
+  end
+
+  defp handle_staleness_check_complete(socket, %{test_id: test_id, result: _result}) do
+    # Just refresh the test data - parent LiveView handles the notification
+    force_restream_test(socket, test_id)
+  end
+
+  defp handle_probe_complete(socket, %{test_id: test_id, execution: _execution}) do
+    # Parent LiveView handles the notification
+    running_probes = MapSet.delete(socket.assigns.running_probes, test_id)
+
+    socket
+    |> assign(:running_probes, running_probes)
+    |> load_test_executions(test_id)
+    |> force_restream_test(test_id)
+  end
+
+  defp handle_probe_error(socket, %{test_id: test_id, error: _error}) do
+    # Parent LiveView handles the notification
+    running_probes = MapSet.delete(socket.assigns.running_probes, test_id)
+    assign(socket, :running_probes, running_probes)
   end
 
   defp load_filters_from_url(socket, params) do
@@ -358,12 +415,10 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     {:noreply, assign(socket, :selected_execution, nil)}
   end
 
-  def handle_event("check_for_updates", %{"test-id" => test_id}, socket) do
+  def handle_event("check_staleness", %{"test-id" => test_id}, socket) do
     tenant_id = socket.assigns.tenant_id
     liveview_pid = self()
     component_id = socket.assigns.id
-
-    send(self(), {:tests_list_tab_notify, :info, "Checking for updates..."})
 
     Task.start(fn ->
       fake_job = %Oban.Job{
@@ -872,6 +927,115 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     {:noreply, socket}
   end
 
+  def handle_event("show_add_to_scenario", %{"test-id" => test_id}, socket) do
+    current_user = socket.assigns.current_user
+    tenant_id = socket.assigns.tenant_id
+
+    try do
+      test = Ash.get!(Test, test_id, actor: current_user, tenant: tenant_id)
+      scenarios = load_available_scenarios(socket)
+
+      socket =
+        socket
+        |> assign(:show_add_to_scenario_modal, true)
+        |> assign(:add_to_scenario_test, test)
+        |> assign(:available_scenarios, scenarios)
+        |> assign(:scenario_search, "")
+
+      {:noreply, socket}
+    rescue
+      Ash.Error.Query.NotFound ->
+        Logger.error("Test not found with ID: #{test_id}")
+        send(self(), {:tests_list_tab_notify, :error, "Test not found"})
+        {:noreply, socket}
+
+      e ->
+        Logger.error("Exception in show_add_to_scenario: #{inspect(e)}")
+        send(self(), {:tests_list_tab_notify, :error, "Failed to load scenarios"})
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("close_add_to_scenario", _params, socket) do
+    socket =
+      socket
+      |> assign(:show_add_to_scenario_modal, false)
+      |> assign(:add_to_scenario_test, nil)
+      |> assign(:available_scenarios, [])
+      |> assign(:scenario_search, "")
+
+    {:noreply, socket}
+  end
+
+  def handle_event("search_scenarios", %{"scenario_search" => search}, socket) do
+    {:noreply, assign(socket, :scenario_search, search)}
+  end
+
+  def handle_event(
+        "add_test_to_scenario",
+        %{"scenario-id" => scenario_id, "step-type" => step_type},
+        socket
+      ) do
+    current_user = socket.assigns.current_user
+    tenant_id = socket.assigns.tenant_id
+    test = socket.assigns.add_to_scenario_test
+
+    try do
+      scenario = Ash.get!(Scenario, scenario_id, actor: current_user, tenant: tenant_id)
+
+      # Get existing steps or empty list
+      existing_steps = scenario.steps || []
+
+      # Create new step at the end
+      new_order = length(existing_steps) + 1
+
+      new_step = %{
+        "order" => new_order,
+        "step_type" => step_type,
+        "test_id" => test.id,
+        "name" => test.name || "",
+        "continue_on_failure" => false,
+        "config" => %{}
+      }
+
+      updated_steps = existing_steps ++ [new_step]
+
+      case Ash.update(scenario, %{steps: updated_steps},
+             actor: current_user,
+             tenant: tenant_id
+           ) do
+        {:ok, _updated_scenario} ->
+          socket =
+            socket
+            |> assign(:show_add_to_scenario_modal, false)
+            |> assign(:add_to_scenario_test, nil)
+            |> assign(:available_scenarios, [])
+
+          send(
+            self(),
+            {:tests_list_tab_notify, :success, "Test added to scenario \"#{scenario.name}\""}
+          )
+
+          {:noreply, socket}
+
+        {:error, error} ->
+          Logger.error("Failed to add test to scenario: #{inspect(error)}")
+          send(self(), {:tests_list_tab_notify, :error, "Failed to add test to scenario"})
+          {:noreply, socket}
+      end
+    rescue
+      Ash.Error.Query.NotFound ->
+        Logger.error("Scenario not found with ID: #{scenario_id}")
+        send(self(), {:tests_list_tab_notify, :error, "Scenario not found"})
+        {:noreply, socket}
+
+      e ->
+        Logger.error("Exception in add_test_to_scenario: #{inspect(e)}")
+        send(self(), {:tests_list_tab_notify, :error, "Failed to add test to scenario"})
+        {:noreply, socket}
+    end
+  end
+
   def handle_event("stop_propagation", _params, socket) do
     {:noreply, socket}
   end
@@ -1202,6 +1366,29 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   defp parse_sort_direction("desc"), do: :desc
   defp parse_sort_direction(_), do: :asc
 
+  defp load_available_scenarios(socket) do
+    tenant_id = socket.assigns.tenant_id
+    current_user = socket.assigns.current_user
+
+    try do
+      Scenario
+      |> Ash.Query.sort(name: :asc)
+      |> Ash.read!(actor: current_user, tenant: tenant_id, authorize?: false)
+      |> Enum.map(fn scenario ->
+        %{
+          id: scenario.id,
+          name: scenario.name,
+          enabled: scenario.enabled,
+          step_count: length(scenario.steps || [])
+        }
+      end)
+    rescue
+      e ->
+        Logger.error("Failed to load scenarios: #{inspect(e)}")
+        []
+    end
+  end
+
   # Helper functions for templates
 
   def format_condition(condition) when is_map(condition) do
@@ -1339,4 +1526,51 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   defp line_class(:added), do: "text-green-400"
   defp line_class(:removed), do: "text-red-400"
   defp line_class(_), do: "text-gray-400"
+
+  # Helper functions for "Add to Scenario" feature
+
+  def filter_scenarios(scenarios, ""), do: scenarios
+  def filter_scenarios(scenarios, nil), do: scenarios
+
+  def filter_scenarios(scenarios, search) do
+    search_lower = String.downcase(search)
+
+    Enum.filter(scenarios, fn scenario ->
+      String.contains?(String.downcase(scenario.name || ""), search_lower)
+    end)
+  end
+
+  def default_step_type_for_test(:mock), do: "enable_mock"
+  def default_step_type_for_test(:spy), do: "verify_spy"
+  def default_step_type_for_test(:probe), do: "run_request"
+  def default_step_type_for_test(_), do: "enable_mock"
+
+  def format_step_type("enable_mock"), do: "Enable Mock"
+  def format_step_type("disable_mock"), do: "Disable Mock"
+  def format_step_type("run_request"), do: "Run Request"
+  def format_step_type("verify_mock"), do: "Verify Mock"
+  def format_step_type("verify_spy"), do: "Verify Spy"
+  def format_step_type("wait_ms"), do: "Wait"
+  def format_step_type(type), do: type
+
+  def step_type_badge_class("enable_mock"),
+    do: "bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-400"
+
+  def step_type_badge_class("disable_mock"),
+    do: "bg-yellow-100 text-yellow-800 dark:bg-yellow-900/30 dark:text-yellow-400"
+
+  def step_type_badge_class("run_request"),
+    do: "bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-400"
+
+  def step_type_badge_class("verify_mock"),
+    do: "bg-purple-100 text-purple-800 dark:bg-purple-900/30 dark:text-purple-400"
+
+  def step_type_badge_class("verify_spy"),
+    do: "bg-cyan-100 text-cyan-800 dark:bg-cyan-900/30 dark:text-cyan-400"
+
+  def step_type_badge_class("wait_ms"),
+    do: "bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-400"
+
+  def step_type_badge_class(_),
+    do: "bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-400"
 end

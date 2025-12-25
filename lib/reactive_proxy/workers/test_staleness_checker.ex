@@ -152,8 +152,8 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
     # Load the specific test using Ash.get (more reliable than query filters)
     case Ash.get(Test, test_id, tenant: tenant_id, authorize?: false) do
       {:ok, test} ->
-        # Check if test is eligible (enabled and type is :mock)
-        if test.enabled and test.type == :mock do
+        # Check if test is a mock (staleness check only applies to mocks)
+        if test.type == :mock do
           # Check this specific test for staleness
           result = check_test_for_staleness(test, tenant_id)
 
@@ -165,10 +165,7 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
               %{candidates_created: 0, test_found: true, error: true}
           end
         else
-          Logger.warning(
-            "Test #{test_id} not eligible for staleness check (enabled: #{test.enabled}, type: #{test.type})"
-          )
-
+          Logger.warning("Test #{test_id} not eligible for staleness check (type: #{test.type})")
           %{candidates_created: 0, test_found: false}
         end
 
