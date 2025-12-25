@@ -779,8 +779,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
   # SSL verification handlers moved to RecordedTab (skip_ssl_verification_host/domain)
   # record_passthrough_host and record_passthrough_domain moved to PassthroughTab
-  # download_body, create_mock, create_assertion, create_probe, show_raw_body,
-  # collapse_nested_json, expand_nested_json, prettify_body moved to RecordedTab
+  # create_mock/assertion/probe events go directly to RecordedTab via target={@myself}
 
   # Handle both param formats (hyphen and underscore) for compatibility
   def handle_event("view_ws_messages", params, socket) do
@@ -965,7 +964,11 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   defp maybe_handle_pause_changed(socket, false, _new_paused), do: socket
 
   defp maybe_handle_pause_changed(socket, true, new_paused) do
-    active_streams = SubscriptionHelpers.streams_for_tab(socket.assigns.active_tab, socket.assigns.current_tenant.id)
+    active_streams =
+      SubscriptionHelpers.streams_for_tab(
+        socket.assigns.active_tab,
+        socket.assigns.current_tenant.id
+      )
 
     Enum.each(active_streams, fn stream_type ->
       ReactiveProxy.StreamBuffer.update_pause_state(self(), stream_type, new_paused)
@@ -1042,7 +1045,10 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
   defp apply_tab_change(socket, true, new_tab, url_params) do
     current_uri = build_current_uri(url_params)
-    active_streams = SubscriptionHelpers.streams_for_tab(new_tab, socket.assigns.current_tenant.id)
+
+    active_streams =
+      SubscriptionHelpers.streams_for_tab(new_tab, socket.assigns.current_tenant.id)
+
     ReactiveProxy.StreamBuffer.update_active_streams(self(), active_streams)
 
     socket

@@ -88,7 +88,13 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
 
   def update(%{expand_row: row_id}, socket) do
     expanded_rows = MapSet.put(socket.assigns.expanded_rows, row_id)
-    {:ok, assign(socket, :expanded_rows, expanded_rows)}
+
+    socket =
+      socket
+      |> assign(:expanded_rows, expanded_rows)
+      |> maybe_fetch_row_details(row_id)
+
+    {:ok, socket}
   end
 
   def update(%{collapse_row: row_id}, socket) do
@@ -1947,5 +1953,55 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
     socket
     |> notify_info(message)
     |> push_event("notification", %{type: "info", message: message})
+  end
+
+  # Fetch full details for an exchange when expanding a row
+  # This loads headers, body, and other fields that are not loaded in the initial query
+  defp maybe_fetch_row_details(socket, exchange_id) do
+    current_user = socket.assigns[:current_user]
+    tenant_id = socket.assigns[:tenant_id]
+
+    # Fetch full details for the exchange with tenant context
+    case Ash.get(HttpExchange, exchange_id, actor: current_user, tenant: tenant_id) do
+      {:ok, exchange} ->
+        # Load proxy_user and all body fields explicitly
+        case Ash.load(
+               exchange,
+               [
+                 :proxy_user,
+                 :request_text_body,
+                 :request_binary_body,
+                 :response_text_body,
+                 :response_binary_body,
+                 :request_headers,
+                 :response_headers,
+                 :query_params
+               ],
+               actor: current_user,
+               tenant: tenant_id
+             ) do
+          {:ok, loaded_exchange} ->
+            # Pass the exchange directly, just add expanded state and proxy_user_name
+            detailed_exchange =
+              loaded_exchange
+              |> Map.put(:expanded, true)
+              |> Map.put(:proxy_user_name, get_proxy_user_name(loaded_exchange))
+
+            # Update the stream item with the detailed data
+            stream_insert(socket, :http_exchanges, detailed_exchange)
+
+          {:error, error} ->
+            Logger.warning(
+              "[RecordedTab] Failed to load exchange details for #{exchange_id}: #{inspect(error)}"
+            )
+
+            socket
+        end
+
+      {:error, error} ->
+        Logger.warning("[RecordedTab] Failed to fetch exchange #{exchange_id}: #{inspect(error)}")
+
+        socket
+    end
   end
 end

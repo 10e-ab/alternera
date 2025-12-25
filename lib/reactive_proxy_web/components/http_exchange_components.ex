@@ -161,6 +161,10 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   attr :recording_mode, :atom, default: :record_all
   attr :id_prefix, :string, default: "actions"
 
+  attr :target, :any,
+    default: nil,
+    doc: "Target for phx-click events (e.g., @myself for LiveComponent)"
+
   def actions_dropdown(assigns) do
     ~H"""
     <div
@@ -188,7 +192,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
             :if={Map.get(@exchange, :status_code)}
             type="button"
             phx-click={
-              JS.push("create_mock", value: %{request_id: @exchange.id})
+              push_event_with_target("create_mock", %{request_id: @exchange.id}, @target)
               |> JS.hide(to: "#actions_menu_#{@id_prefix}_#{@exchange.id}")
             }
             class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
@@ -201,7 +205,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
             :if={Map.get(@exchange, :status_code)}
             type="button"
             phx-click={
-              JS.push("create_assertion", value: %{request_id: @exchange.id})
+              push_event_with_target("create_assertion", %{request_id: @exchange.id}, @target)
               |> JS.hide(to: "#actions_menu_#{@id_prefix}_#{@exchange.id}")
             }
             class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
@@ -217,7 +221,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
             :if={Map.get(@exchange, :status_code)}
             type="button"
             phx-click={
-              JS.push("create_probe", value: %{request_id: @exchange.id})
+              push_event_with_target("create_probe", %{request_id: @exchange.id}, @target)
               |> JS.hide(to: "#actions_menu_#{@id_prefix}_#{@exchange.id}")
             }
             class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
@@ -231,7 +235,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           <button
             type="button"
             phx-click={
-              JS.push("add_host_to_ignore", value: %{url: @exchange.url})
+              push_event_with_target("add_host_to_ignore", %{url: @exchange.url}, @target)
               |> JS.hide(to: "#actions_menu_#{@id_prefix}_#{@exchange.id}")
             }
             class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
@@ -244,7 +248,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           <button
             type="button"
             phx-click={
-              JS.push("ignore_domain", value: %{url: @exchange.url})
+              push_event_with_target("ignore_domain", %{url: @exchange.url}, @target)
               |> JS.hide(to: "#actions_menu_#{@id_prefix}_#{@exchange.id}")
             }
             class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
@@ -259,7 +263,11 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           <button
             type="button"
             phx-click={
-              JS.push("extract_cert_from_exchange", value: %{exchange_id: @exchange.id})
+              push_event_with_target(
+                "extract_cert_from_exchange",
+                %{exchange_id: @exchange.id},
+                @target
+              )
               |> JS.hide(to: "#actions_menu_#{@id_prefix}_#{@exchange.id}")
             }
             class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
@@ -271,7 +279,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           <button
             type="button"
             phx-click={
-              JS.push("skip_ssl_verification_host", value: %{url: @exchange.url})
+              push_event_with_target("skip_ssl_verification_host", %{url: @exchange.url}, @target)
               |> JS.hide(to: "#actions_menu_#{@id_prefix}_#{@exchange.id}")
             }
             class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
@@ -287,7 +295,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           <button
             type="button"
             phx-click={
-              JS.push("skip_ssl_verification_domain", value: %{url: @exchange.url})
+              push_event_with_target("skip_ssl_verification_domain", %{url: @exchange.url}, @target)
               |> JS.hide(to: "#actions_menu_#{@id_prefix}_#{@exchange.id}")
             }
             class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
@@ -300,6 +308,15 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
       </div>
     </div>
     """
+  end
+
+  # Helper to build JS.push with optional target
+  defp push_event_with_target(event, value, nil) do
+    JS.push(event, value: value)
+  end
+
+  defp push_event_with_target(event, value, target) do
+    JS.push(event, value: value, target: target)
   end
 
   @doc """
@@ -329,6 +346,10 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   attr :sort_field, :atom, default: :requested_at
   attr :sort_direction, :atom, default: :desc
   attr :sort_event, :string, default: nil
+
+  attr :target, :any,
+    default: nil,
+    doc: "Target for action events (e.g., @myself for LiveComponent)"
 
   def http_exchange_table(assigns) do
     ~H"""
@@ -549,6 +570,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                     mask_query_params={@mask_query_params}
                     tenant_id={@tenant_id}
                     return_to={@return_to}
+                    target={@target}
                   />
                 </div>
               </td>
@@ -578,6 +600,10 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   attr :tenant_id, :string, default: nil
   attr :return_to, :string, default: nil
   attr :show_filter_buttons, :boolean, default: true
+
+  attr :target, :any,
+    default: nil,
+    doc: "Target for action events (e.g., @myself for LiveComponent)"
 
   def http_exchange_details(assigns) do
     # Normalize the exchange data structure
@@ -620,6 +646,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                 show_ssl_skip_buttons={@show_ssl_skip_buttons}
                 recording_mode={@recording_mode}
                 id_prefix="detail"
+                target={@target}
               />
             </div>
           </div>
@@ -1760,22 +1787,41 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
     end
   end
 
-  defp mask_sensitive_data_with_list(data, true, mask_list, :headers) when is_map(data) do
-    # When masking is enabled for headers, use DataMasker with the provided list
-    DataMasker.mask_headers_with_list(data, mask_list)
-  end
+  defp mask_sensitive_data_with_list(data, masking_enabled, mask_list, _type) when is_map(data) do
+    # Always mask sensitive keys (secret, password, token, etc.) regardless of masking settings
+    # Additionally mask configured keys when masking is enabled
+    mask_value = DataMasker.mask_value()
 
-  defp mask_sensitive_data_with_list(data, true, mask_list, :query_params) when is_map(data) do
-    # When masking is enabled for query params, use DataMasker with the provided list
-    DataMasker.mask_query_params_with_list(data, mask_list)
-  end
+    Enum.reduce(data, %{}, fn {key, value}, acc ->
+      key_str = to_string(key)
 
-  defp mask_sensitive_data_with_list(data, false, _mask_list, _type) when is_map(data) do
-    # When masking is disabled, return data as-is
-    data
+      masked_value =
+        cond do
+          # Always mask sensitive patterns (secret, password, token, auth, etc.)
+          DataMasker.sensitive_key?(key_str) ->
+            mask_value
+
+          # When masking enabled, also mask configured keys
+          masking_enabled and key_in_mask_list?(key_str, mask_list) ->
+            mask_value
+
+          true ->
+            value
+        end
+
+      Map.put(acc, key, masked_value)
+    end)
   end
 
   defp mask_sensitive_data_with_list(data, _, _, _), do: data
+
+  defp key_in_mask_list?(key, mask_list) when is_list(mask_list) do
+    normalized_key = String.downcase(key)
+    normalized_list = Enum.map(mask_list, &String.downcase/1)
+    normalized_key in normalized_list
+  end
+
+  defp key_in_mask_list?(_, _), do: false
 
   defp masked_value?(value) do
     value == DataMasker.mask_value()
