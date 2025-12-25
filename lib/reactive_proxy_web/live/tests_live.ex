@@ -12,6 +12,8 @@ defmodule ReactiveProxyWeb.TestsLive do
   alias ReactiveProxy.Testing.TestExecution
   alias ReactiveProxy.Workers.TestStalenessChecker
   alias ReactiveProxyWeb.{JsonFormatter, XmlFormatter}
+  alias ReactiveProxyWeb.Tests.ScenariosTab
+  alias ReactiveProxyWeb.Tests.TestsListTab
 
   @page_size 20
   @tabs [
@@ -109,6 +111,14 @@ defmodule ReactiveProxyWeb.TestsLive do
     # Build current_uri from params for navbar link preservation
     current_uri = build_current_uri(url_params)
 
+    # Determine scenarios-specific action from query params
+    scenarios_action =
+      case params["action"] do
+        "new" -> :new
+        "edit" -> :edit
+        _ -> :index
+      end
+
     # Store the URL params so we can use them for navigation links
     socket =
       socket
@@ -119,7 +129,11 @@ defmodule ReactiveProxyWeb.TestsLive do
       |> assign(:filter_form, to_form(filters))
       |> assign(:active_filter_count, active_filter_count)
       |> assign(:filters_collapsed, filters_collapsed)
-      |> load_tests()
+      |> assign(:scenarios_action, scenarios_action)
+      |> then(fn socket ->
+        # Only load tests for non-scenarios tabs
+        if active_tab == "scenarios", do: socket, else: load_tests(socket)
+      end)
 
     {:noreply, apply_action(socket, socket.assigns.live_action, params)}
   end
@@ -236,11 +250,31 @@ defmodule ReactiveProxyWeb.TestsLive do
         base_test
       end
 
+    # Build return path from params (excluding "type" which is specific to :new)
+    return_to =
+      case Map.get(params, "return_to") do
+        nil ->
+          # Build return path from current params
+          filter_params = Map.delete(params, "type")
+
+          if map_size(filter_params) > 0 do
+            "/tests?" <> URI.encode_query(filter_params)
+          else
+            nil
+          end
+
+        return_to when is_binary(return_to) ->
+          return_to
+
+        _ ->
+          nil
+      end
+
     socket
     |> assign(:page_title, "New #{type_label}")
     |> assign(:selected_test, selected_test)
     |> assign(:show_editor, true)
-    |> assign(:return_to, nil)
+    |> assign(:return_to, return_to)
   end
 
   defp apply_action(socket, :index, _params) do
@@ -307,11 +341,6 @@ defmodule ReactiveProxyWeb.TestsLive do
     # Build new URL and push patch
     current_uri = build_current_uri(url_params)
     {:noreply, push_patch(socket, to: current_uri, replace: true)}
-  end
-
-  def handle_event("select_tab", %{"tab" => "scenarios"}, socket) do
-    # Redirect to scenarios page
-    {:noreply, push_navigate(socket, to: ~p"/scenarios")}
   end
 
   def handle_event("select_tab", %{"tab" => tab_id}, socket) do
@@ -1525,6 +1554,128 @@ defmodule ReactiveProxyWeb.TestsLive do
           socket
       end
 
+    {:noreply, socket}
+  end
+
+  # Handle ScenariosTab notifications
+  def handle_info({:scenarios_tab_notify, level, message}, socket) do
+    socket =
+      case level do
+        :success -> notify_success(socket, message)
+        :error -> notify_error(socket, message)
+        :info -> notify_info(socket, message)
+        :warning -> notify_warning(socket, message)
+        _ -> notify_info(socket, message)
+      end
+
+    {:noreply, socket}
+  end
+
+  # Handle ScenariosTab navigation
+  def handle_info({:scenarios_tab_navigate, :index}, socket) do
+    # Navigate to scenarios tab without edit params
+    path = build_tests_url(socket.assigns.url_params, "scenarios", socket.assigns.filters)
+    {:noreply, push_patch(socket, to: path)}
+  end
+
+  def handle_info({:scenarios_tab_navigate, :new}, socket) do
+    # Navigate to new scenario
+    {:noreply, push_patch(socket, to: ~p"/tests?tests_tab=scenarios&action=new")}
+  end
+
+  def handle_info({:scenarios_tab_navigate, {:edit, scenario_id}}, socket) do
+    # Navigate to edit scenario using query params
+    {:noreply,
+     push_patch(socket, to: "/tests?tests_tab=scenarios&action=edit&scenario_id=#{scenario_id}")}
+  end
+
+  # Handle TestsListTab notifications
+  def handle_info({:tests_list_tab_notify, level, message}, socket) do
+    socket =
+      case level do
+        :success -> notify_success(socket, message)
+        :error -> notify_error(socket, message)
+        :info -> notify_info(socket, message)
+        :warning -> notify_warning(socket, message)
+        _ -> notify_info(socket, message)
+      end
+
+    {:noreply, socket}
+  end
+
+  # Handle TestsListTab navigation
+  def handle_info({:tests_list_tab_navigate, :new, test_type}, socket) do
+    url_params = socket.assigns.url_params || %{}
+    # Include current params (tab, filters) so we can return to the same state
+    params = Map.put(url_params, "type", to_string(test_type))
+    {:noreply, push_navigate(socket, to: ~p"/tests/new?#{params}")}
+  end
+
+  def handle_info({:tests_list_tab_navigate, {:edit, test_id}}, socket) do
+    url_params = socket.assigns.url_params || %{}
+
+    {:noreply,
+     push_navigate(socket, to: ~p"/tests/#{test_id}/edit?#{Map.delete(url_params, "id")}")}
+  end
+
+  # Handle TestsListTab filter changes
+  def handle_info({:tests_list_tab_filters_changed, filters}, socket) do
+    path = build_tests_url(socket.assigns.url_params, socket.assigns.active_tab, filters)
+    {:noreply, push_patch(socket, to: path, replace: true)}
+  end
+
+  # Handle TestsListTab filters collapsed state
+  def handle_info({:tests_list_tab_filters_collapsed, collapsed}, socket) do
+    url_params =
+      Map.put(socket.assigns.url_params, "tests_filters_collapsed", to_string(collapsed))
+
+    current_uri = build_current_uri(url_params)
+
+    socket =
+      socket
+      |> assign(:url_params, url_params)
+      |> assign(:current_uri, current_uri)
+      |> assign(:filters_collapsed, collapsed)
+
+    {:noreply, push_patch(socket, to: current_uri, replace: true)}
+  end
+
+  # Handle TestsListTab probe completion
+  def handle_info({:tests_list_probe_complete, component_id, test_id, execution}, socket) do
+    send_update(TestsListTab,
+      id: component_id,
+      probe_complete: %{test_id: test_id, execution: execution}
+    )
+
+    socket = notify_success(socket, "Probe completed: #{execution.execution_result}")
+    {:noreply, socket}
+  end
+
+  def handle_info({:tests_list_probe_error, component_id, test_id, error}, socket) do
+    send_update(TestsListTab,
+      id: component_id,
+      probe_error: %{test_id: test_id, error: error}
+    )
+
+    socket = notify_error(socket, "Probe failed: #{inspect(error)}")
+    {:noreply, socket}
+  end
+
+  # Handle TestsListTab staleness check completion
+  def handle_info({:tests_list_staleness_check_complete, component_id, test_id, result}, socket) do
+    send_update(TestsListTab,
+      id: component_id,
+      staleness_check_complete: %{test_id: test_id, result: result}
+    )
+
+    message =
+      cond do
+        result[:error] -> "Check failed: #{result[:message]}"
+        result[:updates_found] > 0 -> "Found #{result[:updates_found]} update(s)"
+        true -> "No updates found"
+      end
+
+    socket = notify_info(socket, message)
     {:noreply, socket}
   end
 

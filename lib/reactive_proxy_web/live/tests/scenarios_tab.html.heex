@@ -1,32 +1,4 @@
-<Layouts.app
-  flash={@flash}
-  current_scope={@current_scope}
-  current_user={@current_user}
-  current_uri="/scenarios"
->
-  <%!-- Header Section --%>
-  <div class="mb-4">
-    <h1 class="text-2xl font-bold text-gray-900 dark:text-white">Test Management</h1>
-    <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">
-      Orchestrate integration testing workflows by combining mocks, probes, and spies
-    </p>
-  </div>
-
-  <%!-- Tab Navigation --%>
-  <div class="bg-white dark:bg-gray-800 shadow-sm rounded-lg mb-6 px-6">
-    <.reactive_tabs
-      id="tests-tabs"
-      active="scenarios"
-      on_change="select_tab"
-      class="border-none mb-0"
-    >
-      <:tab id="mocks" label="Mocks" />
-      <:tab id="spies" label="Spies" />
-      <:tab id="probes" label="Probes" />
-      <:tab id="scenarios" label="Scenarios" />
-    </.reactive_tabs>
-  </div>
-
+<div>
   <%!-- Filter Panel --%>
   <div class="mb-4 bg-white dark:bg-gray-800 shadow-sm rounded-lg p-4">
     <div class="flex flex-wrap items-end gap-4">
@@ -35,7 +7,7 @@
         <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
           Search
         </label>
-        <form phx-change="search" phx-submit="search">
+        <form phx-change="search" phx-submit="search" phx-target={@myself}>
           <input
             type="text"
             name="search"
@@ -54,6 +26,7 @@
         </label>
         <select
           phx-change="filter_enabled"
+          phx-target={@myself}
           name="value"
           class="w-full h-[38px] px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
         >
@@ -70,6 +43,7 @@
         </label>
         <select
           phx-change="filter_scheduled"
+          phx-target={@myself}
           name="value"
           class="w-full h-[38px] px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
         >
@@ -85,12 +59,14 @@
 
       <%!-- New Scenario Button --%>
       <div class="flex items-center">
-        <.link
-          navigate={~p"/scenarios/new"}
+        <button
+          type="button"
+          phx-click="new_scenario"
+          phx-target={@myself}
           class="h-[38px] px-4 inline-flex items-center bg-blue-600 text-white text-sm rounded-md hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
         >
           <.icon name="hero-plus" class="w-4 h-4 mr-1" /> New Scenario
-        </.link>
+        </button>
       </div>
     </div>
 
@@ -147,12 +123,14 @@
                 <.icon name="hero-beaker" class="w-12 h-12 mb-4 text-gray-400" />
                 <p class="text-lg font-medium">No scenarios found</p>
                 <p class="mt-1 text-sm">Create your first scenario to get started</p>
-                <.link
-                  navigate={~p"/scenarios/new"}
+                <button
+                  type="button"
+                  phx-click="new_scenario"
+                  phx-target={@myself}
                   class="mt-4 px-4 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700"
                 >
                   Create Scenario
-                </.link>
+                </button>
               </div>
             </td>
           </tr>
@@ -237,6 +215,7 @@
                 <div class="w-24 flex-shrink-0 px-6 py-4 whitespace-nowrap" data-no-expand>
                   <button
                     phx-click="toggle_enabled"
+                    phx-target={@myself}
                     phx-value-scenario-id={scenario.id}
                     class={[
                       "inline-flex px-2 py-1 text-xs font-semibold rounded-full cursor-pointer",
@@ -257,6 +236,7 @@
                 >
                   <button
                     phx-click="run_scenario"
+                    phx-target={@myself}
                     phx-value-scenario-id={scenario.id}
                     disabled={!scenario.enabled}
                     class={[
@@ -271,14 +251,18 @@
                   >
                     <.icon name="hero-play" class="h-4 w-4" />
                   </button>
-                  <.link
-                    navigate={~p"/scenarios/#{scenario.id}/edit"}
+                  <button
+                    type="button"
+                    phx-click="edit_scenario"
+                    phx-target={@myself}
+                    phx-value-scenario-id={scenario.id}
                     class="text-indigo-600 hover:text-indigo-900 dark:text-indigo-400 dark:hover:text-indigo-300 mr-3"
                   >
                     <.icon name="hero-pencil" class="h-4 w-4" />
-                  </.link>
+                  </button>
                   <button
                     phx-click="delete_scenario"
+                    phx-target={@myself}
                     phx-value-scenario-id={scenario.id}
                     data-confirm="Are you sure you want to delete this scenario?"
                     class="text-red-600 hover:text-red-900 dark:text-red-400 dark:hover:text-red-300"
@@ -376,6 +360,7 @@
                             type="button"
                             data-no-expand
                             phx-click="show_execution_details"
+                            phx-target={@myself}
                             phx-value-execution-id={execution.id}
                             class="w-full flex items-center justify-between p-2 bg-white dark:bg-gray-700 rounded-md border border-gray-200 dark:border-gray-600 hover:border-blue-400 dark:hover:border-blue-500 hover:bg-blue-50 dark:hover:bg-blue-900/20 transition-colors cursor-pointer text-left"
                           >
@@ -435,6 +420,7 @@
         <div
           class="fixed inset-0 bg-gray-500/75 dark:bg-gray-900/75 transition-opacity"
           phx-click="close_execution_details"
+          phx-target={@myself}
         >
         </div>
 
@@ -468,6 +454,7 @@
             <button
               type="button"
               phx-click="close_execution_details"
+              phx-target={@myself}
               class="text-gray-400 hover:text-gray-600 dark:hover:text-gray-300"
             >
               <.icon name="hero-x-mark" class="w-6 h-6" />
@@ -661,360 +648,43 @@
                         </div>
                       <% end %>
 
-                      <%!-- Run Request Details --%>
+                      <%!-- Simplified step details - just show key info --%>
                       <%= if step_result["step_type"] == "run_request" do %>
-                        <div class="space-y-3">
-                          <%!-- Request Info --%>
-                          <div class="flex flex-wrap items-center gap-3 pb-2 border-b border-gray-100 dark:border-gray-700">
-                            <%= if details["request_method"] do %>
-                              <span class={[
-                                "px-2 py-0.5 text-xs font-bold rounded",
-                                case to_string(details["request_method"]) |> String.upcase() do
-                                  "GET" ->
-                                    "bg-green-100 text-green-700 dark:bg-green-900/40 dark:text-green-300"
-
-                                  "POST" ->
-                                    "bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300"
-
-                                  "PUT" ->
-                                    "bg-yellow-100 text-yellow-700 dark:bg-yellow-900/40 dark:text-yellow-300"
-
-                                  "PATCH" ->
-                                    "bg-orange-100 text-orange-700 dark:bg-orange-900/40 dark:text-orange-300"
-
-                                  "DELETE" ->
-                                    "bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300"
-
-                                  _ ->
-                                    "bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-300"
-                                end
-                              ]}>
-                                {to_string(details["request_method"]) |> String.upcase()}
-                              </span>
-                            <% end %>
-                            <%= if details["target_url"] do %>
-                              <span class="font-mono text-sm text-gray-700 dark:text-gray-300 break-all">
-                                {details["target_url"]}
-                              </span>
-                            <% end %>
-                          </div>
-
-                          <%!-- Response Stats --%>
-                          <div class="flex flex-wrap items-center gap-4 text-sm">
-                            <%= if details["status_code"] do %>
-                              <div class="flex items-center gap-2">
-                                <span class="text-gray-500 dark:text-gray-400">Status:</span>
-                                <span class={[
-                                  "font-mono font-bold px-2 py-0.5 rounded",
-                                  cond do
-                                    details["status_code"] >= 200 and details["status_code"] < 300 ->
-                                      "bg-green-100 text-green-700 dark:bg-green-900/40 dark:text-green-300"
-
-                                    details["status_code"] >= 300 and details["status_code"] < 400 ->
-                                      "bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300"
-
-                                    details["status_code"] >= 400 and details["status_code"] < 500 ->
-                                      "bg-yellow-100 text-yellow-700 dark:bg-yellow-900/40 dark:text-yellow-300"
-
-                                    details["status_code"] >= 500 ->
-                                      "bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300"
-
-                                    true ->
-                                      "bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-300"
-                                  end
-                                ]}>
-                                  {details["status_code"]}
-                                </span>
-                              </div>
-                            <% end %>
-                            <%= if details["response_time_ms"] do %>
-                              <div class="flex items-center gap-2">
-                                <span class="text-gray-500 dark:text-gray-400">
-                                  Response Time:
-                                </span>
-                                <span class="font-mono text-gray-700 dark:text-gray-300">
-                                  {details["response_time_ms"]}ms
-                                </span>
-                              </div>
-                            <% end %>
-                            <%= if details["http_exchange_id"] do %>
-                              <div class="flex items-center gap-2">
-                                <.link
-                                  navigate={~p"/search?request_id=#{details["http_exchange_id"]}"}
-                                  class="text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300 flex items-center gap-1"
-                                >
-                                  <.icon name="hero-arrow-top-right-on-square" class="w-3 h-3" />
-                                  View Exchange
-                                </.link>
-                              </div>
-                            <% end %>
-                          </div>
-
-                          <%!-- Query Parameters --%>
-                          <%= if details["query_params"] && is_map(details["query_params"]) && map_size(details["query_params"]) > 0 do %>
-                            <div class="mt-3">
-                              <details class="group">
-                                <summary class="text-xs font-medium text-gray-500 dark:text-gray-400 mb-1 cursor-pointer hover:text-gray-700 dark:hover:text-gray-300">
-                                  Query Parameters ({map_size(details["query_params"])})
-                                  <.icon
-                                    name="hero-chevron-right"
-                                    class="inline w-3 h-3 group-open:rotate-90 transition-transform"
-                                  />
-                                </summary>
-                                <div class="mt-1 p-2 bg-gray-50 dark:bg-gray-900 rounded text-xs font-mono">
-                                  <%= for {key, value} <- details["query_params"] do %>
-                                    <div class="flex gap-2">
-                                      <span class="text-purple-600 dark:text-purple-400">
-                                        {key}:
-                                      </span>
-                                      <span class="text-gray-700 dark:text-gray-300">
-                                        {value}
-                                      </span>
-                                    </div>
-                                  <% end %>
-                                </div>
-                              </details>
+                        <div class="flex flex-wrap items-center gap-4 text-sm">
+                          <%= if details["status_code"] do %>
+                            <div class="flex items-center gap-2">
+                              <span class="text-gray-500 dark:text-gray-400">Status:</span>
+                              <span class="font-mono font-bold">{details["status_code"]}</span>
                             </div>
                           <% end %>
-
-                          <%!-- Request Headers --%>
-                          <%= if details["request_headers"] && is_map(details["request_headers"]) && map_size(details["request_headers"]) > 0 do %>
-                            <div class="mt-3">
-                              <details class="group">
-                                <summary class="text-xs font-medium text-gray-500 dark:text-gray-400 mb-1 cursor-pointer hover:text-gray-700 dark:hover:text-gray-300">
-                                  Request Headers ({map_size(details["request_headers"])})
-                                  <.icon
-                                    name="hero-chevron-right"
-                                    class="inline w-3 h-3 group-open:rotate-90 transition-transform"
-                                  />
-                                </summary>
-                                <div class="mt-1 p-2 bg-gray-50 dark:bg-gray-900 rounded text-xs font-mono">
-                                  <%= for {key, value} <- details["request_headers"] do %>
-                                    <div class="flex gap-2">
-                                      <span class="text-green-600 dark:text-green-400">
-                                        {key}:
-                                      </span>
-                                      <span class="text-gray-700 dark:text-gray-300">
-                                        {value}
-                                      </span>
-                                    </div>
-                                  <% end %>
-                                </div>
-                              </details>
-                            </div>
-                          <% end %>
-
-                          <%!-- Request Body --%>
-                          <%= if details["request_body"] && details["request_body"] != "" do %>
-                            <% req_content_type =
-                              get_content_type(details["request_headers"]) || ""
-
-                            req_body = details["request_body"]
-                            req_is_json = JsonFormatter.json_content?(req_content_type, req_body)
-                            req_is_xml = XmlFormatter.xml_content?(req_content_type, req_body)
-                            req_prettified = prettify_body(req_body, details["request_headers"]) %>
-                            <div class="mt-3">
-                              <div class="text-xs font-medium text-gray-500 dark:text-gray-400 mb-1">
-                                Request Body:
-                              </div>
-                              <pre
-                                id={"scenario-req-body-#{step_result["step_order"]}"}
-                                class="p-2 bg-gray-50 dark:bg-gray-900 rounded text-xs font-mono text-gray-700 dark:text-gray-300 overflow-x-auto max-h-40 overflow-y-auto whitespace-pre-wrap break-all"
-                                phx-hook="BodyDisplay"
-                                phx-update="ignore"
-                                data-is-prettified="true"
-                                data-is-json={to_string(req_is_json)}
-                                data-is-xml={to_string(req_is_xml)}
-                                data-is-html="false"
-                              >{req_prettified}</pre>
-                            </div>
-                          <% end %>
-
-                          <%!-- Response Headers --%>
-                          <%= if details["response_headers"] && map_size(details["response_headers"]) > 0 do %>
-                            <div class="mt-3">
-                              <details class="group">
-                                <summary class="text-xs font-medium text-gray-500 dark:text-gray-400 mb-1 cursor-pointer hover:text-gray-700 dark:hover:text-gray-300">
-                                  Response Headers ({map_size(details["response_headers"])})
-                                  <.icon
-                                    name="hero-chevron-right"
-                                    class="inline w-3 h-3 group-open:rotate-90 transition-transform"
-                                  />
-                                </summary>
-                                <div class="mt-1 p-2 bg-gray-50 dark:bg-gray-900 rounded text-xs font-mono">
-                                  <%= for {key, value} <- details["response_headers"] do %>
-                                    <div class="flex gap-2">
-                                      <span class="text-blue-600 dark:text-blue-400">{key}:</span>
-                                      <span class="text-gray-700 dark:text-gray-300">
-                                        {value}
-                                      </span>
-                                    </div>
-                                  <% end %>
-                                </div>
-                              </details>
-                            </div>
-                          <% end %>
-
-                          <%!-- Response Body --%>
-                          <%= if details["response_body"] && details["response_body"] != "" do %>
-                            <% resp_content_type =
-                              get_content_type(details["response_headers"]) || ""
-
-                            resp_body = details["response_body"]
-
-                            resp_is_json =
-                              JsonFormatter.json_content?(resp_content_type, resp_body)
-
-                            resp_is_xml = XmlFormatter.xml_content?(resp_content_type, resp_body)
-
-                            resp_prettified =
-                              prettify_body(resp_body, details["response_headers"]) %>
-                            <div class="mt-3">
-                              <div class="text-xs font-medium text-gray-500 dark:text-gray-400 mb-1">
-                                Response Body:
-                              </div>
-                              <pre
-                                id={"scenario-resp-body-#{step_result["step_order"]}"}
-                                class="p-2 bg-gray-50 dark:bg-gray-900 rounded text-xs font-mono text-gray-700 dark:text-gray-300 overflow-x-auto max-h-40 overflow-y-auto whitespace-pre-wrap break-all"
-                                phx-hook="BodyDisplay"
-                                phx-update="ignore"
-                                data-is-prettified="true"
-                                data-is-json={to_string(resp_is_json)}
-                                data-is-xml={to_string(resp_is_xml)}
-                                data-is-html="false"
-                              >{resp_prettified}</pre>
-                            </div>
-                          <% end %>
-
-                          <%!-- Assertion Results --%>
-                          <% # assertion_results can be a map with "assertions" key, or a list
-                          assertions_list =
-                            case details["assertion_results"] do
-                              %{"assertions" => assertions} when is_list(assertions) -> assertions
-                              list when is_list(list) -> list
-                              _ -> []
-                            end %>
-                          <%= if assertions_list != [] do %>
-                            <div class="mt-2">
-                              <div class="text-xs font-medium text-gray-600 dark:text-gray-400 mb-2">
-                                Assertions ({length(assertions_list)})
-                              </div>
-                              <div class="space-y-1">
-                                <%= for assertion <- assertions_list do %>
-                                  <% # Assertions use "passed" boolean field
-                                  assertion_passed = assertion["passed"] == true %>
-                                  <div class={[
-                                    "flex flex-wrap items-center gap-2 p-2 rounded text-sm",
-                                    if(assertion_passed,
-                                      do: "bg-green-50 dark:bg-green-900/20",
-                                      else: "bg-red-50 dark:bg-red-900/20"
-                                    )
-                                  ]}>
-                                    <%= if assertion_passed do %>
-                                      <.icon
-                                        name="hero-check-circle"
-                                        class="w-4 h-4 text-green-500 flex-shrink-0"
-                                      />
-                                    <% else %>
-                                      <.icon
-                                        name="hero-x-circle"
-                                        class="w-4 h-4 text-red-500 flex-shrink-0"
-                                      />
-                                    <% end %>
-                                    <span class="font-medium text-gray-700 dark:text-gray-300">
-                                      {assertion["assertion_type"] || assertion["type"]}
-                                    </span>
-                                    <%= if assertion["details"]["path"] do %>
-                                      <span class="text-gray-500 dark:text-gray-400 text-xs font-mono">
-                                        {assertion["details"]["path"]}
-                                      </span>
-                                    <% end %>
-                                    <%= if !assertion_passed && assertion["reason"] do %>
-                                      <span class="w-full mt-1 text-xs text-red-600 dark:text-red-400">
-                                        {assertion["reason"]}
-                                      </span>
-                                    <% end %>
-                                  </div>
-                                <% end %>
-                              </div>
+                          <%= if details["response_time_ms"] do %>
+                            <div class="flex items-center gap-2">
+                              <span class="text-gray-500 dark:text-gray-400">Response Time:</span>
+                              <span class="font-mono">{details["response_time_ms"]}ms</span>
                             </div>
                           <% end %>
                         </div>
                       <% end %>
 
-                      <%!-- Verify Mock/Spy Details --%>
                       <%= if step_result["step_type"] in ["verify_mock", "verify_spy", "verify_assert"] do %>
                         <div class="flex items-center gap-4">
                           <div class="flex items-center gap-2">
                             <span class="text-gray-500 dark:text-gray-400">Trigger Count:</span>
-                            <span class={[
-                              "font-mono px-2 py-0.5 rounded",
-                              if((details["trigger_count"] || 0) >= (details["min_count"] || 1),
-                                do:
-                                  "bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400",
-                                else:
-                                  "bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400"
-                              )
-                            ]}>
-                              {details["trigger_count"] || 0}
-                            </span>
+                            <span class="font-mono">{details["trigger_count"] || 0}</span>
                           </div>
                           <div class="flex items-center gap-2">
                             <span class="text-gray-500 dark:text-gray-400">Required:</span>
-                            <span class="font-mono text-gray-700 dark:text-gray-300">
-                              ≥ {details["min_count"] || 1}
-                            </span>
+                            <span class="font-mono">≥ {details["min_count"] || 1}</span>
                           </div>
                         </div>
                       <% end %>
 
-                      <%!-- Wait Details --%>
                       <%= if step_result["step_type"] == "wait_ms" do %>
                         <div class="flex items-center gap-2">
                           <span class="text-gray-500 dark:text-gray-400">Waited:</span>
-                          <span class="font-mono text-gray-700 dark:text-gray-300">
+                          <span class="font-mono">
                             {details["waited_ms"] || step_result["duration_ms"] || 0}ms
                           </span>
-                        </div>
-                      <% end %>
-
-                      <%!-- Enable/Disable Mock Details --%>
-                      <%= if step_result["step_type"] in ["enable_mock", "disable_mock"] do %>
-                        <div class="flex flex-wrap items-center gap-4 text-sm">
-                          <%= if details["test_name"] do %>
-                            <div class="flex items-center gap-2">
-                              <span class="text-gray-500 dark:text-gray-400">Mock:</span>
-                              <span class="font-medium text-gray-700 dark:text-gray-300">
-                                {details["test_name"]}
-                              </span>
-                            </div>
-                          <% end %>
-                          <%= if details["previous_state"] != nil do %>
-                            <div class="flex items-center gap-2">
-                              <span class="text-gray-500 dark:text-gray-400">
-                                Previous state:
-                              </span>
-                              <span class={[
-                                "px-2 py-0.5 text-xs font-medium rounded",
-                                if(details["previous_state"],
-                                  do:
-                                    "bg-green-100 text-green-700 dark:bg-green-900/40 dark:text-green-300",
-                                  else:
-                                    "bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-400"
-                                )
-                              ]}>
-                                {if details["previous_state"], do: "enabled", else: "disabled"}
-                              </span>
-                            </div>
-                          <% end %>
-                          <%= if details["test_id"] do %>
-                            <div class="flex items-center gap-2">
-                              <span class="text-gray-500 dark:text-gray-400">ID:</span>
-                              <span class="font-mono text-xs text-gray-500 dark:text-gray-400">
-                                {String.slice(to_string(details["test_id"]), 0, 8)}...
-                              </span>
-                            </div>
-                          <% end %>
                         </div>
                       <% end %>
                     </div>
@@ -1036,6 +706,7 @@
               type="button"
               variant="secondary"
               phx-click="close_execution_details"
+              phx-target={@myself}
             >
               Close
             </.reactive_button>
@@ -1057,6 +728,7 @@
         <div
           class="fixed inset-0 bg-gray-500/75 dark:bg-gray-900/75 transition-opacity"
           phx-click="close_editor"
+          phx-target={@myself}
         >
         </div>
 
@@ -1072,6 +744,7 @@
               <button
                 type="button"
                 phx-click="close_editor"
+                phx-target={@myself}
                 class="text-gray-400 hover:text-gray-600 dark:hover:text-gray-300"
               >
                 <.icon name="hero-x-mark" class="w-6 h-6" />
@@ -1082,6 +755,7 @@
               for={%{}}
               phx-submit="save_scenario"
               phx-change="validate_scenario"
+              phx-target={@myself}
               id="scenario-form"
               class="space-y-4"
             >
@@ -1144,6 +818,7 @@
                   <button
                     type="button"
                     phx-click="add_step"
+                    phx-target={@myself}
                     class="px-3 py-1 text-sm bg-blue-600 text-white rounded hover:bg-blue-700"
                   >
                     + Add Step
@@ -1180,6 +855,7 @@
                           <select
                             name={"step[#{index}][step_type]"}
                             phx-change="update_step_field"
+                            phx-target={@myself}
                             class="flex-shrink-0 px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                           >
                             <option
@@ -1222,6 +898,7 @@
                             type="text"
                             name={"step[#{index}][name]"}
                             phx-change="update_step_field"
+                            phx-target={@myself}
                             phx-debounce="300"
                             value={step["name"]}
                             placeholder="Step name (optional)"
@@ -1232,6 +909,7 @@
                           <input
                             type="checkbox"
                             phx-click="toggle_step_enabled"
+                            phx-target={@myself}
                             phx-value-index={index}
                             checked={Map.get(step, "enabled", true)}
                             title={
@@ -1246,6 +924,7 @@
                           <button
                             type="button"
                             phx-click="remove_step"
+                            phx-target={@myself}
                             phx-value-index={index}
                             class="p-1 text-red-500 hover:text-red-700"
                             title="Remove step"
@@ -1260,6 +939,7 @@
                             <select
                               name={"step[#{index}][test_id]"}
                               phx-change="update_step_field"
+                              phx-target={@myself}
                               class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                             >
                               <option value="">-- Select a test --</option>
@@ -1288,6 +968,7 @@
                               type="number"
                               name={"step[#{index}][duration_ms]"}
                               phx-change="update_step_field"
+                              phx-target={@myself}
                               phx-debounce="300"
                               value={step["config"]["duration_ms"] || 1000}
                               min="0"
@@ -1301,6 +982,7 @@
                           <input
                             type="checkbox"
                             phx-click="toggle_step_continue_on_failure"
+                            phx-target={@myself}
                             phx-value-index={index}
                             checked={step["continue_on_failure"]}
                             class="h-3 w-3 text-blue-600 border-gray-300 rounded focus:ring-blue-500"
@@ -1334,6 +1016,7 @@
                       <button
                         type="button"
                         phx-click="toggle_environment"
+                        phx-target={@myself}
                         phx-value-env-id={env.id}
                         class={[
                           "px-3 py-1.5 text-sm rounded-full border transition-colors",
@@ -1388,6 +1071,7 @@
                     name="scenario[schedule_enabled]"
                     value="true"
                     phx-click="toggle_schedule_enabled"
+                    phx-target={@myself}
                     checked={@selected_scenario.schedule_enabled}
                     class="h-4 w-4 text-blue-600 border-gray-300 rounded focus:ring-blue-500"
                   />
@@ -1403,6 +1087,7 @@
                     name="scenario[webhook_enabled]"
                     value="true"
                     phx-click="toggle_webhook_enabled"
+                    phx-target={@myself}
                     checked={@selected_scenario.webhook_enabled}
                     class="h-4 w-4 text-blue-600 border-gray-300 rounded focus:ring-blue-500"
                   />
@@ -1449,6 +1134,7 @@
                       <button
                         type="button"
                         phx-click="regenerate_webhook_token"
+                        phx-target={@myself}
                         class="px-3 py-2 text-sm bg-gray-100 hover:bg-gray-200 dark:bg-gray-600 dark:hover:bg-gray-500 text-gray-700 dark:text-gray-200 rounded-md"
                       >
                         Regenerate
@@ -1464,7 +1150,12 @@
 
               <%!-- Actions --%>
               <div class="flex justify-end gap-3 pt-4 border-t border-gray-200 dark:border-gray-700">
-                <.reactive_button type="button" variant="secondary" phx-click="close_editor">
+                <.reactive_button
+                  type="button"
+                  variant="secondary"
+                  phx-click="close_editor"
+                  phx-target={@myself}
+                >
                   Cancel
                 </.reactive_button>
                 <.reactive_button type="submit">
@@ -1479,4 +1170,4 @@
       </div>
     </div>
   <% end %>
-</Layouts.app>
+</div>

@@ -88,10 +88,6 @@ defmodule ReactiveProxyWeb.Router do
       live "/tests/new", TestsLive, :new
       live "/tests/:id/edit", TestsLive, :edit
 
-      # Scenarios
-      live "/scenarios", ScenariosLive, :index
-      live "/scenarios/new", ScenariosLive, :new
-      live "/scenarios/:id/edit", ScenariosLive, :edit
     end
   end
 

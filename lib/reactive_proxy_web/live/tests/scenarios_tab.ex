@@ -1,74 +1,86 @@
-defmodule ReactiveProxyWeb.ScenariosLive do
+defmodule ReactiveProxyWeb.Tests.ScenariosTab do
   @moduledoc """
-  LiveView for managing test scenarios.
+  LiveComponent for managing test scenarios.
+  Extracted from ScenariosLive for integration into TestsLive.
   """
 
-  use ReactiveProxyWeb, :live_view
+  use ReactiveProxyWeb, :live_component
   require Logger
   require Ash.Query
-  import ReactiveProxyWeb.NotificationHelpers
   alias ReactiveProxy.Testing.{Environment, Scenario, ScenarioExecution, ScenarioExecutor, Test}
   alias ReactiveProxyWeb.{JsonFormatter, XmlFormatter}
 
   @page_size 20
 
-  on_mount {ReactiveProxyWeb.LiveUserAuth, :live_user_required}
+  @impl true
+  def mount(socket) do
+    {:ok,
+     socket
+     |> assign(:initialized, false)
+     |> assign(:total_count, 0)
+     |> assign(:displayed_count, 0)
+     |> assign(:expanded_rows, MapSet.new())
+     |> assign(:scenario_executions, %{})
+     |> assign(:scenario_tests, %{})
+     |> assign(:selected_execution, nil)
+     |> assign(:current_page, 1)
+     |> assign(:per_page, @page_size)
+     |> assign(:total_pages, 0)
+     |> assign(:show_editor, false)
+     |> assign(:selected_scenario, nil)
+     |> assign(:filter_enabled, "all")
+     |> assign(:filter_scheduled, "all")
+     |> assign(:search_term, "")
+     |> assign(:editing_steps, [])
+     |> assign(:available_tests, [])
+     |> assign(:available_environments, [])
+     |> assign(:selected_environment_ids, [])
+     |> stream(:scenarios, [], reset: true)}
+  end
 
   @impl true
-  def mount(_params, _session, socket) do
-    Logger.info("[Scenarios] Mounting ScenariosLive")
-
-    # Get tenant from current user
-    current_user = socket.assigns[:current_user]
-    tenant_id = current_user.current_tenant_id
-
-    # Subscribe to scenario updates if connected
-    if connected?(socket) do
-      Phoenix.PubSub.subscribe(ReactiveProxy.PubSub, "tenant:#{tenant_id}:scenarios")
-    end
-
+  def update(assigns, socket) do
     socket =
       socket
-      |> assign(:page_title, "Scenarios")
-      |> assign(:current_scope, current_user)
-      |> assign(:current_user, current_user)
-      |> assign(:tenant_id, tenant_id)
-      |> assign(:total_count, 0)
-      |> assign(:displayed_count, 0)
-      |> assign(:expanded_rows, MapSet.new())
-      |> assign(:scenario_executions, %{})
-      |> assign(:scenario_tests, %{})
-      |> assign(:selected_execution, nil)
-      |> assign(:current_page, 1)
-      |> assign(:per_page, @page_size)
-      |> assign(:total_pages, 0)
-      |> assign(:show_editor, false)
-      |> assign(:selected_scenario, nil)
-      |> assign(:timezone, "UTC")
-      |> assign(:filter_enabled, "all")
-      |> assign(:filter_scheduled, "all")
-      |> assign(:search_term, "")
-      |> assign(:editing_steps, [])
-      |> assign(:available_tests, [])
-      |> stream(:scenarios, [], reset: true)
-      |> load_scenarios()
+      |> assign(:tenant_id, assigns.tenant_id)
+      |> assign(:current_user, assigns.current_user)
+      |> assign(:timezone, assigns[:timezone] || "UTC")
+      |> assign(:live_action, assigns[:live_action] || :index)
+      |> assign(:scenario_id, assigns[:scenario_id])
+
+    socket =
+      if socket.assigns.initialized do
+        socket
+      else
+        socket
+        |> assign(:initialized, true)
+        |> subscribe_to_updates()
+        |> load_scenarios()
+      end
+
+    # Handle live_action changes (edit/new/index)
+    socket = apply_action(socket, socket.assigns.live_action, assigns[:scenario_id])
 
     {:ok, socket}
   end
 
-  @impl true
-  def handle_params(params, _url, socket) do
-    {:noreply, apply_action(socket, socket.assigns.live_action, params)}
+  defp subscribe_to_updates(socket) do
+    tenant_id = socket.assigns.tenant_id
+
+    if Phoenix.LiveView.connected?(socket) do
+      Phoenix.PubSub.subscribe(ReactiveProxy.PubSub, "tenant:#{tenant_id}:scenarios")
+    end
+
+    socket
   end
 
-  defp apply_action(socket, :edit, %{"id" => id}) do
-    case Ash.get(Scenario, id,
+  defp apply_action(socket, :edit, scenario_id) when not is_nil(scenario_id) do
+    case Ash.get(Scenario, scenario_id,
            actor: socket.assigns.current_user,
            tenant: socket.assigns.tenant_id
          ) do
       {:ok, scenario} ->
         socket
-        |> assign(:page_title, "Edit Scenario")
         |> assign(:selected_scenario, scenario)
         |> assign(:editing_steps, normalize_steps(scenario.steps || []))
         |> assign(:available_tests, load_available_tests(socket))
@@ -77,15 +89,13 @@ defmodule ReactiveProxyWeb.ScenariosLive do
         |> assign(:show_editor, true)
 
       {:error, _} ->
+        send(self(), {:scenarios_tab_error, "Scenario not found"})
         socket
-        |> put_flash(:error, "Scenario not found")
-        |> push_navigate(to: ~p"/scenarios")
     end
   end
 
-  defp apply_action(socket, :new, _params) do
+  defp apply_action(socket, :new, _) do
     socket
-    |> assign(:page_title, "New Scenario")
     |> assign(:selected_scenario, %{
       name: "",
       description: "",
@@ -104,9 +114,8 @@ defmodule ReactiveProxyWeb.ScenariosLive do
     |> assign(:show_editor, true)
   end
 
-  defp apply_action(socket, :index, _params) do
+  defp apply_action(socket, :index, _) do
     socket
-    |> assign(:page_title, "Scenarios")
     |> assign(:selected_scenario, nil)
     |> assign(:editing_steps, [])
     |> assign(:available_tests, [])
@@ -115,23 +124,15 @@ defmodule ReactiveProxyWeb.ScenariosLive do
     |> assign(:show_editor, false)
   end
 
+  defp apply_action(socket, _, _), do: socket
+
   @impl true
-  def handle_event("select_tab", %{"tab" => "scenarios"}, socket) do
-    # Already on scenarios, do nothing
-    {:noreply, socket}
-  end
-
-  def handle_event("select_tab", %{"tab" => tab_id}, socket) do
-    # Navigate to tests page with the selected tab
-    {:noreply, push_navigate(socket, to: ~p"/tests?tests_tab=#{tab_id}")}
-  end
-
   def handle_event("run_scenario", %{"scenario-id" => scenario_id}, socket) do
     current_user = socket.assigns.current_user
     tenant_id = socket.assigns.tenant_id
     liveview_pid = self()
 
-    socket = notify_info(socket, "Running scenario...")
+    send(self(), {:scenarios_tab_notify, :info, "Running scenario..."})
 
     # Run in a Task to avoid blocking the LiveView
     Task.start(fn ->
@@ -171,29 +172,33 @@ defmodule ReactiveProxyWeb.ScenariosLive do
 
       case result do
         {:ok, updated_scenario} ->
-          socket =
-            socket
-            |> notify_success(
-              "Scenario #{if(updated_scenario.enabled, do: "enabled", else: "disabled")}"
-            )
-            |> load_scenarios()
+          send(
+            self(),
+            {:scenarios_tab_notify, :success,
+             "Scenario #{if(updated_scenario.enabled, do: "enabled", else: "disabled")}"}
+          )
 
-          {:noreply, socket}
+          {:noreply, load_scenarios(socket)}
 
         {:error, changeset} ->
           Logger.error("Failed to toggle scenario: #{inspect(changeset)}")
-          socket = notify_error(socket, "Failed to toggle scenario")
+          send(self(), {:scenarios_tab_notify, :error, "Failed to toggle scenario"})
           {:noreply, socket}
       end
     rescue
       Ash.Error.Query.NotFound ->
         Logger.error("Scenario not found with ID: #{scenario_id}")
-        socket = notify_error(socket, "Scenario not found")
+        send(self(), {:scenarios_tab_notify, :error, "Scenario not found"})
         {:noreply, socket}
 
       e ->
         Logger.error("Exception in toggle_enabled: #{inspect(e)}")
-        socket = notify_error(socket, "An error occurred while toggling the scenario")
+
+        send(
+          self(),
+          {:scenarios_tab_notify, :error, "An error occurred while toggling the scenario"}
+        )
+
         {:noreply, socket}
     end
   end
@@ -208,27 +213,28 @@ defmodule ReactiveProxyWeb.ScenariosLive do
 
       case result do
         :ok ->
-          socket =
-            socket
-            |> notify_success("Scenario deleted")
-            |> load_scenarios()
-
-          {:noreply, socket}
+          send(self(), {:scenarios_tab_notify, :success, "Scenario deleted"})
+          {:noreply, load_scenarios(socket)}
 
         {:error, error} ->
           Logger.error("Failed to delete scenario: #{inspect(error)}")
-          socket = notify_error(socket, "Failed to delete scenario")
+          send(self(), {:scenarios_tab_notify, :error, "Failed to delete scenario"})
           {:noreply, socket}
       end
     rescue
       Ash.Error.Query.NotFound ->
         Logger.error("Scenario not found with ID: #{scenario_id}")
-        socket = notify_error(socket, "Scenario not found")
+        send(self(), {:scenarios_tab_notify, :error, "Scenario not found"})
         {:noreply, socket}
 
       e ->
         Logger.error("Exception in delete_scenario: #{inspect(e)}")
-        socket = notify_error(socket, "An error occurred while deleting the scenario")
+
+        send(
+          self(),
+          {:scenarios_tab_notify, :error, "An error occurred while deleting the scenario"}
+        )
+
         {:noreply, socket}
     end
   end
@@ -261,7 +267,7 @@ defmodule ReactiveProxyWeb.ScenariosLive do
 
   # Handle expand from RowExpander hook (clicking on row)
   def handle_event("client_expanded_row", %{"id" => scenario_id}, socket) do
-    Logger.debug("[Scenarios] client_expanded_row received for scenario_id=#{scenario_id}")
+    Logger.debug("[ScenariosTab] client_expanded_row received for scenario_id=#{scenario_id}")
 
     expanded_rows = socket.assigns.expanded_rows
     scenario_executions = socket.assigns.scenario_executions
@@ -273,7 +279,7 @@ defmodule ReactiveProxyWeb.ScenariosLive do
     already_loaded = Map.has_key?(scenario_executions, scenario_id)
 
     Logger.debug(
-      "[Scenarios] Already loaded=#{already_loaded}, keys=#{inspect(Map.keys(scenario_executions))}"
+      "[ScenariosTab] Already loaded=#{already_loaded}, keys=#{inspect(Map.keys(scenario_executions))}"
     )
 
     socket =
@@ -355,7 +361,9 @@ defmodule ReactiveProxyWeb.ScenariosLive do
       socket
       |> assign(:show_editor, false)
       |> assign(:selected_scenario, nil)
-      |> push_navigate(to: ~p"/scenarios")
+
+    # Notify parent to update URL
+    send(self(), {:scenarios_tab_navigate, :index})
 
     {:noreply, socket}
   end
@@ -524,24 +532,27 @@ defmodule ReactiveProxyWeb.ScenariosLive do
 
     case result do
       {:ok, _scenario} ->
+        message =
+          if selected_scenario && Map.has_key?(selected_scenario, :id),
+            do: "Scenario updated",
+            else: "Scenario created"
+
+        send(self(), {:scenarios_tab_notify, :success, message})
+
         socket =
           socket
-          |> notify_success(
-            if(selected_scenario && Map.has_key?(selected_scenario, :id),
-              do: "Scenario updated",
-              else: "Scenario created"
-            )
-          )
           |> assign(:show_editor, false)
           |> assign(:selected_scenario, nil)
           |> load_scenarios()
-          |> push_navigate(to: ~p"/scenarios")
+
+        # Notify parent to update URL
+        send(self(), {:scenarios_tab_navigate, :index})
 
         {:noreply, socket}
 
       {:error, error} ->
         Logger.error("Failed to save scenario: #{inspect(error)}")
-        socket = notify_error(socket, "Failed to save scenario")
+        send(self(), {:scenarios_tab_notify, :error, "Failed to save scenario"})
         {:noreply, socket}
     end
   end
@@ -576,62 +587,17 @@ defmodule ReactiveProxyWeb.ScenariosLive do
   end
 
   def handle_event("copy_webhook_url", _, socket) do
-    {:noreply, notify_success(socket, "Webhook URL copied to clipboard")}
-  end
-
-  # Handle info callbacks
-  @impl true
-  def handle_info({:scenario_complete, scenario_id, execution}, socket) do
-    Logger.info("[Scenarios] Scenario #{scenario_id} completed: #{execution.execution_result}")
-
-    message =
-      case execution.execution_result do
-        :success -> "Scenario completed successfully!"
-        :partial_success -> "Scenario completed with some failures"
-        :failure -> "Scenario failed: #{execution.failure_reason || "Unknown error"}"
-        _ -> "Scenario completed with result: #{execution.execution_result}"
-      end
-
-    socket =
-      if execution.execution_result == :success do
-        notify_success(socket, message)
-      else
-        notify_error(socket, message)
-      end
-      |> load_scenarios()
-
-    # Refresh executions if this scenario is expanded
-    socket =
-      if MapSet.member?(socket.assigns.expanded_rows, scenario_id) do
-        refresh_scenario_executions(socket, scenario_id)
-      else
-        socket
-      end
-
+    send(self(), {:scenarios_tab_notify, :success, "Webhook URL copied to clipboard"})
     {:noreply, socket}
   end
 
-  def handle_info({:scenario_error, scenario_id, error}, socket) do
-    Logger.error("[Scenarios] Scenario #{scenario_id} failed to execute: #{inspect(error)}")
-    socket = notify_error(socket, "Failed to execute scenario")
+  def handle_event("new_scenario", _, socket) do
+    send(self(), {:scenarios_tab_navigate, :new})
     {:noreply, socket}
   end
 
-  def handle_info({:scenario_execution, scenario_id, _execution_result}, socket) do
-    # Reload scenarios to update last_execution_result indicator
-    socket = load_scenarios(socket)
-
-    # Refresh executions if this scenario is expanded
-    # Note: expanded_rows uses string keys (from HTML phx-value-scenario-id)
-    scenario_id_string = to_string(scenario_id)
-
-    socket =
-      if MapSet.member?(socket.assigns.expanded_rows, scenario_id_string) do
-        refresh_scenario_executions(socket, scenario_id_string)
-      else
-        socket
-      end
-
+  def handle_event("edit_scenario", %{"scenario-id" => scenario_id}, socket) do
+    send(self(), {:scenarios_tab_navigate, {:edit, scenario_id}})
     {:noreply, socket}
   end
 
@@ -715,7 +681,7 @@ defmodule ReactiveProxyWeb.ScenariosLive do
     tenant_id = socket.assigns.tenant_id
     current_user = socket.assigns.current_user
 
-    Logger.debug("[Scenarios] Loading last 10 executions for scenario #{scenario_id}")
+    Logger.debug("[ScenariosTab] Loading last 10 executions for scenario #{scenario_id}")
 
     try do
       executions =
@@ -726,7 +692,7 @@ defmodule ReactiveProxyWeb.ScenariosLive do
         |> Ash.read!(actor: current_user, tenant: tenant_id, authorize?: false)
 
       Logger.debug(
-        "[Scenarios] Loaded #{length(executions)} executions for scenario #{scenario_id}"
+        "[ScenariosTab] Loaded #{length(executions)} executions for scenario #{scenario_id}"
       )
 
       scenario_executions = Map.put(socket.assigns.scenario_executions, scenario_id, executions)
@@ -734,7 +700,7 @@ defmodule ReactiveProxyWeb.ScenariosLive do
     rescue
       e ->
         Logger.error(
-          "[Scenarios] Failed to load executions for scenario #{scenario_id}: #{inspect(e)}"
+          "[ScenariosTab] Failed to load executions for scenario #{scenario_id}: #{inspect(e)}"
         )
 
         scenario_executions = Map.put(socket.assigns.scenario_executions, scenario_id, [])
@@ -750,22 +716,6 @@ defmodule ReactiveProxyWeb.ScenariosLive do
       actor: current_user,
       tenant: tenant_id
     )
-  end
-
-  # Refresh executions for an expanded scenario (after running)
-  defp refresh_scenario_executions(socket, scenario_id) do
-    # Force reload by removing from cache first
-    scenario_executions = Map.delete(socket.assigns.scenario_executions, scenario_id)
-    socket = assign(socket, :scenario_executions, scenario_executions)
-
-    # Load fresh executions
-    socket = load_scenario_executions(socket, scenario_id)
-
-    # Re-insert scenario into stream to trigger re-render
-    case get_scenario_by_id(socket, scenario_id) do
-      {:ok, scenario} -> stream_insert(socket, :scenarios, scenario)
-      _ -> socket
-    end
   end
 
   # Load tests referenced by scenario steps for display
@@ -808,7 +758,7 @@ defmodule ReactiveProxyWeb.ScenariosLive do
         assign(socket, :scenario_tests, scenario_tests)
       rescue
         e ->
-          Logger.error("[Scenarios] Failed to load tests for scenario: #{inspect(e)}")
+          Logger.error("[ScenariosTab] Failed to load tests for scenario: #{inspect(e)}")
           socket
       end
     end
@@ -1070,9 +1020,9 @@ defmodule ReactiveProxyWeb.ScenariosLive do
   def prettify_body(content, _), do: content
 
   # Format datetime as relative time (e.g., "5m ago")
-  defp format_relative_time(nil), do: "N/A"
+  def format_relative_time(nil), do: "N/A"
 
-  defp format_relative_time(datetime) do
+  def format_relative_time(datetime) do
     now = DateTime.utc_now()
     diff_seconds = DateTime.diff(now, datetime, :second)
 

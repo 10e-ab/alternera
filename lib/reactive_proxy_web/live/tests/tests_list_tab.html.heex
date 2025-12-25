@@ -1,0 +1,923 @@
+<div>
+  <%!-- Filter Panel (collapsible) --%>
+  <div class={[
+    "mb-6 bg-white dark:bg-gray-800 shadow-sm rounded-lg transition-all",
+    if(@filters_collapsed, do: "px-3 py-1.5", else: "p-4")
+  ]}>
+    <div :if={@filters_collapsed} class="flex items-center gap-2">
+      <button
+        type="button"
+        phx-click="toggle_filters"
+        phx-target={@myself}
+        class="flex items-center gap-1.5 flex-1 text-left hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
+        aria-label="Expand filters"
+      >
+        <div class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-400">
+          <.icon name="hero-chevron-right" class="w-4 h-4" />
+        </div>
+        <h3 class="flex-1 text-sm font-semibold text-gray-900 dark:text-white">
+          Filters
+        </h3>
+        <span
+          :if={@active_filter_count > 0}
+          class="px-2 py-0.5 text-xs bg-blue-600 text-white rounded-full"
+        >
+          {@active_filter_count}
+        </span>
+        <span class="text-sm text-gray-500 dark:text-gray-400">
+          Showing {@displayed_count} of {@total_count} tests
+        </span>
+      </button>
+      <button
+        :if={@active_filter_count > 0}
+        type="button"
+        phx-click="clear_filters"
+        phx-target={@myself}
+        class="p-1.5 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors"
+        title="Clear all filters"
+      >
+        <.icon name="hero-x-mark" class="w-4 h-4" />
+      </button>
+    </div>
+
+    <button
+      :if={!@filters_collapsed}
+      type="button"
+      phx-click="toggle_filters"
+      phx-target={@myself}
+      class="flex items-center gap-1.5 mb-4 w-full text-left hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
+      aria-label="Collapse filters"
+    >
+      <div class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-400">
+        <.icon name="hero-chevron-down" class="w-4 h-4" />
+      </div>
+      <p class="flex-1 text-sm text-gray-600 dark:text-gray-400">
+        Filter tests by name, status, and priority
+      </p>
+    </button>
+
+    <.form
+      :if={!@filters_collapsed}
+      for={@filter_form}
+      phx-change="update_filters"
+      phx-target={@myself}
+      id={"tests-filter-form-#{@test_type}"}
+    >
+      <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4 items-end">
+        <%!-- Name Filter --%>
+        <div class="sm:col-span-2">
+          <.reactive_filter_text_input
+            label="Search"
+            name="filters[name]"
+            value={@filters["name"] || ""}
+            placeholder="Search by name/description..."
+            id={"name-filter-#{@test_type}"}
+          />
+        </div>
+
+        <%!-- Enabled Filter --%>
+        <div>
+          <.reactive_filter_select
+            label="Status"
+            name="filters[enabled]"
+            value={@filters["enabled"] || "all"}
+            options={[
+              {"All", "all"},
+              {"Enabled", "enabled"},
+              {"Disabled", "disabled"}
+            ]}
+          />
+        </div>
+
+        <%!-- Priority Filter --%>
+        <div>
+          <.reactive_filter_select
+            label="Priority"
+            name="filters[priority]"
+            value={@filters["priority"] || "all"}
+            options={[
+              {"All", "all"},
+              {"High (1-50)", "high"},
+              {"Normal (51-150)", "normal"},
+              {"Low (>150)", "low"}
+            ]}
+          />
+        </div>
+      </div>
+
+      <div class="mt-4 flex flex-wrap justify-between items-center gap-2">
+        <div class="text-sm text-gray-600 dark:text-gray-400">
+          Showing {@displayed_count} of {@total_count} tests
+        </div>
+        <div class="flex items-center gap-2">
+          <button
+            type="button"
+            phx-click="clear_filters"
+            phx-target={@myself}
+            disabled={@active_filter_count == 0}
+            class={[
+              "h-[38px] px-4 text-sm rounded-md focus:outline-none focus:ring-2 focus:ring-gray-500 flex items-center",
+              if(@active_filter_count > 0,
+                do: "bg-gray-600 text-white hover:bg-gray-700",
+                else:
+                  "bg-gray-300 dark:bg-gray-700 text-gray-500 dark:text-gray-400 cursor-not-allowed"
+              )
+            ]}
+          >
+            <.icon name="hero-x-mark" class="w-4 h-4" />
+            <span class="hidden sm:inline ml-1">Clear</span>
+          </button>
+          <button
+            type="button"
+            phx-click="new_test"
+            phx-target={@myself}
+            class="h-[38px] px-4 inline-flex items-center bg-blue-600 text-white text-sm rounded-md hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
+          >
+            <.icon name="hero-plus" class="w-4 h-4 mr-1" />
+            {case @test_type do
+              :probe -> "New Probe"
+              :spy -> "New Spy"
+              :mock -> "New Mock"
+              _ -> "New Test"
+            end}
+          </button>
+        </div>
+      </div>
+    </.form>
+  </div>
+
+  <%!-- Tests Table --%>
+  <div class="bg-white dark:bg-gray-800 shadow-sm rounded-lg overflow-hidden">
+    <div class="overflow-x-auto">
+      <table class="w-full table-fixed divide-y divide-gray-200 dark:divide-gray-700">
+        <thead class="bg-gray-100 dark:bg-gray-700/90 border-b-2 border-gray-300 dark:border-gray-500">
+          <tr>
+            <th colspan="5" class="p-0">
+              <div class="flex items-center w-full">
+                <%!-- Name/Description: always visible, flexible --%>
+                <div
+                  class="flex-1 min-w-0 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider group cursor-pointer hover:bg-gray-200 dark:hover:bg-gray-600 select-none"
+                  phx-click="sort"
+                  phx-target={@myself}
+                  phx-value-field="name"
+                  phx-value-direction={
+                    if @sort_field == :name && @sort_direction == :asc, do: "desc", else: "asc"
+                  }
+                >
+                  <span class="inline-flex items-center gap-1 whitespace-nowrap">
+                    Name / Description
+                    <span class="inline-flex items-center">
+                      <%= if @sort_field == :name do %>
+                        <%= if @sort_direction == :asc do %>
+                          <.icon
+                            name="hero-chevron-up"
+                            class="size-4 text-blue-600 dark:text-blue-400"
+                          />
+                        <% else %>
+                          <.icon
+                            name="hero-chevron-down"
+                            class="size-4 text-blue-600 dark:text-blue-400"
+                          />
+                        <% end %>
+                      <% else %>
+                        <.icon name="hero-chevron-up-down" class="size-4 text-gray-400" />
+                      <% end %>
+                    </span>
+                  </span>
+                </div>
+                <%!-- Priority: show on lg+ --%>
+                <div
+                  class="hidden lg:block w-32 flex-shrink-0 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider group cursor-pointer hover:bg-gray-200 dark:hover:bg-gray-600 select-none"
+                  phx-click="sort"
+                  phx-target={@myself}
+                  phx-value-field="priority"
+                  phx-value-direction={
+                    if @sort_field == :priority && @sort_direction == :asc,
+                      do: "desc",
+                      else: "asc"
+                  }
+                >
+                  <span class="inline-flex items-center gap-1 whitespace-nowrap">
+                    Priority
+                    <span class="inline-flex items-center">
+                      <%= if @sort_field == :priority do %>
+                        <%= if @sort_direction == :asc do %>
+                          <.icon
+                            name="hero-chevron-up"
+                            class="size-4 text-blue-600 dark:text-blue-400"
+                          />
+                        <% else %>
+                          <.icon
+                            name="hero-chevron-down"
+                            class="size-4 text-blue-600 dark:text-blue-400"
+                          />
+                        <% end %>
+                      <% else %>
+                        <.icon name="hero-chevron-up-down" class="size-4 text-gray-400" />
+                      <% end %>
+                    </span>
+                  </span>
+                </div>
+                <%!-- Matches: show on lg+ --%>
+                <div
+                  class="hidden lg:block w-32 flex-shrink-0 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider group cursor-pointer hover:bg-gray-200 dark:hover:bg-gray-600 select-none"
+                  phx-click="sort"
+                  phx-target={@myself}
+                  phx-value-field="match_count"
+                  phx-value-direction={
+                    if @sort_field == :match_count && @sort_direction == :asc,
+                      do: "desc",
+                      else: "asc"
+                  }
+                >
+                  <span class="inline-flex items-center gap-1 whitespace-nowrap">
+                    Matches
+                    <span class="inline-flex items-center">
+                      <%= if @sort_field == :match_count do %>
+                        <%= if @sort_direction == :asc do %>
+                          <.icon
+                            name="hero-chevron-up"
+                            class="size-4 text-blue-600 dark:text-blue-400"
+                          />
+                        <% else %>
+                          <.icon
+                            name="hero-chevron-down"
+                            class="size-4 text-blue-600 dark:text-blue-400"
+                          />
+                        <% end %>
+                      <% else %>
+                        <.icon name="hero-chevron-up-down" class="size-4 text-gray-400" />
+                      <% end %>
+                    </span>
+                  </span>
+                </div>
+                <%!-- Status: show on md+ --%>
+                <div
+                  class="hidden md:block w-32 flex-shrink-0 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider group cursor-pointer hover:bg-gray-200 dark:hover:bg-gray-600 select-none"
+                  phx-click="sort"
+                  phx-target={@myself}
+                  phx-value-field="enabled"
+                  phx-value-direction={
+                    if @sort_field == :enabled && @sort_direction == :asc, do: "desc", else: "asc"
+                  }
+                >
+                  <span class="inline-flex items-center gap-1 whitespace-nowrap">
+                    Status
+                    <span class="inline-flex items-center">
+                      <%= if @sort_field == :enabled do %>
+                        <%= if @sort_direction == :asc do %>
+                          <.icon
+                            name="hero-chevron-up"
+                            class="size-4 text-blue-600 dark:text-blue-400"
+                          />
+                        <% else %>
+                          <.icon
+                            name="hero-chevron-down"
+                            class="size-4 text-blue-600 dark:text-blue-400"
+                          />
+                        <% end %>
+                      <% else %>
+                        <.icon name="hero-chevron-up-down" class="size-4 text-gray-400" />
+                      <% end %>
+                    </span>
+                  </span>
+                </div>
+                <%!-- Actions: always visible --%>
+                <div class="w-36 flex-shrink-0 px-6 py-4 text-center text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
+                  Actions
+                </div>
+              </div>
+            </th>
+          </tr>
+        </thead>
+        <tbody
+          id={"tests-list-#{@test_type}"}
+          phx-update="stream"
+          phx-hook="RowExpander"
+          class="bg-white dark:bg-gray-800 divide-y divide-gray-300 dark:divide-gray-600"
+        >
+          <tr
+            :for={{dom_id, test} <- @streams.tests}
+            id={dom_id}
+            data-row-id={test.id}
+            class={[
+              "group transition-all duration-150",
+              if(MapSet.member?(@expanded_rows, test.id),
+                do:
+                  "bg-gray-50 dark:bg-gray-700 ring-1 ring-gray-300 dark:ring-gray-600 border-l-2 border-gray-300 dark:border-gray-600",
+                else:
+                  "hover:bg-gray-50 dark:hover:bg-gray-700/50 border-l-2 border-transparent hover:border-gray-300 dark:hover:border-gray-600"
+              )
+            ]}
+          >
+            <td colspan="5" class="p-0">
+              <!-- Main row content using flexbox for proper alignment -->
+              <div class="main-row-content flex items-center w-full cursor-pointer">
+                <%!-- Name/Description: always visible, flexible --%>
+                <div class="flex-1 min-w-0 px-6 py-4">
+                  <% has_pending_updates =
+                    test.update_available &&
+                      Ash.Resource.loaded?(test, :update_candidates) &&
+                      is_list(test.update_candidates) &&
+                      Enum.any?(test.update_candidates, fn c ->
+                        is_nil(c.applied_at) && is_nil(c.dismissed_at)
+                      end) %>
+                  <div class="flex items-center gap-2 min-w-0">
+                    <div
+                      class="text-sm font-medium text-gray-900 dark:text-white truncate"
+                      title={test.name || "Unnamed Test"}
+                    >
+                      {test.name || "Unnamed Test"}
+                    </div>
+                    <%= if has_pending_updates do %>
+                      <span
+                        class="flex-shrink-0 inline-flex items-center px-1.5 py-0.5 text-xs font-semibold rounded-full bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200"
+                        title="Update available - newer exchange found"
+                      >
+                        <.icon name="hero-exclamation-circle" class="w-3 h-3 mr-0.5" />Update
+                      </span>
+                    <% end %>
+                    <%= if test.enabled and test.last_execution_result in [:error, :failure] do %>
+                      <span
+                        class={[
+                          "flex-shrink-0 inline-flex items-center px-1.5 py-0.5 text-xs font-semibold rounded-full",
+                          test.last_execution_result == :error &&
+                            "bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200",
+                          test.last_execution_result == :failure &&
+                            "bg-orange-100 text-orange-800 dark:bg-orange-900 dark:text-orange-200"
+                        ]}
+                        title={"Last execution: #{test.last_execution_result}"}
+                      >
+                        <.icon name="hero-x-circle" class="w-3 h-3 mr-0.5" />
+                        {if test.last_execution_result == :error, do: "Error", else: "Failed"}
+                      </span>
+                    <% end %>
+                  </div>
+                  <div class="text-sm text-gray-500 dark:text-gray-400 truncate">
+                    {test.description || ""}
+                  </div>
+                </div>
+                <%!-- Priority: show on lg+ --%>
+                <div class="hidden lg:block w-32 flex-shrink-0 px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-400">
+                  {test.priority}
+                </div>
+                <%!-- Matches: show on lg+ --%>
+                <div class="hidden lg:block w-32 flex-shrink-0 px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-400">
+                  {test.match_count || 0}
+                </div>
+                <%!-- Status: show on md+ --%>
+                <div
+                  class="hidden md:block w-32 flex-shrink-0 px-6 py-4 whitespace-nowrap"
+                  data-no-expand
+                >
+                  <button
+                    phx-click="toggle_enabled"
+                    phx-target={@myself}
+                    phx-value-test-id={test.id}
+                    class={[
+                      "inline-flex px-2 py-1 text-xs font-semibold rounded-full cursor-pointer",
+                      test.enabled &&
+                        "bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200",
+                      !test.enabled &&
+                        "bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-300"
+                    ]}
+                  >
+                    {if test.enabled, do: "Enabled", else: "Disabled"}
+                  </button>
+                </div>
+                <%!-- Actions: always visible --%>
+                <div
+                  class="w-36 flex-shrink-0 px-6 py-4 whitespace-nowrap text-center text-sm font-medium"
+                  data-no-expand
+                >
+                  <%= if test.type == :probe do %>
+                    <button
+                      phx-click="run_probe"
+                      phx-target={@myself}
+                      phx-value-test-id={test.id}
+                      class="text-green-600 hover:text-green-900 dark:text-green-400 dark:hover:text-green-300 mr-3"
+                      title="Run this probe now"
+                    >
+                      <.icon name="hero-play" class="h-4 w-4" />
+                    </button>
+                  <% end %>
+                  <button
+                    phx-click="edit_test"
+                    phx-target={@myself}
+                    phx-value-test-id={test.id}
+                    class="text-indigo-600 hover:text-indigo-900 dark:text-indigo-400 dark:hover:text-indigo-300 mr-3"
+                  >
+                    <.icon name="hero-pencil" class="h-4 w-4" />
+                  </button>
+                  <button
+                    phx-click="delete_test"
+                    phx-target={@myself}
+                    phx-value-test-id={test.id}
+                    data-confirm="Are you sure you want to delete this test?"
+                    class="text-red-600 hover:text-red-900 dark:text-red-400 dark:hover:text-red-300"
+                  >
+                    <.icon name="hero-trash" class="h-4 w-4" />
+                  </button>
+                </div>
+              </div>
+              
+<!-- Expanded details (render based on server state) -->
+              <div
+                class="row-details bg-gray-50 dark:bg-gray-800 px-6 py-4 border-t border-gray-300 dark:border-gray-600"
+                style={"display: #{if MapSet.member?(@expanded_rows, test.id), do: "block", else: "none"};"}
+              >
+                <!-- Collapse header -->
+                <div class="flex items-center mb-4">
+                  <button
+                    type="button"
+                    class="collapse-btn flex items-center px-3 py-1.5 text-xs text-gray-600 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-600 rounded-md border border-gray-300 dark:border-gray-600 hover:border-gray-400 dark:hover:border-gray-500 transition-all duration-150 mr-3"
+                    title="Collapse details"
+                    aria-label="Collapse row details"
+                  >
+                    <.icon name="hero-chevron-up" class="w-3.5 h-3.5 mr-1" />
+                    <span class="hidden sm:inline">Collapse</span>
+                  </button>
+                  <h3 class="text-sm font-semibold text-gray-800 dark:text-gray-200">
+                    Test Details
+                  </h3>
+                </div>
+
+                <%!-- Test ID --%>
+                <div class="flex items-center gap-2 mb-3 text-sm">
+                  <span class="text-gray-500 dark:text-gray-400">ID:</span>
+                  <code class="text-xs bg-gray-100 dark:bg-gray-700 px-1.5 py-0.5 rounded font-mono text-gray-700 dark:text-gray-300">
+                    {test.id}
+                  </code>
+                  <button
+                    type="button"
+                    id={"copy-test-id-#{test.id}"}
+                    data-copy-text={test.id}
+                    phx-hook="CopyToClipboard"
+                    class="p-1 text-gray-400 hover:text-gray-600 dark:hover:text-gray-300"
+                    title="Copy test ID"
+                  >
+                    <.icon name="hero-clipboard-document" class="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                <%!-- Conditions --%>
+                <div class="mb-4">
+                  <h4 class="font-semibold text-gray-700 dark:text-gray-300 mb-2">Conditions</h4>
+                  <%= if test.conditions && map_size(test.conditions) > 0 do %>
+                    <ul class="space-y-1 text-sm">
+                      <%= for {_key, condition} <- test.conditions do %>
+                        <li class="text-gray-600 dark:text-gray-400">
+                          • {format_condition(condition)}
+                        </li>
+                      <% end %>
+                    </ul>
+                  <% else %>
+                    <p class="text-sm text-gray-500 dark:text-gray-400">
+                      No conditions configured
+                    </p>
+                  <% end %>
+                </div>
+
+                <%!-- Update Check Button --%>
+                <div class="mb-4">
+                  <button
+                    type="button"
+                    phx-click="check_for_updates"
+                    phx-target={@myself}
+                    phx-value-test-id={test.id}
+                    class="px-3 py-1.5 text-xs bg-blue-600 text-white rounded hover:bg-blue-700"
+                  >
+                    Check for Updates
+                  </button>
+                </div>
+
+                <%!-- Pending Updates --%>
+                <%= if test.update_available && Ash.Resource.loaded?(test, :update_candidates) && is_list(test.update_candidates) do %>
+                  <% pending =
+                    Enum.filter(test.update_candidates, fn c ->
+                      is_nil(c.applied_at) && is_nil(c.dismissed_at)
+                    end) %>
+                  <%= if length(pending) > 0 do %>
+                    <div class="mb-4 p-3 bg-yellow-50 dark:bg-yellow-900/20 rounded-lg">
+                      <h4 class="font-semibold text-yellow-800 dark:text-yellow-200 mb-2">
+                        {length(pending)} Update(s) Available
+                      </h4>
+                      <div class="space-y-2">
+                        <%= for candidate <- pending do %>
+                          <div class="flex items-center justify-between text-sm">
+                            <span class="text-yellow-700 dark:text-yellow-300">
+                              Changes: {if candidate.body_changed, do: "Body", else: ""}
+                              {if candidate.headers_changed, do: "Headers", else: ""}
+                              {if candidate.status_code_changed, do: "Status", else: ""}
+                            </span>
+                            <button
+                              type="button"
+                              phx-click="view_diff"
+                              phx-target={@myself}
+                              phx-value-candidate-id={candidate.id}
+                              phx-value-test-id={test.id}
+                              class="px-2 py-1 text-xs bg-yellow-600 text-white rounded hover:bg-yellow-700"
+                            >
+                              View Diff
+                            </button>
+                          </div>
+                        <% end %>
+                      </div>
+                    </div>
+                  <% end %>
+                <% end %>
+
+                <%!-- Recent Executions Section --%>
+                <div class="mb-4">
+                  <div class="flex items-center justify-between mb-2">
+                    <button
+                      type="button"
+                      phx-click="toggle_section"
+                      phx-target={@myself}
+                      phx-value-test-id={test.id}
+                      phx-value-section="executions"
+                      class="flex items-center gap-1 text-sm font-semibold text-gray-700 dark:text-gray-300 hover:text-gray-900 dark:hover:text-gray-100"
+                    >
+                      <% is_expanded =
+                        get_in(@expanded_sections, [test.id, "executions"]) || false %>
+                      <%= if is_expanded do %>
+                        <.icon name="hero-chevron-down" class="w-4 h-4" />
+                      <% else %>
+                        <.icon name="hero-chevron-right" class="w-4 h-4" />
+                      <% end %>
+                      Recent Executions
+                    </button>
+                    <button
+                      type="button"
+                      phx-click="refresh_executions"
+                      phx-target={@myself}
+                      phx-value-test-id={test.id}
+                      class="text-xs text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200"
+                    >
+                      <.icon name="hero-arrow-path" class="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  <% is_expanded = get_in(@expanded_sections, [test.id, "executions"]) || false %>
+                  <%= if is_expanded do %>
+                    <% executions = Map.get(@test_executions, test.id, []) %>
+                    <%= if length(executions) > 0 do %>
+                      <div class="space-y-2">
+                        <%= for execution <- executions do %>
+                          <div
+                            class={[
+                              "flex items-center justify-between p-2 rounded text-sm cursor-pointer hover:bg-gray-100 dark:hover:bg-gray-700",
+                              execution.execution_result == :success &&
+                                "bg-green-50 dark:bg-green-900/20",
+                              execution.execution_result == :failure &&
+                                "bg-orange-50 dark:bg-orange-900/20",
+                              execution.execution_result == :error &&
+                                "bg-red-50 dark:bg-red-900/20"
+                            ]}
+                            phx-click="show_execution_details"
+                            phx-target={@myself}
+                            phx-value-execution-id={execution.id}
+                          >
+                            <div class="flex items-center gap-2">
+                              <%= case execution.execution_result do %>
+                                <% :success -> %>
+                                  <.icon name="hero-check-circle" class="w-4 h-4 text-green-600" />
+                                <% :failure -> %>
+                                  <.icon name="hero-x-circle" class="w-4 h-4 text-orange-600" />
+                                <% :error -> %>
+                                  <.icon
+                                    name="hero-exclamation-triangle"
+                                    class="w-4 h-4 text-red-600"
+                                  />
+                                <% _ -> %>
+                                  <.icon
+                                    name="hero-question-mark-circle"
+                                    class="w-4 h-4 text-gray-400"
+                                  />
+                              <% end %>
+                              <span class="text-gray-600 dark:text-gray-400">
+                                {Calendar.strftime(execution.inserted_at, "%Y-%m-%d %H:%M:%S")}
+                              </span>
+                            </div>
+                            <span class="text-xs text-gray-500">
+                              {execution.triggered_by || "manual"}
+                            </span>
+                          </div>
+                        <% end %>
+                      </div>
+                    <% else %>
+                      <p class="text-sm text-gray-500 dark:text-gray-400">No executions yet</p>
+                    <% end %>
+                  <% end %>
+                </div>
+              </div>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <%!-- Empty state --%>
+    <%= if @total_count == 0 do %>
+      <div class="text-center py-12 px-4">
+        <.icon name="hero-document-magnifying-glass" class="mx-auto h-12 w-12 text-gray-400" />
+        <h3 class="mt-2 text-sm font-semibold text-gray-900 dark:text-white">No tests found</h3>
+        <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
+          Get started by creating a new test.
+        </p>
+        <div class="mt-6">
+          <button
+            type="button"
+            phx-click="new_test"
+            phx-target={@myself}
+            class="inline-flex items-center rounded-md bg-blue-600 px-3 py-2 text-sm font-semibold text-white shadow-sm hover:bg-blue-500"
+          >
+            <.icon name="hero-plus" class="-ml-0.5 mr-1.5 h-5 w-5" /> New Test
+          </button>
+        </div>
+      </div>
+    <% end %>
+  </div>
+
+  <%!-- Execution Details Modal --%>
+  <%= if @selected_execution do %>
+    <div
+      class="fixed inset-0 z-50 overflow-y-auto"
+      aria-labelledby="modal-title"
+      role="dialog"
+      aria-modal="true"
+    >
+      <div class="flex min-h-screen items-end justify-center px-4 pt-4 pb-20 text-center sm:block sm:p-0">
+        <div
+          class="fixed inset-0 bg-gray-500 bg-opacity-75 transition-opacity"
+          phx-click="close_execution_details"
+          phx-target={@myself}
+        >
+        </div>
+        <div class="inline-block align-bottom bg-white dark:bg-gray-800 rounded-lg text-left overflow-hidden shadow-xl transform transition-all sm:my-8 sm:align-middle sm:max-w-4xl sm:w-full">
+          <div class="bg-white dark:bg-gray-800 px-4 pt-5 pb-4 sm:p-6 sm:pb-4">
+            <div class="flex items-center justify-between mb-4">
+              <h3 class="text-lg font-medium text-gray-900 dark:text-white">
+                Execution Details
+              </h3>
+              <button
+                type="button"
+                phx-click="close_execution_details"
+                phx-target={@myself}
+                class="text-gray-400 hover:text-gray-500"
+              >
+                <.icon name="hero-x-mark" class="h-6 w-6" />
+              </button>
+            </div>
+
+            <div class="space-y-4">
+              <div class="grid grid-cols-2 gap-4 text-sm">
+                <div>
+                  <span class="text-gray-500 dark:text-gray-400">Result:</span>
+                  <span class={[
+                    "ml-2 font-medium",
+                    @selected_execution.execution_result == :success && "text-green-600",
+                    @selected_execution.execution_result == :failure && "text-orange-600",
+                    @selected_execution.execution_result == :error && "text-red-600"
+                  ]}>
+                    {@selected_execution.execution_result}
+                  </span>
+                </div>
+                <div>
+                  <span class="text-gray-500 dark:text-gray-400">Triggered by:</span>
+                  <span class="ml-2 text-gray-900 dark:text-white">
+                    {@selected_execution.triggered_by || "manual"}
+                  </span>
+                </div>
+                <div>
+                  <span class="text-gray-500 dark:text-gray-400">Time:</span>
+                  <span class="ml-2 text-gray-900 dark:text-white">
+                    {Calendar.strftime(@selected_execution.inserted_at, "%Y-%m-%d %H:%M:%S")}
+                  </span>
+                </div>
+                <%= if @selected_execution.failure_reason do %>
+                  <div class="col-span-2">
+                    <span class="text-gray-500 dark:text-gray-400">Failure reason:</span>
+                    <span class="ml-2 text-red-600">{@selected_execution.failure_reason}</span>
+                  </div>
+                <% end %>
+              </div>
+            </div>
+          </div>
+          <div class="bg-gray-50 dark:bg-gray-700 px-4 py-3 sm:px-6 sm:flex sm:flex-row-reverse">
+            <button
+              type="button"
+              phx-click="close_execution_details"
+              phx-target={@myself}
+              class="w-full inline-flex justify-center rounded-md border border-gray-300 shadow-sm px-4 py-2 bg-white text-base font-medium text-gray-700 hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 sm:ml-3 sm:w-auto sm:text-sm dark:bg-gray-600 dark:text-gray-200 dark:border-gray-500 dark:hover:bg-gray-500"
+            >
+              Close
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  <% end %>
+
+  <%!-- Diff Modal --%>
+  <%= if @show_diff_modal && @diff_candidate && @diff_test do %>
+    <div
+      class="fixed inset-0 z-50 overflow-y-auto"
+      aria-labelledby="diff-modal-title"
+      role="dialog"
+      aria-modal="true"
+    >
+      <div class="flex min-h-screen items-end justify-center px-4 pt-4 pb-20 text-center sm:block sm:p-0">
+        <div
+          class="fixed inset-0 bg-gray-500 bg-opacity-75 transition-opacity"
+          phx-click="close_diff_modal"
+          phx-target={@myself}
+        >
+        </div>
+        <div class="inline-block align-bottom bg-white dark:bg-gray-800 rounded-lg text-left overflow-hidden shadow-xl transform transition-all sm:my-8 sm:align-middle sm:max-w-4xl sm:w-full max-h-[90vh] overflow-y-auto">
+          <div class="bg-white dark:bg-gray-800 px-4 pt-5 pb-4 sm:p-6 sm:pb-4">
+            <div class="flex items-center justify-between mb-4">
+              <h3 class="text-lg font-medium text-gray-900 dark:text-white" id="diff-modal-title">
+                Review Changes
+              </h3>
+              <button
+                type="button"
+                phx-click="close_diff_modal"
+                phx-target={@myself}
+                class="text-gray-400 hover:text-gray-500"
+              >
+                <.icon name="hero-x-mark" class="h-6 w-6" />
+              </button>
+            </div>
+
+            <div class="space-y-6">
+              <%!-- Status Code Changes --%>
+              <%= if @diff_candidate.status_code_changed do %>
+                <div class="p-4 bg-yellow-50 dark:bg-yellow-900/20 rounded-lg">
+                  <h4 class="font-semibold text-yellow-800 dark:text-yellow-200 mb-2">
+                    Status Code Changed
+                  </h4>
+                  <div class="flex items-center gap-4 text-sm">
+                    <span class="text-red-600">
+                      Old: {@diff_candidate[:status_code_old] || @diff_test.status_code}
+                    </span>
+                    <.icon name="hero-arrow-right" class="w-4 h-4 text-gray-400" />
+                    <span class="text-green-600">
+                      New: {@diff_candidate[:status_code_new] || "Unknown"}
+                    </span>
+                  </div>
+                  <div class="mt-3 flex gap-2">
+                    <%= if @diff_candidate[:status_code_new] do %>
+                      <button
+                        type="button"
+                        phx-click="apply_status_code"
+                        phx-target={@myself}
+                        phx-value-test-id={@diff_test.id}
+                        phx-value-status-code={@diff_candidate[:status_code_new]}
+                        class="px-3 py-1.5 text-xs bg-green-600 text-white rounded hover:bg-green-700"
+                      >
+                        Apply New Status
+                      </button>
+                    <% end %>
+                    <button
+                      type="button"
+                      phx-click="ignore_status_code_diff"
+                      phx-target={@myself}
+                      phx-value-test-id={@diff_test.id}
+                      class="px-3 py-1.5 text-xs bg-gray-600 text-white rounded hover:bg-gray-700"
+                    >
+                      Ignore Changes
+                    </button>
+                  </div>
+                </div>
+              <% end %>
+
+              <%!-- Headers Changes --%>
+              <%= if @diff_candidate.headers_changed && @diff_candidate.headers_diff do %>
+                <div class="p-4 bg-blue-50 dark:bg-blue-900/20 rounded-lg">
+                  <h4 class="font-semibold text-blue-800 dark:text-blue-200 mb-2">
+                    Headers Changed
+                  </h4>
+                  <div class="space-y-2 text-sm max-h-48 overflow-y-auto">
+                    <%= for {header_name, change} <- @diff_candidate.headers_diff do %>
+                      <% is_skipped = MapSet.member?(@skipped_headers, header_name) %>
+                      <div class={[
+                        "flex items-center justify-between p-2 rounded",
+                        is_skipped && "opacity-50"
+                      ]}>
+                        <div>
+                          <span class="font-medium">{header_name}</span>
+                          <span class={[
+                            "ml-2 text-xs px-1.5 py-0.5 rounded",
+                            (change["change"] || change[:change]) == "added" &&
+                              "bg-green-100 text-green-800",
+                            (change["change"] || change[:change]) == "removed" &&
+                              "bg-red-100 text-red-800",
+                            (change["change"] || change[:change]) == "changed" &&
+                              "bg-yellow-100 text-yellow-800"
+                          ]}>
+                            {change["change"] || change[:change]}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          phx-click={if is_skipped, do: "unskip_header", else: "skip_header"}
+                          phx-target={@myself}
+                          phx-value-header-name={header_name}
+                          class="text-xs text-gray-500 hover:text-gray-700"
+                        >
+                          {if is_skipped, do: "Include", else: "Skip"}
+                        </button>
+                      </div>
+                    <% end %>
+                  </div>
+                  <div class="mt-3 flex gap-2">
+                    <button
+                      type="button"
+                      phx-click="apply_headers_only"
+                      phx-target={@myself}
+                      phx-value-candidate-id={@diff_candidate.id}
+                      phx-value-test-id={@diff_test.id}
+                      class="px-3 py-1.5 text-xs bg-blue-600 text-white rounded hover:bg-blue-700"
+                    >
+                      Apply Headers
+                    </button>
+                    <button
+                      type="button"
+                      phx-click="ignore_header_diff"
+                      phx-target={@myself}
+                      phx-value-test-id={@diff_test.id}
+                      class="px-3 py-1.5 text-xs bg-gray-600 text-white rounded hover:bg-gray-700"
+                    >
+                      Ignore All
+                    </button>
+                  </div>
+                </div>
+              <% end %>
+
+              <%!-- Body Changes --%>
+              <%= if @diff_candidate.body_changed do %>
+                <div class="p-4 bg-purple-50 dark:bg-purple-900/20 rounded-lg">
+                  <h4 class="font-semibold text-purple-800 dark:text-purple-200 mb-2">
+                    Body Changed
+                  </h4>
+                  <%= if @diff_candidate.body_diff do %>
+                    <div class="max-h-64 overflow-y-auto bg-gray-900 rounded">
+                      <.colorized_diff diff={@diff_candidate.body_diff} />
+                    </div>
+                  <% else %>
+                    <p class="text-sm text-purple-600 dark:text-purple-300">
+                      Body content has changed (diff not available)
+                    </p>
+                  <% end %>
+                  <div class="mt-3">
+                    <button
+                      type="button"
+                      phx-click="apply_body_only"
+                      phx-target={@myself}
+                      phx-value-candidate-id={@diff_candidate.id}
+                      phx-value-test-id={@diff_test.id}
+                      class="px-3 py-1.5 text-xs bg-purple-600 text-white rounded hover:bg-purple-700"
+                    >
+                      Apply Body
+                    </button>
+                  </div>
+                </div>
+              <% end %>
+            </div>
+          </div>
+          <div class="bg-gray-50 dark:bg-gray-700 px-4 py-3 sm:px-6 sm:flex sm:flex-row-reverse gap-2">
+            <button
+              type="button"
+              phx-click="apply_update"
+              phx-target={@myself}
+              phx-value-candidate-id={@diff_candidate.id}
+              phx-value-test-id={@diff_test.id}
+              class="w-full inline-flex justify-center rounded-md border border-transparent shadow-sm px-4 py-2 bg-green-600 text-base font-medium text-white hover:bg-green-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-green-500 sm:w-auto sm:text-sm"
+            >
+              Apply All Changes
+            </button>
+            <button
+              type="button"
+              phx-click="dismiss_update"
+              phx-target={@myself}
+              phx-value-candidate-id={@diff_candidate.id}
+              phx-value-test-id={@diff_test.id}
+              class="mt-3 w-full inline-flex justify-center rounded-md border border-gray-300 shadow-sm px-4 py-2 bg-white text-base font-medium text-gray-700 hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 sm:mt-0 sm:w-auto sm:text-sm dark:bg-gray-600 dark:text-gray-200 dark:border-gray-500 dark:hover:bg-gray-500"
+            >
+              Dismiss
+            </button>
+            <button
+              type="button"
+              phx-click="close_diff_modal"
+              phx-target={@myself}
+              class="mt-3 w-full inline-flex justify-center rounded-md border border-gray-300 shadow-sm px-4 py-2 bg-white text-base font-medium text-gray-700 hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 sm:mt-0 sm:w-auto sm:text-sm dark:bg-gray-600 dark:text-gray-200 dark:border-gray-500 dark:hover:bg-gray-500"
+            >
+              Close
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  <% end %>
+</div>
