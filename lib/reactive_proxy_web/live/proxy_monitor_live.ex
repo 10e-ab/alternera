@@ -15,7 +15,10 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
   # Shared helper modules
   alias ReactiveProxyWeb.ProxyMonitor.FilterHelpers
+  alias ReactiveProxyWeb.ProxyMonitor.Shared.DatetimeHelpers
   alias ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers
+  alias ReactiveProxyWeb.ProxyMonitor.Shared.RateLimitHelpers
+  alias ReactiveProxyWeb.ProxyMonitor.Shared.SubscriptionHelpers
   alias ReactiveProxyWeb.ProxyMonitor.UrlHelpers
 
   import ReactiveProxyWeb.NotificationHelpers
@@ -55,7 +58,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       end
 
     # Load rate limit stats
-    rate_limit_stats = load_rate_limit_stats(tenant_id)
+    rate_limit_stats = RateLimitHelpers.load_rate_limit_stats(tenant_id)
 
     mask_headers = Settings.get_mask_headers(tenant_id)
     mask_query_params = Settings.get_mask_query_params(tenant_id)
@@ -64,7 +67,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     filters = load_filters_from_params(params, FilterHelpers.default_http_filters())
 
     # Read time_range from URL, default to 5 minutes
-    time_range = parse_time_range(Map.get(params, "time_range"), 5)
+    time_range = DatetimeHelpers.parse_time_range(Map.get(params, "time_range"), 5)
 
     # Read custom date range from URL params
     date_from = Map.get(params, "date_from", "")
@@ -161,7 +164,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     tab_changed = new_tab != socket.assigns.active_tab
 
     # Check for time_range parameter change
-    new_time_range = parse_time_range(Map.get(params, "time_range"), 5)
+    new_time_range = DatetimeHelpers.parse_time_range(Map.get(params, "time_range"), 5)
     time_range_changed = new_time_range != socket.assigns.time_range
 
     # Check for custom date range parameter changes
@@ -370,7 +373,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     if socket.assigns.active_tab == "passthrough" and socket.assigns.current_tenant_id do
       # Calculate time_range_minutes from custom dates if applicable
       time_range_minutes =
-        get_time_range_minutes(
+        DatetimeHelpers.get_time_range_minutes(
           socket.assigns.time_range,
           socket.assigns[:date_from],
           socket.assigns[:date_to],
@@ -627,8 +630,8 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
   # WebSocket session helpers
   defp should_handle_ws_session?(socket, session) do
-    session_tenant_id = normalize_tenant_id(session.tenant_id)
-    current_tenant_id = normalize_tenant_id(socket.assigns.current_tenant_id)
+    session_tenant_id = SubscriptionHelpers.normalize_tenant_id(session.tenant_id)
+    current_tenant_id = SubscriptionHelpers.normalize_tenant_id(socket.assigns.current_tenant_id)
 
     socket.assigns.active_tab == "websocket" and
       not is_nil(current_tenant_id) and
@@ -815,18 +818,6 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     end
   end
 
-  # Parse time_range from URL params, with default fallback
-  defp parse_time_range("custom", _default), do: :custom
-  defp parse_time_range(nil, default), do: default
-  defp parse_time_range("", default), do: default
-
-  defp parse_time_range(value, default) when is_binary(value) do
-    case Integer.parse(value) do
-      {num, ""} when num > 0 -> num
-      _ -> default
-    end
-  end
-
   # SSL skip list helper functions moved to RecordedTab
 
   # Parse pause param from URL params
@@ -836,69 +827,6 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   defp parse_pause_param("false"), do: false
   defp parse_pause_param(value) when is_boolean(value), do: value
   defp parse_pause_param(_), do: false
-
-  # Calculate date range based on time_range value and custom dates
-  # Returns {from_date, to_date} tuple
-  defp calculate_date_range(:custom, date_from, date_to, timezone) do
-    from_date = parse_datetime(date_from, timezone)
-    to_date = parse_datetime(date_to, timezone)
-    {from_date, to_date}
-  end
-
-  defp calculate_date_range(time_range_minutes, _date_from, _date_to, _timezone)
-       when is_integer(time_range_minutes) do
-    now = DateTime.utc_now()
-    from_date = DateTime.add(now, -time_range_minutes, :minute)
-    {from_date, now}
-  end
-
-  defp calculate_date_range(_, _, _, _), do: {nil, nil}
-
-  # Parse datetime string from HTML datetime-local input
-  # Supports both formats: "YYYY-MM-DDTHH:MM" and "YYYY-MM-DDTHH:MM:SS"
-  defp parse_datetime("", _timezone), do: nil
-  defp parse_datetime(nil, _timezone), do: nil
-
-  defp parse_datetime(datetime_str, timezone) do
-    # Try parsing with seconds first, then without
-    naive_result =
-      case NaiveDateTime.from_iso8601(datetime_str) do
-        {:ok, _} = result -> result
-        _ -> NaiveDateTime.from_iso8601(datetime_str <> ":00")
-      end
-
-    case naive_result do
-      {:ok, naive_dt} ->
-        # Convert from local timezone to UTC
-        case DateTime.from_naive(naive_dt, timezone) do
-          {:ok, dt} -> DateTime.shift_zone!(dt, "Etc/UTC")
-          _ -> nil
-        end
-
-      _ ->
-        nil
-    end
-  end
-
-  # Filtering and validation functions removed - each tab component now owns:
-  # - RecordedTab: filter validation, row limit, exchange filtering
-  # - AppliedRulesTab: rule execution filtering
-  # - WebSocketTab: session filtering
-  # - WebSocketMessagesTab: message filtering
-  # - PassthroughTab: host filtering, passthrough processing
-
-  # Helper to calculate time range in minutes from socket assigns
-  # Extracted to reduce cyclomatic complexity in handle_params
-  defp get_time_range_minutes(time_range, date_from, date_to, timezone, default \\ 5)
-
-  defp get_time_range_minutes(:custom, date_from, date_to, timezone, default) do
-    {from, to} = calculate_date_range(:custom, date_from, date_to, timezone || "UTC")
-    if from && to, do: DateTime.diff(to, from, :minute), else: default
-  end
-
-  defp get_time_range_minutes(time_range, _date_from, _date_to, _timezone, _default)
-       when is_integer(time_range),
-       do: time_range
 
   # Delegate to shared helper modules
   defp load_filters_from_params(params, defaults),
@@ -919,61 +847,11 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
   # passes_all_filters removed - RecordedTab handles its own filtering
 
-  # StreamBuffer helper functions
-
-  defp streams_for_tab(tab, socket) do
-    # Get tenant_id to build tenant-specific stream types
-    tenant_id = socket.assigns.current_tenant.id
-
-    tenant_id_str =
-      case tenant_id do
-        <<_::128>> -> Ecto.UUID.cast!(tenant_id)
-        str when is_binary(str) -> str
-      end
-
-    # Map tabs to their relevant base stream types, then make them tenant-specific
-    base_streams =
-      case tab do
-        "recorded" ->
-          ["http_exchanges"]
-
-        "websocket" ->
-          ["websocket_messages"]
-
-        "websocket_messages" ->
-          ["websocket_messages"]
-
-        "ssl_errors" ->
-          ["certificate_errors"]
-
-        "applied_rules" ->
-          ["rule_executions"]
-
-        "passthrough" ->
-          ["passthrough_stats"]
-
-        _ ->
-          Logger.warning("[ProxyMonitor] Unknown tab '#{tab}', not subscribing to any streams")
-          []
-      end
-
-    # Convert to tenant-specific stream types
-    Enum.map(base_streams, fn base ->
-      String.to_atom("#{base}_tenant_#{tenant_id_str}")
-    end)
-  end
-
   # StreamBuffer batch processing functions (T029)
 
   # Extract base stream type from tenant-specific stream type for routing
   defp process_stream_batch(socket, stream_type, batch) when is_atom(stream_type) do
-    base_type =
-      stream_type
-      |> Atom.to_string()
-      |> String.split("_tenant_")
-      |> List.first()
-      |> String.to_atom()
-
+    base_type = SubscriptionHelpers.extract_base_stream_type(stream_type)
     process_stream_batch_by_type(socket, base_type, batch)
   end
 
@@ -1078,40 +956,16 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
   # Update rate limit stats from StreamBuffer messages
   defp update_rate_limit_stats(socket, data) do
-    # Data contains: traffic_type, mode, counters
-    current_stats = socket.assigns.rate_limit_stats
-
-    updated_stats =
-      case data.traffic_type do
-        :http ->
-          %{
-            current_stats
-            | http: data.counters,
-              http_mode: data.mode
-          }
-
-        :websocket ->
-          %{
-            current_stats
-            | websocket: data.counters,
-              websocket_mode: data.mode
-          }
-      end
-
+    updated_stats = RateLimitHelpers.update_stats(socket.assigns.rate_limit_stats, data)
     assign(socket, :rate_limit_stats, updated_stats)
   end
-
-  # Helper to normalize tenant_id to string for comparison
-  defp normalize_tenant_id(nil), do: nil
-  defp normalize_tenant_id(<<_::128>> = binary_uuid), do: Ecto.UUID.cast!(binary_uuid)
-  defp normalize_tenant_id(str) when is_binary(str), do: str
 
   # Handle params helpers - extracted to reduce handle_params complexity
 
   defp maybe_handle_pause_changed(socket, false, _new_paused), do: socket
 
   defp maybe_handle_pause_changed(socket, true, new_paused) do
-    active_streams = streams_for_tab(socket.assigns.active_tab, socket)
+    active_streams = SubscriptionHelpers.streams_for_tab(socket.assigns.active_tab, socket.assigns.current_tenant.id)
 
     Enum.each(active_streams, fn stream_type ->
       ReactiveProxy.StreamBuffer.update_pause_state(self(), stream_type, new_paused)
@@ -1188,7 +1042,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
   defp apply_tab_change(socket, true, new_tab, url_params) do
     current_uri = build_current_uri(url_params)
-    active_streams = streams_for_tab(new_tab, socket)
+    active_streams = SubscriptionHelpers.streams_for_tab(new_tab, socket.assigns.current_tenant.id)
     ReactiveProxy.StreamBuffer.update_active_streams(self(), active_streams)
 
     socket
@@ -1250,20 +1104,6 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     end
   end
 
-  # Load rate limit stats for tenant
-  defp load_rate_limit_stats(nil) do
-    %{http: %{}, websocket: %{}, http_mode: :recording, websocket_mode: :recording}
-  end
-
-  defp load_rate_limit_stats(tenant_id) do
-    %{
-      http: RateLimitChecker.get_current_stats(tenant_id, :http),
-      websocket: RateLimitChecker.get_current_stats(tenant_id, :websocket),
-      http_mode: RateLimitManager.get_mode(tenant_id, :http),
-      websocket_mode: RateLimitManager.get_mode(tenant_id, :websocket)
-    }
-  end
-
   # Build URL params with time range handling
   defp build_url_params(
          params,
@@ -1306,16 +1146,8 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   end
 
   defp subscribe_to_streams(socket, tenant_id) do
-    tenant_id_str = normalize_tenant_id(tenant_id)
-
-    tenant_streams = [
-      String.to_atom("http_exchanges_tenant_#{tenant_id_str}"),
-      String.to_atom("websocket_messages_tenant_#{tenant_id_str}"),
-      String.to_atom("certificate_errors_tenant_#{tenant_id_str}"),
-      String.to_atom("rule_executions_tenant_#{tenant_id_str}"),
-      String.to_atom("passthrough_stats_tenant_#{tenant_id_str}"),
-      String.to_atom("rate_limit_stats_tenant_#{tenant_id_str}")
-    ]
+    tenant_id_str = SubscriptionHelpers.normalize_tenant_id(tenant_id)
+    tenant_streams = SubscriptionHelpers.all_tenant_streams(tenant_id)
 
     # NOTE: We never pass paused: true to StreamBuffer - parent tracks pending_updates internally
     ReactiveProxy.StreamBuffer.subscribe(
