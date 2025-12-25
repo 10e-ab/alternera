@@ -1,0 +1,235 @@
+defmodule ReactiveProxyWeb.Admin.UsersTab do
+  @moduledoc """
+  Users management tab for Admin.
+  Handles user search, creation, and sorting.
+  """
+  use ReactiveProxyWeb, :live_component
+  require Logger
+  require Ash.Query
+  import ReactiveProxyWeb.NotificationHelpers
+
+  alias ReactiveProxy.Accounts.User
+
+  @impl true
+  def mount(socket) do
+    {:ok, assign(socket, :initialized, false)}
+  end
+
+  @impl true
+  def update(assigns, socket) do
+    socket =
+      socket
+      |> assign(:current_user, assigns.current_user)
+      |> assign(:timezone, assigns.timezone)
+      |> assign(:query_string, assigns[:query_string] || "")
+      |> maybe_initialize(assigns)
+
+    {:ok, socket}
+  end
+
+  defp maybe_initialize(socket, assigns) do
+    if socket.assigns.initialized do
+      # Handle URL param updates
+      socket
+      |> maybe_update_from_params(assigns)
+    else
+      socket
+      |> assign(:initialized, true)
+      |> assign(:users, [])
+      |> assign(:user_search, assigns[:user_search] || "")
+      |> assign(:user_sort_field, assigns[:user_sort_field] || :inserted_at)
+      |> assign(:user_sort_direction, assigns[:user_sort_direction] || :desc)
+      |> assign(:show_add_user_modal, false)
+      |> assign(:user_form, %{
+        "email" => "",
+        "name" => "",
+        "password" => "",
+        "password_confirmation" => ""
+      })
+      |> assign(:user_error, nil)
+      |> load_users()
+    end
+  end
+
+  defp maybe_update_from_params(socket, assigns) do
+    search_changed = assigns[:user_search] != socket.assigns.user_search
+    sort_field_changed = assigns[:user_sort_field] != socket.assigns.user_sort_field
+    sort_dir_changed = assigns[:user_sort_direction] != socket.assigns.user_sort_direction
+
+    if search_changed || sort_field_changed || sort_dir_changed do
+      socket
+      |> assign(:user_search, assigns[:user_search] || socket.assigns.user_search)
+      |> assign(:user_sort_field, assigns[:user_sort_field] || socket.assigns.user_sort_field)
+      |> assign(
+        :user_sort_direction,
+        assigns[:user_sort_direction] || socket.assigns.user_sort_direction
+      )
+      |> load_users()
+    else
+      socket
+    end
+  end
+
+  @impl true
+  def handle_event("search_users", %{"value" => query}, socket) do
+    # Notify parent to update URL
+    send(self(), {:update_user_search, query})
+
+    socket =
+      socket
+      |> assign(:user_search, query)
+      |> load_users()
+
+    {:noreply, socket}
+  end
+
+  @impl true
+  def handle_event("clear_user_filters", _params, socket) do
+    send(self(), {:update_user_search, ""})
+
+    socket =
+      socket
+      |> assign(:user_search, "")
+      |> load_users()
+
+    {:noreply, socket}
+  end
+
+  @impl true
+  def handle_event("sort_users", %{"field" => field, "direction" => direction}, socket) do
+    send(self(), {:update_user_sort, field, direction})
+    {:noreply, socket}
+  end
+
+  @impl true
+  def handle_event("show_create_user_modal", _params, socket) do
+    socket =
+      socket
+      |> assign(:show_add_user_modal, true)
+      |> assign(:user_form, %{
+        "email" => "",
+        "name" => "",
+        "password" => "",
+        "password_confirmation" => ""
+      })
+      |> assign(:user_error, nil)
+
+    {:noreply, socket}
+  end
+
+  @impl true
+  def handle_event("hide_create_user_modal", _params, socket) do
+    socket =
+      socket
+      |> assign(:show_add_user_modal, false)
+      |> assign(:user_form, %{
+        "email" => "",
+        "name" => "",
+        "password" => "",
+        "password_confirmation" => ""
+      })
+      |> assign(:user_error, nil)
+
+    {:noreply, socket}
+  end
+
+  @impl true
+  def handle_event("create_user", %{"user" => user_params}, socket) do
+    current_user = socket.assigns.current_user
+
+    if current_user.is_super_admin do
+      args = %{
+        email: user_params["email"],
+        password: user_params["password"],
+        password_confirmation: user_params["password_confirmation"]
+      }
+
+      result =
+        User
+        |> Ash.Changeset.for_create(:register_with_password, args)
+        |> Ash.create(authorize?: false)
+
+      case result do
+        {:ok, created_user} ->
+          maybe_update_user_name(created_user, user_params["name"])
+          handle_user_created_success(socket)
+
+        {:error, error} ->
+          error_message = format_user_creation_error(error)
+          {:noreply, assign(socket, :user_error, error_message)}
+      end
+    else
+      {:noreply, notify_error(socket, "You must be a super admin to create users")}
+    end
+  end
+
+  # Private helpers
+
+  defp load_users(socket) do
+    sort_field = socket.assigns.user_sort_field
+    sort_direction = socket.assigns.user_sort_direction
+
+    query =
+      User
+      |> Ash.Query.new()
+      |> maybe_filter_users(socket.assigns.user_search)
+      |> Ash.Query.load([:tenant_memberships])
+      |> Ash.Query.sort([{sort_field, sort_direction}])
+
+    users =
+      case Ash.read(query, actor: socket.assigns.current_user, authorize?: false) do
+        {:ok, users} ->
+          users
+
+        {:error, error} ->
+          Logger.error("Failed to load users: #{inspect(error)}")
+          []
+      end
+
+    assign(socket, :users, users)
+  end
+
+  defp maybe_filter_users(query, ""), do: query
+
+  defp maybe_filter_users(query, search) do
+    search_pattern = "%#{search}%"
+    Ash.Query.filter(query, ilike(email, ^search_pattern) or ilike(name, ^search_pattern))
+  end
+
+  defp maybe_update_user_name(user, name) when is_binary(name) and name != "" do
+    Ash.update(user, %{name: name}, authorize?: false)
+  end
+
+  defp maybe_update_user_name(user, _name), do: {:ok, user}
+
+  defp handle_user_created_success(socket) do
+    socket =
+      socket
+      |> assign(:show_add_user_modal, false)
+      |> assign(:user_form, %{
+        "email" => "",
+        "name" => "",
+        "password" => "",
+        "password_confirmation" => ""
+      })
+      |> assign(:user_error, nil)
+      |> notify_success("User created successfully")
+      |> load_users()
+
+    {:noreply, socket}
+  end
+
+  defp format_user_creation_error(%Ash.Error.Invalid{errors: errors}) do
+    Enum.map_join(errors, ", ", &format_single_user_error/1)
+  end
+
+  defp format_user_creation_error(_error), do: "Failed to create user"
+
+  defp format_single_user_error(%Ash.Error.Changes.InvalidAttribute{message: msg}), do: msg
+  defp format_single_user_error(%Ash.Error.Changes.InvalidArgument{message: msg}), do: msg
+
+  defp format_single_user_error(%AshAuthentication.Errors.AuthenticationFailed{}),
+    do: "Authentication setup failed"
+
+  defp format_single_user_error(error), do: Exception.message(error)
+end

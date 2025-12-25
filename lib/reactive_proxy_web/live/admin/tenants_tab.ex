@@ -1,0 +1,215 @@
+defmodule ReactiveProxyWeb.Admin.TenantsTab do
+  @moduledoc """
+  Tenants management tab for Admin.
+  Handles tenant search, creation, and sorting.
+  """
+  use ReactiveProxyWeb, :live_component
+  require Logger
+  require Ash.Query
+  import ReactiveProxyWeb.NotificationHelpers
+
+  alias ReactiveProxy.Accounts.{Tenant, UserTenantMembership}
+
+  @impl true
+  def mount(socket) do
+    {:ok, assign(socket, :initialized, false)}
+  end
+
+  @impl true
+  def update(assigns, socket) do
+    socket =
+      socket
+      |> assign(:current_user, assigns.current_user)
+      |> assign(:timezone, assigns.timezone)
+      |> assign(:query_string, assigns[:query_string] || "")
+      |> maybe_initialize(assigns)
+
+    {:ok, socket}
+  end
+
+  defp maybe_initialize(socket, assigns) do
+    if socket.assigns.initialized do
+      socket
+      |> maybe_update_from_params(assigns)
+    else
+      socket
+      |> assign(:initialized, true)
+      |> assign(:tenants, [])
+      |> assign(:tenant_search, assigns[:tenant_search] || "")
+      |> assign(:tenant_sort_field, assigns[:tenant_sort_field] || :inserted_at)
+      |> assign(:tenant_sort_direction, assigns[:tenant_sort_direction] || :desc)
+      |> assign(:show_add_tenant_modal, false)
+      |> assign(:tenant_form, %{"name" => ""})
+      |> assign(:tenant_error, nil)
+      |> load_tenants()
+    end
+  end
+
+  defp maybe_update_from_params(socket, assigns) do
+    search_changed = assigns[:tenant_search] != socket.assigns.tenant_search
+    sort_field_changed = assigns[:tenant_sort_field] != socket.assigns.tenant_sort_field
+    sort_dir_changed = assigns[:tenant_sort_direction] != socket.assigns.tenant_sort_direction
+
+    if search_changed || sort_field_changed || sort_dir_changed do
+      socket
+      |> assign(:tenant_search, assigns[:tenant_search] || socket.assigns.tenant_search)
+      |> assign(
+        :tenant_sort_field,
+        assigns[:tenant_sort_field] || socket.assigns.tenant_sort_field
+      )
+      |> assign(
+        :tenant_sort_direction,
+        assigns[:tenant_sort_direction] || socket.assigns.tenant_sort_direction
+      )
+      |> load_tenants()
+    else
+      socket
+    end
+  end
+
+  @impl true
+  def handle_event("search_tenants", %{"value" => query}, socket) do
+    send(self(), {:update_tenant_search, query})
+
+    socket =
+      socket
+      |> assign(:tenant_search, query)
+      |> load_tenants()
+
+    {:noreply, socket}
+  end
+
+  @impl true
+  def handle_event("clear_tenant_filters", _params, socket) do
+    send(self(), {:update_tenant_search, ""})
+
+    socket =
+      socket
+      |> assign(:tenant_search, "")
+      |> load_tenants()
+
+    {:noreply, socket}
+  end
+
+  @impl true
+  def handle_event("sort_tenants", %{"field" => field, "direction" => direction}, socket) do
+    send(self(), {:update_tenant_sort, field, direction})
+    {:noreply, socket}
+  end
+
+  @impl true
+  def handle_event("show_create_tenant_modal", _params, socket) do
+    socket =
+      socket
+      |> assign(:show_add_tenant_modal, true)
+      |> assign(:tenant_form, %{"name" => ""})
+      |> assign(:tenant_error, nil)
+
+    {:noreply, socket}
+  end
+
+  @impl true
+  def handle_event("hide_create_tenant_modal", _params, socket) do
+    socket =
+      socket
+      |> assign(:show_add_tenant_modal, false)
+      |> assign(:tenant_form, %{"name" => ""})
+      |> assign(:tenant_error, nil)
+
+    {:noreply, socket}
+  end
+
+  @impl true
+  def handle_event("create_tenant", %{"tenant" => tenant_params}, socket) do
+    current_user = socket.assigns.current_user
+
+    if current_user.is_super_admin do
+      result =
+        Tenant
+        |> Ash.Changeset.for_create(:create, %{name: tenant_params["name"]})
+        |> Ash.create(authorize?: false)
+
+      case result do
+        {:ok, _tenant} ->
+          socket =
+            socket
+            |> assign(:show_add_tenant_modal, false)
+            |> assign(:tenant_form, %{"name" => ""})
+            |> assign(:tenant_error, nil)
+            |> notify_success("Tenant created successfully")
+            |> load_tenants()
+
+          {:noreply, socket}
+
+        {:error, error} ->
+          Logger.error("Failed to create tenant: #{inspect(error)}")
+          error_message = format_ash_error(error, "Failed to create tenant")
+          {:noreply, assign(socket, :tenant_error, error_message)}
+      end
+    else
+      {:noreply, notify_error(socket, "You must be a super admin to create tenants")}
+    end
+  end
+
+  # Private helpers
+
+  defp load_tenants(socket) do
+    sort_field = socket.assigns.tenant_sort_field
+    sort_direction = socket.assigns.tenant_sort_direction
+
+    query =
+      Tenant
+      |> Ash.Query.new()
+      |> maybe_filter_tenants(socket.assigns.tenant_search)
+      |> Ash.Query.sort([{sort_field, sort_direction}])
+
+    tenants =
+      case Ash.read(query, actor: socket.assigns.current_user, authorize?: false) do
+        {:ok, tenants} ->
+          Enum.map(tenants, fn tenant ->
+            member_count =
+              case UserTenantMembership
+                   |> Ash.Query.filter(tenant_id == ^tenant.id)
+                   |> Ash.count(authorize?: false) do
+                {:ok, count} ->
+                  count
+
+                {:error, error} ->
+                  Logger.error(
+                    "Failed to count members for tenant #{tenant.id}: #{inspect(error)}"
+                  )
+
+                  0
+              end
+
+            Map.put(tenant, :member_count, member_count)
+          end)
+
+        {:error, error} ->
+          Logger.error("Failed to load tenants: #{inspect(error)}")
+          []
+      end
+
+    assign(socket, :tenants, tenants)
+  end
+
+  defp maybe_filter_tenants(query, ""), do: query
+
+  defp maybe_filter_tenants(query, search) do
+    search_pattern = "%#{search}%"
+    Ash.Query.filter(query, ilike(name, ^search_pattern))
+  end
+
+  defp format_ash_error(%Ash.Error.Invalid{errors: errors}, _default) do
+    Enum.map_join(errors, ", ", &format_single_ash_error/1)
+  end
+
+  defp format_ash_error(_error, default), do: default
+
+  defp format_single_ash_error(%Ash.Error.Changes.InvalidAttribute{message: msg}), do: msg
+
+  defp format_single_ash_error(%Ash.Error.Changes.Required{field: field}),
+    do: "#{field} is required"
+
+  defp format_single_ash_error(error), do: Exception.message(error)
+end

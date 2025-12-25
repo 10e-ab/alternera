@@ -24,6 +24,7 @@ defmodule ReactiveProxy.Testing.ProbeExecutor do
   - :triggered_by - :manual (default) or :scheduled
   - :actor - the actor performing the operation (for Ash)
   - :scenario_execution_id - ID of the scenario execution (if run as part of scenario)
+  - :environment_id - ID of the environment to use for variable substitution (nil = global only)
 
   Returns {:ok, test_execution} on success, {:error, reason} on failure.
   """
@@ -31,11 +32,11 @@ defmodule ReactiveProxy.Testing.ProbeExecutor do
     triggered_by = Keyword.get(opts, :triggered_by, :manual)
     actor = Keyword.get(opts, :actor)
     scenario_execution_id = Keyword.get(opts, :scenario_execution_id)
+    environment_id = Keyword.get(opts, :environment_id)
     timeout = test.timeout_ms || @default_timeout
 
-    # Load variables for the tenant's active environment
-    active_env_id = get_active_environment_id(tenant_id)
-    variables = VariableSubstitutor.load_variables(tenant_id, active_env_id)
+    # Load variables for the specified environment (or global only if nil)
+    variables = VariableSubstitutor.load_variables(tenant_id, environment_id)
 
     # Substitute variables in test configuration
     case substitute_test_config(test, variables) do
@@ -44,7 +45,7 @@ defmodule ReactiveProxy.Testing.ProbeExecutor do
           test,
           substituted_test,
           tenant_id,
-          active_env_id,
+          environment_id,
           variables_used,
           triggered_by,
           actor,
@@ -57,7 +58,7 @@ defmodule ReactiveProxy.Testing.ProbeExecutor do
         create_missing_variable_execution(
           test,
           tenant_id,
-          active_env_id,
+          environment_id,
           missing_var,
           triggered_by,
           actor,
@@ -318,14 +319,6 @@ defmodule ReactiveProxy.Testing.ProbeExecutor do
 
   defp body_size(body) when is_binary(body), do: byte_size(body)
   defp body_size(_), do: 0
-
-  # Get the active environment ID for a tenant
-  defp get_active_environment_id(tenant_id) do
-    case ReactiveProxy.Testing.Environment.get_active(tenant: tenant_id, authorize?: false) do
-      {:ok, env} -> env.id
-      {:error, _} -> nil
-    end
-  end
 
   # Substitute variables in test configuration (url, headers, body)
   defp substitute_test_config(test, variables) do

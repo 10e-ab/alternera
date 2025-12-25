@@ -1,14 +1,14 @@
 defmodule ReactiveProxyWeb.AdminLive do
   @moduledoc """
   Admin section for super administrators to manage users and tenants.
+
+  Tab components handle their own state and events:
+  - UsersTab: User search, creation, and sorting
+  - TenantsTab: Tenant search, creation, and sorting
   """
 
   use ReactiveProxyWeb, :live_view
   import ReactiveProxyWeb.NotificationHelpers
-  require Logger
-  require Ash.Query
-
-  alias ReactiveProxy.Accounts.{Tenant, User, UserTenantMembership}
 
   on_mount {ReactiveProxyWeb.LiveUserAuth, :live_user_required}
 
@@ -24,29 +24,15 @@ defmodule ReactiveProxyWeb.AdminLive do
         |> assign(:current_scope, :admin)
         |> assign(:current_uri, "/admin")
         |> assign(:query_string, "")
-        |> assign(:show_add_user_modal, false)
-        |> assign(:show_add_tenant_modal, false)
-        |> assign(:editing_tenant, nil)
-        |> assign(:user_search, "")
-        |> assign(:tenant_search, "")
-        |> assign(:tenant_form, %{"name" => ""})
-        |> assign(:tenant_error, nil)
-        |> assign(:user_form, %{
-          "email" => "",
-          "name" => "",
-          "password" => "",
-          "password_confirmation" => ""
-        })
-        |> assign(:user_error, nil)
         |> assign(:timezone, current_user.timezone || "UTC")
-        # User sorting
+        # User tab params
+        |> assign(:user_search, "")
         |> assign(:user_sort_field, :inserted_at)
         |> assign(:user_sort_direction, :desc)
-        # Tenant sorting
+        # Tenant tab params
+        |> assign(:tenant_search, "")
         |> assign(:tenant_sort_field, :inserted_at)
         |> assign(:tenant_sort_direction, :desc)
-        |> assign(:users, [])
-        |> assign(:tenants, [])
 
       {:ok, socket}
     else
@@ -69,8 +55,8 @@ defmodule ReactiveProxyWeb.AdminLive do
 
       # Read tab and filter params from URL
       tab = Map.get(params, "admin_tab", socket.assigns.active_tab)
-      user_search = Map.get(params, "user", socket.assigns.user_search)
-      tenant_search = Map.get(params, "tenant", socket.assigns.tenant_search)
+      user_search = Map.get(params, "user", "")
+      tenant_search = Map.get(params, "tenant", "")
 
       # Read sort params from URL
       user_sort_field = parse_user_sort_field(params["user_sort_by"])
@@ -89,8 +75,6 @@ defmodule ReactiveProxyWeb.AdminLive do
         |> assign(:user_sort_direction, user_sort_direction)
         |> assign(:tenant_sort_field, tenant_sort_field)
         |> assign(:tenant_sort_direction, tenant_sort_direction)
-        |> load_users()
-        |> load_tenants()
 
       {:noreply, socket}
     else
@@ -100,20 +84,16 @@ defmodule ReactiveProxyWeb.AdminLive do
 
   @impl true
   def handle_event("switch_tab", %{"tab" => tab}, socket) do
-    # Get current URI and update just the admin_tab parameter
     uri = URI.parse(socket.assigns[:current_uri] || "/admin")
 
-    # Parse existing query params
     existing_params =
       case uri.query do
         nil -> %{}
         query -> URI.decode_query(query)
       end
 
-    # Update admin_tab param
     updated_params = Map.put(existing_params, "admin_tab", tab)
 
-    # Build new URI
     new_uri =
       if map_size(updated_params) > 0 do
         "/admin?" <> URI.encode_query(updated_params)
@@ -127,8 +107,9 @@ defmodule ReactiveProxyWeb.AdminLive do
      |> push_patch(to: new_uri)}
   end
 
-  def handle_event("search_users", %{"value" => query}, socket) do
-    # Parse current URI to get existing query params
+  # Handle child component messages for URL updates
+  @impl true
+  def handle_info({:update_user_search, query}, socket) do
     uri = URI.parse(socket.assigns[:current_uri] || "/admin")
 
     existing_params =
@@ -137,7 +118,6 @@ defmodule ReactiveProxyWeb.AdminLive do
         query_str -> URI.decode_query(query_str)
       end
 
-    # Update or remove user parameter
     updated_params =
       if query == "" do
         Map.delete(existing_params, "user")
@@ -145,7 +125,6 @@ defmodule ReactiveProxyWeb.AdminLive do
         Map.put(existing_params, "user", query)
       end
 
-    # Build new URI
     new_uri =
       if map_size(updated_params) > 0 do
         "/admin?" <> URI.encode_query(updated_params)
@@ -153,211 +132,11 @@ defmodule ReactiveProxyWeb.AdminLive do
         "/admin"
       end
 
-    socket =
-      socket
-      |> assign(:user_search, query)
-      |> load_users()
-
-    {:noreply, push_patch(socket, to: new_uri)}
+    {:noreply, push_patch(socket, to: new_uri, replace: true)}
   end
 
-  def handle_event("search_tenants", %{"value" => query}, socket) do
-    # Parse current URI to get existing query params
-    uri = URI.parse(socket.assigns[:current_uri] || "/admin")
-
-    existing_params =
-      case uri.query do
-        nil -> %{}
-        query_str -> URI.decode_query(query_str)
-      end
-
-    # Update or remove tenant parameter
-    updated_params =
-      if query == "" do
-        Map.delete(existing_params, "tenant")
-      else
-        Map.put(existing_params, "tenant", query)
-      end
-
-    # Build new URI
-    new_uri =
-      if map_size(updated_params) > 0 do
-        "/admin?" <> URI.encode_query(updated_params)
-      else
-        "/admin"
-      end
-
-    socket =
-      socket
-      |> assign(:tenant_search, query)
-      |> load_tenants()
-
-    {:noreply, push_patch(socket, to: new_uri)}
-  end
-
-  def handle_event("clear_user_filters", _params, socket) do
-    # Parse current URI to get existing query params
-    uri = URI.parse(socket.assigns[:current_uri] || "/admin")
-
-    # Remove user search from query params
-    existing_params =
-      case uri.query do
-        nil -> %{}
-        query -> URI.decode_query(query)
-      end
-
-    new_params = Map.delete(existing_params, "user")
-    new_query = URI.encode_query(new_params)
-    new_uri = if new_query == "", do: "/admin", else: "/admin?#{new_query}"
-
-    socket =
-      socket
-      |> assign(:user_search, "")
-      |> load_users()
-
-    {:noreply, push_patch(socket, to: new_uri)}
-  end
-
-  def handle_event("clear_tenant_filters", _params, socket) do
-    # Parse current URI to get existing query params
-    uri = URI.parse(socket.assigns[:current_uri] || "/admin")
-
-    # Remove tenant search from query params
-    existing_params =
-      case uri.query do
-        nil -> %{}
-        query -> URI.decode_query(query)
-      end
-
-    new_params = Map.delete(existing_params, "tenant")
-    new_query = URI.encode_query(new_params)
-    new_uri = if new_query == "", do: "/admin", else: "/admin?#{new_query}"
-
-    socket =
-      socket
-      |> assign(:tenant_search, "")
-      |> load_tenants()
-
-    {:noreply, push_patch(socket, to: new_uri)}
-  end
-
-  def handle_event("show_create_tenant_modal", _params, socket) do
-    socket =
-      socket
-      |> assign(:show_add_tenant_modal, true)
-      |> assign(:tenant_form, %{"name" => ""})
-      |> assign(:tenant_error, nil)
-
-    {:noreply, socket}
-  end
-
-  def handle_event("hide_create_tenant_modal", _params, socket) do
-    socket =
-      socket
-      |> assign(:show_add_tenant_modal, false)
-      |> assign(:tenant_form, %{"name" => ""})
-      |> assign(:tenant_error, nil)
-
-    {:noreply, socket}
-  end
-
-  def handle_event("create_tenant", %{"tenant" => tenant_params}, socket) do
-    current_user = socket.assigns.current_user
-
-    # Only super admins can create tenants
-    if current_user.is_super_admin do
-      # Use Ash.Changeset.for_create for proper handling
-      result =
-        Tenant
-        |> Ash.Changeset.for_create(:create, %{name: tenant_params["name"]})
-        |> Ash.create(authorize?: false)
-
-      case result do
-        {:ok, _tenant} ->
-          socket =
-            socket
-            |> assign(:show_add_tenant_modal, false)
-            |> assign(:tenant_form, %{"name" => ""})
-            |> assign(:tenant_error, nil)
-            |> notify_success("Tenant created successfully")
-            |> load_tenants()
-
-          {:noreply, socket}
-
-        {:error, error} ->
-          Logger.error("Failed to create tenant: #{inspect(error)}")
-          error_message = format_ash_error(error, "Failed to create tenant")
-          {:noreply, assign(socket, :tenant_error, error_message)}
-      end
-    else
-      {:noreply, notify_error(socket, "You must be a super admin to create tenants")}
-    end
-  end
-
-  def handle_event("show_create_user_modal", _params, socket) do
-    socket =
-      socket
-      |> assign(:show_add_user_modal, true)
-      |> assign(:user_form, %{
-        "email" => "",
-        "name" => "",
-        "password" => "",
-        "password_confirmation" => ""
-      })
-      |> assign(:user_error, nil)
-
-    {:noreply, socket}
-  end
-
-  def handle_event("hide_create_user_modal", _params, socket) do
-    socket =
-      socket
-      |> assign(:show_add_user_modal, false)
-      |> assign(:user_form, %{
-        "email" => "",
-        "name" => "",
-        "password" => "",
-        "password_confirmation" => ""
-      })
-      |> assign(:user_error, nil)
-
-    {:noreply, socket}
-  end
-
-  def handle_event("create_user", %{"user" => user_params}, socket) do
-    current_user = socket.assigns.current_user
-
-    # Only super admins can create users
-    if current_user.is_super_admin do
-      # The register_with_password action expects arguments, not attributes
-      args = %{
-        email: user_params["email"],
-        password: user_params["password"],
-        password_confirmation: user_params["password_confirmation"]
-      }
-
-      # First create the user with the register_with_password action
-      result =
-        User
-        |> Ash.Changeset.for_create(:register_with_password, args)
-        |> Ash.create(authorize?: false)
-
-      case result do
-        {:ok, created_user} ->
-          maybe_update_user_name(created_user, user_params["name"])
-          handle_user_created_success(socket)
-
-        {:error, error} ->
-          error_message = format_user_creation_error(error)
-          {:noreply, assign(socket, :user_error, error_message)}
-      end
-    else
-      {:noreply, notify_error(socket, "You must be a super admin to create users")}
-    end
-  end
-
-  def handle_event("sort_users", %{"field" => field, "direction" => direction}, socket) do
-    # Build URL with current params plus new sort params
+  @impl true
+  def handle_info({:update_user_sort, field, direction}, socket) do
     uri = URI.parse(socket.assigns[:current_uri] || "/admin")
 
     existing_params =
@@ -376,8 +155,35 @@ defmodule ReactiveProxyWeb.AdminLive do
     {:noreply, push_patch(socket, to: url)}
   end
 
-  def handle_event("sort_tenants", %{"field" => field, "direction" => direction}, socket) do
-    # Build URL with current params plus new sort params
+  @impl true
+  def handle_info({:update_tenant_search, query}, socket) do
+    uri = URI.parse(socket.assigns[:current_uri] || "/admin")
+
+    existing_params =
+      case uri.query do
+        nil -> %{}
+        query_str -> URI.decode_query(query_str)
+      end
+
+    updated_params =
+      if query == "" do
+        Map.delete(existing_params, "tenant")
+      else
+        Map.put(existing_params, "tenant", query)
+      end
+
+    new_uri =
+      if map_size(updated_params) > 0 do
+        "/admin?" <> URI.encode_query(updated_params)
+      else
+        "/admin"
+      end
+
+    {:noreply, push_patch(socket, to: new_uri, replace: true)}
+  end
+
+  @impl true
+  def handle_info({:update_tenant_sort, field, direction}, socket) do
     uri = URI.parse(socket.assigns[:current_uri] || "/admin")
 
     existing_params =
@@ -398,101 +204,7 @@ defmodule ReactiveProxyWeb.AdminLive do
 
   # Private functions
 
-  defp load_users(socket) do
-    sort_field = socket.assigns.user_sort_field
-    sort_direction = socket.assigns.user_sort_direction
-
-    query =
-      User
-      |> Ash.Query.new()
-      |> maybe_filter_users(socket.assigns.user_search)
-      |> Ash.Query.load([:tenant_memberships])
-      |> Ash.Query.sort([{sort_field, sort_direction}])
-
-    users =
-      case Ash.read(query, actor: socket.assigns.current_user, authorize?: false) do
-        {:ok, users} ->
-          users
-
-        {:error, error} ->
-          require Logger
-          Logger.error("Failed to load users: #{inspect(error)}")
-          []
-      end
-
-    assign(socket, :users, users)
-  end
-
-  defp load_tenants(socket) do
-    sort_field = socket.assigns.tenant_sort_field
-    sort_direction = socket.assigns.tenant_sort_direction
-
-    query =
-      Tenant
-      |> Ash.Query.new()
-      |> maybe_filter_tenants(socket.assigns.tenant_search)
-      |> Ash.Query.sort([{sort_field, sort_direction}])
-
-    tenants =
-      case Ash.read(query, actor: socket.assigns.current_user, authorize?: false) do
-        {:ok, tenants} ->
-          # Load member counts for each tenant
-          Enum.map(tenants, fn tenant ->
-            member_count =
-              case UserTenantMembership
-                   |> Ash.Query.filter(tenant_id == ^tenant.id)
-                   |> Ash.count(authorize?: false) do
-                {:ok, count} ->
-                  count
-
-                {:error, error} ->
-                  require Logger
-
-                  Logger.error(
-                    "Failed to count members for tenant #{tenant.id}: #{inspect(error)}"
-                  )
-
-                  0
-              end
-
-            Map.put(tenant, :member_count, member_count)
-          end)
-
-        {:error, error} ->
-          require Logger
-          Logger.error("Failed to load tenants: #{inspect(error)}")
-          []
-      end
-
-    assign(socket, :tenants, tenants)
-  end
-
-  defp maybe_filter_users(query, "") do
-    query
-  end
-
-  defp maybe_filter_users(query, search) do
-    search_pattern = "%#{search}%"
-
-    Ash.Query.filter(
-      query,
-      ilike(email, ^search_pattern) or ilike(name, ^search_pattern)
-    )
-  end
-
-  defp maybe_filter_tenants(query, "") do
-    query
-  end
-
-  defp maybe_filter_tenants(query, search) do
-    search_pattern = "%#{search}%"
-    Ash.Query.filter(query, ilike(name, ^search_pattern))
-  end
-
-  # Build current URI to preserve query params from other pages
   defp build_admin_uri(params) do
-    # Keep ALL params including "tab" - other pages like monitor also use "tab"
-    # Admin only uses tab when it's "users" or "tenants", otherwise it's preserved for other pages
     query_parts =
       params
       |> Enum.filter(fn
@@ -502,11 +214,9 @@ defmodule ReactiveProxyWeb.AdminLive do
         {_key, _value} -> true
       end)
       |> Enum.flat_map(fn
-        # Convert list values to multiple key-value pairs (e.g., methods[]=GET&methods[]=POST)
         {key, list} when is_list(list) ->
           Enum.map(list, fn value -> {key <> "[]", value} end)
 
-        # Keep regular key-value pairs as-is
         {key, value} ->
           [{key, value}]
       end)
@@ -518,7 +228,6 @@ defmodule ReactiveProxyWeb.AdminLive do
     end
   end
 
-  # Helper function to extract query string from current_uri for use in navigation links
   defp get_query_string(current_uri) when is_binary(current_uri) do
     uri = URI.parse(current_uri)
     if uri.query, do: "?" <> uri.query, else: ""
@@ -566,54 +275,4 @@ defmodule ReactiveProxyWeb.AdminLive do
   defp parse_sort_direction("asc"), do: :asc
   defp parse_sort_direction("desc"), do: :desc
   defp parse_sort_direction(_), do: :desc
-
-  defp maybe_update_user_name(user, name) when is_binary(name) and name != "" do
-    Ash.update(user, %{name: name}, authorize?: false)
-  end
-
-  defp maybe_update_user_name(user, _name), do: {:ok, user}
-
-  defp handle_user_created_success(socket) do
-    socket =
-      socket
-      |> assign(:show_add_user_modal, false)
-      |> assign(:user_form, %{
-        "email" => "",
-        "name" => "",
-        "password" => "",
-        "password_confirmation" => ""
-      })
-      |> assign(:user_error, nil)
-      |> notify_success("User created successfully")
-      |> load_users()
-
-    {:noreply, socket}
-  end
-
-  defp format_ash_error(%Ash.Error.Invalid{errors: errors}, _default) do
-    Enum.map_join(errors, ", ", &format_single_ash_error/1)
-  end
-
-  defp format_ash_error(_error, default), do: default
-
-  defp format_single_ash_error(%Ash.Error.Changes.InvalidAttribute{message: msg}), do: msg
-
-  defp format_single_ash_error(%Ash.Error.Changes.Required{field: field}),
-    do: "#{field} is required"
-
-  defp format_single_ash_error(error), do: Exception.message(error)
-
-  defp format_user_creation_error(%Ash.Error.Invalid{errors: errors}) do
-    Enum.map_join(errors, ", ", &format_single_user_error/1)
-  end
-
-  defp format_user_creation_error(_error), do: "Failed to create user"
-
-  defp format_single_user_error(%Ash.Error.Changes.InvalidAttribute{message: msg}), do: msg
-  defp format_single_user_error(%Ash.Error.Changes.InvalidArgument{message: msg}), do: msg
-
-  defp format_single_user_error(%AshAuthentication.Errors.AuthenticationFailed{}),
-    do: "Authentication setup failed"
-
-  defp format_single_user_error(error), do: Exception.message(error)
 end

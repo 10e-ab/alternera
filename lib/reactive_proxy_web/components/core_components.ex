@@ -511,6 +511,7 @@ defmodule ReactiveProxyWeb.CoreComponents do
   attr :id, :string, required: true, doc: "unique identifier for the modal"
   attr :title, :string, required: true, doc: "modal title text"
   attr :on_cancel, :string, default: nil, doc: "phx-click event name for cancel/backdrop click"
+  attr :on_cancel_target, :any, default: nil, doc: "phx-target for cancel event (e.g., @myself)"
   attr :show, :boolean, default: true, doc: "whether to show the modal"
 
   slot :body, required: true, doc: "modal body content"
@@ -530,6 +531,7 @@ defmodule ReactiveProxyWeb.CoreComponents do
       <div
         class="fixed inset-0 bg-gray-500 bg-opacity-75 transition-opacity"
         phx-click={@on_cancel}
+        phx-target={@on_cancel_target}
       >
       </div>
 
@@ -717,6 +719,8 @@ defmodule ReactiveProxyWeb.CoreComponents do
     default: nil,
     doc: "event name for sorting (receives phx-value-field and phx-value-direction)"
 
+  attr :sort_target, :any, default: nil, doc: "phx-target for sort event (e.g., @myself)"
+
   slot :col, required: true do
     attr :label, :string, required: true
     attr :class, :string, doc: "additional CSS classes for the column (th and td)"
@@ -744,6 +748,7 @@ defmodule ReactiveProxyWeb.CoreComponents do
                     simple_table_col_class(col[:class])
                   ]}
                   phx-click={col[:sortable] && @sort_event && @sort_event}
+                  phx-target={col[:sortable] && @sort_event && @sort_target}
                   phx-value-field={col[:sortable] && @sort_event && col[:field]}
                   phx-value-direction={
                     col[:sortable] && @sort_event &&
