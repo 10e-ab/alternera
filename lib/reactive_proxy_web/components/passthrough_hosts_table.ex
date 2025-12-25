@@ -78,6 +78,7 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
   attr :recording_mode, :atom, default: :record_all
   attr :timezone, :string, default: "UTC"
   attr :filters_collapsed, :boolean, default: false
+  attr :target, :any, default: nil
 
   def passthrough_hosts_table(assigns) do
     ~H"""
@@ -100,6 +101,7 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
         <button
           type="button"
           phx-click="toggle_filters"
+          phx-target={@target}
           class="flex items-center gap-1.5 flex-1 text-left hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
           aria-label="Expand filters"
         >
@@ -120,6 +122,7 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
           :if={active_filter_count > 0}
           type="button"
           phx-click="clear_passthrough_filters"
+          phx-target={@target}
           class="p-1.5 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors"
           title="Clear all filters"
         >
@@ -132,6 +135,7 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
         :if={!@filters_collapsed}
         type="button"
         phx-click="toggle_filters"
+        phx-target={@target}
         class="flex items-center gap-1.5 mb-4 w-full text-left hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
         aria-label="Collapse filters"
       >
@@ -143,7 +147,7 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
         </p>
       </button>
 
-      <form :if={!@filters_collapsed} phx-change="filter_hosts">
+      <form :if={!@filters_collapsed} phx-change="filter_hosts" phx-target={@target}>
         <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-6 gap-4">
           <%!-- Host Filter --%>
           <.reactive_filter_text_input
@@ -184,20 +188,10 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
             label="Time Range"
             name="time_range"
             value={to_string(@time_range)}
-            options={[
-              {"Last 5 minutes", "5"},
-              {"Last 15 minutes", "15"},
-              {"Last 30 minutes", "30"},
-              {"Last hour", "60"},
-              {"Last 6 hours", "360"},
-              {"Last 24 hours", "1440"},
-              {"Last 7 days", "10080"},
-              {"Last 14 days", "20160"},
-              {"Last 30 days", "43200"},
-              {"Custom Range", "custom"}
-            ]}
+            options={FilterHelpers.time_range_options()}
             id="time-range"
             phx-change="change_time_range"
+            phx-target={@target}
           />
           <%!-- Custom Date Range Inputs --%>
           <.reactive_filter_text_input
@@ -208,6 +202,7 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
             value={@date_from}
             id="passthrough-date-from"
             phx-change="change_passthrough_date_range"
+            phx-target={@target}
           />
           <.reactive_filter_text_input
             :if={@time_range == :custom or @time_range == "custom"}
@@ -217,6 +212,7 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
             value={@date_to}
             id="passthrough-date-to"
             phx-change="change_passthrough_date_range"
+            phx-target={@target}
           />
         </div>
 
@@ -235,6 +231,7 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
             <button
               type="button"
               phx-click="clear_passthrough_filters"
+              phx-target={@target}
               disabled={!has_filters}
               class={[
                 "px-3 py-2 rounded-md focus:outline-none focus:ring-2 focus:ring-gray-500 flex items-center",
@@ -255,6 +252,7 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
             <button
               type="button"
               phx-click="toggle_pause"
+              phx-target={@target}
               phx-disable-with="Processing..."
               class={"px-3 py-2 text-white rounded-md whitespace-nowrap focus:outline-none focus:ring-2 flex items-center " <> if(@paused, do: "bg-amber-600 hover:bg-amber-700 focus:ring-amber-500", else: "bg-gray-600 hover:bg-gray-700 focus:ring-gray-500")}
             >
@@ -294,6 +292,7 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
                   <div class="flex-1 min-w-0 px-6 py-3 text-left">
                     <button
                       phx-click="sort_hosts"
+                      phx-target={@target}
                       phx-value-field="name"
                       class="text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider flex items-center hover:text-gray-900 dark:hover:text-white"
                     >
@@ -487,6 +486,7 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
               variant="outline"
               size="sm"
               phx-click="change_hosts_page"
+              phx-target={@target}
               phx-value-page="1"
             >
               Go to Page 1
@@ -500,6 +500,7 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
             >
               <button
                 phx-click="change_hosts_page"
+                phx-target={@target}
                 phx-value-page={@hosts_data.page - 1}
                 disabled={@hosts_data.page <= 1}
                 class={[
@@ -524,6 +525,7 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
               <%= for page_num <- pagination_range(@hosts_data.page, @hosts_data.total_pages) do %>
                 <button
                   phx-click="change_hosts_page"
+                  phx-target={@target}
                   phx-value-page={page_num}
                   class={[
                     "relative inline-flex items-center px-4 py-2 text-sm font-medium",
@@ -540,6 +542,7 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
 
               <button
                 phx-click="change_hosts_page"
+                phx-target={@target}
                 phx-value-page={@hosts_data.page + 1}
                 disabled={@hosts_data.page * @hosts_data.per_page >= @hosts_data.total_count}
                 class={[
@@ -566,6 +569,7 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
         <div class="flex flex-1 justify-between sm:hidden">
           <button
             phx-click="change_hosts_page"
+            phx-target={@target}
             phx-value-page={@hosts_data.page - 1}
             disabled={@hosts_data.page <= 1}
             class={[
@@ -581,6 +585,7 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
           </button>
           <button
             phx-click="change_hosts_page"
+            phx-target={@target}
             phx-value-page={@hosts_data.page + 1}
             disabled={@hosts_data.page * @hosts_data.per_page >= @hosts_data.total_count}
             class={[

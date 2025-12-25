@@ -1,0 +1,311 @@
+defmodule ReactiveProxyWeb.ProxyMonitor.FilterHelpers do
+  @moduledoc """
+  Shared filter parsing and URL parameter handling for ProxyMonitor tabs.
+
+  This module provides consistent filter handling across all monitor tabs,
+  including parsing URL params, converting filters to URL params, and
+  counting active filters.
+  """
+
+  @doc """
+  Cleans filter params by trimming strings and normalizing empty values.
+  """
+  def clean_filter_params(filters) when is_map(filters) do
+    filters
+    |> Enum.map(fn
+      {key, ""} -> {key, ""}
+      {key, nil} -> {key, ""}
+      {"methods", methods} when is_list(methods) -> {"methods", methods}
+      {"methods", _} -> {"methods", []}
+      {key, value} when is_binary(value) -> {key, String.trim(value)}
+      {key, value} -> {key, value}
+    end)
+    |> Map.new()
+  end
+
+  def clean_filter_params(filters), do: filters
+
+  @doc """
+  Loads HTTP exchange filters from URL params with defaults.
+  """
+  def load_http_filters_from_params(params, default_filters) do
+    methods = normalize_methods_param(params, default_filters)
+
+    default_filters
+    |> Map.merge(%{
+      "all" => params["all"] || "",
+      "id" => params["id"] || "",
+      "methods" => methods,
+      "status" => params["status"] || "",
+      "protocol" => params["protocol"] || "",
+      "client_protocol" => params["client_protocol"] || "",
+      "url" => params["url"] || "",
+      "query_params" => params["query_params"] || "",
+      "headers" => params["headers"] || "",
+      "body" => params["body"] || "",
+      "response_time_min" => params["response_time_min"] || "",
+      "response_time_max" => params["response_time_max"] || "",
+      "request_body_size" => params["request_body_size"] || "",
+      "response_body_size" => params["response_body_size"] || "",
+      "row_limit" => params["row_limit"] || "10"
+    })
+    |> clean_filter_params()
+  end
+
+  @doc """
+  Loads WebSocket session filters from URL params with defaults.
+  """
+  def load_ws_session_filters_from_params(params, default_filters) do
+    default_filters
+    |> Map.merge(%{
+      "url" => params["url"] || "",
+      "status" => params["status"] || "all",
+      "upstream_host" => params["upstream_host"] || ""
+    })
+  end
+
+  @doc """
+  Loads WebSocket message filters from URL params with defaults.
+  """
+  def load_ws_message_filters_from_params(params, default_filters) do
+    default_filters
+    |> Map.merge(%{
+      "session_id" => params["session_id"] || "",
+      "url" => params["url"] || "",
+      "direction" => params["direction"] || "all",
+      "message_type" => params["message_type"] || "all",
+      "payload" => params["payload"] || "",
+      "size_min" => params["size_min"] || "",
+      "size_max" => params["size_max"] || "",
+      "row_limit" => params["row_limit"] || "20"
+    })
+  end
+
+  @doc """
+  Loads SSL error filters from URL params with defaults.
+  """
+  def load_error_filters_from_params(params, default_filters) do
+    default_filters
+    |> Map.merge(%{
+      "error_type" => params["error_type"] || "",
+      "host" => params["host"] || ""
+    })
+  end
+
+  @doc """
+  Loads rule execution filters from URL params with defaults.
+  """
+  def load_rules_filters_from_params(params, default_filters) do
+    default_filters
+    |> Map.merge(%{
+      "rule_name" => params["rule_name"] || "",
+      "success" => params["success"] || "all"
+    })
+  end
+
+  @doc """
+  Converts HTTP exchange filters to URL params, removing empty/default values.
+  """
+  def http_filters_to_url_params(filters) do
+    filters
+    |> Enum.filter(fn
+      {_key, list} when is_list(list) -> list != []
+      {"row_limit", "10"} -> false
+      {_key, ""} -> false
+      {_key, nil} -> false
+      {_key, _value} -> true
+    end)
+    |> Enum.into(%{})
+  end
+
+  @doc """
+  Converts WebSocket session filters to URL params, removing empty/default values.
+  """
+  def ws_session_filters_to_url_params(filters) do
+    filters
+    |> Enum.filter(fn
+      {_key, ""} -> false
+      {_key, nil} -> false
+      {"status", "all"} -> false
+      {_key, _value} -> true
+    end)
+    |> Enum.into(%{})
+  end
+
+  @doc """
+  Converts WebSocket message filters to URL params, removing empty/default values.
+  """
+  def ws_message_filters_to_url_params(filters) do
+    filters
+    |> Enum.filter(fn
+      {_key, ""} -> false
+      {_key, nil} -> false
+      {"direction", "all"} -> false
+      {"message_type", "all"} -> false
+      {"time_range", _} -> false
+      {"row_limit", "20"} -> false
+      {_key, _value} -> true
+    end)
+    |> Enum.into(%{})
+  end
+
+  @doc """
+  Converts SSL error filters to URL params, removing empty/default values.
+  """
+  def error_filters_to_url_params(filters) do
+    filters
+    |> Enum.filter(fn
+      {_key, ""} -> false
+      {_key, nil} -> false
+      {_key, _value} -> true
+    end)
+    |> Enum.into(%{})
+  end
+
+  @doc """
+  Converts rule execution filters to URL params, removing empty/default values.
+  """
+  def rules_filters_to_url_params(filters) do
+    filters
+    |> Enum.filter(fn
+      {_key, ""} -> false
+      {_key, nil} -> false
+      {"success", "all"} -> false
+      {_key, _value} -> true
+    end)
+    |> Enum.into(%{})
+  end
+
+  @doc """
+  Counts active (non-empty, non-default) filters.
+  """
+  def count_active_filters(filters, defaults \\ %{}) do
+    filters
+    |> Enum.count(fn {key, value} ->
+      default = Map.get(defaults, key, "")
+
+      cond do
+        is_list(value) -> value != []
+        value == "" -> false
+        value == nil -> false
+        value == default -> false
+        true -> true
+      end
+    end)
+  end
+
+  @doc """
+  Normalizes methods param from various formats (array, comma-separated string, etc).
+  """
+  def normalize_methods_param(params, default_filters) do
+    cond do
+      # From URL query string: methods[]=POST&methods[]=GET
+      is_list(params["methods[]"]) ->
+        params["methods[]"]
+
+      # From form or already normalized
+      is_list(params["methods"]) ->
+        params["methods"]
+
+      # Comma-separated string
+      is_binary(params["methods"]) and params["methods"] != "" ->
+        String.split(params["methods"], ",")
+
+      # Default
+      true ->
+        default_filters["methods"] || []
+    end
+  end
+
+  @doc """
+  Default filters for HTTP exchanges.
+  """
+  def default_http_filters do
+    %{
+      "all" => "",
+      "id" => "",
+      "methods" => [],
+      "status" => "",
+      "protocol" => "",
+      "client_protocol" => "",
+      "url" => "",
+      "query_params" => "",
+      "headers" => "",
+      "body" => "",
+      "response_time_min" => "",
+      "response_time_max" => "",
+      "request_body_size" => "",
+      "response_body_size" => "",
+      "row_limit" => "10"
+    }
+  end
+
+  @doc """
+  Default filters for WebSocket sessions.
+  """
+  def default_ws_session_filters do
+    %{
+      "url" => "",
+      "status" => "all",
+      "upstream_host" => ""
+    }
+  end
+
+  @doc """
+  Default filters for WebSocket messages.
+  """
+  def default_ws_message_filters do
+    %{
+      "session_id" => "",
+      "url" => "",
+      "direction" => "all",
+      "message_type" => "all",
+      "payload" => "",
+      "size_min" => "",
+      "size_max" => "",
+      "row_limit" => "20"
+    }
+  end
+
+  @doc """
+  Default filters for SSL errors.
+  """
+  def default_error_filters do
+    %{
+      "error_type" => "",
+      "host" => ""
+    }
+  end
+
+  @doc """
+  Default filters for rule executions.
+  """
+  def default_rules_filters do
+    %{
+      "rule_name" => "",
+      "success" => "all"
+    }
+  end
+
+  @doc """
+  Time range options for filter dropdowns.
+  Consistent across all monitor tabs and search.
+  Returns a list of {label, value} tuples.
+  """
+  def time_range_options do
+    [
+      {"All Time", ""},
+      {"Last 5 minutes", "5"},
+      {"Last 15 minutes", "15"},
+      {"Last 30 minutes", "30"},
+      {"Last 1 hour", "60"},
+      {"Last 3 hours", "180"},
+      {"Last 6 hours", "360"},
+      {"Last 12 hours", "720"},
+      {"Last 24 hours", "1440"},
+      {"Last 3 days", "4320"},
+      {"Last 7 days", "10080"},
+      {"Custom Range", "custom"}
+    ]
+  end
+end

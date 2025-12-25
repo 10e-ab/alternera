@@ -147,7 +147,7 @@ defmodule ReactiveProxy.Telemetry.ProxyMonitorMetrics do
       memory_bytes: measurements.memory_bytes,
       message_rate: measurements.message_rate,
       dropped_messages: measurements.dropped_messages,
-      displayed_count: measurements.displayed_count,
+      displayed_count: Map.get(measurements, :displayed_count, 0),
       paused: metadata.paused,
       pid: metadata.pid,
       timestamp: System.system_time(:millisecond)

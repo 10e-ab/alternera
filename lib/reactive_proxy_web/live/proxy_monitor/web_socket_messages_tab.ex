@@ -1,0 +1,613 @@
+defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
+  @moduledoc """
+  LiveComponent for the WebSocket Messages tab in the Proxy Monitor.
+
+  Displays WebSocket message data with filtering, pagination, and detailed view.
+
+  This component owns its data, filters, sorting, and pagination - the parent only
+  handles routing real-time updates and URL synchronization.
+  """
+
+  use ReactiveProxyWeb, :live_component
+  require Logger
+  require Ash.Query
+
+  alias ReactiveProxy.Proxy.WebSocketMessage
+
+  @page_size 50
+
+  @impl true
+  def mount(socket) do
+    {:ok,
+     socket
+     |> assign(:initialized, false)
+     |> assign(:ws_message_filters, default_filters())
+     |> assign(:ws_message_filter_form, to_form(default_filters()))
+     |> assign(:ws_active_filter_count, 0)
+     |> assign(:ws_messages_displayed_count, 0)
+     |> assign(:ws_messages_total_count, 0)
+     |> assign(:ws_messages_page, 1)
+     |> assign(:ws_messages_per_page, @page_size)
+     |> assign(:new_ws_messages_count, 0)
+     |> assign(:date_from, "")
+     |> assign(:date_to, "")
+     |> assign(:paused, false)
+     |> assign(:pending_updates, 0)
+     |> assign(:ws_message_filter_timer, nil)
+     |> assign(:expanded_rows, MapSet.new())
+     |> stream(:ws_messages_stream, [])}
+  end
+
+  @impl true
+  def update(%{websocket_message: message}, socket) do
+    # Handle real-time WebSocket message updates from parent
+    socket = handle_message_update(socket, message)
+    {:ok, socket}
+  end
+
+  def update(%{ws_message_batch: batch}, socket) do
+    # Handle batched WebSocket message updates from parent
+    socket = process_message_batch(socket, batch)
+    {:ok, socket}
+  end
+
+  def update(%{apply_filters: filters}, socket) do
+    # Handle debounced filter application from parent
+    socket = apply_filters_immediately(socket, filters)
+    {:ok, socket}
+  end
+
+  def update(%{session_filter: session_id}, socket) do
+    # Handle session filter from tab navigation (view_ws_messages)
+    filters = Map.put(socket.assigns.ws_message_filters, "session_id", session_id)
+
+    socket =
+      socket
+      |> assign(:ws_message_filters, filters)
+      |> assign(:ws_message_filter_form, to_form(filters))
+      |> assign(:ws_active_filter_count, count_active_filters(filters))
+      |> load_websocket_messages()
+
+    {:ok, socket}
+  end
+
+  def update(%{expand_row: row_id}, socket) do
+    expanded_rows = MapSet.put(socket.assigns.expanded_rows, row_id)
+    {:ok, assign(socket, :expanded_rows, expanded_rows)}
+  end
+
+  def update(%{collapse_row: row_id}, socket) do
+    expanded_rows = MapSet.delete(socket.assigns.expanded_rows, row_id)
+    {:ok, assign(socket, :expanded_rows, expanded_rows)}
+  end
+
+  def update(assigns, socket) do
+    socket =
+      socket
+      |> assign(:tenant_id, assigns.tenant_id)
+      |> assign(:current_user, assigns[:current_user])
+      |> assign(:timezone, assigns[:timezone] || "UTC")
+      |> assign(:filters_collapsed, assigns[:filters_collapsed] || false)
+      # Parent tracks paused and pending_updates globally
+      |> assign(:paused, assigns[:initial_paused] || false)
+      |> assign(:pending_updates, assigns[:pending_updates] || 0)
+      |> maybe_initialize(assigns)
+
+    {:ok, socket}
+  end
+
+  defp maybe_initialize(socket, assigns) do
+    if socket.assigns.initialized do
+      socket
+    else
+      # Load initial values from parent (URL params)
+      initial_filters = assigns[:initial_ws_message_filters] || default_filters()
+      initial_time_range = assigns[:initial_time_range] || 60
+      initial_date_from = assigns[:initial_date_from] || ""
+      initial_date_to = assigns[:initial_date_to] || ""
+
+      # Merge shared time_range into filters if not already set
+      filters_with_time_range =
+        Map.merge(initial_filters, %{
+          "time_range" => to_string(initial_time_range),
+          "date_from" => initial_date_from,
+          "date_to" => initial_date_to
+        })
+
+      socket
+      |> assign(:initialized, true)
+      |> assign(:ws_message_filters, filters_with_time_range)
+      |> assign(:ws_message_filter_form, to_form(filters_with_time_range))
+      |> assign(:ws_active_filter_count, count_active_filters(filters_with_time_range))
+      |> assign(:date_from, initial_date_from)
+      |> assign(:date_to, initial_date_to)
+      |> load_websocket_messages()
+    end
+  end
+
+  # Event handlers - component owns all event handling
+
+  @impl true
+  def handle_event("toggle_filters", _params, socket) do
+    notify_parent({:toggle_filters, nil})
+    {:noreply, socket}
+  end
+
+  def handle_event("update_ws_message_filters", params, socket) do
+    filters = Map.get(params, "ws_message_filters", socket.assigns.ws_message_filters)
+
+    # Cancel previous timer if it exists
+    if socket.assigns[:ws_message_filter_timer] do
+      Process.cancel_timer(socket.assigns.ws_message_filter_timer)
+    end
+
+    # Check if clearing a field (should apply immediately)
+    is_clearing = clearing_filter?(socket.assigns.ws_message_filters, filters)
+
+    # Check if time_range changed (should apply immediately)
+    time_range_changed = filters["time_range"] != socket.assigns.ws_message_filters["time_range"]
+
+    # For text inputs, use debounce (unless clearing or time_range changed)
+    should_debounce =
+      has_text_input_changes?(socket.assigns.ws_message_filters, filters) and
+        not is_clearing and not time_range_changed
+
+    if should_debounce do
+      # Debounce text inputs by 300ms
+      timer = Process.send_after(self(), {:apply_ws_message_filters, __MODULE__, filters}, 300)
+
+      socket =
+        socket
+        |> assign(:ws_message_filters, filters)
+        |> assign(:ws_message_filter_form, to_form(filters))
+        |> assign(:ws_message_filter_timer, timer)
+
+      {:noreply, socket}
+    else
+      # Apply filters immediately for dropdowns, clearing, or time_range changes
+      socket = apply_filters_immediately(socket, filters)
+      {:noreply, socket}
+    end
+  end
+
+  def handle_event("clear_ws_message_filters", _params, socket) do
+    initial_filters = default_filters()
+
+    socket =
+      socket
+      |> assign(:ws_message_filters, initial_filters)
+      |> assign(:ws_message_filter_form, to_form(initial_filters))
+      |> assign(:ws_active_filter_count, 0)
+      |> assign(:ws_messages_page, 1)
+      |> load_websocket_messages()
+
+    # Notify parent to update URL
+    notify_parent(
+      {:url_params_changed,
+       %{
+         "session_id" => "",
+         "url" => "",
+         "direction" => "",
+         "message_type" => "",
+         "payload" => "",
+         "size_min" => "",
+         "size_max" => "",
+         "row_limit" => ""
+       }}
+    )
+
+    {:noreply, socket}
+  end
+
+  def handle_event("ws_messages_page_change", %{"page" => page_str}, socket) do
+    page = String.to_integer(page_str)
+
+    socket =
+      socket
+      |> assign(:ws_messages_page, page)
+      |> load_websocket_messages()
+      # Reset counter when navigating to page 1
+      |> then(fn socket ->
+        if page == 1 do
+          assign(socket, :new_ws_messages_count, 0)
+        else
+          socket
+        end
+      end)
+
+    {:noreply, socket}
+  end
+
+  def handle_event("toggle_pause", _params, socket) do
+    new_paused = !socket.assigns.paused
+
+    socket =
+      if new_paused do
+        assign(socket, :paused, true)
+      else
+        socket
+        |> assign(:paused, false)
+        |> assign(:pending_updates, 0)
+        |> load_websocket_messages()
+      end
+
+    # Notify parent to update StreamBuffer pause state
+    send(self(), {:websocket_messages_pause_changed, new_paused})
+
+    {:noreply, socket}
+  end
+
+  # Private functions
+
+  defp default_filters do
+    %{
+      "direction" => "all",
+      "message_type" => "all",
+      "session_id" => "",
+      "url" => "",
+      "payload" => "",
+      "size_min" => "",
+      "size_max" => "",
+      "time_range" => "60",
+      "date_from" => "",
+      "date_to" => "",
+      "row_limit" => "50"
+    }
+  end
+
+  defp process_message_batch(socket, batch) do
+    # Process each message in the batch
+    Enum.reduce(batch.messages, socket, fn message, acc_socket ->
+      case message do
+        {:websocket_message_created, ws_message} ->
+          handle_message_update(acc_socket, ws_message)
+
+        _ ->
+          acc_socket
+      end
+    end)
+  end
+
+  defp handle_message_update(socket, message) do
+    if socket.assigns.paused do
+      assign(socket, :pending_updates, socket.assigns.pending_updates + 1)
+    else
+      # Check if message passes current filters
+      if message_passes_filters?(message, socket.assigns.ws_message_filters) do
+        stream_insert(socket, :ws_messages_stream, message, at: 0, limit: 100)
+      else
+        socket
+      end
+    end
+  end
+
+  defp message_passes_filters?(message, filters) do
+    direction_match = message_direction_matches?(message, filters["direction"])
+    type_match = message_type_matches?(message, filters["message_type"])
+    session_match = message_session_matches?(message, filters["session_id"])
+
+    direction_match and type_match and session_match
+  end
+
+  defp message_direction_matches?(_message, "all"), do: true
+  defp message_direction_matches?(_message, nil), do: true
+  defp message_direction_matches?(_message, ""), do: true
+
+  defp message_direction_matches?(message, direction) do
+    msg_direction = Map.get(message, :direction) || ""
+    msg_direction == direction
+  end
+
+  defp message_type_matches?(_message, "all"), do: true
+  defp message_type_matches?(_message, nil), do: true
+  defp message_type_matches?(_message, ""), do: true
+
+  defp message_type_matches?(message, msg_type) do
+    message_type = Map.get(message, :message_type) || ""
+    message_type == msg_type
+  end
+
+  defp message_session_matches?(_message, nil), do: true
+  defp message_session_matches?(_message, ""), do: true
+
+  defp message_session_matches?(message, session_filter) do
+    session_id = Map.get(message, :session_id) || ""
+    session_id_str = to_string(session_id)
+    String.contains?(String.downcase(session_id_str), String.downcase(session_filter))
+  end
+
+  defp apply_filters_immediately(socket, filters) do
+    # Calculate active filter count
+    active_count = count_active_filters(filters)
+
+    # Update assigns and reload data
+    socket =
+      socket
+      |> assign(:ws_message_filters, filters)
+      |> assign(:ws_message_filter_form, to_form(filters))
+      |> assign(:ws_active_filter_count, active_count)
+      |> assign(:ws_messages_page, 1)
+      |> assign(:ws_message_filter_timer, nil)
+      |> load_websocket_messages()
+
+    # Notify parent to update URL
+    notify_parent({:url_params_changed, filters_to_url_params(filters)})
+
+    socket
+  end
+
+  defp count_active_filters(filters) do
+    filters
+    |> Enum.count(fn
+      {"direction", "all"} -> false
+      {"message_type", "all"} -> false
+      {"time_range", _} -> false
+      {"row_limit", "50"} -> false
+      {"row_limit", "20"} -> false
+      {"date_from", ""} -> false
+      {"date_to", ""} -> false
+      {_key, value} -> value != nil and value != ""
+    end)
+  end
+
+  defp filters_to_url_params(filters) do
+    filters
+    |> Enum.filter(fn
+      {_key, ""} -> false
+      {_key, nil} -> false
+      {"direction", "all"} -> false
+      {"message_type", "all"} -> false
+      {"row_limit", "50"} -> false
+      {"row_limit", "20"} -> false
+      {_key, _value} -> true
+    end)
+    |> Enum.into(%{})
+  end
+
+  defp clearing_filter?(old_filters, new_filters) do
+    # Check if any field went from having a value to being empty
+    Enum.any?(old_filters, fn {key, old_value} ->
+      new_value = Map.get(new_filters, key, "")
+      old_value not in ["", nil, "all"] and new_value in ["", nil, "all"]
+    end)
+  end
+
+  defp has_text_input_changes?(old_filters, new_filters) do
+    old_filters["session_id"] != new_filters["session_id"] or
+      old_filters["url"] != new_filters["url"] or
+      old_filters["payload"] != new_filters["payload"] or
+      old_filters["size_min"] != new_filters["size_min"] or
+      old_filters["size_max"] != new_filters["size_max"]
+  end
+
+  defp notify_parent(msg) do
+    send(self(), {:websocket_messages_tab, msg})
+  end
+
+  # Data loading functions
+
+  defp load_websocket_messages(socket) do
+    tenant_id = socket.assigns.tenant_id
+    current_user = socket.assigns.current_user
+
+    if tenant_id do
+      do_load_websocket_messages(socket, tenant_id, current_user)
+    else
+      Logger.warning("No tenant_id available for loading WebSocket messages")
+      socket
+    end
+  end
+
+  defp do_load_websocket_messages(socket, tenant_id, current_user) do
+    filters = socket.assigns[:ws_message_filters] || default_filters()
+    page = socket.assigns[:ws_messages_page] || 1
+    per_page = socket.assigns[:ws_messages_per_page] || @page_size
+    timezone = socket.assigns[:timezone] || "UTC"
+
+    # Get time range from filters
+    {cutoff, time_range_desc} = calculate_time_cutoff(filters, socket, timezone)
+
+    # Build base query
+    count_query =
+      WebSocketMessage
+      |> Ash.Query.filter(session.connected_at > ^cutoff or session.disconnected_at > ^cutoff)
+
+    # Apply message filters to count query
+    count_query = apply_message_filters(count_query, filters, timezone)
+
+    # Get total count
+    total_count =
+      Ash.count!(count_query, actor: current_user, authorize?: false, tenant: tenant_id)
+
+    Logger.info(
+      "[WS Messages] Found #{total_count} messages for tenant #{tenant_id} within last #{time_range_desc}"
+    )
+
+    # If no messages, return empty result
+    if total_count == 0 do
+      socket
+      |> assign(:ws_messages_total_count, 0)
+      |> assign(:ws_messages_displayed_count, 0)
+      |> stream(:ws_messages_stream, [], reset: true)
+    else
+      # Calculate offset for pagination
+      offset = (page - 1) * per_page
+
+      # Build paginated query
+      query =
+        WebSocketMessage
+        |> Ash.Query.filter(session.connected_at > ^cutoff or session.disconnected_at > ^cutoff)
+        |> apply_message_filters(filters, timezone)
+        |> Ash.Query.sort(timestamp: :desc)
+        |> Ash.Query.limit(per_page)
+        |> Ash.Query.offset(offset)
+        |> Ash.Query.load(:session)
+
+      # Execute query
+      messages = Ash.read!(query, actor: current_user, authorize?: false, tenant: tenant_id)
+      displayed_count = length(messages)
+
+      Logger.info("[WS Messages] Displaying #{displayed_count} messages (page #{page})")
+
+      socket
+      |> assign(:ws_messages_total_count, total_count)
+      |> assign(:ws_messages_displayed_count, displayed_count)
+      |> stream(:ws_messages_stream, messages, reset: true)
+    end
+  end
+
+  defp calculate_time_cutoff(filters, socket, timezone) do
+    case filters["time_range"] do
+      "custom" ->
+        date_from = filters["date_from"] || socket.assigns[:date_from]
+        date_to = filters["date_to"] || socket.assigns[:date_to]
+
+        {from_date, _to_date} = calculate_date_range(:custom, date_from, date_to, timezone)
+        {from_date || DateTime.add(DateTime.utc_now(), -5 * 60, :second), "custom"}
+
+      time_range when is_binary(time_range) and time_range != "" ->
+        minutes = String.to_integer(time_range)
+        {DateTime.add(DateTime.utc_now(), -minutes * 60, :second), "#{minutes} minutes"}
+
+      _ ->
+        minutes = 1440
+        {DateTime.add(DateTime.utc_now(), -minutes * 60, :second), "#{minutes} minutes (default)"}
+    end
+  rescue
+    _ -> {DateTime.add(DateTime.utc_now(), -1440 * 60, :second), "1440 minutes (default)"}
+  end
+
+  defp apply_message_filters(query, filters, timezone) do
+    query
+    |> filter_by_session_id(filters["session_id"])
+    |> filter_by_url(filters["url"])
+    |> filter_by_direction(filters["direction"])
+    |> filter_by_message_type(filters["message_type"])
+    |> filter_by_time_range(filters["time_range"])
+    |> filter_by_custom_date_range(filters["date_from"], filters["date_to"], timezone)
+    |> filter_by_payload(filters["payload"])
+    |> filter_by_size(filters["size_min"], filters["size_max"])
+  end
+
+  defp filter_by_session_id(query, search_id) when is_binary(search_id) and search_id != "" do
+    Ash.Query.filter(query, fragment("?::text LIKE ?", session_id, ^"%#{search_id}%"))
+  end
+
+  defp filter_by_session_id(query, _), do: query
+
+  defp filter_by_url(query, url_search) when is_binary(url_search) and url_search != "" do
+    Ash.Query.filter(query, contains(session.upstream_url, ^url_search))
+  end
+
+  defp filter_by_url(query, _), do: query
+
+  defp filter_by_direction(query, direction)
+       when direction in ["client_to_server", "server_to_client"] do
+    Ash.Query.filter(query, direction == ^direction)
+  end
+
+  defp filter_by_direction(query, _), do: query
+
+  defp filter_by_message_type(query, "all"), do: query
+
+  defp filter_by_message_type(query, message_type)
+       when is_binary(message_type) and message_type != "" do
+    Ash.Query.filter(query, message_type == ^message_type)
+  end
+
+  defp filter_by_message_type(query, _), do: query
+
+  defp filter_by_time_range(query, "custom"), do: query
+
+  defp filter_by_time_range(query, time_range_str)
+       when is_binary(time_range_str) and time_range_str != "" do
+    minutes = String.to_integer(time_range_str)
+    cutoff = DateTime.utc_now() |> DateTime.add(-minutes * 60, :second)
+    Ash.Query.filter(query, timestamp > ^cutoff)
+  rescue
+    _ -> query
+  end
+
+  defp filter_by_time_range(query, _), do: query
+
+  defp filter_by_custom_date_range(query, date_from, date_to, timezone)
+       when is_binary(date_from) and date_from != "" and is_binary(date_to) and date_to != "" do
+    {from_date, to_date} = calculate_date_range(:custom, date_from, date_to, timezone)
+
+    if from_date && to_date do
+      Ash.Query.filter(query, timestamp >= ^from_date and timestamp <= ^to_date)
+    else
+      query
+    end
+  end
+
+  defp filter_by_custom_date_range(query, _, _, _), do: query
+
+  defp filter_by_payload(query, payload) when is_binary(payload) and payload != "" do
+    Ash.Query.filter(query, contains(payload, ^payload))
+  end
+
+  defp filter_by_payload(query, _), do: query
+
+  defp filter_by_size(query, size_min, size_max) do
+    query
+    |> apply_size_min_filter(size_min)
+    |> apply_size_max_filter(size_max)
+  end
+
+  defp apply_size_min_filter(query, size_min) when is_binary(size_min) and size_min != "" do
+    case Integer.parse(size_min) do
+      {min_bytes, _} -> Ash.Query.filter(query, payload_size >= ^min_bytes)
+      :error -> query
+    end
+  end
+
+  defp apply_size_min_filter(query, _), do: query
+
+  defp apply_size_max_filter(query, size_max) when is_binary(size_max) and size_max != "" do
+    case Integer.parse(size_max) do
+      {max_bytes, _} -> Ash.Query.filter(query, payload_size <= ^max_bytes)
+      :error -> query
+    end
+  end
+
+  defp apply_size_max_filter(query, _), do: query
+
+  # Date range calculation helpers
+  defp calculate_date_range(:custom, date_from, date_to, timezone) do
+    from_date = parse_datetime(date_from, timezone)
+    to_date = parse_datetime(date_to, timezone)
+    {from_date, to_date}
+  end
+
+  defp calculate_date_range(time_range_minutes, _date_from, _date_to, _timezone)
+       when is_integer(time_range_minutes) do
+    now = DateTime.utc_now()
+    from_date = DateTime.add(now, -time_range_minutes, :minute)
+    {from_date, now}
+  end
+
+  defp calculate_date_range(_, _, _, _), do: {nil, nil}
+
+  defp parse_datetime("", _timezone), do: nil
+  defp parse_datetime(nil, _timezone), do: nil
+
+  defp parse_datetime(datetime_str, timezone) do
+    naive_result =
+      case NaiveDateTime.from_iso8601(datetime_str) do
+        {:ok, _} = result -> result
+        _ -> NaiveDateTime.from_iso8601(datetime_str <> ":00")
+      end
+
+    case naive_result do
+      {:ok, naive_dt} ->
+        case DateTime.from_naive(naive_dt, timezone) do
+          {:ok, dt} -> DateTime.shift_zone!(dt, "Etc/UTC")
+          _ -> nil
+        end
+
+      _ ->
+        nil
+    end
+  end
+end

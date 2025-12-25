@@ -11,6 +11,10 @@ defmodule ReactiveProxyWeb.CertificateErrorComponents do
   attr :displayed_count, :integer, default: 0
   attr :tenant_id, :string, default: nil
 
+  attr :target, :any,
+    default: nil,
+    doc: "Optional phx-target for events (e.g. @myself for LiveComponent)"
+
   def certificate_error_table(assigns) do
     ~H"""
     <div class="bg-white dark:bg-gray-800 shadow-sm rounded-lg overflow-hidden">
@@ -157,6 +161,7 @@ defmodule ReactiveProxyWeb.CertificateErrorComponents do
                           <button
                             type="button"
                             phx-click="add_host_to_skip_list"
+                            phx-target={@target}
                             phx-value-host={error.host}
                             phx-value-error-id={error.id}
                             class="group flex items-center w-full px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-600 hover:text-gray-900 dark:hover:text-white"
@@ -172,6 +177,7 @@ defmodule ReactiveProxyWeb.CertificateErrorComponents do
                             :if={error.server_certificate_pem}
                             type="button"
                             phx-click="import_certificate"
+                            phx-target={@target}
                             phx-value-host={error.host}
                             phx-value-error-id={error.id}
                             class="group flex items-center w-full px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-600 hover:text-gray-900 dark:hover:text-white"
@@ -186,6 +192,7 @@ defmodule ReactiveProxyWeb.CertificateErrorComponents do
                           <button
                             type="button"
                             phx-click="extract_certificate"
+                            phx-target={@target}
                             phx-value-host={error.host}
                             phx-value-port={error.port}
                             phx-value-error-id={error.id}

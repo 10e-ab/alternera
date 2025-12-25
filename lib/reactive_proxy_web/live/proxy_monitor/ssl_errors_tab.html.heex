@@ -1,0 +1,356 @@
+<div id="ssl-errors-tab" class="space-y-6">
+  <%!-- Error Filter Panel --%>
+  <div class={[
+    "mb-6 bg-white dark:bg-gray-800 shadow-sm rounded-lg transition-all",
+    if(@filters_collapsed, do: "px-3 py-1.5", else: "p-4")
+  ]}>
+    <%!-- Collapsed State --%>
+    <div :if={@filters_collapsed} class="flex items-center gap-2">
+      <button
+        type="button"
+        phx-click="toggle_filters"
+        phx-target={@myself}
+        class="flex items-center gap-1.5 flex-1 text-left hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
+        aria-label="Expand filters"
+      >
+        <div class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-400">
+          <.icon name="hero-chevron-right" class="w-4 h-4" />
+        </div>
+        <h3 class="flex-1 text-sm font-semibold text-gray-900 dark:text-white">
+          Filters
+        </h3>
+        <span
+          :if={@errors_active_filter_count > 0}
+          class="px-2 py-0.5 text-xs bg-blue-600 text-white rounded-full"
+        >
+          {@errors_active_filter_count}
+        </span>
+      </button>
+      <button
+        :if={@errors_active_filter_count > 0}
+        type="button"
+        phx-click="clear_error_filters"
+        phx-target={@myself}
+        class="p-1.5 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors"
+        title="Clear all filters"
+      >
+        <.icon name="hero-x-mark" class="w-4 h-4" />
+      </button>
+    </div>
+
+    <%!-- Expanded State --%>
+    <button
+      :if={!@filters_collapsed}
+      type="button"
+      phx-click="toggle_filters"
+      phx-target={@myself}
+      class="flex items-center gap-1.5 mb-4 w-full text-left hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
+      aria-label="Collapse filters"
+    >
+      <div class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-400">
+        <.icon name="hero-chevron-down" class="w-4 h-4" />
+      </div>
+      <p class="flex-1 text-sm text-gray-600 dark:text-gray-400">
+        Filter SSL errors
+      </p>
+    </button>
+
+    <.form
+      :if={!@filters_collapsed}
+      for={@error_filter_form}
+      phx-change="update_error_filters"
+      phx-target={@myself}
+      id="error-filter-form"
+    >
+      <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-4 items-end">
+        <%!-- Direction Filter --%>
+        <div>
+          <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+            Direction
+          </label>
+          <select
+            name="error_filters[direction]"
+            id="error-direction-filter"
+            class="w-full h-[38px] px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+          >
+            <option value="" selected={@error_filters["direction"] == ""}>All</option>
+            <option value="upstream" selected={@error_filters["direction"] == "upstream"}>
+              Upstream
+            </option>
+            <option
+              value="client_handshake"
+              selected={@error_filters["direction"] == "client_handshake"}
+            >
+              Client
+            </option>
+          </select>
+        </div>
+
+        <%!-- Host Filter --%>
+        <div>
+          <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+            Host
+          </label>
+          <input
+            type="text"
+            name="error_filters[host]"
+            value={@error_filters["host"] || ""}
+            placeholder="Search host..."
+            class="w-full h-[38px] px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+          />
+        </div>
+
+        <%!-- Error Message Filter --%>
+        <div>
+          <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+            Error Message
+          </label>
+          <input
+            type="text"
+            name="error_filters[message]"
+            value={@error_filters["message"] || ""}
+            placeholder="Search error message..."
+            class="w-full h-[38px] px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+          />
+        </div>
+
+        <%!-- Time Range Filter --%>
+        <div>
+          <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+            Time Range
+          </label>
+          <select
+            name="time_range"
+            id="error-time-range-filter"
+            phx-change="change_errors_time_range"
+            phx-target={@myself}
+            class="w-full h-[38px] px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+          >
+            <%= for {label, value} <- FilterHelpers.time_range_options() do %>
+              <option
+                value={value}
+                selected={
+                  cond do
+                    value == "custom" ->
+                      @errors_time_range == :custom or @errors_time_range == "custom"
+
+                    value == "" ->
+                      @errors_time_range == nil or @errors_time_range == ""
+
+                    true ->
+                      to_string(@errors_time_range) == value
+                  end
+                }
+              >
+                {label}
+              </option>
+            <% end %>
+          </select>
+        </div>
+
+        <%!-- Custom Date Range Inputs --%>
+        <div :if={@errors_time_range == :custom}>
+          <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+            From
+          </label>
+          <input
+            type="datetime-local"
+            name="errors_date_from"
+            value={@date_from}
+            phx-change="change_errors_date_range"
+            phx-target={@myself}
+            class="w-full h-[38px] px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+          />
+        </div>
+        <div :if={@errors_time_range == :custom}>
+          <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+            To
+          </label>
+          <input
+            type="datetime-local"
+            name="errors_date_to"
+            value={@date_to}
+            phx-change="change_errors_date_range"
+            phx-target={@myself}
+            class="w-full h-[38px] px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+          />
+        </div>
+      </div>
+
+      <div class="mt-4 flex justify-end items-center">
+        <div class="flex items-center space-x-2">
+          <span
+            :if={@errors_active_filter_count > 0}
+            class="px-2 py-1 text-xs bg-blue-600 text-white rounded-full whitespace-nowrap"
+          >
+            {@errors_active_filter_count} active filters
+          </span>
+          <span
+            :if={@errors_paused && @errors_pending_updates > 0}
+            class="px-2 py-1 text-xs bg-amber-600 text-white rounded-full animate-pulse whitespace-nowrap"
+          >
+            {@errors_pending_updates} pending
+          </span>
+          <button
+            type="button"
+            phx-click="clear_error_filters"
+            phx-target={@myself}
+            disabled={@errors_active_filter_count == 0}
+            class={[
+              "px-3 py-2 rounded-md focus:outline-none focus:ring-2 focus:ring-gray-500 whitespace-nowrap flex items-center",
+              if(@errors_active_filter_count > 0,
+                do: "bg-gray-600 text-white hover:bg-gray-700",
+                else:
+                  "bg-gray-300 dark:bg-gray-700 text-gray-500 dark:text-gray-400 cursor-not-allowed"
+              )
+            ]}
+          >
+            <.icon name="hero-x-mark" class="w-4 h-4" />
+            <span class="hidden sm:inline ml-1">
+              Clear
+            </span>
+          </button>
+          <button
+            type="button"
+            phx-click="toggle_errors_pause"
+            phx-target={@myself}
+            class={"px-3 py-2 text-white rounded-md whitespace-nowrap focus:outline-none focus:ring-2 flex items-center phx-click-loading:opacity-75 " <> if(@errors_paused, do: "bg-amber-600 hover:bg-amber-700 focus:ring-amber-500", else: "bg-gray-600 hover:bg-gray-700 focus:ring-gray-500")}
+          >
+            <svg
+              class="hidden phx-click-loading:block animate-spin h-4 w-4"
+              xmlns="http://www.w3.org/2000/svg"
+              fill="none"
+              viewBox="0 0 24 24"
+            >
+              <circle
+                class="opacity-25"
+                cx="12"
+                cy="12"
+                r="10"
+                stroke="currentColor"
+                stroke-width="4"
+              />
+              <path
+                class="opacity-75"
+                fill="currentColor"
+                d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
+              />
+            </svg>
+            <%= if @errors_paused do %>
+              <.icon name="hero-play" class="w-4 h-4 phx-click-loading:hidden" />
+              <span class="hidden sm:inline ml-1">
+                Resume
+              </span>
+            <% else %>
+              <.icon name="hero-pause" class="w-4 h-4 phx-click-loading:hidden" />
+              <span class="hidden sm:inline ml-1">
+                Pause
+              </span>
+            <% end %>
+          </button>
+        </div>
+      </div>
+    </.form>
+  </div>
+
+  <div class="bg-white dark:bg-gray-800 shadow-sm rounded-lg overflow-hidden">
+    <.certificate_error_table
+      stream={@streams.error_exchanges}
+      timezone={@timezone}
+      displayed_count={@errors_displayed_count}
+      tenant_id={@tenant_id}
+      target={@myself}
+    />
+
+    <%!-- New Errors Notification --%>
+    <div
+      :if={@errors_page != 1 && @new_errors_count > 0}
+      class="bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-lg p-4 mb-4 flex items-center justify-between"
+    >
+      <div class="flex items-center gap-3">
+        <.icon
+          name="hero-information-circle"
+          class="w-5 h-5 text-blue-600 dark:text-blue-400"
+        />
+        <div>
+          <p class="text-sm font-medium text-blue-900 dark:text-blue-100">
+            {@new_errors_count} new SSL {if @new_errors_count == 1,
+              do: "error",
+              else: "errors"} occurred
+          </p>
+          <p class="text-xs text-blue-700 dark:text-blue-300">
+            New errors are only shown on page 1
+          </p>
+        </div>
+      </div>
+      <button
+        type="button"
+        phx-click="errors_page_change"
+        phx-target={@myself}
+        phx-value-page="1"
+        class="px-3 py-1.5 text-sm bg-blue-600 text-white rounded-md hover:bg-blue-700"
+      >
+        Go to Page 1
+      </button>
+    </div>
+
+    <%!-- Pagination Controls --%>
+    <div class="px-4 py-3 border-t border-gray-200 dark:border-gray-700">
+      <div class="flex items-center justify-between">
+        <div class="text-sm text-gray-700 dark:text-gray-300">
+          Showing
+          <span class="font-medium">
+            {min((@errors_page - 1) * @errors_per_page + 1, @errors_total_count)}
+          </span>
+          to
+          <span class="font-medium">
+            {min(@errors_page * @errors_per_page, @errors_total_count)}
+          </span>
+          of <span class="font-medium">{@errors_total_count}</span>
+          errors
+        </div>
+        <div class="flex items-center space-x-2">
+          <button
+            type="button"
+            phx-click="errors_page_change"
+            phx-target={@myself}
+            phx-value-page={@errors_page - 1}
+            disabled={@errors_page <= 1}
+            class={[
+              "px-3 py-1.5 text-sm rounded-md",
+              if(@errors_page <= 1,
+                do:
+                  "bg-gray-100 text-gray-400 cursor-not-allowed dark:bg-gray-700 dark:text-gray-500",
+                else:
+                  "bg-gray-200 text-gray-700 hover:bg-gray-300 dark:bg-gray-600 dark:text-gray-200 dark:hover:bg-gray-500"
+              )
+            ]}
+          >
+            Previous
+          </button>
+          <span class="text-sm text-gray-600 dark:text-gray-400">
+            Page {@errors_page} of {max(1, ceil(@errors_total_count / @errors_per_page))}
+          </span>
+          <button
+            type="button"
+            phx-click="errors_page_change"
+            phx-target={@myself}
+            phx-value-page={@errors_page + 1}
+            disabled={@errors_page >= ceil(@errors_total_count / @errors_per_page)}
+            class={[
+              "px-3 py-1.5 text-sm rounded-md",
+              if(@errors_page >= ceil(@errors_total_count / @errors_per_page),
+                do:
+                  "bg-gray-100 text-gray-400 cursor-not-allowed dark:bg-gray-700 dark:text-gray-500",
+                else:
+                  "bg-gray-200 text-gray-700 hover:bg-gray-300 dark:bg-gray-600 dark:text-gray-200 dark:hover:bg-gray-500"
+              )
+            ]}
+          >
+            Next
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>

@@ -1,0 +1,670 @@
+defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
+  @moduledoc """
+  LiveComponent for the WebSocket Sessions tab in the Proxy Monitor.
+
+  Displays WebSocket session data with filtering, pagination, and details view.
+
+  This component owns its data, filters, sorting, and pagination - the parent only
+  handles routing real-time updates and URL synchronization.
+  """
+
+  use ReactiveProxyWeb, :live_component
+  require Logger
+  require Ash.Query
+
+  import ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers
+  import Ecto.Query, only: [from: 2, select: 3]
+
+  alias ReactiveProxy.Proxy.WebSocketSession
+  alias ReactiveProxy.Repo
+
+  @page_size 20
+
+  @impl true
+  def mount(socket) do
+    {:ok,
+     socket
+     |> assign(:initialized, false)
+     |> assign(:ws_stats, default_stats())
+     |> assign(:ws_session_filters, default_filters())
+     |> assign(:ws_session_filter_form, to_form(default_filters()))
+     |> assign(:ws_session_active_filter_count, 0)
+     |> assign(:ws_time_range, 60)
+     |> assign(:date_from, "")
+     |> assign(:date_to, "")
+     |> assign(:ws_page, 1)
+     |> assign(:ws_per_page, @page_size)
+     |> assign(:ws_total_count, 0)
+     |> assign(:new_ws_sessions_count, 0)
+     |> assign(:paused, false)
+     |> assign(:pending_updates, 0)
+     |> assign(:ws_session_filter_timer, nil)
+     |> assign(:expanded_rows, MapSet.new())
+     |> stream(:websocket_sessions, [])}
+  end
+
+  @impl true
+  def update(%{websocket_session: session}, socket) do
+    # Handle real-time WebSocket session updates from parent
+    socket = handle_session_update(socket, session)
+    {:ok, socket}
+  end
+
+  def update(%{ws_stats_update: stats}, socket) do
+    {:ok, assign(socket, :ws_stats, stats)}
+  end
+
+  def update(%{apply_filters: filters}, socket) do
+    # Handle debounced filter application from parent
+    socket = apply_filters_immediately(socket, filters)
+    {:ok, socket}
+  end
+
+  def update(%{expand_row: row_id}, socket) do
+    expanded_rows = MapSet.put(socket.assigns.expanded_rows, row_id)
+    {:ok, assign(socket, :expanded_rows, expanded_rows)}
+  end
+
+  def update(%{collapse_row: row_id}, socket) do
+    expanded_rows = MapSet.delete(socket.assigns.expanded_rows, row_id)
+    {:ok, assign(socket, :expanded_rows, expanded_rows)}
+  end
+
+  def update(assigns, socket) do
+    socket =
+      socket
+      |> assign(:tenant_id, assigns.tenant_id)
+      |> assign(:current_user, assigns[:current_user])
+      |> assign(:timezone, assigns[:timezone] || "UTC")
+      |> assign(:stats_collapsed, assigns[:stats_collapsed] || false)
+      |> assign(:filters_collapsed, assigns[:filters_collapsed] || false)
+      # Parent tracks paused and pending_updates globally
+      |> assign(:paused, assigns[:initial_paused] || false)
+      |> assign(:pending_updates, assigns[:pending_updates] || 0)
+      |> maybe_initialize(assigns)
+
+    {:ok, socket}
+  end
+
+  defp maybe_initialize(socket, assigns) do
+    if socket.assigns.initialized do
+      socket
+    else
+      # Load initial values from parent (URL params)
+      initial_filters = assigns[:initial_ws_session_filters] || default_filters()
+      initial_time_range = assigns[:initial_time_range] || 60
+      initial_date_from = assigns[:initial_date_from] || ""
+      initial_date_to = assigns[:initial_date_to] || ""
+
+      socket
+      |> assign(:initialized, true)
+      |> assign(:ws_session_filters, initial_filters)
+      |> assign(:ws_session_filter_form, to_form(initial_filters))
+      |> assign(:ws_session_active_filter_count, count_active_filters(initial_filters))
+      |> assign(:ws_time_range, initial_time_range)
+      |> assign(:date_from, initial_date_from)
+      |> assign(:date_to, initial_date_to)
+      |> load_websocket_data()
+    end
+  end
+
+  # Event handlers - component owns all event handling
+
+  @impl true
+  def handle_event("toggle_filters", _params, socket) do
+    notify_parent({:toggle_filters, nil})
+    {:noreply, socket}
+  end
+
+  def handle_event("toggle_stats", _params, socket) do
+    notify_parent({:toggle_stats, nil})
+    {:noreply, socket}
+  end
+
+  def handle_event("update_ws_session_filters", params, socket) do
+    filters = Map.get(params, "filters", %{})
+
+    # Cancel previous timer if it exists
+    if socket.assigns[:ws_session_filter_timer] do
+      Process.cancel_timer(socket.assigns.ws_session_filter_timer)
+    end
+
+    # Check if clearing a field (should apply immediately)
+    is_clearing = clearing_filter?(socket.assigns.ws_session_filters, filters)
+
+    # For text inputs, use debounce (unless clearing)
+    should_debounce =
+      has_text_input_changes?(socket.assigns.ws_session_filters, filters) and
+        not is_clearing
+
+    if should_debounce do
+      # Debounce text inputs by 300ms
+      timer = Process.send_after(self(), {:apply_ws_session_filters, __MODULE__, filters}, 300)
+
+      socket =
+        socket
+        |> assign(:ws_session_filters, filters)
+        |> assign(:ws_session_filter_form, to_form(filters))
+        |> assign(:ws_session_filter_timer, timer)
+
+      {:noreply, socket}
+    else
+      # Apply filters immediately for dropdowns or when clearing
+      socket = apply_filters_immediately(socket, filters)
+      {:noreply, socket}
+    end
+  end
+
+  def handle_event("clear_ws_session_filters", _params, socket) do
+    initial_filters = default_filters()
+
+    socket =
+      socket
+      |> assign(:ws_session_filters, initial_filters)
+      |> assign(:ws_session_filter_form, to_form(initial_filters))
+      |> assign(:ws_session_active_filter_count, 0)
+      |> assign(:ws_page, 1)
+      |> load_websocket_data()
+
+    # Notify parent to update URL
+    notify_parent(
+      {:url_params_changed,
+       %{
+         "url" => "",
+         "status" => "",
+         "upstream_host" => ""
+       }}
+    )
+
+    {:noreply, socket}
+  end
+
+  def handle_event("change_ws_time_range", %{"time_range" => "custom"}, socket) do
+    socket = assign(socket, :ws_time_range, :custom)
+
+    notify_parent(
+      {:url_params_changed,
+       %{
+         "time_range" => "custom",
+         "date_from" => socket.assigns.date_from,
+         "date_to" => socket.assigns.date_to
+       }}
+    )
+
+    {:noreply, socket}
+  end
+
+  def handle_event("change_ws_time_range", %{"time_range" => time_range_str}, socket) do
+    time_range = String.to_integer(time_range_str)
+
+    socket =
+      socket
+      |> assign(:ws_time_range, time_range)
+      |> assign(:ws_page, 1)
+      |> load_websocket_data()
+
+    notify_parent({:url_params_changed, %{"time_range" => time_range_str}})
+
+    {:noreply, socket}
+  end
+
+  def handle_event("change_ws_date_range", %{"ws_date_from" => date_from}, socket) do
+    handle_date_range_change(socket, date_from, socket.assigns.date_to)
+  end
+
+  def handle_event("change_ws_date_range", %{"ws_date_to" => date_to}, socket) do
+    handle_date_range_change(socket, socket.assigns.date_from, date_to)
+  end
+
+  def handle_event("ws_page_change", %{"page" => page_str}, socket) do
+    page = String.to_integer(page_str)
+
+    socket =
+      socket
+      |> assign(:ws_page, page)
+      |> load_websocket_data()
+      # Reset counter when navigating to page 1
+      |> then(fn socket ->
+        if page == 1 do
+          assign(socket, :new_ws_sessions_count, 0)
+        else
+          socket
+        end
+      end)
+
+    {:noreply, socket}
+  end
+
+  def handle_event("toggle_pause", _params, socket) do
+    new_paused = !socket.assigns.paused
+
+    socket =
+      if new_paused do
+        assign(socket, :paused, true)
+      else
+        socket
+        |> assign(:paused, false)
+        |> assign(:pending_updates, 0)
+        |> load_websocket_data()
+      end
+
+    # Notify parent to update StreamBuffer pause state
+    send(self(), {:websocket_pause_changed, new_paused})
+
+    {:noreply, socket}
+  end
+
+  def handle_event("view_ws_messages", params, socket) do
+    # Forward to parent for tab navigation
+    notify_parent({:view_ws_messages, params})
+    {:noreply, socket}
+  end
+
+  # Apply debounced filters (called from parent's handle_info)
+  def apply_debounced_filters(socket, filters) do
+    apply_filters_immediately(socket, filters)
+  end
+
+  # Private functions
+
+  defp default_stats do
+    %{
+      active_sessions: 0,
+      total_sessions: 0,
+      messages_sent: 0,
+      messages_received: 0
+    }
+  end
+
+  defp default_filters do
+    %{
+      "url" => "",
+      "status" => "all",
+      "upstream_host" => ""
+    }
+  end
+
+  defp handle_session_update(socket, session) do
+    if socket.assigns.paused do
+      assign(socket, :pending_updates, socket.assigns.pending_updates + 1)
+    else
+      # Check if session passes current filters
+      if session_passes_filters?(session, socket.assigns.ws_session_filters) do
+        stream_insert(socket, :websocket_sessions, session, at: 0, limit: 100)
+      else
+        socket
+      end
+    end
+  end
+
+  defp session_passes_filters?(session, filters) do
+    url_match = session_url_matches?(session, filters["url"])
+    status_match = session_status_matches?(session, filters["status"])
+    host_match = session_host_matches?(session, filters["upstream_host"])
+
+    url_match and status_match and host_match
+  end
+
+  defp session_url_matches?(_session, nil), do: true
+  defp session_url_matches?(_session, ""), do: true
+
+  defp session_url_matches?(session, url_filter) do
+    upstream_url = Map.get(session, :upstream_url) || ""
+    String.contains?(String.downcase(upstream_url), String.downcase(url_filter))
+  end
+
+  defp session_status_matches?(_session, nil), do: true
+  defp session_status_matches?(_session, ""), do: true
+  defp session_status_matches?(_session, "all"), do: true
+
+  defp session_status_matches?(session, "active") do
+    status = Map.get(session, :status) || ""
+    status in ["connecting", "connected"]
+  end
+
+  defp session_status_matches?(session, "disconnected") do
+    status = Map.get(session, :status) || ""
+    status == "closed"
+  end
+
+  defp session_status_matches?(_session, _invalid), do: true
+
+  defp session_host_matches?(_session, nil), do: true
+  defp session_host_matches?(_session, ""), do: true
+
+  defp session_host_matches?(session, host_filter) do
+    upstream_host = Map.get(session, :upstream_host) || ""
+    String.contains?(String.downcase(upstream_host), String.downcase(host_filter))
+  end
+
+  defp handle_date_range_change(socket, date_from, date_to) do
+    socket =
+      socket
+      |> assign(:ws_time_range, :custom)
+      |> assign(:date_from, date_from)
+      |> assign(:date_to, date_to)
+      |> assign(:ws_page, 1)
+
+    # Reload if we have both dates
+    socket =
+      if date_from != "" and date_to != "" do
+        load_websocket_data(socket)
+      else
+        socket
+      end
+
+    notify_parent(
+      {:url_params_changed,
+       %{
+         "time_range" => "custom",
+         "date_from" => date_from,
+         "date_to" => date_to
+       }}
+    )
+
+    {:noreply, socket}
+  end
+
+  defp apply_filters_immediately(socket, filters) do
+    # Calculate active filter count
+    active_count = count_active_filters(filters)
+
+    # Update assigns and reload data
+    socket
+    |> assign(:ws_session_filters, filters)
+    |> assign(:ws_session_filter_form, to_form(filters))
+    |> assign(:ws_session_active_filter_count, active_count)
+    |> assign(:ws_page, 1)
+    |> assign(:ws_session_filter_timer, nil)
+    |> load_websocket_data()
+    |> tap(fn _socket ->
+      # Notify parent to update URL
+      notify_parent({:url_params_changed, filters_to_url_params(filters)})
+    end)
+  end
+
+  defp count_active_filters(filters) do
+    filters
+    |> Enum.count(fn
+      # "all" is default for status
+      {"status", "all"} -> false
+      {_key, value} -> value != nil and value != ""
+    end)
+  end
+
+  defp filters_to_url_params(filters) do
+    filters
+    |> Enum.filter(fn
+      {_key, ""} -> false
+      {_key, nil} -> false
+      {"status", "all"} -> false
+      {_key, _value} -> true
+    end)
+    |> Enum.into(%{})
+  end
+
+  defp clearing_filter?(old_filters, new_filters) do
+    # Check if any field went from having a value to being empty
+    Enum.any?(old_filters, fn {key, old_value} ->
+      new_value = Map.get(new_filters, key, "")
+      old_value not in ["", nil, "all"] and new_value in ["", nil, "all"]
+    end)
+  end
+
+  defp has_text_input_changes?(old_filters, new_filters) do
+    old_filters["url"] != new_filters["url"] or
+      old_filters["upstream_host"] != new_filters["upstream_host"]
+  end
+
+  defp notify_parent(msg) do
+    send(self(), {:websocket_tab, msg})
+  end
+
+  # Data loading functions
+
+  defp load_websocket_data(socket) do
+    tenant_id = socket.assigns.tenant_id
+
+    if tenant_id do
+      ws_time_range = socket.assigns[:ws_time_range] || 60
+      page = socket.assigns[:ws_page] || 1
+      per_page = socket.assigns[:ws_per_page] || @page_size
+      filters = socket.assigns[:ws_session_filters] || %{}
+      timezone = socket.assigns[:timezone] || "UTC"
+
+      # Calculate date range (handle custom date range)
+      {from_date, to_date} =
+        if ws_time_range == :custom do
+          calculate_date_range(
+            :custom,
+            socket.assigns[:date_from],
+            socket.assigns[:date_to],
+            timezone
+          )
+        else
+          start_time = DateTime.add(DateTime.utc_now(), -ws_time_range * 60, :second)
+          {start_time, nil}
+        end
+
+      # Use from_date for backward compatibility with existing Ash query
+      start_time = from_date || DateTime.add(DateTime.utc_now(), -5 * 60, :second)
+
+      # Build base query with time range filter
+      base_query =
+        WebSocketSession
+        |> Ash.Query.new()
+        |> Ash.Query.filter(connected_at > ^start_time)
+        |> then(fn query ->
+          if to_date do
+            Ash.Query.filter(query, connected_at <= ^to_date)
+          else
+            query
+          end
+        end)
+        |> Ash.Query.sort(connected_at: :desc)
+        |> apply_session_filters(filters)
+
+      # Get total count for pagination
+      total_count =
+        base_query
+        |> Ash.count!(tenant: tenant_id, authorize?: false)
+
+      # Calculate offset for pagination
+      offset = (page - 1) * per_page
+
+      # Load paginated sessions
+      sessions =
+        base_query
+        |> Ash.Query.limit(per_page)
+        |> Ash.Query.offset(offset)
+        |> Ash.read!(tenant: tenant_id, authorize?: false)
+
+      Logger.info(
+        "[WebSocket Tab] Loading #{length(sessions)} sessions (page #{page}, #{per_page} per page, time_range: #{inspect(ws_time_range)}) for tenant #{tenant_id}"
+      )
+
+      Logger.debug("WebSocket sessions: #{inspect(Enum.map(sessions, & &1.session_id))}")
+
+      # Calculate statistics using database aggregation (efficient - no need to load all sessions)
+      stats = calculate_stats_from_db(tenant_id, from_date, to_date, filters)
+
+      # ALWAYS reset the stream
+      socket
+      |> assign(:ws_stats, stats)
+      |> assign(:ws_total_count, total_count)
+      |> assign(:ws_sessions_empty, Enum.empty?(sessions))
+      |> stream(:websocket_sessions, sessions, reset: true)
+    else
+      socket
+    end
+  end
+
+  defp apply_session_filters(query, filters) do
+    query
+    |> apply_url_filter(filters["url"])
+    |> apply_status_filter(filters["status"])
+    |> apply_upstream_host_filter(filters["upstream_host"])
+  end
+
+  defp apply_url_filter(query, nil), do: query
+  defp apply_url_filter(query, ""), do: query
+
+  defp apply_url_filter(query, url) do
+    Ash.Query.filter(query, contains(upstream_url, ^url))
+  end
+
+  defp apply_status_filter(query, nil), do: query
+  defp apply_status_filter(query, ""), do: query
+  defp apply_status_filter(query, "all"), do: query
+
+  defp apply_status_filter(query, "active") do
+    Ash.Query.filter(query, status in ["connecting", "connected"])
+  end
+
+  defp apply_status_filter(query, "disconnected") do
+    Ash.Query.filter(query, status == "closed")
+  end
+
+  # Catch-all for invalid status values (e.g., HTTP status codes from other tabs)
+  defp apply_status_filter(query, _invalid), do: query
+
+  defp apply_upstream_host_filter(query, nil), do: query
+  defp apply_upstream_host_filter(query, ""), do: query
+
+  defp apply_upstream_host_filter(query, host_filter) do
+    Ash.Query.filter(query, contains(upstream_host, ^host_filter))
+  end
+
+  defp calculate_stats_from_db(tenant_id, from_date, to_date, filters) do
+    # Convert tenant_id to binary UUID for Ecto
+    {:ok, tenant_id_binary} = Ecto.UUID.dump(tenant_id)
+
+    # Convert DateTime to NaiveDateTime for database comparison
+    # The database stores connected_at as timestamp without timezone
+    from_date_naive = if from_date, do: DateTime.to_naive(from_date), else: nil
+    to_date_naive = if to_date, do: DateTime.to_naive(to_date), else: nil
+
+    # Build base query with time range
+    base_query =
+      from ws in "websocket_sessions",
+        where: ws.tenant_id == ^tenant_id_binary
+
+    # Apply date range filters
+    base_query =
+      if from_date_naive do
+        from ws in base_query, where: ws.connected_at > ^from_date_naive
+      else
+        base_query
+      end
+
+    base_query =
+      if to_date_naive do
+        from ws in base_query, where: ws.connected_at <= ^to_date_naive
+      else
+        base_query
+      end
+
+    # Apply filters if any
+    query = apply_session_filters_to_ecto_query(base_query, filters)
+
+    # Get all stats in a single efficient database query
+    {total, active, sent, received} =
+      query
+      |> select([ws], {
+        count(ws.id),
+        fragment("COUNT(*) FILTER (WHERE status IN (?, ?))", "connecting", "connected"),
+        sum(ws.messages_sent),
+        sum(ws.messages_received)
+      })
+      |> Repo.one!()
+
+    # Convert Decimal to integer for sums (PostgreSQL sum returns Decimal)
+    messages_sent = if sent, do: Decimal.to_integer(sent), else: 0
+    messages_received = if received, do: Decimal.to_integer(received), else: 0
+
+    %{
+      total_sessions: total || 0,
+      active_sessions: active || 0,
+      messages_sent: messages_sent,
+      messages_received: messages_received
+    }
+  end
+
+  defp apply_session_filters_to_ecto_query(query, filters) do
+    query
+    |> then(fn q ->
+      case filters["upstream_host"] do
+        host when is_binary(host) and host != "" ->
+          from ws in q, where: ilike(ws.upstream_host, ^"%#{host}%")
+
+        _ ->
+          q
+      end
+    end)
+    |> then(fn q ->
+      case filters["status"] do
+        "active" ->
+          from ws in q, where: ws.status in ["connecting", "connected"]
+
+        "disconnected" ->
+          from ws in q, where: ws.status == "closed"
+
+        status when is_binary(status) and status != "" and status != "all" ->
+          from ws in q, where: ws.status == ^status
+
+        _ ->
+          q
+      end
+    end)
+    |> then(fn q ->
+      case filters["url"] do
+        url when is_binary(url) and url != "" ->
+          from ws in q, where: ilike(ws.upstream_url, ^"%#{url}%")
+
+        _ ->
+          q
+      end
+    end)
+  end
+
+  defp calculate_date_range(:custom, date_from, date_to, timezone) do
+    from_date = parse_datetime(date_from, timezone)
+    to_date = parse_datetime(date_to, timezone)
+    {from_date, to_date}
+  end
+
+  defp calculate_date_range(time_range_minutes, _date_from, _date_to, _timezone)
+       when is_integer(time_range_minutes) do
+    now = DateTime.utc_now()
+    from_date = DateTime.add(now, -time_range_minutes, :minute)
+    {from_date, now}
+  end
+
+  defp calculate_date_range(_, _, _, _), do: {nil, nil}
+
+  # Parse datetime string from HTML datetime-local input
+  # Supports both formats: "YYYY-MM-DDTHH:MM" and "YYYY-MM-DDTHH:MM:SS"
+  defp parse_datetime("", _timezone), do: nil
+  defp parse_datetime(nil, _timezone), do: nil
+
+  defp parse_datetime(datetime_str, timezone) do
+    # Try parsing with seconds first, then without
+    naive_result =
+      case NaiveDateTime.from_iso8601(datetime_str) do
+        {:ok, _} = result -> result
+        _ -> NaiveDateTime.from_iso8601(datetime_str <> ":00")
+      end
+
+    case naive_result do
+      {:ok, naive_dt} ->
+        # Convert from local timezone to UTC
+        case DateTime.from_naive(naive_dt, timezone) do
+          {:ok, dt} -> DateTime.shift_zone!(dt, "Etc/UTC")
+          _ -> nil
+        end
+
+      _ ->
+        nil
+    end
+  end
+end

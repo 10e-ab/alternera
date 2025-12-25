@@ -14,6 +14,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   alias ReactiveProxyWeb.HtmlFormatter
   alias ReactiveProxyWeb.JsonFormatter
   alias ReactiveProxyWeb.XmlFormatter
+  alias ReactiveProxyWeb.ProxyMonitor.FilterHelpers
   # Import all Mishka components including icon and badge
   use ReactiveProxyWeb.Components.MishkaComponents
   # Import reactive_button component
@@ -2648,6 +2649,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   attr :rules_active_filter_count, :integer, default: 0
   attr :return_to, :string, default: nil
   attr :filters_collapsed, :boolean, default: false
+  attr :target, :any, default: nil
 
   def applied_rules_table(assigns) do
     ~H"""
@@ -2662,6 +2664,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           <button
             type="button"
             phx-click="toggle_filters"
+            phx-target={@target}
             class="flex items-center gap-1.5 flex-1 text-left hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
             aria-label="Expand filters"
           >
@@ -2682,6 +2685,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
             :if={@rules_active_filter_count > 0}
             type="button"
             phx-click="clear_rules_filters"
+            phx-target={@target}
             class="p-1.5 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors"
             title="Clear all filters"
           >
@@ -2694,6 +2698,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           :if={!@filters_collapsed}
           type="button"
           phx-click="toggle_filters"
+          phx-target={@target}
           class="flex items-center gap-1.5 mb-4 w-full text-left hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
           aria-label="Collapse filters"
         >
@@ -2709,6 +2714,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           :if={!@filters_collapsed}
           for={Map.get(assigns, :filter_form, %{})}
           phx-change="update_rules_filters"
+          phx-target={@target}
           id="rules-filter-form"
         >
           <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-6 gap-4">
@@ -2862,18 +2868,23 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               <select
                 name="time_range"
                 phx-change="change_rules_time_range"
+                phx-target={@target}
                 class="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
               >
-                <option value="5" selected={@time_range == 5}>Last 5 minutes</option>
-                <option value="15" selected={@time_range == 15}>Last 15 minutes</option>
-                <option value="30" selected={@time_range == 30}>Last 30 minutes</option>
-                <option value="60" selected={@time_range == 60}>Last hour</option>
-                <option value="360" selected={@time_range == 360}>Last 6 hours</option>
-                <option value="1440" selected={@time_range == 1440}>Last 24 hours</option>
-                <option value="10080" selected={@time_range == 10080}>Last 7 days</option>
-                <option value="custom" selected={@time_range == :custom or @time_range == "custom"}>
-                  Custom Range
-                </option>
+                <%= for {label, value} <- FilterHelpers.time_range_options() do %>
+                  <option
+                    value={value}
+                    selected={
+                      cond do
+                        value == "custom" -> @time_range == :custom or @time_range == "custom"
+                        value == "" -> @time_range == nil or @time_range == ""
+                        true -> to_string(@time_range) == value
+                      end
+                    }
+                  >
+                    {label}
+                  </option>
+                <% end %>
               </select>
             </div>
           </div>
@@ -2889,9 +2900,10 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               </label>
               <input
                 type="datetime-local"
-                name="date_from"
+                name="rules_date_from"
                 value={@date_from}
                 phx-change="change_rules_date_range"
+                phx-target={@target}
                 class="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
               />
             </div>
@@ -2901,9 +2913,10 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               </label>
               <input
                 type="datetime-local"
-                name="date_to"
+                name="rules_date_to"
                 value={@date_to}
                 phx-change="change_rules_date_range"
+                phx-target={@target}
                 class="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
               />
             </div>
@@ -2926,6 +2939,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
             <button
               type="button"
               phx-click="clear_rules_filters"
+              phx-target={@target}
               disabled={Map.get(assigns, :rules_active_filter_count, 0) == 0}
               class={[
                 "px-3 py-2 rounded-md focus:outline-none focus:ring-2 focus:ring-gray-500 whitespace-nowrap text-sm flex items-center",
@@ -2950,6 +2964,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
             <button
               type="button"
               phx-click="toggle_pause"
+              phx-target={@target}
               phx-disable-with="Processing..."
               class={"px-3 py-2 text-white rounded-md whitespace-nowrap text-sm focus:outline-none focus:ring-2 flex items-center " <> if(Map.get(assigns, :paused, false), do: "bg-amber-600 hover:bg-amber-700 focus:ring-amber-500", else: "bg-gray-600 hover:bg-gray-700 focus:ring-gray-500")}
             >
@@ -3300,6 +3315,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
             variant="outline"
             size="sm"
             phx-click="rules_page_change"
+            phx-target={@target}
             phx-value-page="1"
           >
             Go to Page 1
@@ -3313,6 +3329,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           total_count={@total_count}
           per_page={@per_page}
           page_event="rules_page_change"
+          target={@target}
         />
       </div>
     </div>

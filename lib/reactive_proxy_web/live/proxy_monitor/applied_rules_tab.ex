@@ -1,0 +1,587 @@
+defmodule ReactiveProxyWeb.ProxyMonitor.AppliedRulesTab do
+  @moduledoc """
+  LiveComponent for the Applied Rules tab in the Proxy Monitor.
+
+  Displays rule execution history with filtering, pagination, and details view.
+  This component owns its data, filters, and pagination - the parent only
+  handles routing real-time updates and URL synchronization.
+  """
+
+  use ReactiveProxyWeb, :live_component
+  require Logger
+  require Ash.Query
+
+  alias ReactiveProxy.RoutingRules.RuleExecution
+
+  import ReactiveProxyWeb.Components.HttpExchangeComponents, only: [applied_rules_table: 1]
+
+  @page_size 20
+
+  @impl true
+  def mount(socket) do
+    {:ok,
+     socket
+     |> assign(:initialized, false)
+     |> assign(:rules_page, 1)
+     |> assign(:rules_per_page, @page_size)
+     |> assign(:rules_total_count, 0)
+     |> assign(:paused, false)
+     |> assign(:pending_updates, 0)
+     |> assign(:rules_time_range, 5)
+     |> assign(:rules_custom_range, false)
+     |> assign(:rules_filters, default_filters())
+     |> assign(:filter_form, to_form(default_filters()))
+     |> assign(:rules_active_filter_count, 0)
+     |> assign(:expanded_rules, MapSet.new())
+     |> assign(:date_from, "")
+     |> assign(:date_to, "")
+     |> stream(:rule_executions, [])}
+  end
+
+  @impl true
+  def update(%{rule_execution: execution}, socket) when not is_nil(execution) do
+    # Handle real-time rule execution from parent
+    socket = handle_rule_execution(socket, execution)
+    {:ok, socket}
+  end
+
+  def update(%{rule_batch: batch}, socket) do
+    # Handle batched rule executions from parent
+    socket = process_rule_batch(socket, batch)
+    {:ok, socket}
+  end
+
+  def update(%{expand_row: row_id}, socket) do
+    expanded_rules = MapSet.put(socket.assigns.expanded_rules, row_id)
+    {:ok, assign(socket, :expanded_rules, expanded_rules)}
+  end
+
+  def update(%{collapse_row: row_id}, socket) do
+    expanded_rules = MapSet.delete(socket.assigns.expanded_rules, row_id)
+    {:ok, assign(socket, :expanded_rules, expanded_rules)}
+  end
+
+  def update(assigns, socket) do
+    socket =
+      socket
+      |> assign(:tenant_id, assigns.tenant_id)
+      |> assign(:current_user, assigns.current_user)
+      |> assign(:timezone, assigns[:timezone] || "UTC")
+      |> assign(:filters_collapsed, assigns[:filters_collapsed] || false)
+      |> assign(:return_to, assigns[:return_to])
+      # Parent tracks paused and pending_updates globally
+      |> assign(:paused, assigns[:initial_paused] || false)
+      |> assign(:pending_updates, assigns[:pending_updates] || 0)
+      |> maybe_initialize(assigns)
+
+    {:ok, socket}
+  end
+
+  defp maybe_initialize(socket, assigns) do
+    if socket.assigns.initialized do
+      socket
+    else
+      # Load initial values from parent (URL params)
+      initial_filters = assigns[:initial_rules_filters] || default_filters()
+      initial_time_range = assigns[:initial_time_range] || 5
+      initial_date_from = assigns[:initial_date_from] || ""
+      initial_date_to = assigns[:initial_date_to] || ""
+
+      socket
+      |> assign(:initialized, true)
+      |> assign(:rules_filters, initial_filters)
+      |> assign(:filter_form, to_form(initial_filters))
+      |> assign(:rules_active_filter_count, count_active_filters(initial_filters))
+      |> assign(:rules_time_range, initial_time_range)
+      |> assign(:rules_custom_range, initial_time_range == :custom)
+      |> assign(:date_from, initial_date_from)
+      |> assign(:date_to, initial_date_to)
+      |> load_rule_executions()
+    end
+  end
+
+  # Event handlers - component owns all event handling
+
+  @impl true
+  def handle_event("toggle_pause", _params, socket) do
+    new_paused = !socket.assigns.paused
+
+    socket =
+      if new_paused do
+        assign(socket, :paused, true)
+      else
+        socket
+        |> assign(:paused, false)
+        |> assign(:pending_updates, 0)
+        |> load_rule_executions()
+      end
+
+    # Notify parent to update StreamBuffer pause state
+    send(self(), {:applied_rules_pause_changed, new_paused})
+
+    {:noreply, socket}
+  end
+
+  def handle_event("toggle_filters", _params, socket) do
+    # This still needs to go to parent to sync with other tabs
+    notify_parent({:toggle_filters, nil})
+    {:noreply, socket}
+  end
+
+  def handle_event("update_rules_filters", params, socket) do
+    filters = Map.get(params, "rules_filters", %{})
+
+    # Validate and normalize the filters
+    normalized_filters = %{
+      "rule_name" => Map.get(filters, "rule_name", ""),
+      "host" => Map.get(filters, "host", ""),
+      "method" => Map.get(filters, "method", ""),
+      "status" => Map.get(filters, "status", "all"),
+      "path" => Map.get(filters, "path", "")
+    }
+
+    active_count = count_active_filters(normalized_filters)
+
+    total_count = count_rule_executions(socket, normalized_filters)
+    executions = load_rule_list(socket, filters: normalized_filters, page: 1)
+
+    socket =
+      socket
+      |> assign(:rules_filters, normalized_filters)
+      |> assign(:filter_form, to_form(normalized_filters))
+      |> assign(:rules_active_filter_count, active_count)
+      |> assign(:rules_page, 1)
+      |> assign(:rules_total_count, total_count)
+      |> stream(:rule_executions, executions, reset: true)
+
+    # Notify parent for URL sync
+    notify_parent({:url_params_changed, filters_to_url_params(normalized_filters)})
+
+    {:noreply, socket}
+  end
+
+  def handle_event("clear_rules_filters", _params, socket) do
+    initial_filters = default_filters()
+
+    total_count = count_rule_executions(socket, initial_filters)
+    executions = load_rule_list(socket, filters: initial_filters, page: 1)
+
+    socket =
+      socket
+      |> assign(:rules_filters, initial_filters)
+      |> assign(:filter_form, to_form(initial_filters))
+      |> assign(:rules_active_filter_count, 0)
+      |> assign(:rules_page, 1)
+      |> assign(:rules_total_count, total_count)
+      |> stream(:rule_executions, executions, reset: true)
+
+    notify_parent(
+      {:url_params_changed,
+       %{
+         "rules_rule_name" => "",
+         "rules_host" => "",
+         "rules_method" => "",
+         "rules_status" => "",
+         "rules_path" => ""
+       }}
+    )
+
+    {:noreply, socket}
+  end
+
+  def handle_event("change_rules_time_range", %{"time_range" => "custom"}, socket) do
+    socket =
+      socket
+      |> assign(:rules_time_range, :custom)
+      |> assign(:rules_custom_range, true)
+
+    notify_parent({:url_params_changed, %{"time_range" => "custom"}})
+
+    {:noreply, socket}
+  end
+
+  def handle_event("change_rules_time_range", %{"time_range" => time_range_str}, socket) do
+    time_range = String.to_integer(time_range_str)
+
+    total_count =
+      count_rule_executions(socket, socket.assigns.rules_filters, time_range: time_range)
+
+    executions = load_rule_list(socket, time_range: time_range, page: 1)
+
+    socket =
+      socket
+      |> assign(:rules_time_range, time_range)
+      |> assign(:rules_custom_range, false)
+      |> assign(:rules_page, 1)
+      |> assign(:rules_total_count, total_count)
+      |> stream(:rule_executions, executions, reset: true)
+
+    notify_parent({:url_params_changed, %{"time_range" => time_range_str}})
+
+    {:noreply, socket}
+  end
+
+  def handle_event("change_rules_date_range", %{"rules_date_from" => date_from}, socket) do
+    handle_date_range_change(socket, date_from, socket.assigns.date_to)
+  end
+
+  def handle_event("change_rules_date_range", %{"rules_date_to" => date_to}, socket) do
+    handle_date_range_change(socket, socket.assigns.date_from, date_to)
+  end
+
+  def handle_event("rules_page_change", %{"page" => page_str}, socket) do
+    page = String.to_integer(page_str)
+
+    executions = load_rule_list(socket, page: page)
+
+    socket =
+      socket
+      |> assign(:rules_page, page)
+      |> stream(:rule_executions, executions, reset: true)
+
+    {:noreply, socket}
+  end
+
+  def handle_event("show_execution_details", %{"id" => id}, socket) do
+    expanded = socket.assigns.expanded_rules
+
+    new_expanded =
+      if MapSet.member?(expanded, id) do
+        MapSet.delete(expanded, id)
+      else
+        MapSet.put(expanded, id)
+      end
+
+    {:noreply, assign(socket, :expanded_rules, new_expanded)}
+  end
+
+  # Private functions
+
+  defp default_filters do
+    %{
+      "rule_name" => "",
+      "host" => "",
+      "method" => "",
+      "status" => "all",
+      "path" => ""
+    }
+  end
+
+  defp count_active_filters(filters) do
+    filters
+    |> Enum.count(fn
+      {"status", "all"} -> false
+      {_key, value} -> value != nil and value != ""
+    end)
+  end
+
+  defp filters_to_url_params(filters) do
+    # Use "rules_" prefix to avoid conflicts with Recorded Traffic params
+    %{
+      "rules_rule_name" => filters["rule_name"],
+      "rules_host" => filters["host"],
+      "rules_method" => filters["method"],
+      "rules_status" => filters["status"],
+      "rules_path" => filters["path"]
+    }
+  end
+
+  defp handle_date_range_change(socket, date_from, date_to) do
+    socket =
+      socket
+      |> assign(:date_from, date_from)
+      |> assign(:date_to, date_to)
+
+    # Only reload if we have both dates
+    socket =
+      if date_from != "" and date_to != "" do
+        total_count = count_rule_executions(socket, socket.assigns.rules_filters)
+        executions = load_rule_list(socket, page: 1)
+
+        socket
+        |> assign(:rules_page, 1)
+        |> assign(:rules_total_count, total_count)
+        |> stream(:rule_executions, executions, reset: true)
+      else
+        socket
+      end
+
+    notify_parent(
+      {:url_params_changed,
+       %{
+         "rules_date_from" => date_from,
+         "rules_date_to" => date_to
+       }}
+    )
+
+    {:noreply, socket}
+  end
+
+  defp process_rule_batch(socket, batch) do
+    tenant_id = socket.assigns.tenant_id
+
+    # Process each message in the batch
+    Enum.reduce(batch.messages, socket, fn message, acc_socket ->
+      case message do
+        {:rule_execution, execution} ->
+          # Verify tenant isolation and load routing_rule relationship
+          execution_tenant_id = normalize_tenant_id(execution.tenant_id)
+          current_tenant_id = normalize_tenant_id(tenant_id)
+
+          if not is_nil(current_tenant_id) and execution_tenant_id == current_tenant_id do
+            # Load the routing_rule relationship for proper display
+            execution_with_rule = load_execution_with_rule(execution, tenant_id)
+            handle_rule_execution(acc_socket, execution_with_rule)
+          else
+            acc_socket
+          end
+
+        _ ->
+          acc_socket
+      end
+    end)
+  end
+
+  defp load_execution_with_rule(execution, tenant_id) do
+    case ReactiveProxy.RoutingRules.get_execution(execution.id,
+           actor: %{admin: true},
+           tenant: tenant_id,
+           load: [:routing_rule]
+         ) do
+      {:ok, loaded_execution} ->
+        loaded_execution
+
+      _ ->
+        # Fall back to the original execution if loading fails
+        execution
+    end
+  end
+
+  defp normalize_tenant_id(nil), do: nil
+  defp normalize_tenant_id(<<_::128>> = binary_uuid), do: Ecto.UUID.cast!(binary_uuid)
+  defp normalize_tenant_id(str) when is_binary(str), do: str
+
+  defp handle_rule_execution(socket, execution) do
+    if socket.assigns.paused do
+      assign(socket, :pending_updates, socket.assigns.pending_updates + 1)
+    else
+      # Check if execution passes current filters before inserting
+      if execution_passes_filters?(execution, socket.assigns.rules_filters) do
+        stream_insert(socket, :rule_executions, execution, at: 0, limit: 100)
+      else
+        socket
+      end
+    end
+  end
+
+  # Check if a rule execution passes all current filters (for real-time updates)
+  defp execution_passes_filters?(execution, filters) do
+    rule_name_match?(execution, filters["rule_name"]) and
+      host_match?(execution, filters["host"]) and
+      method_match?(execution, filters["method"]) and
+      status_match?(execution, filters["status"]) and
+      path_match?(execution, filters["path"])
+  end
+
+  defp rule_name_match?(_execution, nil), do: true
+  defp rule_name_match?(_execution, ""), do: true
+
+  defp rule_name_match?(execution, rule_name) do
+    case execution.routing_rule do
+      nil -> false
+      rule -> String.contains?(String.downcase(rule.name || ""), String.downcase(rule_name))
+    end
+  end
+
+  defp host_match?(_execution, nil), do: true
+  defp host_match?(_execution, ""), do: true
+
+  defp host_match?(execution, host) do
+    url = execution.original_url || ""
+    String.contains?(String.downcase(url), String.downcase(host))
+  end
+
+  defp method_match?(_execution, nil), do: true
+  defp method_match?(_execution, ""), do: true
+
+  defp method_match?(execution, method) do
+    String.upcase(execution.method || "") == String.upcase(method)
+  end
+
+  defp status_match?(_execution, nil), do: true
+  defp status_match?(_execution, ""), do: true
+  defp status_match?(_execution, "all"), do: true
+
+  defp status_match?(execution, "success"), do: execution.success == true
+  defp status_match?(execution, "failure"), do: execution.success == false
+
+  defp path_match?(_execution, nil), do: true
+  defp path_match?(_execution, ""), do: true
+
+  defp path_match?(execution, path) do
+    url = execution.original_url || ""
+    String.contains?(String.downcase(url), String.downcase(path))
+  end
+
+  defp notify_parent(msg) do
+    send(self(), {:applied_rules_tab, msg})
+  end
+
+  # Data loading functions
+
+  defp load_rule_executions(socket) do
+    filters = socket.assigns.rules_filters
+    total_count = count_rule_executions(socket, filters)
+    executions = load_rule_list(socket, page: 1)
+
+    socket
+    |> assign(:rules_total_count, total_count)
+    |> stream(:rule_executions, executions, reset: true)
+  end
+
+  defp count_rule_executions(socket, filters, opts \\ []) do
+    tenant_id = socket.assigns.tenant_id
+    current_user = socket.assigns.current_user
+    time_range = Keyword.get(opts, :time_range, socket.assigns.rules_time_range)
+
+    time_range_minutes =
+      get_time_range_minutes(
+        time_range,
+        socket.assigns.date_from,
+        socket.assigns.date_to,
+        socket.assigns.timezone
+      )
+
+    if tenant_id && current_user do
+      query =
+        RuleExecution
+        |> Ash.Query.for_read(:recent_executions_minutes, %{
+          tenant_id: tenant_id,
+          minutes: time_range_minutes
+        })
+        |> apply_filters(filters)
+
+      case Ash.count(query, actor: current_user, tenant: tenant_id) do
+        {:ok, count} -> count
+        _ -> 0
+      end
+    else
+      0
+    end
+  end
+
+  defp load_rule_list(socket, opts) do
+    tenant_id = socket.assigns.tenant_id
+    current_user = socket.assigns.current_user
+    page = Keyword.get(opts, :page, socket.assigns.rules_page)
+    per_page = Keyword.get(opts, :per_page, socket.assigns.rules_per_page)
+    filters = Keyword.get(opts, :filters, socket.assigns.rules_filters)
+    time_range = Keyword.get(opts, :time_range, socket.assigns.rules_time_range)
+
+    time_range_minutes =
+      get_time_range_minutes(
+        time_range,
+        socket.assigns.date_from,
+        socket.assigns.date_to,
+        socket.assigns.timezone
+      )
+
+    if tenant_id && current_user do
+      offset = (page - 1) * per_page
+
+      query =
+        RuleExecution
+        |> Ash.Query.for_read(:recent_executions_minutes, %{
+          tenant_id: tenant_id,
+          minutes: time_range_minutes
+        })
+        |> Ash.Query.load(:routing_rule)
+        |> apply_filters(filters)
+        |> Ash.Query.offset(offset)
+        |> Ash.Query.limit(per_page)
+
+      case Ash.read(query, actor: current_user, tenant: tenant_id) do
+        {:ok, executions} ->
+          Logger.info("Loaded #{length(executions)} rule executions for page #{page}")
+          executions
+
+        {:error, error} ->
+          Logger.error("Failed to load rule executions: #{inspect(error)}")
+          []
+      end
+    else
+      []
+    end
+  rescue
+    e ->
+      Logger.error("Failed to load rule executions: #{inspect(e)}")
+      []
+  end
+
+  defp apply_filters(query, filters) do
+    query
+    |> apply_rule_name_filter(filters["rule_name"])
+    |> apply_host_filter(filters["host"])
+    |> apply_method_filter(filters["method"])
+    |> apply_status_filter(filters["status"])
+    |> apply_path_filter(filters["path"])
+  end
+
+  defp apply_rule_name_filter(query, nil), do: query
+  defp apply_rule_name_filter(query, ""), do: query
+
+  defp apply_rule_name_filter(query, rule_name) do
+    Ash.Query.filter(query, exists(routing_rule, contains(name, ^rule_name)))
+  end
+
+  defp apply_host_filter(query, nil), do: query
+  defp apply_host_filter(query, ""), do: query
+
+  defp apply_host_filter(query, host) do
+    Ash.Query.filter(query, contains(original_url, ^host))
+  end
+
+  defp apply_method_filter(query, nil), do: query
+  defp apply_method_filter(query, ""), do: query
+
+  defp apply_method_filter(query, method) do
+    Ash.Query.filter(query, method == ^method)
+  end
+
+  defp apply_status_filter(query, nil), do: query
+  defp apply_status_filter(query, ""), do: query
+  defp apply_status_filter(query, "all"), do: query
+
+  defp apply_status_filter(query, status) do
+    success = status == "success"
+    Ash.Query.filter(query, success == ^success)
+  end
+
+  defp apply_path_filter(query, nil), do: query
+  defp apply_path_filter(query, ""), do: query
+
+  defp apply_path_filter(query, path) do
+    Ash.Query.filter(query, contains(original_url, ^path))
+  end
+
+  # Time range helpers
+
+  defp get_time_range_minutes(time_range, date_from, date_to, timezone) do
+    case time_range do
+      :custom ->
+        get_time_range_from_dates(date_from, date_to, timezone)
+
+      minutes when is_integer(minutes) ->
+        minutes
+    end
+  end
+
+  defp get_time_range_from_dates(date_from, date_to, _timezone) do
+    with {:ok, from_dt, _} <- DateTime.from_iso8601(date_from),
+         {:ok, to_dt, _} <- DateTime.from_iso8601(date_to) do
+      DateTime.diff(to_dt, from_dt, :minute)
+    else
+      _ -> 5
+    end
+  end
+end

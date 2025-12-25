@@ -1,0 +1,557 @@
+<div id="recorded-tab" class="space-y-6">
+  <%!-- Statistics Panel --%>
+  <.statistics_panel
+    id="recorded_stats"
+    title="System Statistics"
+    subtitle="Monitor queue, rate, memory, and protection status"
+    collapsed={@stats_collapsed}
+    class="mb-6"
+  >
+    <:stat>
+      <.reactive_stat_card
+        label="Dropped"
+        value={@dropped_messages}
+        unit="messages"
+        color={if @dropped_messages > 0, do: "red", else: "default"}
+      />
+    </:stat>
+    <:stat>
+      <.reactive_stat_card
+        label="Queue"
+        unit="pending"
+        color={
+          cond do
+            @message_queue_len > 1000 -> "red"
+            @message_queue_len > 100 -> "amber"
+            true -> "default"
+          end
+        }
+      >
+        {@message_queue_len}
+      </.reactive_stat_card>
+    </:stat>
+    <:stat>
+      <.reactive_stat_card label="Rate" unit="msg/sec">
+        {Float.round(@message_rate, 1)}
+      </.reactive_stat_card>
+    </:stat>
+    <:stat>
+      <.reactive_stat_card
+        label="Memory"
+        value={@memory_usage}
+        unit="used"
+        color={
+          if String.contains?(@memory_usage, "MB") && parse_memory_mb(@memory_usage) > 50.0,
+            do: "amber",
+            else: "default"
+        }
+      />
+    </:stat>
+    <:stat>
+      <.reactive_stat_card
+        label="Protection"
+        unit="status"
+        color={
+          cond do
+            @circuit_breaker_open ->
+              "red"
+
+            @rate_limit_stats.http_mode == :passthrough or
+                @rate_limit_stats.websocket_mode == :passthrough ->
+              "amber"
+
+            true ->
+              "green"
+          end
+        }
+      >
+        <%= cond do %>
+          <% @circuit_breaker_open -> %>
+            Circuit Active
+          <% @rate_limit_stats.http_mode == :passthrough and @rate_limit_stats.websocket_mode == :passthrough -> %>
+            Rate Limited (Both)
+          <% @rate_limit_stats.http_mode == :passthrough -> %>
+            Rate Limited (HTTP)
+          <% @rate_limit_stats.websocket_mode == :passthrough -> %>
+            Rate Limited (WS)
+          <% true -> %>
+            Normal
+        <% end %>
+      </.reactive_stat_card>
+    </:stat>
+    <:alerts>
+      <.reactive_alert_box
+        :if={@circuit_breaker_open}
+        variant="error"
+        icon="hero-exclamation-triangle"
+        border
+      >
+        Circuit breaker activated - system is under heavy load
+      </.reactive_alert_box>
+      <.reactive_alert_box
+        :if={@rate_limit_stats.http_mode == :passthrough}
+        variant="warning"
+        icon="hero-shield-exclamation"
+        border
+      >
+        <strong>HTTP rate limit exceeded</strong>
+        - Recording paused, traffic still proxied.
+        <%= if map_size(@rate_limit_stats.http) > 0 do %>
+          Current: {Enum.map_join(@rate_limit_stats.http, ", ", fn {window, stats} ->
+            if stats.count && stats.threshold do
+              "#{window}: #{stats.count}/#{stats.threshold}"
+            end
+          end)}
+        <% end %>
+      </.reactive_alert_box>
+      <.reactive_alert_box
+        :if={@rate_limit_stats.websocket_mode == :passthrough}
+        variant="warning"
+        icon="hero-shield-exclamation"
+        border
+      >
+        <strong>WebSocket rate limit exceeded</strong>
+        - Recording paused, traffic still proxied.
+        <%= if map_size(@rate_limit_stats.websocket) > 0 do %>
+          Current: {Enum.map_join(@rate_limit_stats.websocket, ", ", fn {window, stats} ->
+            if stats.count && stats.threshold do
+              "#{window}: #{stats.count}/#{stats.threshold}"
+            end
+          end)}
+        <% end %>
+      </.reactive_alert_box>
+      <.reactive_alert_box
+        :if={@message_queue_len > 1000}
+        variant="warning"
+        icon="hero-exclamation-circle"
+        border
+      >
+        High message queue - consider pausing to catch up
+      </.reactive_alert_box>
+      <.reactive_alert_box
+        :if={@dropped_messages > 0}
+        variant="warning"
+        icon="hero-information-circle"
+        border
+      >
+        {@dropped_messages} messages were dropped {if @paused,
+          do: "while paused",
+          else: "(high load)"}
+      </.reactive_alert_box>
+    </:alerts>
+  </.statistics_panel>
+
+  <%!-- Filter Panel --%>
+  <div class={[
+    "mb-6 bg-white dark:bg-gray-800 shadow-sm rounded-lg transition-all",
+    if(@filters_collapsed, do: "px-3 py-1.5", else: "p-4")
+  ]}>
+    <div :if={@filters_collapsed} class="flex items-center gap-2">
+      <button
+        type="button"
+        phx-click="toggle_filters"
+        phx-target={@myself}
+        class="flex items-center gap-1.5 flex-1 text-left hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
+        aria-label="Expand filters"
+      >
+        <div class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-400">
+          <.icon name="hero-chevron-right" class="w-4 h-4" />
+        </div>
+        <h3 class="flex-1 text-sm font-semibold text-gray-900 dark:text-white">
+          Filters
+        </h3>
+        <span
+          :if={@active_filter_count > 0}
+          class="px-2 py-0.5 text-xs bg-blue-600 text-white rounded-full"
+        >
+          {@active_filter_count}
+        </span>
+      </button>
+      <button
+        :if={@active_filter_count > 0}
+        type="button"
+        phx-click="clear_filters"
+        phx-target={@myself}
+        class="p-1.5 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors"
+        title="Clear all filters"
+      >
+        <.icon name="hero-x-mark" class="w-4 h-4" />
+      </button>
+    </div>
+
+    <button
+      :if={!@filters_collapsed}
+      type="button"
+      phx-click="toggle_filters"
+      phx-target={@myself}
+      class="flex items-center gap-1.5 mb-4 w-full text-left hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
+      aria-label="Collapse filters"
+    >
+      <div class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-400">
+        <.icon name="hero-chevron-down" class="w-4 h-4" />
+      </div>
+      <p class="flex-1 text-sm text-gray-600 dark:text-gray-400">
+        Filter HTTP exchanges with multiple criteria
+      </p>
+    </button>
+
+    <.form
+      :if={!@filters_collapsed}
+      for={@filter_form || %{}}
+      phx-change="update_filters"
+      phx-target={@myself}
+      id="filter-form"
+    >
+      <div
+        class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 xl:grid-cols-8 gap-4 items-end"
+        id="filter-inputs"
+      >
+        <%!-- Method Filter --%>
+        <.reactive_filter_checkbox_group
+          label="Methods"
+          name="filters[methods][]"
+          options={["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS", "HEAD", "CONNECT"]}
+          selected={@filters["methods"] || []}
+        />
+        <%!-- All Filter --%>
+        <.reactive_filter_text_input
+          label="All"
+          name="filters[all]"
+          value={@filters["all"] || ""}
+          placeholder="Search everything... (use | for OR)"
+          id="all-filter"
+        />
+        <%!-- ID Filter --%>
+        <.reactive_filter_text_input
+          label="Exchange ID"
+          name="filters[id]"
+          value={@filters["id"] || ""}
+          placeholder="Search by ID... (use | for OR)"
+          id="id-filter"
+        />
+        <%!-- URL Filter --%>
+        <.reactive_filter_text_input
+          label="URL"
+          name="filters[url]"
+          value={@filters["url"] || ""}
+          placeholder="Search URL... (use | for OR: google|microsoft)"
+          id="url-filter"
+        />
+        <%!-- Query Params Filter --%>
+        <.reactive_filter_text_input
+          label="Query Params"
+          name="filters[query_params]"
+          value={@filters["query_params"] || ""}
+          placeholder="Search params... (use | for OR: user_id|api_key)"
+          id="query-params-filter"
+        />
+        <%!-- Headers Filter --%>
+        <.reactive_filter_text_input
+          label="Headers"
+          name="filters[headers]"
+          value={@filters["headers"] || ""}
+          placeholder="Search headers... (use | for OR: json|xml|yaml)"
+          id="headers-filter"
+        />
+        <%!-- Body Filter --%>
+        <.reactive_filter_text_input
+          label="Body"
+          name="filters[body]"
+          value={@filters["body"] || ""}
+          placeholder="Search body... (use | for OR: error|success)"
+          id="body-filter"
+        />
+        <%!-- Status Filter --%>
+        <.reactive_filter_text_input
+          label="Status"
+          name="filters[status]"
+          value={@filters["status"] || ""}
+          placeholder="e.g., 200, 404, 500"
+          id="status-filter"
+        />
+        <%!-- Protocol Filter (Server) --%>
+        <.reactive_filter_select
+          label="Protocol (Server)"
+          name="filters[protocol]"
+          value={@filters["protocol"] || ""}
+          options={[
+            {"All", ""},
+            {"HTTP/1.x", "http1"},
+            {"HTTP/2", "http2"},
+            {"Unknown", "none"}
+          ]}
+          id="protocol-filter"
+        />
+        <%!-- Client Protocol Filter --%>
+        <.reactive_filter_select
+          label="Client Protocol"
+          name="filters[client_protocol]"
+          value={@filters["client_protocol"] || ""}
+          options={[
+            {"All", ""},
+            {"HTTP/1.x", "http1"},
+            {"HTTP/2", "http2"},
+            {"Unknown", "none"}
+          ]}
+          id="client-protocol-filter"
+        />
+        <%!-- Response Time Min --%>
+        <.reactive_filter_text_input
+          label="Min Time (ms)"
+          name="filters[response_time_min]"
+          value={@filters["response_time_min"] || ""}
+          placeholder="0"
+          type="number"
+          id="min-time-filter"
+          min="0"
+        />
+        <%!-- Response Time Max --%>
+        <.reactive_filter_text_input
+          label="Max Time (ms)"
+          name="filters[response_time_max]"
+          value={@filters["response_time_max"] || ""}
+          placeholder="∞"
+          type="number"
+          id="max-time-filter"
+          min="0"
+        />
+
+        <%!-- Request Body Size Filter --%>
+        <div>
+          <label class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-2 whitespace-nowrap h-5 block">
+            Request Size
+          </label>
+          <input
+            type="text"
+            name="filters[request_body_size]"
+            id="request-body-size-filter"
+            value={@filters["request_body_size"] || ""}
+            placeholder=">100KB, <1MB, 500KB"
+            class={[
+              "w-full h-[38px] px-3 py-2 text-sm border rounded-md focus:outline-none focus:ring-2",
+              if Map.get(@filter_errors, :request_body_size) do
+                "border-red-500 dark:border-red-500 focus:ring-red-500"
+              else
+                "border-gray-300 dark:border-gray-600 focus:ring-blue-500"
+              end,
+              "dark:bg-gray-700 dark:text-white"
+            ]}
+          />
+          <p
+            :if={Map.get(@filter_errors, :request_body_size)}
+            class="mt-1 text-xs text-red-600 dark:text-red-400"
+          >
+            {Map.get(@filter_errors, :request_body_size)}
+          </p>
+        </div>
+
+        <%!-- Response Body Size Filter --%>
+        <div>
+          <label class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-2 whitespace-nowrap h-5 block">
+            Response Size
+          </label>
+          <input
+            type="text"
+            name="filters[response_body_size]"
+            id="response-body-size-filter"
+            value={@filters["response_body_size"] || ""}
+            placeholder=">100KB, <1MB, 500KB"
+            class={[
+              "w-full h-[38px] px-3 py-2 text-sm border rounded-md focus:outline-none focus:ring-2",
+              if Map.get(@filter_errors, :response_body_size) do
+                "border-red-500 dark:border-red-500 focus:ring-red-500"
+              else
+                "border-gray-300 dark:border-gray-600 focus:ring-blue-500"
+              end,
+              "dark:bg-gray-700 dark:text-white"
+            ]}
+          />
+          <p
+            :if={Map.get(@filter_errors, :response_body_size)}
+            class="mt-1 text-xs text-red-600 dark:text-red-400"
+          >
+            {Map.get(@filter_errors, :response_body_size)}
+          </p>
+        </div>
+
+        <%!-- Time Range --%>
+        <.reactive_filter_select
+          label="Time Range"
+          name="time_range"
+          value={
+            if @recorded_time_range == :custom,
+              do: "custom",
+              else: to_string(@recorded_time_range)
+          }
+          options={FilterHelpers.time_range_options()}
+          id="time-range-filter"
+          phx-change="change_recorded_time_range"
+          phx-target={@myself}
+        />
+
+        <%!-- Custom Date Range Inputs --%>
+        <.reactive_filter_text_input
+          :if={@recorded_time_range == :custom}
+          label="From Date"
+          name="date_from"
+          value={@date_from}
+          type="datetime-local"
+          phx-change="change_date_range"
+          phx-target={@myself}
+        />
+        <.reactive_filter_text_input
+          :if={@recorded_time_range == :custom}
+          label="To Date"
+          name="date_to"
+          value={@date_to}
+          type="datetime-local"
+          phx-change="change_date_range"
+          phx-target={@myself}
+        />
+      </div>
+
+      <.reactive_filter_action_bar
+        active_filter_count={@active_filter_count}
+        pending_updates={@pending_updates}
+        show_pending={@paused && @pending_updates > 0}
+        clear_event="clear_filters"
+        clear_label="Clear Filters"
+        justify="end"
+        target={@myself}
+      >
+        <:action>
+          <button
+            type="button"
+            phx-click="toggle_pause"
+            phx-target={@myself}
+            class={"px-3 py-2 text-white rounded-md whitespace-nowrap focus:outline-none focus:ring-2 flex items-center phx-click-loading:opacity-75 " <> if(@paused, do: "bg-amber-600 hover:bg-amber-700 focus:ring-amber-500", else: "bg-gray-600 hover:bg-gray-700 focus:ring-gray-500")}
+          >
+            <svg
+              class="hidden phx-click-loading:block animate-spin h-4 w-4"
+              xmlns="http://www.w3.org/2000/svg"
+              fill="none"
+              viewBox="0 0 24 24"
+            >
+              <circle
+                class="opacity-25"
+                cx="12"
+                cy="12"
+                r="10"
+                stroke="currentColor"
+                stroke-width="4"
+              />
+              <path
+                class="opacity-75"
+                fill="currentColor"
+                d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
+              />
+            </svg>
+            <%= if @paused do %>
+              <.icon name="hero-play" class="w-4 h-4 phx-click-loading:hidden" />
+              <span class="hidden sm:inline ml-1">
+                Resume
+              </span>
+            <% else %>
+              <.icon name="hero-pause" class="w-4 h-4 phx-click-loading:hidden" />
+              <span class="hidden sm:inline ml-1">
+                Pause
+              </span>
+            <% end %>
+          </button>
+        </:action>
+        <:action>
+          <button
+            type="button"
+            phx-click="refresh"
+            phx-target={@myself}
+            class="px-3 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 whitespace-nowrap flex items-center phx-click-loading:opacity-75"
+          >
+            <svg
+              class="hidden phx-click-loading:block animate-spin h-4 w-4"
+              xmlns="http://www.w3.org/2000/svg"
+              fill="none"
+              viewBox="0 0 24 24"
+            >
+              <circle
+                class="opacity-25"
+                cx="12"
+                cy="12"
+                r="10"
+                stroke="currentColor"
+                stroke-width="4"
+              />
+              <path
+                class="opacity-75"
+                fill="currentColor"
+                d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
+              />
+            </svg>
+            <.icon name="hero-arrow-path" class="w-4 h-4 phx-click-loading:hidden" />
+            <span class="hidden sm:inline ml-1">
+              Refresh
+            </span>
+          </button>
+        </:action>
+      </.reactive_filter_action_bar>
+    </.form>
+  </div>
+
+  <%!-- HTTP Exchange Table --%>
+  <div class="bg-white dark:bg-gray-800 shadow-sm rounded-lg overflow-hidden">
+    <.http_exchange_table
+      stream={@streams.http_exchanges}
+      timezone={@timezone}
+      displayed_count={@displayed_count}
+      show_ignore_buttons={@recording_mode == :record_all}
+      show_ssl_skip_buttons={false}
+      show_filter_buttons={false}
+      recording_mode={@recording_mode}
+      masking_enabled={@masking_enabled}
+      mask_headers={@mask_headers}
+      mask_query_params={@mask_query_params}
+      tenant_id={@tenant_id}
+      return_to={@return_to}
+    />
+
+    <%!-- New Messages Notification --%>
+    <div
+      :if={@recorded_page != 1 && @new_messages_count > 0}
+      class="bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-lg p-4 mb-4 flex items-center justify-between"
+    >
+      <div class="flex items-center gap-3">
+        <.icon
+          name="hero-information-circle"
+          class="w-5 h-5 text-blue-600 dark:text-blue-400"
+        />
+        <div>
+          <p class="text-sm font-medium text-blue-900 dark:text-blue-100">
+            {@new_messages_count} new {if @new_messages_count == 1,
+              do: "message",
+              else: "messages"} received
+          </p>
+          <p class="text-xs text-blue-700 dark:text-blue-300">
+            New messages are only shown on page 1
+          </p>
+        </div>
+      </div>
+      <.reactive_button
+        variant="outline"
+        size="sm"
+        phx-click="recorded_page_change"
+        phx-target={@myself}
+        phx-value-page="1"
+      >
+        Go to Page 1
+      </.reactive_button>
+    </div>
+
+    <%!-- Pagination Controls --%>
+    <.reactive_pagination
+      current_page={@recorded_page}
+      total_pages={ceil(@recorded_total_count / @recorded_per_page)}
+      total_count={@recorded_total_count}
+      per_page={@recorded_per_page}
+      page_event="recorded_page_change"
+    />
+  </div>
+</div>

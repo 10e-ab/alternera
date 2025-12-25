@@ -86,6 +86,10 @@ defmodule ReactiveProxyWeb.Filters.ReactiveFilterActionBar do
 
   attr :class, :string, default: "", doc: "Additional CSS classes"
 
+  attr :target, :any,
+    default: nil,
+    doc: "phx-target for events (e.g., @myself for LiveComponents)"
+
   slot :left_content, doc: "Optional left-side content (e.g., result count)"
   slot :action, doc: "Custom action buttons"
 
@@ -122,6 +126,7 @@ defmodule ReactiveProxyWeb.Filters.ReactiveFilterActionBar do
             <button
               type="button"
               phx-click={@clear_event}
+              phx-target={@target}
               disabled={@active_filter_count == 0}
               class={[
                 "px-3 py-2 rounded-md focus:outline-none focus:ring-2 focus:ring-gray-500 whitespace-nowrap flex items-center",

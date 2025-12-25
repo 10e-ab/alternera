@@ -1,0 +1,683 @@
+defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
+  @moduledoc """
+  LiveComponent for the SSL Errors tab in the Proxy Monitor.
+
+  Displays certificate errors with filtering, pagination, and actions like
+  adding hosts to skip list or importing certificates.
+  """
+
+  use ReactiveProxyWeb, :live_component
+  require Logger
+  require Ash.Query
+
+  alias ReactiveProxy.Accounts.Tenant
+  alias ReactiveProxy.Proxy.CertificateError
+  alias ReactiveProxy.Settings
+  alias ReactiveProxy.SSL.CertificateExtractor
+  alias ReactiveProxy.SSL.UpstreamCaCertificate
+
+  import ReactiveProxyWeb.NotificationHelpers
+  import ReactiveProxyWeb.CertificateErrorComponents
+
+  @page_size 20
+
+  @impl true
+  def mount(socket) do
+    {:ok,
+     socket
+     |> assign(:initialized, false)
+     |> assign(:errors_page, 1)
+     |> assign(:errors_per_page, @page_size)
+     |> assign(:errors_paused, false)
+     |> assign(:errors_pending_updates, 0)
+     |> assign(:errors_time_range, 60)
+     |> assign(:errors_custom_range, false)
+     |> assign(:error_filters, default_filters())
+     |> assign(:error_filter_form, to_form(default_filters()))
+     |> assign(:errors_active_filter_count, 0)
+     |> assign(:errors_total_count, 0)
+     |> assign(:errors_displayed_count, 0)
+     |> assign(:new_errors_count, 0)
+     |> assign(:date_from, "")
+     |> assign(:date_to, "")
+     |> assign(:expanded_rows, MapSet.new())
+     |> stream(:error_exchanges, [])}
+  end
+
+  @impl true
+  def update(%{new_error: error}, socket) when not is_nil(error) do
+    # Handle real-time error from parent
+    socket = handle_new_error(socket, error)
+    {:ok, socket}
+  end
+
+  def update(%{error_batch: batch}, socket) do
+    # Handle batched certificate errors from parent
+    socket = process_error_batch(socket, batch)
+    {:ok, socket}
+  end
+
+  def update(%{expand_row: row_id}, socket) do
+    expanded_rows = MapSet.put(socket.assigns.expanded_rows, row_id)
+    {:ok, assign(socket, :expanded_rows, expanded_rows)}
+  end
+
+  def update(%{collapse_row: row_id}, socket) do
+    expanded_rows = MapSet.delete(socket.assigns.expanded_rows, row_id)
+    {:ok, assign(socket, :expanded_rows, expanded_rows)}
+  end
+
+  def update(assigns, socket) do
+    socket =
+      socket
+      |> assign(:tenant_id, assigns.tenant_id)
+      |> assign(:current_user, assigns.current_user)
+      |> assign(:timezone, assigns[:timezone] || "UTC")
+      |> assign(:filters_collapsed, assigns[:filters_collapsed] || false)
+      # Parent tracks paused and pending_updates globally
+      |> assign(:errors_paused, assigns[:initial_paused] || false)
+      |> assign(:errors_pending_updates, assigns[:pending_updates] || 0)
+      |> maybe_initialize(assigns)
+
+    {:ok, socket}
+  end
+
+  defp maybe_initialize(socket, assigns) do
+    if socket.assigns.initialized do
+      socket
+    else
+      # Load initial values from parent (URL params)
+      initial_filters = assigns[:initial_error_filters] || default_filters()
+      initial_time_range = assigns[:initial_time_range] || 60
+      initial_date_from = assigns[:initial_date_from] || ""
+      initial_date_to = assigns[:initial_date_to] || ""
+
+      socket
+      |> assign(:initialized, true)
+      |> assign(:error_filters, initial_filters)
+      |> assign(:error_filter_form, to_form(initial_filters))
+      |> assign(:errors_active_filter_count, count_active_filters(initial_filters))
+      |> assign(:errors_time_range, initial_time_range)
+      |> assign(:errors_custom_range, initial_time_range == :custom)
+      |> assign(:date_from, initial_date_from)
+      |> assign(:date_to, initial_date_to)
+      |> load_errors()
+    end
+  end
+
+  # Event handlers
+
+  @impl true
+  def handle_event("toggle_errors_pause", _params, socket) do
+    new_paused = !socket.assigns.errors_paused
+
+    socket =
+      if new_paused do
+        assign(socket, :errors_paused, true)
+      else
+        socket
+        |> assign(:errors_paused, false)
+        |> assign(:errors_pending_updates, 0)
+        |> load_errors()
+      end
+
+    # Notify parent to update StreamBuffer pause state
+    send(self(), {:ssl_errors_pause_changed, new_paused})
+
+    {:noreply, socket}
+  end
+
+  def handle_event("errors_page_change", %{"page" => page_str}, socket) do
+    page = String.to_integer(page_str)
+
+    errors = load_error_list(socket, page: page)
+
+    socket =
+      socket
+      |> assign(:errors_page, page)
+      |> stream(:error_exchanges, errors, reset: true)
+      |> assign(:errors_displayed_count, length(errors))
+      |> then(fn s ->
+        if page == 1, do: assign(s, :new_errors_count, 0), else: s
+      end)
+
+    {:noreply, socket}
+  end
+
+  def handle_event("change_errors_time_range", %{"time_range" => "custom"}, socket) do
+    socket =
+      socket
+      |> assign(:errors_time_range, :custom)
+      |> assign(:errors_custom_range, true)
+
+    notify_parent({:url_params_changed, %{"time_range" => "custom"}})
+
+    {:noreply, socket}
+  end
+
+  def handle_event("change_errors_time_range", %{"time_range" => time_range_str}, socket) do
+    time_range = String.to_integer(time_range_str)
+
+    total_count = count_errors(socket, time_range)
+    errors = load_error_list(socket, time_range: time_range, page: 1)
+
+    socket =
+      socket
+      |> assign(:errors_time_range, time_range)
+      |> assign(:errors_custom_range, false)
+      |> assign(:errors_page, 1)
+      |> assign(:errors_total_count, total_count)
+      |> stream(:error_exchanges, errors, reset: true)
+      |> assign(:errors_displayed_count, length(errors))
+
+    notify_parent({:url_params_changed, %{"time_range" => time_range_str}})
+
+    {:noreply, socket}
+  end
+
+  def handle_event("change_errors_date_range", %{"errors_date_from" => date_from}, socket) do
+    handle_date_range_change(socket, date_from, socket.assigns.date_to)
+  end
+
+  def handle_event("change_errors_date_range", %{"errors_date_to" => date_to}, socket) do
+    handle_date_range_change(socket, socket.assigns.date_from, date_to)
+  end
+
+  def handle_event("update_error_filters", %{"error_filters" => filters}, socket) do
+    active_count = count_active_filters(filters)
+    time_range = get_effective_time_range(socket)
+
+    total_count = count_errors(socket, time_range, filters)
+    errors = load_error_list(socket, time_range: time_range, filters: filters, page: 1)
+
+    socket =
+      socket
+      |> assign(:error_filters, filters)
+      |> assign(:error_filter_form, to_form(filters))
+      |> assign(:errors_active_filter_count, active_count)
+      |> assign(:errors_page, 1)
+      |> assign(:errors_total_count, total_count)
+      |> stream(:error_exchanges, errors, reset: true)
+      |> assign(:errors_displayed_count, length(errors))
+
+    notify_parent({:error_filters_changed, filters})
+
+    {:noreply, socket}
+  end
+
+  def handle_event("clear_error_filters", _params, socket) do
+    filters = default_filters()
+    time_range = get_effective_time_range(socket)
+
+    total_count = count_errors(socket, time_range, filters)
+    errors = load_error_list(socket, time_range: time_range, filters: filters, page: 1)
+
+    socket =
+      socket
+      |> assign(:error_filters, filters)
+      |> assign(:error_filter_form, to_form(filters))
+      |> assign(:errors_active_filter_count, 0)
+      |> assign(:errors_page, 1)
+      |> assign(:errors_total_count, total_count)
+      |> stream(:error_exchanges, errors, reset: true)
+      |> assign(:errors_displayed_count, length(errors))
+
+    notify_parent({:error_filters_changed, filters})
+
+    {:noreply, socket}
+  end
+
+  def handle_event("add_host_to_skip_list", %{"host" => host, "error-id" => error_id}, socket) do
+    tenant_id = socket.assigns.tenant_id
+    current_user = socket.assigns.current_user
+
+    with {:ok, _} <- validate_tenant_id(tenant_id),
+         {:ok, tenant} <- Tenant.get_by_id(tenant_id, actor: current_user),
+         :ok <- validate_host_not_in_skip_list(host, tenant),
+         {:ok, updated_tenant} <- add_host_to_tenant_skip_list(tenant, host, current_user) do
+      Settings.update_tenant_settings(tenant_id, updated_tenant)
+      cleanup_certificate_error(error_id, tenant_id, current_user)
+      socket = reload_errors(socket, "added to verification skip list", host)
+      {:noreply, socket}
+    else
+      {:error, :no_tenant} ->
+        {:noreply, notify_error(socket, "No tenant selected")}
+
+      {:error, :already_in_skip_list} ->
+        {:noreply, notify_info(socket, "#{host} is already in the skip list")}
+
+      {:error, :tenant_load_failed, error} ->
+        Logger.error("Failed to load tenant: #{inspect(error)}")
+        {:noreply, notify_error(socket, "Failed to load tenant settings")}
+
+      {:error, error} ->
+        Logger.error("Failed to update tenant skip list: #{inspect(error)}")
+        {:noreply, notify_error(socket, "Failed to add host to skip list")}
+    end
+  end
+
+  def handle_event("import_certificate", %{"host" => host, "error-id" => error_id}, socket) do
+    tenant_id = socket.assigns.tenant_id
+    current_user = socket.assigns.current_user
+
+    result =
+      with {:ok, _} <- validate_tenant_id(tenant_id),
+           {:ok, error_record} <- get_certificate_error(error_id, tenant_id, current_user),
+           {:ok, _} <- validate_certificate_pem(error_record),
+           {:ok, cert_info} <- extract_certificate_info(error_record.server_certificate_pem),
+           attrs = build_certificate_attrs(host, error_record, cert_info, tenant_id),
+           {:ok, _ca_cert} <- UpstreamCaCertificate.create(attrs, authorize?: false) do
+        delete_certificate_error(error_record, current_user, error_id)
+        socket = reload_errors(socket, "imported successfully", host)
+        {:noreply, socket}
+      end
+
+    case result do
+      {:noreply, socket} ->
+        {:noreply, socket}
+
+      {:error, :no_tenant} ->
+        {:noreply, notify_error(socket, "No tenant selected")}
+
+      {:error, :no_certificate_pem} ->
+        {:noreply, notify_error(socket, "No certificate data available for this error")}
+
+      {:error, :not_found} ->
+        {:noreply, notify_error(socket, "Failed to load error details")}
+
+      {:error, :extract_failed, reason} ->
+        Logger.error("Failed to extract certificate info: #{inspect(reason)}")
+        {:noreply, notify_error(socket, "Failed to parse certificate")}
+
+      {:error, error} ->
+        Logger.error("Failed to import certificate: #{inspect(error)}")
+        {:noreply, notify_error(socket, "Failed to import certificate")}
+    end
+  end
+
+  def handle_event(
+        "extract_certificate",
+        %{"host" => host, "port" => port, "error-id" => error_id},
+        socket
+      ) do
+    tenant_id = socket.assigns.tenant_id
+    current_user = socket.assigns.current_user
+    port_int = String.to_integer(port)
+
+    with {:ok, _} <- validate_tenant_id(tenant_id),
+         {:ok, cert_info} <- extract_certificate_from_host(host, port_int),
+         {:ok, _ca_cert} <- create_upstream_ca_certificate(cert_info, tenant_id, host, port) do
+      cleanup_certificate_error(error_id, tenant_id, current_user)
+      socket = reload_errors(socket, "extracted and imported", host)
+      {:noreply, socket}
+    else
+      {:error, :no_tenant} ->
+        {:noreply, notify_error(socket, "No tenant selected")}
+
+      {:error, :extraction_failed, reason} ->
+        Logger.error("Failed to extract certificate from #{host}:#{port}: #{inspect(reason)}")
+        {:noreply, notify_error(socket, "Failed to extract certificate from host: #{reason}")}
+
+      {:error, error} ->
+        Logger.error("Failed to import extracted certificate: #{inspect(error)}")
+        {:noreply, notify_error(socket, "Failed to import certificate")}
+    end
+  end
+
+  # Private functions
+
+  defp default_filters do
+    %{
+      "host" => "",
+      "message" => "",
+      "direction" => ""
+    }
+  end
+
+  defp load_errors(socket) do
+    time_range = get_effective_time_range(socket)
+    filters = socket.assigns.error_filters
+
+    total_count = count_errors(socket, time_range, filters)
+    errors = load_error_list(socket, time_range: time_range, filters: filters, page: 1)
+
+    socket
+    |> assign(:errors_total_count, total_count)
+    |> assign(:errors_page, 1)
+    |> stream(:error_exchanges, errors, reset: true)
+    |> assign(:errors_displayed_count, length(errors))
+  end
+
+  defp load_error_list(socket, opts) do
+    time_range = Keyword.get(opts, :time_range, get_effective_time_range(socket))
+    filters = Keyword.get(opts, :filters, socket.assigns.error_filters)
+    page = Keyword.get(opts, :page, socket.assigns.errors_page)
+    per_page = socket.assigns.errors_per_page
+
+    load_error_exchanges(time_range, filters, socket.assigns.current_user,
+      page: page,
+      per_page: per_page
+    )
+  end
+
+  defp count_errors(socket, time_range, filters \\ nil) do
+    filters = filters || socket.assigns.error_filters
+    count_error_exchanges(time_range, filters, socket.assigns.current_user)
+  end
+
+  defp get_effective_time_range(socket) do
+    case socket.assigns.errors_time_range do
+      :custom ->
+        get_time_range_from_dates(
+          socket.assigns.date_from,
+          socket.assigns.date_to,
+          socket.assigns.timezone
+        )
+
+      minutes when is_integer(minutes) ->
+        minutes
+    end
+  end
+
+  defp get_time_range_from_dates(date_from, date_to, _timezone) do
+    with {:ok, from_dt, _} <- DateTime.from_iso8601(date_from),
+         {:ok, to_dt, _} <- DateTime.from_iso8601(date_to) do
+      DateTime.diff(to_dt, from_dt, :minute)
+    else
+      _ -> 60
+    end
+  end
+
+  defp handle_date_range_change(socket, date_from, date_to) do
+    socket =
+      socket
+      |> assign(:date_from, date_from)
+      |> assign(:date_to, date_to)
+
+    # Reload with new date range
+    if date_from != "" and date_to != "" do
+      socket = load_errors(socket)
+      notify_parent({:url_params_changed, %{"date_from" => date_from, "date_to" => date_to}})
+      {:noreply, socket}
+    else
+      {:noreply, socket}
+    end
+  end
+
+  defp process_error_batch(socket, batch) do
+    # Process each message in the batch
+    Enum.reduce(batch.messages, socket, fn message, acc_socket ->
+      case message do
+        {:certificate_error_created, error} ->
+          handle_new_error(acc_socket, error)
+
+        _ ->
+          acc_socket
+      end
+    end)
+  end
+
+  defp handle_new_error(socket, error) do
+    if socket.assigns.errors_paused do
+      assign(socket, :errors_pending_updates, socket.assigns.errors_pending_updates + 1)
+    else
+      if socket.assigns.errors_page == 1 and passes_filters?(error, socket) do
+        socket
+        |> stream_insert(:error_exchanges, error, at: 0, limit: @page_size)
+        |> update(:errors_displayed_count, &min(&1 + 1, @page_size))
+        |> update(:errors_total_count, &(&1 + 1))
+      else
+        update(socket, :new_errors_count, &(&1 + 1))
+      end
+    end
+  end
+
+  defp passes_filters?(error, socket) do
+    filters = socket.assigns.error_filters
+    time_range = get_effective_time_range(socket)
+
+    # Check time range
+    cutoff = DateTime.add(DateTime.utc_now(), -time_range, :minute)
+    in_time_range = DateTime.compare(error.occurred_at, cutoff) != :lt
+
+    # Check filters
+    host_match =
+      case filters["host"] do
+        "" -> true
+        pattern -> String.contains?(error.host || "", pattern)
+      end
+
+    message_match =
+      case filters["message"] do
+        "" -> true
+        pattern -> String.contains?(error.error_message || "", pattern)
+      end
+
+    direction_match =
+      case filters["direction"] do
+        "" -> true
+        dir -> to_string(error.error_direction) == dir
+      end
+
+    in_time_range and host_match and message_match and direction_match
+  end
+
+  defp reload_errors(socket, action_description, host) do
+    errors = load_error_list(socket, [])
+
+    socket
+    |> notify_success("Certificate #{action_description} for #{host}")
+    |> stream(:error_exchanges, errors, reset: true)
+    |> assign(:errors_displayed_count, length(errors))
+  end
+
+  defp count_active_filters(filters) do
+    Enum.count(filters, fn {_key, value} ->
+      value != "" and value != nil
+    end)
+  end
+
+  # Database query functions
+
+  defp load_error_exchanges(time_range_minutes, filters, current_user, opts) do
+    page = Keyword.get(opts, :page, 1)
+    per_page = Keyword.get(opts, :per_page, @page_size)
+    offset = (page - 1) * per_page
+
+    query =
+      build_error_query(time_range_minutes, filters, current_user)
+      |> Ash.Query.sort(occurred_at: :desc)
+      |> Ash.Query.offset(offset)
+      |> Ash.Query.limit(per_page)
+
+    actor = current_user || :system
+
+    case Ash.read(query, actor: actor, authorize?: current_user != nil) do
+      {:ok, errors} ->
+        Logger.info(
+          "Loaded #{length(errors)} certificate errors (page #{page}, offset #{offset})"
+        )
+
+        errors
+
+      {:error, reason} ->
+        Logger.error("Failed to load certificate errors: #{inspect(reason)}")
+        []
+    end
+  end
+
+  defp count_error_exchanges(time_range_minutes, filters, current_user) do
+    query = build_error_query(time_range_minutes, filters, current_user)
+    actor = current_user || :system
+
+    case Ash.count(query, actor: actor, authorize?: current_user != nil) do
+      {:ok, count} ->
+        count
+
+      {:error, reason} ->
+        Logger.error("Failed to count certificate errors: #{inspect(reason)}")
+        0
+    end
+  end
+
+  defp build_error_query(time_range_minutes, filters, current_user) do
+    cutoff_time = DateTime.add(DateTime.utc_now(), -time_range_minutes, :minute)
+
+    CertificateError
+    |> Ash.Query.filter(occurred_at >= ^cutoff_time)
+    |> apply_error_host_filter(filters)
+    |> apply_error_message_filter(filters)
+    |> apply_error_direction_filter(filters)
+    |> apply_error_tenant_context(current_user)
+  end
+
+  defp apply_error_host_filter(query, filters) do
+    case Map.get(filters, "host", "") do
+      "" -> query
+      host_pattern -> Ash.Query.filter(query, contains(host, ^host_pattern))
+    end
+  end
+
+  defp apply_error_message_filter(query, filters) do
+    case Map.get(filters, "message", "") do
+      "" -> query
+      msg_pattern -> Ash.Query.filter(query, contains(error_message, ^msg_pattern))
+    end
+  end
+
+  defp apply_error_direction_filter(query, filters) do
+    case Map.get(filters, "direction", "") do
+      "" -> query
+      "upstream" -> Ash.Query.filter(query, error_direction == :upstream)
+      "client_handshake" -> Ash.Query.filter(query, error_direction == :client_handshake)
+      _ -> query
+    end
+  end
+
+  defp apply_error_tenant_context(query, current_user) do
+    if current_user && current_user.current_tenant_id do
+      Ash.Query.set_tenant(query, current_user.current_tenant_id)
+    else
+      query
+    end
+  end
+
+  # Certificate action helpers
+
+  defp validate_tenant_id(nil), do: {:error, :no_tenant}
+  defp validate_tenant_id(_tenant_id), do: {:ok, :valid}
+
+  defp validate_host_not_in_skip_list(host, tenant) do
+    current_skip_list = tenant.ssl_skip_verification_hostnames || []
+    if host in current_skip_list, do: {:error, :already_in_skip_list}, else: :ok
+  end
+
+  defp add_host_to_tenant_skip_list(tenant, host, current_user) do
+    current_skip_list = tenant.ssl_skip_verification_hostnames || []
+    updated_skip_list = [host | current_skip_list]
+
+    Tenant.update(tenant, %{ssl_skip_verification_hostnames: updated_skip_list},
+      actor: current_user
+    )
+  end
+
+  defp cleanup_certificate_error(error_id, tenant_id, current_user) do
+    actor = current_user || :system
+    authorize? = current_user != nil
+
+    with {:ok, error_record} <-
+           Ash.get(CertificateError, error_id,
+             tenant: tenant_id,
+             authorize?: authorize?,
+             actor: actor
+           ),
+         :ok <- CertificateError.destroy(error_record, authorize?: authorize?, actor: actor) do
+      Logger.info("Deleted certificate error #{error_id}")
+    else
+      {:error, reason} ->
+        Logger.warning("Failed to delete certificate error #{error_id}: #{inspect(reason)}")
+    end
+  end
+
+  defp get_certificate_error(error_id, tenant_id, current_user) do
+    case Ash.get(CertificateError, error_id,
+           tenant: tenant_id,
+           authorize?: current_user != nil,
+           actor: current_user || :system
+         ) do
+      {:ok, record} -> {:ok, record}
+      {:error, _} -> {:error, :not_found}
+    end
+  end
+
+  defp validate_certificate_pem(%{server_certificate_pem: nil}), do: {:error, :no_certificate_pem}
+  defp validate_certificate_pem(%{server_certificate_pem: ""}), do: {:error, :no_certificate_pem}
+  defp validate_certificate_pem(_record), do: {:ok, :valid}
+
+  defp extract_certificate_info(pem) do
+    case CertificateExtractor.extract_from_pem(pem) do
+      {:ok, info} -> {:ok, info}
+      {:error, reason} -> {:error, :extract_failed, reason}
+    end
+  end
+
+  defp build_certificate_attrs(host, error_record, cert_info, tenant_id) do
+    %{
+      tenant_id: tenant_id,
+      name: "#{host} CA Certificate",
+      description: "Imported from SSL error",
+      cert_pem: error_record.server_certificate_pem,
+      subject: cert_info.subject,
+      issuer: cert_info.issuer,
+      valid_from: cert_info.valid_from,
+      valid_until: cert_info.valid_until,
+      serial_number: cert_info.serial_number,
+      fingerprint_sha256: cert_info.fingerprint_sha256,
+      key_type: cert_info.key_type,
+      key_size: cert_info.key_size
+    }
+  end
+
+  defp delete_certificate_error(error_record, current_user, error_id) do
+    case CertificateError.destroy(error_record,
+           authorize?: current_user != nil,
+           actor: current_user || :system
+         ) do
+      :ok ->
+        Logger.info("Deleted certificate error #{error_id}")
+
+      {:error, reason} ->
+        Logger.warning("Failed to delete certificate error #{error_id}: #{inspect(reason)}")
+    end
+  end
+
+  defp extract_certificate_from_host(host, port) do
+    case CertificateExtractor.extract_from_host(host, port) do
+      {:ok, cert_info} -> {:ok, cert_info}
+      {:error, reason} -> {:error, :extraction_failed, reason}
+    end
+  end
+
+  defp create_upstream_ca_certificate(cert_info, tenant_id, host, port) do
+    attrs = %{
+      tenant_id: tenant_id,
+      name: "#{host} CA Certificate",
+      description: "Extracted from #{host}:#{port}",
+      cert_pem: cert_info.pem,
+      subject: cert_info.subject,
+      issuer: cert_info.issuer,
+      valid_from: cert_info.valid_from,
+      valid_until: cert_info.valid_until,
+      serial_number: cert_info.serial_number,
+      fingerprint_sha256: cert_info.fingerprint_sha256,
+      key_type: cert_info.key_type,
+      key_size: cert_info.key_size
+    }
+
+    UpstreamCaCertificate.create(attrs, authorize?: false)
+  end
+
+  defp notify_parent(msg) do
+    send(self(), {:ssl_errors_tab, msg})
+  end
+end

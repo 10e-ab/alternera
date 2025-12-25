@@ -1151,6 +1151,10 @@ defmodule ReactiveProxyWeb.CoreComponents do
     default: "goto_page",
     doc: "Phoenix event name for going to specific page (ignored if page_event is set)"
 
+  attr :target, :any,
+    default: nil,
+    doc: "Target for phx-click events (e.g., @myself for LiveComponents)"
+
   def reactive_pagination(assigns) do
     # Calculate event names and attributes based on pattern
     assigns =
@@ -1177,6 +1181,7 @@ defmodule ReactiveProxyWeb.CoreComponents do
         <button
           type="button"
           phx-click={@prev_event}
+          phx-target={@target}
           phx-value-page={if @use_page_value, do: @prev_page, else: nil}
           disabled={@current_page == 1}
           class="relative inline-flex items-center px-4 py-2 border border-gray-300 dark:border-gray-600 text-sm font-medium rounded-md text-gray-700 dark:text-gray-300 bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700 disabled:opacity-50 disabled:cursor-not-allowed"
@@ -1186,6 +1191,7 @@ defmodule ReactiveProxyWeb.CoreComponents do
         <button
           type="button"
           phx-click={@next_event}
+          phx-target={@target}
           phx-value-page={if @use_page_value, do: @next_page, else: nil}
           disabled={@current_page == @total_pages}
           class="ml-3 relative inline-flex items-center px-4 py-2 border border-gray-300 dark:border-gray-600 text-sm font-medium rounded-md text-gray-700 dark:text-gray-300 bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700 disabled:opacity-50 disabled:cursor-not-allowed"
@@ -1212,6 +1218,7 @@ defmodule ReactiveProxyWeb.CoreComponents do
             <button
               type="button"
               phx-click={@prev_event}
+              phx-target={@target}
               phx-value-page={if @use_page_value, do: @prev_page, else: nil}
               disabled={@current_page == 1}
               class="relative inline-flex items-center px-2 py-2 rounded-l-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-sm font-medium text-gray-500 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-700 disabled:opacity-50 disabled:cursor-not-allowed"
@@ -1229,6 +1236,7 @@ defmodule ReactiveProxyWeb.CoreComponents do
                 <button
                   type="button"
                   phx-click={@goto_event}
+                  phx-target={@target}
                   phx-value-page={page}
                   class={[
                     "relative inline-flex items-center px-4 py-2 border text-sm font-medium",
@@ -1248,6 +1256,7 @@ defmodule ReactiveProxyWeb.CoreComponents do
             <button
               type="button"
               phx-click={@next_event}
+              phx-target={@target}
               phx-value-page={if @use_page_value, do: @next_page, else: nil}
               disabled={@current_page == @total_pages}
               class="relative inline-flex items-center px-2 py-2 rounded-r-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-sm font-medium text-gray-500 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-700 disabled:opacity-50 disabled:cursor-not-allowed"

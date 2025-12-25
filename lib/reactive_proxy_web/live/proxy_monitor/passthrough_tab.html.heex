@@ -1,0 +1,20 @@
+<div id="passthrough-tab" class="space-y-6">
+  <.passthrough_stats_component
+    stats={@passthrough_stats}
+    tenant_id={@tenant_id}
+    recording_mode={@recording_mode}
+    hosts_data={@hosts_data}
+    hosts_loading={@hosts_loading}
+    time_range={@time_range}
+    date_from={@date_from}
+    date_to={@date_to}
+    streams={%{passthrough_hosts: @streams.passthrough_hosts}}
+    passthrough_hosts_stream={@streams.passthrough_hosts}
+    paused={@paused}
+    pending_updates={@pending_updates}
+    timezone={@timezone}
+    stats_collapsed={@stats_collapsed}
+    filters_collapsed={@filters_collapsed}
+    target={@myself}
+  />
+</div>

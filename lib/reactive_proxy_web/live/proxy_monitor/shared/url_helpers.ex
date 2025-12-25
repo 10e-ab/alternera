@@ -1,0 +1,180 @@
+defmodule ReactiveProxyWeb.ProxyMonitor.UrlHelpers do
+  @moduledoc """
+  URL building utilities for ProxyMonitor tabs.
+
+  Provides consistent URL construction for tab navigation, filter persistence,
+  and state management via URL parameters.
+  """
+
+  @doc """
+  Builds the current URI for the monitor page with all params.
+
+  Handles special cases like list values (methods) and boolean params
+  that should be preserved even when false.
+  """
+  def build_current_uri(params) when is_map(params) do
+    if map_size(params) > 0 do
+      normalized_params =
+        params
+        |> Enum.map(fn
+          {key, value} when is_list(value) -> {key, Enum.join(value, ",")}
+          {key, value} -> {key, value}
+        end)
+        |> Enum.reject(fn
+          # Keep these params even when "false"
+          {"stats_collapsed", _value} -> false
+          {"monitor_filters_collapsed", _value} -> false
+          {"paused", _value} -> false
+          # Remove empty values
+          {_key, value} -> value == ""
+        end)
+        |> Enum.into(%{})
+
+      if map_size(normalized_params) > 0 do
+        "/monitor?" <> URI.encode_query(normalized_params)
+      else
+        "/monitor"
+      end
+    else
+      "/monitor"
+    end
+  end
+
+  @doc """
+  Builds monitor path with a specific tab, preserving other URL params.
+  """
+  def build_monitor_path_with_tab(url_params, tab) do
+    url_params
+    |> Map.put("monitor_tab", tab)
+    |> build_current_uri()
+  end
+
+  @doc """
+  Builds monitor path with updated filters, preserving tab and other params.
+  """
+  def build_monitor_path_with_filters(url_params, tab, filter_params) do
+    url_params
+    |> Map.put("monitor_tab", tab)
+    |> Map.merge(filter_params)
+    |> build_current_uri()
+  end
+
+  @doc """
+  Merges filter params into URL params, handling list values correctly.
+  """
+  def merge_filter_params(url_params, filter_params) do
+    filter_params
+    |> Enum.reduce(url_params, fn
+      {key, value}, acc when is_list(value) and value != [] ->
+        Map.put(acc, key, value)
+
+      {key, value}, acc when is_binary(value) and value != "" ->
+        Map.put(acc, key, value)
+
+      {key, _empty}, acc ->
+        Map.delete(acc, key)
+    end)
+  end
+
+  @doc """
+  Removes filter params from URL params.
+  """
+  def remove_filter_params(url_params, filter_keys) when is_list(filter_keys) do
+    Enum.reduce(filter_keys, url_params, fn key, acc ->
+      Map.delete(acc, key)
+    end)
+  end
+
+  @doc """
+  Parses time range from URL params.
+
+  Returns {time_range_minutes, is_custom_range}
+  """
+  def parse_time_range(params, default_minutes \\ 60) do
+    case params["time_range"] do
+      "custom" ->
+        {nil, true}
+
+      nil ->
+        {default_minutes, false}
+
+      value when is_binary(value) ->
+        case Integer.parse(value) do
+          {minutes, _} -> {minutes, false}
+          :error -> {default_minutes, false}
+        end
+
+      value when is_integer(value) ->
+        {value, false}
+    end
+  end
+
+  @doc """
+  Parses date range from URL params.
+
+  Returns {from_datetime, to_datetime} or {nil, nil} if not set.
+  """
+  def parse_date_range(params, timezone \\ "UTC") do
+    date_from = parse_date_param(params["date_from"], timezone)
+    date_to = parse_date_param(params["date_to"], timezone)
+    {date_from, date_to}
+  end
+
+  @doc """
+  Parses a date parameter string to DateTime.
+  """
+  def parse_date_param(nil, _timezone), do: nil
+  def parse_date_param("", _timezone), do: nil
+
+  def parse_date_param(date_str, timezone) when is_binary(date_str) do
+    case DateTime.from_iso8601(date_str) do
+      {:ok, datetime, _} ->
+        datetime
+
+      {:error, _} ->
+        # Try parsing as date only
+        case Date.from_iso8601(date_str) do
+          {:ok, date} ->
+            {:ok, datetime} = DateTime.new(date, ~T[00:00:00], timezone)
+            datetime
+
+          {:error, _} ->
+            nil
+        end
+    end
+  end
+
+  def parse_date_param(_, _), do: nil
+
+  @doc """
+  Formats DateTime to ISO8601 string for URL params.
+  """
+  def format_date_for_url(nil), do: nil
+  def format_date_for_url(%DateTime{} = dt), do: DateTime.to_iso8601(dt)
+  def format_date_for_url(%Date{} = d), do: Date.to_iso8601(d)
+
+  @doc """
+  Parses boolean URL param with default.
+  """
+  def parse_bool_param(nil, default), do: default
+  def parse_bool_param("true", _default), do: true
+  def parse_bool_param("false", _default), do: false
+  def parse_bool_param(value, _default) when is_boolean(value), do: value
+  def parse_bool_param(_, default), do: default
+
+  @doc """
+  Parses integer URL param with default.
+  """
+  def parse_int_param(nil, default), do: default
+  def parse_int_param("", default), do: default
+
+  def parse_int_param(value, default) when is_binary(value) do
+    case Integer.parse(value) do
+      {num, _} -> num
+      :error -> default
+    end
+  end
+
+  def parse_int_param(value, _default) when is_integer(value), do: value
+  def parse_int_param(_, default), do: default
+end
