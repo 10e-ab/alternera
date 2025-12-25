@@ -15,7 +15,7 @@ defmodule ReactiveProxy.Testing.TestExecutor do
     RequestQueryAssertion
   }
 
-  alias ReactiveProxy.Testing.{Test, TestExecution, TestMatcher}
+  alias ReactiveProxy.Testing.{Test, TestExecution, TestMatcher, VariableSubstitutor}
 
   # Broadcast test execution result to LiveView
   defp broadcast_execution_result(execution, tenant_id) do
@@ -317,12 +317,16 @@ defmodule ReactiveProxy.Testing.TestExecutor do
         |> Map.put(:response_binary_body, nil)
       end
 
-    # Evaluate all assertions using the Evaluator
+    # Load variables for assertion substitution
+    variables = VariableSubstitutor.load_variables(tenant_id, test.environment_id)
+
+    # Evaluate all assertions using the Evaluator (with variable substitution)
     {status, assertion_results} =
       Evaluator.evaluate(
         test.assertions,
         request,
-        response_with_body
+        response_with_body,
+        variables: variables
       )
 
     evaluation_duration = System.monotonic_time(:millisecond) - start_time

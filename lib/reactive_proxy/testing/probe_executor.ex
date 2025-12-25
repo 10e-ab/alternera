@@ -46,6 +46,7 @@ defmodule ReactiveProxy.Testing.ProbeExecutor do
           substituted_test,
           tenant_id,
           environment_id,
+          variables,
           variables_used,
           triggered_by,
           actor,
@@ -72,6 +73,7 @@ defmodule ReactiveProxy.Testing.ProbeExecutor do
          substituted_test,
          tenant_id,
          environment_id,
+         variables,
          variables_used,
          triggered_by,
          actor,
@@ -101,7 +103,7 @@ defmodule ReactiveProxy.Testing.ProbeExecutor do
     {execution_result, assertion_results, failure_reason, response_snapshot} =
       case result do
         {:ok, response} ->
-          evaluate_response(original_test, response)
+          evaluate_response(original_test, response, variables)
 
         {:error, :timeout, message} ->
           {:timeout, %{}, message, %{}}
@@ -232,7 +234,7 @@ defmodule ReactiveProxy.Testing.ProbeExecutor do
     end
   end
 
-  defp evaluate_response(test, response) do
+  defp evaluate_response(test, response, variables) do
     # Build response map for evaluator
     # Keys must match what assertions expect:
     # - :status (StatusCodeAssertion)
@@ -253,8 +255,8 @@ defmodule ReactiveProxy.Testing.ProbeExecutor do
       body_preview: truncate_body(response.body, 1000)
     }
 
-    # Evaluate assertions if any
-    case Evaluator.evaluate(test.assertions, %{}, response_map) do
+    # Evaluate assertions if any (with variable substitution)
+    case Evaluator.evaluate(test.assertions, %{}, response_map, variables: variables) do
       {:success, details} ->
         {:success, details, nil, response_snapshot}
 

@@ -7,7 +7,7 @@ defmodule ReactiveProxyWeb.ScenariosLive do
   require Logger
   require Ash.Query
   import ReactiveProxyWeb.NotificationHelpers
-  alias ReactiveProxy.Testing.{Scenario, ScenarioExecution, ScenarioExecutor, Test}
+  alias ReactiveProxy.Testing.{Environment, Scenario, ScenarioExecution, ScenarioExecutor, Test}
   alias ReactiveProxyWeb.{JsonFormatter, XmlFormatter}
 
   @page_size 20
@@ -72,6 +72,8 @@ defmodule ReactiveProxyWeb.ScenariosLive do
         |> assign(:selected_scenario, scenario)
         |> assign(:editing_steps, normalize_steps(scenario.steps || []))
         |> assign(:available_tests, load_available_tests(socket))
+        |> assign(:available_environments, load_available_environments(socket))
+        |> assign(:selected_environment_ids, scenario.environment_ids || [])
         |> assign(:show_editor, true)
 
       {:error, _} ->
@@ -92,10 +94,13 @@ defmodule ReactiveProxyWeb.ScenariosLive do
       enabled: true,
       cron_schedule: nil,
       schedule_enabled: false,
-      webhook_enabled: false
+      webhook_enabled: false,
+      environment_ids: []
     })
     |> assign(:editing_steps, [])
     |> assign(:available_tests, load_available_tests(socket))
+    |> assign(:available_environments, load_available_environments(socket))
+    |> assign(:selected_environment_ids, [])
     |> assign(:show_editor, true)
   end
 
@@ -105,6 +110,8 @@ defmodule ReactiveProxyWeb.ScenariosLive do
     |> assign(:selected_scenario, nil)
     |> assign(:editing_steps, [])
     |> assign(:available_tests, [])
+    |> assign(:available_environments, [])
+    |> assign(:selected_environment_ids, [])
     |> assign(:show_editor, false)
   end
 
@@ -487,11 +494,13 @@ defmodule ReactiveProxyWeb.ScenariosLive do
     tenant_id = socket.assigns.tenant_id
     selected_scenario = socket.assigns.selected_scenario
     editing_steps = socket.assigns.editing_steps
+    selected_environment_ids = socket.assigns.selected_environment_ids
 
-    # Prepare scenario params with editing_steps
+    # Prepare scenario params with editing_steps and environment_ids
     scenario_params =
       scenario_params
       |> Map.put("steps", editing_steps)
+      |> Map.put("environment_ids", selected_environment_ids)
       |> prepare_scenario_params()
 
     result =
@@ -551,6 +560,19 @@ defmodule ReactiveProxyWeb.ScenariosLive do
       end
 
     {:noreply, assign(socket, :selected_scenario, updated_scenario)}
+  end
+
+  def handle_event("toggle_environment", %{"env-id" => env_id}, socket) do
+    selected_ids = socket.assigns.selected_environment_ids
+
+    updated_ids =
+      if env_id in selected_ids do
+        List.delete(selected_ids, env_id)
+      else
+        selected_ids ++ [env_id]
+      end
+
+    {:noreply, assign(socket, :selected_environment_ids, updated_ids)}
   end
 
   def handle_event("copy_webhook_url", _, socket) do
@@ -914,6 +936,22 @@ defmodule ReactiveProxyWeb.ScenariosLive do
       |> Ash.read!(actor: current_user, tenant: tenant_id, authorize?: false)
       |> Enum.map(fn test ->
         %{id: test.id, name: test.name, type: test.type, enabled: test.enabled}
+      end)
+    rescue
+      _ -> []
+    end
+  end
+
+  defp load_available_environments(socket) do
+    tenant_id = socket.assigns.tenant_id
+    current_user = socket.assigns.current_user
+
+    try do
+      Environment
+      |> Ash.Query.sort(name: :asc)
+      |> Ash.read!(actor: current_user, tenant: tenant_id, authorize?: false)
+      |> Enum.map(fn env ->
+        %{id: env.id, name: env.name}
       end)
     rescue
       _ -> []

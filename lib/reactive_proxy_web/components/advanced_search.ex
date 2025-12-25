@@ -52,6 +52,10 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
   attr :depth, :integer, default: 0
   attr :collapsed, :boolean, default: false, doc: "Whether the search builder is collapsed"
 
+  attr :target, :any,
+    default: nil,
+    doc: "phx-target for events (e.g., @myself for LiveComponents)"
+
   slot :time_range_filter, required: false
   slot :action_buttons, required: false
 
@@ -65,6 +69,7 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
         :if={@collapsed}
         type="button"
         phx-click="toggle_advanced_search"
+        phx-target={@target}
         class="flex items-center gap-1.5 w-full text-left hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
         aria-label="Expand advanced search"
       >
@@ -81,6 +86,7 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
           <button
             type="button"
             phx-click="toggle_advanced_search"
+            phx-target={@target}
             class="flex items-center gap-1.5 flex-1 text-left hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
             aria-label="Collapse advanced search"
           >
@@ -100,7 +106,7 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
       </div>
 
       <div :if={!@collapsed}>
-        <.query_group query={@query} path={@path} depth={@depth} />
+        <.query_group query={@query} path={@path} depth={@depth} target={@target} />
 
         <%= if @time_range_filter != [] do %>
           <div class="mt-3">
@@ -118,6 +124,7 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
   attr :query, :map, required: true
   attr :path, :string, required: true
   attr :depth, :integer, default: 0
+  attr :target, :any, default: nil
 
   def query_group(assigns) do
     conditions = Map.get(assigns.query, "conditions", [])
@@ -163,6 +170,7 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
             checked={@enabled}
             phx-click="toggle_group_enabled"
             phx-value-path={@path}
+            phx-target={@target}
             class="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
           />
         </label>
@@ -173,6 +181,7 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
             type="button"
             phx-click="toggle_combinator"
             phx-value-path={@path}
+            phx-target={@target}
             class={[
               "px-2 py-1 text-xs font-semibold rounded transition-all duration-150",
               @combinator == "and" &&
@@ -188,6 +197,7 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
             type="button"
             phx-click="toggle_group_not"
             phx-value-path={@path}
+            phx-target={@target}
             class={[
               "px-2 py-1 text-xs font-semibold rounded transition-all duration-150",
               @not_flag && "bg-red-600 text-white shadow-sm",
@@ -210,6 +220,7 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
           type="button"
           phx-click="remove_group"
           phx-value-path={@path}
+          phx-target={@target}
           class="ml-auto text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300 text-sm font-medium"
         >
           Remove Group
@@ -228,6 +239,7 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
           condition={condition}
           path={@path}
           index={idx}
+          target={@target}
         />
       </div>
 
@@ -238,6 +250,7 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
           query={group}
           path={build_group_path(@path, idx)}
           depth={@depth + 1}
+          target={@target}
         />
       </div>
 
@@ -247,6 +260,7 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
           type="button"
           phx-click="add_condition"
           phx-value-path={@path}
+          phx-target={@target}
           class="px-3 py-1.5 text-sm bg-gray-100 hover:bg-gray-200 dark:bg-gray-700 dark:hover:bg-gray-600 text-gray-900 dark:text-gray-100 rounded-md font-medium transition-colors"
         >
           + Add Condition
@@ -255,6 +269,7 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
           type="button"
           phx-click="add_group"
           phx-value-path={@path}
+          phx-target={@target}
           class="px-3 py-1.5 text-sm bg-gray-100 hover:bg-gray-200 dark:bg-gray-700 dark:hover:bg-gray-600 text-gray-900 dark:text-gray-100 rounded-md font-medium transition-colors"
         >
           + Add Group
@@ -270,6 +285,7 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
   attr :condition, :map, required: true
   attr :path, :string, required: true
   attr :index, :integer, required: true
+  attr :target, :any, default: nil
 
   def condition_row(assigns) do
     assigns =
@@ -333,6 +349,7 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
           phx-click="toggle_condition_enabled"
           phx-value-path={@path}
           phx-value-index={@index}
+          phx-target={@target}
           class="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
         />
       </label>
@@ -341,6 +358,7 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
       <form
         phx-change="update_condition_field"
         phx-submit="prevent_submit"
+        phx-target={@target}
         class="flex-1 min-w-[120px] max-w-[180px]"
       >
         <input type="hidden" name="path" value={@path} />
@@ -365,6 +383,7 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
         <form
           phx-change="update_condition_operator"
           phx-submit="prevent_submit"
+          phx-target={@target}
           class="flex-1 min-w-[100px] max-w-[150px]"
         >
           <input type="hidden" name="path" value={@path} />
@@ -392,6 +411,7 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
         <form
           phx-change="update_condition_value"
           phx-submit="advanced_search"
+          phx-target={@target}
           class="flex-1 min-w-[200px]"
         >
           <input type="hidden" name="path" value={@path} />
@@ -421,6 +441,7 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
             <form
               phx-change="update_condition_value"
               phx-submit="prevent_submit"
+              phx-target={@target}
               class="flex-1 min-w-[120px] max-w-[200px]"
             >
               <input type="hidden" name="path" value={@path} />
@@ -445,6 +466,7 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
             <form
               phx-change="update_condition_value"
               phx-submit="prevent_submit"
+              phx-target={@target}
               class="flex-1 min-w-[120px] max-w-[200px]"
             >
               <input type="hidden" name="path" value={@path} />
@@ -466,6 +488,7 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
           <form
             phx-change="update_condition_value"
             phx-submit="advanced_search"
+            phx-target={@target}
             class="flex-1 min-w-[120px]"
           >
             <input type="hidden" name="path" value={@path} />
@@ -487,6 +510,7 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
         phx-click="remove_condition"
         phx-value-path={@path}
         phx-value-index={@index}
+        phx-target={@target}
         class="flex-shrink-0 text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300 p-1"
         title="Remove condition"
       >

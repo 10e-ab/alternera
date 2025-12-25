@@ -10,7 +10,6 @@ defmodule ReactiveProxyWeb.SearchLive do
   alias ReactiveProxy.Settings
   alias ReactiveProxyWeb.JsonFormatter
   import ReactiveProxyWeb.NotificationHelpers
-  import ReactiveProxyWeb.Components.AdvancedSearch
   import ReactiveProxyWeb.Components.TimelineChart
 
   on_mount {ReactiveProxyWeb.LiveUserAuth, :live_user_required}
@@ -1308,6 +1307,128 @@ defmodule ReactiveProxyWeb.SearchLive do
            code: "query_error"
          })}
     end
+  end
+
+  # Messages from SimpleSearchTab component
+  def handle_info(:simple_search, socket) do
+    handle_event("search", %{}, socket)
+  end
+
+  def handle_info({:update_simple_filters, filters}, socket) do
+    handle_event("update_filters", %{"filters" => filters}, socket)
+  end
+
+  def handle_info(:clear_simple_filters, socket) do
+    handle_event("clear_filters", %{}, socket)
+  end
+
+  def handle_info(:toggle_simple_search, socket) do
+    handle_event("toggle_simple_search", %{}, socket)
+  end
+
+  # Messages from AdvancedSearchTab component
+  def handle_info(:toggle_advanced_search, socket) do
+    handle_event("toggle_advanced_search", %{}, socket)
+  end
+
+  def handle_info(:toggle_search_mode, socket) do
+    handle_event("toggle_search_mode", %{}, socket)
+  end
+
+  def handle_info({:update_query_structure, query}, socket) do
+    socket = assign_query_structure(socket, query)
+    {:noreply, push_patch(socket, to: build_search_url(socket))}
+  end
+
+  def handle_info({:update_advanced_filters, filters}, socket) do
+    handle_event("update_filters", %{"filters" => filters}, socket)
+  end
+
+  def handle_info(:advanced_search, socket) do
+    handle_event("advanced_search", %{}, socket)
+  end
+
+  def handle_info({:saved_search_updated, saved_search}, socket) do
+    saved_searches =
+      load_saved_searches(
+        socket.assigns.current_tenant_id,
+        socket.assigns.current_user.id
+      )
+
+    socket =
+      socket
+      |> assign(:saved_searches, saved_searches)
+      |> assign(:current_saved_search, saved_search)
+      |> assign(:query_modified, false)
+      |> notify_info("Search saved successfully!")
+
+    {:noreply, socket}
+  end
+
+  def handle_info({:load_saved_search, saved_search}, socket) do
+    url =
+      build_search_url(%{
+        socket
+        | assigns:
+            Map.merge(socket.assigns, %{
+              query_structure: saved_search.query_structure,
+              search_mode: saved_search.search_mode
+            })
+      })
+
+    socket =
+      socket
+      |> assign(:query_structure, saved_search.query_structure)
+      |> assign(:query_modified, false)
+      |> assign(:search_mode, saved_search.search_mode)
+      |> assign(:current_saved_search, saved_search)
+      |> assign(:show_load_dialog, false)
+      |> assign(:current_page, 1)
+      |> assign(:expanded_rows, MapSet.new())
+      |> notify_info("Loaded search: #{saved_search.name}")
+      |> load_and_filter_data()
+      |> push_patch(to: url)
+
+    {:noreply, socket}
+  end
+
+  def handle_info({:saved_search_deleted, id}, socket) do
+    saved_searches =
+      load_saved_searches(
+        socket.assigns.current_tenant_id,
+        socket.assigns.current_user.id
+      )
+
+    current_saved_search =
+      if socket.assigns.current_saved_search &&
+           socket.assigns.current_saved_search.id == id do
+        nil
+      else
+        socket.assigns.current_saved_search
+      end
+
+    socket =
+      socket
+      |> assign(:saved_searches, saved_searches)
+      |> assign(:current_saved_search, current_saved_search)
+      |> notify_info("Search deleted")
+
+    {:noreply, socket}
+  end
+
+  def handle_info({:new_saved_search, query}, socket) do
+    socket =
+      socket
+      |> assign(:current_saved_search, nil)
+      |> assign(:query_modified, false)
+      |> assign(:query_structure, query)
+      |> push_patch(to: build_search_url(socket))
+
+    {:noreply, socket}
+  end
+
+  def handle_info({:notify_error, message}, socket) do
+    {:noreply, notify_error(socket, message)}
   end
 
   # List of illegal/reserved headers that should never be set in tests

@@ -1,0 +1,404 @@
+defmodule ReactiveProxyWeb.Search.AdvancedSearchTab do
+  @moduledoc """
+  Advanced search query builder panel for Search.
+  Handles query builder UI, conditions/groups, and saved searches.
+  """
+  use ReactiveProxyWeb, :live_component
+  require Logger
+  require Ash.Query
+
+  alias ReactiveProxy.Search.{QueryHelper, SavedSearch}
+
+  import ReactiveProxyWeb.Components.AdvancedSearch
+
+  @impl true
+  def mount(socket) do
+    {:ok, assign(socket, :initialized, false)}
+  end
+
+  @impl true
+  def update(assigns, socket) do
+    socket =
+      socket
+      |> assign(:query_structure, assigns.query_structure)
+      |> assign(:filters, assigns.filters)
+      |> assign(:filter_form, assigns.filter_form)
+      |> assign(:search_filters_collapsed, assigns.search_filters_collapsed)
+      |> assign(:timezone, assigns.timezone)
+      |> assign(:displayed_count, assigns.displayed_count)
+      |> assign(:total_count, assigns.total_count)
+      |> assign(:current_saved_search, assigns.current_saved_search)
+      |> assign(:query_modified, assigns.query_modified)
+      |> assign(:saved_searches, assigns.saved_searches)
+      |> assign(:show_save_dialog, assigns.show_save_dialog)
+      |> assign(:show_load_dialog, assigns.show_load_dialog)
+      |> assign(:save_form, assigns.save_form)
+      |> assign(:current_user, assigns.current_user)
+      |> assign(:current_tenant_id, assigns.current_tenant_id)
+      |> assign(:initialized, true)
+
+    {:ok, socket}
+  end
+
+  # Search mode toggle
+  @impl true
+  def handle_event("toggle_search_mode", _params, socket) do
+    send(self(), :toggle_search_mode)
+    {:noreply, socket}
+  end
+
+  @impl true
+  def handle_event("toggle_advanced_search", _params, socket) do
+    send(self(), :toggle_advanced_search)
+    {:noreply, socket}
+  end
+
+  # Query structure events - forward to parent
+  @impl true
+  def handle_event("add_condition", %{"path" => path}, socket) do
+    query = socket.assigns.query_structure
+    updated_query = QueryHelper.add_condition(query, path)
+    send(self(), {:update_query_structure, updated_query})
+    {:noreply, assign(socket, :query_structure, updated_query)}
+  end
+
+  @impl true
+  def handle_event("remove_condition", %{"path" => path, "index" => index_str}, socket) do
+    query = socket.assigns.query_structure
+    index = String.to_integer(index_str)
+    updated_query = QueryHelper.remove_condition(query, path, index)
+    send(self(), {:update_query_structure, updated_query})
+    {:noreply, assign(socket, :query_structure, updated_query)}
+  end
+
+  @impl true
+  def handle_event("update_condition_field", params, socket) do
+    path = params["path"]
+    index_str = params["index"]
+    field = params["field"] || ""
+
+    query = socket.assigns.query_structure
+    index = String.to_integer(index_str)
+    updated_query = QueryHelper.update_condition_field(query, path, index, field)
+
+    send(self(), {:update_query_structure, updated_query})
+    {:noreply, assign(socket, :query_structure, updated_query)}
+  end
+
+  @impl true
+  def handle_event("update_condition_operator", params, socket) do
+    path = params["path"]
+    index_str = params["index"]
+    operator = params["operator"] || ""
+
+    query = socket.assigns.query_structure
+    index = String.to_integer(index_str)
+    updated_query = QueryHelper.update_condition_operator(query, path, index, operator)
+
+    send(self(), {:update_query_structure, updated_query})
+    {:noreply, assign(socket, :query_structure, updated_query)}
+  end
+
+  @impl true
+  def handle_event("update_condition_value", params, socket) do
+    path = params["path"]
+    index_str = params["index"]
+
+    value =
+      cond do
+        Map.has_key?(params, "key") or Map.has_key?(params, "value_field") ->
+          key = params["key"] || ""
+          val = params["value_field"] || ""
+
+          if key != "" or val != "" do
+            %{"key" => key, "value" => val}
+          else
+            ""
+          end
+
+        is_list(params["value"]) ->
+          Enum.join(params["value"], ",")
+
+        is_binary(params["value"]) ->
+          params["value"]
+
+        true ->
+          ""
+      end
+
+    query = socket.assigns.query_structure
+    index = String.to_integer(index_str)
+    updated_query = QueryHelper.update_condition_value(query, path, index, value)
+
+    send(self(), {:update_query_structure, updated_query})
+    {:noreply, assign(socket, :query_structure, updated_query)}
+  end
+
+  @impl true
+  def handle_event("toggle_combinator", %{"path" => path}, socket) do
+    query = socket.assigns.query_structure
+    updated_query = QueryHelper.toggle_combinator(query, path)
+    send(self(), {:update_query_structure, updated_query})
+    {:noreply, assign(socket, :query_structure, updated_query)}
+  end
+
+  @impl true
+  def handle_event("toggle_group_not", %{"path" => path}, socket) do
+    query = socket.assigns.query_structure
+    updated_query = QueryHelper.toggle_group_not(query, path)
+    send(self(), {:update_query_structure, updated_query})
+    {:noreply, assign(socket, :query_structure, updated_query)}
+  end
+
+  @impl true
+  def handle_event("toggle_condition_enabled", %{"path" => path, "index" => index_str}, socket) do
+    index = String.to_integer(index_str)
+    query = socket.assigns.query_structure
+    updated_query = QueryHelper.toggle_condition_enabled(query, path, index)
+    send(self(), {:update_query_structure, updated_query})
+    {:noreply, assign(socket, :query_structure, updated_query)}
+  end
+
+  @impl true
+  def handle_event("toggle_group_enabled", %{"path" => path}, socket) do
+    query = socket.assigns.query_structure
+    updated_query = QueryHelper.toggle_group_enabled(query, path)
+    send(self(), {:update_query_structure, updated_query})
+    {:noreply, assign(socket, :query_structure, updated_query)}
+  end
+
+  @impl true
+  def handle_event("add_group", %{"path" => path}, socket) do
+    query = socket.assigns.query_structure
+    updated_query = QueryHelper.add_group(query, path)
+    send(self(), {:update_query_structure, updated_query})
+    {:noreply, assign(socket, :query_structure, updated_query)}
+  end
+
+  @impl true
+  def handle_event("remove_group", %{"path" => path}, socket) do
+    query = socket.assigns.query_structure
+    updated_query = QueryHelper.remove_group(query, path)
+    send(self(), {:update_query_structure, updated_query})
+    {:noreply, assign(socket, :query_structure, updated_query)}
+  end
+
+  @impl true
+  def handle_event("clear_advanced_query", _, socket) do
+    updated_query = QueryHelper.default_query()
+    send(self(), {:update_query_structure, updated_query})
+    {:noreply, assign(socket, :query_structure, updated_query)}
+  end
+
+  @impl true
+  def handle_event(
+        "reorder_condition",
+        %{"path" => path, "from_index" => from_idx, "to_index" => to_idx},
+        socket
+      ) do
+    query = socket.assigns.query_structure
+    updated_query = QueryHelper.reorder_condition(query, path, from_idx, to_idx)
+    send(self(), {:update_query_structure, updated_query})
+    {:noreply, assign(socket, :query_structure, updated_query)}
+  end
+
+  @impl true
+  def handle_event(
+        "move_condition",
+        %{
+          "from_path" => from_path,
+          "to_path" => to_path,
+          "from_index" => from_idx,
+          "to_index" => to_idx
+        },
+        socket
+      ) do
+    query = socket.assigns.query_structure
+    updated_query = QueryHelper.move_condition(query, from_path, to_path, from_idx, to_idx)
+    send(self(), {:update_query_structure, updated_query})
+    {:noreply, assign(socket, :query_structure, updated_query)}
+  end
+
+  @impl true
+  def handle_event("prevent_submit", _params, socket) do
+    {:noreply, socket}
+  end
+
+  # Filter form events
+  @impl true
+  def handle_event("update_filters", %{"filters" => filters}, socket) do
+    send(self(), {:update_advanced_filters, filters})
+
+    {:noreply,
+     socket
+     |> assign(:filters, filters)
+     |> assign(:filter_form, to_form(filters))}
+  end
+
+  @impl true
+  def handle_event("time_range_changed", %{"filters" => filters}, socket) do
+    updated_filters =
+      if filters["time_range"] != "custom" do
+        filters
+        |> Map.put("date_from", "")
+        |> Map.put("date_to", "")
+      else
+        filters
+      end
+
+    send(self(), {:update_advanced_filters, updated_filters})
+
+    {:noreply,
+     socket
+     |> assign(:filters, updated_filters)
+     |> assign(:filter_form, to_form(updated_filters))}
+  end
+
+  @impl true
+  def handle_event("advanced_search", _, socket) do
+    send(self(), :advanced_search)
+    {:noreply, socket}
+  end
+
+  # Saved Searches events
+  @impl true
+  def handle_event("show_save_dialog", _, socket) do
+    form_data =
+      if socket.assigns.current_saved_search do
+        %{
+          "name" => socket.assigns.current_saved_search.name,
+          "description" => socket.assigns.current_saved_search.description || ""
+        }
+      else
+        %{"name" => "", "description" => ""}
+      end
+
+    {:noreply,
+     socket
+     |> assign(:show_save_dialog, true)
+     |> assign(:save_form, to_form(form_data))}
+  end
+
+  @impl true
+  def handle_event("hide_save_dialog", _, socket) do
+    {:noreply, assign(socket, :show_save_dialog, false)}
+  end
+
+  @impl true
+  def handle_event("show_load_dialog", _, socket) do
+    {:noreply, assign(socket, :show_load_dialog, true)}
+  end
+
+  @impl true
+  def handle_event("hide_load_dialog", _, socket) do
+    {:noreply, assign(socket, :show_load_dialog, false)}
+  end
+
+  @impl true
+  def handle_event("save_search", params, socket) do
+    %{"name" => name, "description" => description} = params
+    shared = params["shared"] == "true"
+    tenant_id = socket.assigns.current_tenant_id
+    user_id = socket.assigns.current_user.id
+
+    result =
+      if socket.assigns.current_saved_search do
+        attrs = %{
+          name: name,
+          description: description,
+          query_structure: socket.assigns.query_structure,
+          search_mode: "advanced",
+          simple_query: nil,
+          shared: shared
+        }
+
+        SavedSearch.update(socket.assigns.current_saved_search, attrs)
+      else
+        attrs = %{
+          name: name,
+          description: description,
+          query_structure: socket.assigns.query_structure,
+          search_mode: "advanced",
+          simple_query: nil,
+          tenant_id: tenant_id,
+          user_id: user_id,
+          shared: shared
+        }
+
+        SavedSearch.create(attrs)
+      end
+
+    case result do
+      {:ok, saved_search} ->
+        send(self(), {:saved_search_updated, saved_search})
+
+        {:noreply,
+         socket
+         |> assign(:current_saved_search, saved_search)
+         |> assign(:query_modified, false)
+         |> assign(:show_save_dialog, false)}
+
+      {:error, error} ->
+        Logger.error("Failed to save search: #{inspect(error)}")
+        send(self(), {:notify_error, "Failed to save search"})
+        {:noreply, socket}
+    end
+  end
+
+  @impl true
+  def handle_event("load_search", %{"id" => id}, socket) do
+    case Ash.get(SavedSearch, id) do
+      {:ok, saved_search} ->
+        send(self(), {:load_saved_search, saved_search})
+        {:noreply, assign(socket, :show_load_dialog, false)}
+
+      {:error, error} ->
+        Logger.error("Failed to load search: #{inspect(error)}")
+        send(self(), {:notify_error, "Failed to load search"})
+        {:noreply, socket}
+    end
+  end
+
+  @impl true
+  def handle_event("delete_search", %{"id" => id}, socket) do
+    case Ash.get(SavedSearch, id) do
+      {:ok, saved_search} ->
+        case SavedSearch.destroy(saved_search) do
+          :ok ->
+            send(self(), {:saved_search_deleted, id})
+
+            current_saved_search =
+              if socket.assigns.current_saved_search &&
+                   socket.assigns.current_saved_search.id == id do
+                nil
+              else
+                socket.assigns.current_saved_search
+              end
+
+            {:noreply, assign(socket, :current_saved_search, current_saved_search)}
+
+          {:error, error} ->
+            Logger.error("Failed to delete search: #{inspect(error)}")
+            send(self(), {:notify_error, "Failed to delete search"})
+            {:noreply, socket}
+        end
+
+      {:error, error} ->
+        Logger.error("Failed to find search to delete: #{inspect(error)}")
+        send(self(), {:notify_error, "Failed to find search"})
+        {:noreply, socket}
+    end
+  end
+
+  @impl true
+  def handle_event("new_search", _, socket) do
+    updated_query = QueryHelper.default_query()
+    send(self(), {:new_saved_search, updated_query})
+
+    {:noreply,
+     socket
+     |> assign(:current_saved_search, nil)
+     |> assign(:query_modified, false)
+     |> assign(:query_structure, updated_query)}
+  end
+end

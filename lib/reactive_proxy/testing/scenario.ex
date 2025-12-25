@@ -51,7 +51,8 @@ defmodule ReactiveProxy.Testing.Scenario do
         :enabled,
         :cron_schedule,
         :schedule_enabled,
-        :webhook_enabled
+        :webhook_enabled,
+        :environment_ids
       ]
 
       change fn changeset, _context ->
@@ -82,6 +83,7 @@ defmodule ReactiveProxy.Testing.Scenario do
         :cron_schedule,
         :schedule_enabled,
         :webhook_enabled,
+        :environment_ids,
         :last_executed_at,
         :last_execution_status
       ]
@@ -229,6 +231,14 @@ defmodule ReactiveProxy.Testing.Scenario do
       default false
       public? true
       description "Whether webhook triggering is enabled"
+    end
+
+    attribute :environment_ids, {:array, :uuid} do
+      allow_nil? false
+      default []
+      public? true
+
+      description "Environment IDs to run this scenario against. If empty, uses only global variables. If multiple, runs once per environment."
     end
 
     timestamps()

@@ -3,10 +3,14 @@ defmodule ReactiveProxy.Testing.TestMatcher do
   Pattern matching logic for tests.
   Handles both header-based and condition-based matching.
   Reuses patterns from RoutingRuleMatcher for consistency.
+
+  Supports variable substitution in condition values using `{{VARIABLE}}` syntax.
+  Variables are loaded from the test's configured environment (if any) plus global variables.
   """
 
   require Logger
   alias ReactiveProxy.Proxy.HttpUtils
+  alias ReactiveProxy.Testing.VariableSubstitutor
 
   # Header name for test identification (normalized to uppercase for comparison)
   @test_header "REACTIVE-PROXY-TEST-ID"
@@ -372,6 +376,9 @@ defmodule ReactiveProxy.Testing.TestMatcher do
     if conditions == %{} do
       :no_match
     else
+      # Load variables for this test's environment (if configured)
+      variables = load_test_variables(test)
+
       # Conditions are stored as a map, so we need to get the values
       # Filter out disabled conditions before evaluating
       matched =
@@ -379,15 +386,23 @@ defmodule ReactiveProxy.Testing.TestMatcher do
         |> Map.values()
         |> Enum.filter(fn condition -> Map.get(condition, "enabled", true) end)
         |> Enum.reduce_while(%{}, fn condition, acc ->
-          Logger.debug("[TestMatcher] Evaluating condition type: #{condition["type"]}")
+          # Substitute variables in condition values
+          substituted_condition = substitute_condition_variables(condition, variables)
 
-          case evaluate_condition(condition, request) do
+          Logger.debug(
+            "[TestMatcher] Evaluating condition type: #{substituted_condition["type"]}"
+          )
+
+          case evaluate_condition(substituted_condition, request) do
             {:match, details} ->
-              Logger.debug("[TestMatcher] Condition matched: #{inspect(condition)}")
+              Logger.debug("[TestMatcher] Condition matched: #{inspect(substituted_condition)}")
               {:cont, Map.merge(acc, details)}
 
             :no_match ->
-              Logger.debug("[TestMatcher] Condition did not match: #{inspect(condition)}")
+              Logger.debug(
+                "[TestMatcher] Condition did not match: #{inspect(substituted_condition)}"
+              )
+
               {:halt, :no_match}
           end
         end)
@@ -396,6 +411,43 @@ defmodule ReactiveProxy.Testing.TestMatcher do
         :no_match -> :no_match
         details -> {:match, details}
       end
+    end
+  end
+
+  # Load variables for a test based on its environment_id
+  defp load_test_variables(test) do
+    tenant_id = test.tenant_id
+    environment_id = test.environment_id
+
+    if tenant_id do
+      VariableSubstitutor.load_variables(tenant_id, environment_id)
+    else
+      %{}
+    end
+  end
+
+  # Substitute variables in condition values
+  defp substitute_condition_variables(condition, variables) when map_size(variables) == 0 do
+    condition
+  end
+
+  defp substitute_condition_variables(condition, variables) do
+    condition
+    |> maybe_substitute_field("value", variables)
+    |> maybe_substitute_field("pattern", variables)
+    |> maybe_substitute_field("expected_value", variables)
+  end
+
+  defp maybe_substitute_field(condition, field, variables) do
+    case Map.get(condition, field) do
+      nil ->
+        condition
+
+      value when is_binary(value) ->
+        Map.put(condition, field, VariableSubstitutor.substitute(value, variables))
+
+      _ ->
+        condition
     end
   end
 

@@ -1671,30 +1671,6 @@ defmodule ReactiveProxyWeb.TenantShowLive do
     {:noreply, socket}
   end
 
-  # Activate environment
-  def handle_event("activate_environment", %{"id" => env_id}, socket) do
-    tenant_id = socket.assigns.tenant.id
-
-    case ReactiveProxy.Testing.Environment.set_active(env_id,
-           tenant: tenant_id,
-           authorize?: false
-         ) do
-      {:ok, _env} ->
-        environments = load_environments(tenant_id)
-
-        socket =
-          socket
-          |> assign(:environments, environments)
-          |> notify_success("Environment activated")
-
-        {:noreply, socket}
-
-      {:error, error} ->
-        Logger.error("Failed to activate environment #{env_id}: #{inspect(error)}")
-        {:noreply, notify_error(socket, "Failed to activate environment")}
-    end
-  end
-
   # Delete environment
   def handle_event("delete_environment", %{"id" => env_id}, socket) do
     tenant_id = socket.assigns.tenant.id

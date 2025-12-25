@@ -18,15 +18,62 @@ defmodule ReactiveProxy.Testing.ScenarioExecutor do
   @doc """
   Executes a scenario and records the results.
 
+  If the scenario has environment_ids configured, it runs once per environment.
+  If no environments are configured, it runs once with global variables only.
+
   Options:
   - :triggered_by - :manual (default), :scheduled, :webhook, :api
   - :actor - the actor performing the operation
+
+  Returns:
+  - {:ok, [execution]} for single environment (or global)
+  - {:ok, [executions]} for multiple environments
+  - {:error, reason} if all executions fail
   """
   def execute(%Scenario{} = scenario, tenant_id, opts \\ []) do
     triggered_by = Keyword.get(opts, :triggered_by, :manual)
     actor = Keyword.get(opts, :actor)
 
-    Logger.info("[ScenarioExecutor] Executing scenario #{scenario.id} (#{scenario.name})")
+    # Determine which environments to run for
+    environment_ids =
+      case scenario.environment_ids do
+        nil -> [nil]
+        [] -> [nil]
+        ids -> ids
+      end
+
+    Logger.info(
+      "[ScenarioExecutor] Executing scenario #{scenario.id} (#{scenario.name}) " <>
+        "for #{length(environment_ids)} environment(s)"
+    )
+
+    # Execute for each environment
+    results =
+      Enum.map(environment_ids, fn environment_id ->
+        execute_for_environment(scenario, tenant_id, environment_id, triggered_by, actor)
+      end)
+
+    # Aggregate results
+    successes = Enum.filter(results, fn {status, _} -> status == :ok end)
+    failures = Enum.filter(results, fn {status, _} -> status == :error end)
+
+    cond do
+      length(failures) == 0 ->
+        {:ok, Enum.map(successes, fn {:ok, exec} -> exec end)}
+
+      length(successes) == 0 ->
+        # All failed, return first error
+        {:error, elem(hd(failures), 1)}
+
+      true ->
+        # Partial success
+        {:ok, Enum.map(successes, fn {:ok, exec} -> exec end)}
+    end
+  end
+
+  defp execute_for_environment(scenario, tenant_id, environment_id, triggered_by, actor) do
+    env_label = if environment_id, do: "env:#{environment_id}", else: "global"
+    Logger.info("[ScenarioExecutor] Running scenario #{scenario.id} for #{env_label}")
 
     started_at = DateTime.utc_now()
     start_time = System.monotonic_time(:millisecond)
@@ -35,7 +82,7 @@ defmodule ReactiveProxy.Testing.ScenarioExecutor do
     Process.put(:scenario_enabled_mocks, [])
 
     try do
-      do_execute(scenario, tenant_id, triggered_by, actor, started_at, start_time)
+      do_execute(scenario, tenant_id, environment_id, triggered_by, actor, started_at, start_time)
     after
       # Cleanup: disable any mocks we enabled
       enabled_mocks = Process.get(:scenario_enabled_mocks, [])
@@ -44,7 +91,15 @@ defmodule ReactiveProxy.Testing.ScenarioExecutor do
     end
   end
 
-  defp do_execute(scenario, tenant_id, triggered_by, actor, started_at, start_time) do
+  defp do_execute(
+         scenario,
+         tenant_id,
+         environment_id,
+         triggered_by,
+         actor,
+         started_at,
+         start_time
+       ) do
     # Sort steps by order
     steps = Enum.sort_by(scenario.steps, & &1["order"])
 
@@ -61,7 +116,7 @@ defmodule ReactiveProxy.Testing.ScenarioExecutor do
 
     case Ash.create(ScenarioExecution, initial_attrs, tenant: tenant_id, authorize?: false) do
       {:ok, execution} ->
-        # Execute steps, passing the scenario_execution_id
+        # Execute steps, passing the scenario_execution_id and environment_id
         {step_results, final_status} =
           execute_steps(
             steps,
@@ -70,7 +125,8 @@ defmodule ReactiveProxy.Testing.ScenarioExecutor do
             scenario.failure_mode,
             [],
             started_at,
-            execution.id
+            execution.id,
+            environment_id
           )
 
         # Calculate final metrics
@@ -141,7 +197,8 @@ defmodule ReactiveProxy.Testing.ScenarioExecutor do
          failure_mode,
          _enabled_mocks,
          scenario_started_at,
-         scenario_execution_id
+         scenario_execution_id,
+         environment_id
        ) do
     initial_state = {[], :success}
 
@@ -150,7 +207,14 @@ defmodule ReactiveProxy.Testing.ScenarioExecutor do
       step_start_mono = System.monotonic_time(:millisecond)
 
       step_result =
-        execute_step(step, tenant_id, actor, scenario_started_at, scenario_execution_id)
+        execute_step(
+          step,
+          tenant_id,
+          actor,
+          scenario_started_at,
+          scenario_execution_id,
+          environment_id
+        )
 
       step_end = DateTime.utc_now()
       step_duration = System.monotonic_time(:millisecond) - step_start_mono
@@ -210,7 +274,8 @@ defmodule ReactiveProxy.Testing.ScenarioExecutor do
          tenant_id,
          actor,
          _scenario_started_at,
-         _scenario_execution_id
+         _scenario_execution_id,
+         _environment_id
        ) do
     Logger.debug("[ScenarioExecutor] Enabling mock #{test_id}")
 
@@ -241,7 +306,8 @@ defmodule ReactiveProxy.Testing.ScenarioExecutor do
          tenant_id,
          actor,
          _scenario_started_at,
-         _scenario_execution_id
+         _scenario_execution_id,
+         _environment_id
        ) do
     Logger.debug("[ScenarioExecutor] Disabling mock #{test_id}")
 
@@ -272,11 +338,12 @@ defmodule ReactiveProxy.Testing.ScenarioExecutor do
          tenant_id,
          actor,
          _scenario_started_at,
-         scenario_execution_id
+         scenario_execution_id,
+         environment_id
        ) do
     Logger.debug("[ScenarioExecutor] Running request test #{test_id}")
 
-    case run_request_test(test_id, tenant_id, actor, scenario_execution_id) do
+    case run_request_test(test_id, tenant_id, actor, scenario_execution_id, environment_id) do
       {:ok, execution, test_info} ->
         build_request_step_result(execution, test_info, tenant_id)
 
@@ -294,7 +361,8 @@ defmodule ReactiveProxy.Testing.ScenarioExecutor do
          tenant_id,
          _actor,
          scenario_started_at,
-         _scenario_execution_id
+         _scenario_execution_id,
+         _environment_id
        ) do
     Logger.debug("[ScenarioExecutor] Verifying mock #{test_id}")
 
@@ -326,7 +394,8 @@ defmodule ReactiveProxy.Testing.ScenarioExecutor do
          tenant_id,
          _actor,
          scenario_started_at,
-         _scenario_execution_id
+         _scenario_execution_id,
+         _environment_id
        ) do
     Logger.debug("[ScenarioExecutor] Verifying spy #{test_id}")
 
@@ -359,7 +428,8 @@ defmodule ReactiveProxy.Testing.ScenarioExecutor do
          tenant_id,
          actor,
          scenario_started_at,
-         scenario_execution_id
+         scenario_execution_id,
+         environment_id
        ) do
     # Map verify_assert to verify_spy for backwards compatibility
     execute_step(
@@ -367,7 +437,8 @@ defmodule ReactiveProxy.Testing.ScenarioExecutor do
       tenant_id,
       actor,
       scenario_started_at,
-      scenario_execution_id
+      scenario_execution_id,
+      environment_id
     )
   end
 
@@ -376,7 +447,8 @@ defmodule ReactiveProxy.Testing.ScenarioExecutor do
          _tenant_id,
          _actor,
          _scenario_started_at,
-         _scenario_execution_id
+         _scenario_execution_id,
+         _environment_id
        )
        when is_integer(duration) and duration > 0 do
     Logger.debug("[ScenarioExecutor] Waiting #{duration}ms")
@@ -389,13 +461,21 @@ defmodule ReactiveProxy.Testing.ScenarioExecutor do
          _tenant_id,
          _actor,
          _scenario_started_at,
-         _scenario_execution_id
+         _scenario_execution_id,
+         _environment_id
        ) do
     Logger.error("[ScenarioExecutor] Invalid wait_ms step: #{inspect(step)}")
     %{result: :error, details: %{}, error_message: "Invalid duration_ms configuration"}
   end
 
-  defp execute_step(step, _tenant_id, _actor, _scenario_started_at, _scenario_execution_id) do
+  defp execute_step(
+         step,
+         _tenant_id,
+         _actor,
+         _scenario_started_at,
+         _scenario_execution_id,
+         _environment_id
+       ) do
     Logger.error("[ScenarioExecutor] Unknown step type: #{inspect(step)}")
     %{result: :error, details: %{}, error_message: "Unknown step type: #{step["step_type"]}"}
   end
@@ -496,7 +576,7 @@ defmodule ReactiveProxy.Testing.ScenarioExecutor do
     end
   end
 
-  defp run_request_test(test_id, tenant_id, actor, scenario_execution_id) do
+  defp run_request_test(test_id, tenant_id, actor, scenario_execution_id, environment_id) do
     case Ash.get(Test, test_id, tenant: tenant_id, authorize?: false) do
       {:ok, test} when test.type == :probe ->
         test_info = %{
@@ -511,7 +591,8 @@ defmodule ReactiveProxy.Testing.ScenarioExecutor do
         case ProbeExecutor.execute(test, tenant_id,
                triggered_by: :manual,
                actor: actor,
-               scenario_execution_id: scenario_execution_id
+               scenario_execution_id: scenario_execution_id,
+               environment_id: environment_id
              ) do
           {:ok, execution} -> {:ok, execution, test_info}
           {:error, reason} -> {:error, reason}

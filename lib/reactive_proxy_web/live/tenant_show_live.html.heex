@@ -2833,15 +2833,7 @@
               <% else %>
                 <div class="space-y-3">
                   <%= for env <- @environments do %>
-                    <div class={[
-                      "flex items-center justify-between p-4 rounded-lg border",
-                      if(env.is_active,
-                        do:
-                          "border-green-300 dark:border-green-700 bg-green-50 dark:bg-green-900/20",
-                        else:
-                          "border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900/50"
-                      )
-                    ]}>
+                    <div class="flex items-center justify-between p-4 rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900/50">
                       <div class="flex items-center space-x-3">
                         <div
                           class="w-3 h-3 rounded-full"
@@ -2849,16 +2841,9 @@
                         >
                         </div>
                         <div>
-                          <div class="flex items-center gap-2">
-                            <span class="font-medium text-gray-900 dark:text-white">
-                              {env.name}
-                            </span>
-                            <%= if env.is_active do %>
-                              <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200">
-                                Active
-                              </span>
-                            <% end %>
-                          </div>
+                          <span class="font-medium text-gray-900 dark:text-white">
+                            {env.name}
+                          </span>
                           <p
                             :if={env.description}
                             class="text-sm text-gray-500 dark:text-gray-400"
@@ -2868,16 +2853,6 @@
                         </div>
                       </div>
                       <div class="flex items-center space-x-2">
-                        <%= if not env.is_active do %>
-                          <button
-                            type="button"
-                            phx-click="activate_environment"
-                            phx-value-id={env.id}
-                            class="text-sm text-green-600 hover:text-green-800 dark:text-green-400 dark:hover:text-green-300"
-                          >
-                            Activate
-                          </button>
-                        <% end %>
                         <button
                           type="button"
                           phx-click="edit_environment"
@@ -3044,9 +3019,6 @@
                         >
                         </span>
                         {env.name}
-                        <%= if env.is_active do %>
-                          <span class="ml-1 text-green-600 dark:text-green-400">✓</span>
-                        <% end %>
                       </button>
                     <% end %>
                   </nav>

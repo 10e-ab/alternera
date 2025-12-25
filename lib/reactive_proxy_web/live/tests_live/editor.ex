@@ -650,13 +650,17 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       build_condition_match_status(socket, exchange_data, should_update_test)
 
     # Load variables for autocomplete
-    available_variables = load_available_variables(assigns.tenant_id)
+    available_variables = load_available_variables(assigns.tenant_id, test)
+
+    # Load available environments for the environment selector
+    available_environments = load_available_environments(assigns.tenant_id)
 
     socket =
       socket
       |> assign(:exchange_data, exchange_data)
       |> assign(:condition_match_status, condition_match_status)
       |> assign(:available_variables, available_variables)
+      |> assign(:available_environments, available_environments)
       |> assign_new(:condition_validation_errors, fn -> %{} end)
       |> assign_new(:show_ignore_rules, fn -> false end)
 
@@ -664,13 +668,14 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     {:ok, socket}
   end
 
-  defp load_available_variables(tenant_id) do
-    # Load active environment's variables and global variables
-    active_env_id = get_active_environment_id(tenant_id)
-    env_variables = load_env_variables(tenant_id, active_env_id)
+  defp load_available_variables(tenant_id, test) do
+    # Load selected environment's variables (if any) and global variables
+    environment_id = Map.get(test, :environment_id)
+    env_variables = load_env_variables(tenant_id, environment_id)
     global_variables = load_global_variables(tenant_id)
 
     # Combine and format for the variable_input component
+    # Environment variables override global variables with the same key
     (env_variables ++ global_variables)
     |> Enum.uniq_by(& &1.key)
     |> Enum.map(fn var ->
@@ -683,16 +688,15 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     end)
   end
 
-  defp get_active_environment_id(tenant_id) do
+  defp load_available_environments(tenant_id) do
     case Environment.by_tenant(tenant_id, tenant: tenant_id, authorize?: false) do
       {:ok, environments} ->
-        case Enum.find(environments, & &1.is_active) do
-          nil -> nil
-          env -> env.id
-        end
+        Enum.map(environments, fn env ->
+          %{id: env.id, name: env.name}
+        end)
 
       {:error, _} ->
-        nil
+        []
     end
   end
 
@@ -858,6 +862,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       |> maybe_update_field(:request_text_body, test_params["request_text_body"])
       |> maybe_update_field(:target_url, test_params["target_url"])
       |> maybe_update_field(:target_method, test_params["target_method"])
+      |> maybe_update_uuid_field(:environment_id, test_params["environment_id"])
       |> maybe_update_int_field(:status_code, test_params["status_code"])
       |> maybe_update_int_field(:response_delay_ms, test_params["response_delay_ms"])
       |> maybe_update_int_field(:timeout_ms, test_params["timeout_ms"])
@@ -2253,6 +2258,13 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     Map.put(test, key, bool_val)
   end
 
+  defp maybe_update_uuid_field(test, _key, nil), do: test
+  defp maybe_update_uuid_field(test, _key, ""), do: Map.put(test, :environment_id, nil)
+
+  defp maybe_update_uuid_field(test, key, value) when is_binary(value) do
+    Map.put(test, key, value)
+  end
+
   # Helper functions for conditions
 
   defp generate_next_condition_key(conditions) do
@@ -3095,6 +3107,40 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
                   <% end %>
                 </div>
               </div>
+            </div>
+
+            <%!-- Environment Selection (at the top for visibility) --%>
+            <div>
+              <label
+                for="test_environment_id"
+                class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+              >
+                Environment
+              </label>
+              <select
+                id="test_environment_id"
+                name="test[environment_id]"
+                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+              >
+                <option value="" selected={is_nil(Map.get(@test, :environment_id))}>
+                  (Global variables only)
+                </option>
+                <%= for env <- @available_environments do %>
+                  <option
+                    value={env.id}
+                    selected={to_string(Map.get(@test, :environment_id)) == to_string(env.id)}
+                  >
+                    {env.name}
+                  </option>
+                <% end %>
+              </select>
+              <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                Select an environment to use its variables. Use
+                <code class="px-1 py-0.5 bg-gray-100 dark:bg-gray-700 rounded text-purple-600 dark:text-purple-400">
+                  {"{{VARIABLE}}"}
+                </code>
+                syntax in URLs, headers, body, conditions, and assertions.
+              </p>
             </div>
 
             <%!-- Basic Fields --%>
@@ -4243,9 +4289,16 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
                   id="test_response_body"
                   name="test[response_text_body]"
                   class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono text-xs h-96 overflow-y-auto resize-y"
-                  placeholder="Response body content"
+                  placeholder="Response body content. Use {{VARIABLE}} for dynamic values."
                   phx-hook="PrettifyJson"
                 ><%= Map.get(@test, :response_text_body, "") %></textarea>
+                <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                  Use
+                  <code class="px-1 py-0.5 bg-gray-100 dark:bg-gray-700 rounded text-purple-600 dark:text-purple-400">
+                    {"{{VARIABLE}}"}
+                  </code>
+                  syntax for dynamic values from your environment.
+                </p>
               </div>
             </div>
 

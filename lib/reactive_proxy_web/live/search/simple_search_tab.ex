@@ -1,0 +1,91 @@
+defmodule ReactiveProxyWeb.Search.SimpleSearchTab do
+  @moduledoc """
+  Simple search filter panel for Search.
+  Handles filter form display, updates, and search triggering.
+  """
+  use ReactiveProxyWeb, :live_component
+  require Logger
+
+  @impl true
+  def mount(socket) do
+    {:ok, assign(socket, :initialized, false)}
+  end
+
+  @impl true
+  def update(assigns, socket) do
+    socket =
+      socket
+      |> assign(:filters, assigns.filters)
+      |> assign(:filter_form, assigns.filter_form)
+      |> assign(:active_filter_count, assigns.active_filter_count)
+      |> assign(:search_filters_collapsed, assigns.search_filters_collapsed)
+      |> assign(:timezone, assigns.timezone)
+      |> assign(:displayed_count, assigns.displayed_count)
+      |> assign(:total_count, assigns.total_count)
+      |> assign(:initialized, true)
+
+    {:ok, socket}
+  end
+
+  @impl true
+  def handle_event("search", _params, socket) do
+    send(self(), :simple_search)
+    {:noreply, socket}
+  end
+
+  @impl true
+  def handle_event("update_filters", %{"filters" => filters}, socket) do
+    # Normalize methods: if it's an empty string from hidden input, convert to empty list
+    normalized_filters =
+      case filters["methods"] do
+        "" -> Map.put(filters, "methods", [])
+        methods when is_binary(methods) -> Map.put(filters, "methods", [])
+        _ -> filters
+      end
+
+    send(self(), {:update_simple_filters, normalized_filters})
+
+    {:noreply,
+     socket
+     |> assign(:filters, normalized_filters)
+     |> assign(:filter_form, to_form(normalized_filters))}
+  end
+
+  @impl true
+  def handle_event("clear_filters", _params, socket) do
+    send(self(), :clear_simple_filters)
+    {:noreply, socket}
+  end
+
+  @impl true
+  def handle_event("toggle_simple_search", _params, socket) do
+    send(self(), :toggle_simple_search)
+    {:noreply, socket}
+  end
+
+  @impl true
+  def handle_event("toggle_search_mode", _params, socket) do
+    send(self(), :toggle_search_mode)
+    {:noreply, socket}
+  end
+
+  @impl true
+  def handle_event("time_range_changed", %{"filters" => filters}, socket) do
+    # When time range changes, clear custom date fields if not custom
+    updated_filters =
+      if filters["time_range"] != "custom" do
+        filters
+        |> Map.put("date_from", "")
+        |> Map.put("date_to", "")
+      else
+        filters
+      end
+
+    send(self(), {:update_simple_filters, updated_filters})
+
+    {:noreply,
+     socket
+     |> assign(:filters, updated_filters)
+     |> assign(:filter_form, to_form(updated_filters))}
+  end
+end

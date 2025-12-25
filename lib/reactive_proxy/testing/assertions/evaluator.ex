@@ -6,6 +6,8 @@ defmodule ReactiveProxy.Testing.Assertions.Evaluator do
   nested groups, and individual assertions. Similar in structure to the
   Advanced Search query evaluator.
 
+  Supports variable substitution in assertion values using `{{VARIABLE}}` syntax.
+
   ## Structure
 
   Assertions are organized in a tree structure with groups and individual assertions:
@@ -38,6 +40,7 @@ defmodule ReactiveProxy.Testing.Assertions.Evaluator do
   require Logger
 
   alias ReactiveProxy.Testing.Assertions
+  alias ReactiveProxy.Testing.VariableSubstitutor
 
   # Map assertion types to their evaluator modules
   @evaluators %{
@@ -55,6 +58,10 @@ defmodule ReactiveProxy.Testing.Assertions.Evaluator do
   - status is `:success` if all assertions pass, `:failure` otherwise
   - results is a detailed map of evaluation results
 
+  ## Options
+
+  - `:variables` - A map of variables for `{{VARIABLE}}` substitution in assertion values
+
   ## Examples
 
       iex> assertions = %{
@@ -66,10 +73,13 @@ defmodule ReactiveProxy.Testing.Assertions.Evaluator do
       iex> evaluate(assertions, %{}, %{response_time_ms: 250})
       {:success, %{total: 1, passed: 1, failed: 0, ...}}
   """
-  def evaluate(assertions_structure, request, response) when is_map(assertions_structure) do
-    start_time = System.monotonic_time(:millisecond)
+  def evaluate(assertions_structure, request, response, opts \\ [])
 
-    result = evaluate_group(assertions_structure, request, response)
+  def evaluate(assertions_structure, request, response, opts) when is_map(assertions_structure) do
+    start_time = System.monotonic_time(:millisecond)
+    variables = Keyword.get(opts, :variables, %{})
+
+    result = evaluate_group(assertions_structure, request, response, variables)
 
     evaluation_duration = System.monotonic_time(:millisecond) - start_time
 
@@ -89,12 +99,12 @@ defmodule ReactiveProxy.Testing.Assertions.Evaluator do
     {status, details}
   end
 
-  def evaluate(nil, _request, _response) do
+  def evaluate(nil, _request, _response, _opts) do
     # No assertions configured
     {:success, %{total: 0, passed: 0, failed: 0, assertions: [], groups: []}}
   end
 
-  def evaluate(assertions, request, response) do
+  def evaluate(assertions, request, response, opts) do
     # Handle case where assertions might be a plain list (legacy format)
     # Wrap in a group structure
     structure = %{
@@ -104,7 +114,7 @@ defmodule ReactiveProxy.Testing.Assertions.Evaluator do
       "groups" => []
     }
 
-    evaluate(structure, request, response)
+    evaluate(structure, request, response, opts)
   end
 
   @doc """
@@ -118,7 +128,7 @@ defmodule ReactiveProxy.Testing.Assertions.Evaluator do
 
   Returns `{:ok, result}` if the group passes, `{:error, result}` if it fails.
   """
-  def evaluate_group(group, request, response) do
+  def evaluate_group(group, request, response, variables \\ %{}) do
     combinator = Map.get(group, "combinator", "and")
     not_flag = Map.get(group, "not", false)
     enabled = Map.get(group, "enabled", true)
@@ -129,13 +139,17 @@ defmodule ReactiveProxy.Testing.Assertions.Evaluator do
       assertion_results =
         group
         |> Map.get("assertions", [])
-        |> Enum.map(fn assertion -> evaluate_single_assertion(assertion, request, response) end)
+        |> Enum.map(fn assertion ->
+          evaluate_single_assertion(assertion, request, response, variables)
+        end)
 
       # Evaluate all nested groups recursively
       group_results =
         group
         |> Map.get("groups", [])
-        |> Enum.map(fn nested_group -> evaluate_group(nested_group, request, response) end)
+        |> Enum.map(fn nested_group ->
+          evaluate_group(nested_group, request, response, variables)
+        end)
 
       # Combine assertion and group results
       all_results = assertion_results ++ group_results
@@ -233,18 +247,21 @@ defmodule ReactiveProxy.Testing.Assertions.Evaluator do
 
   Returns `{:ok, result}` if the assertion passes, `{:error, result}` if it fails.
   """
-  def evaluate_single_assertion(assertion, request, response) do
+  def evaluate_single_assertion(assertion, request, response, variables \\ %{}) do
     type = Map.get(assertion, "type")
     enabled = Map.get(assertion, "enabled", true)
     assertion_id = Map.get(assertion, "id")
     description = Map.get(assertion, "description", "")
+
+    # Substitute variables in assertion values
+    substituted_assertion = substitute_assertion_variables(assertion, variables)
 
     # Skip disabled assertions (treat as passing)
     if enabled do
       evaluator = Map.get(@evaluators, type)
 
       if evaluator do
-        case evaluator.evaluate(assertion, request, response) do
+        case evaluator.evaluate(substituted_assertion, request, response) do
           {:ok, details} ->
             {:ok,
              %{
@@ -356,6 +373,34 @@ defmodule ReactiveProxy.Testing.Assertions.Evaluator do
       module.supported_operators()
     else
       []
+    end
+  end
+
+  # Variable substitution helpers
+
+  defp substitute_assertion_variables(assertion, variables) when map_size(variables) == 0 do
+    assertion
+  end
+
+  defp substitute_assertion_variables(assertion, variables) do
+    assertion
+    |> maybe_substitute_field("value", variables)
+    |> maybe_substitute_field("expected_value", variables)
+    |> maybe_substitute_field("pattern", variables)
+    |> maybe_substitute_field("header_name", variables)
+    |> maybe_substitute_field("contains", variables)
+  end
+
+  defp maybe_substitute_field(assertion, field, variables) do
+    case Map.get(assertion, field) do
+      nil ->
+        assertion
+
+      value when is_binary(value) ->
+        Map.put(assertion, field, VariableSubstitutor.substitute(value, variables))
+
+      _ ->
+        assertion
     end
   end
 end

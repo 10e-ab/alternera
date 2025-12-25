@@ -269,22 +269,4 @@ defmodule ReactiveProxy.Testing.VariableSubstitutor do
       {:error, {:missing_variables, missing}}
     end
   end
-
-  @doc """
-  Gets the active environment ID for a tenant.
-
-  Returns nil if no environment is active.
-  """
-  @spec get_active_environment_id(String.t()) :: String.t() | nil
-  def get_active_environment_id(tenant_id) do
-    require Ash.Query
-
-    case ReactiveProxy.Testing.Environment
-         |> Ash.Query.for_read(:get_active)
-         |> Ash.read_one(tenant: tenant_id, authorize?: false) do
-      {:ok, nil} -> nil
-      {:ok, env} -> env.id
-      {:error, _} -> nil
-    end
-  end
 end

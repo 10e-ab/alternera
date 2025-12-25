@@ -94,6 +94,7 @@ defmodule ReactiveProxy.Testing.Test do
         :timeout_ms,
         :cron_schedule,
         :schedule_enabled,
+        :environment_id,
         :last_executed_at,
         :last_execution_status
       ]
@@ -146,6 +147,7 @@ defmodule ReactiveProxy.Testing.Test do
         :timeout_ms,
         :cron_schedule,
         :schedule_enabled,
+        :environment_id,
         :last_executed_at,
         :last_execution_status
       ]
@@ -724,6 +726,12 @@ defmodule ReactiveProxy.Testing.Test do
       public? true
       default false
       description "Whether scheduled execution is enabled for this test"
+    end
+
+    attribute :environment_id, :uuid do
+      public? true
+
+      description "Environment to use for variable substitution. If nil, only global variables are used."
     end
 
     attribute :last_executed_at, :utc_datetime_usec do
