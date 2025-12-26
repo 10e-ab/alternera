@@ -58,10 +58,10 @@ defmodule ReactiveProxy.Testing.ScenarioExecutor do
     failures = Enum.filter(results, fn {status, _} -> status == :error end)
 
     cond do
-      length(failures) == 0 ->
+      Enum.empty?(failures) ->
         {:ok, Enum.map(successes, fn {:ok, exec} -> exec end)}
 
-      length(successes) == 0 ->
+      Enum.empty?(successes) ->
         # All failed, return first error
         {:error, elem(hd(failures), 1)}
 

@@ -186,16 +186,14 @@ defmodule ReactiveProxy.StreamingBodyCollector do
   end
 
   defp maybe_decompress_chunk(%{z_stream: z} = collector, chunk) do
-    try do
-      decompressed = :zlib.inflate(z, chunk)
-      {IO.iodata_to_binary(decompressed), collector}
-    rescue
-      error ->
-        Logger.warning("[COLLECTOR] Decompression failed: #{inspect(error)}, storing raw data")
-        # Close the zlib stream and disable decompression for remaining chunks
-        cleanup_zlib_stream(z)
-        {chunk, %{collector | z_stream: nil, was_decompressed: false}}
-    end
+    decompressed = :zlib.inflate(z, chunk)
+    {IO.iodata_to_binary(decompressed), collector}
+  rescue
+    error ->
+      Logger.warning("[COLLECTOR] Decompression failed: #{inspect(error)}, storing raw data")
+      # Close the zlib stream and disable decompression for remaining chunks
+      cleanup_zlib_stream(z)
+      {chunk, %{collector | z_stream: nil, was_decompressed: false}}
   end
 
   @doc """
@@ -324,12 +322,10 @@ defmodule ReactiveProxy.StreamingBodyCollector do
   defp cleanup_zlib_stream(nil), do: :ok
 
   defp cleanup_zlib_stream(z) do
-    try do
-      :zlib.inflateEnd(z)
-      :zlib.close(z)
-    rescue
-      _ -> :ok
-    end
+    :zlib.inflateEnd(z)
+    :zlib.close(z)
+  rescue
+    _ -> :ok
   end
 
   # Private functions

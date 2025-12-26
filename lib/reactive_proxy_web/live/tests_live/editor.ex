@@ -6,9 +6,9 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   alias ReactiveProxy.DataMasker
   alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.Testing
+  alias ReactiveProxy.Testing.Environment
   alias ReactiveProxy.Testing.TestMatcher
   alias ReactiveProxy.Testing.Variable
-  alias ReactiveProxy.Testing.Environment
 
   # Helper functions for JSONPath and XPath extraction
 

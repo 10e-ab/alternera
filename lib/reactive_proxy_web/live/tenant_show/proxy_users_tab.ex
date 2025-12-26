@@ -7,7 +7,7 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
   require Logger
   require Ash.Query
 
-  alias ReactiveProxy.Accounts.{ProxyUser, ProxyIpAddress}
+  alias ReactiveProxy.Accounts.{ProxyIpAddress, ProxyUser}
 
   @impl true
   def mount(socket) do

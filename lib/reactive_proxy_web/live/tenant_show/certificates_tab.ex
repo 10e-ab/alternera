@@ -7,7 +7,7 @@ defmodule ReactiveProxyWeb.TenantShow.CertificatesTab do
   require Logger
   require Ash.Query
 
-  alias ReactiveProxy.SSL.{TenantCertificate, CertificateManager, CertificateHelper}
+  alias ReactiveProxy.SSL.{CertificateHelper, CertificateManager, TenantCertificate}
 
   @impl true
   def mount(socket) do

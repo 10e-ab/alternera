@@ -356,8 +356,7 @@ defmodule ReactiveProxyWeb.TenantShow.UsersTab do
   end
 
   defp format_changeset_errors(%Ash.Changeset{errors: errors}) do
-    errors
-    |> Enum.map(fn
+    Enum.map_join(errors, ", ", fn
       %{field: field, message: message} ->
         "#{field}: #{message}"
 
@@ -367,7 +366,6 @@ defmodule ReactiveProxyWeb.TenantShow.UsersTab do
       error ->
         inspect(error)
     end)
-    |> Enum.join(", ")
   end
 
   defp format_changeset_errors(error), do: inspect(error)

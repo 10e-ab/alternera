@@ -455,8 +455,7 @@ defmodule ReactiveProxyWeb.TenantShow.VariablesTab do
   end
 
   defp format_ash_error(%Ash.Error.Invalid{} = error) do
-    error.errors
-    |> Enum.map(fn
+    Enum.map_join(error.errors, ", ", fn
       %{field: field, message: message} when not is_nil(field) ->
         "#{field}: #{message}"
 
@@ -466,7 +465,6 @@ defmodule ReactiveProxyWeb.TenantShow.VariablesTab do
       err ->
         inspect(err)
     end)
-    |> Enum.join(", ")
   end
 
   defp format_ash_error(error) when is_binary(error), do: error
