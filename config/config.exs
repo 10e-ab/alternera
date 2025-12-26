@@ -267,6 +267,12 @@ config :reactive_proxy, ReactiveProxyWeb.Endpoint,
 # at the `config/runtime.exs`.
 config :reactive_proxy, ReactiveProxy.Mailer, adapter: Swoosh.Adapters.Local
 
+# Email sender configuration
+# Override in runtime.exs or environment-specific config
+config :reactive_proxy, :email_sender,
+  name: "Reactive Proxy",
+  address: "noreply@example.com"
+
 # Configure esbuild (the version is required)
 config :esbuild,
   version: "0.25.4",
