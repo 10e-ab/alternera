@@ -59,14 +59,12 @@
     sort_direction={@tenant_sort_direction}
     sort_event="sort_tenants"
     sort_target={@myself}
+    row_navigate={fn tenant -> "/tenants/#{tenant.id}#{@query_string}" end}
   >
     <:col :let={tenant} label="Tenant" field={:name} sortable={true}>
-      <.link
-        navigate={"/tenants/#{tenant.id}#{@query_string}"}
-        class="text-sm font-medium text-gray-900 dark:text-white hover:text-indigo-600 dark:hover:text-indigo-400"
-      >
+      <span class="text-sm font-medium text-gray-900 dark:text-white">
         {tenant.name}
-      </.link>
+      </span>
     </:col>
     <:col :let={tenant} label="Status" class="w-28">
       <.reactive_badge color={if tenant.disabled, do: "red", else: "green"}>

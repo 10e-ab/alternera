@@ -59,25 +59,21 @@
     sort_direction={@user_sort_direction}
     sort_event="sort_users"
     sort_target={@myself}
+    row_navigate={fn user -> "/users/#{user.id}#{@query_string}" end}
   >
     <:col :let={user} label="User" field={:email} sortable={true}>
-      <.link
-        navigate={"/users/#{user.id}#{@query_string}"}
-        class="block hover:text-indigo-600 dark:hover:text-indigo-400"
+      <div
+        class="text-sm font-medium text-gray-900 dark:text-white truncate"
+        title={user.email}
       >
-        <div
-          class="text-sm font-medium text-gray-900 dark:text-white truncate"
-          title={user.email}
-        >
-          {user.email}
-        </div>
-        <div
-          class="text-sm text-gray-500 dark:text-gray-400 truncate"
-          title={user.name || "No name"}
-        >
-          {user.name || "No name"}
-        </div>
-      </.link>
+        {user.email}
+      </div>
+      <div
+        class="text-sm text-gray-500 dark:text-gray-400 truncate"
+        title={user.name || "No name"}
+      >
+        {user.name || "No name"}
+      </div>
     </:col>
     <:col :let={user} label="Status" class="w-36">
       <div class="flex items-center gap-2 flex-wrap">

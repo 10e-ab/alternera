@@ -514,10 +514,27 @@ defmodule ReactiveProxyWeb.CoreComponents do
   attr :on_cancel_target, :any, default: nil, doc: "phx-target for cancel event (e.g., @myself)"
   attr :show, :boolean, default: true, doc: "whether to show the modal"
 
+  attr :size, :string,
+    default: "md",
+    doc: "modal size: sm, md, lg, xl, 2xl, full"
+
   slot :body, required: true, doc: "modal body content"
   slot :actions, doc: "modal action buttons (footer)"
 
   def reactive_modal(assigns) do
+    size_class =
+      case assigns.size do
+        "sm" -> "sm:max-w-sm"
+        "md" -> "sm:max-w-lg"
+        "lg" -> "sm:max-w-xl"
+        "xl" -> "sm:max-w-2xl"
+        "2xl" -> "sm:max-w-4xl"
+        "full" -> "sm:max-w-[98%] max-w-[2000px]"
+        _ -> "sm:max-w-lg"
+      end
+
+    assigns = assign(assigns, :size_class, size_class)
+
     ~H"""
     <div
       :if={@show}
@@ -526,6 +543,9 @@ defmodule ReactiveProxyWeb.CoreComponents do
       aria-labelledby={"#{@id}-title"}
       role="dialog"
       aria-modal="true"
+      phx-window-keydown={@on_cancel}
+      phx-key="escape"
+      phx-target={@on_cancel_target}
     >
       <%!-- Background backdrop --%>
       <div
@@ -538,17 +558,21 @@ defmodule ReactiveProxyWeb.CoreComponents do
       <div class="fixed inset-0 z-10 overflow-y-auto">
         <div class="flex min-h-full items-end justify-center p-4 text-center sm:items-center sm:p-0">
           <%!-- Modal panel --%>
-          <div class="relative transform overflow-hidden rounded-lg bg-white dark:bg-gray-800 text-left shadow-xl transition-all sm:my-8 sm:w-full sm:max-w-lg">
+          <div class={[
+            "relative transform overflow-hidden rounded-lg bg-white dark:bg-gray-800 text-left shadow-xl transition-all sm:my-8 sm:w-full",
+            @size_class
+          ]}>
             <div class="bg-white dark:bg-gray-800 px-4 pb-4 pt-5 sm:p-6 sm:pb-4">
               <div class="sm:flex sm:items-start">
                 <div class="mt-3 w-full text-center sm:mt-0 sm:text-left">
                   <h3
+                    :if={@title != ""}
                     class="text-lg font-medium leading-6 text-gray-900 dark:text-gray-100"
                     id={"#{@id}-title"}
                   >
                     {@title}
                   </h3>
-                  <div class="mt-4">
+                  <div class={[@title != "" && "mt-4"]}>
                     {render_slot(@body)}
                   </div>
                 </div>
@@ -721,6 +745,10 @@ defmodule ReactiveProxyWeb.CoreComponents do
 
   attr :sort_target, :any, default: nil, doc: "phx-target for sort event (e.g., @myself)"
 
+  attr :row_navigate, :any,
+    default: nil,
+    doc: "function that takes a row and returns a navigate URL, making the entire row clickable"
+
   slot :col, required: true do
     attr :label, :string, required: true
     attr :class, :string, doc: "additional CSS classes for the column (th and td)"
@@ -783,24 +811,44 @@ defmodule ReactiveProxyWeb.CoreComponents do
                   {@empty_message}
                 </div>
               <% else %>
-                <div
-                  :for={row <- @rows}
-                  class="flex items-center w-full hover:bg-gray-50 dark:hover:bg-gray-700/50"
-                >
-                  <div
-                    :for={col <- @col}
-                    class={[
-                      "px-6 py-4 text-sm text-gray-900 dark:text-gray-100",
-                      simple_table_col_class(col[:class])
-                    ]}
+                <%= for row <- @rows do %>
+                <%= if @row_navigate do %>
+                  <.link
+                    navigate={@row_navigate.(row)}
+                    class="flex items-center w-full hover:bg-gray-50 dark:hover:bg-gray-700/50 cursor-pointer"
                   >
-                    <%= if col[:type] == "datetime" && col[:field] do %>
-                      {format_table_datetime(Map.get(row, col[:field]), @timezone)}
-                    <% else %>
-                      {render_slot(col, row)}
-                    <% end %>
+                    <div
+                      :for={col <- @col}
+                      class={[
+                        "px-6 py-4 text-sm text-gray-900 dark:text-gray-100",
+                        simple_table_col_class(col[:class])
+                      ]}
+                    >
+                      <%= if col[:type] == "datetime" && col[:field] do %>
+                        {format_table_datetime(Map.get(row, col[:field]), @timezone)}
+                      <% else %>
+                        {render_slot(col, row)}
+                      <% end %>
+                    </div>
+                  </.link>
+                <% else %>
+                  <div class="flex items-center w-full hover:bg-gray-50 dark:hover:bg-gray-700/50">
+                    <div
+                      :for={col <- @col}
+                      class={[
+                        "px-6 py-4 text-sm text-gray-900 dark:text-gray-100",
+                        simple_table_col_class(col[:class])
+                      ]}
+                    >
+                      <%= if col[:type] == "datetime" && col[:field] do %>
+                        {format_table_datetime(Map.get(row, col[:field]), @timezone)}
+                      <% else %>
+                        {render_slot(col, row)}
+                      <% end %>
+                    </div>
                   </div>
-                </div>
+                <% end %>
+              <% end %>
               <% end %>
             </div>
           </div>
