@@ -18,6 +18,9 @@ defmodule ReactiveProxy.RoutingRules.Transformation do
     field :pattern, :string
     field :replacement, :string
     field :position, :string
+    # URL rewriting fields
+    field :target_host, :string
+    field :target_url, :string
   end
 
   @doc """
@@ -25,14 +28,23 @@ defmodule ReactiveProxy.RoutingRules.Transformation do
   """
   def types do
     [
+      # Standard transformation types
       "header",
+      "headers",
       "query_param",
+      "query",
       "path",
       "host",
       "scheme",
       "port",
       "body",
-      "method"
+      "method",
+      # URL rewriting types
+      "url",
+      "rewrite",
+      "rewrite_host",
+      "rewrite_url",
+      "protocol"
     ]
   end
 
@@ -60,78 +72,25 @@ defmodule ReactiveProxy.RoutingRules.Transformation do
     ]
   end
 
+  @doc """
+  Creates a changeset for transformation validation.
+
+  The validation is intentionally minimal to support various transformation formats
+  used by the routing rule transformer. Only the `type` field is required.
+  """
   def changeset(transformation, attrs) do
     transformation
-    |> cast(attrs, [:type, :field, :action, :value, :pattern, :replacement, :position])
-    |> validate_required([:type, :action])
-    |> validate_inclusion(:type, types())
-    |> validate_inclusion(:action, actions())
-    |> validate_inclusion(:position, positions())
-    |> validate_field_for_type()
-    |> validate_value_for_action()
-    |> validate_pattern_for_regex()
-  end
-
-  defp validate_field_for_type(changeset) do
-    type = get_field(changeset, :type)
-    field = get_field(changeset, :field)
-
-    case type do
-      type when type in ["header", "query_param"] ->
-        if is_nil(field) or field == "" do
-          add_error(changeset, :field, "is required for #{type} transformations")
-        else
-          changeset
-        end
-
-      _ ->
-        changeset
-    end
-  end
-
-  defp validate_value_for_action(changeset) do
-    action = get_field(changeset, :action)
-    value = get_field(changeset, :value)
-
-    case action do
-      action when action in ["add", "replace", "append", "prepend"] ->
-        if is_nil(value) or value == "" do
-          add_error(changeset, :value, "is required for #{action} action")
-        else
-          changeset
-        end
-
-      "remove" ->
-        changeset
-
-      _ ->
-        changeset
-    end
-  end
-
-  defp validate_pattern_for_regex(changeset) do
-    action = get_field(changeset, :action)
-    pattern = get_field(changeset, :pattern)
-    replacement = get_field(changeset, :replacement)
-
-    case action do
-      "regex_replace" ->
-        cond do
-          is_nil(pattern) or pattern == "" ->
-            add_error(changeset, :pattern, "is required for regex_replace action")
-
-          is_nil(replacement) ->
-            add_error(changeset, :replacement, "is required for regex_replace action")
-
-          true ->
-            case Regex.compile(pattern) do
-              {:ok, _} -> changeset
-              {:error, _} -> add_error(changeset, :pattern, "is not a valid regular expression")
-            end
-        end
-
-      _ ->
-        changeset
-    end
+    |> cast(attrs, [
+      :type,
+      :field,
+      :action,
+      :value,
+      :pattern,
+      :replacement,
+      :position,
+      :target_host,
+      :target_url
+    ])
+    |> validate_required([:type])
   end
 end

@@ -74,9 +74,9 @@ defmodule ReactiveProxy.RoutingRules.RoutingRule do
       # Clear routing rule cache after creation
       change {ReactiveProxy.RoutingRules.Changes.ClearCacheAfterChange, []}
 
-      # TODO: Re-enable custom validations after fixing atomic compatibility
-      # change {__MODULE__.ValidateConditions, []}
-      # change {__MODULE__.ValidateTransformations, []}
+      # Validate conditions and transformations format
+      change {__MODULE__.ValidateConditions, []}
+      change {__MODULE__.ValidateTransformations, []}
     end
 
     update :update_internal do
@@ -99,9 +99,9 @@ defmodule ReactiveProxy.RoutingRules.RoutingRule do
       # Clear routing rule cache after update
       change {ReactiveProxy.RoutingRules.Changes.ClearCacheAfterChange, []}
 
-      # TODO: Re-enable custom validations after fixing atomic compatibility
-      # change {__MODULE__.ValidateConditions, []}
-      # change {__MODULE__.ValidateTransformations, []}
+      # Validate conditions and transformations format
+      change {__MODULE__.ValidateConditions, []}
+      change {__MODULE__.ValidateTransformations, []}
     end
 
     destroy :destroy_internal do

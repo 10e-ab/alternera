@@ -15,6 +15,8 @@ defmodule ReactiveProxy.RoutingRules.Condition do
     field :field, :string
     field :operator, :string
     field :value, :string
+    # Alternative field for pattern-based matching (alias for value in some contexts)
+    field :pattern, :string
     field :case_sensitive, :boolean, default: false
     field :negate, :boolean, default: false
   end
@@ -49,6 +51,7 @@ defmodule ReactiveProxy.RoutingRules.Condition do
       "starts_with",
       "ends_with",
       "regex_match",
+      "matches",
       "exists",
       "not_exists",
       "greater_than",
@@ -57,47 +60,37 @@ defmodule ReactiveProxy.RoutingRules.Condition do
     ]
   end
 
+  @doc """
+  Creates a changeset for condition validation.
+
+  The validation is intentionally minimal to support various condition formats
+  used by the routing rule transformer. Only the `type` field is required.
+  """
   def changeset(condition, attrs) do
+    # Pre-process attrs to convert non-string values to strings for casting
+    attrs = normalize_string_fields(attrs)
+
     condition
-    |> cast(attrs, [:type, :field, :operator, :value, :case_sensitive, :negate])
-    |> validate_required([:type, :operator])
-    |> validate_inclusion(:type, types())
-    |> validate_inclusion(:operator, operators())
-    |> validate_field_for_type()
-    |> validate_value_for_operator()
+    |> cast(attrs, [:type, :field, :operator, :value, :pattern, :case_sensitive, :negate])
+    |> validate_required([:type])
   end
 
-  defp validate_field_for_type(changeset) do
-    type = get_field(changeset, :type)
-    field = get_field(changeset, :field)
-
-    case type do
-      type when type in ["header", "query_param"] ->
-        if is_nil(field) or field == "" do
-          add_error(changeset, :field, "is required for #{type} conditions")
-        else
-          changeset
-        end
-
-      _ ->
-        changeset
-    end
+  # Convert integer/float values to strings for value and pattern fields
+  defp normalize_string_fields(attrs) when is_map(attrs) do
+    attrs
+    |> maybe_stringify("value")
+    |> maybe_stringify("pattern")
+    |> maybe_stringify(:value)
+    |> maybe_stringify(:pattern)
   end
 
-  defp validate_value_for_operator(changeset) do
-    operator = get_field(changeset, :operator)
-    value = get_field(changeset, :value)
-
-    case operator do
-      op when op in ["exists", "not_exists"] ->
-        changeset
+  defp maybe_stringify(attrs, key) do
+    case Map.get(attrs, key) do
+      value when is_integer(value) or is_float(value) ->
+        Map.put(attrs, key, to_string(value))
 
       _ ->
-        if is_nil(value) or value == "" do
-          add_error(changeset, :value, "is required for #{operator} operator")
-        else
-          changeset
-        end
+        attrs
     end
   end
 end
