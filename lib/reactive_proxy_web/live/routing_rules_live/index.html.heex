@@ -1,0 +1,213 @@
+<div id="routing-rules-live" phx-hook="Download">
+  <Layouts.app
+    flash={@flash}
+    current_scope={@current_scope}
+    current_user={assigns[:current_user]}
+    current_uri={@current_uri}
+  >
+    <div :if={@tenant_id == nil} class="text-center py-12">
+      <.icon name="hero-exclamation-triangle" class="mx-auto h-12 w-12 text-yellow-400" />
+      <h3 class="mt-2 text-sm font-medium text-gray-900">No Tenant Selected</h3>
+      <p class="mt-1 text-sm text-gray-500">
+        Please select a tenant from the dropdown in the navigation bar to manage routing rules.
+      </p>
+    </div>
+
+    <div :if={@tenant_id != nil}>
+      <div class="mb-4">
+        <h1 class="text-2xl font-bold text-gray-900 dark:text-white">Routing Rules</h1>
+        <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">
+          Configure request routing and transformation rules
+        </p>
+      </div>
+
+      <.compilation_status_bar
+        :if={has_compile_permission?(@current_user, @tenant_id)}
+        tenant_id={@tenant_id}
+        current_user={@current_user}
+        compiling={@compiling}
+        enabled_rules_count={@enabled_rules_count}
+        selected_version={@selected_version}
+        active_version={@active_version}
+        available_versions={@available_versions}
+        compilation_status={@compilation_status}
+        all_rules={@all_rules}
+      />
+
+      <.compilation_progress :if={@compiling} />
+
+      <.filter_panel
+        filter_form={@filter_form}
+        filters={@filters}
+        active_filter_count={@active_filter_count}
+        displayed_count={@displayed_count}
+        total_count={@total_count}
+      />
+
+      <.reactive_simple_table
+        id="rules-table"
+        rows={@rules}
+        empty_message="No routing rules found. Create a new rule to get started."
+        sort_field={@sort_field}
+        sort_direction={@sort_direction}
+        sort_event="sort"
+      >
+        <:col :let={rule} label="Name / Description" field={:name} sortable={true}>
+          <div class="text-sm font-medium text-gray-900 dark:text-white truncate">
+            {rule.name}
+          </div>
+          <div
+            :if={rule.description}
+            class="text-xs text-gray-500 dark:text-gray-400 mt-1 truncate"
+          >
+            {rule.description}
+          </div>
+          <.rule_metadata_badges :if={rule.metadata && map_size(rule.metadata) > 0} rule={rule} />
+        </:col>
+        <:col
+          :let={rule}
+          label="Pattern"
+          field={:host_pattern}
+          sortable={true}
+          class="hidden lg:block"
+        >
+          <code class="text-xs bg-gray-100 dark:bg-gray-700 px-2 py-1 rounded truncate block">
+            {rule.host_pattern}
+          </code>
+        </:col>
+        <:col
+          :let={rule}
+          label="Priority"
+          field={:priority}
+          sortable={true}
+          class="hidden sm:block w-24"
+        >
+          <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-200">
+            {rule.priority}
+          </span>
+        </:col>
+        <:col
+          :let={rule}
+          label="Status"
+          field={:enabled}
+          sortable={true}
+          class="hidden sm:block w-24"
+        >
+          <.link
+            phx-click="toggle_enabled"
+            phx-value-rule_id={rule.id}
+            class={[
+              "inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium cursor-pointer transition-colors select-none",
+              if(rule.enabled,
+                do:
+                  "bg-green-100 text-green-800 hover:bg-green-200 dark:bg-green-900 dark:text-green-200 dark:hover:bg-green-800",
+                else:
+                  "bg-gray-100 text-gray-800 hover:bg-gray-200 dark:bg-gray-700 dark:text-gray-200 dark:hover:bg-gray-600"
+              )
+            ]}
+          >
+            {if rule.enabled, do: "Enabled", else: "Disabled"}
+          </.link>
+        </:col>
+        <:col
+          :let={rule}
+          label="Continue"
+          field={:continue}
+          sortable={true}
+          class="hidden md:block w-28"
+        >
+          <%= if Map.get(rule, :continue, false) do %>
+            <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200">
+              <.icon name="hero-arrow-right" class="h-3 w-3 mr-1" /> Continue
+            </span>
+          <% else %>
+            <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-400">
+              <.icon name="hero-stop" class="h-3 w-3 mr-1" /> Terminal
+            </span>
+          <% end %>
+        </:col>
+        <:col :let={rule} label="Actions" class="w-28 text-right">
+          <div class="flex items-center justify-end space-x-2">
+            <button
+              phx-click="test_rule"
+              phx-value-id={rule.id}
+              class="text-indigo-600 hover:text-indigo-900 dark:text-indigo-400 dark:hover:text-indigo-300 p-1 rounded hover:bg-indigo-50 dark:hover:bg-indigo-900/20"
+              title="Test Rule"
+            >
+              <.icon name="hero-beaker" class="h-4 w-4" />
+            </button>
+            <.link
+              patch={~p"/routing-rules/#{rule}/edit"}
+              class="text-indigo-600 hover:text-indigo-900 dark:text-indigo-400 dark:hover:text-indigo-300"
+            >
+              <.icon name="hero-pencil" class="h-4 w-4" />
+            </.link>
+            <button
+              phx-click="delete"
+              phx-value-id={rule.id}
+              data-confirm="Are you sure you want to delete this rule?"
+              class="text-red-600 hover:text-red-900 dark:text-red-400 dark:hover:text-red-300"
+            >
+              <.icon name="hero-trash" class="h-4 w-4" />
+            </button>
+          </div>
+        </:col>
+      </.reactive_simple_table>
+
+      <.reactive_pagination
+        :if={@displayed_count > 0}
+        current_page={@current_page}
+        total_pages={@total_pages}
+        total_count={@total_count}
+        per_page={@per_page}
+        prev_event="prev_page"
+        next_event="next_page"
+        goto_event="goto_page"
+      />
+
+      <.reactive_modal
+        id="rule-editor-modal"
+        show={@show_editor}
+        title={if @selected_rule && @selected_rule.id, do: "Edit Rule", else: "New Rule"}
+        on_cancel="close_editor"
+        size="2xl"
+      >
+        <:body>
+          <%= if @show_editor do %>
+            <.live_component
+              module={ReactiveProxyWeb.RoutingRulesLive.Editor}
+              id={@selected_rule.id || :new}
+              rule={@selected_rule}
+              tenant_id={@tenant_id}
+              current_user={@current_user}
+            />
+          <% end %>
+        </:body>
+      </.reactive_modal>
+
+      <.reactive_modal
+        id="rule-test-modal"
+        show={@show_test}
+        title="Test Rule"
+        on_cancel="close_test"
+        size="lg"
+      >
+        <:body>
+          <%= if @show_test do %>
+            <.live_component
+              module={ReactiveProxyWeb.RoutingRulesLive.Test}
+              id={"test-#{@selected_rule.id}"}
+              rule={@selected_rule}
+              tenant_id={@tenant_id}
+            />
+          <% end %>
+        </:body>
+      </.reactive_modal>
+    </div>
+
+    <.compile_options_modal
+      show_compile_modal={@show_compile_modal}
+      compile_options={@compile_options}
+    />
+  </Layouts.app>
+</div>

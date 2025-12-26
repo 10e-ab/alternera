@@ -1135,745 +1135,533 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
   defp parse_sort_direction("desc"), do: :desc
   defp parse_sort_direction(_), do: :asc
 
-  @impl true
-  def render(assigns) do
-    ~H"""
-    <div id="routing-rules-live" phx-hook="Download">
-      <Layouts.app
-        flash={@flash}
-        current_scope={@current_scope}
-        current_user={assigns[:current_user]}
-        current_uri={@current_uri}
-      >
-        <div :if={@tenant_id == nil} class="text-center py-12">
-          <.icon name="hero-exclamation-triangle" class="mx-auto h-12 w-12 text-yellow-400" />
-          <h3 class="mt-2 text-sm font-medium text-gray-900">No Tenant Selected</h3>
-          <p class="mt-1 text-sm text-gray-500">
-            Please select a tenant from the dropdown in the navigation bar to manage routing rules.
-          </p>
-        </div>
+  # Function Components - template extracted to index.html.heex
 
-        <div :if={@tenant_id != nil}>
-          <div class="mb-4">
-            <h1 class="text-2xl font-bold text-gray-900 dark:text-white">Routing Rules</h1>
-            <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">
-              Configure request routing and transformation rules
+  attr :tenant_id, :string, required: true
+  attr :current_user, :map, required: true
+  attr :compiling, :boolean, required: true
+  attr :enabled_rules_count, :integer, required: true
+  attr :selected_version, :integer, default: nil
+  attr :active_version, :integer, default: nil
+  attr :available_versions, :list, default: []
+  attr :compilation_status, :map, default: nil
+  attr :all_rules, :list, default: []
+
+  def compilation_status_bar(assigns) do
+    ~H"""
+    <div class="bg-white dark:bg-gray-800 rounded-lg shadow mb-4">
+      <div class="p-4">
+        <div class="flex flex-wrap items-center gap-3">
+          <button
+            id="compile-rules-button"
+            phx-click="show_compile_modal"
+            disabled={@compiling || @enabled_rules_count == 0}
+            class={[
+              "inline-flex items-center px-4 py-2 text-sm font-medium rounded-md shadow-sm",
+              if(@compiling || @enabled_rules_count == 0,
+                do: "bg-gray-300 text-gray-500 cursor-not-allowed",
+                else: "bg-green-600 text-white hover:bg-green-700"
+              )
+            ]}
+          >
+            <%= if @compiling do %>
+              <svg
+                class="animate-spin -ml-1 mr-2 h-4 w-4 text-white"
+                xmlns="http://www.w3.org/2000/svg"
+                fill="none"
+                viewBox="0 0 24 24"
+              >
+                <circle
+                  class="opacity-25"
+                  cx="12"
+                  cy="12"
+                  r="10"
+                  stroke="currentColor"
+                  stroke-width="4"
+                />
+                <path
+                  class="opacity-75"
+                  fill="currentColor"
+                  d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
+                />
+              </svg>
+              Compiling...
+            <% else %>
+              <.icon name="hero-cpu-chip" class="h-4 w-4 mr-2" /> Compile Rules
+            <% end %>
+          </button>
+
+          <form phx-change="select_version" id="version-selector-form" class="flex items-center gap-2">
+            <select
+              name="version"
+              id="version-select"
+              disabled={@compiling}
+              class="block w-48 px-3 py-2 text-sm border border-gray-300 dark:border-gray-600 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500 dark:bg-gray-700 dark:text-white"
+            >
+              <option value="" selected={@selected_version == nil}>None (Use Interpreted)</option>
+              <%= for version <- @available_versions do %>
+                <% version_name = get_version_name(@tenant_id, version) %>
+                <option value={to_string(version)} selected={@selected_version == version}>
+                  Version {version}{if version_name, do: " - #{version_name}"}{if @active_version ==
+                                                                                    version,
+                                                                                  do: " ✓"}
+                </option>
+              <% end %>
+            </select>
+            <%= if @selected_version != @active_version do %>
+              <button
+                type="button"
+                phx-click="set_active_version"
+                phx-value-version={if @selected_version, do: to_string(@selected_version), else: ""}
+                class="inline-flex items-center px-3 py-2 border border-green-300 dark:border-green-600 text-sm leading-4 font-medium rounded-md text-green-700 dark:text-green-300 bg-white dark:bg-gray-700 hover:bg-green-50 dark:hover:bg-green-900/20 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-green-500"
+                title={
+                  if @selected_version,
+                    do: "Activate Version #{@selected_version}",
+                    else: "Switch to Interpreted Mode"
+                }
+              >
+                <.icon name="hero-check" class="h-4 w-4 mr-1" /> Activate
+              </button>
+            <% end %>
+            <%= if @selected_version do %>
+              <button
+                type="button"
+                phx-click="delete_version"
+                phx-value-version={@selected_version}
+                data-confirm={"Are you sure you want to delete Version #{@selected_version}? This cannot be undone."}
+                class="inline-flex items-center p-2 border border-red-300 dark:border-red-600 text-sm leading-4 font-medium rounded-md text-red-700 dark:text-red-300 bg-white dark:bg-gray-700 hover:bg-red-50 dark:hover:bg-red-900/20 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-red-500"
+                title={"Delete Version #{@selected_version}"}
+              >
+                <.icon name="hero-trash" class="h-4 w-4" />
+              </button>
+            <% end %>
+          </form>
+
+          <%= if @selected_version do %>
+            <button
+              phx-click="download_source"
+              phx-value-version={@selected_version}
+              class="inline-flex items-center px-3 py-2 border border-gray-300 dark:border-gray-600 text-sm leading-4 font-medium rounded-md text-gray-700 dark:text-gray-300 bg-white dark:bg-gray-700 hover:bg-gray-50 dark:hover:bg-gray-600 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500"
+              title={"Download source code for Version #{@selected_version}"}
+            >
+              <.icon name="hero-arrow-down-tray" class="h-4 w-4" />
+              <span class="ml-1">Source</span>
+            </button>
+          <% end %>
+
+          <.version_status_badges
+            compiling={@compiling}
+            selected_version={@selected_version}
+            active_version={@active_version}
+            tenant_id={@tenant_id}
+            compilation_status={@compilation_status}
+            all_rules={@all_rules}
+          />
+
+          <%= if @compilation_status && @compilation_status.compiled_at do %>
+            <div class="text-xs text-gray-500 dark:text-gray-400 whitespace-nowrap">
+              Last compiled: {format_datetime(@compilation_status.compiled_at)}
+            </div>
+          <% end %>
+        </div>
+      </div>
+    </div>
+    """
+  end
+
+  attr :compiling, :boolean, required: true
+  attr :selected_version, :integer, default: nil
+  attr :active_version, :integer, default: nil
+  attr :tenant_id, :string, required: true
+  attr :compilation_status, :map, default: nil
+  attr :all_rules, :list, default: []
+
+  def version_status_badges(assigns) do
+    ~H"""
+    <div class="flex flex-wrap items-center gap-2">
+      <%= cond do %>
+        <% @compiling -> %>
+          <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200">
+            <svg class="animate-pulse -ml-0.5 mr-1 h-2 w-2" fill="currentColor" viewBox="0 0 8 8">
+              <circle cx="4" cy="4" r="3" />
+            </svg>
+            Compiling
+          </span>
+        <% @selected_version -> %>
+          <% selected_options = get_version_compiler_options(@tenant_id, @selected_version) %>
+          <% record_execution =
+            Map.get(selected_options, :record_execution) ||
+              Map.get(selected_options, "record_execution", false) %>
+          <% record_exchanges =
+            Map.get(selected_options, :record_exchanges) ||
+              Map.get(selected_options, "record_exchanges", false) %>
+          <% debug_mode =
+            Map.get(selected_options, :debug_mode) || Map.get(selected_options, "debug_mode", false) %>
+          <%= if @selected_version == @active_version do %>
+            <span
+              class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-700 dark:bg-green-900 dark:text-green-300"
+              title="This version is currently active"
+            >
+              <.icon name="hero-check-circle" class="h-3 w-3 mr-1" /> Active
+            </span>
+          <% end %>
+          <%= if record_execution do %>
+            <span
+              class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-blue-100 text-blue-700 dark:bg-blue-900 dark:text-blue-300"
+              title="Recording rule execution metrics"
+            >
+              <.icon name="hero-chart-bar" class="h-3 w-3 mr-1" /> Metrics
+            </span>
+          <% end %>
+          <%= if record_exchanges do %>
+            <span
+              class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-purple-100 text-purple-700 dark:bg-purple-900 dark:text-purple-300"
+              title="Recording HTTP exchanges"
+            >
+              <.icon name="hero-arrows-right-left" class="h-3 w-3 mr-1" /> Recording
+            </span>
+          <% end %>
+          <%= if debug_mode do %>
+            <span
+              class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-yellow-100 text-yellow-700 dark:bg-yellow-900 dark:text-yellow-300"
+              title="Debug mode enabled"
+            >
+              <.icon name="hero-bug-ant" class="h-3 w-3 mr-1" /> Debug
+            </span>
+          <% end %>
+          <%= if !record_execution && !record_exchanges do %>
+            <span
+              class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-300"
+              title="No recording enabled"
+            >
+              <.icon name="hero-x-circle" class="h-3 w-3 mr-1" /> No Recording
+            </span>
+          <% end %>
+        <% @compilation_status && @compilation_status.status == "failed" -> %>
+          <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200">
+            <svg class="-ml-0.5 mr-1 h-2 w-2" fill="currentColor" viewBox="0 0 8 8">
+              <circle cx="4" cy="4" r="3" />
+            </svg>
+            Last compile failed
+          </span>
+        <% true -> %>
+          <%= if @compilation_status && @compilation_status.compiled_at && rules_changed_after_compilation?(@all_rules, @compilation_status.compiled_at) do %>
+            <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-orange-100 text-orange-800 dark:bg-orange-900 dark:text-orange-200">
+              <.icon name="hero-exclamation-circle" class="h-3 w-3 mr-1" /> Rules changed
+            </span>
+          <% end %>
+      <% end %>
+    </div>
+    """
+  end
+
+  def compilation_progress(assigns) do
+    ~H"""
+    <div
+      class="bg-blue-50 dark:bg-blue-900/20 rounded-lg shadow mb-4 compilation-status"
+      data-compilation-status="compiling"
+    >
+      <div class="p-4">
+        <div class="flex items-center">
+          <div class="flex-shrink-0">
+            <svg
+              class="animate-spin h-5 w-5 text-blue-600 dark:text-blue-400"
+              xmlns="http://www.w3.org/2000/svg"
+              fill="none"
+              viewBox="0 0 24 24"
+            >
+              <circle
+                class="opacity-25"
+                cx="12"
+                cy="12"
+                r="10"
+                stroke="currentColor"
+                stroke-width="4"
+              />
+              <path
+                class="opacity-75"
+                fill="currentColor"
+                d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
+              />
+            </svg>
+          </div>
+          <div class="ml-3">
+            <h3 class="text-sm font-medium text-blue-800 dark:text-blue-200">
+              Compilation in progress...
+            </h3>
+            <div class="mt-2 text-sm text-blue-700 dark:text-blue-300">
+              <p>Compiling routing rules for optimal performance</p>
+            </div>
+          </div>
+        </div>
+        <div class="mt-4">
+          <div class="bg-blue-200 dark:bg-blue-700 rounded-full h-2 overflow-hidden progress-bar">
+            <div
+              class="bg-blue-600 dark:bg-blue-400 h-2 rounded-full animate-pulse"
+              style="width: 100%"
+            />
+          </div>
+        </div>
+      </div>
+    </div>
+    """
+  end
+
+  attr :filter_form, :any, required: true
+  attr :filters, :map, required: true
+  attr :active_filter_count, :integer, required: true
+  attr :displayed_count, :integer, required: true
+  attr :total_count, :integer, required: true
+
+  def filter_panel(assigns) do
+    ~H"""
+    <div class="mb-4 bg-white dark:bg-gray-800 shadow-sm rounded-lg p-4">
+      <.form for={@filter_form} phx-change="update_filters" id="rules-filter-form">
+        <div class="flex flex-wrap items-end gap-4">
+          <div class="flex-1 min-w-[150px]">
+            <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+              Search by name/description
+            </label>
+            <input
+              type="text"
+              name="filters[name]"
+              value={@filters["name"] || ""}
+              placeholder="Search by name/description..."
+              phx-debounce="300"
+              class="w-full h-[38px] px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+            />
+          </div>
+          <div class="flex-1 min-w-[150px]">
+            <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+              Search by pattern
+            </label>
+            <input
+              type="text"
+              name="filters[pattern]"
+              value={@filters["pattern"] || ""}
+              placeholder="Search by pattern..."
+              phx-debounce="300"
+              class="w-full h-[38px] px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+            />
+          </div>
+          <div class="w-[120px]">
+            <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+              Status
+            </label>
+            <select
+              name="filters[enabled]"
+              class="w-full h-[38px] px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+            >
+              <option value="all" selected={@filters["enabled"] == "all"}>All</option>
+              <option value="enabled" selected={@filters["enabled"] == "enabled"}>Enabled</option>
+              <option value="disabled" selected={@filters["enabled"] == "disabled"}>Disabled</option>
+            </select>
+          </div>
+          <div class="w-[120px]">
+            <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+              Continue
+            </label>
+            <select
+              name="filters[continue]"
+              class="w-full h-[38px] px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+            >
+              <option value="all" selected={@filters["continue"] == "all"}>All</option>
+              <option value="yes" selected={@filters["continue"] == "yes"}>Yes</option>
+              <option value="no" selected={@filters["continue"] == "no"}>No</option>
+            </select>
+          </div>
+          <div class="flex items-center gap-2">
+            <button
+              type="button"
+              phx-click="clear_filters"
+              disabled={@active_filter_count == 0}
+              class={[
+                "h-[38px] px-4 text-sm rounded-md focus:outline-none focus:ring-2 focus:ring-gray-500 flex items-center",
+                if(@active_filter_count > 0,
+                  do: "bg-gray-600 text-white hover:bg-gray-700",
+                  else:
+                    "bg-gray-300 dark:bg-gray-700 text-gray-500 dark:text-gray-400 cursor-not-allowed"
+                )
+              ]}
+            >
+              <.icon name="hero-x-mark" class="w-4 h-4" />
+              <span class="hidden sm:inline ml-1">Clear</span>
+            </button>
+            <.link
+              patch={~p"/routing-rules/new"}
+              class="h-[38px] px-4 inline-flex items-center bg-blue-600 text-white text-sm rounded-md hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
+            >
+              <.icon name="hero-plus" class="w-4 h-4 mr-1" /> New Rule
+            </.link>
+          </div>
+        </div>
+        <div class="mt-4 flex justify-between items-center">
+          <div class="text-sm text-gray-600 dark:text-gray-400">
+            Showing {@displayed_count} of {@total_count} rules
+          </div>
+        </div>
+      </.form>
+    </div>
+    """
+  end
+
+  attr :rule, :map, required: true
+
+  def rule_metadata_badges(assigns) do
+    ~H"""
+    <div class="flex flex-wrap gap-1 mt-2">
+      <%= if @rule.metadata["retry_policy"] do %>
+        <span
+          class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-orange-100 text-orange-700 dark:bg-orange-900 dark:text-orange-300"
+          title={"Retry: #{@rule.metadata["retry_policy"]}"}
+        >
+          <.icon name="hero-arrow-path" class="h-3 w-3 mr-1" /> {@rule.metadata["retry_policy"]}
+        </span>
+      <% end %>
+      <%= if @rule.metadata["timeout_ms"] do %>
+        <span
+          class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-blue-100 text-blue-700 dark:bg-blue-900 dark:text-blue-300"
+          title={"Timeout: #{@rule.metadata["timeout_ms"]}ms"}
+        >
+          <.icon name="hero-clock" class="h-3 w-3 mr-1" /> {@rule.metadata["timeout_ms"]}ms
+        </span>
+      <% end %>
+      <%= if @rule.metadata["protocol_preference"] do %>
+        <span
+          class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-purple-100 text-purple-700 dark:bg-purple-900 dark:text-purple-300"
+          title={"Protocol: #{@rule.metadata["protocol_preference"]}"}
+        >
+          <.icon name="hero-server-stack" class="h-3 w-3 mr-1" /> {@rule.metadata[
+            "protocol_preference"
+          ]}
+        </span>
+      <% end %>
+      <%= if @rule.metadata["websocket_enabled"] do %>
+        <span
+          class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-green-100 text-green-700 dark:bg-green-900 dark:text-green-300"
+          title={"WebSocket: #{@rule.metadata["websocket_enabled"]}"}
+        >
+          <.icon name="hero-bolt" class="h-3 w-3 mr-1" /> WS: {@rule.metadata["websocket_enabled"]}
+        </span>
+      <% end %>
+    </div>
+    """
+  end
+
+  attr :show_compile_modal, :boolean, required: true
+  attr :compile_options, :map, required: true
+
+  def compile_options_modal(assigns) do
+    ~H"""
+    <.reactive_modal
+      id="compile-options-modal"
+      show={@show_compile_modal}
+      title="Compilation Options"
+      on_cancel="close_compile_modal"
+      size="md"
+    >
+      <:body>
+        <div class="space-y-4">
+          <div>
+            <label
+              for="version-name"
+              class="block text-sm font-medium text-gray-700 dark:text-gray-300"
+            >
+              Version Name <span class="text-gray-400 font-normal">(optional)</span>
+            </label>
+            <input
+              type="text"
+              id="version-name"
+              name="version_name"
+              value={@compile_options.version_name}
+              phx-keyup="update_version_name"
+              phx-debounce="200"
+              placeholder="e.g., Production v1, Testing headers..."
+              class="mt-1 block w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md shadow-sm placeholder-gray-400 focus:outline-none focus:ring-green-500 focus:border-green-500 dark:bg-gray-700 dark:text-white sm:text-sm"
+            />
+            <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+              Give this version a descriptive name to identify it later
             </p>
           </div>
-          
-    <!-- Compilation Status Bar -->
-          <div
-            :if={has_compile_permission?(@current_user, @tenant_id)}
-            class="bg-white dark:bg-gray-800 rounded-lg shadow mb-4"
-          >
-            <div class="p-4">
-              <div class="flex flex-wrap items-center gap-3">
-                <!-- Compile Button -->
-                <button
-                  id="compile-rules-button"
-                  phx-click="show_compile_modal"
-                  disabled={@compiling || @enabled_rules_count == 0}
-                  class={[
-                    "inline-flex items-center px-4 py-2 text-sm font-medium rounded-md shadow-sm",
-                    if(@compiling || @enabled_rules_count == 0,
-                      do: "bg-gray-300 text-gray-500 cursor-not-allowed",
-                      else: "bg-green-600 text-white hover:bg-green-700"
-                    )
-                  ]}
-                >
-                  <%= if @compiling do %>
-                    <svg
-                      class="animate-spin -ml-1 mr-2 h-4 w-4 text-white"
-                      xmlns="http://www.w3.org/2000/svg"
-                      fill="none"
-                      viewBox="0 0 24 24"
-                    >
-                      <circle
-                        class="opacity-25"
-                        cx="12"
-                        cy="12"
-                        r="10"
-                        stroke="currentColor"
-                        stroke-width="4"
-                      >
-                      </circle>
-                      <path
-                        class="opacity-75"
-                        fill="currentColor"
-                        d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
-                      >
-                      </path>
-                    </svg>
-                    Compiling...
-                  <% else %>
-                    <.icon name="hero-cpu-chip" class="h-4 w-4 mr-2" /> Compile Rules
-                  <% end %>
-                </button>
-                
-    <!-- Version Selector -->
-                <form
-                  phx-change="select_version"
-                  id="version-selector-form"
-                  class="flex items-center gap-2"
-                >
-                  <select
-                    name="version"
-                    id="version-select"
-                    disabled={@compiling}
-                    class="block w-48 px-3 py-2 text-sm border border-gray-300 dark:border-gray-600 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500 dark:bg-gray-700 dark:text-white"
-                  >
-                    <option value="" selected={@selected_version == nil}>
-                      None (Use Interpreted)
-                    </option>
-                    <%= for version <- @available_versions do %>
-                      <% version_name = get_version_name(@tenant_id, version) %>
-                      <option value={to_string(version)} selected={@selected_version == version}>
-                        Version {version}{if version_name, do: " - #{version_name}"}{if @active_version ==
-                                                                                          version,
-                                                                                        do: " ✓"}
-                      </option>
-                    <% end %>
-                  </select>
-                  <!-- Activate button - only show if selected differs from active -->
-                  <%= if @selected_version != @active_version do %>
-                    <button
-                      type="button"
-                      phx-click="set_active_version"
-                      phx-value-version={
-                        if @selected_version, do: to_string(@selected_version), else: ""
-                      }
-                      class="inline-flex items-center px-3 py-2 border border-green-300 dark:border-green-600 text-sm leading-4 font-medium rounded-md text-green-700 dark:text-green-300 bg-white dark:bg-gray-700 hover:bg-green-50 dark:hover:bg-green-900/20 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-green-500"
-                      title={
-                        if @selected_version,
-                          do: "Activate Version #{@selected_version}",
-                          else: "Switch to Interpreted Mode"
-                      }
-                    >
-                      <.icon name="hero-check" class="h-4 w-4 mr-1" /> Activate
-                    </button>
-                  <% end %>
-                  <!-- Delete button - show if a version is selected -->
-                  <%= if @selected_version do %>
-                    <button
-                      type="button"
-                      phx-click="delete_version"
-                      phx-value-version={@selected_version}
-                      data-confirm={"Are you sure you want to delete Version #{@selected_version}? This cannot be undone."}
-                      class="inline-flex items-center p-2 border border-red-300 dark:border-red-600 text-sm leading-4 font-medium rounded-md text-red-700 dark:text-red-300 bg-white dark:bg-gray-700 hover:bg-red-50 dark:hover:bg-red-900/20 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-red-500"
-                      title={"Delete Version #{@selected_version}"}
-                    >
-                      <.icon name="hero-trash" class="h-4 w-4" />
-                    </button>
-                  <% end %>
-                </form>
-
-                <%= if @selected_version do %>
-                  <button
-                    phx-click="download_source"
-                    phx-value-version={@selected_version}
-                    class="inline-flex items-center px-3 py-2 border border-gray-300 dark:border-gray-600 text-sm leading-4 font-medium rounded-md text-gray-700 dark:text-gray-300 bg-white dark:bg-gray-700 hover:bg-gray-50 dark:hover:bg-gray-600 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500"
-                    title={"Download source code for Version #{@selected_version}"}
-                  >
-                    <.icon name="hero-arrow-down-tray" class="h-4 w-4" />
-                    <span class="ml-1">Source</span>
-                  </button>
-                <% end %>
-                
-    <!-- Status Indicator and Compiler Options for Selected Version -->
-                <div class="flex flex-wrap items-center gap-2">
-                  <%= cond do %>
-                    <% @compiling -> %>
-                      <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200">
-                        <svg
-                          class="animate-pulse -ml-0.5 mr-1 h-2 w-2"
-                          fill="currentColor"
-                          viewBox="0 0 8 8"
-                        >
-                          <circle cx="4" cy="4" r="3" />
-                        </svg>
-                        Compiling
-                      </span>
-                    <% @selected_version -> %>
-                      <!-- Show compiler option badges for selected version -->
-                      <% selected_options =
-                        get_version_compiler_options(@tenant_id, @selected_version) %>
-                      <% # Handle both string and atom keys in options
-                      record_execution =
-                        Map.get(selected_options, :record_execution) ||
-                          Map.get(selected_options, "record_execution", false)
-
-                      record_exchanges =
-                        Map.get(selected_options, :record_exchanges) ||
-                          Map.get(selected_options, "record_exchanges", false)
-
-                      debug_mode =
-                        Map.get(selected_options, :debug_mode) ||
-                          Map.get(selected_options, "debug_mode", false) %>
-                      <!-- Show if this is the active version -->
-                      <%= if @selected_version == @active_version do %>
-                        <span
-                          class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-700 dark:bg-green-900 dark:text-green-300"
-                          title="This version is currently active"
-                        >
-                          <.icon name="hero-check-circle" class="h-3 w-3 mr-1" /> Active
-                        </span>
-                      <% end %>
-                      <%= if record_execution do %>
-                        <span
-                          class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-blue-100 text-blue-700 dark:bg-blue-900 dark:text-blue-300"
-                          title="Recording rule execution metrics"
-                        >
-                          <.icon name="hero-chart-bar" class="h-3 w-3 mr-1" /> Metrics
-                        </span>
-                      <% end %>
-                      <%= if record_exchanges do %>
-                        <span
-                          class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-purple-100 text-purple-700 dark:bg-purple-900 dark:text-purple-300"
-                          title="Recording HTTP exchanges"
-                        >
-                          <.icon name="hero-arrows-right-left" class="h-3 w-3 mr-1" /> Recording
-                        </span>
-                      <% end %>
-                      <%= if debug_mode do %>
-                        <span
-                          class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-yellow-100 text-yellow-700 dark:bg-yellow-900 dark:text-yellow-300"
-                          title="Debug mode enabled"
-                        >
-                          <.icon name="hero-bug-ant" class="h-3 w-3 mr-1" /> Debug
-                        </span>
-                      <% end %>
-                      <%= if !record_execution && !record_exchanges do %>
-                        <span
-                          class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-300"
-                          title="No recording enabled"
-                        >
-                          <.icon name="hero-x-circle" class="h-3 w-3 mr-1" /> No Recording
-                        </span>
-                      <% end %>
-                    <% @compilation_status && @compilation_status.status == "failed" -> %>
-                      <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200">
-                        <svg class="-ml-0.5 mr-1 h-2 w-2" fill="currentColor" viewBox="0 0 8 8">
-                          <circle cx="4" cy="4" r="3" />
-                        </svg>
-                        Last compile failed
-                      </span>
-                    <% true -> %>
-                      <!-- Show warning if rules changed after last successful compilation -->
-                      <%= if @compilation_status && @compilation_status.compiled_at && rules_changed_after_compilation?(@all_rules, @compilation_status.compiled_at) do %>
-                        <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-orange-100 text-orange-800 dark:bg-orange-900 dark:text-orange-200">
-                          <.icon name="hero-exclamation-circle" class="h-3 w-3 mr-1" /> Rules changed
-                        </span>
-                      <% end %>
-                  <% end %>
-                </div>
-                
-    <!-- Last Compiled Info -->
-                <%= if @compilation_status && @compilation_status.compiled_at do %>
-                  <div class="text-xs text-gray-500 dark:text-gray-400 whitespace-nowrap">
-                    Last compiled: {format_datetime(@compilation_status.compiled_at)}
-                  </div>
-                <% end %>
-              </div>
+          <div class="flex items-start">
+            <div class="flex items-center h-5">
+              <input
+                id="record-execution"
+                type="checkbox"
+                checked={@compile_options.record_execution}
+                phx-click="toggle_compile_option"
+                phx-value-option="record_execution"
+                class="focus:ring-green-500 h-4 w-4 text-green-600 border-gray-300 rounded dark:border-gray-600 dark:bg-gray-700"
+              />
+            </div>
+            <div class="ml-3 text-sm">
+              <label for="record-execution" class="font-medium text-gray-700 dark:text-gray-300">
+                Record rule execution
+              </label>
+              <p class="text-gray-500 dark:text-gray-400">
+                Save detailed rule execution records to the database for performance analysis
+              </p>
             </div>
           </div>
-          
-    <!-- Compilation Progress -->
-          <div
-            :if={@compiling}
-            class="bg-blue-50 dark:bg-blue-900/20 rounded-lg shadow mb-4 compilation-status"
-            data-compilation-status="compiling"
-          >
-            <div class="p-4">
-              <div class="flex items-center">
-                <div class="flex-shrink-0">
-                  <svg
-                    class="animate-spin h-5 w-5 text-blue-600 dark:text-blue-400"
-                    xmlns="http://www.w3.org/2000/svg"
-                    fill="none"
-                    viewBox="0 0 24 24"
-                  >
-                    <circle
-                      class="opacity-25"
-                      cx="12"
-                      cy="12"
-                      r="10"
-                      stroke="currentColor"
-                      stroke-width="4"
-                    >
-                    </circle>
-                    <path
-                      class="opacity-75"
-                      fill="currentColor"
-                      d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
-                    >
-                    </path>
-                  </svg>
-                </div>
-                <div class="ml-3">
-                  <h3 class="text-sm font-medium text-blue-800 dark:text-blue-200">
-                    Compilation in progress...
-                  </h3>
-                  <div class="mt-2 text-sm text-blue-700 dark:text-blue-300">
-                    <p>Compiling routing rules for optimal performance</p>
-                  </div>
-                </div>
-              </div>
-              <!-- Progress bar -->
-              <div class="mt-4">
-                <div class="bg-blue-200 dark:bg-blue-700 rounded-full h-2 overflow-hidden progress-bar">
-                  <div
-                    class="bg-blue-600 dark:bg-blue-400 h-2 rounded-full animate-pulse"
-                    style="width: 100%"
-                  >
-                  </div>
-                </div>
-              </div>
+          <div class="flex items-start">
+            <div class="flex items-center h-5">
+              <input
+                id="record-exchanges"
+                type="checkbox"
+                checked={@compile_options.record_exchanges}
+                phx-click="toggle_compile_option"
+                phx-value-option="record_exchanges"
+                class="focus:ring-green-500 h-4 w-4 text-green-600 border-gray-300 rounded dark:border-gray-600 dark:bg-gray-700"
+              />
+            </div>
+            <div class="ml-3 text-sm">
+              <label for="record-exchanges" class="font-medium text-gray-700 dark:text-gray-300">
+                Record HTTP exchanges
+              </label>
+              <p class="text-gray-500 dark:text-gray-400">
+                Store all HTTP requests and responses in the database (will impact performance with high traffic)
+              </p>
             </div>
           </div>
-
-          <%!-- Filter Panel --%>
-          <div class="mb-4 bg-white dark:bg-gray-800 shadow-sm rounded-lg p-4">
-            <.form for={@filter_form} phx-change="update_filters" id="rules-filter-form">
-              <div class="flex flex-wrap items-end gap-4">
-                <%!-- Name Filter --%>
-                <div class="flex-1 min-w-[150px]">
-                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                    Search by name/description
-                  </label>
-                  <input
-                    type="text"
-                    name="filters[name]"
-                    value={@filters["name"] || ""}
-                    placeholder="Search by name/description..."
-                    phx-debounce="300"
-                    class="w-full h-[38px] px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                  />
-                </div>
-
-                <%!-- Pattern Filter --%>
-                <div class="flex-1 min-w-[150px]">
-                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                    Search by pattern
-                  </label>
-                  <input
-                    type="text"
-                    name="filters[pattern]"
-                    value={@filters["pattern"] || ""}
-                    placeholder="Search by pattern..."
-                    phx-debounce="300"
-                    class="w-full h-[38px] px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                  />
-                </div>
-
-                <%!-- Status Filter --%>
-                <div class="w-[120px]">
-                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                    Status
-                  </label>
-                  <select
-                    name="filters[enabled]"
-                    class="w-full h-[38px] px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                  >
-                    <option value="all" selected={@filters["enabled"] == "all"}>All</option>
-                    <option value="enabled" selected={@filters["enabled"] == "enabled"}>
-                      Enabled
-                    </option>
-                    <option value="disabled" selected={@filters["enabled"] == "disabled"}>
-                      Disabled
-                    </option>
-                  </select>
-                </div>
-
-                <%!-- Continue Filter --%>
-                <div class="w-[120px]">
-                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                    Continue
-                  </label>
-                  <select
-                    name="filters[continue]"
-                    class="w-full h-[38px] px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                  >
-                    <option value="all" selected={@filters["continue"] == "all"}>All</option>
-                    <option value="yes" selected={@filters["continue"] == "yes"}>
-                      Yes
-                    </option>
-                    <option value="no" selected={@filters["continue"] == "no"}>
-                      No
-                    </option>
-                  </select>
-                </div>
-
-                <%!-- Clear Filters and Add New Rule Buttons --%>
-                <div class="flex items-center gap-2">
-                  <button
-                    type="button"
-                    phx-click="clear_filters"
-                    disabled={@active_filter_count == 0}
-                    class={[
-                      "h-[38px] px-4 text-sm rounded-md focus:outline-none focus:ring-2 focus:ring-gray-500 flex items-center",
-                      if(@active_filter_count > 0,
-                        do: "bg-gray-600 text-white hover:bg-gray-700",
-                        else:
-                          "bg-gray-300 dark:bg-gray-700 text-gray-500 dark:text-gray-400 cursor-not-allowed"
-                      )
-                    ]}
-                  >
-                    <.icon name="hero-x-mark" class="w-4 h-4" />
-                    <span class="hidden sm:inline ml-1">
-                      Clear
-                    </span>
-                  </button>
-                  <.link
-                    patch={~p"/routing-rules/new"}
-                    class="h-[38px] px-4 inline-flex items-center bg-blue-600 text-white text-sm rounded-md hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
-                  >
-                    <.icon name="hero-plus" class="w-4 h-4 mr-1" /> New Rule
-                  </.link>
-                </div>
-              </div>
-
-              <div class="mt-4 flex justify-between items-center">
-                <div class="text-sm text-gray-600 dark:text-gray-400">
-                  Showing {@displayed_count} of {@total_count} rules
-                </div>
-              </div>
-            </.form>
+          <div class="flex items-start">
+            <div class="flex items-center h-5">
+              <input
+                id="debug-mode"
+                type="checkbox"
+                checked={@compile_options.debug_mode}
+                phx-click="toggle_compile_option"
+                phx-value-option="debug_mode"
+                class="focus:ring-green-500 h-4 w-4 text-green-600 border-gray-300 rounded dark:border-gray-600 dark:bg-gray-700"
+              />
+            </div>
+            <div class="ml-3 text-sm">
+              <label for="debug-mode" class="font-medium text-gray-700 dark:text-gray-300">
+                Enable debug mode
+              </label>
+              <p class="text-gray-500 dark:text-gray-400">
+                Generate detailed compilation logs for troubleshooting rule issues
+              </p>
+            </div>
           </div>
-
-          <.reactive_simple_table
-            id="rules-table"
-            rows={@rules}
-            empty_message="No routing rules found. Create a new rule to get started."
-            sort_field={@sort_field}
-            sort_direction={@sort_direction}
-            sort_event="sort"
-          >
-            <:col :let={rule} label="Name / Description" field={:name} sortable={true}>
-              <div class="text-sm font-medium text-gray-900 dark:text-white truncate">
-                {rule.name}
-              </div>
-              <div
-                :if={rule.description}
-                class="text-xs text-gray-500 dark:text-gray-400 mt-1 truncate"
-              >
-                {rule.description}
-              </div>
-              <%!-- Configuration Override Badges --%>
-              <div
-                :if={rule.metadata && map_size(rule.metadata) > 0}
-                class="flex flex-wrap gap-1 mt-2"
-              >
-                <%= if rule.metadata["retry_policy"] do %>
-                  <span
-                    class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-orange-100 text-orange-700 dark:bg-orange-900 dark:text-orange-300"
-                    title={"Retry: #{rule.metadata["retry_policy"]}"}
-                  >
-                    <.icon name="hero-arrow-path" class="h-3 w-3 mr-1" /> {rule.metadata[
-                      "retry_policy"
-                    ]}
-                  </span>
-                <% end %>
-                <%= if rule.metadata["timeout_ms"] do %>
-                  <span
-                    class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-blue-100 text-blue-700 dark:bg-blue-900 dark:text-blue-300"
-                    title={"Timeout: #{rule.metadata["timeout_ms"]}ms"}
-                  >
-                    <.icon name="hero-clock" class="h-3 w-3 mr-1" /> {rule.metadata["timeout_ms"]}ms
-                  </span>
-                <% end %>
-                <%= if rule.metadata["protocol_preference"] do %>
-                  <span
-                    class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-purple-100 text-purple-700 dark:bg-purple-900 dark:text-purple-300"
-                    title={"Protocol: #{rule.metadata["protocol_preference"]}"}
-                  >
-                    <.icon name="hero-server-stack" class="h-3 w-3 mr-1" /> {rule.metadata[
-                      "protocol_preference"
-                    ]}
-                  </span>
-                <% end %>
-                <%= if rule.metadata["websocket_enabled"] do %>
-                  <span
-                    class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-green-100 text-green-700 dark:bg-green-900 dark:text-green-300"
-                    title={"WebSocket: #{rule.metadata["websocket_enabled"]}"}
-                  >
-                    <.icon name="hero-bolt" class="h-3 w-3 mr-1" />
-                    WS: {rule.metadata["websocket_enabled"]}
-                  </span>
-                <% end %>
-              </div>
-            </:col>
-            <:col
-              :let={rule}
-              label="Pattern"
-              field={:host_pattern}
-              sortable={true}
-              class="hidden lg:block"
-            >
-              <code class="text-xs bg-gray-100 dark:bg-gray-700 px-2 py-1 rounded truncate block">
-                {rule.host_pattern}
-              </code>
-            </:col>
-            <:col
-              :let={rule}
-              label="Priority"
-              field={:priority}
-              sortable={true}
-              class="hidden sm:block w-24"
-            >
-              <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-200">
-                {rule.priority}
-              </span>
-            </:col>
-            <:col
-              :let={rule}
-              label="Status"
-              field={:enabled}
-              sortable={true}
-              class="hidden sm:block w-24"
-            >
-              <.link
-                phx-click="toggle_enabled"
-                phx-value-rule_id={rule.id}
-                class={[
-                  "inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium cursor-pointer transition-colors select-none",
-                  if(rule.enabled,
-                    do:
-                      "bg-green-100 text-green-800 hover:bg-green-200 dark:bg-green-900 dark:text-green-200 dark:hover:bg-green-800",
-                    else:
-                      "bg-gray-100 text-gray-800 hover:bg-gray-200 dark:bg-gray-700 dark:text-gray-200 dark:hover:bg-gray-600"
-                  )
-                ]}
-              >
-                {if rule.enabled, do: "Enabled", else: "Disabled"}
-              </.link>
-            </:col>
-            <:col
-              :let={rule}
-              label="Continue"
-              field={:continue}
-              sortable={true}
-              class="hidden md:block w-28"
-            >
-              <%= if Map.get(rule, :continue, false) do %>
-                <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200">
-                  <.icon name="hero-arrow-right" class="h-3 w-3 mr-1" /> Continue
-                </span>
-              <% else %>
-                <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-400">
-                  <.icon name="hero-stop" class="h-3 w-3 mr-1" /> Terminal
-                </span>
-              <% end %>
-            </:col>
-            <:col :let={rule} label="Actions" class="w-28 text-right">
-              <div class="flex items-center justify-end space-x-2">
-                <button
-                  phx-click="test_rule"
-                  phx-value-id={rule.id}
-                  class="text-indigo-600 hover:text-indigo-900 dark:text-indigo-400 dark:hover:text-indigo-300 p-1 rounded hover:bg-indigo-50 dark:hover:bg-indigo-900/20"
-                  title="Test Rule"
-                >
-                  <.icon name="hero-beaker" class="h-4 w-4" />
-                </button>
-                <.link
-                  patch={~p"/routing-rules/#{rule}/edit"}
-                  class="text-indigo-600 hover:text-indigo-900 dark:text-indigo-400 dark:hover:text-indigo-300"
-                >
-                  <.icon name="hero-pencil" class="h-4 w-4" />
-                </.link>
-                <button
-                  phx-click="delete"
-                  phx-value-id={rule.id}
-                  data-confirm="Are you sure you want to delete this rule?"
-                  class="text-red-600 hover:text-red-900 dark:text-red-400 dark:hover:text-red-300"
-                >
-                  <.icon name="hero-trash" class="h-4 w-4" />
-                </button>
-              </div>
-            </:col>
-          </.reactive_simple_table>
-
-          <%!-- Pagination Controls --%>
-          <.reactive_pagination
-            :if={@displayed_count > 0}
-            current_page={@current_page}
-            total_pages={@total_pages}
-            total_count={@total_count}
-            per_page={@per_page}
-            prev_event="prev_page"
-            next_event="next_page"
-            goto_event="goto_page"
-          />
-          
-    <!-- Editor Modal -->
-          <.reactive_modal
-            id="rule-editor-modal"
-            show={@show_editor}
-            title={if @selected_rule && @selected_rule.id, do: "Edit Rule", else: "New Rule"}
-            on_cancel="close_editor"
-            size="2xl"
-          >
-            <:body>
-              <%= if @show_editor do %>
-                <.live_component
-                  module={ReactiveProxyWeb.RoutingRulesLive.Editor}
-                  id={@selected_rule.id || :new}
-                  rule={@selected_rule}
-                  tenant_id={@tenant_id}
-                  current_user={@current_user}
-                />
-              <% end %>
-            </:body>
-          </.reactive_modal>
-          
-    <!-- Test Modal -->
-          <.reactive_modal
-            id="rule-test-modal"
-            show={@show_test}
-            title="Test Rule"
-            on_cancel="close_test"
-            size="lg"
-          >
-            <:body>
-              <%= if @show_test do %>
-                <.live_component
-                  module={ReactiveProxyWeb.RoutingRulesLive.Test}
-                  id={"test-#{@selected_rule.id}"}
-                  rule={@selected_rule}
-                  tenant_id={@tenant_id}
-                />
-              <% end %>
-            </:body>
-          </.reactive_modal>
         </div>
-        
-    <!-- Compilation Options Modal -->
-        <.reactive_modal
-          id="compile-options-modal"
-          show={@show_compile_modal}
-          title="Compilation Options"
-          on_cancel="close_compile_modal"
-          size="md"
+      </:body>
+      <:actions>
+        <button
+          type="button"
+          phx-click="close_compile_modal"
+          class="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 dark:bg-gray-700 dark:text-gray-300 dark:border-gray-600 dark:hover:bg-gray-600"
         >
-          <:body>
-            <div class="space-y-4">
-              <!-- Version Name -->
-              <div>
-                <label
-                  for="version-name"
-                  class="block text-sm font-medium text-gray-700 dark:text-gray-300"
-                >
-                  Version Name <span class="text-gray-400 font-normal">(optional)</span>
-                </label>
-                <input
-                  type="text"
-                  id="version-name"
-                  name="version_name"
-                  value={@compile_options.version_name}
-                  phx-keyup="update_version_name"
-                  phx-debounce="200"
-                  placeholder="e.g., Production v1, Testing headers..."
-                  class="mt-1 block w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md shadow-sm placeholder-gray-400 focus:outline-none focus:ring-green-500 focus:border-green-500 dark:bg-gray-700 dark:text-white sm:text-sm"
-                />
-                <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
-                  Give this version a descriptive name to identify it later
-                </p>
-              </div>
-              
-    <!-- Record Rule Execution Metrics -->
-              <div class="flex items-start">
-                <div class="flex items-center h-5">
-                  <input
-                    id="record-execution"
-                    type="checkbox"
-                    checked={@compile_options.record_execution}
-                    phx-click="toggle_compile_option"
-                    phx-value-option="record_execution"
-                    class="focus:ring-green-500 h-4 w-4 text-green-600 border-gray-300 rounded dark:border-gray-600 dark:bg-gray-700"
-                  />
-                </div>
-                <div class="ml-3 text-sm">
-                  <label
-                    for="record-execution"
-                    class="font-medium text-gray-700 dark:text-gray-300"
-                  >
-                    Record rule execution
-                  </label>
-                  <p class="text-gray-500 dark:text-gray-400">
-                    Save detailed rule execution records to the database for performance analysis
-                  </p>
-                </div>
-              </div>
-              
-    <!-- Record HTTP Exchanges -->
-              <div class="flex items-start">
-                <div class="flex items-center h-5">
-                  <input
-                    id="record-exchanges"
-                    type="checkbox"
-                    checked={@compile_options.record_exchanges}
-                    phx-click="toggle_compile_option"
-                    phx-value-option="record_exchanges"
-                    class="focus:ring-green-500 h-4 w-4 text-green-600 border-gray-300 rounded dark:border-gray-600 dark:bg-gray-700"
-                  />
-                </div>
-                <div class="ml-3 text-sm">
-                  <label
-                    for="record-exchanges"
-                    class="font-medium text-gray-700 dark:text-gray-300"
-                  >
-                    Record HTTP exchanges
-                  </label>
-                  <p class="text-gray-500 dark:text-gray-400">
-                    Store all HTTP requests and responses in the database (will impact performance with high traffic)
-                  </p>
-                </div>
-              </div>
-              
-    <!-- Debug Mode -->
-              <div class="flex items-start">
-                <div class="flex items-center h-5">
-                  <input
-                    id="debug-mode"
-                    type="checkbox"
-                    checked={@compile_options.debug_mode}
-                    phx-click="toggle_compile_option"
-                    phx-value-option="debug_mode"
-                    class="focus:ring-green-500 h-4 w-4 text-green-600 border-gray-300 rounded dark:border-gray-600 dark:bg-gray-700"
-                  />
-                </div>
-                <div class="ml-3 text-sm">
-                  <label
-                    for="debug-mode"
-                    class="font-medium text-gray-700 dark:text-gray-300"
-                  >
-                    Enable debug mode
-                  </label>
-                  <p class="text-gray-500 dark:text-gray-400">
-                    Generate detailed compilation logs for troubleshooting rule issues
-                  </p>
-                </div>
-              </div>
-            </div>
-          </:body>
-          <:actions>
-            <button
-              type="button"
-              phx-click="close_compile_modal"
-              class="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 dark:bg-gray-700 dark:text-gray-300 dark:border-gray-600 dark:hover:bg-gray-600"
-            >
-              Cancel
-            </button>
-            <button
-              type="button"
-              phx-click="compile_rules"
-              class="px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-md hover:bg-blue-700"
-            >
-              Compile Rules
-            </button>
-          </:actions>
-        </.reactive_modal>
-      </Layouts.app>
-    </div>
+          Cancel
+        </button>
+        <button
+          type="button"
+          phx-click="compile_rules"
+          class="px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-md hover:bg-blue-700"
+        >
+          Compile Rules
+        </button>
+      </:actions>
+    </.reactive_modal>
     """
   end
 
