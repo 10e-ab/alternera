@@ -1,0 +1,446 @@
+defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
+  @moduledoc """
+  LiveComponent for managing proxy users in tenant settings.
+  """
+
+  use ReactiveProxyWeb, :live_component
+  require Logger
+  require Ash.Query
+
+  alias ReactiveProxy.Accounts.{ProxyUser, ProxyIpAddress}
+
+  @impl true
+  def mount(socket) do
+    socket =
+      socket
+      |> assign(:proxy_users, [])
+      |> assign(:new_proxy_user, nil)
+      |> assign(:show_proxy_password, false)
+      |> assign(:show_create_proxy_user_modal, false)
+      |> assign(:create_proxy_user_form, %{"display_name" => "", "auth_mode" => "basic"})
+      |> assign(:create_proxy_user_error, nil)
+      |> assign(:proxy_user_credentials, nil)
+      |> assign(:managing_ip_user, nil)
+      |> assign(:managing_ip_addresses, [])
+      |> assign(:ip_error, nil)
+
+    {:ok, socket}
+  end
+
+  @impl true
+  def update(%{tenant: tenant, current_user: current_user} = _assigns, socket) do
+    socket =
+      socket
+      |> assign(:tenant, tenant)
+      |> assign(:current_user, current_user)
+
+    # Load proxy users if not already loaded or if tenant changed
+    socket =
+      if socket.assigns[:proxy_users] == [] ||
+           Map.get(socket.assigns, :tenant_id) != tenant.id do
+        socket
+        |> assign(:tenant_id, tenant.id)
+        |> load_proxy_users()
+      else
+        socket
+      end
+
+    {:ok, socket}
+  end
+
+  @impl true
+  def handle_event("show_create_proxy_user_modal", _params, socket) do
+    socket =
+      socket
+      |> assign(:show_create_proxy_user_modal, true)
+      |> assign(:create_proxy_user_form, %{"display_name" => "", "auth_mode" => "basic"})
+      |> assign(:create_proxy_user_error, nil)
+
+    {:noreply, socket}
+  end
+
+  def handle_event("hide_create_proxy_user_modal", _params, socket) do
+    {:noreply, assign(socket, :show_create_proxy_user_modal, false)}
+  end
+
+  def handle_event(
+        "update_create_proxy_user_form",
+        %{"create_proxy_user_form" => form_params},
+        socket
+      ) do
+    socket = assign(socket, :create_proxy_user_form, form_params)
+    {:noreply, socket}
+  end
+
+  def handle_event(
+        "create_proxy_user",
+        %{
+          "create_proxy_user_form" => %{"display_name" => display_name, "auth_mode" => auth_mode}
+        },
+        socket
+      ) do
+    tenant = socket.assigns.tenant
+    current_user = socket.assigns.current_user
+
+    case ProxyUser.create(
+           %{
+             tenant_id: tenant.id,
+             display_name: display_name,
+             auth_mode: String.to_existing_atom(auth_mode),
+             active: true
+           },
+           actor: current_user,
+           tenant: tenant.id
+         ) do
+      {:ok, proxy_user} ->
+        new_proxy_user = %{
+          id: proxy_user.id,
+          username: proxy_user.username,
+          password: proxy_user.__metadata__[:plaintext_password],
+          display_name: proxy_user.display_name,
+          auth_mode: proxy_user.auth_mode
+        }
+
+        socket =
+          socket
+          |> assign(:show_create_proxy_user_modal, false)
+          |> assign(:new_proxy_user, new_proxy_user)
+          |> assign(:show_proxy_password, false)
+          |> load_proxy_users()
+
+        notify_parent({:success, "Proxy user created successfully"})
+        {:noreply, socket}
+
+      {:error, error} ->
+        Logger.error("Failed to create proxy user: #{inspect(error)}")
+
+        socket =
+          socket
+          |> assign(:create_proxy_user_error, format_changeset_errors(error))
+
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("close_new_proxy_user", _params, socket) do
+    {:noreply, assign(socket, :new_proxy_user, nil)}
+  end
+
+  def handle_event("toggle_proxy_password", _params, socket) do
+    {:noreply, assign(socket, :show_proxy_password, !socket.assigns.show_proxy_password)}
+  end
+
+  def handle_event("toggle_proxy_user", %{"id" => proxy_user_id}, socket) do
+    proxy_user = Enum.find(socket.assigns.proxy_users, &(&1.id == proxy_user_id))
+    current_user = socket.assigns.current_user
+
+    if proxy_user do
+      new_status = !proxy_user.active
+
+      case ProxyUser.update(proxy_user, %{active: new_status},
+             actor: current_user,
+             tenant: socket.assigns.tenant.id
+           ) do
+        {:ok, _} ->
+          status_text = if new_status, do: "enabled", else: "disabled"
+          socket = load_proxy_users(socket)
+          notify_parent({:success, "Proxy user #{status_text} successfully"})
+          {:noreply, socket}
+
+        {:error, error} ->
+          Logger.error("Failed to toggle proxy user #{proxy_user_id}: #{inspect(error)}")
+          notify_parent({:error, "Failed to update proxy user status"})
+          {:noreply, socket}
+      end
+    else
+      {:noreply, socket}
+    end
+  end
+
+  def handle_event("delete_proxy_user", %{"id" => proxy_user_id}, socket) do
+    proxy_user = Enum.find(socket.assigns.proxy_users, &(&1.id == proxy_user_id))
+    current_user = socket.assigns.current_user
+
+    if proxy_user do
+      case ProxyUser.destroy(proxy_user, actor: current_user, tenant: socket.assigns.tenant.id) do
+        :ok ->
+          socket = load_proxy_users(socket)
+          notify_parent({:success, "Proxy user deleted successfully"})
+          {:noreply, socket}
+
+        {:error, %Ash.Error.Invalid{errors: errors}} ->
+          error_msg =
+            case errors do
+              [%{message: msg} | _] when is_binary(msg) -> msg
+              _ -> "Cannot delete this proxy user. Please disable it instead."
+            end
+
+          notify_parent({:error, error_msg})
+          {:noreply, socket}
+
+        {:error, error} ->
+          Logger.error("Failed to delete proxy user #{proxy_user_id}: #{inspect(error)}")
+
+          notify_parent(
+            {:warning,
+             "Cannot delete this proxy user. Please disable it instead to preserve audit trail."}
+          )
+
+          {:noreply, socket}
+      end
+    else
+      {:noreply, socket}
+    end
+  end
+
+  def handle_event("regenerate_proxy_password", %{"id" => proxy_user_id}, socket) do
+    proxy_user = Enum.find(socket.assigns.proxy_users, &(&1.id == proxy_user_id))
+    current_user = socket.assigns.current_user
+
+    if proxy_user && proxy_user.auth_mode != :ip do
+      case ProxyUser.regenerate(proxy_user, actor: current_user) do
+        {:ok, updated_proxy_user} ->
+          credentials = %{
+            username: updated_proxy_user.username,
+            password: updated_proxy_user.__metadata__[:plaintext_password]
+          }
+
+          socket =
+            socket
+            |> assign(:proxy_user_credentials, credentials)
+            |> load_proxy_users()
+
+          notify_parent({:success, "Password regenerated successfully"})
+          {:noreply, socket}
+
+        {:error, error} ->
+          Logger.error(
+            "Failed to regenerate password for proxy user #{proxy_user_id}: #{inspect(error)}"
+          )
+
+          notify_parent({:error, "Failed to regenerate password"})
+          {:noreply, socket}
+      end
+    else
+      {:noreply, socket}
+    end
+  end
+
+  def handle_event("manage_ip_addresses", %{"id" => proxy_user_id}, socket) do
+    proxy_user = Enum.find(socket.assigns.proxy_users, &(&1.id == proxy_user_id))
+
+    if proxy_user do
+      ip_addresses = load_proxy_user_ip_addresses(proxy_user.id, socket.assigns.tenant.id)
+
+      {:noreply,
+       socket
+       |> assign(:managing_ip_user, proxy_user)
+       |> assign(:managing_ip_addresses, ip_addresses)
+       |> assign(:ip_error, nil)}
+    else
+      {:noreply, socket}
+    end
+  end
+
+  def handle_event("close_ip_management", _params, socket) do
+    {:noreply,
+     socket
+     |> assign(:managing_ip_user, nil)
+     |> assign(:managing_ip_addresses, [])
+     |> assign(:ip_error, nil)}
+  end
+
+  def handle_event("clear_ip_error", _params, socket) do
+    {:noreply, assign(socket, :ip_error, nil)}
+  end
+
+  def handle_event("add_ip_address", params, socket) do
+    proxy_user_id = params["proxy-user-id"]
+    ip_address = params["ip"]
+    description = params["description"]
+
+    if String.trim(ip_address) == "" do
+      {:noreply, assign(socket, :ip_error, "Please enter an IP address")}
+    else
+      case ProxyIpAddress.create(
+             %{
+               proxy_user_id: proxy_user_id,
+               tenant_id: socket.assigns.tenant.id,
+               ip_address: ip_address,
+               description: if(String.trim(description) == "", do: nil, else: description),
+               active: true
+             },
+             authorize?: false,
+             tenant: socket.assigns.tenant.id
+           ) do
+        {:ok, _ip_address} ->
+          ip_addresses =
+            load_proxy_user_ip_addresses(proxy_user_id, socket.assigns.tenant.id)
+
+          socket = load_proxy_users(socket)
+
+          notify_parent({:success, "IP address added successfully"})
+
+          {:noreply,
+           socket
+           |> assign(:managing_ip_addresses, ip_addresses)
+           |> assign(:ip_error, nil)}
+
+        {:error, %Ash.Error.Invalid{errors: errors}} ->
+          error_msg =
+            case errors do
+              [%{message: msg} | _] when is_binary(msg) ->
+                msg
+
+              _ ->
+                "This IP address is already in use or is invalid. Each IP can only be assigned once."
+            end
+
+          Logger.error("Failed to add IP address: #{inspect(errors)}")
+          {:noreply, assign(socket, :ip_error, error_msg)}
+
+        {:error, error} ->
+          Logger.error("Failed to add IP address: #{inspect(error)}")
+
+          {:noreply,
+           assign(
+             socket,
+             :ip_error,
+             "This IP address is already in use or is invalid. Each IP can only be assigned once."
+           )}
+      end
+    end
+  end
+
+  def handle_event("toggle_ip_address", %{"id" => ip_id}, socket) do
+    case find_and_toggle_ip_address(ip_id, socket.assigns.managing_ip_addresses) do
+      {:ok, _} ->
+        ip_addresses =
+          load_proxy_user_ip_addresses(
+            socket.assigns.managing_ip_user.id,
+            socket.assigns.tenant.id
+          )
+
+        socket = load_proxy_users(socket)
+
+        notify_parent({:success, "IP address status updated"})
+
+        {:noreply,
+         socket
+         |> assign(:managing_ip_addresses, ip_addresses)}
+
+      {:error, error} ->
+        Logger.error("Failed to toggle IP address #{ip_id}: #{inspect(error)}")
+        notify_parent({:error, "Failed to update IP address"})
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("delete_ip_address", %{"id" => ip_id}, socket) do
+    case find_and_delete_ip_address(ip_id, socket.assigns.managing_ip_addresses) do
+      {:ok, _} ->
+        ip_addresses =
+          load_proxy_user_ip_addresses(
+            socket.assigns.managing_ip_user.id,
+            socket.assigns.tenant.id
+          )
+
+        socket = load_proxy_users(socket)
+
+        notify_parent({:success, "IP address deleted successfully"})
+
+        {:noreply,
+         socket
+         |> assign(:managing_ip_addresses, ip_addresses)}
+
+      {:error, error} ->
+        Logger.error("Failed to delete IP address #{ip_id}: #{inspect(error)}")
+        notify_parent({:error, "Failed to delete IP address"})
+        {:noreply, socket}
+    end
+  end
+
+  # Private helpers
+
+  defp notify_parent(msg) do
+    send(self(), {:proxy_users_tab_notify, msg})
+  end
+
+  defp load_proxy_users(socket) do
+    tenant = socket.assigns.tenant
+
+    query =
+      ProxyUser
+      |> Ash.Query.filter(tenant_id == ^tenant.id)
+      |> Ash.Query.load([:total_requests, :last_used_at, :ip_addresses])
+
+    proxy_users =
+      case Ash.read(query, actor: :system, authorize?: false, tenant: tenant.id) do
+        {:ok, results} -> results
+        _ -> []
+      end
+
+    assign(socket, :proxy_users, proxy_users)
+  end
+
+  defp load_proxy_user_ip_addresses(proxy_user_id, tenant_id) do
+    query =
+      ProxyIpAddress
+      |> Ash.Query.filter(proxy_user_id == ^proxy_user_id)
+      |> Ash.Query.load([:total_requests, :last_used_at])
+
+    case Ash.read(query, authorize?: false, tenant: tenant_id) do
+      {:ok, addresses} -> addresses
+      _ -> []
+    end
+  end
+
+  defp find_and_toggle_ip_address(ip_id, ip_addresses) do
+    case Enum.find(ip_addresses, &(&1.id == ip_id)) do
+      nil ->
+        {:error, :not_found}
+
+      ip_address ->
+        ProxyIpAddress.update(
+          ip_address,
+          %{active: !ip_address.active},
+          authorize?: false,
+          tenant: ip_address.tenant_id
+        )
+    end
+  end
+
+  defp find_and_delete_ip_address(ip_id, ip_addresses) do
+    case Enum.find(ip_addresses, &(&1.id == ip_id)) do
+      nil ->
+        {:error, :not_found}
+
+      ip_address ->
+        case ProxyIpAddress.destroy(
+               ip_address,
+               authorize?: false,
+               tenant: ip_address.tenant_id
+             ) do
+          :ok -> {:ok, ip_address}
+          error -> error
+        end
+    end
+  end
+
+  defp format_changeset_errors(%Ash.Changeset{errors: errors}) when errors != [] do
+    Enum.map_join(errors, ", ", fn error ->
+      case error do
+        %{field: field, message: message} -> "#{field}: #{message}"
+        %{message: message} -> message
+        _ -> "Unknown error"
+      end
+    end)
+  end
+
+  defp format_changeset_errors(_), do: "Unknown error"
+
+  defp format_auth_mode(:basic), do: "Password"
+  defp format_auth_mode(:ip), do: "IP Only"
+  defp format_auth_mode(:both), do: "Password + IP"
+  defp format_auth_mode(_), do: "Unknown"
+end

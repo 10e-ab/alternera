@@ -1,0 +1,312 @@
+defmodule ReactiveProxyWeb.TenantShow.SslVerificationTab do
+  @moduledoc """
+  LiveComponent for managing SSL verification settings in tenant page.
+  Handles verification mode, hostname skip list, and CA certificates.
+  """
+
+  use ReactiveProxyWeb, :live_component
+  require Logger
+  require Ash.Query
+
+  alias ReactiveProxy.Accounts.Tenant
+  alias ReactiveProxy.Settings
+  alias ReactiveProxy.SSL.{CertificateExtractor, UpstreamCaCertificate}
+
+  @impl true
+  def mount(socket) do
+    socket =
+      socket
+      |> assign(:ca_certificates, [])
+      |> assign(:selected_ca_cert, nil)
+      |> assign(:show_extracted_cert_review, false)
+      |> assign(:extracted_cert_info, nil)
+
+    {:ok, socket}
+  end
+
+  @impl true
+  def update(%{id: id, tenant: tenant, current_user: current_user} = _assigns, socket) do
+    socket =
+      socket
+      |> assign(:id, id)
+      |> assign(:tenant, tenant)
+      |> assign(:current_user, current_user)
+
+    # Load CA certificates if not already loaded or if tenant changed
+    socket =
+      if socket.assigns[:ca_certificates] == [] ||
+           Map.get(socket.assigns, :tenant_id) != tenant.id do
+        socket
+        |> assign(:tenant_id, tenant.id)
+        |> load_ca_certificates()
+      else
+        socket
+      end
+
+    {:ok, socket}
+  end
+
+  @impl true
+  def handle_event("update_verification_mode", %{"mode" => mode}, socket) do
+    tenant = socket.assigns.tenant
+    current_user = socket.assigns.current_user
+
+    update_params = %{
+      ssl_verification_mode: String.to_existing_atom(mode)
+    }
+
+    case Tenant.update(tenant, update_params, actor: current_user) do
+      {:ok, updated_tenant} ->
+        Settings.update_tenant_settings(tenant.id, updated_tenant)
+        notify_parent({:tenant_updated, updated_tenant})
+        notify_parent({:success, "SSL verification mode updated successfully"})
+        {:noreply, socket}
+
+      {:error, error} ->
+        Logger.error("Failed to update SSL verification mode: #{inspect(error)}")
+        notify_parent({:error, "Failed to update verification mode"})
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("update_hostname_skip_list", %{"hostnames" => hostnames}, socket) do
+    tenant = socket.assigns.tenant
+    current_user = socket.assigns.current_user
+
+    hostname_list =
+      hostnames
+      |> String.split("\n")
+      |> Enum.map(&String.trim/1)
+      |> Enum.reject(&(&1 == ""))
+
+    case Tenant.update(tenant, %{ssl_skip_verification_hostnames: hostname_list},
+           actor: current_user
+         ) do
+      {:ok, updated_tenant} ->
+        Settings.update_tenant_settings(tenant.id, updated_tenant)
+        notify_parent({:tenant_updated, updated_tenant})
+        notify_parent({:success, "Hostname skip list updated successfully"})
+        {:noreply, socket}
+
+      {:error, error} ->
+        Logger.error("Failed to update hostname skip list: #{inspect(error)}")
+        notify_parent({:error, "Failed to update hostname skip list"})
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("upload_ca_certificate", %{"ca_certificate" => params}, socket) do
+    tenant = socket.assigns.tenant
+
+    case upload_ca_certificate(params, tenant.id) do
+      {:ok, _cert} ->
+        socket = load_ca_certificates(socket)
+        notify_parent({:success, "CA certificate uploaded successfully"})
+        {:noreply, socket}
+
+      {:error, reason} ->
+        Logger.error("Failed to upload CA certificate: #{inspect(reason)}")
+        notify_parent({:error, "Failed to upload CA certificate: #{reason}"})
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("extract_certificate_from_host", %{"extract" => params}, socket) do
+    host = params["host"]
+    port = String.to_integer(params["port"] || "443")
+
+    case CertificateExtractor.extract_from_host(host, port) do
+      {:ok, cert_info} ->
+        extracted_cert = Map.put(cert_info, :extracted_from, "#{host}:#{port}")
+
+        socket =
+          socket
+          |> assign(:extracted_cert_info, extracted_cert)
+          |> assign(:show_extracted_cert_review, true)
+
+        notify_parent({:success, "Certificate extracted successfully from #{host}"})
+        {:noreply, socket}
+
+      {:error, reason} ->
+        Logger.error("Failed to extract certificate from #{host}:#{port}: #{inspect(reason)}")
+        notify_parent({:error, "Failed to extract certificate: #{reason}"})
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event(
+        "save_extracted_certificate",
+        %{"name" => name, "description" => description},
+        socket
+      ) do
+    tenant = socket.assigns.tenant
+    extracted_cert = socket.assigns.extracted_cert_info
+
+    if extracted_cert && extracted_cert.cert_pem do
+      case save_extracted_certificate(name, description, extracted_cert, tenant.id) do
+        {:ok, _cert} ->
+          socket =
+            socket
+            |> assign(:show_extracted_cert_review, false)
+            |> assign(:extracted_cert_info, nil)
+            |> load_ca_certificates()
+
+          notify_parent({:success, "CA certificate saved successfully"})
+          {:noreply, socket}
+
+        {:error, error} ->
+          Logger.error("Failed to save extracted certificate: #{inspect(error)}")
+          notify_parent({:error, "Failed to save CA certificate"})
+          {:noreply, socket}
+      end
+    else
+      notify_parent({:error, "No extracted certificate to save"})
+      {:noreply, socket}
+    end
+  end
+
+  def handle_event("cancel_extracted_certificate", _params, socket) do
+    socket =
+      socket
+      |> assign(:show_extracted_cert_review, false)
+      |> assign(:extracted_cert_info, nil)
+
+    {:noreply, socket}
+  end
+
+  def handle_event("view_ca_cert_details", %{"id" => id}, socket) do
+    cert = Enum.find(socket.assigns.ca_certificates, &(&1.id == id))
+    {:noreply, assign(socket, :selected_ca_cert, cert)}
+  end
+
+  def handle_event("close_ca_cert_modal", _params, socket) do
+    {:noreply, assign(socket, :selected_ca_cert, nil)}
+  end
+
+  def handle_event("download_ca_cert", %{"id" => id}, socket) do
+    cert = Enum.find(socket.assigns.ca_certificates, &(&1.id == id))
+
+    if cert && cert.cert_pem do
+      content_base64 = Base.encode64(cert.cert_pem)
+
+      socket =
+        socket
+        |> push_event("download", %{
+          content: content_base64,
+          filename: "#{cert.name |> String.replace(" ", "_") |> String.downcase()}_ca.crt",
+          content_type: "application/x-x509-ca-cert"
+        })
+
+      {:noreply, socket}
+    else
+      notify_parent({:error, "CA certificate not found"})
+      {:noreply, socket}
+    end
+  end
+
+  def handle_event("delete_ca_cert", %{"id" => id}, socket) do
+    cert = Enum.find(socket.assigns.ca_certificates, &(&1.id == id))
+
+    if cert do
+      case UpstreamCaCertificate.destroy(cert, authorize?: false) do
+        :ok ->
+          socket = load_ca_certificates(socket)
+          notify_parent({:success, "CA certificate deleted successfully"})
+          {:noreply, socket}
+
+        {:error, error} ->
+          Logger.error("Failed to delete CA certificate #{cert.id}: #{inspect(error)}")
+          notify_parent({:error, "Failed to delete CA certificate"})
+          {:noreply, socket}
+      end
+    else
+      notify_parent({:error, "CA certificate not found"})
+      {:noreply, socket}
+    end
+  end
+
+  def handle_event("stop_propagation", _params, socket) do
+    {:noreply, socket}
+  end
+
+  # Private helpers
+
+  defp notify_parent(msg) do
+    send(self(), {:ssl_verification_tab_notify, msg})
+  end
+
+  defp load_ca_certificates(socket) do
+    tenant = socket.assigns.tenant
+
+    query =
+      UpstreamCaCertificate
+      |> Ash.Query.filter(tenant_id == ^tenant.id)
+      |> Ash.Query.sort(inserted_at: :desc)
+
+    ca_certificates =
+      case Ash.read(query, domain: ReactiveProxy.SSL, authorize?: false, tenant: tenant.id) do
+        {:ok, certs} ->
+          certs
+
+        {:error, error} ->
+          Logger.error(
+            "Failed to load CA certificates for tenant #{tenant.id}: #{inspect(error)}"
+          )
+
+          []
+      end
+
+    assign(socket, :ca_certificates, ca_certificates)
+  end
+
+  defp upload_ca_certificate(params, tenant_id) do
+    cert_pem = params["cert_pem"]
+    name = params["name"]
+    description = params["description"]
+
+    # Parse the uploaded certificate using the extractor
+    case CertificateExtractor.extract_from_pem(cert_pem) do
+      {:ok, cert_info} ->
+        UpstreamCaCertificate.create(
+          %{
+            tenant_id: tenant_id,
+            name: name,
+            description: description,
+            cert_pem: cert_pem,
+            subject: cert_info.subject,
+            issuer: cert_info.issuer,
+            serial_number: cert_info.serial_number,
+            valid_from: cert_info.valid_from,
+            valid_until: cert_info.valid_until,
+            fingerprint_sha256: cert_info.fingerprint_sha256,
+            key_type: cert_info[:key_type],
+            key_size: cert_info[:key_size]
+          },
+          authorize?: false
+        )
+
+      {:error, reason} ->
+        {:error, reason}
+    end
+  end
+
+  defp save_extracted_certificate(name, description, extracted_cert, tenant_id) do
+    UpstreamCaCertificate.create(
+      %{
+        tenant_id: tenant_id,
+        name: name,
+        description: description,
+        cert_pem: extracted_cert.cert_pem,
+        subject: extracted_cert.subject,
+        issuer: extracted_cert.issuer,
+        serial_number: extracted_cert.serial_number,
+        valid_from: extracted_cert.valid_from,
+        valid_until: extracted_cert.valid_until,
+        fingerprint_sha256: extracted_cert.fingerprint_sha256,
+        key_type: extracted_cert.key_type,
+        key_size: extracted_cert.key_size
+      },
+      authorize?: false
+    )
+  end
+end

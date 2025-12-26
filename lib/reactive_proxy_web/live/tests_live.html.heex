@@ -24,46 +24,59 @@
       <:tab id="spies" label="Spies" />
       <:tab id="probes" label="Probes" />
       <:tab id="scenarios" label="Scenarios" />
+      <:tab id="executions" label="Executions" />
     </.reactive_tabs>
   </div>
 
-  <%!-- Scenarios Tab --%>
-  <%= if @active_tab == "scenarios" do %>
-    <.live_component
-      module={ScenariosTab}
-      id="scenarios-tab"
-      tenant_id={@tenant_id}
-      current_user={@current_user}
-      timezone={@timezone}
-      live_action={@scenarios_action}
-      scenario_id={@url_params["scenario_id"]}
-    />
-  <% else %>
-    <% test_type =
-      case @active_tab do
-        "mocks" -> :mock
-        "spies" -> :spy
-        "probes" -> :probe
-        _ -> :mock
-      end %>
-    <.live_component
-      module={TestsListTab}
-      id={"tests-list-tab-#{@active_tab}"}
-      tenant_id={@tenant_id}
-      current_user={@current_user}
-      timezone={@timezone}
-      test_type={test_type}
-      url_params={@url_params}
-    />
+  <%!-- Tab Content --%>
+  <%= cond do %>
+    <% @active_tab == "scenarios" -> %>
+      <.live_component
+        module={ScenariosTab}
+        id="scenarios-tab"
+        tenant_id={@tenant_id}
+        current_user={@current_user}
+        timezone={@timezone}
+        live_action={@scenarios_action}
+        scenario_id={@url_params["scenario_id"]}
+      />
+    <% @active_tab == "executions" -> %>
+      <.live_component
+        module={ExecutionsTab}
+        id="executions-tab"
+        tenant_id={@tenant_id}
+        current_user={@current_user}
+        timezone={@timezone}
+      />
+    <% true -> %>
+      <% test_type =
+        case @active_tab do
+          "mocks" -> :mock
+          "spies" -> :spy
+          "probes" -> :probe
+          _ -> :mock
+        end %>
+      <.live_component
+        module={TestsListTab}
+        id={"tests-list-tab-#{@active_tab}"}
+        tenant_id={@tenant_id}
+        current_user={@current_user}
+        timezone={@timezone}
+        test_type={test_type}
+        url_params={@url_params}
+      />
   <% end %>
 
   <%!-- Test Editor Modal --%>
-  <%= if @show_editor do %>
-    <div class="fixed inset-0 bg-gray-600 bg-opacity-50 overflow-y-auto h-full w-full z-50">
-      <div
-        class="relative top-20 mx-auto p-5 border w-[98%] max-w-[2000px] shadow-lg rounded-md bg-white dark:bg-gray-800"
-        phx-click-away="close_editor"
-      >
+  <.reactive_modal
+    id="test-editor-modal"
+    show={@show_editor}
+    title=""
+    on_cancel="close_editor"
+    size="full"
+  >
+    <:body>
+      <%= if @show_editor do %>
         <.live_component
           module={ReactiveProxyWeb.TestsLive.Editor}
           id={Map.get(@selected_test, :id, :new)}
@@ -71,7 +84,7 @@
           tenant_id={@tenant_id}
           current_user={@current_user}
         />
-      </div>
-    </div>
-  <% end %>
+      <% end %>
+    </:body>
+  </.reactive_modal>
 </Layouts.app>

@@ -608,7 +608,7 @@
                         <%= for execution <- executions do %>
                           <div
                             class={[
-                              "flex items-center justify-between p-2 rounded text-sm cursor-pointer hover:bg-gray-100 dark:hover:bg-gray-700",
+                              "flex items-center justify-between p-2 rounded text-sm cursor-pointer hover:bg-blue-50 dark:hover:bg-blue-900/20",
                               execution.execution_result == :success &&
                                 "bg-green-50 dark:bg-green-900/20",
                               execution.execution_result == :failure &&
@@ -616,6 +616,7 @@
                               execution.execution_result == :error &&
                                 "bg-red-50 dark:bg-red-900/20"
                             ]}
+                            data-no-expand
                             phx-click="show_execution_details"
                             phx-target={@myself}
                             phx-value-execution-id={execution.id}
@@ -682,430 +683,359 @@
   </div>
 
   <%!-- Execution Details Modal --%>
-  <%= if @selected_execution do %>
-    <div
-      class="fixed inset-0 z-50 overflow-y-auto"
-      aria-labelledby="modal-title"
-      role="dialog"
-      aria-modal="true"
-    >
-      <div class="flex min-h-screen items-end justify-center px-4 pt-4 pb-20 text-center sm:block sm:p-0">
-        <div
-          class="fixed inset-0 bg-gray-500 bg-opacity-75 transition-opacity"
-          phx-click="close_execution_details"
-          phx-target={@myself}
-        >
-        </div>
-        <div class="inline-block align-bottom bg-white dark:bg-gray-800 rounded-lg text-left overflow-hidden shadow-xl transform transition-all sm:my-8 sm:align-middle sm:max-w-4xl sm:w-full">
-          <div class="bg-white dark:bg-gray-800 px-4 pt-5 pb-4 sm:p-6 sm:pb-4">
-            <div class="flex items-center justify-between mb-4">
-              <h3 class="text-lg font-medium text-gray-900 dark:text-white">
-                Execution Details
-              </h3>
-              <button
-                type="button"
-                phx-click="close_execution_details"
-                phx-target={@myself}
-                class="text-gray-400 hover:text-gray-500"
-              >
-                <.icon name="hero-x-mark" class="h-6 w-6" />
-              </button>
+  <.reactive_modal
+    id="test-execution-details-modal"
+    show={@selected_execution != nil}
+    title="Execution Details"
+    on_cancel="close_execution_details"
+    on_cancel_target={@myself}
+    size="xl"
+  >
+    <:body>
+      <%= if @selected_execution do %>
+        <div class="space-y-4">
+          <div class="grid grid-cols-2 gap-4 text-sm">
+            <div>
+              <span class="text-gray-500 dark:text-gray-400">Result:</span>
+              <span class={[
+                "ml-2 font-medium",
+                @selected_execution.execution_result == :success && "text-green-600",
+                @selected_execution.execution_result == :failure && "text-orange-600",
+                @selected_execution.execution_result == :error && "text-red-600"
+              ]}>
+                {@selected_execution.execution_result}
+              </span>
             </div>
+            <div>
+              <span class="text-gray-500 dark:text-gray-400">Triggered by:</span>
+              <span class="ml-2 text-gray-900 dark:text-white">
+                {@selected_execution.triggered_by || "manual"}
+              </span>
+            </div>
+            <div>
+              <span class="text-gray-500 dark:text-gray-400">Time:</span>
+              <span class="ml-2 text-gray-900 dark:text-white">
+                {Calendar.strftime(@selected_execution.inserted_at, "%Y-%m-%d %H:%M:%S")}
+              </span>
+            </div>
+            <%= if @selected_execution.failure_reason do %>
+              <div class="col-span-2">
+                <span class="text-gray-500 dark:text-gray-400">Failure reason:</span>
+                <span class="ml-2 text-red-600">{@selected_execution.failure_reason}</span>
+              </div>
+            <% end %>
+          </div>
+        </div>
+      <% end %>
+    </:body>
+    <:actions>
+      <button
+        type="button"
+        phx-click="close_execution_details"
+        phx-target={@myself}
+        class="w-full inline-flex justify-center rounded-md border border-gray-300 shadow-sm px-4 py-2 bg-white text-base font-medium text-gray-700 hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 sm:ml-3 sm:w-auto sm:text-sm dark:bg-gray-600 dark:text-gray-200 dark:border-gray-500 dark:hover:bg-gray-500"
+      >
+        Close
+      </button>
+    </:actions>
+  </.reactive_modal>
 
-            <div class="space-y-4">
-              <div class="grid grid-cols-2 gap-4 text-sm">
-                <div>
-                  <span class="text-gray-500 dark:text-gray-400">Result:</span>
-                  <span class={[
-                    "ml-2 font-medium",
-                    @selected_execution.execution_result == :success && "text-green-600",
-                    @selected_execution.execution_result == :failure && "text-orange-600",
-                    @selected_execution.execution_result == :error && "text-red-600"
+  <%!-- Diff Modal --%>
+  <.reactive_modal
+    id="diff-review-modal"
+    show={@show_diff_modal && @diff_candidate != nil && @diff_test != nil}
+    title="Review Changes"
+    on_cancel="close_diff_modal"
+    on_cancel_target={@myself}
+    size="xl"
+  >
+    <:body>
+      <%= if @diff_candidate && @diff_test do %>
+        <div class="space-y-6">
+          <%!-- Status Code Changes --%>
+          <%= if @diff_candidate.status_code_changed do %>
+            <div class="p-4 bg-yellow-50 dark:bg-yellow-900/20 rounded-lg">
+              <h4 class="font-semibold text-yellow-800 dark:text-yellow-200 mb-2">
+                Status Code Changed
+              </h4>
+              <div class="flex items-center gap-4 text-sm">
+                <span class="text-red-600">
+                  Old: {@diff_candidate[:status_code_old] || @diff_test.status_code}
+                </span>
+                <.icon name="hero-arrow-right" class="w-4 h-4 text-gray-400" />
+                <span class="text-green-600">
+                  New: {@diff_candidate[:status_code_new] || "Unknown"}
+                </span>
+              </div>
+              <div class="mt-3 flex gap-2">
+                <%= if @diff_candidate[:status_code_new] do %>
+                  <button
+                    type="button"
+                    phx-click="apply_status_code"
+                    phx-target={@myself}
+                    phx-value-test-id={@diff_test.id}
+                    phx-value-status-code={@diff_candidate[:status_code_new]}
+                    class="px-3 py-1.5 text-xs bg-green-600 text-white rounded hover:bg-green-700"
+                  >
+                    Apply New Status
+                  </button>
+                <% end %>
+                <button
+                  type="button"
+                  phx-click="ignore_status_code_diff"
+                  phx-target={@myself}
+                  phx-value-test-id={@diff_test.id}
+                  class="px-3 py-1.5 text-xs bg-gray-600 text-white rounded hover:bg-gray-700"
+                >
+                  Ignore Changes
+                </button>
+              </div>
+            </div>
+          <% end %>
+
+          <%!-- Headers Changes --%>
+          <%= if @diff_candidate.headers_changed && @diff_candidate.headers_diff do %>
+            <div class="p-4 bg-blue-50 dark:bg-blue-900/20 rounded-lg">
+              <h4 class="font-semibold text-blue-800 dark:text-blue-200 mb-2">
+                Headers Changed
+              </h4>
+              <div class="space-y-2 text-sm max-h-48 overflow-y-auto">
+                <%= for {header_name, change} <- @diff_candidate.headers_diff do %>
+                  <% is_skipped = MapSet.member?(@skipped_headers, header_name) %>
+                  <div class={[
+                    "flex items-center justify-between p-2 rounded",
+                    is_skipped && "opacity-50"
                   ]}>
-                    {@selected_execution.execution_result}
-                  </span>
-                </div>
-                <div>
-                  <span class="text-gray-500 dark:text-gray-400">Triggered by:</span>
-                  <span class="ml-2 text-gray-900 dark:text-white">
-                    {@selected_execution.triggered_by || "manual"}
-                  </span>
-                </div>
-                <div>
-                  <span class="text-gray-500 dark:text-gray-400">Time:</span>
-                  <span class="ml-2 text-gray-900 dark:text-white">
-                    {Calendar.strftime(@selected_execution.inserted_at, "%Y-%m-%d %H:%M:%S")}
-                  </span>
-                </div>
-                <%= if @selected_execution.failure_reason do %>
-                  <div class="col-span-2">
-                    <span class="text-gray-500 dark:text-gray-400">Failure reason:</span>
-                    <span class="ml-2 text-red-600">{@selected_execution.failure_reason}</span>
+                    <div>
+                      <span class="font-medium">{header_name}</span>
+                      <span class={[
+                        "ml-2 text-xs px-1.5 py-0.5 rounded",
+                        (change["change"] || change[:change]) == "added" &&
+                          "bg-green-100 text-green-800",
+                        (change["change"] || change[:change]) == "removed" &&
+                          "bg-red-100 text-red-800",
+                        (change["change"] || change[:change]) == "changed" &&
+                          "bg-yellow-100 text-yellow-800"
+                      ]}>
+                        {change["change"] || change[:change]}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      phx-click={if is_skipped, do: "unskip_header", else: "skip_header"}
+                      phx-target={@myself}
+                      phx-value-header-name={header_name}
+                      class="text-xs text-gray-500 hover:text-gray-700"
+                    >
+                      {if is_skipped, do: "Include", else: "Skip"}
+                    </button>
                   </div>
                 <% end %>
               </div>
-            </div>
-          </div>
-          <div class="bg-gray-50 dark:bg-gray-700 px-4 py-3 sm:px-6 sm:flex sm:flex-row-reverse">
-            <button
-              type="button"
-              phx-click="close_execution_details"
-              phx-target={@myself}
-              class="w-full inline-flex justify-center rounded-md border border-gray-300 shadow-sm px-4 py-2 bg-white text-base font-medium text-gray-700 hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 sm:ml-3 sm:w-auto sm:text-sm dark:bg-gray-600 dark:text-gray-200 dark:border-gray-500 dark:hover:bg-gray-500"
-            >
-              Close
-            </button>
-          </div>
-        </div>
-      </div>
-    </div>
-  <% end %>
-
-  <%!-- Diff Modal --%>
-  <%= if @show_diff_modal && @diff_candidate && @diff_test do %>
-    <div
-      class="fixed inset-0 z-50 overflow-y-auto"
-      aria-labelledby="diff-modal-title"
-      role="dialog"
-      aria-modal="true"
-    >
-      <div class="flex min-h-screen items-end justify-center px-4 pt-4 pb-20 text-center sm:block sm:p-0">
-        <div
-          class="fixed inset-0 bg-gray-500 bg-opacity-75 transition-opacity"
-          phx-click="close_diff_modal"
-          phx-target={@myself}
-        >
-        </div>
-        <div class="inline-block align-bottom bg-white dark:bg-gray-800 rounded-lg text-left overflow-hidden shadow-xl transform transition-all sm:my-8 sm:align-middle sm:max-w-4xl sm:w-full max-h-[90vh] overflow-y-auto">
-          <div class="bg-white dark:bg-gray-800 px-4 pt-5 pb-4 sm:p-6 sm:pb-4">
-            <div class="flex items-center justify-between mb-4">
-              <h3 class="text-lg font-medium text-gray-900 dark:text-white" id="diff-modal-title">
-                Review Changes
-              </h3>
-              <button
-                type="button"
-                phx-click="close_diff_modal"
-                phx-target={@myself}
-                class="text-gray-400 hover:text-gray-500"
-              >
-                <.icon name="hero-x-mark" class="h-6 w-6" />
-              </button>
-            </div>
-
-            <div class="space-y-6">
-              <%!-- Status Code Changes --%>
-              <%= if @diff_candidate.status_code_changed do %>
-                <div class="p-4 bg-yellow-50 dark:bg-yellow-900/20 rounded-lg">
-                  <h4 class="font-semibold text-yellow-800 dark:text-yellow-200 mb-2">
-                    Status Code Changed
-                  </h4>
-                  <div class="flex items-center gap-4 text-sm">
-                    <span class="text-red-600">
-                      Old: {@diff_candidate[:status_code_old] || @diff_test.status_code}
-                    </span>
-                    <.icon name="hero-arrow-right" class="w-4 h-4 text-gray-400" />
-                    <span class="text-green-600">
-                      New: {@diff_candidate[:status_code_new] || "Unknown"}
-                    </span>
-                  </div>
-                  <div class="mt-3 flex gap-2">
-                    <%= if @diff_candidate[:status_code_new] do %>
-                      <button
-                        type="button"
-                        phx-click="apply_status_code"
-                        phx-target={@myself}
-                        phx-value-test-id={@diff_test.id}
-                        phx-value-status-code={@diff_candidate[:status_code_new]}
-                        class="px-3 py-1.5 text-xs bg-green-600 text-white rounded hover:bg-green-700"
-                      >
-                        Apply New Status
-                      </button>
-                    <% end %>
-                    <button
-                      type="button"
-                      phx-click="ignore_status_code_diff"
-                      phx-target={@myself}
-                      phx-value-test-id={@diff_test.id}
-                      class="px-3 py-1.5 text-xs bg-gray-600 text-white rounded hover:bg-gray-700"
-                    >
-                      Ignore Changes
-                    </button>
-                  </div>
-                </div>
-              <% end %>
-
-              <%!-- Headers Changes --%>
-              <%= if @diff_candidate.headers_changed && @diff_candidate.headers_diff do %>
-                <div class="p-4 bg-blue-50 dark:bg-blue-900/20 rounded-lg">
-                  <h4 class="font-semibold text-blue-800 dark:text-blue-200 mb-2">
-                    Headers Changed
-                  </h4>
-                  <div class="space-y-2 text-sm max-h-48 overflow-y-auto">
-                    <%= for {header_name, change} <- @diff_candidate.headers_diff do %>
-                      <% is_skipped = MapSet.member?(@skipped_headers, header_name) %>
-                      <div class={[
-                        "flex items-center justify-between p-2 rounded",
-                        is_skipped && "opacity-50"
-                      ]}>
-                        <div>
-                          <span class="font-medium">{header_name}</span>
-                          <span class={[
-                            "ml-2 text-xs px-1.5 py-0.5 rounded",
-                            (change["change"] || change[:change]) == "added" &&
-                              "bg-green-100 text-green-800",
-                            (change["change"] || change[:change]) == "removed" &&
-                              "bg-red-100 text-red-800",
-                            (change["change"] || change[:change]) == "changed" &&
-                              "bg-yellow-100 text-yellow-800"
-                          ]}>
-                            {change["change"] || change[:change]}
-                          </span>
-                        </div>
-                        <button
-                          type="button"
-                          phx-click={if is_skipped, do: "unskip_header", else: "skip_header"}
-                          phx-target={@myself}
-                          phx-value-header-name={header_name}
-                          class="text-xs text-gray-500 hover:text-gray-700"
-                        >
-                          {if is_skipped, do: "Include", else: "Skip"}
-                        </button>
-                      </div>
-                    <% end %>
-                  </div>
-                  <div class="mt-3 flex gap-2">
-                    <button
-                      type="button"
-                      phx-click="apply_headers_only"
-                      phx-target={@myself}
-                      phx-value-candidate-id={@diff_candidate.id}
-                      phx-value-test-id={@diff_test.id}
-                      class="px-3 py-1.5 text-xs bg-blue-600 text-white rounded hover:bg-blue-700"
-                    >
-                      Apply Headers
-                    </button>
-                    <button
-                      type="button"
-                      phx-click="ignore_header_diff"
-                      phx-target={@myself}
-                      phx-value-test-id={@diff_test.id}
-                      class="px-3 py-1.5 text-xs bg-gray-600 text-white rounded hover:bg-gray-700"
-                    >
-                      Ignore All
-                    </button>
-                  </div>
-                </div>
-              <% end %>
-
-              <%!-- Body Changes --%>
-              <%= if @diff_candidate.body_changed do %>
-                <div class="p-4 bg-purple-50 dark:bg-purple-900/20 rounded-lg">
-                  <h4 class="font-semibold text-purple-800 dark:text-purple-200 mb-2">
-                    Body Changed
-                  </h4>
-                  <%= if @diff_candidate.body_diff do %>
-                    <div class="max-h-64 overflow-y-auto bg-gray-900 rounded">
-                      <.colorized_diff diff={@diff_candidate.body_diff} />
-                    </div>
-                  <% else %>
-                    <p class="text-sm text-purple-600 dark:text-purple-300">
-                      Body content has changed (diff not available)
-                    </p>
-                  <% end %>
-                  <div class="mt-3">
-                    <button
-                      type="button"
-                      phx-click="apply_body_only"
-                      phx-target={@myself}
-                      phx-value-candidate-id={@diff_candidate.id}
-                      phx-value-test-id={@diff_test.id}
-                      class="px-3 py-1.5 text-xs bg-purple-600 text-white rounded hover:bg-purple-700"
-                    >
-                      Apply Body
-                    </button>
-                  </div>
-                </div>
-              <% end %>
-            </div>
-          </div>
-          <div class="bg-gray-50 dark:bg-gray-700 px-4 py-3 sm:px-6 sm:flex sm:flex-row-reverse gap-2">
-            <button
-              type="button"
-              phx-click="apply_update"
-              phx-target={@myself}
-              phx-value-candidate-id={@diff_candidate.id}
-              phx-value-test-id={@diff_test.id}
-              class="w-full inline-flex justify-center rounded-md border border-transparent shadow-sm px-4 py-2 bg-green-600 text-base font-medium text-white hover:bg-green-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-green-500 sm:w-auto sm:text-sm"
-            >
-              Apply All Changes
-            </button>
-            <button
-              type="button"
-              phx-click="dismiss_update"
-              phx-target={@myself}
-              phx-value-candidate-id={@diff_candidate.id}
-              phx-value-test-id={@diff_test.id}
-              class="mt-3 w-full inline-flex justify-center rounded-md border border-gray-300 shadow-sm px-4 py-2 bg-white text-base font-medium text-gray-700 hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 sm:mt-0 sm:w-auto sm:text-sm dark:bg-gray-600 dark:text-gray-200 dark:border-gray-500 dark:hover:bg-gray-500"
-            >
-              Dismiss
-            </button>
-            <button
-              type="button"
-              phx-click="close_diff_modal"
-              phx-target={@myself}
-              class="mt-3 w-full inline-flex justify-center rounded-md border border-gray-300 shadow-sm px-4 py-2 bg-white text-base font-medium text-gray-700 hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 sm:mt-0 sm:w-auto sm:text-sm dark:bg-gray-600 dark:text-gray-200 dark:border-gray-500 dark:hover:bg-gray-500"
-            >
-              Close
-            </button>
-          </div>
-        </div>
-      </div>
-    </div>
-  <% end %>
-
-  <%!-- Add to Scenario Modal --%>
-  <%= if @show_add_to_scenario_modal && @add_to_scenario_test do %>
-    <div
-      class="fixed inset-0 z-50 overflow-y-auto"
-      aria-labelledby="add-to-scenario-modal-title"
-      role="dialog"
-      aria-modal="true"
-    >
-      <div class="flex min-h-screen items-end justify-center px-4 pt-4 pb-20 text-center sm:block sm:p-0">
-        <div
-          class="fixed inset-0 bg-gray-500 bg-opacity-75 transition-opacity"
-          phx-click="close_add_to_scenario"
-          phx-target={@myself}
-        >
-        </div>
-        <%!-- Spacer for vertical centering --%>
-        <span class="hidden sm:inline-block sm:align-middle sm:h-screen" aria-hidden="true">
-          &#8203;
-        </span>
-        <div class="relative z-10 inline-block align-bottom bg-white dark:bg-gray-800 rounded-lg text-left overflow-hidden shadow-xl transform transition-all sm:my-8 sm:align-middle sm:max-w-lg sm:w-full">
-          <div class="bg-white dark:bg-gray-800 px-4 pt-5 pb-4 sm:p-6 sm:pb-4">
-            <div class="flex items-center justify-between mb-4">
-              <h3
-                class="text-lg font-medium text-gray-900 dark:text-white"
-                id="add-to-scenario-modal-title"
-              >
-                Add to Scenario
-              </h3>
-              <button
-                type="button"
-                phx-click="close_add_to_scenario"
-                phx-target={@myself}
-                class="text-gray-400 hover:text-gray-500"
-              >
-                <.icon name="hero-x-mark" class="h-6 w-6" />
-              </button>
-            </div>
-
-            <div class="mb-4 p-3 bg-gray-50 dark:bg-gray-700 rounded-lg">
-              <p class="text-sm text-gray-600 dark:text-gray-400">Test:</p>
-              <p class="font-medium text-gray-900 dark:text-white">
-                {@add_to_scenario_test.name || "Unnamed Test"}
-              </p>
-              <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
-                Type: {String.capitalize(to_string(@add_to_scenario_test.type))}
-              </p>
-            </div>
-
-            <%= if length(@available_scenarios) == 0 do %>
-              <div class="text-center py-8">
-                <.icon name="hero-folder-open" class="mx-auto h-12 w-12 text-gray-400" />
-                <h3 class="mt-2 text-sm font-semibold text-gray-900 dark:text-white">
-                  No scenarios found
-                </h3>
-                <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
-                  Create a scenario first to add tests to it.
-                </p>
+              <div class="mt-3 flex gap-2">
+                <button
+                  type="button"
+                  phx-click="apply_headers_only"
+                  phx-target={@myself}
+                  phx-value-candidate-id={@diff_candidate.id}
+                  phx-value-test-id={@diff_test.id}
+                  class="px-3 py-1.5 text-xs bg-blue-600 text-white rounded hover:bg-blue-700"
+                >
+                  Apply Headers
+                </button>
+                <button
+                  type="button"
+                  phx-click="ignore_header_diff"
+                  phx-target={@myself}
+                  phx-value-test-id={@diff_test.id}
+                  class="px-3 py-1.5 text-xs bg-gray-600 text-white rounded hover:bg-gray-700"
+                >
+                  Ignore All
+                </button>
               </div>
-            <% else %>
-              <%!-- Search input --%>
-              <div class="mb-3">
-                <div class="relative">
-                  <.icon
-                    name="hero-magnifying-glass"
-                    class="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400"
-                  />
-                  <input
-                    type="text"
-                    name="scenario_search"
-                    value={@scenario_search}
-                    placeholder="Search scenarios..."
-                    phx-keyup="search_scenarios"
-                    phx-target={@myself}
-                    phx-debounce="100"
-                    class="w-full pl-9 pr-3 py-2 text-sm border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-white placeholder-gray-400 focus:ring-2 focus:ring-purple-500 focus:border-purple-500"
-                  />
-                </div>
-              </div>
+            </div>
+          <% end %>
 
-              <% filtered_scenarios = filter_scenarios(@available_scenarios, @scenario_search) %>
-
-              <%= if length(filtered_scenarios) == 0 do %>
-                <div class="text-center py-4">
-                  <p class="text-sm text-gray-500 dark:text-gray-400">
-                    No scenarios match "{@scenario_search}"
-                  </p>
+          <%!-- Body Changes --%>
+          <%= if @diff_candidate.body_changed do %>
+            <div class="p-4 bg-purple-50 dark:bg-purple-900/20 rounded-lg">
+              <h4 class="font-semibold text-purple-800 dark:text-purple-200 mb-2">
+                Body Changed
+              </h4>
+              <%= if @diff_candidate.body_diff do %>
+                <div class="max-h-64 overflow-y-auto bg-gray-900 rounded">
+                  <.colorized_diff diff={@diff_candidate.body_diff} />
                 </div>
               <% else %>
-                <div class="space-y-2 max-h-64 overflow-y-auto">
-                  <p class="text-sm text-gray-600 dark:text-gray-400 mb-2">
-                    Select a scenario ({length(filtered_scenarios)} found):
-                  </p>
-                  <%= for scenario <- filtered_scenarios do %>
-                    <% step_type = default_step_type_for_test(@add_to_scenario_test.type) %>
-                    <button
-                      type="button"
-                      phx-click="add_test_to_scenario"
-                      phx-target={@myself}
-                      phx-value-scenario-id={scenario.id}
-                      phx-value-step-type={step_type}
-                      class="w-full flex items-center justify-between p-3 rounded-lg border border-gray-200 dark:border-gray-600 hover:border-purple-500 dark:hover:border-purple-400 hover:bg-purple-50 dark:hover:bg-purple-900/20 transition-colors text-left"
-                    >
-                      <div>
-                        <p class="font-medium text-gray-900 dark:text-white">{scenario.name}</p>
-                        <p class="text-xs text-gray-500 dark:text-gray-400">
-                          {scenario.step_count} step(s)
-                          <%= if !scenario.enabled do %>
-                            <span class="ml-2 text-yellow-600 dark:text-yellow-400">
-                              (disabled)
-                            </span>
-                          <% end %>
-                        </p>
-                      </div>
-                      <div class="flex items-center gap-2">
-                        <span class={[
-                          "text-xs px-2 py-1 rounded",
-                          step_type_badge_class(step_type)
-                        ]}>
-                          {format_step_type(step_type)}
-                        </span>
-                        <.icon
-                          name="hero-chevron-right"
-                          class="w-4 h-4 text-gray-400 dark:text-gray-500"
-                        />
-                      </div>
-                    </button>
-                  <% end %>
-                </div>
+                <p class="text-sm text-purple-600 dark:text-purple-300">
+                  Body content has changed (diff not available)
+                </p>
               <% end %>
-            <% end %>
-          </div>
-          <div class="bg-gray-50 dark:bg-gray-700 px-4 py-3 sm:px-6">
-            <button
-              type="button"
-              phx-click="close_add_to_scenario"
-              phx-target={@myself}
-              class="w-full inline-flex justify-center rounded-md border border-gray-300 shadow-sm px-4 py-2 bg-white text-base font-medium text-gray-700 hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-purple-500 sm:w-auto sm:text-sm dark:bg-gray-600 dark:text-gray-200 dark:border-gray-500 dark:hover:bg-gray-500"
-            >
-              Cancel
-            </button>
-          </div>
+              <div class="mt-3">
+                <button
+                  type="button"
+                  phx-click="apply_body_only"
+                  phx-target={@myself}
+                  phx-value-candidate-id={@diff_candidate.id}
+                  phx-value-test-id={@diff_test.id}
+                  class="px-3 py-1.5 text-xs bg-purple-600 text-white rounded hover:bg-purple-700"
+                >
+                  Apply Body
+                </button>
+              </div>
+            </div>
+          <% end %>
         </div>
-      </div>
-    </div>
-  <% end %>
+      <% end %>
+    </:body>
+    <:actions>
+      <button
+        type="button"
+        phx-click="close_diff_modal"
+        phx-target={@myself}
+        class="mt-3 w-full inline-flex justify-center rounded-md border border-gray-300 shadow-sm px-4 py-2 bg-white text-base font-medium text-gray-700 hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 sm:mt-0 sm:w-auto sm:text-sm dark:bg-gray-600 dark:text-gray-200 dark:border-gray-500 dark:hover:bg-gray-500"
+      >
+        Close
+      </button>
+      <%= if @diff_candidate && @diff_test do %>
+        <button
+          type="button"
+          phx-click="dismiss_update"
+          phx-target={@myself}
+          phx-value-candidate-id={@diff_candidate.id}
+          phx-value-test-id={@diff_test.id}
+          class="mt-3 w-full inline-flex justify-center rounded-md border border-gray-300 shadow-sm px-4 py-2 bg-white text-base font-medium text-gray-700 hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 sm:mt-0 sm:w-auto sm:text-sm dark:bg-gray-600 dark:text-gray-200 dark:border-gray-500 dark:hover:bg-gray-500"
+        >
+          Dismiss
+        </button>
+        <button
+          type="button"
+          phx-click="apply_update"
+          phx-target={@myself}
+          phx-value-candidate-id={@diff_candidate.id}
+          phx-value-test-id={@diff_test.id}
+          class="w-full inline-flex justify-center rounded-md border border-transparent shadow-sm px-4 py-2 bg-green-600 text-base font-medium text-white hover:bg-green-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-green-500 sm:w-auto sm:text-sm"
+        >
+          Apply All Changes
+        </button>
+      <% end %>
+    </:actions>
+  </.reactive_modal>
+
+  <%!-- Add to Scenario Modal --%>
+  <.reactive_modal
+    id="add-to-scenario-modal"
+    show={@show_add_to_scenario_modal && @add_to_scenario_test != nil}
+    title="Add to Scenario"
+    on_cancel="close_add_to_scenario"
+    on_cancel_target={@myself}
+    size="md"
+  >
+    <:body>
+      <%= if @add_to_scenario_test do %>
+        <div class="mb-4 p-3 bg-gray-50 dark:bg-gray-700 rounded-lg">
+          <p class="text-sm text-gray-600 dark:text-gray-400">Test:</p>
+          <p class="font-medium text-gray-900 dark:text-white">
+            {@add_to_scenario_test.name || "Unnamed Test"}
+          </p>
+          <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
+            Type: {String.capitalize(to_string(@add_to_scenario_test.type))}
+          </p>
+        </div>
+
+        <%= if length(@available_scenarios) == 0 do %>
+          <div class="text-center py-8">
+            <.icon name="hero-folder-open" class="mx-auto h-12 w-12 text-gray-400" />
+            <h3 class="mt-2 text-sm font-semibold text-gray-900 dark:text-white">
+              No scenarios found
+            </h3>
+            <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
+              Create a scenario first to add tests to it.
+            </p>
+          </div>
+        <% else %>
+          <%!-- Search input --%>
+          <div class="mb-3">
+            <div class="relative">
+              <.icon
+                name="hero-magnifying-glass"
+                class="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400"
+              />
+              <input
+                type="text"
+                name="scenario_search"
+                value={@scenario_search}
+                placeholder="Search scenarios..."
+                phx-keyup="search_scenarios"
+                phx-target={@myself}
+                phx-debounce="100"
+                class="w-full pl-9 pr-3 py-2 text-sm border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-white placeholder-gray-400 focus:ring-2 focus:ring-purple-500 focus:border-purple-500"
+              />
+            </div>
+          </div>
+
+          <% filtered_scenarios = filter_scenarios(@available_scenarios, @scenario_search) %>
+
+          <%= if length(filtered_scenarios) == 0 do %>
+            <div class="text-center py-4">
+              <p class="text-sm text-gray-500 dark:text-gray-400">
+                No scenarios match "{@scenario_search}"
+              </p>
+            </div>
+          <% else %>
+            <div class="space-y-2 max-h-64 overflow-y-auto">
+              <p class="text-sm text-gray-600 dark:text-gray-400 mb-2">
+                Select a scenario ({length(filtered_scenarios)} found):
+              </p>
+              <%= for scenario <- filtered_scenarios do %>
+                <% step_type = default_step_type_for_test(@add_to_scenario_test.type) %>
+                <button
+                  type="button"
+                  phx-click="add_test_to_scenario"
+                  phx-target={@myself}
+                  phx-value-scenario-id={scenario.id}
+                  phx-value-step-type={step_type}
+                  class="w-full flex items-center justify-between p-3 rounded-lg border border-gray-200 dark:border-gray-600 hover:border-purple-500 dark:hover:border-purple-400 hover:bg-purple-50 dark:hover:bg-purple-900/20 transition-colors text-left"
+                >
+                  <div>
+                    <p class="font-medium text-gray-900 dark:text-white">{scenario.name}</p>
+                    <p class="text-xs text-gray-500 dark:text-gray-400">
+                      {scenario.step_count} step(s)
+                      <%= if !scenario.enabled do %>
+                        <span class="ml-2 text-yellow-600 dark:text-yellow-400">
+                          (disabled)
+                        </span>
+                      <% end %>
+                    </p>
+                  </div>
+                  <div class="flex items-center gap-2">
+                    <span class={[
+                      "text-xs px-2 py-1 rounded",
+                      step_type_badge_class(step_type)
+                    ]}>
+                      {format_step_type(step_type)}
+                    </span>
+                    <.icon
+                      name="hero-chevron-right"
+                      class="w-4 h-4 text-gray-400 dark:text-gray-500"
+                    />
+                  </div>
+                </button>
+              <% end %>
+            </div>
+          <% end %>
+        <% end %>
+      <% end %>
+    </:body>
+    <:actions>
+      <button
+        type="button"
+        phx-click="close_add_to_scenario"
+        phx-target={@myself}
+        class="w-full inline-flex justify-center rounded-md border border-gray-300 shadow-sm px-4 py-2 bg-white text-base font-medium text-gray-700 hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-purple-500 sm:w-auto sm:text-sm dark:bg-gray-600 dark:text-gray-200 dark:border-gray-500 dark:hover:bg-gray-500"
+      >
+        Cancel
+      </button>
+    </:actions>
+  </.reactive_modal>
 </div>

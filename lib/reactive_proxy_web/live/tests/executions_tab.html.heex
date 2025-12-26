@@ -1,0 +1,547 @@
+<div>
+  <%!-- Filter Panel (collapsible) --%>
+  <div class={[
+    "mb-6 bg-white dark:bg-gray-800 shadow-sm rounded-lg transition-all",
+    if(@filters_collapsed, do: "px-3 py-1.5", else: "p-4")
+  ]}>
+    <div :if={@filters_collapsed} class="flex items-center gap-2">
+      <button
+        type="button"
+        phx-click="toggle_filters"
+        phx-target={@myself}
+        class="flex items-center gap-1.5 flex-1 text-left hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
+        aria-label="Expand filters"
+      >
+        <div class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-400">
+          <.icon name="hero-chevron-right" class="w-4 h-4" />
+        </div>
+        <h3 class="flex-1 text-sm font-semibold text-gray-900 dark:text-white">
+          Filters
+        </h3>
+        <span
+          :if={@active_filter_count > 0}
+          class="px-2 py-0.5 text-xs bg-blue-600 text-white rounded-full"
+        >
+          {@active_filter_count}
+        </span>
+        <span class="text-sm text-gray-500 dark:text-gray-400">
+          Showing {@displayed_count} of {@total_count} executions
+        </span>
+      </button>
+      <button
+        :if={@active_filter_count > 0}
+        type="button"
+        phx-click="clear_filters"
+        phx-target={@myself}
+        class="p-1.5 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors"
+        title="Clear all filters"
+      >
+        <.icon name="hero-x-mark" class="w-4 h-4" />
+      </button>
+    </div>
+
+    <button
+      :if={!@filters_collapsed}
+      type="button"
+      phx-click="toggle_filters"
+      phx-target={@myself}
+      class="flex items-center gap-1.5 mb-4 w-full text-left hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
+      aria-label="Collapse filters"
+    >
+      <div class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-400">
+        <.icon name="hero-chevron-down" class="w-4 h-4" />
+      </div>
+      <p class="flex-1 text-sm text-gray-600 dark:text-gray-400">
+        Filter executions by result, type, and test name
+      </p>
+    </button>
+
+    <.form
+      :if={!@filters_collapsed}
+      for={@filter_form}
+      phx-change="filter_change"
+      phx-target={@myself}
+      id="executions-filter-form"
+    >
+      <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4 items-end">
+        <%!-- Test Name Filter --%>
+        <div class="sm:col-span-2">
+          <.reactive_filter_text_input
+            label="Test Name"
+            name="test_name"
+            value={@filters["test_name"] || ""}
+            placeholder="Search by test name..."
+            id="test-name-filter"
+          />
+        </div>
+
+        <%!-- Result Filter --%>
+        <div>
+          <.reactive_filter_select
+            label="Result"
+            name="result"
+            value={@filters["result"] || "all"}
+            options={[
+              {"All Results", "all"},
+              {"Success", "success"},
+              {"Failure", "failure"},
+              {"Error", "error"},
+              {"Timeout", "timeout"}
+            ]}
+          />
+        </div>
+
+        <%!-- Type Filter --%>
+        <div>
+          <.reactive_filter_select
+            label="Type"
+            name="type"
+            value={@filters["type"] || "all"}
+            options={[
+              {"All Types", "all"},
+              {"Mock", "mock"},
+              {"Spy", "spy"},
+              {"Probe", "probe"}
+            ]}
+          />
+        </div>
+
+        <%!-- Clear/Count row --%>
+        <div class="sm:col-span-2 md:col-span-4 flex items-center justify-between pt-2 border-t border-gray-200 dark:border-gray-700">
+          <span class="text-sm text-gray-500 dark:text-gray-400">
+            Showing {@displayed_count} of {@total_count} executions
+          </span>
+          <button
+            :if={@active_filter_count > 0}
+            type="button"
+            phx-click="clear_filters"
+            phx-target={@myself}
+            class="text-sm text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300"
+          >
+            Clear filters
+          </button>
+        </div>
+      </div>
+    </.form>
+  </div>
+
+  <%!-- Executions Table --%>
+  <div class="bg-white dark:bg-gray-800 shadow-sm rounded-lg overflow-hidden">
+    <div class="overflow-x-auto">
+      <table class="w-full table-fixed divide-y divide-gray-200 dark:divide-gray-700">
+        <thead class="bg-gray-100 dark:bg-gray-700/90 border-b-2 border-gray-300 dark:border-gray-500">
+          <tr>
+            <th colspan="6" class="p-0">
+              <div class="flex items-center w-full">
+                <%!-- Time --%>
+                <div class="w-44 flex-shrink-0 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
+                  Time
+                </div>
+                <%!-- Test Name --%>
+                <div class="flex-1 min-w-0 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
+                  Test
+                </div>
+                <%!-- Type --%>
+                <div class="hidden md:block w-24 flex-shrink-0 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
+                  Type
+                </div>
+                <%!-- Result --%>
+                <div class="w-24 flex-shrink-0 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
+                  Result
+                </div>
+                <%!-- Duration --%>
+                <div class="hidden lg:block w-24 flex-shrink-0 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
+                  Duration
+                </div>
+                <%!-- Actions --%>
+                <div class="w-12 flex-shrink-0 px-2 py-4"></div>
+              </div>
+            </th>
+          </tr>
+        </thead>
+        <tbody
+          id="executions-list"
+          phx-update="stream"
+          class="divide-y divide-gray-200 dark:divide-gray-700"
+        >
+          <tr
+            :for={{dom_id, execution} <- @streams.executions}
+            id={dom_id}
+            class="group transition-colors cursor-pointer hover:bg-blue-50 dark:hover:bg-blue-900/20"
+            phx-click="show_details"
+            phx-target={@myself}
+            phx-value-id={execution.id}
+          >
+            <td colspan="6" class="p-0">
+              <div class="flex items-center w-full">
+                <%!-- Time --%>
+                <div class="w-44 flex-shrink-0 px-6 py-4 text-sm text-gray-900 dark:text-gray-100 whitespace-nowrap">
+                  {Calendar.strftime(execution.inserted_at, "%Y-%m-%d %H:%M:%S")}
+                </div>
+                <%!-- Test Name --%>
+                <div class="flex-1 min-w-0 px-6 py-4">
+                  <div class="text-sm font-medium text-gray-900 dark:text-gray-100 truncate">
+                    {execution.test_name || "Unknown"}
+                  </div>
+                </div>
+                <%!-- Type --%>
+                <div class="hidden md:block w-24 flex-shrink-0 px-6 py-4">
+                  <span class={["px-2 py-1 text-xs font-medium rounded-full", type_badge_class(execution.execution_type)]}>
+                    {format_type(execution.execution_type)}
+                  </span>
+                </div>
+                <%!-- Result --%>
+                <div class="w-24 flex-shrink-0 px-6 py-4">
+                  <span class={["px-2 py-1 text-xs font-medium rounded-full", result_badge_class(execution.execution_result)]}>
+                    {format_result(execution.execution_result)}
+                  </span>
+                </div>
+                <%!-- Duration --%>
+                <div class="hidden lg:block w-24 flex-shrink-0 px-6 py-4 text-sm text-gray-500 dark:text-gray-400">
+                  {format_duration(execution.execution_duration_ms)}
+                </div>
+                <%!-- View Icon --%>
+                <div class="w-12 flex-shrink-0 px-2 py-4 text-center">
+                  <.icon name="hero-eye" class="w-4 h-4 text-gray-400 group-hover:text-blue-500 inline-block" />
+                </div>
+              </div>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+
+      <%!-- Empty State --%>
+      <%= if @total_count == 0 do %>
+        <div class="px-4 py-12 text-center">
+          <.icon name="hero-clock" class="mx-auto h-12 w-12 text-gray-400" />
+          <h3 class="mt-2 text-sm font-semibold text-gray-900 dark:text-white">No executions found</h3>
+          <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
+            Test executions will appear here when tests are triggered.
+          </p>
+        </div>
+      <% end %>
+    </div>
+  </div>
+
+  <%!-- Pagination --%>
+  <%= if @total_pages > 1 do %>
+    <div class="mt-4 flex items-center justify-between px-4 py-3 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg">
+      <div class="flex items-center gap-2">
+        <button
+          type="button"
+          phx-click="go_to_page"
+          phx-target={@myself}
+          phx-value-page={max(1, @current_page - 1)}
+          disabled={@current_page == 1}
+          class={[
+            "px-3 py-1.5 text-sm rounded border",
+            if(@current_page == 1,
+              do: "bg-gray-100 text-gray-400 cursor-not-allowed dark:bg-gray-700 dark:text-gray-500 border-gray-200 dark:border-gray-600",
+              else: "bg-white text-gray-700 hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:hover:bg-gray-700 border-gray-300 dark:border-gray-600"
+            )
+          ]}
+        >
+          Previous
+        </button>
+
+        <span class="text-sm text-gray-500 dark:text-gray-400">
+          Page {@current_page} of {@total_pages}
+        </span>
+
+        <button
+          type="button"
+          phx-click="go_to_page"
+          phx-target={@myself}
+          phx-value-page={min(@total_pages, @current_page + 1)}
+          disabled={@current_page == @total_pages}
+          class={[
+            "px-3 py-1.5 text-sm rounded border",
+            if(@current_page == @total_pages,
+              do: "bg-gray-100 text-gray-400 cursor-not-allowed dark:bg-gray-700 dark:text-gray-500 border-gray-200 dark:border-gray-600",
+              else: "bg-white text-gray-700 hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:hover:bg-gray-700 border-gray-300 dark:border-gray-600"
+            )
+          ]}
+        >
+          Next
+        </button>
+      </div>
+    </div>
+  <% end %>
+
+  <%!-- Details Modal --%>
+  <.reactive_modal
+    id="execution-details-modal"
+    show={@selected_execution != nil}
+    title="Execution Details"
+    on_cancel="close_modal"
+    on_cancel_target={@myself}
+    size="xl"
+  >
+    <:body>
+      <%= if @selected_execution do %>
+        <div class="flex items-center gap-3 mb-6">
+          <span class={["px-2 py-1 text-xs font-medium rounded-full", type_badge_class(@selected_execution.execution_type)]}>
+            {format_type(@selected_execution.execution_type)}
+          </span>
+          <span class={["px-2 py-1 text-xs font-medium rounded-full", result_badge_class(@selected_execution.execution_result)]}>
+            {format_result(@selected_execution.execution_result)}
+          </span>
+        </div>
+
+        <div class="space-y-6 max-h-[60vh] overflow-y-auto">
+          <%!-- Basic Info --%>
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+            <div class="bg-gray-50 dark:bg-gray-700/50 rounded-lg p-4">
+              <h3 class="text-sm font-semibold text-gray-700 dark:text-gray-300 mb-3">Test Information</h3>
+              <dl class="space-y-2 text-sm">
+                <div class="flex justify-between">
+                  <dt class="text-gray-500 dark:text-gray-400">Test Name:</dt>
+                  <dd class="text-gray-900 dark:text-gray-100 font-medium">{@selected_execution.test_name || "Unknown"}</dd>
+                </div>
+                <div class="flex justify-between">
+                  <dt class="text-gray-500 dark:text-gray-400">Match Type:</dt>
+                  <dd class="text-gray-900 dark:text-gray-100">{@selected_execution.match_type || "-"}</dd>
+                </div>
+                <%= if @selected_execution.triggered_by do %>
+                  <div class="flex justify-between">
+                    <dt class="text-gray-500 dark:text-gray-400">Triggered By:</dt>
+                    <dd class="text-gray-900 dark:text-gray-100">{@selected_execution.triggered_by}</dd>
+                  </div>
+                <% end %>
+              </dl>
+            </div>
+
+            <div class="bg-gray-50 dark:bg-gray-700/50 rounded-lg p-4">
+              <h3 class="text-sm font-semibold text-gray-700 dark:text-gray-300 mb-3">Timing</h3>
+              <dl class="space-y-2 text-sm">
+                <div class="flex justify-between">
+                  <dt class="text-gray-500 dark:text-gray-400">Executed At:</dt>
+                  <dd class="text-gray-900 dark:text-gray-100">{Calendar.strftime(@selected_execution.inserted_at, "%Y-%m-%d %H:%M:%S")}</dd>
+                </div>
+                <div class="flex justify-between">
+                  <dt class="text-gray-500 dark:text-gray-400">Matching:</dt>
+                  <dd class="text-gray-900 dark:text-gray-100">{format_duration(@selected_execution.matching_duration_ms)}</dd>
+                </div>
+                <div class="flex justify-between">
+                  <dt class="text-gray-500 dark:text-gray-400">Execution:</dt>
+                  <dd class="text-gray-900 dark:text-gray-100">{format_duration(@selected_execution.execution_duration_ms)}</dd>
+                </div>
+                <%= if @selected_execution.response_time_ms do %>
+                  <div class="flex justify-between">
+                    <dt class="text-gray-500 dark:text-gray-400">Response Time:</dt>
+                    <dd class="text-gray-900 dark:text-gray-100">{format_duration(@selected_execution.response_time_ms)}</dd>
+                  </div>
+                <% end %>
+              </dl>
+            </div>
+          </div>
+
+          <%!-- Failure Reason --%>
+          <%= if @selected_execution.failure_reason do %>
+            <div class="bg-red-50 dark:bg-red-900/20 rounded-lg p-4">
+              <h3 class="text-sm font-semibold text-red-700 dark:text-red-400 mb-2">Failure Reason</h3>
+              <p class="text-sm text-red-600 dark:text-red-300">{@selected_execution.failure_reason}</p>
+            </div>
+          <% end %>
+
+          <%!-- Request Snapshot --%>
+          <% req = @selected_execution.request_snapshot || %{} %>
+          <%= if map_size(req) > 0 do %>
+            <div class="bg-gray-50 dark:bg-gray-700/50 rounded-lg p-4">
+              <h3 class="text-sm font-semibold text-gray-700 dark:text-gray-300 mb-3">Request</h3>
+              <dl class="space-y-2 text-sm">
+                <%= if req["method"] || req[:method] do %>
+                  <div class="flex gap-4">
+                    <dt class="text-gray-500 dark:text-gray-400 w-20">Method:</dt>
+                    <dd class="text-gray-900 dark:text-gray-100 font-mono">{req["method"] || req[:method]}</dd>
+                  </div>
+                <% end %>
+                <%= if req["host"] || req[:host] do %>
+                  <div class="flex gap-4">
+                    <dt class="text-gray-500 dark:text-gray-400 w-20">Host:</dt>
+                    <dd class="text-gray-900 dark:text-gray-100 font-mono">{req["host"] || req[:host]}</dd>
+                  </div>
+                <% end %>
+                <%= if req["path"] || req[:path] do %>
+                  <div class="flex gap-4">
+                    <dt class="text-gray-500 dark:text-gray-400 w-20">Path:</dt>
+                    <dd class="text-gray-900 dark:text-gray-100 font-mono break-all">{req["path"] || req[:path]}</dd>
+                  </div>
+                <% end %>
+                <% headers = req["headers"] || req[:headers] %>
+                <%= if headers && map_size(headers) > 0 do %>
+                  <div class="pt-2 border-t border-gray-200 dark:border-gray-600">
+                    <dt class="text-gray-500 dark:text-gray-400 mb-2">Headers:</dt>
+                    <dd class="space-y-1">
+                      <%= for {key, value} <- headers do %>
+                        <div class="flex gap-2 text-xs">
+                          <span class="text-gray-600 dark:text-gray-400 font-medium">{key}:</span>
+                          <span class="text-gray-900 dark:text-gray-100 font-mono break-all">{value}</span>
+                        </div>
+                      <% end %>
+                    </dd>
+                  </div>
+                <% end %>
+                <% body = req["body_preview"] || req[:body_preview] %>
+                <%= if body && body != "" do %>
+                  <div class="pt-2 border-t border-gray-200 dark:border-gray-600">
+                    <dt class="text-gray-500 dark:text-gray-400 mb-2">Body Preview:</dt>
+                    <dd class="bg-gray-100 dark:bg-gray-800 rounded p-2 text-xs font-mono text-gray-900 dark:text-gray-100 overflow-x-auto max-h-32 whitespace-pre-wrap break-all">{body}</dd>
+                  </div>
+                <% end %>
+              </dl>
+            </div>
+          <% end %>
+
+          <%!-- Response Snapshot --%>
+          <% resp = @selected_execution.response_snapshot || %{} %>
+          <%= if map_size(resp) > 0 do %>
+            <div class="bg-gray-50 dark:bg-gray-700/50 rounded-lg p-4">
+              <h3 class="text-sm font-semibold text-gray-700 dark:text-gray-300 mb-3">Response</h3>
+              <dl class="space-y-2 text-sm">
+                <%= if resp["status_code"] || resp[:status_code] do %>
+                  <div class="flex gap-4">
+                    <dt class="text-gray-500 dark:text-gray-400 w-24">Status Code:</dt>
+                    <dd class="text-gray-900 dark:text-gray-100 font-mono">{resp["status_code"] || resp[:status_code]}</dd>
+                  </div>
+                <% end %>
+                <% resp_headers = resp["headers"] || resp[:headers] %>
+                <%= if resp_headers && map_size(resp_headers) > 0 do %>
+                  <div class="pt-2 border-t border-gray-200 dark:border-gray-600">
+                    <dt class="text-gray-500 dark:text-gray-400 mb-2">Headers:</dt>
+                    <dd class="space-y-1">
+                      <%= for {key, value} <- resp_headers do %>
+                        <div class="flex gap-2 text-xs">
+                          <span class="text-gray-600 dark:text-gray-400 font-medium">{key}:</span>
+                          <span class="text-gray-900 dark:text-gray-100 font-mono break-all">{value}</span>
+                        </div>
+                      <% end %>
+                    </dd>
+                  </div>
+                <% end %>
+                <% resp_body = resp["body_preview"] || resp[:body_preview] || resp["body"] || resp[:body] %>
+                <%= if resp_body && resp_body != "" do %>
+                  <div class="pt-2 border-t border-gray-200 dark:border-gray-600">
+                    <dt class="text-gray-500 dark:text-gray-400 mb-2">Body Preview:</dt>
+                    <dd class="bg-gray-100 dark:bg-gray-800 rounded p-2 text-xs font-mono text-gray-900 dark:text-gray-100 overflow-x-auto max-h-32 whitespace-pre-wrap break-all">{resp_body}</dd>
+                  </div>
+                <% end %>
+              </dl>
+            </div>
+          <% end %>
+
+          <%!-- Assertion Results --%>
+          <% results = @selected_execution.assertion_results %>
+          <%
+            # Extract the list of assertions from different formats
+            assertion_list = cond do
+              is_nil(results) -> []
+              is_map(results) && is_list(results["assertions"]) -> results["assertions"]
+              is_map(results) && is_list(results[:assertions]) -> results[:assertions]
+              is_list(results) -> results
+              true -> []
+            end
+            # Get summary info if available
+            summary = if is_map(results), do: results, else: nil
+          %>
+          <%= if assertion_list != [] do %>
+            <div class="bg-gray-50 dark:bg-gray-700/50 rounded-lg p-4">
+              <div class="flex items-center justify-between mb-3">
+                <h3 class="text-sm font-semibold text-gray-700 dark:text-gray-300">Assertion Results</h3>
+                <%= if summary do %>
+                  <div class="flex items-center gap-3 text-xs">
+                    <span class="text-green-600 dark:text-green-400">
+                      <.icon name="hero-check-circle" class="w-4 h-4 inline" /> {summary["passed_count"] || 0} passed
+                    </span>
+                    <span class="text-red-600 dark:text-red-400">
+                      <.icon name="hero-x-circle" class="w-4 h-4 inline" /> {summary["failed_count"] || 0} failed
+                    </span>
+                  </div>
+                <% end %>
+              </div>
+              <div class="space-y-3">
+                <%= for item <- assertion_list do %>
+                  <% passed = item["passed"] == true || item[:passed] == true %>
+                  <div class={["p-3 rounded-lg border", if(passed, do: "bg-green-50 dark:bg-green-900/20 border-green-200 dark:border-green-800", else: "bg-red-50 dark:bg-red-900/20 border-red-200 dark:border-red-800")]}>
+                    <div class="flex items-center gap-2">
+                      <%= if passed do %>
+                        <.icon name="hero-check-circle" class="w-5 h-5 text-green-600 flex-shrink-0" />
+                      <% else %>
+                        <.icon name="hero-x-circle" class="w-5 h-5 text-red-600 flex-shrink-0" />
+                      <% end %>
+                      <span class={["font-medium", if(passed, do: "text-green-800 dark:text-green-300", else: "text-red-800 dark:text-red-300")]}>
+                        {item["assertion_type"] || item[:assertion_type] || "Assertion"}
+                      </span>
+                      <%= if item["operator"] || item[:operator] do %>
+                        <span class="text-xs text-gray-500 dark:text-gray-400">
+                          ({item["operator"] || item[:operator]})
+                        </span>
+                      <% end %>
+                    </div>
+                    <%= if !passed do %>
+                      <div class="ml-7 mt-2 space-y-1 text-sm">
+                        <%= if item["expected"] || item[:expected] do %>
+                          <div class="flex gap-2">
+                            <span class="text-gray-500 dark:text-gray-400 flex-shrink-0">Expected:</span>
+                            <span class="text-gray-900 dark:text-gray-100 font-mono break-all">{inspect(item["expected"] || item[:expected])}</span>
+                          </div>
+                        <% end %>
+                        <%= if item["actual"] || item[:actual] do %>
+                          <div class="flex gap-2">
+                            <span class="text-gray-500 dark:text-gray-400 flex-shrink-0">Actual:</span>
+                            <span class="text-gray-900 dark:text-gray-100 font-mono break-all">{inspect(item["actual"] || item[:actual])}</span>
+                          </div>
+                        <% end %>
+                        <%= if item["reason"] || item[:reason] do %>
+                          <div class="flex gap-2">
+                            <span class="text-gray-500 dark:text-gray-400 flex-shrink-0">Reason:</span>
+                            <span class="text-red-600 dark:text-red-400">{item["reason"] || item[:reason]}</span>
+                          </div>
+                        <% end %>
+                      </div>
+                    <% end %>
+                    <%= if item["description"] && item["description"] != "" do %>
+                      <div class="ml-7 mt-1 text-xs text-gray-500 dark:text-gray-400">
+                        {item["description"]}
+                      </div>
+                    <% end %>
+                  </div>
+                <% end %>
+              </div>
+            </div>
+          <% end %>
+        </div>
+      <% end %>
+    </:body>
+    <:actions>
+      <%= if @selected_execution do %>
+        <%= if @selected_execution.http_exchange_id do %>
+          <.link
+            navigate={"/search?exchange_id=#{@selected_execution.http_exchange_id}"}
+            class="inline-flex items-center px-3 py-2 text-sm font-medium text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300 border border-blue-300 dark:border-blue-600 rounded-md hover:bg-blue-50 dark:hover:bg-blue-900/20"
+          >
+            <.icon name="hero-arrow-top-right-on-square" class="w-4 h-4 mr-2" />
+            View Exchange
+          </.link>
+        <% end %>
+        <%= if @selected_execution.test_id do %>
+          <.link
+            navigate={"/tests/#{@selected_execution.test_id}/edit"}
+            class="inline-flex items-center px-3 py-2 text-sm font-medium text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300 border border-blue-300 dark:border-blue-600 rounded-md hover:bg-blue-50 dark:hover:bg-blue-900/20"
+          >
+            <.icon name="hero-arrow-top-right-on-square" class="w-4 h-4 mr-2" />
+            View Test
+          </.link>
+        <% end %>
+      <% end %>
+      <button
+        type="button"
+        phx-click="close_modal"
+        phx-target={@myself}
+        class="px-4 py-2 text-sm font-medium text-gray-700 dark:text-gray-300 bg-gray-100 dark:bg-gray-700 hover:bg-gray-200 dark:hover:bg-gray-600 rounded-md"
+      >
+        Close
+      </button>
+    </:actions>
+  </.reactive_modal>
+</div>

@@ -409,349 +409,299 @@
   </div>
 
   <%!-- Execution Details Modal --%>
-  <%= if @selected_execution do %>
-    <div
-      class="fixed inset-0 z-50 overflow-y-auto"
-      role="dialog"
-      aria-modal="true"
-    >
-      <div class="flex min-h-screen items-center justify-center p-4">
-        <%!-- Backdrop --%>
-        <div
-          class="fixed inset-0 bg-gray-500/75 dark:bg-gray-900/75 transition-opacity"
-          phx-click="close_execution_details"
-          phx-target={@myself}
-        >
+  <.reactive_modal
+    id="scenario-execution-details-modal"
+    show={@selected_execution != nil}
+    title="Execution Details"
+    on_cancel="close_execution_details"
+    on_cancel_target={@myself}
+    size="xl"
+  >
+    <:body>
+      <%= if @selected_execution do %>
+        <div class="flex items-center gap-3 mb-6">
+          <span class={[
+            "px-2 py-1 text-xs font-semibold rounded-full",
+            case @selected_execution.execution_result do
+              :success ->
+                "bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200"
+
+              :partial_success ->
+                "bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200"
+
+              :failure ->
+                "bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200"
+
+              _ ->
+                "bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-300"
+            end
+          ]}>
+            {@selected_execution.execution_result}
+          </span>
         </div>
 
-        <%!-- Modal Panel --%>
-        <div class="relative w-full max-w-4xl max-h-[90vh] bg-white dark:bg-gray-800 rounded-lg shadow-xl flex flex-col">
-          <%!-- Header --%>
-          <div class="flex items-center justify-between p-6 border-b border-gray-200 dark:border-gray-700">
-            <div class="flex items-center gap-3">
-              <h3 class="text-lg font-semibold text-gray-900 dark:text-white">
-                Execution Details
-              </h3>
-              <span class={[
-                "px-2 py-1 text-xs font-semibold rounded-full",
-                case @selected_execution.execution_result do
-                  :success ->
-                    "bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200"
-
-                  :partial_success ->
-                    "bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200"
-
-                  :failure ->
-                    "bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200"
-
-                  _ ->
-                    "bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-300"
-                end
-              ]}>
-                {@selected_execution.execution_result}
-              </span>
+        <div class="max-h-[60vh] overflow-y-auto">
+          <%!-- Summary Stats --%>
+          <div class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
+            <div class="bg-gray-50 dark:bg-gray-700 rounded-lg p-3 text-center">
+              <div class="text-2xl font-bold text-gray-900 dark:text-white">
+                {@selected_execution.steps_total}
+              </div>
+              <div class="text-xs text-gray-500 dark:text-gray-400">Total Steps</div>
             </div>
-            <button
-              type="button"
-              phx-click="close_execution_details"
-              phx-target={@myself}
-              class="text-gray-400 hover:text-gray-600 dark:hover:text-gray-300"
-            >
-              <.icon name="hero-x-mark" class="w-6 h-6" />
-            </button>
+            <div class="bg-green-50 dark:bg-green-900/30 rounded-lg p-3 text-center">
+              <div class="text-2xl font-bold text-green-600 dark:text-green-400">
+                {@selected_execution.steps_passed}
+              </div>
+              <div class="text-xs text-gray-500 dark:text-gray-400">Passed</div>
+            </div>
+            <div class="bg-red-50 dark:bg-red-900/30 rounded-lg p-3 text-center">
+              <div class="text-2xl font-bold text-red-600 dark:text-red-400">
+                {@selected_execution.steps_failed}
+              </div>
+              <div class="text-xs text-gray-500 dark:text-gray-400">Failed</div>
+            </div>
+            <div class="bg-gray-50 dark:bg-gray-700 rounded-lg p-3 text-center">
+              <div class="text-2xl font-bold text-gray-900 dark:text-white">
+                {@selected_execution.duration_ms || 0}ms
+              </div>
+              <div class="text-xs text-gray-500 dark:text-gray-400">Duration</div>
+            </div>
           </div>
 
-          <%!-- Content --%>
-          <div class="flex-1 overflow-y-auto p-6">
-            <%!-- Summary Stats --%>
-            <div class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
-              <div class="bg-gray-50 dark:bg-gray-700 rounded-lg p-3 text-center">
-                <div class="text-2xl font-bold text-gray-900 dark:text-white">
-                  {@selected_execution.steps_total}
-                </div>
-                <div class="text-xs text-gray-500 dark:text-gray-400">Total Steps</div>
-              </div>
-              <div class="bg-green-50 dark:bg-green-900/30 rounded-lg p-3 text-center">
-                <div class="text-2xl font-bold text-green-600 dark:text-green-400">
-                  {@selected_execution.steps_passed}
-                </div>
-                <div class="text-xs text-gray-500 dark:text-gray-400">Passed</div>
-              </div>
-              <div class="bg-red-50 dark:bg-red-900/30 rounded-lg p-3 text-center">
-                <div class="text-2xl font-bold text-red-600 dark:text-red-400">
-                  {@selected_execution.steps_failed}
-                </div>
-                <div class="text-xs text-gray-500 dark:text-gray-400">Failed</div>
-              </div>
-              <div class="bg-gray-50 dark:bg-gray-700 rounded-lg p-3 text-center">
-                <div class="text-2xl font-bold text-gray-900 dark:text-white">
-                  {@selected_execution.duration_ms || 0}ms
-                </div>
-                <div class="text-xs text-gray-500 dark:text-gray-400">Duration</div>
-              </div>
+          <%!-- Meta Info --%>
+          <div class="flex flex-wrap gap-4 text-sm text-gray-600 dark:text-gray-400 mb-6 pb-4 border-b border-gray-200 dark:border-gray-700">
+            <div>
+              <span class="font-medium">Triggered by:</span>
+              <span class="ml-1">{@selected_execution.triggered_by}</span>
             </div>
-
-            <%!-- Meta Info --%>
-            <div class="flex flex-wrap gap-4 text-sm text-gray-600 dark:text-gray-400 mb-6 pb-4 border-b border-gray-200 dark:border-gray-700">
+            <div>
+              <span class="font-medium">Started:</span>
+              <span class="ml-1">
+                {Calendar.strftime(@selected_execution.started_at, "%Y-%m-%d %H:%M:%S")}
+              </span>
+            </div>
+            <%= if @selected_execution.completed_at do %>
               <div>
-                <span class="font-medium">Triggered by:</span>
-                <span class="ml-1">{@selected_execution.triggered_by}</span>
-              </div>
-              <div>
-                <span class="font-medium">Started:</span>
+                <span class="font-medium">Completed:</span>
                 <span class="ml-1">
-                  {Calendar.strftime(@selected_execution.started_at, "%Y-%m-%d %H:%M:%S")}
+                  {Calendar.strftime(@selected_execution.completed_at, "%Y-%m-%d %H:%M:%S")}
                 </span>
               </div>
-              <%= if @selected_execution.completed_at do %>
-                <div>
-                  <span class="font-medium">Completed:</span>
-                  <span class="ml-1">
-                    {Calendar.strftime(@selected_execution.completed_at, "%Y-%m-%d %H:%M:%S")}
-                  </span>
-                </div>
-              <% end %>
-            </div>
+            <% end %>
+          </div>
 
-            <%!-- Failure Reason (if any) --%>
-            <%= if @selected_execution.failure_reason do %>
-              <div class="mb-6 p-4 bg-red-50 dark:bg-red-900/30 border border-red-200 dark:border-red-800 rounded-lg">
-                <div class="flex items-start gap-2">
-                  <.icon
-                    name="hero-exclamation-triangle"
-                    class="w-5 h-5 text-red-500 flex-shrink-0 mt-0.5"
-                  />
-                  <div>
-                    <div class="font-medium text-red-800 dark:text-red-200">Failure Reason</div>
-                    <div class="text-sm text-red-700 dark:text-red-300 mt-1">
-                      {@selected_execution.failure_reason}
-                    </div>
+          <%!-- Failure Reason (if any) --%>
+          <%= if @selected_execution.failure_reason do %>
+            <div class="mb-6 p-4 bg-red-50 dark:bg-red-900/30 border border-red-200 dark:border-red-800 rounded-lg">
+              <div class="flex items-start gap-2">
+                <.icon
+                  name="hero-exclamation-triangle"
+                  class="w-5 h-5 text-red-500 flex-shrink-0 mt-0.5"
+                />
+                <div>
+                  <div class="font-medium text-red-800 dark:text-red-200">Failure Reason</div>
+                  <div class="text-sm text-red-700 dark:text-red-300 mt-1">
+                    {@selected_execution.failure_reason}
                   </div>
                 </div>
+              </div>
+            </div>
+          <% end %>
+
+          <%!-- Steps Timeline --%>
+          <h4 class="text-sm font-semibold text-gray-700 dark:text-gray-300 mb-4">
+            Steps Timeline
+          </h4>
+          <div class="space-y-3">
+            <%= for step_result <- (@selected_execution.step_results || []) |> Enum.sort_by(& &1["step_order"]) do %>
+              <% result = step_result["result"]
+
+              result_atom =
+                if is_binary(result), do: String.to_existing_atom(result), else: result %>
+              <div class={[
+                "border rounded-lg overflow-hidden",
+                case result_atom do
+                  :success -> "border-green-200 dark:border-green-800"
+                  :failure -> "border-red-200 dark:border-red-800"
+                  :error -> "border-red-200 dark:border-red-800"
+                  :skipped -> "border-gray-200 dark:border-gray-700"
+                  _ -> "border-gray-200 dark:border-gray-700"
+                end
+              ]}>
+                <%!-- Step Header --%>
+                <div class={[
+                  "flex items-center justify-between p-3",
+                  case result_atom do
+                    :success -> "bg-green-50 dark:bg-green-900/20"
+                    :failure -> "bg-red-50 dark:bg-red-900/20"
+                    :error -> "bg-red-50 dark:bg-red-900/20"
+                    :skipped -> "bg-gray-50 dark:bg-gray-700/50"
+                    _ -> "bg-gray-50 dark:bg-gray-700/50"
+                  end
+                ]}>
+                  <div class="flex items-center gap-3">
+                    <%!-- Result Icon --%>
+                    <%= case result_atom do %>
+                      <% :success -> %>
+                        <div class="w-6 h-6 rounded-full bg-green-500 flex items-center justify-center">
+                          <.icon name="hero-check" class="w-4 h-4 text-white" />
+                        </div>
+                      <% :failure -> %>
+                        <div class="w-6 h-6 rounded-full bg-red-500 flex items-center justify-center">
+                          <.icon name="hero-x-mark" class="w-4 h-4 text-white" />
+                        </div>
+                      <% :error -> %>
+                        <div class="w-6 h-6 rounded-full bg-red-500 flex items-center justify-center">
+                          <.icon name="hero-exclamation-triangle" class="w-4 h-4 text-white" />
+                        </div>
+                      <% :skipped -> %>
+                        <div class="w-6 h-6 rounded-full bg-gray-400 flex items-center justify-center">
+                          <.icon name="hero-minus" class="w-4 h-4 text-white" />
+                        </div>
+                      <% _ -> %>
+                        <div class="w-6 h-6 rounded-full bg-gray-400 flex items-center justify-center">
+                          <.icon name="hero-question-mark-circle" class="w-4 h-4 text-white" />
+                        </div>
+                    <% end %>
+
+                    <%!-- Step Info --%>
+                    <div>
+                      <div class="flex items-center gap-2">
+                        <span class="text-xs text-gray-400 font-mono">
+                          #{step_result["step_order"]}
+                        </span>
+                        <span class={[
+                          "text-xs px-2 py-0.5 rounded-full font-medium",
+                          step_type_color(step_result["step_type"])
+                        ]}>
+                          {format_step_type(step_result["step_type"])}
+                        </span>
+                        <span class="text-sm font-medium text-gray-900 dark:text-white">
+                          {step_result["step_name"] || "Unnamed step"}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <%!-- Duration --%>
+                  <div class="flex items-center gap-4 text-xs text-gray-500 dark:text-gray-400">
+                    <%= if step_result["duration_ms"] do %>
+                      <span class="font-mono">{step_result["duration_ms"]}ms</span>
+                    <% end %>
+                    <span
+                      class="uppercase font-medium px-2 py-0.5 rounded text-xs"
+                      style={
+                        case result_atom do
+                          :success ->
+                            "background: rgb(34 197 94 / 0.2); color: rgb(34 197 94);"
+
+                          :failure ->
+                            "background: rgb(239 68 68 / 0.2); color: rgb(239 68 68);"
+
+                          :error ->
+                            "background: rgb(239 68 68 / 0.2); color: rgb(239 68 68);"
+
+                          :skipped ->
+                            "background: rgb(156 163 175 / 0.2); color: rgb(156 163 175);"
+
+                          _ ->
+                            "background: rgb(156 163 175 / 0.2); color: rgb(156 163 175);"
+                        end
+                      }
+                    >
+                      {result_atom}
+                    </span>
+                  </div>
+                </div>
+
+                <%!-- Step Details (expanded) --%>
+                <% details = step_result["details"] || %{} %>
+                <%= if map_size(details) > 0 || step_result["error_message"] do %>
+                  <div class="p-3 bg-white dark:bg-gray-800 border-t border-gray-100 dark:border-gray-700 text-sm">
+                    <%!-- Error Message --%>
+                    <%= if step_result["error_message"] do %>
+                      <div class="mb-3 p-2 bg-red-50 dark:bg-red-900/30 rounded text-red-700 dark:text-red-300 text-sm font-mono">
+                        {step_result["error_message"]}
+                      </div>
+                    <% end %>
+
+                    <%!-- Simplified step details - just show key info --%>
+                    <%= if step_result["step_type"] == "run_request" do %>
+                      <div class="flex flex-wrap items-center gap-4 text-sm">
+                        <%= if details["status_code"] do %>
+                          <div class="flex items-center gap-2">
+                            <span class="text-gray-500 dark:text-gray-400">Status:</span>
+                            <span class="font-mono font-bold">{details["status_code"]}</span>
+                          </div>
+                        <% end %>
+                        <%= if details["response_time_ms"] do %>
+                          <div class="flex items-center gap-2">
+                            <span class="text-gray-500 dark:text-gray-400">Response Time:</span>
+                            <span class="font-mono">{details["response_time_ms"]}ms</span>
+                          </div>
+                        <% end %>
+                      </div>
+                    <% end %>
+
+                    <%= if step_result["step_type"] in ["verify_mock", "verify_spy", "verify_assert"] do %>
+                      <div class="flex items-center gap-4">
+                        <div class="flex items-center gap-2">
+                          <span class="text-gray-500 dark:text-gray-400">Trigger Count:</span>
+                          <span class="font-mono">{details["trigger_count"] || 0}</span>
+                        </div>
+                        <div class="flex items-center gap-2">
+                          <span class="text-gray-500 dark:text-gray-400">Required:</span>
+                          <span class="font-mono">≥ {details["min_count"] || 1}</span>
+                        </div>
+                      </div>
+                    <% end %>
+
+                    <%= if step_result["step_type"] == "wait_ms" do %>
+                      <div class="flex items-center gap-2">
+                        <span class="text-gray-500 dark:text-gray-400">Waited:</span>
+                        <span class="font-mono">
+                          {details["waited_ms"] || step_result["duration_ms"] || 0}ms
+                        </span>
+                      </div>
+                    <% end %>
+                  </div>
+                <% end %>
               </div>
             <% end %>
 
-            <%!-- Steps Timeline --%>
-            <h4 class="text-sm font-semibold text-gray-700 dark:text-gray-300 mb-4">
-              Steps Timeline
-            </h4>
-            <div class="space-y-3">
-              <%= for step_result <- (@selected_execution.step_results || []) |> Enum.sort_by(& &1["step_order"]) do %>
-                <% result = step_result["result"]
-
-                result_atom =
-                  if is_binary(result), do: String.to_existing_atom(result), else: result %>
-                <div class={[
-                  "border rounded-lg overflow-hidden",
-                  case result_atom do
-                    :success -> "border-green-200 dark:border-green-800"
-                    :failure -> "border-red-200 dark:border-red-800"
-                    :error -> "border-red-200 dark:border-red-800"
-                    :skipped -> "border-gray-200 dark:border-gray-700"
-                    _ -> "border-gray-200 dark:border-gray-700"
-                  end
-                ]}>
-                  <%!-- Step Header --%>
-                  <div class={[
-                    "flex items-center justify-between p-3",
-                    case result_atom do
-                      :success -> "bg-green-50 dark:bg-green-900/20"
-                      :failure -> "bg-red-50 dark:bg-red-900/20"
-                      :error -> "bg-red-50 dark:bg-red-900/20"
-                      :skipped -> "bg-gray-50 dark:bg-gray-700/50"
-                      _ -> "bg-gray-50 dark:bg-gray-700/50"
-                    end
-                  ]}>
-                    <div class="flex items-center gap-3">
-                      <%!-- Result Icon --%>
-                      <%= case result_atom do %>
-                        <% :success -> %>
-                          <div class="w-6 h-6 rounded-full bg-green-500 flex items-center justify-center">
-                            <.icon name="hero-check" class="w-4 h-4 text-white" />
-                          </div>
-                        <% :failure -> %>
-                          <div class="w-6 h-6 rounded-full bg-red-500 flex items-center justify-center">
-                            <.icon name="hero-x-mark" class="w-4 h-4 text-white" />
-                          </div>
-                        <% :error -> %>
-                          <div class="w-6 h-6 rounded-full bg-red-500 flex items-center justify-center">
-                            <.icon name="hero-exclamation-triangle" class="w-4 h-4 text-white" />
-                          </div>
-                        <% :skipped -> %>
-                          <div class="w-6 h-6 rounded-full bg-gray-400 flex items-center justify-center">
-                            <.icon name="hero-minus" class="w-4 h-4 text-white" />
-                          </div>
-                        <% _ -> %>
-                          <div class="w-6 h-6 rounded-full bg-gray-400 flex items-center justify-center">
-                            <.icon name="hero-question-mark-circle" class="w-4 h-4 text-white" />
-                          </div>
-                      <% end %>
-
-                      <%!-- Step Info --%>
-                      <div>
-                        <div class="flex items-center gap-2">
-                          <span class="text-xs text-gray-400 font-mono">
-                            #{step_result["step_order"]}
-                          </span>
-                          <span class={[
-                            "text-xs px-2 py-0.5 rounded-full font-medium",
-                            step_type_color(step_result["step_type"])
-                          ]}>
-                            {format_step_type(step_result["step_type"])}
-                          </span>
-                          <span class="text-sm font-medium text-gray-900 dark:text-white">
-                            {step_result["step_name"] || "Unnamed step"}
-                          </span>
-                        </div>
-                      </div>
-                    </div>
-
-                    <%!-- Duration --%>
-                    <div class="flex items-center gap-4 text-xs text-gray-500 dark:text-gray-400">
-                      <%= if step_result["duration_ms"] do %>
-                        <span class="font-mono">{step_result["duration_ms"]}ms</span>
-                      <% end %>
-                      <span
-                        class="uppercase font-medium px-2 py-0.5 rounded text-xs"
-                        style={
-                          case result_atom do
-                            :success ->
-                              "background: rgb(34 197 94 / 0.2); color: rgb(34 197 94);"
-
-                            :failure ->
-                              "background: rgb(239 68 68 / 0.2); color: rgb(239 68 68);"
-
-                            :error ->
-                              "background: rgb(239 68 68 / 0.2); color: rgb(239 68 68);"
-
-                            :skipped ->
-                              "background: rgb(156 163 175 / 0.2); color: rgb(156 163 175);"
-
-                            _ ->
-                              "background: rgb(156 163 175 / 0.2); color: rgb(156 163 175);"
-                          end
-                        }
-                      >
-                        {result_atom}
-                      </span>
-                    </div>
-                  </div>
-
-                  <%!-- Step Details (expanded) --%>
-                  <% details = step_result["details"] || %{} %>
-                  <%= if map_size(details) > 0 || step_result["error_message"] do %>
-                    <div class="p-3 bg-white dark:bg-gray-800 border-t border-gray-100 dark:border-gray-700 text-sm">
-                      <%!-- Error Message --%>
-                      <%= if step_result["error_message"] do %>
-                        <div class="mb-3 p-2 bg-red-50 dark:bg-red-900/30 rounded text-red-700 dark:text-red-300 text-sm font-mono">
-                          {step_result["error_message"]}
-                        </div>
-                      <% end %>
-
-                      <%!-- Simplified step details - just show key info --%>
-                      <%= if step_result["step_type"] == "run_request" do %>
-                        <div class="flex flex-wrap items-center gap-4 text-sm">
-                          <%= if details["status_code"] do %>
-                            <div class="flex items-center gap-2">
-                              <span class="text-gray-500 dark:text-gray-400">Status:</span>
-                              <span class="font-mono font-bold">{details["status_code"]}</span>
-                            </div>
-                          <% end %>
-                          <%= if details["response_time_ms"] do %>
-                            <div class="flex items-center gap-2">
-                              <span class="text-gray-500 dark:text-gray-400">Response Time:</span>
-                              <span class="font-mono">{details["response_time_ms"]}ms</span>
-                            </div>
-                          <% end %>
-                        </div>
-                      <% end %>
-
-                      <%= if step_result["step_type"] in ["verify_mock", "verify_spy", "verify_assert"] do %>
-                        <div class="flex items-center gap-4">
-                          <div class="flex items-center gap-2">
-                            <span class="text-gray-500 dark:text-gray-400">Trigger Count:</span>
-                            <span class="font-mono">{details["trigger_count"] || 0}</span>
-                          </div>
-                          <div class="flex items-center gap-2">
-                            <span class="text-gray-500 dark:text-gray-400">Required:</span>
-                            <span class="font-mono">≥ {details["min_count"] || 1}</span>
-                          </div>
-                        </div>
-                      <% end %>
-
-                      <%= if step_result["step_type"] == "wait_ms" do %>
-                        <div class="flex items-center gap-2">
-                          <span class="text-gray-500 dark:text-gray-400">Waited:</span>
-                          <span class="font-mono">
-                            {details["waited_ms"] || step_result["duration_ms"] || 0}ms
-                          </span>
-                        </div>
-                      <% end %>
-                    </div>
-                  <% end %>
-                </div>
-              <% end %>
-
-              <%= if (@selected_execution.step_results || []) == [] do %>
-                <div class="text-center py-8 text-gray-500 dark:text-gray-400">
-                  No step results available
-                </div>
-              <% end %>
-            </div>
-          </div>
-
-          <%!-- Footer --%>
-          <div class="flex justify-end p-4 border-t border-gray-200 dark:border-gray-700">
-            <.reactive_button
-              type="button"
-              variant="secondary"
-              phx-click="close_execution_details"
-              phx-target={@myself}
-            >
-              Close
-            </.reactive_button>
+            <%= if (@selected_execution.step_results || []) == [] do %>
+              <div class="text-center py-8 text-gray-500 dark:text-gray-400">
+                No step results available
+              </div>
+            <% end %>
           </div>
         </div>
-      </div>
-    </div>
-  <% end %>
+      <% end %>
+    </:body>
+    <:actions>
+      <.reactive_button
+        type="button"
+        variant="secondary"
+        phx-click="close_execution_details"
+        phx-target={@myself}
+      >
+        Close
+      </.reactive_button>
+    </:actions>
+  </.reactive_modal>
 
   <%!-- Editor Modal --%>
-  <%= if @show_editor do %>
-    <div
-      class="fixed inset-0 z-50 overflow-y-auto"
-      role="dialog"
-      aria-modal="true"
-    >
-      <div class="flex min-h-screen items-center justify-center p-4">
-        <%!-- Backdrop --%>
-        <div
-          class="fixed inset-0 bg-gray-500/75 dark:bg-gray-900/75 transition-opacity"
-          phx-click="close_editor"
-          phx-target={@myself}
-        >
-        </div>
-
-        <%!-- Modal Panel --%>
-        <div class="relative w-full max-w-3xl bg-white dark:bg-gray-800 rounded-lg shadow-xl">
-          <div class="p-6">
-            <div class="flex items-center justify-between mb-6">
-              <h3 class="text-lg font-semibold text-gray-900 dark:text-white">
-                {if @selected_scenario && Map.has_key?(@selected_scenario, :id),
-                  do: "Edit Scenario",
-                  else: "New Scenario"}
-              </h3>
-              <button
-                type="button"
-                phx-click="close_editor"
-                phx-target={@myself}
-                class="text-gray-400 hover:text-gray-600 dark:hover:text-gray-300"
-              >
-                <.icon name="hero-x-mark" class="w-6 h-6" />
-              </button>
-            </div>
-
-            <.form
+  <.reactive_modal
+    id="scenario-editor-modal"
+    show={@show_editor}
+    title={if @selected_scenario && Map.has_key?(@selected_scenario, :id), do: "Edit Scenario", else: "New Scenario"}
+    on_cancel="close_editor"
+    on_cancel_target={@myself}
+    size="lg"
+  >
+    <:body>
+      <.form
               for={%{}}
               phx-submit="save_scenario"
               phx-change="validate_scenario"

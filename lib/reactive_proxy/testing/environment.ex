@@ -3,7 +3,7 @@ defmodule ReactiveProxy.Testing.Environment do
   Environment resource for organizing variables into named containers.
 
   Each tenant can have multiple environments (e.g., Development, Staging, Production)
-  with different variable values. Only one environment can be active at a time per tenant.
+  with different variable values.
 
   A default environment is automatically created when the tenant first accesses variables.
   If only one environment exists, the environment selector is hidden in the UI.

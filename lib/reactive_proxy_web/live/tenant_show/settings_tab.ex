@@ -1,0 +1,332 @@
+defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
+  @moduledoc """
+  LiveComponent for managing organization settings in tenant page.
+  Handles basic info, data masking, redaction, proxy settings, file storage, and rate limits.
+  """
+
+  use ReactiveProxyWeb, :live_component
+  require Logger
+
+  alias ReactiveProxy.Accounts.Tenant
+  alias ReactiveProxy.Proxy.MintPoolHttpClient
+  alias ReactiveProxy.Settings
+  alias ReactiveProxy.Settings.Defaults
+
+  @rate_limit_fields [
+    :rate_limit_enabled,
+    :rate_limit_http_per_second,
+    :rate_limit_http_per_minute,
+    :rate_limit_http_per_hour,
+    :rate_limit_http_per_day,
+    :rate_limit_http_per_week,
+    :rate_limit_http_per_month,
+    :rate_limit_websocket_per_second,
+    :rate_limit_websocket_per_minute,
+    :rate_limit_websocket_per_hour,
+    :rate_limit_websocket_per_day,
+    :rate_limit_websocket_per_week,
+    :rate_limit_websocket_per_month
+  ]
+
+  @impl true
+  def mount(socket) do
+    socket =
+      socket
+      |> assign(:editing_section, nil)
+      |> assign(:form_data, %{})
+      |> assign(:error, nil)
+      |> assign(:defaults, Defaults.all())
+
+    {:ok, socket}
+  end
+
+  @impl true
+  def update(%{tenant: tenant, current_user: current_user} = _assigns, socket) do
+    socket =
+      socket
+      |> assign(:tenant, tenant)
+      |> assign(:current_user, current_user)
+
+    {:ok, socket}
+  end
+
+  @impl true
+  def handle_event("edit_section", %{"section" => section}, socket) do
+    form_data = build_section_form_data(section, socket.assigns.tenant)
+
+    socket =
+      socket
+      |> assign(:editing_section, section)
+      |> assign(:form_data, form_data)
+      |> assign(:error, nil)
+
+    {:noreply, socket}
+  end
+
+  def handle_event("cancel_edit", _params, socket) do
+    socket =
+      socket
+      |> assign(:editing_section, nil)
+      |> assign(:form_data, %{})
+      |> assign(:error, nil)
+
+    {:noreply, socket}
+  end
+
+  def handle_event("update_form", %{"form" => form_params}, socket) do
+    socket = assign(socket, :form_data, form_params)
+    {:noreply, socket}
+  end
+
+  def handle_event("save_section", %{"form" => form_params}, socket) do
+    tenant = socket.assigns.tenant
+    current_user = socket.assigns.current_user
+    section = socket.assigns.editing_section
+
+    update_params = build_section_update_params(section, form_params)
+
+    case Tenant.update(tenant, update_params, actor: current_user) do
+      {:ok, updated_tenant} ->
+        handle_successful_section_update(socket, updated_tenant, section, update_params, tenant)
+
+      {:error, changeset} ->
+        {:noreply, assign(socket, :error, format_changeset_errors(changeset))}
+    end
+  end
+
+  def handle_event("load_defaults", %{"section" => section}, socket) do
+    defaults = Defaults.section(String.to_atom(section))
+    tenant = socket.assigns.tenant
+
+    form_data =
+      case section do
+        "masking" ->
+          %{
+            "mask_headers" => Enum.join(defaults.mask_headers || [], "\n"),
+            "mask_query_params" => Enum.join(defaults.mask_query_params || [], "\n"),
+            "mask_body_patterns" => Enum.join(defaults.mask_body_patterns || [], "\n"),
+            "allow_filter_on_masked_data" => to_string(tenant.allow_filter_on_masked_data)
+          }
+
+        "redaction" ->
+          %{
+            "redaction_enabled" => to_string(tenant.redaction_enabled),
+            "redact_headers" => Enum.join(defaults.redact_headers || [], "\n"),
+            "redact_query_params" => Enum.join(defaults.redact_query_params || [], "\n"),
+            "redact_body_patterns" => Enum.join(defaults.redact_body_patterns || [], "\n")
+          }
+
+        _ ->
+          %{}
+      end
+
+    socket =
+      socket
+      |> assign(:form_data, form_data)
+      |> assign(:error, nil)
+
+    {:noreply, socket}
+  end
+
+  # Private helpers
+
+  defp notify_parent(msg) do
+    send(self(), {:settings_tab_notify, msg})
+  end
+
+  defp build_section_form_data("basic", tenant) do
+    %{"name" => tenant.name}
+  end
+
+  defp build_section_form_data("masking", tenant) do
+    %{
+      "mask_headers" => Enum.join(tenant.mask_headers || [], "\n"),
+      "mask_query_params" => Enum.join(tenant.mask_query_params || [], "\n"),
+      "mask_body_patterns" => Enum.join(tenant.mask_body_patterns || [], "\n"),
+      "allow_filter_on_masked_data" => to_string(tenant.allow_filter_on_masked_data || false)
+    }
+  end
+
+  defp build_section_form_data("redaction", tenant) do
+    %{
+      "redaction_enabled" => to_string(tenant.redaction_enabled || false),
+      "redact_headers" => Enum.join(tenant.redact_headers || [], "\n"),
+      "redact_query_params" => Enum.join(tenant.redact_query_params || [], "\n"),
+      "redact_body_patterns" => Enum.join(tenant.redact_body_patterns || [], "\n")
+    }
+  end
+
+  defp build_section_form_data("proxy", tenant) do
+    %{
+      "recording_mode" => to_string(tenant.recording_mode || :record_all),
+      "ignored_hosts" => Enum.join(tenant.ignored_hosts || [], "\n"),
+      "recorded_hosts" => Enum.join(tenant.recorded_hosts || [], "\n"),
+      "protocol_preference" => to_string(tenant.protocol_preference || :auto),
+      "client_protocol_preference" => to_string(tenant.client_protocol_preference || :http1_only),
+      "websocket_enabled" => tenant.websocket_enabled || false,
+      "retry_policy" => to_string(tenant.retry_policy || :safe)
+    }
+  end
+
+  defp build_section_form_data("file_storage", tenant) do
+    %{
+      "save_large_payload_to_file_domains" =>
+        Enum.join(tenant.save_large_payload_to_file_domains || [], "\n")
+    }
+  end
+
+  defp build_section_form_data("rate_limits", tenant) do
+    Map.new(@rate_limit_fields, fn field ->
+      default = if field == :rate_limit_enabled, do: false, else: ""
+      {to_string(field), to_string(Map.get(tenant, field) || default)}
+    end)
+  end
+
+  defp build_section_form_data(_section, _tenant), do: %{}
+
+  defp build_section_update_params("basic", params), do: %{name: params["name"]}
+
+  defp build_section_update_params("masking", params) do
+    %{
+      mask_headers: parse_list_field(params["mask_headers"]),
+      mask_query_params: parse_list_field(params["mask_query_params"]),
+      mask_body_patterns: parse_list_field(params["mask_body_patterns"]),
+      allow_filter_on_masked_data: params["allow_filter_on_masked_data"] == "true"
+    }
+  end
+
+  defp build_section_update_params("redaction", params) do
+    %{
+      redaction_enabled: params["redaction_enabled"] == "true",
+      redact_headers: parse_list_field(params["redact_headers"]),
+      redact_query_params: parse_list_field(params["redact_query_params"]),
+      redact_body_patterns: parse_list_field(params["redact_body_patterns"])
+    }
+  end
+
+  defp build_section_update_params("proxy", params) do
+    %{
+      recording_mode: String.to_existing_atom(params["recording_mode"]),
+      ignored_hosts: parse_list_field(params["ignored_hosts"]),
+      recorded_hosts: parse_list_field(params["recorded_hosts"]),
+      protocol_preference: String.to_existing_atom(params["protocol_preference"]),
+      client_protocol_preference: String.to_existing_atom(params["client_protocol_preference"]),
+      websocket_enabled: params["websocket_enabled"] == "true",
+      retry_policy: String.to_existing_atom(params["retry_policy"])
+    }
+  end
+
+  defp build_section_update_params("file_storage", params) do
+    %{
+      save_large_payload_to_file_domains:
+        parse_list_field(params["save_large_payload_to_file_domains"])
+    }
+  end
+
+  defp build_section_update_params("rate_limits", params) do
+    %{
+      rate_limit_enabled: params["rate_limit_enabled"] == "true",
+      rate_limit_http_per_second: parse_integer_field(params["rate_limit_http_per_second"]),
+      rate_limit_http_per_minute: parse_integer_field(params["rate_limit_http_per_minute"]),
+      rate_limit_http_per_hour: parse_integer_field(params["rate_limit_http_per_hour"]),
+      rate_limit_http_per_day: parse_integer_field(params["rate_limit_http_per_day"]),
+      rate_limit_http_per_week: parse_integer_field(params["rate_limit_http_per_week"]),
+      rate_limit_http_per_month: parse_integer_field(params["rate_limit_http_per_month"]),
+      rate_limit_websocket_per_second:
+        parse_integer_field(params["rate_limit_websocket_per_second"]),
+      rate_limit_websocket_per_minute:
+        parse_integer_field(params["rate_limit_websocket_per_minute"]),
+      rate_limit_websocket_per_hour: parse_integer_field(params["rate_limit_websocket_per_hour"]),
+      rate_limit_websocket_per_day: parse_integer_field(params["rate_limit_websocket_per_day"]),
+      rate_limit_websocket_per_week: parse_integer_field(params["rate_limit_websocket_per_week"]),
+      rate_limit_websocket_per_month:
+        parse_integer_field(params["rate_limit_websocket_per_month"])
+    }
+  end
+
+  defp build_section_update_params(_section, _params), do: %{}
+
+  defp handle_successful_section_update(
+         socket,
+         updated_tenant,
+         section,
+         update_params,
+         original_tenant
+       ) do
+    Settings.update_tenant_settings(updated_tenant.id, updated_tenant)
+    maybe_clear_connection_pools(section, update_params, original_tenant)
+
+    socket =
+      socket
+      |> assign(:editing_section, nil)
+      |> assign(:form_data, %{})
+      |> assign(:error, nil)
+
+    notify_parent({:tenant_updated, updated_tenant})
+    notify_parent({:success, "Settings updated successfully"})
+
+    {:noreply, socket}
+  end
+
+  defp maybe_clear_connection_pools("proxy", update_params, tenant) do
+    protocol_changed = protocol_preference_changed?(update_params, tenant)
+    client_protocol_changed = client_protocol_preference_changed?(update_params, tenant)
+
+    if protocol_changed || client_protocol_changed do
+      MintPoolHttpClient.remove_pools(tenant.id)
+      reason = pool_clear_reason(protocol_changed, client_protocol_changed)
+      Logger.info("Cleared connection pools for tenant #{tenant.id} due to #{reason}")
+    end
+  end
+
+  defp maybe_clear_connection_pools(_section, _update_params, _tenant), do: :ok
+
+  defp protocol_preference_changed?(params, tenant) do
+    Map.has_key?(params, :protocol_preference) &&
+      params.protocol_preference != tenant.protocol_preference
+  end
+
+  defp client_protocol_preference_changed?(params, tenant) do
+    Map.has_key?(params, :client_protocol_preference) &&
+      params.client_protocol_preference != tenant.client_protocol_preference
+  end
+
+  defp pool_clear_reason(true, true),
+    do: "protocol preference and client protocol preference changes"
+
+  defp pool_clear_reason(true, false), do: "protocol preference change"
+  defp pool_clear_reason(false, true), do: "client protocol preference change"
+
+  defp parse_list_field(string) when is_binary(string) do
+    string
+    |> String.split("\n")
+    |> Enum.map(&String.trim/1)
+    |> Enum.reject(&(&1 == ""))
+  end
+
+  defp parse_list_field(_), do: []
+
+  defp parse_integer_field(nil), do: nil
+  defp parse_integer_field(""), do: nil
+
+  defp parse_integer_field(value) when is_binary(value) do
+    case Integer.parse(value) do
+      {int, _} -> int
+      :error -> nil
+    end
+  end
+
+  defp parse_integer_field(value) when is_integer(value), do: value
+
+  defp format_changeset_errors(%Ash.Changeset{errors: errors}) when errors != [] do
+    Enum.map_join(errors, ", ", fn error ->
+      case error do
+        %{field: field, message: message} -> "#{field}: #{message}"
+        %{message: message} -> message
+        _ -> "Unknown error"
+      end
+    end)
+  end
+
+  defp format_changeset_errors(_), do: "Unknown error"
+end
