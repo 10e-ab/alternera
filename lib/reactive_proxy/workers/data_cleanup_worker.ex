@@ -124,13 +124,16 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
     }
 
     # Run each cleanup operation, accumulating stats
-    with {:ok, stats} <- cleanup_http_exchanges(tenant, stats),
+    # Note: rule_executions and test_executions are cleaned up BEFORE http_exchanges
+    # because they have cascade deletes from http_exchanges. Cleaning them first
+    # ensures we don't try to delete already-cascade-deleted records.
+    with {:ok, stats} <- cleanup_rule_executions(tenant, stats),
+         {:ok, stats} <- cleanup_test_executions(tenant, stats),
+         {:ok, stats} <- cleanup_http_exchanges(tenant, stats),
          {:ok, stats} <- cleanup_websocket_sessions(tenant, stats),
          {:ok, stats} <- cleanup_websocket_messages(tenant, stats),
-         {:ok, stats} <- cleanup_rule_executions(tenant, stats),
          {:ok, stats} <- cleanup_passthrough_stats(tenant, stats),
-         {:ok, stats} <- cleanup_certificate_errors(tenant, stats),
-         {:ok, stats} <- cleanup_test_executions(tenant, stats) do
+         {:ok, stats} <- cleanup_certificate_errors(tenant, stats) do
       enforce_storage_limits(tenant, stats)
     end
   end
@@ -296,7 +299,9 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
           delete_messages_in_batches(session_ids, cutoff_date, total_deleted + batch_count)
 
         %{errors: errors} when is_list(errors) and errors != [] ->
-          Logger.error("Failed to delete #{length(errors)} WebSocket messages in batch")
+          Logger.error(
+            "Failed to delete #{length(errors)} WebSocket messages in batch: #{inspect(Enum.take(errors, 3))}"
+          )
 
           delete_messages_in_batches(
             session_ids,
@@ -422,7 +427,9 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
           )
 
         %{errors: errors} when is_list(errors) and errors != [] ->
-          Logger.error("Failed to delete #{length(errors)} #{resource_name} in batch")
+          Logger.error(
+            "Failed to delete #{length(errors)} #{resource_name} in batch: #{inspect(Enum.take(errors, 3))}"
+          )
 
           delete_in_batches(
             resource,
