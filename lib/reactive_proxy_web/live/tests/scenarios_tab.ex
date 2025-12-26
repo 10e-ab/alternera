@@ -757,7 +757,9 @@ defmodule ReactiveProxyWeb.Tests.ScenariosTab do
         "[ScenariosTab] Loaded #{length(executions)} executions for scenario #{scenario_id_str}"
       )
 
-      scenario_executions = Map.put(socket.assigns.scenario_executions, scenario_id_str, executions)
+      scenario_executions =
+        Map.put(socket.assigns.scenario_executions, scenario_id_str, executions)
+
       assign(socket, :scenario_executions, scenario_executions)
     rescue
       e ->

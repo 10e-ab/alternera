@@ -445,18 +445,15 @@ defmodule ReactiveProxyWeb.TenantShow.DataTab do
 
   defp build_section_form_data("retention_policies", tenant) do
     %{
-      "retention_http_exchanges_days" =>
-        to_string(tenant.retention_http_exchanges_days || ""),
+      "retention_http_exchanges_days" => to_string(tenant.retention_http_exchanges_days || ""),
       "retention_websocket_sessions_days" =>
         to_string(tenant.retention_websocket_sessions_days || ""),
-      "retention_rule_executions_days" =>
-        to_string(tenant.retention_rule_executions_days || ""),
+      "retention_rule_executions_days" => to_string(tenant.retention_rule_executions_days || ""),
       "retention_passthrough_stats_days" =>
         to_string(tenant.retention_passthrough_stats_days || ""),
       "retention_certificate_errors_days" =>
         to_string(tenant.retention_certificate_errors_days || ""),
-      "retention_test_executions_days" =>
-        to_string(tenant.retention_test_executions_days || "")
+      "retention_test_executions_days" => to_string(tenant.retention_test_executions_days || "")
     }
   end
 

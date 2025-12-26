@@ -27,11 +27,14 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
        "type" => "all",
        "test_name" => ""
      })
-     |> assign(:filter_form, to_form(%{
-       "result" => "all",
-       "type" => "all",
-       "test_name" => ""
-     }))
+     |> assign(
+       :filter_form,
+       to_form(%{
+         "result" => "all",
+         "type" => "all",
+         "test_name" => ""
+       })
+     )
      |> assign(:filters_collapsed, false)
      |> assign(:active_filter_count, 0)
      |> stream(:executions, [], reset: true)}
@@ -85,24 +88,36 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
       # Apply filters
       query =
         case filters["result"] do
-          "all" -> query
+          "all" ->
+            query
+
           result when result in ["success", "failure", "error", "timeout"] ->
             Ash.Query.filter(query, execution_result == ^String.to_existing_atom(result))
-          _ -> query
+
+          _ ->
+            query
         end
 
       query =
         case filters["type"] do
-          "all" -> query
+          "all" ->
+            query
+
           type when type in ["mock", "spy", "probe"] ->
             Ash.Query.filter(query, execution_type == ^String.to_existing_atom(type))
-          _ -> query
+
+          _ ->
+            query
         end
 
       query =
         case filters["test_name"] do
-          nil -> query
-          "" -> query
+          nil ->
+            query
+
+          "" ->
+            query
+
           name ->
             Ash.Query.filter(query, contains(test.name, ^name))
         end
@@ -233,15 +248,29 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
 
   # Public helper functions for template
 
-  def result_badge_class(:success), do: "bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-400"
-  def result_badge_class(:failure), do: "bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-400"
-  def result_badge_class(:error), do: "bg-orange-100 text-orange-800 dark:bg-orange-900/30 dark:text-orange-400"
-  def result_badge_class(:timeout), do: "bg-yellow-100 text-yellow-800 dark:bg-yellow-900/30 dark:text-yellow-400"
+  def result_badge_class(:success),
+    do: "bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-400"
+
+  def result_badge_class(:failure),
+    do: "bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-400"
+
+  def result_badge_class(:error),
+    do: "bg-orange-100 text-orange-800 dark:bg-orange-900/30 dark:text-orange-400"
+
+  def result_badge_class(:timeout),
+    do: "bg-yellow-100 text-yellow-800 dark:bg-yellow-900/30 dark:text-yellow-400"
+
   def result_badge_class(_), do: "bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-400"
 
-  def type_badge_class(:mock), do: "bg-purple-100 text-purple-800 dark:bg-purple-900/30 dark:text-purple-400"
-  def type_badge_class(:spy), do: "bg-cyan-100 text-cyan-800 dark:bg-cyan-900/30 dark:text-cyan-400"
-  def type_badge_class(:probe), do: "bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-400"
+  def type_badge_class(:mock),
+    do: "bg-purple-100 text-purple-800 dark:bg-purple-900/30 dark:text-purple-400"
+
+  def type_badge_class(:spy),
+    do: "bg-cyan-100 text-cyan-800 dark:bg-cyan-900/30 dark:text-cyan-400"
+
+  def type_badge_class(:probe),
+    do: "bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-400"
+
   def type_badge_class(_), do: "bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-400"
 
   def format_duration(nil), do: "-"

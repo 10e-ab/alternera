@@ -1,1824 +1,1095 @@
-    <div class="mt-3">
-      <%= if @form_error do %>
-        <div class="bg-red-50 border border-red-400 text-red-700 px-4 py-3 rounded mb-4">
-          {@form_error}
-        </div>
-      <% end %>
+<div class="mt-3">
+  <%= if @form_error do %>
+    <div class="bg-red-50 border border-red-400 text-red-700 px-4 py-3 rounded mb-4">
+      {@form_error}
+    </div>
+  <% end %>
 
-      <form phx-target={@myself} phx-change="validate" phx-submit="save">
-        <%!-- Page title with column headers on same line --%>
-        <div class="flex flex-wrap xl:flex-nowrap gap-4 sm:gap-6 mb-4">
-          <div class="w-full xl:flex-1 xl:min-w-[300px]">
-            <h2 class="text-lg font-bold text-gray-900 dark:text-white">
-              <%= if Map.get(@test, :id) do %>
-                {case to_string(Map.get(@test, :type)) do
-                  "probe" -> "Edit Probe"
-                  "spy" -> "Edit Spy"
-                  "assert" -> "Edit Assert"
-                  _ -> "Edit Mock"
-                end}
-              <% else %>
-                {case to_string(Map.get(@test, :type)) do
-                  "probe" -> "Create New Probe"
-                  "spy" -> "Create New Spy"
-                  "assert" -> "Create New Assert"
-                  _ -> "Create New Mock"
-                end}
-              <% end %>
-            </h2>
-          </div>
-          <div class="hidden xl:block xl:flex-1 xl:min-w-[300px]">
-            <div class="flex items-center justify-between">
-              <h3 class="text-lg font-bold text-gray-900 dark:text-white">
-                {cond do
-                  to_string(Map.get(@test, :type)) == "mock" -> "Mock Response"
-                  true -> "Response Assertions"
-                end}
-              </h3>
-              <%= if to_string(Map.get(@test, :type)) == "mock" && Map.get(@test, :created_from_request_id) do %>
-                <button
-                  type="button"
-                  phx-click="repopulate_response"
-                  phx-target={@myself}
-                  data-confirm="This will replace all current mock response data with data from the linked exchange. Continue?"
-                  class="inline-flex items-center gap-1 px-2 py-1 text-sm text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300 hover:bg-blue-50 dark:hover:bg-blue-900/20 rounded transition-colors"
-                  title="Repopulate from linked exchange"
-                >
-                  <.icon name="hero-arrow-path" class="w-4 h-4" />
-                  <span>Repopulate</span>
-                </button>
-              <% end %>
-            </div>
-          </div>
-          <div
-            :if={to_string(Map.get(@test, :type)) == "mock"}
-            class="hidden xl:block xl:flex-1 xl:min-w-[300px]"
-          >
-            <h3 class="text-lg font-bold text-gray-900 dark:text-white">
-              Request Assertions
-            </h3>
-          </div>
-        </div>
-
-        <%!-- Three column flex layout --%>
-        <div class="flex flex-wrap xl:flex-nowrap gap-4 sm:gap-6">
-          <%!-- LEFT COLUMN: Basic fields and conditions --%>
-          <div class="w-full xl:flex-1 xl:min-w-[300px] space-y-4 self-start">
-            <%!-- Test ID (non-editable, only shown for existing tests) --%>
-            <%= if Map.get(@test, :id) do %>
-              <div>
-                <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                  Test ID
-                </label>
-                <div class="flex items-center gap-2 w-full px-3 py-2 border border-gray-300 rounded-md bg-gray-50 dark:bg-gray-800 dark:border-gray-600">
-                  <code class="flex-1 text-sm font-mono text-gray-900 dark:text-gray-100">
-                    {@test.id}
-                  </code>
-                  <button
-                    type="button"
-                    phx-hook="CopyContent"
-                    id={"copy-test-id-#{@test.id}"}
-                    data-copy-text={@test.id}
-                    class="inline-flex items-center p-1 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150"
-                    title="Copy test ID to clipboard"
-                  >
-                    <.icon name="hero-clipboard-document" class="w-4 h-4" />
-                  </button>
-                </div>
-              </div>
-            <% end %>
-
-            <%!-- Linked Exchange --%>
-            <div class="bg-gray-50 dark:bg-gray-800 rounded-lg p-3 border border-gray-200 dark:border-gray-700">
-              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                Linked Exchange
-              </label>
-              <%= if Map.get(@test, :created_from_request_id) do %>
-                <div class="flex items-center gap-2 mb-2">
-                  <span class="text-sm text-gray-600 dark:text-gray-400 font-mono flex-1 truncate">
-                    {Map.get(@test, :created_from_request_id)}
-                  </span>
-                  <button
-                    type="button"
-                    phx-hook="CopyContent"
-                    id={"copy-exchange-id-#{@test.id}"}
-                    data-copy-text={Map.get(@test, :created_from_request_id)}
-                    class="inline-flex items-center p-1 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150"
-                    title="Copy exchange ID"
-                  >
-                    <.icon name="hero-clipboard-document" class="w-4 h-4" />
-                  </button>
-                </div>
-              <% else %>
-                <p class="text-sm text-gray-500 dark:text-gray-400 mb-2">
-                  No exchange linked
-                </p>
-              <% end %>
-              <div class="flex flex-col sm:flex-row gap-2">
-                <input
-                  type="text"
-                  id="exchange_id_input"
-                  placeholder="Paste Exchange ID"
-                  value={Map.get(assigns, :exchange_id_input, "")}
-                  phx-change="set_exchange_id_input"
-                  phx-target={@myself}
-                  name="exchange_id"
-                  class="flex-1 px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                />
-                <div class="flex gap-2">
-                  <button
-                    type="button"
-                    phx-click="update_exchange_link"
-                    phx-target={@myself}
-                    class="flex-1 sm:flex-none px-3 py-1 text-sm bg-blue-600 text-white rounded hover:bg-blue-700 transition-colors"
-                  >
-                    Update
-                  </button>
-                  <%= if Map.get(@test, :created_from_request_id) do %>
-                    <button
-                      type="button"
-                      phx-click="clear_exchange_link"
-                      phx-target={@myself}
-                      data-confirm="Clear the link to this exchange? Autocomplete suggestions will no longer be available."
-                      class="flex-1 sm:flex-none px-3 py-1 text-sm bg-gray-500 text-white rounded hover:bg-gray-600 transition-colors"
-                    >
-                      Clear
-                    </button>
-                  <% end %>
-                </div>
-              </div>
-            </div>
-
-            <%!-- Environment Selection (at the top for visibility) --%>
-            <div>
-              <label
-                for="test_environment_id"
-                class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
-              >
-                Environment
-              </label>
-              <select
-                id="test_environment_id"
-                name="test[environment_id]"
-                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-              >
-                <option value="" selected={is_nil(Map.get(@test, :environment_id))}>
-                  (Global variables only)
-                </option>
-                <%= for env <- @available_environments do %>
-                  <option
-                    value={env.id}
-                    selected={to_string(Map.get(@test, :environment_id)) == to_string(env.id)}
-                  >
-                    {env.name}
-                  </option>
-                <% end %>
-              </select>
-              <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
-                Select an environment to use its variables. Use
-                <code class="px-1 py-0.5 bg-gray-100 dark:bg-gray-700 rounded text-purple-600 dark:text-purple-400">
-                  {"{{VARIABLE}}"}
-                </code>
-                syntax in URLs, headers, body, conditions, and assertions.
-              </p>
-            </div>
-
-            <%!-- Basic Fields --%>
-            <div>
-              <label
-                for="test_name"
-                class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
-              >
-                Name
-              </label>
-              <input
-                type="text"
-                id="test_name"
-                name="test[name]"
-                value={Map.get(@test, :name, "")}
-                required
-                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                placeholder="Enter test name"
-              />
-            </div>
-
-            <%!-- Hidden type input - type is determined by the tab context --%>
-            <input type="hidden" name="test[type]" value={to_string(Map.get(@test, :type, "mock"))} />
-
-            <div>
-              <label
-                for="test_description"
-                class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
-              >
-                Description
-              </label>
-              <textarea
-                id="test_description"
-                name="test[description]"
-                rows="2"
-                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                placeholder="Describe what this test does"
-              ><%= Map.get(@test, :description, "") %></textarea>
-            </div>
-
-            <%!-- Probe Specific Fields --%>
-            <%= if to_string(Map.get(@test, :type)) == "probe" do %>
-              <div class="border-t border-gray-200 dark:border-gray-700 pt-4">
-                <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-3">
-                  Request Configuration
-                </h4>
-
-                <div class="space-y-4">
-                  <div>
-                    <.variable_input
-                      id="test_target_url"
-                      name="test[target_url]"
-                      value={Map.get(@test, :target_url, "")}
-                      label="Target URL"
-                      placeholder="https://api.example.com/endpoint or {{BASE_URL}}/path"
-                      variables={@available_variables}
-                      class="w-full px-3 py-2"
-                      required
-                    />
-                    <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
-                      Use
-                      <code class="px-1 py-0.5 bg-gray-100 dark:bg-gray-700 rounded text-purple-600 dark:text-purple-400">
-                        {"{{VARIABLE}}"}
-                      </code>
-                      syntax to reference environment variables
-                    </p>
-                  </div>
-
-                  <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div>
-                      <label
-                        for="test_target_method"
-                        class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
-                      >
-                        HTTP Method
-                      </label>
-                      <select
-                        id="test_target_method"
-                        name="test[target_method]"
-                        class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                      >
-                        <option value="GET" selected={Map.get(@test, :target_method, "GET") == "GET"}>
-                          GET
-                        </option>
-                        <option value="POST" selected={Map.get(@test, :target_method) == "POST"}>
-                          POST
-                        </option>
-                        <option value="PUT" selected={Map.get(@test, :target_method) == "PUT"}>
-                          PUT
-                        </option>
-                        <option value="PATCH" selected={Map.get(@test, :target_method) == "PATCH"}>
-                          PATCH
-                        </option>
-                        <option value="DELETE" selected={Map.get(@test, :target_method) == "DELETE"}>
-                          DELETE
-                        </option>
-                      </select>
-                    </div>
-
-                    <div>
-                      <label
-                        for="test_timeout_ms"
-                        class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
-                      >
-                        Timeout (ms)
-                      </label>
-                      <input
-                        type="number"
-                        id="test_timeout_ms"
-                        name="test[timeout_ms]"
-                        value={Map.get(@test, :timeout_ms, 30000)}
-                        min="1000"
-                        max="300000"
-                        class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                        placeholder="30000"
-                      />
-                    </div>
-                  </div>
-
-                  <%!-- Request Headers --%>
-                  <div>
-                    <div class="flex items-center justify-between mb-2">
-                      <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">
-                        Request Headers
-                      </label>
-                      <button
-                        type="button"
-                        phx-click="add_request_header"
-                        phx-target={@myself}
-                        class="text-xs px-2 py-1 text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 hover:bg-blue-50 dark:hover:bg-blue-900/20 rounded transition-colors"
-                      >
-                        <.icon name="hero-plus" class="w-3 h-3 inline mr-1" /> Add Header
-                      </button>
-                    </div>
-                    <div class="space-y-2 max-h-48 overflow-y-auto">
-                      <div
-                        :for={{name, value} <- Map.get(@test, :request_headers, %{}) |> Enum.sort()}
-                        class="flex items-center gap-2 p-2 bg-gray-50 dark:bg-gray-700 rounded border border-gray-200 dark:border-gray-600"
-                      >
-                        <input
-                          type="text"
-                          value={name}
-                          phx-blur="update_request_header_name"
-                          phx-value-old-name={name}
-                          phx-target={@myself}
-                          placeholder="Header-Name"
-                          class="flex-1 px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                        />
-                        <div class="flex-1 relative">
-                          <input
-                            type={if DataMasker.sensitive_key?(name), do: "password", else: "text"}
-                            value={value}
-                            phx-blur="update_request_header_value"
-                            phx-value-name={name}
-                            phx-target={@myself}
-                            placeholder="value"
-                            id={"header-value-#{name}"}
-                            class={[
-                              "w-full px-2 py-1 text-sm border rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white",
-                              DataMasker.sensitive_key?(name) &&
-                                "pr-8 border-amber-400 dark:border-amber-500"
-                            ]}
-                          />
-                          <button
-                            :if={DataMasker.sensitive_key?(name)}
-                            type="button"
-                            phx-hook="TogglePasswordVisibility"
-                            id={"toggle-header-#{name}"}
-                            data-target={"header-value-#{name}"}
-                            class="absolute inset-y-0 right-0 flex items-center pr-2 text-gray-400 hover:text-gray-600 dark:hover:text-gray-300"
-                            title="Toggle visibility"
-                          >
-                            <.icon name="hero-eye-slash" class="w-4 h-4 eye-closed" />
-                            <.icon name="hero-eye" class="w-4 h-4 eye-open hidden" />
-                          </button>
-                        </div>
-                        <button
-                          type="button"
-                          phx-click="remove_request_header"
-                          phx-value-name={name}
-                          phx-target={@myself}
-                          class="p-1 text-red-500 hover:text-red-700 hover:bg-red-50 dark:hover:bg-red-900/20 rounded"
-                        >
-                          <.icon name="hero-trash" class="w-4 h-4" />
-                        </button>
-                      </div>
-                      <div
-                        :if={Map.get(@test, :request_headers, %{}) == %{}}
-                        class="text-sm text-gray-500 dark:text-gray-400 italic"
-                      >
-                        No headers configured
-                      </div>
-                    </div>
-                  </div>
-
-                  <%!-- Query Parameters --%>
-                  <div>
-                    <div class="flex items-center justify-between mb-2">
-                      <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">
-                        Query Parameters
-                      </label>
-                      <button
-                        type="button"
-                        phx-click="add_request_query_param"
-                        phx-target={@myself}
-                        class="text-xs px-2 py-1 text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 hover:bg-blue-50 dark:hover:bg-blue-900/20 rounded transition-colors"
-                      >
-                        <.icon name="hero-plus" class="w-3 h-3 inline mr-1" /> Add Param
-                      </button>
-                    </div>
-                    <div class="space-y-2 max-h-48 overflow-y-auto">
-                      <div
-                        :for={{name, value} <- Map.get(@test, :query_params, %{}) |> Enum.sort()}
-                        class="flex items-center gap-2 p-2 bg-gray-50 dark:bg-gray-700 rounded border border-gray-200 dark:border-gray-600"
-                      >
-                        <input
-                          type="text"
-                          value={name}
-                          phx-blur="update_request_query_param_name"
-                          phx-value-old-name={name}
-                          phx-target={@myself}
-                          placeholder="param_name"
-                          class="flex-1 px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                        />
-                        <div class="flex-1 relative">
-                          <input
-                            type={if DataMasker.sensitive_key?(name), do: "password", else: "text"}
-                            value={value}
-                            phx-blur="update_request_query_param_value"
-                            phx-value-name={name}
-                            phx-target={@myself}
-                            placeholder="value"
-                            id={"query-param-value-#{name}"}
-                            class={[
-                              "w-full px-2 py-1 text-sm border rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white",
-                              DataMasker.sensitive_key?(name) &&
-                                "pr-8 border-amber-400 dark:border-amber-500"
-                            ]}
-                          />
-                          <button
-                            :if={DataMasker.sensitive_key?(name)}
-                            type="button"
-                            phx-hook="TogglePasswordVisibility"
-                            id={"toggle-query-param-#{name}"}
-                            data-target={"query-param-value-#{name}"}
-                            class="absolute inset-y-0 right-0 flex items-center pr-2 text-gray-400 hover:text-gray-600 dark:hover:text-gray-300"
-                            title="Toggle visibility"
-                          >
-                            <.icon name="hero-eye-slash" class="w-4 h-4 eye-closed" />
-                            <.icon name="hero-eye" class="w-4 h-4 eye-open hidden" />
-                          </button>
-                        </div>
-                        <button
-                          type="button"
-                          phx-click="remove_request_query_param"
-                          phx-value-name={name}
-                          phx-target={@myself}
-                          class="p-1 text-red-500 hover:text-red-700 hover:bg-red-50 dark:hover:bg-red-900/20 rounded"
-                        >
-                          <.icon name="hero-trash" class="w-4 h-4" />
-                        </button>
-                      </div>
-                      <div
-                        :if={Map.get(@test, :query_params, %{}) == %{}}
-                        class="text-sm text-gray-500 dark:text-gray-400 italic"
-                      >
-                        No query parameters configured
-                      </div>
-                    </div>
-                  </div>
-
-                  <%!-- Request Body --%>
-                  <div>
-                    <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                      Request Body
-                    </label>
-                    <textarea
-                      id="test_request_body"
-                      name="test[request_text_body]"
-                      rows="4"
-                      class={[
-                        "w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono text-sm",
-                        has_variable?(Map.get(@test, :request_text_body)) &&
-                          "border-purple-400 dark:border-purple-500 bg-purple-50 dark:bg-purple-900/20"
-                      ]}
-                      placeholder="Request body content (optional). Use {{VARIABLE}} for substitution."
-                    ><%= Map.get(@test, :request_text_body, "") %></textarea>
-                    <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
-                      Variables like
-                      <code class="px-1 py-0.5 bg-gray-100 dark:bg-gray-700 rounded text-purple-600 dark:text-purple-400">
-                        {"{{API_KEY}}"}
-                      </code>
-                      will be replaced at execution time
-                    </p>
-                  </div>
-                </div>
-              </div>
-            <% end %>
-
-            <%!-- Priority and Method - not shown for probe tests (probes don't match incoming requests) --%>
-            <div
-              :if={to_string(Map.get(@test, :type)) != "probe"}
-              class="grid grid-cols-1 sm:grid-cols-2 gap-4"
+  <form phx-target={@myself} phx-change="validate" phx-submit="save">
+    <%!-- Page title with column headers on same line --%>
+    <div class="flex flex-wrap xl:flex-nowrap gap-4 sm:gap-6 mb-4">
+      <div class="w-full xl:flex-1 xl:min-w-[300px]">
+        <h2 class="text-lg font-bold text-gray-900 dark:text-white">
+          <%= if Map.get(@test, :id) do %>
+            {case to_string(Map.get(@test, :type)) do
+              "probe" -> "Edit Probe"
+              "spy" -> "Edit Spy"
+              "assert" -> "Edit Assert"
+              _ -> "Edit Mock"
+            end}
+          <% else %>
+            {case to_string(Map.get(@test, :type)) do
+              "probe" -> "Create New Probe"
+              "spy" -> "Create New Spy"
+              "assert" -> "Create New Assert"
+              _ -> "Create New Mock"
+            end}
+          <% end %>
+        </h2>
+      </div>
+      <div class="hidden xl:block xl:flex-1 xl:min-w-[300px]">
+        <div class="flex items-center justify-between">
+          <h3 class="text-lg font-bold text-gray-900 dark:text-white">
+            {cond do
+              to_string(Map.get(@test, :type)) == "mock" -> "Mock Response"
+              true -> "Response Assertions"
+            end}
+          </h3>
+          <%= if to_string(Map.get(@test, :type)) == "mock" && Map.get(@test, :created_from_request_id) do %>
+            <button
+              type="button"
+              phx-click="repopulate_response"
+              phx-target={@myself}
+              data-confirm="This will replace all current mock response data with data from the linked exchange. Continue?"
+              class="inline-flex items-center gap-1 px-2 py-1 text-sm text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300 hover:bg-blue-50 dark:hover:bg-blue-900/20 rounded transition-colors"
+              title="Repopulate from linked exchange"
             >
-              <div>
-                <label
-                  for="test_priority"
-                  class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
-                >
-                  Priority
-                </label>
-                <input
-                  type="number"
-                  id="test_priority"
-                  name="test[priority]"
-                  value={Map.get(@test, :priority, 100)}
-                  min="1"
-                  max="1000"
-                  required
-                  class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                  placeholder="100"
-                />
-              </div>
+              <.icon name="hero-arrow-path" class="w-4 h-4" />
+              <span>Repopulate</span>
+            </button>
+          <% end %>
+        </div>
+      </div>
+      <div
+        :if={to_string(Map.get(@test, :type)) == "mock"}
+        class="hidden xl:block xl:flex-1 xl:min-w-[300px]"
+      >
+        <h3 class="text-lg font-bold text-gray-900 dark:text-white">
+          Request Assertions
+        </h3>
+      </div>
+    </div>
 
-              <div>
-                <label
-                  for="test_method"
-                  class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
-                >
-                  HTTP Method
-                </label>
-                <select
-                  id="test_method"
-                  name="test[method]"
-                  class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                >
-                  <option
-                    value=""
-                    selected={Map.get(@test, :method) == "" || is_nil(Map.get(@test, :method))}
-                  >
-                    Any Method
-                  </option>
-                  <option value="GET" selected={Map.get(@test, :method) == "GET"}>GET</option>
-                  <option value="POST" selected={Map.get(@test, :method) == "POST"}>POST</option>
-                  <option value="PUT" selected={Map.get(@test, :method) == "PUT"}>PUT</option>
-                  <option value="PATCH" selected={Map.get(@test, :method) == "PATCH"}>PATCH</option>
-                  <option value="DELETE" selected={Map.get(@test, :method) == "DELETE"}>
-                    DELETE
-                  </option>
-                  <option value="HEAD" selected={Map.get(@test, :method) == "HEAD"}>HEAD</option>
-                  <option value="OPTIONS" selected={Map.get(@test, :method) == "OPTIONS"}>
-                    OPTIONS
-                  </option>
-                </select>
-              </div>
-            </div>
+    <%!-- Three column flex layout --%>
+    <div class="flex flex-wrap xl:flex-nowrap gap-4 sm:gap-6">
+      <%!-- LEFT COLUMN: Basic fields and conditions --%>
+      <div class="w-full xl:flex-1 xl:min-w-[300px] space-y-4 self-start">
+        <%!-- Basic fields: Test ID, Linked Exchange, Environment, Name, Description --%>
+        <.basic_fields_section
+          test={@test}
+          myself={@myself}
+          available_environments={@available_environments}
+          exchange_id_input={Map.get(assigns, :exchange_id_input, "")}
+        />
 
-            <div>
-              <label class="inline-flex items-center">
-                <input
-                  type="checkbox"
-                  name="test[enabled]"
-                  value="true"
-                  checked={Map.get(@test, :enabled, true)}
-                  class="rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600"
-                />
-                <span class="ml-2 text-sm font-medium text-gray-700 dark:text-gray-300">Enabled</span>
-              </label>
-            </div>
+        <%!-- Probe-specific request configuration --%>
+        <.probe_request_config_section
+          test={@test}
+          myself={@myself}
+          available_variables={@available_variables}
+        />
 
-            <%!-- Conditions Section (not shown for request tests) --%>
-            <div
-              :if={to_string(Map.get(@test, :type)) != "probe"}
-              class="border-t border-gray-200 dark:border-gray-700 pt-4"
+        <%!-- Priority and Method (not for probes) --%>
+        <.priority_method_section test={@test} />
+
+        <%!-- Enabled checkbox --%>
+        <.enabled_checkbox test={@test} />
+
+        <%!-- Conditions Section (not shown for probe tests) --%>
+        <div
+          :if={to_string(Map.get(@test, :type)) != "probe"}
+          class="border-t border-gray-200 dark:border-gray-700 pt-4"
+        >
+          <div class="flex items-center justify-between mb-3">
+            <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300">Conditions</h4>
+            <select
+              phx-change="add_condition"
+              phx-target={@myself}
+              name="condition_type"
+              value={@add_condition_select}
+              class="px-2 py-1 text-xs border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
             >
-              <div class="flex items-center justify-between mb-3">
-                <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300">Conditions</h4>
-                <select
-                  phx-change="add_condition"
-                  phx-target={@myself}
-                  name="condition_type"
-                  value={@add_condition_select}
-                  class="px-2 py-1 text-xs border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                >
-                  <option value="">Add condition...</option>
-                  <option value="url">URL Pattern</option>
-                  <option value="host">Host Pattern</option>
-                  <option value="path">Path Pattern</option>
-                  <option value="method">Method</option>
-                  <option value="protocol">Protocol</option>
-                  <option value="header">Header</option>
-                  <option value="query">Query Parameter</option>
-                  <option value="port">Port</option>
-                  <option value="request_body">Request Body</option>
-                  <option value="request_body_json">Request Body JSON</option>
-                  <option value="request_body_xml">Request Body XML</option>
-                </select>
-              </div>
+              <option value="">Add condition...</option>
+              <option value="url">URL Pattern</option>
+              <option value="host">Host Pattern</option>
+              <option value="path">Path Pattern</option>
+              <option value="method">Method</option>
+              <option value="protocol">Protocol</option>
+              <option value="header">Header</option>
+              <option value="query">Query Parameter</option>
+              <option value="port">Port</option>
+              <option value="request_body">Request Body</option>
+              <option value="request_body_json">Request Body JSON</option>
+              <option value="request_body_xml">Request Body XML</option>
+            </select>
+          </div>
 
-              <div class="space-y-3">
-                <div
-                  :for={
-                    {key, condition} <-
-                      Map.get(@test, :conditions, %{})
-                      |> Enum.sort_by(fn {k, _v} ->
-                        # Sort by extracting number from key: "0" -> 0, "item_2" -> 2, etc.
-                        case k do
-                          "0" -> 0
-                          "item_" <> num -> String.to_integer(num)
-                          num when is_binary(num) -> String.to_integer(num)
-                          _ -> 999
-                        end
-                      end)
-                  }
-                  class={[
-                    "p-3 rounded-lg border-2 transition-all duration-200",
-                    if(Map.get(condition, "enabled", true),
-                      do:
-                        "bg-white dark:bg-gray-700 border-gray-300 dark:border-gray-600 shadow-sm hover:shadow-md",
-                      else:
-                        "bg-gray-50 dark:bg-gray-800 border-gray-200 dark:border-gray-700 opacity-50 grayscale"
-                    )
-                  ]}
-                >
-                  <div class="flex items-center justify-between mb-2">
-                    <div class="flex items-center gap-2">
-                      <label class="flex items-center cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={Map.get(condition, "enabled", true)}
-                          phx-click="toggle_condition"
-                          phx-value-key={key}
-                          phx-target={@myself}
-                          class="rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600"
-                        />
-                      </label>
-                      <span class={[
-                        "text-xs font-medium",
-                        if(Map.get(condition, "enabled", true),
-                          do: "text-gray-700 dark:text-gray-300",
-                          else: "text-gray-400 dark:text-gray-500 line-through"
-                        )
-                      ]}>
-                        <%= case condition["type"] do %>
-                          <% "url" -> %>
-                            URL Pattern
-                          <% "host" -> %>
-                            Host Pattern
-                          <% "path" -> %>
-                            Path Pattern
-                          <% "method" -> %>
-                            Method
-                          <% "protocol" -> %>
-                            Protocol
-                          <% "header" -> %>
-                            Header
-                          <% "query" -> %>
-                            Query Parameter
-                          <% "port" -> %>
-                            Port
-                          <% "request_body" -> %>
-                            Request Body
-                          <% "request_body_json" -> %>
-                            Request Body JSON
-                          <% "request_body_xml" -> %>
-                            Request Body XML
-                          <% _ -> %>
-                            {condition["type"] || "Condition"}
-                        <% end %>
-                      </span>
-                      <%!-- Match indicator --%>
-                      <%= if Map.get(@test, :created_from_request_id) do %>
-                        <%= case Map.get(@condition_match_status, key) do %>
-                          <% {:match, _details} -> %>
-                            <span
-                              class="inline-flex items-center text-green-600 dark:text-green-400"
-                              title="Condition matches source request"
-                            >
-                              <.icon name="hero-check-circle" class="h-3.5 w-3.5" />
-                            </span>
-                          <% {:no_match, details} -> %>
-                            <div class="flex flex-col gap-1">
-                              <span
-                                class="inline-flex items-center gap-1 text-red-600 dark:text-red-400"
-                                title={"Full value: #{to_string(details[:actual] || "nil")}"}
-                              >
-                                <.icon name="hero-x-circle" class="h-3.5 w-3.5" />
-                                <span class="text-xs font-medium">Mismatch</span>
-                              </span>
-                              <div class="text-xs text-gray-600 dark:text-gray-400 bg-red-50 dark:bg-red-900/20 px-2 py-1 rounded border border-red-200 dark:border-red-800">
-                                <span class="font-semibold">Linked exchange has:</span>
-                                <span class="font-mono">
-                                  {String.slice(to_string(details[:actual] || "nil"), 0, 150)}{if String.length(
-                                                                                                    to_string(
-                                                                                                      details[
-                                                                                                        :actual
-                                                                                                      ] ||
-                                                                                                        ""
-                                                                                                    )
-                                                                                                  ) >
-                                                                                                    150,
-                                                                                                  do:
-                                                                                                    "..."}
-                                </span>
-                              </div>
-                            </div>
-                          <% true -> %>
-                            <%!-- Legacy format support --%>
-                            <span
-                              class="inline-flex items-center text-green-600 dark:text-green-400"
-                              title="Condition matches source request"
-                            >
-                              <.icon name="hero-check-circle" class="h-3.5 w-3.5" />
-                            </span>
-                          <% false -> %>
-                            <%!-- Legacy format support --%>
-                            <span
-                              class="inline-flex items-center text-red-600 dark:text-red-400"
-                              title="Condition does not match source request"
-                            >
-                              <.icon name="hero-x-circle" class="h-3.5 w-3.5" />
-                            </span>
-                          <% _ -> %>
-                            <span
-                              class="inline-flex items-center text-gray-400 dark:text-gray-500"
-                              title="Evaluating..."
-                            >
-                              <.icon name="hero-question-mark-circle" class="h-3.5 w-3.5" />
-                            </span>
-                        <% end %>
-                      <% end %>
-                    </div>
-                    <button
-                      type="button"
-                      phx-click="remove_condition"
+          <div class="space-y-3">
+            <div
+              :for={
+                {key, condition} <-
+                  Map.get(@test, :conditions, %{})
+                  |> Enum.sort_by(fn {k, _v} ->
+                    # Sort by extracting number from key: "0" -> 0, "item_2" -> 2, etc.
+                    case k do
+                      "0" -> 0
+                      "item_" <> num -> String.to_integer(num)
+                      num when is_binary(num) -> String.to_integer(num)
+                      _ -> 999
+                    end
+                  end)
+              }
+              class={[
+                "p-3 rounded-lg border-2 transition-all duration-200",
+                if(Map.get(condition, "enabled", true),
+                  do:
+                    "bg-white dark:bg-gray-700 border-gray-300 dark:border-gray-600 shadow-sm hover:shadow-md",
+                  else:
+                    "bg-gray-50 dark:bg-gray-800 border-gray-200 dark:border-gray-700 opacity-50 grayscale"
+                )
+              ]}
+            >
+              <div class="flex items-center justify-between mb-2">
+                <div class="flex items-center gap-2">
+                  <label class="flex items-center cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={Map.get(condition, "enabled", true)}
+                      phx-click="toggle_condition"
                       phx-value-key={key}
                       phx-target={@myself}
-                      class="text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300"
-                    >
-                      <.icon name="hero-trash" class="h-3 w-3" />
-                    </button>
-                  </div>
-
-                  <%= case condition["type"] do %>
-                    <% "method" -> %>
-                      <div class="flex flex-wrap gap-2">
-                        <div
-                          :for={
-                            method <- ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]
-                          }
-                          class="flex items-center"
+                      class="rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600"
+                    />
+                  </label>
+                  <span class={[
+                    "text-xs font-medium",
+                    if(Map.get(condition, "enabled", true),
+                      do: "text-gray-700 dark:text-gray-300",
+                      else: "text-gray-400 dark:text-gray-500 line-through"
+                    )
+                  ]}>
+                    <%= case condition["type"] do %>
+                      <% "url" -> %>
+                        URL Pattern
+                      <% "host" -> %>
+                        Host Pattern
+                      <% "path" -> %>
+                        Path Pattern
+                      <% "method" -> %>
+                        Method
+                      <% "protocol" -> %>
+                        Protocol
+                      <% "header" -> %>
+                        Header
+                      <% "query" -> %>
+                        Query Parameter
+                      <% "port" -> %>
+                        Port
+                      <% "request_body" -> %>
+                        Request Body
+                      <% "request_body_json" -> %>
+                        Request Body JSON
+                      <% "request_body_xml" -> %>
+                        Request Body XML
+                      <% _ -> %>
+                        {condition["type"] || "Condition"}
+                    <% end %>
+                  </span>
+                  <%!-- Match indicator --%>
+                  <%= if Map.get(@test, :created_from_request_id) do %>
+                    <%= case Map.get(@condition_match_status, key) do %>
+                      <% {:match, _details} -> %>
+                        <span
+                          class="inline-flex items-center text-green-600 dark:text-green-400"
+                          title="Condition matches source request"
                         >
-                          <label class="flex items-center cursor-pointer">
-                            <input
-                              type="radio"
-                              name={"method_condition_#{key}"}
-                              value={method}
-                              checked={Map.get(condition, "value") == method}
-                              phx-click="update_condition"
-                              phx-value-key={key}
-                              phx-value-field="value"
-                              phx-value-value={method}
-                              phx-target={@myself}
-                              class="mr-1"
-                            />
-                            <span class="text-sm text-gray-700 dark:text-gray-300">{method}</span>
-                          </label>
+                          <.icon name="hero-check-circle" class="h-3.5 w-3.5" />
+                        </span>
+                      <% {:no_match, details} -> %>
+                        <div class="flex flex-col gap-1">
+                          <span
+                            class="inline-flex items-center gap-1 text-red-600 dark:text-red-400"
+                            title={"Full value: #{to_string(details[:actual] || "nil")}"}
+                          >
+                            <.icon name="hero-x-circle" class="h-3.5 w-3.5" />
+                            <span class="text-xs font-medium">Mismatch</span>
+                          </span>
+                          <div class="text-xs text-gray-600 dark:text-gray-400 bg-red-50 dark:bg-red-900/20 px-2 py-1 rounded border border-red-200 dark:border-red-800">
+                            <span class="font-semibold">Linked exchange has:</span>
+                            <span class="font-mono">
+                              {String.slice(to_string(details[:actual] || "nil"), 0, 150)}{if String.length(
+                                                                                                to_string(
+                                                                                                  details[
+                                                                                                    :actual
+                                                                                                  ] ||
+                                                                                                    ""
+                                                                                                )
+                                                                                              ) >
+                                                                                                150,
+                                                                                              do:
+                                                                                                "..."}
+                            </span>
+                          </div>
                         </div>
-                      </div>
-                    <% "protocol" -> %>
-                      <div class="flex items-center space-x-2">
-                        <label class="flex items-center">
-                          <input
-                            type="radio"
-                            name={"protocol_condition_#{key}"}
-                            value="http"
-                            checked={Map.get(condition, "value") == "http"}
-                            phx-click="update_condition"
-                            phx-value-key={key}
-                            phx-value-field="value"
-                            phx-value-value="http"
-                            phx-target={@myself}
-                            class="mr-1"
-                          /> HTTP
-                        </label>
-                        <label class="flex items-center">
-                          <input
-                            type="radio"
-                            name={"protocol_condition_#{key}"}
-                            value="https"
-                            checked={Map.get(condition, "value") == "https"}
-                            phx-click="update_condition"
-                            phx-value-key={key}
-                            phx-value-field="value"
-                            phx-value-value="https"
-                            phx-target={@myself}
-                            class="mr-1"
-                          /> HTTPS
-                        </label>
-                      </div>
-                    <% "url" -> %>
-                      <div class="space-y-2">
-                        <select
-                          id={"condition-#{key}-operator"}
-                          name={"condition-#{key}-operator"}
-                          phx-change="update_url_operator"
-                          phx-value-key={key}
-                          phx-target={@myself}
-                          class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                      <% true -> %>
+                        <%!-- Legacy format support --%>
+                        <span
+                          class="inline-flex items-center text-green-600 dark:text-green-400"
+                          title="Condition matches source request"
                         >
-                          <option
-                            value="equals"
-                            selected={Map.get(condition, "operator", "equals") == "equals"}
-                          >
-                            Equals (exact match)
-                          </option>
-                          <option
-                            value="equals_without_query"
-                            selected={Map.get(condition, "operator") == "equals_without_query"}
-                          >
-                            Equals without query params
-                          </option>
-                          <option
-                            value="starts_with"
-                            selected={Map.get(condition, "operator") == "starts_with"}
-                          >
-                            Starts with
-                          </option>
-                          <option
-                            value="contains"
-                            selected={Map.get(condition, "operator") == "contains"}
-                          >
-                            Contains
-                          </option>
-                          <option
-                            value="wildcard"
-                            selected={Map.get(condition, "operator") == "wildcard"}
-                          >
-                            Wildcard (use *)
-                          </option>
-                          <option value="regex" selected={Map.get(condition, "operator") == "regex"}>
-                            Regex
-                          </option>
-                        </select>
-                        <input
-                          type="text"
-                          value={Map.get(condition, "pattern", "")}
-                          phx-keyup="update_condition"
-                          phx-debounce="300"
-                          phx-value-key={key}
-                          phx-value-field="pattern"
-                          phx-target={@myself}
-                          placeholder="e.g., https://api.example.com/v1/users"
-                          class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                        />
-                      </div>
-                    <% "host" -> %>
-                      <input
-                        type="text"
-                        value={Map.get(condition, "pattern", "")}
-                        phx-keyup="update_condition"
-                        phx-debounce="300"
-                        phx-value-key={key}
-                        phx-value-field="pattern"
-                        phx-target={@myself}
-                        placeholder="e.g., *.example.com or api.example.com"
-                        class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                      />
-                    <% "path" -> %>
-                      <input
-                        type="text"
-                        value={Map.get(condition, "pattern", "")}
-                        phx-keyup="update_condition"
-                        phx-debounce="300"
-                        phx-value-key={key}
-                        phx-value-field="pattern"
-                        phx-target={@myself}
-                        placeholder="e.g., /api/v1/*"
-                        class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                      />
-                    <% "header" -> %>
-                      <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                        <input
-                          type="text"
-                          value={Map.get(condition, "field", "")}
-                          phx-keyup="update_condition_field_name"
-                          phx-debounce="500"
-                          phx-value-key={key}
-                          phx-target={@myself}
-                          placeholder="Header name"
-                          list={"condition-header-list-#{key}"}
-                          class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                        />
-                        <datalist id={"condition-header-list-#{key}"}>
-                          <option
-                            :for={header_name <- Map.get(@exchange_data, :request_header_names, [])}
-                            value={header_name}
-                          >
-                          </option>
-                        </datalist>
-                        <select
-                          phx-change="update_condition"
-                          phx-value-key={key}
-                          phx-value-field="operator"
-                          phx-target={@myself}
-                          class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                          <.icon name="hero-check-circle" class="h-3.5 w-3.5" />
+                        </span>
+                      <% false -> %>
+                        <%!-- Legacy format support --%>
+                        <span
+                          class="inline-flex items-center text-red-600 dark:text-red-400"
+                          title="Condition does not match source request"
                         >
-                          <option value="equals" selected={Map.get(condition, "operator") == "equals"}>
-                            equals
-                          </option>
-                          <option
-                            value="contains"
-                            selected={Map.get(condition, "operator") == "contains"}
-                          >
-                            contains
-                          </option>
-                          <option
-                            value="matches"
-                            selected={Map.get(condition, "operator") == "matches"}
-                          >
-                            matches regex
-                          </option>
-                        </select>
-                        <input
-                          type="text"
-                          value={Map.get(condition, "value", "")}
-                          phx-keyup="update_condition"
-                          phx-debounce="300"
-                          phx-value-key={key}
-                          phx-value-field="value"
-                          phx-target={@myself}
-                          placeholder="Value"
-                          class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                        />
-                      </div>
-                    <% "query" -> %>
-                      <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                        <input
-                          type="text"
-                          value={Map.get(condition, "field", "")}
-                          phx-keyup="update_condition_field_name"
-                          phx-debounce="500"
-                          phx-value-key={key}
-                          phx-target={@myself}
-                          placeholder="Parameter name"
-                          list={"condition-query-list-#{key}"}
-                          class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                        />
-                        <datalist id={"condition-query-list-#{key}"}>
-                          <option
-                            :for={param_name <- Map.get(@exchange_data, :query_param_names, [])}
-                            value={param_name}
-                          >
-                          </option>
-                        </datalist>
-                        <select
-                          phx-change="update_condition"
-                          phx-value-key={key}
-                          phx-value-field="operator"
-                          phx-target={@myself}
-                          class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                          <.icon name="hero-x-circle" class="h-3.5 w-3.5" />
+                        </span>
+                      <% _ -> %>
+                        <span
+                          class="inline-flex items-center text-gray-400 dark:text-gray-500"
+                          title="Evaluating..."
                         >
-                          <option value="equals" selected={Map.get(condition, "operator") == "equals"}>
-                            equals
-                          </option>
-                          <option
-                            value="contains"
-                            selected={Map.get(condition, "operator") == "contains"}
-                          >
-                            contains
-                          </option>
-                          <option
-                            value="matches"
-                            selected={Map.get(condition, "operator") == "matches"}
-                          >
-                            matches regex
-                          </option>
-                        </select>
-                        <input
-                          type="text"
-                          value={Map.get(condition, "value", "")}
-                          phx-keyup="update_condition"
-                          phx-debounce="300"
-                          phx-value-key={key}
-                          phx-value-field="value"
-                          phx-target={@myself}
-                          placeholder="Value"
-                          class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                        />
-                      </div>
-                    <% "port" -> %>
-                      <input
-                        type="text"
-                        value={Map.get(condition, "value", "")}
-                        phx-keyup="update_condition"
-                        phx-debounce="300"
-                        phx-value-key={key}
-                        phx-value-field="value"
-                        phx-target={@myself}
-                        placeholder="e.g., 8080"
-                        class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                      />
-                    <% "request_body" -> %>
-                      <div class="space-y-2">
-                        <select
-                          id={"condition-#{key}-operator"}
-                          name={"condition-#{key}-operator"}
-                          phx-change="update_condition"
-                          phx-value-key={key}
-                          phx-value-field="operator"
-                          phx-target={@myself}
-                          class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                        >
-                          <option
-                            value="contains"
-                            selected={Map.get(condition, "operator", "contains") == "contains"}
-                          >
-                            Contains
-                          </option>
-                          <option value="equals" selected={Map.get(condition, "operator") == "equals"}>
-                            Equals (exact match)
-                          </option>
-                          <option value="regex" selected={Map.get(condition, "operator") == "regex"}>
-                            Regex
-                          </option>
-                        </select>
-                        <input
-                          type="text"
-                          value={Map.get(condition, "value", "")}
-                          phx-keyup="update_condition"
-                          phx-debounce="300"
-                          phx-value-key={key}
-                          phx-value-field="value"
-                          phx-target={@myself}
-                          placeholder="Text to match in request body"
-                          class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                        />
-                      </div>
-                    <% "request_body_json" -> %>
-                      <div class="space-y-2">
-                        <div>
-                          <input
-                            type="text"
-                            value={Map.get(condition, "json_path", "")}
-                            phx-keyup="update_condition"
-                            phx-debounce="500"
-                            phx-keyup="update_condition"
-                            phx-debounce="300"
-                            phx-value-key={key}
-                            phx-value-field="json_path"
-                            phx-target={@myself}
-                            placeholder="JSON path (e.g., $.user.role)"
-                            class={[
-                              "w-full px-2 py-1 text-sm border rounded focus:outline-none focus:ring-1 dark:bg-gray-700 dark:text-white",
-                              if(Map.get(@condition_validation_errors, key),
-                                do: "border-red-500 focus:ring-red-500 dark:border-red-400",
-                                else: "border-gray-300 focus:ring-blue-500 dark:border-gray-600"
-                              )
-                            ]}
-                          />
-                          <%= if error = Map.get(@condition_validation_errors, key) do %>
-                            <p class="mt-1 text-xs text-red-600 dark:text-red-400">
-                              <.icon name="hero-exclamation-circle" class="h-3 w-3 inline" />
-                              {error}
-                            </p>
-                          <% end %>
-                        </div>
-                        <textarea
-                          rows="3"
-                          phx-keyup="update_condition"
-                          phx-debounce="300"
-                          phx-value-key={key}
-                          phx-value-field="expected_value"
-                          phx-target={@myself}
-                          placeholder="Expected value (leave empty to check existence)"
-                          class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono"
-                        ><%= Map.get(condition, "expected_value", "") %></textarea>
-                      </div>
-                    <% "request_body_xml" -> %>
-                      <div class="space-y-2">
-                        <div>
-                          <input
-                            type="text"
-                            value={Map.get(condition, "xpath", "")}
-                            phx-keyup="update_condition"
-                            phx-debounce="500"
-                            phx-keyup="update_condition"
-                            phx-debounce="300"
-                            phx-value-key={key}
-                            phx-value-field="xpath"
-                            phx-target={@myself}
-                            placeholder="XPath (e.g., //user/@role or //*[local-name()='identifier'])"
-                            class={[
-                              "w-full px-2 py-1 text-sm border rounded focus:outline-none focus:ring-1 dark:bg-gray-700 dark:text-white",
-                              if(Map.get(@condition_validation_errors, key),
-                                do: "border-red-500 focus:ring-red-500 dark:border-red-400",
-                                else: "border-gray-300 focus:ring-blue-500 dark:border-gray-600"
-                              )
-                            ]}
-                          />
-                          <%= if error = Map.get(@condition_validation_errors, key) do %>
-                            <p class="mt-1 text-xs text-red-600 dark:text-red-400">
-                              <.icon name="hero-exclamation-circle" class="h-3 w-3 inline" />
-                              {error}
-                            </p>
-                          <% end %>
-                        </div>
-                        <textarea
-                          rows="3"
-                          phx-keyup="update_condition"
-                          phx-debounce="300"
-                          phx-value-key={key}
-                          phx-value-field="expected_value"
-                          phx-target={@myself}
-                          placeholder="Expected value (leave empty to check existence)"
-                          class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono"
-                        ><%= Map.get(condition, "expected_value", "") %></textarea>
-                      </div>
-                    <% _ -> %>
-                      <div class="text-sm text-gray-500">Unknown condition type</div>
+                          <.icon name="hero-question-mark-circle" class="h-3.5 w-3.5" />
+                        </span>
+                    <% end %>
                   <% end %>
                 </div>
-              </div>
-            </div>
-          </div>
-          <%!-- End LEFT COLUMN --%>
-
-          <%!-- MIDDLE COLUMN: Mock Response or Response Assertions --%>
-          <div class="w-full xl:flex-1 xl:min-w-[300px] space-y-4 self-start">
-            <%!-- Section header for mobile (hidden on xl) --%>
-            <h3 class="xl:hidden text-lg font-bold text-gray-900 dark:text-white">
-              {cond do
-                to_string(Map.get(@test, :type)) == "mock" -> "Mock Response"
-                true -> "Response Assertions"
-              end}
-            </h3>
-            <%!-- Mock-specific fields --%>
-            <div
-              :if={to_string(Map.get(@test, :type)) == "mock"}
-              class="space-y-4"
-            >
-              <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label
-                    for="test_status_code"
-                    class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
-                  >
-                    Status Code
-                  </label>
-                  <input
-                    type="number"
-                    id="test_status_code"
-                    name="test[status_code]"
-                    value={Map.get(@test, :status_code, 200)}
-                    min="100"
-                    max="599"
-                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                  />
-                </div>
-
-                <div>
-                  <label
-                    for="test_response_delay"
-                    class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
-                  >
-                    Response Delay (ms)
-                  </label>
-                  <input
-                    type="number"
-                    id="test_response_delay"
-                    name="test[response_delay_ms]"
-                    value={Map.get(@test, :response_delay_ms, 0)}
-                    min="0"
-                    max="60000"
-                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <div class="flex items-center justify-between mb-2">
-                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">
-                    Response Headers
-                  </label>
-                  <button
-                    type="button"
-                    phx-click={
-                      JS.push("add_response_header", target: @myself)
-                      |> JS.dispatch("scroll-to-top", to: "#response-headers-list")
-                    }
-                    class="text-xs px-2 py-1 text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 hover:bg-blue-50 dark:hover:bg-blue-900/20 rounded transition-colors"
-                  >
-                    <.icon name="hero-plus" class="w-3 h-3 inline mr-1" /> Add Header
-                  </button>
-                </div>
-
-                <div
-                  id="response-headers-list"
-                  phx-hook="ScrollToTop"
-                  class="space-y-2 max-h-96 overflow-y-auto"
+                <button
+                  type="button"
+                  phx-click="remove_condition"
+                  phx-value-key={key}
+                  phx-target={@myself}
+                  class="text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300"
                 >
-                  <div
-                    :for={{key, header} <- Map.get(@test, :response_headers, %{}) |> Enum.sort()}
-                    class={[
-                      "p-2 rounded border transition-all duration-200",
-                      if(Map.get(header, "enabled", true),
-                        do: "bg-white dark:bg-gray-700 border-gray-300 dark:border-gray-600",
-                        else:
-                          "bg-gray-50 dark:bg-gray-800 border-gray-200 dark:border-gray-700 opacity-60"
-                      ),
-                      if(Map.get(header, "auto_managed", false),
-                        do: "border-l-4 border-l-yellow-400 dark:border-l-yellow-600"
-                      )
-                    ]}
-                  >
-                    <div class="flex items-center gap-2">
-                      <%= if Map.get(header, "auto_managed", false) do %>
-                        <%!-- Auto-managed headers: show disabled checkbox with lock icon --%>
-                        <div
-                          class="flex items-center gap-1"
-                          title="Auto-managed header - cannot be enabled"
-                        >
-                          <input
-                            type="checkbox"
-                            checked={false}
-                            disabled
-                            class="rounded border-gray-300 text-gray-400 cursor-not-allowed"
-                          />
-                          <.icon
-                            name="hero-lock-closed"
-                            class="w-3 h-3 text-yellow-600 dark:text-yellow-500"
-                          />
-                        </div>
-                      <% else %>
-                        <%!-- Regular headers: clickable checkbox --%>
-                        <input
-                          type="checkbox"
-                          checked={Map.get(header, "enabled", true)}
-                          phx-click="toggle_response_header"
-                          phx-value-key={key}
-                          phx-target={@myself}
-                          class="rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 cursor-pointer"
-                        />
-                      <% end %>
+                  <.icon name="hero-trash" class="h-3 w-3" />
+                </button>
+              </div>
 
+              <%= case condition["type"] do %>
+                <% "method" -> %>
+                  <div class="flex flex-wrap gap-2">
+                    <div
+                      :for={
+                        method <- ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]
+                      }
+                      class="flex items-center"
+                    >
+                      <label class="flex items-center cursor-pointer">
+                        <input
+                          type="radio"
+                          name={"method_condition_#{key}"}
+                          value={method}
+                          checked={Map.get(condition, "value") == method}
+                          phx-click="update_condition"
+                          phx-value-key={key}
+                          phx-value-field="value"
+                          phx-value-value={method}
+                          phx-target={@myself}
+                          class="mr-1"
+                        />
+                        <span class="text-sm text-gray-700 dark:text-gray-300">{method}</span>
+                      </label>
+                    </div>
+                  </div>
+                <% "protocol" -> %>
+                  <div class="flex items-center space-x-2">
+                    <label class="flex items-center">
+                      <input
+                        type="radio"
+                        name={"protocol_condition_#{key}"}
+                        value="http"
+                        checked={Map.get(condition, "value") == "http"}
+                        phx-click="update_condition"
+                        phx-value-key={key}
+                        phx-value-field="value"
+                        phx-value-value="http"
+                        phx-target={@myself}
+                        class="mr-1"
+                      /> HTTP
+                    </label>
+                    <label class="flex items-center">
+                      <input
+                        type="radio"
+                        name={"protocol_condition_#{key}"}
+                        value="https"
+                        checked={Map.get(condition, "value") == "https"}
+                        phx-click="update_condition"
+                        phx-value-key={key}
+                        phx-value-field="value"
+                        phx-value-value="https"
+                        phx-target={@myself}
+                        class="mr-1"
+                      /> HTTPS
+                    </label>
+                  </div>
+                <% "url" -> %>
+                  <div class="space-y-2">
+                    <select
+                      id={"condition-#{key}-operator"}
+                      name={"condition-#{key}-operator"}
+                      phx-change="update_url_operator"
+                      phx-value-key={key}
+                      phx-target={@myself}
+                      class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                    >
+                      <option
+                        value="equals"
+                        selected={Map.get(condition, "operator", "equals") == "equals"}
+                      >
+                        Equals (exact match)
+                      </option>
+                      <option
+                        value="equals_without_query"
+                        selected={Map.get(condition, "operator") == "equals_without_query"}
+                      >
+                        Equals without query params
+                      </option>
+                      <option
+                        value="starts_with"
+                        selected={Map.get(condition, "operator") == "starts_with"}
+                      >
+                        Starts with
+                      </option>
+                      <option
+                        value="contains"
+                        selected={Map.get(condition, "operator") == "contains"}
+                      >
+                        Contains
+                      </option>
+                      <option
+                        value="wildcard"
+                        selected={Map.get(condition, "operator") == "wildcard"}
+                      >
+                        Wildcard (use *)
+                      </option>
+                      <option value="regex" selected={Map.get(condition, "operator") == "regex"}>
+                        Regex
+                      </option>
+                    </select>
+                    <input
+                      type="text"
+                      value={Map.get(condition, "pattern", "")}
+                      phx-keyup="update_condition"
+                      phx-debounce="300"
+                      phx-value-key={key}
+                      phx-value-field="pattern"
+                      phx-target={@myself}
+                      placeholder="e.g., https://api.example.com/v1/users"
+                      class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                    />
+                  </div>
+                <% "host" -> %>
+                  <input
+                    type="text"
+                    value={Map.get(condition, "pattern", "")}
+                    phx-keyup="update_condition"
+                    phx-debounce="300"
+                    phx-value-key={key}
+                    phx-value-field="pattern"
+                    phx-target={@myself}
+                    placeholder="e.g., *.example.com or api.example.com"
+                    class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                  />
+                <% "path" -> %>
+                  <input
+                    type="text"
+                    value={Map.get(condition, "pattern", "")}
+                    phx-keyup="update_condition"
+                    phx-debounce="300"
+                    phx-value-key={key}
+                    phx-value-field="pattern"
+                    phx-target={@myself}
+                    placeholder="e.g., /api/v1/*"
+                    class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                  />
+                <% "header" -> %>
+                  <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <input
+                      type="text"
+                      value={Map.get(condition, "field", "")}
+                      phx-keyup="update_condition_field_name"
+                      phx-debounce="500"
+                      phx-value-key={key}
+                      phx-target={@myself}
+                      placeholder="Header name"
+                      list={"condition-header-list-#{key}"}
+                      class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                    />
+                    <datalist id={"condition-header-list-#{key}"}>
+                      <option
+                        :for={header_name <- Map.get(@exchange_data, :request_header_names, [])}
+                        value={header_name}
+                      >
+                      </option>
+                    </datalist>
+                    <select
+                      phx-change="update_condition"
+                      phx-value-key={key}
+                      phx-value-field="operator"
+                      phx-target={@myself}
+                      class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                    >
+                      <option value="equals" selected={Map.get(condition, "operator") == "equals"}>
+                        equals
+                      </option>
+                      <option
+                        value="contains"
+                        selected={Map.get(condition, "operator") == "contains"}
+                      >
+                        contains
+                      </option>
+                      <option
+                        value="matches"
+                        selected={Map.get(condition, "operator") == "matches"}
+                      >
+                        matches regex
+                      </option>
+                    </select>
+                    <input
+                      type="text"
+                      value={Map.get(condition, "value", "")}
+                      phx-keyup="update_condition"
+                      phx-debounce="300"
+                      phx-value-key={key}
+                      phx-value-field="value"
+                      phx-target={@myself}
+                      placeholder="Value"
+                      class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                    />
+                  </div>
+                <% "query" -> %>
+                  <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <input
+                      type="text"
+                      value={Map.get(condition, "field", "")}
+                      phx-keyup="update_condition_field_name"
+                      phx-debounce="500"
+                      phx-value-key={key}
+                      phx-target={@myself}
+                      placeholder="Parameter name"
+                      list={"condition-query-list-#{key}"}
+                      class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                    />
+                    <datalist id={"condition-query-list-#{key}"}>
+                      <option
+                        :for={param_name <- Map.get(@exchange_data, :query_param_names, [])}
+                        value={param_name}
+                      >
+                      </option>
+                    </datalist>
+                    <select
+                      phx-change="update_condition"
+                      phx-value-key={key}
+                      phx-value-field="operator"
+                      phx-target={@myself}
+                      class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                    >
+                      <option value="equals" selected={Map.get(condition, "operator") == "equals"}>
+                        equals
+                      </option>
+                      <option
+                        value="contains"
+                        selected={Map.get(condition, "operator") == "contains"}
+                      >
+                        contains
+                      </option>
+                      <option
+                        value="matches"
+                        selected={Map.get(condition, "operator") == "matches"}
+                      >
+                        matches regex
+                      </option>
+                    </select>
+                    <input
+                      type="text"
+                      value={Map.get(condition, "value", "")}
+                      phx-keyup="update_condition"
+                      phx-debounce="300"
+                      phx-value-key={key}
+                      phx-value-field="value"
+                      phx-target={@myself}
+                      placeholder="Value"
+                      class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                    />
+                  </div>
+                <% "port" -> %>
+                  <input
+                    type="text"
+                    value={Map.get(condition, "value", "")}
+                    phx-keyup="update_condition"
+                    phx-debounce="300"
+                    phx-value-key={key}
+                    phx-value-field="value"
+                    phx-target={@myself}
+                    placeholder="e.g., 8080"
+                    class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                  />
+                <% "request_body" -> %>
+                  <div class="space-y-2">
+                    <select
+                      id={"condition-#{key}-operator"}
+                      name={"condition-#{key}-operator"}
+                      phx-change="update_condition"
+                      phx-value-key={key}
+                      phx-value-field="operator"
+                      phx-target={@myself}
+                      class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                    >
+                      <option
+                        value="contains"
+                        selected={Map.get(condition, "operator", "contains") == "contains"}
+                      >
+                        Contains
+                      </option>
+                      <option value="equals" selected={Map.get(condition, "operator") == "equals"}>
+                        Equals (exact match)
+                      </option>
+                      <option value="regex" selected={Map.get(condition, "operator") == "regex"}>
+                        Regex
+                      </option>
+                    </select>
+                    <input
+                      type="text"
+                      value={Map.get(condition, "value", "")}
+                      phx-keyup="update_condition"
+                      phx-debounce="300"
+                      phx-value-key={key}
+                      phx-value-field="value"
+                      phx-target={@myself}
+                      placeholder="Text to match in request body"
+                      class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                    />
+                  </div>
+                <% "request_body_json" -> %>
+                  <div class="space-y-2">
+                    <div>
                       <input
                         type="text"
-                        value={Map.get(header, "name", "")}
-                        phx-blur="update_response_header"
+                        value={Map.get(condition, "json_path", "")}
+                        phx-keyup="update_condition"
+                        phx-debounce="500"
+                        phx-keyup="update_condition"
+                        phx-debounce="300"
                         phx-value-key={key}
-                        phx-value-field="name"
+                        phx-value-field="json_path"
                         phx-target={@myself}
-                        placeholder="Header-Name"
+                        placeholder="JSON path (e.g., $.user.role)"
                         class={[
-                          "flex-1 px-2 py-1 text-sm border rounded focus:outline-none focus:ring-1 dark:bg-gray-700 dark:text-white",
-                          if(
-                            Map.get(header, "name", "") != "" &&
-                              !valid_header_name?(Map.get(header, "name", "")),
-                            do: "border-red-500 focus:ring-red-500 focus:border-red-500",
+                          "w-full px-2 py-1 text-sm border rounded focus:outline-none focus:ring-1 dark:bg-gray-700 dark:text-white",
+                          if(Map.get(@condition_validation_errors, key),
+                            do: "border-red-500 focus:ring-red-500 dark:border-red-400",
                             else: "border-gray-300 focus:ring-blue-500 dark:border-gray-600"
                           )
                         ]}
-                        title={
-                          if Map.get(header, "name", "") != "" &&
-                               !valid_header_name?(Map.get(header, "name", "")),
-                             do: "Invalid or illegal header name",
-                             else: ""
-                        }
                       />
-
-                      <span class="text-gray-400">:</span>
-
-                      <div class="flex-[2] relative">
-                        <input
-                          type={
-                            if DataMasker.sensitive_key?(Map.get(header, "name", "")),
-                              do: "password",
-                              else: "text"
-                          }
-                          value={Map.get(header, "value", "")}
-                          phx-blur="update_response_header"
-                          phx-value-key={key}
-                          phx-value-field="value"
-                          phx-target={@myself}
-                          placeholder="header value"
-                          id={"response-header-value-#{key}"}
-                          class={[
-                            "w-full px-2 py-1 text-sm border rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white",
-                            DataMasker.sensitive_key?(Map.get(header, "name", "")) &&
-                              "pr-8 border-amber-400 dark:border-amber-500"
-                          ]}
-                        />
-                        <button
-                          :if={DataMasker.sensitive_key?(Map.get(header, "name", ""))}
-                          type="button"
-                          phx-hook="TogglePasswordVisibility"
-                          id={"toggle-response-header-#{key}"}
-                          data-target={"response-header-value-#{key}"}
-                          class="absolute inset-y-0 right-0 flex items-center pr-2 text-gray-400 hover:text-gray-600 dark:hover:text-gray-300"
-                          title="Toggle visibility"
-                        >
-                          <.icon name="hero-eye-slash" class="w-4 h-4 eye-closed" />
-                          <.icon name="hero-eye" class="w-4 h-4 eye-open hidden" />
-                        </button>
-                      </div>
-
-                      <button
-                        type="button"
-                        phx-click="remove_response_header"
-                        phx-value-key={key}
-                        phx-target={@myself}
-                        class="text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300"
-                        title="Remove header"
-                      >
-                        <.icon name="hero-trash" class="h-4 w-4" />
-                      </button>
+                      <%= if error = Map.get(@condition_validation_errors, key) do %>
+                        <p class="mt-1 text-xs text-red-600 dark:text-red-400">
+                          <.icon name="hero-exclamation-circle" class="h-3 w-3 inline" />
+                          {error}
+                        </p>
+                      <% end %>
                     </div>
+                    <textarea
+                      rows="3"
+                      phx-keyup="update_condition"
+                      phx-debounce="300"
+                      phx-value-key={key}
+                      phx-value-field="expected_value"
+                      phx-target={@myself}
+                      placeholder="Expected value (leave empty to check existence)"
+                      class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono"
+                    ><%= Map.get(condition, "expected_value", "") %></textarea>
                   </div>
-
-                  <%= if Map.get(@test, :response_headers, %{}) == %{} do %>
-                    <div class="text-sm text-gray-500 dark:text-gray-400 text-center py-4">
-                      No headers defined. Click "Add Header" to add one.
+                <% "request_body_xml" -> %>
+                  <div class="space-y-2">
+                    <div>
+                      <input
+                        type="text"
+                        value={Map.get(condition, "xpath", "")}
+                        phx-keyup="update_condition"
+                        phx-debounce="500"
+                        phx-keyup="update_condition"
+                        phx-debounce="300"
+                        phx-value-key={key}
+                        phx-value-field="xpath"
+                        phx-target={@myself}
+                        placeholder="XPath (e.g., //user/@role or //*[local-name()='identifier'])"
+                        class={[
+                          "w-full px-2 py-1 text-sm border rounded focus:outline-none focus:ring-1 dark:bg-gray-700 dark:text-white",
+                          if(Map.get(@condition_validation_errors, key),
+                            do: "border-red-500 focus:ring-red-500 dark:border-red-400",
+                            else: "border-gray-300 focus:ring-blue-500 dark:border-gray-600"
+                          )
+                        ]}
+                      />
+                      <%= if error = Map.get(@condition_validation_errors, key) do %>
+                        <p class="mt-1 text-xs text-red-600 dark:text-red-400">
+                          <.icon name="hero-exclamation-circle" class="h-3 w-3 inline" />
+                          {error}
+                        </p>
+                      <% end %>
                     </div>
-                  <% end %>
-                </div>
-              </div>
+                    <textarea
+                      rows="3"
+                      phx-keyup="update_condition"
+                      phx-debounce="300"
+                      phx-value-key={key}
+                      phx-value-field="expected_value"
+                      phx-target={@myself}
+                      placeholder="Expected value (leave empty to check existence)"
+                      class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono"
+                    ><%= Map.get(condition, "expected_value", "") %></textarea>
+                  </div>
+                <% _ -> %>
+                  <div class="text-sm text-gray-500">Unknown condition type</div>
+              <% end %>
+            </div>
+          </div>
+        </div>
+      </div>
+      <%!-- End LEFT COLUMN --%>
 
-              <div>
-                <div class="flex items-center justify-between mb-1">
-                  <label
-                    for="test_response_body"
-                    class="block text-sm font-medium text-gray-700 dark:text-gray-300"
-                  >
-                    Response Body
-                  </label>
+      <%!-- MIDDLE COLUMN: Mock Response or Response Assertions --%>
+      <div class="w-full xl:flex-1 xl:min-w-[300px] space-y-4 self-start">
+        <%!-- Section header for mobile (hidden on xl) --%>
+        <h3 class="xl:hidden text-lg font-bold text-gray-900 dark:text-white">
+          {cond do
+            to_string(Map.get(@test, :type)) == "mock" -> "Mock Response"
+            true -> "Response Assertions"
+          end}
+        </h3>
+        <%!-- Mock-specific fields --%>
+        <.mock_response_section test={@test} myself={@myself} />
+        <%!-- Assert, Spy and Probe test fields: Response Assertions --%>
+        <.response_assertions_section
+          test={@test}
+          myself={@myself}
+          exchange_data={@exchange_data}
+        />
+      </div>
+      <%!-- End MIDDLE COLUMN --%>
+
+      <%!-- THIRD COLUMN: Request Assertions (Mocks only) --%>
+      <.request_assertions_column test={@test} myself={@myself} exchange_data={@exchange_data} />
+      <%!-- End THIRD COLUMN --%>
+    </div>
+    <%!-- End three column grid --%>
+
+    <%!-- Ignore Rules Section (only for existing tests with type mock) --%>
+    <%= if Map.get(@test, :id) && to_string(Map.get(@test, :type)) == "mock" do %>
+      <div class="mt-6 border border-gray-200 dark:border-gray-700 rounded-lg overflow-hidden">
+        <button
+          type="button"
+          phx-click="toggle_ignore_rules"
+          phx-target={@myself}
+          class="w-full px-4 py-3 bg-gray-50 dark:bg-gray-800 flex items-center justify-between text-left hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors"
+        >
+          <div class="flex items-center gap-2">
+            <.icon name="hero-eye-slash" class="w-5 h-5 text-gray-500 dark:text-gray-400" />
+            <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
+              Diff Ignore Rules
+            </span>
+            <% ignore_rules = Map.get(@test, :ignored_diff_patterns, %{}) || %{} %>
+            <% rule_count = count_ignore_rules(ignore_rules) %>
+            <%= if rule_count > 0 do %>
+              <span class="px-2 py-0.5 text-xs font-medium bg-blue-100 text-blue-700 dark:bg-blue-900 dark:text-blue-200 rounded-full">
+                {rule_count}
+              </span>
+            <% end %>
+          </div>
+          <.icon
+            name={if @show_ignore_rules, do: "hero-chevron-up", else: "hero-chevron-down"}
+            class="w-5 h-5 text-gray-400"
+          />
+        </button>
+
+        <%= if @show_ignore_rules do %>
+          <div class="p-4 space-y-4 bg-white dark:bg-gray-900">
+            <p class="text-xs text-gray-500 dark:text-gray-400">
+              Configure which differences to ignore when checking for stale mocks. Ignored changes won't trigger update candidates.
+            </p>
+
+            <% ignore_rules = Map.get(@test, :ignored_diff_patterns, %{}) || %{} %>
+
+            <%!-- Body Ignore Rules --%>
+            <div class="space-y-2">
+              <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300">
+                Body Ignore Rules
+              </h4>
+              <% body_rules = Map.get(ignore_rules, "body", %{}) %>
+              <% has_any_body_rule =
+                body_rules["ignore_all"] == true or
+                  body_rules["ignore_value_changes"] == true or
+                  body_rules["ignore_structural_changes"] == true or
+                  body_rules["ignore_array_length_changes"] == true or
+                  Map.get(body_rules, "ignored_field_patterns", []) != [] %>
+
+              <%= if body_rules["ignore_all"] == true do %>
+                <div class="flex items-center justify-between p-2 bg-yellow-50 dark:bg-yellow-900/20 border border-yellow-200 dark:border-yellow-800 rounded">
+                  <div>
+                    <.icon name="hero-eye-slash" class="w-4 h-4 inline mr-1 text-yellow-600" />
+                    <span class="text-sm text-yellow-800 dark:text-yellow-200">
+                      All body changes ignored
+                    </span>
+                  </div>
                   <button
                     type="button"
-                    phx-click={JS.dispatch("prettify-json", to: "#test_response_body")}
-                    class="text-xs px-2 py-1 text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 hover:bg-blue-50 dark:hover:bg-blue-900/20 rounded transition-colors"
-                    title="Format JSON, XML, or HTML"
+                    phx-click="remove_ignore_rule"
+                    phx-target={@myself}
+                    phx-value-rule-type="body"
+                    phx-value-identifier="ignore_all"
+                    class="text-xs text-red-600 hover:text-red-800 dark:text-red-400 dark:hover:text-red-200"
                   >
-                    <.icon name="hero-sparkles" class="w-3 h-3 inline mr-1" /> Format
+                    Remove
                   </button>
                 </div>
-                <textarea
-                  id="test_response_body"
-                  name="test[response_text_body]"
-                  class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono text-xs h-96 overflow-y-auto resize-y"
-                  placeholder="Response body content. Use {{VARIABLE}} for dynamic values."
-                  phx-hook="PrettifyJson"
-                ><%= Map.get(@test, :response_text_body, "") %></textarea>
-                <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
-                  Use
-                  <code class="px-1 py-0.5 bg-gray-100 dark:bg-gray-700 rounded text-purple-600 dark:text-purple-400">
-                    {"{{VARIABLE}}"}
-                  </code>
-                  syntax for dynamic values from your environment.
-                </p>
-              </div>
-            </div>
+              <% end %>
 
-            <%!-- Assert, Spy and Probe test fields: Response Assertions --%>
-            <div
-              :if={to_string(Map.get(@test, :type)) in ["assert", "spy", "probe"]}
-              class="space-y-4"
-            >
-              <%!-- Assertion Builder Component --%>
-              <ReactiveProxyWeb.Components.AssertionBuilder.assertion_builder
-                assertions={ensure_assertions_structure(@test)}
-                target={@myself}
-                exchange_data={@exchange_data}
-              />
-            </div>
-          </div>
-          <%!-- End MIDDLE COLUMN --%>
+              <%= if body_rules["ignore_value_changes"] == true do %>
+                <div class="flex items-center justify-between p-2 bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded">
+                  <div>
+                    <.icon name="hero-pencil" class="w-4 h-4 inline mr-1 text-blue-600" />
+                    <span class="text-sm text-blue-800 dark:text-blue-200">
+                      Value changes ignored
+                    </span>
+                    <span class="ml-1 text-xs text-blue-600 dark:text-blue-400">
+                      (when field values change)
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    phx-click="remove_ignore_rule"
+                    phx-target={@myself}
+                    phx-value-rule-type="body"
+                    phx-value-identifier="ignore_value_changes"
+                    class="text-xs text-red-600 hover:text-red-800 dark:text-red-400 dark:hover:text-red-200"
+                  >
+                    Remove
+                  </button>
+                </div>
+              <% end %>
 
-          <%!-- THIRD COLUMN: Request Assertions (Mocks only) --%>
-          <div
-            :if={to_string(Map.get(@test, :type)) == "mock"}
-            class="w-full xl:flex-1 xl:min-w-[300px] space-y-4 self-start"
-          >
-            <%!-- Section header for mobile (hidden on xl) --%>
-            <h3 class="xl:hidden text-lg font-bold text-gray-900 dark:text-white">
-              Request Assertions
-            </h3>
-            <%!-- Description text aligned with Status Code / Response Delay grid --%>
-            <div>
-              <p class="text-xs text-gray-500 dark:text-gray-400">
-                Define validation criteria for this test with AND/OR logic and nested groups
-              </p>
-            </div>
+              <%= if body_rules["ignore_structural_changes"] == true do %>
+                <div class="flex items-center justify-between p-2 bg-purple-50 dark:bg-purple-900/20 border border-purple-200 dark:border-purple-800 rounded">
+                  <div>
+                    <.icon name="hero-squares-plus" class="w-4 h-4 inline mr-1 text-purple-600" />
+                    <span class="text-sm text-purple-800 dark:text-purple-200">
+                      Structural changes ignored
+                    </span>
+                    <span class="ml-1 text-xs text-purple-600 dark:text-purple-400">
+                      (when fields are added/removed)
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    phx-click="remove_ignore_rule"
+                    phx-target={@myself}
+                    phx-value-rule-type="body"
+                    phx-value-identifier="ignore_structural_changes"
+                    class="text-xs text-red-600 hover:text-red-800 dark:text-red-400 dark:hover:text-red-200"
+                  >
+                    Remove
+                  </button>
+                </div>
+              <% end %>
 
-            <%!-- Request Assertion Builder Component --%>
-            <div>
-              <ReactiveProxyWeb.Components.AssertionBuilder.assertion_builder
-                assertions={ensure_request_assertions_structure(@test)}
-                target={@myself}
-                path="probe"
-                exchange_data={@exchange_data}
-                assertion_types={[
-                  {"Request Header", "request_header"},
-                  {"Request Body", "request_body"},
-                  {"Request Method", "request_method"},
-                  {"Request Query Param", "request_query"}
-                ]}
-              />
-            </div>
+              <%= if body_rules["ignore_array_length_changes"] == true do %>
+                <div class="flex items-center justify-between p-2 bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800 rounded">
+                  <div>
+                    <.icon name="hero-queue-list" class="w-4 h-4 inline mr-1 text-green-600" />
+                    <span class="text-sm text-green-800 dark:text-green-200">
+                      Array length changes ignored
+                    </span>
+                    <span class="ml-1 text-xs text-green-600 dark:text-green-400">
+                      (when arrays have different item counts)
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    phx-click="remove_ignore_rule"
+                    phx-target={@myself}
+                    phx-value-rule-type="body"
+                    phx-value-identifier="ignore_array_length_changes"
+                    class="text-xs text-red-600 hover:text-red-800 dark:text-red-400 dark:hover:text-red-200"
+                  >
+                    Remove
+                  </button>
+                </div>
+              <% end %>
 
-            <p class="text-xs text-gray-500 dark:text-gray-400">
-              Validate incoming requests and record failures. Mock response is always returned.
-            </p>
-          </div>
-          <%!-- End THIRD COLUMN --%>
-        </div>
-        <%!-- End three column grid --%>
-
-        <%!-- Ignore Rules Section (only for existing tests with type mock) --%>
-        <%= if Map.get(@test, :id) && to_string(Map.get(@test, :type)) == "mock" do %>
-          <div class="mt-6 border border-gray-200 dark:border-gray-700 rounded-lg overflow-hidden">
-            <button
-              type="button"
-              phx-click="toggle_ignore_rules"
-              phx-target={@myself}
-              class="w-full px-4 py-3 bg-gray-50 dark:bg-gray-800 flex items-center justify-between text-left hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors"
-            >
-              <div class="flex items-center gap-2">
-                <.icon name="hero-eye-slash" class="w-5 h-5 text-gray-500 dark:text-gray-400" />
-                <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
-                  Diff Ignore Rules
-                </span>
-                <% ignore_rules = Map.get(@test, :ignored_diff_patterns, %{}) || %{} %>
-                <% rule_count = count_ignore_rules(ignore_rules) %>
-                <%= if rule_count > 0 do %>
-                  <span class="px-2 py-0.5 text-xs font-medium bg-blue-100 text-blue-700 dark:bg-blue-900 dark:text-blue-200 rounded-full">
-                    {rule_count}
-                  </span>
+              <% field_patterns = Map.get(body_rules, "ignored_field_patterns", []) %>
+              <%= if field_patterns != [] do %>
+                <%= for pattern <- field_patterns do %>
+                  <div class="flex items-center justify-between p-2 bg-gray-50 dark:bg-gray-800 rounded">
+                    <div>
+                      <code class="text-xs font-mono text-gray-700 dark:text-gray-300">
+                        {pattern["path"]}
+                      </code>
+                      <%= if pattern["reason"] do %>
+                        <span class="ml-2 text-xs text-gray-500">({pattern["reason"]})</span>
+                      <% end %>
+                    </div>
+                    <button
+                      type="button"
+                      phx-click="remove_ignore_rule"
+                      phx-target={@myself}
+                      phx-value-rule-type="body"
+                      phx-value-identifier={pattern["path"]}
+                      class="text-xs text-red-600 hover:text-red-800 dark:text-red-400 dark:hover:text-red-200"
+                    >
+                      Remove
+                    </button>
+                  </div>
                 <% end %>
-              </div>
-              <.icon
-                name={if @show_ignore_rules, do: "hero-chevron-up", else: "hero-chevron-down"}
-                class="w-5 h-5 text-gray-400"
-              />
-            </button>
+              <% end %>
 
-            <%= if @show_ignore_rules do %>
-              <div class="p-4 space-y-4 bg-white dark:bg-gray-900">
-                <p class="text-xs text-gray-500 dark:text-gray-400">
-                  Configure which differences to ignore when checking for stale mocks. Ignored changes won't trigger update candidates.
+              <%= unless has_any_body_rule do %>
+                <p class="text-xs text-gray-400 dark:text-gray-500 italic">
+                  No body ignore rules configured
                 </p>
+              <% end %>
+            </div>
 
-                <% ignore_rules = Map.get(@test, :ignored_diff_patterns, %{}) || %{} %>
+            <%!-- Header Ignore Rules --%>
+            <div class="space-y-2">
+              <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300">
+                Header Ignore Rules
+              </h4>
+              <% header_rules = Map.get(ignore_rules, "headers", %{}) %>
+              <% header_ignore_all = header_rules["ignore_all"] == true %>
+              <% header_ignore_value_changes = header_rules["ignore_value_changes"] == true %>
+              <% ignored_headers = Map.get(header_rules, "ignored", []) %>
+              <% ignored_patterns = Map.get(header_rules, "ignored_patterns", []) %>
 
-                <%!-- Body Ignore Rules --%>
-                <div class="space-y-2">
-                  <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300">
-                    Body Ignore Rules
-                  </h4>
-                  <% body_rules = Map.get(ignore_rules, "body", %{}) %>
-                  <% has_any_body_rule =
-                    body_rules["ignore_all"] == true or
-                      body_rules["ignore_value_changes"] == true or
-                      body_rules["ignore_structural_changes"] == true or
-                      body_rules["ignore_array_length_changes"] == true or
-                      Map.get(body_rules, "ignored_field_patterns", []) != [] %>
-
-                  <%= if body_rules["ignore_all"] == true do %>
-                    <div class="flex items-center justify-between p-2 bg-yellow-50 dark:bg-yellow-900/20 border border-yellow-200 dark:border-yellow-800 rounded">
-                      <div>
-                        <.icon name="hero-eye-slash" class="w-4 h-4 inline mr-1 text-yellow-600" />
-                        <span class="text-sm text-yellow-800 dark:text-yellow-200">
-                          All body changes ignored
-                        </span>
-                      </div>
-                      <button
-                        type="button"
-                        phx-click="remove_ignore_rule"
-                        phx-target={@myself}
-                        phx-value-rule-type="body"
-                        phx-value-identifier="ignore_all"
-                        class="text-xs text-red-600 hover:text-red-800 dark:text-red-400 dark:hover:text-red-200"
-                      >
-                        Remove
-                      </button>
-                    </div>
-                  <% end %>
-
-                  <%= if body_rules["ignore_value_changes"] == true do %>
-                    <div class="flex items-center justify-between p-2 bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded">
-                      <div>
-                        <.icon name="hero-pencil" class="w-4 h-4 inline mr-1 text-blue-600" />
-                        <span class="text-sm text-blue-800 dark:text-blue-200">
-                          Value changes ignored
-                        </span>
-                        <span class="ml-1 text-xs text-blue-600 dark:text-blue-400">
-                          (when field values change)
-                        </span>
-                      </div>
-                      <button
-                        type="button"
-                        phx-click="remove_ignore_rule"
-                        phx-target={@myself}
-                        phx-value-rule-type="body"
-                        phx-value-identifier="ignore_value_changes"
-                        class="text-xs text-red-600 hover:text-red-800 dark:text-red-400 dark:hover:text-red-200"
-                      >
-                        Remove
-                      </button>
-                    </div>
-                  <% end %>
-
-                  <%= if body_rules["ignore_structural_changes"] == true do %>
-                    <div class="flex items-center justify-between p-2 bg-purple-50 dark:bg-purple-900/20 border border-purple-200 dark:border-purple-800 rounded">
-                      <div>
-                        <.icon name="hero-squares-plus" class="w-4 h-4 inline mr-1 text-purple-600" />
-                        <span class="text-sm text-purple-800 dark:text-purple-200">
-                          Structural changes ignored
-                        </span>
-                        <span class="ml-1 text-xs text-purple-600 dark:text-purple-400">
-                          (when fields are added/removed)
-                        </span>
-                      </div>
-                      <button
-                        type="button"
-                        phx-click="remove_ignore_rule"
-                        phx-target={@myself}
-                        phx-value-rule-type="body"
-                        phx-value-identifier="ignore_structural_changes"
-                        class="text-xs text-red-600 hover:text-red-800 dark:text-red-400 dark:hover:text-red-200"
-                      >
-                        Remove
-                      </button>
-                    </div>
-                  <% end %>
-
-                  <%= if body_rules["ignore_array_length_changes"] == true do %>
-                    <div class="flex items-center justify-between p-2 bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800 rounded">
-                      <div>
-                        <.icon name="hero-queue-list" class="w-4 h-4 inline mr-1 text-green-600" />
-                        <span class="text-sm text-green-800 dark:text-green-200">
-                          Array length changes ignored
-                        </span>
-                        <span class="ml-1 text-xs text-green-600 dark:text-green-400">
-                          (when arrays have different item counts)
-                        </span>
-                      </div>
-                      <button
-                        type="button"
-                        phx-click="remove_ignore_rule"
-                        phx-target={@myself}
-                        phx-value-rule-type="body"
-                        phx-value-identifier="ignore_array_length_changes"
-                        class="text-xs text-red-600 hover:text-red-800 dark:text-red-400 dark:hover:text-red-200"
-                      >
-                        Remove
-                      </button>
-                    </div>
-                  <% end %>
-
-                  <% field_patterns = Map.get(body_rules, "ignored_field_patterns", []) %>
-                  <%= if field_patterns != [] do %>
-                    <%= for pattern <- field_patterns do %>
-                      <div class="flex items-center justify-between p-2 bg-gray-50 dark:bg-gray-800 rounded">
-                        <div>
-                          <code class="text-xs font-mono text-gray-700 dark:text-gray-300">
-                            {pattern["path"]}
-                          </code>
-                          <%= if pattern["reason"] do %>
-                            <span class="ml-2 text-xs text-gray-500">({pattern["reason"]})</span>
-                          <% end %>
-                        </div>
-                        <button
-                          type="button"
-                          phx-click="remove_ignore_rule"
-                          phx-target={@myself}
-                          phx-value-rule-type="body"
-                          phx-value-identifier={pattern["path"]}
-                          class="text-xs text-red-600 hover:text-red-800 dark:text-red-400 dark:hover:text-red-200"
-                        >
-                          Remove
-                        </button>
-                      </div>
-                    <% end %>
-                  <% end %>
-
-                  <%= unless has_any_body_rule do %>
-                    <p class="text-xs text-gray-400 dark:text-gray-500 italic">
-                      No body ignore rules configured
-                    </p>
-                  <% end %>
+              <%!-- Global header ignore rules --%>
+              <%= if header_ignore_all do %>
+                <div class="flex items-center justify-between p-2 bg-orange-50 dark:bg-orange-900/20 rounded border border-orange-200 dark:border-orange-800">
+                  <div class="flex items-center gap-2">
+                    <.icon
+                      name="hero-eye-slash"
+                      class="w-4 h-4 text-orange-600 dark:text-orange-400"
+                    />
+                    <span class="text-xs font-medium text-orange-700 dark:text-orange-300">
+                      Ignore all header changes
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    phx-click="remove_ignore_rule"
+                    phx-target={@myself}
+                    phx-value-rule-type="headers"
+                    phx-value-identifier="ignore_all"
+                    class="text-xs text-red-600 hover:text-red-800 dark:text-red-400 dark:hover:text-red-200"
+                  >
+                    Remove
+                  </button>
                 </div>
+              <% end %>
 
-                <%!-- Header Ignore Rules --%>
-                <div class="space-y-2">
-                  <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300">
-                    Header Ignore Rules
-                  </h4>
-                  <% header_rules = Map.get(ignore_rules, "headers", %{}) %>
-                  <% header_ignore_all = header_rules["ignore_all"] == true %>
-                  <% header_ignore_value_changes = header_rules["ignore_value_changes"] == true %>
-                  <% ignored_headers = Map.get(header_rules, "ignored", []) %>
-                  <% ignored_patterns = Map.get(header_rules, "ignored_patterns", []) %>
-
-                  <%!-- Global header ignore rules --%>
-                  <%= if header_ignore_all do %>
-                    <div class="flex items-center justify-between p-2 bg-orange-50 dark:bg-orange-900/20 rounded border border-orange-200 dark:border-orange-800">
-                      <div class="flex items-center gap-2">
-                        <.icon
-                          name="hero-eye-slash"
-                          class="w-4 h-4 text-orange-600 dark:text-orange-400"
-                        />
-                        <span class="text-xs font-medium text-orange-700 dark:text-orange-300">
-                          Ignore all header changes
-                        </span>
-                      </div>
-                      <button
-                        type="button"
-                        phx-click="remove_ignore_rule"
-                        phx-target={@myself}
-                        phx-value-rule-type="headers"
-                        phx-value-identifier="ignore_all"
-                        class="text-xs text-red-600 hover:text-red-800 dark:text-red-400 dark:hover:text-red-200"
-                      >
-                        Remove
-                      </button>
-                    </div>
-                  <% end %>
-
-                  <%= if header_ignore_value_changes do %>
-                    <div class="flex items-center justify-between p-2 bg-cyan-50 dark:bg-cyan-900/20 rounded border border-cyan-200 dark:border-cyan-800">
-                      <div class="flex items-center gap-2">
-                        <.icon name="hero-pencil" class="w-4 h-4 text-cyan-600 dark:text-cyan-400" />
-                        <span class="text-xs font-medium text-cyan-700 dark:text-cyan-300">
-                          Ignore header value changes
-                        </span>
-                      </div>
-                      <button
-                        type="button"
-                        phx-click="remove_ignore_rule"
-                        phx-target={@myself}
-                        phx-value-rule-type="headers"
-                        phx-value-identifier="ignore_value_changes"
-                        class="text-xs text-red-600 hover:text-red-800 dark:text-red-400 dark:hover:text-red-200"
-                      >
-                        Remove
-                      </button>
-                    </div>
-                  <% end %>
-
-                  <%!-- Individual header ignore rules --%>
-                  <%= if ignored_headers != [] do %>
-                    <%= for header <- ignored_headers do %>
-                      <div class="flex items-center justify-between p-2 bg-gray-50 dark:bg-gray-800 rounded">
-                        <div>
-                          <code class="text-xs font-mono text-gray-700 dark:text-gray-300">
-                            {header["name"]}
-                          </code>
-                          <%= if header["reason"] do %>
-                            <span class="ml-2 text-xs text-gray-500">({header["reason"]})</span>
-                          <% end %>
-                        </div>
-                        <button
-                          type="button"
-                          phx-click="remove_ignore_rule"
-                          phx-target={@myself}
-                          phx-value-rule-type="headers"
-                          phx-value-identifier={header["name"]}
-                          class="text-xs text-red-600 hover:text-red-800 dark:text-red-400 dark:hover:text-red-200"
-                        >
-                          Remove
-                        </button>
-                      </div>
-                    <% end %>
-                  <% end %>
-
-                  <%= if ignored_patterns != [] do %>
-                    <%= for pattern <- ignored_patterns do %>
-                      <div class="flex items-center justify-between p-2 bg-gray-50 dark:bg-gray-800 rounded">
-                        <div>
-                          <code class="text-xs font-mono text-gray-700 dark:text-gray-300">
-                            {pattern["pattern"]}
-                          </code>
-                          <span class="ml-1 text-xs text-purple-600 dark:text-purple-400">
-                            (wildcard)
-                          </span>
-                          <%= if pattern["reason"] do %>
-                            <span class="ml-2 text-xs text-gray-500">({pattern["reason"]})</span>
-                          <% end %>
-                        </div>
-                        <button
-                          type="button"
-                          phx-click="remove_ignore_rule"
-                          phx-target={@myself}
-                          phx-value-rule-type="headers"
-                          phx-value-identifier={pattern["pattern"]}
-                          class="text-xs text-red-600 hover:text-red-800 dark:text-red-400 dark:hover:text-red-200"
-                        >
-                          Remove
-                        </button>
-                      </div>
-                    <% end %>
-                  <% end %>
-
-                  <%= if not header_ignore_all and not header_ignore_value_changes and ignored_headers == [] and ignored_patterns == [] do %>
-                    <p class="text-xs text-gray-400 dark:text-gray-500 italic">
-                      No header ignore rules configured
-                    </p>
-                  <% end %>
+              <%= if header_ignore_value_changes do %>
+                <div class="flex items-center justify-between p-2 bg-cyan-50 dark:bg-cyan-900/20 rounded border border-cyan-200 dark:border-cyan-800">
+                  <div class="flex items-center gap-2">
+                    <.icon name="hero-pencil" class="w-4 h-4 text-cyan-600 dark:text-cyan-400" />
+                    <span class="text-xs font-medium text-cyan-700 dark:text-cyan-300">
+                      Ignore header value changes
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    phx-click="remove_ignore_rule"
+                    phx-target={@myself}
+                    phx-value-rule-type="headers"
+                    phx-value-identifier="ignore_value_changes"
+                    class="text-xs text-red-600 hover:text-red-800 dark:text-red-400 dark:hover:text-red-200"
+                  >
+                    Remove
+                  </button>
                 </div>
+              <% end %>
 
-                <%!-- Status Code Ignore Rules --%>
-                <div class="space-y-2">
-                  <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300">
-                    Status Code Ignore Rules
-                  </h4>
-                  <% status_rules = Map.get(ignore_rules, "status_code", %{})
-                  allowed_status_codes = Map.get(status_rules, "allowed_status_codes", [])
-                  transitions = Map.get(status_rules, "ignored_transitions", [])
-                  has_ignore_changes = status_rules["ignore_changes"] == true
+              <%!-- Individual header ignore rules --%>
+              <%= if ignored_headers != [] do %>
+                <%= for header <- ignored_headers do %>
+                  <div class="flex items-center justify-between p-2 bg-gray-50 dark:bg-gray-800 rounded">
+                    <div>
+                      <code class="text-xs font-mono text-gray-700 dark:text-gray-300">
+                        {header["name"]}
+                      </code>
+                      <%= if header["reason"] do %>
+                        <span class="ml-2 text-xs text-gray-500">({header["reason"]})</span>
+                      <% end %>
+                    </div>
+                    <button
+                      type="button"
+                      phx-click="remove_ignore_rule"
+                      phx-target={@myself}
+                      phx-value-rule-type="headers"
+                      phx-value-identifier={header["name"]}
+                      class="text-xs text-red-600 hover:text-red-800 dark:text-red-400 dark:hover:text-red-200"
+                    >
+                      Remove
+                    </button>
+                  </div>
+                <% end %>
+              <% end %>
 
-                  has_any_status_rules =
-                    has_ignore_changes || allowed_status_codes != [] || transitions != [] %>
-
-                  <%= if has_ignore_changes do %>
-                    <div class="flex items-center justify-between p-2 bg-yellow-50 dark:bg-yellow-900/20 border border-yellow-200 dark:border-yellow-800 rounded">
-                      <span class="text-sm text-yellow-800 dark:text-yellow-200">
-                        All status code changes ignored
+              <%= if ignored_patterns != [] do %>
+                <%= for pattern <- ignored_patterns do %>
+                  <div class="flex items-center justify-between p-2 bg-gray-50 dark:bg-gray-800 rounded">
+                    <div>
+                      <code class="text-xs font-mono text-gray-700 dark:text-gray-300">
+                        {pattern["pattern"]}
+                      </code>
+                      <span class="ml-1 text-xs text-purple-600 dark:text-purple-400">
+                        (wildcard)
                       </span>
-                      <button
-                        type="button"
-                        phx-click="remove_ignore_rule"
-                        phx-target={@myself}
-                        phx-value-rule-type="status_code"
-                        phx-value-identifier="ignore_changes"
-                        class="text-xs text-red-600 hover:text-red-800 dark:text-red-400 dark:hover:text-red-200"
-                      >
-                        Remove
-                      </button>
+                      <%= if pattern["reason"] do %>
+                        <span class="ml-2 text-xs text-gray-500">({pattern["reason"]})</span>
+                      <% end %>
                     </div>
-                  <% end %>
+                    <button
+                      type="button"
+                      phx-click="remove_ignore_rule"
+                      phx-target={@myself}
+                      phx-value-rule-type="headers"
+                      phx-value-identifier={pattern["pattern"]}
+                      class="text-xs text-red-600 hover:text-red-800 dark:text-red-400 dark:hover:text-red-200"
+                    >
+                      Remove
+                    </button>
+                  </div>
+                <% end %>
+              <% end %>
 
-                  <%!-- Allowed Status Codes --%>
-                  <%= if allowed_status_codes != [] do %>
-                    <div class="flex items-center justify-between p-2 bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800 rounded">
-                      <div class="flex items-center gap-2 flex-wrap">
-                        <span class="text-sm text-green-800 dark:text-green-200">Allowed codes:</span>
-                        <%= for code <- allowed_status_codes do %>
-                          <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-mono font-medium bg-green-100 text-green-800 dark:bg-green-800 dark:text-green-200">
-                            {code}
-                            <button
-                              type="button"
-                              phx-click="remove_ignore_rule"
-                              phx-target={@myself}
-                              phx-value-rule-type="status_code"
-                              phx-value-identifier={"allowed:#{code}"}
-                              class="text-green-600 hover:text-red-600 dark:text-green-400 dark:hover:text-red-400"
-                              title={"Remove #{code} from allowed list"}
-                            >
-                              <.icon name="hero-x-mark" class="w-3 h-3" />
-                            </button>
-                          </span>
-                        <% end %>
-                      </div>
-                      <button
-                        type="button"
-                        phx-click="remove_ignore_rule"
-                        phx-target={@myself}
-                        phx-value-rule-type="status_code"
-                        phx-value-identifier="allowed_status_codes"
-                        class="text-xs text-red-600 hover:text-red-800 dark:text-red-400 dark:hover:text-red-200"
-                        title="Remove all allowed codes"
-                      >
-                        Clear All
-                      </button>
-                    </div>
-                  <% end %>
+              <%= if not header_ignore_all and not header_ignore_value_changes and ignored_headers == [] and ignored_patterns == [] do %>
+                <p class="text-xs text-gray-400 dark:text-gray-500 italic">
+                  No header ignore rules configured
+                </p>
+              <% end %>
+            </div>
 
-                  <%!-- Ignored Transitions --%>
-                  <%= if transitions != [] do %>
-                    <%= for transition <- transitions do %>
-                      <div class="flex items-center justify-between p-2 bg-gray-50 dark:bg-gray-800 rounded">
-                        <div>
-                          <span class="text-xs font-mono text-gray-700 dark:text-gray-300">
-                            {transition["from"]} → {transition["to"]}
-                          </span>
-                          <%= if transition["reason"] do %>
-                            <span class="ml-2 text-xs text-gray-500">({transition["reason"]})</span>
-                          <% end %>
-                        </div>
+            <%!-- Status Code Ignore Rules --%>
+            <div class="space-y-2">
+              <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300">
+                Status Code Ignore Rules
+              </h4>
+              <% status_rules = Map.get(ignore_rules, "status_code", %{})
+              allowed_status_codes = Map.get(status_rules, "allowed_status_codes", [])
+              transitions = Map.get(status_rules, "ignored_transitions", [])
+              has_ignore_changes = status_rules["ignore_changes"] == true
+
+              has_any_status_rules =
+                has_ignore_changes || allowed_status_codes != [] || transitions != [] %>
+
+              <%= if has_ignore_changes do %>
+                <div class="flex items-center justify-between p-2 bg-yellow-50 dark:bg-yellow-900/20 border border-yellow-200 dark:border-yellow-800 rounded">
+                  <span class="text-sm text-yellow-800 dark:text-yellow-200">
+                    All status code changes ignored
+                  </span>
+                  <button
+                    type="button"
+                    phx-click="remove_ignore_rule"
+                    phx-target={@myself}
+                    phx-value-rule-type="status_code"
+                    phx-value-identifier="ignore_changes"
+                    class="text-xs text-red-600 hover:text-red-800 dark:text-red-400 dark:hover:text-red-200"
+                  >
+                    Remove
+                  </button>
+                </div>
+              <% end %>
+
+              <%!-- Allowed Status Codes --%>
+              <%= if allowed_status_codes != [] do %>
+                <div class="flex items-center justify-between p-2 bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800 rounded">
+                  <div class="flex items-center gap-2 flex-wrap">
+                    <span class="text-sm text-green-800 dark:text-green-200">Allowed codes:</span>
+                    <%= for code <- allowed_status_codes do %>
+                      <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-mono font-medium bg-green-100 text-green-800 dark:bg-green-800 dark:text-green-200">
+                        {code}
                         <button
                           type="button"
                           phx-click="remove_ignore_rule"
                           phx-target={@myself}
                           phx-value-rule-type="status_code"
-                          phx-value-identifier={"#{transition["from"]}->#{transition["to"]}"}
-                          class="text-xs text-red-600 hover:text-red-800 dark:text-red-400 dark:hover:text-red-200"
+                          phx-value-identifier={"allowed:#{code}"}
+                          class="text-green-600 hover:text-red-600 dark:text-green-400 dark:hover:text-red-400"
+                          title={"Remove #{code} from allowed list"}
                         >
-                          Remove
+                          <.icon name="hero-x-mark" class="w-3 h-3" />
                         </button>
-                      </div>
+                      </span>
                     <% end %>
-                  <% end %>
-
-                  <%= if not has_any_status_rules do %>
-                    <p class="text-xs text-gray-400 dark:text-gray-500 italic">
-                      No status code ignore rules configured
-                    </p>
-                  <% end %>
+                  </div>
+                  <button
+                    type="button"
+                    phx-click="remove_ignore_rule"
+                    phx-target={@myself}
+                    phx-value-rule-type="status_code"
+                    phx-value-identifier="allowed_status_codes"
+                    class="text-xs text-red-600 hover:text-red-800 dark:text-red-400 dark:hover:text-red-200"
+                    title="Remove all allowed codes"
+                  >
+                    Clear All
+                  </button>
                 </div>
+              <% end %>
 
-                <%!-- Info about adding rules --%>
-                <p class="text-xs text-gray-500 dark:text-gray-400 mt-4 pt-4 border-t border-gray-200 dark:border-gray-700">
-                  <.icon name="hero-information-circle" class="w-4 h-4 inline mr-1" />
-                  To add ignore rules, use the "Ignore Forever" buttons in the diff view when reviewing update candidates.
+              <%!-- Ignored Transitions --%>
+              <%= if transitions != [] do %>
+                <%= for transition <- transitions do %>
+                  <div class="flex items-center justify-between p-2 bg-gray-50 dark:bg-gray-800 rounded">
+                    <div>
+                      <span class="text-xs font-mono text-gray-700 dark:text-gray-300">
+                        {transition["from"]} → {transition["to"]}
+                      </span>
+                      <%= if transition["reason"] do %>
+                        <span class="ml-2 text-xs text-gray-500">({transition["reason"]})</span>
+                      <% end %>
+                    </div>
+                    <button
+                      type="button"
+                      phx-click="remove_ignore_rule"
+                      phx-target={@myself}
+                      phx-value-rule-type="status_code"
+                      phx-value-identifier={"#{transition["from"]}->#{transition["to"]}"}
+                      class="text-xs text-red-600 hover:text-red-800 dark:text-red-400 dark:hover:text-red-200"
+                    >
+                      Remove
+                    </button>
+                  </div>
+                <% end %>
+              <% end %>
+
+              <%= if not has_any_status_rules do %>
+                <p class="text-xs text-gray-400 dark:text-gray-500 italic">
+                  No status code ignore rules configured
                 </p>
-              </div>
-            <% end %>
+              <% end %>
+            </div>
+
+            <%!-- Info about adding rules --%>
+            <p class="text-xs text-gray-500 dark:text-gray-400 mt-4 pt-4 border-t border-gray-200 dark:border-gray-700">
+              <.icon name="hero-information-circle" class="w-4 h-4 inline mr-1" />
+              To add ignore rules, use the "Ignore Forever" buttons in the diff view when reviewing update candidates.
+            </p>
           </div>
         <% end %>
+      </div>
+    <% end %>
 
-        <%!-- Form Actions --%>
-        <div class="mt-6 flex items-center justify-end gap-3">
-          <button
-            type="button"
-            phx-click="close_editor"
-            class="inline-flex items-center justify-center px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md shadow-sm hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 dark:bg-gray-700 dark:text-gray-300 dark:border-gray-600 dark:hover:bg-gray-600"
-          >
-            Cancel
-          </button>
+    <%!-- Form Actions --%>
+    <div class="mt-6 flex items-center justify-end gap-3">
+      <button
+        type="button"
+        phx-click="close_editor"
+        class="inline-flex items-center justify-center px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md shadow-sm hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 dark:bg-gray-700 dark:text-gray-300 dark:border-gray-600 dark:hover:bg-gray-600"
+      >
+        Cancel
+      </button>
 
-          <button
-            type="submit"
-            class="inline-flex items-center justify-center px-4 py-2 text-sm font-medium text-white bg-blue-600 border border-transparent rounded-md shadow-sm hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500"
-          >
-            <.icon name="hero-check" class="w-4 h-4 sm:mr-1" />
-            <span class="hidden sm:inline">
-              {if Map.get(@test, :id), do: "Update Test", else: "Create Test"}
-            </span>
-          </button>
-        </div>
-      </form>
+      <button
+        type="submit"
+        class="inline-flex items-center justify-center px-4 py-2 text-sm font-medium text-white bg-blue-600 border border-transparent rounded-md shadow-sm hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500"
+      >
+        <.icon name="hero-check" class="w-4 h-4 sm:mr-1" />
+        <span class="hidden sm:inline">
+          {if Map.get(@test, :id), do: "Update Test", else: "Create Test"}
+        </span>
+      </button>
     </div>
+  </form>
+</div>

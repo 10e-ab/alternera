@@ -1068,7 +1068,10 @@ defmodule ReactiveProxyWeb.TestsLive do
 
     cond do
       active_tab == "scenarios" ->
-        Logger.debug("[Tests] Forwarding client_expanded_row to ScenariosTab for scenario_id: #{id}")
+        Logger.debug(
+          "[Tests] Forwarding client_expanded_row to ScenariosTab for scenario_id: #{id}"
+        )
+
         send_update(ScenariosTab, id: "scenarios-tab", expanded_row_id: id, action: :expand)
         {:noreply, socket}
 
@@ -1092,7 +1095,10 @@ defmodule ReactiveProxyWeb.TestsLive do
 
     cond do
       active_tab == "scenarios" ->
-        Logger.debug("[Tests] Forwarding client_collapsed_row to ScenariosTab for scenario_id: #{id}")
+        Logger.debug(
+          "[Tests] Forwarding client_collapsed_row to ScenariosTab for scenario_id: #{id}"
+        )
+
         send_update(ScenariosTab, id: "scenarios-tab", collapsed_row_id: id, action: :collapse)
         {:noreply, socket}
 

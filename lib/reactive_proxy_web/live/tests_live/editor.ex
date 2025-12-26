@@ -2836,8 +2836,8 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   # Helper functions for smart condition defaults
 
   defp get_host_from_test(test) do
-    # Try to get host from request headers
-    headers = test.request_headers || %{}
+    # Try to get host from request headers (only exists for probe tests)
+    headers = Map.get(test, :request_headers) || %{}
     host = headers["host"] || headers["Host"] || ""
 
     # If host includes port, keep it for now (user can edit)
@@ -2846,8 +2846,8 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
   defp get_path_from_description(test) do
     # Try to extract path from name like "Test from GET https://example.com/api/users"
-    name = test.name || ""
-    description = test.description || ""
+    name = Map.get(test, :name) || ""
+    description = Map.get(test, :description) || ""
 
     # Try name first
     case Regex.run(~r/https?:\/\/[^\/]+(\/.*)/, name) do
@@ -2867,8 +2867,8 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   @simple_url_pattern ~r/(https?:\/\/\S+)/
 
   defp build_url_from_test(test, host, path) do
-    name = test.name || ""
-    description = test.description || ""
+    name = Map.get(test, :name) || ""
+    description = Map.get(test, :description) || ""
 
     extract_url_from_method_pattern(name) ||
       extract_url_from_method_pattern(description) ||
@@ -2900,7 +2900,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
   defp guess_protocol_from_test(test) do
     # Check description for https
-    description = test.description || ""
+    description = Map.get(test, :description) || ""
 
     cond do
       String.contains?(description, "https://") -> "https"
@@ -2912,7 +2912,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
   defp get_method_from_test(test) do
     # Try to find method condition in the conditions map
-    conditions = test.conditions || %{}
+    conditions = Map.get(test, :conditions) || %{}
 
     method_condition =
       Enum.find_value(conditions, fn {_key, condition} ->
@@ -2954,4 +2954,869 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   defp decode_json(value), do: value
 
   # Removed unused function update_mock_id_condition/2
+
+  # ============================================================================
+  # Function Components for Template Sections
+  # ============================================================================
+
+  @doc """
+  Renders the Request Assertions column (THIRD COLUMN) - only shown for mocks.
+  """
+  attr :test, :map, required: true
+  attr :myself, :any, required: true
+  attr :exchange_data, :map, required: true
+
+  def request_assertions_column(assigns) do
+    ~H"""
+    <div
+      :if={to_string(Map.get(@test, :type)) == "mock"}
+      class="w-full xl:flex-1 xl:min-w-[300px] space-y-4 self-start"
+    >
+      <h3 class="xl:hidden text-lg font-bold text-gray-900 dark:text-white">
+        Request Assertions
+      </h3>
+      <div>
+        <p class="text-xs text-gray-500 dark:text-gray-400">
+          Define validation criteria for this test with AND/OR logic and nested groups
+        </p>
+      </div>
+
+      <div>
+        <ReactiveProxyWeb.Components.AssertionBuilder.assertion_builder
+          assertions={ensure_request_assertions_structure(@test)}
+          target={@myself}
+          path="probe"
+          exchange_data={@exchange_data}
+          assertion_types={[
+            {"Request Header", "request_header"},
+            {"Request Body", "request_body"},
+            {"Request Method", "request_method"},
+            {"Request Query Param", "request_query"}
+          ]}
+        />
+      </div>
+
+      <p class="text-xs text-gray-500 dark:text-gray-400">
+        Validate incoming requests and record failures. Mock response is always returned.
+      </p>
+    </div>
+    """
+  end
+
+  @doc """
+  Renders the Response Assertions section - for spy, assert, and probe tests.
+  """
+  attr :test, :map, required: true
+  attr :myself, :any, required: true
+  attr :exchange_data, :map, required: true
+
+  def response_assertions_section(assigns) do
+    ~H"""
+    <div
+      :if={to_string(Map.get(@test, :type)) in ["assert", "spy", "probe"]}
+      class="space-y-4"
+    >
+      <ReactiveProxyWeb.Components.AssertionBuilder.assertion_builder
+        assertions={ensure_assertions_structure(@test)}
+        target={@myself}
+        exchange_data={@exchange_data}
+      />
+    </div>
+    """
+  end
+
+  @doc """
+  Renders the Mock Response section - status code, headers, and body.
+  """
+  attr :test, :map, required: true
+  attr :myself, :any, required: true
+
+  def mock_response_section(assigns) do
+    ~H"""
+    <div
+      :if={to_string(Map.get(@test, :type)) == "mock"}
+      class="space-y-4"
+    >
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div>
+          <label
+            for="test_status_code"
+            class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+          >
+            Status Code
+          </label>
+          <input
+            type="number"
+            id="test_status_code"
+            name="test[status_code]"
+            value={Map.get(@test, :status_code, 200)}
+            min="100"
+            max="599"
+            class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+          />
+        </div>
+
+        <div>
+          <label
+            for="test_response_delay"
+            class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+          >
+            Response Delay (ms)
+          </label>
+          <input
+            type="number"
+            id="test_response_delay"
+            name="test[response_delay_ms]"
+            value={Map.get(@test, :response_delay_ms, 0)}
+            min="0"
+            max="60000"
+            class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+          />
+        </div>
+      </div>
+
+      <.response_headers_section test={@test} myself={@myself} />
+
+      <div>
+        <div class="flex items-center justify-between mb-1">
+          <label
+            for="test_response_body"
+            class="block text-sm font-medium text-gray-700 dark:text-gray-300"
+          >
+            Response Body
+          </label>
+          <button
+            type="button"
+            phx-click={JS.dispatch("prettify-json", to: "#test_response_body")}
+            class="text-xs px-2 py-1 text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 hover:bg-blue-50 dark:hover:bg-blue-900/20 rounded transition-colors"
+            title="Format JSON, XML, or HTML"
+          >
+            <.icon name="hero-sparkles" class="w-3 h-3 inline mr-1" /> Format
+          </button>
+        </div>
+        <textarea
+          id="test_response_body"
+          name="test[response_text_body]"
+          class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono text-xs h-96 overflow-y-auto resize-y"
+          placeholder="Response body content. Use {{VARIABLE}} for dynamic values."
+          phx-hook="PrettifyJson"
+        ><%= Map.get(@test, :response_text_body, "") %></textarea>
+        <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+          Use
+          <code class="px-1 py-0.5 bg-gray-100 dark:bg-gray-700 rounded text-purple-600 dark:text-purple-400">
+            {"{{VARIABLE}}"}
+          </code>
+          syntax for dynamic values from your environment.
+        </p>
+      </div>
+    </div>
+    """
+  end
+
+  @doc """
+  Renders the response headers editing section for mocks.
+  """
+  attr :test, :map, required: true
+  attr :myself, :any, required: true
+
+  def response_headers_section(assigns) do
+    ~H"""
+    <div>
+      <div class="flex items-center justify-between mb-2">
+        <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">
+          Response Headers
+        </label>
+        <button
+          type="button"
+          phx-click={
+            JS.push("add_response_header", target: @myself)
+            |> JS.dispatch("scroll-to-top", to: "#response-headers-list")
+          }
+          class="text-xs px-2 py-1 text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 hover:bg-blue-50 dark:hover:bg-blue-900/20 rounded transition-colors"
+        >
+          <.icon name="hero-plus" class="w-3 h-3 inline mr-1" /> Add Header
+        </button>
+      </div>
+
+      <div
+        id="response-headers-list"
+        phx-hook="ScrollToTop"
+        class="space-y-2 max-h-96 overflow-y-auto"
+      >
+        <div
+          :for={{key, header} <- Map.get(@test, :response_headers, %{}) |> Enum.sort()}
+          class={[
+            "p-2 rounded border transition-all duration-200",
+            if(Map.get(header, "enabled", true),
+              do: "bg-white dark:bg-gray-700 border-gray-300 dark:border-gray-600",
+              else: "bg-gray-50 dark:bg-gray-800 border-gray-200 dark:border-gray-700 opacity-60"
+            ),
+            if(Map.get(header, "auto_managed", false),
+              do: "border-l-4 border-l-yellow-400 dark:border-l-yellow-600"
+            )
+          ]}
+        >
+          <div class="flex items-center gap-2">
+            <%= if Map.get(header, "auto_managed", false) do %>
+              <div
+                class="flex items-center gap-1"
+                title="Auto-managed header - cannot be enabled"
+              >
+                <input
+                  type="checkbox"
+                  checked={false}
+                  disabled
+                  class="rounded border-gray-300 text-gray-400 cursor-not-allowed"
+                />
+                <.icon
+                  name="hero-lock-closed"
+                  class="w-3 h-3 text-yellow-600 dark:text-yellow-500"
+                />
+              </div>
+            <% else %>
+              <input
+                type="checkbox"
+                checked={Map.get(header, "enabled", true)}
+                phx-click="toggle_response_header"
+                phx-value-key={key}
+                phx-target={@myself}
+                class="rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 cursor-pointer"
+              />
+            <% end %>
+
+            <input
+              type="text"
+              value={Map.get(header, "name", "")}
+              phx-blur="update_response_header"
+              phx-value-key={key}
+              phx-value-field="name"
+              phx-target={@myself}
+              placeholder="Header-Name"
+              class={[
+                "flex-1 px-2 py-1 text-sm border rounded focus:outline-none focus:ring-1 dark:bg-gray-700 dark:text-white",
+                if(
+                  Map.get(header, "name", "") != "" &&
+                    !valid_header_name?(Map.get(header, "name", "")),
+                  do: "border-red-500 focus:ring-red-500 focus:border-red-500",
+                  else: "border-gray-300 focus:ring-blue-500 dark:border-gray-600"
+                )
+              ]}
+              title={
+                if Map.get(header, "name", "") != "" &&
+                     !valid_header_name?(Map.get(header, "name", "")),
+                   do: "Invalid or illegal header name",
+                   else: ""
+              }
+            />
+
+            <span class="text-gray-400">:</span>
+
+            <div class="flex-[2] relative">
+              <input
+                type={
+                  if DataMasker.sensitive_key?(Map.get(header, "name", "")),
+                    do: "password",
+                    else: "text"
+                }
+                value={Map.get(header, "value", "")}
+                phx-blur="update_response_header"
+                phx-value-key={key}
+                phx-value-field="value"
+                phx-target={@myself}
+                placeholder="header value"
+                id={"response-header-value-#{key}"}
+                class={[
+                  "w-full px-2 py-1 text-sm border rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white",
+                  DataMasker.sensitive_key?(Map.get(header, "name", "")) &&
+                    "pr-8 border-amber-400 dark:border-amber-500"
+                ]}
+              />
+              <button
+                :if={DataMasker.sensitive_key?(Map.get(header, "name", ""))}
+                type="button"
+                phx-hook="TogglePasswordVisibility"
+                id={"toggle-response-header-#{key}"}
+                data-target={"response-header-value-#{key}"}
+                class="absolute inset-y-0 right-0 flex items-center pr-2 text-gray-400 hover:text-gray-600 dark:hover:text-gray-300"
+                title="Toggle visibility"
+              >
+                <.icon name="hero-eye-slash" class="w-4 h-4 eye-closed" />
+                <.icon name="hero-eye" class="w-4 h-4 eye-open hidden" />
+              </button>
+            </div>
+
+            <button
+              type="button"
+              phx-click="remove_response_header"
+              phx-value-key={key}
+              phx-target={@myself}
+              class="text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300"
+              title="Remove header"
+            >
+              <.icon name="hero-trash" class="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+
+        <%= if Map.get(@test, :response_headers, %{}) == %{} do %>
+          <div class="text-sm text-gray-500 dark:text-gray-400 text-center py-4">
+            No headers defined. Click "Add Header" to add one.
+          </div>
+        <% end %>
+      </div>
+    </div>
+    """
+  end
+
+  # ============================================================================
+  # LEFT COLUMN FUNCTION COMPONENTS
+  # ============================================================================
+
+  @doc """
+  Renders the basic fields section: Test ID, Linked Exchange, Environment, Name, Description.
+  """
+  attr :test, :map, required: true
+  attr :myself, :any, required: true
+  attr :available_environments, :list, required: true
+  attr :exchange_id_input, :string, default: ""
+
+  def basic_fields_section(assigns) do
+    ~H"""
+    <%!-- Test ID (non-editable, only shown for existing tests) --%>
+    <%= if Map.get(@test, :id) do %>
+      <div>
+        <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+          Test ID
+        </label>
+        <div class="flex items-center gap-2 w-full px-3 py-2 border border-gray-300 rounded-md bg-gray-50 dark:bg-gray-800 dark:border-gray-600">
+          <code class="flex-1 text-sm font-mono text-gray-900 dark:text-gray-100">
+            {@test.id}
+          </code>
+          <button
+            type="button"
+            phx-hook="CopyContent"
+            id={"copy-test-id-#{@test.id}"}
+            data-copy-text={@test.id}
+            class="inline-flex items-center p-1 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150"
+            title="Copy test ID to clipboard"
+          >
+            <.icon name="hero-clipboard-document" class="w-4 h-4" />
+          </button>
+        </div>
+      </div>
+    <% end %>
+
+    <%!-- Linked Exchange --%>
+    <div class="bg-gray-50 dark:bg-gray-800 rounded-lg p-3 border border-gray-200 dark:border-gray-700">
+      <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+        Linked Exchange
+      </label>
+      <%= if Map.get(@test, :created_from_request_id) do %>
+        <div class="flex items-center gap-2 mb-2">
+          <span class="text-sm text-gray-600 dark:text-gray-400 font-mono flex-1 truncate">
+            {Map.get(@test, :created_from_request_id)}
+          </span>
+          <button
+            type="button"
+            phx-hook="CopyContent"
+            id={"copy-exchange-id-#{@test.id}"}
+            data-copy-text={Map.get(@test, :created_from_request_id)}
+            class="inline-flex items-center p-1 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150"
+            title="Copy exchange ID"
+          >
+            <.icon name="hero-clipboard-document" class="w-4 h-4" />
+          </button>
+        </div>
+      <% else %>
+        <p class="text-sm text-gray-500 dark:text-gray-400 mb-2">
+          No exchange linked
+        </p>
+      <% end %>
+      <div class="flex flex-col sm:flex-row gap-2">
+        <input
+          type="text"
+          id="exchange_id_input"
+          placeholder="Paste Exchange ID"
+          value={@exchange_id_input}
+          phx-change="set_exchange_id_input"
+          phx-target={@myself}
+          name="exchange_id"
+          class="flex-1 px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+        />
+        <div class="flex gap-2">
+          <button
+            type="button"
+            phx-click="update_exchange_link"
+            phx-target={@myself}
+            class="flex-1 sm:flex-none px-3 py-1 text-sm bg-blue-600 text-white rounded hover:bg-blue-700 transition-colors"
+          >
+            Update
+          </button>
+          <%= if Map.get(@test, :created_from_request_id) do %>
+            <button
+              type="button"
+              phx-click="clear_exchange_link"
+              phx-target={@myself}
+              data-confirm="Clear the link to this exchange? Autocomplete suggestions will no longer be available."
+              class="flex-1 sm:flex-none px-3 py-1 text-sm bg-gray-500 text-white rounded hover:bg-gray-600 transition-colors"
+            >
+              Clear
+            </button>
+          <% end %>
+        </div>
+      </div>
+    </div>
+
+    <%!-- Environment Selection --%>
+    <div>
+      <label
+        for="test_environment_id"
+        class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+      >
+        Environment
+      </label>
+      <select
+        id="test_environment_id"
+        name="test[environment_id]"
+        class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+      >
+        <option value="" selected={is_nil(Map.get(@test, :environment_id))}>
+          (Global variables only)
+        </option>
+        <%= for env <- @available_environments do %>
+          <option
+            value={env.id}
+            selected={to_string(Map.get(@test, :environment_id)) == to_string(env.id)}
+          >
+            {env.name}
+          </option>
+        <% end %>
+      </select>
+      <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+        Select an environment to use its variables. Use
+        <code class="px-1 py-0.5 bg-gray-100 dark:bg-gray-700 rounded text-purple-600 dark:text-purple-400">
+          {"{{VARIABLE}}"}
+        </code>
+        syntax in URLs, headers, body, conditions, and assertions.
+      </p>
+    </div>
+
+    <%!-- Name Field --%>
+    <div>
+      <label
+        for="test_name"
+        class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+      >
+        Name
+      </label>
+      <input
+        type="text"
+        id="test_name"
+        name="test[name]"
+        value={Map.get(@test, :name, "")}
+        required
+        class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+        placeholder="Enter test name"
+      />
+    </div>
+
+    <%!-- Hidden type input --%>
+    <input type="hidden" name="test[type]" value={to_string(Map.get(@test, :type, "mock"))} />
+
+    <%!-- Description Field --%>
+    <div>
+      <label
+        for="test_description"
+        class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+      >
+        Description
+      </label>
+      <textarea
+        id="test_description"
+        name="test[description]"
+        rows="2"
+        class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+        placeholder="Describe what this test does"
+      ><%= Map.get(@test, :description, "") %></textarea>
+    </div>
+    """
+  end
+
+  @doc """
+  Renders the priority and method fields section - not shown for probe tests.
+  """
+  attr :test, :map, required: true
+
+  def priority_method_section(assigns) do
+    ~H"""
+    <div
+      :if={to_string(Map.get(@test, :type)) != "probe"}
+      class="grid grid-cols-1 sm:grid-cols-2 gap-4"
+    >
+      <div>
+        <label
+          for="test_priority"
+          class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+        >
+          Priority
+        </label>
+        <input
+          type="number"
+          id="test_priority"
+          name="test[priority]"
+          value={Map.get(@test, :priority, 100)}
+          min="1"
+          max="1000"
+          required
+          class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+          placeholder="100"
+        />
+      </div>
+
+      <div>
+        <label
+          for="test_method"
+          class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+        >
+          HTTP Method
+        </label>
+        <select
+          id="test_method"
+          name="test[method]"
+          class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+        >
+          <option
+            value=""
+            selected={Map.get(@test, :method) == "" || is_nil(Map.get(@test, :method))}
+          >
+            Any Method
+          </option>
+          <option value="GET" selected={Map.get(@test, :method) == "GET"}>GET</option>
+          <option value="POST" selected={Map.get(@test, :method) == "POST"}>POST</option>
+          <option value="PUT" selected={Map.get(@test, :method) == "PUT"}>PUT</option>
+          <option value="PATCH" selected={Map.get(@test, :method) == "PATCH"}>PATCH</option>
+          <option value="DELETE" selected={Map.get(@test, :method) == "DELETE"}>DELETE</option>
+          <option value="HEAD" selected={Map.get(@test, :method) == "HEAD"}>HEAD</option>
+          <option value="OPTIONS" selected={Map.get(@test, :method) == "OPTIONS"}>OPTIONS</option>
+        </select>
+      </div>
+    </div>
+    """
+  end
+
+  @doc """
+  Renders the enabled checkbox.
+  """
+  attr :test, :map, required: true
+
+  def enabled_checkbox(assigns) do
+    ~H"""
+    <div>
+      <label class="inline-flex items-center">
+        <input
+          type="checkbox"
+          name="test[enabled]"
+          value="true"
+          checked={Map.get(@test, :enabled, true)}
+          class="rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600"
+        />
+        <span class="ml-2 text-sm font-medium text-gray-700 dark:text-gray-300">Enabled</span>
+      </label>
+    </div>
+    """
+  end
+
+  @doc """
+  Renders the probe-specific request configuration section.
+  Only shown for probe tests.
+  """
+  attr :test, :map, required: true
+  attr :myself, :any, required: true
+  attr :available_variables, :list, required: true
+
+  def probe_request_config_section(assigns) do
+    ~H"""
+    <%= if to_string(Map.get(@test, :type)) == "probe" do %>
+      <div class="border-t border-gray-200 dark:border-gray-700 pt-4">
+        <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-3">
+          Request Configuration
+        </h4>
+
+        <div class="space-y-4">
+          <div>
+            <.variable_input
+              id="test_target_url"
+              name="test[target_url]"
+              value={Map.get(@test, :target_url, "")}
+              label="Target URL"
+              placeholder="https://api.example.com/endpoint or {{BASE_URL}}/path"
+              variables={@available_variables}
+              class="w-full px-3 py-2"
+              required
+            />
+            <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+              Use
+              <code class="px-1 py-0.5 bg-gray-100 dark:bg-gray-700 rounded text-purple-600 dark:text-purple-400">
+                {"{{VARIABLE}}"}
+              </code>
+              syntax to reference environment variables
+            </p>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label
+                for="test_target_method"
+                class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+              >
+                HTTP Method
+              </label>
+              <select
+                id="test_target_method"
+                name="test[target_method]"
+                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+              >
+                <option value="GET" selected={Map.get(@test, :target_method, "GET") == "GET"}>
+                  GET
+                </option>
+                <option value="POST" selected={Map.get(@test, :target_method) == "POST"}>
+                  POST
+                </option>
+                <option value="PUT" selected={Map.get(@test, :target_method) == "PUT"}>
+                  PUT
+                </option>
+                <option value="PATCH" selected={Map.get(@test, :target_method) == "PATCH"}>
+                  PATCH
+                </option>
+                <option value="DELETE" selected={Map.get(@test, :target_method) == "DELETE"}>
+                  DELETE
+                </option>
+              </select>
+            </div>
+
+            <div>
+              <label
+                for="test_timeout_ms"
+                class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+              >
+                Timeout (ms)
+              </label>
+              <input
+                type="number"
+                id="test_timeout_ms"
+                name="test[timeout_ms]"
+                value={Map.get(@test, :timeout_ms, 30000)}
+                min="1000"
+                max="300000"
+                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                placeholder="30000"
+              />
+            </div>
+          </div>
+
+          <%!-- Request Headers --%>
+          <.probe_request_headers test={@test} myself={@myself} />
+
+          <%!-- Query Parameters --%>
+          <.probe_query_params test={@test} myself={@myself} />
+
+          <%!-- Request Body --%>
+          <div>
+            <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+              Request Body
+            </label>
+            <textarea
+              id="test_request_body"
+              name="test[request_text_body]"
+              rows="4"
+              class={[
+                "w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono text-sm",
+                has_variable?(Map.get(@test, :request_text_body)) &&
+                  "border-purple-400 dark:border-purple-500 bg-purple-50 dark:bg-purple-900/20"
+              ]}
+              placeholder="Request body content (optional). Use {{VARIABLE}} for substitution."
+            ><%= Map.get(@test, :request_text_body, "") %></textarea>
+            <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+              Variables like
+              <code class="px-1 py-0.5 bg-gray-100 dark:bg-gray-700 rounded text-purple-600 dark:text-purple-400">
+                {"{{API_KEY}}"}
+              </code>
+              will be replaced at execution time
+            </p>
+          </div>
+        </div>
+      </div>
+    <% end %>
+    """
+  end
+
+  @doc """
+  Renders probe request headers section.
+  """
+  attr :test, :map, required: true
+  attr :myself, :any, required: true
+
+  def probe_request_headers(assigns) do
+    ~H"""
+    <div>
+      <div class="flex items-center justify-between mb-2">
+        <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">
+          Request Headers
+        </label>
+        <button
+          type="button"
+          phx-click="add_request_header"
+          phx-target={@myself}
+          class="text-xs px-2 py-1 text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 hover:bg-blue-50 dark:hover:bg-blue-900/20 rounded transition-colors"
+        >
+          <.icon name="hero-plus" class="w-3 h-3 inline mr-1" /> Add Header
+        </button>
+      </div>
+      <div class="space-y-2 max-h-48 overflow-y-auto">
+        <div
+          :for={{name, value} <- Map.get(@test, :request_headers, %{}) |> Enum.sort()}
+          class="flex items-center gap-2 p-2 bg-gray-50 dark:bg-gray-700 rounded border border-gray-200 dark:border-gray-600"
+        >
+          <input
+            type="text"
+            value={name}
+            phx-blur="update_request_header_name"
+            phx-value-old-name={name}
+            phx-target={@myself}
+            placeholder="Header-Name"
+            class="flex-1 px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+          />
+          <div class="flex-1 relative">
+            <input
+              type={if DataMasker.sensitive_key?(name), do: "password", else: "text"}
+              value={value}
+              phx-blur="update_request_header_value"
+              phx-value-name={name}
+              phx-target={@myself}
+              placeholder="value"
+              id={"header-value-#{name}"}
+              class={[
+                "w-full px-2 py-1 text-sm border rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white",
+                DataMasker.sensitive_key?(name) &&
+                  "pr-8 border-amber-400 dark:border-amber-500"
+              ]}
+            />
+            <button
+              :if={DataMasker.sensitive_key?(name)}
+              type="button"
+              phx-hook="TogglePasswordVisibility"
+              id={"toggle-header-#{name}"}
+              data-target={"header-value-#{name}"}
+              class="absolute inset-y-0 right-0 flex items-center pr-2 text-gray-400 hover:text-gray-600 dark:hover:text-gray-300"
+              title="Toggle visibility"
+            >
+              <.icon name="hero-eye-slash" class="w-4 h-4 eye-closed" />
+              <.icon name="hero-eye" class="w-4 h-4 eye-open hidden" />
+            </button>
+          </div>
+          <button
+            type="button"
+            phx-click="remove_request_header"
+            phx-value-name={name}
+            phx-target={@myself}
+            class="p-1 text-red-500 hover:text-red-700 hover:bg-red-50 dark:hover:bg-red-900/20 rounded"
+          >
+            <.icon name="hero-trash" class="w-4 h-4" />
+          </button>
+        </div>
+        <div
+          :if={Map.get(@test, :request_headers, %{}) == %{}}
+          class="text-sm text-gray-500 dark:text-gray-400 italic"
+        >
+          No headers configured
+        </div>
+      </div>
+    </div>
+    """
+  end
+
+  @doc """
+  Renders probe query parameters section.
+  """
+  attr :test, :map, required: true
+  attr :myself, :any, required: true
+
+  def probe_query_params(assigns) do
+    ~H"""
+    <div>
+      <div class="flex items-center justify-between mb-2">
+        <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">
+          Query Parameters
+        </label>
+        <button
+          type="button"
+          phx-click="add_request_query_param"
+          phx-target={@myself}
+          class="text-xs px-2 py-1 text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 hover:bg-blue-50 dark:hover:bg-blue-900/20 rounded transition-colors"
+        >
+          <.icon name="hero-plus" class="w-3 h-3 inline mr-1" /> Add Param
+        </button>
+      </div>
+      <div class="space-y-2 max-h-48 overflow-y-auto">
+        <div
+          :for={{name, value} <- Map.get(@test, :query_params, %{}) |> Enum.sort()}
+          class="flex items-center gap-2 p-2 bg-gray-50 dark:bg-gray-700 rounded border border-gray-200 dark:border-gray-600"
+        >
+          <input
+            type="text"
+            value={name}
+            phx-blur="update_request_query_param_name"
+            phx-value-old-name={name}
+            phx-target={@myself}
+            placeholder="param_name"
+            class="flex-1 px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+          />
+          <div class="flex-1 relative">
+            <input
+              type={if DataMasker.sensitive_key?(name), do: "password", else: "text"}
+              value={value}
+              phx-blur="update_request_query_param_value"
+              phx-value-name={name}
+              phx-target={@myself}
+              placeholder="value"
+              id={"query-param-value-#{name}"}
+              class={[
+                "w-full px-2 py-1 text-sm border rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white",
+                DataMasker.sensitive_key?(name) &&
+                  "pr-8 border-amber-400 dark:border-amber-500"
+              ]}
+            />
+            <button
+              :if={DataMasker.sensitive_key?(name)}
+              type="button"
+              phx-hook="TogglePasswordVisibility"
+              id={"toggle-query-param-#{name}"}
+              data-target={"query-param-value-#{name}"}
+              class="absolute inset-y-0 right-0 flex items-center pr-2 text-gray-400 hover:text-gray-600 dark:hover:text-gray-300"
+              title="Toggle visibility"
+            >
+              <.icon name="hero-eye-slash" class="w-4 h-4 eye-closed" />
+              <.icon name="hero-eye" class="w-4 h-4 eye-open hidden" />
+            </button>
+          </div>
+          <button
+            type="button"
+            phx-click="remove_request_query_param"
+            phx-value-name={name}
+            phx-target={@myself}
+            class="p-1 text-red-500 hover:text-red-700 hover:bg-red-50 dark:hover:bg-red-900/20 rounded"
+          >
+            <.icon name="hero-trash" class="w-4 h-4" />
+          </button>
+        </div>
+        <div
+          :if={Map.get(@test, :query_params, %{}) == %{}}
+          class="text-sm text-gray-500 dark:text-gray-400 italic"
+        >
+          No query parameters configured
+        </div>
+      </div>
+    </div>
+    """
+  end
 end
