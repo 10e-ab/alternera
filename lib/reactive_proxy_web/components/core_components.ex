@@ -592,6 +592,59 @@ defmodule ReactiveProxyWeb.CoreComponents do
   end
 
   @doc """
+  Renders an inline form with ESC key support for cancellation.
+
+  This component wraps a form that appears inline (not in a modal) and adds
+  keyboard support so users can press ESC to cancel editing.
+
+  ## Examples
+
+      <.reactive_inline_form
+        id="edit-name-form"
+        for={@form}
+        phx-submit="save"
+        phx-change="validate"
+        on_cancel="cancel_edit"
+        on_cancel_target={@myself}
+      >
+        <.input field={@form[:name]} type="text" label="Name" />
+        <:actions>
+          <button type="submit">Save</button>
+        </:actions>
+      </.reactive_inline_form>
+  """
+  attr :id, :string, required: true, doc: "unique identifier for the form"
+  attr :for, :any, default: nil, doc: "the form data structure"
+  attr :as, :atom, default: nil, doc: "the form name"
+  attr :on_cancel, :string, required: true, doc: "phx-click event name for cancel/ESC key"
+  attr :on_cancel_target, :any, default: nil, doc: "phx-target for cancel event (e.g., @myself)"
+  attr :class, :string, default: nil, doc: "additional CSS classes for the form"
+  attr :rest, :global, include: ~w(phx-submit phx-change phx-target autocomplete)
+
+  slot :inner_block, required: true, doc: "form fields and content"
+  slot :actions, doc: "form action buttons (Save/Cancel)"
+
+  def reactive_inline_form(assigns) do
+    ~H"""
+    <.form
+      id={@id}
+      for={@for}
+      as={@as}
+      class={@class}
+      phx-window-keydown={@on_cancel}
+      phx-key="escape"
+      phx-target={@on_cancel_target}
+      {@rest}
+    >
+      {render_slot(@inner_block)}
+      <div :if={@actions != []} class="flex justify-end space-x-3 mt-4">
+        {render_slot(@actions)}
+      </div>
+    </.form>
+    """
+  end
+
+  @doc """
   Renders tab navigation with active state handling.
 
   ## Examples
@@ -812,43 +865,43 @@ defmodule ReactiveProxyWeb.CoreComponents do
                 </div>
               <% else %>
                 <%= for row <- @rows do %>
-                <%= if @row_navigate do %>
-                  <.link
-                    navigate={@row_navigate.(row)}
-                    class="flex items-center w-full hover:bg-gray-50 dark:hover:bg-gray-700/50 cursor-pointer"
-                  >
-                    <div
-                      :for={col <- @col}
-                      class={[
-                        "px-6 py-4 text-sm text-gray-900 dark:text-gray-100",
-                        simple_table_col_class(col[:class])
-                      ]}
+                  <%= if @row_navigate do %>
+                    <.link
+                      navigate={@row_navigate.(row)}
+                      class="flex items-center w-full hover:bg-gray-50 dark:hover:bg-gray-700/50 cursor-pointer"
                     >
-                      <%= if col[:type] == "datetime" && col[:field] do %>
-                        {format_table_datetime(Map.get(row, col[:field]), @timezone)}
-                      <% else %>
-                        {render_slot(col, row)}
-                      <% end %>
+                      <div
+                        :for={col <- @col}
+                        class={[
+                          "px-6 py-4 text-sm text-gray-900 dark:text-gray-100",
+                          simple_table_col_class(col[:class])
+                        ]}
+                      >
+                        <%= if col[:type] == "datetime" && col[:field] do %>
+                          {format_table_datetime(Map.get(row, col[:field]), @timezone)}
+                        <% else %>
+                          {render_slot(col, row)}
+                        <% end %>
+                      </div>
+                    </.link>
+                  <% else %>
+                    <div class="flex items-center w-full hover:bg-gray-50 dark:hover:bg-gray-700/50">
+                      <div
+                        :for={col <- @col}
+                        class={[
+                          "px-6 py-4 text-sm text-gray-900 dark:text-gray-100",
+                          simple_table_col_class(col[:class])
+                        ]}
+                      >
+                        <%= if col[:type] == "datetime" && col[:field] do %>
+                          {format_table_datetime(Map.get(row, col[:field]), @timezone)}
+                        <% else %>
+                          {render_slot(col, row)}
+                        <% end %>
+                      </div>
                     </div>
-                  </.link>
-                <% else %>
-                  <div class="flex items-center w-full hover:bg-gray-50 dark:hover:bg-gray-700/50">
-                    <div
-                      :for={col <- @col}
-                      class={[
-                        "px-6 py-4 text-sm text-gray-900 dark:text-gray-100",
-                        simple_table_col_class(col[:class])
-                      ]}
-                    >
-                      <%= if col[:type] == "datetime" && col[:field] do %>
-                        {format_table_datetime(Map.get(row, col[:field]), @timezone)}
-                      <% else %>
-                        {render_slot(col, row)}
-                      <% end %>
-                    </div>
-                  </div>
+                  <% end %>
                 <% end %>
-              <% end %>
               <% end %>
             </div>
           </div>

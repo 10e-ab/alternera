@@ -68,7 +68,15 @@
           </p>
 
           <%= if @editing_section == "retention_policies" do %>
-            <form phx-submit="save_retention_policies" phx-target={@myself} class="space-y-4">
+            <.reactive_inline_form
+              id="edit-retention-policies-form"
+              for={%{}}
+              phx-submit="save_retention_policies"
+              phx-target={@myself}
+              on_cancel="cancel_edit"
+              on_cancel_target={@myself}
+              class="space-y-4"
+            >
               <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <.reactive_input
                   label="HTTP Exchanges (days)"
@@ -166,7 +174,7 @@
                   Cancel
                 </button>
               </div>
-            </form>
+            </.reactive_inline_form>
           <% else %>
             <dl class="grid grid-cols-1 gap-4 sm:grid-cols-2 p-4 bg-gray-50 dark:bg-gray-700 rounded-md">
               <div>

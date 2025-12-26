@@ -22,7 +22,15 @@
       </div>
 
       <%= if @editing_section == "basic" do %>
-        <form phx-submit="save_section" phx-change="update_form" phx-target={@myself}>
+        <.reactive_inline_form
+          id="edit-basic-form"
+          for={%{}}
+          phx-submit="save_section"
+          phx-change="update_form"
+          phx-target={@myself}
+          on_cancel="cancel_edit"
+          on_cancel_target={@myself}
+        >
           <div class="space-y-4">
             <div>
               <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
@@ -42,25 +50,24 @@
                 <p class="text-sm text-red-800 dark:text-red-200">{@error}</p>
               </div>
             <% end %>
-
-            <div class="flex justify-end space-x-3">
-              <button
-                type="button"
-                phx-click="cancel_edit"
-                phx-target={@myself}
-                class="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                class="px-4 py-2 text-sm font-medium text-white bg-indigo-600 rounded-md hover:bg-indigo-700"
-              >
-                Save
-              </button>
-            </div>
           </div>
-        </form>
+          <:actions>
+            <button
+              type="button"
+              phx-click="cancel_edit"
+              phx-target={@myself}
+              class="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              class="px-4 py-2 text-sm font-medium text-white bg-indigo-600 rounded-md hover:bg-indigo-700"
+            >
+              Save
+            </button>
+          </:actions>
+        </.reactive_inline_form>
       <% else %>
         <.reactive_detail_list>
           <:item label="Organization Name">
@@ -102,7 +109,15 @@
       </div>
 
       <%= if @editing_section == "masking" do %>
-        <form phx-submit="save_section" phx-change="update_form" phx-target={@myself}>
+        <.reactive_inline_form
+          id="edit-masking-form"
+          for={%{}}
+          phx-submit="save_section"
+          phx-change="update_form"
+          phx-target={@myself}
+          on_cancel="cancel_edit"
+          on_cancel_target={@myself}
+        >
           <div class="space-y-4">
             <%!-- Info box about masking behavior --%>
             <div class="rounded-md bg-blue-50 dark:bg-blue-900/20 p-4 border border-blue-200 dark:border-blue-800">
@@ -127,8 +142,7 @@
                   </h3>
                   <div class="mt-2 text-sm text-blue-700 dark:text-blue-400">
                     <p>
-                      <strong>Bodies &lt; 64KB:</strong>
-                      Fully masked (stored in database).
+                      <strong>Bodies &lt; 64KB:</strong> Fully masked (stored in database).
                     </p>
                     <p class="mt-1">
                       <strong>Bodies &ge; 64KB (saved to disk):</strong>
@@ -233,7 +247,7 @@
               </div>
             </div>
           </div>
-        </form>
+        </.reactive_inline_form>
       <% else %>
         <.reactive_detail_list>
           <:item label="Masked Headers">
@@ -303,7 +317,15 @@
       </div>
 
       <%= if @editing_section == "redaction" do %>
-        <form phx-submit="save_section" phx-change="update_form" phx-target={@myself}>
+        <.reactive_inline_form
+          id="edit-redaction-form"
+          for={%{}}
+          phx-submit="save_section"
+          phx-change="update_form"
+          phx-target={@myself}
+          on_cancel="cancel_edit"
+          on_cancel_target={@myself}
+        >
           <div class="space-y-4">
             <div>
               <label class="flex items-center">
@@ -342,8 +364,7 @@
                   </h3>
                   <div class="mt-2 text-sm text-blue-700 dark:text-blue-400">
                     <p>
-                      <strong>Bodies &lt; 64KB:</strong>
-                      Fully redacted (stored in database).
+                      <strong>Bodies &lt; 64KB:</strong> Fully redacted (stored in database).
                     </p>
                     <p class="mt-1">
                       <strong>Bodies &ge; 64KB (saved to disk):</strong>
@@ -436,7 +457,7 @@
               </div>
             </div>
           </div>
-        </form>
+        </.reactive_inline_form>
       <% else %>
         <.reactive_detail_list>
           <:item label="Redaction Enabled">
@@ -506,7 +527,15 @@
       </div>
 
       <%= if @editing_section == "proxy" do %>
-        <form phx-submit="save_section" phx-change="update_form" phx-target={@myself}>
+        <.reactive_inline_form
+          id="edit-proxy-form"
+          for={%{}}
+          phx-submit="save_section"
+          phx-change="update_form"
+          phx-target={@myself}
+          on_cancel="cancel_edit"
+          on_cancel_target={@myself}
+        >
           <div class="space-y-4">
             <div>
               <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
@@ -741,7 +770,7 @@
               </button>
             </div>
           </div>
-        </form>
+        </.reactive_inline_form>
       <% else %>
         <.reactive_detail_list>
           <:item label="HTTP Protocol Preference (Upstream)">
@@ -790,9 +819,7 @@
           </:item>
           <:item label="Recording Mode">
             <.reactive_badge
-              color={
-                if @tenant.recording_mode == :record_selected, do: "purple", else: "blue"
-              }
+              color={if @tenant.recording_mode == :record_selected, do: "purple", else: "blue"}
               variant="small"
             >
               {if @tenant.recording_mode == :record_selected,
@@ -866,7 +893,15 @@
       </div>
 
       <%= if @editing_section == "file_storage" do %>
-        <form phx-submit="save_section" phx-change="update_form" phx-target={@myself}>
+        <.reactive_inline_form
+          id="edit-file-storage-form"
+          for={%{}}
+          phx-submit="save_section"
+          phx-change="update_form"
+          phx-target={@myself}
+          on_cancel="cancel_edit"
+          on_cancel_target={@myself}
+        >
           <div class="space-y-4">
             <div>
               <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
@@ -906,7 +941,7 @@
               </button>
             </div>
           </div>
-        </form>
+        </.reactive_inline_form>
       <% else %>
         <dl>
           <div>
@@ -960,7 +995,15 @@
       </div>
 
       <%= if @editing_section == "rate_limits" do %>
-        <form phx-submit="save_section" phx-change="update_form" phx-target={@myself}>
+        <.reactive_inline_form
+          id="edit-rate-limits-form"
+          for={%{}}
+          phx-submit="save_section"
+          phx-change="update_form"
+          phx-target={@myself}
+          on_cancel="cancel_edit"
+          on_cancel_target={@myself}
+        >
           <div class="space-y-6">
             <%!-- Enable Rate Limiting --%>
             <div>
@@ -1175,7 +1218,7 @@
               </button>
             </div>
           </div>
-        </form>
+        </.reactive_inline_form>
       <% else %>
         <.reactive_detail_list>
           <:item label="Rate Limiting">

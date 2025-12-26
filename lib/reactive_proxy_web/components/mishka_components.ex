@@ -178,6 +178,7 @@ defmodule ReactiveProxyWeb.Components.MishkaComponents do
       import ReactiveProxyWeb.CoreComponents,
         only: [
           reactive_modal: 1,
+          reactive_inline_form: 1,
           reactive_tabs: 1,
           reactive_simple_table: 1,
           reactive_detail_list: 1,
