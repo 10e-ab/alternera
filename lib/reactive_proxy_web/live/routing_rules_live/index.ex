@@ -1705,12 +1705,15 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
           />
           
     <!-- Editor Modal -->
-          <%= if @show_editor do %>
-            <div class="fixed inset-0 bg-gray-600 bg-opacity-50 overflow-y-auto h-full w-full z-50">
-              <div
-                class="relative top-20 mx-auto p-5 border max-w-7xl w-full shadow-lg rounded-md bg-white dark:bg-gray-800"
-                phx-click-away="close_editor"
-              >
+          <.reactive_modal
+            id="rule-editor-modal"
+            show={@show_editor}
+            title={if @selected_rule && @selected_rule.id, do: "Edit Rule", else: "New Rule"}
+            on_cancel="close_editor"
+            size="2xl"
+          >
+            <:body>
+              <%= if @show_editor do %>
                 <.live_component
                   module={ReactiveProxyWeb.RoutingRulesLive.Editor}
                   id={@selected_rule.id || :new}
@@ -1718,203 +1721,157 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
                   tenant_id={@tenant_id}
                   current_user={@current_user}
                 />
-              </div>
-            </div>
-          <% end %>
+              <% end %>
+            </:body>
+          </.reactive_modal>
           
     <!-- Test Modal -->
-          <%= if @show_test do %>
-            <div
-              class="fixed inset-0 bg-gray-600 bg-opacity-50 overflow-y-auto h-full w-full z-50"
-              phx-window-keydown="close_test"
-              phx-key="Escape"
-            >
-              <div
-                class="relative top-20 mx-auto p-5 border max-w-2xl w-full shadow-lg rounded-md bg-white dark:bg-gray-800"
-                phx-click-away="close_test"
-              >
+          <.reactive_modal
+            id="rule-test-modal"
+            show={@show_test}
+            title="Test Rule"
+            on_cancel="close_test"
+            size="lg"
+          >
+            <:body>
+              <%= if @show_test do %>
                 <.live_component
                   module={ReactiveProxyWeb.RoutingRulesLive.Test}
                   id={"test-#{@selected_rule.id}"}
                   rule={@selected_rule}
                   tenant_id={@tenant_id}
                 />
-              </div>
-            </div>
-          <% end %>
+              <% end %>
+            </:body>
+          </.reactive_modal>
         </div>
         
     <!-- Compilation Options Modal -->
-        <%= if @show_compile_modal do %>
-          <div
-            class="fixed inset-0 z-50 overflow-y-auto"
-            aria-labelledby="modal-title"
-            role="dialog"
-            aria-modal="true"
-          >
-            <div class="flex items-center justify-center min-h-screen pt-4 px-4 pb-20 text-center sm:p-0">
-              <!-- Background overlay -->
-              <div
-                class="fixed inset-0 bg-gray-500 bg-opacity-75 transition-opacity"
-                phx-click="close_compile_modal"
-              >
+        <.reactive_modal
+          id="compile-options-modal"
+          show={@show_compile_modal}
+          title="Compilation Options"
+          on_cancel="close_compile_modal"
+          size="md"
+        >
+          <:body>
+            <div class="space-y-4">
+              <!-- Version Name -->
+              <div>
+                <label
+                  for="version-name"
+                  class="block text-sm font-medium text-gray-700 dark:text-gray-300"
+                >
+                  Version Name <span class="text-gray-400 font-normal">(optional)</span>
+                </label>
+                <input
+                  type="text"
+                  id="version-name"
+                  name="version_name"
+                  value={@compile_options.version_name}
+                  phx-keyup="update_version_name"
+                  phx-debounce="200"
+                  placeholder="e.g., Production v1, Testing headers..."
+                  class="mt-1 block w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md shadow-sm placeholder-gray-400 focus:outline-none focus:ring-green-500 focus:border-green-500 dark:bg-gray-700 dark:text-white sm:text-sm"
+                />
+                <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                  Give this version a descriptive name to identify it later
+                </p>
               </div>
               
-    <!-- Modal panel -->
-              <div class="relative inline-block align-middle bg-white dark:bg-gray-800 rounded-lg text-left overflow-hidden shadow-xl transform transition-all sm:my-8 sm:max-w-lg sm:w-full">
-                <div class="bg-white dark:bg-gray-800 px-4 pt-5 pb-4 sm:p-6 sm:pb-4">
-                  <div class="sm:flex sm:items-start">
-                    <div class="mx-auto flex-shrink-0 flex items-center justify-center h-12 w-12 rounded-full bg-green-100 dark:bg-green-900 sm:mx-0 sm:h-10 sm:w-10">
-                      <svg
-                        class="h-6 w-6 text-green-600 dark:text-green-400"
-                        xmlns="http://www.w3.org/2000/svg"
-                        fill="none"
-                        viewBox="0 0 24 24"
-                        stroke="currentColor"
-                      >
-                        <path
-                          stroke-linecap="round"
-                          stroke-linejoin="round"
-                          stroke-width="2"
-                          d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"
-                        />
-                        <path
-                          stroke-linecap="round"
-                          stroke-linejoin="round"
-                          stroke-width="2"
-                          d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"
-                        />
-                      </svg>
-                    </div>
-                    <div class="mt-3 text-center sm:mt-0 sm:ml-4 sm:text-left w-full">
-                      <h3
-                        class="text-lg leading-6 font-medium text-gray-900 dark:text-white"
-                        id="modal-title"
-                      >
-                        Compilation Options
-                      </h3>
-                      <div class="mt-4 space-y-4">
-                        <!-- Version Name -->
-                        <div>
-                          <label
-                            for="version-name"
-                            class="block text-sm font-medium text-gray-700 dark:text-gray-300"
-                          >
-                            Version Name <span class="text-gray-400 font-normal">(optional)</span>
-                          </label>
-                          <input
-                            type="text"
-                            id="version-name"
-                            name="version_name"
-                            value={@compile_options.version_name}
-                            phx-keyup="update_version_name"
-                            phx-debounce="200"
-                            placeholder="e.g., Production v1, Testing headers..."
-                            class="mt-1 block w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md shadow-sm placeholder-gray-400 focus:outline-none focus:ring-green-500 focus:border-green-500 dark:bg-gray-700 dark:text-white sm:text-sm"
-                          />
-                          <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
-                            Give this version a descriptive name to identify it later
-                          </p>
-                        </div>
-                        
     <!-- Record Rule Execution Metrics -->
-                        <div class="flex items-start">
-                          <div class="flex items-center h-5">
-                            <input
-                              id="record-execution"
-                              type="checkbox"
-                              checked={@compile_options.record_execution}
-                              phx-click="toggle_compile_option"
-                              phx-value-option="record_execution"
-                              class="focus:ring-green-500 h-4 w-4 text-green-600 border-gray-300 rounded dark:border-gray-600 dark:bg-gray-700"
-                            />
-                          </div>
-                          <div class="ml-3 text-sm">
-                            <label
-                              for="record-execution"
-                              class="font-medium text-gray-700 dark:text-gray-300"
-                            >
-                              Record rule execution
-                            </label>
-                            <p class="text-gray-500 dark:text-gray-400">
-                              Save detailed rule execution records to the database for performance analysis
-                            </p>
-                          </div>
-                        </div>
-                        
-    <!-- Record HTTP Exchanges -->
-                        <div class="flex items-start">
-                          <div class="flex items-center h-5">
-                            <input
-                              id="record-exchanges"
-                              type="checkbox"
-                              checked={@compile_options.record_exchanges}
-                              phx-click="toggle_compile_option"
-                              phx-value-option="record_exchanges"
-                              class="focus:ring-green-500 h-4 w-4 text-green-600 border-gray-300 rounded dark:border-gray-600 dark:bg-gray-700"
-                            />
-                          </div>
-                          <div class="ml-3 text-sm">
-                            <label
-                              for="record-exchanges"
-                              class="font-medium text-gray-700 dark:text-gray-300"
-                            >
-                              Record HTTP exchanges
-                            </label>
-                            <p class="text-gray-500 dark:text-gray-400">
-                              Store all HTTP requests and responses in the database (will impact performance with high traffic)
-                            </p>
-                          </div>
-                        </div>
-                        
-    <!-- Debug Mode -->
-                        <div class="flex items-start">
-                          <div class="flex items-center h-5">
-                            <input
-                              id="debug-mode"
-                              type="checkbox"
-                              checked={@compile_options.debug_mode}
-                              phx-click="toggle_compile_option"
-                              phx-value-option="debug_mode"
-                              class="focus:ring-green-500 h-4 w-4 text-green-600 border-gray-300 rounded dark:border-gray-600 dark:bg-gray-700"
-                            />
-                          </div>
-                          <div class="ml-3 text-sm">
-                            <label
-                              for="debug-mode"
-                              class="font-medium text-gray-700 dark:text-gray-300"
-                            >
-                              Enable debug mode
-                            </label>
-                            <p class="text-gray-500 dark:text-gray-400">
-                              Generate detailed compilation logs for troubleshooting rule issues
-                            </p>
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
+              <div class="flex items-start">
+                <div class="flex items-center h-5">
+                  <input
+                    id="record-execution"
+                    type="checkbox"
+                    checked={@compile_options.record_execution}
+                    phx-click="toggle_compile_option"
+                    phx-value-option="record_execution"
+                    class="focus:ring-green-500 h-4 w-4 text-green-600 border-gray-300 rounded dark:border-gray-600 dark:bg-gray-700"
+                  />
                 </div>
-                <div class="bg-gray-50 dark:bg-gray-900 px-4 py-3 sm:px-6 sm:flex sm:flex-row-reverse">
-                  <button
-                    type="button"
-                    phx-click="compile_rules"
-                    class="w-full inline-flex justify-center rounded-md border border-transparent shadow-sm px-4 py-2 bg-blue-600 text-base font-medium text-white hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 sm:ml-3 sm:w-auto sm:text-sm"
+                <div class="ml-3 text-sm">
+                  <label
+                    for="record-execution"
+                    class="font-medium text-gray-700 dark:text-gray-300"
                   >
-                    Compile Rules
-                  </button>
-                  <button
-                    type="button"
-                    phx-click="close_compile_modal"
-                    class="mt-3 w-full inline-flex items-center justify-center rounded-md border border-gray-300 dark:border-gray-600 shadow-sm px-4 py-2 bg-white dark:bg-gray-700 text-base font-medium text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-600 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500 sm:mt-0 sm:ml-3 sm:w-auto sm:text-sm"
+                    Record rule execution
+                  </label>
+                  <p class="text-gray-500 dark:text-gray-400">
+                    Save detailed rule execution records to the database for performance analysis
+                  </p>
+                </div>
+              </div>
+              
+    <!-- Record HTTP Exchanges -->
+              <div class="flex items-start">
+                <div class="flex items-center h-5">
+                  <input
+                    id="record-exchanges"
+                    type="checkbox"
+                    checked={@compile_options.record_exchanges}
+                    phx-click="toggle_compile_option"
+                    phx-value-option="record_exchanges"
+                    class="focus:ring-green-500 h-4 w-4 text-green-600 border-gray-300 rounded dark:border-gray-600 dark:bg-gray-700"
+                  />
+                </div>
+                <div class="ml-3 text-sm">
+                  <label
+                    for="record-exchanges"
+                    class="font-medium text-gray-700 dark:text-gray-300"
                   >
-                    Cancel
-                  </button>
+                    Record HTTP exchanges
+                  </label>
+                  <p class="text-gray-500 dark:text-gray-400">
+                    Store all HTTP requests and responses in the database (will impact performance with high traffic)
+                  </p>
+                </div>
+              </div>
+              
+    <!-- Debug Mode -->
+              <div class="flex items-start">
+                <div class="flex items-center h-5">
+                  <input
+                    id="debug-mode"
+                    type="checkbox"
+                    checked={@compile_options.debug_mode}
+                    phx-click="toggle_compile_option"
+                    phx-value-option="debug_mode"
+                    class="focus:ring-green-500 h-4 w-4 text-green-600 border-gray-300 rounded dark:border-gray-600 dark:bg-gray-700"
+                  />
+                </div>
+                <div class="ml-3 text-sm">
+                  <label
+                    for="debug-mode"
+                    class="font-medium text-gray-700 dark:text-gray-300"
+                  >
+                    Enable debug mode
+                  </label>
+                  <p class="text-gray-500 dark:text-gray-400">
+                    Generate detailed compilation logs for troubleshooting rule issues
+                  </p>
                 </div>
               </div>
             </div>
-          </div>
-        <% end %>
+          </:body>
+          <:actions>
+            <button
+              type="button"
+              phx-click="close_compile_modal"
+              class="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 dark:bg-gray-700 dark:text-gray-300 dark:border-gray-600 dark:hover:bg-gray-600"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              phx-click="compile_rules"
+              class="px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-md hover:bg-blue-700"
+            >
+              Compile Rules
+            </button>
+          </:actions>
+        </.reactive_modal>
       </Layouts.app>
     </div>
     """

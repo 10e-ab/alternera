@@ -397,75 +397,75 @@
     </div>
     
 <!-- Certificate Details Modal -->
-    <%= if @selected_certificate do %>
-      <div class="fixed inset-0 bg-gray-600 bg-opacity-50 overflow-y-auto h-full w-full z-50">
-        <div class="relative top-20 mx-auto p-5 border w-11/12 max-w-4xl shadow-lg rounded-md bg-white dark:bg-gray-800">
-          <div class="mt-3">
-            <h3 class="text-lg font-bold text-gray-900 dark:text-white mb-4">
-              Certificate Details
-            </h3>
-            <div class="space-y-4">
-              <.reactive_detail_list class="grid-cols-1 md:grid-cols-2 gap-4">
-                <:item label="Domain">
-                  {@selected_certificate.domain}
-                </:item>
-                <:item label="Common Name">
-                  {@selected_certificate.common_name}
-                </:item>
-                <:item label="Issuer">
-                  {@selected_certificate.issuer}
-                </:item>
-                <:item label="Serial Number" class="font-mono text-xs">
-                  {@selected_certificate.serial_number}
-                </:item>
-                <:item label="Valid From">
-                  {format_datetime(@selected_certificate.not_before)}
-                </:item>
-                <:item label="Valid Until">
-                  <span class={[
-                    if(expired?(@selected_certificate.not_after),
-                      do: "text-red-600 dark:text-red-400"
-                    )
-                  ]}>
-                    {format_datetime(@selected_certificate.not_after)}
-                  </span>
-                </:item>
-                <:item label="Fingerprint (SHA256)" class="font-mono text-xs break-all">
-                  {@selected_certificate.fingerprint}
-                </:item>
-                <:item label="Status">
-                  <.reactive_badge color={
-                    if @selected_certificate.is_active, do: "green", else: "gray"
-                  }>
-                    {if @selected_certificate.is_active, do: "Active", else: "Inactive"}
-                  </.reactive_badge>
-                </:item>
-              </.reactive_detail_list>
+    <.reactive_modal
+      id="certificate-details-modal"
+      show={@selected_certificate != nil}
+      title="Certificate Details"
+      on_cancel="close_details"
+      size="xl"
+    >
+      <:body>
+        <%= if @selected_certificate do %>
+          <div class="space-y-4">
+            <.reactive_detail_list class="grid-cols-1 md:grid-cols-2 gap-4">
+              <:item label="Domain">
+                {@selected_certificate.domain}
+              </:item>
+              <:item label="Common Name">
+                {@selected_certificate.common_name}
+              </:item>
+              <:item label="Issuer">
+                {@selected_certificate.issuer}
+              </:item>
+              <:item label="Serial Number" class="font-mono text-xs">
+                {@selected_certificate.serial_number}
+              </:item>
+              <:item label="Valid From">
+                {format_datetime(@selected_certificate.not_before)}
+              </:item>
+              <:item label="Valid Until">
+                <span class={[
+                  if(expired?(@selected_certificate.not_after),
+                    do: "text-red-600 dark:text-red-400"
+                  )
+                ]}>
+                  {format_datetime(@selected_certificate.not_after)}
+                </span>
+              </:item>
+              <:item label="Fingerprint (SHA256)" class="font-mono text-xs break-all">
+                {@selected_certificate.fingerprint}
+              </:item>
+              <:item label="Status">
+                <.reactive_badge color={
+                  if @selected_certificate.is_active, do: "green", else: "gray"
+                }>
+                  {if @selected_certificate.is_active, do: "Active", else: "Inactive"}
+                </.reactive_badge>
+              </:item>
+            </.reactive_detail_list>
 
-              <%= if @selected_certificate.subject_alt_names do %>
-                <div>
-                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">
-                    Subject Alternative Names
-                  </label>
-                  <div class="mt-1 flex flex-wrap gap-2">
-                    <%= for san <- String.split(@selected_certificate.subject_alt_names, ",") do %>
-                      <span class="px-2 py-1 text-xs bg-blue-100 text-blue-800 dark:bg-blue-800 dark:text-blue-200 rounded">
-                        {String.trim(san)}
-                      </span>
-                    <% end %>
-                  </div>
+            <%= if @selected_certificate.subject_alt_names do %>
+              <div>
+                <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">
+                  Subject Alternative Names
+                </label>
+                <div class="mt-1 flex flex-wrap gap-2">
+                  <%= for san <- String.split(@selected_certificate.subject_alt_names, ",") do %>
+                    <span class="px-2 py-1 text-xs bg-blue-100 text-blue-800 dark:bg-blue-800 dark:text-blue-200 rounded">
+                      {String.trim(san)}
+                    </span>
+                  <% end %>
                 </div>
-              <% end %>
-
-              <div class="mt-6 flex justify-end">
-                <.reactive_button type="button" variant="secondary" phx-click="close_details">
-                  Close
-                </.reactive_button>
               </div>
-            </div>
+            <% end %>
           </div>
-        </div>
-      </div>
-    <% end %>
+        <% end %>
+      </:body>
+      <:actions>
+        <.reactive_button type="button" variant="secondary" phx-click="close_details">
+          Close
+        </.reactive_button>
+      </:actions>
+    </.reactive_modal>
   </div>
 </Layouts.app>

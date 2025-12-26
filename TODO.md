@@ -17,12 +17,14 @@
 - [x] We need support for sensitive headers in the Tests page when creating mocks and asserts
 - [ ] The new Mock button is in the filters section, it should be more visible since filters can be collapsed
 - [ ] Rules filters are not collapsible
-- [ ] Add clean up of old execution results for tests
-- [ ] Add "Add to Scenario" button in Probe, Mock and Assert details view
+- [x] Add clean up of old execution results for tests
+- [x] Add "Add to Scenario" button in Probe, Mock and Assert details view
 - [ ] Show in the scenario view that the verify steps is async(We also need to change back to use async verify steps)
 - [ ] Create reusable components for the filters
-- [ ] Add tab for executions in /tests
-- [ ] The Copy test in the Tests page(details and edit) is not working
+- [x] Add tab for executions in /tests
+- [x] The Copy test ID in the Tests page(details and edit) is not working
+- [x] Add support for ESC key to close modals
+- [ ] Does enable/disable test in scenarios work for compiled tests?
 
 ### High Priority
 
@@ -45,6 +47,7 @@
 ## Proxy/Backend
 - [ ] Remove Req. from the code, we still have Req. in error messages and possibly other places
 - [ ] Match Rules/Mocks on client ip address
+
 
 ### Performance & Scalability
 - [ ] Investigate live view memory usage, it seems too high

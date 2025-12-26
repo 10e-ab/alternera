@@ -1,193 +1,363 @@
 <div>
-<div class="bg-white dark:bg-gray-800 shadow rounded-lg">
-  <div class="px-4 py-5 sm:p-6">
-    <div class="flex justify-between items-center mb-6">
-      <h2 class="text-lg font-medium text-gray-900 dark:text-gray-100">
-        SSL Certificates
-      </h2>
-      <div class="flex space-x-3">
-        <button
-          phx-click="show_generate_cert_form"
-          phx-target={@myself}
-          class="inline-flex items-center px-4 py-2 border border-transparent text-sm font-medium rounded-md shadow-sm text-white bg-blue-600 hover:bg-blue-700"
-        >
-          Generate New
-        </button>
-        <button
-          phx-click="show_upload_cert_form"
-          phx-target={@myself}
-          class="inline-flex items-center px-4 py-2 border border-gray-300 text-sm font-medium rounded-md text-gray-700 bg-white hover:bg-gray-50"
-        >
-          Upload Existing
-        </button>
+  <div class="bg-white dark:bg-gray-800 shadow rounded-lg">
+    <div class="px-4 py-5 sm:p-6">
+      <div class="flex justify-between items-center mb-6">
+        <h2 class="text-lg font-medium text-gray-900 dark:text-gray-100">
+          SSL Certificates
+        </h2>
+        <div class="flex space-x-3">
+          <button
+            phx-click="show_generate_cert_form"
+            phx-target={@myself}
+            class="inline-flex items-center px-4 py-2 border border-transparent text-sm font-medium rounded-md shadow-sm text-white bg-blue-600 hover:bg-blue-700"
+          >
+            Generate New
+          </button>
+          <button
+            phx-click="show_upload_cert_form"
+            phx-target={@myself}
+            class="inline-flex items-center px-4 py-2 border border-gray-300 text-sm font-medium rounded-md text-gray-700 bg-white hover:bg-gray-50"
+          >
+            Upload Existing
+          </button>
+        </div>
       </div>
-    </div>
 
-    <%= if not @has_certificates do %>
-      <div class="text-center py-12">
-        <svg
-          class="mx-auto h-12 w-12 text-gray-400"
-          fill="none"
-          viewBox="0 0 24 24"
-          stroke="currentColor"
-        >
-          <path
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            stroke-width="2"
-            d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"
-          />
-        </svg>
-        <h3 class="mt-2 text-sm font-medium text-gray-900 dark:text-gray-100">
-          No certificates
-        </h3>
-        <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
-          Get started by generating or uploading a certificate.
-        </p>
-      </div>
-    <% else %>
-      <div class="overflow-hidden shadow ring-1 ring-black ring-opacity-5 md:rounded-lg">
-        <table class="min-w-full divide-y divide-gray-300 dark:divide-gray-700">
-          <thead class="bg-gray-50 dark:bg-gray-900">
-            <tr>
-              <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
-                Name
-              </th>
-              <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
-                Type
-              </th>
-              <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
-                Valid Until
-              </th>
-              <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
-                Status
-              </th>
-              <th class="relative px-6 py-3">
-                <span class="sr-only">Actions</span>
-              </th>
-            </tr>
-          </thead>
-          <tbody class="bg-white dark:bg-gray-800 divide-y divide-gray-200 dark:divide-gray-700">
-            <%= for cert <- @certificates do %>
-              <tr id={"cert-#{cert.id}"}>
-                <td class="px-6 py-4 whitespace-nowrap">
-                  <div>
-                    <div class="text-sm font-medium text-gray-900 dark:text-gray-100">
-                      {cert.name}
-                    </div>
-                    <%= if cert.description do %>
-                      <div class="text-sm text-gray-500 dark:text-gray-400">
-                        {cert.description}
-                      </div>
-                    <% end %>
-                  </div>
-                </td>
-                <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-400">
-                  {String.capitalize(to_string(cert.cert_type))}
-                </td>
-                <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-400">
-                  <%= if cert.valid_until do %>
-                    {Calendar.strftime(cert.valid_until, "%B %d, %Y")}
-                  <% else %>
-                    -
-                  <% end %>
-                </td>
-                <td class="px-6 py-4 whitespace-nowrap">
-                  <%= if cert.active do %>
-                    <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-800">
-                      Active
-                    </span>
-                  <% else %>
-                    <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-gray-100 text-gray-800">
-                      Inactive
-                    </span>
-                  <% end %>
-                </td>
-                <td class="px-6 py-4 whitespace-nowrap text-right text-sm font-medium">
-                  <div class="flex justify-end space-x-2">
-                    <button
-                      phx-click="view_cert_details"
-                      phx-value-id={cert.id}
-                      phx-target={@myself}
-                      class="text-blue-600 hover:text-blue-900"
-                    >
-                      Details
-                    </button>
-                    <%= if not cert.active do %>
-                      <button
-                        phx-click="activate_cert"
-                        phx-value-id={cert.id}
-                        phx-target={@myself}
-                        class="text-green-600 hover:text-green-900"
-                      >
-                        Activate
-                      </button>
-                    <% else %>
-                      <button
-                        phx-click="deactivate_cert"
-                        phx-value-id={cert.id}
-                        phx-target={@myself}
-                        class="text-yellow-600 hover:text-yellow-900"
-                      >
-                        Deactivate
-                      </button>
-                    <% end %>
-                    <button
-                      phx-click="download_cert"
-                      phx-value-id={cert.id}
-                      phx-target={@myself}
-                      class="inline-flex items-center text-gray-600 hover:text-gray-900"
-                    >
-                      <.icon name="hero-arrow-down-tray" class="w-4 h-4" />
-                      <span class="hidden sm:inline ml-1">
-                        Download
-                      </span>
-                    </button>
-                    <%= if not cert.active do %>
-                      <button
-                        phx-click="delete_cert"
-                        phx-value-id={cert.id}
-                        phx-target={@myself}
-                        data-confirm="Are you sure you want to delete this certificate?"
-                        class="text-red-600 hover:text-red-900 dark:text-red-400 dark:hover:text-red-300"
-                      >
-                        Delete
-                      </button>
-                    <% end %>
-                  </div>
-                </td>
+      <%= if not @has_certificates do %>
+        <div class="text-center py-12">
+          <svg
+            class="mx-auto h-12 w-12 text-gray-400"
+            fill="none"
+            viewBox="0 0 24 24"
+            stroke="currentColor"
+          >
+            <path
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              stroke-width="2"
+              d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"
+            />
+          </svg>
+          <h3 class="mt-2 text-sm font-medium text-gray-900 dark:text-gray-100">
+            No certificates
+          </h3>
+          <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
+            Get started by generating or uploading a certificate.
+          </p>
+        </div>
+      <% else %>
+        <div class="overflow-hidden shadow ring-1 ring-black ring-opacity-5 md:rounded-lg">
+          <table class="min-w-full divide-y divide-gray-300 dark:divide-gray-700">
+            <thead class="bg-gray-50 dark:bg-gray-900">
+              <tr>
+                <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
+                  Name
+                </th>
+                <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
+                  Type
+                </th>
+                <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
+                  Valid Until
+                </th>
+                <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
+                  Status
+                </th>
+                <th class="relative px-6 py-3">
+                  <span class="sr-only">Actions</span>
+                </th>
               </tr>
-            <% end %>
-          </tbody>
-        </table>
-      </div>
-    <% end %>
+            </thead>
+            <tbody class="bg-white dark:bg-gray-800 divide-y divide-gray-200 dark:divide-gray-700">
+              <%= for cert <- @certificates do %>
+                <tr id={"cert-#{cert.id}"}>
+                  <td class="px-6 py-4 whitespace-nowrap">
+                    <div>
+                      <div class="text-sm font-medium text-gray-900 dark:text-gray-100">
+                        {cert.name}
+                      </div>
+                      <%= if cert.description do %>
+                        <div class="text-sm text-gray-500 dark:text-gray-400">
+                          {cert.description}
+                        </div>
+                      <% end %>
+                    </div>
+                  </td>
+                  <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-400">
+                    {String.capitalize(to_string(cert.cert_type))}
+                  </td>
+                  <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-400">
+                    <%= if cert.valid_until do %>
+                      {Calendar.strftime(cert.valid_until, "%B %d, %Y")}
+                    <% else %>
+                      -
+                    <% end %>
+                  </td>
+                  <td class="px-6 py-4 whitespace-nowrap">
+                    <%= if cert.active do %>
+                      <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-800">
+                        Active
+                      </span>
+                    <% else %>
+                      <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-gray-100 text-gray-800">
+                        Inactive
+                      </span>
+                    <% end %>
+                  </td>
+                  <td class="px-6 py-4 whitespace-nowrap text-right text-sm font-medium">
+                    <div class="flex justify-end space-x-2">
+                      <button
+                        phx-click="view_cert_details"
+                        phx-value-id={cert.id}
+                        phx-target={@myself}
+                        class="text-blue-600 hover:text-blue-900"
+                      >
+                        Details
+                      </button>
+                      <%= if not cert.active do %>
+                        <button
+                          phx-click="activate_cert"
+                          phx-value-id={cert.id}
+                          phx-target={@myself}
+                          class="text-green-600 hover:text-green-900"
+                        >
+                          Activate
+                        </button>
+                      <% else %>
+                        <button
+                          phx-click="deactivate_cert"
+                          phx-value-id={cert.id}
+                          phx-target={@myself}
+                          class="text-yellow-600 hover:text-yellow-900"
+                        >
+                          Deactivate
+                        </button>
+                      <% end %>
+                      <button
+                        phx-click="download_cert"
+                        phx-value-id={cert.id}
+                        phx-target={@myself}
+                        class="inline-flex items-center text-gray-600 hover:text-gray-900"
+                      >
+                        <.icon name="hero-arrow-down-tray" class="w-4 h-4" />
+                        <span class="hidden sm:inline ml-1">
+                          Download
+                        </span>
+                      </button>
+                      <%= if not cert.active do %>
+                        <button
+                          phx-click="delete_cert"
+                          phx-value-id={cert.id}
+                          phx-target={@myself}
+                          data-confirm="Are you sure you want to delete this certificate?"
+                          class="text-red-600 hover:text-red-900 dark:text-red-400 dark:hover:text-red-300"
+                        >
+                          Delete
+                        </button>
+                      <% end %>
+                    </div>
+                  </td>
+                </tr>
+              <% end %>
+            </tbody>
+          </table>
+        </div>
+      <% end %>
+    </div>
   </div>
-</div>
 
-<%!-- Generate Certificate Modal --%>
-<.reactive_modal
-  id="generate-cert-modal"
-  show={@show_generate_cert_form}
-  title="Generate New Certificate"
-  on_cancel="hide_generate_cert_form"
-  on_cancel_target={@myself}
-  size="xl"
->
-  <:body>
-    <form phx-submit="generate_certificate" phx-target={@myself} id="generate-cert-form">
-      <div class="space-y-4">
-        <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+  <%!-- Generate Certificate Modal --%>
+  <.reactive_modal
+    id="generate-cert-modal"
+    show={@show_generate_cert_form}
+    title="Generate New Certificate"
+    on_cancel="hide_generate_cert_form"
+    on_cancel_target={@myself}
+    size="xl"
+  >
+    <:body>
+      <form phx-submit="generate_certificate" phx-target={@myself} id="generate-cert-form">
+        <div class="space-y-4">
+          <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div>
+              <label
+                for="cert_name"
+                class="block text-sm font-medium text-gray-700 dark:text-gray-300"
+              >
+                Name
+              </label>
+              <input
+                type="text"
+                id="cert_name"
+                name="certificate[name]"
+                required
+                class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+              />
+            </div>
+
+            <div>
+              <label
+                for="cert_organization"
+                class="block text-sm font-medium text-gray-700 dark:text-gray-300"
+              >
+                Organization
+              </label>
+              <input
+                type="text"
+                id="cert_organization"
+                name="certificate[organization]"
+                required
+                class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+              />
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 gap-4 sm:grid-cols-3">
+            <div>
+              <label
+                for="cert_country"
+                class="block text-sm font-medium text-gray-700 dark:text-gray-300"
+              >
+                Country
+              </label>
+              <input
+                type="text"
+                id="cert_country"
+                name="certificate[country]"
+                maxlength="2"
+                placeholder="US"
+                required
+                class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+              />
+            </div>
+
+            <div>
+              <label
+                for="cert_state"
+                class="block text-sm font-medium text-gray-700 dark:text-gray-300"
+              >
+                State
+              </label>
+              <input
+                type="text"
+                id="cert_state"
+                name="certificate[state]"
+                required
+                class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+              />
+            </div>
+
+            <div>
+              <label
+                for="cert_city"
+                class="block text-sm font-medium text-gray-700 dark:text-gray-300"
+              >
+                City
+              </label>
+              <input
+                type="text"
+                id="cert_city"
+                name="certificate[city]"
+                required
+                class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+              />
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div>
+              <label
+                for="cert_validity"
+                class="block text-sm font-medium text-gray-700 dark:text-gray-300"
+              >
+                Validity (days)
+              </label>
+              <input
+                type="number"
+                id="cert_validity"
+                name="certificate[validity_days]"
+                value="3650"
+                min="1"
+                required
+                class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+              />
+            </div>
+
+            <div>
+              <label
+                for="cert_key_size"
+                class="block text-sm font-medium text-gray-700 dark:text-gray-300"
+              >
+                Key Size
+              </label>
+              <select
+                id="cert_key_size"
+                name="certificate[key_size]"
+                class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+              >
+                <option value="2048">2048 bits</option>
+                <option value="4096" selected>4096 bits</option>
+              </select>
+            </div>
+          </div>
+
           <div>
             <label
-              for="cert_name"
+              for="cert_description"
+              class="block text-sm font-medium text-gray-700 dark:text-gray-300"
+            >
+              Description (optional)
+            </label>
+            <textarea
+              id="cert_description"
+              name="certificate[description]"
+              rows="2"
+              class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+            ></textarea>
+          </div>
+
+          <div class="flex justify-end space-x-3 pt-4">
+            <button
+              type="button"
+              phx-click="hide_generate_cert_form"
+              phx-target={@myself}
+              class="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              class="px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-md hover:bg-blue-700"
+            >
+              Generate Certificate
+            </button>
+          </div>
+        </div>
+      </form>
+    </:body>
+  </.reactive_modal>
+
+  <%!-- Upload Certificate Modal --%>
+  <.reactive_modal
+    id="upload-cert-modal"
+    show={@show_upload_cert_form}
+    title="Upload Certificate"
+    on_cancel="hide_upload_cert_form"
+    on_cancel_target={@myself}
+    size="xl"
+  >
+    <:body>
+      <form phx-submit="upload_certificate" phx-target={@myself} id="upload-cert-form">
+        <div class="space-y-4">
+          <div>
+            <label
+              for="upload_cert_name"
               class="block text-sm font-medium text-gray-700 dark:text-gray-300"
             >
               Name
             </label>
             <input
               type="text"
-              id="cert_name"
+              id="upload_cert_name"
               name="certificate[name]"
               required
               class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
@@ -196,336 +366,166 @@
 
           <div>
             <label
-              for="cert_organization"
+              for="upload_cert_pem"
               class="block text-sm font-medium text-gray-700 dark:text-gray-300"
             >
-              Organization
+              Certificate (PEM format)
             </label>
-            <input
-              type="text"
-              id="cert_organization"
-              name="certificate[organization]"
+            <textarea
+              id="upload_cert_pem"
+              name="certificate[cert_pem]"
+              rows="6"
               required
-              class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-            />
-          </div>
-        </div>
-
-        <div class="grid grid-cols-1 gap-4 sm:grid-cols-3">
-          <div>
-            <label
-              for="cert_country"
-              class="block text-sm font-medium text-gray-700 dark:text-gray-300"
-            >
-              Country
-            </label>
-            <input
-              type="text"
-              id="cert_country"
-              name="certificate[country]"
-              maxlength="2"
-              placeholder="US"
-              required
-              class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-            />
+              placeholder="-----BEGIN CERTIFICATE-----&#10;...&#10;-----END CERTIFICATE-----"
+              class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono text-sm"
+            ></textarea>
           </div>
 
           <div>
             <label
-              for="cert_state"
+              for="upload_key_pem"
               class="block text-sm font-medium text-gray-700 dark:text-gray-300"
             >
-              State
+              Private Key (PEM format, optional)
             </label>
-            <input
-              type="text"
-              id="cert_state"
-              name="certificate[state]"
-              required
-              class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-            />
+            <textarea
+              id="upload_key_pem"
+              name="certificate[key_pem]"
+              rows="6"
+              placeholder="-----BEGIN PRIVATE KEY-----&#10;...&#10;-----END PRIVATE KEY-----"
+              class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono text-sm"
+            ></textarea>
           </div>
 
           <div>
             <label
-              for="cert_city"
+              for="upload_cert_description"
               class="block text-sm font-medium text-gray-700 dark:text-gray-300"
             >
-              City
+              Description (optional)
             </label>
-            <input
-              type="text"
-              id="cert_city"
-              name="certificate[city]"
-              required
+            <textarea
+              id="upload_cert_description"
+              name="certificate[description]"
+              rows="2"
               class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-            />
+            ></textarea>
+          </div>
+
+          <div class="flex justify-end space-x-3 pt-4">
+            <button
+              type="button"
+              phx-click="hide_upload_cert_form"
+              phx-target={@myself}
+              class="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              class="px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-md hover:bg-blue-700"
+            >
+              Upload Certificate
+            </button>
           </div>
         </div>
+      </form>
+    </:body>
+  </.reactive_modal>
 
-        <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+  <%!-- Certificate Details Modal --%>
+  <.reactive_modal
+    id="cert-details-modal"
+    show={@selected_certificate != nil}
+    title="Certificate Details"
+    on_cancel="close_cert_details"
+    on_cancel_target={@myself}
+    size="xl"
+  >
+    <:body>
+      <%= if @selected_certificate do %>
+        <div class="space-y-3">
           <div>
-            <label
-              for="cert_validity"
-              class="block text-sm font-medium text-gray-700 dark:text-gray-300"
-            >
-              Validity (days)
-            </label>
-            <input
-              type="number"
-              id="cert_validity"
-              name="certificate[validity_days]"
-              value="3650"
-              min="1"
-              required
-              class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-            />
+            <span class="text-sm font-medium text-gray-500 dark:text-gray-400">Name:</span>
+            <span class="ml-2 text-sm text-gray-900 dark:text-white">
+              {@selected_certificate.name}
+            </span>
           </div>
+
+          <%= if @selected_certificate.description do %>
+            <div>
+              <span class="text-sm font-medium text-gray-500 dark:text-gray-400">
+                Description:
+              </span>
+              <span class="ml-2 text-sm text-gray-900 dark:text-white">
+                {@selected_certificate.description}
+              </span>
+            </div>
+          <% end %>
 
           <div>
-            <label
-              for="cert_key_size"
-              class="block text-sm font-medium text-gray-700 dark:text-gray-300"
-            >
-              Key Size
-            </label>
-            <select
-              id="cert_key_size"
-              name="certificate[key_size]"
-              class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-            >
-              <option value="2048">2048 bits</option>
-              <option value="4096" selected>4096 bits</option>
-            </select>
+            <span class="text-sm font-medium text-gray-500 dark:text-gray-400">Type:</span>
+            <span class="ml-2 text-sm text-gray-900 dark:text-white">
+              {String.capitalize(to_string(@selected_certificate.cert_type))}
+            </span>
           </div>
-        </div>
 
-        <div>
-          <label
-            for="cert_description"
-            class="block text-sm font-medium text-gray-700 dark:text-gray-300"
-          >
-            Description (optional)
-          </label>
-          <textarea
-            id="cert_description"
-            name="certificate[description]"
-            rows="2"
-            class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-          ></textarea>
-        </div>
-
-        <div class="flex justify-end space-x-3 pt-4">
-          <button
-            type="button"
-            phx-click="hide_generate_cert_form"
-            phx-target={@myself}
-            class="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600"
-          >
-            Cancel
-          </button>
-          <button
-            type="submit"
-            class="px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-md hover:bg-blue-700"
-          >
-            Generate Certificate
-          </button>
-        </div>
-      </div>
-    </form>
-  </:body>
-</.reactive_modal>
-
-<%!-- Upload Certificate Modal --%>
-<.reactive_modal
-  id="upload-cert-modal"
-  show={@show_upload_cert_form}
-  title="Upload Certificate"
-  on_cancel="hide_upload_cert_form"
-  on_cancel_target={@myself}
-  size="xl"
->
-  <:body>
-    <form phx-submit="upload_certificate" phx-target={@myself} id="upload-cert-form">
-      <div class="space-y-4">
-        <div>
-          <label
-            for="upload_cert_name"
-            class="block text-sm font-medium text-gray-700 dark:text-gray-300"
-          >
-            Name
-          </label>
-          <input
-            type="text"
-            id="upload_cert_name"
-            name="certificate[name]"
-            required
-            class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-          />
-        </div>
-
-        <div>
-          <label
-            for="upload_cert_pem"
-            class="block text-sm font-medium text-gray-700 dark:text-gray-300"
-          >
-            Certificate (PEM format)
-          </label>
-          <textarea
-            id="upload_cert_pem"
-            name="certificate[cert_pem]"
-            rows="6"
-            required
-            placeholder="-----BEGIN CERTIFICATE-----&#10;...&#10;-----END CERTIFICATE-----"
-            class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono text-sm"
-          ></textarea>
-        </div>
-
-        <div>
-          <label
-            for="upload_key_pem"
-            class="block text-sm font-medium text-gray-700 dark:text-gray-300"
-          >
-            Private Key (PEM format, optional)
-          </label>
-          <textarea
-            id="upload_key_pem"
-            name="certificate[key_pem]"
-            rows="6"
-            placeholder="-----BEGIN PRIVATE KEY-----&#10;...&#10;-----END PRIVATE KEY-----"
-            class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono text-sm"
-          ></textarea>
-        </div>
-
-        <div>
-          <label
-            for="upload_cert_description"
-            class="block text-sm font-medium text-gray-700 dark:text-gray-300"
-          >
-            Description (optional)
-          </label>
-          <textarea
-            id="upload_cert_description"
-            name="certificate[description]"
-            rows="2"
-            class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-          ></textarea>
-        </div>
-
-        <div class="flex justify-end space-x-3 pt-4">
-          <button
-            type="button"
-            phx-click="hide_upload_cert_form"
-            phx-target={@myself}
-            class="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600"
-          >
-            Cancel
-          </button>
-          <button
-            type="submit"
-            class="px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-md hover:bg-blue-700"
-          >
-            Upload Certificate
-          </button>
-        </div>
-      </div>
-    </form>
-  </:body>
-</.reactive_modal>
-
-<%!-- Certificate Details Modal --%>
-<.reactive_modal
-  id="cert-details-modal"
-  show={@selected_certificate != nil}
-  title="Certificate Details"
-  on_cancel="close_cert_details"
-  on_cancel_target={@myself}
-  size="xl"
->
-  <:body>
-    <%= if @selected_certificate do %>
-      <div class="space-y-3">
-        <div>
-          <span class="text-sm font-medium text-gray-500 dark:text-gray-400">Name:</span>
-          <span class="ml-2 text-sm text-gray-900 dark:text-white">
-            {@selected_certificate.name}
-          </span>
-        </div>
-
-        <%= if @selected_certificate.description do %>
           <div>
             <span class="text-sm font-medium text-gray-500 dark:text-gray-400">
-              Description:
+              Organization:
             </span>
             <span class="ml-2 text-sm text-gray-900 dark:text-white">
-              {@selected_certificate.description}
+              {@selected_certificate.organization}
             </span>
           </div>
-        <% end %>
 
-        <div>
-          <span class="text-sm font-medium text-gray-500 dark:text-gray-400">Type:</span>
-          <span class="ml-2 text-sm text-gray-900 dark:text-white">
-            {String.capitalize(to_string(@selected_certificate.cert_type))}
-          </span>
+          <div>
+            <span class="text-sm font-medium text-gray-500 dark:text-gray-400">
+              Common Name:
+            </span>
+            <span class="ml-2 text-sm text-gray-900 dark:text-white">
+              {@selected_certificate.common_name}
+            </span>
+          </div>
+
+          <div>
+            <span class="text-sm font-medium text-gray-500 dark:text-gray-400">Valid From:</span>
+            <span class="ml-2 text-sm text-gray-900 dark:text-white">
+              {Calendar.strftime(@selected_certificate.valid_from, "%B %d, %Y")}
+            </span>
+          </div>
+
+          <div>
+            <span class="text-sm font-medium text-gray-500 dark:text-gray-400">Valid Until:</span>
+            <span class="ml-2 text-sm text-gray-900 dark:text-white">
+              {Calendar.strftime(@selected_certificate.valid_until, "%B %d, %Y")}
+            </span>
+          </div>
+
+          <div>
+            <span class="text-sm font-medium text-gray-500 dark:text-gray-400">Status:</span>
+            <span class={[
+              "ml-2 inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium",
+              if(@selected_certificate.active,
+                do: "bg-green-100 text-green-800",
+                else: "bg-gray-100 text-gray-800"
+              )
+            ]}>
+              {if @selected_certificate.active, do: "Active", else: "Inactive"}
+            </span>
+          </div>
         </div>
 
-        <div>
-          <span class="text-sm font-medium text-gray-500 dark:text-gray-400">
-            Organization:
-          </span>
-          <span class="ml-2 text-sm text-gray-900 dark:text-white">
-            {@selected_certificate.organization}
-          </span>
+        <div class="mt-6 flex justify-end">
+          <button
+            phx-click="close_cert_details"
+            phx-target={@myself}
+            class="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600"
+          >
+            Close
+          </button>
         </div>
-
-        <div>
-          <span class="text-sm font-medium text-gray-500 dark:text-gray-400">
-            Common Name:
-          </span>
-          <span class="ml-2 text-sm text-gray-900 dark:text-white">
-            {@selected_certificate.common_name}
-          </span>
-        </div>
-
-        <div>
-          <span class="text-sm font-medium text-gray-500 dark:text-gray-400">Valid From:</span>
-          <span class="ml-2 text-sm text-gray-900 dark:text-white">
-            {Calendar.strftime(@selected_certificate.valid_from, "%B %d, %Y")}
-          </span>
-        </div>
-
-        <div>
-          <span class="text-sm font-medium text-gray-500 dark:text-gray-400">Valid Until:</span>
-          <span class="ml-2 text-sm text-gray-900 dark:text-white">
-            {Calendar.strftime(@selected_certificate.valid_until, "%B %d, %Y")}
-          </span>
-        </div>
-
-        <div>
-          <span class="text-sm font-medium text-gray-500 dark:text-gray-400">Status:</span>
-          <span class={[
-            "ml-2 inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium",
-            if(@selected_certificate.active,
-              do: "bg-green-100 text-green-800",
-              else: "bg-gray-100 text-gray-800"
-            )
-          ]}>
-            {if @selected_certificate.active, do: "Active", else: "Inactive"}
-          </span>
-        </div>
-      </div>
-
-      <div class="mt-6 flex justify-end">
-        <button
-          phx-click="close_cert_details"
-          phx-target={@myself}
-          class="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600"
-        >
-          Close
-        </button>
-      </div>
-    <% end %>
-  </:body>
-</.reactive_modal>
+      <% end %>
+    </:body>
+  </.reactive_modal>
 </div>

@@ -431,7 +431,12 @@
     size="md"
   >
     <:body>
-      <form id="variable-form" phx-submit="save_variable" phx-change="update_variable_form" phx-target={@myself}>
+      <form
+        id="variable-form"
+        phx-submit="save_variable"
+        phx-change="update_variable_form"
+        phx-target={@myself}
+      >
         <div class="space-y-4">
           <%= if @variable_form_error do %>
             <div class="rounded-md bg-red-50 dark:bg-red-900/20 p-3">
