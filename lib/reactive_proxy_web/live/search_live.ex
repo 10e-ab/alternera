@@ -17,6 +17,9 @@ defmodule ReactiveProxyWeb.SearchLive do
   # Page size for pagination and stream limits
   @page_size 20
 
+  # Memory check interval (5 seconds)
+  @memory_check_interval 5_000
+
   @impl true
   def mount(params, _session, socket) do
     current_user = socket.assigns.current_user
@@ -31,6 +34,11 @@ defmodule ReactiveProxyWeb.SearchLive do
     query_structure = initialize_query_structure(params)
     saved_searches = load_saved_searches(tenant_id, current_user.id)
     current_uri = build_uri_with_all_params("/search", params, initial_filters)
+
+    # Start memory monitoring
+    if connected?(socket) do
+      Process.send_after(self(), :update_memory, @memory_check_interval)
+    end
 
     # Initialize socket with all assigns
     socket =
@@ -50,6 +58,7 @@ defmodule ReactiveProxyWeb.SearchLive do
       |> assign(:query_structure, query_structure)
       |> assign(:saved_searches, saved_searches)
       |> assign(:current_saved_search, nil)
+      |> assign(:memory_usage, format_memory(get_memory()))
       |> assign_search_state(initial_filters, params, active_count)
       |> assign_pagination_state()
       |> assign_timeline_state(params)
@@ -2685,4 +2694,20 @@ defmodule ReactiveProxyWeb.SearchLive do
     |> assign(:sort_field, :requested_at)
     |> assign(:sort_direction, :desc)
   end
+
+  # Memory monitoring
+  @impl true
+  def handle_info(:update_memory, socket) do
+    Process.send_after(self(), :update_memory, @memory_check_interval)
+    {:noreply, assign(socket, :memory_usage, format_memory(get_memory()))}
+  end
+
+  defp get_memory do
+    {:memory, memory} = Process.info(self(), :memory)
+    memory
+  end
+
+  defp format_memory(bytes) when bytes < 1024, do: "#{bytes} B"
+  defp format_memory(bytes) when bytes < 1_048_576, do: "#{Float.round(bytes / 1024, 1)} KB"
+  defp format_memory(bytes), do: "#{Float.round(bytes / 1_048_576, 2)} MB"
 end

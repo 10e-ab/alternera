@@ -3,7 +3,7 @@
   <.statistics_panel
     id="recorded_stats"
     title="System Statistics"
-    subtitle="Monitor queue, rate, memory, and protection status"
+    subtitle="Monitor queue, rate, and protection status"
     collapsed={@stats_collapsed}
     class="mb-6"
   >
@@ -34,18 +34,6 @@
       <.reactive_stat_card label="Rate" unit="msg/sec">
         {Float.round(@message_rate, 1)}
       </.reactive_stat_card>
-    </:stat>
-    <:stat>
-      <.reactive_stat_card
-        label="Memory"
-        value={@memory_usage}
-        unit="used"
-        color={
-          if String.contains?(@memory_usage, "MB") && parse_memory_mb(@memory_usage) > 50.0,
-            do: "amber",
-            else: "default"
-        }
-      />
     </:stat>
     <:stat>
       <.reactive_stat_card

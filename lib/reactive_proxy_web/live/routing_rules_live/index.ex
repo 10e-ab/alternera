@@ -6,6 +6,9 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
 
   @page_size 20
 
+  # Memory check interval (5 seconds)
+  @memory_check_interval 5_000
+
   on_mount {ReactiveProxyWeb.LiveUserAuth, :live_user_required}
 
   alias Ecto.Adapters.SQL.Sandbox
@@ -20,9 +23,14 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
     current_user = socket.assigns[:current_user]
     tenant_id = get_tenant_id(session, current_user)
 
-    if connected?(socket) && tenant_id do
-      # Subscribe to routing rule updates
-      Phoenix.PubSub.subscribe(ReactiveProxy.PubSub, "routing_rules:#{tenant_id}")
+    if connected?(socket) do
+      # Start memory check timer
+      Process.send_after(self(), :update_memory, @memory_check_interval)
+
+      if tenant_id do
+        # Subscribe to routing rule updates
+        Phoenix.PubSub.subscribe(ReactiveProxy.PubSub, "routing_rules:#{tenant_id}")
+      end
     end
 
     # Build current_uri from params to preserve query params from other pages
@@ -38,6 +46,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
 
     socket =
       socket
+      |> assign(:memory_usage, format_memory(get_memory()))
       |> assign(:tenant_id, tenant_id)
       |> assign(:page_title, "Routing Rules")
       |> assign(:current_scope, current_user)
@@ -1704,4 +1713,20 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
         value not in [nil, "", "all", []]
     end)
   end
+
+  # Memory monitoring
+  @impl true
+  def handle_info(:update_memory, socket) do
+    Process.send_after(self(), :update_memory, @memory_check_interval)
+    {:noreply, assign(socket, :memory_usage, format_memory(get_memory()))}
+  end
+
+  defp get_memory do
+    {:memory, memory} = Process.info(self(), :memory)
+    memory
+  end
+
+  defp format_memory(bytes) when bytes < 1024, do: "#{bytes} B"
+  defp format_memory(bytes) when bytes < 1_048_576, do: "#{Float.round(bytes / 1024, 1)} KB"
+  defp format_memory(bytes), do: "#{Float.round(bytes / 1_048_576, 2)} MB"
 end

@@ -249,19 +249,16 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
           :ok
         end
 
-        # CRITICAL: Ash.create doesn't return lazy fields by default!
-        # We need to manually set the body fields from attrs so broadcast can display them
-        exchange_with_bodies =
+        # NOTE: Do NOT include body fields in broadcast - they cause memory bloat.
+        # Body content is fetched on-demand when rows are expanded in the UI.
+        # Only include test fields needed for table display.
+        exchange_for_broadcast =
           exchange
-          |> Map.put(:request_binary_body, Map.get(attrs, :request_binary_body))
-          |> Map.put(:response_binary_body, Map.get(attrs, :response_binary_body))
-          |> Map.put(:request_text_body, Map.get(attrs, :request_text_body))
-          |> Map.put(:response_text_body, Map.get(attrs, :response_text_body))
           |> Map.put(:test_executed, Map.get(attrs, :test_executed, false))
           |> Map.put(:executed_test_id, Map.get(attrs, :executed_test_id))
 
-        # Broadcast the complete exchange with body fields populated
-        broadcast_complete_exchange(exchange_with_bodies, prepared_request.temp_request_id)
+        # Broadcast the exchange without body fields (fetched on-demand when expanded)
+        broadcast_complete_exchange(exchange_for_broadcast, prepared_request.temp_request_id)
 
       {:error, reason} ->
         Logger.error("Failed to record HTTP exchange: #{inspect(reason)}")
@@ -347,19 +344,16 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
           :ok
         end
 
-        # CRITICAL: Ash.create doesn't return lazy fields by default!
-        # We need to manually set the body fields from attrs so broadcast can display them
-        exchange_with_bodies =
+        # NOTE: Do NOT include body fields in broadcast - they cause memory bloat.
+        # Body content is fetched on-demand when rows are expanded in the UI.
+        # Only include test fields needed for table display.
+        exchange_for_broadcast =
           exchange
-          |> Map.put(:request_binary_body, Map.get(attrs, :request_binary_body))
-          |> Map.put(:response_binary_body, Map.get(attrs, :response_binary_body))
-          |> Map.put(:request_text_body, Map.get(attrs, :request_text_body))
-          |> Map.put(:response_text_body, Map.get(attrs, :response_text_body))
           |> Map.put(:test_executed, Map.get(attrs, :test_executed, false))
           |> Map.put(:executed_test_id, Map.get(attrs, :executed_test_id))
 
-        # Broadcast the failed exchange with body fields populated
-        broadcast_complete_exchange(exchange_with_bodies, prepared_request.temp_request_id)
+        # Broadcast the failed exchange without body fields (fetched on-demand when expanded)
+        broadcast_complete_exchange(exchange_for_broadcast, prepared_request.temp_request_id)
 
       {:error, reason} ->
         Logger.error("Failed to record failed HTTP exchange: #{inspect(reason)}")

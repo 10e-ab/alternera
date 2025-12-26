@@ -40,9 +40,16 @@ defmodule ReactiveProxyWeb.Layouts do
     default: nil,
     doc: "the current request URI for preserving query params in navigation"
 
+  attr :navbar_memory, :string,
+    default: nil,
+    doc: "optional memory usage to display in navbar (e.g. '2.7 MB')"
+
   slot :inner_block, required: true
 
   def app(assigns) do
+    # Check if navbar memory display is enabled in config
+    show_navbar_memory = Application.get_env(:reactive_proxy, :show_navbar_memory, false)
+    assigns = assign(assigns, :show_navbar_memory, show_navbar_memory)
     # Extract query params from current_uri and preserve them across navigation
     # Each page is responsible for maintaining its own current_uri with all relevant params
     # including params from other pages (like tests_tab when on /monitor)
@@ -77,13 +84,21 @@ defmodule ReactiveProxyWeb.Layouts do
 
     ~H"""
     <header class="navbar px-4 sm:px-6 lg:px-8 bg-white dark:bg-gray-800 border-b border-gray-200 dark:border-gray-700">
-      <div class="flex-shrink-0">
+      <div class="flex-shrink-0 flex items-center gap-3">
         <.link navigate="/" class="flex items-center gap-2">
           <.icon name="hero-signal" class="w-8 h-8 text-blue-600" />
           <span class="hidden min-[600px]:inline text-lg font-bold text-gray-900 dark:text-white">
             Reactive Proxy
           </span>
         </.link>
+        <span
+          :if={@show_navbar_memory && @navbar_memory}
+          class="hidden sm:inline-flex items-center px-2 py-0.5 rounded text-xs font-mono bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-400"
+          title="LiveView process memory"
+        >
+          <.icon name="hero-cpu-chip" class="w-3 h-3 mr-1" />
+          {@navbar_memory}
+        </span>
       </div>
       
     <!-- Navigation -->

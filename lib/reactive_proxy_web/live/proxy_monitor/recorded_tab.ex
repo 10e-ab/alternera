@@ -224,6 +224,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
       socket
       |> assign(:recorded_time_range, time_range)
       |> assign(:recorded_page, 1)
+      |> assign(:expanded_rows, MapSet.new())
       |> load_recorded_data()
 
     notify_parent({:url_params_changed, %{"time_range" => time_range_str}})
@@ -244,6 +245,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
     socket =
       socket
       |> assign(:recorded_page, page)
+      |> assign(:expanded_rows, MapSet.new())
       |> load_recorded_data()
       # Reset counter when navigating to page 1
       |> then(fn socket ->
@@ -752,26 +754,28 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
   defp resolve_request(_, _socket), do: nil
 
   defp build_pending_exchange(request) do
+    # Only include fields needed for table display - headers/bodies are fetched on-demand
     %{
       id: request.id,
       method: request.method,
       url: request.url,
       requested_at: request.requested_at,
-      client_ip: request.client_ip,
       status_code: nil,
       rules_applied: Map.get(request, :rules_applied, false),
       applied_rule_ids: Map.get(request, :applied_rule_ids, []),
-      request_headers: Map.get(request, :request_headers),
-      query_params: Map.get(request, :query_params),
-      tenant_id: Map.get(request, :tenant_id),
+      client_protocol: Map.get(request, :client_protocol, "HTTP/1.1"),
       expanded: false
     }
   end
 
   defp process_new_exchange(socket, temp_request_id, exchange) do
+    # Convert Ash struct to minimal map to reduce memory usage
+    # Don't include proxy_user_name - it's only needed for expanded rows
     updated_exchange =
       exchange
+      |> Map.take(exchange_base_fields())
       |> Map.put(:row_id, temp_request_id)
+      |> Map.put(:expanded, false)
 
     handle_exchange_update(socket, updated_exchange)
   end
@@ -788,10 +792,10 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
         if row_id = Map.get(exchange, :row_id) do
           socket
           |> stream_delete(:http_exchanges, %{id: row_id})
-          |> stream_insert(:http_exchanges, exchange, at: 0, limit: 100)
+          |> stream_insert(:http_exchanges, exchange, at: 0, limit: @page_size)
         else
           # New pending request - insert at top
-          stream_insert(socket, :http_exchanges, exchange, at: 0, limit: 100)
+          stream_insert(socket, :http_exchanges, exchange, at: 0, limit: @page_size)
         end
       else
         # Exchange doesn't pass filters - if it's an update, remove the pending row
@@ -960,6 +964,12 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
       "[Recorded Tab] Loaded #{displayed_count} of #{total_count} exchanges (page #{page})"
     )
 
+    # TODO: Investigate why explicit GC is needed here. Without it, memory accumulates
+    # on each time range change. The other optimizations (Map.take, no proxy_user loading,
+    # clearing expanded_rows) should have been sufficient. Possibly a LiveView stream
+    # issue or Ash struct references being held somewhere.
+    # :erlang.garbage_collect()
+
     socket
     |> assign(:recorded_total_count, total_count)
     |> assign(:displayed_count, displayed_count)
@@ -1078,14 +1088,15 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
     page = Keyword.get(opts, :page, 1)
     per_page = Keyword.get(opts, :per_page, 20)
     offset = (page - 1) * per_page
-    fields = get_exchange_fields(filters)
 
+    # NOTE: Always select only base fields for display - body fields are fetched on-demand
+    # when rows are expanded. Filters can still query body fields without selecting them.
     HttpExchange
     |> apply_date_range_filter(from_date, to_date)
     |> Ash.Query.sort(requested_at: :desc)
     |> Ash.Query.offset(offset)
     |> Ash.Query.limit(per_page)
-    |> Ash.Query.select(fields)
+    |> Ash.Query.select(exchange_base_fields())
     |> apply_exchange_filters(filters)
     |> apply_tenant_context(current_user)
     |> execute_exchange_query(current_user)
@@ -1096,27 +1107,18 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
     per_page = Keyword.get(opts, :per_page, 20)
     offset = (page - 1) * per_page
     cutoff_time = DateTime.add(DateTime.utc_now(), -time_range_minutes, :minute)
-    fields = get_exchange_fields(filters)
 
+    # NOTE: Always select only base fields for display - body fields are fetched on-demand
+    # when rows are expanded. Filters can still query body fields without selecting them.
     HttpExchange
     |> Ash.Query.filter(requested_at >= ^cutoff_time)
     |> Ash.Query.sort(requested_at: :desc)
     |> Ash.Query.offset(offset)
     |> Ash.Query.limit(per_page)
-    |> Ash.Query.select(fields)
+    |> Ash.Query.select(exchange_base_fields())
     |> apply_exchange_filters(filters)
     |> apply_tenant_context(current_user)
     |> execute_exchange_query(current_user)
-  end
-
-  defp get_exchange_fields(filters) do
-    base_fields = exchange_base_fields()
-
-    if needs_extra_fields_for_filters?(filters) do
-      base_fields ++ exchange_extra_fields()
-    else
-      base_fields
-    end
   end
 
   defp exchange_base_fields do
@@ -1153,26 +1155,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
       :http2_stream_id,
       :http2_multiplexed
     ]
-  end
-
-  defp exchange_extra_fields do
-    [
-      :request_headers,
-      :query_params,
-      :user_agent,
-      :client_ip,
-      :request_text_body,
-      :request_binary_body,
-      :response_headers,
-      :response_text_body,
-      :response_binary_body
-    ]
-  end
-
-  defp needs_extra_fields_for_filters?(filters) do
-    (filters["query_params"] || "") != "" or
-      (filters["headers"] || "") != "" or
-      (filters["body"] || "") != ""
   end
 
   defp apply_date_range_filter(query, from_date, to_date) do
@@ -1393,50 +1375,20 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
 
     case Ash.read(query, actor: actor, authorize?: current_user != nil) do
       {:ok, exchanges} ->
-        load_proxy_users_and_build(exchanges, actor, current_user)
+        # Convert Ash structs to minimal maps immediately to reduce memory usage.
+        # Don't load proxy_user here - it's only needed for expanded rows and
+        # will be loaded on-demand in maybe_fetch_row_details.
+        Enum.map(exchanges, fn exchange ->
+          exchange
+          |> Map.take(exchange_base_fields())
+          |> Map.put(:expanded, false)
+        end)
 
       {:error, reason} ->
         Logger.error("Failed to load HTTP exchanges: #{inspect(reason)}")
         []
     end
   end
-
-  defp load_proxy_users_and_build(exchanges, actor, current_user) do
-    tenant = current_user && current_user.current_tenant_id
-
-    case Ash.load(exchanges, [:proxy_user],
-           actor: actor,
-           authorize?: current_user != nil,
-           tenant: tenant
-         ) do
-      {:ok, loaded_exchanges} ->
-        build_exchanges_from_table(loaded_exchanges)
-
-      _ ->
-        build_exchanges_from_table(exchanges)
-    end
-  end
-
-  defp build_exchanges_from_table(exchanges) do
-    Enum.map(exchanges, fn exchange ->
-      exchange
-      |> Map.put(:expanded, false)
-      |> Map.put(:proxy_user_name, get_proxy_user_name(exchange))
-    end)
-  end
-
-  defp get_proxy_user_name(%{proxy_user: %{name: name}}) when not is_nil(name), do: name
-  defp get_proxy_user_name(_), do: nil
-
-  # Helper for template - parses memory string to float
-  def parse_memory_mb(memory_str) when is_binary(memory_str) do
-    case Float.parse(String.replace(memory_str, ~r/[^\d.]/, "")) do
-      {value, _} -> value
-      :error -> 0.0
-    end
-  end
-
-  def parse_memory_mb(_), do: 0.0
 
   # Helper functions for download functionality
 
@@ -2004,4 +1956,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
         socket
     end
   end
+
+  # Extract proxy user name from loaded association (only used for expanded rows)
+  defp get_proxy_user_name(%{proxy_user: %{name: name}}) when not is_nil(name), do: name
+  defp get_proxy_user_name(_), do: nil
 end

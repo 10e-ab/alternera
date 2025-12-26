@@ -26,6 +26,9 @@ defmodule ReactiveProxyWeb.TestsLive do
 
   on_mount {ReactiveProxyWeb.LiveUserAuth, :live_user_required}
 
+  # Memory check interval (5 seconds)
+  @memory_check_interval 5_000
+
   @impl true
   def mount(_params, _session, socket) do
     Logger.info("[Tests] Mounting TestsLive")
@@ -37,6 +40,7 @@ defmodule ReactiveProxyWeb.TestsLive do
     # Subscribe to staleness check results if connected
     if connected?(socket) do
       Phoenix.PubSub.subscribe(ReactiveProxy.PubSub, "tenant:#{tenant_id}:tests")
+      Process.send_after(self(), :update_memory, @memory_check_interval)
     end
 
     # Initialize filters
@@ -50,6 +54,7 @@ defmodule ReactiveProxyWeb.TestsLive do
       socket
       |> assign(:page_title, "Test Management")
       |> assign(:current_scope, current_user)
+      |> assign(:memory_usage, format_memory(get_memory()))
       |> assign(:current_user, current_user)
       |> assign(:tenant_id, tenant_id)
       |> assign(:total_count, 0)
@@ -2097,4 +2102,20 @@ defmodule ReactiveProxyWeb.TestsLive do
   defp parse_sort_direction("asc"), do: :asc
   defp parse_sort_direction("desc"), do: :desc
   defp parse_sort_direction(_), do: :asc
+
+  # Memory monitoring
+  @impl true
+  def handle_info(:update_memory, socket) do
+    Process.send_after(self(), :update_memory, @memory_check_interval)
+    {:noreply, assign(socket, :memory_usage, format_memory(get_memory()))}
+  end
+
+  defp get_memory do
+    {:memory, memory} = Process.info(self(), :memory)
+    memory
+  end
+
+  defp format_memory(bytes) when bytes < 1024, do: "#{bytes} B"
+  defp format_memory(bytes) when bytes < 1_048_576, do: "#{Float.round(bytes / 1024, 1)} KB"
+  defp format_memory(bytes), do: "#{Float.round(bytes / 1_048_576, 2)} MB"
 end

@@ -12,13 +12,21 @@ defmodule ReactiveProxyWeb.AdminLive do
 
   on_mount {ReactiveProxyWeb.LiveUserAuth, :live_user_required}
 
+  # Memory check interval (5 seconds)
+  @memory_check_interval 5_000
+
   @impl true
   def mount(_params, _session, socket) do
     current_user = socket.assigns.current_user
 
     if current_user.is_super_admin do
+      if connected?(socket) do
+        Process.send_after(self(), :update_memory, @memory_check_interval)
+      end
+
       socket =
         socket
+        |> assign(:memory_usage, format_memory(get_memory()))
         |> assign(:page_title, "Admin")
         |> assign(:active_tab, "users")
         |> assign(:current_scope, :admin)
@@ -281,4 +289,20 @@ defmodule ReactiveProxyWeb.AdminLive do
   defp parse_sort_direction("asc"), do: :asc
   defp parse_sort_direction("desc"), do: :desc
   defp parse_sort_direction(_), do: :desc
+
+  # Memory monitoring
+  @impl true
+  def handle_info(:update_memory, socket) do
+    Process.send_after(self(), :update_memory, @memory_check_interval)
+    {:noreply, assign(socket, :memory_usage, format_memory(get_memory()))}
+  end
+
+  defp get_memory do
+    {:memory, memory} = Process.info(self(), :memory)
+    memory
+  end
+
+  defp format_memory(bytes) when bytes < 1024, do: "#{bytes} B"
+  defp format_memory(bytes) when bytes < 1_048_576, do: "#{Float.round(bytes / 1024, 1)} KB"
+  defp format_memory(bytes), do: "#{Float.round(bytes / 1_048_576, 2)} MB"
 end

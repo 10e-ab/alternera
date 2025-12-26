@@ -16,6 +16,9 @@ defmodule ReactiveProxyWeb.SettingsLive do
 
   on_mount {ReactiveProxyWeb.LiveUserAuth, :live_user_required}
 
+  # Memory check interval (5 seconds)
+  @memory_check_interval 5_000
+
   @impl true
   def mount(params, _session, socket) do
     current_user = socket.assigns[:current_user]
@@ -41,8 +44,13 @@ defmodule ReactiveProxyWeb.SettingsLive do
       %{id: "certificates", label: "SSL Certificates"}
     ]
 
+    if connected?(socket) do
+      Process.send_after(self(), :update_memory, @memory_check_interval)
+    end
+
     socket =
       socket
+      |> assign(:memory_usage, format_memory(get_memory()))
       |> assign(:page_title, "Settings")
       |> assign(:current_scope, current_user)
       |> assign(:current_user, current_user)
@@ -173,4 +181,20 @@ defmodule ReactiveProxyWeb.SettingsLive do
       "/settings"
     end
   end
+
+  # Memory monitoring
+  @impl true
+  def handle_info(:update_memory, socket) do
+    Process.send_after(self(), :update_memory, @memory_check_interval)
+    {:noreply, assign(socket, :memory_usage, format_memory(get_memory()))}
+  end
+
+  defp get_memory do
+    {:memory, memory} = Process.info(self(), :memory)
+    memory
+  end
+
+  defp format_memory(bytes) when bytes < 1024, do: "#{bytes} B"
+  defp format_memory(bytes) when bytes < 1_048_576, do: "#{Float.round(bytes / 1024, 1)} KB"
+  defp format_memory(bytes), do: "#{Float.round(bytes / 1_048_576, 2)} MB"
 end

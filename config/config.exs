@@ -81,6 +81,8 @@ config :reactive_proxy,
     ReactiveProxy.Monitoring,
     ReactiveProxy.Testing
   ],
+  # Show LiveView process memory in the navbar (useful for debugging)
+  show_navbar_memory: true,
   # Hosts that should be passed through without SSL interception or recording
   ignored_hosts: [],
   # Storage paths - can be overridden in runtime.exs or environment variables

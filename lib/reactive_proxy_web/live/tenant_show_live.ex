@@ -37,6 +37,9 @@ defmodule ReactiveProxyWeb.TenantShowLive do
 
   on_mount {ReactiveProxyWeb.LiveUserAuth, :live_user_required}
 
+  # Memory check interval (5 seconds)
+  @memory_check_interval 5_000
+
   @impl true
   def mount(%{"id" => tenant_id} = params, _session, socket) do
     current_user = socket.assigns.current_user
@@ -74,8 +77,13 @@ defmodule ReactiveProxyWeb.TenantShowLive do
     {show_extract_form, extract_form_data} = extract_mount_cert_form_state(params)
     active_tab = params["tenants_tab"] || "settings"
 
+    if connected?(socket) do
+      Process.send_after(self(), :update_memory, @memory_check_interval)
+    end
+
     socket =
       socket
+      |> assign(:memory_usage, format_memory(get_memory()))
       |> assign_base_tenant_state(tenant, current_user, is_super_admin, current_uri, active_tab)
       |> assign_modal_states()
       |> assign_cert_form_states(show_extract_form, extract_form_data)
@@ -810,4 +818,20 @@ defmodule ReactiveProxyWeb.TenantShowLive do
       {:error, _} -> []
     end
   end
+
+  # Memory monitoring
+  @impl true
+  def handle_info(:update_memory, socket) do
+    Process.send_after(self(), :update_memory, @memory_check_interval)
+    {:noreply, assign(socket, :memory_usage, format_memory(get_memory()))}
+  end
+
+  defp get_memory do
+    {:memory, memory} = Process.info(self(), :memory)
+    memory
+  end
+
+  defp format_memory(bytes) when bytes < 1024, do: "#{bytes} B"
+  defp format_memory(bytes) when bytes < 1_048_576, do: "#{Float.round(bytes / 1024, 1)} KB"
+  defp format_memory(bytes), do: "#{Float.round(bytes / 1_048_576, 2)} MB"
 end

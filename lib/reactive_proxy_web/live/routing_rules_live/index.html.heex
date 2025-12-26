@@ -4,6 +4,7 @@
     current_scope={@current_scope}
     current_user={assigns[:current_user]}
     current_uri={@current_uri}
+    navbar_memory={@memory_usage}
   >
     <div :if={@tenant_id == nil} class="text-center py-12">
       <.icon name="hero-exclamation-triangle" class="mx-auto h-12 w-12 text-yellow-400" />
