@@ -21,13 +21,12 @@
 ### User Management & Admin
 - [ ] Not sure that the resend invite link is working
 - [ ] When a user receives an invite email and clicks the link it should take them to a page where they can set their password and login
-- [ ] Show the username/email and its role in the top right corner when logged in
 - [ ] Support download of all certificates for a tenant. So that a user can import specific certificates into their browser or system
 
 
 ## Proxy/Backend
 - [x] Remove Req dependency - Note: Req is still used in probe_executor.ex and Req structs (Response, TransportError, HTTPError) are used as interchange formats. Consider creating custom structs if full removal is needed.
-- [ ] Match Rules/Mocks on client ip address
+- [x] Match Rules/Mocks on client ip address
 
 
 ### Performance & Scalability

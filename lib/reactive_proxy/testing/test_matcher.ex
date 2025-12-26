@@ -189,6 +189,14 @@ defmodule ReactiveProxy.Testing.TestMatcher do
     }
   end
 
+  defp dispatch_extract_details("client_ip", condition, request) do
+    %{
+      type: "client_ip",
+      expected: Map.get(condition, "pattern") || Map.get(condition, "value"),
+      actual: request[:client_ip]
+    }
+  end
+
   defp dispatch_extract_details(_, _condition, _request) do
     %{type: "unknown", expected: nil, actual: nil}
   end
@@ -592,6 +600,18 @@ defmodule ReactiveProxy.Testing.TestMatcher do
     _ -> :no_match
   end
 
+  defp evaluate_condition(%{"type" => "client_ip"} = condition, request) do
+    pattern = Map.get(condition, "pattern") || Map.get(condition, "value", "")
+    operator = Map.get(condition, "operator", "equals")
+    request_ip = request[:client_ip] || ""
+
+    if match_ip_pattern?(request_ip, pattern, operator) do
+      {:match, %{client_ip: %{pattern: pattern, actual: request_ip, operator: operator}}}
+    else
+      :no_match
+    end
+  end
+
   defp evaluate_condition(
          %{"type" => "boolean", "field" => field, "value" => expected_value},
          request
@@ -825,6 +845,40 @@ defmodule ReactiveProxy.Testing.TestMatcher do
 
     # Use cached regex compilation
     RegexCache.match_case_insensitive?(regex_pattern, value)
+  end
+
+  # Helper function for IP address pattern matching
+  defp match_ip_pattern?(ip, pattern, operator) do
+    case operator do
+      "equals" ->
+        ip == pattern
+
+      "starts_with" ->
+        String.starts_with?(ip, pattern)
+
+      "contains" ->
+        String.contains?(ip, pattern)
+
+      "regex" ->
+        case compile_regex(pattern) do
+          {:ok, regex} -> Regex.match?(regex, ip)
+          {:error, _} -> false
+        end
+
+      "wildcard" ->
+        match_wildcard?(ip, pattern)
+
+      "in_list" ->
+        # Pattern is a comma-separated list of IPs
+        pattern
+        |> String.split(",")
+        |> Enum.map(&String.trim/1)
+        |> Enum.member?(ip)
+
+      _ ->
+        # Default to equals
+        ip == pattern
+    end
   end
 
   defp compile_regex(pattern) do

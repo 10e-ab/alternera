@@ -35,7 +35,8 @@ defmodule ReactiveProxy.RoutingRules.Condition do
       "port",
       "user_agent",
       "content_type",
-      "request_size"
+      "request_size",
+      "client_ip"
     ]
   end
 

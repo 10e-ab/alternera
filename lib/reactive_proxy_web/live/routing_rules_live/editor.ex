@@ -103,6 +103,9 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
         "port" ->
           %{"type" => "port", "value" => ""}
 
+        "client_ip" ->
+          %{"type" => "client_ip", "pattern" => "", "operator" => "equals"}
+
         _ ->
           %{"type" => condition_type, "value" => ""}
       end
@@ -657,7 +660,8 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
       {"Headers", "headers"},
       {"Query Parameters", "query"},
       {"Port", "port"},
-      {"Protocol", "protocol"}
+      {"Protocol", "protocol"},
+      {"Client IP", "client_ip"}
     ]
   end
 
@@ -786,6 +790,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                   <option value="headers">Headers</option>
                   <option value="query">Query Parameters</option>
                   <option value="port">Port</option>
+                  <option value="client_ip">Client IP</option>
                 </select>
               </div>
 
@@ -809,6 +814,8 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                           Query Parameters
                         <% "port" -> %>
                           Port
+                        <% "client_ip" -> %>
+                          Client IP
                         <% _ -> %>
                           {condition["type"] || "Condition"}
                       <% end %>
@@ -939,6 +946,56 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                         placeholder="e.g., 8080, 443"
                         class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                       />
+                    <% "client_ip" -> %>
+                      <div class="space-y-2">
+                        <div class="grid grid-cols-2 gap-2">
+                          <select
+                            phx-change="update_condition"
+                            phx-value-key={key}
+                            phx-value-field="operator"
+                            phx-target={@myself}
+                            class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                          >
+                            <option
+                              value="equals"
+                              selected={Map.get(condition, "operator") == "equals"}
+                            >
+                              Equals
+                            </option>
+                            <option
+                              value="starts_with"
+                              selected={Map.get(condition, "operator") == "starts_with"}
+                            >
+                              Starts with
+                            </option>
+                            <option
+                              value="contains"
+                              selected={Map.get(condition, "operator") == "contains"}
+                            >
+                              Contains
+                            </option>
+                            <option value="regex" selected={Map.get(condition, "operator") == "regex"}>
+                              Regex
+                            </option>
+                            <option
+                              value="in_list"
+                              selected={Map.get(condition, "operator") == "in_list"}
+                            >
+                              In List
+                            </option>
+                          </select>
+                          <input
+                            type="text"
+                            phx-blur="update_condition"
+                            phx-value-key={key}
+                            phx-value-field="pattern"
+                            phx-target={@myself}
+                            value={Map.get(condition, "pattern", "")}
+                            placeholder="e.g., 192.168.1.100"
+                            class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                          />
+                        </div>
+                      </div>
                     <% _ -> %>
                       <input
                         type="text"

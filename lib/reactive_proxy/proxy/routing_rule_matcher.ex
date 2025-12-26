@@ -258,6 +258,14 @@ defmodule ReactiveProxy.Proxy.RoutingRuleMatcher do
     _ -> false
   end
 
+  defp evaluate_condition_object(%{"type" => "client_ip"} = condition, request) do
+    pattern = Map.get(condition, "pattern") || Map.get(condition, "value", "")
+    operator = Map.get(condition, "operator", "equals")
+    request_ip = request[:client_ip] || ""
+
+    evaluate_ip_comparison(operator, request_ip, pattern)
+  end
+
   defp evaluate_condition_object(
          %{"type" => "boolean", "field" => field, "value" => expected_value},
          request
@@ -307,6 +315,36 @@ defmodule ReactiveProxy.Proxy.RoutingRuleMatcher do
     normalized_request = String.trim_leading(request_path, "/")
     normalized_pattern = String.trim_leading(pattern, "/")
     request_path == pattern || normalized_request == normalized_pattern
+  end
+
+  # Helper functions for IP address comparison
+  defp evaluate_ip_comparison("equals", request_ip, pattern) do
+    request_ip == pattern
+  end
+
+  defp evaluate_ip_comparison("starts_with", request_ip, pattern) do
+    String.starts_with?(request_ip, pattern)
+  end
+
+  defp evaluate_ip_comparison("contains", request_ip, pattern) do
+    String.contains?(request_ip, pattern)
+  end
+
+  defp evaluate_ip_comparison("regex", request_ip, pattern) do
+    RegexCache.match?(pattern, request_ip)
+  end
+
+  defp evaluate_ip_comparison("in_list", request_ip, pattern) do
+    # Pattern is a comma-separated list of IPs
+    pattern
+    |> String.split(",")
+    |> Enum.map(&String.trim/1)
+    |> Enum.member?(request_ip)
+  end
+
+  defp evaluate_ip_comparison(_other, request_ip, pattern) do
+    # Default to equals
+    request_ip == pattern
   end
 
   # Helper functions for header comparison

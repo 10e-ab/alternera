@@ -108,6 +108,7 @@
               <option value="header">Header</option>
               <option value="query">Query Parameter</option>
               <option value="port">Port</option>
+              <option value="client_ip">Client IP</option>
               <option value="request_body">Request Body</option>
               <option value="request_body_json">Request Body JSON</option>
               <option value="request_body_xml">Request Body XML</option>
@@ -175,6 +176,8 @@
                         Query Parameter
                       <% "port" -> %>
                         Port
+                      <% "client_ip" -> %>
+                        Client IP
                       <% "request_body" -> %>
                         Request Body
                       <% "request_body_json" -> %>
@@ -517,6 +520,58 @@
                     placeholder="e.g., 8080"
                     class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                   />
+                <% "client_ip" -> %>
+                  <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <select
+                      phx-change="update_condition"
+                      phx-value-key={key}
+                      phx-value-field="operator"
+                      phx-target={@myself}
+                      class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                    >
+                      <option value="equals" selected={Map.get(condition, "operator") == "equals"}>
+                        equals
+                      </option>
+                      <option
+                        value="starts_with"
+                        selected={Map.get(condition, "operator") == "starts_with"}
+                      >
+                        starts with
+                      </option>
+                      <option
+                        value="contains"
+                        selected={Map.get(condition, "operator") == "contains"}
+                      >
+                        contains
+                      </option>
+                      <option value="regex" selected={Map.get(condition, "operator") == "regex"}>
+                        matches regex
+                      </option>
+                      <option
+                        value="wildcard"
+                        selected={Map.get(condition, "operator") == "wildcard"}
+                      >
+                        wildcard
+                      </option>
+                      <option
+                        value="in_list"
+                        selected={Map.get(condition, "operator") == "in_list"}
+                      >
+                        in list
+                      </option>
+                    </select>
+                    <input
+                      type="text"
+                      value={Map.get(condition, "pattern", "")}
+                      phx-keyup="update_condition"
+                      phx-debounce="300"
+                      phx-value-key={key}
+                      phx-value-field="pattern"
+                      phx-target={@myself}
+                      placeholder="e.g., 192.168.1.100 or 192.168.*"
+                      class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                    />
+                  </div>
                 <% "request_body" -> %>
                   <div class="space-y-2">
                     <select

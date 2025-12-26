@@ -139,7 +139,8 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       port: Map.get(exchange_data, :port),
       headers: Map.get(exchange_data, :request_headers, %{}),
       query_params: Map.get(exchange_data, :query_params, %{}),
-      body: Map.get(exchange_data, :request_body, "")
+      body: Map.get(exchange_data, :request_body, ""),
+      client_ip: Map.get(exchange_data, :client_ip, "")
     }
 
     # Use TestMatcher to evaluate with details
@@ -318,6 +319,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       host: host,
       scheme: scheme,
       port: port,
+      client_ip: Map.get(exchange, :client_ip) || "",
       response_time_ms: Map.get(exchange, :response_time_ms),
       request_headers: request_headers,
       response_headers: response_headers,
@@ -370,6 +372,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       host: "",
       scheme: "https",
       port: nil,
+      client_ip: "",
       response_time_ms: nil,
       request_headers: request_headers,
       response_headers: response_headers,
@@ -390,6 +393,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       host: "",
       scheme: "https",
       port: nil,
+      client_ip: "",
       response_time_ms: nil,
       request_headers: %{},
       response_headers: %{},
@@ -1499,19 +1503,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     updated_test = Map.put(test, :created_from_request_id, nil)
 
     # Clear exchange data
-    exchange_data = %{
-      request_body: "",
-      response_body: "",
-      status_code: nil,
-      method: nil,
-      response_time_ms: nil,
-      request_headers: %{},
-      response_headers: %{},
-      query_params: %{},
-      request_header_names: [],
-      response_header_names: [],
-      query_param_names: []
-    }
+    exchange_data = empty_exchange_data()
 
     Logger.info("[TestEditor] Cleared exchange link")
 
@@ -2287,6 +2279,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     host = get_host_from_test(test)
     path = get_path_from_description(test)
     port = Map.get(exchange_data, :port) || ""
+    client_ip = Map.get(exchange_data, :client_ip) || ""
 
     %{
       url: build_url_from_test(test, host, path),
@@ -2294,7 +2287,8 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       path: path,
       method: get_method_from_test(test),
       protocol: guess_protocol_from_test(test),
-      port: if(is_integer(port), do: Integer.to_string(port), else: port)
+      port: if(is_integer(port), do: Integer.to_string(port), else: port),
+      client_ip: client_ip
     }
   end
 
@@ -2321,6 +2315,9 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
   defp build_condition_for_type("port", defaults, _),
     do: %{"type" => "port", "operator" => "equals", "value" => defaults.port}
+
+  defp build_condition_for_type("client_ip", defaults, _),
+    do: %{"type" => "client_ip", "operator" => "equals", "pattern" => defaults.client_ip}
 
   defp build_condition_for_type("request_body", _, _),
     do: %{"type" => "request_body", "operator" => "contains", "value" => ""}
@@ -2823,6 +2820,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       {"Header", "header"},
       {"Query Parameter", "query"},
       {"Port", "port"},
+      {"Client IP", "client_ip"},
       {"Request Body", "request_body"},
       {"Request Body JSON", "request_body_json"},
       {"Request Body XML", "request_body_xml"}
