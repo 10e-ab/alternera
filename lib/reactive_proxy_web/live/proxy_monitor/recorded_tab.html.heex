@@ -37,6 +37,20 @@
     </:stat>
     <:stat>
       <.reactive_stat_card
+        label="Connections"
+        value={@active_connections}
+        unit="active"
+        color={
+          cond do
+            @active_connections > 1000 -> "red"
+            @active_connections > 100 -> "amber"
+            true -> "default"
+          end
+        }
+      />
+    </:stat>
+    <:stat>
+      <.reactive_stat_card
         label="Protection"
         unit="status"
         color={

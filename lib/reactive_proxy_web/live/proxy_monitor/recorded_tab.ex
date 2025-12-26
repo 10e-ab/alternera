@@ -52,6 +52,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
      |> assign(:message_queue_len, 0)
      |> assign(:message_rate, 0.0)
      |> assign(:memory_usage, "0 KB")
+     |> assign(:active_connections, 0)
      |> assign(:circuit_breaker_open, false)
      |> assign(:rate_limit_stats, default_rate_limit_stats())
      |> stream_configure(:http_exchanges,

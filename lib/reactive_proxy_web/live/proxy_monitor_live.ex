@@ -8,6 +8,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   require Logger
   require Ash.Query
 
+  alias ReactiveProxy.Proxy.HttpProxyServer
   alias ReactiveProxy.Proxy.PassthroughStatsCollector
   alias ReactiveProxy.RateLimiting.RateLimitChecker
   alias ReactiveProxy.RateLimiting.RateLimitManager
@@ -601,6 +602,13 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     # Reset message count for next period measurement
     memory_formatted = format_memory(memory)
 
+    # Get active proxy connections
+    active_connections =
+      case HttpProxyServer.get_status() do
+        %{active_connections: count} -> count
+        _ -> 0
+      end
+
     # Send stats to RecordedTab if it's active
     if socket.assigns.active_tab == "recorded" do
       send_update(ReactiveProxyWeb.ProxyMonitor.RecordedTab,
@@ -611,7 +619,8 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
           memory_usage: memory_formatted,
           dropped_messages: socket.assigns.dropped_messages,
           rate_limit_stats: rate_limit_stats,
-          circuit_breaker_open: socket.assigns.circuit_breaker_open
+          circuit_breaker_open: socket.assigns.circuit_breaker_open,
+          active_connections: active_connections
         }
       )
     end
