@@ -40,28 +40,85 @@ defmodule ReactiveProxyWeb.Tests.ScenariosTab do
 
   @impl true
   def update(assigns, socket) do
+    # Handle expand/collapse forwarded from parent LiveView
     socket =
-      socket
-      |> assign(:tenant_id, assigns.tenant_id)
-      |> assign(:current_user, assigns.current_user)
-      |> assign(:timezone, assigns[:timezone] || "UTC")
-      |> assign(:live_action, assigns[:live_action] || :index)
-      |> assign(:scenario_id, assigns[:scenario_id])
+      cond do
+        Map.has_key?(assigns, :expanded_row_id) && assigns[:action] == :expand ->
+          handle_row_expand(socket, assigns.expanded_row_id)
 
-    socket =
-      if socket.assigns.initialized do
-        socket
-      else
-        socket
-        |> assign(:initialized, true)
-        |> subscribe_to_updates()
-        |> load_scenarios()
+        Map.has_key?(assigns, :collapsed_row_id) && assigns[:action] == :collapse ->
+          handle_row_collapse(socket, assigns.collapsed_row_id)
+
+        true ->
+          # Normal update - copy assigns
+          socket
+          |> assign(:tenant_id, assigns.tenant_id)
+          |> assign(:current_user, assigns.current_user)
+          |> assign(:timezone, assigns[:timezone] || "UTC")
+          |> assign(:live_action, assigns[:live_action] || :index)
+          |> assign(:scenario_id, assigns[:scenario_id])
+          |> then(fn s ->
+            if s.assigns.initialized do
+              s
+            else
+              s
+              |> assign(:initialized, true)
+              |> subscribe_to_updates()
+              |> load_scenarios()
+            end
+          end)
+          |> then(fn s ->
+            # Handle live_action changes (edit/new/index)
+            apply_action(s, s.assigns.live_action, assigns[:scenario_id])
+          end)
       end
 
-    # Handle live_action changes (edit/new/index)
-    socket = apply_action(socket, socket.assigns.live_action, assigns[:scenario_id])
-
     {:ok, socket}
+  end
+
+  # Handle row expand forwarded from parent LiveView via send_update
+  defp handle_row_expand(socket, scenario_id) do
+    scenario_id_str = to_string(scenario_id)
+    Logger.debug("[ScenariosTab] handle_row_expand received for scenario_id=#{scenario_id_str}")
+
+    expanded_rows = socket.assigns.expanded_rows
+    scenario_executions = socket.assigns.scenario_executions
+
+    updated_expanded = MapSet.put(expanded_rows, scenario_id_str)
+    socket = assign(socket, :expanded_rows, updated_expanded)
+
+    # Load executions and tests if not already loaded
+    already_loaded = Map.has_key?(scenario_executions, scenario_id_str)
+
+    Logger.debug(
+      "[ScenariosTab] Already loaded=#{already_loaded}, keys=#{inspect(Map.keys(scenario_executions))}"
+    )
+
+    if already_loaded do
+      socket
+    else
+      # Load scenario first (needed for both executions refresh and tests)
+      case get_scenario_by_id(socket, scenario_id_str) do
+        {:ok, scenario} ->
+          socket
+          |> load_scenario_executions(scenario_id_str)
+          |> load_scenario_tests(scenario)
+          # Re-insert the scenario into stream to trigger re-render with loaded data
+          |> stream_insert(:scenarios, scenario)
+
+        _ ->
+          load_scenario_executions(socket, scenario_id_str)
+      end
+    end
+  end
+
+  # Handle row collapse forwarded from parent LiveView via send_update
+  defp handle_row_collapse(socket, scenario_id) do
+    scenario_id_str = to_string(scenario_id)
+    expanded_rows = socket.assigns.expanded_rows
+    updated_expanded = MapSet.delete(expanded_rows, scenario_id_str)
+
+    assign(socket, :expanded_rows, updated_expanded)
   end
 
   defp subscribe_to_updates(socket) do
@@ -240,24 +297,25 @@ defmodule ReactiveProxyWeb.Tests.ScenariosTab do
   end
 
   def handle_event("toggle_expand", %{"scenario-id" => scenario_id}, socket) do
+    scenario_id_str = to_string(scenario_id)
     expanded_rows = socket.assigns.expanded_rows
     scenario_executions = socket.assigns.scenario_executions
 
-    is_expanding = not MapSet.member?(expanded_rows, scenario_id)
+    is_expanding = not MapSet.member?(expanded_rows, scenario_id_str)
 
     updated_expanded =
       if is_expanding do
-        MapSet.put(expanded_rows, scenario_id)
+        MapSet.put(expanded_rows, scenario_id_str)
       else
-        MapSet.delete(expanded_rows, scenario_id)
+        MapSet.delete(expanded_rows, scenario_id_str)
       end
 
     socket = assign(socket, :expanded_rows, updated_expanded)
 
     # Load executions when expanding (if not already loaded)
     socket =
-      if is_expanding and not Map.has_key?(scenario_executions, scenario_id) do
-        load_scenario_executions(socket, scenario_id)
+      if is_expanding and not Map.has_key?(scenario_executions, scenario_id_str) do
+        load_scenario_executions(socket, scenario_id_str)
       else
         socket
       end
@@ -267,16 +325,17 @@ defmodule ReactiveProxyWeb.Tests.ScenariosTab do
 
   # Handle expand from RowExpander hook (clicking on row)
   def handle_event("client_expanded_row", %{"id" => scenario_id}, socket) do
-    Logger.debug("[ScenariosTab] client_expanded_row received for scenario_id=#{scenario_id}")
+    scenario_id_str = to_string(scenario_id)
+    Logger.debug("[ScenariosTab] client_expanded_row received for scenario_id=#{scenario_id_str}")
 
     expanded_rows = socket.assigns.expanded_rows
     scenario_executions = socket.assigns.scenario_executions
 
-    updated_expanded = MapSet.put(expanded_rows, scenario_id)
+    updated_expanded = MapSet.put(expanded_rows, scenario_id_str)
     socket = assign(socket, :expanded_rows, updated_expanded)
 
     # Load executions and tests if not already loaded
-    already_loaded = Map.has_key?(scenario_executions, scenario_id)
+    already_loaded = Map.has_key?(scenario_executions, scenario_id_str)
 
     Logger.debug(
       "[ScenariosTab] Already loaded=#{already_loaded}, keys=#{inspect(Map.keys(scenario_executions))}"
@@ -287,16 +346,16 @@ defmodule ReactiveProxyWeb.Tests.ScenariosTab do
         socket
       else
         # Load scenario first (needed for both executions refresh and tests)
-        case get_scenario_by_id(socket, scenario_id) do
+        case get_scenario_by_id(socket, scenario_id_str) do
           {:ok, scenario} ->
             socket
-            |> load_scenario_executions(scenario_id)
+            |> load_scenario_executions(scenario_id_str)
             |> load_scenario_tests(scenario)
             # Re-insert the scenario into stream to trigger re-render with loaded data
             |> stream_insert(:scenarios, scenario)
 
           _ ->
-            load_scenario_executions(socket, scenario_id)
+            load_scenario_executions(socket, scenario_id_str)
         end
       end
 
@@ -305,8 +364,9 @@ defmodule ReactiveProxyWeb.Tests.ScenariosTab do
 
   # Handle collapse from RowExpander hook (clicking collapse button or row)
   def handle_event("client_collapsed_row", %{"id" => scenario_id}, socket) do
+    scenario_id_str = to_string(scenario_id)
     expanded_rows = socket.assigns.expanded_rows
-    updated_expanded = MapSet.delete(expanded_rows, scenario_id)
+    updated_expanded = MapSet.delete(expanded_rows, scenario_id_str)
 
     {:noreply, assign(socket, :expanded_rows, updated_expanded)}
   end
@@ -680,30 +740,32 @@ defmodule ReactiveProxyWeb.Tests.ScenariosTab do
   defp load_scenario_executions(socket, scenario_id) do
     tenant_id = socket.assigns.tenant_id
     current_user = socket.assigns.current_user
+    # Ensure scenario_id is a string for consistent map key usage
+    scenario_id_str = to_string(scenario_id)
 
-    Logger.debug("[ScenariosTab] Loading last 10 executions for scenario #{scenario_id}")
+    Logger.debug("[ScenariosTab] Loading last 10 executions for scenario #{scenario_id_str}")
 
     try do
       executions =
         ScenarioExecution
-        |> Ash.Query.filter(scenario_id == ^scenario_id)
+        |> Ash.Query.filter(scenario_id == ^scenario_id_str)
         |> Ash.Query.sort(inserted_at: :desc)
         |> Ash.Query.limit(10)
         |> Ash.read!(actor: current_user, tenant: tenant_id, authorize?: false)
 
       Logger.debug(
-        "[ScenariosTab] Loaded #{length(executions)} executions for scenario #{scenario_id}"
+        "[ScenariosTab] Loaded #{length(executions)} executions for scenario #{scenario_id_str}"
       )
 
-      scenario_executions = Map.put(socket.assigns.scenario_executions, scenario_id, executions)
+      scenario_executions = Map.put(socket.assigns.scenario_executions, scenario_id_str, executions)
       assign(socket, :scenario_executions, scenario_executions)
     rescue
       e ->
         Logger.error(
-          "[ScenariosTab] Failed to load executions for scenario #{scenario_id}: #{inspect(e)}"
+          "[ScenariosTab] Failed to load executions for scenario #{scenario_id_str}: #{inspect(e)}"
         )
 
-        scenario_executions = Map.put(socket.assigns.scenario_executions, scenario_id, [])
+        scenario_executions = Map.put(socket.assigns.scenario_executions, scenario_id_str, [])
         assign(socket, :scenario_executions, scenario_executions)
     end
   end

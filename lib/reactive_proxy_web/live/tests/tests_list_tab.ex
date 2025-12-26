@@ -50,6 +50,21 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
 
   @impl true
   def update(assigns, socket) do
+    # Handle row expand/collapse forwarded from parent LiveView
+    cond do
+      Map.has_key?(assigns, :expanded_row_id) && assigns[:action] == :expand ->
+        {:ok, handle_row_expand(socket, assigns.expanded_row_id)}
+
+      Map.has_key?(assigns, :collapsed_row_id) && assigns[:action] == :collapse ->
+        {:ok, handle_row_collapse(socket, assigns.collapsed_row_id)}
+
+      true ->
+        # Continue with normal update processing
+        do_update(assigns, socket)
+    end
+  end
+
+  defp do_update(assigns, socket) do
     # Handle staleness check completion from send_update
     socket =
       if Map.has_key?(assigns, :staleness_check_complete) do
@@ -130,6 +145,36 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     # Parent LiveView handles the notification
     running_probes = MapSet.delete(socket.assigns.running_probes, test_id)
     assign(socket, :running_probes, running_probes)
+  end
+
+  # Handle row expand forwarded from parent LiveView via send_update
+  defp handle_row_expand(socket, test_id) do
+    Logger.debug("[TestsListTab] handle_row_expand for test_id=#{test_id}")
+
+    expanded_rows = MapSet.put(socket.assigns.expanded_rows, test_id)
+    test_executions = socket.assigns.test_executions
+
+    socket = assign(socket, :expanded_rows, expanded_rows)
+
+    # Load executions if not already loaded
+    if Map.has_key?(test_executions, test_id) do
+      socket
+    else
+      socket
+      |> load_test_executions(test_id)
+      |> force_restream_test(test_id)
+    end
+  end
+
+  # Handle row collapse forwarded from parent LiveView via send_update
+  defp handle_row_collapse(socket, test_id) do
+    Logger.debug("[TestsListTab] handle_row_collapse for test_id=#{test_id}")
+
+    expanded_rows = MapSet.delete(socket.assigns.expanded_rows, test_id)
+
+    socket
+    |> assign(:expanded_rows, expanded_rows)
+    |> force_restream_test(test_id)
   end
 
   defp load_filters_from_url(socket, params) do

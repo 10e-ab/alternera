@@ -11,6 +11,7 @@ defmodule ReactiveProxyWeb.TestsLive do
   alias ReactiveProxy.Testing.Test
   alias ReactiveProxy.Testing.TestExecution
   alias ReactiveProxyWeb.{JsonFormatter, XmlFormatter}
+  alias ReactiveProxyWeb.Tests.ExecutionsTab
   alias ReactiveProxyWeb.Tests.ScenariosTab
   alias ReactiveProxyWeb.Tests.TestsListTab
 
@@ -19,7 +20,8 @@ defmodule ReactiveProxyWeb.TestsLive do
     %{id: "mocks", label: "Mocks", filter: :mock},
     %{id: "spies", label: "Spies", filter: :spy},
     %{id: "probes", label: "Probes", filter: :probe},
-    %{id: "scenarios", label: "Scenarios", filter: :scenario}
+    %{id: "scenarios", label: "Scenarios", filter: :scenario},
+    %{id: "executions", label: "Executions", filter: :execution}
   ]
 
   on_mount {ReactiveProxyWeb.LiveUserAuth, :live_user_required}
@@ -1059,104 +1061,52 @@ defmodule ReactiveProxyWeb.TestsLive do
     {:noreply, socket}
   end
 
-  def handle_event("client_expanded_row", %{"id" => test_id}, socket) do
+  def handle_event("client_expanded_row", %{"id" => id}, socket) do
     # Handle expand from client-side (RowExpander hook)
-    Logger.debug("[Tests] client_expanded_row for test_id: #{test_id}")
+    # Forward to appropriate component based on active tab
+    active_tab = socket.assigns.active_tab
 
-    expanded_rows = MapSet.put(socket.assigns.expanded_rows, test_id)
-    test_executions = socket.assigns.test_executions
+    cond do
+      active_tab == "scenarios" ->
+        Logger.debug("[Tests] Forwarding client_expanded_row to ScenariosTab for scenario_id: #{id}")
+        send_update(ScenariosTab, id: "scenarios-tab", expanded_row_id: id, action: :expand)
+        {:noreply, socket}
 
-    Logger.debug("[Tests] test_executions keys: #{inspect(Map.keys(test_executions))}")
-    Logger.debug("[Tests] Has key? #{Map.has_key?(test_executions, test_id)}")
+      active_tab in ["mocks", "spies", "probes"] ->
+        # Forward to TestsListTab component
+        Logger.debug("[Tests] Forwarding client_expanded_row to TestsListTab for test_id: #{id}")
+        component_id = "tests-list-tab-#{active_tab}"
+        send_update(TestsListTab, id: component_id, expanded_row_id: id, action: :expand)
+        {:noreply, socket}
 
-    socket = assign(socket, :expanded_rows, expanded_rows)
-
-    # Load executions if not already loaded
-    socket =
-      if Map.has_key?(test_executions, test_id) do
-        Logger.debug("[Tests] Executions already loaded for test_id: #{test_id}")
-        socket
-      else
-        Logger.debug("[Tests] Loading executions for test_id: #{test_id}")
-        socket = load_test_executions(socket, test_id)
-
-        # Force re-render of the stream item by getting fresh test data and streaming it
-        tenant_id = socket.assigns.tenant_id
-        current_user = socket.assigns.current_user
-
-        case Test
-             |> Ash.Query.for_read(:read, %{}, tenant: tenant_id)
-             |> Ash.Query.filter(id == ^test_id)
-             |> Ash.Query.load([:match_count, :update_candidates, :last_execution_result])
-             |> Ash.Query.select([
-               :id,
-               :name,
-               :description,
-               :type,
-               :enabled,
-               :priority,
-               :update_available,
-               :last_staleness_check_at,
-               :inserted_at,
-               :updated_at,
-               :conditions,
-               :assertions,
-               :status_code,
-               :response_delay_ms,
-               :ignored_diff_patterns
-             ])
-             |> Ash.read_one(actor: current_user, tenant: tenant_id) do
-          {:ok, test} when not is_nil(test) ->
-            stream_insert(socket, :tests, test)
-
-          _ ->
-            socket
-        end
-      end
-
-    {:noreply, socket}
+      true ->
+        # Fallback: do nothing for other tabs (executions tab doesn't use RowExpander)
+        {:noreply, socket}
+    end
   end
 
-  def handle_event("client_collapsed_row", %{"id" => test_id}, socket) do
+  def handle_event("client_collapsed_row", %{"id" => id}, socket) do
     # Handle collapse from client-side (RowExpander hook)
-    expanded_rows = MapSet.delete(socket.assigns.expanded_rows, test_id)
-    socket = assign(socket, :expanded_rows, expanded_rows)
+    # Forward to appropriate component based on active tab
+    active_tab = socket.assigns.active_tab
 
-    # Force re-render of the stream item to update classes
-    tenant_id = socket.assigns.tenant_id
-    current_user = socket.assigns.current_user
+    cond do
+      active_tab == "scenarios" ->
+        Logger.debug("[Tests] Forwarding client_collapsed_row to ScenariosTab for scenario_id: #{id}")
+        send_update(ScenariosTab, id: "scenarios-tab", collapsed_row_id: id, action: :collapse)
+        {:noreply, socket}
 
-    socket =
-      case Test
-           |> Ash.Query.for_read(:read, %{}, tenant: tenant_id)
-           |> Ash.Query.filter(id == ^test_id)
-           |> Ash.Query.load([:match_count, :update_candidates, :last_execution_result])
-           |> Ash.Query.select([
-             :id,
-             :name,
-             :description,
-             :type,
-             :enabled,
-             :priority,
-             :update_available,
-             :last_staleness_check_at,
-             :inserted_at,
-             :updated_at,
-             :conditions,
-             :assertions,
-             :status_code,
-             :response_delay_ms,
-             :ignored_diff_patterns
-           ])
-           |> Ash.read_one(actor: current_user, tenant: tenant_id) do
-        {:ok, test} when not is_nil(test) ->
-          stream_insert(socket, :tests, test)
+      active_tab in ["mocks", "spies", "probes"] ->
+        # Forward to TestsListTab component
+        Logger.debug("[Tests] Forwarding client_collapsed_row to TestsListTab for test_id: #{id}")
+        component_id = "tests-list-tab-#{active_tab}"
+        send_update(TestsListTab, id: component_id, collapsed_row_id: id, action: :collapse)
+        {:noreply, socket}
 
-        _ ->
-          socket
-      end
-
-    {:noreply, socket}
+      true ->
+        # Fallback: do nothing for other tabs
+        {:noreply, socket}
+    end
   end
 
   def handle_event("client_collapsed_rule", %{"id" => test_id}, socket) do

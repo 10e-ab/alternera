@@ -975,7 +975,13 @@ const RowExpander = {
     // Handle click events on rows
     this.el.addEventListener("click", (e) => {
       // Ignore clicks on elements with data-no-expand attribute
+      // Don't stop propagation - let phx-click events still fire
       if (e.target.closest("[data-no-expand]")) {
+        return;
+      }
+
+      // Ignore clicks inside row-details that aren't on collapse button or main-row-content
+      if (e.target.closest(".row-details") && !e.target.closest(".collapse-btn")) {
         return;
       }
 
