@@ -38,259 +38,131 @@
   </.statistics_panel>
 
   <%!-- Filter Panel --%>
-  <div class={[
-    "bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg transition-all",
-    if(@filters_collapsed, do: "px-3 py-1.5", else: "p-4")
-  ]}>
-    <div :if={@filters_collapsed} class="flex items-center gap-2">
-      <button
-        type="button"
-        phx-click="toggle_filters"
-        phx-target={@myself}
-        class="flex items-center gap-1.5 flex-1 text-left hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
-        aria-label="Expand filters"
-      >
-        <div class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-400">
-          <.icon name="hero-chevron-right" class="w-4 h-4" />
-        </div>
-        <h3 class="flex-1 text-sm font-semibold text-gray-900 dark:text-white">
-          Filters
-        </h3>
-        <span
-          :if={@ws_session_active_filter_count > 0}
-          class="px-2 py-0.5 text-xs bg-blue-600 text-white rounded-full"
-        >
-          {@ws_session_active_filter_count}
-        </span>
-      </button>
-      <button
-        :if={@ws_session_active_filter_count > 0}
-        type="button"
-        phx-click="clear_ws_session_filters"
-        phx-target={@myself}
-        class="p-1.5 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors"
-        title="Clear all filters"
-      >
-        <.icon name="hero-x-mark" class="w-4 h-4" />
-      </button>
+  <.reactive_filter_panel
+    id="ws-session-filter-form"
+    collapsed={@filters_collapsed}
+    active_filter_count={@ws_session_active_filter_count}
+    displayed_count={@ws_displayed_count}
+    total_count={@ws_total_count}
+    item_type="sessions"
+    filter_description="Filter WebSocket sessions"
+    toggle_event="toggle_filters"
+    clear_event="clear_ws_session_filters"
+    filter_event="update_ws_session_filters"
+    filter_form={@ws_session_filter_form || %{}}
+    target={@myself}
+    grid_class="grid-cols-1 md:grid-cols-2 lg:grid-cols-4"
+  >
+    <%!-- URL Filter --%>
+    <div>
+      <.reactive_filter_text_input
+        label="URL"
+        name="filters[url]"
+        value={Map.get(@ws_session_filters, "url", "")}
+        placeholder="Search URL..."
+        id="ws-session-url"
+      />
     </div>
+    <%!-- Status Filter --%>
+    <div>
+      <.reactive_filter_select
+        label="Status"
+        name="filters[status]"
+        value={Map.get(@ws_session_filters, "status", "all")}
+        options={[
+          {"All", "all"},
+          {"Active", "active"},
+          {"Disconnected", "disconnected"}
+        ]}
+        id="ws-session-status"
+      />
+    </div>
+    <%!-- Upstream Host Filter --%>
+    <div>
+      <.reactive_filter_text_input
+        label="Upstream Host"
+        name="filters[upstream_host]"
+        value={Map.get(@ws_session_filters, "upstream_host", "")}
+        placeholder="Search upstream host..."
+        id="ws-session-upstream-host"
+      />
+    </div>
+    <%!-- Time Range Filter --%>
+    <div>
+      <.reactive_filter_select
+        label="Time Range"
+        name="time_range"
+        value={to_string(@ws_time_range || "")}
+        options={FilterHelpers.time_range_options()}
+        id="ws-time-range"
+        phx-change="change_ws_time_range"
+      />
+    </div>
+    <%!-- Custom Date Range Inputs for WebSocket Sessions --%>
+    <.reactive_filter_text_input
+      :if={@ws_time_range == :custom}
+      label="From Date"
+      name="ws_date_from"
+      value={@date_from}
+      type="datetime-local"
+      phx-change="change_ws_date_range"
+    />
+    <.reactive_filter_text_input
+      :if={@ws_time_range == :custom}
+      label="To Date"
+      name="ws_date_to"
+      value={@date_to}
+      type="datetime-local"
+      phx-change="change_ws_date_range"
+    />
 
-    <button
-      :if={!@filters_collapsed}
-      type="button"
-      phx-click="toggle_filters"
-      phx-target={@myself}
-      class="flex items-center gap-1.5 mb-4 w-full text-left hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
-      aria-label="Collapse filters"
-    >
-      <div class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-400">
-        <.icon name="hero-chevron-down" class="w-4 h-4" />
-      </div>
-      <p class="flex-1 text-sm text-gray-600 dark:text-gray-400">
-        Filter WebSocket sessions
-      </p>
-    </button>
-
-    <.form
-      :if={!@filters_collapsed}
-      for={@ws_session_filter_form || %{}}
-      phx-change="update_ws_session_filters"
-      phx-target={@myself}
-      id="ws-session-filter-form"
-    >
-      <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 items-end">
-        <%!-- URL Filter --%>
-        <div>
-          <label
-            for="ws-session-url"
-            class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2"
-          >
-            URL
-          </label>
-          <input
-            type="text"
-            id="ws-session-url"
-            name="filters[url]"
-            value={Map.get(@ws_session_filters, "url", "")}
-            placeholder="Search URL..."
-            class="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white dark:placeholder-gray-400"
+    <:action>
+      <span
+        :if={@paused && @pending_updates > 0}
+        class="px-2 py-1 text-xs bg-amber-600 text-white rounded-full animate-pulse whitespace-nowrap"
+      >
+        {@pending_updates} pending
+      </span>
+      <button
+        type="button"
+        phx-click="toggle_pause"
+        phx-target={@myself}
+        class={"h-[38px] px-3 py-2 text-white rounded-md whitespace-nowrap focus:outline-none focus:ring-2 flex items-center phx-click-loading:opacity-75 " <> if(@paused, do: "bg-amber-600 hover:bg-amber-700 focus:ring-amber-500", else: "bg-gray-600 hover:bg-gray-700 focus:ring-gray-500")}
+      >
+        <svg
+          class="hidden phx-click-loading:block animate-spin h-4 w-4"
+          xmlns="http://www.w3.org/2000/svg"
+          fill="none"
+          viewBox="0 0 24 24"
+        >
+          <circle
+            class="opacity-25"
+            cx="12"
+            cy="12"
+            r="10"
+            stroke="currentColor"
+            stroke-width="4"
           />
-        </div>
-        <%!-- Status Filter --%>
-        <div>
-          <label
-            for="ws-session-status"
-            class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2"
-          >
-            Status
-          </label>
-          <select
-            id="ws-session-status"
-            name="filters[status]"
-            class="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-          >
-            <option
-              value="all"
-              selected={Map.get(@ws_session_filters, "status", "all") == "all"}
-            >
-              All
-            </option>
-            <option
-              value="active"
-              selected={Map.get(@ws_session_filters, "status", "all") == "active"}
-            >
-              Active
-            </option>
-            <option
-              value="disconnected"
-              selected={Map.get(@ws_session_filters, "status", "all") == "disconnected"}
-            >
-              Disconnected
-            </option>
-          </select>
-        </div>
-        <%!-- Upstream Host Filter --%>
-        <div>
-          <label
-            for="ws-session-upstream-host"
-            class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2"
-          >
-            Upstream Host
-          </label>
-          <input
-            type="text"
-            id="ws-session-upstream-host"
-            name="filters[upstream_host]"
-            value={Map.get(@ws_session_filters, "upstream_host", "")}
-            placeholder="Search upstream host..."
-            class="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white dark:placeholder-gray-400"
+          <path
+            class="opacity-75"
+            fill="currentColor"
+            d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
           />
-        </div>
-        <%!-- Time Range Filter --%>
-        <div>
-          <label
-            for="ws-time-range"
-            class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2"
-          >
-            Time Range
-          </label>
-          <select
-            id="ws-time-range"
-            name="time_range"
-            phx-change="change_ws_time_range"
-            phx-target={@myself}
-            class="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-          >
-            <%= for {label, value} <- FilterHelpers.time_range_options() do %>
-              <option
-                value={value}
-                selected={
-                  cond do
-                    value == "custom" -> @ws_time_range == :custom or @ws_time_range == "custom"
-                    value == "" -> @ws_time_range == nil or @ws_time_range == ""
-                    true -> to_string(@ws_time_range) == value
-                  end
-                }
-              >
-                {label}
-              </option>
-            <% end %>
-          </select>
-        </div>
-        <%!-- Custom Date Range Inputs for WebSocket Sessions --%>
-        <.reactive_filter_text_input
-          :if={@ws_time_range == :custom}
-          label="From Date"
-          name="ws_date_from"
-          value={@date_from}
-          type="datetime-local"
-          phx-change="change_ws_date_range"
-          phx-target={@myself}
-        />
-        <.reactive_filter_text_input
-          :if={@ws_time_range == :custom}
-          label="To Date"
-          name="ws_date_to"
-          value={@date_to}
-          type="datetime-local"
-          phx-change="change_ws_date_range"
-          phx-target={@myself}
-        />
-      </div>
-      <%!-- Filter Actions --%>
-      <div class="flex items-center justify-end gap-2 mt-4">
-        <span
-          :if={@ws_session_active_filter_count > 0}
-          class="px-2 py-1 text-xs bg-blue-600 text-white rounded-full"
-        >
-          {@ws_session_active_filter_count} active filter(s)
-        </span>
-        <span
-          :if={@paused && @pending_updates > 0}
-          class="px-2 py-1 text-xs bg-amber-600 text-white rounded-full animate-pulse whitespace-nowrap"
-        >
-          {@pending_updates} pending
-        </span>
-        <button
-          type="button"
-          phx-click="clear_ws_session_filters"
-          phx-target={@myself}
-          disabled={@ws_session_active_filter_count == 0}
-          class={[
-            "px-3 py-2 rounded-md focus:outline-none focus:ring-2 focus:ring-gray-500 flex items-center",
-            if(@ws_session_active_filter_count > 0,
-              do: "bg-gray-600 text-white hover:bg-gray-700",
-              else:
-                "bg-gray-300 dark:bg-gray-700 text-gray-500 dark:text-gray-400 cursor-not-allowed"
-            )
-          ]}
-        >
-          <.icon name="hero-x-mark" class="w-4 h-4" />
+        </svg>
+        <%= if @paused do %>
+          <.icon name="hero-play" class="w-4 h-4 phx-click-loading:hidden" />
           <span class="hidden sm:inline ml-1">
-            Clear
+            Resume
           </span>
-        </button>
-        <button
-          type="button"
-          phx-click="toggle_pause"
-          phx-target={@myself}
-          class={"px-3 py-2 text-white rounded-md whitespace-nowrap focus:outline-none focus:ring-2 flex items-center phx-click-loading:opacity-75 " <> if(@paused, do: "bg-amber-600 hover:bg-amber-700 focus:ring-amber-500", else: "bg-gray-600 hover:bg-gray-700 focus:ring-gray-500")}
-        >
-          <svg
-            class="hidden phx-click-loading:block animate-spin h-4 w-4"
-            xmlns="http://www.w3.org/2000/svg"
-            fill="none"
-            viewBox="0 0 24 24"
-          >
-            <circle
-              class="opacity-25"
-              cx="12"
-              cy="12"
-              r="10"
-              stroke="currentColor"
-              stroke-width="4"
-            />
-            <path
-              class="opacity-75"
-              fill="currentColor"
-              d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
-            />
-          </svg>
-          <%= if @paused do %>
-            <.icon name="hero-play" class="w-4 h-4 phx-click-loading:hidden" />
-            <span class="hidden sm:inline ml-1">
-              Resume
-            </span>
-          <% else %>
-            <.icon name="hero-pause" class="w-4 h-4 phx-click-loading:hidden" />
-            <span class="hidden sm:inline ml-1">
-              Pause
-            </span>
-          <% end %>
-        </button>
-      </div>
-    </.form>
-  </div>
+        <% else %>
+          <.icon name="hero-pause" class="w-4 h-4 phx-click-loading:hidden" />
+          <span class="hidden sm:inline ml-1">
+            Pause
+          </span>
+        <% end %>
+      </button>
+    </:action>
+  </.reactive_filter_panel>
 
   <%!-- WebSocket Sessions Table --%>
   <div class="bg-white dark:bg-gray-800 shadow-sm rounded-lg overflow-hidden">

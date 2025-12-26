@@ -1,129 +1,61 @@
 <div>
   <%!-- Filter Panel (collapsible) --%>
-  <div class={[
-    "mb-6 bg-white dark:bg-gray-800 shadow-sm rounded-lg transition-all",
-    if(@filters_collapsed, do: "px-3 py-1.5", else: "p-4")
-  ]}>
-    <div :if={@filters_collapsed} class="flex items-center gap-2">
-      <button
-        type="button"
-        phx-click="toggle_filters"
-        phx-target={@myself}
-        class="flex items-center gap-1.5 flex-1 text-left hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
-        aria-label="Expand filters"
-      >
-        <div class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-400">
-          <.icon name="hero-chevron-right" class="w-4 h-4" />
-        </div>
-        <h3 class="flex-1 text-sm font-semibold text-gray-900 dark:text-white">
-          Filters
-        </h3>
-        <span
-          :if={@active_filter_count > 0}
-          class="px-2 py-0.5 text-xs bg-blue-600 text-white rounded-full"
-        >
-          {@active_filter_count}
-        </span>
-        <span class="text-sm text-gray-500 dark:text-gray-400">
-          Showing {@displayed_count} of {@total_count} executions
-        </span>
-      </button>
-      <button
-        :if={@active_filter_count > 0}
-        type="button"
-        phx-click="clear_filters"
-        phx-target={@myself}
-        class="p-1.5 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors"
-        title="Clear all filters"
-      >
-        <.icon name="hero-x-mark" class="w-4 h-4" />
-      </button>
+  <.reactive_filter_panel
+    id="executions-filter-form"
+    collapsed={@filters_collapsed}
+    active_filter_count={@active_filter_count}
+    displayed_count={@displayed_count}
+    total_count={@total_count}
+    item_type="executions"
+    filter_description="Filter executions by result, type, and test name"
+    toggle_event="toggle_filters"
+    clear_event="clear_filters"
+    filter_event="filter_change"
+    filter_form={@filter_form}
+    target={@myself}
+  >
+    <%!-- Test Name Filter --%>
+    <div class="sm:col-span-2">
+      <.reactive_filter_text_input
+        label="Test Name"
+        name="test_name"
+        value={@filters["test_name"] || ""}
+        placeholder="Search by test name..."
+        id="test-name-filter"
+      />
     </div>
 
-    <button
-      :if={!@filters_collapsed}
-      type="button"
-      phx-click="toggle_filters"
-      phx-target={@myself}
-      class="flex items-center gap-1.5 mb-4 w-full text-left hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
-      aria-label="Collapse filters"
-    >
-      <div class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-400">
-        <.icon name="hero-chevron-down" class="w-4 h-4" />
-      </div>
-      <p class="flex-1 text-sm text-gray-600 dark:text-gray-400">
-        Filter executions by result, type, and test name
-      </p>
-    </button>
+    <%!-- Result Filter --%>
+    <div>
+      <.reactive_filter_select
+        label="Result"
+        name="result"
+        value={@filters["result"] || "all"}
+        options={[
+          {"All Results", "all"},
+          {"Success", "success"},
+          {"Failure", "failure"},
+          {"Error", "error"},
+          {"Timeout", "timeout"}
+        ]}
+      />
+    </div>
 
-    <.form
-      :if={!@filters_collapsed}
-      for={@filter_form}
-      phx-change="filter_change"
-      phx-target={@myself}
-      id="executions-filter-form"
-    >
-      <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4 items-end">
-        <%!-- Test Name Filter --%>
-        <div class="sm:col-span-2">
-          <.reactive_filter_text_input
-            label="Test Name"
-            name="test_name"
-            value={@filters["test_name"] || ""}
-            placeholder="Search by test name..."
-            id="test-name-filter"
-          />
-        </div>
-
-        <%!-- Result Filter --%>
-        <div>
-          <.reactive_filter_select
-            label="Result"
-            name="result"
-            value={@filters["result"] || "all"}
-            options={[
-              {"All Results", "all"},
-              {"Success", "success"},
-              {"Failure", "failure"},
-              {"Error", "error"},
-              {"Timeout", "timeout"}
-            ]}
-          />
-        </div>
-
-        <%!-- Type Filter --%>
-        <div>
-          <.reactive_filter_select
-            label="Type"
-            name="type"
-            value={@filters["type"] || "all"}
-            options={[
-              {"All Types", "all"},
-              {"Mock", "mock"},
-              {"Spy", "spy"},
-              {"Probe", "probe"}
-            ]}
-          />
-        </div>
-
-        <%!-- Clear/Count row --%>
-        <div class="sm:col-span-2 md:col-span-4 flex items-center justify-between pt-2 border-t border-gray-200 dark:border-gray-700">
-          <span class="text-sm text-gray-500 dark:text-gray-400">
-            Showing {@displayed_count} of {@total_count} executions
-          </span>
-          <button
-            :if={@active_filter_count > 0}
-            type="button"
-            phx-click="clear_filters"
-            phx-target={@myself}
-            class="text-sm text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300"
-          >
-            Clear filters
-          </button>
-        </div>
-      </div>
-    </.form>
-  </div>
+    <%!-- Type Filter --%>
+    <div>
+      <.reactive_filter_select
+        label="Type"
+        name="type"
+        value={@filters["type"] || "all"}
+        options={[
+          {"All Types", "all"},
+          {"Mock", "mock"},
+          {"Spy", "spy"},
+          {"Probe", "probe"}
+        ]}
+      />
+    </div>
+  </.reactive_filter_panel>
 
   <%!-- Executions Table --%>
   <div class="bg-white dark:bg-gray-800 shadow-sm rounded-lg overflow-hidden">

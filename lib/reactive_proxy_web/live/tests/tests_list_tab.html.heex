@@ -1,150 +1,76 @@
 <div>
   <%!-- Filter Panel (collapsible) --%>
-  <div class={[
-    "mb-6 bg-white dark:bg-gray-800 shadow-sm rounded-lg transition-all",
-    if(@filters_collapsed, do: "px-3 py-1.5", else: "p-4")
-  ]}>
-    <div :if={@filters_collapsed} class="flex items-center gap-2">
-      <button
-        type="button"
-        phx-click="toggle_filters"
-        phx-target={@myself}
-        class="flex items-center gap-1.5 flex-1 text-left hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
-        aria-label="Expand filters"
-      >
-        <div class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-400">
-          <.icon name="hero-chevron-right" class="w-4 h-4" />
-        </div>
-        <h3 class="flex-1 text-sm font-semibold text-gray-900 dark:text-white">
-          Filters
-        </h3>
-        <span
-          :if={@active_filter_count > 0}
-          class="px-2 py-0.5 text-xs bg-blue-600 text-white rounded-full"
-        >
-          {@active_filter_count}
-        </span>
-        <span class="text-sm text-gray-500 dark:text-gray-400">
-          Showing {@displayed_count} of {@total_count} tests
-        </span>
-      </button>
-      <button
-        :if={@active_filter_count > 0}
-        type="button"
-        phx-click="clear_filters"
-        phx-target={@myself}
-        class="p-1.5 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors"
-        title="Clear all filters"
-      >
-        <.icon name="hero-x-mark" class="w-4 h-4" />
-      </button>
+  <.reactive_filter_panel
+    id={"tests-filter-form-#{@test_type}"}
+    collapsed={@filters_collapsed}
+    active_filter_count={@active_filter_count}
+    displayed_count={@displayed_count}
+    total_count={@total_count}
+    item_type="tests"
+    filter_description="Filter tests by name, status, and priority"
+    toggle_event="toggle_filters"
+    clear_event="clear_filters"
+    filter_event="update_filters"
+    filter_form={@filter_form}
+    target={@myself}
+  >
+    <%!-- Name Filter --%>
+    <div class="sm:col-span-2">
+      <.reactive_filter_text_input
+        label="Search"
+        name="filters[name]"
+        value={@filters["name"] || ""}
+        placeholder="Search by name/description..."
+        id={"name-filter-#{@test_type}"}
+      />
     </div>
 
-    <button
-      :if={!@filters_collapsed}
-      type="button"
-      phx-click="toggle_filters"
-      phx-target={@myself}
-      class="flex items-center gap-1.5 mb-4 w-full text-left hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
-      aria-label="Collapse filters"
-    >
-      <div class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-400">
-        <.icon name="hero-chevron-down" class="w-4 h-4" />
-      </div>
-      <p class="flex-1 text-sm text-gray-600 dark:text-gray-400">
-        Filter tests by name, status, and priority
-      </p>
-    </button>
+    <%!-- Enabled Filter --%>
+    <div>
+      <.reactive_filter_select
+        label="Status"
+        name="filters[enabled]"
+        value={@filters["enabled"] || "all"}
+        options={[
+          {"All", "all"},
+          {"Enabled", "enabled"},
+          {"Disabled", "disabled"}
+        ]}
+      />
+    </div>
 
-    <.form
-      :if={!@filters_collapsed}
-      for={@filter_form}
-      phx-change="update_filters"
-      phx-target={@myself}
-      id={"tests-filter-form-#{@test_type}"}
-    >
-      <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4 items-end">
-        <%!-- Name Filter --%>
-        <div class="sm:col-span-2">
-          <.reactive_filter_text_input
-            label="Search"
-            name="filters[name]"
-            value={@filters["name"] || ""}
-            placeholder="Search by name/description..."
-            id={"name-filter-#{@test_type}"}
-          />
-        </div>
+    <%!-- Priority Filter --%>
+    <div>
+      <.reactive_filter_select
+        label="Priority"
+        name="filters[priority]"
+        value={@filters["priority"] || "all"}
+        options={[
+          {"All", "all"},
+          {"High (1-50)", "high"},
+          {"Normal (51-150)", "normal"},
+          {"Low (>150)", "low"}
+        ]}
+      />
+    </div>
 
-        <%!-- Enabled Filter --%>
-        <div>
-          <.reactive_filter_select
-            label="Status"
-            name="filters[enabled]"
-            value={@filters["enabled"] || "all"}
-            options={[
-              {"All", "all"},
-              {"Enabled", "enabled"},
-              {"Disabled", "disabled"}
-            ]}
-          />
-        </div>
-
-        <%!-- Priority Filter --%>
-        <div>
-          <.reactive_filter_select
-            label="Priority"
-            name="filters[priority]"
-            value={@filters["priority"] || "all"}
-            options={[
-              {"All", "all"},
-              {"High (1-50)", "high"},
-              {"Normal (51-150)", "normal"},
-              {"Low (>150)", "low"}
-            ]}
-          />
-        </div>
-      </div>
-
-      <div class="mt-4 flex flex-wrap justify-between items-center gap-2">
-        <div class="text-sm text-gray-600 dark:text-gray-400">
-          Showing {@displayed_count} of {@total_count} tests
-        </div>
-        <div class="flex items-center gap-2">
-          <button
-            type="button"
-            phx-click="clear_filters"
-            phx-target={@myself}
-            disabled={@active_filter_count == 0}
-            class={[
-              "h-[38px] px-4 text-sm rounded-md focus:outline-none focus:ring-2 focus:ring-gray-500 flex items-center",
-              if(@active_filter_count > 0,
-                do: "bg-gray-600 text-white hover:bg-gray-700",
-                else:
-                  "bg-gray-300 dark:bg-gray-700 text-gray-500 dark:text-gray-400 cursor-not-allowed"
-              )
-            ]}
-          >
-            <.icon name="hero-x-mark" class="w-4 h-4" />
-            <span class="hidden sm:inline ml-1">Clear</span>
-          </button>
-          <button
-            type="button"
-            phx-click="new_test"
-            phx-target={@myself}
-            class="h-[38px] px-4 inline-flex items-center bg-blue-600 text-white text-sm rounded-md hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
-          >
-            <.icon name="hero-plus" class="w-4 h-4 mr-1" />
-            {case @test_type do
-              :probe -> "New Probe"
-              :spy -> "New Spy"
-              :mock -> "New Mock"
-              _ -> "New Test"
-            end}
-          </button>
-        </div>
-      </div>
-    </.form>
-  </div>
+    <:action>
+      <button
+        type="button"
+        phx-click="new_test"
+        phx-target={@myself}
+        class="h-[38px] px-4 inline-flex items-center bg-blue-600 text-white text-sm rounded-md hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
+      >
+        <.icon name="hero-plus" class="w-4 h-4 mr-1" />
+        {case @test_type do
+          :probe -> "New Probe"
+          :spy -> "New Spy"
+          :mock -> "New Mock"
+          _ -> "New Test"
+        end}
+      </button>
+    </:action>
+  </.reactive_filter_panel>
 
   <%!-- Tests Table --%>
   <div class="bg-white dark:bg-gray-800 shadow-sm rounded-lg overflow-hidden">
