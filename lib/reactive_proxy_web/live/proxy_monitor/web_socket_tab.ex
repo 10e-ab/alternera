@@ -35,6 +35,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
      |> assign(:ws_page, 1)
      |> assign(:ws_per_page, @page_size)
      |> assign(:ws_total_count, 0)
+     |> assign(:ws_displayed_count, 0)
      |> assign(:new_ws_sessions_count, 0)
      |> assign(:paused, false)
      |> assign(:pending_updates, 0)
@@ -492,6 +493,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
       socket
       |> assign(:ws_stats, stats)
       |> assign(:ws_total_count, total_count)
+      |> assign(:ws_displayed_count, length(sessions))
       |> assign(:ws_sessions_empty, Enum.empty?(sessions))
       |> stream(:websocket_sessions, sessions, reset: true)
     else
