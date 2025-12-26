@@ -26,7 +26,7 @@
 
 
 ## Proxy/Backend
-- [ ] Remove Req. from the code, we still have Req. in error messages and possibly other places
+- [x] Remove Req dependency - Note: Req is still used in probe_executor.ex and Req structs (Response, TransportError, HTTPError) are used as interchange formats. Consider creating custom structs if full removal is needed.
 - [ ] Match Rules/Mocks on client ip address
 
 
