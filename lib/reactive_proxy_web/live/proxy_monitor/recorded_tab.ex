@@ -889,19 +889,19 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
   defp clearing_filter?(old_filters, new_filters) do
     Enum.any?(old_filters, fn {key, old_value} ->
       new_value = Map.get(new_filters, key, "")
-      is_non_empty?(old_value) and is_empty?(new_value)
+      non_empty?(old_value) and empty?(new_value)
     end)
   end
 
-  defp is_non_empty?(value) when is_list(value), do: value != []
-  defp is_non_empty?(value) when is_binary(value), do: value != ""
-  defp is_non_empty?(nil), do: false
-  defp is_non_empty?(_), do: true
+  defp non_empty?(value) when is_list(value), do: value != []
+  defp non_empty?(value) when is_binary(value), do: value != ""
+  defp non_empty?(nil), do: false
+  defp non_empty?(_), do: true
 
-  defp is_empty?(value) when is_list(value), do: value == []
-  defp is_empty?(value) when is_binary(value), do: value == ""
-  defp is_empty?(nil), do: true
-  defp is_empty?(_), do: false
+  defp empty?(value) when is_list(value), do: value == []
+  defp empty?(value) when is_binary(value), do: value == ""
+  defp empty?(nil), do: true
+  defp empty?(_), do: false
 
   defp has_text_input_changes?(old_filters, new_filters) do
     old_filters["all"] != new_filters["all"] or

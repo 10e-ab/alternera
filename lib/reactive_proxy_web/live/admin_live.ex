@@ -202,6 +202,12 @@ defmodule ReactiveProxyWeb.AdminLive do
     {:noreply, push_patch(socket, to: url)}
   end
 
+  # Catch-all for messages we don't need to handle (e.g., email notifications from Swoosh)
+  @impl true
+  def handle_info(_msg, socket) do
+    {:noreply, socket}
+  end
+
   # Private functions
 
   defp build_admin_uri(params) do
