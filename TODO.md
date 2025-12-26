@@ -1,29 +1,10 @@
 # TODO List
--  [x] Log rotation, we can have too large log files
-- [x] It looks like we dont decompress gzip content when saving request/response bodies, see 4d6ca712-b9e6-46a5-857e-d6430aaad0a3
-  - ✅ Implemented streaming gzip/deflate decompression using Erlang's :zlib module
-  - ✅ Added content-encoding detection in HTTP/1.1 and HTTP/2 handlers
-  - ✅ Response bodies are now stored decompressed with `response_body_decompressed: true` flag
 
 ## UI/Frontend
-- [x] The Exchange tables does not flex well on smaller screens. The same goes for the details view
-- [x] In Rules there is an error indicator next to the Compile button even if there is no error - Changed to "Last compile failed" for clarity
-- [x] Unify button colors, make all blue for "save" and confirm actions, red icon for inline delete actions, red background for major destructive buttons, gray for neutral actions
-- [x] Different colors on the Mock and Assert labels in the Tests page (Mock=purple, Assert=yellow)
-- [x] Add clear filters button to the collapse filter section
-- [x] Remove priority for Probe
-- [x] HTTP Method is duplicated in then Probe form
-- [x] Indicate in the tests tables it the last execution failed or succeeded
-- [x] We need support for sensitive headers in the Tests page when creating mocks and asserts
 - [ ] The new Mock button is in the filters section, it should be more visible since filters can be collapsed
 - [ ] Rules filters are not collapsible
-- [x] Add clean up of old execution results for tests
-- [x] Add "Add to Scenario" button in Probe, Mock and Assert details view
 - [ ] Show in the scenario view that the verify steps is async(We also need to change back to use async verify steps)
 - [ ] Create reusable components for the filters
-- [x] Add tab for executions in /tests
-- [x] The Copy test ID in the Tests page(details and edit) is not working
-- [x] Add support for ESC key to close modals
 - [ ] Does enable/disable test in scenarios work for compiled tests?
 
 ### High Priority
@@ -87,7 +68,25 @@ Ideas and features that might be worth exploring but aren't committed yet:
 - [ ] Integration test "Different HTTP methods" fails - PUT/PATCH requests fail with "socket closed" after successful POST in rapid succession using Req's connection pooling. Individual requests work fine. Likely an edge case with Req's connection reuse behavior (10/11 tests passing - 91%)
 
 ## Completed Items
-
+-  [x] Add tab for executions in /tests
+- [x] The Copy test ID in the Tests page(details and edit) is not working
+- [x] Add support for ESC key to close modals
+- [x] Add clean up of old execution results for tests
+- [x] Add "Add to Scenario" button in Probe, Mock and Assert details view
+-  [x] Log rotation, we can have too large log files
+- [x] It looks like we dont decompress gzip content when saving request/response bodies, see 4d6ca712-b9e6-46a5-857e-d6430aaad0a3
+  - ✅ Implemented streaming gzip/deflate decompression using Erlang's :zlib module
+  - ✅ Added content-encoding detection in HTTP/1.1 and HTTP/2 handlers
+  - ✅ Response bodies are now stored decompressed with `response_body_decompressed: true` flag
+- [x] The Exchange tables does not flex well on smaller screens. The same goes for the details view
+- [x] In Rules there is an error indicator next to the Compile button even if there is no error - Changed to "Last compile failed" for clarity
+- [x] Unify button colors, make all blue for "save" and confirm actions, red icon for inline delete actions, red background for major destructive buttons, gray for neutral actions
+- [x] Different colors on the Mock and Assert labels in the Tests page (Mock=purple, Assert=yellow)
+- [x] Add clear filters button to the collapse filter section
+- [x] Remove priority for Probe
+- [x] HTTP Method is duplicated in then Probe form
+- [x] Indicate in the tests tables it the last execution failed or succeeded
+- [x] We need support for sensitive headers in the Tests page when creating mocks and asserts
 - [x] Add version naming for compiled rules - Users can name versions during compilation
 - [x] Add version deletion support - Delete compiled rule versions from UI
 - [x] Separate version select/activate in Rules - Browse versions without affecting rule evaluation

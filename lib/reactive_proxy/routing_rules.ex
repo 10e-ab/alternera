@@ -71,6 +71,8 @@ defmodule ReactiveProxy.RoutingRules do
   # ETS table for caching rules per tenant
   @rules_cache_table :routing_rules_cache
 
+  alias ReactiveProxy.RegexCache
+
   @doc """
   Starts the ETS cache for routing rules.
   """
@@ -226,10 +228,7 @@ defmodule ReactiveProxy.RoutingRules do
   end
 
   defp rule_matches_host?(rule, host) do
-    case Regex.compile(rule.host_pattern) do
-      {:ok, regex} -> Regex.match?(regex, host)
-      {:error, _} -> false
-    end
+    RegexCache.match?(rule.host_pattern, host)
   end
 
   defp rule_conditions_match?(rule, request_attrs) do
@@ -390,10 +389,7 @@ defmodule ReactiveProxy.RoutingRules do
     if is_nil(string) or is_nil(pattern) do
       false
     else
-      case Regex.compile(pattern) do
-        {:ok, regex} -> Regex.match?(regex, to_string(string))
-        {:error, _} -> false
-      end
+      RegexCache.match?(pattern, to_string(string))
     end
   end
 
@@ -467,7 +463,7 @@ defmodule ReactiveProxy.RoutingRules do
         "regex_replace" ->
           existing = Map.get(headers, field, "")
 
-          case Regex.compile(transformation.pattern) do
+          case RegexCache.compile(transformation.pattern) do
             {:ok, regex} ->
               new_value = Regex.replace(regex, existing, transformation.replacement)
               Map.put(headers, field, new_value)
@@ -513,7 +509,7 @@ defmodule ReactiveProxy.RoutingRules do
           transformation.value <> path
 
         "regex_replace" ->
-          case Regex.compile(transformation.pattern) do
+          case RegexCache.compile(transformation.pattern) do
             {:ok, regex} -> Regex.replace(regex, path, transformation.replacement)
             {:error, _} -> path
           end
@@ -534,7 +530,7 @@ defmodule ReactiveProxy.RoutingRules do
           transformation.value
 
         "regex_replace" ->
-          case Regex.compile(transformation.pattern) do
+          case RegexCache.compile(transformation.pattern) do
             {:ok, regex} -> Regex.replace(regex, host, transformation.replacement)
             {:error, _} -> host
           end
@@ -588,7 +584,7 @@ defmodule ReactiveProxy.RoutingRules do
           transformation.value <> body
 
         "regex_replace" ->
-          case Regex.compile(transformation.pattern) do
+          case RegexCache.compile(transformation.pattern) do
             {:ok, regex} -> Regex.replace(regex, body, transformation.replacement)
             {:error, _} -> body
           end

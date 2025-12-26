@@ -6,6 +6,7 @@ defmodule ReactiveProxy.Proxy.RoutingRuleMatcher do
 
   require Logger
   alias ReactiveProxy.Proxy.HttpUtils
+  alias ReactiveProxy.RegexCache
 
   @doc """
   Compiles a host pattern into a regex for efficient matching.
@@ -295,10 +296,7 @@ defmodule ReactiveProxy.Proxy.RoutingRuleMatcher do
   end
 
   defp evaluate_path_comparison("regex", request_path, pattern) do
-    case Regex.compile(pattern) do
-      {:ok, regex} -> Regex.match?(regex, request_path)
-      {:error, _} -> false
-    end
+    RegexCache.match?(pattern, request_path)
   end
 
   defp evaluate_path_comparison(_other, request_path, pattern) do

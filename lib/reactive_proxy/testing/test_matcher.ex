@@ -10,6 +10,7 @@ defmodule ReactiveProxy.Testing.TestMatcher do
 
   require Logger
   alias ReactiveProxy.Proxy.HttpUtils
+  alias ReactiveProxy.RegexCache
   alias ReactiveProxy.Testing.VariableSubstitutor
 
   # Header name for test identification (normalized to uppercase for comparison)
@@ -822,38 +823,13 @@ defmodule ReactiveProxy.Testing.TestMatcher do
 
     regex_pattern = "^#{regex_pattern}$"
 
-    case Regex.compile(regex_pattern, "i") do
-      {:ok, regex} -> Regex.match?(regex, value)
-      {:error, _} -> false
-    end
+    # Use cached regex compilation
+    RegexCache.match_case_insensitive?(regex_pattern, value)
   end
 
   defp compile_regex(pattern) do
-    # Check cache first
-    case get_cached_regex(pattern) do
-      nil ->
-        case Regex.compile(pattern) do
-          {:ok, regex} = result ->
-            cache_regex(pattern, regex)
-            result
-
-          error ->
-            error
-        end
-
-      regex ->
-        {:ok, regex}
-    end
-  end
-
-  defp get_cached_regex(_pattern) do
-    # TODO: Implement ETS caching
-    nil
-  end
-
-  defp cache_regex(_pattern, _regex) do
-    # TODO: Implement ETS caching
-    :ok
+    # Delegate to centralized regex cache
+    RegexCache.compile(pattern)
   end
 
   defp normalize_headers(headers) do
