@@ -243,8 +243,6 @@ defmodule ReactiveProxy.RateLimiting.RateLimitManager do
   end
 
   defp create_new_counter(tenant_id, traffic_type, window, now) do
-    # TODO: Load threshold and persist settings from tenant config
-    # For now, use defaults
     RateLimitCounter.new(tenant_id, traffic_type, window,
       now: now,
       threshold: get_threshold(tenant_id, traffic_type, window),

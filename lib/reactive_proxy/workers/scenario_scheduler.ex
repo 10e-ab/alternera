@@ -35,32 +35,34 @@ defmodule ReactiveProxy.Workers.ScenarioScheduler do
     Logger.debug("[ScenarioScheduler] Checking for due scenarios")
 
     now = DateTime.utc_now()
+    scenarios = list_scheduled_scenarios()
+    due_scenarios = Enum.filter(scenarios, &scenario_due?(&1, now))
 
-    case list_scheduled_scenarios() do
-      {:ok, scenarios} ->
-        due_scenarios = Enum.filter(scenarios, &scenario_due?(&1, now))
+    Logger.debug(
+      "[ScenarioScheduler] Found #{length(due_scenarios)} due scenarios out of #{length(scenarios)} scheduled"
+    )
 
-        Logger.debug(
-          "[ScenarioScheduler] Found #{length(due_scenarios)} due scenarios out of #{length(scenarios)} scheduled"
-        )
-
-        Enum.each(due_scenarios, &enqueue_scenario_execution/1)
-        :ok
-
-      {:error, error} ->
-        Logger.error("[ScenarioScheduler] Failed to list scheduled scenarios: #{inspect(error)}")
-        {:error, error}
-    end
+    Enum.each(due_scenarios, &enqueue_scenario_execution/1)
+    :ok
   end
 
   defp list_scheduled_scenarios do
     import Ash.Query
 
-    query =
-      Scenario
-      |> filter(enabled == true and schedule_enabled == true and not is_nil(cron_schedule))
+    # Get all tenants first
+    tenants = ReactiveProxy.Accounts.Tenant |> Ash.read!(authorize?: false)
 
-    Ash.read(query, authorize?: false)
+    # Query scheduled scenarios for each tenant
+    Enum.flat_map(tenants, fn tenant ->
+      query =
+        Scenario
+        |> filter(enabled == true and schedule_enabled == true and not is_nil(cron_schedule))
+
+      case Ash.read(query, authorize?: false, tenant: tenant.id) do
+        {:ok, tenant_scenarios} -> tenant_scenarios
+        {:error, _} -> []
+      end
+    end)
   end
 
   defp scenario_due?(scenario, now) do

@@ -4,7 +4,7 @@
 - [ ] The new Mock button is in the filters section, it should be more visible since filters can be collapsed
 - [ ] Rules filters are not collapsible
 - [ ] Show in the scenario view that the verify steps is async(We also need to change back to use async verify steps)
-- [ ] Create reusable components for the filters
+- [x] Create reusable components for the filters
 - [ ] Does enable/disable test in scenarios work for compiled tests?
 
 ### High Priority
@@ -55,13 +55,14 @@ Ideas and features that might be worth exploring but aren't committed yet:
 - [ ] Should we combine the search and monitor page?
 - [ ] Add support for mTLS authentication?
 - [ ] Create a local proxy forwarder app that can be used to forward and authenticate and encrypt http requests to the proxy in the cloud. This app should be easy to deploy and use. Maybe we should write it in go or rust?
-- [ ] Add timeline view to the search page. So you can see the traffic over time in a graph
+- [x] Add timeline view to the search page. So you can see the traffic over time in a graph
 - [ ] Add an admin dashboard with stats and graphs
-- [ ] Add support running request again in the UI
+- [x] Add support running request again in the UI -- Sort of via Probe
 - [ ] Remove app level certificate and use per tenant certificates only
 - [ ] Create rule form exchange, similar to create test from exchange
 - [ ] Add more stats to the monitor page
 - [ ] Investigate: RFC 8441 "Bootstrapping WebSockets with HTTP/2"
+- [ ] **Size-based data cleanup**: Implement `enforce_storage_limits` in DataCleanupWorker to delete oldest records when tenant exceeds `max_http_exchanges_storage_mb` or `max_websocket_messages_storage_mb` limits (FIFO deletion)
 
 ## Known Issues
 - [ ] Integration test "Different HTTP methods" fails - PUT/PATCH requests fail with "socket closed" after successful POST in rapid succession using Req's connection pooling. Individual requests work fine. Likely an edge case with Req's connection reuse behavior (10/11 tests passing - 91%)

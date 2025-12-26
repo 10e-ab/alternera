@@ -36,33 +36,34 @@ defmodule ReactiveProxy.Workers.ProbeScheduler do
     Logger.debug("[ProbeScheduler] Checking for due probe tests")
 
     now = DateTime.utc_now()
+    tests = list_scheduled_tests()
+    due_tests = Enum.filter(tests, &test_due?(&1, now))
 
-    # Find all enabled scheduled request tests
-    case list_scheduled_tests() do
-      {:ok, tests} ->
-        due_tests = Enum.filter(tests, &test_due?(&1, now))
+    Logger.debug(
+      "[ProbeScheduler] Found #{length(due_tests)} due tests out of #{length(tests)} scheduled"
+    )
 
-        Logger.debug(
-          "[ProbeScheduler] Found #{length(due_tests)} due tests out of #{length(tests)} scheduled"
-        )
-
-        Enum.each(due_tests, &enqueue_test_execution/1)
-        :ok
-
-      {:error, error} ->
-        Logger.error("[ProbeScheduler] Failed to list scheduled tests: #{inspect(error)}")
-        {:error, error}
-    end
+    Enum.each(due_tests, &enqueue_test_execution/1)
+    :ok
   end
 
   defp list_scheduled_tests do
     import Ash.Query
 
-    query =
-      Test
-      |> filter(type == :probe and schedule_enabled == true and not is_nil(cron_schedule))
+    # Get all tenants first
+    tenants = ReactiveProxy.Accounts.Tenant |> Ash.read!(authorize?: false)
 
-    Ash.read(query, authorize?: false)
+    # Query scheduled tests for each tenant
+    Enum.flat_map(tenants, fn tenant ->
+      query =
+        Test
+        |> filter(type == :probe and schedule_enabled == true and not is_nil(cron_schedule))
+
+      case Ash.read(query, authorize?: false, tenant: tenant.id) do
+        {:ok, tenant_tests} -> tenant_tests
+        {:error, _} -> []
+      end
+    end)
   end
 
   defp test_due?(test, now) do

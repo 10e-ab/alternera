@@ -2,20 +2,21 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
   @moduledoc """
   Oban worker for periodic data cleanup.
 
-  Runs every 6 hours (00:00, 06:00, 12:00, 18:00 UTC) to clean up old data based on tenant retention policies.
-  Supports both time-based (days) and size-based (MB) retention limits.
+  Runs every hour to clean up old data based on tenant retention policies.
+  Uses batched deletion to handle large datasets efficiently.
 
   ## Safety Features
   - Never deletes files referenced by active mocks
   - Idempotent operations (safe to retry)
   - Strict tenant isolation
   - Records cleanup statistics for auditing
+  - Batched deletion prevents memory issues with large datasets
   """
 
   use Oban.Worker,
     queue: :cleanup,
     max_attempts: 3,
-    unique: [period: :timer.hours(23)]
+    unique: [period: :timer.minutes(50)]
 
   require Logger
   require Ash.Query
@@ -140,53 +141,89 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
     if retention_days && retention_days > 0 do
       cutoff_date = Date.utc_today() |> Date.add(-retention_days) |> DateTime.new!(~T[00:00:00])
 
-      # Get exchanges to delete
-      exchanges_to_delete =
-        HttpExchange
-        |> Ash.Query.filter(expr(tenant_id == ^tenant.id and requested_at < ^cutoff_date))
-        |> Ash.read!(authorize?: false, tenant: tenant.id)
+      # Delete in batches to avoid memory issues with large datasets
+      batch_size = 1000
 
-      # Delete files that are not used by mocks
-      {files_deleted, storage_freed} = delete_exchange_files(exchanges_to_delete, tenant.id)
+      {total_deleted, files_deleted, storage_freed} =
+        delete_exchanges_in_batches(tenant.id, cutoff_date, batch_size)
 
-      # Count exchanges before deletion
-      exchange_count = length(exchanges_to_delete)
-
-      # Delete the exchange records
-      case Ash.bulk_destroy(exchanges_to_delete, :destroy, %{},
-             authorize?: false,
-             return_errors?: true,
-             tenant: tenant.id
-           ) do
-        %{errors: []} ->
-          {:ok,
-           Map.merge(stats, %{
-             http_exchanges_deleted: exchange_count,
-             files_deleted: stats.files_deleted + files_deleted,
-             storage_freed_mb: stats.storage_freed_mb + storage_freed
-           })}
-
-        %{errors: errors} when is_list(errors) and errors != [] ->
-          Logger.error("Failed to delete some HTTP exchanges: #{inspect(errors)}")
-          # Return partial success with count of successful deletions
-          {:ok,
-           Map.merge(stats, %{
-             http_exchanges_deleted: exchange_count - length(errors),
-             files_deleted: stats.files_deleted + files_deleted,
-             storage_freed_mb: stats.storage_freed_mb + storage_freed
-           })}
-
-        _ ->
-          # Success case - all records deleted
-          {:ok,
-           Map.merge(stats, %{
-             http_exchanges_deleted: exchange_count,
-             files_deleted: stats.files_deleted + files_deleted,
-             storage_freed_mb: stats.storage_freed_mb + storage_freed
-           })}
-      end
+      {:ok,
+       Map.merge(stats, %{
+         http_exchanges_deleted: total_deleted,
+         files_deleted: stats.files_deleted + files_deleted,
+         storage_freed_mb: stats.storage_freed_mb + storage_freed
+       })}
     else
       {:ok, stats}
+    end
+  end
+
+  defp delete_exchanges_in_batches(tenant_id, cutoff_date, batch_size) do
+    delete_exchanges_in_batches(tenant_id, cutoff_date, batch_size, {0, 0, 0.0})
+  end
+
+  defp delete_exchanges_in_batches(
+         tenant_id,
+         cutoff_date,
+         batch_size,
+         {total_deleted, total_files, total_storage}
+       ) do
+    # Get a batch of exchanges to delete (IDs only for efficiency)
+    batch =
+      HttpExchange
+      |> Ash.Query.filter(expr(tenant_id == ^tenant_id and requested_at < ^cutoff_date))
+      |> Ash.Query.limit(batch_size)
+      |> Ash.read!(authorize?: false, tenant: tenant_id)
+
+    if batch == [] do
+      {total_deleted, total_files, total_storage}
+    else
+      # Delete files for this batch
+      {files_deleted, storage_freed} = delete_exchange_files(batch, tenant_id)
+
+      batch_count = length(batch)
+
+      # Delete the batch
+      case Ash.bulk_destroy(batch, :destroy, %{},
+             authorize?: false,
+             return_errors?: true,
+             tenant: tenant_id
+           ) do
+        %{errors: []} ->
+          Logger.debug("Deleted batch of #{batch_count} exchanges for tenant #{tenant_id}")
+          # Continue with next batch
+          delete_exchanges_in_batches(
+            tenant_id,
+            cutoff_date,
+            batch_size,
+            {total_deleted + batch_count, total_files + files_deleted,
+             total_storage + storage_freed}
+          )
+
+        %{errors: errors} when is_list(errors) and errors != [] ->
+          Logger.error(
+            "Failed to delete #{length(errors)} exchanges in batch: #{inspect(Enum.take(errors, 3))}"
+          )
+
+          # Continue anyway with partial count
+          delete_exchanges_in_batches(
+            tenant_id,
+            cutoff_date,
+            batch_size,
+            {total_deleted + batch_count - length(errors), total_files + files_deleted,
+             total_storage + storage_freed}
+          )
+
+        _ ->
+          # Success
+          delete_exchanges_in_batches(
+            tenant_id,
+            cutoff_date,
+            batch_size,
+            {total_deleted + batch_count, total_files + files_deleted,
+             total_storage + storage_freed}
+          )
+      end
     end
   end
 
@@ -196,28 +233,15 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
     if retention_days && retention_days > 0 do
       cutoff_date = Date.utc_today() |> Date.add(-retention_days) |> DateTime.new!(~T[00:00:00])
 
-      sessions_to_delete =
-        WebSocketSession
-        |> Ash.Query.filter(expr(tenant_id == ^tenant.id and connected_at < ^cutoff_date))
-        |> Ash.read!(authorize?: false, tenant: tenant.id)
+      total_deleted =
+        delete_in_batches(
+          WebSocketSession,
+          expr(tenant_id == ^tenant.id and connected_at < ^cutoff_date),
+          tenant.id,
+          "WebSocket sessions"
+        )
 
-      session_count = length(sessions_to_delete)
-
-      case Ash.bulk_destroy(sessions_to_delete, :destroy, %{},
-             authorize?: false,
-             return_errors?: true,
-             tenant: tenant.id
-           ) do
-        %{errors: []} ->
-          {:ok, Map.put(stats, :websocket_sessions_deleted, session_count)}
-
-        %{errors: errors} when is_list(errors) and errors != [] ->
-          Logger.error("Failed to delete some WebSocket sessions: #{inspect(errors)}")
-          {:ok, Map.put(stats, :websocket_sessions_deleted, session_count - length(errors))}
-
-        _ ->
-          {:ok, Map.put(stats, :websocket_sessions_deleted, session_count)}
-      end
+      {:ok, Map.put(stats, :websocket_sessions_deleted, total_deleted)}
     else
       {:ok, stats}
     end
@@ -231,31 +255,58 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
     if retention_days && retention_days > 0 do
       cutoff_date = Date.utc_today() |> Date.add(-retention_days) |> DateTime.new!(~T[00:00:00])
 
-      # WebSocketMessage doesn't have tenant_id, so we need to join through session
-      messages_to_delete =
-        WebSocketMessage
-        |> Ash.Query.filter(expr(session.tenant_id == ^tenant.id and timestamp < ^cutoff_date))
-        |> Ash.Query.load(:session)
-        |> Ash.read!(authorize?: false)
+      # First get session IDs for this tenant
+      session_ids =
+        WebSocketSession
+        |> Ash.Query.filter(expr(tenant_id == ^tenant.id))
+        |> Ash.Query.select([:id])
+        |> Ash.read!(authorize?: false, tenant: tenant.id)
+        |> Enum.map(& &1.id)
 
-      message_count = length(messages_to_delete)
+      total_deleted =
+        if session_ids == [] do
+          0
+        else
+          delete_messages_in_batches(session_ids, cutoff_date)
+        end
 
-      case Ash.bulk_destroy(messages_to_delete, :destroy, %{},
-             authorize?: false,
-             return_errors?: true
-           ) do
-        %{errors: []} ->
-          {:ok, Map.put(stats, :websocket_messages_deleted, message_count)}
-
-        %{errors: errors} when is_list(errors) and errors != [] ->
-          Logger.error("Failed to delete some WebSocket messages: #{inspect(errors)}")
-          {:ok, Map.put(stats, :websocket_messages_deleted, message_count - length(errors))}
-
-        _ ->
-          {:ok, Map.put(stats, :websocket_messages_deleted, message_count)}
-      end
+      {:ok, Map.put(stats, :websocket_messages_deleted, total_deleted)}
     else
       {:ok, stats}
+    end
+  end
+
+  defp delete_messages_in_batches(session_ids, cutoff_date, total_deleted \\ 0) do
+    batch_size = 1000
+
+    batch =
+      WebSocketMessage
+      |> Ash.Query.filter(expr(session_id in ^session_ids and timestamp < ^cutoff_date))
+      |> Ash.Query.limit(batch_size)
+      |> Ash.read!(authorize?: false)
+
+    if batch == [] do
+      total_deleted
+    else
+      batch_count = length(batch)
+
+      case Ash.bulk_destroy(batch, :destroy, %{}, authorize?: false, return_errors?: true) do
+        %{errors: []} ->
+          Logger.debug("Deleted batch of #{batch_count} WebSocket messages")
+          delete_messages_in_batches(session_ids, cutoff_date, total_deleted + batch_count)
+
+        %{errors: errors} when is_list(errors) and errors != [] ->
+          Logger.error("Failed to delete #{length(errors)} WebSocket messages in batch")
+
+          delete_messages_in_batches(
+            session_ids,
+            cutoff_date,
+            total_deleted + batch_count - length(errors)
+          )
+
+        _ ->
+          delete_messages_in_batches(session_ids, cutoff_date, total_deleted + batch_count)
+      end
     end
   end
 
@@ -265,28 +316,15 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
     if retention_days && retention_days > 0 do
       cutoff_date = Date.utc_today() |> Date.add(-retention_days) |> DateTime.new!(~T[00:00:00])
 
-      executions_to_delete =
-        RuleExecution
-        |> Ash.Query.filter(expr(tenant_id == ^tenant.id and inserted_at < ^cutoff_date))
-        |> Ash.read!(authorize?: false, tenant: tenant.id)
+      total_deleted =
+        delete_in_batches(
+          RuleExecution,
+          expr(tenant_id == ^tenant.id and inserted_at < ^cutoff_date),
+          tenant.id,
+          "rule executions"
+        )
 
-      execution_count = length(executions_to_delete)
-
-      case Ash.bulk_destroy(executions_to_delete, :destroy, %{},
-             authorize?: false,
-             return_errors?: true,
-             tenant: tenant.id
-           ) do
-        %{errors: []} ->
-          {:ok, Map.put(stats, :rule_executions_deleted, execution_count)}
-
-        %{errors: errors} when is_list(errors) and errors != [] ->
-          Logger.error("Failed to delete some rule executions: #{inspect(errors)}")
-          {:ok, Map.put(stats, :rule_executions_deleted, execution_count - length(errors))}
-
-        _ ->
-          {:ok, Map.put(stats, :rule_executions_deleted, execution_count)}
-      end
+      {:ok, Map.put(stats, :rule_executions_deleted, total_deleted)}
     else
       {:ok, stats}
     end
@@ -298,28 +336,15 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
     if retention_days && retention_days > 0 do
       cutoff_date = Date.utc_today() |> Date.add(-retention_days) |> DateTime.new!(~T[00:00:00])
 
-      stats_to_delete =
-        PassthroughStats
-        |> Ash.Query.filter(expr(tenant_id == ^tenant.id and period_start < ^cutoff_date))
-        |> Ash.read!(authorize?: false, tenant: tenant.id)
+      total_deleted =
+        delete_in_batches(
+          PassthroughStats,
+          expr(tenant_id == ^tenant.id and period_start < ^cutoff_date),
+          tenant.id,
+          "passthrough stats"
+        )
 
-      stats_count = length(stats_to_delete)
-
-      case Ash.bulk_destroy(stats_to_delete, :destroy, %{},
-             authorize?: false,
-             return_errors?: true,
-             tenant: tenant.id
-           ) do
-        %{errors: []} ->
-          {:ok, Map.put(stats, :passthrough_stats_deleted, stats_count)}
-
-        %{errors: errors} when is_list(errors) and errors != [] ->
-          Logger.error("Failed to delete some passthrough stats: #{inspect(errors)}")
-          {:ok, Map.put(stats, :passthrough_stats_deleted, stats_count - length(errors))}
-
-        _ ->
-          {:ok, Map.put(stats, :passthrough_stats_deleted, stats_count)}
-      end
+      {:ok, Map.put(stats, :passthrough_stats_deleted, total_deleted)}
     else
       {:ok, stats}
     end
@@ -331,28 +356,15 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
     if retention_days && retention_days > 0 do
       cutoff_date = Date.utc_today() |> Date.add(-retention_days) |> DateTime.new!(~T[00:00:00])
 
-      errors_to_delete =
-        CertificateError
-        |> Ash.Query.filter(expr(tenant_id == ^tenant.id and occurred_at < ^cutoff_date))
-        |> Ash.read!(authorize?: false, tenant: tenant.id)
+      total_deleted =
+        delete_in_batches(
+          CertificateError,
+          expr(tenant_id == ^tenant.id and occurred_at < ^cutoff_date),
+          tenant.id,
+          "certificate errors"
+        )
 
-      error_count = length(errors_to_delete)
-
-      case Ash.bulk_destroy(errors_to_delete, :destroy, %{},
-             authorize?: false,
-             return_errors?: true,
-             tenant: tenant.id
-           ) do
-        %{errors: []} ->
-          {:ok, Map.put(stats, :certificate_errors_deleted, error_count)}
-
-        %{errors: errors} when is_list(errors) and errors != [] ->
-          Logger.error("Failed to delete some certificate errors: #{inspect(errors)}")
-          {:ok, Map.put(stats, :certificate_errors_deleted, error_count - length(errors))}
-
-        _ ->
-          {:ok, Map.put(stats, :certificate_errors_deleted, error_count)}
-      end
+      {:ok, Map.put(stats, :certificate_errors_deleted, total_deleted)}
     else
       {:ok, stats}
     end
@@ -364,39 +376,76 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
     if retention_days && retention_days > 0 do
       cutoff_date = Date.utc_today() |> Date.add(-retention_days) |> DateTime.new!(~T[00:00:00])
 
-      executions_to_delete =
-        TestExecution
-        |> Ash.Query.filter(expr(tenant_id == ^tenant.id and inserted_at < ^cutoff_date))
-        |> Ash.read!(authorize?: false, tenant: tenant.id)
+      total_deleted =
+        delete_in_batches(
+          TestExecution,
+          expr(tenant_id == ^tenant.id and inserted_at < ^cutoff_date),
+          tenant.id,
+          "test executions"
+        )
 
-      execution_count = length(executions_to_delete)
-
-      case Ash.bulk_destroy(executions_to_delete, :destroy, %{},
-             authorize?: false,
-             return_errors?: true,
-             tenant: tenant.id
-           ) do
-        %{errors: []} ->
-          {:ok, Map.put(stats, :test_executions_deleted, execution_count)}
-
-        %{errors: errors} when is_list(errors) and errors != [] ->
-          Logger.error("Failed to delete some test executions: #{inspect(errors)}")
-          {:ok, Map.put(stats, :test_executions_deleted, execution_count - length(errors))}
-
-        _ ->
-          {:ok, Map.put(stats, :test_executions_deleted, execution_count)}
-      end
+      {:ok, Map.put(stats, :test_executions_deleted, total_deleted)}
     else
       {:ok, stats}
     end
   end
 
+  # Generic batched deletion helper
+  defp delete_in_batches(resource, filter_expr, tenant_id, resource_name, total_deleted \\ 0) do
+    batch_size = 1000
+
+    batch =
+      resource
+      |> Ash.Query.filter(^filter_expr)
+      |> Ash.Query.limit(batch_size)
+      |> Ash.read!(authorize?: false, tenant: tenant_id)
+
+    if batch == [] do
+      total_deleted
+    else
+      batch_count = length(batch)
+
+      case Ash.bulk_destroy(batch, :destroy, %{},
+             authorize?: false,
+             return_errors?: true,
+             tenant: tenant_id
+           ) do
+        %{errors: []} ->
+          Logger.debug("Deleted batch of #{batch_count} #{resource_name} for tenant #{tenant_id}")
+
+          delete_in_batches(
+            resource,
+            filter_expr,
+            tenant_id,
+            resource_name,
+            total_deleted + batch_count
+          )
+
+        %{errors: errors} when is_list(errors) and errors != [] ->
+          Logger.error("Failed to delete #{length(errors)} #{resource_name} in batch")
+
+          delete_in_batches(
+            resource,
+            filter_expr,
+            tenant_id,
+            resource_name,
+            total_deleted + batch_count - length(errors)
+          )
+
+        _ ->
+          delete_in_batches(
+            resource,
+            filter_expr,
+            tenant_id,
+            resource_name,
+            total_deleted + batch_count
+          )
+      end
+    end
+  end
+
   defp enforce_storage_limits(_tenant, stats) do
-    # TODO: Implement size-based cleanup
-    # This would:
-    # 1. Calculate current storage usage for HTTP exchanges and WebSocket messages
-    # 2. If over limit, delete oldest records (FIFO) until under limit
-    # 3. Update stats with additional deletions
+    # Size-based cleanup not yet implemented - see TODO.md "Maybe/Future Ideas"
     {:ok, stats}
   end
 

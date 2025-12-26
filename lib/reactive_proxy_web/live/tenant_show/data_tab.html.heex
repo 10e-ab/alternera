@@ -301,8 +301,8 @@
         </div>
 
         <p class="text-sm text-gray-500 dark:text-gray-400 mb-4">
-          Remove all stored HTTP request and response bodies for this organization.
-          This action cannot be undone.
+          Delete all large body files stored on disk for this tenant.
+          This only removes files, not database records. This action cannot be undone.
         </p>
 
         <div class="flex items-center gap-3">
@@ -367,7 +367,7 @@
         <% end %>
 
         <p class="text-sm text-gray-500 dark:text-gray-400 mb-4">
-          Delete all HTTP exchange records for this organization. This will remove all request and response data including metadata.
+          Delete all HTTP exchange records for this tenant. This will remove all request and response data including metadata.
           This action cannot be undone.
         </p>
         <button
@@ -421,7 +421,7 @@
         <% end %>
 
         <p class="text-sm text-gray-500 dark:text-gray-400 mb-4">
-          Delete all WebSocket session records for this organization. This action cannot be undone.
+          Delete all WebSocket session records for this tenant. This action cannot be undone.
         </p>
         <button
           type="button"
@@ -474,7 +474,7 @@
         <% end %>
 
         <p class="text-sm text-gray-500 dark:text-gray-400 mb-4">
-          Delete all WebSocket message records for this organization. This action cannot be undone.
+          Delete all WebSocket message records for this tenant. This action cannot be undone.
         </p>
         <button
           type="button"
@@ -527,7 +527,7 @@
         <% end %>
 
         <p class="text-sm text-gray-500 dark:text-gray-400 mb-4">
-          Delete all rule execution records for this organization. This action cannot be undone.
+          Delete all rule execution records for this tenant. This action cannot be undone.
         </p>
         <button
           type="button"
@@ -580,7 +580,7 @@
         <% end %>
 
         <p class="text-sm text-gray-500 dark:text-gray-400 mb-4">
-          Delete all passthrough statistics records for this organization. This action cannot be undone.
+          Delete all passthrough statistics records for this tenant. This action cannot be undone.
         </p>
         <button
           type="button"
@@ -633,7 +633,7 @@
         <% end %>
 
         <p class="text-sm text-gray-500 dark:text-gray-400 mb-4">
-          Delete all certificate error records for this organization. This action cannot be undone.
+          Delete all certificate error records for this tenant. This action cannot be undone.
         </p>
         <button
           type="button"
@@ -686,7 +686,7 @@
         <% end %>
 
         <p class="text-sm text-gray-500 dark:text-gray-400 mb-4">
-          Delete all test execution records for this organization. This action cannot be undone.
+          Delete all test execution records for this tenant. This action cannot be undone.
         </p>
         <button
           type="button"
@@ -711,7 +711,7 @@
   >
     <:body>
       <p class="text-sm text-gray-600 dark:text-gray-400 mb-6">
-        This will permanently delete all stored HTTP request and response body files for this organization.
+        This will permanently delete all stored HTTP request and response body files for this tenant.
         This action cannot be undone.
       </p>
       <div class="flex justify-end space-x-3">
@@ -747,7 +747,7 @@
     <:body>
       <p class="text-sm text-gray-600 dark:text-gray-400 mb-2">
         This will permanently delete <strong>{@exchanges_count}</strong>
-        HTTP exchange records for this organization.
+        HTTP exchange records for this tenant.
       </p>
       <p class="text-sm text-red-600 dark:text-red-400 mb-6">
         This action cannot be undone.
