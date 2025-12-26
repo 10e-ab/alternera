@@ -61,6 +61,12 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
     {:noreply, assign(socket, form: to_form(changeset))}
   end
 
+  # Fallback for validate events that don't have routing_rule params
+  # (e.g., when transformation/condition dropdowns change)
+  def handle_event("validate", _params, socket) do
+    {:noreply, socket}
+  end
+
   @impl true
   def handle_event("save", %{"routing_rule" => rule_params}, socket) do
     # Include the current conditions and transformations from the component state
@@ -285,6 +291,10 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
         %{"type" => type, "key" => key, "field" => field, "value" => value},
         socket
       ) do
+    Logger.debug(
+      "update_transformation called: type=#{type}, key=#{key}, field=#{field}, value=#{value}"
+    )
+
     rule = socket.assigns.rule
 
     # Determine which transformation list to update
@@ -337,62 +347,102 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
   end
 
   @impl true
-  def handle_event("add_transformation", %{"transformation_type" => transformation_type}, socket)
-      when transformation_type != "" do
-    form = socket.assigns.form
-    rule = socket.assigns.rule
+  def handle_event("add_transformation", params, socket) do
+    transformation_type = Map.get(params, "request_transformation_type", "")
 
-    # Preserve form data
-    updated_rule = %{
-      rule
-      | name: form[:name].value,
-        description: form[:description].value,
-        host_pattern: form[:host_pattern].value,
-        priority: form[:priority].value || 100,
-        enabled: form[:enabled].value
-    }
-
-    transformations_key = :request_transformations
-    # Handle both list and map formats
-    transformations = list_to_map_for_ui(Map.get(updated_rule, transformations_key))
-
-    # Check if host rewrite already exists
-    has_host_rewrite =
-      Enum.any?(Map.values(transformations), fn t ->
-        Map.get(t, "type") == "rewrite_host"
-      end)
-
-    # Prevent adding multiple host rewrites
-    if transformation_type == "host" && has_host_rewrite do
-      {:noreply, assign(socket, :form_error, "Only one host rewrite is allowed per rule")}
+    if transformation_type == "" do
+      {:noreply, socket}
     else
+      form = socket.assigns.form
+      rule = socket.assigns.rule
+
+      # Preserve form data
+      updated_rule = %{
+        rule
+        | name: form[:name].value,
+          description: form[:description].value,
+          host_pattern: form[:host_pattern].value,
+          priority: form[:priority].value || 100,
+          enabled: form[:enabled].value
+      }
+
+      transformations_key = :request_transformations
+      # Handle both list and map formats
+      transformations = list_to_map_for_ui(Map.get(updated_rule, transformations_key))
+
+      # Check if host rewrite already exists
+      has_host_rewrite =
+        Enum.any?(Map.values(transformations), fn t ->
+          Map.get(t, "type") == "rewrite_host"
+        end)
+
+      # Prevent adding multiple host rewrites
+      if transformation_type == "host" && has_host_rewrite do
+        {:noreply, assign(socket, :form_error, "Only one host rewrite is allowed per rule")}
+      else
+        new_transformation =
+          case transformation_type do
+            "protocol" -> %{"type" => "protocol", "target_protocol" => "https"}
+            "host" -> %{"type" => "rewrite_host", "target_host" => ""}
+            "headers" -> %{"type" => "headers", "add" => %{}, "remove" => [], "modify" => %{}}
+            "path" -> %{"type" => "rewrite", "new_path" => ""}
+            "query" -> %{"type" => "query", "add" => %{}, "remove" => [], "modify" => %{}}
+            "body" -> %{"type" => "body", "action" => "replace", "value" => ""}
+            _ -> %{"type" => transformation_type}
+          end
+
+        new_key = "transform_#{System.unique_integer([:positive])}"
+        new_transformations = Map.put(transformations, new_key, new_transformation)
+
+        updated_rule = Map.put(updated_rule, transformations_key, new_transformations)
+        changeset = build_changeset(updated_rule)
+
+        {:noreply, assign(socket, form: to_form(changeset), rule: updated_rule)}
+      end
+    end
+  end
+
+  @impl true
+  def handle_event("add_response_transformation", params, socket) do
+    transformation_type = Map.get(params, "response_transformation_type", "")
+
+    if transformation_type == "" do
+      {:noreply, socket}
+    else
+      form = socket.assigns.form
+      rule = socket.assigns.rule
+
+      # Preserve form data
+      updated_rule = %{
+        rule
+        | name: form[:name].value,
+          description: form[:description].value,
+          host_pattern: form[:host_pattern].value,
+          priority: form[:priority].value || 100,
+          enabled: form[:enabled].value
+      }
+
+      transformations = list_to_map_for_ui(Map.get(updated_rule, :response_transformations))
+
       new_transformation =
         case transformation_type do
-          "protocol" -> %{"type" => "protocol", "target_protocol" => "https"}
-          "host" -> %{"type" => "rewrite_host", "target_host" => ""}
           "headers" -> %{"type" => "headers", "add" => %{}, "remove" => [], "modify" => %{}}
-          "path" -> %{"type" => "rewrite", "new_path" => ""}
-          "query" -> %{"type" => "query", "add" => %{}, "remove" => [], "modify" => %{}}
+          "body" -> %{"type" => "body", "action" => "replace", "value" => ""}
           _ -> %{"type" => transformation_type}
         end
 
       new_key = "transform_#{System.unique_integer([:positive])}"
       new_transformations = Map.put(transformations, new_key, new_transformation)
 
-      updated_rule = Map.put(updated_rule, transformations_key, new_transformations)
+      updated_rule = Map.put(updated_rule, :response_transformations, new_transformations)
       changeset = build_changeset(updated_rule)
 
       {:noreply, assign(socket, form: to_form(changeset), rule: updated_rule)}
     end
   end
 
-  def handle_event("add_transformation", _params, socket) do
-    # Handle empty selection
-    {:noreply, socket}
-  end
-
   @impl true
-  def handle_event("add_response_transformation", _params, socket) do
+  def handle_event("update_body_action", %{"transformation" => transformation_params}, socket) do
     form = socket.assigns.form
     rule = socket.assigns.rule
 
@@ -406,13 +456,34 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
         enabled: form[:enabled].value
     }
 
-    transformations = list_to_map_for_ui(Map.get(updated_rule, :response_transformations))
+    # Parse the nested params: %{"request" => %{"key" => %{"action" => "value"}}}
+    # or %{"response" => %{"key" => %{"action" => "value"}}}
+    {type, key, action} =
+      cond do
+        Map.has_key?(transformation_params, "request") ->
+          request_params = transformation_params["request"]
+          [{key, %{"action" => action}}] = Map.to_list(request_params)
+          {"request", key, action}
 
-    new_transformation = %{"type" => "headers", "add" => %{}, "remove" => [], "modify" => %{}}
-    new_key = "transform_#{System.unique_integer([:positive])}"
-    new_transformations = Map.put(transformations, new_key, new_transformation)
+        Map.has_key?(transformation_params, "response") ->
+          response_params = transformation_params["response"]
+          [{key, %{"action" => action}}] = Map.to_list(response_params)
+          {"response", key, action}
+      end
 
-    updated_rule = Map.put(updated_rule, :response_transformations, new_transformations)
+    transformations_key =
+      if type == "request", do: :request_transformations, else: :response_transformations
+
+    transformations = list_to_map_for_ui(Map.get(updated_rule, transformations_key))
+
+    # Update the action field in the transformation
+    updated_transformation =
+      Map.get(transformations, key, %{})
+      |> Map.put("action", action)
+
+    new_transformations = Map.put(transformations, key, updated_transformation)
+
+    updated_rule = Map.put(updated_rule, transformations_key, new_transformations)
     changeset = build_changeset(updated_rule)
 
     {:noreply, assign(socket, form: to_form(changeset), rule: updated_rule)}
@@ -649,7 +720,8 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
       {"Host Rewrite", "host"},
       {"Header Manipulation", "headers"},
       {"Path Transformation", "path"},
-      {"Query Parameters", "query"}
+      {"Query Parameters", "query"},
+      {"Body Transformation", "body"}
     ]
   end
 
@@ -1157,7 +1229,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                 <select
                   phx-change="add_transformation"
                   phx-target={@myself}
-                  name="transformation_type"
+                  name="request_transformation_type"
                   class="px-2 py-1 text-xs border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                 >
                   <option value="">Add transformation...</option>
@@ -1166,6 +1238,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                   <option value="headers">Header Manipulation</option>
                   <option value="path">Path Transformation</option>
                   <option value="query">Query Parameters</option>
+                  <option value="body">Body Transformation</option>
                 </select>
               </div>
 
@@ -1187,6 +1260,8 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                           Path Rewrite
                         <% "query" -> %>
                           Query Parameters
+                        <% "body" -> %>
+                          Body Transformation
                         <% _ -> %>
                           {transformation["type"] || "Transformation"}
                       <% end %>
@@ -1362,6 +1437,297 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                           />
                         </div>
                       </div>
+                    <% "body" -> %>
+                      <div class="space-y-2">
+                        <div>
+                          <label class="text-xs text-gray-600 dark:text-gray-400">Action</label>
+                          <select
+                            name={"transformation[request][#{key}][action]"}
+                            phx-change="update_body_action"
+                            phx-target={@myself}
+                            class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                          >
+                            <option value="replace" selected={transformation["action"] == "replace"}>
+                              Replace
+                            </option>
+                            <option value="append" selected={transformation["action"] == "append"}>
+                              Append
+                            </option>
+                            <option value="prepend" selected={transformation["action"] == "prepend"}>
+                              Prepend
+                            </option>
+                            <option
+                              value="regex_replace"
+                              selected={transformation["action"] == "regex_replace"}
+                            >
+                              Regex Replace
+                            </option>
+                            <option value="json_set" selected={transformation["action"] == "json_set"}>
+                              JSON Set Field
+                            </option>
+                            <option
+                              value="json_remove"
+                              selected={transformation["action"] == "json_remove"}
+                            >
+                              JSON Remove Field
+                            </option>
+                            <option
+                              value="json_merge"
+                              selected={transformation["action"] == "json_merge"}
+                            >
+                              JSON Merge
+                            </option>
+                            <option value="xml_set" selected={transformation["action"] == "xml_set"}>
+                              XML Set Text
+                            </option>
+                            <option
+                              value="xml_remove"
+                              selected={transformation["action"] == "xml_remove"}
+                            >
+                              XML Remove Element
+                            </option>
+                            <option
+                              value="xml_add_element"
+                              selected={transformation["action"] == "xml_add_element"}
+                            >
+                              XML Add Element
+                            </option>
+                            <option
+                              value="xml_set_attribute"
+                              selected={transformation["action"] == "xml_set_attribute"}
+                            >
+                              XML Set Attribute
+                            </option>
+                          </select>
+                        </div>
+                        <%= case transformation["action"] do %>
+                          <% action when action in ["replace", "append", "prepend"] -> %>
+                            <div>
+                              <label class="text-xs text-gray-600 dark:text-gray-400">Value</label>
+                              <textarea
+                                phx-blur="update_transformation"
+                                phx-value-type="request"
+                                phx-value-key={key}
+                                phx-value-field="value"
+                                phx-target={@myself}
+                                placeholder="Body content..."
+                                rows="3"
+                                class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono"
+                              ><%= transformation["value"] || "" %></textarea>
+                            </div>
+                          <% "regex_replace" -> %>
+                            <div>
+                              <label class="text-xs text-gray-600 dark:text-gray-400">Pattern</label>
+                              <input
+                                type="text"
+                                phx-blur="update_transformation"
+                                phx-value-type="request"
+                                phx-value-key={key}
+                                phx-value-field="pattern"
+                                phx-target={@myself}
+                                placeholder="Regex pattern (e.g., password=\w+)"
+                                value={transformation["pattern"] || ""}
+                                class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono"
+                              />
+                            </div>
+                            <div>
+                              <label class="text-xs text-gray-600 dark:text-gray-400">
+                                Replacement
+                              </label>
+                              <input
+                                type="text"
+                                phx-blur="update_transformation"
+                                phx-value-type="request"
+                                phx-value-key={key}
+                                phx-value-field="replacement"
+                                phx-target={@myself}
+                                placeholder="Replacement text (use \1, \2 for captures)"
+                                value={transformation["replacement"] || ""}
+                                class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono"
+                              />
+                            </div>
+                          <% action when action in ["json_set", "json_remove"] -> %>
+                            <div>
+                              <label class="text-xs text-gray-600 dark:text-gray-400">
+                                Field Path (dot notation, e.g., user.email)
+                              </label>
+                              <input
+                                type="text"
+                                phx-blur="update_transformation"
+                                phx-value-type="request"
+                                phx-value-key={key}
+                                phx-value-field="field"
+                                phx-target={@myself}
+                                placeholder="user.settings.theme"
+                                value={transformation["field"] || ""}
+                                class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono"
+                              />
+                            </div>
+                            <%= if action == "json_set" do %>
+                              <div>
+                                <label class="text-xs text-gray-600 dark:text-gray-400">Value</label>
+                                <input
+                                  type="text"
+                                  phx-blur="update_transformation"
+                                  phx-value-type="request"
+                                  phx-value-key={key}
+                                  phx-value-field="value"
+                                  phx-target={@myself}
+                                  placeholder="Value to set"
+                                  value={transformation["value"] || ""}
+                                  class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono"
+                                />
+                              </div>
+                            <% end %>
+                          <% "json_merge" -> %>
+                            <div>
+                              <label class="text-xs text-gray-600 dark:text-gray-400">
+                                JSON to merge
+                              </label>
+                              <textarea
+                                phx-blur="update_transformation"
+                                phx-value-type="request"
+                                phx-value-key={key}
+                                phx-value-field="value"
+                                phx-target={@myself}
+                                placeholder='{"key": "value", "nested": {"field": true}}'
+                                rows="3"
+                                class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono"
+                              ><%= transformation["value"] || "" %></textarea>
+                            </div>
+                          <% action when action in ["xml_set", "xml_remove"] -> %>
+                            <div>
+                              <label class="text-xs text-gray-600 dark:text-gray-400">
+                                Element Path (e.g., root/user/name)
+                              </label>
+                              <input
+                                type="text"
+                                phx-blur="update_transformation"
+                                phx-value-type="request"
+                                phx-value-key={key}
+                                phx-value-field="path"
+                                phx-target={@myself}
+                                placeholder="root/user/name"
+                                value={transformation["path"] || ""}
+                                class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono"
+                              />
+                            </div>
+                            <%= if action == "xml_set" do %>
+                              <div>
+                                <label class="text-xs text-gray-600 dark:text-gray-400">Value</label>
+                                <input
+                                  type="text"
+                                  phx-blur="update_transformation"
+                                  phx-value-type="request"
+                                  phx-value-key={key}
+                                  phx-value-field="value"
+                                  phx-target={@myself}
+                                  placeholder="New text content"
+                                  value={transformation["value"] || ""}
+                                  class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono"
+                                />
+                              </div>
+                            <% end %>
+                          <% "xml_add_element" -> %>
+                            <div>
+                              <label class="text-xs text-gray-600 dark:text-gray-400">
+                                Parent Path (e.g., root/container)
+                              </label>
+                              <input
+                                type="text"
+                                phx-blur="update_transformation"
+                                phx-value-type="request"
+                                phx-value-key={key}
+                                phx-value-field="path"
+                                phx-target={@myself}
+                                placeholder="root/container"
+                                value={transformation["path"] || ""}
+                                class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono"
+                              />
+                            </div>
+                            <div>
+                              <label class="text-xs text-gray-600 dark:text-gray-400">
+                                Element Name
+                              </label>
+                              <input
+                                type="text"
+                                phx-blur="update_transformation"
+                                phx-value-type="request"
+                                phx-value-key={key}
+                                phx-value-field="element"
+                                phx-target={@myself}
+                                placeholder="new_element"
+                                value={transformation["element"] || ""}
+                                class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono"
+                              />
+                            </div>
+                            <div>
+                              <label class="text-xs text-gray-600 dark:text-gray-400">
+                                Value (optional)
+                              </label>
+                              <input
+                                type="text"
+                                phx-blur="update_transformation"
+                                phx-value-type="request"
+                                phx-value-key={key}
+                                phx-value-field="value"
+                                phx-target={@myself}
+                                placeholder="Text content"
+                                value={transformation["value"] || ""}
+                                class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono"
+                              />
+                            </div>
+                          <% "xml_set_attribute" -> %>
+                            <div>
+                              <label class="text-xs text-gray-600 dark:text-gray-400">
+                                Element Path (e.g., root/item)
+                              </label>
+                              <input
+                                type="text"
+                                phx-blur="update_transformation"
+                                phx-value-type="request"
+                                phx-value-key={key}
+                                phx-value-field="path"
+                                phx-target={@myself}
+                                placeholder="root/item"
+                                value={transformation["path"] || ""}
+                                class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono"
+                              />
+                            </div>
+                            <div>
+                              <label class="text-xs text-gray-600 dark:text-gray-400">
+                                Attribute Name
+                              </label>
+                              <input
+                                type="text"
+                                phx-blur="update_transformation"
+                                phx-value-type="request"
+                                phx-value-key={key}
+                                phx-value-field="attribute"
+                                phx-target={@myself}
+                                placeholder="id"
+                                value={transformation["attribute"] || ""}
+                                class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono"
+                              />
+                            </div>
+                            <div>
+                              <label class="text-xs text-gray-600 dark:text-gray-400">Value</label>
+                              <input
+                                type="text"
+                                phx-blur="update_transformation"
+                                phx-value-type="request"
+                                phx-value-key={key}
+                                phx-value-field="value"
+                                phx-target={@myself}
+                                placeholder="123"
+                                value={transformation["value"] || ""}
+                                class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono"
+                              />
+                            </div>
+                          <% _ -> %>
+                            <div class="text-xs text-gray-500">Select an action above</div>
+                        <% end %>
+                      </div>
                     <% _ -> %>
                       <div class="text-xs text-gray-500">Configuration needed</div>
                   <% end %>
@@ -1375,14 +1741,16 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                 <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300">
                   Response Transformations
                 </h4>
-                <button
-                  type="button"
-                  phx-click="add_response_transformation"
+                <select
+                  phx-change="add_response_transformation"
                   phx-target={@myself}
-                  class="px-2 py-1 text-xs bg-gray-100 hover:bg-gray-200 dark:bg-gray-700 dark:hover:bg-gray-600 text-gray-700 dark:text-gray-300 rounded-md"
+                  name="response_transformation_type"
+                  class="px-2 py-1 text-xs border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                 >
-                  <.icon name="hero-plus" class="h-3 w-3 inline mr-1" /> Add Transformation
-                </button>
+                  <option value="">Add transformation...</option>
+                  <option value="headers">Header Manipulation</option>
+                  <option value="body">Body Transformation</option>
+                </select>
               </div>
 
               <div class="space-y-2">
@@ -1395,6 +1763,8 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                       <%= case transformation["type"] do %>
                         <% "headers" -> %>
                           Headers
+                        <% "body" -> %>
+                          Body Transformation
                         <% _ -> %>
                           {transformation["type"] || "Transformation"}
                       <% end %>
@@ -1460,6 +1830,297 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                             class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                           />
                         </div>
+                      </div>
+                    <% "body" -> %>
+                      <div class="space-y-2">
+                        <div>
+                          <label class="text-xs text-gray-600 dark:text-gray-400">Action</label>
+                          <select
+                            name={"transformation[response][#{key}][action]"}
+                            phx-change="update_body_action"
+                            phx-target={@myself}
+                            class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                          >
+                            <option value="replace" selected={transformation["action"] == "replace"}>
+                              Replace
+                            </option>
+                            <option value="append" selected={transformation["action"] == "append"}>
+                              Append
+                            </option>
+                            <option value="prepend" selected={transformation["action"] == "prepend"}>
+                              Prepend
+                            </option>
+                            <option
+                              value="regex_replace"
+                              selected={transformation["action"] == "regex_replace"}
+                            >
+                              Regex Replace
+                            </option>
+                            <option value="json_set" selected={transformation["action"] == "json_set"}>
+                              JSON Set Field
+                            </option>
+                            <option
+                              value="json_remove"
+                              selected={transformation["action"] == "json_remove"}
+                            >
+                              JSON Remove Field
+                            </option>
+                            <option
+                              value="json_merge"
+                              selected={transformation["action"] == "json_merge"}
+                            >
+                              JSON Merge
+                            </option>
+                            <option value="xml_set" selected={transformation["action"] == "xml_set"}>
+                              XML Set Text
+                            </option>
+                            <option
+                              value="xml_remove"
+                              selected={transformation["action"] == "xml_remove"}
+                            >
+                              XML Remove Element
+                            </option>
+                            <option
+                              value="xml_add_element"
+                              selected={transformation["action"] == "xml_add_element"}
+                            >
+                              XML Add Element
+                            </option>
+                            <option
+                              value="xml_set_attribute"
+                              selected={transformation["action"] == "xml_set_attribute"}
+                            >
+                              XML Set Attribute
+                            </option>
+                          </select>
+                        </div>
+                        <%= case transformation["action"] do %>
+                          <% action when action in ["replace", "append", "prepend"] -> %>
+                            <div>
+                              <label class="text-xs text-gray-600 dark:text-gray-400">Value</label>
+                              <textarea
+                                phx-blur="update_transformation"
+                                phx-value-type="response"
+                                phx-value-key={key}
+                                phx-value-field="value"
+                                phx-target={@myself}
+                                placeholder="Body content..."
+                                rows="3"
+                                class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono"
+                              ><%= transformation["value"] || "" %></textarea>
+                            </div>
+                          <% "regex_replace" -> %>
+                            <div>
+                              <label class="text-xs text-gray-600 dark:text-gray-400">Pattern</label>
+                              <input
+                                type="text"
+                                phx-blur="update_transformation"
+                                phx-value-type="response"
+                                phx-value-key={key}
+                                phx-value-field="pattern"
+                                phx-target={@myself}
+                                placeholder="Regex pattern (e.g., password=\w+)"
+                                value={transformation["pattern"] || ""}
+                                class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono"
+                              />
+                            </div>
+                            <div>
+                              <label class="text-xs text-gray-600 dark:text-gray-400">
+                                Replacement
+                              </label>
+                              <input
+                                type="text"
+                                phx-blur="update_transformation"
+                                phx-value-type="response"
+                                phx-value-key={key}
+                                phx-value-field="replacement"
+                                phx-target={@myself}
+                                placeholder="Replacement text (use \1, \2 for captures)"
+                                value={transformation["replacement"] || ""}
+                                class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono"
+                              />
+                            </div>
+                          <% action when action in ["json_set", "json_remove"] -> %>
+                            <div>
+                              <label class="text-xs text-gray-600 dark:text-gray-400">
+                                Field Path (dot notation, e.g., user.email)
+                              </label>
+                              <input
+                                type="text"
+                                phx-blur="update_transformation"
+                                phx-value-type="response"
+                                phx-value-key={key}
+                                phx-value-field="field"
+                                phx-target={@myself}
+                                placeholder="user.settings.theme"
+                                value={transformation["field"] || ""}
+                                class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono"
+                              />
+                            </div>
+                            <%= if action == "json_set" do %>
+                              <div>
+                                <label class="text-xs text-gray-600 dark:text-gray-400">Value</label>
+                                <input
+                                  type="text"
+                                  phx-blur="update_transformation"
+                                  phx-value-type="response"
+                                  phx-value-key={key}
+                                  phx-value-field="value"
+                                  phx-target={@myself}
+                                  placeholder="Value to set"
+                                  value={transformation["value"] || ""}
+                                  class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono"
+                                />
+                              </div>
+                            <% end %>
+                          <% "json_merge" -> %>
+                            <div>
+                              <label class="text-xs text-gray-600 dark:text-gray-400">
+                                JSON to merge
+                              </label>
+                              <textarea
+                                phx-blur="update_transformation"
+                                phx-value-type="response"
+                                phx-value-key={key}
+                                phx-value-field="value"
+                                phx-target={@myself}
+                                placeholder='{"key": "value", "nested": {"field": true}}'
+                                rows="3"
+                                class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono"
+                              ><%= transformation["value"] || "" %></textarea>
+                            </div>
+                          <% action when action in ["xml_set", "xml_remove"] -> %>
+                            <div>
+                              <label class="text-xs text-gray-600 dark:text-gray-400">
+                                Element Path (e.g., root/user/name)
+                              </label>
+                              <input
+                                type="text"
+                                phx-blur="update_transformation"
+                                phx-value-type="response"
+                                phx-value-key={key}
+                                phx-value-field="path"
+                                phx-target={@myself}
+                                placeholder="root/user/name"
+                                value={transformation["path"] || ""}
+                                class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono"
+                              />
+                            </div>
+                            <%= if action == "xml_set" do %>
+                              <div>
+                                <label class="text-xs text-gray-600 dark:text-gray-400">Value</label>
+                                <input
+                                  type="text"
+                                  phx-blur="update_transformation"
+                                  phx-value-type="response"
+                                  phx-value-key={key}
+                                  phx-value-field="value"
+                                  phx-target={@myself}
+                                  placeholder="New text content"
+                                  value={transformation["value"] || ""}
+                                  class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono"
+                                />
+                              </div>
+                            <% end %>
+                          <% "xml_add_element" -> %>
+                            <div>
+                              <label class="text-xs text-gray-600 dark:text-gray-400">
+                                Parent Path (e.g., root/container)
+                              </label>
+                              <input
+                                type="text"
+                                phx-blur="update_transformation"
+                                phx-value-type="response"
+                                phx-value-key={key}
+                                phx-value-field="path"
+                                phx-target={@myself}
+                                placeholder="root/container"
+                                value={transformation["path"] || ""}
+                                class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono"
+                              />
+                            </div>
+                            <div>
+                              <label class="text-xs text-gray-600 dark:text-gray-400">
+                                Element Name
+                              </label>
+                              <input
+                                type="text"
+                                phx-blur="update_transformation"
+                                phx-value-type="response"
+                                phx-value-key={key}
+                                phx-value-field="element"
+                                phx-target={@myself}
+                                placeholder="new_element"
+                                value={transformation["element"] || ""}
+                                class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono"
+                              />
+                            </div>
+                            <div>
+                              <label class="text-xs text-gray-600 dark:text-gray-400">
+                                Value (optional)
+                              </label>
+                              <input
+                                type="text"
+                                phx-blur="update_transformation"
+                                phx-value-type="response"
+                                phx-value-key={key}
+                                phx-value-field="value"
+                                phx-target={@myself}
+                                placeholder="Text content"
+                                value={transformation["value"] || ""}
+                                class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono"
+                              />
+                            </div>
+                          <% "xml_set_attribute" -> %>
+                            <div>
+                              <label class="text-xs text-gray-600 dark:text-gray-400">
+                                Element Path (e.g., root/item)
+                              </label>
+                              <input
+                                type="text"
+                                phx-blur="update_transformation"
+                                phx-value-type="response"
+                                phx-value-key={key}
+                                phx-value-field="path"
+                                phx-target={@myself}
+                                placeholder="root/item"
+                                value={transformation["path"] || ""}
+                                class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono"
+                              />
+                            </div>
+                            <div>
+                              <label class="text-xs text-gray-600 dark:text-gray-400">
+                                Attribute Name
+                              </label>
+                              <input
+                                type="text"
+                                phx-blur="update_transformation"
+                                phx-value-type="response"
+                                phx-value-key={key}
+                                phx-value-field="attribute"
+                                phx-target={@myself}
+                                placeholder="id"
+                                value={transformation["attribute"] || ""}
+                                class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono"
+                              />
+                            </div>
+                            <div>
+                              <label class="text-xs text-gray-600 dark:text-gray-400">Value</label>
+                              <input
+                                type="text"
+                                phx-blur="update_transformation"
+                                phx-value-type="response"
+                                phx-value-key={key}
+                                phx-value-field="value"
+                                phx-target={@myself}
+                                placeholder="123"
+                                value={transformation["value"] || ""}
+                                class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono"
+                              />
+                            </div>
+                          <% _ -> %>
+                            <div class="text-xs text-gray-500">Select an action above</div>
+                        <% end %>
                       </div>
                     <% _ -> %>
                       <div class="text-xs text-gray-500">Configuration needed</div>

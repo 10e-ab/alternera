@@ -496,14 +496,538 @@ defmodule ReactiveProxy.Proxy.RoutingRuleTransformer do
     Map.merge(params, modifications)
   end
 
-  # Body Transformations (placeholder for future implementation)
+  # Body Transformations
 
   defp apply_body_transformations(data, nil), do: data
 
-  defp apply_body_transformations(data, _body_transforms) do
-    # TODO: Implement body transformations (JSON manipulation, etc.)
-    data
+  defp apply_body_transformations(data, body_transforms) do
+    body = Map.get(data, :body, "")
+
+    # Normalize body to string for transformations
+    body_string = normalize_body_to_string(body)
+
+    # Get action from transformation (supports both string and atom keys)
+    action = body_transforms["action"] || body_transforms[:action]
+
+    updated_body =
+      case action do
+        "replace" ->
+          get_transform_value(body_transforms)
+
+        "append" ->
+          body_string <> get_transform_value(body_transforms)
+
+        "prepend" ->
+          get_transform_value(body_transforms) <> body_string
+
+        "regex_replace" ->
+          pattern = body_transforms["pattern"] || body_transforms[:pattern]
+          replacement = body_transforms["replacement"] || body_transforms[:replacement] || ""
+
+          case ReactiveProxy.RegexCache.compile(pattern) do
+            {:ok, regex} -> Regex.replace(regex, body_string, replacement)
+            {:error, _} -> body_string
+          end
+
+        "json_set" ->
+          apply_json_set(body_string, body_transforms)
+
+        "json_remove" ->
+          apply_json_remove(body_string, body_transforms)
+
+        "json_merge" ->
+          apply_json_merge(body_string, body_transforms)
+
+        "xml_set" ->
+          apply_xml_set(body_string, body_transforms)
+
+        "xml_remove" ->
+          apply_xml_remove(body_string, body_transforms)
+
+        "xml_add_element" ->
+          apply_xml_add_element(body_string, body_transforms)
+
+        "xml_set_attribute" ->
+          apply_xml_set_attribute(body_string, body_transforms)
+
+        _ ->
+          body_string
+      end
+
+    Map.put(data, :body, updated_body)
   end
+
+  defp get_transform_value(transforms) do
+    transforms["value"] || transforms[:value] || ""
+  end
+
+  defp normalize_body_to_string(body) when is_binary(body), do: body
+  defp normalize_body_to_string(body) when is_map(body), do: Jason.encode!(body)
+  defp normalize_body_to_string(body) when is_list(body), do: Jason.encode!(body)
+  defp normalize_body_to_string(nil), do: ""
+  defp normalize_body_to_string(body), do: to_string(body)
+
+  defp apply_json_set(body_string, transforms) do
+    field = transforms["field"] || transforms[:field]
+    value = transforms["value"] || transforms[:value]
+
+    case Jason.decode(body_string) do
+      {:ok, json} when is_map(json) ->
+        # Handle nested fields with dot notation (e.g., "user.name")
+        updated_json = set_nested_field(json, field, value)
+        Jason.encode!(updated_json)
+
+      _ ->
+        # Not valid JSON, return unchanged
+        body_string
+    end
+  rescue
+    _ -> body_string
+  end
+
+  defp apply_json_remove(body_string, transforms) do
+    field = transforms["field"] || transforms[:field]
+
+    case Jason.decode(body_string) do
+      {:ok, json} when is_map(json) ->
+        # Handle nested fields with dot notation
+        updated_json = remove_nested_field(json, field)
+        Jason.encode!(updated_json)
+
+      _ ->
+        body_string
+    end
+  rescue
+    _ -> body_string
+  end
+
+  defp apply_json_merge(body_string, transforms) do
+    value = transforms["value"] || transforms[:value]
+
+    merge_data =
+      cond do
+        is_map(value) -> value
+        is_binary(value) -> Jason.decode!(value)
+        true -> %{}
+      end
+
+    case Jason.decode(body_string) do
+      {:ok, json} when is_map(json) ->
+        # Deep merge the two maps
+        merged = deep_merge(json, merge_data)
+        Jason.encode!(merged)
+
+      _ ->
+        body_string
+    end
+  rescue
+    _ -> body_string
+  end
+
+  defp set_nested_field(map, field, value) when is_binary(field) do
+    keys = String.split(field, ".")
+    set_nested_field(map, keys, value)
+  end
+
+  defp set_nested_field(map, [key], value) do
+    Map.put(map, key, value)
+  end
+
+  defp set_nested_field(map, [key | rest], value) do
+    nested = Map.get(map, key, %{})
+
+    updated_nested =
+      if is_map(nested) do
+        set_nested_field(nested, rest, value)
+      else
+        # Overwrite non-map values
+        set_nested_field(%{}, rest, value)
+      end
+
+    Map.put(map, key, updated_nested)
+  end
+
+  defp remove_nested_field(map, field) when is_binary(field) do
+    keys = String.split(field, ".")
+    remove_nested_field(map, keys)
+  end
+
+  defp remove_nested_field(map, [key]) do
+    Map.delete(map, key)
+  end
+
+  defp remove_nested_field(map, [key | rest]) do
+    case Map.get(map, key) do
+      nested when is_map(nested) ->
+        Map.put(map, key, remove_nested_field(nested, rest))
+
+      _ ->
+        map
+    end
+  end
+
+  defp deep_merge(left, right) when is_map(left) and is_map(right) do
+    Map.merge(left, right, fn
+      _key, left_val, right_val when is_map(left_val) and is_map(right_val) ->
+        deep_merge(left_val, right_val)
+
+      _key, _left_val, right_val ->
+        right_val
+    end)
+  end
+
+  defp deep_merge(_left, right), do: right
+
+  # XML Transformations
+  # Uses Erlang's :xmerl for parsing and modifying XML content.
+  # Path format: "root/child/element" for nested elements
+
+  defp apply_xml_set(body_string, transforms) do
+    path = transforms["path"] || transforms[:path]
+    value = transforms["value"] || transforms[:value] || ""
+
+    case parse_xml(body_string) do
+      {:ok, xml_doc} ->
+        updated_doc = xml_set_text_at_path(xml_doc, path, value)
+        xml_to_string(updated_doc)
+
+      :error ->
+        body_string
+    end
+  rescue
+    _ -> body_string
+  end
+
+  defp apply_xml_remove(body_string, transforms) do
+    path = transforms["path"] || transforms[:path]
+
+    case parse_xml(body_string) do
+      {:ok, xml_doc} ->
+        updated_doc = xml_remove_at_path(xml_doc, path)
+        xml_to_string(updated_doc)
+
+      :error ->
+        body_string
+    end
+  rescue
+    _ -> body_string
+  end
+
+  defp apply_xml_add_element(body_string, transforms) do
+    path = transforms["path"] || transforms[:path]
+    element_name = transforms["element"] || transforms[:element]
+    value = transforms["value"] || transforms[:value]
+
+    case parse_xml(body_string) do
+      {:ok, xml_doc} ->
+        updated_doc = xml_add_child_at_path(xml_doc, path, element_name, value)
+        xml_to_string(updated_doc)
+
+      :error ->
+        body_string
+    end
+  rescue
+    _ -> body_string
+  end
+
+  defp apply_xml_set_attribute(body_string, transforms) do
+    path = transforms["path"] || transforms[:path]
+    attr_name = transforms["attribute"] || transforms[:attribute]
+    value = transforms["value"] || transforms[:value] || ""
+
+    case parse_xml(body_string) do
+      {:ok, xml_doc} ->
+        updated_doc = xml_set_attr_at_path(xml_doc, path, attr_name, value)
+        xml_to_string(updated_doc)
+
+      :error ->
+        body_string
+    end
+  rescue
+    _ -> body_string
+  end
+
+  defp parse_xml(xml_string) when is_binary(xml_string) do
+    charlist = String.to_charlist(xml_string)
+
+    case :xmerl_scan.string(charlist, quiet: true) do
+      {xml_element, _rest} -> {:ok, xml_element}
+      _ -> :error
+    end
+  rescue
+    _ -> :error
+  catch
+    :exit, _ -> :error
+  end
+
+  defp xml_to_string(xml_doc) do
+    # Export XML back to string using xmerl's export
+    # We need to use export/2 with the xml callback module
+    result = :xmerl.export([xml_doc], :xmerl_xml)
+    :erlang.iolist_to_binary(result)
+  rescue
+    _ ->
+      # Fallback: manually build XML string
+      xml_element_to_string(xml_doc)
+  end
+
+  defp xml_element_to_string(
+         {:xmlElement, name, _expanded, _nsinfo, _namespace, _parents, _pos, attributes, content,
+          _language, _xmlbase, _elementdef}
+       ) do
+    tag = to_string(name)
+
+    attrs_str =
+      Enum.map_join(attributes, "", fn
+        {:xmlAttribute, attr_name, _expanded, _nsinfo, _namespace, _parents, _pos, _lang,
+         attr_value, _normalized} ->
+          " #{attr_name}=\"#{escape_xml_attr(to_string(attr_value))}\""
+
+        _ ->
+          ""
+      end)
+
+    children_str = Enum.map_join(content, "", &xml_element_to_string/1)
+
+    if children_str == "" and Enum.empty?(content) do
+      "<#{tag}#{attrs_str}/>"
+    else
+      "<#{tag}#{attrs_str}>#{children_str}</#{tag}>"
+    end
+  end
+
+  defp xml_element_to_string({:xmlText, _parents, _pos, _lang, text_value, _type}) do
+    to_string(text_value)
+  end
+
+  defp xml_element_to_string(_), do: ""
+
+  defp escape_xml_attr(str) do
+    str
+    |> String.replace("&", "&amp;")
+    |> String.replace("<", "&lt;")
+    |> String.replace(">", "&gt;")
+    |> String.replace("\"", "&quot;")
+  end
+
+  defp xml_set_text_at_path(xml_doc, path, value) when is_binary(path) do
+    path_parts = String.split(path, "/")
+    xml_set_text_at_path(xml_doc, path_parts, value)
+  end
+
+  defp xml_set_text_at_path(
+         {:xmlElement, name, expanded, nsinfo, namespace, parents, pos, attributes, content,
+          language, xmlbase, elementdef},
+         [tag_name],
+         value
+       ) do
+    if to_string(name) == tag_name do
+      # This is the target element - replace its text content
+      new_content = [
+        {:xmlText, parents ++ [{name, pos}], 1, [], String.to_charlist(value), :text}
+      ]
+
+      {:xmlElement, name, expanded, nsinfo, namespace, parents, pos, attributes, new_content,
+       language, xmlbase, elementdef}
+    else
+      {:xmlElement, name, expanded, nsinfo, namespace, parents, pos, attributes, content,
+       language, xmlbase, elementdef}
+    end
+  end
+
+  defp xml_set_text_at_path(
+         {:xmlElement, name, expanded, nsinfo, namespace, parents, pos, attributes, content,
+          language, xmlbase, elementdef} = element,
+         [current | rest],
+         value
+       ) do
+    if to_string(name) == current do
+      # We're at the right path level, continue searching in children
+      updated_content =
+        Enum.map(content, fn child ->
+          xml_set_text_at_path(child, rest, value)
+        end)
+
+      {:xmlElement, name, expanded, nsinfo, namespace, parents, pos, attributes, updated_content,
+       language, xmlbase, elementdef}
+    else
+      element
+    end
+  end
+
+  defp xml_set_text_at_path(other, _path, _value), do: other
+
+  defp xml_remove_at_path(xml_doc, path) when is_binary(path) do
+    path_parts = String.split(path, "/")
+    xml_remove_at_path(xml_doc, path_parts)
+  end
+
+  defp xml_remove_at_path(
+         {:xmlElement, name, expanded, nsinfo, namespace, parents, pos, attributes, content,
+          language, xmlbase, elementdef} = element,
+         [current | rest]
+       ) do
+    if to_string(name) == current do
+      if rest == [] do
+        # Remove this element entirely - return nil to be filtered
+        nil
+      else
+        # Continue to children
+        updated_content =
+          content
+          |> Enum.map(fn child -> xml_remove_at_path(child, rest) end)
+          |> Enum.reject(&is_nil/1)
+
+        {:xmlElement, name, expanded, nsinfo, namespace, parents, pos, attributes,
+         updated_content, language, xmlbase, elementdef}
+      end
+    else
+      element
+    end
+  end
+
+  defp xml_remove_at_path(other, _path), do: other
+
+  defp xml_add_child_at_path(xml_doc, path, element_name, value) when is_binary(path) do
+    path_parts = String.split(path, "/")
+    xml_add_child_at_path(xml_doc, path_parts, element_name, value)
+  end
+
+  defp xml_add_child_at_path(
+         {:xmlElement, name, expanded, nsinfo, namespace, parents, pos, attributes, content,
+          language, xmlbase, elementdef},
+         [tag_name],
+         element_name,
+         value
+       ) do
+    if to_string(name) == tag_name do
+      # This is the target element - add new child
+      new_element_name = String.to_atom(element_name)
+      new_pos = length(content) + 1
+      new_parents = parents ++ [{name, pos}]
+
+      text_content =
+        if value do
+          [
+            {:xmlText, new_parents ++ [{new_element_name, new_pos}], 1, [],
+             String.to_charlist(to_string(value)), :text}
+          ]
+        else
+          []
+        end
+
+      new_child =
+        {:xmlElement, new_element_name, new_element_name, [], namespace, new_parents, new_pos, [],
+         text_content, language, xmlbase, :undeclared}
+
+      updated_content = content ++ [new_child]
+
+      {:xmlElement, name, expanded, nsinfo, namespace, parents, pos, attributes, updated_content,
+       language, xmlbase, elementdef}
+    else
+      {:xmlElement, name, expanded, nsinfo, namespace, parents, pos, attributes, content,
+       language, xmlbase, elementdef}
+    end
+  end
+
+  defp xml_add_child_at_path(
+         {:xmlElement, name, expanded, nsinfo, namespace, parents, pos, attributes, content,
+          language, xmlbase, elementdef} = element,
+         [current | rest],
+         element_name,
+         value
+       ) do
+    if to_string(name) == current do
+      updated_content =
+        Enum.map(content, fn child ->
+          xml_add_child_at_path(child, rest, element_name, value)
+        end)
+
+      {:xmlElement, name, expanded, nsinfo, namespace, parents, pos, attributes, updated_content,
+       language, xmlbase, elementdef}
+    else
+      element
+    end
+  end
+
+  defp xml_add_child_at_path(other, _path, _element_name, _value), do: other
+
+  defp xml_set_attr_at_path(xml_doc, path, attr_name, value) when is_binary(path) do
+    path_parts = String.split(path, "/")
+    xml_set_attr_at_path(xml_doc, path_parts, attr_name, value)
+  end
+
+  defp xml_set_attr_at_path(
+         {:xmlElement, name, expanded, nsinfo, namespace, parents, pos, attributes, content,
+          language, xmlbase, elementdef},
+         [tag_name],
+         attr_name,
+         value
+       ) do
+    if to_string(name) == tag_name do
+      # Update or add attribute
+      attr_atom = String.to_atom(attr_name)
+
+      # Find and update existing attribute or add new one
+      # map_reduce returns {mapped_list, accumulator}
+      {updated_attrs, found} =
+        Enum.map_reduce(attributes, false, fn
+          {:xmlAttribute, ^attr_atom, attr_expanded, attr_nsinfo, attr_namespace, attr_parents,
+           attr_pos, attr_lang, _old_value, normalized},
+          _acc ->
+            new_attr =
+              {:xmlAttribute, attr_atom, attr_expanded, attr_nsinfo, attr_namespace, attr_parents,
+               attr_pos, attr_lang, String.to_charlist(value), normalized}
+
+            {new_attr, true}
+
+          attr, acc ->
+            {attr, acc}
+        end)
+
+      final_attrs =
+        if found do
+          updated_attrs
+        else
+          # Add new attribute
+          new_pos = length(attributes) + 1
+
+          new_attr =
+            {:xmlAttribute, attr_atom, attr_atom, [], [], parents ++ [{name, pos}], new_pos, [],
+             String.to_charlist(value), false}
+
+          attributes ++ [new_attr]
+        end
+
+      {:xmlElement, name, expanded, nsinfo, namespace, parents, pos, final_attrs, content,
+       language, xmlbase, elementdef}
+    else
+      {:xmlElement, name, expanded, nsinfo, namespace, parents, pos, attributes, content,
+       language, xmlbase, elementdef}
+    end
+  end
+
+  defp xml_set_attr_at_path(
+         {:xmlElement, name, expanded, nsinfo, namespace, parents, pos, attributes, content,
+          language, xmlbase, elementdef} = element,
+         [current | rest],
+         attr_name,
+         value
+       ) do
+    if to_string(name) == current do
+      updated_content =
+        Enum.map(content, fn child ->
+          xml_set_attr_at_path(child, rest, attr_name, value)
+        end)
+
+      {:xmlElement, name, expanded, nsinfo, namespace, parents, pos, attributes, updated_content,
+       language, xmlbase, elementdef}
+    else
+      element
+    end
+  end
+
+  defp xml_set_attr_at_path(other, _path, _attr_name, _value), do: other
 
   # Helper Functions - delegated to HttpUtils
 

@@ -7,8 +7,6 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   use Gettext, backend: ReactiveProxyWeb.Gettext
   use ReactiveProxyWeb, :verified_routes
 
-  require Logger
-
   alias Phoenix.LiveView.JS
   alias ReactiveProxy.DataMasker
   alias ReactiveProxyWeb.HtmlFormatter
@@ -837,11 +835,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                 version -> version
               end
 
-            show_rules = rules_applied && not Enum.empty?(applied_rules_info)
-
-            Logger.debug(
-              "Applied Rules display check - rules_applied: #{inspect(rules_applied)}, rules_info count: #{length(applied_rules_info)}, show_rules: #{show_rules}"
-            ) %>
+            show_rules = rules_applied && not Enum.empty?(applied_rules_info) %>
             <%= if show_rules do %>
               <div>
                 <div class="flex items-center gap-4 mb-1">
@@ -1970,20 +1964,9 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   defp get_proxy_user_name(%{proxy_user_name: name}) when is_binary(name), do: name
   defp get_proxy_user_name(_), do: nil
 
-  defp get_applied_rule_ids(%{applied_rule_ids: %Ash.NotLoaded{}}) do
-    Logger.debug("Applied rule IDs are not loaded")
-    []
-  end
-
-  defp get_applied_rule_ids(%{applied_rule_ids: ids}) when is_list(ids) do
-    Logger.debug("Found applied rule IDs: #{inspect(ids)}")
-    ids
-  end
-
-  defp get_applied_rule_ids(exchange) do
-    Logger.debug("No applied_rule_ids field or unexpected format: #{inspect(Map.keys(exchange))}")
-    []
-  end
+  defp get_applied_rule_ids(%{applied_rule_ids: %Ash.NotLoaded{}}), do: []
+  defp get_applied_rule_ids(%{applied_rule_ids: ids}) when is_list(ids), do: ids
+  defp get_applied_rule_ids(_exchange), do: []
 
   defp get_rule_name(execution) do
     cond do
@@ -2139,52 +2122,28 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
   defp get_applied_rules_info(exchange, tenant_id) do
     rule_ids = get_applied_rule_ids(exchange)
-    Logger.debug("get_applied_rules_info: rule_ids = #{inspect(rule_ids)}")
-
     # Get tenant_id from exchange if not provided
     tenant_id = tenant_id || Map.get(exchange, :tenant_id)
-
-    result = Enum.map(rule_ids, &fetch_rule_info(&1, tenant_id))
-    Logger.debug("get_applied_rules_info: result = #{inspect(result)}")
-
-    result
+    Enum.map(rule_ids, &fetch_rule_info(&1, tenant_id))
   end
 
   defp fetch_rule_info(rule_id, tenant_id) do
-    Logger.debug("fetch_rule_info: Fetching rule #{rule_id} for tenant #{tenant_id}")
-
     # Try to fetch the rule info from cache or database
     case get_cached_rule_info(rule_id) do
       nil ->
-        Logger.debug("fetch_rule_info: Rule #{rule_id} not in cache, fetching from database")
-
         # If not in cache, try to fetch from database
-        # Use authorize?: false to bypass authorization and pass tenant
         case ReactiveProxy.RoutingRules.get_rule(rule_id, authorize?: false, tenant: tenant_id) do
           {:ok, rule} ->
-            Logger.debug("fetch_rule_info: Found rule #{rule_id} - name: #{rule.name}")
-
-            rule_info = %{
-              id: rule_id,
-              name: rule.name,
-              description: rule.description
-            }
-
+            rule_info = %{id: rule_id, name: rule.name, description: rule.description}
             cache_rule_info(rule_id, rule_info)
             rule_info
 
-          {:error, error} ->
-            Logger.debug("fetch_rule_info: Failed to fetch rule #{rule_id}: #{inspect(error)}")
-            # Fallback if rule not found - use debug instead of warning since this can be expected
-            %{
-              id: nil,
-              name: "Rule #{String.slice(rule_id, 0, 8)}...",
-              description: nil
-            }
+          {:error, _error} ->
+            # Fallback if rule not found
+            %{id: nil, name: "Rule #{String.slice(rule_id, 0, 8)}...", description: nil}
         end
 
       rule_info ->
-        Logger.debug("fetch_rule_info: Rule #{rule_id} found in cache: #{inspect(rule_info)}")
         rule_info
     end
   end
