@@ -291,7 +291,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
     else
       # Check if session passes current filters
       if session_passes_filters?(session, socket.assigns.ws_session_filters) do
-        stream_insert(socket, :websocket_sessions, session, at: 0, limit: 100)
+        stream_insert(socket, :websocket_sessions, session, at: 0, limit: @page_size)
       else
         socket
       end

@@ -367,7 +367,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.AppliedRulesTab do
     else
       # Check if execution passes current filters before inserting
       if execution_passes_filters?(execution, socket.assigns.rules_filters) do
-        stream_insert(socket, :rule_executions, execution, at: 0, limit: 100)
+        stream_insert(socket, :rule_executions, execution, at: 0, limit: @page_size)
       else
         socket
       end

@@ -274,7 +274,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
     else
       # Check if message passes current filters
       if message_passes_filters?(message, socket.assigns.ws_message_filters) do
-        stream_insert(socket, :ws_messages_stream, message, at: 0, limit: 100)
+        stream_insert(socket, :ws_messages_stream, message, at: 0, limit: @page_size)
       else
         socket
       end

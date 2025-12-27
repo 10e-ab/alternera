@@ -6,6 +6,8 @@
 - [ ] Show in the scenario view that the verify steps is async(We also need to change back to use async verify steps)
 - [x] Create reusable components for the filters
 - [ ] Does enable/disable test in scenarios work for compiled tests?
+- [ ] The pagination in recorded traffic is broken
+- [ ] Manually test body transfers
 
 ### High Priority
 

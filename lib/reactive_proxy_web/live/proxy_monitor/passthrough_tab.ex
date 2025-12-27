@@ -443,7 +443,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTab do
 
       # Only insert if host passes current filters
       if host_passes_filters?(host_entry, socket) do
-        stream_insert(socket, :passthrough_hosts, host_entry, at: 0)
+        stream_insert(socket, :passthrough_hosts, host_entry, at: 0, limit: @page_size)
       else
         socket
       end
