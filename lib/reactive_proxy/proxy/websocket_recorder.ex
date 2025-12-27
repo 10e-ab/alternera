@@ -2,16 +2,29 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
   @moduledoc """
   Records WebSocket sessions and messages to the database.
   Manages active session tracking and statistics.
+
+  ## Payload Storage
+
+  Similar to HTTP exchange recording, WebSocket payloads are stored based on size
+  and tenant configuration:
+
+  - Small payloads (<64KB): Stored inline in the database
+  - Large payloads (>=64KB) from domains in `save_large_payload_to_file_domains`: Stored to file
+  - Large payloads (>=64KB) from other domains: Truncated to 64KB and stored inline
   """
   require Logger
 
+  alias ReactiveProxy.BodyStorage
   alias ReactiveProxy.Proxy.{WebSocketMessage, WebSocketSession}
   alias ReactiveProxy.RateLimiting.RateLimitChecker
+  alias ReactiveProxy.Settings
 
   use GenServer
 
   # 64KB inline threshold - same as HTTP exchanges
   @inline_threshold 64 * 1024
+  # 100MB max body size
+  @max_body_size 100 * 1024 * 1024
 
   # Client API
 
@@ -252,7 +265,11 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
 
   defp record_message_async(session, direction, message_type, payload, payload_size, sequence) do
     Task.start(fn ->
-      {payload_attrs, is_truncated} = store_payload(payload, session.tenant_id)
+      # Generate a unique message ID for file storage (before we create the DB record)
+      message_id = Ecto.UUID.generate()
+
+      {payload_attrs, is_truncated} =
+        store_payload(payload, session.tenant_id, session.upstream_url, message_id)
 
       create_message(
         Map.merge(
@@ -397,7 +414,9 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
   defp generate_preview(_), do: nil
 
   # Store payload based on size, settings, and masking requirements
-  defp store_payload(payload, tenant_id) when is_binary(payload) do
+  # For large payloads from domains in save_large_payload_to_file_domains, stores to file.
+  # Otherwise, stores inline (truncating if necessary).
+  defp store_payload(payload, tenant_id, upstream_url, message_id) when is_binary(payload) do
     payload_size = byte_size(payload)
 
     # Apply masking first if configured
@@ -408,29 +427,143 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
         payload
       end
 
-    # Small payloads: store inline
-    if payload_size < @inline_threshold do
-      if String.printable?(masked_payload) do
-        {%{payload_text: masked_payload, payload_storage_type: "inline_text"}, false}
-      else
-        {%{payload_binary: masked_payload, payload_storage_type: "inline_binary"}, false}
-      end
-    else
-      # Large payloads: check if domain is in save_large_payload_to_file_domains
-      # For now, truncate to 64KB (file storage can be implemented later)
-      # TODO: Implement file storage for allowed domains
-      # For now, truncate to inline threshold
-      truncated = binary_part(masked_payload, 0, @inline_threshold)
+    cond do
+      # Payload too large - reject
+      payload_size > @max_body_size ->
+        Logger.warning(
+          "[WebSocketRecorder] Payload too large (#{payload_size} bytes), truncating to inline threshold"
+        )
 
-      if String.printable?(truncated) do
-        {%{payload_text: truncated, payload_storage_type: "inline_text"}, true}
-      else
-        {%{payload_binary: truncated, payload_storage_type: "inline_binary"}, true}
-      end
+        truncated = binary_part(masked_payload, 0, @inline_threshold)
+        store_inline(truncated, true)
+
+      # Small payloads: store inline
+      payload_size < @inline_threshold ->
+        store_inline(masked_payload, false)
+
+      # Large payloads: check if domain should use file storage
+      should_store_to_file?(upstream_url, tenant_id) ->
+        store_to_file(masked_payload, tenant_id, upstream_url, message_id, payload_size)
+
+      # Large payload from non-listed domain - truncate to inline threshold
+      true ->
+        truncated = binary_part(masked_payload, 0, @inline_threshold)
+        store_inline(truncated, true)
     end
   end
 
-  defp store_payload(_, _), do: {%{payload_storage_type: "inline_text"}, false}
+  defp store_payload(_, _, _, _), do: {%{payload_storage_type: "inline_text"}, false}
+
+  # Store payload inline in database
+  defp store_inline(payload, is_truncated) do
+    if String.printable?(payload) do
+      {%{payload_text: payload, payload_storage_type: "inline_text"}, is_truncated}
+    else
+      {%{payload_binary: payload, payload_storage_type: "inline_binary"}, is_truncated}
+    end
+  end
+
+  # Store payload to file on disk
+  defp store_to_file(payload, tenant_id, upstream_url, message_id, payload_size) do
+    # Ensure storage directory exists
+    case BodyStorage.ensure_storage_dir() do
+      :ok ->
+        file_path = generate_file_path(tenant_id, upstream_url, message_id)
+
+        # Create directory structure
+        dir = Path.dirname(file_path)
+
+        case File.mkdir_p(dir) do
+          :ok ->
+            case File.write(file_path, payload) do
+              :ok ->
+                Logger.debug(
+                  "[WebSocketRecorder] Stored large payload (#{payload_size} bytes) to #{file_path}"
+                )
+
+                {%{
+                   payload_file_path: file_path,
+                   payload_storage_type: "file"
+                 }, true}
+
+              {:error, reason} ->
+                Logger.error(
+                  "[WebSocketRecorder] Failed to write payload to file #{file_path}: #{inspect(reason)}"
+                )
+
+                # Fall back to truncated inline storage
+                truncated = binary_part(payload, 0, min(byte_size(payload), @inline_threshold))
+                store_inline(truncated, true)
+            end
+
+          {:error, reason} ->
+            Logger.error(
+              "[WebSocketRecorder] Failed to create directory #{dir}: #{inspect(reason)}"
+            )
+
+            # Fall back to truncated inline storage
+            truncated = binary_part(payload, 0, min(byte_size(payload), @inline_threshold))
+            store_inline(truncated, true)
+        end
+
+      {:error, reason} ->
+        Logger.error("[WebSocketRecorder] Failed to ensure storage directory: #{inspect(reason)}")
+
+        # Fall back to truncated inline storage
+        truncated = binary_part(payload, 0, min(byte_size(payload), @inline_threshold))
+        store_inline(truncated, true)
+    end
+  end
+
+  # Check if the upstream URL's domain is in the tenant's save_large_payload_to_file_domains list
+  defp should_store_to_file?(upstream_url, tenant_id) do
+    domains = Settings.get_save_large_payload_to_file_domains(tenant_id)
+
+    case domains do
+      [] ->
+        false
+
+      nil ->
+        false
+
+      patterns when is_list(patterns) ->
+        # Use BodyStorage's domain matching logic
+        BodyStorage.should_store_to_file?(upstream_url, %{
+          save_large_payload_to_file_domains: patterns
+        })
+    end
+  end
+
+  # Generate file path for WebSocket message payload
+  # Uses similar structure to HTTP body storage: tenants/<tenant_id>/ws/<year>/<month>/<day>/<message_id>_<endpoint>.dat
+  defp generate_file_path(tenant_id, upstream_url, message_id) do
+    storage_dir =
+      Application.get_env(:reactive_proxy, :storage_paths, [])[:body_storage_dir] ||
+        "priv/body_storage"
+
+    date = Date.utc_today()
+    year = to_string(date.year)
+    month = date.month |> to_string() |> String.pad_leading(2, "0")
+    day = date.day |> to_string() |> String.pad_leading(2, "0")
+
+    # Convert binary UUID to string if necessary
+    tenant_id_str =
+      case tenant_id do
+        nil -> "system"
+        <<_::128>> = uuid -> Ecto.UUID.cast!(uuid)
+        id when is_binary(id) -> id
+        _ -> "system"
+      end
+
+    # Extract endpoint from URL for meaningful filename
+    endpoint = BodyStorage.extract_endpoint_from_url(upstream_url)
+
+    # Build path: /tenants/<tenant_id>/ws/<year>/<month>/<day>/<message_id>_<endpoint>.dat
+    dir = Path.join([storage_dir, "tenants", tenant_id_str, "ws", year, month, day])
+    filename = "#{message_id}_#{endpoint}.dat"
+
+    Path.join(dir, filename)
+  end
 
   # Broadcast helper functions for real-time updates
 

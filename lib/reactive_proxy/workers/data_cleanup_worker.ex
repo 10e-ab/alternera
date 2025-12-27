@@ -266,20 +266,26 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
         |> Ash.read!(authorize?: false, tenant: tenant.id)
         |> Enum.map(& &1.id)
 
-      total_deleted =
+      {total_deleted, files_deleted, storage_freed} =
         if session_ids == [] do
-          0
+          {0, 0, 0.0}
         else
           delete_messages_in_batches(session_ids, cutoff_date)
         end
 
-      {:ok, Map.put(stats, :websocket_messages_deleted, total_deleted)}
+      {:ok,
+       Map.merge(stats, %{
+         websocket_messages_deleted: total_deleted,
+         files_deleted: stats.files_deleted + files_deleted,
+         storage_freed_mb: stats.storage_freed_mb + storage_freed
+       })}
     else
       {:ok, stats}
     end
   end
 
-  defp delete_messages_in_batches(session_ids, cutoff_date, total_deleted \\ 0) do
+  defp delete_messages_in_batches(session_ids, cutoff_date, acc \\ {0, 0, 0.0}) do
+    {total_deleted, total_files, total_storage} = acc
     batch_size = 1000
 
     batch =
@@ -289,14 +295,25 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
       |> Ash.read!(authorize?: false)
 
     if batch == [] do
-      total_deleted
+      {total_deleted, total_files, total_storage}
     else
       batch_count = length(batch)
 
+      # Delete any files associated with these messages before deleting the records
+      {files_deleted, storage_freed} = delete_websocket_message_files(batch)
+
       case Ash.bulk_destroy(batch, :destroy, %{}, authorize?: false, return_errors?: true) do
         %{errors: []} ->
-          Logger.debug("Deleted batch of #{batch_count} WebSocket messages")
-          delete_messages_in_batches(session_ids, cutoff_date, total_deleted + batch_count)
+          Logger.debug(
+            "Deleted batch of #{batch_count} WebSocket messages (#{files_deleted} files)"
+          )
+
+          delete_messages_in_batches(
+            session_ids,
+            cutoff_date,
+            {total_deleted + batch_count, total_files + files_deleted,
+             total_storage + storage_freed}
+          )
 
         %{errors: errors} when is_list(errors) and errors != [] ->
           Logger.error(
@@ -306,13 +323,33 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
           delete_messages_in_batches(
             session_ids,
             cutoff_date,
-            total_deleted + batch_count - length(errors)
+            {total_deleted + batch_count - length(errors), total_files + files_deleted,
+             total_storage + storage_freed}
           )
 
         _ ->
-          delete_messages_in_batches(session_ids, cutoff_date, total_deleted + batch_count)
+          delete_messages_in_batches(
+            session_ids,
+            cutoff_date,
+            {total_deleted + batch_count, total_files + files_deleted,
+             total_storage + storage_freed}
+          )
       end
     end
+  end
+
+  # Delete files associated with WebSocket messages that have payload_file_path set
+  defp delete_websocket_message_files(messages) do
+    Enum.reduce(messages, {0, 0.0}, fn message, {files, storage} ->
+      if message.payload_file_path && message.payload_file_path != "" do
+        case delete_file_and_get_size(message.payload_file_path) do
+          {:ok, size_mb} -> {files + 1, storage + size_mb}
+          {:error, _} -> {files, storage}
+        end
+      else
+        {files, storage}
+      end
+    end)
   end
 
   defp cleanup_rule_executions(tenant, stats) do
