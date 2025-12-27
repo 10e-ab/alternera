@@ -1442,6 +1442,13 @@ defmodule ReactiveProxyWeb.SearchLive do
     {:noreply, notify_error(socket, message)}
   end
 
+  # Memory monitoring
+  @impl true
+  def handle_info(:update_memory, socket) do
+    Process.send_after(self(), :update_memory, @memory_check_interval)
+    {:noreply, assign(socket, :memory_usage, format_memory(get_memory()))}
+  end
+
   # List of illegal/reserved headers that should never be set in tests
   @illegal_headers [
     "content-length",
@@ -2698,13 +2705,6 @@ defmodule ReactiveProxyWeb.SearchLive do
     |> assign(:expanded_rows, MapSet.new())
     |> assign(:sort_field, :requested_at)
     |> assign(:sort_direction, :desc)
-  end
-
-  # Memory monitoring
-  @impl true
-  def handle_info(:update_memory, socket) do
-    Process.send_after(self(), :update_memory, @memory_check_interval)
-    {:noreply, assign(socket, :memory_usage, format_memory(get_memory()))}
   end
 
   defp get_memory do

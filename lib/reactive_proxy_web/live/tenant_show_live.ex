@@ -289,6 +289,13 @@ defmodule ReactiveProxyWeb.TenantShowLive do
     handle_component_notification(socket, msg)
   end
 
+  # Memory monitoring
+  @impl true
+  def handle_info(:update_memory, socket) do
+    Process.send_after(self(), :update_memory, @memory_check_interval)
+    {:noreply, assign(socket, :memory_usage, format_memory(get_memory()))}
+  end
+
   defp handle_component_notification(socket, {:success, message}) do
     {:noreply, notify_success(socket, message)}
   end
@@ -817,13 +824,6 @@ defmodule ReactiveProxyWeb.TenantShowLive do
       {:ok, variables} -> variables
       {:error, _} -> []
     end
-  end
-
-  # Memory monitoring
-  @impl true
-  def handle_info(:update_memory, socket) do
-    Process.send_after(self(), :update_memory, @memory_check_interval)
-    {:noreply, assign(socket, :memory_usage, format_memory(get_memory()))}
   end
 
   defp get_memory do

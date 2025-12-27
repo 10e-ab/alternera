@@ -210,6 +210,13 @@ defmodule ReactiveProxyWeb.AdminLive do
     {:noreply, push_patch(socket, to: url)}
   end
 
+  # Memory monitoring
+  @impl true
+  def handle_info(:update_memory, socket) do
+    Process.send_after(self(), :update_memory, @memory_check_interval)
+    {:noreply, assign(socket, :memory_usage, format_memory(get_memory()))}
+  end
+
   # Catch-all for messages we don't need to handle (e.g., email notifications from Swoosh)
   @impl true
   def handle_info(_msg, socket) do
@@ -289,13 +296,6 @@ defmodule ReactiveProxyWeb.AdminLive do
   defp parse_sort_direction("asc"), do: :asc
   defp parse_sort_direction("desc"), do: :desc
   defp parse_sort_direction(_), do: :desc
-
-  # Memory monitoring
-  @impl true
-  def handle_info(:update_memory, socket) do
-    Process.send_after(self(), :update_memory, @memory_check_interval)
-    {:noreply, assign(socket, :memory_usage, format_memory(get_memory()))}
-  end
 
   defp get_memory do
     {:memory, memory} = Process.info(self(), :memory)

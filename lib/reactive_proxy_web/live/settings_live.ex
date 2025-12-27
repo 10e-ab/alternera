@@ -102,6 +102,13 @@ defmodule ReactiveProxyWeb.SettingsLive do
      |> assign(:current_scope, updated_user)}
   end
 
+  # Memory monitoring
+  @impl true
+  def handle_info(:update_memory, socket) do
+    Process.send_after(self(), :update_memory, @memory_check_interval)
+    {:noreply, assign(socket, :memory_usage, format_memory(get_memory()))}
+  end
+
   # Private helper functions
 
   defp get_current_tenant(user) do
@@ -180,13 +187,6 @@ defmodule ReactiveProxyWeb.SettingsLive do
     else
       "/settings"
     end
-  end
-
-  # Memory monitoring
-  @impl true
-  def handle_info(:update_memory, socket) do
-    Process.send_after(self(), :update_memory, @memory_check_interval)
-    {:noreply, assign(socket, :memory_usage, format_memory(get_memory()))}
   end
 
   defp get_memory do

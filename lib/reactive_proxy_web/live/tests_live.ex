@@ -1599,6 +1599,13 @@ defmodule ReactiveProxyWeb.TestsLive do
     {:noreply, socket}
   end
 
+  # Memory monitoring
+  @impl true
+  def handle_info(:update_memory, socket) do
+    Process.send_after(self(), :update_memory, @memory_check_interval)
+    {:noreply, assign(socket, :memory_usage, format_memory(get_memory()))}
+  end
+
   # Private functions
 
   @doc """
@@ -2102,13 +2109,6 @@ defmodule ReactiveProxyWeb.TestsLive do
   defp parse_sort_direction("asc"), do: :asc
   defp parse_sort_direction("desc"), do: :desc
   defp parse_sort_direction(_), do: :asc
-
-  # Memory monitoring
-  @impl true
-  def handle_info(:update_memory, socket) do
-    Process.send_after(self(), :update_memory, @memory_check_interval)
-    {:noreply, assign(socket, :memory_usage, format_memory(get_memory()))}
-  end
 
   defp get_memory do
     {:memory, memory} = Process.info(self(), :memory)

@@ -901,6 +901,13 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
     {:noreply, socket}
   end
 
+  # Memory monitoring
+  @impl true
+  def handle_info(:update_memory, socket) do
+    Process.send_after(self(), :update_memory, @memory_check_interval)
+    {:noreply, assign(socket, :memory_usage, format_memory(get_memory()))}
+  end
+
   defp load_rules(socket) do
     tenant_id = socket.assigns.tenant_id
 
@@ -1651,13 +1658,6 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
       key not in ["row_limit"] and
         value not in [nil, "", "all", []]
     end)
-  end
-
-  # Memory monitoring
-  @impl true
-  def handle_info(:update_memory, socket) do
-    Process.send_after(self(), :update_memory, @memory_check_interval)
-    {:noreply, assign(socket, :memory_usage, format_memory(get_memory()))}
   end
 
   defp get_memory do
