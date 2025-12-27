@@ -214,22 +214,35 @@ defmodule ReactiveProxyWeb.TestsLive do
   end
 
   defp apply_action(socket, :new, params) do
-    # Get type from query params, default to :mock
-    test_type =
-      case Map.get(params, "type") do
-        "probe" -> :probe
-        "spy" -> :spy
-        _ -> :mock
-      end
+    test_type = parse_test_type(params["type"])
+    selected_test = build_new_test(test_type)
+    return_to = build_return_path(params)
 
-    type_label =
-      case test_type do
-        :probe -> "Probe"
-        :spy -> "Spy"
-        :mock -> "Mock"
-      end
+    socket
+    |> assign(:page_title, "New #{type_label(test_type)}")
+    |> assign(:selected_test, selected_test)
+    |> assign(:show_editor, true)
+    |> assign(:return_to, return_to)
+  end
 
-    # Build base test params
+  defp apply_action(socket, :index, _params) do
+    socket
+    |> assign(:page_title, "Tests")
+    |> assign(:selected_test, nil)
+    |> assign(:show_editor, false)
+    |> assign(:return_to, nil)
+  end
+
+  # Helper functions for apply_action
+  defp parse_test_type("probe"), do: :probe
+  defp parse_test_type("spy"), do: :spy
+  defp parse_test_type(_), do: :mock
+
+  defp type_label(:probe), do: "Probe"
+  defp type_label(:spy), do: "Spy"
+  defp type_label(:mock), do: "Mock"
+
+  defp build_new_test(test_type) do
     base_test = %{
       type: test_type,
       enabled: true,
@@ -242,53 +255,29 @@ defmodule ReactiveProxyWeb.TestsLive do
       response_delay_ms: 0
     }
 
-    # Add request-specific defaults
-    selected_test =
-      if test_type == :probe do
-        Map.merge(base_test, %{
-          target_url: "",
-          target_method: "GET",
-          timeout_ms: 30_000,
-          cron_schedule: nil,
-          schedule_enabled: false
-        })
-      else
-        base_test
-      end
-
-    # Build return path from params (excluding "type" which is specific to :new)
-    return_to =
-      case Map.get(params, "return_to") do
-        nil ->
-          # Build return path from current params
-          filter_params = Map.delete(params, "type")
-
-          if map_size(filter_params) > 0 do
-            "/tests?" <> URI.encode_query(filter_params)
-          else
-            nil
-          end
-
-        return_to when is_binary(return_to) ->
-          return_to
-
-        _ ->
-          nil
-      end
-
-    socket
-    |> assign(:page_title, "New #{type_label}")
-    |> assign(:selected_test, selected_test)
-    |> assign(:show_editor, true)
-    |> assign(:return_to, return_to)
+    if test_type == :probe do
+      Map.merge(base_test, %{
+        target_url: "",
+        target_method: "GET",
+        timeout_ms: 30_000,
+        cron_schedule: nil,
+        schedule_enabled: false
+      })
+    else
+      base_test
+    end
   end
 
-  defp apply_action(socket, :index, _params) do
-    socket
-    |> assign(:page_title, "Tests")
-    |> assign(:selected_test, nil)
-    |> assign(:show_editor, false)
-    |> assign(:return_to, nil)
+  defp build_return_path(%{"return_to" => return_to}) when is_binary(return_to), do: return_to
+
+  defp build_return_path(params) do
+    filter_params = Map.delete(params, "type")
+
+    if map_size(filter_params) > 0 do
+      "/tests?" <> URI.encode_query(filter_params)
+    else
+      nil
+    end
   end
 
   @impl true

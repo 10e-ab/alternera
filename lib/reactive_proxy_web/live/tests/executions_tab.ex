@@ -84,54 +84,13 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
         TestExecution
         |> Ash.Query.load([:test_name, :test_type, :test])
         |> Ash.Query.sort(inserted_at: :desc)
+        |> apply_execution_filters(filters)
 
-      # Apply filters
-      query =
-        case filters["result"] do
-          "all" ->
-            query
-
-          result when result in ["success", "failure", "error", "timeout"] ->
-            Ash.Query.filter(query, execution_result == ^String.to_existing_atom(result))
-
-          _ ->
-            query
-        end
-
-      query =
-        case filters["type"] do
-          "all" ->
-            query
-
-          type when type in ["mock", "spy", "probe"] ->
-            Ash.Query.filter(query, execution_type == ^String.to_existing_atom(type))
-
-          _ ->
-            query
-        end
-
-      query =
-        case filters["test_name"] do
-          nil ->
-            query
-
-          "" ->
-            query
-
-          name ->
-            Ash.Query.filter(query, contains(test.name, ^name))
-        end
-
-      # Get total count
-      {:ok, total_count} =
-        query
-        |> Ash.count(actor: current_user, tenant: tenant_id)
-
-      # Calculate pagination
+      # Get total count and paginated results
+      {:ok, total_count} = Ash.count(query, actor: current_user, tenant: tenant_id)
       total_pages = max(1, ceil(total_count / per_page))
       offset = (page - 1) * per_page
 
-      # Get paginated results
       {:ok, executions} =
         query
         |> Ash.Query.offset(offset)
@@ -149,6 +108,32 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
         socket
     end
   end
+
+  defp apply_execution_filters(query, filters) do
+    query
+    |> filter_by_result(filters["result"])
+    |> filter_by_execution_type(filters["type"])
+    |> filter_by_test_name(filters["test_name"])
+  end
+
+  defp filter_by_result(query, result)
+       when result in ["success", "failure", "error", "timeout"] do
+    Ash.Query.filter(query, execution_result == ^String.to_existing_atom(result))
+  end
+
+  defp filter_by_result(query, _), do: query
+
+  defp filter_by_execution_type(query, type) when type in ["mock", "spy", "probe"] do
+    Ash.Query.filter(query, execution_type == ^String.to_existing_atom(type))
+  end
+
+  defp filter_by_execution_type(query, _), do: query
+
+  defp filter_by_test_name(query, name) when is_binary(name) and name != "" do
+    Ash.Query.filter(query, contains(test.name, ^name))
+  end
+
+  defp filter_by_test_name(query, _), do: query
 
   # Event handlers
 

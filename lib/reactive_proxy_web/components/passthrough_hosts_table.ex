@@ -374,6 +374,7 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
           >
             <tr
               :if={@loading && (@passthrough_hosts_stream == nil || @passthrough_hosts_stream == [])}
+              id="passthrough-hosts-loading"
               class="bg-white dark:bg-gray-800"
             >
               <td colspan="7" class="px-6 py-8 text-center">
@@ -388,6 +389,7 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
               :if={
                 !@loading && (!@hosts_data || @hosts_data.hosts == [] || @hosts_data.total_count == 0)
               }
+              id="passthrough-hosts-empty"
               class="bg-white dark:bg-gray-800"
             >
               <td colspan="7" class="px-6 py-8 text-center text-sm text-gray-500 dark:text-gray-400">

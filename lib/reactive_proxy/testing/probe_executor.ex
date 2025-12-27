@@ -324,51 +324,60 @@ defmodule ReactiveProxy.Testing.ProbeExecutor do
 
   # Substitute variables in test configuration (url, headers, body)
   defp substitute_test_config(test, variables) do
-    # Track which variables are used
-    all_placeholders =
-      VariableSubstitutor.extract_variables(test.target_url || "") ++
-        extract_map_placeholders(test.request_headers) ++
-        VariableSubstitutor.extract_variables(test.request_text_body || "")
+    all_placeholders = collect_all_placeholders(test)
 
-    # Check for missing variables
-    missing =
-      all_placeholders
-      |> Enum.uniq()
-      |> Enum.find(fn var -> not Map.has_key?(variables, var) end)
+    case find_missing_variable(all_placeholders, variables) do
+      {:missing, var} ->
+        {:error, :missing_variable, var}
 
-    if missing do
-      {:error, :missing_variable, missing}
-    else
-      # Substitute in all fields
-      substituted_url = VariableSubstitutor.substitute(test.target_url || "", variables)
+      :ok ->
+        substituted_test = apply_substitutions(test, variables)
+        variables_used = build_variables_used_map(all_placeholders, variables)
+        {:ok, substituted_test, variables_used}
+    end
+  end
 
-      substituted_headers =
-        VariableSubstitutor.substitute_map(test.request_headers || %{}, variables)
+  defp collect_all_placeholders(test) do
+    VariableSubstitutor.extract_variables(test.target_url || "") ++
+      extract_map_placeholders(test.request_headers) ++
+      VariableSubstitutor.extract_variables(test.request_text_body || "")
+  end
 
-      substituted_body = VariableSubstitutor.substitute(test.request_text_body || "", variables)
+  defp find_missing_variable(placeholders, variables) do
+    case Enum.find(Enum.uniq(placeholders), &(not Map.has_key?(variables, &1))) do
+      nil -> :ok
+      var -> {:missing, var}
+    end
+  end
 
-      # Build variables_used map with masked values for secrets
-      variables_used =
-        all_placeholders
-        |> Enum.uniq()
-        |> Enum.map(fn var ->
-          case Map.get(variables, var) do
-            %{value: _value, is_secret: true} -> {var, "••••••••"}
-            %{value: value} -> {var, value}
-            _ -> {var, nil}
-          end
-        end)
-        |> Map.new()
+  defp apply_substitutions(test, variables) do
+    substituted_url = VariableSubstitutor.substitute(test.target_url || "", variables)
 
-      # Create a modified test struct with substituted values
-      substituted_test = %{
-        test
-        | target_url: substituted_url,
-          request_headers: substituted_headers,
-          request_text_body: if(substituted_body == "", do: nil, else: substituted_body)
-      }
+    substituted_headers =
+      VariableSubstitutor.substitute_map(test.request_headers || %{}, variables)
 
-      {:ok, substituted_test, variables_used}
+    substituted_body = VariableSubstitutor.substitute(test.request_text_body || "", variables)
+
+    %{
+      test
+      | target_url: substituted_url,
+        request_headers: substituted_headers,
+        request_text_body: if(substituted_body == "", do: nil, else: substituted_body)
+    }
+  end
+
+  defp build_variables_used_map(placeholders, variables) do
+    placeholders
+    |> Enum.uniq()
+    |> Enum.map(&mask_variable_value(&1, variables))
+    |> Map.new()
+  end
+
+  defp mask_variable_value(var, variables) do
+    case Map.get(variables, var) do
+      %{value: _value, is_secret: true} -> {var, "••••••••"}
+      %{value: value} -> {var, value}
+      _ -> {var, nil}
     end
   end
 

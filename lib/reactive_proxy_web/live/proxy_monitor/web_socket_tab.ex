@@ -600,40 +600,37 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
 
   defp apply_session_filters_to_ecto_query(query, filters) do
     query
-    |> then(fn q ->
-      case filters["upstream_host"] do
-        host when is_binary(host) and host != "" ->
-          from ws in q, where: ilike(ws.upstream_host, ^"%#{host}%")
-
-        _ ->
-          q
-      end
-    end)
-    |> then(fn q ->
-      case filters["status"] do
-        "active" ->
-          from ws in q, where: ws.status in ["connecting", "connected"]
-
-        "disconnected" ->
-          from ws in q, where: ws.status == "closed"
-
-        status when is_binary(status) and status != "" and status != "all" ->
-          from ws in q, where: ws.status == ^status
-
-        _ ->
-          q
-      end
-    end)
-    |> then(fn q ->
-      case filters["url"] do
-        url when is_binary(url) and url != "" ->
-          from ws in q, where: ilike(ws.upstream_url, ^"%#{url}%")
-
-        _ ->
-          q
-      end
-    end)
+    |> filter_by_upstream_host(filters["upstream_host"])
+    |> filter_by_session_status(filters["status"])
+    |> filter_by_url(filters["url"])
   end
+
+  defp filter_by_upstream_host(query, host) when is_binary(host) and host != "" do
+    from ws in query, where: ilike(ws.upstream_host, ^"%#{host}%")
+  end
+
+  defp filter_by_upstream_host(query, _), do: query
+
+  defp filter_by_session_status(query, "active") do
+    from ws in query, where: ws.status in ["connecting", "connected"]
+  end
+
+  defp filter_by_session_status(query, "disconnected") do
+    from ws in query, where: ws.status == "closed"
+  end
+
+  defp filter_by_session_status(query, status)
+       when is_binary(status) and status != "" and status != "all" do
+    from ws in query, where: ws.status == ^status
+  end
+
+  defp filter_by_session_status(query, _), do: query
+
+  defp filter_by_url(query, url) when is_binary(url) and url != "" do
+    from ws in query, where: ilike(ws.upstream_url, ^"%#{url}%")
+  end
+
+  defp filter_by_url(query, _), do: query
 
   defp calculate_date_range(:custom, date_from, date_to, timezone) do
     from_date = parse_datetime(date_from, timezone)

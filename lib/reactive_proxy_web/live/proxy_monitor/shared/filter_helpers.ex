@@ -7,6 +7,10 @@ defmodule ReactiveProxyWeb.ProxyMonitor.FilterHelpers do
   counting active filters.
   """
 
+  # HTTP filter fields with their default values (empty string unless specified)
+  @http_filter_fields ~w(all id status protocol client_protocol url query_params headers body
+                         response_time_min response_time_max request_body_size response_body_size)
+
   @doc """
   Cleans filter params by trimming strings and normalizing empty values.
   """
@@ -31,25 +35,21 @@ defmodule ReactiveProxyWeb.ProxyMonitor.FilterHelpers do
   def load_http_filters_from_params(params, default_filters) do
     methods = normalize_methods_param(params, default_filters)
 
+    # Build filter map from standard fields
+    filter_map = build_filter_map(@http_filter_fields, params)
+
     default_filters
+    |> Map.merge(filter_map)
     |> Map.merge(%{
-      "all" => params["all"] || "",
-      "id" => params["id"] || "",
       "methods" => methods,
-      "status" => params["status"] || "",
-      "protocol" => params["protocol"] || "",
-      "client_protocol" => params["client_protocol"] || "",
-      "url" => params["url"] || "",
-      "query_params" => params["query_params"] || "",
-      "headers" => params["headers"] || "",
-      "body" => params["body"] || "",
-      "response_time_min" => params["response_time_min"] || "",
-      "response_time_max" => params["response_time_max"] || "",
-      "request_body_size" => params["request_body_size"] || "",
-      "response_body_size" => params["response_body_size"] || "",
       "row_limit" => params["row_limit"] || "10"
     })
     |> clean_filter_params()
+  end
+
+  # Build a filter map from a list of field names, defaulting to empty string
+  defp build_filter_map(fields, params) do
+    Map.new(fields, fn field -> {field, params[field] || ""} end)
   end
 
   @doc """

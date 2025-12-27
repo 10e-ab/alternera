@@ -502,59 +502,42 @@ defmodule ReactiveProxy.Proxy.RoutingRuleTransformer do
 
   defp apply_body_transformations(data, body_transforms) do
     body = Map.get(data, :body, "")
-
-    # Normalize body to string for transformations
     body_string = normalize_body_to_string(body)
-
-    # Get action from transformation (supports both string and atom keys)
     action = body_transforms["action"] || body_transforms[:action]
-
-    updated_body =
-      case action do
-        "replace" ->
-          get_transform_value(body_transforms)
-
-        "append" ->
-          body_string <> get_transform_value(body_transforms)
-
-        "prepend" ->
-          get_transform_value(body_transforms) <> body_string
-
-        "regex_replace" ->
-          pattern = body_transforms["pattern"] || body_transforms[:pattern]
-          replacement = body_transforms["replacement"] || body_transforms[:replacement] || ""
-
-          case ReactiveProxy.RegexCache.compile(pattern) do
-            {:ok, regex} -> Regex.replace(regex, body_string, replacement)
-            {:error, _} -> body_string
-          end
-
-        "json_set" ->
-          apply_json_set(body_string, body_transforms)
-
-        "json_remove" ->
-          apply_json_remove(body_string, body_transforms)
-
-        "json_merge" ->
-          apply_json_merge(body_string, body_transforms)
-
-        "xml_set" ->
-          apply_xml_set(body_string, body_transforms)
-
-        "xml_remove" ->
-          apply_xml_remove(body_string, body_transforms)
-
-        "xml_add_element" ->
-          apply_xml_add_element(body_string, body_transforms)
-
-        "xml_set_attribute" ->
-          apply_xml_set_attribute(body_string, body_transforms)
-
-        _ ->
-          body_string
-      end
-
+    updated_body = apply_body_action(action, body_string, body_transforms)
     Map.put(data, :body, updated_body)
+  end
+
+  # Dispatch body transformation actions to specific handlers
+  defp apply_body_action("replace", _body, transforms), do: get_transform_value(transforms)
+  defp apply_body_action("append", body, transforms), do: body <> get_transform_value(transforms)
+  defp apply_body_action("prepend", body, transforms), do: get_transform_value(transforms) <> body
+
+  defp apply_body_action("regex_replace", body, transforms),
+    do: apply_regex_replace(body, transforms)
+
+  defp apply_body_action("json_set", body, transforms), do: apply_json_set(body, transforms)
+  defp apply_body_action("json_remove", body, transforms), do: apply_json_remove(body, transforms)
+  defp apply_body_action("json_merge", body, transforms), do: apply_json_merge(body, transforms)
+  defp apply_body_action("xml_set", body, transforms), do: apply_xml_set(body, transforms)
+  defp apply_body_action("xml_remove", body, transforms), do: apply_xml_remove(body, transforms)
+
+  defp apply_body_action("xml_add_element", body, transforms),
+    do: apply_xml_add_element(body, transforms)
+
+  defp apply_body_action("xml_set_attribute", body, transforms),
+    do: apply_xml_set_attribute(body, transforms)
+
+  defp apply_body_action(_, body, _transforms), do: body
+
+  defp apply_regex_replace(body_string, transforms) do
+    pattern = transforms["pattern"] || transforms[:pattern]
+    replacement = transforms["replacement"] || transforms[:replacement] || ""
+
+    case ReactiveProxy.RegexCache.compile(pattern) do
+      {:ok, regex} -> Regex.replace(regex, body_string, replacement)
+      {:error, _} -> body_string
+    end
   end
 
   defp get_transform_value(transforms) do

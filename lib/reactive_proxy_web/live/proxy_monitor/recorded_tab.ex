@@ -914,18 +914,14 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
   defp empty?(nil), do: true
   defp empty?(_), do: false
 
+  @text_input_filter_fields ~w(all id url query_params headers body status
+                               response_time_min response_time_max
+                               request_body_size response_body_size)
+
   defp has_text_input_changes?(old_filters, new_filters) do
-    old_filters["all"] != new_filters["all"] or
-      old_filters["id"] != new_filters["id"] or
-      old_filters["url"] != new_filters["url"] or
-      old_filters["query_params"] != new_filters["query_params"] or
-      old_filters["headers"] != new_filters["headers"] or
-      old_filters["body"] != new_filters["body"] or
-      old_filters["status"] != new_filters["status"] or
-      old_filters["response_time_min"] != new_filters["response_time_min"] or
-      old_filters["response_time_max"] != new_filters["response_time_max"] or
-      old_filters["request_body_size"] != new_filters["request_body_size"] or
-      old_filters["response_body_size"] != new_filters["response_body_size"]
+    Enum.any?(@text_input_filter_fields, fn field ->
+      old_filters[field] != new_filters[field]
+    end)
   end
 
   defp notify_parent(msg) do

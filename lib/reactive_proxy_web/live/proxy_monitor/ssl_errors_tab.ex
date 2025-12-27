@@ -436,31 +436,27 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
     filters = socket.assigns.error_filters
     time_range = get_effective_time_range(socket)
 
-    # Check time range
-    cutoff = DateTime.add(DateTime.utc_now(), -time_range, :minute)
-    in_time_range = DateTime.compare(error.occurred_at, cutoff) != :lt
-
-    # Check filters
-    host_match =
-      case filters["host"] do
-        "" -> true
-        pattern -> String.contains?(error.host || "", pattern)
-      end
-
-    message_match =
-      case filters["message"] do
-        "" -> true
-        pattern -> String.contains?(error.error_message || "", pattern)
-      end
-
-    direction_match =
-      case filters["direction"] do
-        "" -> true
-        dir -> to_string(error.error_direction) == dir
-      end
-
-    in_time_range and host_match and message_match and direction_match
+    passes_time_range?(error, time_range) and
+      matches_host_filter?(error, filters["host"]) and
+      matches_message_filter?(error, filters["message"]) and
+      matches_direction_filter?(error, filters["direction"])
   end
+
+  defp passes_time_range?(error, time_range) do
+    cutoff = DateTime.add(DateTime.utc_now(), -time_range, :minute)
+    DateTime.compare(error.occurred_at, cutoff) != :lt
+  end
+
+  defp matches_host_filter?(_error, ""), do: true
+  defp matches_host_filter?(error, pattern), do: String.contains?(error.host || "", pattern)
+
+  defp matches_message_filter?(_error, ""), do: true
+
+  defp matches_message_filter?(error, pattern),
+    do: String.contains?(error.error_message || "", pattern)
+
+  defp matches_direction_filter?(_error, ""), do: true
+  defp matches_direction_filter?(error, dir), do: to_string(error.error_direction) == dir
 
   defp reload_errors(socket, action_description, host) do
     errors = load_error_list(socket, [])

@@ -65,65 +65,59 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   end
 
   defp do_update(assigns, socket) do
-    # Handle staleness check completion from send_update
-    socket =
-      if Map.has_key?(assigns, :staleness_check_complete) do
-        handle_staleness_check_complete(socket, assigns.staleness_check_complete)
-      else
-        socket
-      end
+    socket
+    |> maybe_handle_staleness_check(assigns)
+    |> maybe_handle_probe_complete(assigns)
+    |> maybe_handle_probe_error(assigns)
+    |> maybe_update_core_assigns(assigns)
+    |> maybe_initialize_or_refresh(assigns)
+    |> then(&{:ok, &1})
+  end
 
-    # Handle probe completion from send_update
-    socket =
-      if Map.has_key?(assigns, :probe_complete) do
-        handle_probe_complete(socket, assigns.probe_complete)
-      else
-        socket
-      end
+  defp maybe_handle_staleness_check(socket, %{staleness_check_complete: data}),
+    do: handle_staleness_check_complete(socket, data)
 
-    # Handle probe error from send_update
-    socket =
-      if Map.has_key?(assigns, :probe_error) do
-        handle_probe_error(socket, assigns.probe_error)
-      else
-        socket
-      end
+  defp maybe_handle_staleness_check(socket, _), do: socket
 
-    # Only update core assigns if they are provided (not a partial update)
-    socket =
-      if Map.has_key?(assigns, :tenant_id) do
-        socket
-        |> assign(:id, assigns[:id])
-        |> assign(:tenant_id, assigns.tenant_id)
-        |> assign(:current_user, assigns.current_user)
-        |> assign(:timezone, assigns[:timezone] || "UTC")
-        |> assign(:test_type, assigns[:test_type] || :mock)
-        |> assign(:url_params, assigns[:url_params] || %{})
-      else
-        socket
-      end
+  defp maybe_handle_probe_complete(socket, %{probe_complete: data}),
+    do: handle_probe_complete(socket, data)
 
-    # Initialize on first update
-    socket =
-      if not socket.assigns.initialized and Map.has_key?(assigns, :tenant_id) do
+  defp maybe_handle_probe_complete(socket, _), do: socket
+
+  defp maybe_handle_probe_error(socket, %{probe_error: data}),
+    do: handle_probe_error(socket, data)
+
+  defp maybe_handle_probe_error(socket, _), do: socket
+
+  defp maybe_update_core_assigns(socket, %{tenant_id: tenant_id} = assigns) do
+    socket
+    |> assign(:id, assigns[:id])
+    |> assign(:tenant_id, tenant_id)
+    |> assign(:current_user, assigns.current_user)
+    |> assign(:timezone, assigns[:timezone] || "UTC")
+    |> assign(:test_type, assigns[:test_type] || :mock)
+    |> assign(:url_params, assigns[:url_params] || %{})
+  end
+
+  defp maybe_update_core_assigns(socket, _), do: socket
+
+  defp maybe_initialize_or_refresh(socket, assigns) do
+    cond do
+      not socket.assigns.initialized and Map.has_key?(assigns, :tenant_id) ->
         socket
         |> assign(:initialized, true)
         |> load_filters_from_url(assigns[:url_params] || %{})
         |> load_tests()
-      else
-        # Check if test_type changed
-        if Map.has_key?(assigns, :test_type) and
-             socket.assigns[:test_type] != assigns[:test_type] do
-          socket
-          |> assign(:test_type, assigns[:test_type])
-          |> assign(:current_page, 1)
-          |> load_tests()
-        else
-          socket
-        end
-      end
 
-    {:ok, socket}
+      Map.has_key?(assigns, :test_type) and socket.assigns[:test_type] != assigns[:test_type] ->
+        socket
+        |> assign(:test_type, assigns[:test_type])
+        |> assign(:current_page, 1)
+        |> load_tests()
+
+      true ->
+        socket
+    end
   end
 
   defp handle_staleness_check_complete(socket, %{test_id: test_id, result: _result}) do

@@ -380,17 +380,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
       if transformation_type == "host" && has_host_rewrite do
         {:noreply, assign(socket, :form_error, "Only one host rewrite is allowed per rule")}
       else
-        new_transformation =
-          case transformation_type do
-            "protocol" -> %{"type" => "protocol", "target_protocol" => "https"}
-            "host" -> %{"type" => "rewrite_host", "target_host" => ""}
-            "headers" -> %{"type" => "headers", "add" => %{}, "remove" => [], "modify" => %{}}
-            "path" -> %{"type" => "rewrite", "new_path" => ""}
-            "query" -> %{"type" => "query", "add" => %{}, "remove" => [], "modify" => %{}}
-            "body" -> %{"type" => "body", "action" => "replace", "value" => ""}
-            _ -> %{"type" => transformation_type}
-          end
-
+        new_transformation = build_request_transformation(transformation_type)
         new_key = "transform_#{System.unique_integer([:positive])}"
         new_transformations = Map.put(transformations, new_key, new_transformation)
 
@@ -424,16 +414,9 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
 
       transformations = list_to_map_for_ui(Map.get(updated_rule, :response_transformations))
 
-      new_transformation =
-        case transformation_type do
-          "headers" -> %{"type" => "headers", "add" => %{}, "remove" => [], "modify" => %{}}
-          "body" -> %{"type" => "body", "action" => "replace", "value" => ""}
-          _ -> %{"type" => transformation_type}
-        end
-
+      new_transformation = build_response_transformation(transformation_type)
       new_key = "transform_#{System.unique_integer([:positive])}"
       new_transformations = Map.put(transformations, new_key, new_transformation)
-
       updated_rule = Map.put(updated_rule, :response_transformations, new_transformations)
       changeset = build_changeset(updated_rule)
 
@@ -537,6 +520,37 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
     new_conditions = Map.put(conditions, key, updated_condition)
     Map.put(rule, :conditions, new_conditions)
   end
+
+  # Transformation builders extracted to reduce cyclomatic complexity
+  defp build_request_transformation("protocol"),
+    do: %{"type" => "protocol", "target_protocol" => "https"}
+
+  defp build_request_transformation("host"),
+    do: %{"type" => "rewrite_host", "target_host" => ""}
+
+  defp build_request_transformation("headers"),
+    do: %{"type" => "headers", "add" => %{}, "remove" => [], "modify" => %{}}
+
+  defp build_request_transformation("path"),
+    do: %{"type" => "rewrite", "new_path" => ""}
+
+  defp build_request_transformation("query"),
+    do: %{"type" => "query", "add" => %{}, "remove" => [], "modify" => %{}}
+
+  defp build_request_transformation("body"),
+    do: %{"type" => "body", "action" => "replace", "value" => ""}
+
+  defp build_request_transformation(other),
+    do: %{"type" => other}
+
+  defp build_response_transformation("headers"),
+    do: %{"type" => "headers", "add" => %{}, "remove" => [], "modify" => %{}}
+
+  defp build_response_transformation("body"),
+    do: %{"type" => "body", "action" => "replace", "value" => ""}
+
+  defp build_response_transformation(other),
+    do: %{"type" => other}
 
   defp save_rule(socket, nil, rule_params) do
     require Logger
