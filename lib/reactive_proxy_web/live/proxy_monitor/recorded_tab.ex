@@ -56,7 +56,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
      |> assign(:circuit_breaker_open, false)
      |> assign(:rate_limit_stats, default_rate_limit_stats())
      |> stream_configure(:http_exchanges,
-       dom_id: &("http_exchanges-#{&1.id}")
+       dom_id: &"http_exchanges-#{&1.id}"
      )
      |> stream(:http_exchanges, [])}
   end
@@ -1215,12 +1215,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
     Logger.info(
       "[Recorded Tab] Loaded #{displayed_count} of #{total_count} exchanges (page #{page})"
     )
-
-    # TODO: Investigate why explicit GC is needed here. Without it, memory accumulates
-    # on each time range change. The other optimizations (Map.take, no proxy_user loading,
-    # clearing expanded_rows) should have been sufficient. Possibly a LiveView stream
-    # issue or Ash struct references being held somewhere.
-    # :erlang.garbage_collect()
 
     socket
     |> assign(:recorded_total_count, total_count)

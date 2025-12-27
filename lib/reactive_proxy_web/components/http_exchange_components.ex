@@ -437,7 +437,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
             <tr
               :for={{dom_id, exchange} <- @stream}
               id={dom_id}
-              data-row-id={Map.get(exchange, :row_id, exchange.id)}
+              data-row-id={get_row_id_for_expand(exchange)}
               class={[
                 "group transition-all duration-150",
                 if(Map.get(exchange, :expanded, false),
@@ -1963,6 +1963,13 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   defp get_proxy_user_name(%{proxy_user: %{name: name}}) when is_binary(name), do: name
   defp get_proxy_user_name(%{proxy_user_name: name}) when is_binary(name), do: name
   defp get_proxy_user_name(_), do: nil
+
+  # Get the row ID for expanding - use real DB id when available (completed exchange)
+  # Fall back to row_id (temp ID) for pending exchanges, then to id
+  defp get_row_id_for_expand(%{status_code: status, id: id}) when not is_nil(status), do: id
+  defp get_row_id_for_expand(%{row_id: row_id}) when not is_nil(row_id), do: row_id
+  defp get_row_id_for_expand(%{id: id}), do: id
+  defp get_row_id_for_expand(_), do: nil
 
   defp get_applied_rule_ids(%{applied_rule_ids: %Ash.NotLoaded{}}), do: []
   defp get_applied_rule_ids(%{applied_rule_ids: ids}) when is_list(ids), do: ids
