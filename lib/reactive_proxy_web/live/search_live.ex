@@ -264,7 +264,9 @@ defmodule ReactiveProxyWeb.SearchLive do
     }
 
     # Preserve non-search params like tab when clearing filters
-    path = build_uri_with_all_params("/search", socket.assigns.url_params, initial_filters)
+    # Ensure search_tab uses current search_mode (not potentially stale url_params)
+    url_params = Map.put(socket.assigns.url_params, "search_tab", socket.assigns.search_mode)
+    path = build_uri_with_all_params("/search", url_params, initial_filters)
 
     socket =
       socket
@@ -1999,6 +2001,9 @@ defmodule ReactiveProxyWeb.SearchLive do
     |> Enum.count(fn
       {"methods", methods} -> methods != nil and methods != []
       {"row_limit", _} -> false
+      # Don't count default time_range value
+      {"time_range", "5"} -> false
+      {"time_range", value} -> value != nil and value != ""
       {_, value} -> value != nil and value != ""
     end)
   end
