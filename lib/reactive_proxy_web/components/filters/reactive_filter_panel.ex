@@ -150,6 +150,10 @@ defmodule ReactiveProxyWeb.Filters.ReactiveFilterPanel do
         >
           <.icon name="hero-x-mark" class="w-4 h-4" />
         </button>
+        <%!-- Action buttons in collapsed view --%>
+        <%= for action <- @action do %>
+          {render_slot(action)}
+        <% end %>
       </div>
 
       <%!-- Expanded view --%>

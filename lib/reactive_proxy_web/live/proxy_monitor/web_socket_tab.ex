@@ -289,11 +289,17 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
     if socket.assigns.paused do
       assign(socket, :pending_updates, socket.assigns.pending_updates + 1)
     else
-      # Check if session passes current filters
-      if session_passes_filters?(session, socket.assigns.ws_session_filters) do
-        stream_insert(socket, :websocket_sessions, session, at: 0, limit: @page_size)
+      # Only stream updates when on page 1 - otherwise just count new sessions
+      if socket.assigns.ws_page == 1 do
+        # Check if session passes current filters
+        if session_passes_filters?(session, socket.assigns.ws_session_filters) do
+          stream_insert(socket, :websocket_sessions, session, at: 0, limit: @page_size)
+        else
+          socket
+        end
       else
-        socket
+        # Not on page 1 - just increment the new sessions counter
+        update(socket, :new_ws_sessions_count, &(&1 + 1))
       end
     end
   end

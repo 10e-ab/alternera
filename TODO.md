@@ -2,11 +2,11 @@
 
 ## UI/Frontend
 - [ ] The new Mock button is in the filters section, it should be more visible since filters can be collapsed
-- [ ] Rules filters are not collapsible
+- [x] Rules filters are not collapsible
 - [ ] Show in the scenario view that the verify steps is async(We also need to change back to use async verify steps)
 - [x] Create reusable components for the filters
 - [ ] Does enable/disable test in scenarios work for compiled tests?
-- [ ] The pagination in recorded traffic is broken
+- [x] The pagination in recorded traffic is broken - Fixed: Added missing `target={@myself}` to reactive_pagination component
 - [ ] Manually test body transfers
 
 ### High Priority

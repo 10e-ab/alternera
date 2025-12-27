@@ -18,6 +18,7 @@ defmodule ReactiveProxyWeb.Components.PassthroughStatsComponent do
   attr :passthrough_hosts_stream, :any, default: nil
   attr :paused, :boolean, default: false
   attr :pending_updates, :integer, default: 0
+  attr :new_hosts_count, :integer, default: 0
   attr :recording_mode, :atom, default: :record_all
   attr :timezone, :string, default: "UTC"
   attr :stats_collapsed, :boolean, required: true
@@ -147,6 +148,7 @@ defmodule ReactiveProxyWeb.Components.PassthroughStatsComponent do
         date_to={@date_to}
         paused={@paused}
         pending_updates={@pending_updates}
+        new_hosts_count={@new_hosts_count}
         recording_mode={@recording_mode}
         timezone={@timezone}
         filters_collapsed={@filters_collapsed}

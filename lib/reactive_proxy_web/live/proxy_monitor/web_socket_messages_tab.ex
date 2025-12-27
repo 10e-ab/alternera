@@ -272,11 +272,17 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
     if socket.assigns.paused do
       assign(socket, :pending_updates, socket.assigns.pending_updates + 1)
     else
-      # Check if message passes current filters
-      if message_passes_filters?(message, socket.assigns.ws_message_filters) do
-        stream_insert(socket, :ws_messages_stream, message, at: 0, limit: @page_size)
+      # Only stream updates when on page 1 - otherwise just count new messages
+      if socket.assigns.ws_messages_page == 1 do
+        # Check if message passes current filters
+        if message_passes_filters?(message, socket.assigns.ws_message_filters) do
+          stream_insert(socket, :ws_messages_stream, message, at: 0, limit: @page_size)
+        else
+          socket
+        end
       else
-        socket
+        # Not on page 1 - just increment the new messages counter
+        update(socket, :new_ws_messages_count, &(&1 + 1))
       end
     end
   end

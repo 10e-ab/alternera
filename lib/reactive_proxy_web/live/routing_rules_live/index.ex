@@ -72,6 +72,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
       |> assign(:filters, initial_filters)
       |> assign(:filter_form, to_form(initial_filters))
       |> assign(:active_filter_count, 0)
+      |> assign(:filters_collapsed, false)
       |> assign(:current_page, 1)
       |> assign(:per_page, @page_size)
       |> assign(:total_pages, 0)
@@ -104,11 +105,15 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
     sort_field = parse_sort_field(params["sort_by"])
     sort_direction = parse_sort_direction(params["sort_dir"])
 
+    # Parse filters_collapsed from URL params
+    filters_collapsed = params["rules_filters_collapsed"] == "true"
+
     socket =
       socket
       |> assign(:current_uri, current_uri)
       |> assign(:sort_field, sort_field)
       |> assign(:sort_direction, sort_direction)
+      |> assign(:filters_collapsed, filters_collapsed)
 
     {:noreply, apply_action(socket, socket.assigns.live_action, params)}
   end
@@ -406,6 +411,38 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
       |> load_rules()
 
     {:noreply, socket}
+  end
+
+  def handle_event("toggle_filters", _params, socket) do
+    new_collapsed = !socket.assigns.filters_collapsed
+
+    # Build URL with new collapsed state
+    current_uri = socket.assigns.current_uri
+    base_path = "/routing-rules"
+
+    # Parse existing query params
+    query_params =
+      case URI.parse(current_uri) do
+        %URI{query: nil} -> %{}
+        %URI{query: query} -> URI.decode_query(query)
+      end
+
+    # Update or remove the collapsed param
+    query_params =
+      if new_collapsed do
+        Map.put(query_params, "rules_filters_collapsed", "true")
+      else
+        Map.delete(query_params, "rules_filters_collapsed")
+      end
+
+    new_uri =
+      if map_size(query_params) > 0 do
+        base_path <> "?" <> URI.encode_query(query_params)
+      else
+        base_path
+      end
+
+    {:noreply, push_patch(socket, to: new_uri, replace: true)}
   end
 
   # Pagination event handlers
@@ -1412,104 +1449,6 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
           </div>
         </div>
       </div>
-    </div>
-    """
-  end
-
-  attr :filter_form, :any, required: true
-  attr :filters, :map, required: true
-  attr :active_filter_count, :integer, required: true
-  attr :displayed_count, :integer, required: true
-  attr :total_count, :integer, required: true
-
-  def filter_panel(assigns) do
-    ~H"""
-    <div class="mb-4 bg-white dark:bg-gray-800 shadow-sm rounded-lg p-4">
-      <.form for={@filter_form} phx-change="update_filters" id="rules-filter-form">
-        <div class="flex flex-wrap items-end gap-4">
-          <div class="flex-1 min-w-[150px]">
-            <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-              Search by name/description
-            </label>
-            <input
-              type="text"
-              name="filters[name]"
-              value={@filters["name"] || ""}
-              placeholder="Search by name/description..."
-              phx-debounce="300"
-              class="w-full h-[38px] px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-            />
-          </div>
-          <div class="flex-1 min-w-[150px]">
-            <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-              Search by pattern
-            </label>
-            <input
-              type="text"
-              name="filters[pattern]"
-              value={@filters["pattern"] || ""}
-              placeholder="Search by pattern..."
-              phx-debounce="300"
-              class="w-full h-[38px] px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-            />
-          </div>
-          <div class="w-[120px]">
-            <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-              Status
-            </label>
-            <select
-              name="filters[enabled]"
-              class="w-full h-[38px] px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-            >
-              <option value="all" selected={@filters["enabled"] == "all"}>All</option>
-              <option value="enabled" selected={@filters["enabled"] == "enabled"}>Enabled</option>
-              <option value="disabled" selected={@filters["enabled"] == "disabled"}>Disabled</option>
-            </select>
-          </div>
-          <div class="w-[120px]">
-            <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-              Continue
-            </label>
-            <select
-              name="filters[continue]"
-              class="w-full h-[38px] px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-            >
-              <option value="all" selected={@filters["continue"] == "all"}>All</option>
-              <option value="yes" selected={@filters["continue"] == "yes"}>Yes</option>
-              <option value="no" selected={@filters["continue"] == "no"}>No</option>
-            </select>
-          </div>
-          <div class="flex items-center gap-2">
-            <button
-              type="button"
-              phx-click="clear_filters"
-              disabled={@active_filter_count == 0}
-              class={[
-                "h-[38px] px-4 text-sm rounded-md focus:outline-none focus:ring-2 focus:ring-gray-500 flex items-center",
-                if(@active_filter_count > 0,
-                  do: "bg-gray-600 text-white hover:bg-gray-700",
-                  else:
-                    "bg-gray-300 dark:bg-gray-700 text-gray-500 dark:text-gray-400 cursor-not-allowed"
-                )
-              ]}
-            >
-              <.icon name="hero-x-mark" class="w-4 h-4" />
-              <span class="hidden sm:inline ml-1">Clear</span>
-            </button>
-            <.link
-              patch={~p"/routing-rules/new"}
-              class="h-[38px] px-4 inline-flex items-center bg-blue-600 text-white text-sm rounded-md hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
-            >
-              <.icon name="hero-plus" class="w-4 h-4 mr-1" /> New Rule
-            </.link>
-          </div>
-        </div>
-        <div class="mt-4 flex justify-between items-center">
-          <div class="text-sm text-gray-600 dark:text-gray-400">
-            Showing {@displayed_count} of {@total_count} rules
-          </div>
-        </div>
-      </.form>
     </div>
     """
   end

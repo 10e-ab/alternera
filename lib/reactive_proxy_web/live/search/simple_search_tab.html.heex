@@ -26,6 +26,9 @@
           >
             {@active_filter_count}
           </span>
+          <span class="text-sm text-gray-500 dark:text-gray-400">
+            Showing {@displayed_count} of {@total_count} results
+          </span>
         </button>
         <button
           :if={@active_filter_count > 0}

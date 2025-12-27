@@ -2647,6 +2647,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   attr :page, :integer, default: 1
   attr :per_page, :integer, default: 20
   attr :total_count, :integer, default: 0
+  attr :new_rules_count, :integer, default: 0
   attr :paused, :boolean, default: false
   attr :pending_updates, :integer, default: 0
   attr :rules_filters, :map, default: %{}

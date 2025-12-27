@@ -31,6 +31,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTab do
      |> assign(:hosts_loading, false)
      |> assign(:hosts_page, 1)
      |> assign(:hosts_per_page, @page_size)
+     |> assign(:new_hosts_count, 0)
      |> assign(:hosts_sort_by, :connection_count)
      |> assign(:hosts_sort_order, :desc)
      |> assign(:host_filter, "")
@@ -191,6 +192,14 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTab do
       |> assign(:hosts_page, page)
       |> assign(:hosts_loading, true)
       |> load_hosts_data()
+      # Reset counter when navigating to page 1
+      |> then(fn socket ->
+        if page == 1 do
+          assign(socket, :new_hosts_count, 0)
+        else
+          socket
+        end
+      end)
 
     {:noreply, socket}
   end
@@ -423,29 +432,35 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTab do
     if socket.assigns.paused do
       assign(socket, :pending_updates, socket.assigns.pending_updates + 1)
     else
-      # Ensure the host has an id
-      host_entry =
-        if Map.has_key?(host_update, :id) do
-          host_update
-        else
-          Map.put(host_update, :id, "host-#{host_update.host}")
-        end
+      # Only stream updates when on page 1 - otherwise just count new hosts
+      if socket.assigns.hosts_page == 1 do
+        # Ensure the host has an id
+        host_entry =
+          if Map.has_key?(host_update, :id) do
+            host_update
+          else
+            Map.put(host_update, :id, "host-#{host_update.host}")
+          end
 
-      # Convert stats_type to types array if not already present
-      host_entry =
-        if Map.has_key?(host_entry, :types) do
-          host_entry
-        else
-          stats_type = Map.get(host_entry, :stats_type)
-          types = if stats_type, do: [stats_type], else: []
-          Map.put(host_entry, :types, types)
-        end
+        # Convert stats_type to types array if not already present
+        host_entry =
+          if Map.has_key?(host_entry, :types) do
+            host_entry
+          else
+            stats_type = Map.get(host_entry, :stats_type)
+            types = if stats_type, do: [stats_type], else: []
+            Map.put(host_entry, :types, types)
+          end
 
-      # Only insert if host passes current filters
-      if host_passes_filters?(host_entry, socket) do
-        stream_insert(socket, :passthrough_hosts, host_entry, at: 0, limit: @page_size)
+        # Only insert if host passes current filters
+        if host_passes_filters?(host_entry, socket) do
+          stream_insert(socket, :passthrough_hosts, host_entry, at: 0, limit: @page_size)
+        else
+          socket
+        end
       else
-        socket
+        # Not on page 1 - just increment the new hosts counter
+        update(socket, :new_hosts_count, &(&1 + 1))
       end
     end
   end

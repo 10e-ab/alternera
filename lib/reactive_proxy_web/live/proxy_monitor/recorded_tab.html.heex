@@ -168,6 +168,9 @@
         >
           {@active_filter_count}
         </span>
+        <span class="text-sm text-gray-500 dark:text-gray-400">
+          Showing {@displayed_count} of {@total_count} exchanges
+        </span>
       </button>
       <button
         :if={@active_filter_count > 0}
@@ -555,6 +558,7 @@
       total_count={@recorded_total_count}
       per_page={@recorded_per_page}
       page_event="recorded_page_change"
+      target={@myself}
     />
   </div>
 </div>

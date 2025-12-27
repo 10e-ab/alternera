@@ -75,6 +75,7 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
   attr :date_to, :string, default: nil
   attr :paused, :boolean, default: false
   attr :pending_updates, :integer, default: 0
+  attr :new_hosts_count, :integer, default: 0
   attr :recording_mode, :atom, default: :record_all
   attr :timezone, :string, default: "UTC"
   attr :filters_collapsed, :boolean, default: false

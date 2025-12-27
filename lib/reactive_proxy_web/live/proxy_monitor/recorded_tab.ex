@@ -786,25 +786,31 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
     if socket.assigns.paused do
       socket
     else
-      # Check if exchange passes current filters before inserting
-      if exchange_passes_filters?(exchange, socket.assigns.filters) do
-        # If exchange has row_id, it's an update to an existing pending request
-        # Use delete + insert pattern (same as parent) to replace the pending row
-        if row_id = Map.get(exchange, :row_id) do
-          socket
-          |> stream_delete(:http_exchanges, %{id: row_id})
-          |> stream_insert(:http_exchanges, exchange, at: 0, limit: @page_size)
+      # Only stream updates when on page 1 - otherwise just count new messages
+      if socket.assigns.recorded_page == 1 do
+        # Check if exchange passes current filters before inserting
+        if exchange_passes_filters?(exchange, socket.assigns.filters) do
+          # If exchange has row_id, it's an update to an existing pending request
+          # Use delete + insert pattern (same as parent) to replace the pending row
+          if row_id = Map.get(exchange, :row_id) do
+            socket
+            |> stream_delete(:http_exchanges, %{id: row_id})
+            |> stream_insert(:http_exchanges, exchange, at: 0, limit: @page_size)
+          else
+            # New pending request - insert at top
+            stream_insert(socket, :http_exchanges, exchange, at: 0, limit: @page_size)
+          end
         else
-          # New pending request - insert at top
-          stream_insert(socket, :http_exchanges, exchange, at: 0, limit: @page_size)
+          # Exchange doesn't pass filters - if it's an update, remove the pending row
+          if row_id = Map.get(exchange, :row_id) do
+            stream_delete(socket, :http_exchanges, %{id: row_id})
+          else
+            socket
+          end
         end
       else
-        # Exchange doesn't pass filters - if it's an update, remove the pending row
-        if row_id = Map.get(exchange, :row_id) do
-          stream_delete(socket, :http_exchanges, %{id: row_id})
-        else
-          socket
-        end
+        # Not on page 1 - just increment the new messages counter
+        update(socket, :new_messages_count, &(&1 + 1))
       end
     end
   end

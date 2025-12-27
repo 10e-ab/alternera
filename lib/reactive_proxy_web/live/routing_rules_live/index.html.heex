@@ -37,13 +37,52 @@
 
       <.compilation_progress :if={@compiling} />
 
-      <.filter_panel
-        filter_form={@filter_form}
-        filters={@filters}
+      <.reactive_filter_panel
+        id="rules-filter-form"
+        collapsed={@filters_collapsed}
         active_filter_count={@active_filter_count}
         displayed_count={@displayed_count}
         total_count={@total_count}
-      />
+        item_type="rules"
+        filter_description="Filter rules by name, pattern, status, and continue behavior"
+        toggle_event="toggle_filters"
+        clear_event="clear_filters"
+        filter_event="update_filters"
+        filter_form={@filter_form}
+      >
+        <.reactive_filter_text_input
+          label="Name/Description"
+          name="filters[name]"
+          value={@filters["name"] || ""}
+          placeholder="Search by name/description..."
+        />
+        <.reactive_filter_text_input
+          label="Pattern"
+          name="filters[pattern]"
+          value={@filters["pattern"] || ""}
+          placeholder="Search by pattern..."
+        />
+        <.reactive_filter_select
+          label="Status"
+          name="filters[enabled]"
+          value={@filters["enabled"]}
+          options={[{"All", "all"}, {"Enabled", "enabled"}, {"Disabled", "disabled"}]}
+        />
+        <.reactive_filter_select
+          label="Continue"
+          name="filters[continue]"
+          value={@filters["continue"]}
+          options={[{"All", "all"}, {"Yes", "yes"}, {"No", "no"}]}
+        />
+        <:action>
+          <.link
+            patch={~p"/routing-rules/new"}
+            class="h-[38px] px-4 inline-flex items-center bg-blue-600 text-white text-sm rounded-md hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
+          >
+            <.icon name="hero-plus" class="w-4 h-4 mr-1" /> New Rule
+          </.link>
+        </:action>
+      </.reactive_filter_panel>
 
       <.reactive_simple_table
         id="rules-table"

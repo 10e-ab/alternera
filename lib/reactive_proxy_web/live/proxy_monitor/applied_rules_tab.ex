@@ -25,6 +25,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.AppliedRulesTab do
      |> assign(:rules_page, 1)
      |> assign(:rules_per_page, @page_size)
      |> assign(:rules_total_count, 0)
+     |> assign(:new_rules_count, 0)
      |> assign(:paused, false)
      |> assign(:pending_updates, 0)
      |> assign(:rules_time_range, 5)
@@ -238,6 +239,14 @@ defmodule ReactiveProxyWeb.ProxyMonitor.AppliedRulesTab do
       socket
       |> assign(:rules_page, page)
       |> stream(:rule_executions, executions, reset: true)
+      # Reset counter when navigating to page 1
+      |> then(fn socket ->
+        if page == 1 do
+          assign(socket, :new_rules_count, 0)
+        else
+          socket
+        end
+      end)
 
     {:noreply, socket}
   end
@@ -365,11 +374,17 @@ defmodule ReactiveProxyWeb.ProxyMonitor.AppliedRulesTab do
     if socket.assigns.paused do
       assign(socket, :pending_updates, socket.assigns.pending_updates + 1)
     else
-      # Check if execution passes current filters before inserting
-      if execution_passes_filters?(execution, socket.assigns.rules_filters) do
-        stream_insert(socket, :rule_executions, execution, at: 0, limit: @page_size)
+      # Only stream updates when on page 1 - otherwise just count new rules
+      if socket.assigns.rules_page == 1 do
+        # Check if execution passes current filters before inserting
+        if execution_passes_filters?(execution, socket.assigns.rules_filters) do
+          stream_insert(socket, :rule_executions, execution, at: 0, limit: @page_size)
+        else
+          socket
+        end
       else
-        socket
+        # Not on page 1 - just increment the new rules counter
+        update(socket, :new_rules_count, &(&1 + 1))
       end
     end
   end
