@@ -75,6 +75,7 @@ defmodule ReactiveProxy.Accounts.Tenant do
         :retention_test_executions_days,
         :max_http_exchanges_storage_mb,
         :max_websocket_messages_storage_mb,
+        :cleanup_interval_hours,
         # Rate limiting fields
         :rate_limit_enabled,
         :rate_limit_http_per_second,
@@ -161,6 +162,7 @@ defmodule ReactiveProxy.Accounts.Tenant do
         :retention_test_executions_days,
         :max_http_exchanges_storage_mb,
         :max_websocket_messages_storage_mb,
+        :cleanup_interval_hours,
         # Rate limiting fields
         :rate_limit_enabled,
         :rate_limit_http_per_second,
@@ -409,6 +411,13 @@ defmodule ReactiveProxy.Accounts.Tenant do
       allow_nil? true
       public? true
       constraints min: 0
+    end
+
+    attribute :cleanup_interval_hours, :integer do
+      description "How often to run data cleanup for this tenant (in hours). Default is 1 hour."
+      allow_nil? true
+      public? true
+      constraints min: 1, max: 168
     end
 
     # Rate limiting attributes

@@ -97,7 +97,8 @@ defmodule ReactiveProxyWeb.TenantShow.DataTab do
         parse_integer_field(params["retention_test_executions_days"]),
       max_http_exchanges_storage_mb: parse_integer_field(params["max_http_exchanges_storage_mb"]),
       max_websocket_messages_storage_mb:
-        parse_integer_field(params["max_websocket_messages_storage_mb"])
+        parse_integer_field(params["max_websocket_messages_storage_mb"]),
+      cleanup_interval_hours: parse_integer_field(params["cleanup_interval_hours"])
     }
 
     case Tenant.update(tenant, update_params, actor: current_user) do
@@ -453,7 +454,8 @@ defmodule ReactiveProxyWeb.TenantShow.DataTab do
         to_string(tenant.retention_passthrough_stats_days || ""),
       "retention_certificate_errors_days" =>
         to_string(tenant.retention_certificate_errors_days || ""),
-      "retention_test_executions_days" => to_string(tenant.retention_test_executions_days || "")
+      "retention_test_executions_days" => to_string(tenant.retention_test_executions_days || ""),
+      "cleanup_interval_hours" => to_string(tenant.cleanup_interval_hours || "")
     }
   end
 

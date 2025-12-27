@@ -1133,6 +1133,8 @@ defmodule ReactiveProxyWeb.CoreComponents do
   attr :rows, :integer, default: 3, doc: "number of rows for textarea"
   attr :minlength, :integer, default: nil
   attr :maxlength, :integer, default: nil
+  attr :min, :any, default: nil, doc: "minimum value for number inputs"
+  attr :max, :any, default: nil, doc: "maximum value for number inputs"
   attr :class, :string, default: nil, doc: "additional CSS classes for the input"
   attr :rest, :global
 
@@ -1180,6 +1182,8 @@ defmodule ReactiveProxyWeb.CoreComponents do
           readonly={@readonly}
           minlength={@minlength}
           maxlength={@maxlength}
+          min={@min}
+          max={@max}
           class={[
             "w-full px-3 py-2 border rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500",
             "dark:bg-gray-700 dark:border-gray-600 dark:text-white",

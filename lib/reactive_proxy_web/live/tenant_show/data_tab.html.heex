@@ -63,8 +63,9 @@
           </div>
 
           <p class="text-sm text-gray-500 dark:text-gray-400 mb-4">
-            Configure automatic data retention policies. Old data will be automatically cleaned up every 6 hours (00:00, 06:00, 12:00, 18:00 UTC).
-            Set to 0 or leave empty to disable automatic cleanup for that data type.
+            Configure automatic data retention policies. The cleanup worker checks all tenants hourly,
+            but each tenant can control how frequently their data is actually cleaned up.
+            Set retention to 0 or leave empty to disable automatic cleanup for that data type.
           </p>
 
           <%= if @editing_section == "retention_policies" do %>
@@ -78,6 +79,25 @@
               class="space-y-4"
             >
               <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <.reactive_input
+                  label="Cleanup Interval (hours)"
+                  type="number"
+                  name="cleanup_interval_hours"
+                  min="1"
+                  max="168"
+                  placeholder="1"
+                  help="1-168 hours. Leave empty for default (1 hour)."
+                  value={
+                    Map.get(
+                      @form_data,
+                      "cleanup_interval_hours",
+                      @tenant.cleanup_interval_hours
+                    )
+                  }
+                />
+
+                <div></div>
+
                 <.reactive_input
                   label="HTTP Exchanges (days)"
                   type="number"
@@ -177,6 +197,19 @@
             </.reactive_inline_form>
           <% else %>
             <dl class="grid grid-cols-1 gap-4 sm:grid-cols-2 p-4 bg-gray-50 dark:bg-gray-700 rounded-md">
+              <div>
+                <dt class="text-xs font-medium text-gray-500 dark:text-gray-400">
+                  Cleanup Interval
+                </dt>
+                <dd class="text-sm text-gray-900 dark:text-white">
+                  <%= if @tenant.cleanup_interval_hours do %>
+                    Every {@tenant.cleanup_interval_hours} hour(s)
+                  <% else %>
+                    Every hour (default)
+                  <% end %>
+                </dd>
+              </div>
+              <div></div>
               <div>
                 <dt class="text-xs font-medium text-gray-500 dark:text-gray-400">
                   HTTP Exchanges

@@ -22,10 +22,10 @@
 
 
 ## Proxy/Backend
-- [ ] Add cleanup interval setting for DataCleanupWorker per tenant
+- [x] Add cleanup interval setting for DataCleanupWorker per tenant
 
 ### Performance & Scalability
-- [ ] Investigate live view memory usage, it seems too high
+- [x] Investigate live view memory usage, it seems too high
 
 ### Features
 - [ ] Add support for Compiling Mocks and Tests, similar to what we have for Rules

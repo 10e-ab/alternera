@@ -125,6 +125,12 @@ defmodule ReactiveProxy.Settings.DefaultsTest do
       assert is_integer(days)
       assert days == 7
     end
+
+    test "cleanup_interval_hours/0 returns integer (default 1)" do
+      hours = Defaults.cleanup_interval_hours()
+      assert is_integer(hours)
+      assert hours == 1
+    end
   end
 
   describe "section/1" do
@@ -158,7 +164,8 @@ defmodule ReactiveProxy.Settings.DefaultsTest do
       assert Map.has_key?(section, :retention_passthrough_stats_days)
       assert Map.has_key?(section, :retention_rule_executions_days)
       assert Map.has_key?(section, :retention_test_executions_days)
-      assert length(Map.keys(section)) == 6
+      assert Map.has_key?(section, :cleanup_interval_hours)
+      assert length(Map.keys(section)) == 7
     end
 
     test ":network returns map with network fields" do

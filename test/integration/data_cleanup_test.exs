@@ -99,6 +99,73 @@ defmodule ReactiveProxy.Integration.DataCleanupTest do
     end
   end
 
+  describe "cleanup interval checking" do
+    setup do
+      tenant =
+        Tenant
+        |> Ash.Changeset.for_create(:create, %{
+          name: "Interval Test Tenant",
+          retention_http_exchanges_days: 30,
+          cleanup_interval_hours: 6
+        })
+        |> Ash.create!(authorize?: false)
+
+      %{tenant: tenant}
+    end
+
+    test "skips cleanup when interval hasn't passed", %{tenant: tenant} do
+      # Run cleanup first time - should succeed
+      {:ok, _stats} =
+        DataCleanupWorker.perform(%Oban.Job{args: %{"tenant_id" => tenant.id}})
+
+      # Run cleanup again immediately - should be skipped
+      result = DataCleanupWorker.perform(%Oban.Job{args: %{"tenant_id" => tenant.id}})
+
+      assert result == :ok
+    end
+
+    test "allows manual trigger to bypass interval check", %{tenant: tenant} do
+      # Run cleanup first time
+      {:ok, _stats} =
+        DataCleanupWorker.perform(%Oban.Job{args: %{"tenant_id" => tenant.id}})
+
+      # Manual trigger should still run even though interval hasn't passed
+      {:ok, stats} =
+        DataCleanupWorker.perform(%Oban.Job{
+          args: %{"tenant_id" => tenant.id, "manual_trigger" => true}
+        })
+
+      assert is_map(stats)
+    end
+
+    test "runs cleanup when no previous cleanup exists", %{tenant: tenant} do
+      # First cleanup should run immediately
+      {:ok, stats} =
+        DataCleanupWorker.perform(%Oban.Job{args: %{"tenant_id" => tenant.id}})
+
+      assert is_map(stats)
+    end
+
+    test "uses default interval when tenant has no interval configured" do
+      # Create tenant without cleanup_interval_hours
+      tenant =
+        Tenant
+        |> Ash.Changeset.for_create(:create, %{
+          name: "No Interval Tenant",
+          retention_http_exchanges_days: 30
+        })
+        |> Ash.create!(authorize?: false)
+
+      # First cleanup should succeed
+      {:ok, _stats} =
+        DataCleanupWorker.perform(%Oban.Job{args: %{"tenant_id" => tenant.id}})
+
+      # Second cleanup should be skipped (default 1 hour interval)
+      result = DataCleanupWorker.perform(%Oban.Job{args: %{"tenant_id" => tenant.id}})
+      assert result == :ok
+    end
+  end
+
   describe "perform/1 with empty args (cron trigger)" do
     test "queues cleanup jobs for all tenants" do
       # Create multiple tenants

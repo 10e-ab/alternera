@@ -24,6 +24,7 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
 
   alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.Monitoring.CleanupStats
+  alias ReactiveProxy.Settings.Defaults
 
   alias ReactiveProxy.Proxy.{
     CertificateError,
@@ -44,11 +45,14 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
   - %{"tenant_id" => uuid}: Processes cleanup for specific tenant
   """
   @impl Oban.Worker
-  def perform(%Oban.Job{args: %{"tenant_id" => tenant_id}} = _job) when is_binary(tenant_id) do
-    Logger.info("Starting data cleanup for tenant #{tenant_id}")
+  def perform(%Oban.Job{args: %{"tenant_id" => tenant_id} = args} = _job)
+      when is_binary(tenant_id) do
+    # Manual triggers bypass interval checking
+    is_manual = Map.get(args, "manual_trigger", false)
     start_time = System.monotonic_time(:second)
 
     with {:ok, tenant} <- get_tenant(tenant_id),
+         :ok <- check_cleanup_interval(tenant, is_manual),
          {:ok, stats} <- cleanup_tenant_data(tenant) do
       duration = System.monotonic_time(:second) - start_time
 
@@ -58,6 +62,10 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
       Logger.info("Completed data cleanup for tenant #{tenant_id}: #{inspect(stats)}")
       {:ok, stats}
     else
+      {:skipped, reason} ->
+        Logger.debug("Skipped cleanup for tenant #{tenant_id}: #{reason}")
+        :ok
+
       {:error, :tenant_not_found} ->
         Logger.error("Tenant not found: #{tenant_id}")
         {:error, :tenant_not_found}
@@ -107,6 +115,42 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
       {:ok, nil} -> {:error, :tenant_not_found}
       {:ok, tenant} -> {:ok, tenant}
       {:error, error} -> {:error, error}
+    end
+  end
+
+  defp check_cleanup_interval(_tenant, true = _is_manual), do: :ok
+
+  defp check_cleanup_interval(tenant, false = _is_manual) do
+    # Get the tenant's cleanup interval (default to 1 hour if not set)
+    interval_hours = tenant.cleanup_interval_hours || Defaults.cleanup_interval_hours()
+
+    # Get the most recent successful cleanup for this tenant
+    case get_last_successful_cleanup(tenant.id) do
+      nil ->
+        # No previous cleanup, proceed
+        :ok
+
+      last_cleanup_at ->
+        hours_since_cleanup = DateTime.diff(DateTime.utc_now(), last_cleanup_at, :hour)
+
+        if hours_since_cleanup >= interval_hours do
+          :ok
+        else
+          {:skipped,
+           "last cleanup was #{hours_since_cleanup}h ago, interval is #{interval_hours}h"}
+        end
+    end
+  end
+
+  defp get_last_successful_cleanup(tenant_id) do
+    CleanupStats
+    |> Ash.Query.filter(expr(tenant_id == ^tenant_id and status == :success))
+    |> Ash.Query.sort(inserted_at: :desc)
+    |> Ash.Query.limit(1)
+    |> Ash.read!(authorize?: false)
+    |> case do
+      [%{inserted_at: inserted_at}] -> inserted_at
+      [] -> nil
     end
   end
 

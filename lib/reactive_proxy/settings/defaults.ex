@@ -97,6 +97,9 @@ defmodule ReactiveProxy.Settings.Defaults do
   @doc "Get default retention days for test executions"
   def retention_test_executions_days, do: get(:retention_test_executions_days) || 7
 
+  @doc "Get default cleanup interval in hours"
+  def cleanup_interval_hours, do: get(:cleanup_interval_hours) || 1
+
   @doc """
   Get all defaults for a specific section.
   Useful for bulk loading defaults for a settings section.
@@ -131,7 +134,8 @@ defmodule ReactiveProxy.Settings.Defaults do
       retention_certificate_errors_days: retention_certificate_errors_days(),
       retention_passthrough_stats_days: retention_passthrough_stats_days(),
       retention_rule_executions_days: retention_rule_executions_days(),
-      retention_test_executions_days: retention_test_executions_days()
+      retention_test_executions_days: retention_test_executions_days(),
+      cleanup_interval_hours: cleanup_interval_hours()
     }
   end
 
