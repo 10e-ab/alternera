@@ -808,6 +808,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
       request_headers: Map.get(request, :request_headers, %{}),
       query_params: Map.get(request, :query_params, %{}),
       client_ip: Map.get(request, :client_ip),
+      # Include request body preview for filtering pending requests
+      request_body_preview: Map.get(request, :request_body_preview),
       expanded: false
     }
   end
@@ -1005,12 +1007,14 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
   defp exchange_body_matches?(_exchange, body) when body in [nil, ""], do: true
 
   defp exchange_body_matches?(exchange, body_filter) do
-    request_body = Map.get(exchange, :request_text_body)
-    response_body = Map.get(exchange, :response_text_body)
+    # Use full body if available (from DB), otherwise fall back to preview (from broadcast).
+    # Preview is first 1KB - sufficient for most filter use cases.
+    request_body =
+      Map.get(exchange, :request_text_body) || Map.get(exchange, :request_body_preview)
 
-    # If body data is not available (nil), we can't filter on it - let it pass through.
-    # This happens for real-time updates where body is stripped from broadcast for memory.
-    # The filter will work correctly after page refresh when data is loaded from DB.
+    response_body =
+      Map.get(exchange, :response_text_body) || Map.get(exchange, :response_body_preview)
+
     if is_nil(request_body) and is_nil(response_body) do
       true
     else
@@ -1065,8 +1069,12 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
   end
 
   defp exchange_all_matches_body?(exchange, filter_lower) do
-    request_body = Map.get(exchange, :request_text_body)
-    response_body = Map.get(exchange, :response_text_body)
+    # Use full body if available (from DB), otherwise fall back to preview (from broadcast)
+    request_body =
+      Map.get(exchange, :request_text_body) || Map.get(exchange, :request_body_preview)
+
+    response_body =
+      Map.get(exchange, :response_text_body) || Map.get(exchange, :response_body_preview)
 
     # If body data is not available, let it pass (can't determine match)
     if is_nil(request_body) and is_nil(response_body) do

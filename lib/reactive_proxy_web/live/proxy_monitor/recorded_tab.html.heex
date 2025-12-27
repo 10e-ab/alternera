@@ -250,13 +250,25 @@
           selected={@filters["methods"] || []}
         />
         <%!-- All Filter --%>
-        <.reactive_filter_text_input
-          label="All"
-          name="filters[all]"
-          value={@filters["all"] || ""}
-          placeholder="Search everything... (use | for OR)"
-          id="all-filter"
-        />
+        <div>
+          <label class="flex items-center gap-1 text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+            <span>All</span>
+            <span
+              class="text-gray-400 dark:text-gray-500 cursor-help"
+              title="Real-time filtering uses first 1KB of body. Refresh for full search."
+            >
+              <.icon name="hero-information-circle" class="w-3.5 h-3.5" />
+            </span>
+          </label>
+          <input
+            type="text"
+            name="filters[all]"
+            value={@filters["all"] || ""}
+            placeholder="Search everything... (use | for OR)"
+            id="all-filter"
+            class="w-full h-[38px] px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+          />
+        </div>
         <%!-- ID Filter --%>
         <.reactive_filter_text_input
           label="Exchange ID"
@@ -290,13 +302,25 @@
           id="headers-filter"
         />
         <%!-- Body Filter --%>
-        <.reactive_filter_text_input
-          label="Body"
-          name="filters[body]"
-          value={@filters["body"] || ""}
-          placeholder="Search body... (use | for OR: error|success)"
-          id="body-filter"
-        />
+        <div>
+          <label class="flex items-center gap-1 text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+            <span>Body</span>
+            <span
+              class="text-gray-400 dark:text-gray-500 cursor-help"
+              title="Real-time filtering uses first 1KB of body. Refresh for full search."
+            >
+              <.icon name="hero-information-circle" class="w-3.5 h-3.5" />
+            </span>
+          </label>
+          <input
+            type="text"
+            name="filters[body]"
+            value={@filters["body"] || ""}
+            placeholder="Search body... (use | for OR: error|success)"
+            id="body-filter"
+            class="w-full h-[38px] px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+          />
+        </div>
         <%!-- Status Filter --%>
         <.reactive_filter_text_input
           label="Status"

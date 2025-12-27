@@ -54,7 +54,9 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       tenant_id: tenant_id,
       # Include redacted headers and query params for filter support in LiveView
       request_headers: redacted_headers,
-      query_params: redacted_query_params
+      query_params: redacted_query_params,
+      # Include request body preview for filtering pending requests
+      request_body_preview: body_preview(request_data.body)
     }
 
     # Broadcast the request for real-time UI updates (tenant-specific)
@@ -249,10 +251,9 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
           :ok
         end
 
-        # Remove body fields from broadcast - they cause memory bloat (up to 64KB each).
-        # Body content is fetched on-demand when rows are expanded in the UI.
-        # Note: This means body/headers filters won't work for real-time updates,
-        # only after page refresh when data is loaded from DB.
+        # Remove full body fields from broadcast - they cause memory bloat (up to 64KB each).
+        # Include small previews (1KB) for real-time body filtering.
+        # Full body content is fetched on-demand when rows are expanded in the UI.
         body_fields_to_drop = [
           :request_text_body,
           :request_binary_body,
@@ -264,6 +265,8 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
           exchange
           |> Map.from_struct()
           |> Map.drop(body_fields_to_drop)
+          |> Map.put(:request_body_preview, body_preview(exchange.request_text_body))
+          |> Map.put(:response_body_preview, body_preview(exchange.response_text_body))
           |> Map.put(:test_executed, Map.get(attrs, :test_executed, false))
           |> Map.put(:executed_test_id, Map.get(attrs, :executed_test_id))
 
@@ -354,8 +357,8 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
           :ok
         end
 
-        # Remove body fields from broadcast - they cause memory bloat (up to 64KB each).
-        # Body content is fetched on-demand when rows are expanded in the UI.
+        # Remove full body fields from broadcast - they cause memory bloat (up to 64KB each).
+        # Include small previews (1KB) for real-time body filtering.
         body_fields_to_drop = [
           :request_text_body,
           :request_binary_body,
@@ -367,10 +370,12 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
           exchange
           |> Map.from_struct()
           |> Map.drop(body_fields_to_drop)
+          |> Map.put(:request_body_preview, body_preview(exchange.request_text_body))
+          |> Map.put(:response_body_preview, body_preview(exchange.response_text_body))
           |> Map.put(:test_executed, Map.get(attrs, :test_executed, false))
           |> Map.put(:executed_test_id, Map.get(attrs, :executed_test_id))
 
-        # Broadcast the failed exchange without body fields (fetched on-demand when expanded)
+        # Broadcast the failed exchange with previews only
         broadcast_complete_exchange(exchange_for_broadcast, prepared_request.temp_request_id)
 
       {:error, reason} ->
@@ -827,6 +832,14 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       %{tenant_id: tenant_id_str}
     )
   end
+
+  # Body preview size for real-time filtering (1KB)
+  # Full body is fetched on-demand when rows are expanded
+  @body_preview_size 1024
+
+  defp body_preview(nil), do: nil
+  defp body_preview(body) when byte_size(body) <= @body_preview_size, do: body
+  defp body_preview(body), do: String.slice(body, 0, @body_preview_size)
 
   defp load_tenant_settings(nil), do: nil
 
