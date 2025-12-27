@@ -10,6 +10,8 @@ defmodule ReactiveProxyWeb.Admin.UsersTab do
 
   alias ReactiveProxy.Accounts.User
 
+  @page_size 20
+
   @impl true
   def mount(socket) do
     {:ok, assign(socket, :initialized, false)}
@@ -48,7 +50,10 @@ defmodule ReactiveProxyWeb.Admin.UsersTab do
       })
       |> assign(:user_error, nil)
       |> assign(:filters_collapsed, false)
+      |> assign(:current_page, 1)
+      |> assign(:per_page, @page_size)
       |> assign(:total_count, 0)
+      |> assign(:total_pages, 1)
       |> load_users()
     end
   end
@@ -66,6 +71,7 @@ defmodule ReactiveProxyWeb.Admin.UsersTab do
         :user_sort_direction,
         assigns[:user_sort_direction] || socket.assigns.user_sort_direction
       )
+      |> assign(:current_page, 1)
       |> load_users()
     else
       socket
@@ -80,6 +86,7 @@ defmodule ReactiveProxyWeb.Admin.UsersTab do
     socket =
       socket
       |> assign(:user_search, query)
+      |> assign(:current_page, 1)
       |> load_users()
 
     {:noreply, socket}
@@ -92,6 +99,44 @@ defmodule ReactiveProxyWeb.Admin.UsersTab do
     socket =
       socket
       |> assign(:user_search, "")
+      |> assign(:current_page, 1)
+      |> load_users()
+
+    {:noreply, socket}
+  end
+
+  @impl true
+  def handle_event("prev_page", _params, socket) do
+    page = max(1, socket.assigns.current_page - 1)
+
+    socket =
+      socket
+      |> assign(:current_page, page)
+      |> load_users()
+
+    {:noreply, socket}
+  end
+
+  @impl true
+  def handle_event("next_page", _params, socket) do
+    page = min(socket.assigns.total_pages, socket.assigns.current_page + 1)
+
+    socket =
+      socket
+      |> assign(:current_page, page)
+      |> load_users()
+
+    {:noreply, socket}
+  end
+
+  @impl true
+  def handle_event("goto_page", %{"page" => page}, socket) do
+    page = String.to_integer(page)
+    page = max(1, min(socket.assigns.total_pages, page))
+
+    socket =
+      socket
+      |> assign(:current_page, page)
       |> load_users()
 
     {:noreply, socket}
@@ -175,13 +220,29 @@ defmodule ReactiveProxyWeb.Admin.UsersTab do
   defp load_users(socket) do
     sort_field = socket.assigns.user_sort_field
     sort_direction = socket.assigns.user_sort_direction
+    page = socket.assigns.current_page
+    per_page = socket.assigns.per_page
+    offset = (page - 1) * per_page
 
-    query =
+    base_query =
       User
       |> Ash.Query.new()
       |> maybe_filter_users(socket.assigns.user_search)
+
+    # Get total count first
+    total_count =
+      case Ash.count(base_query, actor: socket.assigns.current_user, authorize?: false) do
+        {:ok, count} -> count
+        {:error, _} -> 0
+      end
+
+    # Then get paginated results
+    query =
+      base_query
       |> Ash.Query.load([:tenant_memberships])
       |> Ash.Query.sort([{sort_field, sort_direction}])
+      |> Ash.Query.offset(offset)
+      |> Ash.Query.limit(per_page)
 
     users =
       case Ash.read(query, actor: socket.assigns.current_user, authorize?: false) do
@@ -194,19 +255,13 @@ defmodule ReactiveProxyWeb.Admin.UsersTab do
       end
 
     displayed_count = length(users)
-
-    # If no search filter, displayed = total
-    total_count =
-      if socket.assigns.user_search == "" do
-        displayed_count
-      else
-        socket.assigns.total_count
-      end
+    total_pages = if total_count > 0, do: ceil(total_count / per_page), else: 1
 
     socket
     |> assign(:users, users)
     |> assign(:displayed_count, displayed_count)
-    |> assign(:total_count, max(total_count, displayed_count))
+    |> assign(:total_count, total_count)
+    |> assign(:total_pages, total_pages)
   end
 
   defp maybe_filter_users(query, ""), do: query

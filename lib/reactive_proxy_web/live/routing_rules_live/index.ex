@@ -79,7 +79,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
       |> assign(:total_count, 0)
       |> assign(:displayed_count, 0)
       |> assign(:rules, [])
-      |> assign(:all_rules, [])
+      |> assign(:rules_changed_since_compilation, false)
       # Sorting
       |> assign(:sort_field, :priority)
       |> assign(:sort_direction, :asc)
@@ -945,8 +945,17 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
       )
 
     enabled_count = fetch_enabled_count(tenant_id, current_user)
-    all_rules = fetch_all_rules(base_query, current_user)
     total_pages = if total_count > 0, do: ceil(total_count / per_page), else: 1
+
+    # Check if any rules changed since last compilation (if we have a compilation status)
+    rules_changed =
+      case socket.assigns[:compilation_status] do
+        %{compiled_at: compiled_at} when not is_nil(compiled_at) ->
+          any_rules_changed_since?(tenant_id, compiled_at, current_user)
+
+        _ ->
+          false
+      end
 
     socket
     |> assign(:rules, paginated_rules)
@@ -954,7 +963,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
     |> assign(:displayed_count, length(paginated_rules))
     |> assign(:total_pages, total_pages)
     |> assign(:enabled_rules_count, enabled_count)
-    |> assign(:all_rules, all_rules)
+    |> assign(:rules_changed_since_compilation, rules_changed)
   end
 
   defp assign_empty_rules(socket) do
@@ -964,7 +973,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
     |> assign(:displayed_count, 0)
     |> assign(:total_pages, 1)
     |> assign(:enabled_rules_count, 0)
-    |> assign(:all_rules, [])
+    |> assign(:rules_changed_since_compilation, false)
   end
 
   defp fetch_count(query, current_user) do
@@ -1000,10 +1009,18 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
     end
   end
 
-  defp fetch_all_rules(query, current_user) do
+  defp any_rules_changed_since?(tenant_id, compiled_at, current_user) do
+    # Check if any rule was updated after the last compilation via database query
+    # This is much more efficient than loading all rules into memory
+    query =
+      RoutingRule
+      |> Ash.Query.filter(tenant_id == ^tenant_id and updated_at > ^compiled_at)
+      |> Ash.Query.limit(1)
+
     case Ash.read(query, actor: current_user, authorize?: false) do
-      {:ok, rules} -> rules
-      _ -> []
+      {:ok, []} -> false
+      {:ok, _} -> true
+      _ -> false
     end
   end
 
@@ -1130,14 +1147,6 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
     end
   end
 
-  defp rules_changed_after_compilation?(rules, compiled_at) do
-    # Check if any rule (enabled or disabled) was modified after compilation
-    # This catches all changes including enabling/disabling rules
-    Enum.any?(rules, fn rule ->
-      DateTime.compare(rule.updated_at, compiled_at) == :gt
-    end)
-  end
-
   defp format_datetime(datetime) do
     Calendar.strftime(datetime, "%b %d, %Y %H:%M:%S")
   end
@@ -1198,7 +1207,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
   attr :active_version, :integer, default: nil
   attr :available_versions, :list, default: []
   attr :compilation_status, :map, default: nil
-  attr :all_rules, :list, default: []
+  attr :rules_changed, :boolean, default: false
 
   def compilation_status_bar(assigns) do
     ~H"""
@@ -1308,7 +1317,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
             active_version={@active_version}
             tenant_id={@tenant_id}
             compilation_status={@compilation_status}
-            all_rules={@all_rules}
+            rules_changed={@rules_changed}
           />
 
           <%= if @compilation_status && @compilation_status.compiled_at do %>
@@ -1327,7 +1336,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
   attr :active_version, :integer, default: nil
   attr :tenant_id, :string, required: true
   attr :compilation_status, :map, default: nil
-  attr :all_rules, :list, default: []
+  attr :rules_changed, :boolean, default: false
 
   def version_status_badges(assigns) do
     ~H"""
@@ -1398,7 +1407,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
             Last compile failed
           </span>
         <% true -> %>
-          <%= if @compilation_status && @compilation_status.compiled_at && rules_changed_after_compilation?(@all_rules, @compilation_status.compiled_at) do %>
+          <%= if @rules_changed do %>
             <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-orange-100 text-orange-800 dark:bg-orange-900 dark:text-orange-200">
               <.icon name="hero-exclamation-circle" class="h-3 w-3 mr-1" /> Rules changed
             </span>
