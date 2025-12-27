@@ -1173,20 +1173,11 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
         h when is_map(h) -> Map.to_list(h)
       end
 
-    # Filter out hop-by-hop headers that are not valid in HTTP/2
-    filtered_headers =
-      Enum.reject(headers_list, fn {key, _value} ->
-        String.downcase(to_string(key)) in [
-          "connection",
-          "upgrade",
-          "http2-settings",
-          "keep-alive",
-          "proxy-connection",
-          "transfer-encoding"
-        ]
-      end)
+    # Keep original headers for recording (including h2c upgrade headers)
+    # The hop-by-hop headers will be filtered when making the upstream request
+    # This preserves Upgrade: h2c, Connection, HTTP2-Settings in the recorded exchange
 
-    # Create stream 1 with the request data
+    # Create stream 1 with the request data (keep all headers for recording)
     stream = %Stream{
       id: 1,
       state: :half_closed_remote,
@@ -1194,7 +1185,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
       path: path,
       authority: authority,
       scheme: scheme,
-      headers: filtered_headers,
+      headers: headers_list,
       request_body: if(body != "", do: [body], else: [])
     }
 
