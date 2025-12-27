@@ -7,9 +7,9 @@ defmodule ReactiveProxy.Integration.ProbeVariableSubstitutionTest do
   """
   use ReactiveProxy.DataCase, async: true
 
-  alias Environment
-  alias Variable
-  alias VariableSubstitutor
+  alias ReactiveProxy.Testing.Environment
+  alias ReactiveProxy.Testing.Variable
+  alias ReactiveProxy.Testing.VariableSubstitutor
 
   describe "probe execution with variable substitution" do
     setup do
