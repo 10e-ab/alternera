@@ -7,7 +7,9 @@ defmodule ReactiveProxy.Integration.ProbeVariableSubstitutionTest do
   """
   use ReactiveProxy.DataCase, async: true
 
-  alias ReactiveProxy.Testing.VariableSubstitutor
+  alias Environment
+  alias Variable
+  alias VariableSubstitutor
 
   describe "probe execution with variable substitution" do
     setup do
@@ -15,7 +17,7 @@ defmodule ReactiveProxy.Integration.ProbeVariableSubstitutionTest do
 
       # First environment created is automatically set as active
       {:ok, env} =
-        ReactiveProxy.Testing.Environment
+        Environment
         |> Ash.Changeset.for_create(
           :create,
           %{name: "Production"},
@@ -28,7 +30,7 @@ defmodule ReactiveProxy.Integration.ProbeVariableSubstitutionTest do
 
     test "substitutes variables in target_url", %{tenant_id: tenant_id, environment_id: env_id} do
       {:ok, _var} =
-        ReactiveProxy.Testing.Variable
+        Variable
         |> Ash.Changeset.for_create(
           :create,
           %{key: "BASE_URL", value: "https://api.example.com", is_global: true},
@@ -47,7 +49,7 @@ defmodule ReactiveProxy.Integration.ProbeVariableSubstitutionTest do
 
     test "substitutes variables in headers", %{tenant_id: tenant_id, environment_id: env_id} do
       {:ok, _var} =
-        ReactiveProxy.Testing.Variable
+        Variable
         |> Ash.Changeset.for_create(
           :create,
           %{key: "API_KEY", value: "secret-token-123", is_secret: true, is_global: true},
@@ -69,7 +71,7 @@ defmodule ReactiveProxy.Integration.ProbeVariableSubstitutionTest do
 
     test "substitutes variables in request body", %{tenant_id: tenant_id, environment_id: env_id} do
       {:ok, _var} =
-        ReactiveProxy.Testing.Variable
+        Variable
         |> Ash.Changeset.for_create(
           :create,
           %{key: "CLIENT_ID", value: "my-client-123", is_global: true},
@@ -106,7 +108,7 @@ defmodule ReactiveProxy.Integration.ProbeVariableSubstitutionTest do
 
     test "error message includes missing variable name", %{tenant_id: tenant_id} do
       {:ok, _var} =
-        ReactiveProxy.Testing.Variable
+        Variable
         |> Ash.Changeset.for_create(
           :create,
           %{key: "BASE_URL", value: "https://example.com", is_global: true},
@@ -128,7 +130,7 @@ defmodule ReactiveProxy.Integration.ProbeVariableSubstitutionTest do
       tenant = ReactiveProxy.TestHelpers.create_tenant()
 
       {:ok, _var} =
-        ReactiveProxy.Testing.Variable
+        Variable
         |> Ash.Changeset.for_create(
           :create,
           %{key: "API_KEY", value: "super-secret-key-abc123", is_secret: true, is_global: true},
@@ -137,7 +139,7 @@ defmodule ReactiveProxy.Integration.ProbeVariableSubstitutionTest do
         |> Ash.create(tenant: tenant.id)
 
       {:ok, _var2} =
-        ReactiveProxy.Testing.Variable
+        Variable
         |> Ash.Changeset.for_create(
           :create,
           %{key: "BASE_URL", value: "https://api.example.com", is_secret: false, is_global: true},
@@ -179,26 +181,26 @@ defmodule ReactiveProxy.Integration.ProbeVariableSubstitutionTest do
 
       # First environment is automatically active
       {:ok, dev_env} =
-        ReactiveProxy.Testing.Environment
+        Environment
         |> Ash.Changeset.for_create(:create, %{name: "Development"}, tenant: tenant.id)
         |> Ash.create(tenant: tenant.id)
 
       # Second environment is created inactive
       {:ok, prod_env} =
-        ReactiveProxy.Testing.Environment
+        Environment
         |> Ash.Changeset.for_create(:create, %{name: "Production"}, tenant: tenant.id)
         |> Ash.create(tenant: tenant.id)
 
       # Activate the Production environment
       {:ok, _prod_env} =
-        ReactiveProxy.Testing.Environment.set_active(prod_env.id,
+        Environment.set_active(prod_env.id,
           tenant: tenant.id,
           authorize?: false
         )
 
       # Global variable
       {:ok, _global} =
-        ReactiveProxy.Testing.Variable
+        Variable
         |> Ash.Changeset.for_create(
           :create,
           %{key: "BASE_URL", value: "https://global.example.com", is_global: true},
@@ -208,7 +210,7 @@ defmodule ReactiveProxy.Integration.ProbeVariableSubstitutionTest do
 
       # Dev environment override
       {:ok, _dev_var} =
-        ReactiveProxy.Testing.Variable
+        Variable
         |> Ash.Changeset.for_create(
           :create,
           %{key: "BASE_URL", value: "https://dev.example.com", environment_id: dev_env.id},
@@ -218,7 +220,7 @@ defmodule ReactiveProxy.Integration.ProbeVariableSubstitutionTest do
 
       # Prod environment override
       {:ok, _prod_var} =
-        ReactiveProxy.Testing.Variable
+        Variable
         |> Ash.Changeset.for_create(
           :create,
           %{key: "BASE_URL", value: "https://prod.example.com", environment_id: prod_env.id},
