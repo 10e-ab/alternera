@@ -249,11 +249,21 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
           :ok
         end
 
-        # NOTE: Do NOT include body fields in broadcast - they cause memory bloat.
+        # Remove body fields from broadcast - they cause memory bloat (up to 64KB each).
         # Body content is fetched on-demand when rows are expanded in the UI.
-        # Only include test fields needed for table display.
+        # Note: This means body/headers filters won't work for real-time updates,
+        # only after page refresh when data is loaded from DB.
+        body_fields_to_drop = [
+          :request_text_body,
+          :request_binary_body,
+          :response_text_body,
+          :response_binary_body
+        ]
+
         exchange_for_broadcast =
           exchange
+          |> Map.from_struct()
+          |> Map.drop(body_fields_to_drop)
           |> Map.put(:test_executed, Map.get(attrs, :test_executed, false))
           |> Map.put(:executed_test_id, Map.get(attrs, :executed_test_id))
 
@@ -344,11 +354,19 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
           :ok
         end
 
-        # NOTE: Do NOT include body fields in broadcast - they cause memory bloat.
+        # Remove body fields from broadcast - they cause memory bloat (up to 64KB each).
         # Body content is fetched on-demand when rows are expanded in the UI.
-        # Only include test fields needed for table display.
+        body_fields_to_drop = [
+          :request_text_body,
+          :request_binary_body,
+          :response_text_body,
+          :response_binary_body
+        ]
+
         exchange_for_broadcast =
           exchange
+          |> Map.from_struct()
+          |> Map.drop(body_fields_to_drop)
           |> Map.put(:test_executed, Map.get(attrs, :test_executed, false))
           |> Map.put(:executed_test_id, Map.get(attrs, :executed_test_id))
 
