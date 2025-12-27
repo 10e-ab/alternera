@@ -10,6 +10,7 @@ defmodule ReactiveProxyWeb.Components.VariableInput do
   """
 
   use Phoenix.Component
+  alias Phoenix.HTML.Form
   alias Phoenix.LiveView.JS
   import ReactiveProxyWeb.CoreComponents, only: [icon: 1]
 
@@ -142,7 +143,7 @@ defmodule ReactiveProxyWeb.Components.VariableInput do
 
   defp normalize_value(nil), do: ""
   defp normalize_value(value) when is_binary(value), do: value
-  defp normalize_value(value), do: Phoenix.HTML.Form.normalize_value("text", value)
+  defp normalize_value(value), do: Form.normalize_value("text", value)
 
   defp has_variable?(nil), do: false
   defp has_variable?(value) when is_binary(value), do: String.contains?(value, "{{")

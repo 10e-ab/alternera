@@ -16,8 +16,10 @@ defmodule ReactiveProxyWeb.TenantShowLive do
   alias ReactiveProxy.Settings.Defaults
   alias ReactiveProxy.SSL.CertificateError
   alias ReactiveProxy.SSL.{TenantCertificate, UpstreamCaCertificate}
+  alias ReactiveProxy.Testing.Environment
   alias ReactiveProxy.Testing.Test
   alias ReactiveProxy.Testing.TestExecution
+  alias ReactiveProxy.Testing.Variable
 
   # Tab components
   alias ReactiveProxyWeb.TenantShow.{
@@ -800,27 +802,21 @@ defmodule ReactiveProxyWeb.TenantShowLive do
   end
 
   defp load_environments(tenant_id) do
-    case ReactiveProxy.Testing.Environment.by_tenant(tenant_id,
-           tenant: tenant_id,
-           authorize?: false
-         ) do
+    case Environment.by_tenant(tenant_id, tenant: tenant_id, authorize?: false) do
       {:ok, environments} -> environments
       {:error, _} -> []
     end
   end
 
   defp load_global_variables(tenant_id) do
-    case ReactiveProxy.Testing.Variable.by_tenant(tenant_id, tenant: tenant_id, authorize?: false) do
+    case Variable.by_tenant(tenant_id, tenant: tenant_id, authorize?: false) do
       {:ok, variables} -> Enum.filter(variables, & &1.is_global)
       {:error, _} -> []
     end
   end
 
   defp load_env_variables(tenant_id, environment_id) do
-    case ReactiveProxy.Testing.Variable.list_by_environment(environment_id,
-           tenant: tenant_id,
-           authorize?: false
-         ) do
+    case Variable.list_by_environment(environment_id, tenant: tenant_id, authorize?: false) do
       {:ok, variables} -> variables
       {:error, _} -> []
     end

@@ -6,6 +6,7 @@ defmodule ReactiveProxy.RoutingRules.Changes.SetTenantFromRoute do
   """
 
   use Ash.Resource.Change
+  alias Ash.Resource.Info
   require Logger
 
   def change(changeset, _opts, context) do
@@ -109,7 +110,7 @@ defmodule ReactiveProxy.RoutingRules.Changes.SetTenantFromRoute do
   end
 
   defp has_tenant_id_attribute?(resource) do
-    case Ash.Resource.Info.attribute(resource, :tenant_id) do
+    case Info.attribute(resource, :tenant_id) do
       nil -> false
       _ -> true
     end
