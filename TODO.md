@@ -1,10 +1,7 @@
 # TODO List
 
 ## UI/Frontend
-- [x] The new Mock button is in the filters section, it should be more visible since filters can be collapsed
-- [x] Rules filters are not collapsible
 - [ ] Show in the scenario view that the verify steps is async(We also need to change back to use async verify steps)
-- [x] Create reusable components for the filters
 - [ ] Does enable/disable test in scenarios work for compiled tests?
 - [x] The pagination in recorded traffic is broken - Fixed: Added missing `target={@myself}` to reactive_pagination component
 - [ ] Manually test body transfers
@@ -70,6 +67,9 @@ Ideas and features that might be worth exploring but aren't committed yet:
 - [ ] Integration test "Different HTTP methods" fails - PUT/PATCH requests fail with "socket closed" after successful POST in rapid succession using Req's connection pooling. Individual requests work fine. Likely an edge case with Req's connection reuse behavior (10/11 tests passing - 91%)
 
 ## Completed Items
+- [x] Create reusable components for the filters
+- [x] The new Mock button is in the filters section, it should be more visible since filters can be collapsed
+- [x] Rules filters are not collapsible
 -  [x] Add tab for executions in /tests
 - [x] The Copy test ID in the Tests page(details and edit) is not working
 - [x] Add support for ESC key to close modals
