@@ -1,7 +1,7 @@
 # TODO List
 
 ## UI/Frontend
-- [ ] The new Mock button is in the filters section, it should be more visible since filters can be collapsed
+- [x] The new Mock button is in the filters section, it should be more visible since filters can be collapsed
 - [x] Rules filters are not collapsible
 - [ ] Show in the scenario view that the verify steps is async(We also need to change back to use async verify steps)
 - [x] Create reusable components for the filters

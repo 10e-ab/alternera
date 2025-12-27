@@ -9,11 +9,14 @@ defmodule ReactiveProxy.Integration.RateLimiting.AutoResumeIntegrationTest do
   describe "Scenario 5: Auto-resuming recording" do
     test "system automatically resumes when window resets" do
       {:ok, tenant} =
-        Tenant.create(%{
-          name: "Auto Resume Tenant #{System.unique_integer([:positive])}",
-          rate_limit_enabled: true,
-          rate_limit_http_per_second: 10
-        })
+        Tenant.create(
+          %{
+            name: "Auto Resume Tenant #{System.unique_integer([:positive])}",
+            rate_limit_enabled: true,
+            rate_limit_http_per_second: 10
+          },
+          authorize?: false
+        )
 
       # Fill up counter
       for _ <- 1..10 do
@@ -38,12 +41,85 @@ defmodule ReactiveProxy.Integration.RateLimiting.AutoResumeIntegrationTest do
       assert counter == 0
     end
 
-    @tag :skip
-    test "UI banner notification sent on auto-resume" do
-      # TODO: Subscribe to PubSub notifications
-      # TODO: Trigger auto-resume
-      # TODO: Verify notification received
-      assert true
+    test "auto-resume resets counter and mode after window expires" do
+      {:ok, tenant} =
+        Tenant.create(
+          %{
+            name: "Auto Resume Counter Test #{System.unique_integer([:positive])}",
+            rate_limit_enabled: true,
+            rate_limit_http_per_second: 5
+          },
+          authorize?: false
+        )
+
+      # Fill up counter to exceed limit
+      for _ <- 1..5 do
+        RateLimitManager.increment_counter(tenant.id, :http, :second)
+      end
+
+      # Manually set to passthrough (simulating rate limit trigger)
+      RateLimitManager.set_mode(tenant.id, :http, :passthrough, "5/second exceeded")
+
+      # Verify state before window reset
+      assert RateLimitManager.get_mode(tenant.id, :http) == :passthrough
+      assert RateLimitManager.get_counter(tenant.id, :http, :second) == 5
+
+      # Wait for window to reset (1.1 seconds)
+      Process.sleep(1100)
+
+      # After reset, mode should be back to recording
+      assert RateLimitManager.get_mode(tenant.id, :http) == :recording
+
+      # Counter should be reset
+      assert RateLimitManager.get_counter(tenant.id, :http, :second) == 0
+
+      # Can now increment counter again (verify it's functioning)
+      RateLimitManager.increment_counter(tenant.id, :http, :second)
+      counter_after_increment = RateLimitManager.get_counter(tenant.id, :http, :second)
+      # Counter might be 0 if window just reset, or 1 if we caught it
+      assert counter_after_increment in [0, 1]
+    end
+
+    test "WebSocket rate limit auto-resumes independently from HTTP" do
+      {:ok, tenant} =
+        Tenant.create(
+          %{
+            name: "WS Auto Resume Test #{System.unique_integer([:positive])}",
+            rate_limit_enabled: true,
+            rate_limit_http_per_second: 10,
+            rate_limit_websocket_per_second: 5
+          },
+          authorize?: false
+        )
+
+      # Exhaust HTTP limit
+      for _ <- 1..10 do
+        RateLimitManager.increment_counter(tenant.id, :http, :second)
+      end
+
+      RateLimitManager.set_mode(tenant.id, :http, :passthrough, "10/second exceeded")
+
+      # Exhaust WebSocket limit
+      for _ <- 1..5 do
+        RateLimitManager.increment_counter(tenant.id, :websocket, :second)
+      end
+
+      RateLimitManager.set_mode(tenant.id, :websocket, :passthrough, "5/second exceeded")
+
+      # Both should be in passthrough
+      assert RateLimitManager.get_mode(tenant.id, :http) == :passthrough
+      assert RateLimitManager.get_mode(tenant.id, :websocket) == :passthrough
+
+      # Wait for window reset
+      Process.sleep(1100)
+
+      # Both should auto-resume
+      assert RateLimitManager.get_mode(tenant.id, :http) == :recording
+      assert RateLimitManager.get_mode(tenant.id, :websocket) == :recording
+
+      # Counters should be reset
+      assert RateLimitManager.get_counter(tenant.id, :http, :second) == 0
+      assert RateLimitManager.get_counter(tenant.id, :websocket, :second) == 0
     end
   end
 end

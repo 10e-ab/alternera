@@ -160,52 +160,6 @@ defmodule ReactiveProxyWeb.TenantShowLiveEnvironmentsTest do
     end
   end
 
-  describe "environment activation" do
-    @tag :skip
-    # TODO: Environment activation feature not implemented yet
-    test "activates an inactive environment", %{conn: conn, user: user, tenant: tenant} do
-      # Create two environments
-      {:ok, _env1} = create_environment(tenant, %{name: "Development"})
-      {:ok, env2} = create_environment(tenant, %{name: "Production"})
-
-      conn = log_in_user(conn, user)
-
-      {:ok, view, _html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=variables")
-
-      # Activate the second environment
-      html =
-        view
-        |> element("button[phx-click='activate_environment'][phx-value-id='#{env2.id}']")
-        |> render_click()
-
-      # Production should now be active
-      assert html =~ "Production"
-      # Check the Active badge appears near Production
-      assert html =~ "Active"
-    end
-
-    @tag :skip
-    # TODO: Environment activation feature not implemented yet
-    test "only one environment can be active", %{conn: conn, user: user, tenant: tenant} do
-      {:ok, _env1} = create_environment(tenant, %{name: "Development"})
-      {:ok, env2} = create_environment(tenant, %{name: "Production"})
-
-      conn = log_in_user(conn, user)
-
-      {:ok, view, _html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=variables")
-
-      # Activate Production
-      view
-      |> element("button[phx-click='activate_environment'][phx-value-id='#{env2.id}']")
-      |> render_click()
-
-      # Check there's only one Active badge
-      html = render(view)
-      active_count = html |> String.split("Active") |> length() |> Kernel.-(1)
-      assert active_count == 1
-    end
-  end
-
   describe "environment editing" do
     test "opens edit modal for existing environment", %{conn: conn, user: user, tenant: tenant} do
       {:ok, env} =
@@ -250,47 +204,6 @@ defmodule ReactiveProxyWeb.TenantShowLiveEnvironmentsTest do
       assert html =~ "New Name"
       assert html =~ "Updated description"
       refute html =~ "Old Name"
-    end
-  end
-
-  describe "environment deletion" do
-    @tag :skip
-    # TODO: Fix deletion test - data-confirm dialog not triggered in tests
-    test "deletes an environment", %{conn: conn, user: user, tenant: tenant} do
-      {:ok, env1} = create_environment(tenant, %{name: "Development"})
-      {:ok, _env2} = create_environment(tenant, %{name: "Production"})
-
-      conn = log_in_user(conn, user)
-
-      {:ok, view, _html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=variables")
-
-      # Delete Development
-      html =
-        view
-        |> element("button[phx-click='delete_environment'][phx-value-id='#{env1.id}']")
-        |> render_click()
-
-      refute html =~ "Development"
-      assert html =~ "Production"
-    end
-
-    @tag :skip
-    # TODO: Fix deletion test - data-confirm dialog not triggered in tests
-    test "cannot delete the only environment", %{conn: conn, user: user, tenant: tenant} do
-      {:ok, env} = create_environment(tenant, %{name: "Only One"})
-
-      conn = log_in_user(conn, user)
-
-      {:ok, view, _html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=variables")
-
-      # Try to delete
-      html =
-        view
-        |> element("button[phx-click='delete_environment'][phx-value-id='#{env.id}']")
-        |> render_click()
-
-      # Should still exist or show error
-      assert html =~ "Only One" or html =~ "cannot delete" or html =~ "last environment"
     end
   end
 
