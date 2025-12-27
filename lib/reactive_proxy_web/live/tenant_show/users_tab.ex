@@ -287,8 +287,9 @@ defmodule ReactiveProxyWeb.TenantShow.UsersTab do
              })
              |> Ash.create(authorize?: false) do
           {:ok, user} ->
-            # The user has been created, they will receive a confirmation email
-            # due to the confirm_new_user add-on in the User resource
+            # Send password setup email instead of relying on confirmation email
+            # This lets the user set their own password and auto-confirms their email
+            send_invite_email(user)
             {:ok, user}
 
           {:error, %Ash.Changeset{} = changeset} ->
@@ -311,34 +312,28 @@ defmodule ReactiveProxyWeb.TenantShow.UsersTab do
   end
 
   defp resend_user_invitation(user) do
-    # Get the confirmation strategy
-    strategy = AshAuthentication.Info.strategy!(User, :confirm_new_user)
+    # Use password reset flow for resending invites
+    # This lets the user set their password and auto-confirms their email
+    send_invite_email(user)
+  end
 
-    # Create a token manually
-    claims = %{
-      "act" => to_string(strategy.name),
-      "pur" => "confirm",
-      "sub" => AshAuthentication.user_to_subject(user)
-    }
+  # Send an invite email using password reset token
+  # This allows the user to set their own password and auto-confirms their email
+  defp send_invite_email(user) do
+    # Use the request_password_reset_token action to generate and send the email
+    # This action looks up user by email and sends the password reset email
+    input =
+      User
+      |> Ash.ActionInput.for_action(:request_password_reset_token, %{email: user.email})
 
-    # Generate the token using Joken - pass lifetime as tuple
-    case AshAuthentication.Jwt.token_for_user(user, claims,
-           # This is already a tuple like {3, :days}
-           token_lifetime: strategy.token_lifetime,
-           purpose: :confirm
-         ) do
-      {:ok, token, _claims} ->
-        # Send the confirmation email
-        {sender_module, _opts} = strategy.sender
-        sender_module.send(user, token, nil)
+    case Ash.run_action(input, authorize?: false) do
+      :ok ->
+        Logger.info("Sent invite/password setup email to #{user.email}")
         :ok
 
-      _ ->
-        # Fallback: just send with a simple token
-        token = Base.url_encode64(:crypto.strong_rand_bytes(32))
-        {sender_module, _opts} = strategy.sender
-        sender_module.send(user, token, nil)
-        :ok
+      {:error, error} ->
+        Logger.error("Failed to send invite email to #{user.email}: #{inspect(error)}")
+        :error
     end
   end
 

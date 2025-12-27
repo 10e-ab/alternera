@@ -4,6 +4,7 @@
 - [ ] Show in the scenario view that the verify steps is async(We also need to change back to use async verify steps)
 - [ ] Does enable/disable test in scenarios work for compiled tests?
 - [ ] Manually test body transfers
+- [ ] The header and query param filters in the monitor page are not working
 
 ### High Priority
 
@@ -17,11 +18,11 @@
 ### Settings & Configuration
 
 ### User Management & Admin
-- [ ] Not sure that the resend invite link is working
-- [ ] When a user receives an invite email and clicks the link it should take them to a page where they can set their password and login
+- [ ] Manually test the invite flow end-to-end (add member, receive email, set password, login)
 
 
 ## Proxy/Backend
+- [ ] Add cleanup interval setting for DataCleanupWorker per tenant
 
 ### Performance & Scalability
 - [ ] Investigate live view memory usage, it seems too high
@@ -37,6 +38,9 @@
 
 Ideas and features that might be worth exploring but aren't committed yet:
 
+
+- [ ] Add more graphs to "Timeline", for example response status codes over time, response time over time, size over time etc.
+- [ ] Add "Simlulator" feataure to /tests. The idea is to have a way to simulate traffic based on recorded exchanges. So you can replay traffic to a target system based on recorded exchanges. Or maybe we have to use use Probes
 - [ ] **XPath Namespace Wildcard Support**: Add automatic conversion of `/*:element` and `//*:element` to `//*[local-name()='element']` for better UX
   - Currently requires verbose XPath 1.0 syntax: `//*[local-name()='identifier']`
   - Could auto-convert user-friendly `/*:identifier` pattern (XPath 2.0 style)
@@ -59,6 +63,8 @@ Ideas and features that might be worth exploring but aren't committed yet:
 - [ ] Integration test "Different HTTP methods" fails - PUT/PATCH requests fail with "socket closed" after successful POST in rapid succession using Req's connection pooling. Individual requests work fine. Likely an edge case with Req's connection reuse behavior (10/11 tests passing - 91%)
 
 ## Completed Items
+- [x] User invite flow now uses password reset tokens - invites work correctly and users can set their own password
+- [x] Resend invite link uses password reset flow with invite-specific email messaging
 - [x] Download all domain certificates bundle for a tenant
 - [x] Add more stats to the monitor page
 - [x] The pagination in recorded traffic is broken - Fixed: Added missing `target={@myself}` to reactive_pagination component
