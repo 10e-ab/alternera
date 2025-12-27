@@ -20,6 +20,36 @@ defmodule ReactiveProxyWeb.SearchLive do
   # Memory check interval (5 seconds)
   @memory_check_interval 5_000
 
+  # Base fields needed for table display (excludes large body/header fields)
+  @table_display_fields [
+    :id,
+    :method,
+    :url,
+    :requested_at,
+    :request_body_size,
+    :request_storage_type,
+    :request_is_truncated,
+    :request_body_decompressed,
+    :status_code,
+    :response_time_ms,
+    :responded_at,
+    :response_body_size,
+    :response_storage_type,
+    :response_is_truncated,
+    :response_body_decompressed,
+    :retry_count,
+    :rules_applied,
+    :applied_rule_ids,
+    :protocol_version,
+    :client_protocol,
+    :protocol_negotiated,
+    :alpn_protocol,
+    :http2_stream_id,
+    :http2_multiplexed,
+    :client_ip,
+    :proxy_user_id
+  ]
+
   @impl true
   def mount(params, _session, socket) do
     current_user = socket.assigns.current_user
@@ -1275,7 +1305,7 @@ defmodule ReactiveProxyWeb.SearchLive do
             socket
           end
 
-        # Send data batch
+        # Send data batch to JS (no need to keep in assigns - JS handles visualization)
         socket =
           socket
           |> push_event("timeline:data", %{
@@ -1288,7 +1318,6 @@ defmodule ReactiveProxyWeb.SearchLive do
             total_count: length(buckets)
           })
           |> assign(:timeline_has_data, socket.assigns.timeline_has_data || buckets != [])
-          |> assign(:timeline_buckets, socket.assigns.timeline_buckets ++ buckets)
 
         # Load next batch if there's more data
         if next_continuation do
@@ -1667,7 +1696,13 @@ defmodule ReactiveProxyWeb.SearchLive do
     case QueryBuilder.build_query(base_query, query_structure) do
       {:ok, query} ->
         Logger.debug("[Search] Advanced query built successfully")
-        {apply_date_range_to_query(query, date_range), nil}
+        # Apply select to avoid loading large body/header fields
+        query =
+          query
+          |> Ash.Query.select(@table_display_fields)
+          |> apply_date_range_to_query(date_range)
+
+        {query, nil}
 
       {:error, error} ->
         Logger.error("[Search] Advanced query build failed: #{inspect(error)}")
@@ -1814,7 +1849,6 @@ defmodule ReactiveProxyWeb.SearchLive do
   defp clear_timeline_data(socket) do
     socket
     |> assign(:timeline_has_data, false)
-    |> assign(:timeline_buckets, [])
   end
 
   # Build a filtered query with all search filters applied at the database level
@@ -1822,40 +1856,10 @@ defmodule ReactiveProxyWeb.SearchLive do
     import Ash.Query
     alias ReactiveProxy.Search.QueryBuilder
 
-    # Base fields always needed for display
-    base_fields = [
-      :id,
-      :method,
-      :url,
-      :requested_at,
-      :request_body_size,
-      :request_storage_type,
-      :request_is_truncated,
-      :request_body_decompressed,
-      :status_code,
-      :response_time_ms,
-      :responded_at,
-      :response_body_size,
-      :response_storage_type,
-      :response_is_truncated,
-      :response_body_decompressed,
-      :retry_count,
-      :rules_applied,
-      :applied_rule_ids,
-      :protocol_version,
-      :client_protocol,
-      :protocol_negotiated,
-      :alpn_protocol,
-      :http2_stream_id,
-      :http2_multiplexed,
-      :client_ip,
-      :proxy_user_id
-    ]
-
-    # Add fields needed for filtering
+    # Add fields needed for filtering (only when filter requires scanning body/headers)
     fields =
       if needs_extra_fields_for_filters?(filters) do
-        base_fields ++
+        @table_display_fields ++
           [
             :request_headers,
             :response_headers,
@@ -1864,7 +1868,7 @@ defmodule ReactiveProxyWeb.SearchLive do
             :response_text_body
           ]
       else
-        base_fields
+        @table_display_fields
       end
 
     ReactiveProxy.Proxy.HttpExchange
@@ -2692,7 +2696,6 @@ defmodule ReactiveProxyWeb.SearchLive do
     |> assign(:timeline_total_count, 0)
     |> assign(:timeline_resolution, nil)
     |> assign(:timeline_bucket_duration, 60)
-    |> assign(:timeline_buckets, [])
   end
 
   defp assign_pagination_state(socket) do
