@@ -56,10 +56,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
      |> assign(:circuit_breaker_open, false)
      |> assign(:rate_limit_stats, default_rate_limit_stats())
      |> stream_configure(:http_exchanges,
-       dom_id: fn
-         %{row_id: row_id} when not is_nil(row_id) -> row_id
-         %{id: id} -> id
-       end
+       dom_id: &("http_exchanges-#{&1.id}")
      )
      |> stream(:http_exchanges, [])}
   end
@@ -93,7 +90,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
     socket =
       socket
       |> assign(:expanded_rows, expanded_rows)
-      |> maybe_fetch_row_details(row_id)
+      |> fetch_or_mark_expanded(row_id)
 
     {:ok, socket}
   end
@@ -292,15 +289,27 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
   # complex interactions (modals, downloads, etc.)
   def handle_event("toggle_expand", %{"id" => row_id}, socket) do
     expanded_rows = socket.assigns.expanded_rows
+    is_expanding = not MapSet.member?(expanded_rows, row_id)
 
     updated_rows =
-      if MapSet.member?(expanded_rows, row_id) do
-        MapSet.delete(expanded_rows, row_id)
-      else
+      if is_expanding do
         MapSet.put(expanded_rows, row_id)
+      else
+        MapSet.delete(expanded_rows, row_id)
       end
 
-    {:noreply, assign(socket, :expanded_rows, updated_rows)}
+    socket = assign(socket, :expanded_rows, updated_rows)
+
+    # When expanding, try to fetch full details from database
+    # For pending rows, the data is already in the stream from build_pending_exchange
+    socket =
+      if is_expanding do
+        fetch_or_mark_expanded(socket, row_id)
+      else
+        socket
+      end
+
+    {:noreply, socket}
   end
 
   def handle_event("add_host_to_ignore", %{"url" => url}, socket) do
@@ -711,14 +720,42 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
   end
 
   defp process_http_batch(socket, batch) do
+    # Build sets to detect when both :new_request and :new_exchange for the same temp_id
+    # are in the same batch. In that case, we skip inserting the pending row
+    # (stream_delete_by_dom_id doesn't work within the same render cycle).
+    # Single pass to build both sets efficiently.
+    {request_ids_in_batch, exchange_temp_ids_in_batch} =
+      Enum.reduce(batch.messages, {MapSet.new(), MapSet.new()}, fn
+        {:new_request, req}, {req_set, ex_set} ->
+          {MapSet.put(req_set, req.id), ex_set}
+
+        {:new_exchange, temp_id, _}, {req_set, ex_set} ->
+          {req_set, MapSet.put(ex_set, temp_id)}
+
+        _, acc ->
+          acc
+      end)
+
     # Process each message in the batch
     Enum.reduce(batch.messages, socket, fn message, acc_socket ->
       case message do
         {:new_request, request} ->
-          process_new_request(acc_socket, request)
+          # Skip pending row if the completed exchange is in the same batch
+          if MapSet.member?(exchange_temp_ids_in_batch, request.id) do
+            acc_socket
+          else
+            process_new_request(acc_socket, request)
+          end
 
         {:new_exchange, temp_request_id, exchange} ->
-          process_new_exchange(acc_socket, temp_request_id, exchange)
+          # If the request was also in this batch, we skipped inserting the pending row,
+          # so just insert the completed exchange directly (no delete needed)
+          if MapSet.member?(request_ids_in_batch, temp_request_id) do
+            process_completed_exchange_direct(acc_socket, exchange)
+          else
+            # Request was in a previous batch - pending row exists, delete it
+            process_new_exchange(acc_socket, temp_request_id, exchange)
+          end
 
         _ ->
           acc_socket
@@ -755,7 +792,9 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
   defp resolve_request(_, _socket), do: nil
 
   defp build_pending_exchange(request) do
-    # Only include fields needed for table display - headers/bodies are fetched on-demand
+    # Include fields needed for table display and expanded view
+    # Headers and query_params are included from the broadcast for pending requests
+    # id = temp_request_id, used as DOM ID for the pending row
     %{
       id: request.id,
       method: request.method,
@@ -765,22 +804,107 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
       rules_applied: Map.get(request, :rules_applied, false),
       applied_rule_ids: Map.get(request, :applied_rule_ids, []),
       client_protocol: Map.get(request, :client_protocol, "HTTP/1.1"),
+      # Include headers and query_params from broadcast for pending row expansion
+      request_headers: Map.get(request, :request_headers, %{}),
+      query_params: Map.get(request, :query_params, %{}),
+      client_ip: Map.get(request, :client_ip),
       expanded: false
     }
   end
 
+  # Handle completed exchange arriving in the same batch as its request.
+  # Since we skipped inserting the pending row, we just insert directly (no delete needed).
+  defp process_completed_exchange_direct(socket, exchange) do
+    if socket.assigns.paused do
+      socket
+    else
+      # Check if exchange passes filters
+      passes_filters = exchange_passes_filters?(exchange, socket.assigns.filters)
+
+      if socket.assigns.recorded_page == 1 and passes_filters do
+        # Convert to minimal map and insert directly
+        updated_exchange =
+          exchange
+          |> Map.take(exchange_base_fields())
+          |> Map.put(:expanded, false)
+
+        stream_insert(socket, :http_exchanges, updated_exchange, at: 0, limit: @page_size)
+      else
+        if socket.assigns.recorded_page != 1 do
+          update(socket, :new_messages_count, &(&1 + 1))
+        else
+          socket
+        end
+      end
+    end
+  end
+
   defp process_new_exchange(socket, temp_request_id, exchange) do
+    # Check if exchange passes filters BEFORE stripping fields
+    # This allows filtering on body/headers which aren't kept in the minimal map
+    passes_filters = exchange_passes_filters?(exchange, socket.assigns.filters)
+
     # Convert Ash struct to minimal map to reduce memory usage
     # Don't include proxy_user_name - it's only needed for expanded rows
+    was_expanded = MapSet.member?(socket.assigns.expanded_rows, temp_request_id)
+
     updated_exchange =
       exchange
       |> Map.take(exchange_base_fields())
-      |> Map.put(:row_id, temp_request_id)
-      |> Map.put(:expanded, false)
+      # Don't set row_id on completed exchange - let DOM ID be the real id
+      # This allows stream_insert during expand to match by id
+      |> Map.put(:expanded, was_expanded)
 
-    handle_exchange_update(socket, updated_exchange)
+    # If the row was expanded, update expanded_rows to use the real ID
+    socket =
+      if was_expanded do
+        expanded_rows =
+          socket.assigns.expanded_rows
+          |> MapSet.delete(temp_request_id)
+          |> MapSet.put(exchange.id)
+
+        assign(socket, :expanded_rows, expanded_rows)
+      else
+        socket
+      end
+
+    # Handle the exchange update, passing whether it passes filters
+    socket = handle_exchange_update(socket, updated_exchange, temp_request_id, passes_filters)
+
+    if was_expanded do
+      fetch_or_mark_expanded(socket, exchange.id)
+    else
+      socket
+    end
   end
 
+  # Handle exchange update with explicit temp_request_id for replacing pending row.
+  # This is called when request and exchange arrive in DIFFERENT batches.
+  # passes_filters is computed on the full exchange before stripping fields.
+  defp handle_exchange_update(socket, exchange, temp_request_id, passes_filters) do
+    if socket.assigns.paused do
+      socket
+    else
+      if socket.assigns.recorded_page == 1 do
+        # Build the full DOM ID (stream name + item id)
+        pending_dom_id = "http_exchanges-#{temp_request_id}"
+
+        if passes_filters do
+          # Delete pending row by DOM ID, then insert completed exchange
+          socket
+          |> stream_delete_by_dom_id(:http_exchanges, pending_dom_id)
+          |> stream_insert(:http_exchanges, exchange, at: 0, limit: @page_size)
+        else
+          # Exchange doesn't pass filters - remove the pending row
+          stream_delete_by_dom_id(socket, :http_exchanges, pending_dom_id)
+        end
+      else
+        update(socket, :new_messages_count, &(&1 + 1))
+      end
+    end
+  end
+
+  # Handle new pending request (no temp_request_id to replace)
   defp handle_exchange_update(socket, exchange) do
     # When paused, parent tracks pending_updates - just return socket unchanged
     if socket.assigns.paused do
@@ -790,23 +914,10 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
       if socket.assigns.recorded_page == 1 do
         # Check if exchange passes current filters before inserting
         if exchange_passes_filters?(exchange, socket.assigns.filters) do
-          # If exchange has row_id, it's an update to an existing pending request
-          # Use delete + insert pattern (same as parent) to replace the pending row
-          if row_id = Map.get(exchange, :row_id) do
-            socket
-            |> stream_delete(:http_exchanges, %{id: row_id})
-            |> stream_insert(:http_exchanges, exchange, at: 0, limit: @page_size)
-          else
-            # New pending request - insert at top
-            stream_insert(socket, :http_exchanges, exchange, at: 0, limit: @page_size)
-          end
+          # New pending request - insert at top
+          stream_insert(socket, :http_exchanges, exchange, at: 0, limit: @page_size)
         else
-          # Exchange doesn't pass filters - if it's an update, remove the pending row
-          if row_id = Map.get(exchange, :row_id) do
-            stream_delete(socket, :http_exchanges, %{id: row_id})
-          else
-            socket
-          end
+          socket
         end
       else
         # Not on page 1 - just increment the new messages counter
@@ -816,11 +927,17 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
   end
 
   defp exchange_passes_filters?(exchange, filters) do
-    method_match = exchange_method_matches?(exchange, filters["methods"])
-    url_match = exchange_url_matches?(exchange, filters["url"])
-    status_match = exchange_status_matches?(exchange, filters["status"])
-
-    method_match and url_match and status_match
+    # Use short-circuit evaluation for efficiency - stop at first non-match
+    exchange_method_matches?(exchange, filters["methods"]) and
+      exchange_url_matches?(exchange, filters["url"]) and
+      exchange_status_matches?(exchange, filters["status"]) and
+      exchange_protocol_matches?(exchange, filters["protocol"]) and
+      exchange_client_protocol_matches?(exchange, filters["client_protocol"]) and
+      exchange_response_time_matches?(exchange, filters) and
+      exchange_body_matches?(exchange, filters["body"]) and
+      exchange_headers_matches?(exchange, filters["headers"]) and
+      exchange_query_params_matches?(exchange, filters["query_params"]) and
+      exchange_all_matches?(exchange, filters["all"])
   end
 
   defp exchange_method_matches?(_exchange, methods) when methods in [nil, [], ""], do: true
@@ -856,6 +973,130 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
       end
     end)
   end
+
+  defp exchange_protocol_matches?(_exchange, protocol) when protocol in [nil, ""], do: true
+
+  defp exchange_protocol_matches?(exchange, protocol_filter) do
+    exchange_protocol = Map.get(exchange, :protocol) || ""
+    String.downcase(exchange_protocol) == String.downcase(protocol_filter)
+  end
+
+  defp exchange_client_protocol_matches?(_exchange, protocol) when protocol in [nil, ""], do: true
+
+  defp exchange_client_protocol_matches?(exchange, protocol_filter) do
+    exchange_protocol = Map.get(exchange, :client_protocol) || ""
+    String.downcase(exchange_protocol) == String.downcase(protocol_filter)
+  end
+
+  defp exchange_response_time_matches?(exchange, filters) do
+    min_time = parse_integer(filters["response_time_min"])
+    max_time = parse_integer(filters["response_time_max"])
+    response_time = Map.get(exchange, :response_time)
+
+    cond do
+      is_nil(min_time) and is_nil(max_time) -> true
+      is_nil(response_time) -> true
+      not is_nil(min_time) and response_time < min_time -> false
+      not is_nil(max_time) and response_time > max_time -> false
+      true -> true
+    end
+  end
+
+  defp exchange_body_matches?(_exchange, body) when body in [nil, ""], do: true
+
+  defp exchange_body_matches?(exchange, body_filter) do
+    request_body = Map.get(exchange, :request_text_body)
+    response_body = Map.get(exchange, :response_text_body)
+
+    # If body data is not available (nil), we can't filter on it - let it pass through.
+    # This happens for real-time updates where body is stripped from broadcast for memory.
+    # The filter will work correctly after page refresh when data is loaded from DB.
+    if is_nil(request_body) and is_nil(response_body) do
+      true
+    else
+      filter_lower = String.downcase(body_filter)
+
+      request_match =
+        request_body && String.contains?(String.downcase(request_body), filter_lower)
+
+      response_match =
+        response_body && String.contains?(String.downcase(response_body), filter_lower)
+
+      request_match or response_match
+    end
+  end
+
+  defp exchange_headers_matches?(_exchange, headers) when headers in [nil, ""], do: true
+
+  defp exchange_headers_matches?(exchange, headers_filter) do
+    request_headers = map_to_search_string(Map.get(exchange, :request_headers))
+    response_headers = map_to_search_string(Map.get(exchange, :response_headers))
+    filter_lower = String.downcase(headers_filter)
+
+    String.contains?(String.downcase(request_headers), filter_lower) or
+      String.contains?(String.downcase(response_headers), filter_lower)
+  end
+
+  defp exchange_query_params_matches?(_exchange, params) when params in [nil, ""], do: true
+
+  defp exchange_query_params_matches?(exchange, params_filter) do
+    query_params = map_to_search_string(Map.get(exchange, :query_params))
+    String.contains?(String.downcase(query_params), String.downcase(params_filter))
+  end
+
+  defp exchange_all_matches?(_exchange, all) when all in [nil, ""], do: true
+
+  defp exchange_all_matches?(exchange, all_filter) do
+    filter_lower = String.downcase(all_filter)
+
+    exchange_all_matches_non_body?(exchange, filter_lower) or
+      exchange_all_matches_body?(exchange, filter_lower)
+  end
+
+  defp exchange_all_matches_non_body?(exchange, filter_lower) do
+    fields = [
+      Map.get(exchange, :url) || "",
+      map_to_search_string(Map.get(exchange, :request_headers)),
+      map_to_search_string(Map.get(exchange, :response_headers)),
+      map_to_search_string(Map.get(exchange, :query_params))
+    ]
+
+    Enum.any?(fields, &String.contains?(String.downcase(&1), filter_lower))
+  end
+
+  defp exchange_all_matches_body?(exchange, filter_lower) do
+    request_body = Map.get(exchange, :request_text_body)
+    response_body = Map.get(exchange, :response_text_body)
+
+    # If body data is not available, let it pass (can't determine match)
+    if is_nil(request_body) and is_nil(response_body) do
+      true
+    else
+      field_contains?(request_body, filter_lower) or
+        field_contains?(response_body, filter_lower)
+    end
+  end
+
+  defp field_contains?(nil, _filter), do: false
+  defp field_contains?(value, filter), do: String.contains?(String.downcase(value), filter)
+
+  # Convert map to string for text searching (similar to how Postgres casts to text)
+  defp map_to_search_string(nil), do: ""
+  defp map_to_search_string(map) when is_map(map), do: Jason.encode!(map)
+  defp map_to_search_string(_other), do: ""
+
+  defp parse_integer(nil), do: nil
+  defp parse_integer(""), do: nil
+
+  defp parse_integer(value) when is_binary(value) do
+    case Integer.parse(value) do
+      {int, _} -> int
+      :error -> nil
+    end
+  end
+
+  defp parse_integer(value) when is_integer(value), do: value
+  defp parse_integer(_), do: nil
 
   defp apply_filters_immediately(socket, filters) do
     # Calculate active filter count
@@ -1181,6 +1422,10 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
     |> apply_exchange_response_time_filters(filters)
     |> apply_exchange_request_body_size_filter(filters)
     |> apply_exchange_response_body_size_filter(filters)
+    |> apply_exchange_body_content_filter(filters)
+    |> apply_exchange_headers_filter(filters)
+    |> apply_exchange_query_params_filter(filters)
+    |> apply_exchange_all_filter(filters)
   end
 
   defp apply_exchange_method_filter(query, filters) do
@@ -1308,6 +1553,88 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
   end
 
   defp apply_size_filter(query, _, _), do: query
+
+  defp apply_exchange_body_content_filter(query, filters) do
+    case filters["body"] do
+      body when is_binary(body) and body != "" ->
+        # Search in both request and response text body using ILIKE
+        Ash.Query.filter(
+          query,
+          fragment(
+            "? ILIKE ? OR ? ILIKE ?",
+            request_text_body,
+            ^"%#{body}%",
+            response_text_body,
+            ^"%#{body}%"
+          )
+        )
+
+      _ ->
+        query
+    end
+  end
+
+  defp apply_exchange_headers_filter(query, filters) do
+    case filters["headers"] do
+      headers when is_binary(headers) and headers != "" ->
+        # Search in both request and response headers (JSONB cast to text)
+        Ash.Query.filter(
+          query,
+          fragment(
+            "?::text ILIKE ? OR ?::text ILIKE ?",
+            request_headers,
+            ^"%#{headers}%",
+            response_headers,
+            ^"%#{headers}%"
+          )
+        )
+
+      _ ->
+        query
+    end
+  end
+
+  defp apply_exchange_query_params_filter(query, filters) do
+    case filters["query_params"] do
+      params when is_binary(params) and params != "" ->
+        # Search in JSONB query_params (cast to text)
+        Ash.Query.filter(
+          query,
+          fragment("?::text ILIKE ?", query_params, ^"%#{params}%")
+        )
+
+      _ ->
+        query
+    end
+  end
+
+  defp apply_exchange_all_filter(query, filters) do
+    case filters["all"] do
+      all when is_binary(all) and all != "" ->
+        # Search across URL, headers, query_params, and body
+        Ash.Query.filter(
+          query,
+          fragment(
+            "? ILIKE ? OR ?::text ILIKE ? OR ?::text ILIKE ? OR ?::text ILIKE ? OR ? ILIKE ? OR ? ILIKE ?",
+            url,
+            ^"%#{all}%",
+            request_headers,
+            ^"%#{all}%",
+            response_headers,
+            ^"%#{all}%",
+            query_params,
+            ^"%#{all}%",
+            request_text_body,
+            ^"%#{all}%",
+            response_text_body,
+            ^"%#{all}%"
+          )
+        )
+
+      _ ->
+        query
+    end
+  end
 
   defp parse_size_filter(size_str) do
     # Match patterns like ">100KB", "<=1MB", "50KB", etc.
@@ -1910,16 +2237,20 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
     |> push_event("notification", %{type: "info", message: message})
   end
 
-  # Fetch full details for an exchange when expanding a row
-  # This loads headers, body, and other fields that are not loaded in the initial query
-  defp maybe_fetch_row_details(socket, exchange_id) do
+  # Try to fetch from DB for completed exchanges, skip for pending rows
+  # For pending rows, the JS hook already shows the details and data is in the stream
+  defp fetch_or_mark_expanded(socket, exchange_id) do
     current_user = socket.assigns[:current_user]
     tenant_id = socket.assigns[:tenant_id]
 
-    # Fetch full details for the exchange with tenant context
+    Logger.debug("[RecordedTab] fetch_or_mark_expanded called with exchange_id=#{exchange_id}")
+
+    # For completed exchanges, the template now sends the real DB id
+    # For pending exchanges, it sends the temp_request_id (which won't be in DB)
     case Ash.get(HttpExchange, exchange_id, actor: current_user, tenant: tenant_id) do
       {:ok, exchange} ->
-        # Load proxy_user and all body fields explicitly
+        Logger.debug("[RecordedTab] Found exchange in DB, loading details...")
+        # Found in DB - load full details and update stream
         case Ash.load(
                exchange,
                [
@@ -1936,26 +2267,29 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
                tenant: tenant_id
              ) do
           {:ok, loaded_exchange} ->
-            # Pass the exchange directly, just add expanded state and proxy_user_name
+            Logger.debug(
+              "[RecordedTab] Loaded exchange, request_headers=#{inspect(loaded_exchange.request_headers)}"
+            )
+
             detailed_exchange =
               loaded_exchange
               |> Map.put(:expanded, true)
               |> Map.put(:proxy_user_name, get_proxy_user_name(loaded_exchange))
 
-            # Update the stream item with the detailed data
+            Logger.debug("[RecordedTab] Calling stream_insert with id=#{detailed_exchange.id}")
             stream_insert(socket, :http_exchanges, detailed_exchange)
 
           {:error, error} ->
-            Logger.warning(
-              "[RecordedTab] Failed to load exchange details for #{exchange_id}: #{inspect(error)}"
-            )
-
+            # Load failed - just return socket, JS already shows the row
+            Logger.warning("[RecordedTab] Failed to load exchange: #{inspect(error)}")
             socket
         end
 
       {:error, error} ->
-        Logger.warning("[RecordedTab] Failed to fetch exchange #{exchange_id}: #{inspect(error)}")
-
+        # Not in DB (pending row) - just return socket
+        Logger.debug("[RecordedTab] Exchange not in DB (pending?): #{inspect(error)}")
+        # The JS hook already shows the details div
+        # The headers are already in the data from build_pending_exchange
         socket
     end
   end
