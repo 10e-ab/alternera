@@ -47,6 +47,8 @@ defmodule ReactiveProxyWeb.Admin.UsersTab do
         "password_confirmation" => ""
       })
       |> assign(:user_error, nil)
+      |> assign(:filters_collapsed, false)
+      |> assign(:total_count, 0)
       |> load_users()
     end
   end
@@ -93,6 +95,11 @@ defmodule ReactiveProxyWeb.Admin.UsersTab do
       |> load_users()
 
     {:noreply, socket}
+  end
+
+  @impl true
+  def handle_event("toggle_filters", _params, socket) do
+    {:noreply, assign(socket, :filters_collapsed, !socket.assigns.filters_collapsed)}
   end
 
   @impl true
@@ -186,7 +193,20 @@ defmodule ReactiveProxyWeb.Admin.UsersTab do
           []
       end
 
-    assign(socket, :users, users)
+    displayed_count = length(users)
+
+    # If no search filter, displayed = total
+    total_count =
+      if socket.assigns.user_search == "" do
+        displayed_count
+      else
+        socket.assigns.total_count
+      end
+
+    socket
+    |> assign(:users, users)
+    |> assign(:displayed_count, displayed_count)
+    |> assign(:total_count, max(total_count, displayed_count))
   end
 
   defp maybe_filter_users(query, ""), do: query

@@ -2686,16 +2686,39 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
             >
               {@rules_active_filter_count}
             </span>
+            <span class="text-sm text-gray-500 dark:text-gray-400">
+              Showing {@total_count} rule executions
+            </span>
           </button>
           <button
-            :if={@rules_active_filter_count > 0}
             type="button"
             phx-click="clear_rules_filters"
             phx-target={@target}
-            class="p-1.5 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors"
+            disabled={@rules_active_filter_count == 0}
+            class={[
+              "p-1.5 rounded transition-colors",
+              if(@rules_active_filter_count > 0,
+                do:
+                  "text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700",
+                else: "text-gray-300 dark:text-gray-600 cursor-not-allowed"
+              )
+            ]}
             title="Clear all filters"
           >
             <.icon name="hero-x-mark" class="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            phx-click="toggle_pause"
+            phx-target={@target}
+            class={"p-1.5 rounded transition-colors " <> if(@paused, do: "text-amber-600 hover:text-amber-700 dark:text-amber-400 dark:hover:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-900/30", else: "text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700")}
+            title={if @paused, do: "Resume", else: "Pause"}
+          >
+            <%= if @paused do %>
+              <.icon name="hero-play" class="w-4 h-4" />
+            <% else %>
+              <.icon name="hero-pause" class="w-4 h-4" />
+            <% end %>
           </button>
         </div>
 
@@ -2929,63 +2952,68 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           </div>
 
           <%!-- Filter Actions --%>
-          <div class="flex items-center justify-end gap-2 mt-4">
-            <span
-              :if={Map.get(assigns, :rules_active_filter_count, 0) > 0}
-              class="px-2 py-1 text-xs bg-blue-600 text-white rounded-full whitespace-nowrap"
-            >
-              {Map.get(assigns, :rules_active_filter_count, 0)} active {if Map.get(
-                                                                             assigns,
-                                                                             :rules_active_filter_count,
-                                                                             0
-                                                                           ) == 1,
-                                                                           do: "filter",
-                                                                           else: "filters"}
-            </span>
-            <button
-              type="button"
-              phx-click="clear_rules_filters"
-              phx-target={@target}
-              disabled={Map.get(assigns, :rules_active_filter_count, 0) == 0}
-              class={[
-                "px-3 py-2 rounded-md focus:outline-none focus:ring-2 focus:ring-gray-500 whitespace-nowrap text-sm flex items-center",
-                if(Map.get(assigns, :rules_active_filter_count, 0) > 0,
-                  do: "bg-gray-600 text-white hover:bg-gray-700",
-                  else:
-                    "bg-gray-300 dark:bg-gray-700 text-gray-500 dark:text-gray-400 cursor-not-allowed"
-                )
-              ]}
-            >
-              <.icon name="hero-x-mark" class="w-4 h-4" />
-              <span class="hidden sm:inline ml-1">
-                Clear
+          <div class="flex flex-wrap items-center justify-between gap-2 mt-4">
+            <div class="text-sm text-gray-600 dark:text-gray-400">
+              Showing {@total_count} rule executions
+            </div>
+            <div class="flex items-center gap-2">
+              <span
+                :if={Map.get(assigns, :rules_active_filter_count, 0) > 0}
+                class="px-2 py-1 text-xs bg-blue-600 text-white rounded-full whitespace-nowrap"
+              >
+                {Map.get(assigns, :rules_active_filter_count, 0)} active {if Map.get(
+                                                                               assigns,
+                                                                               :rules_active_filter_count,
+                                                                               0
+                                                                             ) == 1,
+                                                                             do: "filter",
+                                                                             else: "filters"}
               </span>
-            </button>
-            <span
-              :if={Map.get(assigns, :paused, false) && Map.get(assigns, :pending_updates, 0) > 0}
-              class="px-2 py-1 text-xs bg-amber-600 text-white rounded-full animate-pulse whitespace-nowrap"
-            >
-              {Map.get(assigns, :pending_updates, 0)} pending
-            </span>
-            <button
-              type="button"
-              phx-click="toggle_pause"
-              phx-target={@target}
-              phx-disable-with="Processing..."
-              class={"px-3 py-2 text-white rounded-md whitespace-nowrap text-sm focus:outline-none focus:ring-2 flex items-center " <> if(Map.get(assigns, :paused, false), do: "bg-amber-600 hover:bg-amber-700 focus:ring-amber-500", else: "bg-gray-600 hover:bg-gray-700 focus:ring-gray-500")}
-            >
-              <%= if Map.get(assigns, :paused, false) do %>
-                <.icon name="hero-play" class="w-4 h-4" />
+              <button
+                type="button"
+                phx-click="clear_rules_filters"
+                phx-target={@target}
+                disabled={Map.get(assigns, :rules_active_filter_count, 0) == 0}
+                class={[
+                  "px-3 py-2 rounded-md focus:outline-none focus:ring-2 focus:ring-gray-500 whitespace-nowrap text-sm flex items-center",
+                  if(Map.get(assigns, :rules_active_filter_count, 0) > 0,
+                    do: "bg-gray-600 text-white hover:bg-gray-700",
+                    else:
+                      "bg-gray-300 dark:bg-gray-700 text-gray-500 dark:text-gray-400 cursor-not-allowed"
+                  )
+                ]}
+              >
+                <.icon name="hero-x-mark" class="w-4 h-4" />
                 <span class="hidden sm:inline ml-1">
-                  Resume
+                  Clear
                 </span>
-              <% else %>
-                <.icon name="hero-pause" class="w-4 h-4" />
-                <span class="hidden sm:inline ml-1">
-                  Pause
-                </span>
-              <% end %>
-            </button>
+              </button>
+              <span
+                :if={Map.get(assigns, :paused, false) && Map.get(assigns, :pending_updates, 0) > 0}
+                class="px-2 py-1 text-xs bg-amber-600 text-white rounded-full animate-pulse whitespace-nowrap"
+              >
+                {Map.get(assigns, :pending_updates, 0)} pending
+              </span>
+              <button
+                type="button"
+                phx-click="toggle_pause"
+                phx-target={@target}
+                phx-disable-with="Processing..."
+                class={"px-3 py-2 text-white rounded-md whitespace-nowrap text-sm focus:outline-none focus:ring-2 flex items-center " <> if(Map.get(assigns, :paused, false), do: "bg-amber-600 hover:bg-amber-700 focus:ring-amber-500", else: "bg-gray-600 hover:bg-gray-700 focus:ring-gray-500")}
+              >
+                <%= if Map.get(assigns, :paused, false) do %>
+                  <.icon name="hero-play" class="w-4 h-4" />
+                  <span class="hidden sm:inline ml-1">
+                    Resume
+                  </span>
+                <% else %>
+                  <.icon name="hero-pause" class="w-4 h-4" />
+                  <span class="hidden sm:inline ml-1">
+                    Pause
+                  </span>
+                <% end %>
+              </button>
+            </div>
           </div>
         </.form>
       </div>

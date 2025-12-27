@@ -41,6 +41,8 @@ defmodule ReactiveProxyWeb.Admin.TenantsTab do
       |> assign(:show_add_tenant_modal, false)
       |> assign(:tenant_form, %{"name" => ""})
       |> assign(:tenant_error, nil)
+      |> assign(:filters_collapsed, false)
+      |> assign(:total_count, 0)
       |> load_tenants()
     end
   end
@@ -89,6 +91,11 @@ defmodule ReactiveProxyWeb.Admin.TenantsTab do
       |> load_tenants()
 
     {:noreply, socket}
+  end
+
+  @impl true
+  def handle_event("toggle_filters", _params, socket) do
+    {:noreply, assign(socket, :filters_collapsed, !socket.assigns.filters_collapsed)}
   end
 
   @impl true
@@ -190,7 +197,20 @@ defmodule ReactiveProxyWeb.Admin.TenantsTab do
           []
       end
 
-    assign(socket, :tenants, tenants)
+    displayed_count = length(tenants)
+
+    # If no search filter, displayed = total
+    total_count =
+      if socket.assigns.tenant_search == "" do
+        displayed_count
+      else
+        socket.assigns.total_count
+      end
+
+    socket
+    |> assign(:tenants, tenants)
+    |> assign(:displayed_count, displayed_count)
+    |> assign(:total_count, max(total_count, displayed_count))
   end
 
   defp maybe_filter_tenants(query, ""), do: query

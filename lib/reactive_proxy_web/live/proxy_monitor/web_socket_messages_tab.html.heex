@@ -14,6 +14,8 @@
     filter_form={@ws_message_filter_form || %{}}
     target={@myself}
     grid_class="grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 xl:grid-cols-8"
+    paused={@paused}
+    pause_event="toggle_pause"
   >
     <%!-- Direction Filter --%>
     <div>

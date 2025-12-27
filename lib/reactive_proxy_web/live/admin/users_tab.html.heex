@@ -1,53 +1,45 @@
 <div>
   <%!-- Search Box --%>
-  <div class="mb-2 bg-white dark:bg-gray-800 shadow-sm rounded-lg p-4">
-    <div class="flex items-center gap-4">
-      <div class="flex-1">
-        <.reactive_filter_text_input
-          label="Search Users"
-          name="user_search"
-          value={@user_search}
-          placeholder="Search users by email or name..."
-          phx-keyup="search_users"
-          phx-target={@myself}
-          phx-debounce="300"
-        />
-      </div>
-      <div class="flex items-center gap-2 self-end">
-        <button
-          type="button"
-          phx-click="clear_user_filters"
-          phx-target={@myself}
-          disabled={@user_search == ""}
-          class={[
-            "h-[38px] px-4 text-sm rounded-md focus:outline-none focus:ring-2 focus:ring-gray-500 flex items-center",
-            if(@user_search != "",
-              do: "bg-gray-600 text-white hover:bg-gray-700",
-              else:
-                "bg-gray-300 dark:bg-gray-700 text-gray-500 dark:text-gray-400 cursor-not-allowed"
-            )
-          ]}
-        >
-          <.icon name="hero-x-mark" class="w-4 h-4" />
-          <span class="hidden sm:inline ml-1">
-            Clear
-          </span>
-        </button>
-        <.reactive_button
-          type="button"
-          variant="primary"
-          class="h-[38px]"
-          phx-click="show_create_user_modal"
-          phx-target={@myself}
-        >
-          <.icon name="hero-plus" class="w-4 h-4" />
-          <span class="hidden sm:inline ml-1">
-            New User
-          </span>
-        </.reactive_button>
-      </div>
-    </div>
-  </div>
+  <.reactive_filter_panel
+    id="users-filter-form"
+    collapsed={@filters_collapsed}
+    active_filter_count={if @user_search != "", do: 1, else: 0}
+    displayed_count={@displayed_count}
+    total_count={@total_count}
+    item_type="users"
+    filter_description="Search users by email or name"
+    toggle_event="toggle_filters"
+    clear_event="clear_user_filters"
+    filter_event="search_users"
+    filter_form={to_form(%{"user_search" => @user_search})}
+    target={@myself}
+    grid_class="grid-cols-1"
+  >
+    <.reactive_filter_text_input
+      label="Search Users"
+      name="user_search"
+      value={@user_search}
+      placeholder="Search users by email or name..."
+      phx-keyup="search_users"
+      phx-target={@myself}
+      phx-debounce="300"
+    />
+
+    <:action>
+      <.reactive_button
+        type="button"
+        variant="primary"
+        class="h-[38px]"
+        phx-click="show_create_user_modal"
+        phx-target={@myself}
+      >
+        <.icon name="hero-plus" class="w-4 h-4" />
+        <span class="hidden sm:inline ml-1">
+          New User
+        </span>
+      </.reactive_button>
+    </:action>
+  </.reactive_filter_panel>
 
   <%!-- Users Table --%>
   <.reactive_simple_table

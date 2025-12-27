@@ -105,8 +105,11 @@ defmodule ReactiveProxyWeb.Filters.ReactiveFilterPanel do
 
   attr :class, :string, default: "", doc: "Additional CSS classes for the container"
 
+  attr :paused, :boolean, default: false, doc: "Whether updates are paused"
+  attr :pause_event, :string, default: nil, doc: "Event name for toggle pause"
+
   slot :inner_block, required: true, doc: "Filter input components"
-  slot :action, doc: "Custom action buttons (shown next to clear button)"
+  slot :action, doc: "Custom action buttons (shown next to clear button in expanded view)"
 
   def reactive_filter_panel(assigns) do
     ~H"""
@@ -141,14 +144,36 @@ defmodule ReactiveProxyWeb.Filters.ReactiveFilterPanel do
           </span>
         </button>
         <button
-          :if={@active_filter_count > 0}
           type="button"
           phx-click={@clear_event}
           phx-target={@target}
-          class="p-1.5 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors"
+          disabled={@active_filter_count == 0}
+          class={[
+            "p-1.5 rounded transition-colors",
+            if(@active_filter_count > 0,
+              do:
+                "text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700",
+              else: "text-gray-300 dark:text-gray-600 cursor-not-allowed"
+            )
+          ]}
           title="Clear all filters"
         >
           <.icon name="hero-x-mark" class="w-4 h-4" />
+        </button>
+        <%!-- Pause button in collapsed view --%>
+        <button
+          :if={@pause_event}
+          type="button"
+          phx-click={@pause_event}
+          phx-target={@target}
+          class={"p-1.5 rounded transition-colors " <> if(@paused, do: "text-amber-600 hover:text-amber-700 dark:text-amber-400 dark:hover:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-900/30", else: "text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700")}
+          title={if @paused, do: "Resume", else: "Pause"}
+        >
+          <%= if @paused do %>
+            <.icon name="hero-play" class="w-4 h-4" />
+          <% else %>
+            <.icon name="hero-pause" class="w-4 h-4" />
+          <% end %>
         </button>
         <%!-- Action buttons in collapsed view --%>
         <%= for action <- @action do %>

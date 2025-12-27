@@ -1,79 +1,78 @@
 <div>
   <%!-- Filter Panel --%>
-  <div class="mb-4 bg-white dark:bg-gray-800 shadow-sm rounded-lg p-4">
-    <div class="flex flex-wrap items-end gap-4">
-      <%!-- Search --%>
-      <div class="flex-1 min-w-[200px]">
-        <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-          Search
-        </label>
-        <form phx-change="search" phx-submit="search" phx-target={@myself}>
-          <input
-            type="text"
-            name="search"
-            value={@search_term}
-            placeholder="Search by name..."
-            phx-debounce="300"
-            class="w-full h-[38px] px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-          />
-        </form>
-      </div>
-
-      <%!-- Enabled Filter --%>
-      <div class="w-[140px]">
-        <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-          Status
-        </label>
-        <select
-          phx-change="filter_enabled"
-          phx-target={@myself}
-          name="value"
-          class="w-full h-[38px] px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-        >
-          <option value="all" selected={@filter_enabled == "all"}>All</option>
-          <option value="enabled" selected={@filter_enabled == "enabled"}>Enabled</option>
-          <option value="disabled" selected={@filter_enabled == "disabled"}>Disabled</option>
-        </select>
-      </div>
-
-      <%!-- Scheduled Filter --%>
-      <div class="w-[140px]">
-        <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-          Schedule
-        </label>
-        <select
-          phx-change="filter_scheduled"
-          phx-target={@myself}
-          name="value"
-          class="w-full h-[38px] px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-        >
-          <option value="all" selected={@filter_scheduled == "all"}>All</option>
-          <option value="scheduled" selected={@filter_scheduled == "scheduled"}>
-            Scheduled
-          </option>
-          <option value="not_scheduled" selected={@filter_scheduled == "not_scheduled"}>
-            Not Scheduled
-          </option>
-        </select>
-      </div>
-
-      <%!-- New Scenario Button --%>
-      <div class="flex items-center">
-        <button
-          type="button"
-          phx-click="new_scenario"
-          phx-target={@myself}
-          class="h-[38px] px-4 inline-flex items-center bg-blue-600 text-white text-sm rounded-md hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
-        >
-          <.icon name="hero-plus" class="w-4 h-4 mr-1" /> New Scenario
-        </button>
-      </div>
+  <.reactive_filter_panel
+    id="scenarios-filter-form"
+    collapsed={@filters_collapsed}
+    active_filter_count={
+      Enum.count([@filter_enabled != "all", @filter_scheduled != "all", @search_term != ""], & &1)
+    }
+    displayed_count={@displayed_count}
+    total_count={@total_count}
+    item_type="scenarios"
+    filter_description="Filter scenarios by name, status, and schedule"
+    toggle_event="toggle_filters"
+    clear_event="clear_filters"
+    filter_event="update_filters"
+    filter_form={%{}}
+    target={@myself}
+    grid_class="grid-cols-1 sm:grid-cols-3"
+  >
+    <%!-- Search --%>
+    <div class="sm:col-span-1">
+      <.reactive_filter_text_input
+        label="Search"
+        name="search"
+        value={@search_term}
+        placeholder="Search by name..."
+        phx-change="search"
+        phx-target={@myself}
+        phx-debounce="300"
+      />
     </div>
 
-    <div class="mt-4 text-sm text-gray-600 dark:text-gray-400">
-      Showing {@displayed_count} of {@total_count} scenarios
+    <%!-- Enabled Filter --%>
+    <div>
+      <.reactive_filter_select
+        label="Status"
+        name="filter_enabled"
+        value={@filter_enabled}
+        options={[
+          {"All", "all"},
+          {"Enabled", "enabled"},
+          {"Disabled", "disabled"}
+        ]}
+        phx-change="filter_enabled"
+        phx-target={@myself}
+      />
     </div>
-  </div>
+
+    <%!-- Scheduled Filter --%>
+    <div>
+      <.reactive_filter_select
+        label="Schedule"
+        name="filter_scheduled"
+        value={@filter_scheduled}
+        options={[
+          {"All", "all"},
+          {"Scheduled", "scheduled"},
+          {"Not Scheduled", "not_scheduled"}
+        ]}
+        phx-change="filter_scheduled"
+        phx-target={@myself}
+      />
+    </div>
+
+    <:action>
+      <button
+        type="button"
+        phx-click="new_scenario"
+        phx-target={@myself}
+        class="h-[38px] px-4 inline-flex items-center bg-blue-600 text-white text-sm rounded-md hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
+      >
+        <.icon name="hero-plus" class="w-4 h-4 mr-1" /> New Scenario
+      </button>
+    </:action>
+  </.reactive_filter_panel>
 
   <%!-- Scenarios Table --%>
   <div class="bg-white dark:bg-gray-800 shadow-sm rounded-lg overflow-hidden">

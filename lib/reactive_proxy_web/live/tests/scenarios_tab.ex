@@ -28,6 +28,7 @@ defmodule ReactiveProxyWeb.Tests.ScenariosTab do
      |> assign(:total_pages, 0)
      |> assign(:show_editor, false)
      |> assign(:selected_scenario, nil)
+     |> assign(:filters_collapsed, false)
      |> assign(:filter_enabled, "all")
      |> assign(:filter_scheduled, "all")
      |> assign(:search_term, "")
@@ -410,6 +411,22 @@ defmodule ReactiveProxyWeb.Tests.ScenariosTab do
     socket =
       socket
       |> assign(:search_term, search_term)
+      |> assign(:current_page, 1)
+      |> load_scenarios()
+
+    {:noreply, socket}
+  end
+
+  def handle_event("toggle_filters", _, socket) do
+    {:noreply, assign(socket, :filters_collapsed, !socket.assigns.filters_collapsed)}
+  end
+
+  def handle_event("clear_filters", _, socket) do
+    socket =
+      socket
+      |> assign(:filter_enabled, "all")
+      |> assign(:filter_scheduled, "all")
+      |> assign(:search_term, "")
       |> assign(:current_page, 1)
       |> load_scenarios()
 

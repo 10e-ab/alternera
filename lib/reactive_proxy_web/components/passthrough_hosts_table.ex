@@ -118,16 +118,42 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
           >
             {active_filter_count}
           </span>
+          <span
+            :if={@hosts_data && @hosts_data.total_count > 0}
+            class="text-sm text-gray-500 dark:text-gray-400"
+          >
+            Showing {min(@hosts_data.page * @hosts_data.per_page, @hosts_data.total_count)} of {@hosts_data.total_count} hosts
+          </span>
         </button>
         <button
-          :if={active_filter_count > 0}
           type="button"
           phx-click="clear_passthrough_filters"
           phx-target={@target}
-          class="p-1.5 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors"
+          disabled={active_filter_count == 0}
+          class={[
+            "p-1.5 rounded transition-colors",
+            if(active_filter_count > 0,
+              do:
+                "text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700",
+              else: "text-gray-300 dark:text-gray-600 cursor-not-allowed"
+            )
+          ]}
           title="Clear all filters"
         >
           <.icon name="hero-x-mark" class="w-4 h-4" />
+        </button>
+        <button
+          type="button"
+          phx-click="toggle_pause"
+          phx-target={@target}
+          class={"p-1.5 rounded transition-colors " <> if(@paused, do: "text-amber-600 hover:text-amber-700 dark:text-amber-400 dark:hover:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-900/30", else: "text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700")}
+          title={if @paused, do: "Resume", else: "Pause"}
+        >
+          <%= if @paused do %>
+            <.icon name="hero-play" class="w-4 h-4" />
+          <% else %>
+            <.icon name="hero-pause" class="w-4 h-4" />
+          <% end %>
         </button>
       </div>
 
@@ -222,9 +248,14 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
           pending_updates={@pending_updates}
           show_pending={@paused && @pending_updates > 0}
           show_default_buttons={false}
-          justify="end"
+          justify="between"
           class="mt-4"
         >
+          <:left_content>
+            <%= if @hosts_data && @hosts_data.total_count > 0 do %>
+              Showing {min(@hosts_data.page * @hosts_data.per_page, @hosts_data.total_count)} of {@hosts_data.total_count} hosts
+            <% end %>
+          </:left_content>
           <:action>
             <% has_filters =
               Map.get(@hosts_data || %{}, :host_filter, "") != "" ||

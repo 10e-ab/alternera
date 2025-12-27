@@ -52,6 +52,8 @@
     filter_form={@ws_session_filter_form || %{}}
     target={@myself}
     grid_class="grid-cols-1 md:grid-cols-2 lg:grid-cols-4"
+    paused={@paused}
+    pause_event="toggle_pause"
   >
     <%!-- URL Filter --%>
     <div>
