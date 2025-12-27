@@ -166,6 +166,60 @@ defmodule ReactiveProxyWeb.CertificateController do
     end
   end
 
+  @doc """
+  Downloads a certificate bundle containing all domain certificates (public keys only).
+  This includes certificates for all hosts that have been accessed through the proxy.
+  """
+  def download_all_certs_bundle(conn, %{"tenant_id" => tenant_id}) do
+    current_tenant_id = get_current_tenant_id(conn)
+
+    if tenant_id == current_tenant_id do
+      Logger.info("Building all-domain-certificates bundle for tenant: #{tenant_id}")
+
+      case CertificateBundleBuilder.build_bundle_for_all_domain_certificates(tenant_id) do
+        {:ok, bundle_content, domain_names} ->
+          Logger.info(
+            "Successfully built all-domain-certificates bundle for tenant: #{tenant_id} with #{length(domain_names)} domains"
+          )
+
+          send_download(conn, {:binary, bundle_content},
+            filename: "all-domain-certificates-bundle.pem",
+            content_type: "application/x-pem-file",
+            disposition: :attachment
+          )
+
+        {:error, :no_certificates} ->
+          Logger.warning("No domain certificates found for tenant: #{tenant_id}")
+
+          conn
+          |> put_status(:bad_request)
+          |> put_flash(
+            :error,
+            "No domain certificates found. Access some HTTPS hosts first to generate certificates."
+          )
+          |> redirect(to: ~p"/settings")
+
+        {:error, reason} ->
+          Logger.error(
+            "Failed to generate all-domain-certificates bundle for tenant #{tenant_id}: #{inspect(reason)}"
+          )
+
+          conn
+          |> put_status(:internal_server_error)
+          |> put_flash(:error, "Failed to generate certificate bundle: #{inspect(reason)}")
+          |> redirect(to: ~p"/settings")
+      end
+    else
+      Logger.warning(
+        "Forbidden all-domain-certificates bundle download attempt: #{tenant_id} by #{current_tenant_id}"
+      )
+
+      conn
+      |> put_status(:forbidden)
+      |> redirect(to: ~p"/settings")
+    end
+  end
+
   # Helper functions
 
   defp get_current_tenant_id(conn) do

@@ -68,6 +68,8 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
       :client_ip,
       :user_id,
       :auth_info,
+      # Initial request from h2c upgrade (treated as stream 1)
+      :initial_request,
       streams: %{},
       # Server initiated streams use even numbers
       next_stream_id: 2,
@@ -119,12 +121,43 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   end
 
   @doc """
+  Builds an HTTP/2 SETTINGS frame with default server settings.
+
+  Returns the binary frame data that can be sent directly to the client.
+  Used by h2c upgrade to send SETTINGS immediately after 101 response.
+  """
+  def build_settings_frame do
+    # Default settings (same as State struct defaults)
+    settings = %{
+      max_concurrent_streams: 100,
+      initial_window_size: 65_535,
+      max_frame_size: 16_384
+    }
+
+    settings_payload =
+      [
+        # Disable server push (we're a proxy)
+        <<@settings_enable_push::16, 0::32>>,
+        # Max concurrent streams
+        <<@settings_max_concurrent_streams::16, settings.max_concurrent_streams::32>>,
+        # Initial window size
+        <<@settings_initial_window_size::16, settings.initial_window_size::32>>,
+        # Max frame size
+        <<@settings_max_frame_size::16, settings.max_frame_size::32>>
+      ]
+      |> IO.iodata_to_binary()
+
+    build_frame(@frame_type_settings, 0x00, 0, settings_payload)
+  end
+
+  @doc """
   Handles an HTTP/2 connection after the preface has been validated.
 
   Starts a GenServer process to handle the connection asynchronously.
 
   remaining_data: Any data after the preface that was already read
   socket_type: :gen_tcp (default) or :ssl
+  initial_request: Optional request data from h2c upgrade (treated as stream 1)
   """
   def handle_connection(
         socket,
@@ -134,7 +167,8 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
         user_id,
         auth_info,
         socket_type \\ :gen_tcp,
-        settings_sent \\ false
+        settings_sent \\ false,
+        initial_request \\ nil
       ) do
     Logger.info(
       "[HTTP/2] Starting HTTP/2 handler for connection #{connection_id} (socket_type: #{socket_type}, settings_sent: #{settings_sent})"
@@ -153,7 +187,8 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
       buffer: remaining_data,
       send_hpack_state: HPAX.new(initial_table_size),
       recv_hpack_state: HPAX.new(initial_table_size),
-      settings_sent: settings_sent
+      settings_sent: settings_sent,
+      initial_request: initial_request
     }
 
     # Start GenServer for this connection
@@ -223,6 +258,14 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
       if byte_size(state.buffer) > 0 do
         Logger.debug("[HTTP/2] Processing #{byte_size(state.buffer)} bytes from initial buffer")
         process_buffered_frames(state)
+      else
+        state
+      end
+
+    # If we have an initial request from h2c upgrade, process it as stream 1
+    state =
+      if state.initial_request do
+        process_h2c_initial_request(state)
       else
         state
       end
@@ -1107,6 +1150,92 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     frame = build_frame(@frame_type_goaway, 0x00, 0, payload)
     socket_send(state, frame)
     Logger.info("[HTTP/2] Sent GOAWAY with error #{error_code}: #{debug_data}")
+  end
+
+  # Process the initial request from h2c upgrade as stream 1
+  # Per RFC 7540 Section 3.2, the HTTP/1.1 request becomes stream 1
+  defp process_h2c_initial_request(state) do
+    request = state.initial_request
+    Logger.info("[h2c] Processing initial request as stream 1")
+
+    # Extract request details from HTTP/1.1 format
+    method = Map.get(request, :method, "GET")
+    headers = Map.get(request, :headers, [])
+    body = Map.get(request, :body, "")
+
+    # Get host and path from request
+    {authority, path, scheme} = extract_h2c_request_info(request, headers)
+
+    # Convert headers to list format if needed
+    headers_list =
+      case headers do
+        h when is_list(h) -> h
+        h when is_map(h) -> Map.to_list(h)
+      end
+
+    # Filter out hop-by-hop headers that are not valid in HTTP/2
+    filtered_headers =
+      Enum.reject(headers_list, fn {key, _value} ->
+        String.downcase(to_string(key)) in [
+          "connection",
+          "upgrade",
+          "http2-settings",
+          "keep-alive",
+          "proxy-connection",
+          "transfer-encoding"
+        ]
+      end)
+
+    # Create stream 1 with the request data
+    stream = %Stream{
+      id: 1,
+      state: :half_closed_remote,
+      method: method,
+      path: path,
+      authority: authority,
+      scheme: scheme,
+      headers: filtered_headers,
+      request_body: if(body != "", do: [body], else: [])
+    }
+
+    # Add stream to state and process
+    new_state = %{
+      state
+      | streams: Map.put(state.streams, 1, stream),
+        initial_request: nil
+    }
+
+    Logger.info("[h2c] Stream 1: #{method} #{scheme}://#{authority}#{path}")
+
+    # Process the request asynchronously
+    process_http2_request_async(new_state, stream)
+  end
+
+  # Extract authority, path, and scheme from h2c upgrade request
+  defp extract_h2c_request_info(request, headers) do
+    # Get Host header
+    host =
+      case headers do
+        h when is_list(h) ->
+          Enum.find_value(h, "localhost", fn {k, v} ->
+            if String.downcase(to_string(k)) == "host", do: v
+          end)
+
+        h when is_map(h) ->
+          Map.get(h, "host") || Map.get(h, "Host") || "localhost"
+      end
+
+    # Get path from URI
+    path =
+      case Map.get(request, :uri) do
+        {:abs_path, p} -> p
+        {:absoluteURI, _scheme, _host, _port, p} -> p
+        p when is_binary(p) -> p
+        _ -> "/"
+      end
+
+    # h2c is cleartext HTTP/2, so scheme is http
+    {"#{host}", path, "http"}
   end
 
   # Spawn an async task to process the HTTP/2 request

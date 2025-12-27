@@ -29,20 +29,22 @@ defmodule ReactiveProxyWeb.Settings.CertificatesTab do
     else
       current_tenant = socket.assigns.current_tenant
 
-      {tenant_certificates, app_ca_info} =
+      {tenant_certificates, app_ca_info, domain_certificates} =
         if current_tenant do
           {
             load_tenant_certificates(current_tenant.id),
-            load_app_ca_info()
+            load_app_ca_info(),
+            CertificateBundleBuilder.list_domain_certificates(current_tenant.id)
           }
         else
-          {[], nil}
+          {[], nil, []}
         end
 
       socket
       |> assign(:initialized, true)
       |> assign(:tenant_certificates, tenant_certificates)
       |> assign(:app_ca_info, app_ca_info)
+      |> assign(:domain_certificates, domain_certificates)
     end
   end
 

@@ -3,7 +3,6 @@
 ## UI/Frontend
 - [ ] Show in the scenario view that the verify steps is async(We also need to change back to use async verify steps)
 - [ ] Does enable/disable test in scenarios work for compiled tests?
-- [x] The pagination in recorded traffic is broken - Fixed: Added missing `target={@myself}` to reactive_pagination component
 - [ ] Manually test body transfers
 
 ### High Priority
@@ -20,13 +19,9 @@
 ### User Management & Admin
 - [ ] Not sure that the resend invite link is working
 - [ ] When a user receives an invite email and clicks the link it should take them to a page where they can set their password and login
-- [ ] Support download of all certificates for a tenant. So that a user can import specific certificates into their browser or system
 
 
 ## Proxy/Backend
-- [x] Remove Req dependency - Note: Req is still used in probe_executor.ex and Req structs (Response, TransportError, HTTPError) are used as interchange formats. Consider creating custom structs if full removal is needed.
-- [x] Match Rules/Mocks on client ip address
-
 
 ### Performance & Scalability
 - [ ] Investigate live view memory usage, it seems too high
@@ -54,12 +49,9 @@ Ideas and features that might be worth exploring but aren't committed yet:
 - [ ] Should we combine the search and monitor page?
 - [ ] Add support for mTLS authentication?
 - [ ] Create a local proxy forwarder app that can be used to forward and authenticate and encrypt http requests to the proxy in the cloud. This app should be easy to deploy and use. Maybe we should write it in go or rust?
-- [x] Add timeline view to the search page. So you can see the traffic over time in a graph
 - [ ] Add an admin dashboard with stats and graphs
-- [x] Add support running request again in the UI -- Sort of via Probe
 - [ ] Remove app level certificate and use per tenant certificates only
 - [ ] Create rule form exchange, similar to create test from exchange
-- [ ] Add more stats to the monitor page
 - [ ] Investigate: RFC 8441 "Bootstrapping WebSockets with HTTP/2"
 - [ ] **Size-based data cleanup**: Implement `enforce_storage_limits` in DataCleanupWorker to delete oldest records when tenant exceeds `max_http_exchanges_storage_mb` or `max_websocket_messages_storage_mb` limits (FIFO deletion)
 
@@ -67,6 +59,13 @@ Ideas and features that might be worth exploring but aren't committed yet:
 - [ ] Integration test "Different HTTP methods" fails - PUT/PATCH requests fail with "socket closed" after successful POST in rapid succession using Req's connection pooling. Individual requests work fine. Likely an edge case with Req's connection reuse behavior (10/11 tests passing - 91%)
 
 ## Completed Items
+- [x] Download all domain certificates bundle for a tenant
+- [x] Add more stats to the monitor page
+- [x] The pagination in recorded traffic is broken - Fixed: Added missing `target={@myself}` to reactive_pagination component
+- [x] Remove Req dependency - Note: Req is still used in probe_executor.ex and Req structs (Response, TransportError, HTTPError) are used as interchange formats. Consider creating custom structs if full removal is needed.
+- [x] Match Rules/Mocks on client ip address
+- [x] Add timeline view to the search page. So you can see the traffic over time in a graph
+- [x] Add support running request again in the UI -- Sort of via Probe
 - [x] Create reusable components for the filters
 - [x] The new Mock button is in the filters section, it should be more visible since filters can be collapsed
 - [x] Rules filters are not collapsible

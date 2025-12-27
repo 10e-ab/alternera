@@ -33,6 +33,115 @@ defmodule ReactiveProxy.SSL.CertificateBundleBuilder do
   end
 
   @doc """
+  Builds a PEM bundle containing all domain certificates that have been generated.
+
+  This includes certificates for all hosts that have been accessed through the proxy.
+  Note: This only includes already-generated certificates. Certificates for new hosts
+  accessed after download will not be included - download again to get updated certificates.
+
+  ## Parameters
+  - tenant_id: The tenant ID
+
+  ## Returns
+  - `{:ok, pem_bundle, domain_names}` on success with list of included domains
+  - `{:error, :no_certificates}` if no domain certificates exist
+  """
+  def build_bundle_for_all_domain_certificates(tenant_id) do
+    Logger.info("Building all-domain-certificates bundle for tenant: #{tenant_id}")
+
+    # Get the directory where domain certificates are stored
+    cert_dir = get_tenant_domains_directory(tenant_id)
+
+    if File.exists?(cert_dir) do
+      # Find all certificate files (exclude key files)
+      cert_files =
+        Path.wildcard(Path.join(cert_dir, "*.pem"))
+        |> Enum.reject(&String.ends_with?(&1, "-key.pem"))
+        |> Enum.sort()
+
+      if Enum.empty?(cert_files) do
+        Logger.warning("No domain certificates found for tenant: #{tenant_id}")
+        {:error, :no_certificates}
+      else
+        # Read all certificate contents and extract domain names
+        cert_data =
+          cert_files
+          |> Enum.map(fn path ->
+            domain = Path.basename(path, ".pem")
+            # Clean up domain name (remove wildcard. prefix for display)
+            display_name =
+              if String.starts_with?(domain, "wildcard.") do
+                "*." <> String.replace_prefix(domain, "wildcard.", "")
+              else
+                domain
+              end
+
+            case File.read(path) do
+              {:ok, content} -> {display_name, content}
+              {:error, _} -> nil
+            end
+          end)
+          |> Enum.reject(&is_nil/1)
+
+        if Enum.empty?(cert_data) do
+          {:error, :no_certificates}
+        else
+          bundle = Enum.map_join(cert_data, "\n\n", fn {_name, pem} -> pem end)
+          names = Enum.map(cert_data, fn {name, _pem} -> name end)
+
+          Logger.info(
+            "Successfully built all-domain-certificates bundle with #{length(names)} certificates"
+          )
+
+          {:ok, bundle, names}
+        end
+      end
+    else
+      Logger.warning("Certificate directory does not exist for tenant: #{tenant_id}")
+      {:error, :no_certificates}
+    end
+  end
+
+  @doc """
+  Lists all domains that have certificates generated for a tenant.
+
+  ## Returns
+  - List of domain names that have certificates
+  """
+  def list_domain_certificates(tenant_id) do
+    cert_dir = get_tenant_domains_directory(tenant_id)
+
+    if File.exists?(cert_dir) do
+      Path.wildcard(Path.join(cert_dir, "*.pem"))
+      |> Enum.reject(&String.ends_with?(&1, "-key.pem"))
+      |> Enum.map(fn path ->
+        domain = Path.basename(path, ".pem")
+
+        if String.starts_with?(domain, "wildcard.") do
+          "*." <> String.replace_prefix(domain, "wildcard.", "")
+        else
+          domain
+        end
+      end)
+      |> Enum.sort()
+    else
+      []
+    end
+  end
+
+  # Get the domains directory for a tenant's active certificate
+  defp get_tenant_domains_directory(tenant_id) do
+    ssl_base_dir =
+      Path.dirname(
+        Application.get_env(:reactive_proxy, :storage_paths, [])[:ca_cert_file] ||
+          "priv/ssl/ca-cert.pem"
+      )
+
+    # Use the 'active' symlink which points to the active certificate
+    Path.join([ssl_base_dir, "tenants", tenant_id, "active", "domains"])
+  end
+
+  @doc """
   Builds a PEM bundle for specific domains.
 
   ## Parameters

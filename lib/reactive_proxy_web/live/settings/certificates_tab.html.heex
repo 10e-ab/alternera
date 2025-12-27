@@ -161,5 +161,72 @@
         </div>
       </div>
     <% end %>
+
+    <%!-- All Domain Certificates Bundle --%>
+    <%= if @current_tenant && length(@domain_certificates) > 0 do %>
+      <div class="mt-6">
+        <h3 class="text-base font-medium text-gray-900 dark:text-gray-100 mb-4">
+          All Hosts Certificate Bundle
+        </h3>
+        <div class="border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/50 rounded-lg p-6">
+          <div class="flex items-start justify-between">
+            <div class="flex-1">
+              <div class="flex items-center gap-2 mb-2">
+                <h4 class="text-base font-semibold text-gray-900 dark:text-gray-100">
+                  All Generated Certificates
+                </h4>
+                <span class="px-2 py-0.5 text-xs bg-gray-600 text-white rounded">
+                  {length(@domain_certificates)} host{if length(@domain_certificates) != 1,
+                    do: "s",
+                    else: ""}
+                </span>
+              </div>
+              <p class="text-sm text-gray-600 dark:text-gray-300 mb-3">
+                A bundle containing certificates for all hosts that have been accessed through the proxy.
+                Use this to trust all domains you've visited.
+              </p>
+              <div class="flex items-start gap-2 p-3 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg mb-3">
+                <.icon
+                  name="hero-exclamation-triangle"
+                  class="w-5 h-5 text-amber-600 dark:text-amber-400 flex-shrink-0 mt-0.5"
+                />
+                <p class="text-xs text-amber-800 dark:text-amber-200">
+                  <strong>Note:</strong>
+                  This bundle only includes certificates for hosts already accessed.
+                  If new hosts are visited after download, their certificates will not be included.
+                  Download again to get updated certificates.
+                </p>
+              </div>
+              <div class="mt-3">
+                <p class="text-xs font-medium text-gray-700 dark:text-gray-300 mb-2">
+                  Included Hosts:
+                </p>
+                <div class="flex flex-wrap gap-2">
+                  <%= for domain <- Enum.take(@domain_certificates, 10) do %>
+                    <span class="px-2 py-1 text-xs bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-300 border border-gray-200 dark:border-gray-700 rounded">
+                      {domain}
+                    </span>
+                  <% end %>
+                  <%= if length(@domain_certificates) > 10 do %>
+                    <span class="px-2 py-1 text-xs text-gray-500 dark:text-gray-400">
+                      +{length(@domain_certificates) - 10} more...
+                    </span>
+                  <% end %>
+                </div>
+              </div>
+            </div>
+            <a
+              href={~p"/api/certificates/tenant/#{@current_tenant.id}/all-bundle"}
+              class="ml-4 inline-flex items-center px-4 py-2 bg-blue-600 text-white text-sm font-medium rounded-lg hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2"
+            >
+              <.icon name="hero-arrow-down-tray" class="w-4 h-4" />
+              <span class="hidden sm:inline ml-1">
+                Download Bundle
+              </span>
+            </a>
+          </div>
+        </div>
+      </div>
+    <% end %>
   </div>
 </div>

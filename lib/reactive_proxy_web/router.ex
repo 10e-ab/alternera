@@ -54,6 +54,10 @@ defmodule ReactiveProxyWeb.Router do
         CertificateController,
         :download_domain_cert
 
+    get "/api/certificates/tenant/:tenant_id/all-bundle",
+        CertificateController,
+        :download_all_certs_bundle
+
     # Tenant switching route (requires authentication)
     get "/switch-tenant/:tenant_id", TenantSwitchController, :switch
 
