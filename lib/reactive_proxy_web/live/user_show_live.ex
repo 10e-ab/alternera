@@ -1,13 +1,17 @@
 defmodule ReactiveProxyWeb.UserShowLive do
   @moduledoc """
-  LiveView for displaying a single user's details and tenant memberships.
+  LiveView for displaying and editing a single user's details and tenant memberships.
   Only accessible to super administrators.
   """
 
   use ReactiveProxyWeb, :live_view
   import ReactiveProxyWeb.NotificationHelpers
+  alias ReactiveProxyWeb.Settings.Shared.TimezoneHelpers
   require Logger
   alias ReactiveProxy.Accounts.User
+  alias ReactiveProxy.Accounts.User.Senders.SendNewUserConfirmationEmail
+  alias AshAuthentication.AddOn.Confirmation
+  alias AshAuthentication.Info, as: AuthInfo
   require Ash.Query
 
   on_mount {ReactiveProxyWeb.LiveUserAuth, :live_user_required}
@@ -33,6 +37,10 @@ defmodule ReactiveProxyWeb.UserShowLive do
             |> assign(:query_string, query_string)
             |> assign(:user, user)
             |> assign(:tenant_memberships, user.tenant_memberships || [])
+            |> assign(:editing_section, nil)
+            |> assign(:form_data, %{})
+            |> assign(:error, nil)
+            |> assign(:timezone_options, TimezoneHelpers.get_timezone_options())
 
           {:ok, socket}
 
@@ -59,12 +67,125 @@ defmodule ReactiveProxyWeb.UserShowLive do
     {:noreply, socket}
   end
 
+  # Inline editing events
+  @impl true
+  def handle_event("edit_section", %{"section" => section}, socket) do
+    form_data = build_section_form_data(section, socket.assigns.user)
+
+    socket =
+      socket
+      |> assign(:editing_section, section)
+      |> assign(:form_data, form_data)
+      |> assign(:error, nil)
+
+    {:noreply, socket}
+  end
+
+  @impl true
+  def handle_event("cancel_edit", _params, socket) do
+    socket =
+      socket
+      |> assign(:editing_section, nil)
+      |> assign(:form_data, %{})
+      |> assign(:error, nil)
+
+    {:noreply, socket}
+  end
+
+  @impl true
+  def handle_event("update_form", %{"form" => form_params}, socket) do
+    socket = assign(socket, :form_data, form_params)
+    {:noreply, socket}
+  end
+
+  @impl true
+  def handle_event("save_section", %{"form" => form_params}, socket) do
+    user = socket.assigns.user
+    section = socket.assigns.editing_section
+
+    case build_section_update_params(section, form_params) do
+      {:multi_update, updates} ->
+        # Run multiple updates in sequence
+        result =
+          Enum.reduce_while(updates, {:ok, user}, fn {action, params}, {:ok, current_user} ->
+            case Ash.update(current_user, params, action: action, authorize?: false) do
+              {:ok, updated} -> {:cont, {:ok, updated}}
+              {:error, error} -> {:halt, {:error, error}}
+            end
+          end)
+
+        handle_update_result(socket, result)
+
+      {action, update_params} ->
+        result = Ash.update(user, update_params, action: action, authorize?: false)
+        handle_update_result(socket, result)
+    end
+  end
+
+  @impl true
+  def handle_event("resend_confirmation", _params, socket) do
+    user = socket.assigns.user
+
+    if user.confirmed_at do
+      {:noreply,
+       push_event(socket, "notification", %{
+         type: "warning",
+         message: "User email is already confirmed"
+       })}
+    else
+      case send_confirmation_email(user) do
+        {:ok, _} ->
+          {:noreply,
+           push_event(socket, "notification", %{
+             type: "success",
+             message: "Confirmation email sent to #{user.email}"
+           })}
+
+        {:error, reason} ->
+          Logger.error("Failed to send confirmation email: #{inspect(reason)}")
+
+          {:noreply,
+           push_event(socket, "notification", %{
+             type: "error",
+             message: "Failed to send confirmation email"
+           })}
+      end
+    end
+  end
+
+  @impl true
+  def handle_event("send_password_reset", _params, socket) do
+    user = socket.assigns.user
+
+    input =
+      User
+      |> Ash.ActionInput.for_action(:request_password_reset_token, %{email: user.email})
+
+    case Ash.run_action(input, authorize?: false) do
+      :ok ->
+        {:noreply,
+         push_event(socket, "notification", %{
+           type: "success",
+           message: "Password reset email sent to #{user.email}"
+         })}
+
+      {:error, error} ->
+        Logger.error("Failed to send password reset email: #{inspect(error)}")
+
+        {:noreply,
+         push_event(socket, "notification", %{
+           type: "error",
+           message: "Failed to send password reset email"
+         })}
+    end
+  end
+
+  # Admin actions
   @impl true
   def handle_event("toggle_super_admin", _params, socket) do
     user = socket.assigns.user
     current_user = socket.assigns.current_user
 
-    # Manual authorization check - only super admins can toggle admin status
     if current_user.is_super_admin and user.id != current_user.id do
       case Ash.update(user, %{is_super_admin: !user.is_super_admin},
              action: :update_admin_status,
@@ -79,7 +200,6 @@ defmodule ReactiveProxyWeb.UserShowLive do
           {:noreply, socket}
 
         {:error, error} ->
-          require Logger
           Logger.error("Failed to update user admin status: #{inspect(error)}")
           {:noreply, notify_error(socket, "Failed to update user admin status")}
       end
@@ -93,7 +213,6 @@ defmodule ReactiveProxyWeb.UserShowLive do
     user = socket.assigns.user
     current_user = socket.assigns.current_user
 
-    # Manual authorization check - only super admins can disable/enable users
     if current_user.is_super_admin and user.id != current_user.id do
       case Ash.update(user, %{disabled: !user.disabled},
              action: :update_admin_status,
@@ -110,7 +229,6 @@ defmodule ReactiveProxyWeb.UserShowLive do
           {:noreply, socket}
 
         {:error, error} ->
-          require Logger
           Logger.error("Failed to update user disabled status: #{inspect(error)}")
           {:noreply, notify_error(socket, "Failed to update user status")}
       end
@@ -124,7 +242,6 @@ defmodule ReactiveProxyWeb.UserShowLive do
     user = socket.assigns.user
     current_user = socket.assigns.current_user
 
-    # Manual authorization check - only super admins can delete users
     if current_user.is_super_admin and user.id != current_user.id do
       case Ash.destroy(user, authorize?: false) do
         :ok ->
@@ -135,7 +252,8 @@ defmodule ReactiveProxyWeb.UserShowLive do
 
           {:noreply, socket}
 
-        {:error, _} ->
+        {:error, error} ->
+          Logger.error("Failed to delete user: #{inspect(error)}")
           {:noreply, notify_error(socket, "Failed to delete user")}
       end
     else
@@ -154,6 +272,82 @@ defmodule ReactiveProxyWeb.UserShowLive do
       {:noreply, notify_error(socket, "You must be a super admin to perform this action")}
     end
   end
+
+  # Private helpers
+
+  defp handle_update_result(socket, {:ok, updated_user}) do
+    socket =
+      socket
+      |> assign(:user, updated_user)
+      |> assign(:editing_section, nil)
+      |> assign(:form_data, %{})
+      |> assign(:error, nil)
+      |> assign(:page_title, "User: #{updated_user.email}")
+      |> notify_success("User updated successfully")
+
+    {:noreply, socket}
+  end
+
+  defp handle_update_result(socket, {:error, error}) do
+    Logger.error("Failed to update user: #{inspect(error)}")
+    {:noreply, assign(socket, :error, format_update_error(error))}
+  end
+
+  defp build_section_form_data("user_details", user) do
+    %{
+      "name" => user.name || "",
+      "email" => to_string(user.email),
+      "timezone" => user.timezone || "UTC",
+      "auto_pause_on_expand" => to_string(user.auto_pause_on_expand || false)
+    }
+  end
+
+  defp build_section_form_data(_section, _user), do: %{}
+
+  defp build_section_update_params("user_details", params) do
+    # We need to update both basic info and preferences
+    # Return a tuple indicating we need to run multiple updates
+    {:multi_update,
+     [
+       {:update, %{name: params["name"], email: params["email"]}},
+       {:update_preferences,
+        %{
+          timezone: params["timezone"],
+          auto_pause_on_expand: params["auto_pause_on_expand"] == "true"
+        }}
+     ]}
+  end
+
+  defp build_section_update_params(_section, _params), do: {:update, %{}}
+
+  defp send_confirmation_email(user) do
+    # Get the confirmation strategy
+    {:ok, strategy} = AuthInfo.strategy(User, :confirm_new_user)
+
+    # Create a changeset for the user (needed for token generation)
+    changeset = Ash.Changeset.for_update(user, :update, %{}, authorize?: false)
+
+    # Generate a confirmation token
+    case Confirmation.confirmation_token(strategy, changeset, user) do
+      {:ok, token} ->
+        # Mailer.deliver! returns %{id: ...} on success, wrap it
+        result = SendNewUserConfirmationEmail.send(user, token, %{})
+        {:ok, result}
+
+      {:error, error} ->
+        {:error, error}
+    end
+  end
+
+  defp format_update_error(%Ash.Error.Invalid{errors: errors}) do
+    Enum.map_join(errors, ", ", fn
+      %{field: field, message: message} -> "#{field}: #{message}"
+      %{message: message} -> message
+      _ -> "Unknown error"
+    end)
+  end
+
+  defp format_update_error(_error), do: "Failed to update user"
 
   defp toggle_membership_status(socket, nil) do
     {:noreply, notify_error(socket, "Membership not found")}
@@ -188,12 +382,9 @@ defmodule ReactiveProxyWeb.UserShowLive do
   end
 
   defp handle_toggle_error(socket, error) do
-    require Logger
     Logger.error("Failed to toggle membership status: #{inspect(error)}")
     {:noreply, notify_error(socket, "Failed to update membership status")}
   end
-
-  # Private functions
 
   defp load_user(user_id) do
     query =
@@ -208,7 +399,6 @@ defmodule ReactiveProxyWeb.UserShowLive do
     end
   end
 
-  # Build current URI to preserve query params
   defp build_user_uri(user_id, params) do
     query_params =
       params
@@ -228,7 +418,6 @@ defmodule ReactiveProxyWeb.UserShowLive do
     end
   end
 
-  # Helper function to extract query string from current_uri for use in navigation links
   defp get_query_string(current_uri) when is_binary(current_uri) do
     uri = URI.parse(current_uri)
     if uri.query, do: "?" <> uri.query, else: ""

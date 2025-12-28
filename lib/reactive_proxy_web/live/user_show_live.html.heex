@@ -4,8 +4,8 @@
   current_scope={@current_scope}
   current_uri={@current_uri}
 >
-  <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-    <!-- Header -->
+  <div class="max-w-6xl mx-auto">
+    <%!-- Header --%>
     <div class="mb-4">
       <nav class="mb-2">
         <.link
@@ -18,21 +18,42 @@
 
       <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div class="min-w-0">
-          <h1 class="text-2xl font-bold text-gray-900 dark:text-white truncate">
-            {@user.email}
-          </h1>
-          <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
-            User Details
+          <div class="flex flex-wrap items-center gap-2 sm:gap-3">
+            <h1 class="text-2xl font-bold text-gray-900 dark:text-white truncate">
+              {@user.email}
+            </h1>
+            <span class={[
+              "px-3 py-1 text-sm font-semibold rounded-full whitespace-nowrap",
+              if(@user.disabled,
+                do: "bg-red-100 text-red-800 dark:bg-red-800 dark:text-red-200",
+                else: "bg-green-100 text-green-800 dark:bg-green-800 dark:text-green-200"
+              )
+            ]}>
+              {if @user.disabled, do: "Disabled", else: "Active"}
+            </span>
+            <%= if @user.is_super_admin do %>
+              <span class="px-3 py-1 text-sm font-semibold rounded-full whitespace-nowrap bg-purple-100 text-purple-800 dark:bg-purple-800 dark:text-purple-200">
+                Super Admin
+              </span>
+            <% end %>
+          </div>
+          <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">
+            {if @user.name, do: @user.name, else: "No name set"}
           </p>
         </div>
 
         <div class="flex flex-wrap items-center gap-2 sm:gap-3">
           <%= if @user.id != @current_user.id do %>
-            <.reactive_button
-              type="button"
-              variant={if @user.disabled, do: "success", else: "warning"}
+            <button
               phx-click="toggle_user_disabled"
               title={if @user.disabled, do: "Enable user account", else: "Disable user account"}
+              class={[
+                "px-3 sm:px-4 py-2 text-sm font-medium text-white rounded-md flex items-center gap-2 whitespace-nowrap",
+                if(@user.disabled,
+                  do: "bg-green-600 hover:bg-green-700",
+                  else: "bg-orange-600 hover:bg-orange-700"
+                )
+              ]}
             >
               <.icon
                 name={if @user.disabled, do: "hero-play", else: "hero-pause"}
@@ -42,40 +63,17 @@
                 {if @user.disabled, do: "Enable User", else: "Disable User"}
               </span>
               <span class="sm:hidden">{if @user.disabled, do: "Enable", else: "Disable"}</span>
-            </.reactive_button>
+            </button>
 
-            <.reactive_button
-              type="button"
-              phx-click="toggle_super_admin"
-              title={if @user.is_super_admin, do: "Remove super admin", else: "Make super admin"}
-              class="bg-purple-600 hover:bg-purple-700 focus:ring-purple-500"
-            >
-              <.icon
-                name={
-                  if @user.is_super_admin,
-                    do: "hero-shield-exclamation",
-                    else: "hero-shield-check"
-                }
-                class="w-4 h-4"
-              />
-              <span class="hidden sm:inline">
-                {if @user.is_super_admin, do: "Remove Admin", else: "Make Admin"}
-              </span>
-              <span class="sm:hidden">
-                {if @user.is_super_admin, do: "Remove", else: "Admin"}
-              </span>
-            </.reactive_button>
-
-            <.reactive_button
-              type="button"
-              variant="danger"
+            <button
               phx-click="delete_user"
-              data-confirm="Are you sure you want to delete this user?"
+              data-confirm="Are you sure you want to delete this user? This action cannot be undone."
+              class="px-3 sm:px-4 py-2 text-sm font-medium text-white bg-red-600 hover:bg-red-700 rounded-md flex items-center gap-2 whitespace-nowrap"
             >
               <.icon name="hero-trash" class="w-4 h-4" />
               <span class="hidden sm:inline">Delete User</span>
               <span class="sm:hidden">Delete</span>
-            </.reactive_button>
+            </button>
           <% else %>
             <span class="px-3 py-2 text-sm text-gray-500 bg-gray-100 rounded-md dark:bg-gray-700 dark:text-gray-400">
               This is your account
@@ -84,127 +82,316 @@
         </div>
       </div>
     </div>
-    
-<!-- User Information -->
-    <div class="bg-white dark:bg-gray-800 shadow rounded-lg">
-      <div class="px-6 py-4 border-b border-gray-200 dark:border-gray-700">
-        <h2 class="text-lg font-semibold text-gray-900 dark:text-white">User Information</h2>
-      </div>
 
-      <div class="p-6">
-        <.reactive_detail_list class="grid-cols-1 md:grid-cols-2 gap-6">
-          <:item label="Email">
-            {@user.email}
-          </:item>
-          <:item label="Name">
-            {@user.name || "No name set"}
-          </:item>
-          <:item label="Timezone">
-            {@user.timezone || "UTC"}
-          </:item>
-          <:item label="Auto Pause on Expand">
-            {if @user.auto_pause_on_expand, do: "Yes", else: "No"}
-          </:item>
-          <:item label="Super Admin">
-            <.reactive_badge
-              color={if @user.is_super_admin, do: "purple", else: "gray"}
-              variant="pill"
-            >
-              {if @user.is_super_admin, do: "Yes", else: "No"}
-            </.reactive_badge>
-          </:item>
-          <:item label="Email Confirmed">
-            <.reactive_badge
-              color={if @user.confirmed_at, do: "green", else: "yellow"}
-              variant="pill"
-            >
-              {if @user.confirmed_at, do: "Yes", else: "Pending"}
-            </.reactive_badge>
-          </:item>
-          <:item label="Account Status">
-            <.reactive_badge
-              color={if @user.disabled, do: "red", else: "green"}
-              variant="pill"
-            >
-              {if @user.disabled, do: "Disabled", else: "Active"}
-            </.reactive_badge>
-          </:item>
-          <:item label="User ID" class="font-mono break-all md:col-span-2">
-            {@user.id}
-          </:item>
-        </.reactive_detail_list>
-      </div>
-    </div>
-    
-<!-- Tenant Memberships -->
-    <div class="mt-8 bg-white dark:bg-gray-800 shadow rounded-lg">
-      <div class="px-6 py-4 border-b border-gray-200 dark:border-gray-700">
-        <h2 class="text-lg font-semibold text-gray-900 dark:text-white">Tenant Memberships</h2>
-      </div>
+    <div class="space-y-6">
+      <%!-- User Details --%>
+      <div class="bg-white dark:bg-gray-800 shadow rounded-lg">
+        <div class="px-4 py-5 sm:p-6">
+          <div class="flex items-center justify-between mb-4">
+            <div>
+              <h3 class="text-lg font-medium text-gray-900 dark:text-white">
+                User Details
+              </h3>
+            </div>
+            <%= if @editing_section != "user_details" && @user.id != @current_user.id do %>
+              <.reactive_action_link
+                variant="edit"
+                phx-click="edit_section"
+                phx-value-section="user_details"
+                class="text-sm"
+              >
+                Edit
+              </.reactive_action_link>
+            <% end %>
+          </div>
 
-      <div class="p-6">
-        <%= if @tenant_memberships == [] do %>
-          <p class="text-sm text-gray-500 dark:text-gray-400">
-            This user has no tenant memberships.
-          </p>
-        <% else %>
-          <div class="space-y-4">
-            <%= for membership <- @tenant_memberships do %>
-              <div class={[
-                "flex items-center justify-between p-4 rounded-lg",
-                if(membership.disabled,
-                  do: "bg-gray-100 dark:bg-gray-800 opacity-75",
-                  else: "bg-gray-50 dark:bg-gray-700"
-                )
-              ]}>
-                <div class="flex-1">
-                  <h3 class="text-sm font-medium text-gray-900 dark:text-white">
-                    <.link
-                      navigate={"/tenants/#{membership.tenant.id}#{@query_string}"}
-                      class="hover:text-blue-600 dark:hover:text-blue-400"
-                    >
-                      {membership.tenant.name}
-                    </.link>
-                  </h3>
-                  <div class="flex items-center gap-2 mt-1">
-                    <span class="text-xs text-gray-500 dark:text-gray-400">Role:</span>
-                    <span class="capitalize px-1.5 py-0.5 bg-blue-100 text-blue-800 dark:bg-blue-800 dark:text-blue-200 rounded text-xs">
-                      {membership.role}
-                    </span>
-                    <span class={[
-                      "px-1.5 py-0.5 text-xs font-semibold rounded",
-                      if(membership.disabled,
-                        do: "bg-red-100 text-red-800 dark:bg-red-800 dark:text-red-200",
-                        else: "bg-green-100 text-green-800 dark:bg-green-800 dark:text-green-200"
-                      )
-                    ]}>
-                      {if membership.disabled, do: "Disabled", else: "Active"}
-                    </span>
+          <%= if @editing_section == "user_details" do %>
+            <.reactive_inline_form
+              id="edit-user-details-form"
+              for={%{}}
+              phx-submit="save_section"
+              phx-change="update_form"
+              on_cancel="cancel_edit"
+            >
+              <div class="space-y-4">
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div>
+                    <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                      Name
+                    </label>
+                    <input
+                      type="text"
+                      name="form[name]"
+                      value={@form_data["name"]}
+                      placeholder="Enter user name"
+                      class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                    />
+                  </div>
+
+                  <div>
+                    <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                      Email Address
+                    </label>
+                    <input
+                      type="email"
+                      name="form[email]"
+                      value={@form_data["email"]}
+                      required
+                      class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                    />
                   </div>
                 </div>
 
-                <div class="flex items-center gap-2">
-                  <.reactive_button
-                    type="button"
-                    variant={if membership.disabled, do: "success", else: "warning"}
-                    size="small"
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div>
+                    <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                      Timezone
+                    </label>
+                    <select
+                      name="form[timezone]"
+                      class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                    >
+                      <%= for {value, label} <- @timezone_options do %>
+                        <option value={value} selected={@form_data["timezone"] == value}>
+                          {label}
+                        </option>
+                      <% end %>
+                    </select>
+                  </div>
+
+                  <div class="flex items-center pt-6">
+                    <label class="flex items-center">
+                      <input
+                        type="checkbox"
+                        name="form[auto_pause_on_expand]"
+                        value="true"
+                        checked={@form_data["auto_pause_on_expand"] == "true"}
+                        class="rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 dark:border-gray-600 dark:bg-gray-700"
+                      />
+                      <span class="ml-2 text-sm text-gray-700 dark:text-gray-300">
+                        Auto-pause on row expand
+                      </span>
+                    </label>
+                  </div>
+                </div>
+
+                <%= if @error do %>
+                  <div class="rounded-md bg-red-50 dark:bg-red-900/20 p-3">
+                    <p class="text-sm text-red-800 dark:text-red-200">{@error}</p>
+                  </div>
+                <% end %>
+              </div>
+              <:actions>
+                <button
+                  type="button"
+                  phx-click="cancel_edit"
+                  class="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  class="px-4 py-2 text-sm font-medium text-white bg-indigo-600 rounded-md hover:bg-indigo-700"
+                >
+                  Save
+                </button>
+              </:actions>
+            </.reactive_inline_form>
+          <% else %>
+            <.reactive_detail_list>
+              <:item label="Name">
+                {if @user.name && @user.name != "", do: @user.name, else: "No name set"}
+              </:item>
+              <:item label="Email">
+                {@user.email}
+              </:item>
+              <:item label="Timezone">
+                {@user.timezone || "UTC"}
+              </:item>
+              <:item label="Auto Pause on Expand">
+                {if @user.auto_pause_on_expand, do: "Yes", else: "No"}
+              </:item>
+              <:item label="User ID">
+                <code class="text-xs bg-gray-100 dark:bg-gray-700 px-2 py-1 rounded break-all">
+                  {@user.id}
+                </code>
+              </:item>
+            </.reactive_detail_list>
+          <% end %>
+        </div>
+      </div>
+
+      <%!-- Account Status & Actions --%>
+      <div class="bg-white dark:bg-gray-800 shadow rounded-lg">
+        <div class="px-4 py-5 sm:p-6">
+          <div class="flex items-center justify-between mb-4">
+            <div>
+              <h3 class="text-lg font-medium text-gray-900 dark:text-white">
+                Account Status
+              </h3>
+            </div>
+          </div>
+
+          <.reactive_detail_list class="mb-6">
+            <:item label="Email Confirmed">
+              <.reactive_badge
+                color={if @user.confirmed_at, do: "green", else: "yellow"}
+                variant="pill"
+              >
+                {if @user.confirmed_at, do: "Confirmed", else: "Pending"}
+              </.reactive_badge>
+            </:item>
+            <:item label="Super Admin">
+              <.reactive_badge
+                color={if @user.is_super_admin, do: "purple", else: "gray"}
+                variant="pill"
+              >
+                {if @user.is_super_admin, do: "Yes", else: "No"}
+              </.reactive_badge>
+            </:item>
+            <:item label="Account Status">
+              <.reactive_badge
+                color={if @user.disabled, do: "red", else: "green"}
+                variant="pill"
+              >
+                {if @user.disabled, do: "Disabled", else: "Active"}
+              </.reactive_badge>
+            </:item>
+            <:item label="Last Sign In">
+              {if @user.last_signed_in_at,
+                do: Calendar.strftime(@user.last_signed_in_at, "%B %d, %Y at %I:%M %p"),
+                else: "Never"}
+            </:item>
+            <:item label="Created">
+              {Calendar.strftime(@user.inserted_at, "%B %d, %Y at %I:%M %p")}
+            </:item>
+          </.reactive_detail_list>
+
+          <%= if @user.id != @current_user.id do %>
+            <div class="border-t border-gray-200 dark:border-gray-700 pt-4">
+              <h4 class="text-sm font-medium text-gray-900 dark:text-white mb-3">
+                Actions
+              </h4>
+              <div class="flex flex-wrap gap-3">
+                <button
+                  phx-click="toggle_super_admin"
+                  class={[
+                    "px-4 py-2 text-sm font-medium rounded-md flex items-center gap-2",
+                    if(@user.is_super_admin,
+                      do:
+                        "text-purple-700 bg-purple-50 border border-purple-300 hover:bg-purple-100 dark:bg-purple-900/20 dark:text-purple-300 dark:border-purple-700",
+                      else:
+                        "text-purple-700 bg-purple-50 border border-purple-300 hover:bg-purple-100 dark:bg-purple-900/20 dark:text-purple-300 dark:border-purple-700"
+                    )
+                  ]}
+                >
+                  <.icon
+                    name={
+                      if @user.is_super_admin,
+                        do: "hero-shield-exclamation",
+                        else: "hero-shield-check"
+                    }
+                    class="w-4 h-4"
+                  />
+                  {if @user.is_super_admin, do: "Remove Admin", else: "Make Admin"}
+                </button>
+
+                <%= if !@user.confirmed_at do %>
+                  <button
+                    phx-click="resend_confirmation"
+                    class="px-4 py-2 text-sm font-medium text-blue-700 bg-blue-50 border border-blue-300 rounded-md hover:bg-blue-100 dark:bg-blue-900/20 dark:text-blue-300 dark:border-blue-700 flex items-center gap-2"
+                  >
+                    <.icon name="hero-envelope" class="w-4 h-4" /> Resend Confirmation Email
+                  </button>
+                <% end %>
+
+                <button
+                  phx-click="send_password_reset"
+                  class="px-4 py-2 text-sm font-medium text-gray-700 bg-gray-50 border border-gray-300 rounded-md hover:bg-gray-100 dark:bg-gray-900/20 dark:text-gray-300 dark:border-gray-600 flex items-center gap-2"
+                >
+                  <.icon name="hero-key" class="w-4 h-4" /> Send Password Reset
+                </button>
+              </div>
+            </div>
+          <% end %>
+        </div>
+      </div>
+
+      <%!-- Tenant Memberships --%>
+      <div class="bg-white dark:bg-gray-800 shadow rounded-lg">
+        <div class="px-4 py-5 sm:p-6">
+          <div class="flex items-center justify-between mb-4">
+            <div>
+              <h3 class="text-lg font-medium text-gray-900 dark:text-white">
+                Tenant Memberships
+              </h3>
+              <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
+                Organizations this user belongs to
+              </p>
+            </div>
+          </div>
+
+          <%= if @tenant_memberships == [] do %>
+            <p class="text-sm text-gray-500 dark:text-gray-400 italic">
+              This user has no tenant memberships.
+            </p>
+          <% else %>
+            <div class="space-y-3">
+              <%= for membership <- @tenant_memberships do %>
+                <div class={[
+                  "flex items-center justify-between p-4 rounded-lg border",
+                  if(membership.disabled,
+                    do:
+                      "bg-gray-50 dark:bg-gray-800 border-gray-200 dark:border-gray-700 opacity-75",
+                    else: "bg-white dark:bg-gray-700 border-gray-200 dark:border-gray-600"
+                  )
+                ]}>
+                  <div class="flex-1 min-w-0">
+                    <h4 class="text-sm font-medium text-gray-900 dark:text-white truncate">
+                      <.link
+                        navigate={"/tenants/#{membership.tenant.id}#{@query_string}"}
+                        class="hover:text-blue-600 dark:hover:text-blue-400"
+                      >
+                        {membership.tenant.name}
+                      </.link>
+                    </h4>
+                    <div class="flex items-center gap-2 mt-1">
+                      <.reactive_badge color="blue" variant="small">
+                        {String.capitalize(to_string(membership.role))}
+                      </.reactive_badge>
+                      <.reactive_badge
+                        color={if membership.disabled, do: "red", else: "green"}
+                        variant="small"
+                      >
+                        {if membership.disabled, do: "Disabled", else: "Active"}
+                      </.reactive_badge>
+                    </div>
+                  </div>
+
+                  <button
                     phx-click="toggle_membership_disabled"
                     phx-value-membership_id={membership.id}
-                    title={
-                      if membership.disabled, do: "Enable membership", else: "Disable membership"
-                    }
+                    class={[
+                      "ml-4 px-3 py-1.5 text-xs font-medium rounded-md flex items-center gap-1.5",
+                      if(membership.disabled,
+                        do:
+                          "text-green-700 bg-green-50 border border-green-300 hover:bg-green-100 dark:bg-green-900/20 dark:text-green-300 dark:border-green-700",
+                        else:
+                          "text-orange-700 bg-orange-50 border border-orange-300 hover:bg-orange-100 dark:bg-orange-900/20 dark:text-orange-300 dark:border-orange-700"
+                      )
+                    ]}
                   >
                     <.icon
                       name={if membership.disabled, do: "hero-play", else: "hero-pause"}
                       class="w-3 h-3"
                     />
                     {if membership.disabled, do: "Enable", else: "Disable"}
-                  </.reactive_button>
+                  </button>
                 </div>
-              </div>
-            <% end %>
-          </div>
-        <% end %>
+              <% end %>
+            </div>
+          <% end %>
+        </div>
       </div>
     </div>
   </div>
