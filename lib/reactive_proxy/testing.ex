@@ -14,5 +14,7 @@ defmodule ReactiveProxy.Testing do
     resource ReactiveProxy.Testing.ScenarioExecution
     resource ReactiveProxy.Testing.Environment
     resource ReactiveProxy.Testing.Variable
+    resource ReactiveProxy.Testing.TestCompilationStatus
+    resource ReactiveProxy.Testing.CompiledTestModule
   end
 end

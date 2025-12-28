@@ -6,13 +6,15 @@ defmodule ReactiveProxyWeb.UserShowLive do
 
   use ReactiveProxyWeb, :live_view
   import ReactiveProxyWeb.NotificationHelpers
-  alias ReactiveProxyWeb.Settings.Shared.TimezoneHelpers
-  require Logger
-  alias ReactiveProxy.Accounts.User
-  alias ReactiveProxy.Accounts.User.Senders.SendNewUserConfirmationEmail
+
   alias AshAuthentication.AddOn.Confirmation
   alias AshAuthentication.Info, as: AuthInfo
+  alias ReactiveProxy.Accounts.User
+  alias ReactiveProxy.Accounts.User.Senders.SendNewUserConfirmationEmail
+  alias ReactiveProxyWeb.Settings.Shared.TimezoneHelpers
+
   require Ash.Query
+  require Logger
 
   on_mount {ReactiveProxyWeb.LiveUserAuth, :live_user_required}
 

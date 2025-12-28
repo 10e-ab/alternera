@@ -1,0 +1,578 @@
+defmodule ReactiveProxy.Testing.TestsRuntime do
+  @moduledoc """
+  Manages runtime loading and hot-code reloading of compiled test modules.
+
+  This module handles:
+  - Loading compiled BEAM bytecode into the runtime
+  - Hot-code reloading for zero-downtime updates
+  - Version management and fallback to interpreted tests
+  - Multi-tenant module isolation
+  - Separate tracking of mock and spy modules
+  - Checking compiled_enabled toggle before using compiled modules
+
+  ## Module Lifecycle
+
+  1. Check if compiled tests are enabled for tenant
+  2. Load bytecode using `:code.load_binary/3`
+  3. Optionally purge old versions with `:code.purge/1`
+  4. Track loaded modules for cleanup
+  5. Handle graceful fallback to interpreted execution
+
+  ## Threading and Safety
+
+  The runtime operations are designed to be thread-safe and support
+  concurrent access from multiple proxy worker processes.
+  """
+
+  use GenServer
+  require Logger
+
+  alias ReactiveProxy.Testing.TestsCompiler
+  alias ReactiveProxy.Testing.TestsStorage
+
+  # Client API
+
+  @doc """
+  Starts the runtime manager.
+  """
+  def start_link(opts \\ []) do
+    GenServer.start_link(__MODULE__, opts, name: __MODULE__)
+  end
+
+  @doc """
+  Loads a compiled module for a tenant version and test type.
+
+  ## Options
+  - `:force` - Force loading even if module already loaded (default: false)
+
+  ## Returns
+  - `:ok` - Module loaded successfully
+  - `{:error, reason}` - Loading failed
+  """
+  @spec load_module(binary(), atom(), integer(), keyword()) :: :ok | {:error, term()}
+  def load_module(tenant_id, test_type, version, opts \\ []) do
+    GenServer.call(__MODULE__, {:load_module, tenant_id, test_type, version, opts}, 30_000)
+  end
+
+  @doc """
+  Unloads compiled modules for a tenant (all types).
+
+  This purges the modules from memory.
+  """
+  @spec unload_module(binary()) :: :ok
+  def unload_module(tenant_id) do
+    GenServer.call(__MODULE__, {:unload_module, tenant_id})
+  end
+
+  @doc """
+  Unloads a specific compiled module for a tenant and test type.
+  """
+  @spec unload_module(binary(), atom()) :: :ok
+  def unload_module(tenant_id, test_type) do
+    GenServer.call(__MODULE__, {:unload_module, tenant_id, test_type})
+  end
+
+  @doc """
+  Gets the current active module for a tenant and test type.
+
+  Returns the module name if loaded, or nil if using interpreted tests.
+  """
+  @spec get_active_module(binary(), atom()) :: atom() | nil
+  def get_active_module(tenant_id, test_type) do
+    GenServer.call(__MODULE__, {:get_active_module, tenant_id, test_type})
+  end
+
+  @doc """
+  Checks if a compiled module should be used for a tenant and test type.
+
+  Returns true if:
+  1. compiled_enabled is true for the tenant
+  2. An active version is set for the test type
+  3. The module is loaded
+
+  Returns false otherwise (use interpreted tests).
+  """
+  @spec should_use_compiled?(binary(), atom()) :: boolean()
+  def should_use_compiled?(tenant_id, test_type) do
+    case TestsStorage.compiled_enabled?(tenant_id) do
+      {:ok, true} ->
+        case TestsStorage.get_active_version_by_type(tenant_id, test_type) do
+          {:ok, version} when not is_nil(version) ->
+            get_active_module(tenant_id, test_type) != nil
+
+          _ ->
+            false
+        end
+
+      _ ->
+        false
+    end
+  end
+
+  @doc """
+  Executes a compiled mock match for a tenant.
+
+  Falls back to interpreted execution if no compiled module is available
+  or if compiled tests are disabled.
+
+  ## Parameters
+  - `tenant_id` - Tenant UUID
+  - `request` - Request map with method, path, host, headers, etc.
+
+  ## Returns
+  - `{:ok, test, match_info}` - Mock matched
+  - `{:error, :no_match}` - No mock matched
+  - `{:fallback, :interpreted}` - Should use interpreted matching
+  """
+  @spec execute_mock_match(binary(), map()) ::
+          {:ok, map(), map()} | {:error, :no_match} | {:fallback, :interpreted}
+  def execute_mock_match(tenant_id, request) do
+    case TestsStorage.compiled_enabled?(tenant_id) do
+      {:ok, true} ->
+        case get_active_module(tenant_id, :mock) do
+          nil ->
+            {:fallback, :interpreted}
+
+          module_name ->
+            execute_compiled_match(tenant_id, module_name, :mock, request)
+        end
+
+      _ ->
+        {:fallback, :interpreted}
+    end
+  end
+
+  @doc """
+  Executes a compiled spy match for a tenant.
+
+  ## Returns
+  - `{:ok, test, match_info}` - Spy matched
+  - `{:error, :no_match}` - No spy matched
+  - `{:fallback, :interpreted}` - Should use interpreted matching
+  """
+  @spec execute_spy_match(binary(), map()) ::
+          {:ok, map(), map()} | {:error, :no_match} | {:fallback, :interpreted}
+  def execute_spy_match(tenant_id, request) do
+    case TestsStorage.compiled_enabled?(tenant_id) do
+      {:ok, true} ->
+        case get_active_module(tenant_id, :spy) do
+          nil ->
+            {:fallback, :interpreted}
+
+          module_name ->
+            execute_compiled_match(tenant_id, module_name, :spy, request)
+        end
+
+      _ ->
+        {:fallback, :interpreted}
+    end
+  end
+
+  @doc """
+  Executes compiled test matching for both mocks and spies.
+
+  Tries mocks first, then spies. Falls back to interpreted if neither has compiled modules.
+
+  ## Returns
+  - `{:ok, test, match_info}` - Test matched
+  - `{:error, :no_match}` - No test matched
+  - `{:fallback, :interpreted}` - Should use interpreted matching
+  """
+  @spec execute_match(binary(), map()) ::
+          {:ok, map(), map()} | {:error, :no_match} | {:fallback, :interpreted}
+  def execute_match(tenant_id, request) do
+    case execute_mock_match(tenant_id, request) do
+      {:ok, mock_data, match_info} ->
+        {:ok, mock_data, Map.put(match_info, :test_type, :mock)}
+
+      {:error, :no_match} ->
+        # No mock matched, try spies
+        case execute_spy_match(tenant_id, request) do
+          {:ok, spy_data, match_info} ->
+            {:ok, spy_data, Map.put(match_info, :test_type, :spy)}
+
+          other ->
+            other
+        end
+
+      {:fallback, :interpreted} ->
+        # Try spies in case they have compiled versions
+        case execute_spy_match(tenant_id, request) do
+          {:ok, spy_data, match_info} ->
+            {:ok, spy_data, Map.put(match_info, :test_type, :spy)}
+
+          _ ->
+            {:fallback, :interpreted}
+        end
+    end
+  end
+
+  @doc """
+  Updates the enabled state for a test in the runtime ETS table.
+
+  This allows toggling tests without recompilation.
+  """
+  @spec set_test_enabled(binary(), binary(), boolean()) :: :ok
+  def set_test_enabled(tenant_id, test_id, enabled) do
+    GenServer.call(__MODULE__, {:set_test_enabled, tenant_id, test_id, enabled})
+  end
+
+  @doc """
+  Checks if a test is enabled in the runtime ETS table.
+
+  Returns the enabled state, or the default if not found.
+  """
+  @spec test_enabled?(binary(), binary(), boolean()) :: boolean()
+  def test_enabled?(tenant_id, test_id, default \\ true) do
+    case :ets.lookup(:tests_enabled_state, {tenant_id, test_id}) do
+      [{_, enabled}] -> enabled
+      [] -> default
+    end
+  end
+
+  @doc """
+  Syncs enabled state for all tests of a tenant from the database to ETS.
+  """
+  @spec sync_enabled_state(binary()) :: :ok
+  def sync_enabled_state(tenant_id) do
+    GenServer.call(__MODULE__, {:sync_enabled_state, tenant_id})
+  end
+
+  # GenServer Implementation
+
+  @impl GenServer
+  def init(_opts) do
+    # Create ETS table for tracking enabled state
+    # Format: {{tenant_id, test_id}, enabled}
+    :ets.new(:tests_enabled_state, [:named_table, :public, :set, read_concurrency: true])
+
+    # Track loaded modules: %{tenant_id => %{mock: %{version => module}, spy: %{version => module}}}
+    state = %{
+      loaded_modules: %{},
+      active_modules: %{}
+    }
+
+    Logger.info("Test runtime manager started with ETS enabled state tracking")
+    {:ok, state}
+  end
+
+  @impl GenServer
+  def handle_call({:load_module, tenant_id, test_type, version, opts}, _from, state) do
+    force = Keyword.get(opts, :force, false)
+    module_name = TestsCompiler.module_name_for_tenant(tenant_id, version, test_type)
+
+    case do_load_module(tenant_id, test_type, version, module_name, force, state) do
+      {:ok, new_state} ->
+        {:reply, :ok, new_state}
+
+      {:error, _reason} = error ->
+        {:reply, error, state}
+    end
+  end
+
+  @impl GenServer
+  def handle_call({:unload_module, tenant_id}, _from, state) do
+    # Unload all types for tenant
+    tenant_active = Map.get(state.active_modules, tenant_id, %{})
+
+    Enum.each(tenant_active, fn {_type, module_name} ->
+      safely_purge_module(module_name)
+    end)
+
+    new_active_modules = Map.delete(state.active_modules, tenant_id)
+    new_loaded_modules = Map.delete(state.loaded_modules, tenant_id)
+
+    new_state = %{
+      state
+      | active_modules: new_active_modules,
+        loaded_modules: new_loaded_modules
+    }
+
+    {:reply, :ok, new_state}
+  end
+
+  @impl GenServer
+  def handle_call({:unload_module, tenant_id, test_type}, _from, state) do
+    # Unload specific type for tenant
+    tenant_active = Map.get(state.active_modules, tenant_id, %{})
+    tenant_loaded = Map.get(state.loaded_modules, tenant_id, %{})
+
+    case Map.get(tenant_active, test_type) do
+      nil -> :ok
+      module_name -> safely_purge_module(module_name)
+    end
+
+    new_tenant_active = Map.delete(tenant_active, test_type)
+    new_tenant_loaded = Map.delete(tenant_loaded, test_type)
+
+    new_active_modules =
+      if new_tenant_active == %{} do
+        Map.delete(state.active_modules, tenant_id)
+      else
+        Map.put(state.active_modules, tenant_id, new_tenant_active)
+      end
+
+    new_loaded_modules =
+      if new_tenant_loaded == %{} do
+        Map.delete(state.loaded_modules, tenant_id)
+      else
+        Map.put(state.loaded_modules, tenant_id, new_tenant_loaded)
+      end
+
+    new_state = %{
+      state
+      | active_modules: new_active_modules,
+        loaded_modules: new_loaded_modules
+    }
+
+    {:reply, :ok, new_state}
+  end
+
+  @impl GenServer
+  def handle_call({:get_active_module, tenant_id, test_type}, _from, state) do
+    tenant_active = Map.get(state.active_modules, tenant_id, %{})
+    module_name = Map.get(tenant_active, test_type)
+    {:reply, module_name, state}
+  end
+
+  @impl GenServer
+  def handle_call({:set_test_enabled, tenant_id, test_id, enabled}, _from, state) do
+    :ets.insert(:tests_enabled_state, {{tenant_id, test_id}, enabled})
+    {:reply, :ok, state}
+  end
+
+  @impl GenServer
+  def handle_call({:sync_enabled_state, tenant_id}, _from, state) do
+    do_sync_enabled_state(tenant_id)
+    {:reply, :ok, state}
+  end
+
+  # Private helper functions
+
+  defp do_sync_enabled_state(tenant_id) do
+    alias ReactiveProxy.Testing.Test
+
+    # Get all tests for tenant and update ETS
+    try do
+      tests =
+        Test
+        |> Ash.Query.for_read(:list_by_priority, %{}, actor: :system, authorize?: false)
+        |> Ash.read!(tenant: tenant_id)
+
+      Enum.each(tests, fn test ->
+        :ets.insert(:tests_enabled_state, {{tenant_id, test.id}, test.enabled})
+      end)
+
+      Logger.debug("Synced enabled state for #{length(tests)} tests for tenant #{tenant_id}")
+    rescue
+      error ->
+        Logger.error("Failed to sync enabled state for tenant #{tenant_id}: #{inspect(error)}")
+    end
+  end
+
+  defp do_load_module(tenant_id, test_type, version, module_name, force, state) do
+    # Check if module is already loaded
+    tenant_loaded = Map.get(state.loaded_modules, tenant_id, %{})
+    type_loaded = Map.get(tenant_loaded, test_type, %{})
+
+    if Map.has_key?(type_loaded, version) and not force do
+      Logger.debug("#{test_type} module #{module_name} already loaded for tenant #{tenant_id}")
+
+      {:ok, state}
+    else
+      case TestsStorage.get_bytecode_by_type(tenant_id, version, test_type) do
+        {:ok, bytecode} ->
+          case load_module_safe(module_name, bytecode) do
+            :ok ->
+              # Update state
+              new_type_loaded = Map.put(type_loaded, version, module_name)
+              new_tenant_loaded = Map.put(tenant_loaded, test_type, new_type_loaded)
+              new_loaded_modules = Map.put(state.loaded_modules, tenant_id, new_tenant_loaded)
+
+              tenant_active = Map.get(state.active_modules, tenant_id, %{})
+              new_tenant_active = Map.put(tenant_active, test_type, module_name)
+              new_active_modules = Map.put(state.active_modules, tenant_id, new_tenant_active)
+
+              new_state = %{
+                state
+                | loaded_modules: new_loaded_modules,
+                  active_modules: new_active_modules
+              }
+
+              Logger.info(
+                "Successfully loaded #{test_type} module #{module_name} for tenant #{tenant_id} version #{version}"
+              )
+
+              {:ok, new_state}
+
+            {:error, reason} ->
+              Logger.error(
+                "Failed to load #{test_type} module #{module_name} for tenant #{tenant_id}: #{inspect(reason)}"
+              )
+
+              {:error, reason}
+          end
+
+        {:error, reason} ->
+          Logger.error(
+            "Failed to get #{test_type} bytecode for tenant #{tenant_id} version #{version}: #{inspect(reason)}"
+          )
+
+          {:error, reason}
+      end
+    end
+  end
+
+  defp load_module_safe(module_name, bytecode) do
+    case :code.load_binary(module_name, ~c"#{module_name}.beam", bytecode) do
+      {:module, ^module_name} ->
+        :ok
+
+      {:error, reason} ->
+        {:error, reason}
+    end
+  rescue
+    error ->
+      {:error, error}
+  catch
+    :exit, reason ->
+      {:error, {:exit, reason}}
+
+    kind, reason ->
+      {:error, {kind, reason}}
+  end
+
+  defp safely_purge_module(module_name) do
+    :code.purge(module_name)
+    :code.delete(module_name)
+    :ok
+  rescue
+    _ -> :ok
+  catch
+    _, _ -> :ok
+  end
+
+  defp execute_compiled_match(tenant_id, module_name, test_type, request) do
+    {method, path, host, headers, query_params, body, scheme} =
+      extract_request_components(request)
+
+    function_name = if test_type == :mock, do: :match_mock, else: :match_spy
+
+    module_name
+    |> apply(function_name, [method, path, host, headers, query_params, body, scheme])
+    |> handle_match_result(tenant_id, test_type)
+  rescue
+    error ->
+      log_match_error(:rescue, test_type, tenant_id, error)
+      {:fallback, :interpreted}
+  catch
+    :exit, reason ->
+      log_match_error(:exit, test_type, tenant_id, reason)
+      {:fallback, :interpreted}
+
+    kind, reason ->
+      log_match_error(kind, test_type, tenant_id, reason)
+      {:fallback, :interpreted}
+  end
+
+  defp extract_request_components(request) do
+    method = String.upcase(to_string(request[:method] || "GET"))
+    path = request[:path] || "/"
+    host = request[:host] || ""
+    headers = normalize_header_keys(request[:headers] || %{})
+    query_params = request[:query_params] || %{}
+    body = request[:body] || request[:request_body]
+    scheme = to_string(request[:scheme] || "https")
+    {method, path, host, headers, query_params, body, scheme}
+  end
+
+  defp handle_match_result({:match, data, match_info}, tenant_id, test_type) when is_map(data) do
+    test_id = data[:id]
+    compile_time_enabled = Map.get(data, :enabled, true)
+    runtime_enabled = test_enabled?(tenant_id, test_id, compile_time_enabled)
+
+    if runtime_enabled do
+      {:ok, data, Map.put(match_info, :test_type, test_type)}
+    else
+      Logger.debug("Compiled #{test_type} matched test #{test_id} but it is disabled")
+      {:error, :no_match}
+    end
+  end
+
+  defp handle_match_result(nil, _tenant_id, _test_type), do: {:error, :no_match}
+
+  defp log_match_error(:rescue, test_type, tenant_id, error) do
+    Logger.error(
+      "Error executing compiled #{test_type} tests for tenant #{tenant_id}: #{inspect(error)}"
+    )
+  end
+
+  defp log_match_error(:exit, test_type, tenant_id, reason) do
+    Logger.error(
+      "Exit during compiled #{test_type} test execution for tenant #{tenant_id}: #{inspect(reason)}"
+    )
+  end
+
+  defp log_match_error(kind, test_type, tenant_id, reason) do
+    Logger.error(
+      "Unexpected error (#{kind}) during compiled #{test_type} test execution for tenant #{tenant_id}: #{inspect(reason)}"
+    )
+  end
+
+  @doc """
+  Loads the active compiled modules for a tenant on startup or reconnection.
+
+  This should be called during application startup to restore compiled modules.
+  """
+  @spec load_active_modules_for_tenant(binary()) :: :ok | {:error, term()}
+  def load_active_modules_for_tenant(tenant_id) do
+    case TestsStorage.compiled_enabled?(tenant_id) do
+      {:ok, true} ->
+        # Sync enabled state from DB to ETS first
+        sync_enabled_state(tenant_id)
+
+        # Load both mock and spy modules if they have active versions
+        load_type_for_tenant(tenant_id, :mock)
+        load_type_for_tenant(tenant_id, :spy)
+        :ok
+
+      _ ->
+        Logger.debug("Compiled tests disabled for tenant #{tenant_id}")
+        :ok
+    end
+  end
+
+  defp load_type_for_tenant(tenant_id, test_type) do
+    case TestsStorage.get_active_version_by_type(tenant_id, test_type) do
+      {:ok, nil} ->
+        Logger.debug("No active #{test_type} version for tenant #{tenant_id}")
+        :ok
+
+      {:ok, version} ->
+        case load_module(tenant_id, test_type, version) do
+          :ok ->
+            :ok
+
+          {:error, reason} ->
+            Logger.warning("Failed to load #{test_type} module: #{inspect(reason)}")
+        end
+
+      {:error, reason} ->
+        Logger.error(
+          "Failed to get active #{test_type} version for tenant #{tenant_id}: #{inspect(reason)}"
+        )
+    end
+  end
+
+  # Normalizes header keys to lowercase for consistent matching.
+  # This allows the compiler to generate case-insensitive header conditions.
+  defp normalize_header_keys(headers) when is_map(headers) do
+    Map.new(headers, fn {key, value} -> {String.downcase(to_string(key)), value} end)
+  end
+
+  defp normalize_header_keys(headers) when is_list(headers) do
+    Map.new(headers, fn {key, value} -> {String.downcase(to_string(key)), value} end)
+  end
+
+  defp normalize_header_keys(_), do: %{}
+end

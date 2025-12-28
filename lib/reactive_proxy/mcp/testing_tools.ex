@@ -11,6 +11,9 @@ defmodule ReactiveProxy.Mcp.TestingTools do
   alias ReactiveProxy.Testing.ScenarioExecutor
   alias ReactiveProxy.Testing.Test
   alias ReactiveProxy.Testing.TestExecution
+  alias TestsCompiler
+  alias TestsRuntime
+  alias TestsStorage
   require Ash.Query
   require Logger
 
@@ -1069,9 +1072,296 @@ defmodule ReactiveProxy.Mcp.TestingTools do
         end
       end
     end
+
+    # Test Compilation MCP Tools
+
+    action :compile_tests, :map do
+      description """
+      Compile tests for the current tenant into optimized BEAM bytecode.
+
+      This creates a new compiled version of all enabled tests. The compiled
+      tests use pattern matching for faster request matching.
+
+      Returns the compilation status and version number.
+      """
+
+      run fn _input, context ->
+        try do
+          tenant = Map.get(context, :actor)
+          tenant_id = if tenant, do: tenant.id, else: nil
+
+          unless tenant_id do
+            throw({:error, "Tenant context required for compiling tests"})
+          end
+
+          # Get all enabled tests for the tenant
+          tests =
+            Test
+            |> Ash.Query.for_read(:list_enabled, %{}, actor: :system, authorize?: false)
+            |> Ash.read!(tenant: tenant_id)
+            |> Enum.map(&test_to_map/1)
+
+          if tests == [] do
+            {:error, "No enabled tests to compile"}
+          else
+            case TestsCompiler.compile_and_store(tenant_id, tests) do
+              {:ok, result} ->
+                # Load the compiled module
+                version = result.metadata.version
+                TestsRuntime.load_module(tenant_id, version)
+
+                {:ok,
+                 %{
+                   success: true,
+                   version: version,
+                   tests_count: result.metadata.tests_count,
+                   compilation_time_ms: result.metadata.compilation_time_ms,
+                   module_name: to_string(result.module_name)
+                 }}
+
+              {:error, error} ->
+                Logger.error("Failed to compile tests: #{inspect(error)}")
+                {:error, "Failed to compile tests: #{inspect(error)}"}
+            end
+          end
+        rescue
+          error ->
+            Logger.error("Error in compile_tests: #{Exception.message(error)}")
+            {:error, "Error processing request: #{Exception.message(error)}"}
+        catch
+          {:error, msg} -> {:error, msg}
+        end
+      end
+    end
+
+    action :get_compilation_status, :map do
+      description """
+      Get the current test compilation status for the tenant.
+
+      Returns information about:
+      - Current compilation status (idle, compiling, compiled, failed)
+      - Whether compiled tests are enabled
+      - Active version (if any)
+      - Available versions
+      - Last compilation time and error (if any)
+      """
+
+      run fn _input, context ->
+        try do
+          tenant = Map.get(context, :actor)
+          tenant_id = if tenant, do: tenant.id, else: nil
+
+          unless tenant_id do
+            throw({:error, "Tenant context required"})
+          end
+
+          case TestsStorage.get_compilation_status(tenant_id) do
+            {:ok, status} ->
+              {:ok, format_compilation_status(status)}
+
+            {:error, :not_found} ->
+              {:ok,
+               %{
+                 status: "idle",
+                 compiled_enabled: true,
+                 active_version: nil,
+                 available_versions: [],
+                 compiled_at: nil,
+                 compilation_time_ms: nil,
+                 error_message: nil
+               }}
+
+            {:error, error} ->
+              Logger.error("Failed to get compilation status: #{inspect(error)}")
+              {:error, "Failed to get compilation status: #{inspect(error)}"}
+          end
+        rescue
+          error ->
+            Logger.error("Error in get_compilation_status: #{Exception.message(error)}")
+            {:error, "Error processing request: #{Exception.message(error)}"}
+        catch
+          {:error, msg} -> {:error, msg}
+        end
+      end
+    end
+
+    action :set_compiled_enabled, :map do
+      description """
+      Enable or disable compiled test execution.
+
+      When disabled, the system uses interpreted matching regardless of
+      whether compiled tests are available. This allows quick toggling
+      without losing the compiled version.
+      """
+
+      argument :enabled, :boolean do
+        description "Whether to enable compiled test execution"
+        allow_nil? false
+      end
+
+      run fn input, context ->
+        try do
+          tenant = Map.get(context, :actor)
+          tenant_id = if tenant, do: tenant.id, else: nil
+
+          unless tenant_id do
+            throw({:error, "Tenant context required"})
+          end
+
+          case TestsStorage.set_compiled_enabled(
+                 tenant_id,
+                 input.arguments[:enabled]
+               ) do
+            {:ok, status} ->
+              {:ok,
+               %{
+                 success: true,
+                 compiled_enabled: status.compiled_enabled,
+                 active_version: status.active_version
+               }}
+
+            {:error, error} ->
+              Logger.error("Failed to set compiled_enabled: #{inspect(error)}")
+              {:error, "Failed to update setting: #{inspect(error)}"}
+          end
+        rescue
+          error ->
+            Logger.error("Error in set_compiled_enabled: #{Exception.message(error)}")
+            {:error, "Error processing request: #{Exception.message(error)}"}
+        catch
+          {:error, msg} -> {:error, msg}
+        end
+      end
+    end
+
+    action :set_active_version, :map do
+      description """
+      Set the active compiled test version.
+
+      Pass a version number to activate that compiled version, or null/nil
+      to disable compiled tests and use interpreted matching.
+      """
+
+      argument :version, :integer do
+        description "Version number to activate, or null to disable"
+      end
+
+      run fn input, context ->
+        try do
+          tenant = Map.get(context, :actor)
+          tenant_id = if tenant, do: tenant.id, else: nil
+
+          unless tenant_id do
+            throw({:error, "Tenant context required"})
+          end
+
+          version = input.arguments[:version]
+
+          # If setting a version, load the module first
+          if version do
+            case TestsRuntime.load_module(tenant_id, version) do
+              :ok ->
+                :ok
+
+              {:error, error} ->
+                throw({:error, "Failed to load version #{version}: #{inspect(error)}"})
+            end
+          end
+
+          case TestsStorage.set_active_version(tenant_id, version) do
+            {:ok, status} ->
+              {:ok,
+               %{
+                 success: true,
+                 active_version: status.active_version,
+                 compiled_enabled: status.compiled_enabled
+               }}
+
+            {:error, :not_found} ->
+              {:error, "No compilation status found. Compile tests first."}
+
+            {:error, error} ->
+              Logger.error("Failed to set active version: #{inspect(error)}")
+              {:error, "Failed to set active version: #{inspect(error)}"}
+          end
+        rescue
+          error ->
+            Logger.error("Error in set_active_version: #{Exception.message(error)}")
+            {:error, "Error processing request: #{Exception.message(error)}"}
+        catch
+          {:error, msg} -> {:error, msg}
+        end
+      end
+    end
+
+    action :list_compiled_versions, :map do
+      description """
+      List all available compiled test versions for the tenant.
+
+      Returns version numbers with their compilation metadata.
+      """
+
+      run fn _input, context ->
+        try do
+          tenant = Map.get(context, :actor)
+          tenant_id = if tenant, do: tenant.id, else: nil
+
+          unless tenant_id do
+            throw({:error, "Tenant context required"})
+          end
+
+          case TestsStorage.list_versions(tenant_id) do
+            {:ok, versions} ->
+              {:ok,
+               %{
+                 versions: versions,
+                 count: length(versions)
+               }}
+
+            {:error, error} ->
+              Logger.error("Failed to list versions: #{inspect(error)}")
+              {:error, "Failed to list versions: #{inspect(error)}"}
+          end
+        rescue
+          error ->
+            Logger.error("Error in list_compiled_versions: #{Exception.message(error)}")
+            {:error, "Error processing request: #{Exception.message(error)}"}
+        catch
+          {:error, msg} -> {:error, msg}
+        end
+      end
+    end
   end
 
   # Private helper functions
+
+  # Convert Test struct to map for compiler
+  defp test_to_map(test) do
+    %{
+      "id" => test.id,
+      "name" => test.name,
+      "type" => to_string(test.type),
+      "enabled" => test.enabled,
+      "priority" => test.priority,
+      "conditions" => test.conditions || %{},
+      "assertions" => test.assertions || %{},
+      "updated_at" => test.updated_at
+    }
+  end
+
+  defp format_compilation_status(status) do
+    %{
+      status: status.status,
+      compiled_enabled: status.compiled_enabled,
+      active_version: status.active_version,
+      available_versions: status.available_versions || [],
+      module_version: status.module_version,
+      compiled_at: status.compiled_at,
+      compilation_time_ms: status.compilation_time_ms,
+      tests_hash: status.tests_hash,
+      error_message: status.error_message
+    }
+  end
 
   defp build_tests_query(arguments) do
     import Ash.Query

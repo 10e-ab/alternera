@@ -531,14 +531,11 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
         end)
 
       # Store the task reference so we can handle its completion
+      # Button shows progress indicator, no notification needed
       socket = assign(socket, :compilation_task, task)
-
-      # Send immediate feedback
-      socket = put_flash(socket, :info, "Compilation started with selected options...")
       {:noreply, socket}
     else
-      socket = put_flash(socket, :error, "You don't have permission to compile rules")
-      {:noreply, socket}
+      {:noreply, notify_error(socket, "You don't have permission to compile rules")}
     end
   end
 
@@ -754,12 +751,10 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
       # Handle the compilation result
       case result do
         :ok ->
+          # Success - just refresh status, button progress already indicates completion
           socket =
             socket
-            |> put_flash(:info, "✅ Rules compiled successfully!")
-            # Refresh status and available versions
             |> load_compilation_status()
-            # Refresh rules in case hash needs updating
             |> load_rules()
 
           {:noreply, socket}
@@ -771,8 +766,8 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
               _ -> "Compilation failed: #{inspect(reason)}"
             end
 
-          socket = put_flash(socket, :error, error_message)
-          {:noreply, socket}
+          Logger.error(error_message)
+          {:noreply, notify_error(socket, error_message)}
       end
     else
       # Not our task, ignore
@@ -784,11 +779,13 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
   def handle_info({:DOWN, ref, :process, _pid, _reason}, socket) do
     # Handle task crash
     if socket.assigns[:compilation_task] && socket.assigns.compilation_task.ref == ref do
+      Logger.error("Compilation process crashed")
+
       socket =
         socket
         |> assign(:compilation_task, nil)
         |> assign(:compiling, false)
-        |> put_flash(:error, "Compilation process crashed")
+        |> notify_error("Compilation process crashed")
 
       {:noreply, socket}
     else

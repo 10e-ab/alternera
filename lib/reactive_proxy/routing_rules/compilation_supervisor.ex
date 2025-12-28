@@ -283,7 +283,7 @@ defmodule ReactiveProxy.RoutingRules.CompilationSupervisor do
 
       # Broadcast compilation success
       Phoenix.PubSub.broadcast(
-        PubSub,
+        ReactiveProxy.PubSub,
         "routing_rules:#{tenant_id}",
         {:compilation_completed, %{tenant_id: tenant_id, version: version, status: :success}}
       )
@@ -296,7 +296,7 @@ defmodule ReactiveProxy.RoutingRules.CompilationSupervisor do
 
         # Broadcast compilation failure
         Phoenix.PubSub.broadcast(
-          PubSub,
+          ReactiveProxy.PubSub,
           "routing_rules:#{tenant_id}",
           {:compilation_completed, %{tenant_id: tenant_id, status: :failed, error: reason}}
         )

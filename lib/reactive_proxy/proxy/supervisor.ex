@@ -18,12 +18,13 @@ defmodule ReactiveProxy.Proxy.Supervisor do
   7. RoutingRuleEngine - processes routing rule transformations
   8. Runtime - manages compiled routing rules
   9. CompilationSupervisor - compiles routing rules
-  10. WebSocketRecorder - records WebSocket sessions
-  11. WebSocketSessionCleanupWorker - cleans up stale sessions
-  12. TempFileCleanup - removes orphaned temp files
-  13. RateLimitManager - manages rate limiting counters and mode state
-  14. SettingsCache - caches tenant settings
-  15. HttpProxyServer - LAST (depends on all of the above)
+  10. TestsRuntime - manages compiled tests/mocks
+  11. WebSocketRecorder - records WebSocket sessions
+  12. WebSocketSessionCleanupWorker - cleans up stale sessions
+  13. TempFileCleanup - removes orphaned temp files
+  14. RateLimitManager - manages rate limiting counters and mode state
+  15. SettingsCache - caches tenant settings
+  16. HttpProxyServer - LAST (depends on all of the above)
 
   If any child from 1-13 crashes and restarts, children 14+ (including the proxy server)
   will also restart, ensuring they never operate with stale or missing dependencies.
@@ -58,6 +59,8 @@ defmodule ReactiveProxy.Proxy.Supervisor do
         ReactiveProxy.RoutingRules.Runtime,
         # Compilation supervisor for managing rule compilation
         ReactiveProxy.RoutingRules.CompilationSupervisor,
+        # Compiled tests runtime manager for hot-code reloading of mocks/spies
+        ReactiveProxy.Testing.TestsRuntime,
         # WebSocket recorder for tracking WebSocket sessions and messages
         ReactiveProxy.Proxy.WebSocketRecorder,
         # WebSocket session cleanup worker for periodic stale session removal

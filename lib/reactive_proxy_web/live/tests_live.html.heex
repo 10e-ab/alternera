@@ -5,12 +5,149 @@
   current_uri={@current_uri}
   navbar_memory={@memory_usage}
 >
+  <%!-- Download handler hook --%>
+  <div phx-hook="Download" id="tests-download-handler" style="display: none;"></div>
+
   <%!-- Header Section --%>
-  <div class="mb-4">
-    <h1 class="text-2xl font-bold text-gray-900 dark:text-white">Test Management</h1>
-    <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">
-      Manage test mocks and assertions for API testing
-    </p>
+  <div class="mb-4 flex justify-between items-start">
+    <div>
+      <h1 class="text-2xl font-bold text-gray-900 dark:text-white">Test Management</h1>
+      <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">
+        Manage test mocks and assertions for API testing
+      </p>
+    </div>
+
+    <%!-- Compilation Controls - Only show for Mocks and Spies tabs --%>
+    <%= if @active_tab in ["mocks", "spies"] do %>
+      <div class="flex flex-wrap items-center gap-3 bg-gray-50 dark:bg-gray-800 rounded-lg px-4 py-3 border border-gray-200 dark:border-gray-700">
+        <%!-- Compile Button - changes based on active tab --%>
+        <button
+          phx-click={"compile_#{@active_tab}"}
+          disabled={@compiling}
+          class={[
+            "inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-md shadow-sm transition-colors",
+            if(@compiling,
+              do: "bg-gray-300 dark:bg-gray-600 text-gray-500 dark:text-gray-400 cursor-wait",
+              else: "bg-green-600 hover:bg-green-700 text-white"
+            )
+          ]}
+        >
+          <%= if @compiling do %>
+            <.icon name="hero-arrow-path" class="w-4 h-4 animate-spin" /> Compiling...
+          <% else %>
+            <.icon name="hero-cpu-chip" class="w-4 h-4" />
+            {if @active_tab == "mocks", do: "Compile Mocks", else: "Compile Spies"}
+          <% end %>
+        </button>
+
+        <%!-- Version Selector --%>
+        <form
+          phx-change="select_version"
+          id="version-selector-form"
+          class="flex items-center gap-2"
+        >
+          <select
+            name="version"
+            id="version-select"
+            disabled={@compiling}
+            class="block w-48 px-3 py-2 text-sm border border-gray-300 dark:border-gray-600 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500 dark:bg-gray-700 dark:text-white"
+          >
+            <option value="" selected={@selected_version == nil}>None (Interpreted)</option>
+            <%= for version <- @available_versions do %>
+              <option value={to_string(version)} selected={@selected_version == version}>
+                Version {version}{if @active_version == version, do: " ✓"}
+              </option>
+            <% end %>
+          </select>
+
+          <%!-- Activate Button (when selected differs from active) --%>
+          <%= if @selected_version != @active_version do %>
+            <button
+              type="button"
+              phx-click="set_active_version"
+              phx-value-version={if @selected_version, do: to_string(@selected_version), else: ""}
+              class="inline-flex items-center px-3 py-2 border border-green-300 dark:border-green-600 text-sm leading-4 font-medium rounded-md text-green-700 dark:text-green-300 bg-white dark:bg-gray-700 hover:bg-green-50 dark:hover:bg-green-900/20 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-green-500"
+              title={
+                if @selected_version,
+                  do: "Activate Version #{@selected_version}",
+                  else: "Switch to Interpreted Mode"
+              }
+            >
+              <.icon name="hero-check" class="h-4 w-4 mr-1" /> Activate
+            </button>
+          <% end %>
+
+          <%!-- Download Source Button --%>
+          <%= if @selected_version do %>
+            <button
+              type="button"
+              phx-click="download_source"
+              phx-value-version={@selected_version}
+              class="inline-flex items-center px-3 py-2 border border-gray-300 dark:border-gray-600 text-sm leading-4 font-medium rounded-md text-gray-700 dark:text-gray-300 bg-white dark:bg-gray-700 hover:bg-gray-50 dark:hover:bg-gray-600 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500"
+              title={"Download source code for Version #{@selected_version}"}
+            >
+              <.icon name="hero-arrow-down-tray" class="h-4 w-4 mr-1" /> Source
+            </button>
+          <% end %>
+
+          <%!-- Delete Version Button --%>
+          <%= if @selected_version do %>
+            <button
+              type="button"
+              phx-click="delete_version"
+              phx-value-version={@selected_version}
+              data-confirm={"Are you sure you want to delete Version #{@selected_version}? This cannot be undone."}
+              class="inline-flex items-center p-2 border border-red-300 dark:border-red-600 text-sm leading-4 font-medium rounded-md text-red-700 dark:text-red-300 bg-white dark:bg-gray-700 hover:bg-red-50 dark:hover:bg-red-900/20 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-red-500"
+              title={"Delete Version #{@selected_version}"}
+            >
+              <.icon name="hero-trash" class="h-4 w-4" />
+            </button>
+          <% end %>
+        </form>
+
+        <%!-- Status Badges --%>
+        <div class="flex flex-wrap items-center gap-2">
+          <%= cond do %>
+            <% @compiling -> %>
+              <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200">
+                <svg
+                  class="animate-pulse -ml-0.5 mr-1 h-2 w-2"
+                  fill="currentColor"
+                  viewBox="0 0 8 8"
+                >
+                  <circle cx="4" cy="4" r="3" />
+                </svg>
+                Compiling
+              </span>
+            <% @selected_version && @selected_version == @active_version -> %>
+              <span
+                class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-700 dark:bg-green-900 dark:text-green-300"
+                title="This version is currently active"
+              >
+                <.icon name="hero-check-circle" class="h-3 w-3 mr-1" /> Active
+              </span>
+            <% @compilation_status && @compilation_status.status == "failed" -> %>
+              <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200">
+                <svg class="-ml-0.5 mr-1 h-2 w-2" fill="currentColor" viewBox="0 0 8 8">
+                  <circle cx="4" cy="4" r="3" />
+                </svg>
+                Last compile failed
+              </span>
+            <% true -> %>
+              <span class="text-xs text-gray-400">
+                {if @active_version, do: "v#{@active_version} active", else: "Not compiled"}
+              </span>
+          <% end %>
+        </div>
+
+        <%!-- Last Compiled Time --%>
+        <%= if @compilation_status && @compilation_status.compiled_at do %>
+          <div class="text-xs text-gray-500 dark:text-gray-400 whitespace-nowrap">
+            Last compiled: {format_relative_time(@compilation_status.compiled_at)}
+          </div>
+        <% end %>
+      </div>
+    <% end %>
   </div>
 
   <%!-- Tab Navigation --%>

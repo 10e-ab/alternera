@@ -2,9 +2,7 @@
 
 ## UI/Frontend
 - [ ] Show in the scenario view that the verify steps is async(We also need to change back to use async verify steps)
-- [ ] Does enable/disable test in scenarios work for compiled tests?
-- [ ] Manually test body transfers
-- [ ] The header and query param filters in the monitor page are not working
+- [ ] Manually test body transformers
 
 ### High Priority
 
@@ -14,6 +12,7 @@
 - [ ] Clean up test scripts
 - [ ] Clean up README 
 - [ ] Verify installation steps in README
+- [ ] Create a new system test suite for e2e tests
 
 ### Settings & Configuration
 
@@ -22,10 +21,9 @@
 
 
 ## Proxy/Backend
-- [x] Add cleanup interval setting for DataCleanupWorker per tenant
+- [ ] Http/2 support is still not fully working
 
 ### Performance & Scalability
-- [x] Investigate live view memory usage, it seems too high
 
 ### Features
 - [ ] Add support for Compiling Mocks and Tests, similar to what we have for Rules
@@ -63,6 +61,9 @@ Ideas and features that might be worth exploring but aren't committed yet:
 - [ ] Integration test "Different HTTP methods" fails - PUT/PATCH requests fail with "socket closed" after successful POST in rapid succession using Req's connection pooling. Individual requests work fine. Likely an edge case with Req's connection reuse behavior (10/11 tests passing - 91%)
 
 ## Completed Items
+- [x] Add cleanup interval setting for DataCleanupWorker per tenant
+- [x] Investigate live view memory usage, it seems too high - GC is lazy, when it runs memory usage drops significantly
+- [x] The header and query param filters in the monitor page are not working
 - [x] User invite flow now uses password reset tokens - invites work correctly and users can set their own password
 - [x] Resend invite link uses password reset flow with invite-specific email messaging
 - [x] Download all domain certificates bundle for a tenant

@@ -6,12 +6,18 @@ defmodule ReactiveProxy.Testing.TestMatcher do
 
   Supports variable substitution in condition values using `{{VARIABLE}}` syntax.
   Variables are loaded from the test's configured environment (if any) plus global variables.
+
+  ## Compiled Tests
+
+  When compiled tests are enabled for a tenant, this module first attempts to
+  match using the compiled BEAM module for faster pattern matching. If compiled
+  tests are disabled or the match fails, it falls back to interpreted matching.
   """
 
   require Logger
   alias ReactiveProxy.Proxy.HttpUtils
   alias ReactiveProxy.RegexCache
-  alias ReactiveProxy.Testing.VariableSubstitutor
+  alias ReactiveProxy.Testing.{TestsRuntime, VariableSubstitutor}
 
   # Header name for test identification (normalized to uppercase for comparison)
   @test_header "REACTIVE-PROXY-TEST-ID"
@@ -41,17 +47,71 @@ defmodule ReactiveProxy.Testing.TestMatcher do
 
   @doc """
   Finds matching tests for a request.
-  First checks for header-based match, then falls back to condition-based matching.
+
+  First tries compiled tests (if enabled), then falls back to interpreted matching.
+  For mock tests, compiled matches include inline response data for fast responses.
   Returns {:ok, test, match_info} or {:error, reason}
   """
   def find_matching_test(request, tenant_id) do
     Logger.debug("[TestMatcher] Finding matching test for request")
-    Logger.debug("[TestMatcher] Request details: #{inspect(request, limit: :infinity)}")
 
-    # ALWAYS use condition-based matching, ignore Mock-ID headers
-    # This matches the behavior of routing rules
-    Logger.debug("[TestMatcher] Using condition-based matching (Mock-ID headers ignored)")
-    find_test_by_conditions(request, tenant_id)
+    # Try compiled tests first if enabled
+    case TestsRuntime.execute_match(tenant_id, request) do
+      {:ok, test_data, match_info} when is_map(test_data) ->
+        # Check if we have inline response data (mock with status_code)
+        # If so, use it directly without database lookup
+        if has_inline_response_data?(test_data) do
+          Logger.debug(
+            "[TestMatcher] Using inline compiled mock response for test #{test_data.id}"
+          )
+
+          {:ok, test_data, Map.put(match_info, :inline_response, true)}
+        else
+          # Spy test or mock without inline data - fetch full record
+          Logger.debug("[TestMatcher] Compiled match found, fetching full test #{test_data.id}")
+          fetch_test_by_id(test_data.id, tenant_id, match_info)
+        end
+
+      {:error, :no_match} ->
+        # No compiled match, return error
+        Logger.debug("[TestMatcher] No compiled test match")
+        {:error, :no_match}
+
+      {:fallback, :interpreted} ->
+        # Compiled tests disabled or not available, use interpreted matching
+        Logger.debug("[TestMatcher] Using interpreted test matching")
+        find_test_by_conditions(request, tenant_id)
+    end
+  end
+
+  # Check if the compiled test data has inline response data
+  # Mock tests with status_code have inline response data
+  defp has_inline_response_data?(test_data) do
+    test_type = Map.get(test_data, :type)
+    has_status = Map.has_key?(test_data, :status_code)
+
+    test_type in ["mock", :mock] and has_status
+  end
+
+  # Fetch full test record by ID after compiled match (for spy tests)
+  defp fetch_test_by_id(test_id, tenant_id, match_info) do
+    require Ash.Query
+
+    case ReactiveProxy.Testing.Test
+         |> Ash.Query.for_read(:read, %{}, actor: :system, authorize?: false)
+         |> Ash.Query.filter(id: test_id)
+         |> Ash.read!(tenant: tenant_id) do
+      [test] ->
+        {:ok, test, match_info}
+
+      [] ->
+        Logger.warning("[TestMatcher] Compiled test #{test_id} not found in database")
+        {:error, :not_found}
+    end
+  rescue
+    error ->
+      Logger.error("[TestMatcher] Failed to fetch test #{test_id}: #{inspect(error)}")
+      {:error, :fetch_failed}
   end
 
   @doc """

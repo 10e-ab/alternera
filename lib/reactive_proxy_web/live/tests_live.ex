@@ -10,6 +10,7 @@ defmodule ReactiveProxyWeb.TestsLive do
   alias ReactiveProxy.Testing.ProbeExecutor
   alias ReactiveProxy.Testing.Test
   alias ReactiveProxy.Testing.TestExecution
+  alias ReactiveProxy.Testing.{TestsCompiler, TestsRuntime, TestsStorage}
   alias ReactiveProxyWeb.{JsonFormatter, XmlFormatter}
   alias ReactiveProxyWeb.Tests.ExecutionsTab
   alias ReactiveProxyWeb.Tests.ScenariosTab
@@ -83,7 +84,13 @@ defmodule ReactiveProxyWeb.TestsLive do
       |> assign(:tabs, @tabs)
       |> assign(:url_params, %{})
       |> assign(:current_uri, "/tests")
+      |> assign(:compilation_status, nil)
+      |> assign(:compiling, false)
+      |> assign(:available_versions, [])
+      |> assign(:active_version, nil)
+      |> assign(:selected_version, nil)
       |> stream(:tests, [], reset: true)
+      |> load_compilation_status()
 
     # Don't load tests here - handle_params will be called next and will load
     # tests for the correct tab based on URL params
@@ -136,6 +143,10 @@ defmodule ReactiveProxyWeb.TestsLive do
       |> assign(:active_filter_count, active_filter_count)
       |> assign(:filters_collapsed, filters_collapsed)
       |> assign(:scenarios_action, scenarios_action)
+      |> then(fn s ->
+        # Reload compilation status for the new tab (shows type-specific versions)
+        if active_tab in ["mocks", "spies"], do: load_compilation_status(s), else: s
+      end)
       |> then(fn socket ->
         # Only load tests for non-scenarios tabs
         if active_tab == "scenarios", do: socket, else: load_tests(socket)
@@ -393,6 +404,9 @@ defmodule ReactiveProxyWeb.TestsLive do
 
       case result do
         {:ok, updated_test} ->
+          # Update ETS for runtime toggle without recompile
+          TestsRuntime.set_test_enabled(tenant_id, test_id, updated_test.enabled)
+
           socket =
             socket
             |> notify_success("Test #{if(updated_test.enabled, do: "enabled", else: "disabled")}")
@@ -1055,6 +1069,144 @@ defmodule ReactiveProxyWeb.TestsLive do
     {:noreply, socket}
   end
 
+  # Test Compilation Event Handlers
+
+  def handle_event("compile_mocks", _params, socket) do
+    tenant_id = socket.assigns.tenant_id
+
+    # Mark as compiling (button shows progress indicator)
+    socket = assign(socket, :compiling, true)
+
+    # Run compilation in a Task to avoid blocking the LiveView
+    liveview_pid = self()
+
+    Task.start(fn ->
+      result = do_compile_tests(tenant_id, :mock)
+      send(liveview_pid, {:compilation_complete, result})
+    end)
+
+    {:noreply, socket}
+  end
+
+  def handle_event("compile_spies", _params, socket) do
+    tenant_id = socket.assigns.tenant_id
+
+    # Mark as compiling (button shows progress indicator)
+    socket = assign(socket, :compiling, true)
+
+    # Run compilation in a Task to avoid blocking the LiveView
+    liveview_pid = self()
+
+    Task.start(fn ->
+      result = do_compile_tests(tenant_id, :spy)
+      send(liveview_pid, {:compilation_complete, result})
+    end)
+
+    {:noreply, socket}
+  end
+
+  def handle_event("toggle_compiled_enabled", _params, socket) do
+    tenant_id = socket.assigns.tenant_id
+    current_status = socket.assigns.compilation_status
+    current_enabled = (current_status && current_status.compiled_enabled) || false
+    new_enabled = !current_enabled
+
+    case TestsStorage.set_compiled_enabled(tenant_id, new_enabled) do
+      {:ok, status} ->
+        socket =
+          socket
+          |> assign(:compilation_status, status)
+          |> notify_success(
+            if(new_enabled, do: "Compiled tests enabled", else: "Compiled tests disabled")
+          )
+
+        {:noreply, socket}
+
+      {:error, error} ->
+        Logger.error("Failed to toggle compiled_enabled: #{inspect(error)}")
+        {:noreply, notify_error(socket, "Failed to toggle compilation")}
+    end
+  end
+
+  def handle_event("select_version", %{"version" => version_str}, socket) do
+    # Just update UI state - doesn't activate the version
+    selected_version =
+      case version_str do
+        "" -> nil
+        nil -> nil
+        v when is_binary(v) and v != "" -> String.to_integer(v)
+      end
+
+    {:noreply, assign(socket, :selected_version, selected_version)}
+  end
+
+  def handle_event("set_active_version", %{"version" => version_str}, socket) do
+    tenant_id = socket.assigns.tenant_id
+    test_type = get_test_type_from_tab(socket.assigns.active_tab)
+    version = parse_version(version_str)
+
+    maybe_load_module(tenant_id, test_type, version)
+    handle_set_active_version_result(socket, tenant_id, test_type, version)
+  end
+
+  def handle_event("delete_version", %{"version" => version_str}, socket) do
+    tenant_id = socket.assigns.tenant_id
+    active_tab = socket.assigns.active_tab
+    test_type = get_test_type_from_tab(active_tab)
+    version = String.to_integer(version_str)
+
+    # If deleting the active version, switch to interpreted mode first
+    if socket.assigns.active_version == version do
+      TestsStorage.set_active_version_by_type(tenant_id, test_type, nil)
+    end
+
+    case TestsStorage.delete_version_by_type(tenant_id, version, test_type) do
+      :ok ->
+        socket =
+          socket
+          |> load_compilation_status()
+          |> notify_success("#{test_type} version #{version} deleted successfully")
+
+        {:noreply, socket}
+
+      {:error, reason} ->
+        Logger.error("Failed to delete #{test_type} version #{version}: #{inspect(reason)}")
+        {:noreply, notify_error(socket, "Failed to delete version #{version}")}
+    end
+  end
+
+  def handle_event("download_source", %{"version" => version_str}, socket) do
+    tenant_id = socket.assigns.tenant_id
+    active_tab = socket.assigns.active_tab
+    test_type = get_test_type_from_tab(active_tab)
+    version = String.to_integer(version_str)
+
+    case TestsStorage.get_module_by_type(tenant_id, version, test_type) do
+      {:ok, module_data} when not is_nil(module_data.source_code) ->
+        # Create filename with tenant, type, and version info
+        clean_tenant_id = String.slice(tenant_id, 0..7)
+        filename = "compiled_#{test_type}s_#{clean_tenant_id}_v#{version}.ex"
+
+        # Send the source code as a download (encode in base64)
+        socket =
+          socket
+          |> push_event("download", %{
+            filename: filename,
+            content: Base.encode64(module_data.source_code),
+            content_type: "text/x-elixir"
+          })
+          |> notify_info("Downloading #{test_type} source for version #{version}")
+
+        {:noreply, socket}
+
+      {:ok, _} ->
+        {:noreply, notify_error(socket, "Source code not available for version #{version}")}
+
+      {:error, _reason} ->
+        {:noreply, notify_error(socket, "Failed to retrieve source for version #{version}")}
+    end
+  end
+
   def handle_event("client_expanded_row", %{"id" => id}, socket) do
     # Handle expand from client-side (RowExpander hook)
     # Forward to appropriate component based on active tab
@@ -1129,6 +1281,44 @@ defmodule ReactiveProxyWeb.TestsLive do
 
     {:noreply, socket}
   end
+
+  # Helpers for set_active_version
+  defp parse_version(""), do: nil
+  defp parse_version("nil"), do: nil
+  defp parse_version(v), do: String.to_integer(v)
+
+  defp maybe_load_module(_tenant_id, _test_type, nil), do: :ok
+
+  defp maybe_load_module(tenant_id, test_type, version) do
+    case TestsRuntime.load_module(tenant_id, test_type, version) do
+      :ok ->
+        :ok
+
+      {:error, error} ->
+        Logger.error("Failed to load compiled #{test_type} module: #{inspect(error)}")
+    end
+  end
+
+  defp handle_set_active_version_result(socket, tenant_id, test_type, version) do
+    case TestsStorage.set_active_version_by_type(tenant_id, test_type, version) do
+      {:ok, _status} ->
+        message = version_set_message(test_type, version)
+        socket = socket |> load_compilation_status() |> notify_success(message)
+        {:noreply, socket}
+
+      {:error, :not_found} ->
+        {:noreply, notify_error(socket, "Compile #{test_type}s first")}
+
+      {:error, error} ->
+        Logger.error("Failed to set active #{test_type} version: #{inspect(error)}")
+        {:noreply, notify_error(socket, "Failed to set version")}
+    end
+  end
+
+  defp version_set_message(test_type, nil), do: "Compiled #{test_type} tests deactivated"
+
+  defp version_set_message(test_type, version),
+    do: "Active #{test_type} version set to v#{version}"
 
   defp do_apply_headers_only(
          socket,
@@ -1595,6 +1785,137 @@ defmodule ReactiveProxyWeb.TestsLive do
     {:noreply, assign(socket, :memory_usage, format_memory(get_memory()))}
   end
 
+  # Compilation completion handler
+  def handle_info({:compilation_complete, result}, socket) do
+    socket = assign(socket, :compiling, false)
+
+    socket =
+      case result do
+        {:ok, compilation_result} ->
+          test_type = compilation_result.metadata.test_type
+          type_label = if test_type == :mock, do: "Mocks", else: "Spies"
+
+          socket
+          |> load_compilation_status()
+          |> notify_success(
+            "#{type_label} compiled! Version #{compilation_result.metadata.version} " <>
+              "(#{compilation_result.metadata.tests_count} tests)"
+          )
+
+        {:error, :no_tests} ->
+          notify_warning(socket, "No tests to compile")
+
+        {:error, {:no_tests, type_label}} ->
+          notify_warning(socket, "No #{type_label} to compile")
+
+        {:error, error} ->
+          Logger.error("Compilation failed: #{inspect(error)}")
+          notify_error(socket, "Compilation failed: #{inspect(error)}")
+      end
+
+    {:noreply, socket}
+  end
+
+  # Private functions
+
+  # Compile tests for a tenant (runs in Task)
+  # test_type must be :mock or :spy
+  # Note: Compiles ALL tests (enabled and disabled) - enabled state is checked at runtime
+  defp do_compile_tests(tenant_id, test_type) when test_type in [:mock, :spy] do
+    # Get ALL tests for the tenant (enabled and disabled)
+    all_tests =
+      Test
+      |> Ash.Query.for_read(:list_by_priority, %{}, actor: :system, authorize?: false)
+      |> Ash.read!(tenant: tenant_id)
+
+    # Filter by test type
+    filtered_tests = Enum.filter(all_tests, &(&1.type == test_type))
+
+    tests =
+      filtered_tests
+      |> Enum.map(fn test ->
+        %{
+          "id" => test.id,
+          "name" => test.name,
+          "type" => to_string(test.type),
+          "enabled" => test.enabled,
+          "priority" => test.priority,
+          "conditions" => test.conditions || %{},
+          "assertions" => test.assertions || %{},
+          "status_code" => test.status_code,
+          "response_headers" => test.response_headers || %{},
+          "response_text_body" => test.response_text_body,
+          "response_binary_body" => test.response_binary_body,
+          "response_delay_ms" => test.response_delay_ms || 0,
+          "response_content_type" => test.response_content_type,
+          "updated_at" => test.updated_at
+        }
+      end)
+
+    type_label = "#{test_type}s"
+
+    if tests == [] do
+      {:error, {:no_tests, type_label}}
+    else
+      case TestsCompiler.compile_and_store(tenant_id, tests, test_type: test_type) do
+        {:ok, result} ->
+          # Don't auto-activate - user must explicitly click "Activate"
+          {:ok, result}
+
+        {:error, error} ->
+          {:error, error}
+      end
+    end
+  end
+
+  # Load compilation status for the tenant
+  defp load_compilation_status(socket) do
+    tenant_id = socket.assigns.tenant_id
+    active_tab = socket.assigns[:active_tab] || "mocks"
+    test_type = get_test_type_from_tab(active_tab)
+
+    case TestsStorage.get_compilation_status(tenant_id) do
+      {:ok, status} ->
+        # Get versions for current test type from the new maps
+        available_versions_by_type = status.available_versions_by_type || %{}
+        active_versions = status.active_versions || %{}
+
+        type_key = to_string(test_type)
+        current_available = Map.get(available_versions_by_type, type_key, [])
+        current_active = Map.get(active_versions, type_key)
+
+        socket
+        |> assign(:compilation_status, status)
+        |> assign(:available_versions, current_available)
+        |> assign(:active_version, current_active)
+        |> assign(:selected_version, current_active)
+
+      {:error, :not_found} ->
+        socket
+        |> assign(:compilation_status, nil)
+        |> assign(:available_versions, [])
+        |> assign(:active_version, nil)
+        |> assign(:selected_version, nil)
+
+      {:error, error} ->
+        Logger.error("Failed to load compilation status: #{inspect(error)}")
+
+        socket
+        |> assign(:compilation_status, nil)
+        |> assign(:available_versions, [])
+        |> assign(:active_version, nil)
+        |> assign(:selected_version, nil)
+    end
+  end
+
+  defp get_test_type_from_tab(tab) do
+    case tab do
+      "mocks" -> :mock
+      "spies" -> :spy
+      _ -> :mock
+    end
+  end
+
   # Private functions
 
   @doc """
@@ -2025,6 +2346,26 @@ defmodule ReactiveProxyWeb.TestsLive do
   end
 
   defp truncate_value(str, _max_len), do: str
+
+  @doc """
+  Formats a datetime as a relative time string (e.g., "2 minutes ago").
+  """
+  def format_relative_time(nil), do: ""
+
+  def format_relative_time(%DateTime{} = datetime) do
+    now = DateTime.utc_now()
+    diff_seconds = DateTime.diff(now, datetime, :second)
+
+    cond do
+      diff_seconds < 60 -> "just now"
+      diff_seconds < 3600 -> "#{div(diff_seconds, 60)}m ago"
+      diff_seconds < 86_400 -> "#{div(diff_seconds, 3600)}h ago"
+      diff_seconds < 604_800 -> "#{div(diff_seconds, 86_400)}d ago"
+      true -> Calendar.strftime(datetime, "%Y-%m-%d")
+    end
+  end
+
+  def format_relative_time(_), do: ""
 
   defp build_current_uri(params) when is_map(params) do
     # Remove the "id" param if present (used for edit route)
