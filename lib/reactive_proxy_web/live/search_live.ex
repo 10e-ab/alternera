@@ -120,10 +120,12 @@ defmodule ReactiveProxyWeb.SearchLive do
   defp detect_param_changes(params, filters, socket) do
     new_search_mode = Map.get(params, "search_tab", "simple")
     new_timeline_collapsed = params["timeline_collapsed"] == "true"
+    new_timeline_graph = params["timeline_graph"] || "requests"
     new_query_structure = parse_advanced_query(params, socket.assigns.query_structure)
 
     search_mode_changed = new_search_mode != socket.assigns.search_mode
     timeline_collapsed_changed = new_timeline_collapsed != socket.assigns.timeline_collapsed
+    timeline_graph_changed = new_timeline_graph != socket.assigns.timeline_graph
     query_structure_changed = new_query_structure != socket.assigns.query_structure
     filters_changed = filters != socket.assigns.filters
 
@@ -138,8 +140,10 @@ defmodule ReactiveProxyWeb.SearchLive do
     %{
       new_search_mode: new_search_mode,
       new_query_structure: new_query_structure,
+      new_timeline_graph: new_timeline_graph,
       query_structure_changed: query_structure_changed,
       timeline_collapsed_changed: timeline_collapsed_changed,
+      timeline_graph_changed: timeline_graph_changed,
       should_reload: should_reload
     }
   end
@@ -172,8 +176,12 @@ defmodule ReactiveProxyWeb.SearchLive do
       |> assign(:current_uri, current_uri)
       |> assign(:search_mode, changes.new_search_mode)
       |> assign(:query_structure, changes.new_query_structure)
+      |> assign(:timeline_graph, changes.new_timeline_graph)
       |> assign(:search_filters_collapsed, search_filters_collapsed)
       |> assign(:last_search_timestamp, Map.get(socket.assigns, :search_timestamp))
+      # Clear timeline cache when filters change (data is now stale)
+      |> assign(:timeline_cache, %{})
+      |> assign(:timeline_cache_key, nil)
       |> maybe_load_data()
 
     {:noreply, socket}
@@ -181,19 +189,83 @@ defmodule ReactiveProxyWeb.SearchLive do
 
   defp handle_params_without_reload(socket, params, filters, changes, search_filters_collapsed) do
     socket =
-      if changes.query_structure_changed do
-        current_uri = build_uri_with_all_params("/search", params, filters)
+      cond do
+        changes.timeline_graph_changed ->
+          # Graph type changed - update assign and load data for new graph if needed
+          current_uri = build_uri_with_all_params("/search", params, filters)
 
-        socket
-        |> assign(:url_params, params)
-        |> assign(:current_uri, current_uri)
-        |> assign(:query_structure, changes.new_query_structure)
-        |> assign(:search_filters_collapsed, search_filters_collapsed)
-      else
-        assign(socket, :search_filters_collapsed, search_filters_collapsed)
+          socket
+          |> assign(:url_params, params)
+          |> assign(:current_uri, current_uri)
+          |> assign(:timeline_graph, changes.new_timeline_graph)
+          |> assign(:search_filters_collapsed, search_filters_collapsed)
+          |> maybe_load_timeline_for_graph(changes.new_timeline_graph)
+
+        changes.query_structure_changed ->
+          current_uri = build_uri_with_all_params("/search", params, filters)
+
+          socket
+          |> assign(:url_params, params)
+          |> assign(:current_uri, current_uri)
+          |> assign(:query_structure, changes.new_query_structure)
+          |> assign(:search_filters_collapsed, search_filters_collapsed)
+
+        true ->
+          assign(socket, :search_filters_collapsed, search_filters_collapsed)
       end
 
     {:noreply, socket}
+  end
+
+  # Load timeline data for a specific graph if not cached
+  defp maybe_load_timeline_for_graph(socket, graph_type) do
+    if socket.assigns.timeline_collapsed do
+      socket
+    else
+      # Check if we have cached data for this graph type
+      cache = socket.assigns.timeline_cache
+      cached = Map.get(cache, graph_type)
+
+      if cached do
+        # Use cached data - push to JS
+        push_cached_timeline_data(socket, graph_type, cached)
+      else
+        # Need to load data for this graph type
+        tenant_id = socket.assigns.current_tenant_id
+        date_range = calculate_date_range(socket.assigns.filters, socket.assigns.timezone)
+
+        if tenant_id && date_range do
+          load_timeline_data(socket, tenant_id, date_range, graph_type)
+        else
+          socket
+        end
+      end
+    end
+  end
+
+  # Push cached timeline data to JavaScript
+  defp push_cached_timeline_data(socket, graph_type, cached) do
+    socket
+    |> push_event("timeline:init", %{
+      graph_type: graph_type,
+      resolution: to_string(cached.resolution),
+      bucket_duration_seconds: cached.bucket_duration_seconds,
+      from: DateTime.to_iso8601(cached.from),
+      to: DateTime.to_iso8601(cached.to),
+      theme: "dark"
+    })
+    |> push_event("timeline:data", %{
+      graph_type: graph_type,
+      buckets: cached.buckets,
+      mode: "replace",
+      has_more: false,
+      total_count: cached.total_count
+    })
+    |> assign(:timeline_has_data, cached.buckets != [])
+    |> assign(:timeline_loading, false)
+    |> assign(:timeline_resolution, cached.resolution)
+    |> assign(:timeline_bucket_duration, cached.bucket_duration_seconds)
+    |> assign(:timeline_total_count, cached.total_count)
   end
 
   defp maybe_load_data(socket) do
@@ -998,6 +1070,27 @@ defmodule ReactiveProxyWeb.SearchLive do
     {:noreply, push_patch(socket, to: path)}
   end
 
+  def handle_event("switch_timeline_graph", %{"graph" => graph_type}, socket) do
+    # Validate graph type
+    valid_types = ["requests", "status_codes", "response_time", "body_size"]
+
+    if graph_type in valid_types and graph_type != socket.assigns.timeline_graph do
+      # Update URL params with new graph type - don't assign yet, let handle_params do it
+      url_params = Map.put(socket.assigns.url_params, "timeline_graph", graph_type)
+
+      # Build URL manually to include the new graph type
+      query =
+        url_params
+        |> Enum.filter(fn {_k, v} -> v != nil and v != "" end)
+        |> URI.encode_query()
+
+      path = if query == "", do: "/search", else: "/search?#{query}"
+      {:noreply, push_patch(socket, to: path)}
+    else
+      {:noreply, socket}
+    end
+  end
+
   def handle_event("advanced_search", _, socket) do
     Logger.info("[Search] Advanced search triggered")
 
@@ -1285,18 +1378,26 @@ defmodule ReactiveProxyWeb.SearchLive do
 
   # Handle progressive timeline loading
   def handle_info({:load_timeline_batch, request, continuation, is_first}, socket) do
-    case Timeline.load_timeline_batch(request, continuation) do
+    graph_type = Map.get(request, :graph_type, "requests")
+
+    # Route to appropriate data loader based on graph type
+    result = load_timeline_batch_for_graph(graph_type, request, continuation)
+
+    case result do
       {:ok, buckets, next_continuation} ->
+        resolution =
+          request.resolution || Timeline.calculate_resolution(request.from, request.to)
+
+        bucket_duration_seconds = Timeline.bucket_duration_seconds(resolution)
+
         # Send init event on first batch
         socket =
           if is_first do
-            resolution =
-              request.resolution || Timeline.calculate_resolution(request.from, request.to)
-
             socket
             |> push_event("timeline:init", %{
+              graph_type: graph_type,
               resolution: to_string(resolution),
-              bucket_duration_seconds: Timeline.bucket_duration_seconds(resolution),
+              bucket_duration_seconds: bucket_duration_seconds,
               from: DateTime.to_iso8601(request.from),
               to: DateTime.to_iso8601(request.to),
               theme: "dark"
@@ -1305,14 +1406,15 @@ defmodule ReactiveProxyWeb.SearchLive do
             socket
           end
 
-        # Send data batch to JS (no need to keep in assigns - JS handles visualization)
+        # Format buckets for JS based on graph type
+        formatted_buckets = format_timeline_buckets(graph_type, buckets)
+
+        # Send data batch to JS
         socket =
           socket
           |> push_event("timeline:data", %{
-            buckets:
-              Enum.map(buckets, fn b ->
-                %{t: DateTime.to_iso8601(b.bucket_start), count: b.count}
-              end),
+            graph_type: graph_type,
+            buckets: formatted_buckets,
             mode: if(is_first, do: "replace", else: "append"),
             has_more: next_continuation != nil,
             total_count: length(buckets)
@@ -1324,15 +1426,27 @@ defmodule ReactiveProxyWeb.SearchLive do
           send(self(), {:load_timeline_batch, request, next_continuation, false})
           {:noreply, socket}
         else
-          # Done loading
-          resolution =
-            request.resolution || Timeline.calculate_resolution(request.from, request.to)
+          # Done loading - cache the result
+          total_count = count_timeline_total(graph_type, buckets)
+
+          cache_entry = %{
+            buckets: formatted_buckets,
+            resolution: resolution,
+            bucket_duration_seconds: bucket_duration_seconds,
+            from: request.from,
+            to: request.to,
+            total_count: total_count
+          }
+
+          updated_cache = Map.put(socket.assigns.timeline_cache, graph_type, cache_entry)
 
           {:noreply,
            socket
            |> assign(:timeline_loading, false)
            |> assign(:timeline_resolution, resolution)
-           |> assign(:timeline_bucket_duration, Timeline.bucket_duration_seconds(resolution))}
+           |> assign(:timeline_bucket_duration, bucket_duration_seconds)
+           |> assign(:timeline_total_count, total_count)
+           |> assign(:timeline_cache, updated_cache)}
         end
 
       {:error, error} ->
@@ -1343,11 +1457,97 @@ defmodule ReactiveProxyWeb.SearchLive do
          |> assign(:timeline_loading, false)
          |> assign(:timeline_has_data, false)
          |> push_event("timeline:error", %{
+           graph_type: graph_type,
            message: "Failed to load timeline",
            code: "query_error"
          })}
     end
   end
+
+  # Load batch for specific graph type
+  defp load_timeline_batch_for_graph("requests", request, continuation) do
+    Timeline.load_timeline_batch(request, continuation)
+  end
+
+  defp load_timeline_batch_for_graph("status_codes", request, continuation) do
+    alias ReactiveProxy.Search.TimelineStatusCodes
+    TimelineStatusCodes.load_timeline_batch(request, continuation)
+  end
+
+  defp load_timeline_batch_for_graph("response_time", request, continuation) do
+    alias ReactiveProxy.Search.TimelineResponseTime
+    TimelineResponseTime.load_timeline_batch(request, continuation)
+  end
+
+  defp load_timeline_batch_for_graph("body_size", request, continuation) do
+    alias ReactiveProxy.Search.TimelineBodySize
+    TimelineBodySize.load_timeline_batch(request, continuation)
+  end
+
+  defp load_timeline_batch_for_graph(_unknown, request, continuation) do
+    # Fallback to requests
+    Timeline.load_timeline_batch(request, continuation)
+  end
+
+  # Format buckets for JS based on graph type
+  defp format_timeline_buckets("requests", buckets) do
+    Enum.map(buckets, fn b ->
+      %{t: DateTime.to_iso8601(b.bucket_start), count: b.count}
+    end)
+  end
+
+  defp format_timeline_buckets("status_codes", buckets) do
+    Enum.map(buckets, fn b ->
+      %{
+        t: DateTime.to_iso8601(b.bucket_start),
+        status_2xx: Map.get(b, :status_2xx, 0),
+        status_3xx: Map.get(b, :status_3xx, 0),
+        status_4xx: Map.get(b, :status_4xx, 0),
+        status_5xx: Map.get(b, :status_5xx, 0)
+      }
+    end)
+  end
+
+  defp format_timeline_buckets("response_time", buckets) do
+    Enum.map(buckets, fn b ->
+      %{
+        t: DateTime.to_iso8601(b.bucket_start),
+        avg: Map.get(b, :avg_response_time, 0),
+        p95: Map.get(b, :p95_response_time, 0),
+        max: Map.get(b, :max_response_time, 0)
+      }
+    end)
+  end
+
+  defp format_timeline_buckets("body_size", buckets) do
+    Enum.map(buckets, fn b ->
+      %{
+        t: DateTime.to_iso8601(b.bucket_start),
+        request_size: Map.get(b, :avg_request_size, 0),
+        response_size: Map.get(b, :avg_response_size, 0),
+        max_request_size: Map.get(b, :max_request_size, 0),
+        max_response_size: Map.get(b, :max_response_size, 0)
+      }
+    end)
+  end
+
+  defp format_timeline_buckets(_unknown, buckets) do
+    format_timeline_buckets("requests", buckets)
+  end
+
+  # Count total for caching
+  defp count_timeline_total("requests", buckets) do
+    Enum.reduce(buckets, 0, fn b, acc -> acc + Map.get(b, :count, 0) end)
+  end
+
+  defp count_timeline_total("status_codes", buckets) do
+    Enum.reduce(buckets, 0, fn b, acc ->
+      acc + Map.get(b, :status_2xx, 0) + Map.get(b, :status_3xx, 0) +
+        Map.get(b, :status_4xx, 0) + Map.get(b, :status_5xx, 0)
+    end)
+  end
+
+  defp count_timeline_total(_, buckets), do: length(buckets)
 
   # Messages from SimpleSearchTab component
   def handle_info(:simple_search, socket) do
@@ -2224,6 +2424,7 @@ defmodule ReactiveProxyWeb.SearchLive do
     params = %{
       "search_tab" => socket.assigns.search_mode,
       "timeline_collapsed" => to_string(socket.assigns.timeline_collapsed),
+      "timeline_graph" => socket.assigns.timeline_graph,
       "search_filters_collapsed" => to_string(socket.assigns.search_filters_collapsed)
     }
 
@@ -2314,7 +2515,14 @@ defmodule ReactiveProxyWeb.SearchLive do
 
   # Timeline functions
 
+  # Load timeline data for the current graph type (from socket assigns)
   defp load_timeline_data(socket, tenant_id, {from, to}) do
+    graph_type = socket.assigns.timeline_graph
+    load_timeline_data(socket, tenant_id, {from, to}, graph_type)
+  end
+
+  # Load timeline data for a specific graph type
+  defp load_timeline_data(socket, tenant_id, {from, to}, graph_type) do
     # Build an Ecto query with all current filters applied
     # This ensures timeline matches the search results exactly
     base_query = build_timeline_query(socket, tenant_id, from, to)
@@ -2327,6 +2535,7 @@ defmodule ReactiveProxyWeb.SearchLive do
       to: to,
       resolution: nil,
       base_query: base_query,
+      graph_type: graph_type,
       # Not needed when base_query is provided
       filters: nil,
       offset: 0,
@@ -2691,11 +2900,16 @@ defmodule ReactiveProxyWeb.SearchLive do
   defp assign_timeline_state(socket, params) do
     socket
     |> assign(:timeline_collapsed, params["timeline_collapsed"] == "true")
+    |> assign(:timeline_graph, params["timeline_graph"] || "requests")
     |> assign(:timeline_loading, false)
     |> assign(:timeline_has_data, false)
     |> assign(:timeline_total_count, 0)
     |> assign(:timeline_resolution, nil)
     |> assign(:timeline_bucket_duration, 60)
+    # Cache stores computed data per graph type to avoid re-fetching when switching
+    # Format: %{"requests" => %{data: [...], request_hash: "..."}, "status_codes" => nil, ...}
+    |> assign(:timeline_cache, %{})
+    |> assign(:timeline_cache_key, nil)
   end
 
   defp assign_pagination_state(socket) do

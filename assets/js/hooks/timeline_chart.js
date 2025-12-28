@@ -3,6 +3,7 @@
  *
  * Renders an interactive timeline chart using ApexCharts.
  * Supports:
+ * - Multiple graph types (requests, status_codes, response_time, body_size)
  * - Progressive data loading
  * - Click-and-drag zoom selection (ApexCharts built-in)
  * - Dark/light theme switching
@@ -13,6 +14,15 @@ const TimelineChart = {
   chart: null,
   config: null,
   data: [],
+  graphType: "requests",
+
+  // Color schemes for different graph types
+  colors: {
+    requests: ["#3B82F6"],  // Blue
+    status_codes: ["#10B981", "#3B82F6", "#F59E0B", "#EF4444"],  // Green, Blue, Yellow, Red (2xx, 3xx, 4xx, 5xx)
+    response_time: ["#10B981", "#F59E0B", "#EF4444"],  // Green (avg), Amber (p95), Red (max)
+    body_size: ["#06B6D4", "#F97316", "#8B5CF6", "#EC4899"]  // Cyan (avg req), Orange (avg resp), Purple (max req), Pink (max resp)
+  },
 
   mounted() {
     // Subscribe to server events
@@ -20,6 +30,11 @@ const TimelineChart = {
     this.handleEvent("timeline:data", (data) => this.handleData(data));
     this.handleEvent("timeline:loading", (state) => this.handleLoading(state));
     this.handleEvent("timeline:error", (error) => this.handleError(error));
+
+    // Listen for legend toggle events from the DOM
+    this.el.addEventListener("timeline:toggle-series", (e) => {
+      this.handleToggleSeries(e.detail);
+    });
   },
 
   updated() {
@@ -34,14 +49,99 @@ const TimelineChart = {
     }
   },
 
-  initChart() {
+  getChartType(graphType) {
+    switch (graphType) {
+      case "requests":
+        return "bar";
+      case "status_codes":
+        return "bar";
+      case "response_time":
+        return "line";
+      case "body_size":
+        return "line";
+      default:
+        return "bar";
+    }
+  },
+
+  getSeriesConfig(graphType) {
+    switch (graphType) {
+      case "requests":
+        return [{ name: "Requests", data: [] }];
+      case "status_codes":
+        return [
+          { name: "2xx", data: [] },
+          { name: "3xx", data: [] },
+          { name: "4xx", data: [] },
+          { name: "5xx", data: [] }
+        ];
+      case "response_time":
+        return [
+          { name: "Average", data: [] },
+          { name: "P95", data: [] },
+          { name: "Max", data: [] }
+        ];
+      case "body_size":
+        return [
+          { name: "Avg Request", data: [] },
+          { name: "Avg Response", data: [] },
+          { name: "Max Request", data: [] },
+          { name: "Max Response", data: [] }
+        ];
+      default:
+        return [{ name: "Requests", data: [] }];
+    }
+  },
+
+  getTooltipFormatter(graphType) {
+    switch (graphType) {
+      case "requests":
+        return (val) => `${val} requests`;
+      case "status_codes":
+        return (val, { seriesIndex }) => {
+          const codes = ["2xx", "3xx", "4xx", "5xx"];
+          return `${val} ${codes[seriesIndex]} responses`;
+        };
+      case "response_time":
+        return (val) => `${Math.round(val)} ms`;
+      case "body_size":
+        return (val) => this.formatBytes(val);
+      default:
+        return (val) => val;
+    }
+  },
+
+  formatBytes(bytes) {
+    if (bytes === 0) return '0 B';
+    const k = 1024;
+    const sizes = ['B', 'KB', 'MB', 'GB'];
+    const i = Math.floor(Math.log(bytes) / Math.log(k));
+    return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + ' ' + sizes[i];
+  },
+
+  getYAxisFormatter(graphType) {
+    switch (graphType) {
+      case "body_size":
+        return (val) => this.formatBytes(val);
+      case "response_time":
+        return (val) => Math.round(val) + "ms";
+      default:
+        return (val) => Math.round(val);
+    }
+  },
+
+  initChart(graphType = "requests") {
     const self = this;
+    this.graphType = graphType;
+    const chartType = this.getChartType(graphType);
+    const isStackedBar = graphType === "status_codes";
 
     // Chart options with built-in zoom
     const options = {
       chart: {
-        type: "bar",
-        height: 100,
+        type: chartType,
+        height: 160,
+        stacked: isStackedBar,
         sparkline: { enabled: false },
         toolbar: {
           show: false,
@@ -101,6 +201,10 @@ const TimelineChart = {
           columnWidth: "80%"
         }
       },
+      stroke: chartType === "line" ? {
+        curve: 'smooth',
+        width: 2
+      } : {},
       xaxis: {
         type: "datetime",
         labels: {
@@ -121,17 +225,20 @@ const TimelineChart = {
             colors: "#9CA3AF",
             fontSize: "10px"
           },
-          formatter: (val) => Math.round(val)
+          formatter: this.getYAxisFormatter(graphType)
         },
         min: 0
       },
-      colors: ["#3B82F6"],
+      colors: this.colors[graphType] || this.colors.requests,
       dataLabels: { enabled: false },
+      legend: {
+        show: false  // Legend shown in footer instead
+      },
       tooltip: {
         x: { format: "MMM dd, HH:mm:ss" },
         theme: "dark",
         y: {
-          formatter: (val) => `${val} requests`
+          formatter: this.getTooltipFormatter(graphType)
         }
       },
       grid: {
@@ -140,10 +247,7 @@ const TimelineChart = {
         xaxis: { lines: { show: false } },
         yaxis: { lines: { show: true } }
       },
-      series: [{
-        name: "Requests",
-        data: []
-      }]
+      series: this.getSeriesConfig(graphType)
     };
 
     // Create chart instance
@@ -189,9 +293,17 @@ const TimelineChart = {
 
   handleInit(config) {
     this.config = config;
+    const graphType = config.graph_type || "requests";
+
+    // Check if graph type changed - need to recreate chart
+    if (this.chart && this.graphType !== graphType) {
+      this.chart.destroy();
+      this.chart = null;
+      this.data = [];
+    }
 
     if (!this.chart) {
-      this.initChart();
+      this.initChart(graphType);
     } else {
       // Calculate xaxis range from config
       const minTime = new Date(config.from).getTime();
@@ -211,43 +323,164 @@ const TimelineChart = {
   },
 
   handleData(data) {
+    const graphType = data.graph_type || this.graphType || "requests";
+
     if (!this.chart) {
-      this.initChart();
+      this.initChart(graphType);
     }
 
-    // Transform data for ApexCharts
-    const chartData = data.buckets.map((bucket) => ({
+    // Transform data based on graph type
+    const series = this.transformDataForGraphType(graphType, data.buckets, data.mode);
+
+    // Update chart
+    this.chart.updateSeries(series);
+  },
+
+  transformDataForGraphType(graphType, buckets, mode) {
+    switch (graphType) {
+      case "requests":
+        return this.transformRequestsData(buckets, mode);
+      case "status_codes":
+        return this.transformStatusCodesData(buckets, mode);
+      case "response_time":
+        return this.transformResponseTimeData(buckets, mode);
+      case "body_size":
+        return this.transformBodySizeData(buckets, mode);
+      default:
+        return this.transformRequestsData(buckets, mode);
+    }
+  },
+
+  transformRequestsData(buckets, mode) {
+    const chartData = buckets.map((bucket) => ({
       x: new Date(bucket.t).getTime(),
       y: bucket.count
     }));
 
-    // Sort by time ascending for proper display
     chartData.sort((a, b) => a.x - b.x);
 
-    if (data.mode === "replace") {
-      // Fill in empty buckets for the full time range
+    if (mode === "replace") {
       this.data = this.fillEmptyBuckets(chartData);
-    } else if (data.mode === "append") {
+    } else if (mode === "append") {
       this.data = [...this.data, ...chartData];
       this.data.sort((a, b) => a.x - b.x);
     }
 
-    // Update chart
-    this.chart.updateSeries([{
-      name: "Requests",
-      data: this.data
-    }]);
+    return [{ name: "Requests", data: this.data }];
+  },
+
+  transformStatusCodesData(buckets, mode) {
+    const data2xx = [];
+    const data3xx = [];
+    const data4xx = [];
+    const data5xx = [];
+
+    buckets.forEach((bucket) => {
+      const time = new Date(bucket.t).getTime();
+      data2xx.push({ x: time, y: bucket.status_2xx || 0 });
+      data3xx.push({ x: time, y: bucket.status_3xx || 0 });
+      data4xx.push({ x: time, y: bucket.status_4xx || 0 });
+      data5xx.push({ x: time, y: bucket.status_5xx || 0 });
+    });
+
+    // Sort by time
+    [data2xx, data3xx, data4xx, data5xx].forEach(arr => arr.sort((a, b) => a.x - b.x));
+
+    if (mode === "replace") {
+      this.data = {
+        data2xx: this.fillEmptyBuckets(data2xx, 0),
+        data3xx: this.fillEmptyBuckets(data3xx, 0),
+        data4xx: this.fillEmptyBuckets(data4xx, 0),
+        data5xx: this.fillEmptyBuckets(data5xx, 0)
+      };
+    }
+
+    return [
+      { name: "2xx", data: this.data.data2xx || data2xx },
+      { name: "3xx", data: this.data.data3xx || data3xx },
+      { name: "4xx", data: this.data.data4xx || data4xx },
+      { name: "5xx", data: this.data.data5xx || data5xx }
+    ];
+  },
+
+  transformResponseTimeData(buckets, mode) {
+    const avgData = [];
+    const p95Data = [];
+    const maxData = [];
+
+    buckets.forEach((bucket) => {
+      const time = new Date(bucket.t).getTime();
+      avgData.push({ x: time, y: bucket.avg || 0 });
+      p95Data.push({ x: time, y: bucket.p95 || 0 });
+      maxData.push({ x: time, y: bucket.max || 0 });
+    });
+
+    // Sort by time
+    avgData.sort((a, b) => a.x - b.x);
+    p95Data.sort((a, b) => a.x - b.x);
+    maxData.sort((a, b) => a.x - b.x);
+
+    if (mode === "replace") {
+      this.data = {
+        avg: this.fillEmptyBuckets(avgData, 0),
+        p95: this.fillEmptyBuckets(p95Data, 0),
+        max: this.fillEmptyBuckets(maxData, 0)
+      };
+    }
+
+    return [
+      { name: "Average", data: this.data.avg || avgData },
+      { name: "P95", data: this.data.p95 || p95Data },
+      { name: "Max", data: this.data.max || maxData }
+    ];
+  },
+
+  transformBodySizeData(buckets, mode) {
+    const avgRequestData = [];
+    const avgResponseData = [];
+    const maxRequestData = [];
+    const maxResponseData = [];
+
+    buckets.forEach((bucket) => {
+      const time = new Date(bucket.t).getTime();
+      avgRequestData.push({ x: time, y: bucket.request_size || 0 });
+      avgResponseData.push({ x: time, y: bucket.response_size || 0 });
+      maxRequestData.push({ x: time, y: bucket.max_request_size || 0 });
+      maxResponseData.push({ x: time, y: bucket.max_response_size || 0 });
+    });
+
+    // Sort by time
+    [avgRequestData, avgResponseData, maxRequestData, maxResponseData].forEach(arr => arr.sort((a, b) => a.x - b.x));
+
+    if (mode === "replace") {
+      this.data = {
+        avgRequest: this.fillEmptyBuckets(avgRequestData, 0),
+        avgResponse: this.fillEmptyBuckets(avgResponseData, 0),
+        maxRequest: this.fillEmptyBuckets(maxRequestData, 0),
+        maxResponse: this.fillEmptyBuckets(maxResponseData, 0)
+      };
+    }
+
+    return [
+      { name: "Avg Request", data: this.data.avgRequest || avgRequestData },
+      { name: "Avg Response", data: this.data.avgResponse || avgResponseData },
+      { name: "Max Request", data: this.data.maxRequest || maxRequestData },
+      { name: "Max Response", data: this.data.maxResponse || maxResponseData }
+    ];
   },
 
   /**
-   * Fill in empty buckets with count=0 for the full time range.
+   * Fill in empty buckets with a default value for the full time range.
    * This ensures the chart shows all time slots, not just those with data.
    *
    * We offset bar positions by half the bucket duration so that bars
    * visually span from bucket_start to bucket_end (e.g., 11:00:20-11:00:30)
    * instead of being centered on bucket_start.
+   *
+   * @param {Array} dataWithCounts - Array of {x: timestamp, y: value} objects
+   * @param {number} defaultValue - Default value for empty buckets (default: 0)
    */
-  fillEmptyBuckets(dataWithCounts) {
+  fillEmptyBuckets(dataWithCounts, defaultValue = 0) {
     if (!this.config) return dataWithCounts;
 
     const { from, to, bucket_duration_seconds } = this.config;
@@ -274,7 +507,7 @@ const TimelineChart = {
       allBuckets.push({
         // Offset by half bucket so bar spans bucket_start to bucket_end visually
         x: currentTime + halfBucketMs,
-        y: dataMap.get(currentTime) || 0
+        y: dataMap.has(currentTime) ? dataMap.get(currentTime) : defaultValue
       });
       currentTime += bucketMs;
     }
@@ -290,6 +523,25 @@ const TimelineChart = {
   handleError(error) {
     console.error("Timeline error:", error.message);
     // Could show error message in chart area
+  },
+
+  handleToggleSeries(detail) {
+    if (!this.chart) return;
+
+    const { series, label } = detail;
+
+    // Toggle series visibility in ApexCharts (by series name)
+    this.chart.toggleSeries(label);
+
+    // Update legend button visual state
+    // Find the button that triggered this (by data-series attribute)
+    const footer = this.el.closest('.bg-white, .dark\\:bg-gray-800')?.querySelector('.border-t');
+    if (footer) {
+      const button = footer.querySelector(`button[data-series="${series}"]`);
+      if (button) {
+        button.classList.toggle('series-hidden');
+      }
+    }
   }
 };
 

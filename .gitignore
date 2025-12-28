@@ -41,6 +41,9 @@ priv/body_storage/
 # Log files
 /logs/
 
+# Database backups
+/backups/
+
 # Fly.io deployment configuration
 fly.toml
 FLY.md

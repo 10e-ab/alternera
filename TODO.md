@@ -36,8 +36,6 @@
 
 Ideas and features that might be worth exploring but aren't committed yet:
 
-
-- [ ] Add more graphs to "Timeline", for example response status codes over time, response time over time, size over time etc.
 - [ ] Add "Simlulator" feataure to /tests. The idea is to have a way to simulate traffic based on recorded exchanges. So you can replay traffic to a target system based on recorded exchanges. Or maybe we have to use use Probes
 - [ ] **XPath Namespace Wildcard Support**: Add automatic conversion of `/*:element` and `//*:element` to `//*[local-name()='element']` for better UX
   - Currently requires verbose XPath 1.0 syntax: `//*[local-name()='identifier']`
@@ -61,6 +59,7 @@ Ideas and features that might be worth exploring but aren't committed yet:
 - [ ] Integration test "Different HTTP methods" fails - PUT/PATCH requests fail with "socket closed" after successful POST in rapid succession using Req's connection pooling. Individual requests work fine. Likely an edge case with Req's connection reuse behavior (10/11 tests passing - 91%)
 
 ## Completed Items
+- [x] Add more graphs to "Timeline", for example response status codes over time, response time over time, size over time etc.
 - [x] Add cleanup interval setting for DataCleanupWorker per tenant
 - [x] Investigate live view memory usage, it seems too high - GC is lazy, when it runs memory usage drops significantly
 - [x] The header and query param filters in the monitor page are not working

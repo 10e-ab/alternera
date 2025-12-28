@@ -2,10 +2,23 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
   @moduledoc """
   Timeline chart component for visualizing HTTP traffic distribution over time.
   Uses ApexCharts via a LiveView hook for client-side rendering.
+
+  Supports multiple graph types:
+  - requests: Request count over time (bar chart)
+  - status_codes: Status codes distribution over time (stacked bar)
+  - response_time: Response time metrics over time (line chart)
+  - body_size: Request/response body sizes over time (line chart)
   """
 
   use Phoenix.Component
   import ReactiveProxyWeb.CoreComponents, only: [icon: 1]
+
+  @graph_types [
+    {"requests", "Requests", "hero-chart-bar"},
+    {"status_codes", "Status Codes", "hero-signal"},
+    {"response_time", "Response Time", "hero-clock"},
+    {"body_size", "Body Size", "hero-scale"}
+  ]
 
   @doc """
   Renders an interactive timeline chart.
@@ -19,6 +32,7 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
     * `total_count` - Total number of requests in the time range
     * `resolution` - Current time resolution (e.g., :minutes, :hours)
     * `bucket_duration` - Duration of each bucket in seconds
+    * `graph` - Current graph type (default: "requests")
     * `class` - Additional CSS classes for the container
 
   """
@@ -29,47 +43,76 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
   attr :total_count, :integer, default: 0
   attr :resolution, :atom, default: :minutes
   attr :bucket_duration, :integer, default: 60
+  attr :graph, :string, default: "requests"
   attr :class, :string, default: ""
 
   def timeline_chart(assigns) do
+    assigns = assign(assigns, :graph_types, @graph_types)
+
     ~H"""
     <div class={["mb-4 bg-white dark:bg-gray-800 shadow-sm rounded-lg", @class]}>
-      <%!-- Clickable Header --%>
-      <button
-        type="button"
-        phx-click="toggle_timeline"
-        class={[
-          "w-full flex items-center gap-1.5 text-left hover:bg-gray-50 dark:hover:bg-gray-700 rounded-t-lg transition-colors",
-          if(@collapsed,
-            do: "px-3 py-2 rounded-b-lg",
-            else: "px-4 py-2 border-b border-gray-200 dark:border-gray-700"
-          )
-        ]}
-        aria-label={if @collapsed, do: "Expand timeline", else: "Collapse timeline"}
-      >
-        <div class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-400">
-          <.icon
-            name={if @collapsed, do: "hero-chevron-right", else: "hero-chevron-down"}
-            class="w-4 h-4"
-          />
+      <%!-- Header with collapse toggle, tabs, and clickable area --%>
+      <div class={[
+        "flex items-center gap-1.5",
+        if(@collapsed,
+          do: "px-3 py-2 rounded-lg",
+          else: "px-4 py-2 border-b border-gray-200 dark:border-gray-700 rounded-t-lg"
+        )
+      ]}>
+        <%!-- Collapse/Expand Toggle --%>
+        <button
+          type="button"
+          phx-click="toggle_timeline"
+          class="flex items-center gap-1.5 text-left hover:bg-gray-50 dark:hover:bg-gray-700 rounded px-1 py-0.5 transition-colors"
+          aria-label={if @collapsed, do: "Expand timeline", else: "Collapse timeline"}
+        >
+          <div class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-400">
+            <.icon
+              name={if @collapsed, do: "hero-chevron-right", else: "hero-chevron-down"}
+              class="w-4 h-4"
+            />
+          </div>
+          <.icon name="hero-chart-bar" class="w-5 h-5 text-gray-500 dark:text-gray-400" />
+          <h3 class="text-sm font-semibold text-gray-900 dark:text-white">
+            Timeline
+          </h3>
+        </button>
+
+        <%!-- Graph Type Tabs (only when expanded) --%>
+        <div :if={!@collapsed} class="flex items-center gap-1 ml-2">
+          <button
+            :for={{id, label, _icon} <- @graph_types}
+            type="button"
+            phx-click="switch_timeline_graph"
+            phx-value-graph={id}
+            class={[
+              "px-2 py-0.5 text-xs font-medium rounded transition-colors",
+              if(@graph == id,
+                do: "bg-blue-100 dark:bg-blue-900/40 text-blue-700 dark:text-blue-400",
+                else:
+                  "text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700"
+              )
+            ]}
+          >
+            {label}
+          </button>
         </div>
-        <.icon name="hero-chart-bar" class="w-5 h-5 text-gray-500 dark:text-gray-400" />
-        <h3 class="text-sm font-semibold text-gray-900 dark:text-white">
-          Timeline
-        </h3>
-        <span
-          :if={@total_count > 0}
-          class="text-xs text-gray-500 dark:text-gray-400"
+
+        <%!-- Clickable area to collapse (fills remaining space) --%>
+        <button
+          type="button"
+          phx-click="toggle_timeline"
+          class="flex-1 flex items-center justify-end h-6 cursor-pointer"
+          aria-label="Collapse timeline"
         >
-          ({format_count(@total_count)} requests)
-        </span>
-        <span
-          :if={@resolution && !@collapsed}
-          class="text-xs px-2 py-0.5 rounded bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-400"
-        >
-          {format_resolution(@resolution)}
-        </span>
-      </button>
+          <span
+            :if={@resolution && !@collapsed}
+            class="text-xs px-2 py-0.5 rounded bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-400"
+          >
+            {format_resolution(@resolution)}
+          </span>
+        </button>
+      </div>
 
       <%!-- Chart Container (only when expanded) --%>
       <div :if={!@collapsed} class="relative">
@@ -90,7 +133,7 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
             phx-hook="TimelineChart"
             phx-update="ignore"
             data-timezone="UTC"
-            class="h-28 w-full relative"
+            class="h-44 w-full relative"
             style="touch-action: none;"
           >
             <%!-- Empty state when no data --%>
@@ -108,23 +151,33 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
       <%!-- Footer (only when expanded) --%>
       <div
         :if={!@collapsed}
-        class="px-4 py-2 border-t border-gray-200 dark:border-gray-700 text-xs text-gray-500 dark:text-gray-400"
+        class="px-4 py-2 border-t border-gray-200 dark:border-gray-700 text-xs text-gray-500 dark:text-gray-400 flex items-center justify-between"
       >
-        Drag on the chart to zoom into a time range
+        <span>Drag on the chart to zoom into a time range</span>
+        <%!-- Legend for multi-series charts - clickable to toggle series --%>
+        <div :if={@graph != "requests"} class="flex items-center gap-1">
+          <%= case @graph do %>
+            <% "status_codes" -> %>
+              <.legend_button series="0" color="bg-emerald-500" label="2xx" chart_id={@id} />
+              <.legend_button series="1" color="bg-blue-500" label="3xx" chart_id={@id} />
+              <.legend_button series="2" color="bg-amber-500" label="4xx" chart_id={@id} />
+              <.legend_button series="3" color="bg-red-500" label="5xx" chart_id={@id} />
+            <% "response_time" -> %>
+              <.legend_button series="0" color="bg-emerald-500" label="Average" chart_id={@id} />
+              <.legend_button series="1" color="bg-amber-500" label="P95" chart_id={@id} />
+              <.legend_button series="2" color="bg-red-500" label="Max" chart_id={@id} />
+            <% "body_size" -> %>
+              <.legend_button series="0" color="bg-cyan-500" label="Avg Request" chart_id={@id} />
+              <.legend_button series="1" color="bg-orange-500" label="Avg Response" chart_id={@id} />
+              <.legend_button series="2" color="bg-violet-500" label="Max Request" chart_id={@id} />
+              <.legend_button series="3" color="bg-pink-500" label="Max Response" chart_id={@id} />
+            <% _ -> %>
+          <% end %>
+        </div>
       </div>
     </div>
     """
   end
-
-  defp format_count(count) when count >= 1_000_000 do
-    "#{Float.round(count / 1_000_000, 1)}M"
-  end
-
-  defp format_count(count) when count >= 1_000 do
-    "#{Float.round(count / 1_000, 1)}K"
-  end
-
-  defp format_count(count), do: to_string(count)
 
   defp format_resolution(:one_second), do: "1s buckets"
   defp format_resolution(:seconds), do: "10s buckets"
@@ -134,4 +187,31 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
   defp format_resolution(:four_hours), do: "4h buckets"
   defp format_resolution(:days), do: "1d buckets"
   defp format_resolution(_), do: ""
+
+  # Renders a clickable legend button that toggles series visibility.
+  attr :series, :string, required: true
+  attr :color, :string, required: true
+  attr :label, :string, required: true
+  attr :chart_id, :string, required: true
+
+  defp legend_button(assigns) do
+    ~H"""
+    <button
+      type="button"
+      phx-click={
+        Phoenix.LiveView.JS.dispatch("timeline:toggle-series",
+          to: "##{@chart_id}",
+          detail: %{series: @series, label: @label}
+        )
+      }
+      class="flex items-center gap-1 px-1.5 py-0.5 rounded hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors cursor-pointer group"
+      data-series={@series}
+    >
+      <span class={["w-2 h-2 rounded-full", @color, "group-[.series-hidden]:opacity-30"]}></span>
+      <span class="group-[.series-hidden]:opacity-50 group-[.series-hidden]:line-through">
+        {@label}
+      </span>
+    </button>
+    """
+  end
 end
