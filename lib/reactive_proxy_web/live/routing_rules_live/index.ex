@@ -927,6 +927,15 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
     {:noreply, assign(socket, :memory_usage, format_memory(get_memory()))}
   end
 
+  # Catch-all for unexpected messages - helps diagnose wake-up issues
+  def handle_info(unexpected_msg, socket) do
+    Logger.error(
+      "[RoutingRulesLive] Received unexpected message: #{inspect(unexpected_msg, limit: 200)}"
+    )
+
+    {:noreply, socket}
+  end
+
   defp load_rules(socket) do
     tenant_id = socket.assigns.tenant_id
 

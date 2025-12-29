@@ -9,6 +9,7 @@ defmodule ReactiveProxyWeb.AdminLive do
 
   use ReactiveProxyWeb, :live_view
   import ReactiveProxyWeb.NotificationHelpers
+  require Logger
 
   alias ReactiveProxyWeb.Live.Hooks.VisibilityHook
 
@@ -240,8 +241,12 @@ defmodule ReactiveProxyWeb.AdminLive do
     {:noreply, assign(socket, :memory_usage, format_memory(get_memory()))}
   end
 
-  # Catch-all for messages we don't need to handle (e.g., email notifications from Swoosh)
-  def handle_info(_msg, socket) do
+  # Catch-all for unexpected messages - helps diagnose wake-up issues
+  def handle_info(unexpected_msg, socket) do
+    Logger.error(
+      "[AdminLive] Received unexpected message: #{inspect(unexpected_msg, limit: 200)}"
+    )
+
     {:noreply, socket}
   end
 

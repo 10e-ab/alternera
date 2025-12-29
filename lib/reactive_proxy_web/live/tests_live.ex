@@ -1840,6 +1840,15 @@ defmodule ReactiveProxyWeb.TestsLive do
     {:noreply, socket}
   end
 
+  # Catch-all for unexpected messages - helps diagnose wake-up issues
+  def handle_info(unexpected_msg, socket) do
+    Logger.error(
+      "[TestsLive] Received unexpected message: #{inspect(unexpected_msg, limit: 200)}"
+    )
+
+    {:noreply, socket}
+  end
+
   # Private functions
 
   # Compile tests for a tenant (runs in Task)

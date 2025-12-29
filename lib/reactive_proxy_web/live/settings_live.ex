@@ -132,6 +132,15 @@ defmodule ReactiveProxyWeb.SettingsLive do
     {:noreply, assign(socket, :memory_usage, format_memory(get_memory()))}
   end
 
+  # Catch-all for unexpected messages - helps diagnose wake-up issues
+  def handle_info(unexpected_msg, socket) do
+    Logger.error(
+      "[SettingsLive] Received unexpected message: #{inspect(unexpected_msg, limit: 200)}"
+    )
+
+    {:noreply, socket}
+  end
+
   # Private helper functions
 
   defp get_current_tenant(user) do

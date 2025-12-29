@@ -1614,6 +1614,15 @@ defmodule ReactiveProxyWeb.SearchLive do
     {:noreply, assign(socket, :memory_usage, format_memory(get_memory()))}
   end
 
+  # Catch-all for unexpected messages - helps diagnose wake-up issues
+  def handle_info(unexpected_msg, socket) do
+    Logger.error(
+      "[SearchLive] Received unexpected message: #{inspect(unexpected_msg, limit: 200)}"
+    )
+
+    {:noreply, socket}
+  end
+
   # Load batch for specific graph type
   defp load_timeline_batch_for_graph("requests", request, continuation) do
     Timeline.load_timeline_batch(request, continuation)

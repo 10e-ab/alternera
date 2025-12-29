@@ -316,6 +316,15 @@ defmodule ReactiveProxyWeb.TenantShowLive do
     {:noreply, assign(socket, :memory_usage, format_memory(get_memory()))}
   end
 
+  # Catch-all for unexpected messages - helps diagnose wake-up issues
+  def handle_info(unexpected_msg, socket) do
+    Logger.error(
+      "[TenantShowLive] Received unexpected message: #{inspect(unexpected_msg, limit: 200)}"
+    )
+
+    {:noreply, socket}
+  end
+
   defp handle_component_notification(socket, {:success, message}) do
     {:noreply, notify_success(socket, message)}
   end

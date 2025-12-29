@@ -493,7 +493,16 @@ defmodule ReactiveProxy.StreamBuffer do
       reason: :no_subscribers
     })
 
-    {:noreply, state}
+    # Update buffer's dropped count so we don't log every message
+    new_state =
+      if buffer do
+        new_buffer = %{buffer | dropped: drop_count}
+        %{state | buffers: Map.put(state.buffers, stream_type, new_buffer)}
+      else
+        state
+      end
+
+    {:noreply, new_state}
   end
 
   defp maybe_log_no_subscribers(state, stream_type, drop_count) do
