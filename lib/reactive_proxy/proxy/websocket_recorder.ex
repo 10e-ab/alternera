@@ -568,19 +568,32 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
   # Broadcast helper functions for real-time updates
 
   defp broadcast_session_created(session) do
-    Phoenix.PubSub.broadcast(
-      ReactiveProxy.PubSub,
-      "proxy:#{session.tenant_id}:websocket_sessions",
-      {:websocket_session_created, session}
+    tenant_id_str = normalize_tenant_id(session.tenant_id)
+    stream_type = String.to_atom("websocket_sessions_tenant_#{tenant_id_str}")
+
+    ReactiveProxy.StreamBuffer.add_message(
+      stream_type,
+      {:websocket_session_created, session},
+      %{tenant_id: tenant_id_str}
     )
   end
 
   defp broadcast_session_updated(session) do
-    Phoenix.PubSub.broadcast(
-      ReactiveProxy.PubSub,
-      "proxy:#{session.tenant_id}:websocket_sessions",
-      {:websocket_session_updated, session}
+    tenant_id_str = normalize_tenant_id(session.tenant_id)
+    stream_type = String.to_atom("websocket_sessions_tenant_#{tenant_id_str}")
+
+    ReactiveProxy.StreamBuffer.add_message(
+      stream_type,
+      {:websocket_session_updated, session},
+      %{tenant_id: tenant_id_str}
     )
+  end
+
+  defp normalize_tenant_id(tenant_id) do
+    case tenant_id do
+      <<_::128>> -> Ecto.UUID.cast!(tenant_id)
+      str when is_binary(str) -> str
+    end
   end
 
   defp broadcast_message_created(message, tenant_id) do

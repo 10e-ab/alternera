@@ -63,6 +63,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.Shared.SubscriptionHelpers do
 
     [
       String.to_atom("http_exchanges_tenant_#{tenant_id_str}"),
+      String.to_atom("websocket_sessions_tenant_#{tenant_id_str}"),
       String.to_atom("websocket_messages_tenant_#{tenant_id_str}"),
       String.to_atom("certificate_errors_tenant_#{tenant_id_str}"),
       String.to_atom("rule_executions_tenant_#{tenant_id_str}"),
