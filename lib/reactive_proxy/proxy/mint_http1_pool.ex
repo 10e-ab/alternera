@@ -705,8 +705,9 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
     end)
   end
 
-  defp process_single_streaming_response({:status, _ref, status}, acc, cont, _callback)
+  defp process_single_streaming_response({:status, _ref, status}, acc, cont, callback)
        when status >= 200 do
+    callback.({:status, status})
     {%{acc | status: status}, cont}
   end
 
