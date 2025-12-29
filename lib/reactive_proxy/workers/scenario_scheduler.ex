@@ -47,22 +47,22 @@ defmodule ReactiveProxy.Workers.ScenarioScheduler do
   end
 
   defp list_scheduled_scenarios do
-    import Ash.Query
+    # Single query across all tenants - bypasses Ash tenant scoping for efficiency
+    import Ecto.Query
 
-    # Get all tenants first
-    tenants = ReactiveProxy.Accounts.Tenant |> Ash.read!(authorize?: false)
+    query =
+      from(s in "scenarios",
+        where: s.enabled == true,
+        where: s.schedule_enabled == true,
+        where: not is_nil(s.cron_schedule),
+        select: %{
+          id: s.id,
+          tenant_id: s.tenant_id,
+          cron_schedule: s.cron_schedule
+        }
+      )
 
-    # Query scheduled scenarios for each tenant
-    Enum.flat_map(tenants, fn tenant ->
-      query =
-        Scenario
-        |> filter(enabled == true and schedule_enabled == true and not is_nil(cron_schedule))
-
-      case Ash.read(query, authorize?: false, tenant: tenant.id) do
-        {:ok, tenant_scenarios} -> tenant_scenarios
-        {:error, _} -> []
-      end
-    end)
+    ReactiveProxy.Repo.all(query)
   end
 
   defp scenario_due?(scenario, now) do

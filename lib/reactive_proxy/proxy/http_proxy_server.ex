@@ -1329,9 +1329,6 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       "[CONNECT] #{host}:#{port} ✓ #{auth_method}/#{display_name} (user: #{short_user}, tenant: #{short_tenant})"
     )
 
-    # Detailed debug logging
-    log_connect_request(request_data)
-
     route_connect_request(
       socket,
       request_data,
@@ -1341,16 +1338,6 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       user_id,
       auth_info
     )
-  end
-
-  defp log_connect_request(request_data) do
-    Logger.debug("[CONNECT] Received CONNECT request:")
-    Logger.debug("[CONNECT]   Method: #{request_data.method}")
-    Logger.debug("[CONNECT]   URI: #{inspect(request_data.uri)}")
-    Logger.debug("[CONNECT]   Client IP: #{request_data.client_ip}")
-    Logger.debug("[CONNECT]   Headers: #{inspect(request_data.headers)}")
-    Logger.debug("[CONNECT]   User ID: #{inspect(Map.get(request_data, :user_id))}")
-    Logger.debug("[CONNECT]   Auth Info: #{inspect(Map.get(request_data, :auth_info, %{}))}")
   end
 
   defp parse_connect_target({_scheme, host, port}) when is_integer(port), do: {host, port}
@@ -1440,7 +1427,6 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         auth_info
       )
     else
-      Logger.info("[CONNECT] Passthrough mode for #{host}:#{port} (no rules, not recorded)")
       handle_passthrough_connect(socket, host, port, user_id, auth_info, request_data)
     end
   end
@@ -1486,8 +1472,6 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   end
 
   defp handle_passthrough_connect(socket, host, port, _user_id, auth_info, request_data) do
-    Logger.debug("[CONNECT] 🔓 PASSTHROUGH mode for ignored host: #{host}:#{port}")
-
     # Track intentional passthrough (ignored hosts)
     tenant_id = Map.get(auth_info, :tenant_id)
     client_ip = get_client_ip(socket)
@@ -1508,19 +1492,14 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     end
 
     # Connect to upstream server first
-    Logger.debug("[CONNECT] Connecting to upstream #{host}:#{port}...")
-
     case :gen_tcp.connect(String.to_charlist(host), port, [:binary, active: false, packet: :raw]) do
       {:ok, upstream_socket} ->
-        Logger.debug("[CONNECT] Connected to upstream #{host}:#{port}")
-
         # Send 200 Connection established to client
         response = "HTTP/1.1 200 Connection established\r\n\r\n"
-        Logger.debug("[CONNECT] Sending response: 200 Connection established")
 
         case send_to_socket(socket, response) do
           :ok ->
-            Logger.debug("[CONNECT] Response sent successfully, starting tunnel")
+            Logger.info("[CONNECT] 🔓 Passthrough tunnel established: #{host}:#{port}")
             # Set client socket to raw mode for tunneling
             :inet.setopts(socket, [{:packet, :raw}, {:active, false}])
             # Simple tunnel without recording or decryption
@@ -1539,7 +1518,6 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
         # Send error response to client with details
         headers = Map.get(request_data, :headers, [])
-        Logger.debug("[CONNECT] Sending error response: 502 Bad Gateway")
         send_error_response(socket, 502, "Bad Gateway", headers, reason)
         :gen_tcp.close(socket)
     end

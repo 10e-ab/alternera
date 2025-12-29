@@ -48,22 +48,22 @@ defmodule ReactiveProxy.Workers.ProbeScheduler do
   end
 
   defp list_scheduled_tests do
-    import Ash.Query
+    # Single query across all tenants - bypasses Ash tenant scoping for efficiency
+    import Ecto.Query
 
-    # Get all tenants first
-    tenants = ReactiveProxy.Accounts.Tenant |> Ash.read!(authorize?: false)
+    query =
+      from(t in "tests",
+        where: t.type == "probe",
+        where: t.schedule_enabled == true,
+        where: not is_nil(t.cron_schedule),
+        select: %{
+          id: t.id,
+          tenant_id: t.tenant_id,
+          cron_schedule: t.cron_schedule
+        }
+      )
 
-    # Query scheduled tests for each tenant
-    Enum.flat_map(tenants, fn tenant ->
-      query =
-        Test
-        |> filter(type == :probe and schedule_enabled == true and not is_nil(cron_schedule))
-
-      case Ash.read(query, authorize?: false, tenant: tenant.id) do
-        {:ok, tenant_tests} -> tenant_tests
-        {:error, _} -> []
-      end
-    end)
+    ReactiveProxy.Repo.all(query)
   end
 
   defp test_due?(test, now) do
