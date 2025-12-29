@@ -14,10 +14,12 @@ defmodule ReactiveProxyWeb.SettingsLive do
   require Logger
   require Ash.Query
 
+  alias ReactiveProxyWeb.Live.Hooks.VisibilityHook
+
   on_mount {ReactiveProxyWeb.LiveUserAuth, :live_user_required}
 
-  # Memory check interval (5 seconds)
-  @memory_check_interval 5_000
+  # Memory check interval
+  @memory_check_interval 30_000
 
   @impl true
   def mount(params, _session, socket) do
@@ -44,9 +46,23 @@ defmodule ReactiveProxyWeb.SettingsLive do
       %{id: "certificates", label: "SSL Certificates"}
     ]
 
-    if connected?(socket) do
-      Process.send_after(self(), :update_memory, @memory_check_interval)
-    end
+    # Attach visibility hook for hibernation support
+    socket =
+      if connected?(socket) do
+        socket
+        |> VisibilityHook.attach(restart_timer: {:update_memory, @memory_check_interval})
+        |> then(fn s ->
+          if Application.get_env(:reactive_proxy, :show_navbar_memory, false) do
+            Process.send_after(self(), :update_memory, @memory_check_interval)
+          end
+
+          s
+        end)
+      else
+        socket
+        |> assign(:tab_hidden, false)
+        |> assign(:woke_from_hibernation, false)
+      end
 
     socket =
       socket
@@ -93,6 +109,11 @@ defmodule ReactiveProxyWeb.SettingsLive do
     {:noreply, push_patch(socket, to: path)}
   end
 
+  def handle_event("run_gc", _params, socket) do
+    :erlang.garbage_collect(self())
+    {:noreply, assign(socket, :memory_usage, format_memory(get_memory()))}
+  end
+
   # Handle user update from UserTab
   @impl true
   def handle_info({:user_updated, updated_user}, socket) do
@@ -102,10 +123,12 @@ defmodule ReactiveProxyWeb.SettingsLive do
      |> assign(:current_scope, updated_user)}
   end
 
-  # Memory monitoring
-  @impl true
+  # Memory monitoring - don't reschedule if tab is hidden (allows hibernation)
   def handle_info(:update_memory, socket) do
-    Process.send_after(self(), :update_memory, @memory_check_interval)
+    unless socket.assigns.tab_hidden do
+      Process.send_after(self(), :update_memory, @memory_check_interval)
+    end
+
     {:noreply, assign(socket, :memory_usage, format_memory(get_memory()))}
   end
 

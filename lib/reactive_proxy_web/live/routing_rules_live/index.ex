@@ -7,7 +7,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
   @page_size 20
 
   # Memory check interval (5 seconds)
-  @memory_check_interval 5_000
+  @memory_check_interval 30_000
 
   on_mount {ReactiveProxyWeb.LiveUserAuth, :live_user_required}
 
@@ -15,6 +15,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
   alias ReactiveProxy.Accounts.UserTenantMembership
   alias ReactiveProxy.Repo
   alias ReactiveProxy.RoutingRules
+  alias ReactiveProxyWeb.Live.Hooks.VisibilityHook
   alias RoutingRules.{CompilationSupervisor, RoutingRule, Runtime, Storage}
 
   @impl true
@@ -23,15 +24,28 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
     current_user = socket.assigns[:current_user]
     tenant_id = get_tenant_id(session, current_user)
 
-    if connected?(socket) do
-      # Start memory check timer
-      Process.send_after(self(), :update_memory, @memory_check_interval)
-
-      if tenant_id do
+    # Attach visibility hook and start timers if connected
+    socket =
+      if connected?(socket) do
         # Subscribe to routing rule updates
-        Phoenix.PubSub.subscribe(ReactiveProxy.PubSub, "routing_rules:#{tenant_id}")
+        if tenant_id do
+          Phoenix.PubSub.subscribe(ReactiveProxy.PubSub, "routing_rules:#{tenant_id}")
+        end
+
+        socket
+        |> VisibilityHook.attach(restart_timer: {:update_memory, @memory_check_interval})
+        |> then(fn s ->
+          if Application.get_env(:reactive_proxy, :show_navbar_memory, false) do
+            Process.send_after(self(), :update_memory, @memory_check_interval)
+          end
+
+          s
+        end)
+      else
+        socket
+        |> assign(:tab_hidden, false)
+        |> assign(:woke_from_hibernation, false)
       end
-    end
 
     # Build current_uri from params to preserve query params from other pages
     current_uri = build_rules_uri(params)
@@ -647,6 +661,11 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
     end
   end
 
+  def handle_event("run_gc", _params, socket) do
+    :erlang.garbage_collect(self())
+    {:noreply, assign(socket, :memory_usage, format_memory(get_memory()))}
+  end
+
   defp parse_version_param(""), do: nil
   defp parse_version_param(nil), do: nil
   defp parse_version_param(v) when is_binary(v) and v != "", do: String.to_integer(v)
@@ -898,10 +917,13 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
     {:noreply, socket}
   end
 
-  # Memory monitoring
+  # Memory monitoring - don't reschedule if tab is hidden (allows hibernation)
   @impl true
   def handle_info(:update_memory, socket) do
-    Process.send_after(self(), :update_memory, @memory_check_interval)
+    unless socket.assigns.tab_hidden do
+      Process.send_after(self(), :update_memory, @memory_check_interval)
+    end
+
     {:noreply, assign(socket, :memory_usage, format_memory(get_memory()))}
   end
 

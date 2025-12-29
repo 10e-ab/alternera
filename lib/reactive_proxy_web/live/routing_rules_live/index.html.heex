@@ -5,7 +5,9 @@
     current_user={assigns[:current_user]}
     current_uri={@current_uri}
     navbar_memory={@memory_usage}
+    navbar_hibernating={@woke_from_hibernation}
   >
+    <div phx-hook="PageVisibility" id="page-visibility"></div>
     <div :if={@tenant_id == nil} class="text-center py-12">
       <.icon name="hero-exclamation-triangle" class="mx-auto h-12 w-12 text-yellow-400" />
       <h3 class="mt-2 text-sm font-medium text-gray-900">No Tenant Selected</h3>

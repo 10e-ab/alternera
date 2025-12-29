@@ -9,6 +9,7 @@ defmodule ReactiveProxyWeb.SearchLive do
   alias ReactiveProxy.Search.{QueryBuilder, QueryEncoder, QueryHelper, SavedSearch, Timeline}
   alias ReactiveProxy.Settings
   alias ReactiveProxyWeb.JsonFormatter
+  alias ReactiveProxyWeb.Live.Hooks.VisibilityHook
   import ReactiveProxyWeb.NotificationHelpers
   import ReactiveProxyWeb.Components.TimelineChart
 
@@ -65,10 +66,23 @@ defmodule ReactiveProxyWeb.SearchLive do
     saved_searches = load_saved_searches(tenant_id, current_user.id)
     current_uri = build_uri_with_all_params("/search", params, initial_filters)
 
-    # Start memory monitoring only if navbar memory display is enabled
-    if connected?(socket) and Application.get_env(:reactive_proxy, :show_navbar_memory, false) do
-      Process.send_after(self(), :update_memory, @memory_check_interval)
-    end
+    # Attach visibility hook for hibernation support
+    socket =
+      if connected?(socket) do
+        socket
+        |> VisibilityHook.attach(restart_timer: {:update_memory, @memory_check_interval})
+        |> then(fn s ->
+          if Application.get_env(:reactive_proxy, :show_navbar_memory, false) do
+            Process.send_after(self(), :update_memory, @memory_check_interval)
+          end
+
+          s
+        end)
+      else
+        socket
+        |> assign(:tab_hidden, false)
+        |> assign(:woke_from_hibernation, false)
+      end
 
     # Initialize socket with all assigns
     socket =
@@ -1314,6 +1328,11 @@ defmodule ReactiveProxyWeb.SearchLive do
     {:noreply, socket}
   end
 
+  def handle_event("run_gc", _params, socket) do
+    :erlang.garbage_collect(self())
+    {:noreply, assign(socket, :memory_usage, format_memory(get_memory()))}
+  end
+
   # Allowed sort fields for search results
   @sort_fields ~w(requested_at method url status_code response_time_ms)a
 
@@ -1586,15 +1605,12 @@ defmodule ReactiveProxyWeb.SearchLive do
     {:noreply, notify_error(socket, message)}
   end
 
-  # Memory monitoring
+  # Memory monitoring - don't reschedule if tab is hidden (allows hibernation)
   def handle_info(:update_memory, socket) do
-    Process.send_after(self(), :update_memory, @memory_check_interval)
-    {:noreply, assign(socket, :memory_usage, format_memory(get_memory()))}
-  end
+    unless socket.assigns.tab_hidden do
+      Process.send_after(self(), :update_memory, @memory_check_interval)
+    end
 
-  @impl true
-  def handle_event("run_gc", _params, socket) do
-    :erlang.garbage_collect(self())
     {:noreply, assign(socket, :memory_usage, format_memory(get_memory()))}
   end
 

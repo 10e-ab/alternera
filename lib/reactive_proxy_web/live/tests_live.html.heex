@@ -4,7 +4,9 @@
   current_user={@current_user}
   current_uri={@current_uri}
   navbar_memory={@memory_usage}
+  navbar_hibernating={@woke_from_hibernation}
 >
+  <div phx-hook="PageVisibility" id="page-visibility"></div>
   <%!-- Download handler hook --%>
   <div phx-hook="Download" id="tests-download-handler" style="display: none;"></div>
 

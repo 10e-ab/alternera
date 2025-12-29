@@ -12,6 +12,7 @@ defmodule ReactiveProxyWeb.TestsLive do
   alias ReactiveProxy.Testing.TestExecution
   alias ReactiveProxy.Testing.{TestsCompiler, TestsRuntime, TestsStorage}
   alias ReactiveProxyWeb.{JsonFormatter, XmlFormatter}
+  alias ReactiveProxyWeb.Live.Hooks.VisibilityHook
   alias ReactiveProxyWeb.Tests.ExecutionsTab
   alias ReactiveProxyWeb.Tests.ScenariosTab
   alias ReactiveProxyWeb.Tests.TestsListTab
@@ -28,7 +29,7 @@ defmodule ReactiveProxyWeb.TestsLive do
   on_mount {ReactiveProxyWeb.LiveUserAuth, :live_user_required}
 
   # Memory check interval (5 seconds)
-  @memory_check_interval 5_000
+  @memory_check_interval 30_000
 
   @impl true
   def mount(_params, _session, socket) do
@@ -38,11 +39,25 @@ defmodule ReactiveProxyWeb.TestsLive do
     current_user = socket.assigns[:current_user]
     tenant_id = current_user.current_tenant_id
 
-    # Subscribe to staleness check results if connected
-    if connected?(socket) do
-      Phoenix.PubSub.subscribe(ReactiveProxy.PubSub, "tenant:#{tenant_id}:tests")
-      Process.send_after(self(), :update_memory, @memory_check_interval)
-    end
+    # Subscribe and attach visibility hook if connected
+    socket =
+      if connected?(socket) do
+        Phoenix.PubSub.subscribe(ReactiveProxy.PubSub, "tenant:#{tenant_id}:tests")
+
+        socket
+        |> VisibilityHook.attach(restart_timer: {:update_memory, @memory_check_interval})
+        |> then(fn s ->
+          if Application.get_env(:reactive_proxy, :show_navbar_memory, false) do
+            Process.send_after(self(), :update_memory, @memory_check_interval)
+          end
+
+          s
+        end)
+      else
+        socket
+        |> assign(:tab_hidden, false)
+        |> assign(:woke_from_hibernation, false)
+      end
 
     # Initialize filters
     initial_filters = %{
@@ -1282,6 +1297,11 @@ defmodule ReactiveProxyWeb.TestsLive do
     {:noreply, socket}
   end
 
+  def handle_event("run_gc", _params, socket) do
+    :erlang.garbage_collect(self())
+    {:noreply, assign(socket, :memory_usage, format_memory(get_memory()))}
+  end
+
   # Helpers for set_active_version
   defp parse_version(""), do: nil
   defp parse_version("nil"), do: nil
@@ -1778,14 +1798,18 @@ defmodule ReactiveProxyWeb.TestsLive do
     {:noreply, socket}
   end
 
-  # Memory monitoring
+  # Memory monitoring - don't reschedule if tab is hidden (allows hibernation)
   @impl true
   def handle_info(:update_memory, socket) do
-    Process.send_after(self(), :update_memory, @memory_check_interval)
+    unless socket.assigns.tab_hidden do
+      Process.send_after(self(), :update_memory, @memory_check_interval)
+    end
+
     {:noreply, assign(socket, :memory_usage, format_memory(get_memory()))}
   end
 
   # Compilation completion handler
+  @impl true
   def handle_info({:compilation_complete, result}, socket) do
     socket = assign(socket, :compiling, false)
 

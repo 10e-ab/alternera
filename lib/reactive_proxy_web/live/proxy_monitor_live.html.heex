@@ -4,9 +4,11 @@
   current_user={@current_user}
   current_uri={@current_uri}
   navbar_memory={@memory_usage}
+  navbar_hibernating={@woke_from_hibernation}
 >
   <div phx-hook="Download" id="download-handler" style="display: none;"></div>
   <div phx-hook="Notification" id="notification-handler"></div>
+  <div phx-hook="PageVisibility" id="page-visibility"></div>
   <div id="monitor-container">
     <%!-- Header Section --%>
     <div class="mb-4">

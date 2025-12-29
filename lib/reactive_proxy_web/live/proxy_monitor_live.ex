@@ -15,6 +15,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   alias ReactiveProxy.Settings
 
   # Shared helper modules
+  alias ReactiveProxyWeb.Live.Hooks.VisibilityHook
   alias ReactiveProxyWeb.ProxyMonitor.FilterHelpers
   alias ReactiveProxyWeb.ProxyMonitor.Shared.DatetimeHelpers
   alias ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers
@@ -138,6 +139,11 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       |> assign(:rules_filters, FilterHelpers.default_rules_filters())
       |> assign(:ws_session_filters, FilterHelpers.default_ws_session_filters())
       |> assign(:ws_message_filters, FilterHelpers.default_ws_message_filters())
+      |> VisibilityHook.attach(
+        on_hidden: &on_tab_hidden/1,
+        on_visible: &on_tab_visible/1,
+        restart_timer: {:monitor_health, @health_check_interval}
+      )
 
     socket =
       if connected?(socket) do
@@ -397,21 +403,6 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     {:noreply, socket}
   end
 
-  # Consolidated WebSocket session handlers - both events do the same work
-  def handle_info({event, session}, socket)
-      when event in [:websocket_session_created, :websocket_session_updated] do
-    # Forward to WebSocketTab if we're on that tab and tenant matches
-    # WebSocketTab handles its own pause state and filtering via session_passes_filters?
-    if should_handle_ws_session?(socket, session) do
-      send_update(ReactiveProxyWeb.ProxyMonitor.WebSocketTab,
-        id: "websocket-tab",
-        websocket_session: session
-      )
-    end
-
-    {:noreply, socket}
-  end
-
   # Consolidated simple URL params handlers - just merge and push_patch
   def handle_info({tab, {:url_params_changed, params}}, socket)
       when tab in [:ssl_errors_tab, :passthrough_tab, :applied_rules_tab] do
@@ -527,8 +518,11 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   # show_response_modal handlers removed - RecordedTab handles these directly
 
   def handle_info(:monitor_health, socket) do
-    # Schedule next health check
-    Process.send_after(self(), :monitor_health, @health_check_interval)
+    # Don't reschedule if tab is hidden - allows process to hibernate
+    # Timer will be restarted when tab becomes visible again
+    unless socket.assigns.tab_hidden do
+      Process.send_after(self(), :monitor_health, @health_check_interval)
+    end
 
     # Get process info
     {:message_queue_len, queue_len} = Process.info(self(), :message_queue_len)
@@ -671,6 +665,12 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     path = build_current_uri(url_params)
 
     {:noreply, push_patch(socket, to: path)}
+  end
+
+  def handle_event("run_gc", _params, socket) do
+    :erlang.garbage_collect(self())
+    {:memory, memory} = Process.info(self(), :memory)
+    {:noreply, assign(socket, :memory_usage, format_memory(memory))}
   end
 
   # Note: toggle_errors_pause removed - SSLErrorsTab handles its own pause state
@@ -818,6 +818,37 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   # via exchange_passes_filters? function
   # Note: Size filter parsing/validation functions removed - RecordedTab owns filter validation
 
+  # VisibilityHook callbacks for tab visibility changes
+  defp on_tab_hidden(socket) do
+    Logger.debug("[ProxyMonitor] Tab hidden - pausing real-time updates")
+
+    # Pause all tenant-specific stream types
+    if tenant_id = socket.assigns[:current_tenant_id] do
+      tenant_streams = SubscriptionHelpers.all_tenant_streams(tenant_id)
+
+      for stream_type <- tenant_streams do
+        ReactiveProxy.StreamBuffer.update_pause_state(self(), stream_type, true)
+      end
+    end
+
+    socket
+  end
+
+  defp on_tab_visible(socket) do
+    # Resume streams (only unpause if the manual pause is not active)
+    if tenant_id = socket.assigns[:current_tenant_id] do
+      unless socket.assigns.paused do
+        tenant_streams = SubscriptionHelpers.all_tenant_streams(tenant_id)
+
+        for stream_type <- tenant_streams do
+          ReactiveProxy.StreamBuffer.update_pause_state(self(), stream_type, false)
+        end
+      end
+    end
+
+    socket
+  end
+
   # Row expansion event forwarding helper
   defp forward_row_event(active_tab, action, row_id) do
     case Map.get(@row_expansion_tabs, active_tab) do
@@ -933,6 +964,29 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
         case message do
           {:passthrough_stats_update, stats} ->
             send(self(), {:passthrough_stats_update, stats})
+
+          _ ->
+            :ok
+        end
+      end)
+    end
+
+    socket
+  end
+
+  defp process_stream_batch_by_type(socket, :websocket_sessions, batch) do
+    # Forward sessions to WebSocketTab if active
+    if socket.assigns.active_tab == "websocket" do
+      Enum.each(batch.messages, fn message ->
+        case message do
+          {event, session}
+          when event in [:websocket_session_created, :websocket_session_updated] ->
+            if should_handle_ws_session?(socket, session) do
+              send_update(ReactiveProxyWeb.ProxyMonitor.WebSocketTab,
+                id: "websocket-tab",
+                websocket_session: session
+              )
+            end
 
           _ ->
             :ok
@@ -1172,11 +1226,6 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     )
 
     stream_buffer_ref = Process.monitor(ReactiveProxy.StreamBuffer)
-
-    Phoenix.PubSub.subscribe(
-      ReactiveProxy.PubSub,
-      "proxy:#{tenant_id_str}:websocket_sessions"
-    )
 
     Logger.info("[ProxyMonitor] Subscribed to StreamBuffer for tenant #{tenant_id_str}")
 

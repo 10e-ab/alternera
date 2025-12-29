@@ -1734,6 +1734,52 @@ const ScrollToTop = {
   }
 };
 
+// Page Visibility Hook - detects when browser tab is hidden/visible or window loses focus
+// Used to pause real-time updates when not actively viewing, allowing process hibernation
+const PageVisibility = {
+  mounted() {
+    this.isHidden = false;
+
+    // Check if page should be considered hidden
+    // Hidden when: tab is not visible OR browser window doesn't have focus
+    this.checkHidden = () => {
+      return document.hidden || !document.hasFocus();
+    };
+
+    // Send event only if state actually changed
+    this.updateVisibility = () => {
+      const shouldBeHidden = this.checkHidden();
+      if (shouldBeHidden !== this.isHidden) {
+        this.isHidden = shouldBeHidden;
+        if (shouldBeHidden) {
+          this.pushEvent("tab_hidden", {});
+        } else {
+          this.pushEvent("tab_visible", {});
+        }
+      }
+    };
+
+    // Listen for tab visibility changes (switching tabs, minimizing)
+    document.addEventListener("visibilitychange", this.updateVisibility);
+
+    // Listen for window focus/blur (switching to another app)
+    window.addEventListener("focus", this.updateVisibility);
+    window.addEventListener("blur", this.updateVisibility);
+
+    // Send initial state
+    this.isHidden = this.checkHidden();
+    if (this.isHidden) {
+      this.pushEvent("tab_hidden", {});
+    }
+  },
+
+  destroyed() {
+    document.removeEventListener("visibilitychange", this.updateVisibility);
+    window.removeEventListener("focus", this.updateVisibility);
+    window.removeEventListener("blur", this.updateVisibility);
+  }
+};
+
 // Toggle password/text visibility for sensitive inputs
 const TogglePasswordVisibility = {
   mounted() {
@@ -1786,6 +1832,7 @@ const liveSocket = new LiveSocket("/live", Socket, {
     OverflowTabs: OverflowTabs,
     VariableInput: VariableInput,
     TogglePasswordVisibility: TogglePasswordVisibility,
+    PageVisibility: PageVisibility,
   },
 });
 // Show progress bar on live navigation and form submits

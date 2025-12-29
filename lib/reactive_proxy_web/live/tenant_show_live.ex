@@ -33,6 +33,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
     VariablesTab
   }
 
+  alias ReactiveProxyWeb.Live.Hooks.VisibilityHook
   import ReactiveProxyWeb.NotificationHelpers
   require Ash.Query
   import Ash.Expr
@@ -40,7 +41,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
   on_mount {ReactiveProxyWeb.LiveUserAuth, :live_user_required}
 
   # Memory check interval (5 seconds)
-  @memory_check_interval 5_000
+  @memory_check_interval 30_000
 
   @impl true
   def mount(%{"id" => tenant_id} = params, _session, socket) do
@@ -79,9 +80,23 @@ defmodule ReactiveProxyWeb.TenantShowLive do
     {show_extract_form, extract_form_data} = extract_mount_cert_form_state(params)
     active_tab = params["tenants_tab"] || "settings"
 
-    if connected?(socket) do
-      Process.send_after(self(), :update_memory, @memory_check_interval)
-    end
+    # Attach visibility hook for hibernation support
+    socket =
+      if connected?(socket) do
+        socket
+        |> VisibilityHook.attach(restart_timer: {:update_memory, @memory_check_interval})
+        |> then(fn s ->
+          if Application.get_env(:reactive_proxy, :show_navbar_memory, false) do
+            Process.send_after(self(), :update_memory, @memory_check_interval)
+          end
+
+          s
+        end)
+      else
+        socket
+        |> assign(:tab_hidden, false)
+        |> assign(:woke_from_hibernation, false)
+      end
 
     socket =
       socket
@@ -291,10 +306,13 @@ defmodule ReactiveProxyWeb.TenantShowLive do
     handle_component_notification(socket, msg)
   end
 
-  # Memory monitoring
+  # Memory monitoring - don't reschedule if tab is hidden (allows hibernation)
   @impl true
   def handle_info(:update_memory, socket) do
-    Process.send_after(self(), :update_memory, @memory_check_interval)
+    unless socket.assigns.tab_hidden do
+      Process.send_after(self(), :update_memory, @memory_check_interval)
+    end
+
     {:noreply, assign(socket, :memory_usage, format_memory(get_memory()))}
   end
 
@@ -389,6 +407,11 @@ defmodule ReactiveProxyWeb.TenantShowLive do
     else
       {:noreply, notify_error(socket, "You must be a super admin to perform this action")}
     end
+  end
+
+  def handle_event("run_gc", _params, socket) do
+    :erlang.garbage_collect(self())
+    {:noreply, assign(socket, :memory_usage, format_memory(get_memory()))}
   end
 
   # Private helper functions

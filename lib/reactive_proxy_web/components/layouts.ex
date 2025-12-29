@@ -44,6 +44,10 @@ defmodule ReactiveProxyWeb.Layouts do
     default: nil,
     doc: "optional memory usage to display in navbar (e.g. '2.7 MB')"
 
+  attr :navbar_hibernating, :boolean,
+    default: false,
+    doc: "whether the LiveView process is in hibernation mode (tab hidden)"
+
   slot :inner_block, required: true
 
   def app(assigns) do
@@ -91,14 +95,35 @@ defmodule ReactiveProxyWeb.Layouts do
             Reactive Proxy
           </span>
         </.link>
-        <span
+        <div
           :if={@show_navbar_memory && @navbar_memory}
-          class="hidden sm:inline-flex items-center px-2 py-0.5 rounded text-xs font-mono bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-400"
-          title="LiveView process memory"
+          class="hidden sm:inline-flex items-center gap-1"
         >
-          <.icon name="hero-cpu-chip" class="w-3 h-3 mr-1" />
-          {@navbar_memory}
-        </span>
+          <span
+            :if={@navbar_hibernating}
+            class="inline-flex items-center px-2 py-0.5 rounded text-xs font-mono bg-green-100 dark:bg-green-900 text-green-600 dark:text-green-400 animate-pulse"
+            title="Just woke from hibernation - memory was compacted"
+          >
+            <.icon name="hero-sun" class="w-3 h-3 mr-1" />
+            {@navbar_memory}
+          </span>
+          <span
+            :if={!@navbar_hibernating}
+            class="inline-flex items-center px-2 py-0.5 rounded text-xs font-mono bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-400"
+            title="LiveView process memory"
+          >
+            <.icon name="hero-cpu-chip" class="w-3 h-3 mr-1" />
+            {@navbar_memory}
+          </span>
+          <button
+            type="button"
+            phx-click="run_gc"
+            class="inline-flex items-center px-1.5 py-0.5 rounded text-xs font-medium bg-gray-100 hover:bg-gray-200 dark:bg-gray-700 dark:hover:bg-gray-600 text-gray-600 dark:text-gray-400 transition-colors"
+            title="Run garbage collection"
+          >
+            GC
+          </button>
+        </div>
       </div>
       
     <!-- Navigation -->

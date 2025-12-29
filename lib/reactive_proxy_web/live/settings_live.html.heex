@@ -4,7 +4,9 @@
   current_user={@current_user}
   current_uri={@current_uri}
   navbar_memory={@memory_usage}
+  navbar_hibernating={@woke_from_hibernation}
 >
+  <div phx-hook="PageVisibility" id="page-visibility"></div>
   <div class="max-w-6xl mx-auto">
     <div class="mb-4">
       <h1 class="text-2xl font-bold text-gray-900 dark:text-white">Settings</h1>
