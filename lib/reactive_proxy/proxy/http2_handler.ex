@@ -1456,18 +1456,20 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
           "[HTTP/2] Stream #{stream.id} upstream request failed: #{inspect(reason)} (#{response_time}ms)"
         )
 
+        error_message = format_transport_error(reason)
+
         if should_record && stream_callback == nil do
           HttpExchangeRecorder.record_failed_exchange_async(
             prepared_request,
             reason,
             response_time,
             502,
-            "Bad Gateway: #{inspect(reason)}",
+            error_message,
             "text/plain"
           )
         end
 
-        {:error, {502, "Bad Gateway: #{inspect(reason)}"}}
+        {:error, {502, error_message}}
     end
   end
 
@@ -1695,11 +1697,16 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   end
 
   defp send_simple_error_response(state, stream_id, status_code, message) do
+    # Get Accept header from the original request stream
+    stream = Map.get(state.streams, stream_id)
+    accept_header = get_accept_header(stream)
+    {content_type, body} = format_error_for_accept(status_code, message, accept_header)
+
     # Encode response headers using HPACK
     response_headers = [
       {:store, ":status", to_string(status_code)},
-      {:store, "content-type", "text/plain"},
-      {:store, "content-length", to_string(byte_size(message))}
+      {:store, "content-type", content_type},
+      {:store, "content-length", to_string(byte_size(body))}
     ]
 
     # HPAX.encode returns {encoded_headers, new_state} tuple
@@ -1715,13 +1722,86 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
 
     # Send DATA frames, respecting peer's max_frame_size
     max_frame_size = Map.get(state.peer_settings, :max_frame_size, 16_384)
-    send_data_frames(state, stream_id, message, max_frame_size)
+    send_data_frames(state, stream_id, body, max_frame_size)
 
     Logger.debug("[HTTP/2] Sent HPACK-encoded response #{status_code} on stream #{stream_id}")
 
     # Return updated HPACK state
     new_send_hpack_state
   end
+
+  defp get_accept_header(nil), do: nil
+
+  defp get_accept_header(stream) do
+    case stream.headers do
+      headers when is_map(headers) ->
+        Map.get(headers, "accept")
+
+      headers when is_list(headers) ->
+        Enum.find_value(headers, fn {k, v} -> k == "accept" && v end)
+
+      _ ->
+        nil
+    end
+  end
+
+  defp format_error_for_accept(status_code, message, accept_header) do
+    timestamp = DateTime.utc_now() |> DateTime.to_iso8601()
+    status_text = get_status_text(status_code)
+
+    cond do
+      accept_header && String.contains?(accept_header, "application/json") ->
+        body =
+          Jason.encode!(%{
+            error: status_text,
+            message: message,
+            status: status_code,
+            timestamp: timestamp
+          })
+
+        {"application/json", body}
+
+      accept_header &&
+          (String.contains?(accept_header, "application/xml") ||
+             String.contains?(accept_header, "text/xml")) ->
+        body = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <error>
+          <title>#{escape_xml(status_text)}</title>
+          <message>#{escape_xml(message)}</message>
+          <status>#{status_code}</status>
+          <timestamp>#{timestamp}</timestamp>
+        </error>
+        """
+
+        {"application/xml", body}
+
+      true ->
+        {"text/plain", "#{status_text}: #{message}"}
+    end
+  end
+
+  defp escape_xml(nil), do: ""
+
+  defp escape_xml(text) when is_binary(text) do
+    text
+    |> String.replace("&", "&amp;")
+    |> String.replace("<", "&lt;")
+    |> String.replace(">", "&gt;")
+    |> String.replace("\"", "&quot;")
+    |> String.replace("'", "&apos;")
+  end
+
+  defp escape_xml(text), do: escape_xml(to_string(text))
+
+  defp get_status_text(200), do: "OK"
+  defp get_status_text(400), do: "Bad Request"
+  defp get_status_text(404), do: "Not Found"
+  defp get_status_text(500), do: "Internal Server Error"
+  defp get_status_text(502), do: "Bad Gateway"
+  defp get_status_text(503), do: "Service Unavailable"
+  defp get_status_text(504), do: "Gateway Timeout"
+  defp get_status_text(_), do: "Error"
 
   # Socket abstraction helpers to support both TCP and SSL sockets
 
@@ -1781,4 +1861,11 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   defp parse_boolean("true"), do: true
   defp parse_boolean("false"), do: false
   defp parse_boolean(value) when is_boolean(value), do: value
+
+  # Format transport errors for user-friendly messages
+  defp format_transport_error(%ReactiveProxy.Proxy.TransportError{} = error) do
+    Exception.message(error)
+  end
+
+  defp format_transport_error(reason), do: inspect(reason)
 end
