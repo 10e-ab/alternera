@@ -236,7 +236,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           connection_id = :erlang.unique_integer([:positive])
 
           # Log immediately upon accept
-          Logger.info(
+          Logger.debug(
             "[Worker #{worker_id}] TCP connection accepted! Connection ID: #{connection_id}"
           )
 
@@ -246,7 +246,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
               # Register this connection
               :ets.insert(:proxy_connections, {connection_id, self(), :os.system_time(:second)})
 
-              Logger.info(
+              Logger.debug(
                 "[Worker #{worker_id}] Handler process started for connection #{connection_id}"
               )
 
@@ -1239,13 +1239,6 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
            request_data.client_ip
          ) do
       {:ok, user_id, auth_info} ->
-        auth_method = Map.get(auth_info, :method, "unknown")
-        auth_ip = Map.get(auth_info, :ip) || request_data.client_ip
-
-        Logger.info(
-          "[Conn #{connection_id}] ✓ Authenticated - Method: #{auth_method}, IP: #{auth_ip}"
-        )
-
         # Add user_id and auth_info to request_data for downstream processing
         request_data_with_user =
           request_data
@@ -1254,9 +1247,17 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
         case request_data.method do
           "CONNECT" ->
+            # CONNECT has its own combined log line
             handle_connect_request(socket, request_data_with_user)
 
           _ ->
+            auth_method = Map.get(auth_info, :method, "unknown")
+            auth_ip = Map.get(auth_info, :ip) || request_data.client_ip
+
+            Logger.info(
+              "[Conn #{connection_id}] ✓ Authenticated - Method: #{auth_method}, IP: #{auth_ip}"
+            )
+
             handle_http_request(socket, request_data_with_user)
         end
 
@@ -1312,13 +1313,24 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
   defp handle_connect_request(socket, request_data) do
     request_start_time = System.monotonic_time(:millisecond)
-    log_connect_request(request_data)
 
     user_id = Map.get(request_data, :user_id)
     auth_info = Map.get(request_data, :auth_info, %{})
     {host, port} = parse_connect_target(request_data.uri)
 
-    Logger.info("[CONNECT] Parsed target: #{host}:#{port}")
+    # Combined log line with all relevant info
+    auth_method = Map.get(auth_info, :method, "unknown")
+    display_name = Map.get(auth_info, :display_name, "-")
+    tenant_id = Map.get(auth_info, :tenant_id)
+    short_tenant = if tenant_id, do: String.slice(tenant_id, 0, 8), else: "-"
+    short_user = if user_id, do: String.slice(user_id, 0, 8), else: "-"
+
+    Logger.info(
+      "[CONNECT] #{host}:#{port} ✓ #{auth_method}/#{display_name} (user: #{short_user}, tenant: #{short_tenant})"
+    )
+
+    # Detailed debug logging
+    log_connect_request(request_data)
 
     route_connect_request(
       socket,
@@ -1332,13 +1344,13 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   end
 
   defp log_connect_request(request_data) do
-    Logger.info("[CONNECT] Received CONNECT request:")
-    Logger.info("[CONNECT]   Method: #{request_data.method}")
-    Logger.info("[CONNECT]   URI: #{inspect(request_data.uri)}")
-    Logger.info("[CONNECT]   Client IP: #{request_data.client_ip}")
-    Logger.info("[CONNECT]   Headers: #{inspect(request_data.headers)}")
-    Logger.info("[CONNECT]   User ID: #{inspect(Map.get(request_data, :user_id))}")
-    Logger.info("[CONNECT]   Auth Info: #{inspect(Map.get(request_data, :auth_info, %{}))}")
+    Logger.debug("[CONNECT] Received CONNECT request:")
+    Logger.debug("[CONNECT]   Method: #{request_data.method}")
+    Logger.debug("[CONNECT]   URI: #{inspect(request_data.uri)}")
+    Logger.debug("[CONNECT]   Client IP: #{request_data.client_ip}")
+    Logger.debug("[CONNECT]   Headers: #{inspect(request_data.headers)}")
+    Logger.debug("[CONNECT]   User ID: #{inspect(Map.get(request_data, :user_id))}")
+    Logger.debug("[CONNECT]   Auth Info: #{inspect(Map.get(request_data, :auth_info, %{}))}")
   end
 
   defp parse_connect_target({_scheme, host, port}) when is_integer(port), do: {host, port}
@@ -1376,7 +1388,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
        ) do
     case TestMatcher.check_test_header(request_data.headers) do
       {:test_id, test_id} ->
-        Logger.info("[CONNECT] 🎭 TEST CONNECT detected for test ID: #{test_id}")
+        Logger.debug("[CONNECT] 🎭 TEST CONNECT detected for test ID: #{test_id}")
 
         handle_mocked_connect(
           socket,
@@ -1459,7 +1471,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
        ) do
     # Intercept traffic to detect protocol (TLS, HTTP, etc.)
     # This allows us to inspect and record both HTTP and HTTPS requests
-    Logger.info("[CONNECT] Intercepting traffic for #{host}:#{port} to detect protocol")
+    Logger.debug("[CONNECT] Intercepting traffic for #{host}:#{port} to detect protocol")
 
     # Use intercepted mode for protocol detection
     handle_intercepted_connect(
@@ -1474,7 +1486,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   end
 
   defp handle_passthrough_connect(socket, host, port, _user_id, auth_info, request_data) do
-    Logger.info("[CONNECT] 🔓 PASSTHROUGH mode for ignored host: #{host}:#{port}")
+    Logger.debug("[CONNECT] 🔓 PASSTHROUGH mode for ignored host: #{host}:#{port}")
 
     # Track intentional passthrough (ignored hosts)
     tenant_id = Map.get(auth_info, :tenant_id)
@@ -1496,19 +1508,19 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     end
 
     # Connect to upstream server first
-    Logger.info("[CONNECT] Connecting to upstream #{host}:#{port}...")
+    Logger.debug("[CONNECT] Connecting to upstream #{host}:#{port}...")
 
     case :gen_tcp.connect(String.to_charlist(host), port, [:binary, active: false, packet: :raw]) do
       {:ok, upstream_socket} ->
-        Logger.info("[CONNECT] Connected to upstream #{host}:#{port}")
+        Logger.debug("[CONNECT] Connected to upstream #{host}:#{port}")
 
         # Send 200 Connection established to client
         response = "HTTP/1.1 200 Connection established\r\n\r\n"
-        Logger.info("[CONNECT] Sending response: 200 Connection established")
+        Logger.debug("[CONNECT] Sending response: 200 Connection established")
 
         case send_to_socket(socket, response) do
           :ok ->
-            Logger.info("[CONNECT] Response sent successfully, starting tunnel")
+            Logger.debug("[CONNECT] Response sent successfully, starting tunnel")
             # Set client socket to raw mode for tunneling
             :inet.setopts(socket, [{:packet, :raw}, {:active, false}])
             # Simple tunnel without recording or decryption
@@ -1527,7 +1539,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
         # Send error response to client with details
         headers = Map.get(request_data, :headers, [])
-        Logger.info("[CONNECT] Sending error response: 502 Bad Gateway")
+        Logger.debug("[CONNECT] Sending error response: 502 Bad Gateway")
         send_error_response(socket, 502, "Bad Gateway", headers, reason)
         :gen_tcp.close(socket)
     end
@@ -1544,8 +1556,8 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
          user_id,
          auth_info
        ) do
-    Logger.info("[CONNECT] 🔍 Preparing interception for #{host}:#{port} - will detect protocol")
-    Logger.info("[CONNECT] Getting certificate for #{host}...")
+    Logger.debug("[CONNECT] 🔍 Preparing interception for #{host}:#{port} - will detect protocol")
+    Logger.debug("[CONNECT] Getting certificate for #{host}...")
     tenant_id = Map.get(auth_info, :tenant_id)
 
     cert_result =
@@ -1555,13 +1567,13 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
     case cert_result do
       {:ok, cert_file, key_file} ->
-        Logger.info("[CONNECT] Got certificate for #{host}, setting up SSL termination")
+        Logger.debug("[CONNECT] Got certificate for #{host}, setting up SSL termination")
         response = "HTTP/1.1 200 Connection established\r\n\r\n"
-        Logger.info("[CONNECT] Sending response: 200 Connection established")
+        Logger.debug("[CONNECT] Sending response: 200 Connection established")
 
         case send_to_socket(socket, response) do
           :ok ->
-            Logger.info("[CONNECT] Response sent successfully, detecting tunnel protocol")
+            Logger.debug("[CONNECT] Response sent successfully, detecting tunnel protocol")
 
             setup_protocol_detection(
               socket,
@@ -1580,7 +1592,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
       {:error, reason} ->
         Logger.error("[CONNECT] Failed to get certificate for #{host}: #{reason}")
-        Logger.info("[CONNECT] Falling back to passthrough mode")
+        Logger.debug("[CONNECT] Falling back to passthrough mode")
 
         if tenant_id do
           PassthroughStatsCollector.record_passthrough_request(tenant_id, %{
@@ -1622,7 +1634,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     cond do
       # TLS handshake detected (0x16)
       first_byte == 0x16 ->
-        Logger.info("[CONNECT] TLS detected (byte 0x16), starting SSL MITM")
+        Logger.debug("[CONNECT] TLS detected (byte 0x16), starting SSL MITM")
 
         perform_ssl_handshake(
           socket,
@@ -1697,13 +1709,13 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
     case :ssl.handshake(socket, ssl_opts, 5000) do
       {:ok, ssl_socket} ->
-        Logger.info("[CONNECT] SSL handshake succeeded for #{host}")
+        Logger.debug("[CONNECT] SSL handshake succeeded for #{host}")
         :ssl.setopts(ssl_socket, [{:packet, :http_bin}, {:active, false}])
         handle_ssl_requests(ssl_socket, host, port, request_data.client_ip, user_id, auth_info)
 
       {:error, reason} ->
         Logger.error("[CONNECT] SSL handshake failed: #{inspect(reason)}")
-        Logger.info("[CONNECT] Falling back to tunnel for #{host}")
+        Logger.debug("[CONNECT] Falling back to tunnel for #{host}")
         record_client_handshake_error(tenant_id, host, port, reason, cert_file)
         fallback_to_tunnel(socket, host, port, tenant_id, request_data.client_ip)
     end
@@ -1774,22 +1786,22 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     )
 
     # Generate certificate for this domain
-    Logger.info("[CONNECT] Getting certificate for mocked #{host}...")
+    Logger.debug("[CONNECT] Getting certificate for mocked #{host}...")
     tenant_id = Map.get(auth_info, :tenant_id)
 
     case CertificateManager.get_certificate_for_domain(host, tenant_id) do
       {:ok, {_private_key, _certificate}} ->
-        Logger.info(
+        Logger.debug(
           "[CONNECT] Got certificate for #{host}, setting up SSL termination for mocked requests"
         )
 
         # Send 200 Connection established
         response = "HTTP/1.1 200 Connection established\r\n\r\n"
-        Logger.info("[CONNECT] Sending response: 200 Connection established (mock)")
+        Logger.debug("[CONNECT] Sending response: 200 Connection established (mock)")
 
         case send_to_socket(socket, response) do
           :ok ->
-            Logger.info("[CONNECT] Response sent successfully for mocked connection")
+            Logger.debug("[CONNECT] Response sent successfully for mocked connection")
 
             # Set socket to raw mode for SSL
             :inet.setopts(socket, [{:packet, :raw}, {:active, false}])
@@ -1962,14 +1974,14 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   end
 
   defp handle_http2_negotiated(ssl_socket, host, client_ip, user_id, auth_info) do
-    Logger.info("[SSL] HTTP/2 negotiated via ALPN for #{host}, validating connection preface")
+    Logger.debug("[SSL] HTTP/2 negotiated via ALPN for #{host}, validating connection preface")
     :ssl.setopts(ssl_socket, [{:packet, :raw}, {:active, false}])
 
     expected_preface = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
 
     case :ssl.recv(ssl_socket, 24, 5000) do
       {:ok, ^expected_preface} ->
-        Logger.info("[SSL] HTTP/2 preface validated for #{host}, starting handler")
+        Logger.debug("[SSL] HTTP/2 preface validated for #{host}, starting handler")
         connection_id = :erlang.unique_integer([:positive])
 
         Http2Handler.handle_connection(

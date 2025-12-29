@@ -170,7 +170,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
         settings_sent \\ false,
         initial_request \\ nil
       ) do
-    Logger.info(
+    Logger.debug(
       "[HTTP/2] Starting HTTP/2 handler for connection #{connection_id} (socket_type: #{socket_type}, settings_sent: #{settings_sent})"
     )
 
@@ -605,7 +605,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
          %{stream_id: stream_id, payload: payload, flags: flags} = _frame,
          state
        ) do
-    Logger.info("[HTTP/2] Received HEADERS frame on stream #{stream_id}, flags: #{flags}")
+    Logger.debug("[HTTP/2] Received HEADERS frame on stream #{stream_id}, flags: #{flags}")
 
     fragment = extract_header_fragment(flags, payload)
 
@@ -677,7 +677,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
             recv_hpack_state: new_recv_hpack_state
         }
 
-        Logger.info(
+        Logger.debug(
           "[HTTP/2] Stream #{stream_id}: #{method} #{scheme}://#{authority}#{path} (end_stream: #{end_stream})"
         )
 

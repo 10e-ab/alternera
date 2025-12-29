@@ -38,7 +38,7 @@ defmodule ReactiveProxy.Proxy.ConnectionProtocolDetector do
           {:ok, data} when byte_size(data) > 0 ->
             protocol = identify_protocol(data)
 
-            Logger.info(
+            Logger.debug(
               "[Conn #{connection_id}] Detected protocol: #{inspect(protocol)} from first bytes: #{inspect(binary_part(data, 0, min(10, byte_size(data))))}"
             )
 

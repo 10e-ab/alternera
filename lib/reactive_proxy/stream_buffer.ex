@@ -500,7 +500,7 @@ defmodule ReactiveProxy.StreamBuffer do
     if rem(drop_count, 100) == 1 do
       subscriber_info = build_subscriber_info(state.subscribers, stream_type)
 
-      Logger.info(
+      Logger.debug(
         "[StreamBuffer] No active subscribers for #{stream_type}, dropped #{drop_count} messages. Subscribers: #{subscriber_info}"
       )
     end
@@ -669,7 +669,7 @@ defmodule ReactiveProxy.StreamBuffer do
         "#{inspect(pid)}[has_stream=#{has_stream}, paused=#{is_paused}, active=#{inspect(active_list)}, paused_streams=#{inspect(paused_list)}]"
       end)
 
-    Logger.info(
+    Logger.debug(
       "[StreamBuffer] No active subscribers for #{stream_type} but #{map_size(subscribers)} total. " <>
         "Buffer: #{buffer_count} messages. Subscribers: #{subscriber_info}"
     )
