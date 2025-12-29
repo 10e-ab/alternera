@@ -164,7 +164,8 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
       "protocol_preference" => to_string(tenant.protocol_preference || :auto),
       "client_protocol_preference" => to_string(tenant.client_protocol_preference || :http1_only),
       "websocket_enabled" => tenant.websocket_enabled || false,
-      "retry_policy" => to_string(tenant.retry_policy || :safe)
+      "retry_policy" => to_string(tenant.retry_policy || :safe),
+      "enable_response_decompression" => tenant.enable_response_decompression != false
     }
   end
 
@@ -212,7 +213,8 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
       protocol_preference: String.to_existing_atom(params["protocol_preference"]),
       client_protocol_preference: String.to_existing_atom(params["client_protocol_preference"]),
       websocket_enabled: params["websocket_enabled"] == "true",
-      retry_policy: String.to_existing_atom(params["retry_policy"])
+      retry_policy: String.to_existing_atom(params["retry_policy"]),
+      enable_response_decompression: params["enable_response_decompression"] == "true"
     }
   end
 

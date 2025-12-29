@@ -350,14 +350,21 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
         # Generate record ID for this exchange
         record_id = Ecto.UUID.generate()
 
+        # Get tenant_id from prepared_request if available (recording_info arrives first)
+        tenant_id = get_in(existing_stream_data, [:prepared_request, :tenant_id]) || "unknown"
+
+        # Get decompression setting for tenant
+        decompression_enabled =
+          ReactiveProxy.Settings.get_enable_response_decompression(tenant_id)
+
         # Start response body collector
         response_collector =
           ReactiveProxy.StreamingBodyCollector.start_collection(record_id,
             # Will be updated when headers arrive
             content_type: "application/octet-stream",
-            # Will be known from prepared_request
-            tenant_id: "unknown",
-            request_host: stream.authority
+            tenant_id: tenant_id,
+            request_host: stream.authority,
+            decompression_enabled: decompression_enabled
           )
 
         %{

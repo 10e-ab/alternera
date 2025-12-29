@@ -65,6 +65,7 @@ defmodule ReactiveProxy.Accounts.Tenant do
         :client_protocol_preference,
         :websocket_enabled,
         :retry_policy,
+        :enable_response_decompression,
         :ssl_verification_mode,
         :ssl_skip_verification_hostnames,
         :retention_http_exchanges_days,
@@ -152,6 +153,7 @@ defmodule ReactiveProxy.Accounts.Tenant do
         :client_protocol_preference,
         :websocket_enabled,
         :retry_policy,
+        :enable_response_decompression,
         :ssl_verification_mode,
         :ssl_skip_verification_hostnames,
         :retention_http_exchanges_days,
@@ -340,6 +342,12 @@ defmodule ReactiveProxy.Accounts.Tenant do
       default :safe
       public? true
       constraints one_of: [:disabled, :safe, :idempotent, :all_methods]
+    end
+
+    attribute :enable_response_decompression, :boolean do
+      description "Enable automatic decompression of gzip/deflate/brotli responses for storage and inspection"
+      default true
+      public? true
     end
 
     # SSL/TLS certificate verification settings

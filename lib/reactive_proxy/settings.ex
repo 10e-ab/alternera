@@ -149,6 +149,16 @@ defmodule ReactiveProxy.Settings do
     Map.get(settings, :save_large_payload_to_file_domains, @default_empty_list)
   end
 
+  @doc """
+  Check if response decompression is enabled for a tenant.
+  When enabled, gzip/deflate/brotli responses are decompressed for storage and inspection.
+  Returns boolean (default: true).
+  """
+  def get_enable_response_decompression(tenant_id \\ nil) do
+    settings = get_settings(tenant_id)
+    Map.get(settings, :enable_response_decompression, true)
+  end
+
   # Rate Limiting Settings
 
   @doc """

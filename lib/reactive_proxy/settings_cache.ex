@@ -227,7 +227,8 @@ defmodule ReactiveProxy.SettingsCache do
       ignored_hosts: tenant.ignored_hosts || [],
       recording_mode: tenant.recording_mode || :record_all,
       recorded_hosts: tenant.recorded_hosts || [],
-      save_large_payload_to_file_domains: tenant.save_large_payload_to_file_domains || []
+      save_large_payload_to_file_domains: tenant.save_large_payload_to_file_domains || [],
+      enable_response_decompression: tenant.enable_response_decompression != false
     }
   end
 

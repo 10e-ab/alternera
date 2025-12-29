@@ -773,12 +773,16 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     # Get tenant's large payload domain configuration
     save_large_payload_domains = get_tenant_large_payload_domains(tenant_id)
 
+    # Get tenant's decompression setting
+    decompression_enabled = ReactiveProxy.Settings.get_enable_response_decompression(tenant_id)
+
     # Start collector with domain filtering configuration
     collector_opts = [
       content_type: content_type,
       tenant_id: tenant_id,
       request_host: request_host,
-      save_large_payload_domains: save_large_payload_domains
+      save_large_payload_domains: save_large_payload_domains,
+      decompression_enabled: decompression_enabled
     ]
 
     collector_opts =
@@ -2677,6 +2681,10 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
             ""
         end
 
+      # CRITICAL: If body was decompressed for storage, we need to recompress before sending
+      # to client because the Content-Encoding header still indicates compression
+      body = maybe_recompress_body(body, storage_result)
+
       %{response | body: body}
     else
       response
@@ -3296,6 +3304,11 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     Logger.debug("[HTTP Response] Storage result: #{inspect(storage_result)}")
 
     body = extract_body_from_storage_result(storage_result)
+
+    # CRITICAL: If body was decompressed for storage, we need to recompress before sending
+    # to client because the Content-Encoding header still indicates compression
+    body = maybe_recompress_body(body, storage_result)
+
     %{response | body: body}
   end
 
@@ -3326,6 +3339,33 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     Logger.warning("[HTTP Response] Unknown storage result format: #{inspect(storage_result)}")
     ""
   end
+
+  # Recompress body if it was decompressed for storage
+  # This ensures the client receives the body in the format indicated by Content-Encoding
+  defp maybe_recompress_body(body, %{was_decompressed: true, content_encoding: encoding})
+       when is_binary(body) and is_binary(encoding) and encoding != "" do
+    Logger.debug(
+      "[HTTP Response] Recompressing body with encoding '#{encoding}' (#{byte_size(body)} bytes)"
+    )
+
+    case ReactiveProxy.Compression.compress(body, encoding) do
+      {:ok, compressed} ->
+        Logger.debug(
+          "[HTTP Response] Recompressed body: #{byte_size(body)} -> #{byte_size(compressed)} bytes"
+        )
+
+        compressed
+
+      {:error, reason} ->
+        Logger.warning(
+          "[HTTP Response] Failed to recompress body with '#{encoding}': #{inspect(reason)}, sending uncompressed"
+        )
+
+        body
+    end
+  end
+
+  defp maybe_recompress_body(body, _storage_result), do: body
 
   defp prepare_final_response_to_send(
          response_to_send,
@@ -4134,12 +4174,14 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     request_host = extract_host_from_url(url)
     record_id = Ecto.UUID.generate()
     save_large_payload_domains = get_tenant_large_payload_domains(tenant_id)
+    decompression_enabled = ReactiveProxy.Settings.get_enable_response_decompression(tenant_id)
 
     collector =
       ReactiveProxy.StreamingBodyCollector.start_collection(record_id,
         tenant_id: tenant_id,
         request_host: request_host,
-        save_large_payload_domains: save_large_payload_domains
+        save_large_payload_domains: save_large_payload_domains,
+        decompression_enabled: decompression_enabled
       )
 
     {:ok, result_pid} = Agent.start_link(fn -> nil end)
@@ -4194,12 +4236,10 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
   defp reconstruct_response_body(response, %{headers_sent: true}), do: response
 
-  defp reconstruct_response_body(response, %{result_pid: result_pid}) do
-    case Agent.get(result_pid, & &1) do
-      %{content: content} when is_binary(content) -> Map.put(response, :body, content)
-      _ -> response
-    end
-  end
+  # For non-streaming responses, do NOT set body from storage_result here.
+  # Leave body as nil so retrieve_body_from_capture will be called later,
+  # which properly handles recompression for decompressed bodies.
+  defp reconstruct_response_body(response, %{result_pid: _result_pid}), do: response
 
   # Process streaming response messages
   defp process_streaming_messages(state, response) do

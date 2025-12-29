@@ -53,7 +53,8 @@ defmodule ReactiveProxy.BodyStorage do
           content_type: String.t(),
           size: non_neg_integer(),
           is_truncated: boolean(),
-          was_decompressed: boolean()
+          was_decompressed: boolean(),
+          content_encoding: String.t() | nil
         }
 
   @doc """
@@ -63,13 +64,23 @@ defmodule ReactiveProxy.BodyStorage do
   This should be called by HttpExchangeRecorder to decompress responses
   before storing to database and broadcasting, while keeping the original
   compressed body for forwarding to clients.
+
+  ## Options
+  - `:enable_decompression` - Whether to decompress (default: true)
   """
-  @spec decompress_response_body(binary(), map()) :: {binary(), boolean()}
-  def decompress_response_body(body, headers) when is_binary(body) and is_map(headers) do
-    maybe_decompress_body(body, headers)
+  @spec decompress_response_body(binary(), map(), keyword()) :: {binary(), boolean()}
+  def decompress_response_body(body, headers, opts \\ [])
+
+  def decompress_response_body(body, headers, opts)
+      when is_binary(body) and is_map(headers) do
+    if Keyword.get(opts, :enable_decompression, true) do
+      maybe_decompress_body(body, headers)
+    else
+      {body, false}
+    end
   end
 
-  def decompress_response_body(body, _headers) when is_binary(body) do
+  def decompress_response_body(body, _headers, _opts) when is_binary(body) do
     {body, false}
   end
 
@@ -135,7 +146,8 @@ defmodule ReactiveProxy.BodyStorage do
           tenant_id,
           size,
           url,
-          was_decompressed
+          was_decompressed,
+          get_content_encoding(headers)
         )
 
       true ->
@@ -363,7 +375,7 @@ defmodule ReactiveProxy.BodyStorage do
          body,
          content_type,
          original_size,
-         _headers,
+         headers,
          was_truncated_from_large,
          was_decompressed
        ) do
@@ -413,13 +425,23 @@ defmodule ReactiveProxy.BodyStorage do
       content_type: content_type,
       size: actual_size,
       is_truncated: is_truncated,
-      was_decompressed: was_decompressed
+      was_decompressed: was_decompressed,
+      content_encoding: get_content_encoding(headers)
     }
 
     {:ok, result}
   end
 
-  defp store_to_file(body, content_type, record_id, tenant_id, size, url, was_decompressed) do
+  defp store_to_file(
+         body,
+         content_type,
+         record_id,
+         tenant_id,
+         size,
+         url,
+         was_decompressed,
+         content_encoding
+       ) do
     with :ok <- ensure_storage_dir(),
          file_path <- generate_file_path(record_id, tenant_id, url, content_type),
          :ok <- File.write(file_path, body) do
@@ -433,7 +455,8 @@ defmodule ReactiveProxy.BodyStorage do
         size: size,
         # UI will show truncated content (first 64KB from file)
         is_truncated: true,
-        was_decompressed: was_decompressed
+        was_decompressed: was_decompressed,
+        content_encoding: content_encoding
       }
 
       {:ok, result}
@@ -685,7 +708,8 @@ defmodule ReactiveProxy.BodyStorage do
   # Returns {decompressed_body, was_decompressed} tuple.
   #
   # This is used to decompress responses before storing them in the database,
-  # allowing full-text search while still forwarding compressed responses to clients.
+  # allowing full-text search while the original compressed body is recompressed
+  # before being sent to clients.
   defp maybe_decompress_body(body, headers) when is_binary(body) and is_map(headers) do
     encoding = get_content_encoding(headers)
 
@@ -696,30 +720,15 @@ defmodule ReactiveProxy.BodyStorage do
       "identity" ->
         {body, false}
 
-      "gzip" ->
-        try do
-          decompressed = :zlib.gunzip(body)
-          {decompressed, true}
-        rescue
-          error ->
-            Logger.warning("Failed to gunzip body: #{inspect(error)}")
+      encoding when encoding in ["gzip", "x-gzip", "deflate", "br"] ->
+        case ReactiveProxy.Compression.decompress(body, encoding) do
+          {:ok, decompressed} ->
+            {decompressed, true}
+
+          {:error, reason} ->
+            Logger.warning("Failed to decompress body (#{encoding}): #{inspect(reason)}")
             {body, false}
         end
-
-      "deflate" ->
-        try do
-          decompressed = :zlib.uncompress(body)
-          {decompressed, true}
-        rescue
-          error ->
-            Logger.warning("Failed to decompress (deflate) body: #{inspect(error)}")
-            {body, false}
-        end
-
-      "br" ->
-        # Brotli decompression not supported by Erlang stdlib
-        Logger.debug("Brotli compression detected but not decompressed (not supported)")
-        {body, false}
 
       other ->
         Logger.debug("Unknown content-encoding '#{other}' - storing as-is")

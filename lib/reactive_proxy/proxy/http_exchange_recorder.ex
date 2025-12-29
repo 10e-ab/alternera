@@ -468,8 +468,12 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
          tenant_id,
          tenant
        ) do
+    decompression_enabled = get_decompression_enabled(tenant)
+
     {decompressed_body, was_decompressed} =
-      BodyStorage.decompress_response_body(body, prepared_request.headers)
+      BodyStorage.decompress_response_body(body, prepared_request.headers,
+        enable_decompression: decompression_enabled
+      )
 
     redacted_body = DataRedactor.redact_body(decompressed_body, tenant_id)
 
@@ -526,8 +530,15 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
   defp store_regular_response_body("", _storage_context), do: create_empty_storage_result()
 
   defp store_regular_response_body(body, storage_context) when is_binary(body) do
+    # CRITICAL: Capture original (wire) size BEFORE decompression
+    original_body_size = byte_size(body)
+
+    decompression_enabled = get_decompression_enabled(storage_context.tenant)
+
     {decompressed_body, was_decompressed} =
-      BodyStorage.decompress_response_body(body, storage_context.normalized_headers)
+      BodyStorage.decompress_response_body(body, storage_context.normalized_headers,
+        enable_decompression: decompression_enabled
+      )
 
     redacted_body = DataRedactor.redact_body(decompressed_body, storage_context.tenant_id)
     content_type = ContentTypeDetector.detect_content_type(storage_context.headers, redacted_body)
@@ -540,7 +551,9 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
            storage_context.headers,
            storage_context.url,
            storage_context.tenant,
-           was_decompressed
+           was_decompressed,
+           # Pass original compressed size for accurate reporting
+           original_body_size
          ) do
       {:ok, result} ->
         result
@@ -845,6 +858,13 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
 
   defp load_tenant_settings(tenant_id) do
     Settings.get_settings(tenant_id)
+  end
+
+  # Get decompression enabled setting from tenant settings
+  defp get_decompression_enabled(nil), do: true
+
+  defp get_decompression_enabled(tenant) when is_map(tenant) do
+    Map.get(tenant, :enable_response_decompression, true)
   end
 
   # Extract rule IDs from the matching rules list

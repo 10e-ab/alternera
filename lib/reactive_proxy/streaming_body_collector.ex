@@ -22,13 +22,16 @@ defmodule ReactiveProxy.StreamingBodyCollector do
     :content_encoding,
     :expected_size,
     :current_size,
+    # Original wire size (compressed bytes before decompression)
+    :original_size,
     :storage_mode,
     :buffer,
     :file_handle,
     :temp_file_path,
     :first_chunk_analyzed,
     :z_stream,
-    :was_decompressed
+    :was_decompressed,
+    decompression_enabled: true
   ]
 
   @type t :: %__MODULE__{
@@ -40,13 +43,15 @@ defmodule ReactiveProxy.StreamingBodyCollector do
           content_encoding: String.t() | nil,
           expected_size: non_neg_integer() | nil,
           current_size: non_neg_integer(),
+          original_size: non_neg_integer(),
           storage_mode: :memory | :file,
           buffer: iodata() | nil,
           file_handle: File.io_device() | nil,
           temp_file_path: String.t() | nil,
           first_chunk_analyzed: boolean(),
           z_stream: reference() | nil,
-          was_decompressed: boolean()
+          was_decompressed: boolean(),
+          decompression_enabled: boolean()
         }
 
   @doc """
@@ -59,6 +64,7 @@ defmodule ReactiveProxy.StreamingBodyCollector do
   - `:tenant_id` - Tenant ID for storage organization
   - `:request_host` - Host being requested
   - `:save_large_payload_domains` - List of domains allowed for large payload file storage
+  - `:decompression_enabled` - Whether to decompress bodies (default: true)
   """
   @spec start_collection(String.t(), keyword()) :: t()
   def start_collection(record_id, opts \\ []) do
@@ -68,9 +74,15 @@ defmodule ReactiveProxy.StreamingBodyCollector do
     tenant_id = Keyword.get(opts, :tenant_id)
     request_host = Keyword.get(opts, :request_host)
     save_large_payload_domains = Keyword.get(opts, :save_large_payload_domains, [])
+    decompression_enabled = Keyword.get(opts, :decompression_enabled, true)
 
-    # Initialize zlib stream for gzip/deflate decompression
-    {z_stream, will_decompress} = init_decompression_stream(content_encoding)
+    # Initialize zlib stream for gzip/deflate decompression only if enabled
+    {z_stream, will_decompress} =
+      if decompression_enabled do
+        init_decompression_stream(content_encoding)
+      else
+        {nil, false}
+      end
 
     # Always start in memory mode - we'll decide whether to switch to file later
     %__MODULE__{
@@ -82,17 +94,24 @@ defmodule ReactiveProxy.StreamingBodyCollector do
       content_encoding: content_encoding,
       expected_size: content_length,
       current_size: 0,
+      original_size: 0,
       storage_mode: :memory,
       buffer: [],
       file_handle: nil,
       temp_file_path: nil,
       first_chunk_analyzed: false,
       z_stream: z_stream,
-      was_decompressed: will_decompress
+      was_decompressed: will_decompress,
+      decompression_enabled: decompression_enabled
     }
   end
 
   # Initialize zlib decompression stream based on content encoding
+  # Returns {z_stream | nil, will_decompress}
+  #
+  # The decompressed body is stored for database/search, while the original
+  # compressed data is forwarded to the client. Recompression happens when
+  # the response is retrieved from the capture agent for buffered responses.
   defp init_decompression_stream(nil), do: {nil, false}
   defp init_decompression_stream(""), do: {nil, false}
   defp init_decompression_stream("identity"), do: {nil, false}
@@ -104,10 +123,22 @@ defmodule ReactiveProxy.StreamingBodyCollector do
     {z, true}
   end
 
+  defp init_decompression_stream("x-gzip") do
+    # x-gzip is an alias for gzip
+    init_decompression_stream("gzip")
+  end
+
   defp init_decompression_stream("deflate") do
     z = :zlib.open()
     :zlib.inflateInit(z)
     {z, true}
+  end
+
+  defp init_decompression_stream("br") do
+    # Brotli streaming decompression is not easily supported
+    # Store as-is for brotli-compressed streaming responses
+    Logger.debug("[COLLECTOR] Brotli streaming decompression not supported, storing compressed")
+    {nil, false}
   end
 
   defp init_decompression_stream(encoding) do
@@ -121,9 +152,13 @@ defmodule ReactiveProxy.StreamingBodyCollector do
   @doc """
   Updates the collector with content encoding and initializes decompression if needed.
   Call this when response headers become available (after collection started).
+  Only initializes decompression if decompression_enabled is true.
   """
   @spec set_content_encoding(t(), String.t() | nil) :: t()
-  def set_content_encoding(%__MODULE__{z_stream: nil} = collector, content_encoding) do
+  def set_content_encoding(
+        %__MODULE__{z_stream: nil, decompression_enabled: true} = collector,
+        content_encoding
+      ) do
     {z_stream, will_decompress} = init_decompression_stream(content_encoding)
 
     %{
@@ -134,9 +169,9 @@ defmodule ReactiveProxy.StreamingBodyCollector do
     }
   end
 
-  def set_content_encoding(%__MODULE__{} = collector, _content_encoding) do
-    # Already has a zlib stream, don't reinitialize
-    collector
+  def set_content_encoding(%__MODULE__{} = collector, content_encoding) do
+    # Decompression disabled or already has a zlib stream, just set the encoding
+    %{collector | content_encoding: content_encoding}
   end
 
   @doc """
@@ -152,8 +187,15 @@ defmodule ReactiveProxy.StreamingBodyCollector do
   @spec add_chunk(t(), binary()) ::
           {:ok, t()} | {:error, term()} | {:stop_collecting, term(), t()}
   def add_chunk(%__MODULE__{} = collector, chunk) when is_binary(chunk) do
+    # Track original (wire) size BEFORE decompression
+    original_chunk_size = byte_size(chunk)
+    new_original_size = collector.original_size + original_chunk_size
+
     # Decompress chunk if we have a zlib stream
     {decompressed_chunk, collector} = maybe_decompress_chunk(collector, chunk)
+
+    # Update original_size in collector
+    collector = %{collector | original_size: new_original_size}
 
     chunk_size = byte_size(decompressed_chunk)
     new_total_size = collector.current_size + chunk_size
@@ -238,19 +280,21 @@ defmodule ReactiveProxy.StreamingBodyCollector do
       collector.current_size >= @max_body_size or
         (is_integer(collector.expected_size) and collector.expected_size > collector.current_size)
 
-    # CRITICAL: For size reporting, use expected_size (from Content-Length) if available
-    # and body was truncated. This ensures we report actual wire size, not storage size.
-    # - Content-Length uploads: use expected_size (the actual payload size)
-    # - Chunked/unknown: use byte_size of ORIGINAL content (what we actually collected before redaction)
+    # CRITICAL: For size reporting, use original_size (compressed/wire bytes).
+    # If body was truncated and we have expected_size from Content-Length, use that
+    # as it represents the full wire size that was expected.
     size =
       if is_truncated and is_integer(collector.expected_size) do
         collector.expected_size
       else
-        byte_size(content)
+        # Use original_size (wire bytes before decompression)
+        collector.original_size
       end
 
     Logger.debug(
-      "[COLLECTOR] finalize: was_decompressed=#{inspect(collector.was_decompressed)}, content_encoding=#{inspect(collector.content_encoding)}"
+      "[COLLECTOR] finalize: was_decompressed=#{inspect(collector.was_decompressed)}, " <>
+        "content_encoding=#{inspect(collector.content_encoding)}, " <>
+        "original_size=#{collector.original_size}, current_size=#{collector.current_size}"
     )
 
     {:ok,
@@ -261,7 +305,8 @@ defmodule ReactiveProxy.StreamingBodyCollector do
        content_type: content_type,
        size: size,
        is_truncated: is_truncated,
-       was_decompressed: collector.was_decompressed == true
+       was_decompressed: collector.was_decompressed == true,
+       content_encoding: collector.content_encoding
      }}
   end
 
@@ -281,15 +326,25 @@ defmodule ReactiveProxy.StreamingBodyCollector do
           (is_integer(collector.expected_size) and
              collector.expected_size > collector.current_size)
 
+      # CRITICAL: Use original_size (wire bytes before decompression) for reporting.
+      # If truncated and we have expected_size, use that as it's the full wire size.
+      size =
+        if is_truncated and is_integer(collector.expected_size) do
+          collector.expected_size
+        else
+          collector.original_size
+        end
+
       {:ok,
        %{
          storage_type: :file,
          content: nil,
          file_path: final_path,
          content_type: content_type,
-         size: collector.current_size,
+         size: size,
          is_truncated: is_truncated,
-         was_decompressed: collector.was_decompressed == true
+         was_decompressed: collector.was_decompressed == true,
+         content_encoding: collector.content_encoding
        }}
     else
       {:error, reason} ->
