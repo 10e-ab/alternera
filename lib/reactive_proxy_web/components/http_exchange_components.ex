@@ -349,6 +349,10 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
     default: nil,
     doc: "Target for action events (e.g., @myself for LiveComponent)"
 
+  attr :expanded_rows, :any,
+    default: nil,
+    doc: "MapSet of expanded row IDs (if nil, falls back to Map.get(exchange, :expanded))"
+
   def http_exchange_table(assigns) do
     ~H"""
     <div class="bg-white dark:bg-gray-800 shadow-sm rounded-lg overflow-hidden">
@@ -440,7 +444,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               data-row-id={get_row_id_for_expand(exchange)}
               class={[
                 "group transition-all duration-150",
-                if(Map.get(exchange, :expanded, false),
+                if(row_expanded?(exchange, @expanded_rows),
                   do:
                     "bg-gray-50 dark:bg-gray-700 ring-1 ring-gray-300 dark:ring-gray-600 border-l-2 border-gray-300 dark:border-gray-600",
                   else:
@@ -1970,6 +1974,14 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   defp get_row_id_for_expand(%{row_id: row_id}) when not is_nil(row_id), do: row_id
   defp get_row_id_for_expand(%{id: id}), do: id
   defp get_row_id_for_expand(_), do: nil
+
+  # Check if a row is expanded - uses MapSet if provided, falls back to :expanded key on exchange
+  defp row_expanded?(exchange, nil), do: Map.get(exchange, :expanded, false)
+
+  defp row_expanded?(exchange, expanded_rows) do
+    row_id = get_row_id_for_expand(exchange)
+    row_id != nil and MapSet.member?(expanded_rows, row_id)
+  end
 
   defp get_applied_rule_ids(%{applied_rule_ids: %Ash.NotLoaded{}}), do: []
   defp get_applied_rule_ids(%{applied_rule_ids: ids}) when is_list(ids), do: ids

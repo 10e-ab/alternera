@@ -995,8 +995,10 @@ const RowExpander = {
         const rowId = tr.getAttribute("data-row-id");
 
         detailsDiv.style.display = "none";
-        tr.classList.remove("bg-white", "dark:bg-gray-800");
-        tr.classList.add("hover:bg-gray-50", "dark:hover:bg-gray-700");
+        // Remove expanded styling
+        tr.classList.remove("bg-gray-50", "dark:bg-gray-700", "ring-1", "ring-gray-300", "dark:ring-gray-600", "border-gray-300", "dark:border-gray-600");
+        // Add collapsed/hover styling
+        tr.classList.add("hover:bg-gray-50", "dark:hover:bg-gray-700/50", "border-transparent", "hover:border-gray-300", "dark:hover:border-gray-600");
 
         // Notify server
         this.pushEvent("client_collapsed_row", {id: rowId});
@@ -1021,23 +1023,27 @@ const RowExpander = {
       // Toggle visibility
       if (detailsDiv.style.display === "none" || detailsDiv.style.display === "") {
         detailsDiv.style.display = "block";
-        tr.classList.add("bg-white", "dark:bg-gray-800");
-        tr.classList.remove("hover:bg-gray-50", "dark:hover:bg-gray-700");
-        
+        // Add expanded styling
+        tr.classList.add("bg-gray-50", "dark:bg-gray-700", "ring-1", "ring-gray-300", "dark:ring-gray-600", "border-gray-300", "dark:border-gray-600");
+        // Remove collapsed/hover styling
+        tr.classList.remove("hover:bg-gray-50", "dark:hover:bg-gray-700/50", "border-transparent", "hover:border-gray-300", "dark:hover:border-gray-600");
+
         // Auto-prettify JSON content when expanding
         const formatButtons = detailsDiv.querySelectorAll('button[phx-click="prettify_body"]');
         formatButtons.forEach(btn => {
           // Trigger click to prettify
           btn.click();
         });
-        
+
         // Notify server that we expanded a row (for auto-pause)
         this.pushEvent("client_expanded_row", {id: rowId});
       } else {
         detailsDiv.style.display = "none";
-        tr.classList.remove("bg-white", "dark:bg-gray-800");
-        tr.classList.add("hover:bg-gray-50", "dark:hover:bg-gray-700");
-        
+        // Remove expanded styling
+        tr.classList.remove("bg-gray-50", "dark:bg-gray-700", "ring-1", "ring-gray-300", "dark:ring-gray-600", "border-gray-300", "dark:border-gray-600");
+        // Add collapsed/hover styling
+        tr.classList.add("hover:bg-gray-50", "dark:hover:bg-gray-700/50", "border-transparent", "hover:border-gray-300", "dark:hover:border-gray-600");
+
         // Notify server that we collapsed a row (for auto-pause)
         this.pushEvent("client_collapsed_row", {id: rowId});
       }
