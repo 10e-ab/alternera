@@ -18,7 +18,7 @@ defmodule ReactiveProxyWeb.SearchLive do
   @page_size 20
 
   # Memory check interval (5 seconds)
-  @memory_check_interval 5_000
+  @memory_check_interval 30_000
 
   # Base fields needed for table display (excludes large body/header fields)
   @table_display_fields [
@@ -65,8 +65,8 @@ defmodule ReactiveProxyWeb.SearchLive do
     saved_searches = load_saved_searches(tenant_id, current_user.id)
     current_uri = build_uri_with_all_params("/search", params, initial_filters)
 
-    # Start memory monitoring
-    if connected?(socket) do
+    # Start memory monitoring only if navbar memory display is enabled
+    if connected?(socket) and Application.get_env(:reactive_proxy, :show_navbar_memory, false) do
       Process.send_after(self(), :update_memory, @memory_check_interval)
     end
 
@@ -1464,91 +1464,6 @@ defmodule ReactiveProxyWeb.SearchLive do
     end
   end
 
-  # Load batch for specific graph type
-  defp load_timeline_batch_for_graph("requests", request, continuation) do
-    Timeline.load_timeline_batch(request, continuation)
-  end
-
-  defp load_timeline_batch_for_graph("status_codes", request, continuation) do
-    alias ReactiveProxy.Search.TimelineStatusCodes
-    TimelineStatusCodes.load_timeline_batch(request, continuation)
-  end
-
-  defp load_timeline_batch_for_graph("response_time", request, continuation) do
-    alias ReactiveProxy.Search.TimelineResponseTime
-    TimelineResponseTime.load_timeline_batch(request, continuation)
-  end
-
-  defp load_timeline_batch_for_graph("body_size", request, continuation) do
-    alias ReactiveProxy.Search.TimelineBodySize
-    TimelineBodySize.load_timeline_batch(request, continuation)
-  end
-
-  defp load_timeline_batch_for_graph(_unknown, request, continuation) do
-    # Fallback to requests
-    Timeline.load_timeline_batch(request, continuation)
-  end
-
-  # Format buckets for JS based on graph type
-  defp format_timeline_buckets("requests", buckets) do
-    Enum.map(buckets, fn b ->
-      %{t: DateTime.to_iso8601(b.bucket_start), count: b.count}
-    end)
-  end
-
-  defp format_timeline_buckets("status_codes", buckets) do
-    Enum.map(buckets, fn b ->
-      %{
-        t: DateTime.to_iso8601(b.bucket_start),
-        status_2xx: Map.get(b, :status_2xx, 0),
-        status_3xx: Map.get(b, :status_3xx, 0),
-        status_4xx: Map.get(b, :status_4xx, 0),
-        status_5xx: Map.get(b, :status_5xx, 0)
-      }
-    end)
-  end
-
-  defp format_timeline_buckets("response_time", buckets) do
-    Enum.map(buckets, fn b ->
-      %{
-        t: DateTime.to_iso8601(b.bucket_start),
-        avg: Map.get(b, :avg_response_time, 0),
-        p95: Map.get(b, :p95_response_time, 0),
-        max: Map.get(b, :max_response_time, 0)
-      }
-    end)
-  end
-
-  defp format_timeline_buckets("body_size", buckets) do
-    Enum.map(buckets, fn b ->
-      %{
-        t: DateTime.to_iso8601(b.bucket_start),
-        request_size: Map.get(b, :avg_request_size, 0),
-        response_size: Map.get(b, :avg_response_size, 0),
-        max_request_size: Map.get(b, :max_request_size, 0),
-        max_response_size: Map.get(b, :max_response_size, 0)
-      }
-    end)
-  end
-
-  defp format_timeline_buckets(_unknown, buckets) do
-    format_timeline_buckets("requests", buckets)
-  end
-
-  # Count total for caching
-  defp count_timeline_total("requests", buckets) do
-    Enum.reduce(buckets, 0, fn b, acc -> acc + Map.get(b, :count, 0) end)
-  end
-
-  defp count_timeline_total("status_codes", buckets) do
-    Enum.reduce(buckets, 0, fn b, acc ->
-      acc + Map.get(b, :status_2xx, 0) + Map.get(b, :status_3xx, 0) +
-        Map.get(b, :status_4xx, 0) + Map.get(b, :status_5xx, 0)
-    end)
-  end
-
-  defp count_timeline_total(_, buckets), do: length(buckets)
-
   # Messages from SimpleSearchTab component
   def handle_info(:simple_search, socket) do
     handle_event("search", %{}, socket)
@@ -1672,11 +1587,101 @@ defmodule ReactiveProxyWeb.SearchLive do
   end
 
   # Memory monitoring
-  @impl true
   def handle_info(:update_memory, socket) do
     Process.send_after(self(), :update_memory, @memory_check_interval)
     {:noreply, assign(socket, :memory_usage, format_memory(get_memory()))}
   end
+
+  @impl true
+  def handle_event("run_gc", _params, socket) do
+    :erlang.garbage_collect(self())
+    {:noreply, assign(socket, :memory_usage, format_memory(get_memory()))}
+  end
+
+  # Load batch for specific graph type
+  defp load_timeline_batch_for_graph("requests", request, continuation) do
+    Timeline.load_timeline_batch(request, continuation)
+  end
+
+  defp load_timeline_batch_for_graph("status_codes", request, continuation) do
+    alias ReactiveProxy.Search.TimelineStatusCodes
+    TimelineStatusCodes.load_timeline_batch(request, continuation)
+  end
+
+  defp load_timeline_batch_for_graph("response_time", request, continuation) do
+    alias ReactiveProxy.Search.TimelineResponseTime
+    TimelineResponseTime.load_timeline_batch(request, continuation)
+  end
+
+  defp load_timeline_batch_for_graph("body_size", request, continuation) do
+    alias ReactiveProxy.Search.TimelineBodySize
+    TimelineBodySize.load_timeline_batch(request, continuation)
+  end
+
+  defp load_timeline_batch_for_graph(_unknown, request, continuation) do
+    # Fallback to requests
+    Timeline.load_timeline_batch(request, continuation)
+  end
+
+  # Format buckets for JS based on graph type
+  defp format_timeline_buckets("requests", buckets) do
+    Enum.map(buckets, fn b ->
+      %{t: DateTime.to_iso8601(b.bucket_start), count: b.count}
+    end)
+  end
+
+  defp format_timeline_buckets("status_codes", buckets) do
+    Enum.map(buckets, fn b ->
+      %{
+        t: DateTime.to_iso8601(b.bucket_start),
+        status_2xx: Map.get(b, :status_2xx, 0),
+        status_3xx: Map.get(b, :status_3xx, 0),
+        status_4xx: Map.get(b, :status_4xx, 0),
+        status_5xx: Map.get(b, :status_5xx, 0)
+      }
+    end)
+  end
+
+  defp format_timeline_buckets("response_time", buckets) do
+    Enum.map(buckets, fn b ->
+      %{
+        t: DateTime.to_iso8601(b.bucket_start),
+        avg: Map.get(b, :avg_response_time, 0),
+        p95: Map.get(b, :p95_response_time, 0),
+        max: Map.get(b, :max_response_time, 0)
+      }
+    end)
+  end
+
+  defp format_timeline_buckets("body_size", buckets) do
+    Enum.map(buckets, fn b ->
+      %{
+        t: DateTime.to_iso8601(b.bucket_start),
+        request_size: Map.get(b, :avg_request_size, 0),
+        response_size: Map.get(b, :avg_response_size, 0),
+        max_request_size: Map.get(b, :max_request_size, 0),
+        max_response_size: Map.get(b, :max_response_size, 0)
+      }
+    end)
+  end
+
+  defp format_timeline_buckets(_unknown, buckets) do
+    format_timeline_buckets("requests", buckets)
+  end
+
+  # Count total for caching
+  defp count_timeline_total("requests", buckets) do
+    Enum.reduce(buckets, 0, fn b, acc -> acc + Map.get(b, :count, 0) end)
+  end
+
+  defp count_timeline_total("status_codes", buckets) do
+    Enum.reduce(buckets, 0, fn b, acc ->
+      acc + Map.get(b, :status_2xx, 0) + Map.get(b, :status_3xx, 0) +
+        Map.get(b, :status_4xx, 0) + Map.get(b, :status_5xx, 0)
+    end)
+  end
+
+  defp count_timeline_total(_, buckets), do: length(buckets)
 
   # List of illegal/reserved headers that should never be set in tests
   @illegal_headers [
