@@ -477,13 +477,15 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
     end
   end
 
-  defp convert_error(%Mint.TransportError{reason: reason}),
-    do: %Req.TransportError{reason: reason}
+  alias ReactiveProxy.Proxy.TransportError
 
-  defp convert_error(%Mint.HTTPError{reason: reason}), do: %Req.TransportError{reason: reason}
-  defp convert_error(:timeout), do: %Req.TransportError{reason: :timeout}
-  defp convert_error(reason) when is_atom(reason), do: %Req.TransportError{reason: reason}
-  defp convert_error(reason), do: %Req.TransportError{reason: inspect(reason)}
+  defp convert_error(%Mint.TransportError{reason: reason}),
+    do: %TransportError{reason: reason}
+
+  defp convert_error(%Mint.HTTPError{reason: reason}), do: %TransportError{reason: reason}
+  defp convert_error(:timeout), do: %TransportError{reason: :timeout}
+  defp convert_error(reason) when is_atom(reason), do: %TransportError{reason: reason}
+  defp convert_error(reason), do: %TransportError{reason: reason}
 
   @doc """
   Remove all pools for a tenant (for cleanup).

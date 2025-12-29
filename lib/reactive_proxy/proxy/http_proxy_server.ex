@@ -5727,7 +5727,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   defp determine_error_status({:error, :body_too_large}), do: {413, "Payload Too Large"}
 
   # Timeout errors
-  defp determine_error_status(%Req.TransportError{reason: :timeout}) do
+  defp determine_error_status(%ReactiveProxy.Proxy.TransportError{reason: :timeout}) do
     {504,
      "Gateway Timeout - Upstream server did not respond within #{get_timeout(:upstream_response, 600_000)}ms"}
   end
@@ -5736,7 +5736,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   defp determine_error_status(:pool_timeout), do: {504, "Gateway Timeout"}
 
   # Connection errors - all 502s
-  defp determine_error_status(%Req.TransportError{reason: reason})
+  defp determine_error_status(%ReactiveProxy.Proxy.TransportError{reason: reason})
        when reason in [:econnrefused, :nxdomain, :ehostunreach, :closed, :enotconn],
        do: {502, "Bad Gateway"}
 
@@ -5820,13 +5820,13 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   defp format_error_reason(%Req.HTTPError{reason: reason}),
     do: "HTTP protocol error - #{inspect(reason)}"
 
-  defp format_error_reason(%Req.TransportError{reason: :nxdomain}),
+  defp format_error_reason(%ReactiveProxy.Proxy.TransportError{reason: :nxdomain}),
     do: "DNS resolution failed - Could not resolve the upstream server hostname"
 
-  defp format_error_reason(%Req.TransportError{reason: :econnrefused}),
+  defp format_error_reason(%ReactiveProxy.Proxy.TransportError{reason: :econnrefused}),
     do: "Connection refused - The upstream server is not accepting connections"
 
-  defp format_error_reason(%Req.TransportError{reason: :timeout}) do
+  defp format_error_reason(%ReactiveProxy.Proxy.TransportError{reason: :timeout}) do
     timeout_ms = get_timeout(:upstream_response, 600_000)
     timeout_seconds = div(timeout_ms, 1000)
 
@@ -5848,16 +5848,17 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     """
   end
 
-  defp format_error_reason(%Req.TransportError{reason: :ehostunreach}),
+  defp format_error_reason(%ReactiveProxy.Proxy.TransportError{reason: :ehostunreach}),
     do: "Host unreachable - Cannot reach the upstream server"
 
-  defp format_error_reason(%Req.TransportError{reason: :enotconn}),
+  defp format_error_reason(%ReactiveProxy.Proxy.TransportError{reason: :enotconn}),
     do: "Not connected - The connection to the upstream server was lost"
 
-  defp format_error_reason(%Req.TransportError{reason: :closed}),
+  defp format_error_reason(%ReactiveProxy.Proxy.TransportError{reason: :closed}),
     do: "Connection closed - The upstream server closed the connection unexpectedly"
 
-  defp format_error_reason(%Req.TransportError{reason: reason}), do: format_error_reason(reason)
+  defp format_error_reason(%ReactiveProxy.Proxy.TransportError{reason: reason}),
+    do: format_error_reason(reason)
 
   defp format_error_reason(%RuntimeError{message: message}) when is_binary(message) do
     cond do
@@ -6062,19 +6063,12 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   # Extract certificate error details from various error formats
   defp extract_certificate_error(error_reason) do
     case error_reason do
-      # Double-wrapped Req.TransportError (from HttpClientAdapter)
-      %Req.TransportError{
-        reason: %Req.TransportError{
-          reason: {:connection_failed, %Mint.TransportError{reason: reason}}
-        }
+      # TransportError with connection_failed and Mint.TransportError
+      %ReactiveProxy.Proxy.TransportError{
+        reason: {:connection_failed, %Mint.TransportError{reason: reason}}
       } ->
-        Logger.debug("[SSL Error Debug] Matched double-wrapped Req.TransportError pattern")
-        extract_mint_certificate_error(reason)
-
-      # Req.TransportError with connection_failed and Mint.TransportError
-      %Req.TransportError{reason: {:connection_failed, %Mint.TransportError{reason: reason}}} ->
         Logger.debug(
-          "[SSL Error Debug] Matched Req.TransportError with connection_failed pattern"
+          "[SSL Error Debug] Matched ReactiveProxy.Proxy.TransportError with connection_failed pattern"
         )
 
         extract_mint_certificate_error(reason)
@@ -6318,7 +6312,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
             }
           })
 
-        %Req.TransportError{reason: :timeout} ->
+        %ReactiveProxy.Proxy.TransportError{reason: :timeout} ->
           Map.merge(base_error, %{
             reason: "Gateway Timeout",
             details: %{

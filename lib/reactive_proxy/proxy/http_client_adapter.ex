@@ -54,24 +54,15 @@ defmodule ReactiveProxy.Proxy.HttpClientAdapter do
         Keyword.put(opts_with_protocol, :retry_policy, retry_policy)
       end
 
-    case MintPoolHttpClient.request(
-           method,
-           url,
-           headers,
-           body,
-           opts_with_retry
-         ) do
-      {:ok, response} ->
-        {:ok, response}
-
-      {:error, reason} ->
-        {:error, convert_error_to_req_format(reason)}
-    end
+    # MintPoolHttpClient already returns errors wrapped in TransportError
+    MintPoolHttpClient.request(
+      method,
+      url,
+      headers,
+      body,
+      opts_with_retry
+    )
   end
-
-  # Convert generic errors to Req-compatible format
-  # MintPoolHttpClient returns errors that we wrap in Req.TransportError for compatibility
-  defp convert_error_to_req_format(reason), do: %Req.TransportError{reason: reason}
 
   @doc """
   Get pool statistics for monitoring.
