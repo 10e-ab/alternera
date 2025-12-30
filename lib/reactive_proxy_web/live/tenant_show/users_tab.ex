@@ -13,7 +13,8 @@ defmodule ReactiveProxyWeb.TenantShow.UsersTab do
   def mount(socket) do
     socket =
       socket
-      |> assign(:members, [])
+      |> stream(:members, [])
+      |> assign(:members_empty?, true)
       |> assign(:editing_member_id, nil)
       |> assign(:editing_member_role, nil)
       |> assign(:show_add_member_modal, false)
@@ -32,7 +33,7 @@ defmodule ReactiveProxyWeb.TenantShow.UsersTab do
 
     # Load members if not already loaded or if tenant changed
     socket =
-      if socket.assigns[:members] == [] ||
+      if socket.assigns[:members_empty?] == true ||
            Map.get(socket.assigns, :tenant_id) != tenant.id do
         socket
         |> assign(:tenant_id, tenant.id)
@@ -80,7 +81,7 @@ defmodule ReactiveProxyWeb.TenantShow.UsersTab do
 
     case find_or_create_user(email) do
       {:ok, user} ->
-        if member_exists?(socket.assigns.members, user, email) do
+        if member_exists?(tenant.id, user.id) do
           socket =
             socket
             |> assign(:add_member_error, "User is already a member of this organization")
@@ -99,14 +100,19 @@ defmodule ReactiveProxyWeb.TenantShow.UsersTab do
   end
 
   def handle_event("edit_member_role", %{"member-id" => member_id}, socket) do
-    member = Enum.find(socket.assigns.members, &(&1.id == member_id))
+    case get_membership(member_id) do
+      {:ok, member} ->
+        socket =
+          socket
+          |> assign(:editing_member_id, member_id)
+          |> assign(:editing_member_role, to_string(member.role))
 
-    socket =
-      socket
-      |> assign(:editing_member_id, member_id)
-      |> assign(:editing_member_role, to_string(member.role))
+        {:noreply, socket}
 
-    {:noreply, socket}
+      _ ->
+        notify_parent({:error, "Member not found"})
+        {:noreply, socket}
+    end
   end
 
   def handle_event("cancel_edit_role", _params, socket) do
@@ -121,24 +127,29 @@ defmodule ReactiveProxyWeb.TenantShow.UsersTab do
   def handle_event("update_member_role", %{"member-id" => member_id, "role" => role}, socket) do
     current_user = socket.assigns.current_user
 
-    membership = Enum.find(socket.assigns.members, &(&1.id == member_id))
+    case get_membership(member_id) do
+      {:ok, membership} ->
+        case UserTenantMembership.update(membership, %{role: String.to_existing_atom(role)},
+               actor: current_user
+             ) do
+          {:ok, _updated_membership} ->
+            socket =
+              socket
+              |> assign(:editing_member_id, nil)
+              |> assign(:editing_member_role, nil)
+              |> load_members()
 
-    case UserTenantMembership.update(membership, %{role: String.to_existing_atom(role)},
-           actor: current_user
-         ) do
-      {:ok, _updated_membership} ->
-        socket =
-          socket
-          |> assign(:editing_member_id, nil)
-          |> assign(:editing_member_role, nil)
-          |> load_members()
+            notify_parent({:success, "Role updated successfully"})
+            {:noreply, socket}
 
-        notify_parent({:success, "Role updated successfully"})
-        {:noreply, socket}
+          {:error, error} ->
+            Logger.error("Failed to update member role for #{member_id}: #{inspect(error)}")
+            notify_parent({:error, "Failed to update role"})
+            {:noreply, socket}
+        end
 
-      {:error, error} ->
-        Logger.error("Failed to update member role for #{member_id}: #{inspect(error)}")
-        notify_parent({:error, "Failed to update role"})
+      _ ->
+        notify_parent({:error, "Member not found"})
         {:noreply, socket}
     end
   end
@@ -146,65 +157,78 @@ defmodule ReactiveProxyWeb.TenantShow.UsersTab do
   def handle_event("delete_member", %{"member-id" => member_id}, socket) do
     current_user = socket.assigns.current_user
 
-    membership = Enum.find(socket.assigns.members, &(&1.id == member_id))
-
-    # Don't allow deleting yourself
-    if membership.user_id == current_user.id do
-      notify_parent({:error, "You cannot remove yourself from the organization"})
-      {:noreply, socket}
-    else
-      case UserTenantMembership.destroy(membership, actor: current_user) do
-        :ok ->
-          socket = load_members(socket)
-          notify_parent({:success, "Member removed successfully"})
+    case get_membership(member_id) do
+      {:ok, membership} ->
+        # Don't allow deleting yourself
+        if membership.user_id == current_user.id do
+          notify_parent({:error, "You cannot remove yourself from the organization"})
           {:noreply, socket}
+        else
+          case UserTenantMembership.destroy(membership, actor: current_user) do
+            :ok ->
+              socket = load_members(socket)
+              notify_parent({:success, "Member removed successfully"})
+              {:noreply, socket}
 
-        {:error, error} ->
-          Logger.error("Failed to delete member #{member_id}: #{inspect(error)}")
-          notify_parent({:error, "Failed to remove member"})
-          {:noreply, socket}
-      end
+            {:error, error} ->
+              Logger.error("Failed to delete member #{member_id}: #{inspect(error)}")
+              notify_parent({:error, "Failed to remove member"})
+              {:noreply, socket}
+          end
+        end
+
+      _ ->
+        notify_parent({:error, "Member not found"})
+        {:noreply, socket}
     end
   end
 
   def handle_event("resend_invitation", %{"user-id" => user_id}, socket) do
-    # Find the user who needs invitation resent
-    membership = Enum.find(socket.assigns.members, &(&1.user_id == user_id))
+    tenant = socket.assigns.tenant
 
-    if membership && membership.user do
-      resend_user_invitation(membership.user)
-      notify_parent({:info, "Invitation email has been resent to #{membership.user.email}"})
-      {:noreply, socket}
-    else
-      notify_parent({:error, "User not found"})
-      {:noreply, socket}
+    case get_membership_by_user(tenant.id, user_id) do
+      {:ok, membership} when not is_nil(membership.user) ->
+        resend_user_invitation(membership.user)
+        notify_parent({:info, "Invitation email has been resent to #{membership.user.email}"})
+        {:noreply, socket}
+
+      _ ->
+        notify_parent({:error, "User not found"})
+        {:noreply, socket}
     end
   end
 
   def handle_event("toggle_member_status", %{"member-id" => member_id}, socket) do
     current_user = socket.assigns.current_user
 
-    membership = Enum.find(socket.assigns.members, &(&1.id == member_id))
-
-    # Don't allow disabling yourself
-    if membership.user_id == current_user.id do
-      notify_parent({:error, "You cannot disable yourself"})
-      {:noreply, socket}
-    else
-      new_status = !membership.disabled
-
-      case UserTenantMembership.update(membership, %{disabled: new_status}, actor: current_user) do
-        {:ok, _updated_membership} ->
-          status_text = if new_status, do: "disabled", else: "enabled"
-          socket = load_members(socket)
-          notify_parent({:success, "Member #{status_text} successfully"})
+    case get_membership(member_id) do
+      {:ok, membership} ->
+        # Don't allow disabling yourself
+        if membership.user_id == current_user.id do
+          notify_parent({:error, "You cannot disable yourself"})
           {:noreply, socket}
+        else
+          new_status = !membership.disabled
 
-        {:error, error} ->
-          Logger.error("Failed to toggle member status for #{member_id}: #{inspect(error)}")
-          notify_parent({:error, "Failed to update member status"})
-          {:noreply, socket}
-      end
+          case UserTenantMembership.update(membership, %{disabled: new_status},
+                 actor: current_user
+               ) do
+            {:ok, _updated_membership} ->
+              status_text = if new_status, do: "disabled", else: "enabled"
+              socket = load_members(socket)
+              notify_parent({:success, "Member #{status_text} successfully"})
+              {:noreply, socket}
+
+            {:error, error} ->
+              Logger.error("Failed to toggle member status for #{member_id}: #{inspect(error)}")
+              notify_parent({:error, "Failed to update member status"})
+              {:noreply, socket}
+          end
+        end
+
+      _ ->
+        notify_parent({:error, "Member not found"})
+        {:noreply, socket}
     end
   end
 
@@ -217,10 +241,14 @@ defmodule ReactiveProxyWeb.TenantShow.UsersTab do
   defp load_members(socket) do
     tenant = socket.assigns.tenant
 
+    # Only select fields needed for the table display
     query =
       UserTenantMembership
       |> Ash.Query.filter(tenant_id == ^tenant.id)
-      |> Ash.Query.load([:user])
+      |> Ash.Query.select([:id, :user_id, :role, :joined_at, :disabled])
+      |> Ash.Query.load(
+        user: Ash.Query.select(User, [:id, :email, :is_super_admin, :confirmed_at])
+      )
 
     members =
       case Ash.read(query, actor: :system, authorize?: false) do
@@ -234,14 +262,41 @@ defmodule ReactiveProxyWeb.TenantShow.UsersTab do
           []
       end
 
-    assign(socket, :members, members)
+    socket
+    |> stream(:members, members, reset: true)
+    |> assign(:members_empty?, members == [])
   end
 
-  defp member_exists?(members, user, email) do
-    Enum.find(members, fn member ->
-      member.user_id == user.id ||
-        (member.user && String.downcase(to_string(member.user.email)) == String.downcase(email))
-    end)
+  defp get_membership(member_id) do
+    case Ash.get(UserTenantMembership, member_id, load: [:user], authorize?: false) do
+      {:ok, membership} -> {:ok, Map.put_new(membership, :disabled, false)}
+      error -> error
+    end
+  end
+
+  defp get_membership_by_user(tenant_id, user_id) do
+    query =
+      UserTenantMembership
+      |> Ash.Query.filter(tenant_id == ^tenant_id and user_id == ^user_id)
+      |> Ash.Query.load([:user])
+      |> Ash.Query.limit(1)
+
+    case Ash.read(query, authorize?: false) do
+      {:ok, [membership | _]} -> {:ok, Map.put_new(membership, :disabled, false)}
+      _ -> {:error, :not_found}
+    end
+  end
+
+  defp member_exists?(tenant_id, user_id) do
+    query =
+      UserTenantMembership
+      |> Ash.Query.filter(tenant_id == ^tenant_id and user_id == ^user_id)
+      |> Ash.Query.limit(1)
+
+    case Ash.read(query, authorize?: false) do
+      {:ok, [_ | _]} -> true
+      _ -> false
+    end
   end
 
   defp create_tenant_membership(user, tenant, role, current_user, socket) do

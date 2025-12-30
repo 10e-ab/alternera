@@ -91,12 +91,15 @@
         Active Proxy Users
       </h3>
 
-      <%= if @proxy_users == [] do %>
+      <%= if @proxy_users_empty? do %>
         <p class="text-gray-500 dark:text-gray-400 text-sm">No proxy users created yet.</p>
       <% else %>
-        <div class="space-y-2">
-          <%= for user <- @proxy_users do %>
-            <div class="flex items-center justify-between p-3 bg-gray-50 dark:bg-gray-700 rounded-lg">
+        <div id="proxy-users-list" phx-update="stream" class="space-y-2">
+          <%= for {dom_id, user} <- @streams.proxy_users do %>
+            <div
+              id={dom_id}
+              class="flex items-center justify-between p-3 bg-gray-50 dark:bg-gray-700 rounded-lg"
+            >
               <div class="flex-1">
                 <div class="flex items-center gap-2">
                   <span class="font-medium text-gray-900 dark:text-white">

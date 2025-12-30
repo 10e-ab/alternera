@@ -529,7 +529,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.AppliedRulesTab do
           tenant_id: tenant_id,
           minutes: time_range_minutes
         })
-        |> Ash.Query.load(:routing_rule)
+        |> Ash.Query.select(rule_execution_display_fields())
+        |> Ash.Query.load(routing_rule: routing_rule_display_fields())
         |> apply_filters(filters)
         |> Ash.Query.offset(offset)
         |> Ash.Query.limit(per_page)
@@ -617,5 +618,28 @@ defmodule ReactiveProxyWeb.ProxyMonitor.AppliedRulesTab do
     else
       _ -> 5
     end
+  end
+
+  # Field selection helpers - only load fields needed for display
+  defp rule_execution_display_fields do
+    [
+      :id,
+      :tenant_id,
+      :routing_rule_id,
+      :exchange_id,
+      :method,
+      :original_url,
+      :transformed_url,
+      :conditions_matched,
+      :transformations_applied,
+      :execution_time_ms,
+      :success,
+      :error_message,
+      :inserted_at
+    ]
+  end
+
+  defp routing_rule_display_fields do
+    [:id, :name, :priority, :description]
   end
 end

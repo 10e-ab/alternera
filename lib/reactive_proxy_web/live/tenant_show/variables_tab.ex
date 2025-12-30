@@ -14,9 +14,13 @@ defmodule ReactiveProxyWeb.TenantShow.VariablesTab do
   def mount(socket) do
     socket =
       socket
-      |> assign(:environments, [])
-      |> assign(:global_variables, [])
-      |> assign(:env_variables, [])
+      |> stream(:environments, [])
+      |> stream(:global_variables, [])
+      |> stream(:env_variables, [])
+      |> assign(:environments_empty?, true)
+      |> assign(:global_variables_empty?, true)
+      |> assign(:env_variables_empty?, true)
+      |> assign(:environments_list, [])
       |> assign(:selected_env_id, nil)
       |> assign(:show_environment_modal, false)
       |> assign(:editing_environment, nil)
@@ -46,7 +50,7 @@ defmodule ReactiveProxyWeb.TenantShow.VariablesTab do
 
     # Load environments and variables if not already loaded or if tenant changed
     socket =
-      if socket.assigns[:environments] == [] ||
+      if socket.assigns[:environments_empty?] == true ||
            Map.get(socket.assigns, :tenant_id) != tenant.id do
         socket
         |> assign(:tenant_id, tenant.id)
@@ -65,7 +69,8 @@ defmodule ReactiveProxyWeb.TenantShow.VariablesTab do
     socket =
       socket
       |> assign(:selected_env_id, env_id)
-      |> assign(:env_variables, env_variables)
+      |> stream(:env_variables, env_variables, reset: true)
+      |> assign(:env_variables_empty?, env_variables == [])
 
     {:noreply, socket}
   end
@@ -142,9 +147,12 @@ defmodule ReactiveProxyWeb.TenantShow.VariablesTab do
 
             socket =
               socket
-              |> assign(:environments, environments)
+              |> stream(:environments, environments, reset: true)
+              |> assign(:environments_empty?, environments == [])
+              |> assign(:environments_list, environments)
               |> assign(:selected_env_id, selected_env_id)
-              |> assign(:env_variables, env_variables)
+              |> stream(:env_variables, env_variables, reset: true)
+              |> assign(:env_variables_empty?, env_variables == [])
 
             notify_parent({:success, "Environment deleted"})
             {:noreply, socket}
@@ -405,8 +413,10 @@ defmodule ReactiveProxyWeb.TenantShow.VariablesTab do
         else: []
 
     socket
-    |> assign(:global_variables, global_variables)
-    |> assign(:env_variables, env_variables)
+    |> stream(:global_variables, global_variables, reset: true)
+    |> assign(:global_variables_empty?, global_variables == [])
+    |> stream(:env_variables, env_variables, reset: true)
+    |> assign(:env_variables_empty?, env_variables == [])
   end
 
   defp load_environments_and_variables(socket) do
@@ -427,28 +437,50 @@ defmodule ReactiveProxyWeb.TenantShow.VariablesTab do
         else: []
 
     socket
-    |> assign(:environments, environments)
-    |> assign(:global_variables, global_variables)
-    |> assign(:env_variables, env_variables)
+    |> stream(:environments, environments, reset: true)
+    |> assign(:environments_empty?, environments == [])
+    |> assign(:environments_list, environments)
+    |> stream(:global_variables, global_variables, reset: true)
+    |> assign(:global_variables_empty?, global_variables == [])
+    |> stream(:env_variables, env_variables, reset: true)
+    |> assign(:env_variables_empty?, env_variables == [])
     |> assign(:selected_env_id, selected_env_id)
   end
 
   defp load_environments(tenant_id) do
-    case Environment.by_tenant(tenant_id, tenant: tenant_id, authorize?: false) do
+    # Only select fields needed for display
+    query =
+      Environment
+      |> Ash.Query.filter(tenant_id == ^tenant_id)
+      |> Ash.Query.select([:id, :name, :description, :color])
+
+    case Ash.read(query, tenant: tenant_id, authorize?: false) do
       {:ok, environments} -> environments
       {:error, _} -> []
     end
   end
 
   defp load_global_variables(tenant_id) do
-    case Variable.by_tenant(tenant_id, tenant: tenant_id, authorize?: false) do
-      {:ok, variables} -> Enum.filter(variables, & &1.is_global)
+    # Only select fields needed for display, filter by is_global
+    query =
+      Variable
+      |> Ash.Query.filter(tenant_id == ^tenant_id and is_global == true)
+      |> Ash.Query.select([:id, :key, :value, :description, :is_secret])
+
+    case Ash.read(query, tenant: tenant_id, authorize?: false) do
+      {:ok, variables} -> variables
       {:error, _} -> []
     end
   end
 
   defp load_env_variables(tenant_id, environment_id) do
-    case Variable.list_by_environment(environment_id, tenant: tenant_id, authorize?: false) do
+    # Only select fields needed for display
+    query =
+      Variable
+      |> Ash.Query.filter(environment_id == ^environment_id)
+      |> Ash.Query.select([:id, :key, :value, :description, :is_secret])
+
+    case Ash.read(query, tenant: tenant_id, authorize?: false) do
       {:ok, variables} -> variables
       {:error, _} -> []
     end

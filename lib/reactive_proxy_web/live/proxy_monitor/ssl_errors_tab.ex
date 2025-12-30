@@ -540,10 +540,27 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
 
     CertificateError
     |> Ash.Query.filter(occurred_at >= ^cutoff_time)
+    |> Ash.Query.select(certificate_error_display_fields())
     |> apply_error_host_filter(filters)
     |> apply_error_message_filter(filters)
     |> apply_error_direction_filter(filters)
     |> apply_error_tenant_context(current_user)
+  end
+
+  # Field selection - only load fields needed for display
+  defp certificate_error_display_fields do
+    [
+      :id,
+      :tenant_id,
+      :host,
+      :port,
+      :error_direction,
+      :error_type,
+      :error_message,
+      :server_certificate_pem,
+      :server_certificate_chain,
+      :occurred_at
+    ]
   end
 
   defp apply_error_host_filter(query, filters) do

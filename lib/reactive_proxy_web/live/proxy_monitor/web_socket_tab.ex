@@ -501,6 +501,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
       # Load paginated sessions
       sessions =
         base_query
+        |> Ash.Query.select(websocket_session_display_fields())
         |> Ash.Query.limit(per_page)
         |> Ash.Query.offset(offset)
         |> Ash.read!(tenant: tenant_id, authorize?: false)
@@ -690,5 +691,30 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
       _ ->
         nil
     end
+  end
+
+  # Field selection - only load fields needed for display (excludes disconnected_at)
+  defp websocket_session_display_fields do
+    [
+      :id,
+      :session_id,
+      :client_ip,
+      :client_port,
+      :upstream_url,
+      :query_params,
+      :upstream_host,
+      :upstream_port,
+      :protocol,
+      :status,
+      :connected_at,
+      :bytes_sent,
+      :bytes_received,
+      :messages_sent,
+      :messages_received,
+      :close_code,
+      :close_reason,
+      :headers,
+      :metadata
+    ]
   end
 end
