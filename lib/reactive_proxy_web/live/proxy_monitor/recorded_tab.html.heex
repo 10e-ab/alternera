@@ -10,61 +10,6 @@
   >
     <:stat>
       <.reactive_stat_card
-        label="Dropped"
-        value={@dropped_messages}
-        unit="from stream"
-        color={if @dropped_messages > 0, do: "red", else: "default"}
-      />
-    </:stat>
-    <:stat>
-      <.reactive_stat_card
-        label="Queue"
-        value={@buffer_queue_len}
-        unit="in stream"
-        color={
-          cond do
-            @buffer_queue_len > 100 -> "amber"
-            true -> "default"
-          end
-        }
-      />
-    </:stat>
-    <:stat>
-      <.reactive_stat_card
-        label="Queue"
-        unit="in inbox"
-        color={
-          cond do
-            @message_queue_len > 1000 -> "red"
-            @message_queue_len > 100 -> "amber"
-            true -> "default"
-          end
-        }
-      >
-        {@message_queue_len}
-      </.reactive_stat_card>
-    </:stat>
-    <:stat>
-      <.reactive_stat_card label="Rate" unit="msg/sec">
-        {Float.round(@message_rate, 1)}
-      </.reactive_stat_card>
-    </:stat>
-    <:stat>
-      <.reactive_stat_card
-        label="Connections"
-        value={@active_connections}
-        unit="active"
-        color={
-          cond do
-            @active_connections > 1000 -> "red"
-            @active_connections > 100 -> "amber"
-            true -> "default"
-          end
-        }
-      />
-    </:stat>
-    <:stat>
-      <.reactive_stat_card
         label="Protection"
         unit="status"
         color={
@@ -93,6 +38,61 @@
           <% true -> %>
             Normal
         <% end %>
+      </.reactive_stat_card>
+    </:stat>
+    <:stat>
+      <.reactive_stat_card
+        label="Connections"
+        value={@active_connections}
+        unit="active"
+        color={
+          cond do
+            @active_connections > 1000 -> "red"
+            @active_connections > 100 -> "amber"
+            true -> "default"
+          end
+        }
+      />
+    </:stat>
+    <:stat>
+      <.reactive_stat_card label="Rate" unit="msg/sec">
+        {Float.round(@message_rate, 1)}
+      </.reactive_stat_card>
+    </:stat>
+    <:stat>
+      <.reactive_stat_card
+        label="Queue"
+        value={@buffer_queue_len}
+        unit="in buffer"
+        color={
+          cond do
+            @buffer_queue_len > 100 -> "amber"
+            true -> "default"
+          end
+        }
+      />
+    </:stat>
+    <:stat>
+      <.reactive_stat_card
+        label="Dropped"
+        value={@dropped_messages}
+        unit="from buffer"
+        color={if @dropped_messages > 0, do: "red", else: "default"}
+      />
+    </:stat>
+    <:stat>
+      <.reactive_stat_card
+        label="Queue"
+        unit="in inbox"
+        color={
+          cond do
+            @message_queue_len > 1000 -> "red"
+            @message_queue_len > 100 -> "amber"
+            true -> "default"
+          end
+        }
+      >
+        {@message_queue_len}
       </.reactive_stat_card>
     </:stat>
     <:alerts>
