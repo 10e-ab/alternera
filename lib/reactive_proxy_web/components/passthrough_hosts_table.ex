@@ -155,6 +155,15 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
             <.icon name="hero-pause" class="w-4 h-4" />
           <% end %>
         </button>
+        <button
+          type="button"
+          phx-click="refresh"
+          phx-target={@target}
+          class="p-1.5 text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/30 rounded transition-colors"
+          title="Refresh"
+        >
+          <.icon name="hero-arrow-path" class="w-4 h-4" />
+        </button>
       </div>
 
       <%!-- Expanded State --%>
@@ -299,6 +308,18 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
                   Pause
                 </span>
               <% end %>
+            </button>
+          </:action>
+          <:action>
+            <button
+              type="button"
+              phx-click="refresh"
+              phx-target={@target}
+              class="px-3 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 whitespace-nowrap flex items-center phx-click-loading:opacity-75"
+              title="Refresh"
+            >
+              <.icon name="hero-arrow-path" class="w-4 h-4 phx-click-loading:animate-spin" />
+              <span class="hidden sm:inline ml-1">Refresh</span>
             </button>
           </:action>
         </.reactive_filter_action_bar>

@@ -67,6 +67,16 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
     {:ok, assign(socket, :expanded_rows, expanded_rows)}
   end
 
+  def update(%{refresh: true}, socket) do
+    # Refresh data when tab becomes visible again (after being paused/hidden)
+    # Only refresh if on page 1 - if user is browsing history (page > 1), don't disrupt them
+    if socket.assigns.errors_page == 1 do
+      {:ok, load_errors(socket)}
+    else
+      {:ok, socket}
+    end
+  end
+
   def update(assigns, socket) do
     socket =
       socket
@@ -140,6 +150,15 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
       |> then(fn s ->
         if page == 1, do: assign(s, :new_errors_count, 0), else: s
       end)
+
+    {:noreply, socket}
+  end
+
+  def handle_event("refresh", _params, socket) do
+    socket =
+      socket
+      |> assign(:errors_page, 1)
+      |> load_errors()
 
     {:noreply, socket}
   end

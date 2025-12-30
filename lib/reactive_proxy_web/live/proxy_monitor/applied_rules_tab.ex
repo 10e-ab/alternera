@@ -62,6 +62,16 @@ defmodule ReactiveProxyWeb.ProxyMonitor.AppliedRulesTab do
     {:ok, assign(socket, :expanded_rules, expanded_rules)}
   end
 
+  def update(%{refresh: true}, socket) do
+    # Refresh data when tab becomes visible again (after being paused/hidden)
+    # Only refresh if on page 1 - if user is browsing history (page > 1), don't disrupt them
+    if socket.assigns.rules_page == 1 do
+      {:ok, load_rule_executions(socket)}
+    else
+      {:ok, socket}
+    end
+  end
+
   def update(assigns, socket) do
     socket =
       socket
@@ -247,6 +257,15 @@ defmodule ReactiveProxyWeb.ProxyMonitor.AppliedRulesTab do
           socket
         end
       end)
+
+    {:noreply, socket}
+  end
+
+  def handle_event("refresh", _params, socket) do
+    socket =
+      socket
+      |> assign(:rules_page, 1)
+      |> load_rule_executions()
 
     {:noreply, socket}
   end

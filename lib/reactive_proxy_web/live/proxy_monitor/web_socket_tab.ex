@@ -71,6 +71,16 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
     {:ok, assign(socket, :expanded_rows, expanded_rows)}
   end
 
+  def update(%{refresh: true}, socket) do
+    # Refresh data when tab becomes visible again (after being paused/hidden)
+    # Only refresh if on page 1 - if user is browsing history (page > 1), don't disrupt them
+    if socket.assigns.ws_page == 1 do
+      {:ok, load_websocket_data(socket)}
+    else
+      {:ok, socket}
+    end
+  end
+
   def update(assigns, socket) do
     socket =
       socket
@@ -232,6 +242,15 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
           socket
         end
       end)
+
+    {:noreply, socket}
+  end
+
+  def handle_event("refresh", _params, socket) do
+    socket =
+      socket
+      |> assign(:ws_page, 1)
+      |> load_websocket_data()
 
     {:noreply, socket}
   end

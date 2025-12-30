@@ -62,6 +62,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTab do
     {:ok, socket}
   end
 
+  def update(%{refresh: true}, socket) do
+    # Refresh data when tab becomes visible again (after being paused/hidden)
+    {:ok, load_passthrough_data(socket)}
+  end
+
   def update(assigns, socket) do
     socket =
       socket
@@ -133,6 +138,10 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTab do
   def handle_event("toggle_stats", _params, socket) do
     notify_parent({:toggle_stats, nil})
     {:noreply, socket}
+  end
+
+  def handle_event("refresh", _params, socket) do
+    {:noreply, load_passthrough_data(socket)}
   end
 
   def handle_event("filter_hosts", params, socket) do
