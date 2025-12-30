@@ -655,6 +655,25 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
           <div class="space-y-3">
             <div>
+              <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Exchange ID:</span>
+              <div class="mt-1 flex items-center gap-2">
+                <p class="text-sm text-gray-600 dark:text-gray-400 font-mono">
+                  {@full_exchange.id}
+                </p>
+                <button
+                  type="button"
+                  phx-hook="CopyContent"
+                  id={"copy-exchange-id-#{@full_exchange.id}"}
+                  data-copy-text={@full_exchange.id}
+                  class="inline-flex items-center p-1 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150"
+                  title="Copy Exchange ID to clipboard"
+                >
+                  <.icon name="hero-clipboard-document" class="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            <div>
               <div class="flex items-center mb-1">
                 <span class="text-sm font-medium text-gray-700 dark:text-gray-300">URL:</span>
               </div>
@@ -2739,6 +2758,15 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               <.icon name="hero-pause" class="w-4 h-4" />
             <% end %>
           </button>
+          <button
+            type="button"
+            phx-click="refresh"
+            phx-target={@target}
+            class="p-1.5 text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/30 rounded transition-colors"
+            title="Refresh"
+          >
+            <.icon name="hero-arrow-path" class="w-4 h-4" />
+          </button>
         </div>
 
         <%!-- Expanded State --%>
@@ -3031,6 +3059,16 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                     Pause
                   </span>
                 <% end %>
+              </button>
+              <button
+                type="button"
+                phx-click="refresh"
+                phx-target={@target}
+                class="px-3 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 whitespace-nowrap text-sm flex items-center phx-click-loading:opacity-75"
+                title="Refresh"
+              >
+                <.icon name="hero-arrow-path" class="w-4 h-4 phx-click-loading:animate-spin" />
+                <span class="hidden sm:inline ml-1">Refresh</span>
               </button>
             </div>
           </div>
