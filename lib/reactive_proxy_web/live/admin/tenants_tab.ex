@@ -36,7 +36,7 @@ defmodule ReactiveProxyWeb.Admin.TenantsTab do
     else
       socket
       |> assign(:initialized, true)
-      |> assign(:tenants, [])
+      |> stream(:tenants, [])
       |> assign(:tenant_search, assigns[:tenant_search] || "")
       |> assign(:tenant_sort_field, assigns[:tenant_sort_field] || :inserted_at)
       |> assign(:tenant_sort_direction, assigns[:tenant_sort_direction] || :desc)
@@ -262,7 +262,7 @@ defmodule ReactiveProxyWeb.Admin.TenantsTab do
     total_pages = if total_count > 0, do: ceil(total_count / per_page), else: 1
 
     socket
-    |> assign(:tenants, tenants)
+    |> stream(:tenants, tenants, reset: true)
     |> assign(:displayed_count, displayed_count)
     |> assign(:total_count, total_count)
     |> assign(:total_pages, total_pages)

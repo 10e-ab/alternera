@@ -37,7 +37,7 @@ defmodule ReactiveProxyWeb.Admin.UsersTab do
     else
       socket
       |> assign(:initialized, true)
-      |> assign(:users, [])
+      |> stream(:users, [])
       |> assign(:user_search, assigns[:user_search] || "")
       |> assign(:user_sort_field, assigns[:user_sort_field] || :inserted_at)
       |> assign(:user_sort_direction, assigns[:user_sort_direction] || :desc)
@@ -258,7 +258,7 @@ defmodule ReactiveProxyWeb.Admin.UsersTab do
     total_pages = if total_count > 0, do: ceil(total_count / per_page), else: 1
 
     socket
-    |> assign(:users, users)
+    |> stream(:users, users, reset: true)
     |> assign(:displayed_count, displayed_count)
     |> assign(:total_count, total_count)
     |> assign(:total_pages, total_pages)
