@@ -241,13 +241,8 @@
               <div class="main-row-content flex items-center w-full cursor-pointer">
                 <%!-- Name/Description: always visible, flexible --%>
                 <div class="flex-1 min-w-0 px-6 py-4">
-                  <% has_pending_updates =
-                    test.update_available &&
-                      Ash.Resource.loaded?(test, :update_candidates) &&
-                      is_list(test.update_candidates) &&
-                      Enum.any?(test.update_candidates, fn c ->
-                        is_nil(c.applied_at) && is_nil(c.dismissed_at)
-                      end) %>
+                  <%!-- Use update_available flag for efficiency - update_candidates loaded on expand --%>
+                  <% has_pending_updates = test.update_available == true %>
                   <div class="flex items-center gap-2 min-w-0">
                     <div
                       class="text-sm font-medium text-gray-900 dark:text-white truncate"

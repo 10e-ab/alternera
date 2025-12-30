@@ -80,9 +80,11 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
     per_page = socket.assigns.per_page
 
     try do
+      # Only load calculations needed for display, not full :test association
+      # This significantly reduces memory usage per execution
       query =
         TestExecution
-        |> Ash.Query.load([:test_name, :test_type, :test])
+        |> Ash.Query.load([:test_name, :test_type])
         |> Ash.Query.sort(inserted_at: :desc)
         |> apply_execution_filters(filters)
 

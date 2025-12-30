@@ -165,9 +165,12 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     Logger.debug("[TestsListTab] handle_row_collapse for test_id=#{test_id}")
 
     expanded_rows = MapSet.delete(socket.assigns.expanded_rows, test_id)
+    # Clean up test_executions to free memory when row is collapsed
+    test_executions = Map.delete(socket.assigns.test_executions, test_id)
 
     socket
     |> assign(:expanded_rows, expanded_rows)
+    |> assign(:test_executions, test_executions)
     |> force_restream_test(test_id)
   end
 
@@ -375,10 +378,16 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     socket = assign(socket, :expanded_rows, updated_expanded)
 
     socket =
-      if is_expanding and not Map.has_key?(test_executions, test_id) do
-        load_test_executions(socket, test_id)
+      if is_expanding do
+        # Load executions when expanding (if not already loaded)
+        if not Map.has_key?(test_executions, test_id) do
+          load_test_executions(socket, test_id)
+        else
+          socket
+        end
       else
-        socket
+        # Clean up test_executions to free memory when collapsing
+        assign(socket, :test_executions, Map.delete(test_executions, test_id))
       end
 
     {:noreply, socket}
@@ -403,15 +412,29 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
 
   def handle_event("client_collapsed_row", %{"id" => test_id}, socket) do
     expanded_rows = MapSet.delete(socket.assigns.expanded_rows, test_id)
-    socket = assign(socket, :expanded_rows, expanded_rows)
-    socket = force_restream_test(socket, test_id)
+    # Clean up test_executions to free memory when row is collapsed
+    test_executions = Map.delete(socket.assigns.test_executions, test_id)
+
+    socket =
+      socket
+      |> assign(:expanded_rows, expanded_rows)
+      |> assign(:test_executions, test_executions)
+      |> force_restream_test(test_id)
+
     {:noreply, socket}
   end
 
   def handle_event("client_collapsed_rule", %{"id" => test_id}, socket) do
     expanded_rows = MapSet.delete(socket.assigns.expanded_rows, test_id)
-    socket = assign(socket, :expanded_rows, expanded_rows)
-    socket = force_restream_test(socket, test_id)
+    # Clean up test_executions to free memory when row is collapsed
+    test_executions = Map.delete(socket.assigns.test_executions, test_id)
+
+    socket =
+      socket
+      |> assign(:expanded_rows, expanded_rows)
+      |> assign(:test_executions, test_executions)
+      |> force_restream_test(test_id)
+
     {:noreply, socket}
   end
 
@@ -1281,7 +1304,10 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
       |> Ash.Query.sort([{sort_field, sort_direction}])
       |> Ash.Query.offset(offset)
       |> Ash.Query.limit(per_page)
-      |> Ash.Query.load([:match_count, :update_candidates, :last_execution_result])
+      # Note: Removed :update_candidates from load - it contains large response_diff data
+      # The update_available flag is sufficient for the list view badge
+      # update_candidates are loaded on-demand when row is expanded via force_restream_test
+      |> Ash.Query.load([:match_count, :last_execution_result])
       |> Ash.Query.select([
         :id,
         :name,
@@ -1362,6 +1388,8 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     current_user = socket.assigns.current_user
 
     try do
+      # Only select fields needed for display to minimize memory usage
+      # The UI only needs: id, execution_result, triggered_by, inserted_at, failure_reason
       executions =
         TestExecution
         |> Ash.Query.for_read(:read, %{},
@@ -1372,7 +1400,13 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
         |> Ash.Query.filter(test_id == ^test_id)
         |> Ash.Query.sort(inserted_at: :desc)
         |> Ash.Query.limit(10)
-        |> Ash.Query.load([:http_exchange, :test])
+        |> Ash.Query.select([
+          :id,
+          :execution_result,
+          :triggered_by,
+          :inserted_at,
+          :failure_reason
+        ])
         |> Ash.read!()
 
       test_executions = Map.put(socket.assigns.test_executions, test_id, executions)

@@ -17,7 +17,7 @@ defmodule ReactiveProxyWeb.TestsLive do
   alias ReactiveProxyWeb.Tests.ScenariosTab
   alias ReactiveProxyWeb.Tests.TestsListTab
 
-  @page_size 20
+  # Note: @page_size removed - tests loading is handled by TestsListTab component
   @tabs [
     %{id: "mocks", label: "Mocks", filter: :mock},
     %{id: "spies", label: "Spies", filter: :spy},
@@ -66,6 +66,8 @@ defmodule ReactiveProxyWeb.TestsLive do
       "name" => ""
     }
 
+    # Note: Test list state (expanded_rows, expanded_sections, test_executions,
+    # diff_modal state, sort, etc.) is managed by TestsListTab component to avoid duplication
     socket =
       socket
       |> assign(:page_title, "Test Management")
@@ -73,38 +75,26 @@ defmodule ReactiveProxyWeb.TestsLive do
       |> assign(:memory_usage, format_memory(get_memory()))
       |> assign(:current_user, current_user)
       |> assign(:tenant_id, tenant_id)
-      |> assign(:total_count, 0)
-      |> assign(:displayed_count, 0)
+      # Filter state - used for URL param handling, passed to TestsListTab
       |> assign(:filters, initial_filters)
       |> assign(:filter_form, to_form(initial_filters))
       |> assign(:active_filter_count, 0)
       |> assign(:filters_collapsed, false)
-      |> assign(:expanded_rows, MapSet.new())
-      |> assign(:expanded_sections, %{})
-      |> assign(:test_executions, %{})
-      |> assign(:current_page, 1)
-      |> assign(:per_page, @page_size)
-      |> assign(:total_pages, 0)
+      # Editor modal state - managed by parent
       |> assign(:show_editor, false)
       |> assign(:selected_test, nil)
       |> assign(:timezone, "UTC")
-      |> assign(:show_diff_modal, false)
-      |> assign(:diff_candidate, nil)
-      |> assign(:diff_test, nil)
-      |> assign(:skipped_headers, MapSet.new())
-      |> assign(:sort_field, :priority)
-      |> assign(:sort_direction, :asc)
-      |> assign(:selected_execution, nil)
+      # Tab navigation state
       |> assign(:active_tab, "mocks")
       |> assign(:tabs, @tabs)
       |> assign(:url_params, %{})
       |> assign(:current_uri, "/tests")
+      # Compilation state - used by compilation controls in parent template
       |> assign(:compilation_status, nil)
       |> assign(:compiling, false)
       |> assign(:available_versions, [])
       |> assign(:active_version, nil)
       |> assign(:selected_version, nil)
-      |> stream(:tests, [], reset: true)
       |> load_compilation_status()
 
     # Don't load tests here - handle_params will be called next and will load
@@ -162,10 +152,8 @@ defmodule ReactiveProxyWeb.TestsLive do
         # Reload compilation status for the new tab (shows type-specific versions)
         if active_tab in ["mocks", "spies"], do: load_compilation_status(s), else: s
       end)
-      |> then(fn socket ->
-        # Only load tests for non-scenarios tabs
-        if active_tab == "scenarios", do: socket, else: load_tests(socket)
-      end)
+
+    # Note: Tests are loaded by TestsListTab component, not here (avoids duplicate loading)
 
     {:noreply, apply_action(socket, socket.assigns.live_action, params)}
   end
