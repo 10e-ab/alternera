@@ -466,7 +466,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
         |> Ash.Query.sort(timestamp: :desc)
         |> Ash.Query.limit(per_page)
         |> Ash.Query.offset(offset)
-        |> Ash.Query.load(:session)
+        |> Ash.Query.select(websocket_message_display_fields())
+        |> Ash.Query.load(session: websocket_session_fields_for_messages())
 
       # Execute query
       messages = Ash.read!(query, actor: current_user, authorize?: false, tenant: tenant_id)
@@ -634,5 +635,32 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
       _ ->
         nil
     end
+  end
+
+  # Field selection helpers - only load fields needed for display
+  defp websocket_message_display_fields do
+    [
+      :id,
+      :session_id,
+      :direction,
+      :message_type,
+      :opcode,
+      :payload_size,
+      :payload_preview,
+      :payload_text,
+      :payload_binary,
+      :payload_storage_type,
+      :is_truncated,
+      :is_masked,
+      :is_compressed,
+      :is_fragmented,
+      :timestamp,
+      :sequence_number,
+      :metadata
+    ]
+  end
+
+  defp websocket_session_fields_for_messages do
+    [:upstream_url, :query_params, :headers]
   end
 end
