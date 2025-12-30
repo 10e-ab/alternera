@@ -851,8 +851,13 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
   @body_preview_size 1024
 
   defp body_preview(nil), do: nil
-  defp body_preview(body) when byte_size(body) <= @body_preview_size, do: body
-  defp body_preview(body), do: String.slice(body, 0, @body_preview_size)
+  # Handle streaming bodies - they're tuples, not strings
+  defp body_preview({:stream, size, _socket, _collector, _pid}), do: "[Streaming body: #{size} bytes]"
+  defp body_preview({:ok, {:stream, size, _socket, _collector, _pid}}), do: "[Streaming body: #{size} bytes]"
+  defp body_preview(body) when is_binary(body) and byte_size(body) <= @body_preview_size, do: body
+  defp body_preview(body) when is_binary(body), do: String.slice(body, 0, @body_preview_size)
+  # Catch-all for unexpected body types
+  defp body_preview(other), do: "[Unknown body type: #{inspect(other, limit: 50)}]"
 
   defp load_tenant_settings(nil), do: nil
 
