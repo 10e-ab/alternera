@@ -130,7 +130,8 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       |> assign(:last_health_check_time, System.system_time(:millisecond))
       |> assign(:message_rate, 0.0)
       |> assign(:dropped_messages, 0)
-      |> assign(:ignore_next_dropped, false)
+      # Per-stream ignore flags for drops that accumulated while hidden/inactive
+      |> assign(:ignore_dropped_for_streams, MapSet.new())
       |> assign(:buffer_queue_len, 0)
       |> assign(:message_queue_len, 0)
       |> assign(:memory_usage, "0 KB")
@@ -297,10 +298,11 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     # When paused or hidden, dropping messages is expected behavior
     paused = Map.get(socket.assigns, :paused, false)
     tab_hidden = Map.get(socket.assigns, :tab_hidden, false)
-    ignore_dropped = Map.get(socket.assigns, :ignore_next_dropped, false)
+    ignore_streams = Map.get(socket.assigns, :ignore_dropped_for_streams, MapSet.new())
+    ignore_this_stream = MapSet.member?(ignore_streams, stream_type)
 
     socket =
-      if batch.dropped > 0 and !paused and !tab_hidden and !ignore_dropped do
+      if batch.dropped > 0 and !paused and !tab_hidden and !ignore_this_stream do
         Logger.warning(
           "[ProxyMonitor] StreamBuffer dropped #{batch.dropped} messages for #{stream_type}"
         )
@@ -332,9 +334,14 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
         end
       else
         socket
-        # Reset the ignore flag after first batch (drops were from while hidden)
+        # Clear the per-stream ignore flag after first batch (drops were from while hidden/inactive)
         |> then(fn s ->
-          if ignore_dropped, do: assign(s, :ignore_next_dropped, false), else: s
+          if ignore_this_stream do
+            new_ignore_set = MapSet.delete(ignore_streams, stream_type)
+            assign(s, :ignore_dropped_for_streams, new_ignore_set)
+          else
+            s
+          end
         end)
         # Reset dropped counter when system is healthy (no drops in this batch)
         |> then(fn s -> if batch.dropped == 0, do: assign(s, :dropped_messages, 0), else: s end)
@@ -379,10 +386,11 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     # Set up new monitor
     stream_buffer_ref = Process.monitor(ReactiveProxy.StreamBuffer)
 
-    # Notify user
+    # Notify user and ignore drops from first batch after reconnect
     socket =
       socket
       |> assign(:stream_buffer_ref, stream_buffer_ref)
+      |> assign(:ignore_dropped_for_streams, MapSet.new(tenant_streams))
       |> notify_info("Streaming reconnected after temporary interruption")
 
     {:noreply, socket}
@@ -916,8 +924,8 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       socket
       # Reset the main UI counter - drops while hidden are expected, not "high load"
       |> assign(:dropped_messages, 0)
-      # Ignore the next batch's dropped count (it accumulated while hidden)
-      |> assign(:ignore_next_dropped, true)
+      # Ignore the next batch's dropped count for ALL streams (accumulated while hidden)
+      |> assign(:ignore_dropped_for_streams, MapSet.new(tenant_streams))
       |> then(fn s ->
         Enum.reduce(tenant_streams, s, fn stream_type, acc ->
           acc
@@ -1203,11 +1211,17 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
     ReactiveProxy.StreamBuffer.update_active_streams(self(), active_streams)
 
+    # Add newly-active streams to ignore set - any drops that accumulated
+    # while this stream was inactive should not trigger notifications
+    current_ignore = Map.get(socket.assigns, :ignore_dropped_for_streams, MapSet.new())
+    new_ignore = MapSet.union(current_ignore, MapSet.new(active_streams))
+
     socket
     |> assign(:active_tab, new_tab)
     |> assign(:url_params, url_params)
     |> assign(:current_uri, current_uri)
     |> assign(:return_to, current_uri)
+    |> assign(:ignore_dropped_for_streams, new_ignore)
   end
 
   # Note: apply_error_filters_update removed - SSLErrorsTab now handles its own filters
@@ -1318,7 +1332,11 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
     Logger.info("[ProxyMonitor] Subscribed to StreamBuffer for tenant #{tenant_id_str}")
 
-    assign(socket, :stream_buffer_ref, stream_buffer_ref)
+    # Ignore drops in first batch from all streams - any drops that accumulated
+    # before we connected are not relevant (expected during reconnect/restart)
+    socket
+    |> assign(:stream_buffer_ref, stream_buffer_ref)
+    |> assign(:ignore_dropped_for_streams, MapSet.new(tenant_streams))
   end
 
   # Detect reconnect and emit telemetry
