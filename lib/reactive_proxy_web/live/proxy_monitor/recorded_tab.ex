@@ -49,6 +49,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
      |> assign(:expanded_rows, MapSet.new())
      # Statistics - received from parent since they're computed centrally
      |> assign(:dropped_messages, 0)
+     |> assign(:buffer_queue_len, 0)
      |> assign(:message_queue_len, 0)
      |> assign(:message_rate, 0.0)
      |> assign(:memory_usage, "0 KB")
@@ -76,6 +77,21 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
 
   def update(%{stats_update: stats}, socket) do
     {:ok, assign(socket, stats)}
+  end
+
+  def update(%{refresh: true}, socket) do
+    # Refresh data when tab becomes visible again (after being paused/hidden)
+    # Only refresh if on page 1 - if user is browsing history (page > 1), don't disrupt them
+    if socket.assigns.recorded_page == 1 do
+      socket =
+        socket
+        |> assign(:dropped_messages, 0)
+        |> load_recorded_data()
+
+      {:ok, socket}
+    else
+      {:ok, socket}
+    end
   end
 
   def update(%{apply_filters: filters}, socket) do
@@ -817,6 +833,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
   # Handle completed exchange arriving in the same batch as its request.
   # Since we skipped inserting the pending row, we just insert directly (no delete needed).
   defp process_completed_exchange_direct(socket, exchange) do
+    # When paused, parent tracks pending_updates and doesn't forward to us
     if socket.assigns.paused do
       socket
     else
@@ -908,7 +925,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
 
   # Handle new pending request (no temp_request_id to replace)
   defp handle_exchange_update(socket, exchange) do
-    # When paused, parent tracks pending_updates - just return socket unchanged
+    # When paused, parent tracks pending_updates and doesn't forward to us
     if socket.assigns.paused do
       socket
     else

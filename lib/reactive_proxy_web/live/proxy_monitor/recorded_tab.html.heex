@@ -5,20 +5,34 @@
     title="System Statistics"
     subtitle="Monitor queue, rate, and protection status"
     collapsed={@stats_collapsed}
+    grid_cols="6"
     class="mb-6"
   >
     <:stat>
       <.reactive_stat_card
         label="Dropped"
         value={@dropped_messages}
-        unit="messages"
+        unit="from stream"
         color={if @dropped_messages > 0, do: "red", else: "default"}
       />
     </:stat>
     <:stat>
       <.reactive_stat_card
         label="Queue"
-        unit="pending"
+        value={@buffer_queue_len}
+        unit="in stream"
+        color={
+          cond do
+            @buffer_queue_len > 100 -> "amber"
+            true -> "default"
+          end
+        }
+      />
+    </:stat>
+    <:stat>
+      <.reactive_stat_card
+        label="Queue"
+        unit="in inbox"
         color={
           cond do
             @message_queue_len > 1000 -> "red"
@@ -131,14 +145,12 @@
         High message queue - consider pausing to catch up
       </.reactive_alert_box>
       <.reactive_alert_box
-        :if={@dropped_messages > 0}
+        :if={@dropped_messages > 0 and !@paused}
         variant="warning"
         icon="hero-information-circle"
         border
       >
-        {@dropped_messages} messages were dropped {if @paused,
-          do: "while paused",
-          else: "(high load)"}
+        {@dropped_messages} messages were dropped (high load)
       </.reactive_alert_box>
     </:alerts>
   </.statistics_panel>

@@ -130,6 +130,8 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       |> assign(:last_health_check_time, System.system_time(:millisecond))
       |> assign(:message_rate, 0.0)
       |> assign(:dropped_messages, 0)
+      |> assign(:ignore_next_dropped, false)
+      |> assign(:buffer_queue_len, 0)
       |> assign(:message_queue_len, 0)
       |> assign(:memory_usage, "0 KB")
       |> assign(:active_tab, active_tab)
@@ -291,9 +293,14 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   @impl true
   # Handle batched messages from StreamBuffer
   def handle_info({:stream_batch, stream_type, batch}, socket) do
-    # Track dropped messages and show notification at most every 5 seconds
+    # Track dropped messages - but only log/notify when tab is visible and not paused
+    # When paused or hidden, dropping messages is expected behavior
+    paused = Map.get(socket.assigns, :paused, false)
+    tab_hidden = Map.get(socket.assigns, :tab_hidden, false)
+    ignore_dropped = Map.get(socket.assigns, :ignore_next_dropped, false)
+
     socket =
-      if batch.dropped > 0 do
+      if batch.dropped > 0 and !paused and !tab_hidden and !ignore_dropped do
         Logger.warning(
           "[ProxyMonitor] StreamBuffer dropped #{batch.dropped} messages for #{stream_type}"
         )
@@ -303,7 +310,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
         last_notified = Map.get(socket.assigns, last_notified_key, 0)
         now = System.system_time(:second)
 
-        # Update UI counter immediately (every 100ms is fine for counter)
+        # Update UI counter immediately
         socket = update(socket, :dropped_messages, &(&1 + batch.dropped))
 
         # Accumulate dropped count for notification
@@ -325,6 +332,12 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
         end
       else
         socket
+        # Reset the ignore flag after first batch (drops were from while hidden)
+        |> then(fn s ->
+          if ignore_dropped, do: assign(s, :ignore_next_dropped, false), else: s
+        end)
+        # Reset dropped counter when system is healthy (no drops in this batch)
+        |> then(fn s -> if batch.dropped == 0, do: assign(s, :dropped_messages, 0), else: s end)
       end
 
     # Process batch by routing to appropriate processor
@@ -528,6 +541,19 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     {:message_queue_len, queue_len} = Process.info(self(), :message_queue_len)
     {:memory, memory} = Process.info(self(), :memory)
 
+    # Get StreamBuffer queue length
+    buffer_queue_len =
+      if tenant_id = socket.assigns[:current_tenant_id] do
+        stream_type = String.to_atom("http_exchanges_tenant_#{tenant_id}")
+
+        case ReactiveProxy.StreamBuffer.get_stats(stream_type) do
+          %{buffer_size: size} -> size
+          _ -> 0
+        end
+      else
+        0
+      end
+
     # Calculate message rate (messages per second)
     # This is the actual rate over the measurement period since last health check
     now = System.system_time(:millisecond)
@@ -609,9 +635,11 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
         id: "recorded-tab",
         stats_update: %{
           message_rate: rate,
+          buffer_queue_len: buffer_queue_len,
           message_queue_len: queue_len,
           memory_usage: memory_formatted,
           dropped_messages: socket.assigns.dropped_messages,
+          pending_updates: socket.assigns.pending_updates,
           rate_limit_stats: rate_limit_stats,
           circuit_breaker_open: socket.assigns.circuit_breaker_open,
           active_connections: active_connections
@@ -622,6 +650,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     {:noreply,
      socket
      |> assign(:message_rate, rate)
+     |> assign(:buffer_queue_len, buffer_queue_len)
      |> assign(:message_queue_len, queue_len)
      |> assign(:memory_usage, memory_formatted)
      |> assign(:rate_limit_stats, rate_limit_stats)
@@ -716,6 +745,16 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     "ws_messages" => {ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab, "ws-messages-tab"},
     "ssl_errors" => {ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab, "ssl-errors-tab"},
     "applied_rules" => {ReactiveProxyWeb.ProxyMonitor.AppliedRulesTab, "applied-rules-tab"}
+  }
+
+  # Tab component mapping for all tabs (including passthrough)
+  @all_tabs %{
+    "recorded" => {ReactiveProxyWeb.ProxyMonitor.RecordedTab, "recorded-tab"},
+    "websocket" => {ReactiveProxyWeb.ProxyMonitor.WebSocketTab, "websocket-tab"},
+    "ws_messages" => {ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab, "ws-messages-tab"},
+    "ssl_errors" => {ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab, "ssl-errors-tab"},
+    "applied_rules" => {ReactiveProxyWeb.ProxyMonitor.AppliedRulesTab, "applied-rules-tab"},
+    "passthrough" => {ReactiveProxyWeb.ProxyMonitor.PassthroughTab, "passthrough-tab"}
   }
 
   # Consolidated row/rule expansion handlers
@@ -835,6 +874,10 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   end
 
   defp on_tab_visible(socket) do
+    # Reset dropped message tracking when becoming visible again
+    # Any drops that happened while hidden are expected behavior, not errors
+    socket = reset_dropped_message_tracking(socket)
+
     # Resume streams (only unpause if the manual pause is not active)
     if tenant_id = socket.assigns[:current_tenant_id] do
       unless socket.assigns.paused do
@@ -846,13 +889,52 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       end
     end
 
+    # Refresh active tab data when becoming visible again (only if not manually paused)
+    # Each tab will check if on page 1 before actually refreshing
+    unless socket.assigns.paused do
+      refresh_active_tab(socket.assigns.active_tab)
+    end
+
     socket
+  end
+
+  # Reset all dropped message tracking counters when tab becomes visible
+  # This prevents showing notifications for drops that happened while hidden
+  defp reset_dropped_message_tracking(socket) do
+    tenant_id = socket.assigns[:current_tenant_id]
+
+    if tenant_id do
+      tenant_streams = SubscriptionHelpers.all_tenant_streams(tenant_id)
+
+      socket
+      # Reset the main UI counter - drops while hidden are expected, not "high load"
+      |> assign(:dropped_messages, 0)
+      # Ignore the next batch's dropped count (it accumulated while hidden)
+      |> assign(:ignore_next_dropped, true)
+      |> then(fn s ->
+        Enum.reduce(tenant_streams, s, fn stream_type, acc ->
+          acc
+          |> assign(:"dropped_total_#{stream_type}", 0)
+          |> assign(:"last_drop_notification_#{stream_type}", System.system_time(:second))
+        end)
+      end)
+    else
+      socket
+    end
   end
 
   # Row expansion event forwarding helper
   defp forward_row_event(active_tab, action, row_id) do
     case Map.get(@row_expansion_tabs, active_tab) do
       {module, id} -> send_update(module, [{:id, id}, {action, row_id}])
+      nil -> :ok
+    end
+  end
+
+  # Refresh active tab when becoming visible again
+  defp refresh_active_tab(active_tab) do
+    case Map.get(@all_tabs, active_tab) do
+      {module, id} -> send_update(module, [{:id, id}, {:refresh, true}])
       nil -> :ok
     end
   end
