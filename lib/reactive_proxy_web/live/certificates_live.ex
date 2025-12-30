@@ -360,6 +360,7 @@ defmodule ReactiveProxyWeb.CertificatesLive do
   defp get_first_tenant_id(user) do
     case Ash.Query.for_read(ReactiveProxy.Accounts.UserTenantMembership, :read)
          |> Ash.Query.filter(user_id == ^user.id)
+         |> Ash.Query.select([:tenant_id])
          |> Ash.Query.limit(1)
          |> Ash.read(authorize?: false) do
       {:ok, [membership | _]} -> membership.tenant_id
@@ -372,6 +373,7 @@ defmodule ReactiveProxyWeb.CertificatesLive do
   defp get_user_membership(user, tenant) do
     case Ash.Query.for_read(ReactiveProxy.Accounts.UserTenantMembership, :read)
          |> Ash.Query.filter(user_id == ^user.id and tenant_id == ^tenant.id)
+         |> Ash.Query.select([:id, :role])
          |> Ash.read(authorize?: false) do
       {:ok, [membership | _]} -> membership
       _ -> nil
@@ -392,6 +394,20 @@ defmodule ReactiveProxyWeb.CertificatesLive do
       TenantCertificate
       |> Ash.Query.for_read(:read)
       |> Ash.Query.filter(tenant_id: tenant_id)
+      |> Ash.Query.select([
+        :id,
+        :domain,
+        :is_active,
+        :is_wildcard,
+        :common_name,
+        :issuer,
+        :serial_number,
+        :not_before,
+        :not_after,
+        :fingerprint,
+        :subject_alt_names,
+        :ca_cert_pem
+      ])
       |> Ash.Query.sort(inserted_at: :desc)
 
     case Ash.read(query, authorize?: false) do
@@ -509,10 +525,13 @@ defmodule ReactiveProxyWeb.CertificatesLive do
   end
 
   defp load_user_tenants(user_id) do
+    alias ReactiveProxy.Accounts.Tenant
+
     query =
       ReactiveProxy.Accounts.UserTenantMembership
       |> Ash.Query.filter(user_id: user_id)
-      |> Ash.Query.load([:tenant])
+      |> Ash.Query.select([:role])
+      |> Ash.Query.load(tenant: Ash.Query.select(Tenant, [:id, :name]))
 
     case Ash.read(query, authorize?: false) do
       {:ok, memberships} ->

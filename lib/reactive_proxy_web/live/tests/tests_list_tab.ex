@@ -380,10 +380,10 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     socket =
       if is_expanding do
         # Load executions when expanding (if not already loaded)
-        if not Map.has_key?(test_executions, test_id) do
-          load_test_executions(socket, test_id)
-        else
+        if Map.has_key?(test_executions, test_id) do
           socket
+        else
+          load_test_executions(socket, test_id)
         end
       else
         # Clean up test_executions to free memory when collapsing

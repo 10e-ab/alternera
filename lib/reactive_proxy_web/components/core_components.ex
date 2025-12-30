@@ -863,7 +863,10 @@ defmodule ReactiveProxyWeb.CoreComponents do
             >
               <%!-- Empty state for streams uses CSS :only-child since we can't check stream emptiness --%>
               <%= if is_stream do %>
-                <div class="hidden only:block px-6 py-12 text-center text-sm text-gray-500 dark:text-gray-400">
+                <div
+                  id={"#{@id}-empty"}
+                  class="hidden only:block px-6 py-12 text-center text-sm text-gray-500 dark:text-gray-400"
+                >
                   {@empty_message}
                 </div>
               <% end %>

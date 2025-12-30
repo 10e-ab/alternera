@@ -236,10 +236,19 @@ defmodule ReactiveProxyWeb.Admin.UsersTab do
         {:error, _} -> 0
       end
 
-    # Then get paginated results
+    # Then get paginated results with only needed fields
     query =
       base_query
-      |> Ash.Query.load([:tenant_memberships])
+      |> Ash.Query.select([
+        :id,
+        :email,
+        :name,
+        :disabled,
+        :is_super_admin,
+        :confirmed_at,
+        :inserted_at,
+        :last_signed_in_at
+      ])
       |> Ash.Query.sort([{sort_field, sort_direction}])
       |> Ash.Query.offset(offset)
       |> Ash.Query.limit(per_page)
@@ -247,7 +256,15 @@ defmodule ReactiveProxyWeb.Admin.UsersTab do
     users =
       case Ash.read(query, actor: socket.assigns.current_user, authorize?: false) do
         {:ok, users} ->
-          users
+          # Batch query for tenant membership counts - avoids loading full relationship
+          user_ids = Enum.map(users, & &1.id)
+          tenant_counts = get_tenant_counts_for_users(user_ids)
+
+          Enum.map(users, fn user ->
+            count = Map.get(tenant_counts, user.id, 0)
+            # Add virtual tenant_memberships list for template compatibility
+            Map.put(user, :tenant_memberships, List.duplicate(nil, count))
+          end)
 
         {:error, error} ->
           Logger.error("Failed to load users: #{inspect(error)}")
@@ -262,6 +279,29 @@ defmodule ReactiveProxyWeb.Admin.UsersTab do
     |> assign(:displayed_count, displayed_count)
     |> assign(:total_count, total_count)
     |> assign(:total_pages, total_pages)
+  end
+
+  # Batch query for tenant membership counts - avoids N+1 and loading full relationships
+  defp get_tenant_counts_for_users([]), do: %{}
+
+  defp get_tenant_counts_for_users(user_ids) do
+    alias ReactiveProxy.Accounts.UserTenantMembership
+
+    query =
+      UserTenantMembership
+      |> Ash.Query.filter(user_id in ^user_ids)
+      |> Ash.Query.select([:user_id])
+
+    case Ash.read(query, authorize?: false) do
+      {:ok, memberships} ->
+        Enum.reduce(memberships, %{}, fn m, acc ->
+          Map.update(acc, m.user_id, 1, &(&1 + 1))
+        end)
+
+      {:error, error} ->
+        Logger.error("Failed to count tenant memberships: #{inspect(error)}")
+        %{}
+    end
   end
 
   defp maybe_filter_users(query, ""), do: query

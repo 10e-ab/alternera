@@ -396,11 +396,14 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
   end
 
   defp get_proxy_user(proxy_user_id, tenant_id) do
-    case Ash.get(ProxyUser, proxy_user_id,
-           load: [:total_requests, :last_used_at, :ip_addresses],
-           authorize?: false,
-           tenant: tenant_id
-         ) do
+    # Only select fields needed for toggle, delete, regenerate, and manage_ip operations
+    query =
+      ProxyUser
+      |> Ash.Query.filter(id == ^proxy_user_id)
+      |> Ash.Query.select([:id, :display_name, :username, :active, :auth_mode])
+
+    case Ash.read_one(query, authorize?: false, tenant: tenant_id) do
+      {:ok, nil} -> {:error, :not_found}
       {:ok, proxy_user} -> {:ok, proxy_user}
       error -> error
     end
@@ -410,6 +413,7 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
     query =
       ProxyIpAddress
       |> Ash.Query.filter(proxy_user_id == ^proxy_user_id)
+      |> Ash.Query.select([:id, :ip_address, :description, :active, :tenant_id])
       |> Ash.Query.load([:total_requests, :last_used_at])
 
     case Ash.read(query, authorize?: false, tenant: tenant_id) do
