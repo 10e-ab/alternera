@@ -313,16 +313,12 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           if Application.get_env(:reactive_proxy, :proxy_protocol_enabled, false) do
             case read_proxy_protocol_header(socket) do
               {:ok, client_ip} ->
-                Logger.info(
-                  "PROXY protocol: Real client IP is #{client_ip}"
-                )
+                Logger.info("PROXY protocol: Real client IP is #{client_ip}")
 
                 client_ip
 
               {:error, reason} ->
-                Logger.warning(
-                  "PROXY protocol error: #{inspect(reason)}, using socket IP"
-                )
+                Logger.warning("PROXY protocol error: #{inspect(reason)}, using socket IP")
 
                 # Fall back to socket IP
                 get_client_ip(socket)
@@ -414,16 +410,12 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         # Add client_protocol to request data
         request_data_with_protocol = Map.put(request_data, :client_protocol, "HTTP/1.1")
 
-        Logger.debug(
-          "Parsed request: #{inspect(request_data_with_protocol, pretty: true)}"
-        )
+        Logger.debug("Parsed request: #{inspect(request_data_with_protocol, pretty: true)}")
 
         process_request(socket, request_data_with_protocol, connection_id)
 
       {:error, :timeout} ->
-        Logger.warning(
-          "Initial request timeout (#{get_timeout(:initial_request, 30_000)}ms)"
-        )
+        Logger.warning("Initial request timeout (#{get_timeout(:initial_request, 30_000)}ms)")
 
         send_error_response(
           socket,
@@ -549,9 +541,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       {:ok, request_data}
     else
       {:error, reason} ->
-        Logger.debug(
-          "Failed to read HTTP request from socket: #{inspect(reason)}"
-        )
+        Logger.debug("Failed to read HTTP request from socket: #{inspect(reason)}")
 
         {:error, reason}
     end
@@ -690,16 +680,23 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   end
 
   defp read_body(socket, headers, method, tenant_id, request_host) do
-    # Methods that typically don't have a body
-    no_body_methods = ["GET", "HEAD", "DELETE", "OPTIONS"]
+    handle_100_continue(socket, headers)
 
-    # Check if client expects 100-continue
+    transfer_encoding = get_transfer_encoding(headers)
+    content_length = get_content_length(headers)
+
+    read_body_content(socket, headers, method, tenant_id, request_host, %{
+      transfer_encoding: transfer_encoding,
+      content_length: content_length
+    })
+  end
+
+  defp handle_100_continue(socket, headers) do
     expects_continue =
       Enum.any?(headers, fn {key, value} ->
         String.downcase(key) == "expect" && String.downcase(value) == "100-continue"
       end)
 
-    # Send 100 Continue if client expects it
     if expects_continue do
       case send_to_socket(socket, "HTTP/1.1 100 Continue\r\n\r\n") do
         :ok ->
@@ -710,55 +707,51 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           throw({:continue_send_failed, reason})
       end
     end
+  end
 
-    # Check for chunked transfer encoding
-    transfer_encoding =
-      Enum.find_value(headers, fn {key, value} ->
-        if String.downcase(key) == "transfer-encoding" do
-          String.downcase(value)
-        end
-      end)
-
-    content_length = get_content_length(headers)
-
-    # If Transfer-Encoding: chunked is present, use streaming
-    if transfer_encoding == "chunked" do
-      # For methods that typically don't have a body, don't try to read chunked body
-      # This handles the case where clients send Transfer-Encoding header without body
-      if String.upcase(to_string(method)) in Enum.map(no_body_methods, &String.upcase/1) do
-        Logger.info("Ignoring Transfer-Encoding: chunked for #{method} request")
-        {:ok, ""}
-      else
-        Logger.info("Client using chunked transfer encoding, enabling streaming with capture")
-        # Start collector for chunked data (no content length known)
-        start_streaming_with_collector(socket, :chunked, headers, tenant_id, request_host)
+  defp get_transfer_encoding(headers) do
+    Enum.find_value(headers, fn {key, value} ->
+      if String.downcase(key) == "transfer-encoding" do
+        String.downcase(value)
       end
+    end)
+  end
+
+  @no_body_methods ["GET", "HEAD", "DELETE", "OPTIONS"]
+
+  defp read_body_content(socket, headers, method, tenant_id, request_host, %{
+         transfer_encoding: "chunked"
+       }) do
+    method_upper = String.upcase(to_string(method))
+
+    if method_upper in @no_body_methods do
+      Logger.info("Ignoring Transfer-Encoding: chunked for #{method} request")
+      {:ok, ""}
     else
-      # Regular content-length based reading
-      if is_integer(content_length) and content_length > 0 do
-        if content_length >= @streaming_threshold do
-          # Stream large bodies (>= 64KB) with capture
-          Logger.info(
-            "Large request body detected (#{content_length} bytes), using streaming with capture"
-          )
-
-          start_streaming_with_collector(
-            socket,
-            content_length,
-            headers,
-            tenant_id,
-            request_host
-          )
-        else
-          # Buffer small bodies (< 64KB) in memory
-          :inet.setopts(socket, [{:packet, :raw}])
-          body_timeout = get_timeout(:request_body, 60_000)
-          :gen_tcp.recv(socket, content_length, body_timeout)
-        end
-      else
-        {:ok, ""}
-      end
+      Logger.info("Client using chunked transfer encoding, enabling streaming with capture")
+      start_streaming_with_collector(socket, :chunked, headers, tenant_id, request_host)
     end
+  end
+
+  defp read_body_content(socket, headers, _method, tenant_id, request_host, %{
+         content_length: content_length
+       })
+       when is_integer(content_length) and content_length > 0 do
+    if content_length >= @streaming_threshold do
+      Logger.info(
+        "Large request body detected (#{content_length} bytes), using streaming with capture"
+      )
+
+      start_streaming_with_collector(socket, content_length, headers, tenant_id, request_host)
+    else
+      :inet.setopts(socket, [{:packet, :raw}])
+      body_timeout = get_timeout(:request_body, 60_000)
+      :gen_tcp.recv(socket, content_length, body_timeout)
+    end
+  end
+
+  defp read_body_content(_socket, _headers, _method, _tenant_id, _request_host, _opts) do
+    {:ok, ""}
   end
 
   # Start streaming with StreamingBodyCollector for body capture
@@ -1261,9 +1254,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
             auth_method = Map.get(auth_info, :method, "unknown")
             auth_ip = Map.get(auth_info, :ip) || request_data.client_ip
 
-            Logger.info(
-              "✓ Authenticated - Method: #{auth_method}, IP: #{auth_ip}"
-            )
+            Logger.info("✓ Authenticated - Method: #{auth_method}, IP: #{auth_ip}")
 
             handle_http_request(socket, request_data_with_user)
         end
@@ -1273,9 +1264,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           "Authentication failed for IP #{request_data.client_ip}: #{inspect(reason)}"
         )
 
-        Logger.warning(
-          "Headers provided: #{inspect(Map.keys(request_data.headers))}"
-        )
+        Logger.warning("Headers provided: #{inspect(Map.keys(request_data.headers))}")
 
         # Record authentication failure (tenant_id will be nil since auth failed)
         # This is important for security auditing and debugging auth issues

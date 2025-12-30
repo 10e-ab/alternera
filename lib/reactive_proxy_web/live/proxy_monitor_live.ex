@@ -531,44 +531,77 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   # show_response_modal handlers removed - RecordedTab handles these directly
 
   def handle_info(:monitor_health, socket) do
-    # Don't reschedule if tab is hidden - allows process to hibernate
-    # Timer will be restarted when tab becomes visible again
-    unless socket.assigns.tab_hidden do
-      Process.send_after(self(), :monitor_health, @health_check_interval)
-    end
+    schedule_next_health_check(socket)
 
-    # Get process info
     {:message_queue_len, queue_len} = Process.info(self(), :message_queue_len)
     {:memory, memory} = Process.info(self(), :memory)
 
-    # Get StreamBuffer queue length
-    buffer_queue_len =
-      if tenant_id = socket.assigns[:current_tenant_id] do
+    buffer_queue_len = get_buffer_queue_length(socket)
+    {rate, now} = calculate_message_rate(socket)
+
+    emit_health_telemetry(socket, queue_len, memory, rate)
+    warn_if_queue_overflow(queue_len)
+
+    rate_limit_stats = gather_rate_limit_stats(socket)
+    memory_formatted = format_memory(memory)
+    active_connections = get_active_connections()
+
+    maybe_notify_recorded_tab(socket, %{
+      rate: rate,
+      buffer_queue_len: buffer_queue_len,
+      queue_len: queue_len,
+      memory_formatted: memory_formatted,
+      rate_limit_stats: rate_limit_stats,
+      active_connections: active_connections
+    })
+
+    {:noreply,
+     socket
+     |> assign(:message_rate, rate)
+     |> assign(:buffer_queue_len, buffer_queue_len)
+     |> assign(:message_queue_len, queue_len)
+     |> assign(:memory_usage, memory_formatted)
+     |> assign(:rate_limit_stats, rate_limit_stats)
+     |> assign(:message_count, 0)
+     |> assign(:last_health_check_time, now)}
+  end
+
+  defp schedule_next_health_check(socket) do
+    unless socket.assigns.tab_hidden do
+      Process.send_after(self(), :monitor_health, @health_check_interval)
+    end
+  end
+
+  defp get_buffer_queue_length(socket) do
+    case socket.assigns[:current_tenant_id] do
+      nil ->
+        0
+
+      tenant_id ->
         stream_type = String.to_atom("http_exchanges_tenant_#{tenant_id}")
 
         case ReactiveProxy.StreamBuffer.get_stats(stream_type) do
           %{buffer_size: size} -> size
           _ -> 0
         end
-      else
-        0
-      end
+    end
+  end
 
-    # Calculate message rate (messages per second)
-    # This is the actual rate over the measurement period since last health check
+  defp calculate_message_rate(socket) do
     now = System.system_time(:millisecond)
     time_since_last_check = now - socket.assigns.last_health_check_time
 
-    # Calculate rate based on messages received since last health check
     rate =
       if time_since_last_check > 0 do
-        # Convert to messages per second (time_since_last_check is in milliseconds)
         socket.assigns.message_count * 1000.0 / time_since_last_check
       else
         0.0
       end
 
-    # Emit telemetry
+    {rate, now}
+  end
+
+  defp emit_health_telemetry(socket, queue_len, memory, rate) do
     :telemetry.execute(
       @telemetry_prefix ++ [:health],
       %{
@@ -579,86 +612,60 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       },
       %{pid: self(), paused: socket.assigns.paused}
     )
+  end
 
-    # Warn if queue is getting too large
-    if queue_len > 1000 do
-      Logger.warning("[ProxyMonitor] Message queue overflow: #{queue_len} messages pending")
+  defp warn_if_queue_overflow(queue_len) when queue_len > 1000 do
+    Logger.warning("[ProxyMonitor] Message queue overflow: #{queue_len} messages pending")
 
-      # Emit warning telemetry
-      :telemetry.execute(
-        @telemetry_prefix ++ [:queue_overflow],
-        %{queue_length: queue_len},
-        %{pid: self()}
-      )
-    end
+    :telemetry.execute(
+      @telemetry_prefix ++ [:queue_overflow],
+      %{queue_length: queue_len},
+      %{pid: self()}
+    )
+  end
 
-    # Update rate limit stats
+  defp warn_if_queue_overflow(_queue_len), do: :ok
+
+  defp gather_rate_limit_stats(socket) do
     tenant_id = socket.assigns.current_user && socket.assigns.current_user.current_tenant_id
 
-    rate_limit_stats =
-      if tenant_id do
-        http_stats =
-          RateLimitChecker.get_current_stats(tenant_id, :http)
-
-        websocket_stats =
-          RateLimitChecker.get_current_stats(tenant_id, :websocket)
-
-        http_mode = RateLimitManager.get_mode(tenant_id, :http)
-
-        websocket_mode =
-          RateLimitManager.get_mode(tenant_id, :websocket)
-
-        %{
-          http: http_stats,
-          websocket: websocket_stats,
-          http_mode: http_mode,
-          websocket_mode: websocket_mode
-        }
-      else
-        socket.assigns.rate_limit_stats
-      end
-
-    # Update socket with current stats for UI display
-    # Reset message count for next period measurement
-    memory_formatted = format_memory(memory)
-
-    # Get active proxy connections
-    active_connections =
-      case HttpProxyServer.get_status() do
-        %{active_connections: count} -> count
-        _ -> 0
-      end
-
-    # Send stats to RecordedTab if it's active
-    if socket.assigns.active_tab == "recorded" do
-      send_update(ReactiveProxyWeb.ProxyMonitor.RecordedTab,
-        id: "recorded-tab",
-        stats_update: %{
-          message_rate: rate,
-          buffer_queue_len: buffer_queue_len,
-          message_queue_len: queue_len,
-          memory_usage: memory_formatted,
-          dropped_messages: socket.assigns.dropped_messages,
-          pending_updates: socket.assigns.pending_updates,
-          rate_limit_stats: rate_limit_stats,
-          circuit_breaker_open: socket.assigns.circuit_breaker_open,
-          active_connections: active_connections
-        }
-      )
+    if tenant_id do
+      %{
+        http: RateLimitChecker.get_current_stats(tenant_id, :http),
+        websocket: RateLimitChecker.get_current_stats(tenant_id, :websocket),
+        http_mode: RateLimitManager.get_mode(tenant_id, :http),
+        websocket_mode: RateLimitManager.get_mode(tenant_id, :websocket)
+      }
+    else
+      socket.assigns.rate_limit_stats
     end
-
-    {:noreply,
-     socket
-     |> assign(:message_rate, rate)
-     |> assign(:buffer_queue_len, buffer_queue_len)
-     |> assign(:message_queue_len, queue_len)
-     |> assign(:memory_usage, memory_formatted)
-     |> assign(:rate_limit_stats, rate_limit_stats)
-     # Reset counter for next period
-     |> assign(:message_count, 0)
-     # Track when we last checked
-     |> assign(:last_health_check_time, now)}
   end
+
+  defp get_active_connections do
+    case HttpProxyServer.get_status() do
+      %{active_connections: count} -> count
+      _ -> 0
+    end
+  end
+
+  defp maybe_notify_recorded_tab(%{assigns: %{active_tab: "recorded"}} = socket, stats) do
+    send_update(ReactiveProxyWeb.ProxyMonitor.RecordedTab,
+      id: "recorded-tab",
+      stats_update: %{
+        message_rate: stats.rate,
+        buffer_queue_len: stats.buffer_queue_len,
+        message_queue_len: stats.queue_len,
+        memory_usage: stats.memory_formatted,
+        dropped_messages: socket.assigns.dropped_messages,
+        pending_updates: socket.assigns.pending_updates,
+        rate_limit_stats: stats.rate_limit_stats,
+        circuit_breaker_open: socket.assigns.circuit_breaker_open,
+        active_connections: stats.active_connections
+      }
+    )
+  end
+
+  defp maybe_notify_recorded_tab(_socket, _stats), do: :ok
 
   # WebSocket session helpers
   defp should_handle_ws_session?(socket, session) do
