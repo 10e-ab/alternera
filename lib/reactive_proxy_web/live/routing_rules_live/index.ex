@@ -92,8 +92,8 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
       |> assign(:total_pages, 0)
       |> assign(:total_count, 0)
       |> assign(:displayed_count, 0)
-      |> assign(:rules, [])
       |> assign(:rules_changed_since_compilation, false)
+      |> stream(:rules, [])
       # Sorting
       |> assign(:sort_field, :priority)
       |> assign(:sort_direction, :asc)
@@ -986,7 +986,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
       end
 
     socket
-    |> assign(:rules, paginated_rules)
+    |> stream(:rules, paginated_rules, reset: true)
     |> assign(:total_count, total_count)
     |> assign(:displayed_count, length(paginated_rules))
     |> assign(:total_pages, total_pages)
@@ -996,7 +996,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
 
   defp assign_empty_rules(socket) do
     socket
-    |> assign(:rules, [])
+    |> stream(:rules, [], reset: true)
     |> assign(:total_count, 0)
     |> assign(:displayed_count, 0)
     |> assign(:total_pages, 1)
@@ -1012,11 +1012,23 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
   end
 
   defp fetch_paginated_rules(query, sort_field, sort_direction, offset, per_page, current_user) do
+    # Only select fields needed for the list view to reduce memory usage
+    # Full rule data (conditions, transformations) is loaded on-demand for editor
     paginated_query =
       query
       |> Ash.Query.sort([{sort_field, sort_direction}])
       |> Ash.Query.offset(offset)
       |> Ash.Query.limit(per_page)
+      |> Ash.Query.select([
+        :id,
+        :name,
+        :description,
+        :host_pattern,
+        :priority,
+        :enabled,
+        :continue,
+        :metadata
+      ])
 
     case Ash.read(paginated_query, actor: current_user, authorize?: false) do
       {:ok, rules} ->

@@ -854,19 +854,29 @@ defmodule ReactiveProxyWeb.CoreComponents do
                 </div>
               </div>
             </div>
-            <%!-- Body rows --%>
+            <%!-- Body rows - supports both lists and streams --%>
+            <% is_stream = is_struct(@rows, Phoenix.LiveView.LiveStream) %>
             <div
               id={@id}
+              phx-update={is_stream && "stream"}
               class="divide-y divide-gray-200 bg-white dark:divide-gray-800 dark:bg-gray-800"
             >
-              <%= if @rows == [] do %>
+              <%!-- Empty state for streams uses CSS :only-child since we can't check stream emptiness --%>
+              <%= if is_stream do %>
+                <div class="hidden only:block px-6 py-12 text-center text-sm text-gray-500 dark:text-gray-400">
+                  {@empty_message}
+                </div>
+              <% end %>
+              <%= if !is_stream && @rows == [] do %>
                 <div class="px-6 py-12 text-center text-sm text-gray-500 dark:text-gray-400">
                   {@empty_message}
                 </div>
               <% else %>
-                <%= for row <- @rows do %>
+                <%= for row_entry <- @rows do %>
+                  <% {dom_id, row} = if is_stream, do: row_entry, else: {nil, row_entry} %>
                   <%= if @row_navigate do %>
                     <.link
+                      id={dom_id}
                       navigate={@row_navigate.(row)}
                       class="flex items-center w-full hover:bg-gray-50 dark:hover:bg-gray-700/50 cursor-pointer"
                     >
@@ -885,7 +895,10 @@ defmodule ReactiveProxyWeb.CoreComponents do
                       </div>
                     </.link>
                   <% else %>
-                    <div class="flex items-center w-full hover:bg-gray-50 dark:hover:bg-gray-700/50">
+                    <div
+                      id={dom_id}
+                      class="flex items-center w-full hover:bg-gray-50 dark:hover:bg-gray-700/50"
+                    >
                       <div
                         :for={col <- @col}
                         class={[
