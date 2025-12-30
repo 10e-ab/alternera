@@ -82,8 +82,8 @@ config :logger,
 
 # Console configuration
 config :logger, :console,
-  format: "[$level] $message\n",
-  metadata: [:request_id]
+  format: "$metadata[$level] $message\n",
+  metadata: [:request_id, :con_id, :ten_id]
 
 # Set a higher stacktrace during development. Avoid configuring such
 # in production as building large stacktraces may be expensive.

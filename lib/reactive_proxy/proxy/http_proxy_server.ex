@@ -243,12 +243,13 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           # Handle connection in separate process with proper socket ownership transfer
           handler_pid =
             spawn(fn ->
+              # Set Logger metadata for this connection - all logs will include con_id
+              Logger.metadata(con_id: connection_id)
+
               # Register this connection
               :ets.insert(:proxy_connections, {connection_id, self(), :os.system_time(:second)})
 
-              Logger.debug(
-                "[Worker #{worker_id}] Handler process started for connection #{connection_id}"
-              )
+              Logger.debug("[Worker #{worker_id}] Handler process started")
 
               try do
                 handle_connection(client_socket, connection_id)
@@ -313,14 +314,14 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
             case read_proxy_protocol_header(socket) do
               {:ok, client_ip} ->
                 Logger.info(
-                  "[Conn #{connection_id}] PROXY protocol: Real client IP is #{client_ip}"
+                  "PROXY protocol: Real client IP is #{client_ip}"
                 )
 
                 client_ip
 
               {:error, reason} ->
                 Logger.warning(
-                  "[Conn #{connection_id}] PROXY protocol error: #{inspect(reason)}, using socket IP"
+                  "PROXY protocol error: #{inspect(reason)}, using socket IP"
                 )
 
                 # Fall back to socket IP
@@ -339,7 +340,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           {:ok, :tls, _initial_data} ->
             # TLS connection - could be HTTPS with ALPN for HTTP/2
             # For now, we don't support direct TLS connections
-            Logger.warning("[Conn #{connection_id}] Direct TLS connections not yet supported")
+            Logger.warning("Direct TLS connections not yet supported")
 
             send_to_socket(
               socket,
@@ -353,18 +354,18 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
             handle_http1_connection(socket, initial_data, connection_id, real_client_ip)
 
           {:error, reason} ->
-            Logger.error("[Conn #{connection_id}] Protocol detection failed: #{inspect(reason)}")
+            Logger.error("Protocol detection failed: #{inspect(reason)}")
             :gen_tcp.close(socket)
         end
 
       {:error, reason} ->
-        Logger.error("[Conn #{connection_id}] Failed to set socket options: #{inspect(reason)}")
+        Logger.error("Failed to set socket options: #{inspect(reason)}")
         :gen_tcp.close(socket)
     end
   end
 
   defp handle_http2_connection(socket, initial_data, connection_id, client_ip) do
-    Logger.info("[Conn #{connection_id}] HTTP/2 cleartext connection detected")
+    Logger.info("HTTP/2 cleartext connection detected")
 
     # Validate the HTTP/2 preface
     case ConnectionProtocolDetector.validate_http2_preface(
@@ -388,7 +389,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         )
 
       {:error, reason} ->
-        Logger.error("[Conn #{connection_id}] Invalid HTTP/2 preface: #{inspect(reason)}")
+        Logger.error("Invalid HTTP/2 preface: #{inspect(reason)}")
         :gen_tcp.close(socket)
     end
   end
@@ -401,7 +402,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     # Increase packet size limit for long URIs (WebSocket requests with many query params)
     :ok = :inet.setopts(socket, [{:packet, :http_bin}, {:packet_size, 65_536}, {:active, false}])
 
-    Logger.debug("[Conn #{connection_id}] New HTTP/1.1 connection from #{real_client_ip}")
+    Logger.debug("New HTTP/1.1 connection from #{real_client_ip}")
 
     # Set socket timeouts
     connection_timeout = get_timeout(:connection_idle, 600_000)
@@ -414,14 +415,14 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         request_data_with_protocol = Map.put(request_data, :client_protocol, "HTTP/1.1")
 
         Logger.debug(
-          "[Conn #{connection_id}] Parsed request: #{inspect(request_data_with_protocol, pretty: true)}"
+          "Parsed request: #{inspect(request_data_with_protocol, pretty: true)}"
         )
 
         process_request(socket, request_data_with_protocol, connection_id)
 
       {:error, :timeout} ->
         Logger.warning(
-          "[Conn #{connection_id}] Initial request timeout (#{get_timeout(:initial_request, 30_000)}ms)"
+          "Initial request timeout (#{get_timeout(:initial_request, 30_000)}ms)"
         )
 
         send_error_response(
@@ -434,7 +435,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
       {:error, :etimedout} ->
         # Handle timeout from recv operations
-        Logger.warning("[Conn #{connection_id}] Request body timeout")
+        Logger.warning("Request body timeout")
 
         send_error_response(
           socket,
@@ -445,7 +446,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         :gen_tcp.close(socket)
 
       {:error, reason} ->
-        Logger.error("[Conn #{connection_id}] Failed to parse request: #{inspect(reason)}")
+        Logger.error("Failed to parse request: #{inspect(reason)}")
         send_error_response(socket, 400, "Bad Request")
         :gen_tcp.close(socket)
     end
@@ -488,7 +489,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
     # If initial_data is empty, read from socket in :http_bin packet mode
     if byte_size(initial_data) == 0 do
-      Logger.debug("[Conn #{connection_id}] Initial data empty, reading HTTP request from socket")
+      Logger.debug("Initial data empty, reading HTTP request from socket")
       read_http_request_from_socket(socket, connection_id, client_ip)
     else
       # For now, let's try to parse the request line from the data
@@ -511,7 +512,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
             {:ok, request_data}
           else
             {:error, reason} ->
-              Logger.debug("[Conn #{connection_id}] Failed to read request: #{inspect(reason)}")
+              Logger.debug("Failed to read request: #{inspect(reason)}")
               {:error, reason}
           end
 
@@ -549,7 +550,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     else
       {:error, reason} ->
         Logger.debug(
-          "[Conn #{connection_id}] Failed to read HTTP request from socket: #{inspect(reason)}"
+          "Failed to read HTTP request from socket: #{inspect(reason)}"
         )
 
         {:error, reason}
@@ -680,7 +681,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       {:ok, {:http_error, data}} ->
         # This can happen if the client sends malformed headers or
         # if we're trying to read HTTP headers from a PROXY protocol stream
-        Logger.warning("[Conn #{connection_id}] HTTP parsing error: #{inspect(data)}")
+        Logger.warning("HTTP parsing error: #{inspect(data)}")
         {:error, {:http_error, data}}
 
       {:error, reason} ->
@@ -700,8 +701,14 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
     # Send 100 Continue if client expects it
     if expects_continue do
-      Logger.info("Client sent Expect: 100-continue, sending 100 Continue response")
-      send_to_socket(socket, "HTTP/1.1 100 Continue\r\n\r\n")
+      case send_to_socket(socket, "HTTP/1.1 100 Continue\r\n\r\n") do
+        :ok ->
+          Logger.debug("Sent 100 Continue to client")
+
+        {:error, reason} ->
+          Logger.error("Failed to send 100 Continue: #{inspect(reason)}")
+          throw({:continue_send_failed, reason})
+      end
     end
 
     # Check for chunked transfer encoding
@@ -1230,15 +1237,15 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
   defp process_request(socket, request_data, connection_id) do
     # Check authentication (pass client IP for IP-based auth)
-    Logger.info(
-      "[Conn #{connection_id}] Client IP: #{request_data.client_ip}, checking authentication..."
-    )
-
     case Authenticator.authenticate(
            request_data.headers,
            request_data.client_ip
          ) do
       {:ok, user_id, auth_info} ->
+        # Set tenant_id in Logger metadata (shortened to first 8 chars)
+        tenant_id = Map.get(auth_info, :tenant_id)
+        if tenant_id, do: Logger.metadata(ten_id: String.slice(tenant_id, 0, 8))
+
         # Add user_id and auth_info to request_data for downstream processing
         request_data_with_user =
           request_data
@@ -1248,14 +1255,14 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         case request_data.method do
           "CONNECT" ->
             # CONNECT has its own combined log line
-            handle_connect_request(socket, request_data_with_user)
+            handle_connect_request(socket, request_data_with_user, connection_id)
 
           _ ->
             auth_method = Map.get(auth_info, :method, "unknown")
             auth_ip = Map.get(auth_info, :ip) || request_data.client_ip
 
             Logger.info(
-              "[Conn #{connection_id}] ✓ Authenticated - Method: #{auth_method}, IP: #{auth_ip}"
+              "✓ Authenticated - Method: #{auth_method}, IP: #{auth_ip}"
             )
 
             handle_http_request(socket, request_data_with_user)
@@ -1263,11 +1270,11 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
       {:error, reason} ->
         Logger.warning(
-          "[Conn #{connection_id}] Authentication failed for IP #{request_data.client_ip}: #{inspect(reason)}"
+          "Authentication failed for IP #{request_data.client_ip}: #{inspect(reason)}"
         )
 
         Logger.warning(
-          "[Conn #{connection_id}] Headers provided: #{inspect(Map.keys(request_data.headers))}"
+          "Headers provided: #{inspect(Map.keys(request_data.headers))}"
         )
 
         # Record authentication failure (tenant_id will be nil since auth failed)
@@ -1311,22 +1318,22 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     end
   end
 
-  defp handle_connect_request(socket, request_data) do
+  defp handle_connect_request(socket, request_data, _connection_id) do
     request_start_time = System.monotonic_time(:millisecond)
 
     user_id = Map.get(request_data, :user_id)
     auth_info = Map.get(request_data, :auth_info, %{})
     {host, port} = parse_connect_target(request_data.uri)
 
-    # Combined log line with all relevant info
+    # Combined log line with all relevant info (connection_id comes from Logger metadata)
     auth_method = Map.get(auth_info, :method, "unknown")
     display_name = Map.get(auth_info, :display_name, "-")
-    tenant_id = Map.get(auth_info, :tenant_id)
-    short_tenant = if tenant_id, do: String.slice(tenant_id, 0, 8), else: "-"
-    short_user = if user_id, do: String.slice(user_id, 0, 8), else: "-"
+    tenant_id = Map.get(auth_info, :tenant_id) || "-"
+    user_display = user_id || "-"
+    client_ip = request_data.client_ip
 
     Logger.info(
-      "[CONNECT] #{host}:#{port} ✓ #{auth_method}/#{display_name} (user: #{short_user}, tenant: #{short_tenant})"
+      "[CONNECT] #{host}:#{port} ✓ #{auth_method}/#{display_name} (ip: #{client_ip}, user: #{user_display}, tenant: #{tenant_id})"
     )
 
     route_connect_request(
@@ -5326,8 +5333,14 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
     # Send 100 Continue if client expects it
     if expects_continue do
-      Logger.info("Client sent Expect: 100-continue, sending 100 Continue response")
-      :ssl.send(ssl_socket, "HTTP/1.1 100 Continue\r\n\r\n")
+      case :ssl.send(ssl_socket, "HTTP/1.1 100 Continue\r\n\r\n") do
+        :ok ->
+          Logger.debug("Sent 100 Continue to client (SSL)")
+
+        {:error, reason} ->
+          Logger.error("Failed to send 100 Continue (SSL): #{inspect(reason)}")
+          throw({:continue_send_failed, reason})
+      end
     end
 
     # Check for chunked transfer encoding
