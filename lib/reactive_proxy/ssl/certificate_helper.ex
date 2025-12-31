@@ -75,18 +75,22 @@ defmodule ReactiveProxy.SSL.CertificateHelper do
         {:error, "Certificate generation failed: #{output}"}
       else
         # Read generated files
-        {:ok, cert_pem} = File.read(cert_file)
-        {:ok, key_pem} = File.read(key_file)
+        with {:ok, cert_pem} <- File.read(cert_file),
+             {:ok, key_pem} <- File.read(key_file) do
+          # Extract metadata
+          metadata = extract_certificate_metadata(cert_pem)
 
-        # Extract metadata
-        metadata = extract_certificate_metadata(cert_pem)
-
-        {:ok,
-         %{
-           cert_pem: cert_pem,
-           key_pem: key_pem,
-           metadata: metadata
-         }}
+          {:ok,
+           %{
+             cert_pem: cert_pem,
+             key_pem: key_pem,
+             metadata: metadata
+           }}
+        else
+          {:error, reason} ->
+            Logger.error("Failed to read generated certificate files: #{inspect(reason)}")
+            {:error, "Failed to read generated certificate: #{inspect(reason)}"}
+        end
       end
     rescue
       e ->

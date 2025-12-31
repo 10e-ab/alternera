@@ -130,6 +130,11 @@ defmodule ReactiveProxy.Proxy.WebSocketSession do
       authorize_if always()
     end
 
+    # System actor bypass for internal operations (proxy server creating sessions)
+    bypass actor_attribute_equals(:system, true) do
+      authorize_if always()
+    end
+
     # Super admins can do everything
     bypass actor_attribute_equals(:is_super_admin, true) do
       authorize_if always()
@@ -140,14 +145,14 @@ defmodule ReactiveProxy.Proxy.WebSocketSession do
       authorize_if expr(exists(tenant.memberships, user_id == ^actor(:id)))
     end
 
-    # Only system can create sessions (from proxy server)
+    # Create is handled by system bypass above - no other actors can create
     policy action_type(:create) do
-      authorize_if always()
+      forbid_if always()
     end
 
-    # System and tenant members can update sessions
+    # Update is handled by system bypass above - no other actors can update
     policy action_type(:update) do
-      authorize_if always()
+      forbid_if always()
     end
 
     # Tenant admins and owners can delete sessions

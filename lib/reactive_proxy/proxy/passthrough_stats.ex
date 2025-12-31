@@ -131,6 +131,11 @@ defmodule ReactiveProxy.Proxy.PassthroughStats do
       authorize_if always()
     end
 
+    # System actor bypass for internal operations (stats collection/aggregation)
+    bypass actor_attribute_equals(:system, true) do
+      authorize_if always()
+    end
+
     # Super admins can do everything
     bypass actor_attribute_equals(:is_super_admin, true) do
       authorize_if always()
@@ -146,14 +151,14 @@ defmodule ReactiveProxy.Proxy.PassthroughStats do
       authorize_if expr(exists(tenant.memberships, user_id == ^actor(:id)))
     end
 
-    # Only system can create stats (from monitoring/aggregation processes)
+    # Create is handled by system bypass above - no other actors can create
     policy action_type(:create) do
-      authorize_if always()
+      forbid_if always()
     end
 
-    # System processes can update stats for aggregation
+    # Update is handled by system bypass above - no other actors can update
     policy action_type(:update) do
-      authorize_if always()
+      forbid_if always()
     end
 
     # Tenant admins and owners can delete stats

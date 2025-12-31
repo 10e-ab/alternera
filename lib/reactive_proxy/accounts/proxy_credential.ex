@@ -108,8 +108,30 @@ defmodule ReactiveProxy.Accounts.ProxyCredential do
       authorize_if always()
     end
 
-    policy always() do
+    # System actor bypass for internal operations (proxy authentication)
+    bypass actor_attribute_equals(:system, true) do
       authorize_if always()
+    end
+
+    # Super admins can do everything
+    bypass actor_attribute_equals(:is_super_admin, true) do
+      authorize_if always()
+    end
+
+    # Read is allowed for proxy authentication (by_username lookup)
+    # This is needed since proxy auth happens without a logged-in user
+    policy action(:by_username) do
+      authorize_if always()
+    end
+
+    # Users can read their own credentials
+    policy action_type(:read) do
+      authorize_if expr(user_id == ^actor(:id))
+    end
+
+    # Only the owning user can manage their credentials
+    policy action_type([:create, :update, :destroy]) do
+      authorize_if expr(user_id == ^actor(:id))
     end
   end
 

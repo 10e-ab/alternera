@@ -893,8 +893,19 @@ defmodule ReactiveProxy.SSL.CertificateManager do
   end
 
   defp load_ca_certificate do
+    ca_key_path = ca_key_file()
+    ca_cert_path = ca_cert_file()
+
     # Load CA private key (handle both RSA and PKCS#8 formats)
-    {:ok, ca_key_pem} = File.read(ca_key_file())
+    ca_key_pem =
+      case File.read(ca_key_path) do
+        {:ok, content} ->
+          content
+
+        {:error, reason} ->
+          Logger.error("Failed to read CA private key from #{ca_key_path}: #{inspect(reason)}")
+          raise "CA private key not found: #{ca_key_path}"
+      end
 
     # Improved error handling for PEM decoding
     ca_key =
@@ -913,7 +924,15 @@ defmodule ReactiveProxy.SSL.CertificateManager do
       end
 
     # Load CA certificate
-    {:ok, ca_cert_pem} = File.read(ca_cert_file())
+    ca_cert_pem =
+      case File.read(ca_cert_path) do
+        {:ok, content} ->
+          content
+
+        {:error, reason} ->
+          Logger.error("Failed to read CA certificate from #{ca_cert_path}: #{inspect(reason)}")
+          raise "CA certificate not found: #{ca_cert_path}"
+      end
 
     ca_cert_der =
       case :public_key.pem_decode(ca_cert_pem) do
@@ -996,7 +1015,15 @@ defmodule ReactiveProxy.SSL.CertificateManager do
     key_file = Path.join(cert_dir, "#{cert_name}-key.pem")
 
     # Load private key (handle both RSA and PKCS#8 formats)
-    {:ok, key_pem} = File.read(key_file)
+    key_pem =
+      case File.read(key_file) do
+        {:ok, content} ->
+          content
+
+        {:error, reason} ->
+          Logger.error("Failed to read domain private key from #{key_file}: #{inspect(reason)}")
+          raise "Domain private key not found: #{key_file}"
+      end
 
     # Improved error handling for PEM decoding
     private_key =
@@ -1015,7 +1042,15 @@ defmodule ReactiveProxy.SSL.CertificateManager do
       end
 
     # Load certificate
-    {:ok, cert_pem} = File.read(cert_file)
+    cert_pem =
+      case File.read(cert_file) do
+        {:ok, content} ->
+          content
+
+        {:error, reason} ->
+          Logger.error("Failed to read domain certificate from #{cert_file}: #{inspect(reason)}")
+          raise "Domain certificate not found: #{cert_file}"
+      end
 
     cert_der =
       case :public_key.pem_decode(cert_pem) do

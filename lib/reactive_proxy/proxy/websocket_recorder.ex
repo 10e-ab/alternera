@@ -25,6 +25,8 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
   @inline_threshold 64 * 1024
   # 100MB max body size
   @max_body_size 100 * 1024 * 1024
+  # Maximum in-memory sessions (safety limit to prevent unbounded growth)
+  @max_in_memory_sessions 10_000
 
   # Client API
 
@@ -77,6 +79,23 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
     GenServer.cast(__MODULE__, {:update_stats, session_id, bytes_sent, bytes_received})
   end
 
+  @doc """
+  Clean up stale sessions from in-memory storage.
+  Called by the cleanup worker after cleaning up database entries.
+  Returns the number of sessions removed from memory.
+  """
+  def cleanup_stale_memory(session_ids) when is_list(session_ids) do
+    GenServer.call(__MODULE__, {:cleanup_stale_memory, session_ids})
+  end
+
+  @doc """
+  Get the current count of in-memory sessions.
+  Useful for monitoring memory usage.
+  """
+  def in_memory_session_count do
+    GenServer.call(__MODULE__, :in_memory_session_count)
+  end
+
   # GenServer callbacks
 
   @impl true
@@ -93,24 +112,44 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
 
   @impl true
   def handle_call({:record_session, attrs}, _from, state) do
-    case create_session(attrs) do
-      {:ok, session} ->
-        new_state = put_in(state, [:sessions, session.session_id], session)
-        new_state = put_in(new_state, [:message_counters, session.session_id], 0)
+    # Check if we're at the memory limit
+    current_count = map_size(state.sessions)
 
-        new_state =
-          put_in(new_state, [:stats, session.session_id], %{
-            bytes_sent: 0,
-            bytes_received: 0,
-            messages_sent: 0,
-            messages_received: 0
-          })
+    if current_count >= @max_in_memory_sessions do
+      # Log warning but still create in database - just don't track in memory
+      Logger.warning(
+        "[WebSocketRecorder] In-memory session limit reached (#{@max_in_memory_sessions}), " <>
+          "session will be created in database but not tracked in memory"
+      )
 
-        {:reply, {:ok, session}, new_state}
+      case create_session(attrs) do
+        {:ok, session} ->
+          {:reply, {:ok, session}, state}
 
-      {:error, reason} = error ->
-        Logger.error("Failed to record WebSocket session: #{inspect(reason)}")
-        {:reply, error, state}
+        {:error, reason} = error ->
+          Logger.error("Failed to record WebSocket session: #{inspect(reason)}")
+          {:reply, error, state}
+      end
+    else
+      case create_session(attrs) do
+        {:ok, session} ->
+          new_state = put_in(state, [:sessions, session.session_id], session)
+          new_state = put_in(new_state, [:message_counters, session.session_id], 0)
+
+          new_state =
+            put_in(new_state, [:stats, session.session_id], %{
+              bytes_sent: 0,
+              bytes_received: 0,
+              messages_sent: 0,
+              messages_received: 0
+            })
+
+          {:reply, {:ok, session}, new_state}
+
+        {:error, reason} = error ->
+          Logger.error("Failed to record WebSocket session: #{inspect(reason)}")
+          {:reply, error, state}
+      end
     end
   end
 
@@ -118,6 +157,34 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
   def handle_call({:get_stats, session_id}, _from, state) do
     stats = get_in(state, [:stats, session_id]) || %{}
     {:reply, stats, state}
+  end
+
+  @impl true
+  def handle_call({:cleanup_stale_memory, session_ids}, _from, state) do
+    initial_count = map_size(state.sessions)
+
+    new_state =
+      Enum.reduce(session_ids, state, fn session_id, acc ->
+        acc
+        |> update_in([:sessions], &Map.delete(&1, session_id))
+        |> update_in([:message_counters], &Map.delete(&1, session_id))
+        |> update_in([:stats], &Map.delete(&1, session_id))
+      end)
+
+    removed_count = initial_count - map_size(new_state.sessions)
+
+    if removed_count > 0 do
+      Logger.info(
+        "[WebSocketRecorder] Cleaned up #{removed_count} stale sessions from memory (#{map_size(new_state.sessions)} remaining)"
+      )
+    end
+
+    {:reply, removed_count, new_state}
+  end
+
+  @impl true
+  def handle_call(:in_memory_session_count, _from, state) do
+    {:reply, map_size(state.sessions), state}
   end
 
   @impl true

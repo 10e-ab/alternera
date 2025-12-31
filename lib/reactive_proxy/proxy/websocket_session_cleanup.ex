@@ -9,7 +9,7 @@ defmodule ReactiveProxy.Proxy.WebSocketSessionCleanup do
   require Ash.Query
 
   alias Ecto.Adapters.SQL
-  alias ReactiveProxy.Proxy.WebSocketSession
+  alias ReactiveProxy.Proxy.{WebSocketRecorder, WebSocketSession}
   alias ReactiveProxy.Repo
 
   @doc """
@@ -91,8 +91,9 @@ defmodule ReactiveProxy.Proxy.WebSocketSessionCleanup do
         if count > 0 do
           Logger.info("Found #{count} stale WebSocket sessions to clean up")
 
-          results =
-            Enum.map(stale_sessions, fn session ->
+          # Track successfully cleaned session IDs for memory cleanup
+          {results, cleaned_session_ids} =
+            Enum.map_reduce(stale_sessions, [], fn session, acc ->
               Logger.debug(
                 "Closing stale session: #{session.session_id} (connected at #{session.connected_at})"
               )
@@ -116,14 +117,14 @@ defmodule ReactiveProxy.Proxy.WebSocketSessionCleanup do
                     %{tenant_id: tenant_id_str}
                   )
 
-                  :ok
+                  {:ok, [session.session_id | acc]}
 
                 {:error, error} ->
                   Logger.error(
                     "Failed to close stale session #{session.session_id}: #{inspect(error)}"
                   )
 
-                  {:error, error}
+                  {{:error, error}, acc}
               end
             end)
 
@@ -131,6 +132,17 @@ defmodule ReactiveProxy.Proxy.WebSocketSessionCleanup do
 
           if failures > 0 do
             Logger.warning("Failed to close #{failures} out of #{count} stale sessions")
+          end
+
+          # Clean up in-memory state for successfully cleaned sessions
+          if length(cleaned_session_ids) > 0 do
+            try do
+              WebSocketRecorder.cleanup_stale_memory(cleaned_session_ids)
+            catch
+              :exit, {:noproc, _} ->
+                # WebSocketRecorder might not be running in tests
+                Logger.debug("WebSocketRecorder not running, skipping memory cleanup")
+            end
           end
 
           {:ok, count - failures}
