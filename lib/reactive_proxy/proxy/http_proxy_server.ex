@@ -168,6 +168,21 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     {:noreply, state}
   end
 
+  @impl true
+  def terminate(reason, %{listen_socket: listen_socket, port: port}) do
+    Logger.info("HTTP Proxy Server on port #{port} terminating: #{inspect(reason)}")
+    :gen_tcp.close(listen_socket)
+    :ok
+  end
+
+  def terminate(reason, state) do
+    Logger.info(
+      "HTTP Proxy Server terminating (no socket): #{inspect(reason)}, state: #{inspect(Map.keys(state))}"
+    )
+
+    :ok
+  end
+
   # Private Functions
 
   defp schedule_connection_cleanup do
@@ -4107,7 +4122,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   end
 
   defp execute_upstream_request(method, url, headers, body, opts, streaming_state) do
-    case HttpClientAdapter.request(String.to_atom(method), url, headers, body, opts) do
+    method_atom = ReactiveProxy.Proxy.MintPoolHttpClient.method_to_atom(method)
+
+    case HttpClientAdapter.request(method_atom, url, headers, body, opts) do
       {:ok, %Req.Response{} = response} ->
         final_response = finalize_streaming_response(response, streaming_state)
         retry_count = get_in(final_response.private, [:retry_count]) || 0

@@ -1573,8 +1573,10 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     # Use HttpClientAdapter to make the request
     # decode_body: false - keep original compressed response for client forwarding
     # We'll decompress separately for database storage and broadcasting
+    method_atom = ReactiveProxy.Proxy.MintPoolHttpClient.method_to_atom(method)
+
     case HttpClientAdapter.request(
-           String.to_atom(method),
+           method_atom,
            url,
            headers,
            request_data.body,

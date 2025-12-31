@@ -278,7 +278,8 @@ defmodule ReactiveProxy.SSL.CertificateHelper do
         serial_number: serial_number
       }
     rescue
-      _ ->
+      error ->
+        Logger.warning("Failed to extract certificate info: #{inspect(error)}")
         %{}
     after
       File.rm(cert_file)

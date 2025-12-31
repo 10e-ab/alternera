@@ -20,6 +20,8 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
   @pool_registry :mint_tenant_pool_registry
   @pool_supervisor ReactiveProxy.MintTenantPoolSupervisor
   @default_pool_size 25
+  @max_pool_lock_retries 10
+  @base_backoff_ms 10
 
   # Known HTTP schemes - prevents atom table exhaustion from malicious input
   @known_schemes %{
@@ -41,6 +43,30 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
     "TRACE" => :TRACE,
     "PATCH" => :PATCH
   }
+
+  @doc """
+  Convert HTTP method string to atom safely.
+
+  Prevents atom table exhaustion by only allowing known HTTP methods.
+  Returns the uppercase atom version of known methods, or :UNKNOWN for others.
+
+  ## Examples
+
+      iex> MintPoolHttpClient.method_to_atom("GET")
+      :GET
+
+      iex> MintPoolHttpClient.method_to_atom("get")
+      :GET
+
+      iex> MintPoolHttpClient.method_to_atom("CUSTOM")
+      :UNKNOWN
+  """
+  @spec method_to_atom(String.t() | atom()) :: atom()
+  def method_to_atom(method) when is_atom(method), do: method
+
+  def method_to_atom(method) when is_binary(method) do
+    Map.get(@known_methods, String.upcase(method), :UNKNOWN)
+  end
 
   @doc """
   Start the supervision tree for tenant pools.
@@ -355,7 +381,7 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
             Logger.warning("Found stale pool entry for #{name}, cleaning up and recreating pool")
 
             :ets.delete(@pool_registry, pool_key)
-            create_http1_pool(tenant_id, host, port, opts)
+            create_http1_pool(tenant_id, host, port, opts, 0)
 
           _pid ->
             # Pool exists and is alive
@@ -363,7 +389,7 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
         end
 
       [] ->
-        create_http1_pool(tenant_id, host, port, opts)
+        create_http1_pool(tenant_id, host, port, opts, 0)
     end
   end
 
@@ -379,7 +405,7 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
             Logger.warning("Found stale pool entry for #{name}, cleaning up and recreating pool")
 
             :ets.delete(@pool_registry, pool_key)
-            create_http2_pool(tenant_id, host, port, opts)
+            create_http2_pool(tenant_id, host, port, opts, 0)
 
           _pid ->
             # Pool exists and is alive
@@ -387,11 +413,20 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
         end
 
       [] ->
-        create_http2_pool(tenant_id, host, port, opts)
+        create_http2_pool(tenant_id, host, port, opts, 0)
     end
   end
 
-  defp create_http1_pool(tenant_id, host, port, opts) do
+  defp create_http1_pool(tenant_id, host, port, _opts, attempt)
+       when attempt >= @max_pool_lock_retries do
+    Logger.error(
+      "Failed to acquire pool lock for tenant #{tenant_id} host #{host}:#{port} after #{attempt} attempts"
+    )
+
+    raise "Failed to acquire HTTP/1.1 pool lock after #{@max_pool_lock_retries} attempts"
+  end
+
+  defp create_http1_pool(tenant_id, host, port, opts, attempt) do
     pool_key = {tenant_id, host, port, :http1}
     # Create unique pool name including host and port
     pool_name = :"ReactiveProxy.MintPool.#{tenant_id}.#{host}.#{port}.HTTP1"
@@ -439,13 +474,23 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
         :ets.delete(@pool_registry, lock_key)
       end
     else
-      # Someone else has the lock, wait and retry
-      Process.sleep(50)
-      ensure_http1_pool_exists(tenant_id, host, port, opts)
+      # Someone else has the lock, wait with exponential backoff and retry
+      backoff_ms = min(@base_backoff_ms * :math.pow(2, attempt), 500) |> round()
+      Process.sleep(backoff_ms)
+      create_http1_pool(tenant_id, host, port, opts, attempt + 1)
     end
   end
 
-  defp create_http2_pool(tenant_id, host, port, opts) do
+  defp create_http2_pool(tenant_id, host, port, _opts, attempt)
+       when attempt >= @max_pool_lock_retries do
+    Logger.error(
+      "Failed to acquire pool lock for tenant #{tenant_id} host #{host}:#{port} after #{attempt} attempts"
+    )
+
+    raise "Failed to acquire HTTP/2 pool lock after #{@max_pool_lock_retries} attempts"
+  end
+
+  defp create_http2_pool(tenant_id, host, port, opts, attempt) do
     pool_key = {tenant_id, host, port, :http2}
     # Create unique pool name including host and port
     pool_name = :"ReactiveProxy.MintPool.#{tenant_id}.#{host}.#{port}.HTTP2"
@@ -492,9 +537,10 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
         :ets.delete(@pool_registry, lock_key)
       end
     else
-      # Someone else has the lock, wait and retry
-      Process.sleep(50)
-      ensure_http2_pool_exists(tenant_id, host, port, opts)
+      # Someone else has the lock, wait with exponential backoff and retry
+      backoff_ms = min(@base_backoff_ms * :math.pow(2, attempt), 500) |> round()
+      Process.sleep(backoff_ms)
+      create_http2_pool(tenant_id, host, port, opts, attempt + 1)
     end
   end
 

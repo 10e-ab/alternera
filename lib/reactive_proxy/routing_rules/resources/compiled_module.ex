@@ -139,16 +139,19 @@ defmodule ReactiveProxy.RoutingRules.CompiledModule do
         case __MODULE__.by_tenant_and_version(tenant_id, version, authorize?: false) do
           {:ok, [module]} ->
             try do
-              # Load the BEAM bytecode into the VM
-              module_name = String.to_atom(module.module_name)
-              :code.load_binary(module_name, "", module.beam_bytecode)
+              # Validate module name format before atom conversion
+              # Expected format: ReactiveProxy.CompiledRules.Tenant<uuid>_v<version>
+              with :ok <- validate_module_name_format(module.module_name, tenant_id, version),
+                   module_name <- String.to_atom(module.module_name) do
+                :code.load_binary(module_name, "", module.beam_bytecode)
 
-              {:ok,
-               %{
-                 module_name: module_name,
-                 version: module.version,
-                 loaded_at: DateTime.utc_now()
-               }}
+                {:ok,
+                 %{
+                   module_name: module_name,
+                   version: module.version,
+                   loaded_at: DateTime.utc_now()
+                 }}
+              end
             rescue
               error ->
                 {:error, "Failed to load module: #{inspect(error)}"}
@@ -271,5 +274,27 @@ defmodule ReactiveProxy.RoutingRules.CompiledModule do
 
   identities do
     identity :unique_tenant_version, [:tenant_id, :version]
+  end
+
+  # Validates that a module name matches the expected format before atom conversion
+  # This prevents atom table exhaustion from malicious database entries
+  @spec validate_module_name_format(String.t(), Ecto.UUID.t(), integer()) ::
+          :ok | {:error, String.t()}
+  defp validate_module_name_format(module_name, tenant_id, version) do
+    # Normalize tenant_id to string without dashes
+    tenant_id_string =
+      case tenant_id do
+        <<_::binary-16>> -> Ecto.UUID.load!(tenant_id)
+        str when is_binary(str) -> str
+      end
+
+    clean_tenant_id = String.replace(tenant_id_string, "-", "")
+    expected_name = "Elixir.ReactiveProxy.CompiledRules.Tenant#{clean_tenant_id}_v#{version}"
+
+    if module_name == expected_name do
+      :ok
+    else
+      {:error, "Invalid module name format. Expected: #{expected_name}, got: #{module_name}"}
+    end
   end
 end
