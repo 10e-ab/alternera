@@ -5,6 +5,7 @@ defmodule ReactiveProxyWeb.Layouts do
   """
   use ReactiveProxyWeb, :html
   require Ash.Query
+  require Logger
 
   # Embed all files in layouts/* within this module.
   # The default root.html.heex file contains the HTML
@@ -300,7 +301,11 @@ defmodule ReactiveProxyWeb.Layouts do
           {:ok, memberships} ->
             memberships
 
-          _ ->
+          {:error, error} ->
+            Logger.warning(
+              "Failed to load tenant memberships for user #{user_id}: #{inspect(error)}"
+            )
+
             []
         end
       end)
@@ -344,7 +349,7 @@ defmodule ReactiveProxyWeb.Layouts do
               No tenants available
             </div>
           <% else %>
-            <%= for membership <- @user_tenants do %>
+            <%= for membership <- @user_tenants, membership.tenant != nil do %>
               <.link
                 href={"/switch-tenant/#{membership.tenant_id}"}
                 class={[

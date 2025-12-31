@@ -79,7 +79,8 @@ defmodule ReactiveProxyWeb.Settings.SecurityTab do
             {:noreply, notify_error(socket, "Failed to change password. Please try again.")}
         end
 
-      {:error, _} ->
+      {:error, error} ->
+        Logger.error("Failed to load user data for #{current_user.id}: #{inspect(error)}")
         {:noreply, notify_error(socket, "Failed to load user data")}
     end
   end

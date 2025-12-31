@@ -163,7 +163,8 @@ defmodule ReactiveProxyWeb.TenantShow.VariablesTab do
             {:noreply, socket}
         end
 
-      {:error, _} ->
+      {:error, error} ->
+        Logger.warning("Environment not found #{env_id}: #{inspect(error)}")
         notify_parent({:error, "Environment not found"})
         {:noreply, socket}
     end
@@ -259,7 +260,8 @@ defmodule ReactiveProxyWeb.TenantShow.VariablesTab do
             {:noreply, socket}
         end
 
-      {:error, _} ->
+      {:error, error} ->
+        Logger.warning("Variable not found #{var_id}: #{inspect(error)}")
         notify_parent({:error, "Variable not found"})
         {:noreply, socket}
     end
@@ -455,8 +457,12 @@ defmodule ReactiveProxyWeb.TenantShow.VariablesTab do
       |> Ash.Query.select([:id, :name, :description, :color])
 
     case Ash.read(query, tenant: tenant_id, authorize?: false) do
-      {:ok, environments} -> environments
-      {:error, _} -> []
+      {:ok, environments} ->
+        environments
+
+      {:error, error} ->
+        Logger.warning("Failed to load environments for tenant #{tenant_id}: #{inspect(error)}")
+        []
     end
   end
 
@@ -468,8 +474,15 @@ defmodule ReactiveProxyWeb.TenantShow.VariablesTab do
       |> Ash.Query.select([:id, :key, :value, :description, :is_secret])
 
     case Ash.read(query, tenant: tenant_id, authorize?: false) do
-      {:ok, variables} -> variables
-      {:error, _} -> []
+      {:ok, variables} ->
+        variables
+
+      {:error, error} ->
+        Logger.warning(
+          "Failed to load global variables for tenant #{tenant_id}: #{inspect(error)}"
+        )
+
+        []
     end
   end
 
@@ -481,8 +494,15 @@ defmodule ReactiveProxyWeb.TenantShow.VariablesTab do
       |> Ash.Query.select([:id, :key, :value, :description, :is_secret])
 
     case Ash.read(query, tenant: tenant_id, authorize?: false) do
-      {:ok, variables} -> variables
-      {:error, _} -> []
+      {:ok, variables} ->
+        variables
+
+      {:error, error} ->
+        Logger.warning(
+          "Failed to load env variables for env #{environment_id}: #{inspect(error)}"
+        )
+
+        []
     end
   end
 

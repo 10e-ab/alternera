@@ -532,7 +532,11 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
               |> Map.put(:status_code_old, test.status_code)
               |> Map.put(:status_code_new, exchange.status_code)
 
-            {:error, _} ->
+            {:error, error} ->
+              Logger.warning(
+                "[TestsListTab] Exchange not found for diff #{candidate.exchange_id}: #{inspect(error)}"
+              )
+
               candidate
               |> Map.put(:status_code_old, test.status_code)
               |> Map.put(:status_code_new, nil)
@@ -1211,7 +1215,11 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
             send(liveview_pid, {:tests_list_probe_error, component_id, test_id, error})
         end
 
-      {:error, _} ->
+      {:error, error} ->
+        Logger.warning(
+          "[TestsListTab] Failed to load test for probe #{test_id}: #{inspect(error)}"
+        )
+
         send(liveview_pid, {:tests_list_probe_error, component_id, test_id, :not_found})
     end
   end

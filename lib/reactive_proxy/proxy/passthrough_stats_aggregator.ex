@@ -163,11 +163,17 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsAggregator do
       |> filter(period_start < ^cutoff_time)
 
     case Ash.bulk_destroy(query, :destroy, %{}, authorize?: false) do
-      %{records: _records} ->
+      %{errors: []} ->
         Logger.info("Cleaned up old passthrough stats")
+
+      %{errors: errors} when errors != [] ->
+        Logger.error("Failed to cleanup some old stats: #{inspect(errors)}")
 
       {:error, error} ->
         Logger.error("Failed to cleanup old stats: #{inspect(error)}")
+
+      other ->
+        Logger.warning("Unexpected bulk_destroy result: #{inspect(other)}")
     end
   end
 

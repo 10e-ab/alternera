@@ -220,7 +220,9 @@ defmodule ReactiveProxyWeb.TestsLive do
         |> assign(:show_editor, true)
         |> assign(:return_to, return_to)
 
-      {:error, _} ->
+      {:error, error} ->
+        Logger.warning("Test not found for edit #{id}: #{inspect(error)}")
+
         socket
         |> put_flash(:error, "Test not found")
         |> push_navigate(to: ~p"/tests")
@@ -537,8 +539,12 @@ defmodule ReactiveProxyWeb.TestsLive do
             |> Map.put(:status_code_old, test.status_code)
             |> Map.put(:status_code_new, exchange.status_code)
 
-          {:error, _} ->
+          {:error, error} ->
             # Exchange not found, just show "Changed" without values
+            Logger.warning(
+              "Exchange not found for candidate diff #{candidate.exchange_id}: #{inspect(error)}"
+            )
+
             candidate
             |> Map.put(:status_code_old, test.status_code)
             |> Map.put(:status_code_new, nil)
@@ -1278,7 +1284,8 @@ defmodule ReactiveProxyWeb.TestsLive do
         {:ok, test} ->
           stream_insert(socket, :tests, test)
 
-        {:error, _} ->
+        {:error, error} ->
+          Logger.warning("Failed to reload test for stream update #{test_id}: #{inspect(error)}")
           socket
       end
 
@@ -1434,8 +1441,12 @@ defmodule ReactiveProxyWeb.TestsLive do
            tenant: tenant_id,
            load: [:match_count, :update_candidates]
          ) do
-      {:ok, test} -> {:ok, test}
-      {:error, _} -> :not_found
+      {:ok, test} ->
+        {:ok, test}
+
+      {:error, error} ->
+        Logger.warning("Test not found in stream #{test_id}: #{inspect(error)}")
+        :not_found
     end
   end
 
@@ -1444,7 +1455,8 @@ defmodule ReactiveProxyWeb.TestsLive do
       {:ok, test} ->
         execute_probe_and_notify(test, test_id, tenant_id, current_user, liveview_pid)
 
-      {:error, _} ->
+      {:error, error} ->
+        Logger.warning("Failed to run probe - test not found #{test_id}: #{inspect(error)}")
         send(liveview_pid, {:probe_error, test_id, :not_found})
     end
   end

@@ -550,7 +550,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
             {:noreply, notify_with_push(socket, :error, "Could not extract host from URL")}
         end
 
-      {:error, _} ->
+      {:error, error} ->
+        Logger.error("Failed to find exchange #{exchange_id}: #{inspect(error)}")
         {:noreply, notify_with_push(socket, :error, "Could not find exchange")}
     end
   end
@@ -582,7 +583,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
 
             {:noreply, socket}
 
-          {:error, _reason} ->
+          {:error, reason} ->
+            Logger.error("Failed to read body file from disk #{file_path}: #{inspect(reason)}")
             socket = notify_error(socket, "Failed to read body file from disk")
             {:noreply, socket}
         end

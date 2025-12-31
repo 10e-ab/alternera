@@ -699,7 +699,11 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
           %{id: env.id, name: env.name}
         end)
 
-      {:error, _} ->
+      {:error, error} ->
+        Logger.warning(
+          "[TestEditor] Failed to load environments for tenant #{tenant_id}: #{inspect(error)}"
+        )
+
         []
     end
   end
@@ -708,15 +712,29 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
   defp load_env_variables(tenant_id, environment_id) do
     case Variable.list_by_environment(environment_id, tenant: tenant_id, authorize?: false) do
-      {:ok, variables} -> variables
-      {:error, _} -> []
+      {:ok, variables} ->
+        variables
+
+      {:error, error} ->
+        Logger.warning(
+          "[TestEditor] Failed to load env variables for #{environment_id}: #{inspect(error)}"
+        )
+
+        []
     end
   end
 
   defp load_global_variables(tenant_id) do
     case Variable.by_tenant(tenant_id, tenant: tenant_id, authorize?: false) do
-      {:ok, variables} -> Enum.filter(variables, & &1.is_global)
-      {:error, _} -> []
+      {:ok, variables} ->
+        Enum.filter(variables, & &1.is_global)
+
+      {:error, error} ->
+        Logger.warning(
+          "[TestEditor] Failed to load global variables for tenant #{tenant_id}: #{inspect(error)}"
+        )
+
+        []
     end
   end
 

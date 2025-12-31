@@ -630,7 +630,8 @@ defmodule ReactiveProxyWeb.SearchLive do
 
             {:noreply, socket}
 
-          {:error, _reason} ->
+          {:error, reason} ->
+            Logger.error("[Search] Failed to read body file #{file_path}: #{inspect(reason)}")
             socket = notify_error(socket, "Failed to read body file from disk")
             {:noreply, socket}
         end
@@ -669,7 +670,11 @@ defmodule ReactiveProxyWeb.SearchLive do
         {:error, :invalid_host} ->
           {:noreply, notify_error(socket, "Unable to extract host from URL")}
 
-        {:error, _reason} ->
+        {:error, reason} ->
+          Logger.error(
+            "[Search] Failed to add host to ignore list for #{url}: #{inspect(reason)}"
+          )
+
           {:noreply, notify_error(socket, "Failed to update ignore list")}
       end
     else
@@ -699,7 +704,11 @@ defmodule ReactiveProxyWeb.SearchLive do
         {:error, :invalid_domain} ->
           {:noreply, notify_error(socket, "Unable to extract domain from URL")}
 
-        {:error, _reason} ->
+        {:error, reason} ->
+          Logger.error(
+            "[Search] Failed to add domain to ignore list for #{url}: #{inspect(reason)}"
+          )
+
           {:noreply, notify_error(socket, "Failed to update ignore list")}
       end
     else
@@ -1754,7 +1763,8 @@ defmodule ReactiveProxyWeb.SearchLive do
           {:noreply, notify_error(socket, "No response available for this #{test_type_name}")}
         end
 
-      {:error, _} ->
+      {:error, error} ->
+        Logger.error("[Search] Failed to get exchange #{request_id}: #{inspect(error)}")
         {:noreply, notify_error(socket, "Request not found")}
     end
   end
@@ -2356,7 +2366,11 @@ defmodule ReactiveProxyWeb.SearchLive do
         socket
         |> stream_insert(:http_exchanges, detailed_exchange, limit: @page_size)
 
-      {:error, _} ->
+      {:error, error} ->
+        Logger.warning(
+          "[Search] Failed to fetch row details for #{exchange_id}: #{inspect(error)}"
+        )
+
         socket
     end
   end

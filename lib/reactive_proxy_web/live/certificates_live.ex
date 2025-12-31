@@ -177,7 +177,8 @@ defmodule ReactiveProxyWeb.CertificatesLive do
 
           {:noreply, socket}
 
-        {:error, _} ->
+        {:error, error} ->
+          Logger.error("Failed to deactivate certificate #{cert.id}: #{inspect(error)}")
           socket = put_flash(socket, :error, "Failed to deactivate certificate")
           {:noreply, socket}
       end
@@ -213,7 +214,8 @@ defmodule ReactiveProxyWeb.CertificatesLive do
 
           {:noreply, socket}
 
-        {:error, _} ->
+        {:error, error} ->
+          Logger.error("Failed to delete certificate #{cert.id}: #{inspect(error)}")
           socket = put_flash(socket, :error, "Failed to delete certificate")
           {:noreply, socket}
       end

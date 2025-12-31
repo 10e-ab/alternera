@@ -10,6 +10,8 @@ defmodule ReactiveProxy.Accounts.UserTenantMembership do
     data_layer: AshPostgres.DataLayer,
     authorizers: [Ash.Policy.Authorizer]
 
+  require Logger
+
   alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.Accounts.User
 
@@ -127,7 +129,8 @@ defmodule ReactiveProxy.Accounts.UserTenantMembership do
               Map.get(user_map, record.user_id)
             end)
 
-          _ ->
+          {:error, error} ->
+            Logger.warning("Failed to load users for email calculation: #{inspect(error)}")
             Enum.map(records, fn _ -> nil end)
         end
       end
@@ -145,7 +148,8 @@ defmodule ReactiveProxy.Accounts.UserTenantMembership do
               Map.get(tenant_map, record.tenant_id)
             end)
 
-          _ ->
+          {:error, error} ->
+            Logger.warning("Failed to load tenants for name calculation: #{inspect(error)}")
             Enum.map(records, fn _ -> nil end)
         end
       end

@@ -146,7 +146,11 @@ defmodule ReactiveProxyWeb.Tests.ScenariosTab do
         |> assign(:selected_environment_ids, scenario.environment_ids || [])
         |> assign(:show_editor, true)
 
-      {:error, _} ->
+      {:error, error} ->
+        Logger.warning(
+          "[ScenariosTab] Scenario not found for edit #{scenario_id}: #{inspect(error)}"
+        )
+
         send(self(), {:scenarios_tab_error, "Scenario not found"})
         socket
     end
@@ -207,7 +211,11 @@ defmodule ReactiveProxyWeb.Tests.ScenariosTab do
               send(liveview_pid, {:scenario_error, scenario_id, error})
           end
 
-        {:error, _} ->
+        {:error, error} ->
+          Logger.warning(
+            "[ScenariosTab] Failed to load scenario for execution #{scenario_id}: #{inspect(error)}"
+          )
+
           send(liveview_pid, {:scenario_error, scenario_id, :not_found})
       end
     end)

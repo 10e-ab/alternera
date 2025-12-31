@@ -52,7 +52,9 @@ defmodule ReactiveProxyWeb.UserShowLive do
 
         {:ok, socket}
 
-      {:error, _} ->
+      {:error, error} ->
+        Logger.error("Failed to load user #{user_id}: #{inspect(error)}")
+
         socket =
           socket
           |> notify_error("User not found")
@@ -416,7 +418,8 @@ defmodule ReactiveProxyWeb.UserShowLive do
 
         {:noreply, socket}
 
-      {:error, _} ->
+      {:error, error} ->
+        Logger.error("Failed to reload user #{socket.assigns.user.id}: #{inspect(error)}")
         {:noreply, notify_error(socket, "Failed to reload user data")}
     end
   end

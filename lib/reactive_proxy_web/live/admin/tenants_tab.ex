@@ -224,9 +224,15 @@ defmodule ReactiveProxyWeb.Admin.TenantsTab do
     # Get total count first
     total_count =
       case Ash.count(base_query, actor: current_user) do
-        {:ok, count} -> count
-        {:error, %Ash.Error.Forbidden{}} -> 0
-        {:error, _} -> 0
+        {:ok, count} ->
+          count
+
+        {:error, %Ash.Error.Forbidden{}} ->
+          0
+
+        {:error, error} ->
+          Logger.warning("Failed to count tenants: #{inspect(error)}")
+          0
       end
 
     # Then get paginated results with only needed fields

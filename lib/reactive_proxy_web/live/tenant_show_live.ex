@@ -867,22 +867,40 @@ defmodule ReactiveProxyWeb.TenantShowLive do
 
   defp load_environments(tenant_id) do
     case Environment.by_tenant(tenant_id, tenant: tenant_id, authorize?: false) do
-      {:ok, environments} -> environments
-      {:error, _} -> []
+      {:ok, environments} ->
+        environments
+
+      {:error, error} ->
+        Logger.warning("Failed to load environments for tenant #{tenant_id}: #{inspect(error)}")
+        []
     end
   end
 
   defp load_global_variables(tenant_id) do
     case Variable.by_tenant(tenant_id, tenant: tenant_id, authorize?: false) do
-      {:ok, variables} -> Enum.filter(variables, & &1.is_global)
-      {:error, _} -> []
+      {:ok, variables} ->
+        Enum.filter(variables, & &1.is_global)
+
+      {:error, error} ->
+        Logger.warning(
+          "Failed to load global variables for tenant #{tenant_id}: #{inspect(error)}"
+        )
+
+        []
     end
   end
 
   defp load_env_variables(tenant_id, environment_id) do
     case Variable.list_by_environment(environment_id, tenant: tenant_id, authorize?: false) do
-      {:ok, variables} -> variables
-      {:error, _} -> []
+      {:ok, variables} ->
+        variables
+
+      {:error, error} ->
+        Logger.warning(
+          "Failed to load environment variables for env #{environment_id}: #{inspect(error)}"
+        )
+
+        []
     end
   end
 

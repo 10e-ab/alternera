@@ -91,7 +91,8 @@ defmodule ReactiveProxyWeb.Settings.ApiTab do
          |> assign(:api_keys, Enum.reject(socket.assigns.api_keys, &(&1.id == deleted_key.id)))
          |> notify_success("API key deleted successfully")}
 
-      {:error, _} ->
+      {:error, error} ->
+        Logger.error("Failed to delete API key #{key_id}: #{inspect(error)}")
         {:noreply, notify_error(socket, "Failed to delete API key")}
     end
   end
