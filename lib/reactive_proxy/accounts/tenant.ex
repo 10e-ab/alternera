@@ -161,31 +161,37 @@ defmodule ReactiveProxy.Accounts.Tenant do
 
     update :update_basic do
       accept @basic_fields
+      require_atomic? false
       description "Update basic tenant settings (name, disabled)"
     end
 
     update :update_masking do
       accept @masking_fields
+      require_atomic? false
       description "Update data masking and redaction settings"
     end
 
     update :update_recording do
       accept @recording_fields
+      require_atomic? false
       description "Update recording mode and host settings"
     end
 
     update :update_protocol do
       accept @protocol_fields
+      require_atomic? false
       description "Update protocol preferences and SSL settings"
     end
 
     update :update_retention do
       accept @retention_fields
+      require_atomic? false
       description "Update data retention and storage settings"
     end
 
     update :update_rate_limits do
       accept @rate_limit_fields
+      require_atomic? false
       description "Update rate limiting configuration"
     end
 
