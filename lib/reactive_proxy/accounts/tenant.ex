@@ -13,30 +13,40 @@ defmodule ReactiveProxy.Accounts.Tenant do
 
   alias ReactiveProxy.Settings.Defaults
 
-  # Common fields accepted by both create and update actions
-  # Extracted to avoid duplication and ensure consistency
-  @tenant_settings_fields [
-    :name,
-    :disabled,
+  # Focused field groups for specific update actions
+  # This allows more granular updates with better validation
+
+  @basic_fields [:name, :disabled]
+
+  @masking_fields [
     :mask_headers,
     :mask_query_params,
     :mask_body_patterns,
     :allow_filter_on_masked_data,
-    :ignored_hosts,
-    :recording_mode,
-    :recorded_hosts,
     :redaction_enabled,
     :redact_headers,
     :redact_query_params,
-    :redact_body_patterns,
-    :save_large_payload_to_file_domains,
+    :redact_body_patterns
+  ]
+
+  @recording_fields [
+    :recording_mode,
+    :recorded_hosts,
+    :ignored_hosts,
+    :save_large_payload_to_file_domains
+  ]
+
+  @protocol_fields [
     :protocol_preference,
     :client_protocol_preference,
     :websocket_enabled,
     :retry_policy,
     :enable_response_decompression,
     :ssl_verification_mode,
-    :ssl_skip_verification_hostnames,
+    :ssl_skip_verification_hostnames
+  ]
+
+  @retention_fields [
     :retention_http_exchanges_days,
     :retention_websocket_sessions_days,
     :retention_rule_executions_days,
@@ -45,8 +55,10 @@ defmodule ReactiveProxy.Accounts.Tenant do
     :retention_test_executions_days,
     :max_http_exchanges_storage_mb,
     :max_websocket_messages_storage_mb,
-    :cleanup_interval_hours,
-    # Rate limiting fields
+    :cleanup_interval_hours
+  ]
+
+  @rate_limit_fields [
     :rate_limit_enabled,
     :rate_limit_http_per_second,
     :rate_limit_http_per_minute,
@@ -67,6 +79,14 @@ defmodule ReactiveProxy.Accounts.Tenant do
     :rate_limit_persist_week,
     :rate_limit_persist_month
   ]
+
+  # Combined fields for backwards-compatible create/update actions
+  @tenant_settings_fields @basic_fields ++
+                            @masking_fields ++
+                            @recording_fields ++
+                            @protocol_fields ++
+                            @retention_fields ++
+                            @rate_limit_fields
 
   authentication do
     strategies do
@@ -90,10 +110,6 @@ defmodule ReactiveProxy.Accounts.Tenant do
     define :destroy
     define :get_by_id
   end
-
-  # validations do
-  #   validate {Ash.Resource.Validation.Function, [fun: &__MODULE__.validate_rate_limits/2]}
-  # end
 
   actions do
     defaults [:read, :destroy]
@@ -137,6 +153,40 @@ defmodule ReactiveProxy.Accounts.Tenant do
     update :update do
       primary? true
       accept @tenant_settings_fields
+      require_atomic? false
+    end
+
+    # Focused update actions for specific concerns
+    # These allow more granular updates with targeted validation
+
+    update :update_basic do
+      accept @basic_fields
+      description "Update basic tenant settings (name, disabled)"
+    end
+
+    update :update_masking do
+      accept @masking_fields
+      description "Update data masking and redaction settings"
+    end
+
+    update :update_recording do
+      accept @recording_fields
+      description "Update recording mode and host settings"
+    end
+
+    update :update_protocol do
+      accept @protocol_fields
+      description "Update protocol preferences and SSL settings"
+    end
+
+    update :update_retention do
+      accept @retention_fields
+      description "Update data retention and storage settings"
+    end
+
+    update :update_rate_limits do
+      accept @rate_limit_fields
+      description "Update rate limiting configuration"
     end
 
     read :get_by_id do
@@ -174,6 +224,10 @@ defmodule ReactiveProxy.Accounts.Tenant do
     policy action_type([:create, :destroy]) do
       forbid_if always()
     end
+  end
+
+  validations do
+    validate {Ash.Resource.Validation.Function, [fun: &__MODULE__.validate_rate_limits/2]}
   end
 
   attributes do
