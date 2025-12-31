@@ -22,45 +22,43 @@ defmodule ReactiveProxyWeb.UserShowLive do
   def mount(%{"id" => user_id} = params, _session, socket) do
     current_user = socket.assigns.current_user
 
-    # Check if user is a super admin
-    if current_user.is_super_admin do
-      case load_user(user_id) do
-        {:ok, user} ->
-          # Build current_uri from params to preserve query params
-          current_uri = build_user_uri(user_id, params)
-          query_string = get_query_string(current_uri)
+    case load_user(user_id, current_user) do
+      {:ok, user} ->
+        # Build current_uri from params to preserve query params
+        current_uri = build_user_uri(user_id, params)
+        query_string = get_query_string(current_uri)
 
-          socket =
-            socket
-            |> assign(:page_title, "User: #{user.email}")
-            |> assign(:current_scope, :admin)
-            |> assign(:current_user, current_user)
-            |> assign(:current_uri, current_uri)
-            |> assign(:query_string, query_string)
-            |> assign(:user, user)
-            |> assign(:tenant_memberships, user.tenant_memberships || [])
-            |> assign(:editing_section, nil)
-            |> assign(:form_data, %{})
-            |> assign(:error, nil)
-            |> assign(:timezone_options, TimezoneHelpers.get_timezone_options())
+        socket =
+          socket
+          |> assign(:page_title, "User: #{user.email}")
+          |> assign(:current_scope, :admin)
+          |> assign(:current_user, current_user)
+          |> assign(:current_uri, current_uri)
+          |> assign(:query_string, query_string)
+          |> assign(:user, user)
+          |> assign(:tenant_memberships, user.tenant_memberships || [])
+          |> assign(:editing_section, nil)
+          |> assign(:form_data, %{})
+          |> assign(:error, nil)
+          |> assign(:timezone_options, TimezoneHelpers.get_timezone_options())
 
-          {:ok, socket}
+        {:ok, socket}
 
-        {:error, _} ->
-          socket =
-            socket
-            |> notify_error("User not found")
-            |> redirect(to: ~p"/admin")
+      {:error, :forbidden} ->
+        socket =
+          socket
+          |> notify_error("You don't have permission to view this user")
+          |> redirect(to: ~p"/")
 
-          {:ok, socket}
-      end
-    else
-      socket =
-        socket
-        |> notify_error("You must be a super admin to access this page")
-        |> redirect(to: ~p"/")
+        {:ok, socket}
 
-      {:ok, socket}
+      {:error, _} ->
+        socket =
+          socket
+          |> notify_error("User not found")
+          |> redirect(to: ~p"/admin")
+
+        {:ok, socket}
     end
   end
 
@@ -103,14 +101,16 @@ defmodule ReactiveProxyWeb.UserShowLive do
   @impl true
   def handle_event("save_section", %{"form" => form_params}, socket) do
     user = socket.assigns.user
+    current_user = socket.assigns.current_user
     section = socket.assigns.editing_section
 
     case build_section_update_params(section, form_params) do
       {:multi_update, updates} ->
         # Run multiple updates in sequence
         result =
-          Enum.reduce_while(updates, {:ok, user}, fn {action, params}, {:ok, current_user} ->
-            case Ash.update(current_user, params, action: action, authorize?: false) do
+          Enum.reduce_while(updates, {:ok, user}, fn {action, params},
+                                                     {:ok, current_user_to_update} ->
+            case Ash.update(current_user_to_update, params, action: action, actor: current_user) do
               {:ok, updated} -> {:cont, {:ok, updated}}
               {:error, error} -> {:halt, {:error, error}}
             end
@@ -119,7 +119,7 @@ defmodule ReactiveProxyWeb.UserShowLive do
         handle_update_result(socket, result)
 
       {action, update_params} ->
-        result = Ash.update(user, update_params, action: action, authorize?: false)
+        result = Ash.update(user, update_params, action: action, actor: current_user)
         handle_update_result(socket, result)
     end
   end
@@ -158,18 +158,28 @@ defmodule ReactiveProxyWeb.UserShowLive do
   @impl true
   def handle_event("send_password_reset", _params, socket) do
     user = socket.assigns.user
+    current_user = socket.assigns.current_user
 
     input =
       User
       |> Ash.ActionInput.for_action(:request_password_reset_token, %{email: user.email})
 
-    case Ash.run_action(input, authorize?: false) do
+    # Password reset action is bypassed by AshAuthenticationInteraction
+    case Ash.run_action(input, actor: current_user) do
       :ok ->
         {:noreply,
          push_event(socket, "notification", %{
            type: "success",
            message: "Password reset email sent to #{user.email}"
          })}
+
+      {:error, %Ash.Error.Forbidden{} = error} ->
+        Logger.warning(
+          "Unauthorized password reset attempt by #{current_user.id}: #{inspect(error)}"
+        )
+
+        {:noreply,
+         notify_error(socket, "You don't have permission to send password reset emails")}
 
       {:error, error} ->
         Logger.error("Failed to send password reset email: #{inspect(error)}")
@@ -188,10 +198,13 @@ defmodule ReactiveProxyWeb.UserShowLive do
     user = socket.assigns.user
     current_user = socket.assigns.current_user
 
-    if current_user.is_super_admin and user.id != current_user.id do
+    # Prevent self-modification (this is a business rule, not an auth check)
+    if user.id == current_user.id do
+      {:noreply, notify_error(socket, "Cannot modify your own admin status")}
+    else
       case Ash.update(user, %{is_super_admin: !user.is_super_admin},
              action: :update_admin_status,
-             authorize?: false
+             actor: current_user
            ) do
         {:ok, updated_user} ->
           socket =
@@ -201,12 +214,17 @@ defmodule ReactiveProxyWeb.UserShowLive do
 
           {:noreply, socket}
 
+        {:error, %Ash.Error.Forbidden{} = error} ->
+          Logger.warning(
+            "Unauthorized admin status change attempt by #{current_user.id}: #{inspect(error)}"
+          )
+
+          {:noreply, notify_error(socket, "You don't have permission to change admin status")}
+
         {:error, error} ->
           Logger.error("Failed to update user admin status: #{inspect(error)}")
           {:noreply, notify_error(socket, "Failed to update user admin status")}
       end
-    else
-      {:noreply, notify_error(socket, "Cannot modify your own admin status")}
     end
   end
 
@@ -215,10 +233,13 @@ defmodule ReactiveProxyWeb.UserShowLive do
     user = socket.assigns.user
     current_user = socket.assigns.current_user
 
-    if current_user.is_super_admin and user.id != current_user.id do
+    # Prevent self-modification (this is a business rule, not an auth check)
+    if user.id == current_user.id do
+      {:noreply, notify_error(socket, "Cannot modify your own account status")}
+    else
       case Ash.update(user, %{disabled: !user.disabled},
              action: :update_admin_status,
-             authorize?: false
+             actor: current_user
            ) do
         {:ok, updated_user} ->
           action = if user.disabled, do: "enabled", else: "disabled"
@@ -230,12 +251,17 @@ defmodule ReactiveProxyWeb.UserShowLive do
 
           {:noreply, socket}
 
+        {:error, %Ash.Error.Forbidden{} = error} ->
+          Logger.warning(
+            "Unauthorized user disable attempt by #{current_user.id}: #{inspect(error)}"
+          )
+
+          {:noreply, notify_error(socket, "You don't have permission to disable users")}
+
         {:error, error} ->
           Logger.error("Failed to update user disabled status: #{inspect(error)}")
           {:noreply, notify_error(socket, "Failed to update user status")}
       end
-    else
-      {:noreply, notify_error(socket, "Cannot modify your own account status")}
     end
   end
 
@@ -244,8 +270,11 @@ defmodule ReactiveProxyWeb.UserShowLive do
     user = socket.assigns.user
     current_user = socket.assigns.current_user
 
-    if current_user.is_super_admin and user.id != current_user.id do
-      case Ash.destroy(user, authorize?: false) do
+    # Prevent self-deletion (this is a business rule, not an auth check)
+    if user.id == current_user.id do
+      {:noreply, notify_error(socket, "Cannot delete your own account")}
+    else
+      case Ash.destroy(user, actor: current_user) do
         :ok ->
           socket =
             socket
@@ -254,25 +283,24 @@ defmodule ReactiveProxyWeb.UserShowLive do
 
           {:noreply, socket}
 
+        {:error, %Ash.Error.Forbidden{} = error} ->
+          Logger.warning(
+            "Unauthorized user delete attempt by #{current_user.id}: #{inspect(error)}"
+          )
+
+          {:noreply, notify_error(socket, "You don't have permission to delete users")}
+
         {:error, error} ->
           Logger.error("Failed to delete user: #{inspect(error)}")
           {:noreply, notify_error(socket, "Failed to delete user")}
       end
-    else
-      {:noreply, notify_error(socket, "Cannot delete your own account")}
     end
   end
 
   @impl true
   def handle_event("toggle_membership_disabled", %{"membership_id" => membership_id}, socket) do
-    current_user = socket.assigns.current_user
-
-    if current_user.is_super_admin do
-      membership = Enum.find(socket.assigns.tenant_memberships, &(&1.id == membership_id))
-      toggle_membership_status(socket, membership)
-    else
-      {:noreply, notify_error(socket, "You must be a super admin to perform this action")}
-    end
+    membership = Enum.find(socket.assigns.tenant_memberships, &(&1.id == membership_id))
+    toggle_membership_status(socket, membership, socket.assigns.current_user)
   end
 
   # Private helpers
@@ -327,6 +355,9 @@ defmodule ReactiveProxyWeb.UserShowLive do
     {:ok, strategy} = AuthInfo.strategy(User, :confirm_new_user)
 
     # Create a changeset for the user (needed for token generation)
+    # Note: Using authorize?: false here is safe because this is only for generating
+    # a confirmation token, not actually modifying the user. The parent action
+    # (resend_confirmation) is already authorized via the super_admin bypass.
     changeset = Ash.Changeset.for_update(user, :update, %{}, authorize?: false)
 
     # Generate a confirmation token
@@ -351,22 +382,29 @@ defmodule ReactiveProxyWeb.UserShowLive do
 
   defp format_update_error(_error), do: "Failed to update user"
 
-  defp toggle_membership_status(socket, nil) do
+  defp toggle_membership_status(socket, nil, _actor) do
     {:noreply, notify_error(socket, "Membership not found")}
   end
 
-  defp toggle_membership_status(socket, membership) do
+  defp toggle_membership_status(socket, membership, actor) do
     case Ash.update(membership, %{disabled: !membership.disabled},
            action: :update,
-           authorize?: false
+           actor: actor
          ) do
-      {:ok, _updated} -> reload_user_after_toggle(socket, membership)
-      {:error, error} -> handle_toggle_error(socket, error)
+      {:ok, _updated} ->
+        reload_user_after_toggle(socket, membership, actor)
+
+      {:error, %Ash.Error.Forbidden{} = error} ->
+        Logger.warning("Unauthorized membership toggle attempt: #{inspect(error)}")
+        {:noreply, notify_error(socket, "You don't have permission to modify memberships")}
+
+      {:error, error} ->
+        handle_toggle_error(socket, error)
     end
   end
 
-  defp reload_user_after_toggle(socket, membership) do
-    case load_user(socket.assigns.user.id) do
+  defp reload_user_after_toggle(socket, membership, actor) do
+    case load_user(socket.assigns.user.id, actor) do
       {:ok, updated_user} ->
         action = if membership.disabled, do: "enabled", else: "disabled"
 
@@ -388,15 +426,16 @@ defmodule ReactiveProxyWeb.UserShowLive do
     {:noreply, notify_error(socket, "Failed to update membership status")}
   end
 
-  defp load_user(user_id) do
+  defp load_user(user_id, actor) do
     query =
       User
       |> Ash.Query.filter(id == ^user_id)
       |> Ash.Query.load(tenant_memberships: [:tenant])
 
-    case Ash.read(query, authorize?: false) do
+    case Ash.read(query, actor: actor) do
       {:ok, [user]} -> {:ok, user}
       {:ok, []} -> {:error, :not_found}
+      {:error, %Ash.Error.Forbidden{}} -> {:error, :forbidden}
       {:error, error} -> {:error, error}
     end
   end

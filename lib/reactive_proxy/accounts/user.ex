@@ -297,6 +297,16 @@ defmodule ReactiveProxy.Accounts.User do
       authorize_if always()
     end
 
+    # Super admins can do anything with users
+    bypass actor_attribute_equals(:is_super_admin, true) do
+      authorize_if always()
+    end
+
+    # Allow users to read themselves
+    policy action_type(:read) do
+      authorize_if expr(id == ^actor(:id))
+    end
+
     # Allow users to update their own preferences
     policy action(:update_preferences) do
       authorize_if expr(id == ^actor(:id))
@@ -310,11 +320,6 @@ defmodule ReactiveProxy.Accounts.User do
     # Allow users to change their own password
     policy action(:change_password) do
       authorize_if expr(id == ^actor(:id))
-    end
-
-    # Allow super admins to update basic info of other users
-    policy action(:update) do
-      authorize_if actor_attribute_equals(:is_super_admin, true)
     end
 
     # Allow recording sign-in for the user themselves (called during auth flow)

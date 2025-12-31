@@ -175,31 +175,34 @@ defmodule ReactiveProxyWeb.Admin.TenantsTab do
   def handle_event("create_tenant", %{"tenant" => tenant_params}, socket) do
     current_user = socket.assigns.current_user
 
-    if current_user.is_super_admin do
-      result =
-        Tenant
-        |> Ash.Changeset.for_create(:create, %{name: tenant_params["name"]})
-        |> Ash.create(authorize?: false)
+    result =
+      Tenant
+      |> Ash.Changeset.for_create(:create, %{name: tenant_params["name"]})
+      |> Ash.create(actor: current_user)
 
-      case result do
-        {:ok, _tenant} ->
-          socket =
-            socket
-            |> assign(:show_add_tenant_modal, false)
-            |> assign(:tenant_form, %{"name" => ""})
-            |> assign(:tenant_error, nil)
-            |> notify_success("Tenant created successfully")
-            |> load_tenants()
+    case result do
+      {:ok, _tenant} ->
+        socket =
+          socket
+          |> assign(:show_add_tenant_modal, false)
+          |> assign(:tenant_form, %{"name" => ""})
+          |> assign(:tenant_error, nil)
+          |> notify_success("Tenant created successfully")
+          |> load_tenants()
 
-          {:noreply, socket}
+        {:noreply, socket}
 
-        {:error, error} ->
-          Logger.error("Failed to create tenant: #{inspect(error)}")
-          error_message = format_ash_error(error, "Failed to create tenant")
-          {:noreply, assign(socket, :tenant_error, error_message)}
-      end
-    else
-      {:noreply, notify_error(socket, "You must be a super admin to create tenants")}
+      {:error, %Ash.Error.Forbidden{} = error} ->
+        Logger.warning(
+          "Unauthorized tenant creation attempt by #{current_user.id}: #{inspect(error)}"
+        )
+
+        {:noreply, notify_error(socket, "You don't have permission to create tenants")}
+
+      {:error, error} ->
+        Logger.error("Failed to create tenant: #{inspect(error)}")
+        error_message = format_ash_error(error, "Failed to create tenant")
+        {:noreply, assign(socket, :tenant_error, error_message)}
     end
   end
 
@@ -211,6 +214,7 @@ defmodule ReactiveProxyWeb.Admin.TenantsTab do
     page = socket.assigns.current_page
     per_page = socket.assigns.per_page
     offset = (page - 1) * per_page
+    current_user = socket.assigns.current_user
 
     base_query =
       Tenant
@@ -219,8 +223,9 @@ defmodule ReactiveProxyWeb.Admin.TenantsTab do
 
     # Get total count first
     total_count =
-      case Ash.count(base_query, actor: socket.assigns.current_user, authorize?: false) do
+      case Ash.count(base_query, actor: current_user) do
         {:ok, count} -> count
+        {:error, %Ash.Error.Forbidden{}} -> 0
         {:error, _} -> 0
       end
 
@@ -233,7 +238,7 @@ defmodule ReactiveProxyWeb.Admin.TenantsTab do
       |> Ash.Query.limit(per_page)
 
     tenants =
-      case Ash.read(query, actor: socket.assigns.current_user, authorize?: false) do
+      case Ash.read(query, actor: current_user) do
         {:ok, tenants} ->
           # Batch query for member counts - single query instead of N+1
           tenant_ids = Enum.map(tenants, & &1.id)
@@ -242,6 +247,10 @@ defmodule ReactiveProxyWeb.Admin.TenantsTab do
           Enum.map(tenants, fn tenant ->
             Map.put(tenant, :member_count, Map.get(member_counts, tenant.id, 0))
           end)
+
+        {:error, %Ash.Error.Forbidden{}} ->
+          Logger.warning("Unauthorized attempt to list tenants by #{current_user.id}")
+          []
 
         {:error, error} ->
           Logger.error("Failed to load tenants: #{inspect(error)}")
@@ -259,6 +268,8 @@ defmodule ReactiveProxyWeb.Admin.TenantsTab do
   end
 
   # Batch query for member counts - avoids N+1 queries
+  # Note: UserTenantMembership queries use authorize?: false as this is an internal
+  # aggregation and the parent Tenant read is already authorized
   defp get_member_counts_for_tenants([]), do: %{}
 
   defp get_member_counts_for_tenants(tenant_ids) do

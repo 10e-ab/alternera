@@ -189,29 +189,33 @@ defmodule ReactiveProxyWeb.Admin.UsersTab do
   def handle_event("create_user", %{"user" => user_params}, socket) do
     current_user = socket.assigns.current_user
 
-    if current_user.is_super_admin do
-      args = %{
-        email: user_params["email"],
-        password: user_params["password"],
-        password_confirmation: user_params["password_confirmation"]
-      }
+    args = %{
+      email: user_params["email"],
+      password: user_params["password"],
+      password_confirmation: user_params["password_confirmation"]
+    }
 
-      result =
-        User
-        |> Ash.Changeset.for_create(:register_with_password, args)
-        |> Ash.create(authorize?: false)
+    result =
+      User
+      |> Ash.Changeset.for_create(:register_with_password, args)
+      |> Ash.create(actor: current_user)
 
-      case result do
-        {:ok, created_user} ->
-          maybe_update_user_name(created_user, user_params["name"])
-          handle_user_created_success(socket)
+    case result do
+      {:ok, created_user} ->
+        maybe_update_user_name(created_user, user_params["name"], current_user)
+        handle_user_created_success(socket)
 
-        {:error, error} ->
-          error_message = format_user_creation_error(error)
-          {:noreply, assign(socket, :user_error, error_message)}
-      end
-    else
-      {:noreply, notify_error(socket, "You must be a super admin to create users")}
+      {:error, %Ash.Error.Forbidden{} = error} ->
+        Logger.warning(
+          "Unauthorized user creation attempt by #{current_user.id}: #{inspect(error)}"
+        )
+
+        {:noreply, notify_error(socket, "You don't have permission to create users")}
+
+      {:error, error} ->
+        Logger.error("Failed to create user: #{inspect(error)}")
+        error_message = format_user_creation_error(error)
+        {:noreply, assign(socket, :user_error, error_message)}
     end
   end
 
@@ -223,6 +227,7 @@ defmodule ReactiveProxyWeb.Admin.UsersTab do
     page = socket.assigns.current_page
     per_page = socket.assigns.per_page
     offset = (page - 1) * per_page
+    current_user = socket.assigns.current_user
 
     base_query =
       User
@@ -231,8 +236,9 @@ defmodule ReactiveProxyWeb.Admin.UsersTab do
 
     # Get total count first
     total_count =
-      case Ash.count(base_query, actor: socket.assigns.current_user, authorize?: false) do
+      case Ash.count(base_query, actor: current_user) do
         {:ok, count} -> count
+        {:error, %Ash.Error.Forbidden{}} -> 0
         {:error, _} -> 0
       end
 
@@ -254,17 +260,21 @@ defmodule ReactiveProxyWeb.Admin.UsersTab do
       |> Ash.Query.limit(per_page)
 
     users =
-      case Ash.read(query, actor: socket.assigns.current_user, authorize?: false) do
+      case Ash.read(query, actor: current_user) do
         {:ok, users} ->
           # Batch query for tenant membership counts - avoids loading full relationship
           user_ids = Enum.map(users, & &1.id)
-          tenant_counts = get_tenant_counts_for_users(user_ids)
+          tenant_counts = get_tenant_counts_for_users(user_ids, current_user)
 
           Enum.map(users, fn user ->
             count = Map.get(tenant_counts, user.id, 0)
             # Add virtual tenant_memberships list for template compatibility
             Map.put(user, :tenant_memberships, List.duplicate(nil, count))
           end)
+
+        {:error, %Ash.Error.Forbidden{}} ->
+          Logger.warning("Unauthorized attempt to list users by #{current_user.id}")
+          []
 
         {:error, error} ->
           Logger.error("Failed to load users: #{inspect(error)}")
@@ -282,9 +292,11 @@ defmodule ReactiveProxyWeb.Admin.UsersTab do
   end
 
   # Batch query for tenant membership counts - avoids N+1 and loading full relationships
-  defp get_tenant_counts_for_users([]), do: %{}
+  # Note: UserTenantMembership queries use authorize?: false as this is an internal
+  # aggregation and the parent User read is already authorized
+  defp get_tenant_counts_for_users([], _actor), do: %{}
 
-  defp get_tenant_counts_for_users(user_ids) do
+  defp get_tenant_counts_for_users(user_ids, _actor) do
     alias ReactiveProxy.Accounts.UserTenantMembership
 
     query =
@@ -311,11 +323,18 @@ defmodule ReactiveProxyWeb.Admin.UsersTab do
     Ash.Query.filter(query, ilike(email, ^search_pattern) or ilike(name, ^search_pattern))
   end
 
-  defp maybe_update_user_name(user, name) when is_binary(name) and name != "" do
-    Ash.update(user, %{name: name}, authorize?: false)
+  defp maybe_update_user_name(user, name, actor) when is_binary(name) and name != "" do
+    case Ash.update(user, %{name: name}, actor: actor) do
+      {:ok, user} ->
+        {:ok, user}
+
+      {:error, error} ->
+        Logger.error("Failed to update user name: #{inspect(error)}")
+        {:error, error}
+    end
   end
 
-  defp maybe_update_user_name(user, _name), do: {:ok, user}
+  defp maybe_update_user_name(user, _name, _actor), do: {:ok, user}
 
   defp handle_user_created_success(socket) do
     socket =
