@@ -13,6 +13,61 @@ defmodule ReactiveProxy.Accounts.Tenant do
 
   alias ReactiveProxy.Settings.Defaults
 
+  # Common fields accepted by both create and update actions
+  # Extracted to avoid duplication and ensure consistency
+  @tenant_settings_fields [
+    :name,
+    :disabled,
+    :mask_headers,
+    :mask_query_params,
+    :mask_body_patterns,
+    :allow_filter_on_masked_data,
+    :ignored_hosts,
+    :recording_mode,
+    :recorded_hosts,
+    :redaction_enabled,
+    :redact_headers,
+    :redact_query_params,
+    :redact_body_patterns,
+    :save_large_payload_to_file_domains,
+    :protocol_preference,
+    :client_protocol_preference,
+    :websocket_enabled,
+    :retry_policy,
+    :enable_response_decompression,
+    :ssl_verification_mode,
+    :ssl_skip_verification_hostnames,
+    :retention_http_exchanges_days,
+    :retention_websocket_sessions_days,
+    :retention_rule_executions_days,
+    :retention_passthrough_stats_days,
+    :retention_certificate_errors_days,
+    :retention_test_executions_days,
+    :max_http_exchanges_storage_mb,
+    :max_websocket_messages_storage_mb,
+    :cleanup_interval_hours,
+    # Rate limiting fields
+    :rate_limit_enabled,
+    :rate_limit_http_per_second,
+    :rate_limit_http_per_minute,
+    :rate_limit_http_per_hour,
+    :rate_limit_http_per_day,
+    :rate_limit_http_per_week,
+    :rate_limit_http_per_month,
+    :rate_limit_websocket_per_second,
+    :rate_limit_websocket_per_minute,
+    :rate_limit_websocket_per_hour,
+    :rate_limit_websocket_per_day,
+    :rate_limit_websocket_per_week,
+    :rate_limit_websocket_per_month,
+    :rate_limit_persist_second,
+    :rate_limit_persist_minute,
+    :rate_limit_persist_hour,
+    :rate_limit_persist_day,
+    :rate_limit_persist_week,
+    :rate_limit_persist_month
+  ]
+
   authentication do
     strategies do
       api_key :api_key do
@@ -45,59 +100,7 @@ defmodule ReactiveProxy.Accounts.Tenant do
 
     create :create do
       primary? true
-
-      accept [
-        :name,
-        :disabled,
-        :mask_headers,
-        :mask_query_params,
-        :mask_body_patterns,
-        :allow_filter_on_masked_data,
-        :ignored_hosts,
-        :recording_mode,
-        :recorded_hosts,
-        :redaction_enabled,
-        :redact_headers,
-        :redact_query_params,
-        :redact_body_patterns,
-        :save_large_payload_to_file_domains,
-        :protocol_preference,
-        :client_protocol_preference,
-        :websocket_enabled,
-        :retry_policy,
-        :enable_response_decompression,
-        :ssl_verification_mode,
-        :ssl_skip_verification_hostnames,
-        :retention_http_exchanges_days,
-        :retention_websocket_sessions_days,
-        :retention_rule_executions_days,
-        :retention_passthrough_stats_days,
-        :retention_certificate_errors_days,
-        :retention_test_executions_days,
-        :max_http_exchanges_storage_mb,
-        :max_websocket_messages_storage_mb,
-        :cleanup_interval_hours,
-        # Rate limiting fields
-        :rate_limit_enabled,
-        :rate_limit_http_per_second,
-        :rate_limit_http_per_minute,
-        :rate_limit_http_per_hour,
-        :rate_limit_http_per_day,
-        :rate_limit_http_per_week,
-        :rate_limit_http_per_month,
-        :rate_limit_websocket_per_second,
-        :rate_limit_websocket_per_minute,
-        :rate_limit_websocket_per_hour,
-        :rate_limit_websocket_per_day,
-        :rate_limit_websocket_per_week,
-        :rate_limit_websocket_per_month,
-        :rate_limit_persist_second,
-        :rate_limit_persist_minute,
-        :rate_limit_persist_hour,
-        :rate_limit_persist_day,
-        :rate_limit_persist_week,
-        :rate_limit_persist_month
-      ]
+      accept @tenant_settings_fields
 
       # Apply default settings from configuration for any fields not explicitly provided
       change fn changeset, _context ->
@@ -133,59 +136,7 @@ defmodule ReactiveProxy.Accounts.Tenant do
 
     update :update do
       primary? true
-
-      accept [
-        :name,
-        :disabled,
-        :mask_headers,
-        :mask_query_params,
-        :mask_body_patterns,
-        :allow_filter_on_masked_data,
-        :ignored_hosts,
-        :recording_mode,
-        :recorded_hosts,
-        :redaction_enabled,
-        :redact_headers,
-        :redact_query_params,
-        :redact_body_patterns,
-        :save_large_payload_to_file_domains,
-        :protocol_preference,
-        :client_protocol_preference,
-        :websocket_enabled,
-        :retry_policy,
-        :enable_response_decompression,
-        :ssl_verification_mode,
-        :ssl_skip_verification_hostnames,
-        :retention_http_exchanges_days,
-        :retention_websocket_sessions_days,
-        :retention_rule_executions_days,
-        :retention_passthrough_stats_days,
-        :retention_certificate_errors_days,
-        :retention_test_executions_days,
-        :max_http_exchanges_storage_mb,
-        :max_websocket_messages_storage_mb,
-        :cleanup_interval_hours,
-        # Rate limiting fields
-        :rate_limit_enabled,
-        :rate_limit_http_per_second,
-        :rate_limit_http_per_minute,
-        :rate_limit_http_per_hour,
-        :rate_limit_http_per_day,
-        :rate_limit_http_per_week,
-        :rate_limit_http_per_month,
-        :rate_limit_websocket_per_second,
-        :rate_limit_websocket_per_minute,
-        :rate_limit_websocket_per_hour,
-        :rate_limit_websocket_per_day,
-        :rate_limit_websocket_per_week,
-        :rate_limit_websocket_per_month,
-        :rate_limit_persist_second,
-        :rate_limit_persist_minute,
-        :rate_limit_persist_hour,
-        :rate_limit_persist_day,
-        :rate_limit_persist_week,
-        :rate_limit_persist_month
-      ]
+      accept @tenant_settings_fields
     end
 
     read :get_by_id do
@@ -583,6 +534,29 @@ defmodule ReactiveProxy.Accounts.Tenant do
     # For AshAuthentication API key strategy
     has_many :valid_api_keys, ReactiveProxy.Accounts.ApiKey do
       filter expr(valid)
+    end
+  end
+
+  aggregates do
+    count :member_count, :memberships do
+      filter expr(disabled == false)
+      description "Number of active members in this tenant"
+      public? true
+    end
+
+    count :http_exchange_count, :http_exchanges do
+      description "Total number of HTTP exchanges recorded for this tenant"
+      public? true
+    end
+
+    count :api_key_count, :valid_api_keys do
+      description "Number of valid API keys for this tenant"
+      public? true
+    end
+
+    count :certificate_error_count, :certificate_errors do
+      description "Number of certificate errors for this tenant"
+      public? true
     end
   end
 

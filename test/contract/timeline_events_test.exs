@@ -28,11 +28,14 @@ defmodule ReactiveProxy.Search.TimelineEventsContractTest do
       })
 
     {:ok, _membership} =
-      UserTenantMembership.create(%{
-        user_id: user.id,
-        tenant_id: tenant.id,
-        role: :tenant_admin
-      })
+      UserTenantMembership.create(
+        %{
+          user_id: user.id,
+          tenant_id: tenant.id,
+          role: :tenant_admin
+        },
+        authorize?: false
+      )
 
     conn = log_in_user(build_conn(), user)
 

@@ -14,6 +14,56 @@ defmodule ReactiveProxy.Testing.Test do
     authorizers: [Ash.Policy.Authorizer],
     extensions: [AshJsonApi.Resource]
 
+  # Common fields accepted by both create and update actions
+  # Extracted to avoid duplication and ensure consistency
+  @test_fields [
+    :name,
+    :description,
+    :type,
+    :enabled,
+    :priority,
+    :conditions,
+    :assertions,
+    :response_delay_ms,
+    :request_headers,
+    :query_params,
+    :request_text_body,
+    :request_binary_body,
+    :request_body_file_path,
+    :request_content_type,
+    :request_body_size,
+    :request_storage_type,
+    :request_is_truncated,
+    :status_code,
+    :response_headers,
+    :response_text_body,
+    :response_binary_body,
+    :response_body_file_path,
+    :response_content_type,
+    :response_body_size,
+    :response_storage_type,
+    :response_is_truncated,
+    :response_time_ms,
+    :client_ip,
+    :user_agent,
+    :created_from_request_id,
+    :last_staleness_check_at,
+    :update_available,
+    :last_updated_from_exchange_id,
+    :similarity_config,
+    :url_pattern_config,
+    :ignored_diff_patterns,
+    # Request test fields
+    :target_url,
+    :target_method,
+    :timeout_ms,
+    :cron_schedule,
+    :schedule_enabled,
+    :environment_id,
+    :last_executed_at,
+    :last_execution_status
+  ]
+
   postgres do
     table "tests"
     repo ReactiveProxy.Repo
@@ -49,108 +99,13 @@ defmodule ReactiveProxy.Testing.Test do
 
     create :create do
       primary? true
-
-      accept [
-        :tenant_id,
-        :name,
-        :description,
-        :type,
-        :enabled,
-        :priority,
-        :conditions,
-        :assertions,
-        :response_delay_ms,
-        :request_headers,
-        :query_params,
-        :request_text_body,
-        :request_binary_body,
-        :request_body_file_path,
-        :request_content_type,
-        :request_body_size,
-        :request_storage_type,
-        :request_is_truncated,
-        :status_code,
-        :response_headers,
-        :response_text_body,
-        :response_binary_body,
-        :response_body_file_path,
-        :response_content_type,
-        :response_body_size,
-        :response_storage_type,
-        :response_is_truncated,
-        :response_time_ms,
-        :client_ip,
-        :user_agent,
-        :created_from_request_id,
-        :last_staleness_check_at,
-        :update_available,
-        :last_updated_from_exchange_id,
-        :similarity_config,
-        :url_pattern_config,
-        :ignored_diff_patterns,
-        # Request test fields
-        :target_url,
-        :target_method,
-        :timeout_ms,
-        :cron_schedule,
-        :schedule_enabled,
-        :environment_id,
-        :last_executed_at,
-        :last_execution_status
-      ]
+      accept [:tenant_id | @test_fields]
     end
 
     update :update do
       primary? true
       require_atomic? false
-
-      accept [
-        :name,
-        :description,
-        :type,
-        :enabled,
-        :priority,
-        :conditions,
-        :assertions,
-        :response_delay_ms,
-        :request_headers,
-        :query_params,
-        :request_text_body,
-        :request_binary_body,
-        :request_body_file_path,
-        :request_content_type,
-        :request_body_size,
-        :request_storage_type,
-        :request_is_truncated,
-        :status_code,
-        :response_headers,
-        :response_text_body,
-        :response_binary_body,
-        :response_body_file_path,
-        :response_content_type,
-        :response_body_size,
-        :response_storage_type,
-        :response_is_truncated,
-        :response_time_ms,
-        :client_ip,
-        :user_agent,
-        :created_from_request_id,
-        :last_staleness_check_at,
-        :update_available,
-        :last_updated_from_exchange_id,
-        :similarity_config,
-        :url_pattern_config,
-        :ignored_diff_patterns,
-        # Request test fields
-        :target_url,
-        :target_method,
-        :timeout_ms,
-        :cron_schedule,
-        :schedule_enabled,
-        :environment_id,
-        :last_executed_at,
-        :last_execution_status
-      ]
+      accept @test_fields
     end
 
     read :list_by_priority do
@@ -391,11 +346,11 @@ defmodule ReactiveProxy.Testing.Test do
       authorize_if always()
     end
 
-    # For create actions, check actor's membership directly
+    # For create actions, we can't use expr() with relationships as the record doesn't exist yet
+    # Multitenancy ensures tests are created in the correct tenant
+    # Super admin bypass above handles admin users
     policy action_type(:create) do
-      authorize_if always()
-      # The tenant filtering is handled by multitenancy
-      # We just need to ensure the user can create in their current tenant
+      authorize_if actor_present()
     end
 
     # Tenant admins and mock admins can update/destroy tests in their tenant

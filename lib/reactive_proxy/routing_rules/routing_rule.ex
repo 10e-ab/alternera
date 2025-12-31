@@ -13,8 +13,6 @@ defmodule ReactiveProxy.RoutingRules.RoutingRule do
     extensions: [AshJsonApi.Resource],
     primary_read_warning?: false
 
-  alias ReactiveProxy.RoutingRules.{Condition, Transformation}
-
   postgres do
     table "routing_rules"
     repo ReactiveProxy.Repo
@@ -74,9 +72,14 @@ defmodule ReactiveProxy.RoutingRules.RoutingRule do
       # Clear routing rule cache after creation
       change {ReactiveProxy.RoutingRules.Changes.ClearCacheAfterChange, []}
 
-      # Validate conditions and transformations format
-      change {__MODULE__.ValidateConditions, []}
-      change {__MODULE__.ValidateTransformations, []}
+      # Validate conditions and transformations format (skip if prior validations failed)
+      change {ReactiveProxy.RoutingRules.Changes.ValidateConditions, []} do
+        only_when_valid? true
+      end
+
+      change {ReactiveProxy.RoutingRules.Changes.ValidateTransformations, []} do
+        only_when_valid? true
+      end
     end
 
     update :update_internal do
@@ -99,9 +102,14 @@ defmodule ReactiveProxy.RoutingRules.RoutingRule do
       # Clear routing rule cache after update
       change {ReactiveProxy.RoutingRules.Changes.ClearCacheAfterChange, []}
 
-      # Validate conditions and transformations format
-      change {__MODULE__.ValidateConditions, []}
-      change {__MODULE__.ValidateTransformations, []}
+      # Validate conditions and transformations format (skip if prior validations failed)
+      change {ReactiveProxy.RoutingRules.Changes.ValidateConditions, []} do
+        only_when_valid? true
+      end
+
+      change {ReactiveProxy.RoutingRules.Changes.ValidateTransformations, []} do
+        only_when_valid? true
+      end
     end
 
     destroy :destroy_internal do
@@ -193,10 +201,11 @@ defmodule ReactiveProxy.RoutingRules.RoutingRule do
       authorize_if relates_to_actor_via([:tenant, :memberships, :user])
     end
 
-    # For create, we can't check the relationship yet, but we can check if the tenant_id matches
+    # For create actions, we can't use expr() to check attributes as the record doesn't exist yet
+    # The create action already has a change that sets tenant_id from actor's current_tenant_id
+    # so we just need to ensure an actor is present
     policy action_type(:create) do
       authorize_if actor_present()
-      authorize_if expr(tenant_id == ^actor(:current_tenant_id))
     end
 
     # For update and destroy, check the relationship
@@ -206,7 +215,8 @@ defmodule ReactiveProxy.RoutingRules.RoutingRule do
   end
 
   validations do
-    validate present([:name, :host_pattern])
+    # Note: present validation for :name and :host_pattern is not needed
+    # since both attributes have allow_nil? false which already enforces presence
     validate string_length(:name, min: 1, max: 255)
     validate string_length(:description, max: 1000)
     validate string_length(:host_pattern, min: 1, max: 255)
@@ -300,86 +310,5 @@ defmodule ReactiveProxy.RoutingRules.RoutingRule do
 
   identities do
     identity :unique_name_per_tenant, [:tenant_id, :name]
-  end
-
-  # Custom changes for validation
-  defmodule ValidateConditions do
-    @moduledoc false
-    use Ash.Resource.Change
-
-    def change(changeset, _opts, _context) do
-      conditions = Ash.Changeset.get_attribute(changeset, :conditions) || []
-
-      case validate_conditions_format(conditions) do
-        :ok ->
-          changeset
-
-        {:error, message} ->
-          Ash.Changeset.add_error(changeset, field: :conditions, message: message)
-      end
-    end
-
-    defp validate_conditions_format(conditions) when is_list(conditions) do
-      Enum.reduce_while(conditions, :ok, fn condition, _acc ->
-        case Condition.changeset(%Condition{}, condition) do
-          %{valid?: true} ->
-            {:cont, :ok}
-
-          changeset ->
-            {:halt, {:error, "Invalid condition: #{format_changeset_errors(changeset)}"}}
-        end
-      end)
-    end
-
-    defp validate_conditions_format(_), do: {:error, "conditions must be a list"}
-
-    defp format_changeset_errors(changeset) do
-      Enum.map_join(changeset.errors, ", ", fn {field, {message, _}} -> "#{field} #{message}" end)
-    end
-  end
-
-  defmodule ValidateTransformations do
-    @moduledoc false
-    use Ash.Resource.Change
-
-    def change(changeset, _opts, _context) do
-      request_transformations =
-        Ash.Changeset.get_attribute(changeset, :request_transformations) || []
-
-      response_transformations =
-        Ash.Changeset.get_attribute(changeset, :response_transformations) || []
-
-      with :ok <- validate_transformations_format(request_transformations, "request"),
-           :ok <- validate_transformations_format(response_transformations, "response") do
-        changeset
-      else
-        {:error, message} ->
-          if String.contains?(message, "request") do
-            Ash.Changeset.add_error(changeset, field: :request_transformations, message: message)
-          else
-            Ash.Changeset.add_error(changeset, field: :response_transformations, message: message)
-          end
-      end
-    end
-
-    defp validate_transformations_format(transformations, type) when is_list(transformations) do
-      Enum.reduce_while(transformations, :ok, fn transformation, _acc ->
-        case Transformation.changeset(%Transformation{}, transformation) do
-          %{valid?: true} ->
-            {:cont, :ok}
-
-          changeset ->
-            {:halt,
-             {:error, "Invalid #{type} transformation: #{format_changeset_errors(changeset)}"}}
-        end
-      end)
-    end
-
-    defp validate_transformations_format(_, type),
-      do: {:error, "#{type}_transformations must be a list"}
-
-    defp format_changeset_errors(changeset) do
-      Enum.map_join(changeset.errors, ", ", fn {field, {message, _}} -> "#{field} #{message}" end)
-    end
   end
 end
