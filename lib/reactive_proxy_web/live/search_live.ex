@@ -1989,11 +1989,12 @@ defmodule ReactiveProxyWeb.SearchLive do
     |> Ash.Query.limit(per_page)
     |> Ash.Query.offset(offset)
     |> Ash.Query.load([
-      :proxy_user,
       :test_executed,
       :executed_test_id,
       :test_execution_id,
-      :test_assertion_failed
+      :test_assertion_failed,
+      proxy_user:
+        Ash.Query.select(ReactiveProxy.Accounts.ProxyUser, [:id, :username, :display_name])
     ])
   end
 

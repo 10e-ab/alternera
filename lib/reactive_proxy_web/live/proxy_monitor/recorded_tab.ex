@@ -33,6 +33,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
      socket
      |> assign(:initialized, false)
      |> assign(:filters, default_filters())
+     |> assign(:filters_lowercase, %{})
      |> assign(:filter_form, to_form(default_filters()))
      |> assign(:filter_errors, %{})
      |> assign(:active_filter_count, 0)
@@ -839,7 +840,12 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
       socket
     else
       # Check if exchange passes filters
-      passes_filters = exchange_passes_filters?(exchange, socket.assigns.filters)
+      passes_filters =
+        exchange_passes_filters?(
+          exchange,
+          socket.assigns.filters,
+          socket.assigns.filters_lowercase
+        )
 
       if socket.assigns.recorded_page == 1 and passes_filters do
         # Convert to minimal map and insert directly
@@ -862,7 +868,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
   defp process_new_exchange(socket, temp_request_id, exchange) do
     # Check if exchange passes filters BEFORE stripping fields
     # This allows filtering on body/headers which aren't kept in the minimal map
-    passes_filters = exchange_passes_filters?(exchange, socket.assigns.filters)
+    passes_filters =
+      exchange_passes_filters?(exchange, socket.assigns.filters, socket.assigns.filters_lowercase)
 
     # Convert Ash struct to minimal map to reduce memory usage
     # Don't include proxy_user_name - it's only needed for expanded rows
@@ -933,7 +940,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
       # Only stream updates when on page 1 - otherwise just count new messages
       if socket.assigns.recorded_page == 1 do
         # Check if exchange passes current filters before inserting
-        if exchange_passes_filters?(exchange, socket.assigns.filters) do
+        if exchange_passes_filters?(
+             exchange,
+             socket.assigns.filters,
+             socket.assigns.filters_lowercase
+           ) do
           # New pending request - insert at top
           stream_insert(socket, :http_exchanges, exchange, at: 0, limit: @page_size)
         else
@@ -946,18 +957,19 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
     end
   end
 
-  defp exchange_passes_filters?(exchange, filters) do
+  defp exchange_passes_filters?(exchange, filters, filters_lc) do
     # Use short-circuit evaluation for efficiency - stop at first non-match
+    # Uses precomputed lowercase filter values (filters_lc) for text matching
     exchange_method_matches?(exchange, filters["methods"]) and
-      exchange_url_matches?(exchange, filters["url"]) and
+      exchange_url_matches?(exchange, filters_lc.url) and
       exchange_status_matches?(exchange, filters["status"]) and
-      exchange_protocol_matches?(exchange, filters["protocol"]) and
-      exchange_client_protocol_matches?(exchange, filters["client_protocol"]) and
+      exchange_protocol_matches?(exchange, filters_lc.protocol) and
+      exchange_client_protocol_matches?(exchange, filters_lc.client_protocol) and
       exchange_response_time_matches?(exchange, filters) and
-      exchange_body_matches?(exchange, filters["body"]) and
-      exchange_headers_matches?(exchange, filters["headers"]) and
-      exchange_query_params_matches?(exchange, filters["query_params"]) and
-      exchange_all_matches?(exchange, filters["all"])
+      exchange_body_matches?(exchange, filters_lc.body) and
+      exchange_headers_matches?(exchange, filters_lc.headers) and
+      exchange_query_params_matches?(exchange, filters_lc.query_params) and
+      exchange_all_matches?(exchange, filters_lc.all)
   end
 
   defp exchange_method_matches?(_exchange, methods) when methods in [nil, [], ""], do: true
@@ -968,11 +980,12 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
 
   defp exchange_method_matches?(_exchange, _methods), do: true
 
-  defp exchange_url_matches?(_exchange, url) when url in [nil, ""], do: true
+  # url_filter_lc is already lowercased (or nil if empty)
+  defp exchange_url_matches?(_exchange, nil), do: true
 
-  defp exchange_url_matches?(exchange, url_filter) do
+  defp exchange_url_matches?(exchange, url_filter_lc) do
     exchange_url = exchange.url || ""
-    String.contains?(String.downcase(exchange_url), String.downcase(url_filter))
+    String.contains?(String.downcase(exchange_url), url_filter_lc)
   end
 
   defp exchange_status_matches?(_exchange, status) when status in [nil, ""], do: true
@@ -994,18 +1007,20 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
     end)
   end
 
-  defp exchange_protocol_matches?(_exchange, protocol) when protocol in [nil, ""], do: true
+  # protocol_filter_lc is already lowercased (or nil if empty)
+  defp exchange_protocol_matches?(_exchange, nil), do: true
 
-  defp exchange_protocol_matches?(exchange, protocol_filter) do
+  defp exchange_protocol_matches?(exchange, protocol_filter_lc) do
     exchange_protocol = Map.get(exchange, :protocol) || ""
-    String.downcase(exchange_protocol) == String.downcase(protocol_filter)
+    String.downcase(exchange_protocol) == protocol_filter_lc
   end
 
-  defp exchange_client_protocol_matches?(_exchange, protocol) when protocol in [nil, ""], do: true
+  # protocol_filter_lc is already lowercased (or nil if empty)
+  defp exchange_client_protocol_matches?(_exchange, nil), do: true
 
-  defp exchange_client_protocol_matches?(exchange, protocol_filter) do
+  defp exchange_client_protocol_matches?(exchange, protocol_filter_lc) do
     exchange_protocol = Map.get(exchange, :client_protocol) || ""
-    String.downcase(exchange_protocol) == String.downcase(protocol_filter)
+    String.downcase(exchange_protocol) == protocol_filter_lc
   end
 
   defp exchange_response_time_matches?(exchange, filters) do
@@ -1022,9 +1037,10 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
     end
   end
 
-  defp exchange_body_matches?(_exchange, body) when body in [nil, ""], do: true
+  # body_filter_lc is already lowercased (or nil if empty)
+  defp exchange_body_matches?(_exchange, nil), do: true
 
-  defp exchange_body_matches?(exchange, body_filter) do
+  defp exchange_body_matches?(exchange, body_filter_lc) do
     # Use full body if available (from DB), otherwise fall back to preview (from broadcast).
     # Preview is first 1KB - sufficient for most filter use cases.
     request_body =
@@ -1036,43 +1052,41 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
     if is_nil(request_body) and is_nil(response_body) do
       true
     else
-      filter_lower = String.downcase(body_filter)
-
       request_match =
-        request_body && String.contains?(String.downcase(request_body), filter_lower)
+        request_body && String.contains?(String.downcase(request_body), body_filter_lc)
 
       response_match =
-        response_body && String.contains?(String.downcase(response_body), filter_lower)
+        response_body && String.contains?(String.downcase(response_body), body_filter_lc)
 
       request_match or response_match
     end
   end
 
-  defp exchange_headers_matches?(_exchange, headers) when headers in [nil, ""], do: true
+  # headers_filter_lc is already lowercased (or nil if empty)
+  defp exchange_headers_matches?(_exchange, nil), do: true
 
-  defp exchange_headers_matches?(exchange, headers_filter) do
+  defp exchange_headers_matches?(exchange, headers_filter_lc) do
     request_headers = map_to_search_string(Map.get(exchange, :request_headers))
     response_headers = map_to_search_string(Map.get(exchange, :response_headers))
-    filter_lower = String.downcase(headers_filter)
 
-    String.contains?(String.downcase(request_headers), filter_lower) or
-      String.contains?(String.downcase(response_headers), filter_lower)
+    String.contains?(String.downcase(request_headers), headers_filter_lc) or
+      String.contains?(String.downcase(response_headers), headers_filter_lc)
   end
 
-  defp exchange_query_params_matches?(_exchange, params) when params in [nil, ""], do: true
+  # params_filter_lc is already lowercased (or nil if empty)
+  defp exchange_query_params_matches?(_exchange, nil), do: true
 
-  defp exchange_query_params_matches?(exchange, params_filter) do
+  defp exchange_query_params_matches?(exchange, params_filter_lc) do
     query_params = map_to_search_string(Map.get(exchange, :query_params))
-    String.contains?(String.downcase(query_params), String.downcase(params_filter))
+    String.contains?(String.downcase(query_params), params_filter_lc)
   end
 
-  defp exchange_all_matches?(_exchange, all) when all in [nil, ""], do: true
+  # all_filter_lc is already lowercased (or nil if empty)
+  defp exchange_all_matches?(_exchange, nil), do: true
 
-  defp exchange_all_matches?(exchange, all_filter) do
-    filter_lower = String.downcase(all_filter)
-
-    exchange_all_matches_non_body?(exchange, filter_lower) or
-      exchange_all_matches_body?(exchange, filter_lower)
+  defp exchange_all_matches?(exchange, all_filter_lc) do
+    exchange_all_matches_non_body?(exchange, all_filter_lc) or
+      exchange_all_matches_body?(exchange, all_filter_lc)
   end
 
   defp exchange_all_matches_non_body?(exchange, filter_lower) do
@@ -1127,10 +1141,13 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
   defp apply_filters_immediately(socket, filters) do
     # Calculate active filter count
     active_count = count_active_filters(filters)
+    # Precompute lowercase filter values for efficient real-time matching
+    filters_lowercase = precompute_lowercase_filters(filters)
 
     socket =
       socket
       |> assign(:filters, filters)
+      |> assign(:filters_lowercase, filters_lowercase)
       |> assign(:filter_form, to_form(filters))
       |> assign(:active_filter_count, active_count)
       |> assign(:recorded_page, 1)
@@ -1142,6 +1159,24 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
 
     socket
   end
+
+  # Precompute lowercase versions of text filter values to avoid repeated String.downcase calls
+  # during real-time exchange matching. Original filter values remain unchanged for display.
+  defp precompute_lowercase_filters(filters) do
+    %{
+      url: downcase_if_present(filters["url"]),
+      body: downcase_if_present(filters["body"]),
+      headers: downcase_if_present(filters["headers"]),
+      query_params: downcase_if_present(filters["query_params"]),
+      all: downcase_if_present(filters["all"]),
+      protocol: downcase_if_present(filters["protocol"]),
+      client_protocol: downcase_if_present(filters["client_protocol"])
+    }
+  end
+
+  defp downcase_if_present(nil), do: nil
+  defp downcase_if_present(""), do: nil
+  defp downcase_if_present(value) when is_binary(value), do: String.downcase(value)
 
   defp count_active_filters(filters) do
     filters

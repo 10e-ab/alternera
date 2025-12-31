@@ -117,7 +117,7 @@ defmodule ReactiveProxy.Accounts.UserTenantMembership do
   calculations do
     calculate :user_email, :string do
       calculation fn records, _opts ->
-        user_ids = Enum.map(records, & &1.user_id) |> Enum.uniq()
+        user_ids = MapSet.new(records, & &1.user_id) |> MapSet.to_list()
 
         case User.read(filter: [id: user_ids], authorize?: false) do
           {:ok, users} ->
@@ -135,7 +135,7 @@ defmodule ReactiveProxy.Accounts.UserTenantMembership do
 
     calculate :tenant_name, :string do
       calculation fn records, _opts ->
-        tenant_ids = Enum.map(records, & &1.tenant_id) |> Enum.uniq()
+        tenant_ids = MapSet.new(records, & &1.tenant_id) |> MapSet.to_list()
 
         case Tenant.read(filter: [id: tenant_ids], authorize?: false) do
           {:ok, tenants} ->

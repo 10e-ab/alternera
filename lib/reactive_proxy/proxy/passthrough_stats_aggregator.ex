@@ -50,8 +50,10 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsAggregator do
   defp perform_aggregation do
     now = DateTime.utc_now()
 
-    # Get all tenants
-    case Ash.read(Tenant, authorize?: false) do
+    # Get all tenants - only need id for aggregation
+    query = Tenant |> Ash.Query.select([:id])
+
+    case Ash.read(query, authorize?: false) do
       {:ok, tenants} ->
         Enum.each(tenants, fn tenant ->
           aggregate_hourly_data(tenant.id, now)
@@ -77,6 +79,7 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsAggregator do
       |> filter(aggregation_level == :minute)
       |> filter(period_start >= ^start_time)
       |> filter(period_start < ^end_time)
+      |> Ash.Query.select(passthrough_stats_fields())
 
     case Ash.read(query, tenant: tenant_id, authorize?: false) do
       {:ok, minute_stats} ->
@@ -119,6 +122,7 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsAggregator do
       |> filter(aggregation_level == :hour)
       |> filter(period_start >= ^start_time)
       |> filter(period_start < ^end_time)
+      |> Ash.Query.select(passthrough_stats_fields())
 
     case Ash.read(query, tenant: tenant_id, authorize?: false) do
       {:ok, hourly_stats} ->
@@ -183,6 +187,7 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsAggregator do
       |> filter(stats_type == ^stats_type)
       |> filter(host == ^host)
       |> filter(aggregation_level == :hour)
+      |> Ash.Query.select([:id])
 
     case Ash.read_one(query, tenant: tenant_id, authorize?: false) do
       {:ok, nil} ->
@@ -235,6 +240,7 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsAggregator do
       |> filter(stats_type == ^stats_type)
       |> filter(host == ^host)
       |> filter(aggregation_level == :day)
+      |> Ash.Query.select([:id])
 
     case Ash.read_one(query, tenant: tenant_id, authorize?: false) do
       {:ok, nil} ->
@@ -376,5 +382,26 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsAggregator do
     perform_aggregation()
     cleanup_old_data()
     {:noreply, state}
+  end
+
+  # Fields needed for aggregation calculations
+  defp passthrough_stats_fields do
+    [
+      :id,
+      :period_start,
+      :stats_type,
+      :host,
+      :connection_count,
+      :request_count,
+      :bytes_sent,
+      :bytes_received,
+      :total_response_time_ms,
+      :min_response_time_ms,
+      :max_response_time_ms,
+      :status_codes,
+      :fallback_reasons,
+      :last_request_at,
+      :last_request_host
+    ]
   end
 end
