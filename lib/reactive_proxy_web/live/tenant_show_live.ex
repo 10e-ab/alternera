@@ -104,15 +104,10 @@ defmodule ReactiveProxyWeb.TenantShowLive do
       |> assign_base_tenant_state(tenant, current_user, is_super_admin, current_uri, active_tab)
       |> assign_modal_states()
       |> assign_cert_form_states(show_extract_form, extract_form_data)
-      |> load_tenant_stats(tenant)
-      |> load_tenant_users(tenant)
-      |> load_proxy_users(tenant)
-      |> load_api_keys(tenant)
-      |> load_certificates(tenant)
-      |> load_storage_stats(tenant)
-      |> load_ca_certificates(tenant)
-      |> load_environments_and_variables(tenant)
-      |> maybe_load_data_stats(active_tab)
+      # Initialize empty data assigns (will be populated by async load)
+      |> assign_initial_data_states()
+      # Load data asynchronously to improve mount performance
+      |> load_tenant_data_async(tenant, active_tab)
 
     {:ok, socket}
   end
@@ -229,6 +224,188 @@ defmodule ReactiveProxyWeb.TenantShowLive do
     |> assign(:show_extracted_cert_review, false)
   end
 
+  # Initialize data assigns with empty/loading states for async loading
+  defp assign_initial_data_states(socket) do
+    socket
+    |> assign(:members, [])
+    |> assign(:proxy_users, [])
+    |> assign(:api_keys, [])
+    |> assign(:stats, %{member_count: 0, proxy_user_count: 0, exchange_count: 0, mock_count: 0})
+    |> assign(:environments, [])
+    |> assign(:global_variables, [])
+    |> assign(:env_variables, [])
+    |> assign(:selected_env_id, nil)
+    |> assign(:tenant_data_loading, true)
+  end
+
+  # Load tenant data asynchronously to improve mount performance
+  defp load_tenant_data_async(socket, tenant, active_tab) do
+    # Only trigger async load when connected (not during static render)
+    if connected?(socket) do
+      send(self(), {:load_tenant_data, tenant, active_tab})
+    end
+
+    socket
+    |> maybe_load_data_stats(active_tab)
+  end
+
+  # Fetch functions that return data without socket (for async loading)
+  defp fetch_tenant_users(tenant) do
+    query =
+      UserTenantMembership
+      |> Ash.Query.filter(tenant_id == ^tenant.id)
+      |> Ash.Query.select([:id, :tenant_id, :user_id, :role, :disabled, :inserted_at])
+      |> Ash.Query.load(user: Ash.Query.select(ReactiveProxy.Accounts.User, [:id, :email, :name]))
+
+    case Ash.read(query, actor: :system, authorize?: false) do
+      {:ok, results} ->
+        Enum.map(results, fn member -> Map.put_new(member, :disabled, false) end)
+
+      {:error, error} ->
+        Logger.error("Failed to load tenant users: #{inspect(error)}")
+        []
+    end
+  end
+
+  defp fetch_proxy_users(tenant) do
+    query =
+      ProxyUser
+      |> Ash.Query.filter(tenant_id == ^tenant.id)
+      |> Ash.Query.select([
+        :id,
+        :tenant_id,
+        :username,
+        :display_name,
+        :active,
+        :auth_mode,
+        :inserted_at
+      ])
+      |> Ash.Query.load([:total_requests, :last_used_at, :ip_addresses])
+
+    case Ash.read(query, actor: :system, authorize?: false, tenant: tenant.id) do
+      {:ok, results} ->
+        results
+
+      {:error, error} ->
+        Logger.error("Failed to load proxy users: #{inspect(error)}")
+        []
+    end
+  end
+
+  defp fetch_api_keys(tenant) do
+    query =
+      ApiKey
+      |> Ash.Query.filter(tenant_id == ^tenant.id)
+      |> Ash.Query.select([
+        :id,
+        :tenant_id,
+        :user_id,
+        :name,
+        :disabled,
+        :expires_at,
+        :permissions,
+        :inserted_at
+      ])
+      |> Ash.Query.load(user: Ash.Query.select(ReactiveProxy.Accounts.User, [:id, :email, :name]))
+      |> Ash.Query.sort(inserted_at: :desc)
+
+    case Ash.read(query, actor: :system, authorize?: false, tenant: tenant.id) do
+      {:ok, results} ->
+        results
+
+      {:error, error} ->
+        Logger.error("Failed to load API keys: #{inspect(error)}")
+        []
+    end
+  end
+
+  defp fetch_certificates(tenant) do
+    query =
+      TenantCertificate
+      |> Ash.Query.for_read(:read)
+      |> Ash.Query.sort(inserted_at: :desc)
+
+    case Ash.read(query, authorize?: false, tenant: tenant.id) do
+      {:ok, certs} ->
+        certs
+
+      {:error, error} ->
+        Logger.error("Failed to load certificates: #{inspect(error)}")
+        []
+    end
+  end
+
+  defp fetch_ca_certificates(tenant) do
+    query =
+      UpstreamCaCertificate
+      |> Ash.Query.filter(tenant_id == ^tenant.id)
+      |> Ash.Query.sort(inserted_at: :desc)
+
+    case Ash.read(query, domain: ReactiveProxy.SSL, authorize?: false, tenant: tenant.id) do
+      {:ok, certs} ->
+        certs
+
+      {:error, error} ->
+        Logger.error("Failed to load CA certificates: #{inspect(error)}")
+        []
+    end
+  end
+
+  defp fetch_storage_stats(tenant) do
+    {:ok, stats} = ReactiveProxy.BodyStorage.get_tenant_storage_stats(tenant.id)
+    stats
+  end
+
+  defp fetch_environments_and_variables(tenant_id) do
+    environments = load_environments(tenant_id)
+    global_variables = load_global_variables(tenant_id)
+
+    selected_env_id =
+      case environments do
+        [first | _] -> first.id
+        _ -> nil
+      end
+
+    env_variables =
+      if selected_env_id,
+        do: load_env_variables(tenant_id, selected_env_id),
+        else: []
+
+    %{
+      environments: environments,
+      global_variables: global_variables,
+      env_variables: env_variables,
+      selected_env_id: selected_env_id
+    }
+  end
+
+  defp fetch_tenant_stats(tenant) do
+    exchange_count =
+      try do
+        HttpExchange
+        |> Ash.Query.new()
+        |> Ash.count!(authorize?: false, tenant: tenant.id)
+      rescue
+        _ -> 0
+      end
+
+    mock_count =
+      try do
+        Test
+        |> Ash.Query.new()
+        |> Ash.count!(authorize?: false, tenant: tenant.id)
+      rescue
+        _ -> 0
+      end
+
+    %{
+      member_count: 0,
+      proxy_user_count: 0,
+      exchange_count: exchange_count,
+      mock_count: mock_count
+    }
+  end
+
   @impl true
   def handle_params(params, uri, socket) do
     active_tab = params["tenants_tab"] || socket.assigns.active_tab || "settings"
@@ -272,8 +449,56 @@ defmodule ReactiveProxyWeb.TenantShowLive do
 
   defp maybe_load_data_stats(socket, _active_tab), do: socket
 
-  # Component notification handlers
+  # Async data loading handler - loads tenant data in parallel after mount
   @impl true
+  def handle_info({:load_tenant_data, tenant, _active_tab}, socket) do
+    # Spawn parallel tasks for all data fetches
+    tenant_id = tenant.id
+
+    tasks = %{
+      members: Task.async(fn -> fetch_tenant_users(tenant) end),
+      proxy_users: Task.async(fn -> fetch_proxy_users(tenant) end),
+      api_keys: Task.async(fn -> fetch_api_keys(tenant) end),
+      certificates: Task.async(fn -> fetch_certificates(tenant) end),
+      ca_certificates: Task.async(fn -> fetch_ca_certificates(tenant) end),
+      storage_stats: Task.async(fn -> fetch_storage_stats(tenant) end),
+      env_data: Task.async(fn -> fetch_environments_and_variables(tenant_id) end),
+      stats_base: Task.async(fn -> fetch_tenant_stats(tenant) end)
+    }
+
+    # Await all tasks with timeout
+    results =
+      Map.new(tasks, fn {key, task} ->
+        {key, Task.await(task, 10_000)}
+      end)
+
+    # Update stats with loaded counts
+    stats = %{
+      results.stats_base
+      | member_count: length(results.members),
+        proxy_user_count: length(results.proxy_users)
+    }
+
+    socket =
+      socket
+      |> assign(:members, results.members)
+      |> assign(:proxy_users, results.proxy_users)
+      |> assign(:api_keys, results.api_keys)
+      |> assign(:certificates, results.certificates)
+      |> assign(:has_certificates, results.certificates != [])
+      |> assign(:ca_certificates, results.ca_certificates)
+      |> assign(:storage_stats, results.storage_stats)
+      |> assign(:environments, results.env_data.environments)
+      |> assign(:global_variables, results.env_data.global_variables)
+      |> assign(:env_variables, results.env_data.env_variables)
+      |> assign(:selected_env_id, results.env_data.selected_env_id)
+      |> assign(:stats, stats)
+      |> assign(:tenant_data_loading, false)
+
+    {:noreply, socket}
+  end
+
+  # Component notification handlers
   def handle_info({:users_tab_notify, msg}, socket) do
     handle_component_notification(socket, msg)
   end
@@ -530,60 +755,6 @@ defmodule ReactiveProxyWeb.TenantShowLive do
     end
   end
 
-  defp load_tenant_stats(socket, tenant) do
-    # Count HTTP exchanges for this tenant
-    exchange_count =
-      try do
-        HttpExchange
-        |> Ash.Query.new()
-        |> Ash.count!(authorize?: false, tenant: tenant.id)
-      rescue
-        _ -> 0
-      end
-
-    # Count tests (mocks/asserts) for this tenant
-    mock_count =
-      try do
-        Test
-        |> Ash.Query.new()
-        |> Ash.count!(authorize?: false, tenant: tenant.id)
-      rescue
-        _ -> 0
-      end
-
-    stats = %{
-      member_count: length(socket.assigns[:members] || []),
-      proxy_user_count: length(socket.assigns[:proxy_users] || []),
-      exchange_count: exchange_count,
-      mock_count: mock_count
-    }
-
-    assign(socket, :stats, stats)
-  end
-
-  defp load_tenant_users(socket, tenant) do
-    # Load tenant members with select() to minimize fields loaded
-    query =
-      UserTenantMembership
-      |> Ash.Query.filter(tenant_id == ^tenant.id)
-      |> Ash.Query.select([:id, :tenant_id, :user_id, :role, :disabled, :inserted_at])
-      |> Ash.Query.load(user: Ash.Query.select(ReactiveProxy.Accounts.User, [:id, :email, :name]))
-
-    members =
-      case Ash.read(query, actor: :system, authorize?: false) do
-        {:ok, results} ->
-          # Ensure disabled field has a value
-          Enum.map(results, fn member ->
-            Map.put_new(member, :disabled, false)
-          end)
-
-        _ ->
-          []
-      end
-
-    assign(socket, :members, members)
-  end
-
   defp load_proxy_users(socket, tenant) do
     # Select only fields needed for display, calculations are loaded separately
     query =
@@ -607,11 +778,6 @@ defmodule ReactiveProxyWeb.TenantShowLive do
       end
 
     assign(socket, :proxy_users, proxy_users)
-  end
-
-  defp load_storage_stats(socket, tenant) do
-    {:ok, stats} = ReactiveProxy.BodyStorage.get_tenant_storage_stats(tenant.id)
-    assign(socket, :storage_stats, stats)
   end
 
   defp load_api_keys(socket, tenant) do
@@ -646,46 +812,6 @@ defmodule ReactiveProxyWeb.TenantShowLive do
       end
 
     assign(socket, :api_keys, api_keys)
-  end
-
-  # Certificate helper functions
-  defp load_certificates(socket, tenant) do
-    query =
-      TenantCertificate
-      |> Ash.Query.for_read(:read)
-      |> Ash.Query.sort(inserted_at: :desc)
-
-    certificates =
-      case Ash.read(query, authorize?: false, tenant: tenant.id) do
-        {:ok, certs} -> certs
-        _ -> []
-      end
-
-    socket
-    |> assign(:certificates, certificates)
-    |> assign(:has_certificates, certificates != [])
-  end
-
-  defp load_ca_certificates(socket, tenant) do
-    query =
-      UpstreamCaCertificate
-      |> Ash.Query.filter(tenant_id == ^tenant.id)
-      |> Ash.Query.sort(inserted_at: :desc)
-
-    ca_certificates =
-      case Ash.read(query, domain: ReactiveProxy.SSL, authorize?: false, tenant: tenant.id) do
-        {:ok, certs} ->
-          certs
-
-        {:error, error} ->
-          Logger.error(
-            "Failed to load CA certificates for tenant #{tenant.id}: #{inspect(error)}"
-          )
-
-          []
-      end
-
-    assign(socket, :ca_certificates, ca_certificates)
   end
 
   defp build_tenant_uri(tenant_id, params) do
@@ -841,30 +967,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
 
   defp get_query_string(_), do: ""
 
-  # Environment and Variable loading
-  defp load_environments_and_variables(socket, tenant) do
-    environments = load_environments(tenant.id)
-    global_variables = load_global_variables(tenant.id)
-
-    # Select first environment if any exist
-    selected_env_id =
-      case environments do
-        [first | _] -> first.id
-        _ -> nil
-      end
-
-    env_variables =
-      if selected_env_id,
-        do: load_env_variables(tenant.id, selected_env_id),
-        else: []
-
-    socket
-    |> assign(:environments, environments)
-    |> assign(:global_variables, global_variables)
-    |> assign(:env_variables, env_variables)
-    |> assign(:selected_env_id, selected_env_id)
-  end
-
+  # Environment and Variable loading helpers (used by async fetch)
   defp load_environments(tenant_id) do
     case Environment.by_tenant(tenant_id, tenant: tenant_id, authorize?: false) do
       {:ok, environments} ->

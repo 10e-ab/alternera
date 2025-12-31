@@ -132,6 +132,8 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       |> assign(:dropped_messages, 0)
       # Per-stream ignore flags for drops that accumulated while hidden/inactive
       |> assign(:ignore_dropped_for_streams, MapSet.new())
+      # Consolidated drop notification state per stream type (replaces dynamic assigns)
+      |> assign(:drop_notification_state, %{})
       |> assign(:buffer_queue_len, 0)
       |> assign(:message_queue_len, 0)
       |> assign(:memory_usage, "0 KB")
@@ -307,30 +309,33 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
           "[ProxyMonitor] StreamBuffer dropped #{batch.dropped} messages for #{stream_type}"
         )
 
-        # Get last notification time for this stream type
-        last_notified_key = :"last_drop_notification_#{stream_type}"
-        last_notified = Map.get(socket.assigns, last_notified_key, 0)
+        # Get drop notification state for this stream type from consolidated map
+        drop_state = socket.assigns.drop_notification_state
+        stream_state = Map.get(drop_state, stream_type, %{dropped: 0, last_notified: 0})
+        last_notified = stream_state.last_notified
         now = System.system_time(:second)
 
         # Update UI counter immediately
         socket = update(socket, :dropped_messages, &(&1 + batch.dropped))
 
         # Accumulate dropped count for notification
-        dropped_total_key = :"dropped_total_#{stream_type}"
-        current_dropped = Map.get(socket.assigns, dropped_total_key, 0)
-        new_dropped_total = current_dropped + batch.dropped
+        new_dropped_total = stream_state.dropped + batch.dropped
 
         # Show notification at most every 600 seconds (10 minutes)
         if now - last_notified >= 600 do
+          new_stream_state = %{dropped: 0, last_notified: now}
+          new_drop_state = Map.put(drop_state, stream_type, new_stream_state)
+
           socket
-          |> assign(last_notified_key, now)
-          |> assign(dropped_total_key, 0)
+          |> assign(:drop_notification_state, new_drop_state)
           |> notify_error(
             "StreamBuffer dropped #{new_dropped_total} #{stream_type} messages in last minute (high load)"
           )
         else
           # Just accumulate, don't notify yet
-          assign(socket, dropped_total_key, new_dropped_total)
+          new_stream_state = %{stream_state | dropped: new_dropped_total}
+          new_drop_state = Map.put(drop_state, stream_type, new_stream_state)
+          assign(socket, :drop_notification_state, new_drop_state)
         end
       else
         socket
@@ -908,19 +913,21 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
     if tenant_id do
       tenant_streams = SubscriptionHelpers.all_tenant_streams(tenant_id)
+      now = System.system_time(:second)
+
+      # Build fresh drop notification state for all streams
+      new_drop_state =
+        Enum.reduce(tenant_streams, %{}, fn stream_type, acc ->
+          Map.put(acc, stream_type, %{dropped: 0, last_notified: now})
+        end)
 
       socket
       # Reset the main UI counter - drops while hidden are expected, not "high load"
       |> assign(:dropped_messages, 0)
       # Ignore the next batch's dropped count for ALL streams (accumulated while hidden)
       |> assign(:ignore_dropped_for_streams, MapSet.new(tenant_streams))
-      |> then(fn s ->
-        Enum.reduce(tenant_streams, s, fn stream_type, acc ->
-          acc
-          |> assign(:"dropped_total_#{stream_type}", 0)
-          |> assign(:"last_drop_notification_#{stream_type}", System.system_time(:second))
-        end)
-      end)
+      # Reset consolidated drop notification state
+      |> assign(:drop_notification_state, new_drop_state)
     else
       socket
     end
