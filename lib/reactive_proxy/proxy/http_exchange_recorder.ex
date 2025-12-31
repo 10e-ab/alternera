@@ -275,6 +275,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
 
       {:error, reason} ->
         Logger.error("Failed to record HTTP exchange: #{inspect(reason)}")
+        {:error, reason}
     end
   end
 
@@ -380,6 +381,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
 
       {:error, reason} ->
         Logger.error("Failed to record failed HTTP exchange: #{inspect(reason)}")
+        {:error, reason}
     end
   end
 

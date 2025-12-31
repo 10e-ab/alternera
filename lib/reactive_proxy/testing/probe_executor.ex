@@ -17,6 +17,19 @@ defmodule ReactiveProxy.Testing.ProbeExecutor do
   @proxy_port 8888
   @default_timeout 30_000
 
+  # Known HTTP methods (RFC 9110 + RFC 5789) - prevents atom table exhaustion
+  @known_methods %{
+    "GET" => :GET,
+    "HEAD" => :HEAD,
+    "POST" => :POST,
+    "PUT" => :PUT,
+    "DELETE" => :DELETE,
+    "CONNECT" => :CONNECT,
+    "OPTIONS" => :OPTIONS,
+    "TRACE" => :TRACE,
+    "PATCH" => :PATCH
+  }
+
   @doc """
   Executes a request test and records the results.
 
@@ -158,7 +171,7 @@ defmodule ReactiveProxy.Testing.ProbeExecutor do
 
   defp execute_request(test, tenant_id, timeout, scenario_execution_id) do
     url = test.target_url
-    method = String.downcase(test.target_method || "GET") |> String.to_existing_atom()
+    method = Map.get(@known_methods, String.upcase(test.target_method || "GET"), :GET)
 
     # Build headers with identification
     base_headers =
@@ -225,8 +238,15 @@ defmodule ReactiveProxy.Testing.ProbeExecutor do
 
       test.request_body_file_path ->
         case File.read(test.request_body_file_path) do
-          {:ok, content} -> content
-          {:error, _} -> nil
+          {:ok, content} ->
+            content
+
+          {:error, reason} ->
+            Logger.warning(
+              "[ProbeExecutor] Failed to read request body file #{test.request_body_file_path}: #{inspect(reason)}"
+            )
+
+            nil
         end
 
       true ->

@@ -274,7 +274,19 @@ defmodule ReactiveProxy.BodyStorage do
           files
           |> Enum.reject(&MapSet.member?(valid_files, &1))
           |> Enum.map(&Path.join(storage_dir(), &1))
-          |> Enum.map(&File.rm/1)
+          |> Enum.map(fn path ->
+            case File.rm(path) do
+              :ok ->
+                :ok
+
+              {:error, reason} ->
+                Logger.warning(
+                  "[BodyStorage] Failed to delete orphaned file #{path}: #{inspect(reason)}"
+                )
+
+                {:error, reason}
+            end
+          end)
           |> Enum.count(&match?(:ok, &1))
 
         {:ok, orphaned_count}

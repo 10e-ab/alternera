@@ -393,29 +393,11 @@ defmodule ReactiveProxy.StreamBuffer do
         {:noreply, state}
 
       subscriber_config ->
-        old_active = subscriber_config.active_streams
         new_active = MapSet.new(stream_types)
-
-        # Find streams that were removed from active list
-        removed_streams = MapSet.difference(old_active, new_active)
-
-        # Clear any cached data for removed streams for this subscriber
-        new_buffers =
-          Enum.reduce(removed_streams, state.buffers, fn stream_type, buffers ->
-            case Map.get(buffers, stream_type) do
-              nil ->
-                buffers
-
-              buffer ->
-                # Reset subscriber-specific state for this stream
-                Map.put(buffers, stream_type, buffer)
-            end
-          end)
-
         new_config = %{subscriber_config | active_streams: new_active}
         new_subscribers = Map.put(state.subscribers, pid, new_config)
 
-        {:noreply, %{state | subscribers: new_subscribers, buffers: new_buffers}}
+        {:noreply, %{state | subscribers: new_subscribers}}
     end
   end
 

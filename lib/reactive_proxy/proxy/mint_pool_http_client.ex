@@ -21,6 +21,27 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
   @pool_supervisor ReactiveProxy.MintTenantPoolSupervisor
   @default_pool_size 25
 
+  # Known HTTP schemes - prevents atom table exhaustion from malicious input
+  @known_schemes %{
+    "http" => :http,
+    "https" => :https,
+    "ws" => :ws,
+    "wss" => :wss
+  }
+
+  # Known HTTP methods (RFC 9110 + RFC 5789) - prevents atom table exhaustion
+  @known_methods %{
+    "GET" => :GET,
+    "HEAD" => :HEAD,
+    "POST" => :POST,
+    "PUT" => :PUT,
+    "DELETE" => :DELETE,
+    "CONNECT" => :CONNECT,
+    "OPTIONS" => :OPTIONS,
+    "TRACE" => :TRACE,
+    "PATCH" => :PATCH
+  }
+
   @doc """
   Start the supervision tree for tenant pools.
   Called from application supervisor.
@@ -72,7 +93,7 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
 
     # Parse the URL
     uri = URI.parse(url)
-    scheme = String.to_atom(uri.scheme || "http")
+    scheme = Map.get(@known_schemes, uri.scheme || "http", :http)
     host = uri.host
     port = uri.port || default_port(scheme)
     path = uri.path || "/"
@@ -538,12 +559,16 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
   # Determine if a request should be retried based on method and retry policy
   defp should_retry?(method, :closed, retry_policy) do
     method_atom =
-      if is_binary(method), do: String.downcase(method) |> String.to_atom(), else: method
+      if is_binary(method) do
+        Map.get(@known_methods, String.upcase(method), :UNKNOWN)
+      else
+        method
+      end
 
     case retry_policy do
       :disabled -> false
-      :safe -> method_atom in [:get, :head]
-      :idempotent -> method_atom in [:get, :head, :put, :delete, :options, :trace]
+      :safe -> method_atom in [:GET, :HEAD]
+      :idempotent -> method_atom in [:GET, :HEAD, :PUT, :DELETE, :OPTIONS, :TRACE]
       :all_methods -> true
       _ -> false
     end
