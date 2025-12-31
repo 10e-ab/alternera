@@ -115,17 +115,23 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
   @impl true
   def handle_continue(:start_accepting, state) do
-    Logger.info("✅ Dependencies ready, starting to accept proxy connections")
+    Logger.info("Dependencies ready, starting to accept proxy connections")
 
     # Start connection cleanup timer
     schedule_connection_cleanup()
 
-    # NOW spawn accept workers - all dependencies in supervision tree are ready
-    for i <- 1..state.accept_workers do
-      spawn_link(fn ->
-        Logger.info("Starting accept worker #{i}")
-        accept_loop(state.listen_socket, state.max_connections, i)
-      end)
+    # Start accept workers via DynamicSupervisor
+    # Workers are properly supervised and will restart on crash
+    case ReactiveProxy.Proxy.AcceptWorkerSupervisor.start_workers(
+           state.listen_socket,
+           state.max_connections,
+           state.accept_workers
+         ) do
+      {:ok, _pids} ->
+        Logger.info("Accept workers started successfully via DynamicSupervisor")
+
+      {:error, reason} ->
+        Logger.error("Failed to start accept workers: #{inspect(reason)}")
     end
 
     {:noreply, state}
@@ -206,104 +212,13 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     end
   end
 
-  # Check if any LiveViews are actively listening (not paused)
-  # UNUSED:   defp should_broadcast?() do
-  # UNUSED:     case Registry.lookup(ReactiveProxy.LiveViewRegistry, "proxy_monitor") do
-  # UNUSED:       [] ->
-  # UNUSED:         false
-  # UNUSED:
-  # UNUSED:       listeners ->
-  # UNUSED:         Enum.any?(listeners, fn {_pid, %{paused: paused}} -> !paused end)
-  # UNUSED:     end
-  # UNUSED:   end
+  @doc """
+  Handles an accepted TCP connection.
 
-  defp accept_loop(listen_socket, max_connections, worker_id) do
-    # Check connection limit before accepting
-    connection_count = :ets.info(:proxy_connections, :size)
-
-    if connection_count >= max_connections do
-      Logger.warning(
-        "[Worker #{worker_id}] Connection limit reached (#{connection_count}/#{max_connections}), throttling..."
-      )
-
-      # Backoff when at capacity
-      Process.sleep(100)
-      accept_loop(listen_socket, max_connections, worker_id)
-    else
-      case :gen_tcp.accept(listen_socket) do
-        {:ok, client_socket} ->
-          # Track the connection
-          connection_id = :erlang.unique_integer([:positive])
-
-          # Log immediately upon accept
-          Logger.debug(
-            "[Worker #{worker_id}] TCP connection accepted! Connection ID: #{connection_id}"
-          )
-
-          # Handle connection in separate process with proper socket ownership transfer
-          handler_pid =
-            spawn(fn ->
-              # Set Logger metadata for this connection - all logs will include con_id
-              Logger.metadata(con_id: connection_id)
-
-              # Register this connection
-              :ets.insert(:proxy_connections, {connection_id, self(), :os.system_time(:second)})
-
-              Logger.debug("[Worker #{worker_id}] Handler process started")
-
-              try do
-                handle_connection(client_socket, connection_id)
-              rescue
-                e ->
-                  Logger.error("[Worker #{worker_id}] Handler crashed: #{inspect(e)}")
-                  Logger.error(Exception.format_stacktrace())
-                  reraise e, __STACKTRACE__
-              after
-                # Always cleanup on exit
-                :ets.delete(:proxy_connections, connection_id)
-                :gen_tcp.close(client_socket)
-              end
-            end)
-
-          # CRITICAL: Transfer socket ownership to the handler process
-          case :gen_tcp.controlling_process(client_socket, handler_pid) do
-            :ok ->
-              # Monitor the handler process to cleanup if it crashes
-              Process.monitor(handler_pid)
-
-              Logger.debug(
-                "[Worker #{worker_id}] Connection #{connection_id} accepted (total: #{connection_count + 1})"
-              )
-
-            {:error, reason} ->
-              Logger.error(
-                "[Worker #{worker_id}] Failed to transfer socket ownership: #{inspect(reason)}"
-              )
-
-              :gen_tcp.close(client_socket)
-              :ets.delete(:proxy_connections, connection_id)
-          end
-
-          accept_loop(listen_socket, max_connections, worker_id)
-
-        {:error, :closed} ->
-          Logger.info("[Worker #{worker_id}] Listen socket closed")
-
-        {:error, :emfile} ->
-          # Too many open files
-          Logger.error("[Worker #{worker_id}] Too many open files, backing off...")
-          Process.sleep(1000)
-          accept_loop(listen_socket, max_connections, worker_id)
-
-        {:error, reason} ->
-          Logger.error("[Worker #{worker_id}] Accept error: #{inspect(reason)}")
-          Process.sleep(100)
-          accept_loop(listen_socket, max_connections, worker_id)
-      end
-    end
-  end
-
-  defp handle_connection(socket, connection_id) do
+  This function is called by AcceptWorker processes after accepting a connection.
+  It detects the protocol, authenticates the client, and routes the request.
+  """
+  def handle_connection(socket, connection_id) do
     # Reset socket options after accept to ensure clean state
     # The listen socket has packet: :http_bin, but we need to reset it
     case :inet.setopts(socket, [{:packet, :raw}, {:active, false}, {:mode, :binary}]) do

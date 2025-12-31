@@ -24,9 +24,10 @@ defmodule ReactiveProxy.Proxy.Supervisor do
   13. TempFileCleanup - removes orphaned temp files
   14. RateLimitManager - manages rate limiting counters and mode state
   15. SettingsCache - caches tenant settings
-  16. HttpProxyServer - LAST (depends on all of the above)
+  16. AcceptWorkerSupervisor - DynamicSupervisor for accept workers
+  17. HttpProxyServer - LAST (depends on all of the above)
 
-  If any child from 1-13 crashes and restarts, children 14+ (including the proxy server)
+  If any child from 1-15 crashes and restarts, children 16+ (including the proxy server)
   will also restart, ensuring they never operate with stale or missing dependencies.
   """
   use Supervisor
@@ -70,7 +71,10 @@ defmodule ReactiveProxy.Proxy.Supervisor do
         # Rate limit manager for tracking counters and mode state
         ReactiveProxy.RateLimiting.RateLimitManager,
         # Settings cache MUST come before proxy server (server depends on it)
-        ReactiveProxy.SettingsCache
+        ReactiveProxy.SettingsCache,
+        # Accept worker supervisor - manages the pool of accept workers
+        # Must start before HttpProxyServer so it's ready to receive workers
+        ReactiveProxy.Proxy.AcceptWorkerSupervisor
       ] ++ proxy_server_child()
 
     # Use :rest_for_one strategy:

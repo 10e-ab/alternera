@@ -16,6 +16,13 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
   # Cache TTL: 10 minutes by default, configurable via environment variable
   @cache_ttl_ms System.get_env("ROUTING_RULES_CACHE_TTL_MS", "600000") |> String.to_integer()
 
+  # Maximum number of pending request rules to store (prevents unbounded memory growth)
+  # Default: 50,000 entries. At ~5KB per entry, this caps memory at ~250MB
+  @max_request_rules System.get_env("ROUTING_RULES_MAX_PENDING", "50000") |> String.to_integer()
+
+  # Warning threshold: log when approaching the limit (80%)
+  @request_rules_warning_threshold trunc(@max_request_rules * 0.8)
+
   # Client API
 
   @doc """
@@ -72,7 +79,11 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
         rules_applied: 0,
         cache_hits: 0,
         cache_misses: 0,
-        errors: 0
+        errors: 0,
+        # Track evictions due to size limit
+        evictions: 0,
+        # Track peak request_rules size
+        peak_request_rules_size: 0
       },
       # Maps request_id to applied rules
       request_rules: %{},
@@ -86,7 +97,10 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
     # Schedule periodic cleanup every 5 minutes
     schedule_cleanup()
 
-    Logger.info("RoutingRuleEngine started with cache TTL: #{@cache_ttl_ms}ms")
+    Logger.info(
+      "RoutingRuleEngine started with cache TTL: #{@cache_ttl_ms}ms, " <>
+        "max pending rules: #{@max_request_rules}"
+    )
 
     {:ok, state}
   end
@@ -141,13 +155,11 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
           Map.put(metadata, :rule_ids, Enum.map(applied_rules, & &1.id))
         )
 
-        # Store applied rules for response transformation
+        # Store applied rules for response transformation (with size limit)
         state =
           if applied_rules != [] do
-            put_in(
-              state.request_rules[request[:request_id] || generate_request_id()],
-              applied_rules
-            )
+            request_id = request[:request_id] || generate_request_id()
+            store_request_rules(state, request_id, applied_rules)
           else
             state
           end
@@ -441,6 +453,99 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
   defp build_url(request) do
     HttpUtils.build_url(request)
   end
+
+  # Store request rules with size limit enforcement
+  defp store_request_rules(state, request_id, applied_rules) do
+    current_size = map_size(state.request_rules)
+
+    # Log warning when approaching limit
+    state =
+      if current_size >= @request_rules_warning_threshold and
+           rem(current_size, 1000) == 0 do
+        Logger.warning(
+          "RoutingRuleEngine request_rules approaching limit: #{current_size}/#{@max_request_rules}"
+        )
+
+        state
+      else
+        state
+      end
+
+    # Evict oldest entries if at limit
+    state =
+      if current_size >= @max_request_rules do
+        evict_oldest_request_rules(state)
+      else
+        state
+      end
+
+    # Add the new entry
+    state = put_in(state.request_rules[request_id], applied_rules)
+
+    # Update peak size statistic
+    new_size = map_size(state.request_rules)
+
+    if new_size > state.stats.peak_request_rules_size do
+      put_in(state.stats.peak_request_rules_size, new_size)
+    else
+      state
+    end
+  end
+
+  # Evict oldest 10% of entries when at capacity
+  defp evict_oldest_request_rules(state) do
+    entries_to_evict = max(trunc(@max_request_rules * 0.1), 100)
+
+    # Sort by timestamp extracted from request_id (format: "req-X-timestamp")
+    sorted_entries =
+      state.request_rules
+      |> Enum.map(fn {request_id, rules} ->
+        timestamp = extract_timestamp_from_request_id(request_id)
+        {request_id, rules, timestamp}
+      end)
+      |> Enum.sort_by(fn {_, _, timestamp} -> timestamp end)
+
+    # Get the oldest entries to evict
+    {to_evict, _to_keep} = Enum.split(sorted_entries, entries_to_evict)
+    evicted_ids = Enum.map(to_evict, fn {id, _, _} -> id end)
+
+    Logger.warning(
+      "RoutingRuleEngine evicting #{length(evicted_ids)} oldest entries " <>
+        "(limit: #{@max_request_rules}, total evictions: #{state.stats.evictions + length(evicted_ids)})"
+    )
+
+    # Emit telemetry for eviction event
+    :telemetry.execute(
+      [:reactive_proxy, :routing_rules, :request_rules, :eviction],
+      %{evicted_count: length(evicted_ids), current_size: map_size(state.request_rules)},
+      %{}
+    )
+
+    # Remove evicted entries and update stats
+    new_request_rules = Map.drop(state.request_rules, evicted_ids)
+
+    state
+    |> Map.put(:request_rules, new_request_rules)
+    |> update_in([:stats, :evictions], &(&1 + length(evicted_ids)))
+  end
+
+  # Extract timestamp from request_id format "req-X-timestamp"
+  defp extract_timestamp_from_request_id(request_id) when is_binary(request_id) do
+    case String.split(request_id, "-") do
+      [_prefix, _unique, timestamp_str] ->
+        case Integer.parse(timestamp_str) do
+          {timestamp, ""} -> timestamp
+          # Use 0 for unparseable (will be evicted first)
+          _ -> 0
+        end
+
+      # Use 0 for non-standard format (will be evicted first)
+      _ ->
+        0
+    end
+  end
+
+  defp extract_timestamp_from_request_id(_), do: 0
 
   defp generate_request_id do
     HttpUtils.generate_request_id()
