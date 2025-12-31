@@ -121,6 +121,14 @@ config :reactive_proxy,
     # Overall connection idle timeout
     connection_idle: 600_000
   ],
+  # TLS configuration
+  tls: [
+    # Log level for SSL/TLS operations (:debug, :info, :warning, :error)
+    # Use :warning or :error in production to avoid leaking handshake details
+    log_level: :warning,
+    # Whether to log TLS alerts
+    log_alert: false
+  ],
   # StreamBuffer configuration for high-frequency LiveView updates
   # Batches messages to prevent LiveView mailbox overflow under load
   stream_buffer: %{

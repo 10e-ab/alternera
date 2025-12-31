@@ -7,6 +7,11 @@ config :reactive_proxy,
     # Example hosts that should be passed through without interception
     # "example.com",
     # "api.internal.com"
+  ],
+  # Enable TLS debug logging in development
+  tls: [
+    log_level: :debug,
+    log_alert: true
   ]
 
 # Configure your database

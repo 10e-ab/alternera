@@ -6,6 +6,19 @@ defmodule ReactiveProxy.SSL.TLSConfig do
 
   require Logger
 
+  # Get TLS config from application config
+  defp tls_config do
+    Application.get_env(:reactive_proxy, :tls, [])
+  end
+
+  defp tls_log_level do
+    Keyword.get(tls_config(), :log_level, :warning)
+  end
+
+  defp tls_log_alert do
+    Keyword.get(tls_config(), :log_alert, false)
+  end
+
   # mitmproxy's default cipher list for maximum compatibility
   # Source: https://github.com/mitmproxy/mitmproxy/blob/main/mitmproxy/net/tls.py
   # Removed unused @default_ciphers - using Erlang defaults
@@ -68,9 +81,9 @@ defmodule ReactiveProxy.SSL.TLSConfig do
       active: false,
       packet: :raw,
 
-      # Debug options - comment out in production
-      log_level: :debug,
-      log_alert: true
+      # Logging options - configured via :reactive_proxy, :tls config
+      log_level: tls_log_level(),
+      log_alert: tls_log_alert()
     ]
 
     # For now, don't add hostname-specific options to avoid complications
@@ -100,9 +113,9 @@ defmodule ReactiveProxy.SSL.TLSConfig do
       mode: :binary,
       active: false,
 
-      # Debug options - comment out in production
-      log_level: :debug,
-      log_alert: true
+      # Logging options - configured via :reactive_proxy, :tls config
+      log_level: tls_log_level(),
+      log_alert: tls_log_alert()
     ]
   end
 
