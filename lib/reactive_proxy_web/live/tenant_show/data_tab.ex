@@ -481,57 +481,40 @@ defmodule ReactiveProxyWeb.TenantShow.DataTab do
   end
 
   defp count_data_stats(tenant) do
-    stats = %{
-      http_exchanges:
-        count_resource_stats(
-          HttpExchange,
-          tenant,
-          tenant.retention_http_exchanges_days,
-          :requested_at
-        ),
-      websocket_sessions:
-        count_resource_stats(
-          WebSocketSession,
-          tenant,
-          tenant.retention_websocket_sessions_days,
-          :connected_at
-        ),
-      websocket_messages:
-        count_resource_stats(
-          WebSocketMessage,
-          tenant,
-          tenant.retention_websocket_sessions_days,
-          :timestamp
-        ),
-      rule_executions:
-        count_resource_stats(
-          RuleExecution,
-          tenant,
-          tenant.retention_rule_executions_days,
-          :inserted_at
-        ),
-      passthrough_stats:
-        count_resource_stats(
-          PassthroughStats,
-          tenant,
-          tenant.retention_passthrough_stats_days,
-          :period_start
-        ),
-      certificate_errors:
-        count_resource_stats(
-          CertificateError,
-          tenant,
-          tenant.retention_certificate_errors_days,
-          :occurred_at
-        ),
-      test_executions:
-        count_resource_stats(
-          TestExecution,
-          tenant,
-          tenant.retention_test_executions_days,
-          :inserted_at
-        )
-    }
+    # Define all resources to count with their configurations
+    resources = [
+      {:http_exchanges, HttpExchange, tenant.retention_http_exchanges_days, :requested_at},
+      {:websocket_sessions, WebSocketSession, tenant.retention_websocket_sessions_days,
+       :connected_at},
+      {:websocket_messages, WebSocketMessage, tenant.retention_websocket_sessions_days,
+       :timestamp},
+      {:rule_executions, RuleExecution, tenant.retention_rule_executions_days, :inserted_at},
+      {:passthrough_stats, PassthroughStats, tenant.retention_passthrough_stats_days,
+       :period_start},
+      {:certificate_errors, CertificateError, tenant.retention_certificate_errors_days,
+       :occurred_at},
+      {:test_executions, TestExecution, tenant.retention_test_executions_days, :inserted_at}
+    ]
+
+    # Run all count queries in parallel for better performance
+    stats =
+      resources
+      |> Task.async_stream(
+        fn {key, module, retention_days, timestamp_field} ->
+          {key, count_resource_stats(module, tenant, retention_days, timestamp_field)}
+        end,
+        max_concurrency: 7,
+        timeout: 30_000,
+        on_timeout: :kill_task
+      )
+      |> Enum.reduce(%{}, fn
+        {:ok, {key, result}}, acc ->
+          Map.put(acc, key, result)
+
+        {:exit, _reason}, acc ->
+          # Task failed, skip this resource
+          acc
+      end)
 
     {:ok, stats}
   rescue
@@ -618,15 +601,27 @@ defmodule ReactiveProxyWeb.TenantShow.DataTab do
   defp format_changeset_errors(_), do: "Unknown error"
 
   defp format_bytes(bytes) when is_integer(bytes) do
-    bytes
-    |> Integer.to_string()
-    |> String.graphemes()
-    |> Enum.reverse()
-    |> Enum.chunk_every(3)
-    |> Enum.map(&Enum.reverse/1)
-    |> Enum.reverse()
-    |> Enum.join(",")
+    # Use Number.Delimit pattern - single pass with recursion
+    bytes |> Integer.to_string() |> insert_commas()
   end
 
   defp format_bytes(_), do: "0"
+
+  # Insert commas into a number string (e.g., "1234567" -> "1,234,567")
+  defp insert_commas(str) when byte_size(str) <= 3, do: str
+
+  defp insert_commas(str) do
+    # Split from the right, taking groups of 3
+    len = byte_size(str)
+    first_chunk_size = rem(len, 3)
+    first_chunk_size = if first_chunk_size == 0, do: 3, else: first_chunk_size
+
+    <<first::binary-size(first_chunk_size), rest::binary>> = str
+    first <> do_insert_commas(rest)
+  end
+
+  defp do_insert_commas(<<>>), do: ""
+
+  defp do_insert_commas(<<chunk::binary-size(3), rest::binary>>),
+    do: "," <> chunk <> do_insert_commas(rest)
 end

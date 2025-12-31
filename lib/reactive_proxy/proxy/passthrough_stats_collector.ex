@@ -12,6 +12,7 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
   alias ReactiveProxy.Proxy.PassthroughStats
 
   @ets_table :passthrough_stats
+  @atom_cache_table :passthrough_stats_atom_cache
   @default_flush_interval :timer.minutes(1)
   # Removed broadcast interval - now broadcasting immediately
   @default_cleanup_interval :timer.minutes(5)
@@ -88,6 +89,15 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
 
       _tid ->
         # Table already exists, use it
+        :ok
+    end
+
+    # Create atom cache table for tenant-specific stream types
+    case :ets.whereis(@atom_cache_table) do
+      :undefined ->
+        :ets.new(@atom_cache_table, [:named_table, :public, :set, {:read_concurrency, true}])
+
+      _tid ->
         :ok
     end
 
@@ -336,11 +346,11 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
   end
 
   defp get_ets_stats_for_range(tenant_id, start_time, end_time) do
-    # Get all stats from ETS within the time range
-    :ets.tab2list(@ets_table)
-    |> Enum.filter(fn {{tid, period_minute}, _stats} ->
-      tid == tenant_id &&
-        DateTime.compare(period_minute, start_time) != :lt &&
+    # Use match_object to filter by tenant_id in ETS (avoids loading all tenants' data)
+    # Pattern: {{tenant_id, period_minute}, stats} where we match on tenant_id
+    :ets.match_object(@ets_table, {{tenant_id, :_}, :_})
+    |> Enum.filter(fn {{_tid, period_minute}, _stats} ->
+      DateTime.compare(period_minute, start_time) != :lt &&
         DateTime.compare(period_minute, end_time) != :gt
     end)
     |> Enum.map(fn {_key, stats} -> stats end)
@@ -631,13 +641,20 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
     # Get current minute - we only flush COMPLETED minutes (older than current)
     cutoff_time = get_current_minute()
 
-    # Get only completed stats from ETS (older than current minute)
+    # Use ets.foldl to iterate without loading all entries into memory at once
+    # Collect entries older than current minute
     completed_stats =
-      :ets.tab2list(@ets_table)
-      |> Enum.filter(fn {{_tenant_id, period_minute}, _stats} ->
-        # Only flush entries that are older than current minute
-        DateTime.compare(period_minute, cutoff_time) == :lt
-      end)
+      :ets.foldl(
+        fn {{_tenant_id, period_minute} = key, stats}, acc ->
+          if DateTime.compare(period_minute, cutoff_time) == :lt do
+            [{key, stats} | acc]
+          else
+            acc
+          end
+        end,
+        [],
+        @ets_table
+      )
 
     # Group by tenant and flush each
     completed_stats
@@ -646,10 +663,8 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
       flush_tenant_stats(tenant_id, tenant_stats)
     end)
 
-    # Delete the entries we just flushed
-    to_delete = Enum.map(completed_stats, fn {key, _stats} -> key end)
-
-    Enum.each(to_delete, fn key ->
+    # Delete the entries we just flushed (batch delete)
+    Enum.each(completed_stats, fn {key, _stats} ->
       :ets.delete(@ets_table, key)
     end)
 
@@ -784,16 +799,10 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
   defp broadcast_stats_update(tenant_id) do
     # Broadcast aggregated stats for a specific tenant via StreamBuffer
     stats = get_tenant_stats(tenant_id)
+    tenant_id_str = normalize_tenant_id(tenant_id)
 
-    # Ensure tenant_id is a string
-    tenant_id_str =
-      case tenant_id do
-        <<_::128>> -> Ecto.UUID.cast!(tenant_id)
-        str when is_binary(str) -> str
-      end
-
-    # Build tenant-specific stream type
-    stream_type = String.to_atom("passthrough_stats_tenant_#{tenant_id_str}")
+    # Use cached stream type atom to avoid repeated String.to_atom calls
+    stream_type = get_cached_stream_atom(tenant_id_str)
 
     ReactiveProxy.StreamBuffer.add_message(
       stream_type,
@@ -811,15 +820,10 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
     host = Map.get(metrics, :host)
 
     if host do
-      # Ensure tenant_id is a string
-      tenant_id_str =
-        case tenant_id do
-          <<_::128>> -> Ecto.UUID.cast!(tenant_id)
-          str when is_binary(str) -> str
-        end
+      tenant_id_str = normalize_tenant_id(tenant_id)
 
-      # Build tenant-specific stream type
-      stream_type = String.to_atom("passthrough_stats_tenant_#{tenant_id_str}")
+      # Use cached stream type atom to avoid repeated String.to_atom calls
+      stream_type = get_cached_stream_atom(tenant_id_str)
 
       ReactiveProxy.StreamBuffer.add_message(
         stream_type,
@@ -835,22 +839,46 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
     end
   end
 
+  # Normalize tenant_id to string format
+  defp normalize_tenant_id(<<_::128>> = binary_uuid), do: Ecto.UUID.cast!(binary_uuid)
+  defp normalize_tenant_id(str) when is_binary(str), do: str
+
+  # Get cached stream type atom, creating and caching if not exists
+  defp get_cached_stream_atom(tenant_id_str) do
+    case :ets.lookup(@atom_cache_table, tenant_id_str) do
+      [{^tenant_id_str, atom}] ->
+        atom
+
+      [] ->
+        atom = String.to_atom("passthrough_stats_tenant_#{tenant_id_str}")
+        :ets.insert(@atom_cache_table, {tenant_id_str, atom})
+        atom
+    end
+  end
+
   defp perform_cleanup do
     # Remove entries older than 2 hours
     cutoff = DateTime.add(DateTime.utc_now(), -2, :hour)
 
-    # Get all entries and filter manually, then delete
-    to_delete =
-      :ets.tab2list(@ets_table)
-      |> Enum.filter(fn {{_tenant_id, period_minute}, _stats} ->
-        DateTime.compare(period_minute, cutoff) == :lt
-      end)
-      |> Enum.map(fn {key, _stats} -> key end)
+    # Use ets.foldl to iterate and delete in one pass without loading all entries
+    # This is memory-efficient as we process entries one at a time
+    deleted_count =
+      :ets.foldl(
+        fn {{_tenant_id, period_minute} = key, _stats}, count ->
+          if DateTime.compare(period_minute, cutoff) == :lt do
+            :ets.delete(@ets_table, key)
+            count + 1
+          else
+            count
+          end
+        end,
+        0,
+        @ets_table
+      )
 
-    # Delete each old entry
-    Enum.each(to_delete, fn key ->
-      :ets.delete(@ets_table, key)
-    end)
+    if deleted_count > 0 do
+      Logger.debug("Cleaned up #{deleted_count} old passthrough stats entries")
+    end
   end
 
   defp fetch_historical_stats(_tenant_id, _hours) do
@@ -933,11 +961,10 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
   end
 
   defp get_current_hosts_from_ets_with_time_range(tenant_id, start_time, end_time) do
-    # Get all stats from ETS for this tenant within the time range
-    :ets.tab2list(@ets_table)
-    |> Enum.filter(fn {{tid, period_minute}, _stats} ->
-      tid == tenant_id &&
-        DateTime.compare(period_minute, start_time) != :lt &&
+    # Use match_object to filter by tenant_id in ETS (avoids loading all tenants' data)
+    :ets.match_object(@ets_table, {{tenant_id, :_}, :_})
+    |> Enum.filter(fn {{_tid, period_minute}, _stats} ->
+      DateTime.compare(period_minute, start_time) != :lt &&
         DateTime.compare(period_minute, end_time) != :gt
     end)
     |> Enum.reduce(%{}, fn {_key, stats}, acc ->

@@ -13,6 +13,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
   require Ash.Query
 
   alias ReactiveProxy.Proxy.WebSocketMessage
+  alias ReactiveProxy.Search.QueryBuilder
 
   @page_size 50
 
@@ -516,7 +517,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
   end
 
   defp filter_by_session_id(query, search_id) when is_binary(search_id) and search_id != "" do
-    Ash.Query.filter(query, fragment("?::text LIKE ?", session_id, ^"%#{search_id}%"))
+    escaped_id = QueryBuilder.escape_like_pattern(search_id)
+    Ash.Query.filter(query, fragment("?::text LIKE ?", session_id, ^"%#{escaped_id}%"))
   end
 
   defp filter_by_session_id(query, _), do: query

@@ -805,7 +805,16 @@ defmodule ReactiveProxyWeb.Tests.ScenariosTab do
     current_user = socket.assigns.current_user
 
     steps = scenario.steps || []
-    test_ids = steps |> Enum.map(& &1["test_id"]) |> Enum.reject(&is_nil/1) |> Enum.uniq()
+
+    # Single pass to extract unique non-nil test_ids using reduce + MapSet
+    test_ids =
+      Enum.reduce(steps, MapSet.new(), fn step, acc ->
+        case step["test_id"] do
+          nil -> acc
+          test_id -> MapSet.put(acc, test_id)
+        end
+      end)
+      |> MapSet.to_list()
 
     if test_ids == [] do
       socket

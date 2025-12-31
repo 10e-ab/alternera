@@ -771,6 +771,9 @@ defmodule ReactiveProxy.SSL.CertificateManager do
   end
 
   defp generate_csr(key_file, csr_file, cn) do
+    # Escape DN special characters to prevent injection
+    escaped_cn = escape_dn_value(cn)
+
     System.cmd("openssl", [
       "req",
       "-new",
@@ -779,9 +782,26 @@ defmodule ReactiveProxy.SSL.CertificateManager do
       "-out",
       csr_file,
       "-subj",
-      "/C=US/ST=CA/L=San Francisco/O=Proxy/CN=#{cn}"
+      "/C=US/ST=CA/L=San Francisco/O=Proxy/CN=#{escaped_cn}"
     ])
   end
+
+  # Escape special characters in X.509 Distinguished Name values.
+  # These characters have special meaning in DN syntax and must be escaped.
+  defp escape_dn_value(value) when is_binary(value) do
+    value
+    |> String.replace("\\", "\\\\")
+    |> String.replace("/", "\\/")
+    |> String.replace("=", "\\=")
+    |> String.replace(",", "\\,")
+    |> String.replace("+", "\\+")
+    |> String.replace("\"", "\\\"")
+    |> String.replace("<", "\\<")
+    |> String.replace(">", "\\>")
+    |> String.replace(";", "\\;")
+  end
+
+  defp escape_dn_value(value), do: value
 
   defp get_serial_file_for_signing(nil) do
     backup_serial_file()

@@ -17,6 +17,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
   alias ReactiveProxy.DataMasker
   alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.Proxy.WebSocketMessage
+  alias ReactiveProxy.Search.QueryBuilder
   alias ReactiveProxy.Settings
   alias ReactiveProxy.Testing.Test
   alias ReactiveProxyWeb.JsonFormatter
@@ -1480,7 +1481,12 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
           query
         else
           Enum.reduce(id_terms, query, fn term, acc_query ->
-            Ash.Query.filter(acc_query, fragment("CAST(? AS TEXT) ILIKE ?", id, ^"%#{term}%"))
+            escaped_term = QueryBuilder.escape_like_pattern(term)
+
+            Ash.Query.filter(
+              acc_query,
+              fragment("CAST(? AS TEXT) ILIKE ?", id, ^"%#{escaped_term}%")
+            )
           end)
         end
 
@@ -1616,10 +1622,12 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
   defp apply_exchange_query_params_filter(query, filters) do
     case filters["query_params"] do
       params when is_binary(params) and params != "" ->
-        # Search in JSONB query_params (cast to text)
+        # Search in JSONB query_params (cast to text, escape LIKE wildcards)
+        escaped_params = QueryBuilder.escape_like_pattern(params)
+
         Ash.Query.filter(
           query,
-          fragment("?::text ILIKE ?", query_params, ^"%#{params}%")
+          fragment("?::text ILIKE ?", query_params, ^"%#{escaped_params}%")
         )
 
       _ ->
@@ -1630,23 +1638,25 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
   defp apply_exchange_all_filter(query, filters) do
     case filters["all"] do
       all when is_binary(all) and all != "" ->
-        # Search across URL, headers, query_params, and body
+        # Search across URL, headers, query_params, and body (escape LIKE wildcards)
+        escaped_all = QueryBuilder.escape_like_pattern(all)
+
         Ash.Query.filter(
           query,
           fragment(
             "? ILIKE ? OR ?::text ILIKE ? OR ?::text ILIKE ? OR ?::text ILIKE ? OR ? ILIKE ? OR ? ILIKE ?",
             url,
-            ^"%#{all}%",
+            ^"%#{escaped_all}%",
             request_headers,
-            ^"%#{all}%",
+            ^"%#{escaped_all}%",
             response_headers,
-            ^"%#{all}%",
+            ^"%#{escaped_all}%",
             query_params,
-            ^"%#{all}%",
+            ^"%#{escaped_all}%",
             request_text_body,
-            ^"%#{all}%",
+            ^"%#{escaped_all}%",
             response_text_body,
-            ^"%#{all}%"
+            ^"%#{escaped_all}%"
           )
         )
 

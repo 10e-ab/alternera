@@ -297,20 +297,25 @@ defmodule ReactiveProxy.Search.QueryBuilder do
 
   # UUID field handler (id, proxy_user_id, exchange_id)
   defp apply_uuid_field(query, field, operator, value, negate) do
+    escaped_value = escape_like_pattern(value)
+
     case {operator, negate} do
       {"contains", false} ->
-        filter(query, fragment("CAST(? AS TEXT) ILIKE ?", ^Ash.Expr.ref(field), ^"%#{value}%"))
+        filter(
+          query,
+          fragment("CAST(? AS TEXT) ILIKE ?", ^Ash.Expr.ref(field), ^"%#{escaped_value}%")
+        )
 
       {"contains", true} ->
         filter(
           query,
-          not fragment("CAST(? AS TEXT) ILIKE ?", ^Ash.Expr.ref(field), ^"%#{value}%")
+          not fragment("CAST(? AS TEXT) ILIKE ?", ^Ash.Expr.ref(field), ^"%#{escaped_value}%")
         )
 
       {"not_contains", _} ->
         filter(
           query,
-          not fragment("CAST(? AS TEXT) ILIKE ?", ^Ash.Expr.ref(field), ^"%#{value}%")
+          not fragment("CAST(? AS TEXT) ILIKE ?", ^Ash.Expr.ref(field), ^"%#{escaped_value}%")
         )
 
       {"eq", false} ->
@@ -1357,7 +1362,8 @@ defmodule ReactiveProxy.Search.QueryBuilder do
       query
     else
       Enum.reduce(id_terms, query, fn term, acc_query ->
-        filter(acc_query, fragment("CAST(? AS TEXT) ILIKE ?", id, ^"%#{term}%"))
+        escaped_term = escape_like_pattern(term)
+        filter(acc_query, fragment("CAST(? AS TEXT) ILIKE ?", id, ^"%#{escaped_term}%"))
       end)
     end
   end
@@ -1478,4 +1484,18 @@ defmodule ReactiveProxy.Search.QueryBuilder do
   end
 
   defp round_up_to_end_of_minute(dt), do: dt
+
+  @doc """
+  Escape special SQL LIKE pattern characters to prevent SQL injection.
+
+  Escapes `%`, `_`, and `\\` which have special meaning in SQL LIKE patterns.
+  """
+  def escape_like_pattern(value) when is_binary(value) do
+    value
+    |> String.replace("\\", "\\\\")
+    |> String.replace("%", "\\%")
+    |> String.replace("_", "\\_")
+  end
+
+  def escape_like_pattern(value), do: value
 end

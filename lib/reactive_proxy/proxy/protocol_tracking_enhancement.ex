@@ -68,34 +68,47 @@ defmodule ReactiveProxy.Proxy.ProtocolTrackingEnhancement do
   Gets aggregated protocol statistics for monitoring dashboard.
   """
   def get_protocol_statistics do
-    stats = :ets.tab2list(:protocol_stats)
+    # Check if table exists first to avoid rescue overhead
+    if not ets_table_exists?(:protocol_stats) do
+      %{}
+    else
+      do_get_protocol_statistics()
+    end
+  rescue
+    _ -> %{}
+  end
 
-    # Aggregate by protocol
+  defp do_get_protocol_statistics do
+    # Use ets.foldl to aggregate without loading all entries into memory
     aggregated =
-      Enum.reduce(stats, %{}, fn {{_host, protocol}, host_stats}, acc ->
-        proto_key = protocol_to_string(protocol)
+      :ets.foldl(
+        fn {{_host, protocol}, host_stats}, acc ->
+          proto_key = protocol_to_string(protocol)
 
-        current =
-          Map.get(acc, proto_key, %{
-            total_requests: 0,
-            successful: 0,
-            failed: 0,
-            unique_hosts: 0,
-            hosts: []
-          })
+          current =
+            Map.get(acc, proto_key, %{
+              total_requests: 0,
+              successful: 0,
+              failed: 0,
+              unique_hosts: 0,
+              hosts: MapSet.new()
+            })
 
-        updated = %{
-          total_requests: current.total_requests + host_stats.total_requests,
-          successful: current.successful + host_stats.successful,
-          failed: current.failed + host_stats.failed,
-          unique_hosts: current.unique_hosts + 1,
-          hosts: [host_stats.host | current.hosts] |> Enum.uniq()
-        }
+          updated = %{
+            total_requests: current.total_requests + host_stats.total_requests,
+            successful: current.successful + host_stats.successful,
+            failed: current.failed + host_stats.failed,
+            unique_hosts: current.unique_hosts + 1,
+            hosts: MapSet.put(current.hosts, host_stats.host)
+          }
 
-        Map.put(acc, proto_key, updated)
-      end)
+          Map.put(acc, proto_key, updated)
+        end,
+        %{},
+        :protocol_stats
+      )
 
-    # Add percentages
+    # Add percentages and convert MapSets to lists
     total_all =
       aggregated
       |> Map.values()
@@ -107,7 +120,9 @@ defmodule ReactiveProxy.Proxy.ProtocolTrackingEnhancement do
         percentage = Float.round(stats.total_requests * 100.0 / total_all, 1)
 
         {protocol,
-         Map.merge(stats, %{
+         stats
+         |> Map.put(:hosts, MapSet.to_list(stats.hosts))
+         |> Map.merge(%{
            percentage: percentage,
            success_rate: calculate_success_rate(stats)
          })}
@@ -116,8 +131,6 @@ defmodule ReactiveProxy.Proxy.ProtocolTrackingEnhancement do
     else
       %{}
     end
-  rescue
-    _ -> %{}
   end
 
   @doc """
@@ -223,4 +236,11 @@ defmodule ReactiveProxy.Proxy.ProtocolTrackingEnhancement do
   end
 
   defp maybe_update_success_timestamp(history, _, _), do: history
+
+  defp ets_table_exists?(table_name) do
+    case :ets.whereis(table_name) do
+      :undefined -> false
+      _tid -> true
+    end
+  end
 end

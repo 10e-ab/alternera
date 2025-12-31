@@ -2702,34 +2702,39 @@ defmodule ReactiveProxyWeb.SearchLive do
     |> apply_if(filters["protocol"], &apply_protocol_filter/2)
     |> apply_if(filters["client_protocol"], &apply_client_protocol_filter/2)
     |> apply_if(filters["query_params"], fn q, params ->
-      # Search in JSONB query_params
-      where(q, [e], fragment("? ::text ILIKE ?", e.query_params, ^"%#{params}%"))
+      # Search in JSONB query_params (escape LIKE wildcards)
+      escaped_params = QueryBuilder.escape_like_pattern(params)
+      where(q, [e], fragment("? ::text ILIKE ?", e.query_params, ^"%#{escaped_params}%"))
     end)
     |> apply_if(filters["headers"], fn q, headers ->
-      # Search in both request and response headers
+      # Search in both request and response headers (escape LIKE wildcards)
+      escaped_headers = QueryBuilder.escape_like_pattern(headers)
+
       where(
         q,
         [e],
         fragment(
           "? ::text ILIKE ? OR ? ::text ILIKE ?",
           e.request_headers,
-          ^"%#{headers}%",
+          ^"%#{escaped_headers}%",
           e.response_headers,
-          ^"%#{headers}%"
+          ^"%#{escaped_headers}%"
         )
       )
     end)
     |> apply_if(filters["body"], fn q, body ->
-      # Search in both request and response body
+      # Search in both request and response body (escape LIKE wildcards)
+      escaped_body = QueryBuilder.escape_like_pattern(body)
+
       where(
         q,
         [e],
         fragment(
           "? ILIKE ? OR ? ILIKE ?",
           e.request_text_body,
-          ^"%#{body}%",
+          ^"%#{escaped_body}%",
           e.response_text_body,
-          ^"%#{body}%"
+          ^"%#{escaped_body}%"
         )
       )
     end)
@@ -2746,24 +2751,26 @@ defmodule ReactiveProxyWeb.SearchLive do
       end
     end)
     |> apply_if(filters["all"], fn q, all ->
-      # Search across multiple fields
+      # Search across multiple fields (escape LIKE wildcards)
+      escaped_all = QueryBuilder.escape_like_pattern(all)
+
       where(
         q,
         [e],
-        ilike(e.url, ^"%#{all}%") or
+        ilike(e.url, ^"%#{escaped_all}%") or
           fragment(
             "? ::text ILIKE ? OR ? ::text ILIKE ?",
             e.request_headers,
-            ^"%#{all}%",
+            ^"%#{escaped_all}%",
             e.response_headers,
-            ^"%#{all}%"
+            ^"%#{escaped_all}%"
           ) or
           fragment(
             "? ILIKE ? OR ? ILIKE ?",
             e.request_text_body,
-            ^"%#{all}%",
+            ^"%#{escaped_all}%",
             e.response_text_body,
-            ^"%#{all}%"
+            ^"%#{escaped_all}%"
           )
       )
     end)

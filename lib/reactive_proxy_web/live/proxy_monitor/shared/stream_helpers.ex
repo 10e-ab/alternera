@@ -9,43 +9,18 @@ defmodule ReactiveProxyWeb.ProxyMonitor.StreamHelpers do
 
   require Logger
 
+  alias ReactiveProxyWeb.ProxyMonitor.Shared.SubscriptionHelpers
+
   @doc """
   Returns the stream types for a given tab and tenant.
 
   Each tab subscribes to specific stream types. This function maps
   tab names to their corresponding tenant-specific stream type atoms.
+  Uses cached atoms via SubscriptionHelpers to avoid repeated String.to_atom calls.
   """
   def streams_for_tab(tab, tenant_id) do
-    tenant_id_str = normalize_tenant_id(tenant_id)
-
-    base_streams =
-      case tab do
-        "recorded" ->
-          ["http_exchanges"]
-
-        "websocket" ->
-          ["websocket_messages"]
-
-        "websocket_messages" ->
-          ["websocket_messages"]
-
-        "ssl_errors" ->
-          ["certificate_errors"]
-
-        "applied_rules" ->
-          ["rule_executions"]
-
-        "passthrough" ->
-          ["passthrough_stats"]
-
-        _ ->
-          Logger.warning("[StreamHelpers] Unknown tab '#{tab}', no streams to subscribe")
-          []
-      end
-
-    Enum.map(base_streams, fn base ->
-      String.to_atom("#{base}_tenant_#{tenant_id_str}")
-    end)
+    # Delegate to SubscriptionHelpers which uses cached atoms
+    SubscriptionHelpers.streams_for_tab(tab, tenant_id)
   end
 
   @doc """
@@ -101,17 +76,15 @@ defmodule ReactiveProxyWeb.ProxyMonitor.StreamHelpers do
 
   @doc """
   Extracts base stream type from tenant-specific stream type.
+  Uses cached atoms via SubscriptionHelpers to avoid repeated String.to_atom calls.
 
   Example:
       extract_base_type(:http_exchanges_tenant_abc123)
       # => :http_exchanges
   """
   def extract_base_type(stream_type) when is_atom(stream_type) do
-    stream_type
-    |> Atom.to_string()
-    |> String.split("_tenant_")
-    |> List.first()
-    |> String.to_atom()
+    # Delegate to SubscriptionHelpers which uses cached atoms
+    SubscriptionHelpers.extract_base_stream_type(stream_type)
   end
 
   @doc """
@@ -183,14 +156,4 @@ defmodule ReactiveProxyWeb.ProxyMonitor.StreamHelpers do
       send(self(), message_wrapper.(message))
     end)
   end
-
-  # Private helpers
-
-  defp normalize_tenant_id(nil), do: nil
-
-  defp normalize_tenant_id(<<_::128>> = binary_uuid) do
-    Ecto.UUID.cast!(binary_uuid)
-  end
-
-  defp normalize_tenant_id(str) when is_binary(str), do: str
 end

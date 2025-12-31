@@ -359,21 +359,8 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     # Get current tenant_id
     tenant_id = socket.assigns.current_tenant.id
 
-    tenant_id_str =
-      case tenant_id do
-        <<_::128>> -> Ecto.UUID.cast!(tenant_id)
-        str when is_binary(str) -> str
-      end
-
-    # Build tenant-specific stream types
-    tenant_streams = [
-      String.to_atom("http_exchanges_tenant_#{tenant_id_str}"),
-      String.to_atom("websocket_messages_tenant_#{tenant_id_str}"),
-      String.to_atom("certificate_errors_tenant_#{tenant_id_str}"),
-      String.to_atom("rule_executions_tenant_#{tenant_id_str}"),
-      String.to_atom("passthrough_stats_tenant_#{tenant_id_str}"),
-      String.to_atom("rate_limit_stats_tenant_#{tenant_id_str}")
-    ]
+    # Use cached tenant streams from SubscriptionHelpers to avoid repeated String.to_atom calls
+    tenant_streams = SubscriptionHelpers.all_tenant_streams(tenant_id)
 
     # Resubscribe to streams
     # NOTE: We never pass paused: true to StreamBuffer - parent tracks pending_updates internally
@@ -586,7 +573,8 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
         0
 
       tenant_id ->
-        stream_type = String.to_atom("http_exchanges_tenant_#{tenant_id}")
+        # Use cached atom to avoid repeated String.to_atom calls
+        [stream_type | _] = SubscriptionHelpers.tenant_streams([:http_exchanges], tenant_id)
 
         case ReactiveProxy.StreamBuffer.get_stats(stream_type) do
           %{buffer_size: size} -> size
