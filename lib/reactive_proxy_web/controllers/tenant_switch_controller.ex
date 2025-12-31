@@ -1,6 +1,7 @@
 defmodule ReactiveProxyWeb.TenantSwitchController do
   use ReactiveProxyWeb, :controller
   require Ash.Query
+  require Logger
 
   def switch(conn, %{"tenant_id" => tenant_id}) do
     current_user = conn.assigns[:current_user]
@@ -27,7 +28,11 @@ defmodule ReactiveProxyWeb.TenantSwitchController do
               |> put_flash(:info, "Switched tenant successfully")
               |> redirect(to: get_return_path(conn))
 
-            {:error, _} ->
+            {:error, error} ->
+              Logger.error(
+                "Failed to switch tenant for user #{current_user.id} to tenant #{tenant_id}: #{inspect(error)}"
+              )
+
               conn
               |> put_flash(:error, "Failed to switch tenant")
               |> redirect(to: get_return_path(conn))

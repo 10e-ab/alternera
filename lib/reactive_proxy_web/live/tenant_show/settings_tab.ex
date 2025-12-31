@@ -12,6 +12,9 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
   alias ReactiveProxy.Settings
   alias ReactiveProxy.Settings.Defaults
 
+  # Valid section names for settings - prevents atom table exhaustion from user input
+  @valid_sections ~w(basic masking redaction proxy file_storage rate_limits)a
+
   @rate_limit_fields [
     :rate_limit_enabled,
     :rate_limit_http_per_second,
@@ -95,38 +98,60 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
   end
 
   def handle_event("load_defaults", %{"section" => section}, socket) do
-    defaults = Defaults.section(String.to_atom(section))
-    tenant = socket.assigns.tenant
+    case validate_section(section) do
+      {:ok, section_atom} ->
+        defaults = Defaults.section(section_atom)
+        tenant = socket.assigns.tenant
 
-    form_data =
-      case section do
-        "masking" ->
-          %{
-            "mask_headers" => Enum.join(defaults.mask_headers || [], "\n"),
-            "mask_query_params" => Enum.join(defaults.mask_query_params || [], "\n"),
-            "mask_body_patterns" => Enum.join(defaults.mask_body_patterns || [], "\n"),
-            "allow_filter_on_masked_data" => to_string(tenant.allow_filter_on_masked_data)
-          }
+        form_data =
+          case section do
+            "masking" ->
+              %{
+                "mask_headers" => Enum.join(defaults.mask_headers || [], "\n"),
+                "mask_query_params" => Enum.join(defaults.mask_query_params || [], "\n"),
+                "mask_body_patterns" => Enum.join(defaults.mask_body_patterns || [], "\n"),
+                "allow_filter_on_masked_data" => to_string(tenant.allow_filter_on_masked_data)
+              }
 
-        "redaction" ->
-          %{
-            "redaction_enabled" => to_string(tenant.redaction_enabled),
-            "redact_headers" => Enum.join(defaults.redact_headers || [], "\n"),
-            "redact_query_params" => Enum.join(defaults.redact_query_params || [], "\n"),
-            "redact_body_patterns" => Enum.join(defaults.redact_body_patterns || [], "\n")
-          }
+            "redaction" ->
+              %{
+                "redaction_enabled" => to_string(tenant.redaction_enabled),
+                "redact_headers" => Enum.join(defaults.redact_headers || [], "\n"),
+                "redact_query_params" => Enum.join(defaults.redact_query_params || [], "\n"),
+                "redact_body_patterns" => Enum.join(defaults.redact_body_patterns || [], "\n")
+              }
 
-        _ ->
-          %{}
-      end
+            _ ->
+              %{}
+          end
 
-    socket =
-      socket
-      |> assign(:form_data, form_data)
-      |> assign(:error, nil)
+        socket =
+          socket
+          |> assign(:form_data, form_data)
+          |> assign(:error, nil)
 
-    {:noreply, socket}
+        {:noreply, socket}
+
+      :error ->
+        Logger.warning("Invalid section requested for load_defaults: #{inspect(section)}")
+        {:noreply, assign(socket, :error, "Invalid section")}
+    end
   end
+
+  # Safely converts section string to atom, preventing atom table exhaustion
+  defp validate_section(section) when is_binary(section) do
+    section_atom = String.to_existing_atom(section)
+
+    if section_atom in @valid_sections do
+      {:ok, section_atom}
+    else
+      :error
+    end
+  rescue
+    ArgumentError -> :error
+  end
+
+  defp validate_section(_), do: :error
 
   # Private helpers
 

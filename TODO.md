@@ -20,17 +20,16 @@
 - [ ] Manually test the invite flow end-to-end (add member, receive email, set password, login)
 
 
+
 ## Proxy/Backend
-- [ ] Http/2 support is still not fully working
+- [ ] Investigate table partitioning for traffic data tables (exchanges, websocket messages)
 
 ### Performance & Scalability
 
 ### Features
-- [ ] Add support for Compiling Mocks and Tests, similar to what we have for Rules
 
 ## Code Quality & Refactoring
 
-- [-] Why do we have authorize?: false all over the place? docs/AUTHORIZATION_PATTERN.md
 
 ## Maybe/Future Ideas
 
@@ -59,6 +58,9 @@ Ideas and features that might be worth exploring but aren't committed yet:
 - [ ] Integration test "Different HTTP methods" fails - PUT/PATCH requests fail with "socket closed" after successful POST in rapid succession using Req's connection pooling. Individual requests work fine. Likely an edge case with Req's connection reuse behavior (10/11 tests passing - 91%)
 
 ## Completed Items
+- [x] Http/2 support is still not fully working - It works better now, currently no known issues 
+- [x] Why do we have authorize?: false all over the place? docs/AUTHORIZATION_PATTERN.md
+- [x] Add support for Compiling Mocks and Tests, similar to what we have for Rules
 - [x] Add more graphs to "Timeline", for example response status codes over time, response time over time, size over time etc.
 - [x] Add cleanup interval setting for DataCleanupWorker per tenant
 - [x] Investigate live view memory usage, it seems too high - GC is lazy, when it runs memory usage drops significantly

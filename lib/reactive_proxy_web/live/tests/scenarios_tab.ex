@@ -986,7 +986,12 @@ defmodule ReactiveProxyWeb.Tests.ScenariosTab do
         %{id: test.id, name: test.name, type: test.type, enabled: test.enabled}
       end)
     rescue
-      _ -> []
+      error ->
+        Logger.warning(
+          "Failed to load available tests for tenant #{tenant_id}: #{inspect(error)}"
+        )
+
+        []
     end
   end
 
@@ -1002,7 +1007,12 @@ defmodule ReactiveProxyWeb.Tests.ScenariosTab do
         %{id: env.id, name: env.name}
       end)
     rescue
-      _ -> []
+      error ->
+        Logger.warning(
+          "Failed to load available environments for tenant #{tenant_id}: #{inspect(error)}"
+        )
+
+        []
     end
   end
 

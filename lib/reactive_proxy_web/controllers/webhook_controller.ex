@@ -88,7 +88,11 @@ defmodule ReactiveProxyWeb.WebhookController do
           true -> {:ok, scenario}
         end
 
-      {:error, _} ->
+      {:error, error} ->
+        Logger.error(
+          "[WebhookController] Database error finding scenario by token: #{inspect(error)}"
+        )
+
         {:error, :not_found}
     end
   end

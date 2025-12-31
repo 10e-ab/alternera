@@ -68,10 +68,18 @@ defmodule ReactiveProxyWeb.Settings.SecurityTab do
                 "#{Phoenix.Naming.humanize(to_string(field))}: #{message}"
               end)
 
+            Logger.warning(
+              "Password change validation error for user #{current_user.id}: #{error_messages}"
+            )
+
             {:noreply, notify_error(socket, error_messages)}
 
           {:error,
            %Ash.Error.Forbidden{errors: [%AshAuthentication.Errors.AuthenticationFailed{}]}} ->
+            Logger.warning(
+              "Failed password change attempt for user #{current_user.id}: incorrect current password"
+            )
+
             {:noreply, notify_error(socket, "Current password is incorrect")}
 
           {:error, error} ->
