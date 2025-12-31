@@ -41,7 +41,7 @@ defmodule ReactiveProxy.Integration.SslVerificationTest do
       assert response.status in 200..299
 
       # Assert no certificate errors were recorded
-      {:ok, errors} = CertificateError.for_tenant(tenant.id)
+      {:ok, errors} = CertificateError.for_tenant(tenant.id, tenant: tenant.id)
 
       assert errors == []
 
@@ -85,7 +85,8 @@ defmodule ReactiveProxy.Integration.SslVerificationTest do
       # For now, we verify that SSL verification is working (request fails).
 
       # Optionally check if errors were recorded (if automatic recording is implemented)
-      {:ok, errors} = CertificateError.for_host(tenant.id, "self-signed.badssl.com")
+      {:ok, errors} =
+        CertificateError.for_host(tenant.id, "self-signed.badssl.com", tenant: tenant.id)
 
       if errors != [] do
         error = hd(errors)
@@ -129,7 +130,8 @@ defmodule ReactiveProxy.Integration.SslVerificationTest do
 
       Process.sleep(100)
 
-      {:ok, errors} = CertificateError.for_host(tenant.id, "wrong.host.badssl.com")
+      {:ok, errors} =
+        CertificateError.for_host(tenant.id, "wrong.host.badssl.com", tenant: tenant.id)
 
       if errors != [] do
         error = hd(errors)
@@ -172,7 +174,7 @@ defmodule ReactiveProxy.Integration.SslVerificationTest do
       assert response.status in 200..299
 
       # Assert no certificate errors recorded (verification was skipped)
-      {:ok, errors} = CertificateError.for_tenant(tenant.id)
+      {:ok, errors} = CertificateError.for_tenant(tenant.id, tenant: tenant.id)
 
       assert errors == []
 

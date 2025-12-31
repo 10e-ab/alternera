@@ -22,7 +22,8 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsIntegrationTest do
         period_start: DateTime.utc_now() |> DateTime.truncate(:microsecond),
         period_end:
           DateTime.utc_now() |> DateTime.add(1, :hour) |> DateTime.truncate(:microsecond),
-        stats_type: :http,
+        stats_type: :https_passthrough,
+        host: "example.com",
         connection_count: 100,
         request_count: 150,
         bytes_sent: 1_000_000,
@@ -32,7 +33,6 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsIntegrationTest do
         max_response_time_ms: 500,
         avg_response_time_ms: 333,
         status_codes: %{"200" => 140, "404" => 8, "500" => 2},
-        top_hosts: %{"example.com" => 75, "api.example.com" => 50, "cdn.example.com" => 25},
         last_request_at: DateTime.utc_now() |> DateTime.truncate(:microsecond),
         last_request_host: "example.com"
       }
@@ -44,18 +44,12 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsIntegrationTest do
         |> Ash.create!(authorize?: false, tenant: tenant.id)
 
       assert stats.tenant_id == tenant.id
-      assert stats.stats_type == :http
+      assert stats.stats_type == :https_passthrough
       assert stats.connection_count == 100
       assert stats.request_count == 150
       assert stats.bytes_sent == 1_000_000
       assert stats.bytes_received == 2_000_000
       assert stats.status_codes == %{"200" => 140, "404" => 8, "500" => 2}
-
-      assert stats.top_hosts == %{
-               "example.com" => 75,
-               "api.example.com" => 50,
-               "cdn.example.com" => 25
-             }
 
       # READ
       found_stats =
@@ -95,7 +89,8 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsIntegrationTest do
         tenant_id: tenant.id,
         period_start: period_start,
         period_end: period_end,
-        stats_type: :intentional,
+        stats_type: :https_passthrough,
+        host: "unique-test.example.com",
         connection_count: 50
       }
 
@@ -106,7 +101,7 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsIntegrationTest do
         |> Ash.create!(authorize?: false, tenant: tenant.id)
 
       # Attempt to create duplicate should fail
-      assert_raise Ash.Error.Unknown, fn ->
+      assert_raise Ash.Error.Invalid, fn ->
         ReactiveProxy.Proxy.PassthroughStats
         |> Ash.Changeset.for_create(:create, stats_data)
         |> Ash.create!(authorize?: false, tenant: tenant.id)
@@ -120,6 +115,7 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsIntegrationTest do
         period_end:
           DateTime.utc_now() |> DateTime.add(1, :hour) |> DateTime.truncate(:microsecond),
         stats_type: :invalid_type,
+        host: "validation-test.example.com",
         connection_count: 50
       }
 
@@ -135,14 +131,15 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsIntegrationTest do
       period_start = DateTime.utc_now() |> DateTime.truncate(:microsecond)
       period_end = period_start |> DateTime.add(1, :hour)
 
-      # Create HTTP stats
-      http_stats =
+      # Create HTTPS passthrough stats
+      https_stats =
         ReactiveProxy.Proxy.PassthroughStats
         |> Ash.Changeset.for_create(:create, %{
           tenant_id: tenant.id,
           period_start: period_start,
           period_end: period_end,
-          stats_type: :http,
+          stats_type: :https_passthrough,
+          host: "different-types.example.com",
           connection_count: 100,
           status_codes: %{"200" => 95, "404" => 5}
         })
@@ -155,16 +152,17 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsIntegrationTest do
           tenant_id: tenant.id,
           period_start: period_start,
           period_end: period_end,
-          stats_type: :fallback,
+          stats_type: :https_fallback,
+          host: "different-types.example.com",
           connection_count: 10,
           fallback_reasons: %{"timeout" => 7, "connection_refused" => 3}
         })
         |> Ash.create!(authorize?: false, tenant: tenant.id)
 
-      assert http_stats.stats_type == :http
-      assert fallback_stats.stats_type == :fallback
-      assert http_stats.tenant_id == fallback_stats.tenant_id
-      assert http_stats.period_start == fallback_stats.period_start
+      assert https_stats.stats_type == :https_passthrough
+      assert fallback_stats.stats_type == :https_fallback
+      assert https_stats.tenant_id == fallback_stats.tenant_id
+      assert https_stats.period_start == fallback_stats.period_start
     end
   end
 
@@ -186,7 +184,8 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsIntegrationTest do
           tenant_id: tenant1.id,
           period_start: period_start,
           period_end: period_end,
-          stats_type: :http,
+          stats_type: :https_passthrough,
+          host: "isolation-test.example.com",
           connection_count: 100
         })
         |> Ash.create!(authorize?: false, tenant: tenant1.id)
@@ -198,7 +197,8 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsIntegrationTest do
           tenant_id: tenant2.id,
           period_start: period_start,
           period_end: period_end,
-          stats_type: :http,
+          stats_type: :https_passthrough,
+          host: "isolation-test.example.com",
           connection_count: 200
         })
         |> Ash.create!(authorize?: false, tenant: tenant2.id)
@@ -208,7 +208,7 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsIntegrationTest do
 
       tenant1_stats =
         ReactiveProxy.Proxy.PassthroughStats
-        |> Ash.Query.filter(period_start == ^period_start and stats_type == :http)
+        |> Ash.Query.filter(period_start == ^period_start and stats_type == :https_passthrough)
         |> Ash.read!(authorize?: false, tenant: tenant1.id)
 
       # Should only find stats1, not stats2
@@ -219,7 +219,7 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsIntegrationTest do
       # Reading with tenant2 context should not see tenant1's stats
       tenant2_stats =
         ReactiveProxy.Proxy.PassthroughStats
-        |> Ash.Query.filter(period_start == ^period_start and stats_type == :http)
+        |> Ash.Query.filter(period_start == ^period_start and stats_type == :https_passthrough)
         |> Ash.read!(authorize?: false, tenant: tenant2.id)
 
       # Should only find stats2, not stats1

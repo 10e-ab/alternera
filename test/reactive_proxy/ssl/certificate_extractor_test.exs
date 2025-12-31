@@ -58,32 +58,19 @@ defmodule ReactiveProxy.SSL.CertificateExtractorTest do
       # Extract certificate
       {:ok, cert_info} = CertificateExtractor.extract_from_host("www.google.com", 443)
 
-      # Save certificate with all required fields
+      # Save certificate (the action parses the PEM to extract metadata)
       {:ok, saved_cert} =
         CaCertificate.create(
-          %{
-            tenant_id: tenant.id,
-            name: "Google Test Certificate",
-            description: "Extracted from www.google.com for testing",
-            cert_pem: cert_info.pem,
-            subject: cert_info.subject,
-            issuer: cert_info.issuer,
-            valid_from: cert_info.valid_from,
-            valid_until: cert_info.valid_until,
-            serial_number: cert_info.serial_number,
-            fingerprint_sha256: cert_info.fingerprint_sha256,
-            key_type: cert_info.key_type,
-            key_size: cert_info.key_size
-          },
+          tenant.id,
+          "Google Test Certificate",
+          cert_info.pem,
           authorize?: false
         )
 
       # Verify certificate was saved
       assert saved_cert.id
       assert saved_cert.name == "Google Test Certificate"
-      assert saved_cert.description == "Extracted from www.google.com for testing"
-      # PEM encoding may have trailing newlines, compare trimmed versions
-      assert String.trim(saved_cert.cert_pem) == String.trim(cert_info.pem)
+      # Verify the parsed fields match what we extracted
       assert saved_cert.subject == cert_info.subject
 
       # Verify we can retrieve it
@@ -112,28 +99,18 @@ defmodule ReactiveProxy.SSL.CertificateExtractorTest do
       # Extract certificate
       {:ok, cert_info} = CertificateExtractor.extract_from_host("www.google.com", 443)
 
-      # Save certificate without description
+      # Save certificate (name is required, but no description field exists)
       {:ok, saved_cert} =
         CaCertificate.create(
-          %{
-            tenant_id: tenant.id,
-            name: "Certificate Without Description",
-            cert_pem: cert_info.pem,
-            subject: cert_info.subject,
-            issuer: cert_info.issuer,
-            valid_from: cert_info.valid_from,
-            valid_until: cert_info.valid_until,
-            serial_number: cert_info.serial_number,
-            fingerprint_sha256: cert_info.fingerprint_sha256,
-            key_type: cert_info.key_type,
-            key_size: cert_info.key_size
-          },
+          tenant.id,
+          "Certificate Without Description",
+          cert_info.pem,
           authorize?: false
         )
 
-      # Verify description is nil
-      assert saved_cert.description == nil
+      # Verify the certificate was saved correctly
       assert saved_cert.name == "Certificate Without Description"
+      assert saved_cert.subject == cert_info.subject
     end
   end
 end

@@ -1,22 +1,25 @@
 defmodule ReactiveProxy.Integration.RateLimiting.MultiTenantIsolationIntegrationTest do
   use ReactiveProxy.DataCase, async: false
 
-  alias ReactiveProxy.Accounts.Tenant
+  import ReactiveProxy.TestHelpers
+
   alias ReactiveProxy.RateLimiting.RateLimitManager
 
-  @moduletag :integration
+  # These tests require the RateLimitManager GenServer to be running
+  # Run with: MIX_ENV=test mix test --include requires_app
+  @moduletag :requires_app
 
   describe "Scenario 6: Multi-tenant isolation" do
     test "one tenant's limit doesn't affect another tenant" do
-      {:ok, tenant_a} =
-        Tenant.create(%{
+      tenant_a =
+        create_tenant(%{
           name: "Tenant A #{System.unique_integer([:positive])}",
           rate_limit_enabled: true,
           rate_limit_http_per_day: 10
         })
 
-      {:ok, tenant_b} =
-        Tenant.create(%{
+      tenant_b =
+        create_tenant(%{
           name: "Tenant B #{System.unique_integer([:positive])}",
           rate_limit_enabled: true,
           rate_limit_http_per_day: 10_000
@@ -42,15 +45,15 @@ defmodule ReactiveProxy.Integration.RateLimiting.MultiTenantIsolationIntegration
     end
 
     test "counters are tracked independently per tenant" do
-      {:ok, tenant_a} =
-        Tenant.create(%{
+      tenant_a =
+        create_tenant(%{
           name: "Counter Test A #{System.unique_integer([:positive])}",
           rate_limit_enabled: true,
           rate_limit_http_per_second: 100
         })
 
-      {:ok, tenant_b} =
-        Tenant.create(%{
+      tenant_b =
+        create_tenant(%{
           name: "Counter Test B #{System.unique_integer([:positive])}",
           rate_limit_enabled: true,
           rate_limit_http_per_second: 100

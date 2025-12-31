@@ -1,6 +1,8 @@
 defmodule ReactiveProxy.Integration.RateLimiting.HttpRateLimitIntegrationTest do
   use ReactiveProxy.DataCase, async: false
 
+  require Ash.Query
+
   alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.Proxy.HttpExchange
 

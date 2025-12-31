@@ -154,7 +154,10 @@ defmodule ReactiveProxy.Integration.RoutingRules.PortRoutingTest do
 
       # Verify execution was logged (with admin privileges for test)
       {:ok, executions} =
-        RoutingRules.list_executions_by_tenant(tenant_id, actor: %{system: true})
+        RoutingRules.list_executions_by_tenant(tenant_id,
+          actor: %{system: true},
+          tenant: tenant_id
+        )
 
       assert length(executions) == 1
 

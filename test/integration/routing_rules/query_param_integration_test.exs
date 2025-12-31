@@ -3,41 +3,23 @@ defmodule ReactiveProxy.Integration.RoutingRules.QueryParamIntegrationTest do
 
   @moduletag :integration
 
-  alias ReactiveProxy.Accounts
+  import ReactiveProxy.TestHelpers
+
   alias ReactiveProxy.RoutingRules
 
   setup do
-    # Create test tenant and user
-    {:ok, user} =
-      Accounts.User
-      |> Ash.Changeset.for_create(:create, %{
-        email: "test@example.com",
-        password: "Password123!",
-        name: "Test User"
-      })
-      |> Ash.create()
-
-    {:ok, tenant} =
-      Accounts.Tenant
-      |> Ash.Changeset.for_create(
-        :create,
-        %{
-          name: "Test Tenant",
-          domain: "test-tenant.example.com"
-        },
-        actor: user
-      )
-      |> Ash.create()
+    # Create test tenant and user using helpers
+    tenant = create_tenant()
+    user = create_user()
 
     # Create user membership
-    {:ok, _} =
-      Accounts.UserTenantMembership
-      |> Ash.Changeset.for_create(:create, %{
-        user_id: user.id,
-        tenant_id: tenant.id,
-        role: "admin"
-      })
-      |> Ash.create()
+    ReactiveProxy.Accounts.UserTenantMembership
+    |> Ash.Changeset.for_create(:create, %{
+      user_id: user.id,
+      tenant_id: tenant.id,
+      role: "tenant_admin"
+    })
+    |> Ash.create!(authorize?: false)
 
     {:ok, tenant: tenant, user: user}
   end
@@ -67,7 +49,7 @@ defmodule ReactiveProxy.Integration.RoutingRules.QueryParamIntegrationTest do
           },
           actor: user
         )
-        |> Ash.create()
+        |> Ash.create(tenant: tenant.id)
 
       # Verify the rule was created correctly
       assert rule.name == "Add API Key Rule"
@@ -100,7 +82,7 @@ defmodule ReactiveProxy.Integration.RoutingRules.QueryParamIntegrationTest do
           },
           actor: user
         )
-        |> Ash.create()
+        |> Ash.create(tenant: tenant.id)
 
       assert rule.name == "Remove Sensitive Params"
       transformation = hd(rule.request_transformations)
@@ -134,7 +116,7 @@ defmodule ReactiveProxy.Integration.RoutingRules.QueryParamIntegrationTest do
           },
           actor: user
         )
-        |> Ash.create()
+        |> Ash.create(tenant: tenant.id)
 
       assert rule.name == "Modify Pagination"
       transformation = hd(rule.request_transformations)
@@ -165,7 +147,7 @@ defmodule ReactiveProxy.Integration.RoutingRules.QueryParamIntegrationTest do
           },
           actor: user
         )
-        |> Ash.create()
+        |> Ash.create(tenant: tenant.id)
 
       assert rule.name == "Complex Query Transform"
       transformation = hd(rule.request_transformations)
@@ -200,7 +182,7 @@ defmodule ReactiveProxy.Integration.RoutingRules.QueryParamIntegrationTest do
           },
           actor: user
         )
-        |> Ash.create()
+        |> Ash.create(tenant: tenant.id)
 
       # Create second rule
       {:ok, rule2} =
@@ -223,15 +205,21 @@ defmodule ReactiveProxy.Integration.RoutingRules.QueryParamIntegrationTest do
           },
           actor: user
         )
-        |> Ash.create()
+        |> Ash.create(tenant: tenant.id)
 
       assert rule1.continue == true
       assert rule2.continue == false
 
       # Verify both rules exist and have correct transformations
-      rules = RoutingRules.list_rules_by_tenant!(tenant.id)
-      # We created 5 rules total in all tests
-      assert length(rules) == 5
+      require Ash.Query
+
+      rules =
+        RoutingRules.RoutingRule
+        |> Ash.Query.filter(tenant_id == ^tenant.id)
+        |> Ash.read!(authorize?: false, tenant: tenant.id)
+
+      # We created 2 rules in this test
+      assert length(rules) == 2
     end
   end
 end

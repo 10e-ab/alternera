@@ -22,7 +22,7 @@ defmodule ReactiveProxy.Integration.Testing.BodyConditionsIntegrationTest do
         tenant_id: tenant.id,
         role: "tenant_admin"
       })
-      |> Ash.create!()
+      |> Ash.create!(authorize?: false)
 
     {:ok, tenant: tenant, user: user, tenant_id: tenant.id}
   end

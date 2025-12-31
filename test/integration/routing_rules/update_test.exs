@@ -6,11 +6,13 @@ defmodule ReactiveProxy.Integration.RoutingRules.UpdateTest do
 
   describe "routing rule update with JSONB fields" do
     setup do
-      # Use factory or seed data approach
-      # For simplicity, we'll create test data directly without complex user setup
-      tenant_id = Ecto.UUID.generate()
+      # Create a real tenant for the test
+      tenant =
+        ReactiveProxy.Accounts.Tenant
+        |> Ash.Changeset.for_create(:create, %{name: "Test Tenant #{System.unique_integer()}"})
+        |> Ash.create!(authorize?: false)
 
-      {:ok, tenant_id: tenant_id}
+      {:ok, tenant_id: tenant.id}
     end
 
     test "can update routing rule with complex JSONB fields", %{tenant_id: tenant_id} do
@@ -38,7 +40,7 @@ defmodule ReactiveProxy.Integration.RoutingRules.UpdateTest do
           },
           authorize?: false
         )
-        |> Ash.create!()
+        |> Ash.create!(tenant: tenant_id)
 
       assert rule.name == "Test Rule"
       assert rule.priority == 100
@@ -108,7 +110,7 @@ defmodule ReactiveProxy.Integration.RoutingRules.UpdateTest do
           },
           authorize?: false
         )
-        |> Ash.create!()
+        |> Ash.create!(tenant: tenant_id)
 
       original_conditions = rule.conditions
 

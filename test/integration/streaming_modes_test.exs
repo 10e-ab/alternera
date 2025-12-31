@@ -6,7 +6,10 @@ defmodule ReactiveProxy.Integration.StreamingModesTest do
 
   import Ecto.Query
 
-  @moduletag :integration
+  # These tests require a running proxy server on port 8888
+  # Run with: MIX_ENV=test mix test --include live_proxy
+  # NOTE: Not tagged :integration because they require a live server, not just DB tests
+  @moduletag :live_proxy
 
   # These tests verify that different HTTP streaming modes all correctly
   # capture and record request/response bodies:

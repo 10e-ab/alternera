@@ -10,7 +10,11 @@ defmodule ReactiveProxyWeb.CertificateControllerTest do
   defp update_recorded_hosts(tenant_id, hosts) do
     case Ash.get(Tenant, tenant_id, authorize?: false) do
       {:ok, tenant} ->
-        {:ok, tenant} = Ash.update(tenant, %{recorded_hosts: hosts}, authorize?: false)
+        {:ok, tenant} =
+          tenant
+          |> Ash.Changeset.for_update(:update, %{recorded_hosts: hosts})
+          |> Ash.update(authorize?: false)
+
         Settings.update_tenant_settings(tenant.id, tenant)
         :ok
 
