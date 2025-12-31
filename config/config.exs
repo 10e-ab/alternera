@@ -266,6 +266,7 @@ config :reactive_proxy, ReactiveProxyWeb.Endpoint,
     layout: false
   ],
   pubsub_server: ReactiveProxy.PubSub,
+  # NOTE: In production, this is overridden by LIVE_VIEW_SIGNING_SALT env var in runtime.exs
   live_view: [signing_salt: "CRkBk+h4"]
 
 # Configures the mailer

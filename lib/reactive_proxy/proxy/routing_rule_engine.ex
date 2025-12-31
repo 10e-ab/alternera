@@ -264,9 +264,13 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
     # Clear ETS cache for this tenant
     :ets.delete(:routing_rules_cache, {tenant_id, :rules})
 
-    # Clear compiled pattern cache for this tenant
-    # Get all patterns for this tenant and clear them
-    :ets.match_delete(:routing_rules_cache, {{:pattern, tenant_id, :_}, :_})
+    # Clear compiled pattern cache for this tenant using select_delete for better performance
+    # Match spec: delete all entries where key is {:pattern, tenant_id, _}
+    match_spec = [
+      {{{:pattern, :"$1", :_}, :_}, [{:==, :"$1", tenant_id}], [true]}
+    ]
+
+    :ets.select_delete(:routing_rules_cache, match_spec)
 
     # Remove cache timestamp to force refresh
     new_state = %{state | cache_timestamps: Map.delete(state.cache_timestamps, tenant_id)}

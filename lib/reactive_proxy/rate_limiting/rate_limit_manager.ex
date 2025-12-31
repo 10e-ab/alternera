@@ -20,6 +20,21 @@ defmodule ReactiveProxy.RateLimiting.RateLimitManager do
   @table_name :rate_limit_counters
   @mode_table :rate_limit_modes
 
+  # Valid values for safe atom conversion from database
+  @valid_traffic_types %{
+    "http" => :http,
+    "websocket" => :websocket
+  }
+
+  @valid_window_types %{
+    "second" => :second,
+    "minute" => :minute,
+    "hour" => :hour,
+    "day" => :day,
+    "week" => :week,
+    "month" => :month
+  }
+
   @threshold_fields %{
     {:http, :second} => :rate_limit_http_per_second,
     {:http, :minute} => :rate_limit_http_per_minute,
@@ -514,38 +529,49 @@ defmodule ReactiveProxy.RateLimiting.RateLimitManager do
       loaded_count =
         Enum.reduce(counters, 0, fn counter_row, acc ->
           tenant_id = counter_row.tenant_id
-          traffic_type = String.to_atom(counter_row.traffic_type)
-          window = String.to_atom(counter_row.window_type)
 
-          # Check if counter is still valid
-          if DateTime.compare(counter_row.window_end, DateTime.utc_now()) == :gt do
-            # Counter still valid - restore to ETS
-            counter_struct = %RateLimitCounter{
-              tenant_id: tenant_id,
-              traffic_type: traffic_type,
-              window: window,
-              count: counter_row.count,
-              window_start: counter_row.window_start,
-              window_end: counter_row.window_end,
-              threshold: counter_row.threshold,
-              persist: true
-            }
+          # Use safe atom conversion to prevent atom table exhaustion
+          traffic_type = safe_traffic_type(counter_row.traffic_type)
+          window = safe_window_type(counter_row.window_type)
 
-            key = {tenant_id, traffic_type, window}
-            :ets.insert(@table_name, {key, counter_struct})
-
-            Logger.debug(
-              "[RateLimitManager] Restored counter for tenant #{tenant_id}/#{traffic_type}/#{window}: count=#{counter_row.count}"
-            )
-
-            acc + 1
-          else
-            # Counter expired - skip
-            Logger.debug(
-              "[RateLimitManager] Skipping expired counter for tenant #{tenant_id}/#{traffic_type}/#{window}"
+          # Skip invalid types from database
+          if is_nil(traffic_type) or is_nil(window) do
+            Logger.warning(
+              "[RateLimitManager] Skipping counter with invalid type: traffic=#{counter_row.traffic_type}, window=#{counter_row.window_type}"
             )
 
             acc
+          else
+            # Check if counter is still valid
+            if DateTime.compare(counter_row.window_end, DateTime.utc_now()) == :gt do
+              # Counter still valid - restore to ETS
+              counter_struct = %RateLimitCounter{
+                tenant_id: tenant_id,
+                traffic_type: traffic_type,
+                window: window,
+                count: counter_row.count,
+                window_start: counter_row.window_start,
+                window_end: counter_row.window_end,
+                threshold: counter_row.threshold,
+                persist: true
+              }
+
+              key = {tenant_id, traffic_type, window}
+              :ets.insert(@table_name, {key, counter_struct})
+
+              Logger.debug(
+                "[RateLimitManager] Restored counter for tenant #{tenant_id}/#{traffic_type}/#{window}: count=#{counter_row.count}"
+              )
+
+              acc + 1
+            else
+              # Counter expired - skip
+              Logger.debug(
+                "[RateLimitManager] Skipping expired counter for tenant #{tenant_id}/#{traffic_type}/#{window}"
+              )
+
+              acc
+            end
           end
         end)
 
@@ -559,4 +585,11 @@ defmodule ReactiveProxy.RateLimiting.RateLimitManager do
     e ->
       Logger.error("[RateLimitManager] Failed to load persisted counters: #{inspect(e)}")
   end
+
+  # Safe atom conversion functions to prevent atom table exhaustion from database values
+  defp safe_traffic_type(type) when is_binary(type), do: Map.get(@valid_traffic_types, type)
+  defp safe_traffic_type(_), do: nil
+
+  defp safe_window_type(type) when is_binary(type), do: Map.get(@valid_window_types, type)
+  defp safe_window_type(_), do: nil
 end

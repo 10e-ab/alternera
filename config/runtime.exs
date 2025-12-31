@@ -145,6 +145,15 @@ if config_env() == :prod do
     config :reactive_proxy, :dns_cluster_query, nil
   end
 
+  # LiveView signing salt - should be unique per deployment
+  # Generate with: :crypto.strong_rand_bytes(8) |> Base.encode64()
+  live_view_signing_salt =
+    System.get_env("LIVE_VIEW_SIGNING_SALT") ||
+      raise """
+      environment variable LIVE_VIEW_SIGNING_SALT is missing.
+      You can generate one by calling: :crypto.strong_rand_bytes(8) |> Base.encode64()
+      """
+
   config :reactive_proxy, ReactiveProxyWeb.Endpoint,
     url: [host: host, port: 443, scheme: "https"],
     http: [
@@ -155,7 +164,8 @@ if config_env() == :prod do
       ip: {0, 0, 0, 0, 0, 0, 0, 0},
       port: port
     ],
-    secret_key_base: secret_key_base
+    secret_key_base: secret_key_base,
+    live_view: [signing_salt: live_view_signing_salt]
 
   config :reactive_proxy,
     token_signing_secret:

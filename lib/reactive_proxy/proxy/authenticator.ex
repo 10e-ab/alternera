@@ -325,13 +325,35 @@ defmodule ReactiveProxy.Proxy.Authenticator do
         Enum.each(ip_addresses, fn ip_data ->
           auth_mode =
             case ip_data.proxy_user_auth_mode do
-              "ip" -> :ip
+              "ip" ->
+                :ip
+
               # Legacy support - convert ip_only to ip
-              "ip_only" -> :ip
-              "basic" -> :basic
-              "ip_and_basic" -> :ip_and_basic
-              mode when is_binary(mode) -> String.to_atom(mode)
-              mode -> mode
+              "ip_only" ->
+                :ip
+
+              "basic" ->
+                :basic
+
+              "both" ->
+                :both
+
+              "ip_and_basic" ->
+                :ip_and_basic
+
+              # Default to :ip for unknown modes to prevent atom exhaustion
+              mode when is_binary(mode) ->
+                Logger.warning(
+                  "Unknown auth_mode '#{mode}' for user #{ip_data.proxy_user_id}, defaulting to :ip"
+                )
+
+                :ip
+
+              mode when is_atom(mode) ->
+                mode
+
+              _ ->
+                :ip
             end
 
           :ets.insert(

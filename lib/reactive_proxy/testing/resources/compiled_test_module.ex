@@ -231,20 +231,33 @@ defmodule ReactiveProxy.Testing.CompiledTestModule do
              })
              |> Ash.read(authorize?: false) do
           {:ok, [module]} ->
-            try do
-              # Load the BEAM bytecode into the VM
-              module_name = String.to_atom(module.module_name)
-              :code.load_binary(module_name, ~c"#{module.module_name}.beam", module.beam_bytecode)
+            # Validate module name format before converting to atom
+            with :ok <-
+                   validate_test_module_name_format(
+                     module.module_name,
+                     tenant_id,
+                     version
+                   ) do
+              try do
+                # Load the BEAM bytecode into the VM
+                module_name = String.to_atom(module.module_name)
 
-              {:ok,
-               %{
-                 module_name: module_name,
-                 version: module.version,
-                 loaded_at: DateTime.utc_now()
-               }}
-            rescue
-              error ->
-                {:error, "Failed to load module: #{inspect(error)}"}
+                :code.load_binary(
+                  module_name,
+                  ~c"#{module.module_name}.beam",
+                  module.beam_bytecode
+                )
+
+                {:ok,
+                 %{
+                   module_name: module_name,
+                   version: module.version,
+                   loaded_at: DateTime.utc_now()
+                 }}
+              rescue
+                error ->
+                  {:error, "Failed to load module: #{inspect(error)}"}
+              end
             end
 
           {:ok, []} ->
@@ -386,5 +399,27 @@ defmodule ReactiveProxy.Testing.CompiledTestModule do
 
   identities do
     identity :unique_tenant_version_type, [:tenant_id, :version, :test_type]
+  end
+
+  # Validates module name format before converting to atom.
+  # This prevents atom table exhaustion from malicious database entries.
+  @spec validate_test_module_name_format(String.t(), Ecto.UUID.t(), integer()) ::
+          :ok | {:error, String.t()}
+  defp validate_test_module_name_format(module_name, tenant_id, version) do
+    # Normalize tenant_id to string without dashes
+    tenant_id_string =
+      case tenant_id do
+        <<_::binary-16>> -> Ecto.UUID.load!(tenant_id)
+        str when is_binary(str) -> str
+      end
+
+    clean_tenant_id = String.replace(tenant_id_string, "-", "")
+    expected_name = "Elixir.ReactiveProxy.CompiledTests.Tenant#{clean_tenant_id}_v#{version}"
+
+    if module_name == expected_name do
+      :ok
+    else
+      {:error, "Invalid test module name format. Expected: #{expected_name}, got: #{module_name}"}
+    end
   end
 end
