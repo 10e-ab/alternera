@@ -364,7 +364,7 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
   defp fetch_and_cache_rules(tenant_id, state, timestamp, _cache_hit?) do
     rules =
       case RoutingRules.list_enabled_rules_by_tenant(tenant_id,
-             actor: %{admin: true},
+             actor: %{system: true},
              tenant: tenant_id
            ) do
         {:ok, rules} ->
@@ -485,7 +485,7 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
   end
 
   defp create_and_broadcast_execution(execution_attrs, exchange_id, tenant_id) do
-    case RoutingRules.create_execution(execution_attrs, actor: %{admin: true}, tenant: tenant_id) do
+    case RoutingRules.create_execution(execution_attrs, actor: %{system: true}, tenant: tenant_id) do
       {:ok, execution} ->
         broadcast_rule_execution(execution, tenant_id)
         :ok

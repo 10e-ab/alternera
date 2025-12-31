@@ -244,8 +244,8 @@ defmodule ReactiveProxy.Testing.TestCompilationStatus do
   end
 
   policies do
-    # Bypass for system operations
-    bypass actor_attribute_equals(:admin, true) do
+    # System actor bypass for internal operations (test compilation)
+    bypass actor_attribute_equals(:system, true) do
       authorize_if always()
     end
 

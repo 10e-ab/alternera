@@ -294,6 +294,7 @@ defmodule ReactiveProxyWeb.Layouts do
 
         query =
           ReactiveProxy.Accounts.UserTenantMembership
+          |> Ash.Query.select([:id, :tenant_id, :role])
           |> Ash.Query.filter(user_id == ^user_id)
           |> Ash.Query.load(tenant: Ash.Query.select(ReactiveProxy.Accounts.Tenant, [:id, :name]))
 

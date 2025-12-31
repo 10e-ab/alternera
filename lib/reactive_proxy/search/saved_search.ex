@@ -8,7 +8,8 @@ defmodule ReactiveProxy.Search.SavedSearch do
 
   use Ash.Resource,
     domain: ReactiveProxy.Search,
-    data_layer: AshPostgres.DataLayer
+    data_layer: AshPostgres.DataLayer,
+    authorizers: [Ash.Policy.Authorizer]
 
   postgres do
     table "saved_searches"
@@ -45,10 +46,36 @@ defmodule ReactiveProxy.Search.SavedSearch do
     end
   end
 
-  validations do
-    validate present(:name)
-    validate present(:query_structure)
-    validate present(:tenant_id)
+  policies do
+    bypass AshAuthentication.Checks.AshAuthenticationInteraction do
+      authorize_if always()
+    end
+
+    # Super admins can do everything
+    bypass actor_attribute_equals(:is_super_admin, true) do
+      authorize_if always()
+    end
+
+    # Users can read their own searches or shared searches in their tenant
+    policy action_type(:read) do
+      authorize_if expr(user_id == ^actor(:id))
+      authorize_if expr(shared == true and exists(tenant.memberships, user_id == ^actor(:id)))
+    end
+
+    # Any authenticated user in the tenant can create searches
+    policy action_type(:create) do
+      authorize_if actor_present()
+    end
+
+    # Only the owner can update/delete their searches
+    policy action_type([:update, :destroy]) do
+      authorize_if expr(user_id == ^actor(:id))
+    end
+  end
+
+  multitenancy do
+    strategy :attribute
+    attribute :tenant_id
   end
 
   attributes do
@@ -97,5 +124,17 @@ defmodule ReactiveProxy.Search.SavedSearch do
     end
 
     timestamps()
+  end
+
+  relationships do
+    belongs_to :tenant, ReactiveProxy.Accounts.Tenant do
+      allow_nil? false
+      attribute_writable? false
+    end
+
+    belongs_to :user, ReactiveProxy.Accounts.User do
+      allow_nil? true
+      attribute_writable? false
+    end
   end
 end

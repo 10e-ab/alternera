@@ -96,8 +96,8 @@ defmodule ReactiveProxy.RoutingRules.RuleExecution do
   end
 
   policies do
-    # Bypass for system operations
-    bypass actor_attribute_equals(:admin, true) do
+    # System actor bypass for internal operations (proxy engine, compilation)
+    bypass actor_attribute_equals(:system, true) do
       authorize_if always()
     end
 
@@ -113,7 +113,7 @@ defmodule ReactiveProxy.RoutingRules.RuleExecution do
   end
 
   validations do
-    validate present([:routing_rule_id, :tenant_id])
+    # Note: present() not needed - attributes have allow_nil? false
     validate numericality(:execution_time_ms, greater_than_or_equal_to: 0)
   end
 
@@ -181,7 +181,7 @@ defmodule ReactiveProxy.RoutingRules.RuleExecution do
       public? true
     end
 
-    create_timestamp :inserted_at
+    create_timestamp :inserted_at, public?: true
   end
 
   relationships do

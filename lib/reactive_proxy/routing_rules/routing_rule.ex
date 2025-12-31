@@ -191,8 +191,8 @@ defmodule ReactiveProxy.RoutingRules.RoutingRule do
   end
 
   policies do
-    # Bypass for system operations
-    bypass actor_attribute_equals(:admin, true) do
+    # System actor bypass for internal operations (proxy engine, compilation)
+    bypass actor_attribute_equals(:system, true) do
       authorize_if always()
     end
 
@@ -290,8 +290,8 @@ defmodule ReactiveProxy.RoutingRules.RoutingRule do
       public? true
     end
 
-    create_timestamp :inserted_at
-    update_timestamp :updated_at
+    create_timestamp :inserted_at, public?: true
+    update_timestamp :updated_at, public?: true
   end
 
   relationships do

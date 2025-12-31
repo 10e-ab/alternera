@@ -11,9 +11,6 @@ defmodule ReactiveProxy.Accounts.ProxyUser do
     data_layer: AshPostgres.DataLayer,
     authorizers: [Ash.Policy.Authorizer]
 
-  alias Ecto.Adapters.SQL
-  alias ReactiveProxy.Repo
-
   postgres do
     table "proxy_users"
     repo ReactiveProxy.Repo
@@ -243,94 +240,15 @@ defmodule ReactiveProxy.Accounts.ProxyUser do
     has_many :ip_addresses, ReactiveProxy.Accounts.ProxyIpAddress
   end
 
-  calculations do
-    # Calculate usage statistics from http_exchanges table
-    calculate :total_requests, :integer do
-      calculation fn records, _opts ->
-        if Enum.empty?(records) do
-          []
-        else
-          proxy_user_ids =
-            Enum.map(records, fn r ->
-              case Ecto.UUID.dump(r.id) do
-                {:ok, binary} -> binary
-                _ -> nil
-              end
-            end)
-            |> Enum.reject(&is_nil/1)
-
-          if Enum.empty?(proxy_user_ids) do
-            Enum.map(records, fn _ -> 0 end)
-          else
-            query = """
-            SELECT proxy_user_id, COUNT(*) as count
-            FROM http_exchanges
-            WHERE proxy_user_id = ANY($1::uuid[])
-            GROUP BY proxy_user_id
-            """
-
-            case SQL.query(Repo, query, [proxy_user_ids]) do
-              {:ok, %{rows: rows}} ->
-                counts =
-                  Map.new(rows, fn [proxy_user_id, count] ->
-                    {:ok, string_id} = Ecto.UUID.load(proxy_user_id)
-                    {string_id, count}
-                  end)
-
-                Enum.map(records, fn record ->
-                  Map.get(counts, record.id, 0)
-                end)
-
-              _ ->
-                Enum.map(records, fn _ -> 0 end)
-            end
-          end
-        end
-      end
+  aggregates do
+    count :total_requests, :http_exchanges do
+      description "Total number of HTTP requests made by this proxy user"
+      public? true
     end
 
-    calculate :last_used_at, :utc_datetime_usec do
-      calculation fn records, _opts ->
-        if Enum.empty?(records) do
-          []
-        else
-          proxy_user_ids =
-            Enum.map(records, fn r ->
-              case Ecto.UUID.dump(r.id) do
-                {:ok, binary} -> binary
-                _ -> nil
-              end
-            end)
-            |> Enum.reject(&is_nil/1)
-
-          if Enum.empty?(proxy_user_ids) do
-            Enum.map(records, fn _ -> nil end)
-          else
-            query = """
-            SELECT proxy_user_id, MAX(requested_at) as last_used
-            FROM http_exchanges
-            WHERE proxy_user_id = ANY($1::uuid[])
-            GROUP BY proxy_user_id
-            """
-
-            case SQL.query(Repo, query, [proxy_user_ids]) do
-              {:ok, %{rows: rows}} ->
-                last_used_map =
-                  Map.new(rows, fn [proxy_user_id, last_used] ->
-                    {:ok, string_id} = Ecto.UUID.load(proxy_user_id)
-                    {string_id, last_used}
-                  end)
-
-                Enum.map(records, fn record ->
-                  Map.get(last_used_map, record.id)
-                end)
-
-              _ ->
-                Enum.map(records, fn _ -> nil end)
-            end
-          end
-        end
-      end
+    max :last_used_at, :http_exchanges, :requested_at do
+      description "Timestamp of the most recent request by this proxy user"
+      public? true
     end
   end
 

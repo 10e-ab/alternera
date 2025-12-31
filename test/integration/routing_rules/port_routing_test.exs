@@ -120,7 +120,7 @@ defmodule ReactiveProxy.Integration.RoutingRules.PortRoutingTest do
 
     test "respects enabled flag", %{tenant_id: tenant_id, rule: rule} do
       # Disable the rule
-      {:ok, _} = RoutingRules.update_rule(rule, %{enabled: false}, actor: %{admin: true})
+      {:ok, _} = RoutingRules.update_rule(rule, %{enabled: false}, actor: %{system: true})
 
       request = %{
         method: "GET",
@@ -153,7 +153,9 @@ defmodule ReactiveProxy.Integration.RoutingRules.PortRoutingTest do
       {:ok, _transformed, _applied_rules} = RoutingRuleEngine.apply_rules(request, tenant_id)
 
       # Verify execution was logged (with admin privileges for test)
-      {:ok, executions} = RoutingRules.list_executions_by_tenant(tenant_id, actor: %{admin: true})
+      {:ok, executions} =
+        RoutingRules.list_executions_by_tenant(tenant_id, actor: %{system: true})
+
       assert length(executions) == 1
 
       [execution] = executions

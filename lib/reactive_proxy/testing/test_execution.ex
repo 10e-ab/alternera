@@ -229,7 +229,7 @@ defmodule ReactiveProxy.Testing.TestExecution do
       description "Map of variable names to their (masked) values used in this execution"
     end
 
-    create_timestamp :inserted_at
+    create_timestamp :inserted_at, public?: true
   end
 
   relationships do

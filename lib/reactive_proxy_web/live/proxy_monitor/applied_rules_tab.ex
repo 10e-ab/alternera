@@ -372,7 +372,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.AppliedRulesTab do
 
   defp load_execution_with_rule(execution, tenant_id) do
     case ReactiveProxy.RoutingRules.get_execution(execution.id,
-           actor: %{admin: true},
+           actor: %{system: true},
            tenant: tenant_id,
            load: [:routing_rule]
          ) do

@@ -274,8 +274,8 @@ defmodule ReactiveProxy.Proxy.PassthroughStats do
       description "Host of the last request in this period"
     end
 
-    create_timestamp :inserted_at
-    update_timestamp :updated_at
+    create_timestamp :inserted_at, public?: true
+    update_timestamp :updated_at, public?: true
   end
 
   relationships do

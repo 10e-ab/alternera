@@ -57,7 +57,11 @@ defmodule ReactiveProxyWeb.LiveUserAuth do
   end
 
   defp ensure_user_has_tenant(socket, user) do
-    query = Ash.Query.filter(UserTenantMembership, user_id: user.id)
+    query =
+      UserTenantMembership
+      |> Ash.Query.filter(user_id: user.id)
+      |> Ash.Query.select([:id, :tenant_id])
+      |> Ash.Query.limit(1)
 
     case Ash.read(query, authorize?: false) do
       {:ok, [membership | _]} ->

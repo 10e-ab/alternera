@@ -255,8 +255,8 @@ defmodule ReactiveProxy.SSL.TenantCertificate do
       public? false
     end
 
-    create_timestamp :inserted_at
-    update_timestamp :updated_at
+    create_timestamp :inserted_at, public?: true
+    update_timestamp :updated_at, public?: true
   end
 
   relationships do

@@ -726,7 +726,7 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
       description "Whether mock request assertions failed for this exchange"
     end
 
-    create_timestamp :created_at
+    create_timestamp :created_at, public?: true
     # No update_timestamp since this resource is immutable
   end
 

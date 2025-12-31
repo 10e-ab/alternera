@@ -258,8 +258,8 @@ defmodule ReactiveProxy.Testing.CompiledTestModule do
   end
 
   policies do
-    # Bypass for system operations
-    bypass actor_attribute_equals(:admin, true) do
+    # System actor bypass for internal operations (test compilation)
+    bypass actor_attribute_equals(:system, true) do
       authorize_if always()
     end
 
@@ -290,7 +290,7 @@ defmodule ReactiveProxy.Testing.CompiledTestModule do
   end
 
   validations do
-    validate present([:module_name, :version, :beam_bytecode])
+    # Note: present() not needed - attributes have allow_nil? false
     validate string_length(:module_name, min: 1, max: 255)
     validate numericality(:version, greater_than: 0)
     # 1MB limit for source code
