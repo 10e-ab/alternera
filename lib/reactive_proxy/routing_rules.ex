@@ -190,22 +190,56 @@ defmodule ReactiveProxy.RoutingRules do
 
     recent_executions = list_recent_executions(tenant_id, hours: hours)
 
+    # Single pass through executions to collect all stats (instead of 5 separate passes)
+    {total, successful, time_sum, time_count, rule_ids} =
+      Enum.reduce(recent_executions, {0, 0, 0.0, 0, MapSet.new()}, fn exec,
+                                                                      {tot, succ, t_sum, t_cnt,
+                                                                       ids} ->
+        new_succ = if exec.success, do: succ + 1, else: succ
+
+        {new_t_sum, new_t_cnt} =
+          if exec.execution_time_ms,
+            do: {t_sum + exec.execution_time_ms, t_cnt + 1},
+            else: {t_sum, t_cnt}
+
+        {tot + 1, new_succ, new_t_sum, new_t_cnt, MapSet.put(ids, exec.routing_rule_id)}
+      end)
+
+    avg_time = if time_count > 0, do: time_sum / time_count, else: 0.0
+
     stats = %{
-      total_executions: length(recent_executions),
-      successful_executions: Enum.count(recent_executions, & &1.success),
-      failed_executions: Enum.count(recent_executions, &(not &1.success)),
-      avg_execution_time: calculate_avg_execution_time(recent_executions),
-      rules_hit: recent_executions |> Enum.map(& &1.routing_rule_id) |> Enum.uniq() |> length()
+      total_executions: total,
+      successful_executions: successful,
+      failed_executions: total - successful,
+      avg_execution_time: avg_time,
+      rules_hit: MapSet.size(rule_ids)
     }
 
     if rule_id do
-      rule_executions = Enum.filter(recent_executions, &(&1.routing_rule_id == rule_id))
+      # Single pass for rule-specific stats
+      {rule_total, rule_successful, rule_time_sum, rule_time_count} =
+        Enum.reduce(recent_executions, {0, 0, 0.0, 0}, fn exec, {tot, succ, t_sum, t_cnt} ->
+          if exec.routing_rule_id == rule_id do
+            new_succ = if exec.success, do: succ + 1, else: succ
+
+            {new_t_sum, new_t_cnt} =
+              if exec.execution_time_ms,
+                do: {t_sum + exec.execution_time_ms, t_cnt + 1},
+                else: {t_sum, t_cnt}
+
+            {tot + 1, new_succ, new_t_sum, new_t_cnt}
+          else
+            {tot, succ, t_sum, t_cnt}
+          end
+        end)
+
+      rule_avg_time = if rule_time_count > 0, do: rule_time_sum / rule_time_count, else: 0.0
 
       Map.merge(stats, %{
-        rule_total_executions: length(rule_executions),
-        rule_successful_executions: Enum.count(rule_executions, & &1.success),
-        rule_failed_executions: Enum.count(rule_executions, &(not &1.success)),
-        rule_avg_execution_time: calculate_avg_execution_time(rule_executions)
+        rule_total_executions: rule_total,
+        rule_successful_executions: rule_successful,
+        rule_failed_executions: rule_total - rule_successful,
+        rule_avg_execution_time: rule_avg_time
       })
     else
       stats
@@ -594,17 +628,5 @@ defmodule ReactiveProxy.RoutingRules do
       end
 
     Map.put(data, :body, updated_body)
-  end
-
-  defp calculate_avg_execution_time([]), do: 0.0
-
-  defp calculate_avg_execution_time(executions) do
-    times = Enum.map(executions, & &1.execution_time_ms) |> Enum.reject(&is_nil/1)
-
-    if Enum.empty?(times) do
-      0.0
-    else
-      Enum.sum(times) / length(times)
-    end
   end
 end

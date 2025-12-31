@@ -28,10 +28,8 @@ defmodule ReactiveProxy.Testing.TestMatcher do
   """
   def check_test_header(headers) when is_map(headers) do
     # Normalize headers to uppercase keys for case-insensitive comparison
-    normalized_headers =
-      headers
-      |> Enum.map(fn {k, v} -> {String.upcase(k), v} end)
-      |> Map.new()
+    # Use Map.new/2 directly instead of Enum.map + Map.new (avoids intermediate list)
+    normalized_headers = Map.new(headers, fn {k, v} -> {String.upcase(k), v} end)
 
     # Check for test ID header
     test_id = Map.get(normalized_headers, @test_header)

@@ -376,10 +376,13 @@ defmodule ReactiveProxy.SSL.CertificateVerifier do
       Logger.debug("Chain cert #{idx}: #{byte_size(cert)} bytes")
     end)
 
+    # Convert trusted_certs to MapSet for O(1) lookups instead of O(n) with Enum.member?
+    trusted_set = MapSet.new(trusted_certs)
+
     # Check if any certificate in the chain matches our trusted certificates
     match_result =
       Enum.find_index(chain, fn cert ->
-        Enum.member?(trusted_certs, cert)
+        MapSet.member?(trusted_set, cert)
       end)
 
     case match_result do

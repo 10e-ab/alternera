@@ -481,38 +481,48 @@ defmodule ReactiveProxyWeb.TenantShowLive do
     require Logger
 
     try do
-      # Disable all API keys for this tenant
-      case ApiKey.read(filter: [tenant_id: tenant_id], authorize?: false) do
-        {:ok, api_keys} ->
-          Enum.each(api_keys, fn api_key ->
-            case Ash.update(api_key, %{disabled: true}, action: :update, authorize?: false) do
-              {:ok, _} ->
-                :ok
+      # Disable all API keys for this tenant using bulk_update (single query instead of N+1)
+      api_key_query =
+        ApiKey
+        |> Ash.Query.filter(tenant_id == ^tenant_id)
 
-              {:error, error} ->
-                Logger.error("Failed to disable API key #{api_key.id}: #{inspect(error)}")
-            end
-          end)
+      case Ash.bulk_update(api_key_query, :update, %{disabled: true},
+             authorize?: false,
+             return_errors?: true
+           ) do
+        %Ash.BulkResult{status: :success, records: records} ->
+          Logger.info("Bulk disabled #{length(records || [])} API keys for tenant #{tenant_id}")
 
-        {:error, error} ->
-          Logger.error("Failed to load API keys for tenant #{tenant_id}: #{inspect(error)}")
+        %Ash.BulkResult{status: :error, errors: errors} ->
+          Logger.error(
+            "Failed to bulk disable API keys for tenant #{tenant_id}: #{inspect(errors)}"
+          )
+
+        result ->
+          Logger.warning("Unexpected bulk update result for API keys: #{inspect(result)}")
       end
 
-      # Disable all proxy users for this tenant
-      case ProxyUser.read(filter: [tenant_id: tenant_id], authorize?: false) do
-        {:ok, proxy_users} ->
-          Enum.each(proxy_users, fn proxy_user ->
-            case Ash.update(proxy_user, %{active: false}, action: :update, authorize?: false) do
-              {:ok, _} ->
-                :ok
+      # Disable all proxy users for this tenant using bulk_update (single query instead of N+1)
+      proxy_user_query =
+        ProxyUser
+        |> Ash.Query.filter(tenant_id == ^tenant_id)
 
-              {:error, error} ->
-                Logger.error("Failed to disable proxy user #{proxy_user.id}: #{inspect(error)}")
-            end
-          end)
+      case Ash.bulk_update(proxy_user_query, :update, %{active: false},
+             authorize?: false,
+             return_errors?: true
+           ) do
+        %Ash.BulkResult{status: :success, records: records} ->
+          Logger.info(
+            "Bulk disabled #{length(records || [])} proxy users for tenant #{tenant_id}"
+          )
 
-        {:error, error} ->
-          Logger.error("Failed to load proxy users for tenant #{tenant_id}: #{inspect(error)}")
+        %Ash.BulkResult{status: :error, errors: errors} ->
+          Logger.error(
+            "Failed to bulk disable proxy users for tenant #{tenant_id}: #{inspect(errors)}"
+          )
+
+        result ->
+          Logger.warning("Unexpected bulk update result for proxy users: #{inspect(result)}")
       end
     rescue
       error ->
@@ -552,11 +562,12 @@ defmodule ReactiveProxyWeb.TenantShowLive do
   end
 
   defp load_tenant_users(socket, tenant) do
-    # Load tenant members
+    # Load tenant members with select() to minimize fields loaded
     query =
       UserTenantMembership
       |> Ash.Query.filter(tenant_id == ^tenant.id)
-      |> Ash.Query.load([:user])
+      |> Ash.Query.select([:id, :tenant_id, :user_id, :role, :disabled, :inserted_at])
+      |> Ash.Query.load(user: Ash.Query.select(ReactiveProxy.Accounts.User, [:id, :email, :name]))
 
     members =
       case Ash.read(query, actor: :system, authorize?: false) do
@@ -574,9 +585,19 @@ defmodule ReactiveProxyWeb.TenantShowLive do
   end
 
   defp load_proxy_users(socket, tenant) do
+    # Select only fields needed for display, calculations are loaded separately
     query =
       ProxyUser
       |> Ash.Query.filter(tenant_id == ^tenant.id)
+      |> Ash.Query.select([
+        :id,
+        :tenant_id,
+        :username,
+        :display_name,
+        :active,
+        :auth_mode,
+        :inserted_at
+      ])
       |> Ash.Query.load([:total_requests, :last_used_at, :ip_addresses])
 
     proxy_users =
@@ -596,10 +617,21 @@ defmodule ReactiveProxyWeb.TenantShowLive do
   defp load_api_keys(socket, tenant) do
     Logger.info("Loading API keys for tenant: #{tenant.id}")
 
+    # Select only fields needed for display (exclude token hash and sensitive data)
     query =
       ApiKey
       |> Ash.Query.filter(tenant_id == ^tenant.id)
-      |> Ash.Query.load([:user])
+      |> Ash.Query.select([
+        :id,
+        :tenant_id,
+        :user_id,
+        :name,
+        :disabled,
+        :expires_at,
+        :permissions,
+        :inserted_at
+      ])
+      |> Ash.Query.load(user: Ash.Query.select(ReactiveProxy.Accounts.User, [:id, :email, :name]))
       |> Ash.Query.sort(inserted_at: :desc)
 
     api_keys =

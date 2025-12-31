@@ -69,10 +69,10 @@ defmodule ReactiveProxy.Proxy.ProtocolTrackingEnhancement do
   """
   def get_protocol_statistics do
     # Check if table exists first to avoid rescue overhead
-    if not ets_table_exists?(:protocol_stats) do
-      %{}
-    else
+    if ets_table_exists?(:protocol_stats) do
       do_get_protocol_statistics()
+    else
+      %{}
     end
   rescue
     _ -> %{}

@@ -2307,13 +2307,13 @@ defmodule ReactiveProxyWeb.SearchLive do
     current_tenant = socket.assigns[:current_tenant]
     tenant_id = if current_tenant, do: current_tenant.id, else: nil
 
+    # Single query with preload instead of two separate queries
     case Ash.get(ReactiveProxy.Proxy.HttpExchange, exchange_id,
            actor: current_user,
-           tenant: tenant_id
+           tenant: tenant_id,
+           load: [:proxy_user]
          ) do
       {:ok, exchange} ->
-        # Load the proxy_user relationship
-        {:ok, exchange} = Ash.load(exchange, :proxy_user, actor: current_user, tenant: tenant_id)
         # Return the flat exchange structure directly
         {:ok, exchange}
 
@@ -2329,40 +2329,31 @@ defmodule ReactiveProxyWeb.SearchLive do
     current_tenant = socket.assigns[:current_tenant]
     tenant_id = if current_tenant, do: current_tenant.id, else: nil
 
-    # Fetch full details for the exchange with tenant context
-    case ReactiveProxy.Proxy.HttpExchange
-         |> Ash.get(exchange_id, actor: current_user, tenant: tenant_id) do
-      {:ok, exchange} ->
-        # Load proxy_user and all body fields explicitly
-        case Ash.load(
-               exchange,
-               [
-                 :proxy_user,
-                 :request_text_body,
-                 :request_binary_body,
-                 :response_text_body,
-                 :response_binary_body,
-                 :request_headers,
-                 :response_headers,
-                 :query_params
-               ],
-               actor: current_user,
-               tenant: tenant_id
-             ) do
-          {:ok, loaded_exchange} ->
-            # Pass the exchange directly, just add expanded state and proxy_user_name
-            detailed_exchange =
-              loaded_exchange
-              |> Map.put(:expanded, true)
-              |> Map.put(:proxy_user_name, get_proxy_user_name(loaded_exchange))
+    # Single query with all needed preloads (instead of two separate queries)
+    case Ash.get(ReactiveProxy.Proxy.HttpExchange, exchange_id,
+           actor: current_user,
+           tenant: tenant_id,
+           load: [
+             :proxy_user,
+             :request_text_body,
+             :request_binary_body,
+             :response_text_body,
+             :response_binary_body,
+             :request_headers,
+             :response_headers,
+             :query_params
+           ]
+         ) do
+      {:ok, loaded_exchange} ->
+        # Pass the exchange directly, just add expanded state and proxy_user_name
+        detailed_exchange =
+          loaded_exchange
+          |> Map.put(:expanded, true)
+          |> Map.put(:proxy_user_name, get_proxy_user_name(loaded_exchange))
 
-            # Update the stream item with the detailed data
-            socket
-            |> stream_insert(:http_exchanges, detailed_exchange, limit: @page_size)
-
-          {:error, _} ->
-            socket
-        end
+        # Update the stream item with the detailed data
+        socket
+        |> stream_insert(:http_exchanges, detailed_exchange, limit: @page_size)
 
       {:error, _} ->
         socket
