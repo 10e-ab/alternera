@@ -808,7 +808,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   end
 
   def handle_event("change_time_range", %{"time_range" => time_range_str}, socket) do
-    time_range = String.to_integer(time_range_str)
+    time_range = SafeParams.to_time_range(time_range_str)
 
     # Update URL params with new time_range, clear custom date params
     updated_params =

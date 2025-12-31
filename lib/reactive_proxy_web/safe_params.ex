@@ -1,0 +1,161 @@
+defmodule ReactiveProxyWeb.SafeParams do
+  @moduledoc """
+  Safe parameter parsing utilities for LiveViews.
+
+  These functions provide safe alternatives to String.to_integer/1 and similar
+  functions that crash on invalid input. Use these in handle_event callbacks
+  to prevent process crashes from malformed user input.
+  """
+
+  @doc """
+  Safely parses an integer from a string, returning a default value on failure.
+
+  ## Examples
+
+      iex> SafeParams.to_integer("42")
+      42
+
+      iex> SafeParams.to_integer("invalid")
+      0
+
+      iex> SafeParams.to_integer("invalid", 1)
+      1
+
+      iex> SafeParams.to_integer(nil, 5)
+      5
+  """
+  @spec to_integer(binary() | nil, integer()) :: integer()
+  def to_integer(value, default \\ 0)
+  def to_integer(nil, default), do: default
+  def to_integer("", default), do: default
+
+  def to_integer(value, default) when is_binary(value) do
+    case Integer.parse(value) do
+      {int, _rest} -> int
+      :error -> default
+    end
+  end
+
+  def to_integer(value, _default) when is_integer(value), do: value
+
+  @doc """
+  Safely parses an integer from a string, returning {:ok, integer} or {:error, :invalid}.
+
+  Use this when you need to handle the error case explicitly.
+
+  ## Examples
+
+      iex> SafeParams.parse_integer("42")
+      {:ok, 42}
+
+      iex> SafeParams.parse_integer("invalid")
+      {:error, :invalid}
+  """
+  @spec parse_integer(binary() | nil) :: {:ok, integer()} | {:error, :invalid}
+  def parse_integer(nil), do: {:error, :invalid}
+  def parse_integer(""), do: {:error, :invalid}
+
+  def parse_integer(value) when is_binary(value) do
+    case Integer.parse(value) do
+      {int, _rest} -> {:ok, int}
+      :error -> {:error, :invalid}
+    end
+  end
+
+  def parse_integer(value) when is_integer(value), do: {:ok, value}
+
+  @doc """
+  Safely parses an integer within bounds, clamping to min/max if out of range.
+
+  ## Examples
+
+      iex> SafeParams.to_integer_bounded("50", min: 1, max: 100)
+      50
+
+      iex> SafeParams.to_integer_bounded("150", min: 1, max: 100)
+      100
+
+      iex> SafeParams.to_integer_bounded("-5", min: 1, max: 100)
+      1
+
+      iex> SafeParams.to_integer_bounded("invalid", min: 1, max: 100, default: 10)
+      10
+  """
+  @spec to_integer_bounded(binary() | nil, keyword()) :: integer()
+  def to_integer_bounded(value, opts \\ []) do
+    min = Keyword.get(opts, :min)
+    max = Keyword.get(opts, :max)
+    default = Keyword.get(opts, :default, min || 0)
+
+    value
+    |> to_integer(default)
+    |> then(fn int ->
+      int = if min, do: max(int, min), else: int
+      if max, do: min(int, max), else: int
+    end)
+  end
+
+  @doc """
+  Safely parses a page number, ensuring it's at least 1.
+
+  ## Examples
+
+      iex> SafeParams.to_page("5")
+      5
+
+      iex> SafeParams.to_page("0")
+      1
+
+      iex> SafeParams.to_page("-1")
+      1
+
+      iex> SafeParams.to_page("invalid")
+      1
+  """
+  @spec to_page(binary() | nil) :: pos_integer()
+  def to_page(value) do
+    to_integer_bounded(value, min: 1, default: 1)
+  end
+
+  @doc """
+  Safely parses a time range in minutes, with common presets.
+
+  ## Examples
+
+      iex> SafeParams.to_time_range("60")
+      60
+
+      iex> SafeParams.to_time_range("invalid")
+      60
+
+      iex> SafeParams.to_time_range("1000000", max: 1440)
+      1440
+  """
+  @spec to_time_range(binary() | nil, keyword()) :: pos_integer()
+  def to_time_range(value, opts \\ []) do
+    default = Keyword.get(opts, :default, 60)
+    # 1 week default max
+    max = Keyword.get(opts, :max, 10080)
+
+    to_integer_bounded(value, min: 1, max: max, default: default)
+  end
+
+  @doc """
+  Safely parses an index (0-based), ensuring it's non-negative.
+
+  ## Examples
+
+      iex> SafeParams.to_index("5")
+      5
+
+      iex> SafeParams.to_index("-1")
+      0
+
+      iex> SafeParams.to_index("invalid")
+      0
+  """
+  @spec to_index(binary() | nil) :: non_neg_integer()
+  def to_index(value) do
+    to_integer_bounded(value, min: 0, default: 0)
+  end
+end

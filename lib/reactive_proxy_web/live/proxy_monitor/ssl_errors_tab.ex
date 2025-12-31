@@ -138,7 +138,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
   end
 
   def handle_event("errors_page_change", %{"page" => page_str}, socket) do
-    page = String.to_integer(page_str)
+    page = SafeParams.to_page(page_str)
 
     errors = load_error_list(socket, page: page)
 
@@ -175,7 +175,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
   end
 
   def handle_event("change_errors_time_range", %{"time_range" => time_range_str}, socket) do
-    time_range = String.to_integer(time_range_str)
+    time_range = SafeParams.to_time_range(time_range_str)
 
     total_count = count_errors(socket, time_range)
     errors = load_error_list(socket, time_range: time_range, page: 1)

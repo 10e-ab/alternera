@@ -8,6 +8,8 @@ defmodule ReactiveProxyWeb.AshJsonApiRouter do
 
   require Logger
 
+  alias ReactiveProxy.Accounts.UserTenantMembership
+
   # This callback is called by AshJsonApi to get the tenant for the current request
   # It should extract the tenant from the conn and return it
   # This is called BEFORE actions run, so the tenant is available for all queries
@@ -34,15 +36,66 @@ defmodule ReactiveProxyWeb.AshJsonApiRouter do
         nil -> nil
       end
 
-    # Set tenant context if we found a tenant_id
-    conn =
-      if tenant_id && is_binary(tenant_id) && tenant_id != "" do
-        Ash.PlugHelpers.set_tenant(conn, tenant_id)
-      else
-        conn
-      end
+    # Validate tenant membership if tenant_id is present
+    case validate_tenant_access(conn, tenant_id) do
+      {:ok, conn} ->
+        # Set tenant context and continue
+        conn =
+          if tenant_id && is_binary(tenant_id) && tenant_id != "" do
+            Ash.PlugHelpers.set_tenant(conn, tenant_id)
+          else
+            conn
+          end
 
-    # Call the parent implementation
-    super(conn, opts)
+        # Call the parent implementation
+        super(conn, opts)
+
+      {:error, :forbidden} ->
+        conn
+        |> Plug.Conn.put_status(:forbidden)
+        |> Phoenix.Controller.json(%{
+          errors: [
+            %{status: "403", title: "Forbidden", detail: "You do not have access to this tenant"}
+          ]
+        })
+        |> Plug.Conn.halt()
+    end
+  end
+
+  # Validates that the current user has membership in the requested tenant
+  defp validate_tenant_access(conn, nil), do: {:ok, conn}
+
+  defp validate_tenant_access(conn, tenant_id) do
+    case Ash.PlugHelpers.get_actor(conn) do
+      nil ->
+        # No actor set - let the auth middleware handle this
+        {:ok, conn}
+
+      user ->
+        # Super admins can access any tenant
+        if user.is_super_admin do
+          {:ok, conn}
+        else
+          # Check for active membership in the tenant
+          case UserTenantMembership.by_user_and_tenant(user.id, tenant_id, authorize?: false) do
+            {:ok, [membership | _]} when not membership.disabled ->
+              {:ok, conn}
+
+            {:ok, _} ->
+              Logger.warning(
+                "[AshJsonApiRouter] User #{user.id} attempted to access tenant #{tenant_id} without membership"
+              )
+
+              {:error, :forbidden}
+
+            {:error, error} ->
+              Logger.error(
+                "[AshJsonApiRouter] Error checking tenant membership: #{inspect(error)}"
+              )
+
+              {:error, :forbidden}
+          end
+        end
+    end
   end
 end

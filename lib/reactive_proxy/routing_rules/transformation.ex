@@ -30,6 +30,7 @@ defmodule ReactiveProxy.RoutingRules.Transformation do
   # Valid XML name pattern: starts with letter/underscore, followed by letters/digits/hyphens/underscores/periods
   # This prevents atom table exhaustion from arbitrary user input
   @xml_name_pattern ~r/^[a-zA-Z_][a-zA-Z0-9_\-\.]*$/
+  @max_xml_name_length 128
 
   @doc """
   Types of transformations that can be applied.
@@ -124,18 +125,52 @@ defmodule ReactiveProxy.RoutingRules.Transformation do
         changeset
 
       value when is_binary(value) ->
-        if Regex.match?(@xml_name_pattern, value) do
-          changeset
-        else
-          add_error(
-            changeset,
-            field,
-            "must be a valid XML name (start with letter/underscore, contain only letters, digits, hyphens, underscores, periods)"
-          )
+        cond do
+          String.length(value) > @max_xml_name_length ->
+            add_error(
+              changeset,
+              field,
+              "must not exceed #{@max_xml_name_length} characters"
+            )
+
+          not Regex.match?(@xml_name_pattern, value) ->
+            add_error(
+              changeset,
+              field,
+              "must be a valid XML name (start with letter/underscore, contain only letters, digits, hyphens, underscores, periods)"
+            )
+
+          true ->
+            changeset
         end
 
       _ ->
         changeset
     end
   end
+
+  @doc """
+  Validates an XML name string and returns the atom if valid.
+
+  This function is used by routing_rule_transformer.ex as defense in depth
+  to ensure XML names are safe before converting to atoms, even if data
+  bypasses the normal changeset validation.
+
+  Returns `{:ok, atom}` if valid, `{:error, reason}` if invalid.
+  """
+  def validate_xml_name_to_atom(name) when is_binary(name) do
+    cond do
+      String.length(name) > @max_xml_name_length ->
+        {:error, "XML name exceeds maximum length of #{@max_xml_name_length}"}
+
+      not Regex.match?(@xml_name_pattern, name) ->
+        {:error, "Invalid XML name format: must start with letter/underscore"}
+
+      true ->
+        {:ok, String.to_atom(name)}
+    end
+  end
+
+  def validate_xml_name_to_atom(nil), do: {:error, "XML name cannot be nil"}
+  def validate_xml_name_to_atom(_), do: {:error, "XML name must be a string"}
 end

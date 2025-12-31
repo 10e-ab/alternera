@@ -132,8 +132,8 @@ defmodule ReactiveProxyWeb.Admin.TenantsTab do
 
   @impl true
   def handle_event("goto_page", %{"page" => page}, socket) do
-    page = String.to_integer(page)
-    page = max(1, min(socket.assigns.total_pages, page))
+    page = SafeParams.to_page(page)
+    page = min(socket.assigns.total_pages, page)
 
     socket =
       socket

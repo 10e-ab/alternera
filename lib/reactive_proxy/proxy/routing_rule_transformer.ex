@@ -6,6 +6,7 @@ defmodule ReactiveProxy.Proxy.RoutingRuleTransformer do
 
   require Logger
   alias ReactiveProxy.Proxy.HttpUtils
+  alias ReactiveProxy.RoutingRules.Transformation
 
   @doc """
   Applies request transformations from matching rules to the request.
@@ -884,29 +885,39 @@ defmodule ReactiveProxy.Proxy.RoutingRuleTransformer do
          value
        ) do
     if to_string(name) == tag_name do
-      # This is the target element - add new child
-      new_element_name = String.to_atom(element_name)
-      new_pos = length(content) + 1
-      new_parents = parents ++ [{name, pos}]
+      # Validate element name before converting to atom (defense in depth)
+      case Transformation.validate_xml_name_to_atom(element_name) do
+        {:ok, new_element_name} ->
+          new_pos = length(content) + 1
+          new_parents = parents ++ [{name, pos}]
 
-      text_content =
-        if value do
-          [
-            {:xmlText, new_parents ++ [{new_element_name, new_pos}], 1, [],
-             String.to_charlist(to_string(value)), :text}
-          ]
-        else
-          []
-        end
+          text_content =
+            if value do
+              [
+                {:xmlText, new_parents ++ [{new_element_name, new_pos}], 1, [],
+                 String.to_charlist(to_string(value)), :text}
+              ]
+            else
+              []
+            end
 
-      new_child =
-        {:xmlElement, new_element_name, new_element_name, [], namespace, new_parents, new_pos, [],
-         text_content, language, xmlbase, :undeclared}
+          new_child =
+            {:xmlElement, new_element_name, new_element_name, [], namespace, new_parents, new_pos,
+             [], text_content, language, xmlbase, :undeclared}
 
-      updated_content = content ++ [new_child]
+          updated_content = content ++ [new_child]
 
-      {:xmlElement, name, expanded, nsinfo, namespace, parents, pos, attributes, updated_content,
-       language, xmlbase, elementdef}
+          {:xmlElement, name, expanded, nsinfo, namespace, parents, pos, attributes,
+           updated_content, language, xmlbase, elementdef}
+
+        {:error, reason} ->
+          Logger.warning(
+            "Skipping XML add_element: invalid element name '#{inspect(element_name)}': #{reason}"
+          )
+
+          {:xmlElement, name, expanded, nsinfo, namespace, parents, pos, attributes, content,
+           language, xmlbase, elementdef}
+      end
     else
       {:xmlElement, name, expanded, nsinfo, namespace, parents, pos, attributes, content,
        language, xmlbase, elementdef}
@@ -948,42 +959,51 @@ defmodule ReactiveProxy.Proxy.RoutingRuleTransformer do
          value
        ) do
     if to_string(name) == tag_name do
-      # Update or add attribute
-      attr_atom = String.to_atom(attr_name)
+      # Validate attribute name before converting to atom (defense in depth)
+      case Transformation.validate_xml_name_to_atom(attr_name) do
+        {:ok, attr_atom} ->
+          # Find and update existing attribute or add new one
+          # map_reduce returns {mapped_list, accumulator}
+          {updated_attrs, found} =
+            Enum.map_reduce(attributes, false, fn
+              {:xmlAttribute, ^attr_atom, attr_expanded, attr_nsinfo, attr_namespace,
+               attr_parents, attr_pos, attr_lang, _old_value, normalized},
+              _acc ->
+                new_attr =
+                  {:xmlAttribute, attr_atom, attr_expanded, attr_nsinfo, attr_namespace,
+                   attr_parents, attr_pos, attr_lang, String.to_charlist(value), normalized}
 
-      # Find and update existing attribute or add new one
-      # map_reduce returns {mapped_list, accumulator}
-      {updated_attrs, found} =
-        Enum.map_reduce(attributes, false, fn
-          {:xmlAttribute, ^attr_atom, attr_expanded, attr_nsinfo, attr_namespace, attr_parents,
-           attr_pos, attr_lang, _old_value, normalized},
-          _acc ->
-            new_attr =
-              {:xmlAttribute, attr_atom, attr_expanded, attr_nsinfo, attr_namespace, attr_parents,
-               attr_pos, attr_lang, String.to_charlist(value), normalized}
+                {new_attr, true}
 
-            {new_attr, true}
+              attr, acc ->
+                {attr, acc}
+            end)
 
-          attr, acc ->
-            {attr, acc}
-        end)
+          final_attrs =
+            if found do
+              updated_attrs
+            else
+              # Add new attribute
+              new_pos = length(attributes) + 1
 
-      final_attrs =
-        if found do
-          updated_attrs
-        else
-          # Add new attribute
-          new_pos = length(attributes) + 1
+              new_attr =
+                {:xmlAttribute, attr_atom, attr_atom, [], [], parents ++ [{name, pos}], new_pos,
+                 [], String.to_charlist(value), false}
 
-          new_attr =
-            {:xmlAttribute, attr_atom, attr_atom, [], [], parents ++ [{name, pos}], new_pos, [],
-             String.to_charlist(value), false}
+              attributes ++ [new_attr]
+            end
 
-          attributes ++ [new_attr]
-        end
+          {:xmlElement, name, expanded, nsinfo, namespace, parents, pos, final_attrs, content,
+           language, xmlbase, elementdef}
 
-      {:xmlElement, name, expanded, nsinfo, namespace, parents, pos, final_attrs, content,
-       language, xmlbase, elementdef}
+        {:error, reason} ->
+          Logger.warning(
+            "Skipping XML set_attribute: invalid attribute name '#{inspect(attr_name)}': #{reason}"
+          )
+
+          {:xmlElement, name, expanded, nsinfo, namespace, parents, pos, attributes, content,
+           language, xmlbase, elementdef}
+      end
     else
       {:xmlElement, name, expanded, nsinfo, namespace, parents, pos, attributes, content,
        language, xmlbase, elementdef}

@@ -1,0 +1,268 @@
+# Security Audit Report
+
+**Date:** 2025-12-31
+**Scope:** Full codebase scan for bugs and security vulnerabilities
+**Last Updated:** 2025-12-31
+
+---
+
+## Remediation Status
+
+| Issue | Status | Fix Description |
+|-------|--------|-----------------|
+| LIKE Pattern Injection | **FIXED** | Added `escape_like_pattern()` to URL filter in `search_live.ex:2702` |
+| XSS via innerHTML | **FIXED** | Added `escapeHtml()` function and URL sanitization in `app.js` |
+| Missing Tenant Isolation | **FIXED** | Added `validate_tenant_access/2` with membership check in `ash_json_api_router.ex` |
+| Unauthenticated Webhooks | **FIXED** | Added IP/token rate limiting and UUID format validation in `webhook_controller.ex` |
+| Unprotected Integer Parse | **FIXED** | Created `SafeParams` module and updated critical LiveViews to use safe parsing |
+| Atom Table Exhaustion | OPEN | Requires ETS caching for dynamic atom creation |
+| Certificate Serial Race | OPEN | Requires file-based lock implementation |
+
+---
+
+## Critical Issues
+
+| Issue | Location | Description | Status |
+|-------|----------|-------------|--------|
+| **LIKE Pattern Injection** | `search_live.ex:2702` | URL filter not escaped with `escape_like_pattern()` | **FIXED** |
+| **XSS via innerHTML** | `app.js:1161-1173` | Notification message/linkText directly interpolated | **FIXED** |
+| **Missing Tenant Isolation** | `ash_json_api_router.ex:28-43` | API extracts tenant_id from URL without ownership check | **FIXED** |
+| **Unauthenticated Webhooks** | `webhook_controller.ex:73-94` | No rate limiting, weak token validation | **FIXED** |
+| **Atom Table Exhaustion** | Multiple files (50+ locations) | `String.to_atom()` with dynamic tenant/user data | OPEN |
+| **Certificate Serial Race** | `certificate_manager.ex:839-851` | No atomic lock on serial file during signing | OPEN |
+
+---
+
+## High Severity Issues
+
+| Issue | Location | Description | Status |
+|-------|----------|-------------|--------|
+| **ReDoS Risk** | `regex_cache.ex:123` | User regex patterns compiled without complexity validation | OPEN |
+| **Code Injection** | `tests_compiler.ex:43` | `Code.compile_string` with user test data | OPEN |
+| **Path Traversal** | `body_storage.ex:495` | Unvalidated binary accepted as tenant_id | OPEN |
+| **Open Redirect** | `tenant_switch_controller.ex:48-68` | Referer-based redirect without host validation | OPEN |
+| **TOCTOU in Temp Files** | `certificate_helper.ex:14-17` | Timestamp-only temp directory naming | OPEN |
+| **Unprotected Integer Parse** | 15+ LiveView handlers | `String.to_integer()` crashes on invalid input | **FIXED** |
+| **Certificate Download Auth** | `router.ex:45-59` | Weak tenant validation for downloads | OPEN |
+
+---
+
+## Medium Severity Issues
+
+| Issue | Location | Description | Status |
+|-------|----------|-------------|--------|
+| **authorize?: false overuse** | `api_tab.ex`, `security_tab.ex` | Bypasses Ash policy enforcement | OPEN |
+| **Missing Error Logging** | 30+ file operations | Silent failures in `File.rm()` calls | OPEN |
+| **ETS Race Conditions** | `protocol_upgrader.ex:244-265` | Check-then-create pattern for ETS tables | OPEN |
+| **Hardcoded Dev Secrets** | `dev.exs`, `test.exs`, `.env.example` | Secrets in version control | OPEN |
+| **Error Leakage** | Multiple LiveViews | `inspect(error)` shown to users in flash messages | OPEN |
+| **GenServer State Bloat** | `routing_rule_engine.ex:88-91` | `request_rules` map grows without cleanup | OPEN |
+
+---
+
+## Detailed Findings
+
+### 1. SQL Injection / Query Vulnerabilities
+
+**LIKE Pattern Injection in Search**
+- **File:** `lib/reactive_proxy_web/live/search_live.ex:2702`
+- **Issue:** URL filter parameter directly interpolated into ILIKE pattern without escaping
+- **Vulnerable Code:**
+  ```elixir
+  |> apply_if(filters["url"], fn q, url ->
+    where(q, [e], ilike(e.url, ^"%#{url}%"))
+  end)
+  ```
+- **Fix:** Use `QueryBuilder.escape_like_pattern(url)` like other filters do (lines 2712-2743)
+
+### 2. Cross-Site Scripting (XSS)
+
+**innerHTML with User Data in Notifications**
+- **File:** `assets/js/app.js:1149-1173`
+- **Issue:** `message` and `linkText` directly interpolated into innerHTML
+- **Vulnerable Code:**
+  ```javascript
+  notification.innerHTML = `
+    <div class="flex items-start">
+      <div class="flex-1">
+        <p class="text-sm font-medium">${message}</p>
+        ${linkHtml}
+      </div>
+    </div>
+  `;
+  ```
+- **Fix:** Use `textContent` for text or implement HTML escaping function
+
+**Colorize Functions with innerHTML**
+- **Files:** `assets/js/app.js:624-653, 677-710, 728-736`
+- **Issue:** While colorize functions escape `&`, `<`, `>`, edge cases could bypass escaping
+- **Recommendation:** Consider using DOMPurify for sanitization
+
+### 3. Authentication & Authorization
+
+**Missing Tenant Isolation in API Router**
+- **File:** `lib/reactive_proxy_web/ash_json_api_router.ex:28-43`
+- **Issue:** Tenant ID extracted from URL path without verifying user membership
+- **Risk:** Authenticated user could access any tenant's resources by changing tenant_id in URL
+
+**Unauthenticated Webhook Endpoint**
+- **File:** `lib/reactive_proxy_web/controllers/webhook_controller.ex:73-94`
+- **Issue:** Token-only authentication without rate limiting or expiration
+- **Risk:** Token enumeration, brute force, DoS via scenario triggering
+
+**Certificate Downloads Without Proper Auth**
+- **File:** `lib/reactive_proxy_web/router.ex:45-59`
+- **Issue:** Certificate routes outside authenticated session block
+- **Risk:** Users could download other tenants' certificates
+
+**authorize?: false Usage**
+- **Files:** `api_tab.ex:123,135`, `security_tab.ex:46,48`
+- **Issue:** Disables Ash policy enforcement, bypassing authorization checks
+- **Fix:** Always pass `actor: current_user` to maintain policy enforcement
+
+### 4. Sensitive Data Exposure
+
+**Hardcoded Secrets in Config**
+- **Files:** `config/dev.exs:40,81`, `config/test.exs:2,26`, `.env.example:27,31,84,88`
+- **Values Found:**
+  - SECRET_KEY_BASE (development)
+  - TOKEN_SIGNING_SECRET (development)
+  - ADMIN_PASSWORD in .env.example
+- **Fix:** Use environment variable placeholders with generation instructions
+
+**Private Keys in Repository**
+- **Location:** `priv/ssl/` directory
+- **Issue:** CA and domain private keys should never be in version control
+- **Fix:** Add to `.gitignore`, purge from git history, regenerate keys
+
+### 5. Input Validation
+
+**Atom Table Exhaustion**
+- **Files:** Multiple (50+ locations)
+  - `stream_buffer.ex:24,38-39,80,99-100,126,171,215,252-253,272,290,964`
+  - `http_exchange_recorder.ex:76`
+  - `websocket_recorder.ex:639,650,675`
+  - `subscription_helpers.ex:119,134`
+  - `accordion.ex:2152`, `button.ex:2015,2021`, `badge.ex:915`
+- **Issue:** `String.to_atom()` with dynamic user/tenant data can exhaust atom table
+- **Fix:** Use ETS caching with validation, or use existing atoms only
+
+**Unsafe Integer Parsing**
+- **Files:** 15+ LiveView handlers
+  - `users_tab.ex:134`
+  - `applied_rules_tab.ex:215,244`
+  - `search_live.ex:736,748,763,802,826`
+  - `ssl_errors_tab.ex:141,178`
+  - `certificates_live.ex:118-119`
+- **Issue:** `String.to_integer()` crashes on invalid input
+- **Fix:** Use `Integer.parse()` with pattern matching
+
+**ReDoS (Regex Denial of Service)**
+- **Files:** `regex_cache.ex:123`, `routing_rule_matcher.ex:391`, assertion files
+- **Issue:** User-provided regex patterns compiled without complexity validation
+- **Risk:** Patterns like `(a+)+` can cause exponential backtracking
+- **Fix:** Add regex complexity validation or timeout wrapper
+
+### 6. File Operations
+
+**TOCTOU Race Condition in Temp Files**
+- **File:** `lib/reactive_proxy/ssl/certificate_helper.ex:14-17`
+- **Issue:** Timestamp-only temp directory naming allows race conditions
+- **Vulnerable Code:**
+  ```elixir
+  temp_dir = System.tmp_dir!()
+  timestamp = :os.system_time(:second)
+  work_dir = Path.join(temp_dir, "cert_gen_#{timestamp}")
+  ```
+- **Fix:** Use `Ecto.UUID.generate()` or `System.unique_integer([:positive])`
+
+**Missing Error Logging in File Operations**
+- **Files:** `certificate_manager.ex:185,633,697-698`, `streaming_body_collector.ex:352,361,372`
+- **Issue:** `File.rm()` errors silently ignored
+- **Fix:** Log all file operation errors per CLAUDE.md requirements
+
+**Path Traversal Risk**
+- **File:** `lib/reactive_proxy/body_storage.ex:495`
+- **Issue:** Accepts any binary as tenant_id without validation
+- **Fix:** Validate tenant_id format before path construction
+
+### 7. Race Conditions & Concurrency
+
+**Certificate Serial File Race**
+- **File:** `lib/reactive_proxy/ssl/certificate_manager.ex:839-851`
+- **Issue:** Serial file read/write not atomic during concurrent certificate signing
+- **Risk:** Duplicate serial numbers breaking SSL chain validation
+- **Fix:** Add file-based lock or use database sequence
+
+**ETS Table Creation Race**
+- **File:** `lib/reactive_proxy/proxy/protocol_upgrader.ex:244-265`
+- **Issue:** Check-then-create pattern for ETS tables
+- **Fix:** Use atomic operations or proper locking
+
+**GenServer State Accumulation**
+- **File:** `lib/reactive_proxy/proxy/routing_rule_engine.ex:88-91`
+- **Issue:** `request_rules` map grows to 50,000 entries without TTL
+- **Fix:** Add TTL-based eviction
+
+### 8. Error Handling
+
+**Error Messages Leaking Implementation Details**
+- **Files:** Multiple LiveViews
+- **Issue:** `inspect(error)` in user-facing flash messages
+- **Fix:** Log full errors, show generic messages to users
+
+**Silent Error Swallowing**
+- **Files:** 30+ locations
+- **Issue:** Errors caught without logging
+- **Fix:** Add `Logger.error()` before all error handling
+
+---
+
+## Good Security Practices Found
+
+- Proper LIKE escaping in query_params/headers searches (`search_live.ex:2712-2743`)
+- XML name validation before atom conversion (`transformation.ex:121-140`)
+- Cloak encryption for sensitive data at rest (`runtime.exs:27-38`)
+- Data masking/redaction for sensitive headers (`data_masker.ex`, `data_redactor.ex`)
+- Proper file permissions on private keys (0o600)
+- Production secrets from environment variables (`runtime.exs:106-173`)
+- Error messages don't expose stack traces to users
+- Body size limits (100MB) with truncation (`body_storage.ex`)
+- UUID-based identifiers for certificates and records
+
+---
+
+## Priority Fixes
+
+### Immediate (Critical)
+
+1. **`search_live.ex:2702`** - Add `escape_like_pattern()` to URL filter
+2. **`app.js:1161-1173`** - HTML escape message/linkText before innerHTML
+3. **`ash_json_api_router.ex`** - Validate user has membership in requested tenant
+4. **`webhook_controller.ex`** - Add rate limiting and HMAC-based token validation
+5. **`certificate_manager.ex`** - Add file-based lock for serial number
+
+### Short-term (High)
+
+1. **All `String.to_atom()` calls** - Use ETS caching with validation
+2. **All LiveView `String.to_integer()`** - Replace with `Integer.parse()` + error handling
+3. **`certificate_helper.ex`** - Use `Ecto.UUID.generate()` for temp directories
+4. **`tenant_switch_controller.ex`** - Add host validation for redirects
+5. **Remove hardcoded secrets** from dev/test configs and .env.example
+
+### Medium-term
+
+1. Add regex complexity validation to `regex_cache.ex`
+2. Replace `authorize?: false` with explicit `actor:` context
+3. Add error logging to all file operations
+4. Implement proper ETS table initialization patterns
+5. Add TTL-based eviction to GenServer state maps
+
+---
+
+## Testing Recommendations
+
+1. Add integration tests for cross-tenant access attempts
+2. Add fuzzing tests for input validation
+3. Add load tests for race condition scenarios
+4. Add security regression tests for fixed vulnerabilities

@@ -733,7 +733,7 @@ defmodule ReactiveProxyWeb.SearchLive do
 
   def handle_event("remove_condition", %{"path" => path, "index" => index_str}, socket) do
     query = socket.assigns.query_structure
-    index = String.to_integer(index_str)
+    index = SafeParams.to_index(index_str)
     updated_query = QueryHelper.remove_condition(query, path, index)
     socket = assign_query_structure(socket, updated_query)
     {:noreply, push_patch(socket, to: build_search_url(socket))}
@@ -745,7 +745,7 @@ defmodule ReactiveProxyWeb.SearchLive do
     field = params["field"] || ""
 
     query = socket.assigns.query_structure
-    index = String.to_integer(index_str)
+    index = SafeParams.to_index(index_str)
     updated_query = QueryHelper.update_condition_field(query, path, index, field)
 
     Logger.debug("[Search] Updated query structure after field change: #{inspect(updated_query)}")
@@ -760,7 +760,7 @@ defmodule ReactiveProxyWeb.SearchLive do
     operator = params["operator"] || ""
 
     query = socket.assigns.query_structure
-    index = String.to_integer(index_str)
+    index = SafeParams.to_index(index_str)
     updated_query = QueryHelper.update_condition_operator(query, path, index, operator)
 
     socket = assign_query_structure(socket, updated_query)
@@ -799,7 +799,7 @@ defmodule ReactiveProxyWeb.SearchLive do
       end
 
     query = socket.assigns.query_structure
-    index = String.to_integer(index_str)
+    index = SafeParams.to_index(index_str)
     updated_query = QueryHelper.update_condition_value(query, path, index, value)
 
     Logger.debug("[Search] Updated query structure after value change: #{inspect(updated_query)}")
@@ -823,7 +823,7 @@ defmodule ReactiveProxyWeb.SearchLive do
   end
 
   def handle_event("toggle_condition_enabled", %{"path" => path, "index" => index_str}, socket) do
-    index = String.to_integer(index_str)
+    index = SafeParams.to_index(index_str)
     query = socket.assigns.query_structure
     updated_query = QueryHelper.toggle_condition_enabled(query, path, index)
     socket = assign_query_structure(socket, updated_query)
@@ -2699,7 +2699,9 @@ defmodule ReactiveProxyWeb.SearchLive do
       where(q, [e], e.id in ^ids)
     end)
     |> apply_if(filters["url"], fn q, url ->
-      where(q, [e], ilike(e.url, ^"%#{url}%"))
+      # Escape LIKE wildcards to prevent pattern injection
+      escaped_url = QueryBuilder.escape_like_pattern(url)
+      where(q, [e], ilike(e.url, ^"%#{escaped_url}%"))
     end)
     |> apply_if(filters["methods"], fn q, methods when is_list(methods) and methods != [] ->
       where(q, [e], e.method in ^methods)

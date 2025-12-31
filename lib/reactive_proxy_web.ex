@@ -52,6 +52,9 @@ defmodule ReactiveProxyWeb do
     quote do
       use Phoenix.LiveView
 
+      # Safe parameter parsing utilities
+      alias ReactiveProxyWeb.SafeParams
+
       unquote(html_helpers())
     end
   end
@@ -59,6 +62,9 @@ defmodule ReactiveProxyWeb do
   def live_component do
     quote do
       use Phoenix.LiveComponent
+
+      # Safe parameter parsing utilities
+      alias ReactiveProxyWeb.SafeParams
 
       unquote(html_helpers())
     end

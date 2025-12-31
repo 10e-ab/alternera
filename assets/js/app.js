@@ -62,6 +62,19 @@ import topbar from "../vendor/topbar";
 import MishkaComponents from "../vendor/mishka_components.js";
 
 /**
+ * Escapes HTML special characters to prevent XSS attacks.
+ * Use this function when inserting user-controlled content into innerHTML.
+ */
+function escapeHtml(text) {
+  if (!text || typeof text !== 'string') {
+    return text || '';
+  }
+  const div = document.createElement('div');
+  div.textContent = text;
+  return div.innerHTML;
+}
+
+/**
  * Colorizes JSON content with syntax highlighting using HTML spans.
  * This function applies CSS classes for different JSON elements:
  * - .json-key: property names
@@ -1145,11 +1158,20 @@ const NotificationHook = {
 
     notification.className += ` ${colors[type] || colors.info}`;
 
-    // Build link HTML if provided
-    const linkHtml = link && linkText ? `
+    // Escape user-controlled content to prevent XSS
+    const safeMessage = escapeHtml(message);
+    const safeLinkText = escapeHtml(linkText);
+
+    // Sanitize link URL - only allow http/https protocols
+    const safeLink = link && (link.startsWith('http://') || link.startsWith('https://') || link.startsWith('/'))
+      ? link
+      : null;
+
+    // Build link HTML if provided (with escaped content)
+    const linkHtml = safeLink && safeLinkText ? `
       <div class="mt-2">
-        <a href="${link}" class="inline-flex items-center text-sm font-medium text-white underline hover:no-underline">
-          ${linkText}
+        <a href="${safeLink}" class="inline-flex items-center text-sm font-medium text-white underline hover:no-underline">
+          ${safeLinkText}
           <svg class="w-3 h-3 ml-1" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"></path>
           </svg>
@@ -1157,11 +1179,11 @@ const NotificationHook = {
       </div>
     ` : '';
 
-    // Add content
+    // Add content (with escaped message)
     notification.innerHTML = `
       <div class="flex items-start">
         <div class="flex-1">
-          <p class="text-sm font-medium">${message}</p>
+          <p class="text-sm font-medium">${safeMessage}</p>
           ${linkHtml}
         </div>
         <button class="ml-4 text-white hover:text-gray-200" onclick="this.parentElement.parentElement.remove()">
