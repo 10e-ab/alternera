@@ -21,15 +21,18 @@ defmodule ReactiveProxy.RateLimiting.RateLimitEventLogger do
         ) :: :ok
   def log_limit_exceeded(tenant_id, traffic_type, window_type, counter_value, threshold_value) do
     Task.start(fn ->
-      case RateLimitEvent.create(%{
-             tenant_id: tenant_id,
-             traffic_type: to_string(traffic_type),
-             event_type: "limit_exceeded",
-             window_type: to_string(window_type),
-             counter_value: counter_value,
-             threshold_value: threshold_value,
-             occurred_at: DateTime.utc_now()
-           }) do
+      case RateLimitEvent.create(
+             %{
+               tenant_id: tenant_id,
+               traffic_type: to_string(traffic_type),
+               event_type: "limit_exceeded",
+               window_type: to_string(window_type),
+               counter_value: counter_value,
+               threshold_value: threshold_value,
+               occurred_at: DateTime.utc_now()
+             },
+             actor: ReactiveProxy.SystemActor.new()
+           ) do
         {:ok, _event} ->
           :ok
 
@@ -49,12 +52,15 @@ defmodule ReactiveProxy.RateLimiting.RateLimitEventLogger do
   @spec log_auto_resumed(Ecto.UUID.t(), atom()) :: :ok
   def log_auto_resumed(tenant_id, traffic_type) do
     Task.start(fn ->
-      case RateLimitEvent.create(%{
-             tenant_id: tenant_id,
-             traffic_type: to_string(traffic_type),
-             event_type: "auto_resumed",
-             occurred_at: DateTime.utc_now()
-           }) do
+      case RateLimitEvent.create(
+             %{
+               tenant_id: tenant_id,
+               traffic_type: to_string(traffic_type),
+               event_type: "auto_resumed",
+               occurred_at: DateTime.utc_now()
+             },
+             actor: ReactiveProxy.SystemActor.new()
+           ) do
         {:ok, _event} ->
           :ok
 
@@ -90,7 +96,7 @@ defmodule ReactiveProxy.RateLimiting.RateLimitEventLogger do
 
       attrs = if admin_id, do: Map.put(attrs, :admin_id, admin_id), else: attrs
 
-      case RateLimitEvent.create(attrs) do
+      case RateLimitEvent.create(attrs, actor: ReactiveProxy.SystemActor.new()) do
         {:ok, _event} ->
           :ok
 
