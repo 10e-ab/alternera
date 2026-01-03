@@ -63,7 +63,7 @@ defmodule ReactiveProxyWeb.SearchLive do
     initial_filters = build_initial_filters(params)
     active_count = count_active_filters(initial_filters)
     query_structure = initialize_query_structure(params)
-    saved_searches = load_saved_searches(tenant_id, current_user.id)
+    saved_searches = load_saved_searches(tenant_id, current_user)
     current_uri = build_uri_with_all_params("/search", params, initial_filters)
 
     # Attach visibility hook for hibernation support
@@ -1213,7 +1213,7 @@ defmodule ReactiveProxyWeb.SearchLive do
     case result do
       {:ok, saved_search} ->
         # Reload saved searches list
-        saved_searches = load_saved_searches(tenant_id, user_id)
+        saved_searches = load_saved_searches(tenant_id, socket.assigns.current_user)
 
         socket =
           socket
@@ -1277,15 +1277,17 @@ defmodule ReactiveProxyWeb.SearchLive do
   end
 
   def handle_event("delete_search", %{"id" => id}, socket) do
-    case Ash.get(SavedSearch, id) do
+    current_user = socket.assigns.current_user
+
+    case Ash.get(SavedSearch, id, actor: current_user) do
       {:ok, saved_search} ->
-        case SavedSearch.destroy(saved_search) do
+        case SavedSearch.destroy(saved_search, actor: current_user) do
           :ok ->
             # Reload saved searches list
             saved_searches =
               load_saved_searches(
                 socket.assigns.current_tenant_id,
-                socket.assigns.current_user.id
+                socket.assigns.current_user
               )
 
             # Clear current_saved_search if it was the one deleted
@@ -1535,7 +1537,7 @@ defmodule ReactiveProxyWeb.SearchLive do
     saved_searches =
       load_saved_searches(
         socket.assigns.current_tenant_id,
-        socket.assigns.current_user.id
+        socket.assigns.current_user
       )
 
     socket =
@@ -1579,7 +1581,7 @@ defmodule ReactiveProxyWeb.SearchLive do
     saved_searches =
       load_saved_searches(
         socket.assigns.current_tenant_id,
-        socket.assigns.current_user.id
+        socket.assigns.current_user
       )
 
     current_saved_search =
@@ -2505,15 +2507,15 @@ defmodule ReactiveProxyWeb.SearchLive do
 
   # Load saved searches for a tenant and user
   # Returns both personal searches (user's own) and shared searches (tenant-wide)
-  defp load_saved_searches(nil, _user_id), do: []
+  defp load_saved_searches(nil, _current_user), do: []
   defp load_saved_searches(_tenant_id, nil), do: []
 
-  defp load_saved_searches(tenant_id, user_id) when is_binary(tenant_id) and is_binary(user_id) do
+  defp load_saved_searches(tenant_id, %{id: user_id} = current_user) when is_binary(tenant_id) do
     import Ash.Query, only: [filter: 2, sort: 2]
     import Ash.Expr
 
     SavedSearch
-    |> Ash.Query.for_read(:read)
+    |> Ash.Query.for_read(:read, %{}, actor: current_user)
     # Get searches that are either:
     # 1. Created by this user in this tenant, OR
     # 2. Shared searches in this tenant

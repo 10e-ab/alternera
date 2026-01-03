@@ -8,7 +8,8 @@ defmodule ReactiveProxy.Accounts.CaCertificate do
 
   use Ash.Resource,
     domain: ReactiveProxy.Accounts,
-    data_layer: AshPostgres.DataLayer
+    data_layer: AshPostgres.DataLayer,
+    authorizers: [Ash.Policy.Authorizer]
 
   require Logger
 
@@ -166,6 +167,33 @@ defmodule ReactiveProxy.Accounts.CaCertificate do
         |> Ash.Query.filter(expr(tenant_id == ^tenant_id and valid_until <= ^threshold_datetime))
         |> Ash.Query.sort(valid_until: :asc)
       end
+    end
+  end
+
+  policies do
+    # Allow system operations (background jobs, internal services)
+    bypass actor_attribute_equals(:system, true) do
+      authorize_if always()
+    end
+
+    # Super admins can do everything
+    bypass actor_attribute_equals(:is_super_admin, true) do
+      authorize_if always()
+    end
+
+    # Tenant members can read certificates in their tenant
+    policy action_type(:read) do
+      authorize_if expr(exists(tenant.memberships, user_id == ^actor(:id)))
+    end
+
+    # Tenant admins can manage certificates
+    policy action_type([:create, :update, :destroy]) do
+      authorize_if expr(
+                     exists(
+                       tenant.memberships,
+                       user_id == ^actor(:id) and role in [:owner, :admin]
+                     )
+                   )
     end
   end
 

@@ -9,7 +9,8 @@ defmodule ReactiveProxy.Monitoring.CleanupStats do
   use Ash.Resource,
     otp_app: :reactive_proxy,
     domain: ReactiveProxy.Monitoring,
-    data_layer: AshPostgres.DataLayer
+    data_layer: AshPostgres.DataLayer,
+    authorizers: [Ash.Policy.Authorizer]
 
   postgres do
     table "cleanup_stats"
@@ -44,6 +45,28 @@ defmodule ReactiveProxy.Monitoring.CleanupStats do
         :status,
         :error_details
       ]
+    end
+  end
+
+  policies do
+    # Allow system operations (background jobs, cleanup workers)
+    bypass actor_attribute_equals(:system, true) do
+      authorize_if always()
+    end
+
+    # Super admins can do everything
+    bypass actor_attribute_equals(:is_super_admin, true) do
+      authorize_if always()
+    end
+
+    # Tenant members can read cleanup stats for their tenant
+    policy action_type(:read) do
+      authorize_if expr(exists(tenant.memberships, user_id == ^actor(:id)))
+    end
+
+    # Only system can create cleanup stats (via background jobs)
+    policy action_type(:create) do
+      forbid_if always()
     end
   end
 

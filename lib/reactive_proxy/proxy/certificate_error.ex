@@ -16,7 +16,8 @@ defmodule ReactiveProxy.Proxy.CertificateError do
 
   use Ash.Resource,
     domain: ReactiveProxy.Proxy,
-    data_layer: AshPostgres.DataLayer
+    data_layer: AshPostgres.DataLayer,
+    authorizers: [Ash.Policy.Authorizer]
 
   require Logger
 
@@ -169,6 +170,28 @@ defmodule ReactiveProxy.Proxy.CertificateError do
         )
         |> Ash.Query.sort(occurred_at: :desc)
       end
+    end
+  end
+
+  policies do
+    # Allow system operations (proxy server, background jobs)
+    bypass actor_attribute_equals(:system, true) do
+      authorize_if always()
+    end
+
+    # Super admins can do everything
+    bypass actor_attribute_equals(:is_super_admin, true) do
+      authorize_if always()
+    end
+
+    # Tenant members can read and delete certificate errors in their tenant
+    policy action_type([:read, :destroy]) do
+      authorize_if expr(exists(tenant.memberships, user_id == ^actor(:id)))
+    end
+
+    # Only system can create certificate errors (via proxy server)
+    policy action_type(:create) do
+      forbid_if always()
     end
   end
 
