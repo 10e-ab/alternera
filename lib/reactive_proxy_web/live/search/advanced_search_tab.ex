@@ -312,7 +312,9 @@ defmodule ReactiveProxyWeb.Search.AdvancedSearchTab do
           shared: shared
         }
 
-        SavedSearch.update(socket.assigns.current_saved_search, attrs)
+        SavedSearch.update(socket.assigns.current_saved_search, attrs,
+          actor: socket.assigns.current_user
+        )
       else
         attrs = %{
           name: name,
@@ -325,7 +327,7 @@ defmodule ReactiveProxyWeb.Search.AdvancedSearchTab do
           shared: shared
         }
 
-        SavedSearch.create(attrs)
+        SavedSearch.create(attrs, actor: socket.assigns.current_user)
       end
 
     case result do

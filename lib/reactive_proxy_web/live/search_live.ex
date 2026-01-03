@@ -1189,7 +1189,9 @@ defmodule ReactiveProxyWeb.SearchLive do
           shared: shared
         }
 
-        SavedSearch.update(socket.assigns.current_saved_search, attrs)
+        SavedSearch.update(socket.assigns.current_saved_search, attrs,
+          actor: socket.assigns.current_user
+        )
       else
         # Create new search - include tenant_id and user_id
         attrs = %{
@@ -1207,7 +1209,7 @@ defmodule ReactiveProxyWeb.SearchLive do
           shared: shared
         }
 
-        SavedSearch.create(attrs)
+        SavedSearch.create(attrs, actor: socket.assigns.current_user)
       end
 
     case result do
