@@ -1237,7 +1237,7 @@ defmodule ReactiveProxyWeb.SearchLive do
   end
 
   def handle_event("load_search", %{"id" => id}, socket) do
-    case Ash.get(SavedSearch, id) do
+    case Ash.get(SavedSearch, id, actor: socket.assigns.current_user) do
       {:ok, saved_search} ->
         # Build URL with the loaded search
         url =
@@ -2521,7 +2521,7 @@ defmodule ReactiveProxyWeb.SearchLive do
     # 2. Shared searches in this tenant
     |> filter(expr(tenant_id == ^tenant_id and (user_id == ^user_id or shared == true)))
     |> sort(updated_at: :desc)
-    |> Ash.read!()
+    |> Ash.read!(actor: current_user)
   rescue
     error ->
       Logger.error("Failed to load saved searches: #{inspect(error)}")

@@ -105,7 +105,10 @@ defmodule ReactiveProxy.Proxy.WebSocketSessionCleanup do
                   close_reason: "Stale session cleanup"
                 })
 
-              case Ash.update(changeset, tenant: session.tenant_id) do
+              case Ash.update(changeset,
+                     tenant: session.tenant_id,
+                     actor: ReactiveProxy.SystemActor.new()
+                   ) do
                 {:ok, updated_session} ->
                   # Broadcast session update via StreamBuffer
                   tenant_id_str =

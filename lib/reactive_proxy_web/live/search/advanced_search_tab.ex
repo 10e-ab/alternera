@@ -347,7 +347,7 @@ defmodule ReactiveProxyWeb.Search.AdvancedSearchTab do
 
   @impl true
   def handle_event("load_search", %{"id" => id}, socket) do
-    case Ash.get(SavedSearch, id) do
+    case Ash.get(SavedSearch, id, actor: socket.assigns.current_user) do
       {:ok, saved_search} ->
         send(self(), {:load_saved_search, saved_search})
         {:noreply, assign(socket, :show_load_dialog, false)}
@@ -361,9 +361,9 @@ defmodule ReactiveProxyWeb.Search.AdvancedSearchTab do
 
   @impl true
   def handle_event("delete_search", %{"id" => id}, socket) do
-    case Ash.get(SavedSearch, id) do
+    case Ash.get(SavedSearch, id, actor: socket.assigns.current_user) do
       {:ok, saved_search} ->
-        case SavedSearch.destroy(saved_search) do
+        case SavedSearch.destroy(saved_search, actor: socket.assigns.current_user) do
           :ok ->
             send(self(), {:saved_search_deleted, id})
 

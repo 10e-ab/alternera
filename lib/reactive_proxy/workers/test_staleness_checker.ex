@@ -118,7 +118,7 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
     Logger.info("Queuing mock staleness check jobs for all tenants")
 
     # Queue individual jobs for each tenant
-    case Ash.read(Tenant) do
+    case Ash.read(Tenant, actor: ReactiveProxy.SystemActor.new()) do
       {:ok, tenants} ->
         jobs =
           Enum.map(tenants, fn tenant ->
@@ -145,7 +145,7 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
   # Private functions
 
   defp get_tenant(tenant_id) do
-    Ash.get(Tenant, tenant_id)
+    Ash.get(Tenant, tenant_id, actor: ReactiveProxy.SystemActor.new())
   end
 
   defp check_single_test(test_id, tenant_id) do
@@ -241,7 +241,7 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
         :ignored_diff_patterns
       ])
 
-    case Ash.read(query, tenant: tenant_id) do
+    case Ash.read(query, tenant: tenant_id, actor: ReactiveProxy.SystemActor.new()) do
       {:ok, tests} ->
         tests
 

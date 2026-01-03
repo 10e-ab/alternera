@@ -92,8 +92,9 @@ defmodule ReactiveProxy.Testing.Environment do
       # Set is_active to true if this is the first environment for the tenant
       change fn changeset, context ->
         tenant_id = Ash.Changeset.get_attribute(changeset, :tenant_id) || context.tenant
+        actor = context.actor || ReactiveProxy.SystemActor.new()
 
-        case Ash.read(ReactiveProxy.Testing.Environment, tenant: tenant_id) do
+        case Ash.read(ReactiveProxy.Testing.Environment, tenant: tenant_id, actor: actor) do
           {:ok, []} ->
             # First environment - make it active
             Ash.Changeset.force_change_attribute(changeset, :is_active, true)

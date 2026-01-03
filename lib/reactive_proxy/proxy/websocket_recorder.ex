@@ -379,7 +379,7 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
 
     changeset = Ash.Changeset.for_create(WebSocketSession, :create, attrs_with_tenant)
 
-    case Ash.create(changeset, tenant: tenant_id) do
+    case Ash.create(changeset, tenant: tenant_id, actor: ReactiveProxy.SystemActor.new()) do
       {:ok, session} ->
         # Broadcast the new session to LiveView subscribers
         broadcast_session_created(session)
@@ -394,7 +394,7 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
   defp update_session_connected(session, headers) do
     changeset = Ash.Changeset.for_update(session, :connect, %{headers: headers})
 
-    case Ash.update(changeset, tenant: session.tenant_id) do
+    case Ash.update(changeset, tenant: session.tenant_id, actor: ReactiveProxy.SystemActor.new()) do
       {:ok, session} ->
         # Broadcast session update to LiveView subscribers
         broadcast_session_updated(session)
@@ -409,7 +409,7 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
   defp update_session_stats(session, stats) do
     changeset = Ash.Changeset.for_update(session, :update_stats, stats)
 
-    case Ash.update(changeset, tenant: session.tenant_id) do
+    case Ash.update(changeset, tenant: session.tenant_id, actor: ReactiveProxy.SystemActor.new()) do
       {:ok, session} ->
         {:ok, session}
 
@@ -428,7 +428,7 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
 
     changeset = Ash.Changeset.for_update(session, :close_session, attrs)
 
-    case Ash.update(changeset, tenant: session.tenant_id) do
+    case Ash.update(changeset, tenant: session.tenant_id, actor: ReactiveProxy.SystemActor.new()) do
       {:ok, session} ->
         # Broadcast session update to LiveView subscribers
         broadcast_session_updated(session)

@@ -325,7 +325,7 @@ defmodule ReactiveProxy.Testing.ProbeExecutor do
       last_execution_status: result
     }
 
-    case Ash.update(test, update_attrs, actor: actor, actor: ReactiveProxy.SystemActor.new()) do
+    case Ash.update(test, update_attrs, actor: actor) do
       {:ok, _} ->
         :ok
 
