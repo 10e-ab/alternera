@@ -653,10 +653,10 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       build_condition_match_status(socket, exchange_data, should_update_test)
 
     # Load variables for autocomplete
-    available_variables = load_available_variables(assigns.tenant_id, test)
+    available_variables = load_available_variables(assigns.tenant_id, test, assigns.current_user)
 
     # Load available environments for the environment selector
-    available_environments = load_available_environments(assigns.tenant_id)
+    available_environments = load_available_environments(assigns.tenant_id, assigns.current_user)
 
     socket =
       socket
@@ -671,11 +671,11 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     {:ok, socket}
   end
 
-  defp load_available_variables(tenant_id, test) do
+  defp load_available_variables(tenant_id, test, current_user) do
     # Load selected environment's variables (if any) and global variables
     environment_id = Map.get(test, :environment_id)
-    env_variables = load_env_variables(tenant_id, environment_id)
-    global_variables = load_global_variables(tenant_id)
+    env_variables = load_env_variables(tenant_id, environment_id, current_user)
+    global_variables = load_global_variables(tenant_id, current_user)
 
     # Combine and format for the variable_input component
     # Environment variables override global variables with the same key
@@ -691,10 +691,10 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     end)
   end
 
-  defp load_available_environments(tenant_id) do
+  defp load_available_environments(tenant_id, current_user) do
     case Environment.by_tenant(tenant_id,
            tenant: tenant_id,
-           actor: ReactiveProxy.SystemActor.new()
+           actor: current_user
          ) do
       {:ok, environments} ->
         Enum.map(environments, fn env ->
@@ -710,12 +710,12 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     end
   end
 
-  defp load_env_variables(_tenant_id, nil), do: []
+  defp load_env_variables(_tenant_id, nil, _current_user), do: []
 
-  defp load_env_variables(tenant_id, environment_id) do
+  defp load_env_variables(tenant_id, environment_id, current_user) do
     case Variable.list_by_environment(environment_id,
            tenant: tenant_id,
-           actor: ReactiveProxy.SystemActor.new()
+           actor: current_user
          ) do
       {:ok, variables} ->
         variables
@@ -729,8 +729,8 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     end
   end
 
-  defp load_global_variables(tenant_id) do
-    case Variable.by_tenant(tenant_id, tenant: tenant_id, actor: ReactiveProxy.SystemActor.new()) do
+  defp load_global_variables(tenant_id, current_user) do
+    case Variable.by_tenant(tenant_id, tenant: tenant_id, actor: current_user) do
       {:ok, variables} ->
         Enum.filter(variables, & &1.is_global)
 

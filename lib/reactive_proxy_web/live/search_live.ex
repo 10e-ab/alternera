@@ -2266,12 +2266,13 @@ defmodule ReactiveProxyWeb.SearchLive do
     # This is used for body display which may not always have socket context
     current_tenant = if socket, do: socket.assigns[:current_tenant], else: nil
     tenant_id = if current_tenant, do: current_tenant.id, else: nil
-    actor = if socket, do: socket.assigns[:current_user], else: :system
+    current_user = if socket, do: socket.assigns[:current_user], else: nil
 
     opts =
       if tenant_id do
-        [actor: actor, tenant: tenant_id]
+        [actor: current_user, tenant: tenant_id]
       else
+        # Fall back to SystemActor when there's no user context (e.g., system-level operations)
         [actor: ReactiveProxy.SystemActor.new()]
       end
 

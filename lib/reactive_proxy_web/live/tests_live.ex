@@ -1082,6 +1082,7 @@ defmodule ReactiveProxyWeb.TestsLive do
 
   def handle_event("compile_mocks", _params, socket) do
     tenant_id = socket.assigns.tenant_id
+    current_user = socket.assigns.current_user
 
     # Mark as compiling (button shows progress indicator)
     socket = assign(socket, :compiling, true)
@@ -1090,7 +1091,7 @@ defmodule ReactiveProxyWeb.TestsLive do
     liveview_pid = self()
 
     Task.start(fn ->
-      result = do_compile_tests(tenant_id, :mock)
+      result = do_compile_tests(tenant_id, :mock, current_user)
       send(liveview_pid, {:compilation_complete, result})
     end)
 
@@ -1099,6 +1100,7 @@ defmodule ReactiveProxyWeb.TestsLive do
 
   def handle_event("compile_spies", _params, socket) do
     tenant_id = socket.assigns.tenant_id
+    current_user = socket.assigns.current_user
 
     # Mark as compiling (button shows progress indicator)
     socket = assign(socket, :compiling, true)
@@ -1107,7 +1109,7 @@ defmodule ReactiveProxyWeb.TestsLive do
     liveview_pid = self()
 
     Task.start(fn ->
-      result = do_compile_tests(tenant_id, :spy)
+      result = do_compile_tests(tenant_id, :spy, current_user)
       send(liveview_pid, {:compilation_complete, result})
     end)
 
@@ -1854,11 +1856,11 @@ defmodule ReactiveProxyWeb.TestsLive do
   # Compile tests for a tenant (runs in Task)
   # test_type must be :mock or :spy
   # Note: Compiles ALL tests (enabled and disabled) - enabled state is checked at runtime
-  defp do_compile_tests(tenant_id, test_type) when test_type in [:mock, :spy] do
+  defp do_compile_tests(tenant_id, test_type, current_user) when test_type in [:mock, :spy] do
     # Get ALL tests for the tenant (enabled and disabled)
     all_tests =
       Test
-      |> Ash.Query.for_read(:list_by_priority, %{}, actor: ReactiveProxy.SystemActor.new())
+      |> Ash.Query.for_read(:list_by_priority, %{}, actor: current_user)
       |> Ash.read!(tenant: tenant_id)
 
     # Filter by test type

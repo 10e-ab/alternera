@@ -16,7 +16,7 @@ defmodule ReactiveProxyWeb.CertificatesLive do
     membership = get_user_membership(current_user, tenant)
 
     if tenant && can_manage_certificates_with_user?(current_user, membership) do
-      certificates = load_tenant_certificates(tenant.id)
+      certificates = load_tenant_certificates(tenant.id, current_user)
 
       # Check permissions for different tabs
       can_edit_tenant =
@@ -29,7 +29,7 @@ defmodule ReactiveProxyWeb.CertificatesLive do
       can_manage_proxy = can_edit_tenant
 
       # Load user tenants for tenant switcher
-      user_tenants = load_user_tenants(current_user.id)
+      user_tenants = load_user_tenants(current_user)
 
       socket =
         socket
@@ -90,9 +90,10 @@ defmodule ReactiveProxyWeb.CertificatesLive do
 
   def handle_event("generate_certificate", %{"certificate" => params}, socket) do
     tenant = socket.assigns.current_tenant
+    current_user = socket.assigns.current_user
     Logger.info("Generating certificate with params: #{inspect(params)}")
 
-    case generate_and_save_certificate(params, tenant.id) do
+    case generate_and_save_certificate(params, tenant.id, current_user) do
       {:ok, cert} ->
         Logger.info("Certificate generated successfully: #{inspect(cert.id)}")
 
@@ -117,8 +118,9 @@ defmodule ReactiveProxyWeb.CertificatesLive do
 
   def handle_event("upload_certificate", %{"certificate" => params}, socket) do
     tenant = socket.assigns.current_tenant
+    current_user = socket.assigns.current_user
 
-    case upload_and_save_certificate(params, tenant.id) do
+    case upload_and_save_certificate(params, tenant.id, current_user) do
       {:ok, cert} ->
         # Add to certificates list at the beginning
         updated_certificates = [cert | socket.assigns.certificates]
@@ -351,9 +353,7 @@ defmodule ReactiveProxyWeb.CertificatesLive do
     tenant_id = user.current_tenant_id || get_first_tenant_id(user)
 
     if tenant_id do
-      case Ash.get(ReactiveProxy.Accounts.Tenant, tenant_id,
-             actor: ReactiveProxy.SystemActor.new()
-           ) do
+      case Ash.get(ReactiveProxy.Accounts.Tenant, tenant_id, actor: user) do
         {:ok, tenant} -> tenant
         _ -> nil
       end
@@ -367,7 +367,7 @@ defmodule ReactiveProxyWeb.CertificatesLive do
          |> Ash.Query.filter(user_id == ^user.id)
          |> Ash.Query.select([:tenant_id])
          |> Ash.Query.limit(1)
-         |> Ash.read(actor: ReactiveProxy.SystemActor.new()) do
+         |> Ash.read(actor: user) do
       {:ok, [membership | _]} -> membership.tenant_id
       _ -> nil
     end
@@ -379,7 +379,7 @@ defmodule ReactiveProxyWeb.CertificatesLive do
     case Ash.Query.for_read(ReactiveProxy.Accounts.UserTenantMembership, :read)
          |> Ash.Query.filter(user_id == ^user.id and tenant_id == ^tenant.id)
          |> Ash.Query.select([:id, :role])
-         |> Ash.read(actor: ReactiveProxy.SystemActor.new()) do
+         |> Ash.read(actor: user) do
       {:ok, [membership | _]} -> membership
       _ -> nil
     end
@@ -394,7 +394,7 @@ defmodule ReactiveProxyWeb.CertificatesLive do
     (user && user.is_super_admin) || can_manage_certificates?(membership)
   end
 
-  defp load_tenant_certificates(tenant_id) do
+  defp load_tenant_certificates(tenant_id, current_user) do
     query =
       TenantCertificate
       |> Ash.Query.for_read(:read)
@@ -415,7 +415,7 @@ defmodule ReactiveProxyWeb.CertificatesLive do
       ])
       |> Ash.Query.sort(inserted_at: :desc)
 
-    case Ash.read(query, actor: ReactiveProxy.SystemActor.new()) do
+    case Ash.read(query, actor: current_user) do
       {:ok, certs} -> certs
       _ -> []
     end
@@ -432,7 +432,7 @@ defmodule ReactiveProxyWeb.CertificatesLive do
     }
   end
 
-  defp generate_and_save_certificate(params, tenant_id) do
+  defp generate_and_save_certificate(params, tenant_id, current_user) do
     # Generate the certificate
     gen_params = %{
       organization: params["organization"],
@@ -475,7 +475,7 @@ defmodule ReactiveProxyWeb.CertificatesLive do
             fingerprint: metadata.fingerprint,
             serial_number: metadata.serial_number
           },
-          actor: ReactiveProxy.SystemActor.new()
+          actor: current_user
         )
 
       error ->
@@ -483,7 +483,7 @@ defmodule ReactiveProxyWeb.CertificatesLive do
     end
   end
 
-  defp upload_and_save_certificate(params, tenant_id) do
+  defp upload_and_save_certificate(params, tenant_id, current_user) do
     cert_pem = params["cert_pem"]
     key_pem = params["key_pem"]
 
@@ -509,7 +509,7 @@ defmodule ReactiveProxyWeb.CertificatesLive do
             fingerprint: metadata.fingerprint,
             serial_number: metadata.serial_number
           },
-          actor: ReactiveProxy.SystemActor.new()
+          actor: current_user
         )
 
       error ->
@@ -529,16 +529,16 @@ defmodule ReactiveProxyWeb.CertificatesLive do
     DateTime.compare(datetime, DateTime.utc_now()) == :lt
   end
 
-  defp load_user_tenants(user_id) do
+  defp load_user_tenants(user) do
     alias ReactiveProxy.Accounts.Tenant
 
     query =
       ReactiveProxy.Accounts.UserTenantMembership
-      |> Ash.Query.filter(user_id: user_id)
+      |> Ash.Query.filter(user_id: user.id)
       |> Ash.Query.select([:role])
       |> Ash.Query.load(tenant: Ash.Query.select(Tenant, [:id, :name]))
 
-    case Ash.read(query, actor: ReactiveProxy.SystemActor.new()) do
+    case Ash.read(query, actor: user) do
       {:ok, memberships} ->
         Enum.map(memberships, fn m ->
           %{

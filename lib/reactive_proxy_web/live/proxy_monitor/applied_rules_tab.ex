@@ -358,7 +358,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.AppliedRulesTab do
 
           if not is_nil(current_tenant_id) and execution_tenant_id == current_tenant_id do
             # Load the routing_rule relationship for proper display
-            execution_with_rule = load_execution_with_rule(execution, tenant_id)
+            current_user = acc_socket.assigns.current_user
+            execution_with_rule = load_execution_with_rule(execution, tenant_id, current_user)
             handle_rule_execution(acc_socket, execution_with_rule)
           else
             acc_socket
@@ -370,9 +371,9 @@ defmodule ReactiveProxyWeb.ProxyMonitor.AppliedRulesTab do
     end)
   end
 
-  defp load_execution_with_rule(execution, tenant_id) do
+  defp load_execution_with_rule(execution, tenant_id, current_user) do
     case ReactiveProxy.RoutingRules.get_execution(execution.id,
-           actor: ReactiveProxy.SystemActor.new(),
+           actor: current_user,
            tenant: tenant_id,
            load: [:routing_rule]
          ) do
