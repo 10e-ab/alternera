@@ -114,7 +114,10 @@ defmodule ReactiveProxy.Testing.ScenarioExecutor do
       steps_total: length(steps)
     }
 
-    case Ash.create(ScenarioExecution, initial_attrs, tenant: tenant_id, authorize?: false) do
+    case Ash.create(ScenarioExecution, initial_attrs,
+           tenant: tenant_id,
+           actor: ReactiveProxy.SystemActor.new()
+         ) do
       {:ok, execution} ->
         # Execute steps, passing the scenario_execution_id and environment_id
         {step_results, final_status} =
@@ -158,7 +161,10 @@ defmodule ReactiveProxy.Testing.ScenarioExecutor do
           failure_reason: failure_reason
         }
 
-        case Ash.update(execution, update_attrs, tenant: tenant_id, authorize?: false) do
+        case Ash.update(execution, update_attrs,
+               tenant: tenant_id,
+               actor: ReactiveProxy.SystemActor.new()
+             ) do
           {:ok, updated_execution} ->
             Logger.info(
               "[ScenarioExecutor] Scenario #{scenario.id} completed: #{execution_result}"
@@ -518,7 +524,7 @@ defmodule ReactiveProxy.Testing.ScenarioExecutor do
       exchange_id ->
         case Ash.get(ReactiveProxy.Proxy.HttpExchange, exchange_id,
                tenant: tenant_id,
-               authorize?: false
+               actor: ReactiveProxy.SystemActor.new()
              ) do
           {:ok, exchange} ->
             {exchange.request_headers || test_info.request_headers,
@@ -531,7 +537,7 @@ defmodule ReactiveProxy.Testing.ScenarioExecutor do
   end
 
   defp enable_mock(test_id, tenant_id, actor) do
-    case Ash.get(Test, test_id, tenant: tenant_id, authorize?: false) do
+    case Ash.get(Test, test_id, tenant: tenant_id, actor: ReactiveProxy.SystemActor.new()) do
       {:ok, test} ->
         previous_state = test.enabled
         test_info = %{name: test.name}
@@ -539,7 +545,7 @@ defmodule ReactiveProxy.Testing.ScenarioExecutor do
         case Ash.update(test, %{enabled: true},
                actor: actor,
                tenant: tenant_id,
-               authorize?: false
+               actor: ReactiveProxy.SystemActor.new()
              ) do
           {:ok, _} -> {:ok, previous_state, test_info}
           {:error, e} -> {:error, "Failed to enable: #{inspect(e)}"}
@@ -554,7 +560,7 @@ defmodule ReactiveProxy.Testing.ScenarioExecutor do
   end
 
   defp disable_mock(test_id, tenant_id, actor) do
-    case Ash.get(Test, test_id, tenant: tenant_id, authorize?: false) do
+    case Ash.get(Test, test_id, tenant: tenant_id, actor: ReactiveProxy.SystemActor.new()) do
       {:ok, test} ->
         previous_state = test.enabled
         test_info = %{name: test.name}
@@ -562,7 +568,7 @@ defmodule ReactiveProxy.Testing.ScenarioExecutor do
         case Ash.update(test, %{enabled: false},
                actor: actor,
                tenant: tenant_id,
-               authorize?: false
+               actor: ReactiveProxy.SystemActor.new()
              ) do
           {:ok, _} -> {:ok, previous_state, test_info}
           {:error, e} -> {:error, "Failed to disable: #{inspect(e)}"}
@@ -577,7 +583,7 @@ defmodule ReactiveProxy.Testing.ScenarioExecutor do
   end
 
   defp run_request_test(test_id, tenant_id, actor, scenario_execution_id, environment_id) do
-    case Ash.get(Test, test_id, tenant: tenant_id, authorize?: false) do
+    case Ash.get(Test, test_id, tenant: tenant_id, actor: ReactiveProxy.SystemActor.new()) do
       {:ok, test} when test.type == :probe ->
         test_info = %{
           name: test.name,
@@ -618,7 +624,7 @@ defmodule ReactiveProxy.Testing.ScenarioExecutor do
       |> filter(test_id == ^test_id and inserted_at >= ^since)
       |> filter(execution_type == ^execution_type)
 
-    case Ash.count(query, tenant: tenant_id, authorize?: false) do
+    case Ash.count(query, tenant: tenant_id, actor: ReactiveProxy.SystemActor.new()) do
       {:ok, count} -> {:ok, count}
       {:error, e} -> {:error, inspect(e)}
     end
@@ -666,7 +672,7 @@ defmodule ReactiveProxy.Testing.ScenarioExecutor do
            scenario,
            %{last_executed_at: completed_at, last_execution_status: execution_result},
            actor: actor,
-           authorize?: false
+           actor: ReactiveProxy.SystemActor.new()
          ) do
       {:ok, _} ->
         :ok

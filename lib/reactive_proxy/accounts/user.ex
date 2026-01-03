@@ -133,7 +133,9 @@ defmodule ReactiveProxy.Accounts.User do
         user_id = changeset.data.id
 
         # Check if user has membership in this tenant
-        case UserTenantMembership.by_user_and_tenant(user_id, tenant_id, authorize?: false) do
+        case UserTenantMembership.by_user_and_tenant(user_id, tenant_id,
+               actor: ReactiveProxy.SystemActor.new()
+             ) do
           {:ok, [_membership | _]} ->
             :ok
 
@@ -299,6 +301,11 @@ defmodule ReactiveProxy.Accounts.User do
 
     # Super admins can do anything with users
     bypass actor_attribute_equals(:is_super_admin, true) do
+      authorize_if always()
+    end
+
+    # System actors can access all resources (for background jobs, workers)
+    bypass actor_attribute_equals(:system, true) do
       authorize_if always()
     end
 

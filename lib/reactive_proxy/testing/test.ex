@@ -165,7 +165,7 @@ defmodule ReactiveProxy.Testing.Test do
         case Ash.get(ReactiveProxy.Proxy.HttpExchange, exchange_id,
                actor: actor,
                tenant: tenant_id,
-               authorize?: false
+               actor: ReactiveProxy.SystemActor.new()
              ) do
           {:ok, nil} ->
             Ash.Changeset.add_error(changeset, field: :exchange_id, message: "Exchange not found")

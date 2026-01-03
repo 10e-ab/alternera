@@ -117,7 +117,7 @@ defmodule ReactiveProxy.Proxy.Authenticator do
     # We need to get all tenants since we don't know which one yet
     case ProxyUser
          |> Ash.Query.filter(id == ^proxy_user_id and active == true)
-         |> Ash.read(authorize?: false) do
+         |> Ash.read(actor: ReactiveProxy.SystemActor.new()) do
       {:ok, [proxy_user | _]} ->
         proxy_user.auth_mode
 
@@ -208,7 +208,7 @@ defmodule ReactiveProxy.Proxy.Authenticator do
     require Ash.Query
 
     # by_username expects a map with username parameter
-    case ProxyUser.by_username(%{username: username}, authorize?: false) do
+    case ProxyUser.by_username(%{username: username}, actor: ReactiveProxy.SystemActor.new()) do
       {:ok, [proxy_user | _]} when proxy_user.active == true ->
         # Verify password with Bcrypt (unless IP-only mode)
         if proxy_user.auth_mode == :ip or Bcrypt.verify_pass(password, proxy_user.password_hash) do

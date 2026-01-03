@@ -14,14 +14,14 @@ defmodule ReactiveProxyWeb.TenantSwitchController do
         ReactiveProxy.Accounts.UserTenantMembership
         |> Ash.Query.filter(user_id == ^user_id and tenant_id == ^tenant_id)
 
-      case Ash.read(query, authorize?: false) do
+      case Ash.read(query, actor: ReactiveProxy.SystemActor.new()) do
         {:ok, [_membership | _]} ->
           # Update user's current tenant
           case Ash.update(
                  current_user,
                  %{current_tenant_id: tenant_id},
                  action: :set_current_tenant,
-                 authorize?: false
+                 actor: ReactiveProxy.SystemActor.new()
                ) do
             {:ok, _updated_user} ->
               conn

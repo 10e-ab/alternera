@@ -155,13 +155,15 @@ defmodule ReactiveProxy.RoutingRules.CompilationStatus do
       run fn input, context ->
         tenant_id = context.actor.current_tenant_id
 
-        case __MODULE__.by_tenant(tenant_id, authorize?: false) do
+        case __MODULE__.by_tenant(tenant_id, actor: ReactiveProxy.SystemActor.new()) do
           {:ok, [status]} ->
             if status.status == "compiling" && !input.arguments.force do
               {:error, "Compilation already in progress"}
             else
               # Set status to compiling
-              case __MODULE__.set_status(status, %{status: "compiling"}, authorize?: false) do
+              case __MODULE__.set_status(status, %{status: "compiling"},
+                     actor: ReactiveProxy.SystemActor.new()
+                   ) do
                 {:ok, updated_status} ->
                   # Trigger async compilation process here
                   # This would typically be handled by a GenServer or background job

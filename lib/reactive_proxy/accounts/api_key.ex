@@ -49,6 +49,11 @@ defmodule ReactiveProxy.Accounts.ApiKey do
       authorize_if always()
     end
 
+    # System actors can access all resources (for background jobs, workers)
+    bypass actor_attribute_equals(:system, true) do
+      authorize_if always()
+    end
+
     # Allow tenant actors to access their own API keys (for API authentication)
     policy actor_attribute_equals(:__struct__, ReactiveProxy.Accounts.Tenant) do
       authorize_if expr(tenant_id == ^actor(:id))

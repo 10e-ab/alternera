@@ -44,7 +44,7 @@ defmodule ReactiveProxyWeb.LiveUserAuth do
   end
 
   defp load_user_with_tenant(user) do
-    case Ash.load(user, [:current_tenant], authorize?: false) do
+    case Ash.load(user, [:current_tenant], actor: ReactiveProxy.SystemActor.new()) do
       {:ok, loaded_user} -> loaded_user
       _ -> user
     end
@@ -63,7 +63,7 @@ defmodule ReactiveProxyWeb.LiveUserAuth do
       |> Ash.Query.select([:id, :tenant_id])
       |> Ash.Query.limit(1)
 
-    case Ash.read(query, authorize?: false) do
+    case Ash.read(query, actor: ReactiveProxy.SystemActor.new()) do
       {:ok, [membership | _]} ->
         set_user_tenant(socket, user, membership.tenant_id)
 
@@ -75,7 +75,7 @@ defmodule ReactiveProxyWeb.LiveUserAuth do
   defp set_user_tenant(socket, user, tenant_id) do
     case Ash.update(user, %{current_tenant_id: tenant_id},
            action: :set_current_tenant,
-           authorize?: false
+           actor: ReactiveProxy.SystemActor.new()
          ) do
       {:ok, updated_user} ->
         updated_user = load_user_with_tenant(updated_user)

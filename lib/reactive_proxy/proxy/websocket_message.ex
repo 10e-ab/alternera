@@ -252,6 +252,11 @@ defmodule ReactiveProxy.Proxy.WebSocketMessage do
       authorize_if always()
     end
 
+    # System actors can access all resources (for background jobs, workers)
+    bypass actor_attribute_equals(:system, true) do
+      authorize_if always()
+    end
+
     # Users with any role in the session's tenant can read messages
     policy action_type(:read) do
       authorize_if expr(exists(session.tenant.memberships, user_id == ^actor(:id)))

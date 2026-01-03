@@ -102,7 +102,7 @@ defmodule ReactiveProxy.Workers.ProbeScheduler do
   defp execute_test(test_id, tenant_id) do
     Logger.info("[ProbeScheduler] Executing scheduled test #{test_id}")
 
-    case Ash.get(Test, test_id, authorize?: false) do
+    case Ash.get(Test, test_id, actor: ReactiveProxy.SystemActor.new()) do
       {:ok, nil} ->
         Logger.warning("[ProbeScheduler] Test #{test_id} not found")
         {:error, :not_found}

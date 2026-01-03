@@ -149,7 +149,7 @@ defmodule ReactiveProxy.Testing.CompiledTestModule do
 
         case __MODULE__
              |> Ash.Query.for_read(:by_tenant, %{tenant_id: tenant_id})
-             |> Ash.read(authorize?: false) do
+             |> Ash.read(actor: ReactiveProxy.SystemActor.new()) do
           {:ok, modules} ->
             modules_to_delete = modules |> Enum.drop(keep_count)
 
@@ -157,7 +157,7 @@ defmodule ReactiveProxy.Testing.CompiledTestModule do
               Enum.map(modules_to_delete, fn module ->
                 module
                 |> Ash.Changeset.for_destroy(:destroy)
-                |> Ash.destroy(authorize?: false)
+                |> Ash.destroy(actor: ReactiveProxy.SystemActor.new())
               end)
 
             errors = Enum.filter(results, &match?({:error, _}, &1))
@@ -190,7 +190,7 @@ defmodule ReactiveProxy.Testing.CompiledTestModule do
                tenant_id: tenant_id,
                test_type: test_type
              })
-             |> Ash.read(authorize?: false) do
+             |> Ash.read(actor: ReactiveProxy.SystemActor.new()) do
           {:ok, modules} ->
             modules_to_delete = modules |> Enum.drop(keep_count)
 
@@ -198,7 +198,7 @@ defmodule ReactiveProxy.Testing.CompiledTestModule do
               Enum.map(modules_to_delete, fn module ->
                 module
                 |> Ash.Changeset.for_destroy(:destroy)
-                |> Ash.destroy(authorize?: false)
+                |> Ash.destroy(actor: ReactiveProxy.SystemActor.new())
               end)
 
             errors = Enum.filter(results, &match?({:error, _}, &1))
@@ -229,7 +229,7 @@ defmodule ReactiveProxy.Testing.CompiledTestModule do
                tenant_id: tenant_id,
                version: version
              })
-             |> Ash.read(authorize?: false) do
+             |> Ash.read(actor: ReactiveProxy.SystemActor.new()) do
           {:ok, [module]} ->
             # Validate module name format before converting to atom
             with :ok <-

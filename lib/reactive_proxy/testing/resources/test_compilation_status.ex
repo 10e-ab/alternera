@@ -185,7 +185,7 @@ defmodule ReactiveProxy.Testing.TestCompilationStatus do
 
         case __MODULE__
              |> Ash.Query.for_read(:by_tenant, %{tenant_id: tenant_id})
-             |> Ash.read(authorize?: false) do
+             |> Ash.read(actor: ReactiveProxy.SystemActor.new()) do
           {:ok, [status]} ->
             {:ok, status}
 
@@ -193,7 +193,7 @@ defmodule ReactiveProxy.Testing.TestCompilationStatus do
             # Create new status record
             __MODULE__
             |> Ash.Changeset.for_create(:create, %{tenant_id: tenant_id})
-            |> Ash.create(authorize?: false)
+            |> Ash.create(actor: ReactiveProxy.SystemActor.new())
 
           {:error, error} ->
             {:error, error}
@@ -218,7 +218,7 @@ defmodule ReactiveProxy.Testing.TestCompilationStatus do
         else
           case __MODULE__
                |> Ash.Query.for_read(:by_tenant, %{tenant_id: tenant_id})
-               |> Ash.read(authorize?: false) do
+               |> Ash.read(actor: ReactiveProxy.SystemActor.new()) do
             {:ok, [status]} ->
               if status.status == "compiling" && !input.arguments.force do
                 {:error, "Compilation already in progress"}
@@ -229,7 +229,7 @@ defmodule ReactiveProxy.Testing.TestCompilationStatus do
                   status: "compiling",
                   error_message: nil
                 })
-                |> Ash.update(authorize?: false)
+                |> Ash.update(actor: ReactiveProxy.SystemActor.new())
               end
 
             {:ok, []} ->

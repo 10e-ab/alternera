@@ -2536,8 +2536,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     if should_record do
       if spy_test_info = Map.get(request_data_with_rules, :spy_test_info) do
         case Ash.get(Test, spy_test_info.test_id,
-               actor: :system,
-               authorize?: false,
+               actor: ReactiveProxy.SystemActor.new(),
                tenant: tenant_id
              ) do
           {:ok, test} ->
@@ -3064,8 +3063,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
          tenant_id
        ) do
     case Ash.get(Test, spy_test_info.test_id,
-           actor: :system,
-           authorize?: false,
+           actor: ReactiveProxy.SystemActor.new(),
            tenant: tenant_id
          ) do
       {:ok, test} ->
@@ -5953,7 +5951,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       occurred_at: DateTime.utc_now()
     }
 
-    case CertificateError.create(attrs, authorize?: false, tenant: tenant_id) do
+    case CertificateError.create(attrs, actor: ReactiveProxy.SystemActor.new(), tenant: tenant_id) do
       {:ok, error_record} ->
         Logger.info(
           "[SSL Error] Recorded upstream certificate error for #{host}:#{port} - #{error_type}"
@@ -6739,7 +6737,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       occurred_at: DateTime.utc_now()
     }
 
-    case CertificateError.create(attrs, authorize?: false, tenant: tenant_id) do
+    case CertificateError.create(attrs, actor: ReactiveProxy.SystemActor.new(), tenant: tenant_id) do
       {:ok, error_record} ->
         Logger.info(
           "[SSL Error] Recorded client handshake error for #{host}:#{port} - #{error_type}"
@@ -6835,8 +6833,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
         # Create the exchange record
         case HttpExchange.create(exchange_data,
-               actor: :system,
-               authorize?: false,
+               actor: ReactiveProxy.SystemActor.new(),
                tenant: tenant_id
              ) do
           {:ok, exchange} ->
@@ -6849,12 +6846,11 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
             Logger.debug("[Mock] Broadcasting to stream: #{stream_type}")
 
-            # Mocked exchanges are created complete, so we only need to send :new_exchange
+            # Mocked exchanges are created complete, so we only send :new_exchange
             # (not :new_request like normal proxied requests)
-            # Use the exchange ID as the temp_request_id since there's no separate request/response flow
             ReactiveProxy.StreamBuffer.add_message(
               stream_type,
-              {:new_exchange, exchange.id, exchange},
+              {:new_exchange, exchange},
               %{tenant_id: tenant_id_str}
             )
 

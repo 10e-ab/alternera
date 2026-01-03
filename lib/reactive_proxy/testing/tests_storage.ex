@@ -74,7 +74,7 @@ defmodule ReactiveProxy.Testing.TestsStorage do
 
     case CompiledTestModule
          |> Ash.Changeset.for_create(:create, attrs)
-         |> Ash.create(authorize?: false) do
+         |> Ash.create(actor: ReactiveProxy.SystemActor.new()) do
       {:ok, _module} ->
         Logger.info(
           "Successfully stored #{test_type} bytecode for tenant #{tenant_id} version #{version}"
@@ -100,7 +100,9 @@ defmodule ReactiveProxy.Testing.TestsStorage do
   """
   @spec get_bytecode(binary(), integer()) :: {:ok, binary()} | {:error, term()}
   def get_bytecode(tenant_id, version) do
-    case CompiledTestModule.by_tenant_and_version(tenant_id, version, authorize?: false) do
+    case CompiledTestModule.by_tenant_and_version(tenant_id, version,
+           actor: ReactiveProxy.SystemActor.new()
+         ) do
       {:ok, [module]} ->
         {:ok, module.beam_bytecode}
 
@@ -126,7 +128,9 @@ defmodule ReactiveProxy.Testing.TestsStorage do
   """
   @spec get_module(binary(), integer()) :: {:ok, CompiledTestModule.t()} | {:error, term()}
   def get_module(tenant_id, version) do
-    case CompiledTestModule.by_tenant_and_version(tenant_id, version, authorize?: false) do
+    case CompiledTestModule.by_tenant_and_version(tenant_id, version,
+           actor: ReactiveProxy.SystemActor.new()
+         ) do
       {:ok, [module]} ->
         {:ok, module}
 
@@ -151,7 +155,7 @@ defmodule ReactiveProxy.Testing.TestsStorage do
   """
   @spec list_versions(binary()) :: {:ok, [integer()]} | {:error, term()}
   def list_versions(tenant_id) do
-    case CompiledTestModule.versions_by_tenant(tenant_id, authorize?: false) do
+    case CompiledTestModule.versions_by_tenant(tenant_id, actor: ReactiveProxy.SystemActor.new()) do
       {:ok, modules} ->
         versions = Enum.map(modules, & &1.version)
         {:ok, versions}
@@ -172,7 +176,7 @@ defmodule ReactiveProxy.Testing.TestsStorage do
   """
   @spec get_latest_version(binary()) :: {:ok, integer() | nil} | {:error, term()}
   def get_latest_version(tenant_id) do
-    case CompiledTestModule.latest_by_tenant(tenant_id, authorize?: false) do
+    case CompiledTestModule.latest_by_tenant(tenant_id, actor: ReactiveProxy.SystemActor.new()) do
       {:ok, [module]} ->
         {:ok, module.version}
 
@@ -203,7 +207,7 @@ defmodule ReactiveProxy.Testing.TestsStorage do
   def delete_version(tenant_id, version) do
     case get_module(tenant_id, version) do
       {:ok, module} ->
-        case Ash.destroy(module, authorize?: false) do
+        case Ash.destroy(module, actor: ReactiveProxy.SystemActor.new()) do
           :ok ->
             Logger.info("Deleted test version #{version} for tenant #{tenant_id}")
             # Update available_versions in compilation status
@@ -239,7 +243,9 @@ defmodule ReactiveProxy.Testing.TestsStorage do
   """
   @spec cleanup_old_versions(binary(), integer()) :: {:ok, integer()} | {:error, term()}
   def cleanup_old_versions(tenant_id, keep_count \\ 3) do
-    case CompiledTestModule.cleanup_old_versions(tenant_id, keep_count, authorize?: false) do
+    case CompiledTestModule.cleanup_old_versions(tenant_id, keep_count,
+           actor: ReactiveProxy.SystemActor.new()
+         ) do
       {:ok, %{deleted_count: count}} ->
         Logger.info("Cleaned up #{count} old test versions for tenant #{tenant_id}")
         # Update available_versions in compilation status
@@ -276,7 +282,7 @@ defmodule ReactiveProxy.Testing.TestsStorage do
   """
   @spec get_compilation_status(binary()) :: {:ok, TestCompilationStatus.t()} | {:error, term()}
   def get_compilation_status(tenant_id) do
-    case TestCompilationStatus.by_tenant(tenant_id, authorize?: false) do
+    case TestCompilationStatus.by_tenant(tenant_id, actor: ReactiveProxy.SystemActor.new()) do
       {:ok, [status]} ->
         {:ok, status}
 
@@ -309,7 +315,7 @@ defmodule ReactiveProxy.Testing.TestsStorage do
       {:error, :not_found} ->
         TestCompilationStatus
         |> Ash.Changeset.for_create(:create, %{tenant_id: tenant_id})
-        |> Ash.create(authorize?: false)
+        |> Ash.create(actor: ReactiveProxy.SystemActor.new())
 
       {:error, error} ->
         {:error, error}
@@ -334,7 +340,7 @@ defmodule ReactiveProxy.Testing.TestsStorage do
       {:ok, status} ->
         status
         |> Ash.Changeset.for_update(:update, attrs)
-        |> Ash.update(authorize?: false)
+        |> Ash.update(actor: ReactiveProxy.SystemActor.new())
 
       {:error, :not_found} ->
         # Create new status record
@@ -342,7 +348,7 @@ defmodule ReactiveProxy.Testing.TestsStorage do
 
         TestCompilationStatus
         |> Ash.Changeset.for_create(:create, create_attrs)
-        |> Ash.create(authorize?: false)
+        |> Ash.create(actor: ReactiveProxy.SystemActor.new())
 
       {:error, error} ->
         {:error, error}
@@ -426,7 +432,7 @@ defmodule ReactiveProxy.Testing.TestsStorage do
       {:ok, status} ->
         status
         |> Ash.Changeset.for_update(:set_active_version, %{active_version: version})
-        |> Ash.update(authorize?: false)
+        |> Ash.update(actor: ReactiveProxy.SystemActor.new())
 
       {:error, :not_found} ->
         {:error, :not_found}
@@ -477,13 +483,13 @@ defmodule ReactiveProxy.Testing.TestsStorage do
       {:ok, status} ->
         status
         |> Ash.Changeset.for_update(:set_compiled_enabled, %{compiled_enabled: enabled})
-        |> Ash.update(authorize?: false)
+        |> Ash.update(actor: ReactiveProxy.SystemActor.new())
 
       {:error, :not_found} ->
         # Create with the enabled setting
         TestCompilationStatus
         |> Ash.Changeset.for_create(:create, %{tenant_id: tenant_id, compiled_enabled: enabled})
-        |> Ash.create(authorize?: false)
+        |> Ash.create(actor: ReactiveProxy.SystemActor.new())
 
       {:error, error} ->
         {:error, error}
@@ -615,7 +621,7 @@ defmodule ReactiveProxy.Testing.TestsStorage do
   @spec get_bytecode_by_type(binary(), integer(), atom()) :: {:ok, binary()} | {:error, term()}
   def get_bytecode_by_type(tenant_id, version, test_type) do
     case CompiledTestModule.by_tenant_version_and_type(tenant_id, version, test_type,
-           authorize?: false
+           actor: ReactiveProxy.SystemActor.new()
          ) do
       {:ok, [module]} ->
         {:ok, module.beam_bytecode}
@@ -647,7 +653,7 @@ defmodule ReactiveProxy.Testing.TestsStorage do
           {:ok, CompiledTestModule.t()} | {:error, term()}
   def get_module_by_type(tenant_id, version, test_type) do
     case CompiledTestModule.by_tenant_version_and_type(tenant_id, version, test_type,
-           authorize?: false
+           actor: ReactiveProxy.SystemActor.new()
          ) do
       {:ok, [module]} ->
         {:ok, module}
@@ -673,7 +679,9 @@ defmodule ReactiveProxy.Testing.TestsStorage do
   """
   @spec list_versions_by_type(binary(), atom()) :: {:ok, [integer()]} | {:error, term()}
   def list_versions_by_type(tenant_id, test_type) do
-    case CompiledTestModule.versions_by_tenant_and_type(tenant_id, test_type, authorize?: false) do
+    case CompiledTestModule.versions_by_tenant_and_type(tenant_id, test_type,
+           actor: ReactiveProxy.SystemActor.new()
+         ) do
       {:ok, modules} ->
         versions = Enum.map(modules, & &1.version)
         {:ok, versions}
@@ -697,7 +705,9 @@ defmodule ReactiveProxy.Testing.TestsStorage do
   """
   @spec get_latest_version_by_type(binary(), atom()) :: {:ok, integer() | nil} | {:error, term()}
   def get_latest_version_by_type(tenant_id, test_type) do
-    case CompiledTestModule.latest_by_tenant_and_type(tenant_id, test_type, authorize?: false) do
+    case CompiledTestModule.latest_by_tenant_and_type(tenant_id, test_type,
+           actor: ReactiveProxy.SystemActor.new()
+         ) do
       {:ok, [module]} ->
         {:ok, module.version}
 
@@ -724,7 +734,7 @@ defmodule ReactiveProxy.Testing.TestsStorage do
   def delete_version_by_type(tenant_id, version, test_type) do
     case get_module_by_type(tenant_id, version, test_type) do
       {:ok, module} ->
-        case Ash.destroy(module, authorize?: false) do
+        case Ash.destroy(module, actor: ReactiveProxy.SystemActor.new()) do
           :ok ->
             Logger.info("Deleted #{test_type} version #{version} for tenant #{tenant_id}")
             update_available_versions_by_type(tenant_id, test_type)
@@ -770,7 +780,7 @@ defmodule ReactiveProxy.Testing.TestsStorage do
 
         status
         |> Ash.Changeset.for_update(:update, %{active_versions: new_active_versions})
-        |> Ash.update(authorize?: false)
+        |> Ash.update(actor: ReactiveProxy.SystemActor.new())
 
       {:error, error} ->
         {:error, error}
@@ -845,7 +855,7 @@ defmodule ReactiveProxy.Testing.TestsStorage do
 
         status
         |> Ash.Changeset.for_update(:update, attrs)
-        |> Ash.update(authorize?: false)
+        |> Ash.update(actor: ReactiveProxy.SystemActor.new())
 
       {:error, error} ->
         {:error, error}
@@ -865,7 +875,7 @@ defmodule ReactiveProxy.Testing.TestsStorage do
             |> Ash.Changeset.for_update(:update, %{
               available_versions_by_type: new_versions_by_type
             })
-            |> Ash.update(authorize?: false)
+            |> Ash.update(actor: ReactiveProxy.SystemActor.new())
 
           _ ->
             :ok

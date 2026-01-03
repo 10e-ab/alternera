@@ -84,7 +84,7 @@ defmodule ReactiveProxy.Proxy.WebSocketSessionCleanup do
       |> Ash.Query.filter(status in ["connected", "connecting"])
       |> Ash.Query.filter(updated_at < ^stale_cutoff)
 
-    case Ash.read(query, authorize?: false, tenant: tenant_id) do
+    case Ash.read(query, actor: ReactiveProxy.SystemActor.new(), tenant: tenant_id) do
       {:ok, stale_sessions} ->
         count = length(stale_sessions)
 

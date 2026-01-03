@@ -194,7 +194,7 @@ defmodule ReactiveProxy.Testing.VariableSubstitutor do
 
     case ReactiveProxy.Testing.Variable
          |> Ash.Query.for_read(:list_global)
-         |> Ash.read(tenant: tenant_id, authorize?: false) do
+         |> Ash.read(tenant: tenant_id, actor: ReactiveProxy.SystemActor.new()) do
       {:ok, vars} ->
         vars
 
@@ -209,7 +209,7 @@ defmodule ReactiveProxy.Testing.VariableSubstitutor do
 
     case ReactiveProxy.Testing.Variable
          |> Ash.Query.for_read(:list_by_environment, %{environment_id: environment_id})
-         |> Ash.read(tenant: tenant_id, authorize?: false) do
+         |> Ash.read(tenant: tenant_id, actor: ReactiveProxy.SystemActor.new()) do
       {:ok, vars} ->
         vars
 

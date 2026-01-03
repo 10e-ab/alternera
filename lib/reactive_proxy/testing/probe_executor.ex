@@ -146,7 +146,10 @@ defmodule ReactiveProxy.Testing.ProbeExecutor do
       response_received_at: response_received_at
     }
 
-    case Ash.create(TestExecution, execution_attrs, tenant: tenant_id, authorize?: false) do
+    case Ash.create(TestExecution, execution_attrs,
+           tenant: tenant_id,
+           actor: ReactiveProxy.SystemActor.new()
+         ) do
       {:ok, execution} ->
         # Update the test's last execution info
         update_test_execution_status(original_test, execution_result, actor)
@@ -322,7 +325,7 @@ defmodule ReactiveProxy.Testing.ProbeExecutor do
       last_execution_status: result
     }
 
-    case Ash.update(test, update_attrs, actor: actor, authorize?: false) do
+    case Ash.update(test, update_attrs, actor: actor, actor: ReactiveProxy.SystemActor.new()) do
       {:ok, _} ->
         :ok
 
@@ -451,7 +454,10 @@ defmodule ReactiveProxy.Testing.ProbeExecutor do
       response_received_at: now
     }
 
-    case Ash.create(TestExecution, execution_attrs, tenant: tenant_id, authorize?: false) do
+    case Ash.create(TestExecution, execution_attrs,
+           tenant: tenant_id,
+           actor: ReactiveProxy.SystemActor.new()
+         ) do
       {:ok, execution} ->
         update_test_execution_status(test, :error, actor)
 

@@ -32,7 +32,9 @@ defmodule ReactiveProxy.RoutingRules.RuleEvaluator do
   """
   def get_evaluation_mode(tenant_id) do
     # Check compilation status for this tenant
-    case RoutingRules.get_compilation_status_by_tenant(tenant_id, authorize?: false) do
+    case RoutingRules.get_compilation_status_by_tenant(tenant_id,
+           actor: ReactiveProxy.SystemActor.new()
+         ) do
       {:ok, [%{active_version: nil}]} ->
         # User explicitly selected "None (Use Interpreted)"
         :interpreted
@@ -203,7 +205,7 @@ defmodule ReactiveProxy.RoutingRules.RuleEvaluator do
       Enum.find(cached_rules, &(&1.id == rule_id))
     else
       # Load from database if not cached
-      case RoutingRules.get_rule(rule_id, authorize?: false) do
+      case RoutingRules.get_rule(rule_id, actor: ReactiveProxy.SystemActor.new()) do
         {:ok, rule} -> rule
         _ -> nil
       end
@@ -213,7 +215,7 @@ defmodule ReactiveProxy.RoutingRules.RuleEvaluator do
   # Get tenant rules from database
   defp get_tenant_rules(tenant_id) do
     case RoutingRules.list_enabled_rules_by_tenant(tenant_id,
-           authorize?: false,
+           actor: ReactiveProxy.SystemActor.new(),
            tenant: tenant_id
          ) do
       {:ok, rules} -> rules

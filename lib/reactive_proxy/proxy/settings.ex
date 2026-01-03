@@ -71,6 +71,11 @@ defmodule ReactiveProxy.Proxy.Settings do
       authorize_if always()
     end
 
+    # System actors can access all resources (for background jobs, workers)
+    bypass actor_attribute_equals(:system, true) do
+      authorize_if always()
+    end
+
     policy always() do
       authorize_if always()
     end

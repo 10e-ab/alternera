@@ -53,7 +53,7 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsAggregator do
     # Get all tenants - only need id for aggregation
     query = Tenant |> Ash.Query.select([:id])
 
-    case Ash.read(query, authorize?: false) do
+    case Ash.read(query, actor: ReactiveProxy.SystemActor.new()) do
       {:ok, tenants} ->
         Enum.each(tenants, fn tenant ->
           aggregate_hourly_data(tenant.id, now)
@@ -81,7 +81,7 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsAggregator do
       |> filter(period_start < ^end_time)
       |> Ash.Query.select(passthrough_stats_fields())
 
-    case Ash.read(query, tenant: tenant_id, authorize?: false) do
+    case Ash.read(query, tenant: tenant_id, actor: ReactiveProxy.SystemActor.new()) do
       {:ok, minute_stats} ->
         # Group by hour, stats_type, and host
         minute_stats
@@ -95,7 +95,7 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsAggregator do
 
         # Delete the minute-level data that was aggregated
         Enum.each(minute_stats, fn stat ->
-          case Ash.destroy(stat, authorize?: false) do
+          case Ash.destroy(stat, actor: ReactiveProxy.SystemActor.new()) do
             :ok ->
               :ok
 
@@ -124,7 +124,7 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsAggregator do
       |> filter(period_start < ^end_time)
       |> Ash.Query.select(passthrough_stats_fields())
 
-    case Ash.read(query, tenant: tenant_id, authorize?: false) do
+    case Ash.read(query, tenant: tenant_id, actor: ReactiveProxy.SystemActor.new()) do
       {:ok, hourly_stats} ->
         # Group by day, stats_type, and host
         hourly_stats
@@ -138,7 +138,7 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsAggregator do
 
         # Delete the hourly data that was aggregated
         Enum.each(hourly_stats, fn stat ->
-          case Ash.destroy(stat, authorize?: false) do
+          case Ash.destroy(stat, actor: ReactiveProxy.SystemActor.new()) do
             :ok ->
               :ok
 
@@ -162,7 +162,7 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsAggregator do
       PassthroughStats
       |> filter(period_start < ^cutoff_time)
 
-    case Ash.bulk_destroy(query, :destroy, %{}, authorize?: false) do
+    case Ash.bulk_destroy(query, :destroy, %{}, actor: ReactiveProxy.SystemActor.new()) do
       %{errors: []} ->
         Logger.info("Cleaned up old passthrough stats")
 
@@ -195,7 +195,7 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsAggregator do
       |> filter(aggregation_level == :hour)
       |> Ash.Query.select([:id])
 
-    case Ash.read_one(query, tenant: tenant_id, authorize?: false) do
+    case Ash.read_one(query, tenant: tenant_id, actor: ReactiveProxy.SystemActor.new()) do
       {:ok, nil} ->
         # Create new hourly aggregate
         PassthroughStats.create(
@@ -220,12 +220,15 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsAggregator do
             last_request_host: aggregated.last_request_host
           },
           tenant: tenant_id,
-          authorize?: false
+          actor: ReactiveProxy.SystemActor.new()
         )
 
       {:ok, existing} ->
         # Update existing aggregate
-        PassthroughStats.update(existing, aggregated, tenant: tenant_id, authorize?: false)
+        PassthroughStats.update(existing, aggregated,
+          tenant: tenant_id,
+          actor: ReactiveProxy.SystemActor.new()
+        )
 
       {:error, error} ->
         Logger.error("Failed to check for existing hourly aggregate: #{inspect(error)}")
@@ -248,7 +251,7 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsAggregator do
       |> filter(aggregation_level == :day)
       |> Ash.Query.select([:id])
 
-    case Ash.read_one(query, tenant: tenant_id, authorize?: false) do
+    case Ash.read_one(query, tenant: tenant_id, actor: ReactiveProxy.SystemActor.new()) do
       {:ok, nil} ->
         PassthroughStats.create(
           %{
@@ -272,11 +275,14 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsAggregator do
             last_request_host: aggregated.last_request_host
           },
           tenant: tenant_id,
-          authorize?: false
+          actor: ReactiveProxy.SystemActor.new()
         )
 
       {:ok, existing} ->
-        PassthroughStats.update(existing, aggregated, tenant: tenant_id, authorize?: false)
+        PassthroughStats.update(existing, aggregated,
+          tenant: tenant_id,
+          actor: ReactiveProxy.SystemActor.new()
+        )
 
       {:error, error} ->
         Logger.error("Failed to check for existing daily aggregate: #{inspect(error)}")

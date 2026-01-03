@@ -129,27 +129,31 @@ defmodule ReactiveProxy.Testing.Environment do
         env_id = input.arguments.id
 
         # First, fetch the environment to activate
-        case Ash.get(__MODULE__, env_id, tenant: tenant_id, authorize?: false) do
+        case Ash.get(__MODULE__, env_id,
+               tenant: tenant_id,
+               actor: ReactiveProxy.SystemActor.new()
+             ) do
           {:ok, env} ->
             # Deactivate all OTHER active environments (exclude target to avoid stale data)
             require Ash.Query
             query = Ash.Query.for_read(__MODULE__, :read)
             query = Ash.Query.filter(query, expr(is_active == true and id != ^env_id))
 
-            {:ok, active_envs} = Ash.read(query, tenant: tenant_id, authorize?: false)
+            {:ok, active_envs} =
+              Ash.read(query, tenant: tenant_id, actor: ReactiveProxy.SystemActor.new())
 
             Enum.each(active_envs, fn active_env ->
               active_env
-              |> Ash.Changeset.for_update(:update, %{}, authorize?: false)
+              |> Ash.Changeset.for_update(:update, %{}, actor: ReactiveProxy.SystemActor.new())
               |> Ash.Changeset.force_change_attribute(:is_active, false)
-              |> Ash.update!(tenant: tenant_id, authorize?: false)
+              |> Ash.update!(tenant: tenant_id, actor: ReactiveProxy.SystemActor.new())
             end)
 
             # Activate this environment (idempotent - works even if already active)
             env
-            |> Ash.Changeset.for_update(:update, %{}, authorize?: false)
+            |> Ash.Changeset.for_update(:update, %{}, actor: ReactiveProxy.SystemActor.new())
             |> Ash.Changeset.force_change_attribute(:is_active, true)
-            |> Ash.update(tenant: tenant_id, authorize?: false)
+            |> Ash.update(tenant: tenant_id, actor: ReactiveProxy.SystemActor.new())
 
           {:error, error} ->
             {:error, error}
@@ -176,6 +180,11 @@ defmodule ReactiveProxy.Testing.Environment do
     end
 
     bypass actor_attribute_equals(:is_super_admin, true) do
+      authorize_if always()
+    end
+
+    # System actors can access all resources (for background jobs, workers)
+    bypass actor_attribute_equals(:system, true) do
       authorize_if always()
     end
 

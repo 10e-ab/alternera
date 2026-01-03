@@ -10,7 +10,10 @@ defmodule ReactiveProxyWeb.AuthController do
     user =
       case activity do
         {:password, :sign_in} ->
-          case Ash.update(user, %{}, action: :record_sign_in, authorize?: false) do
+          case Ash.update(user, %{},
+                 action: :record_sign_in,
+                 actor: ReactiveProxy.SystemActor.new()
+               ) do
             {:ok, updated_user} ->
               updated_user
 

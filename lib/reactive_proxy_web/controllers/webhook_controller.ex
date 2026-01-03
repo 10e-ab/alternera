@@ -77,7 +77,7 @@ defmodule ReactiveProxyWeb.WebhookController do
       Scenario
       |> filter(webhook_token == ^token)
 
-    case Ash.read_one(query, authorize?: false) do
+    case Ash.read_one(query, actor: ReactiveProxy.SystemActor.new()) do
       {:ok, nil} ->
         {:error, :not_found}
 

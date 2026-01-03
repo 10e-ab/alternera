@@ -9,7 +9,7 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
   use GenServer
   require Logger
 
-  alias ReactiveProxy.Proxy.PassthroughStats
+  alias ReactiveProxy.TrafficRepo
 
   @ets_table :passthrough_stats
   @default_flush_interval :timer.minutes(1)
@@ -378,7 +378,7 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
           base_query |> filter(aggregation_level in [:minute, :hour, :day])
       end
 
-    case Ash.read(query, tenant: tenant_id, authorize?: false) do
+    case Ash.read(query, tenant: tenant_id, actor: ReactiveProxy.SystemActor.new()) do
       {:ok, stats} ->
         # Convert database stats to the same format as ETS stats
         Enum.map(stats, &convert_db_stat_to_ets_format/1)
@@ -774,17 +774,35 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
   defp flush_stats_type(_tenant_id, _period_start, _type, _data), do: :ok
 
   defp create_stats_record(attrs) do
-    tenant_id = attrs.tenant_id
+    # Generate ID and timestamp
+    record_id = Ecto.UUID.generate()
+    now = DateTime.utc_now()
 
-    case PassthroughStats.create(attrs, tenant: tenant_id) do
-      {:ok, _record} ->
-        :ok
+    # Build database record with proper UUID encoding
+    db_record =
+      attrs
+      |> Map.from_struct()
+      |> Map.put(:id, Ecto.UUID.dump!(record_id))
+      |> Map.put(:created_at, now)
+      |> Map.put(:updated_at, now)
+      |> Map.update(:tenant_id, nil, &dump_uuid/1)
+      |> Map.update(:stats_type, nil, &atom_to_string/1)
+      |> Map.update(:aggregation_level, nil, &atom_to_string/1)
 
-      {:error, error} ->
-        Logger.warning("Failed to create passthrough stats record: #{inspect(error)}")
-        :ok
-    end
+    TrafficRepo.insert_all("passthrough_stats", [db_record])
+    :ok
+  rescue
+    error ->
+      Logger.warning("Failed to create passthrough stats record: #{inspect(error)}")
+      :ok
   end
+
+  defp dump_uuid(nil), do: nil
+  defp dump_uuid(uuid) when is_binary(uuid), do: Ecto.UUID.dump!(uuid)
+
+  defp atom_to_string(nil), do: nil
+  defp atom_to_string(atom) when is_atom(atom), do: Atom.to_string(atom)
+  defp atom_to_string(str) when is_binary(str), do: str
 
   defp broadcast_stats_update(tenant_id) do
     # Broadcast aggregated stats for a specific tenant via StreamBuffer
@@ -956,7 +974,7 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
       |> filter(period_start >= ^start_time)
       |> filter(period_start <= ^end_time)
 
-    case Ash.read(base_query, tenant: tenant_id, authorize?: false) do
+    case Ash.read(base_query, tenant: tenant_id, actor: ReactiveProxy.SystemActor.new()) do
       {:ok, stats_list} ->
         aggregate_db_stats_by_host(stats_list)
 

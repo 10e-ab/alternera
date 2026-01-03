@@ -95,7 +95,7 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
     Logger.info("Starting scheduled cleanup for all tenants")
 
     # Queue individual cleanup jobs for each tenant
-    tenants = Tenant |> Ash.read!(authorize?: false)
+    tenants = Tenant |> Ash.read!(actor: ReactiveProxy.SystemActor.new())
 
     Enum.each(tenants, fn tenant ->
       %{tenant_id: tenant.id}
@@ -111,7 +111,7 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
   defp get_tenant(tenant_id) do
     case Tenant
          |> Ash.Query.filter(expr(id == ^tenant_id))
-         |> Ash.read_one(authorize?: false) do
+         |> Ash.read_one(actor: ReactiveProxy.SystemActor.new()) do
       {:ok, nil} -> {:error, :tenant_not_found}
       {:ok, tenant} -> {:ok, tenant}
       {:error, error} -> {:error, error}
@@ -147,7 +147,7 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
     |> Ash.Query.filter(expr(tenant_id == ^tenant_id and status == :success))
     |> Ash.Query.sort(inserted_at: :desc)
     |> Ash.Query.limit(1)
-    |> Ash.read!(authorize?: false)
+    |> Ash.read!(actor: ReactiveProxy.SystemActor.new())
     |> case do
       [%{inserted_at: inserted_at}] -> inserted_at
       [] -> nil
@@ -220,7 +220,7 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
       HttpExchange
       |> Ash.Query.filter(expr(tenant_id == ^tenant_id and requested_at < ^cutoff_date))
       |> Ash.Query.limit(batch_size)
-      |> Ash.read!(authorize?: false, tenant: tenant_id)
+      |> Ash.read!(actor: ReactiveProxy.SystemActor.new(), tenant: tenant_id)
 
     if batch == [] do
       {total_deleted, total_files, total_storage}
@@ -232,7 +232,7 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
 
       # Delete the batch
       case Ash.bulk_destroy(batch, :destroy, %{},
-             authorize?: false,
+             actor: ReactiveProxy.SystemActor.new(),
              return_errors?: true,
              tenant: tenant_id
            ) do
@@ -307,7 +307,7 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
         WebSocketSession
         |> Ash.Query.filter(expr(tenant_id == ^tenant.id))
         |> Ash.Query.select([:id])
-        |> Ash.read!(authorize?: false, tenant: tenant.id)
+        |> Ash.read!(actor: ReactiveProxy.SystemActor.new(), tenant: tenant.id)
         |> Enum.map(& &1.id)
 
       {total_deleted, files_deleted, storage_freed} =
@@ -336,7 +336,7 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
       WebSocketMessage
       |> Ash.Query.filter(expr(session_id in ^session_ids and timestamp < ^cutoff_date))
       |> Ash.Query.limit(batch_size)
-      |> Ash.read!(authorize?: false)
+      |> Ash.read!(actor: ReactiveProxy.SystemActor.new())
 
     if batch == [] do
       {total_deleted, total_files, total_storage}
@@ -346,7 +346,10 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
       # Delete any files associated with these messages before deleting the records
       {files_deleted, storage_freed} = delete_websocket_message_files(batch)
 
-      case Ash.bulk_destroy(batch, :destroy, %{}, authorize?: false, return_errors?: true) do
+      case Ash.bulk_destroy(batch, :destroy, %{},
+             actor: ReactiveProxy.SystemActor.new(),
+             return_errors?: true
+           ) do
         %{errors: []} ->
           Logger.debug(
             "Deleted batch of #{batch_count} WebSocket messages (#{files_deleted} files)"
@@ -484,7 +487,7 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
       resource
       |> Ash.Query.filter(^filter_expr)
       |> Ash.Query.limit(batch_size)
-      |> Ash.read!(authorize?: false, tenant: tenant_id)
+      |> Ash.read!(actor: ReactiveProxy.SystemActor.new(), tenant: tenant_id)
 
     if batch == [] do
       total_deleted
@@ -492,7 +495,7 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
       batch_count = length(batch)
 
       case Ash.bulk_destroy(batch, :destroy, %{},
-             authorize?: false,
+             actor: ReactiveProxy.SystemActor.new(),
              return_errors?: true,
              tenant: tenant_id
            ) do
@@ -632,7 +635,7 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
         status: status,
         error_details: error_details
       })
-      |> Ash.create(authorize?: false)
+      |> Ash.create(actor: ReactiveProxy.SystemActor.new())
 
     case result do
       {:ok, cleanup_stat} ->

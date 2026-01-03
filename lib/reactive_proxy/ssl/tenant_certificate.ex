@@ -111,6 +111,11 @@ defmodule ReactiveProxy.SSL.TenantCertificate do
       authorize_if always()
     end
 
+    # System actors can access all resources (for background jobs, workers)
+    bypass actor_attribute_equals(:system, true) do
+      authorize_if always()
+    end
+
     # Tenant admins can manage certificates for their tenant
     policy action_type([:create, :read, :update, :destroy]) do
       authorize_if expr(

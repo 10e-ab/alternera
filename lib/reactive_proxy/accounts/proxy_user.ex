@@ -44,7 +44,7 @@ defmodule ReactiveProxy.Accounts.ProxyUser do
           ReactiveProxy.Proxy.HttpExchange
           |> Ash.Query.new()
           |> Ash.Query.do_filter(proxy_user_id: proxy_user_id)
-          |> Ash.count!(authorize?: false, tenant: tenant_id)
+          |> Ash.count!(actor: ReactiveProxy.SystemActor.new(), tenant: tenant_id)
 
         if exchange_count > 0 do
           # Don't allow deletion if proxy user has been used
@@ -58,7 +58,7 @@ defmodule ReactiveProxy.Accounts.ProxyUser do
           |> Ash.Query.new()
           |> Ash.Query.do_filter(proxy_user_id: proxy_user_id)
           |> Ash.bulk_destroy(:destroy, %{},
-            authorize?: false,
+            actor: ReactiveProxy.SystemActor.new(),
             tenant: tenant_id,
             return_errors?: false
           )

@@ -150,7 +150,7 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
 
   defp check_single_test(test_id, tenant_id) do
     # Load the specific test using Ash.get (more reliable than query filters)
-    case Ash.get(Test, test_id, tenant: tenant_id, authorize?: false) do
+    case Ash.get(Test, test_id, tenant: tenant_id, actor: ReactiveProxy.SystemActor.new()) do
       {:ok, test} ->
         # Check if test is a mock (staleness check only applies to mocks)
         if test.type == :mock do
@@ -406,7 +406,7 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
   defp update_check_timestamp(test) do
     case Test.update(test, %{last_staleness_check_at: DateTime.utc_now()},
            tenant: test.tenant_id,
-           authorize?: false
+           actor: ReactiveProxy.SystemActor.new()
          ) do
       {:ok, _} ->
         :ok
@@ -420,7 +420,7 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
   defp mark_update_available(test, available) do
     case Test.update(test, %{update_available: available},
            tenant: test.tenant_id,
-           authorize?: false
+           actor: ReactiveProxy.SystemActor.new()
          ) do
       {:ok, _} ->
         :ok

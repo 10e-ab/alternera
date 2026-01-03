@@ -113,7 +113,7 @@ defmodule ReactiveProxy.Testing.SimilarityMatcher do
     query =
       build_similarity_query(tenant_id, test_url_without_query, test_method, newer_than, limit)
 
-    case Ash.read(query, tenant: tenant_id, authorize?: false) do
+    case Ash.read(query, tenant: tenant_id, actor: ReactiveProxy.SystemActor.new()) do
       {:ok, exchanges} ->
         filter_score_and_sort_exchanges(
           exchanges,

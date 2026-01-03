@@ -431,7 +431,9 @@ defmodule ReactiveProxy.SSL.CertificateManager do
     Logger.info("Activating certificate #{certificate_id} for tenant #{tenant_id}")
 
     # First, get the certificate from the database to write its files
-    case TenantCertificate.get_by_id(%{id: certificate_id}, authorize?: false) do
+    case TenantCertificate.get_by_id(%{id: certificate_id},
+           actor: ReactiveProxy.SystemActor.new()
+         ) do
       {:ok, tenant_cert} when not is_nil(tenant_cert) ->
         # Ensure certificate directory exists and write files
         File.mkdir_p!(cert_dir)

@@ -105,7 +105,7 @@ defmodule ReactiveProxy.Workers.ScenarioScheduler do
   defp execute_scenario(scenario_id, tenant_id) do
     Logger.info("[ScenarioScheduler] Executing scheduled scenario #{scenario_id}")
 
-    case Ash.get(Scenario, scenario_id, authorize?: false) do
+    case Ash.get(Scenario, scenario_id, actor: ReactiveProxy.SystemActor.new()) do
       {:ok, scenario} ->
         case ScenarioExecutor.execute(scenario, tenant_id, triggered_by: :scheduled) do
           {:ok, execution} ->

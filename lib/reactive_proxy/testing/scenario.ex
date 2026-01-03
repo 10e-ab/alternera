@@ -133,6 +133,11 @@ defmodule ReactiveProxy.Testing.Scenario do
       authorize_if expr(tenant_id == ^actor(:id))
     end
 
+    # System actors can access all resources (for background jobs, workers)
+    bypass actor_attribute_equals(:system, true) do
+      authorize_if always()
+    end
+
     bypass actor_attribute_equals(:is_super_admin, true) do
       authorize_if always()
     end

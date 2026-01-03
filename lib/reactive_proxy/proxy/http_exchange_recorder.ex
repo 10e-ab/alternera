@@ -9,10 +9,10 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
   alias ReactiveProxy.BodyStorage
   alias ReactiveProxy.ContentTypeDetector
   alias ReactiveProxy.DataRedactor
-  alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.Proxy.HttpProxyServer
   alias ReactiveProxy.Proxy.RoutingRuleEngine
   alias ReactiveProxy.Settings
+  alias ReactiveProxy.TrafficRepo
 
   @doc """
   Broadcast a request without inserting it into the database.
@@ -39,12 +39,12 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
     redacted_headers = DataRedactor.redact_headers(request_data.headers, tenant_id)
     redacted_query_params = DataRedactor.redact_query_params(query_params, tenant_id)
 
-    # Generate a temporary ID for UI tracking
-    temp_request_id = Ecto.UUID.generate()
+    # Generate the record ID upfront - used for both UI and database
+    record_id = Ecto.UUID.generate()
 
     # Prepare request data for broadcast (include headers and query_params for filtering)
     request_for_broadcast = %{
-      id: temp_request_id,
+      id: record_id,
       method: request_data.method,
       url: clean_url,
       requested_at: DateTime.utc_now(),
@@ -79,7 +79,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
 
     # Return the prepared request data for later use when recording the exchange
     %{
-      temp_request_id: temp_request_id,
+      record_id: record_id,
       method: request_data.method,
       url: clean_url,
       headers: redacted_headers,
@@ -178,8 +178,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
   # Private functions
 
   defp record_exchange(prepared_request, response, response_time_ms, retry_count) do
-    # Create a unique record ID for body storage
-    record_id = Ecto.UUID.generate()
+    record_id = prepared_request.record_id
 
     # Get tenant_id for redaction
     tenant_id = prepared_request.tenant_id
@@ -205,12 +204,14 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
         retry_count
       )
 
-    # Create the exchange record
-    # Extract tenant_id from attrs to pass as tenant option
-    tenant_id = Map.get(attrs, :tenant_id)
+    # Create the exchange record using TrafficRepo for async commit performance
+    now = DateTime.utc_now()
+    db_record = attrs_to_db_record(attrs, record_id, now)
 
-    case HttpExchange.create(attrs, tenant: tenant_id, authorize?: false) do
-      {:ok, exchange} ->
+    case TrafficRepo.insert_all("http_exchanges", [db_record]) do
+      {1, _} ->
+        # Build exchange map for downstream use (broadcasts, rule executions, etc.)
+        exchange = build_exchange_from_attrs(attrs, record_id, now)
         # Create test execution with exchange ID if this was an spy test
         if spy_test_info = prepared_request[:spy_test_info] do
           create_test_execution_for_assertion(
@@ -257,20 +258,19 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
 
         exchange_for_broadcast =
           exchange
-          |> Map.from_struct()
           |> Map.drop(body_fields_to_drop)
-          |> Map.put(:request_body_preview, body_preview(exchange.request_text_body))
-          |> Map.put(:response_body_preview, body_preview(exchange.response_text_body))
+          |> Map.put(:request_body_preview, body_preview(exchange[:request_text_body]))
+          |> Map.put(:response_body_preview, body_preview(exchange[:response_text_body]))
           |> Map.put(:test_executed, Map.get(attrs, :test_executed, false))
           |> Map.put(:executed_test_id, Map.get(attrs, :executed_test_id))
 
         # Broadcast the exchange without body fields (fetched on-demand when expanded)
-        broadcast_complete_exchange(exchange_for_broadcast, prepared_request.temp_request_id)
-
-      {:error, reason} ->
-        Logger.error("Failed to record HTTP exchange: #{inspect(reason)}")
-        {:error, reason}
+        broadcast_complete_exchange(exchange_for_broadcast)
     end
+  rescue
+    error ->
+      Logger.error("Failed to record HTTP exchange: #{inspect(error)}")
+      {:error, error}
   end
 
   defp record_failed_exchange(
@@ -285,8 +285,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       "Recording failed exchange with status_code: #{status_code}, error_body: #{inspect(error_body)}"
     )
 
-    # Create a unique record ID for body storage
-    record_id = Ecto.UUID.generate()
+    record_id = prepared_request.record_id
 
     # Get tenant_id for redaction
     tenant_id = prepared_request.tenant_id
@@ -320,13 +319,15 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
         status_code
       )
 
-    # Create the exchange record
-    # Extract tenant_id from attrs to pass as tenant option
-    tenant_id = Map.get(attrs, :tenant_id)
+    # Create the exchange record using TrafficRepo for async commit performance
+    now = DateTime.utc_now()
+    db_record = attrs_to_db_record(attrs, record_id, now)
 
-    case HttpExchange.create(attrs, tenant: tenant_id, authorize?: false) do
-      {:ok, exchange} ->
-        Logger.debug("Failed HTTP exchange recorded successfully: #{exchange.id}")
+    case TrafficRepo.insert_all("http_exchanges", [db_record]) do
+      {1, _} ->
+        # Build exchange map for downstream use
+        exchange = build_exchange_from_attrs(attrs, record_id, now)
+        Logger.debug("Failed HTTP exchange recorded successfully: #{exchange[:id]}")
 
         # Save rule executions now that we have the exchange ID
         Logger.debug(
@@ -344,7 +345,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
 
           RoutingRuleEngine.save_rule_executions(
             prepared_request.matching_rules,
-            exchange.id,
+            exchange[:id],
             tenant_id
           )
         else
@@ -363,20 +364,19 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
 
         exchange_for_broadcast =
           exchange
-          |> Map.from_struct()
           |> Map.drop(body_fields_to_drop)
-          |> Map.put(:request_body_preview, body_preview(exchange.request_text_body))
-          |> Map.put(:response_body_preview, body_preview(exchange.response_text_body))
+          |> Map.put(:request_body_preview, body_preview(exchange[:request_text_body]))
+          |> Map.put(:response_body_preview, body_preview(exchange[:response_text_body]))
           |> Map.put(:test_executed, Map.get(attrs, :test_executed, false))
           |> Map.put(:executed_test_id, Map.get(attrs, :executed_test_id))
 
         # Broadcast the failed exchange with previews only
-        broadcast_complete_exchange(exchange_for_broadcast, prepared_request.temp_request_id)
-
-      {:error, reason} ->
-        Logger.error("Failed to record failed HTTP exchange: #{inspect(reason)}")
-        {:error, reason}
+        broadcast_complete_exchange(exchange_for_broadcast)
     end
+  rescue
+    error ->
+      Logger.error("Failed to record failed HTTP exchange: #{inspect(error)}")
+      {:error, error}
   end
 
   defp store_request_body(prepared_request, record_id, tenant_id, tenant) do
@@ -815,23 +815,19 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
 
   defp extract_query_params_and_clean_url(url), do: {%{}, to_string(url)}
 
-  defp broadcast_complete_exchange(exchange, temp_request_id) do
-    # Broadcast the complete exchange to update the UI (tenant-specific)
-    # Use tenant_id from the exchange for proper isolation
+  defp broadcast_complete_exchange(exchange) do
     tenant_id = exchange.tenant_id
 
-    # Require tenant_id for proper isolation - crash if missing
     unless tenant_id do
       raise ArgumentError, "tenant_id is required for broadcasting exchange responses"
     end
 
-    # Build tenant-specific stream type
     tenant_id_str = ReactiveProxy.StreamTypes.normalize_tenant_id(tenant_id)
     stream_type = ReactiveProxy.StreamTypes.http_exchanges(tenant_id_str)
 
     ReactiveProxy.StreamBuffer.add_message(
       stream_type,
-      {:new_exchange, temp_request_id, exchange},
+      {:new_exchange, exchange},
       %{tenant_id: tenant_id_str}
     )
   end
@@ -999,8 +995,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
         try do
           execution =
             TestExecution.create!(execution_data,
-              actor: :system,
-              authorize?: false,
+              actor: ReactiveProxy.SystemActor.new(),
               tenant: tenant_id
             )
 
@@ -1026,4 +1021,64 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
         end
     end
   end
+
+  # Convert attrs map to a database-ready record for TrafficRepo.insert_all
+  # Handles UUID conversion and adds required fields
+  defp attrs_to_db_record(attrs, record_id, now) do
+    attrs
+    |> Map.put(:id, Ecto.UUID.dump!(record_id))
+    |> Map.put(:created_at, now)
+    |> Map.update(:tenant_id, nil, &dump_uuid/1)
+    |> Map.update(:proxy_user_id, nil, &dump_uuid/1)
+    |> Map.update(:executed_test_id, nil, &dump_uuid/1)
+    |> Map.update(:test_execution_id, nil, &dump_uuid/1)
+    |> Map.update(:applied_rule_ids, [], &dump_uuid_list/1)
+    |> Map.update(:rule_evaluation_mode, nil, &atom_to_string/1)
+    |> Map.update(:request_storage_type, nil, &atom_to_string/1)
+    |> Map.update(:response_storage_type, nil, &atom_to_string/1)
+  end
+
+  # Build an exchange map from attrs for downstream use (broadcasts, etc.)
+  defp build_exchange_from_attrs(attrs, record_id, now) do
+    attrs
+    |> Map.put(:id, record_id)
+    |> Map.put(:created_at, now)
+    # Add default values for fields that might be missing
+    |> Map.put_new(:request_text_body, nil)
+    |> Map.put_new(:request_binary_body, nil)
+    |> Map.put_new(:response_text_body, nil)
+    |> Map.put_new(:response_binary_body, nil)
+    |> Map.put_new(:request_body_file_path, nil)
+    |> Map.put_new(:response_body_file_path, nil)
+    |> Map.put_new(:request_content_type, nil)
+    |> Map.put_new(:response_content_type, nil)
+    |> Map.put_new(:request_body_size, 0)
+    |> Map.put_new(:response_body_size, 0)
+    |> Map.put_new(:request_storage_type, nil)
+    |> Map.put_new(:response_storage_type, nil)
+    |> Map.put_new(:request_is_truncated, false)
+    |> Map.put_new(:response_is_truncated, false)
+    |> Map.put_new(:request_body_decompressed, false)
+    |> Map.put_new(:response_body_decompressed, false)
+    |> Map.put_new(:protocol_version, "HTTP/1.1")
+    |> Map.put_new(:protocol_negotiated, false)
+    |> Map.put_new(:alpn_protocol, nil)
+    |> Map.put_new(:http2_stream_id, nil)
+    |> Map.put_new(:http2_multiplexed, false)
+    |> Map.put_new(:test_assertion_failed, false)
+  end
+
+  defp dump_uuid(nil), do: nil
+  defp dump_uuid(uuid) when is_binary(uuid), do: Ecto.UUID.dump!(uuid)
+
+  defp dump_uuid_list(nil), do: []
+  defp dump_uuid_list([]), do: []
+
+  defp dump_uuid_list(uuids) when is_list(uuids) do
+    Enum.map(uuids, &dump_uuid/1)
+  end
+
+  defp atom_to_string(nil), do: nil
+  defp atom_to_string(atom) when is_atom(atom), do: Atom.to_string(atom)
+  defp atom_to_string(str) when is_binary(str), do: str
 end

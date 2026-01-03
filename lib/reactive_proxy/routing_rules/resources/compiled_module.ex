@@ -104,13 +104,13 @@ defmodule ReactiveProxy.RoutingRules.CompiledModule do
         tenant_id = input.arguments.tenant_id
         keep_count = input.arguments.keep_count
 
-        case __MODULE__.by_tenant(tenant_id, authorize?: false) do
+        case __MODULE__.by_tenant(tenant_id, actor: ReactiveProxy.SystemActor.new()) do
           {:ok, modules} ->
             modules_to_delete = modules |> Enum.drop(keep_count)
 
             results =
               Enum.map(modules_to_delete, fn module ->
-                __MODULE__.destroy(module, authorize?: false)
+                __MODULE__.destroy(module, actor: ReactiveProxy.SystemActor.new())
               end)
 
             errors = Enum.filter(results, &match?({:error, _}, &1))
@@ -136,7 +136,9 @@ defmodule ReactiveProxy.RoutingRules.CompiledModule do
         tenant_id = input.arguments.tenant_id
         version = input.arguments.version
 
-        case __MODULE__.by_tenant_and_version(tenant_id, version, authorize?: false) do
+        case __MODULE__.by_tenant_and_version(tenant_id, version,
+               actor: ReactiveProxy.SystemActor.new()
+             ) do
           {:ok, [module]} ->
             try do
               # Validate module name format before atom conversion

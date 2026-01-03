@@ -15,9 +15,10 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
   require Logger
 
   alias ReactiveProxy.BodyStorage
-  alias ReactiveProxy.Proxy.{WebSocketMessage, WebSocketSession}
+  alias ReactiveProxy.Proxy.WebSocketSession
   alias ReactiveProxy.RateLimiting.RateLimitChecker
   alias ReactiveProxy.Settings
+  alias ReactiveProxy.TrafficRepo
 
   use GenServer
 
@@ -224,7 +225,9 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
     # If not in memory, try to load from database
     session =
       session ||
-        case WebSocketSession.get_by_session_id(session_id, authorize?: false) do
+        case WebSocketSession.get_by_session_id(session_id,
+               actor: ReactiveProxy.SystemActor.new()
+             ) do
           {:ok, db_session} -> db_session
           _ -> nil
         end
@@ -438,37 +441,57 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
   end
 
   defp create_message(attrs, tenant_id) do
-    # Determine the message type and use the appropriate create action
+    # Determine the message type from attrs
     message_type = Map.get(attrs, :_message_type, "text")
+    opcode = opcode_for_message_type(message_type)
 
-    # Remove _message_type from attrs as it's not accepted by the action
+    # Remove _message_type from attrs as it's not a database field
     attrs = Map.delete(attrs, :_message_type)
 
-    # Use the appropriate create action based on message type
-    action =
-      case message_type do
-        "text" -> :create_text_message
-        "binary" -> :create_binary_message
-        "close" -> :create_close_message
-        "ping" -> :create_ping_message
-        "pong" -> :create_pong_message
-        _ -> :create
-      end
+    # Generate ID and timestamp
+    message_id = Ecto.UUID.generate()
+    now = DateTime.utc_now()
 
-    changeset = Ash.Changeset.for_create(WebSocketMessage, action, attrs)
-    result = Ash.create(changeset, tenant: tenant_id)
+    # Build database record with proper UUID encoding
+    db_record =
+      attrs
+      |> Map.put(:id, Ecto.UUID.dump!(message_id))
+      |> Map.put(:tenant_id, Ecto.UUID.dump!(tenant_id))
+      |> Map.put(:created_at, now)
+      |> Map.put(:message_type, message_type)
+      |> Map.put(:opcode, opcode)
+      |> Map.update(:session_id, nil, &dump_uuid/1)
 
-    case result do
-      {:ok, message} ->
+    case TrafficRepo.insert_all("websocket_messages", [db_record]) do
+      {1, _} ->
+        # Build message map for broadcast
+        message =
+          attrs
+          |> Map.put(:id, message_id)
+          |> Map.put(:tenant_id, tenant_id)
+          |> Map.put(:created_at, now)
+          |> Map.put(:message_type, message_type)
+          |> Map.put(:opcode, opcode)
+
         # Broadcast message creation to LiveView subscribers
         broadcast_message_created(message, tenant_id)
         message
-
-      {:error, reason} ->
-        Logger.error("Failed to record WebSocket message: #{inspect(reason)}")
-        nil
     end
+  rescue
+    error ->
+      Logger.error("Failed to record WebSocket message: #{inspect(error)}")
+      nil
   end
+
+  defp opcode_for_message_type("text"), do: 1
+  defp opcode_for_message_type("binary"), do: 2
+  defp opcode_for_message_type("close"), do: 8
+  defp opcode_for_message_type("ping"), do: 9
+  defp opcode_for_message_type("pong"), do: 10
+  defp opcode_for_message_type(_), do: nil
+
+  defp dump_uuid(nil), do: nil
+  defp dump_uuid(uuid) when is_binary(uuid), do: Ecto.UUID.dump!(uuid)
 
   defp generate_preview(payload) when is_binary(payload) do
     if String.printable?(payload) do

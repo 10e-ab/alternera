@@ -59,7 +59,9 @@ defmodule ReactiveProxy.RoutingRules.Storage do
       metadata: metadata
     }
 
-    case ReactiveProxy.RoutingRules.create_compiled_module(attrs, authorize?: false) do
+    case ReactiveProxy.RoutingRules.create_compiled_module(attrs,
+           actor: ReactiveProxy.SystemActor.new()
+         ) do
       {:ok, _module} ->
         Logger.info("Successfully stored bytecode for tenant #{tenant_id} version #{version}")
         :ok
@@ -82,7 +84,9 @@ defmodule ReactiveProxy.RoutingRules.Storage do
   """
   @spec get_bytecode(binary(), integer()) :: {:ok, binary()} | {:error, term()}
   def get_bytecode(tenant_id, version) do
-    case ReactiveProxy.RoutingRules.get_module_by_version(tenant_id, version, authorize?: false) do
+    case ReactiveProxy.RoutingRules.get_module_by_version(tenant_id, version,
+           actor: ReactiveProxy.SystemActor.new()
+         ) do
       {:ok, [module]} ->
         {:ok, module.beam_bytecode}
 
@@ -108,7 +112,9 @@ defmodule ReactiveProxy.RoutingRules.Storage do
   """
   @spec get_module(binary(), integer()) :: {:ok, CompiledModule.t()} | {:error, term()}
   def get_module(tenant_id, version) do
-    case ReactiveProxy.RoutingRules.get_module_by_version(tenant_id, version, authorize?: false) do
+    case ReactiveProxy.RoutingRules.get_module_by_version(tenant_id, version,
+           actor: ReactiveProxy.SystemActor.new()
+         ) do
       {:ok, [module]} ->
         {:ok, module}
 
@@ -133,7 +139,9 @@ defmodule ReactiveProxy.RoutingRules.Storage do
   """
   @spec list_versions(binary()) :: {:ok, [integer()]} | {:error, term()}
   def list_versions(tenant_id) do
-    case ReactiveProxy.RoutingRules.list_module_versions(tenant_id, authorize?: false) do
+    case ReactiveProxy.RoutingRules.list_module_versions(tenant_id,
+           actor: ReactiveProxy.SystemActor.new()
+         ) do
       {:ok, modules} ->
         versions = Enum.map(modules, & &1.version)
         {:ok, versions}
@@ -154,7 +162,9 @@ defmodule ReactiveProxy.RoutingRules.Storage do
   """
   @spec get_latest_version(binary()) :: {:ok, integer() | nil} | {:error, term()}
   def get_latest_version(tenant_id) do
-    case ReactiveProxy.RoutingRules.get_latest_module(tenant_id, authorize?: false) do
+    case ReactiveProxy.RoutingRules.get_latest_module(tenant_id,
+           actor: ReactiveProxy.SystemActor.new()
+         ) do
       {:ok, [module]} ->
         {:ok, module.version}
 
@@ -176,9 +186,13 @@ defmodule ReactiveProxy.RoutingRules.Storage do
   """
   @spec delete_version(binary(), integer()) :: :ok | {:error, term()}
   def delete_version(tenant_id, version) do
-    case ReactiveProxy.RoutingRules.get_module_by_version(tenant_id, version, authorize?: false) do
+    case ReactiveProxy.RoutingRules.get_module_by_version(tenant_id, version,
+           actor: ReactiveProxy.SystemActor.new()
+         ) do
       {:ok, [module]} ->
-        case ReactiveProxy.RoutingRules.delete_compiled_module(module, authorize?: false) do
+        case ReactiveProxy.RoutingRules.delete_compiled_module(module,
+               actor: ReactiveProxy.SystemActor.new()
+             ) do
           :ok ->
             Logger.info("Successfully deleted version #{version} for tenant #{tenant_id}")
             # Update available_versions in compilation status
@@ -207,7 +221,9 @@ defmodule ReactiveProxy.RoutingRules.Storage do
   end
 
   defp update_available_versions_after_delete(tenant_id, deleted_version) do
-    case ReactiveProxy.RoutingRules.get_compilation_status_by_tenant(tenant_id, authorize?: false) do
+    case ReactiveProxy.RoutingRules.get_compilation_status_by_tenant(tenant_id,
+           actor: ReactiveProxy.SystemActor.new()
+         ) do
       {:ok, [status]} ->
         # Remove the deleted version from available_versions
         updated_versions = Enum.reject(status.available_versions || [], &(&1 == deleted_version))
@@ -215,7 +231,7 @@ defmodule ReactiveProxy.RoutingRules.Storage do
         case ReactiveProxy.RoutingRules.update_compilation_status(
                status,
                %{available_versions: updated_versions},
-               authorize?: false
+               actor: ReactiveProxy.SystemActor.new()
              ) do
           {:ok, _} ->
             Logger.debug("Updated available_versions after deleting version #{deleted_version}")
@@ -244,7 +260,7 @@ defmodule ReactiveProxy.RoutingRules.Storage do
   def cleanup_old_versions(tenant_id, keep_count \\ 10) do
     case ReactiveProxy.RoutingRules.cleanup_old_modules(
            %{tenant_id: tenant_id, keep_count: keep_count},
-           authorize?: false
+           actor: ReactiveProxy.SystemActor.new()
          ) do
       {:ok, %{deleted_count: count}} ->
         Logger.info("Cleaned up #{count} old versions for tenant #{tenant_id}")
@@ -267,7 +283,9 @@ defmodule ReactiveProxy.RoutingRules.Storage do
   """
   @spec get_compilation_status(binary()) :: {:ok, CompilationStatus.t()} | {:error, term()}
   def get_compilation_status(tenant_id) do
-    case ReactiveProxy.RoutingRules.get_compilation_status_by_tenant(tenant_id, authorize?: false) do
+    case ReactiveProxy.RoutingRules.get_compilation_status_by_tenant(tenant_id,
+           actor: ReactiveProxy.SystemActor.new()
+         ) do
       {:ok, [status]} ->
         {:ok, status}
 
@@ -300,7 +318,7 @@ defmodule ReactiveProxy.RoutingRules.Storage do
     case get_compilation_status(tenant_id) do
       {:ok, status} ->
         case ReactiveProxy.RoutingRules.update_compilation_status(status, attrs,
-               authorize?: false
+               actor: ReactiveProxy.SystemActor.new()
              ) do
           {:ok, updated_status} ->
             {:ok, updated_status}
@@ -317,7 +335,9 @@ defmodule ReactiveProxy.RoutingRules.Storage do
         # Create new status record
         create_attrs = Map.put(attrs, :tenant_id, tenant_id)
 
-        case ReactiveProxy.RoutingRules.create_compilation_status(create_attrs, authorize?: false) do
+        case ReactiveProxy.RoutingRules.create_compilation_status(create_attrs,
+               actor: ReactiveProxy.SystemActor.new()
+             ) do
           {:ok, status} ->
             {:ok, status}
 

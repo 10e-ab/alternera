@@ -191,7 +191,7 @@ defmodule ReactiveProxy.SettingsCache do
   defp load_tenant_settings do
     query = Tenant
 
-    case Ash.read(query, authorize?: false) do
+    case Ash.read(query, actor: ReactiveProxy.SystemActor.new()) do
       {:ok, tenants} ->
         result =
           Map.new(tenants, fn tenant ->
@@ -298,7 +298,7 @@ defmodule ReactiveProxy.SettingsCache do
   # Helper function to get active certificate ID from database for a specific tenant
   defp get_active_certificate_id_for_tenant(tenant_id) do
     case TenantCertificate.get_active_for_tenant(%{tenant_id: tenant_id},
-           authorize?: false
+           actor: ReactiveProxy.SystemActor.new()
          ) do
       {:ok, tenant_cert} when not is_nil(tenant_cert) ->
         tenant_cert.id

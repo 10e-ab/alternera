@@ -43,7 +43,10 @@ defmodule ReactiveProxyWeb.CertificateController do
   def download_tenant_ca(conn, %{"id" => cert_id}) do
     tenant_id = get_current_tenant_id(conn)
 
-    case Ash.get(TenantCertificate, cert_id, authorize?: false, tenant: tenant_id) do
+    case Ash.get(TenantCertificate, cert_id,
+           actor: ReactiveProxy.SystemActor.new(),
+           tenant: tenant_id
+         ) do
       {:ok, cert} when cert.tenant_id == tenant_id ->
         Logger.info("Downloading tenant certificate: #{cert.name} (#{cert_id})")
 

@@ -90,6 +90,11 @@ defmodule ReactiveProxy.Testing.ScenarioExecution do
       authorize_if always()
     end
 
+    # System actors can access all resources (for background jobs, workers)
+    bypass actor_attribute_equals(:system, true) do
+      authorize_if always()
+    end
+
     policy action_type([:create, :destroy]) do
       authorize_if expr(
                      exists(

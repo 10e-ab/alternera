@@ -112,7 +112,7 @@ defmodule ReactiveProxy.SSL.CertificateVerifier do
 
   # Fetch SSL settings from database
   defp fetch_ssl_settings(tenant_id) do
-    case Tenant.get_by_id(%{id: tenant_id}, authorize?: false) do
+    case Tenant.get_by_id(%{id: tenant_id}, actor: ReactiveProxy.SystemActor.new()) do
       {:ok, tenant} ->
         # Convert tenant SSL attributes to settings format
         settings = %{
@@ -253,7 +253,13 @@ defmodule ReactiveProxy.SSL.CertificateVerifier do
 
     Logger.debug("Query filter: #{inspect(query.filter)}")
 
-    result = Ash.read(query, domain: ReactiveProxy.SSL, tenant: tenant_id, authorize?: false)
+    result =
+      Ash.read(query,
+        domain: ReactiveProxy.SSL,
+        tenant: tenant_id,
+        actor: ReactiveProxy.SystemActor.new()
+      )
+
     Logger.debug("Ash.read result: #{inspect(result)}")
 
     case result do

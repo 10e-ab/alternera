@@ -91,6 +91,11 @@ defmodule ReactiveProxy.Accounts.ProxyIpAddress do
       authorize_if always()
     end
 
+    # System actors can access all resources (for background jobs, workers)
+    bypass actor_attribute_equals(:system, true) do
+      authorize_if always()
+    end
+
     # Tenant admins can manage IP addresses in their tenant
     policy always() do
       authorize_if expr(
@@ -238,6 +243,6 @@ defmodule ReactiveProxy.Accounts.ProxyIpAddress do
 
     __MODULE__
     |> Ash.Query.filter(proxy_user_id == ^proxy_user_id)
-    |> Ash.count(authorize?: false)
+    |> Ash.count(actor: ReactiveProxy.SystemActor.new())
   end
 end

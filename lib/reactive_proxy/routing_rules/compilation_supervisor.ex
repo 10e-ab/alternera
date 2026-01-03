@@ -307,7 +307,7 @@ defmodule ReactiveProxy.RoutingRules.CompilationSupervisor do
 
   defp fetch_tenant_rules(tenant_id) do
     case RoutingRules.list_enabled_rules_by_tenant(tenant_id,
-           authorize?: false,
+           actor: ReactiveProxy.SystemActor.new(),
            tenant: tenant_id
          ) do
       {:ok, rules} ->
