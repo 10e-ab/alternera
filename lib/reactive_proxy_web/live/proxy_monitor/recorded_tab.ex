@@ -33,7 +33,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
      socket
      |> assign(:initialized, false)
      |> assign(:filters, default_filters())
-     |> assign(:filters_lowercase, %{})
+     |> assign(:filters_lowercase, precompute_lowercase_filters(default_filters()))
      |> assign(:filter_form, to_form(default_filters()))
      |> assign(:filter_errors, %{})
      |> assign(:active_filter_count, 0)
