@@ -1238,31 +1238,40 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
 
   defp apply_protocol_filter(hosts, protocol_filter) do
     filter_term = String.downcase(protocol_filter)
-    Logger.debug("Filtering by protocol: #{inspect(filter_term)}")
 
-    Enum.filter(hosts, fn host_data ->
-      matches =
-        Enum.any?(host_data.types, fn type ->
-          match =
-            case {filter_term, type} do
-              {"http", :http_passthrough} -> true
-              {"https", :https_passthrough} -> true
-              {"https", :https_fallback} -> true
-              {"fallback", :https_fallback} -> true
-              _ -> false
+    # Only filter for known passthrough protocol values
+    # Unknown values (like "http2" from HTTP exchanges) should be ignored
+    if filter_term in ["http", "https", "fallback"] do
+      Logger.debug("Filtering by protocol: #{inspect(filter_term)}")
+
+      Enum.filter(hosts, fn host_data ->
+        matches =
+          Enum.any?(host_data.types, fn type ->
+            match =
+              case {filter_term, type} do
+                {"http", :http_passthrough} -> true
+                {"https", :https_passthrough} -> true
+                {"https", :https_fallback} -> true
+                {"fallback", :https_fallback} -> true
+                _ -> false
+              end
+
+            if match do
+              Logger.debug(
+                "Protocol match found: filter=#{filter_term}, type=#{type}, host=#{host_data.host}"
+              )
             end
 
-          if match do
-            Logger.debug(
-              "Protocol match found: filter=#{filter_term}, type=#{type}, host=#{host_data.host}"
-            )
-          end
+            match
+          end)
 
-          match
-        end)
-
-      matches
-    end)
+        matches
+      end)
+    else
+      # Unknown protocol filter value - skip filtering
+      Logger.debug("Ignoring unknown protocol filter: #{inspect(filter_term)}")
+      hosts
+    end
   end
 
   defp apply_reason_filter(hosts, ""), do: hosts
