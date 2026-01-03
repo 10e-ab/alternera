@@ -1454,7 +1454,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     try do
       Scenario
       |> Ash.Query.sort(name: :asc)
-      |> Ash.read!(actor: current_user, tenant: tenant_id, authorize?: false)
+      |> Ash.read!(actor: current_user, tenant: tenant_id)
       |> Enum.map(fn scenario ->
         %{
           id: scenario.id,

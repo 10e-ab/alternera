@@ -1005,7 +1005,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
   end
 
   defp fetch_count(query, current_user) do
-    case Ash.count(query, actor: current_user, authorize?: false) do
+    case Ash.count(query, actor: current_user) do
       {:ok, count} -> count
       _ -> 0
     end
@@ -1030,7 +1030,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
         :metadata
       ])
 
-    case Ash.read(paginated_query, actor: current_user, authorize?: false) do
+    case Ash.read(paginated_query, actor: current_user) do
       {:ok, rules} ->
         rules
 
@@ -1043,7 +1043,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
   defp fetch_enabled_count(tenant_id, current_user) do
     query = Ash.Query.filter(RoutingRule, tenant_id == ^tenant_id and enabled == true)
 
-    case Ash.count(query, actor: current_user, authorize?: false) do
+    case Ash.count(query, actor: current_user) do
       {:ok, count} -> count
       _ -> 0
     end
@@ -1057,7 +1057,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
       |> Ash.Query.filter(tenant_id == ^tenant_id and updated_at > ^compiled_at)
       |> Ash.Query.limit(1)
 
-    case Ash.read(query, actor: current_user, authorize?: false) do
+    case Ash.read(query, actor: current_user) do
       {:ok, []} -> false
       {:ok, _} -> true
       _ -> false

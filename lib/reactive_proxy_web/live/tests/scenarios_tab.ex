@@ -776,7 +776,7 @@ defmodule ReactiveProxyWeb.Tests.ScenariosTab do
         |> Ash.Query.filter(scenario_id == ^scenario_id_str)
         |> Ash.Query.sort(inserted_at: :desc)
         |> Ash.Query.limit(10)
-        |> Ash.read!(actor: current_user, tenant: tenant_id, authorize?: false)
+        |> Ash.read!(actor: current_user, tenant: tenant_id)
 
       Logger.debug(
         "[ScenariosTab] Loaded #{length(executions)} executions for scenario #{scenario_id_str}"
@@ -831,7 +831,7 @@ defmodule ReactiveProxyWeb.Tests.ScenariosTab do
         tests =
           Test
           |> Ash.Query.filter(id in ^test_ids)
-          |> Ash.read!(actor: current_user, tenant: tenant_id, authorize?: false)
+          |> Ash.read!(actor: current_user, tenant: tenant_id)
 
         tests_by_id =
           tests
@@ -981,7 +981,7 @@ defmodule ReactiveProxyWeb.Tests.ScenariosTab do
     try do
       Test
       |> Ash.Query.sort(name: :asc)
-      |> Ash.read!(actor: current_user, tenant: tenant_id, authorize?: false)
+      |> Ash.read!(actor: current_user, tenant: tenant_id)
       |> Enum.map(fn test ->
         %{id: test.id, name: test.name, type: test.type, enabled: test.enabled}
       end)
@@ -1002,7 +1002,7 @@ defmodule ReactiveProxyWeb.Tests.ScenariosTab do
     try do
       Environment
       |> Ash.Query.sort(name: :asc)
-      |> Ash.read!(actor: current_user, tenant: tenant_id, authorize?: false)
+      |> Ash.read!(actor: current_user, tenant: tenant_id)
       |> Enum.map(fn env ->
         %{id: env.id, name: env.name}
       end)

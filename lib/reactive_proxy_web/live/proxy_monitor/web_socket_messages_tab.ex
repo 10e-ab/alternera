@@ -443,7 +443,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
 
     # Get total count
     total_count =
-      Ash.count!(count_query, actor: current_user, authorize?: false, tenant: tenant_id)
+      Ash.count!(count_query, actor: current_user, tenant: tenant_id)
 
     Logger.info(
       "[WS Messages] Found #{total_count} messages for tenant #{tenant_id} within last #{time_range_desc}"
@@ -471,7 +471,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
         |> Ash.Query.load(session: websocket_session_fields_for_messages())
 
       # Execute query
-      messages = Ash.read!(query, actor: current_user, authorize?: false, tenant: tenant_id)
+      messages = Ash.read!(query, actor: current_user, tenant: tenant_id)
       displayed_count = length(messages)
 
       Logger.info("[WS Messages] Displaying #{displayed_count} messages (page #{page})")
