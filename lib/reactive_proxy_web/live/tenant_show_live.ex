@@ -257,7 +257,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
       |> Ash.Query.select([:id, :tenant_id, :user_id, :role, :disabled, :inserted_at])
       |> Ash.Query.load(user: Ash.Query.select(ReactiveProxy.Accounts.User, [:id, :email, :name]))
 
-    case Ash.read(query, actor: :system, authorize?: false) do
+    case Ash.read(query, actor: ReactiveProxy.SystemActor.new()) do
       {:ok, results} ->
         Enum.map(results, fn member -> Map.put_new(member, :disabled, false) end)
 
@@ -282,7 +282,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
       ])
       |> Ash.Query.load([:total_requests, :last_used_at, :ip_addresses])
 
-    case Ash.read(query, actor: :system, authorize?: false, tenant: tenant.id) do
+    case Ash.read(query, actor: ReactiveProxy.SystemActor.new(), tenant: tenant.id) do
       {:ok, results} ->
         results
 
@@ -309,7 +309,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
       |> Ash.Query.load(user: Ash.Query.select(ReactiveProxy.Accounts.User, [:id, :email, :name]))
       |> Ash.Query.sort(inserted_at: :desc)
 
-    case Ash.read(query, actor: :system, authorize?: false, tenant: tenant.id) do
+    case Ash.read(query, actor: ReactiveProxy.SystemActor.new(), tenant: tenant.id) do
       {:ok, results} ->
         results
 
@@ -685,7 +685,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
   end
 
   defp load_tenant(tenant_id) do
-    Ash.get(Tenant, tenant_id, actor: :system, authorize?: false)
+    Ash.get(Tenant, tenant_id, actor: ReactiveProxy.SystemActor.new())
   end
 
   defp tenant_admin_for?(user, tenant_id) do
@@ -772,7 +772,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
       |> Ash.Query.load([:total_requests, :last_used_at, :ip_addresses])
 
     proxy_users =
-      case Ash.read(query, actor: :system, authorize?: false, tenant: tenant.id) do
+      case Ash.read(query, actor: ReactiveProxy.SystemActor.new(), tenant: tenant.id) do
         {:ok, results} -> results
         _ -> []
       end
@@ -801,7 +801,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
       |> Ash.Query.sort(inserted_at: :desc)
 
     api_keys =
-      case Ash.read(query, actor: :system, authorize?: false, tenant: tenant.id) do
+      case Ash.read(query, actor: ReactiveProxy.SystemActor.new(), tenant: tenant.id) do
         {:ok, results} ->
           Logger.info("Found #{length(results)} API keys")
           results

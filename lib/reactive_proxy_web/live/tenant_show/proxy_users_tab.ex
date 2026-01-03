@@ -385,7 +385,7 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
       ])
 
     proxy_users =
-      case Ash.read(query, actor: :system, authorize?: false, tenant: tenant.id) do
+      case Ash.read(query, actor: ReactiveProxy.SystemActor.new(), tenant: tenant.id) do
         {:ok, results} -> results
         _ -> []
       end

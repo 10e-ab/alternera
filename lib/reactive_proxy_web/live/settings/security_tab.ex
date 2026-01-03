@@ -43,9 +43,11 @@ defmodule ReactiveProxyWeb.Settings.SecurityTab do
     current_user = socket.assigns.current_user
 
     # Reload the user to ensure we have the hashed_password field
-    case Ash.get(ReactiveProxy.Accounts.User, current_user.id, authorize?: false) do
+    # Using actor: current_user respects the User policy which allows users to read themselves
+    case Ash.get(ReactiveProxy.Accounts.User, current_user.id, actor: current_user) do
       {:ok, user_with_password} ->
-        case Ash.update(user_with_password, params, action: :change_password, authorize?: false) do
+        # Policy allows users to change their own password via :change_password action
+        case Ash.update(user_with_password, params, action: :change_password, actor: current_user) do
           {:ok, _updated_user} ->
             # Clear the password form
             password_form_data = %{

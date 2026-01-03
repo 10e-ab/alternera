@@ -97,7 +97,7 @@ defmodule ReactiveProxy.Testing.TestExecutor do
       "[TestExecutor] get_test_response called with test_id=#{test_id}, tenant_id=#{tenant_id}"
     )
 
-    case Ash.get(Test, test_id, actor: :system, authorize?: false, tenant: tenant_id) do
+    case Ash.get(Test, test_id, actor: ReactiveProxy.SystemActor.new(), tenant: tenant_id) do
       {:ok, test} when not is_nil(test) and test.enabled == true and test.type == :mock ->
         Logger.debug("[TestExecutor] Test found and enabled: #{test.name}")
         execute_mock(test, %{}, tenant_id)
@@ -398,8 +398,7 @@ defmodule ReactiveProxy.Testing.TestExecutor do
       try do
         execution =
           TestExecution.create!(execution_data,
-            actor: :system,
-            authorize?: false,
+            actor: ReactiveProxy.SystemActor.new(),
             tenant: tenant_id
           )
 
@@ -646,8 +645,7 @@ defmodule ReactiveProxy.Testing.TestExecutor do
       try do
         execution =
           TestExecution.create!(execution_data,
-            actor: :system,
-            authorize?: false,
+            actor: ReactiveProxy.SystemActor.new(),
             tenant: tenant_id
           )
 
@@ -720,8 +718,7 @@ defmodule ReactiveProxy.Testing.TestExecutor do
 
     execution =
       TestExecution.create!(execution_data,
-        actor: :system,
-        authorize?: false,
+        actor: ReactiveProxy.SystemActor.new(),
         tenant: tenant_id
       )
 

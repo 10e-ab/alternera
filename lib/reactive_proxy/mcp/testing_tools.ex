@@ -68,7 +68,7 @@ defmodule ReactiveProxy.Mcp.TestingTools do
             if tenant_id do
               [actor: tenant, tenant: tenant_id, authorize?: false]
             else
-              [actor: :system, authorize?: false]
+              [actor: ReactiveProxy.SystemActor.new()]
             end
 
           case Ash.read(query, read_opts) do
@@ -109,7 +109,7 @@ defmodule ReactiveProxy.Mcp.TestingTools do
             if tenant_id do
               [actor: tenant, tenant: tenant_id, authorize?: false]
             else
-              [actor: :system, authorize?: false]
+              [actor: ReactiveProxy.SystemActor.new()]
             end
 
           case Ash.get(Test, input.arguments[:test_id], read_opts) do
@@ -311,7 +311,7 @@ defmodule ReactiveProxy.Mcp.TestingTools do
             if tenant_id do
               [actor: tenant, tenant: tenant_id, authorize?: false]
             else
-              [actor: :system, authorize?: false]
+              [actor: ReactiveProxy.SystemActor.new()]
             end
 
           case Ash.get(Test, input.arguments[:test_id], read_opts) do
@@ -370,7 +370,7 @@ defmodule ReactiveProxy.Mcp.TestingTools do
             if tenant_id do
               [actor: tenant, tenant: tenant_id, authorize?: false]
             else
-              [actor: :system, authorize?: false]
+              [actor: ReactiveProxy.SystemActor.new()]
             end
 
           case Ash.get(Test, input.arguments[:test_id], read_opts) do
@@ -437,7 +437,7 @@ defmodule ReactiveProxy.Mcp.TestingTools do
             if tenant_id do
               [actor: tenant, tenant: tenant_id, authorize?: false]
             else
-              [actor: :system, authorize?: false]
+              [actor: ReactiveProxy.SystemActor.new()]
             end
 
           case Ash.read(query, read_opts) do
@@ -654,7 +654,7 @@ defmodule ReactiveProxy.Mcp.TestingTools do
             if tenant_id do
               [actor: tenant, tenant: tenant_id, authorize?: false]
             else
-              [actor: :system, authorize?: false]
+              [actor: ReactiveProxy.SystemActor.new()]
             end
 
           case Ash.read(query, read_opts) do
@@ -695,7 +695,7 @@ defmodule ReactiveProxy.Mcp.TestingTools do
             if tenant_id do
               [actor: tenant, tenant: tenant_id, authorize?: false]
             else
-              [actor: :system, authorize?: false]
+              [actor: ReactiveProxy.SystemActor.new()]
             end
 
           case Ash.get(Scenario, input.arguments[:scenario_id], read_opts) do
@@ -869,7 +869,7 @@ defmodule ReactiveProxy.Mcp.TestingTools do
             if tenant_id do
               [actor: tenant, tenant: tenant_id, authorize?: false]
             else
-              [actor: :system, authorize?: false]
+              [actor: ReactiveProxy.SystemActor.new()]
             end
 
           case Ash.get(Scenario, input.arguments[:scenario_id], read_opts) do
@@ -927,7 +927,7 @@ defmodule ReactiveProxy.Mcp.TestingTools do
             if tenant_id do
               [actor: tenant, tenant: tenant_id, authorize?: false]
             else
-              [actor: :system, authorize?: false]
+              [actor: ReactiveProxy.SystemActor.new()]
             end
 
           case Ash.get(Scenario, input.arguments[:scenario_id], read_opts) do
@@ -1053,7 +1053,7 @@ defmodule ReactiveProxy.Mcp.TestingTools do
             if tenant_id do
               [actor: tenant, tenant: tenant_id, authorize?: false]
             else
-              [actor: :system, authorize?: false]
+              [actor: ReactiveProxy.SystemActor.new()]
             end
 
           case Ash.read(query, read_opts) do
@@ -1097,7 +1097,7 @@ defmodule ReactiveProxy.Mcp.TestingTools do
           # Get all enabled tests for the tenant
           tests =
             Test
-            |> Ash.Query.for_read(:list_enabled, %{}, actor: :system, authorize?: false)
+            |> Ash.Query.for_read(:list_enabled, %{}, actor: ReactiveProxy.SystemActor.new())
             |> Ash.read!(tenant: tenant_id)
             |> Enum.map(&test_to_map/1)
 

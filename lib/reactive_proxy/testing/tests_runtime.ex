@@ -356,7 +356,7 @@ defmodule ReactiveProxy.Testing.TestsRuntime do
     try do
       tests =
         Test
-        |> Ash.Query.for_read(:list_by_priority, %{}, actor: :system, authorize?: false)
+        |> Ash.Query.for_read(:list_by_priority, %{}, actor: ReactiveProxy.SystemActor.new())
         |> Ash.read!(tenant: tenant_id)
 
       Enum.each(tests, fn test ->

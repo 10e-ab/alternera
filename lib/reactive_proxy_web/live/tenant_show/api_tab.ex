@@ -141,7 +141,7 @@ defmodule ReactiveProxyWeb.TenantShow.ApiTab do
       |> Ash.Query.sort(inserted_at: :desc)
 
     api_keys =
-      case Ash.read(query, actor: :system, authorize?: false, tenant: tenant.id) do
+      case Ash.read(query, actor: ReactiveProxy.SystemActor.new(), tenant: tenant.id) do
         {:ok, results} ->
           results
 

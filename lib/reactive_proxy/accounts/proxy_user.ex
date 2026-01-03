@@ -166,6 +166,11 @@ defmodule ReactiveProxy.Accounts.ProxyUser do
       authorize_if always()
     end
 
+    # System actor bypass for internal operations (admin LiveViews)
+    bypass actor_attribute_equals(:system, true) do
+      authorize_if always()
+    end
+
     # Super admins can manage all proxy users
     bypass actor_attribute_equals(:is_super_admin, true) do
       authorize_if always()

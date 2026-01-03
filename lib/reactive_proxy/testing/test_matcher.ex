@@ -96,7 +96,7 @@ defmodule ReactiveProxy.Testing.TestMatcher do
     require Ash.Query
 
     case ReactiveProxy.Testing.Test
-         |> Ash.Query.for_read(:read, %{}, actor: :system, authorize?: false)
+         |> Ash.Query.for_read(:read, %{}, actor: ReactiveProxy.SystemActor.new())
          |> Ash.Query.filter(id: test_id)
          |> Ash.read!(tenant: tenant_id) do
       [test] ->
@@ -398,7 +398,7 @@ defmodule ReactiveProxy.Testing.TestMatcher do
     # Exclude :request type tests - they are executed manually, not by matching traffic
     tests =
       ReactiveProxy.Testing.Test
-      |> Ash.Query.for_read(:list_enabled, %{}, actor: :system, authorize?: false)
+      |> Ash.Query.for_read(:list_enabled, %{}, actor: ReactiveProxy.SystemActor.new())
       |> Ash.read!(tenant: tenant_id)
       |> Enum.reject(fn test -> test.type == :probe end)
 

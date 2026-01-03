@@ -470,6 +470,11 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
       authorize_if always()
     end
 
+    # System actor bypass for internal operations (proxy recording, MCP tools)
+    bypass actor_attribute_equals(:system, true) do
+      authorize_if always()
+    end
+
     # Super admins can do everything
     bypass actor_attribute_equals(:is_super_admin, true) do
       authorize_if always()

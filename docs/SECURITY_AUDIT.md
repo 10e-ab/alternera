@@ -22,6 +22,7 @@
 | Code Injection | **FIXED** | Added `sanitize_for_comment()` to escape test name/id in `tests_compiler.ex` |
 | ReDoS Risk | **MITIGATED** | Erlang VM has built-in `match_limit` protection; added explicit detection in `regex_cache.ex` |
 | Atom Table Exhaustion | **FALSE POSITIVE** | Tenant creation is admin-only; atoms bounded by tenant count |
+| authorize?: false overuse | **FIXED** | Implemented `ReactiveProxy.SystemActor` pattern. Replaced all `actor: :system, authorize?: false` with proper actor throughout codebase |
 
 ---
 
@@ -56,7 +57,7 @@
 
 | Issue | Location | Description | Status |
 |-------|----------|-------------|--------|
-| **authorize?: false overuse** | `api_tab.ex`, `security_tab.ex` | Bypasses Ash policy enforcement | OPEN |
+| **authorize?: false overuse** | `api_tab.ex`, `security_tab.ex` | Bypasses Ash policy enforcement | **FIXED** |
 | **Missing Error Logging** | 30+ file operations | Silent failures in `File.rm()` calls | OPEN |
 | **ETS Race Conditions** | `protocol_upgrader.ex:244-265` | Check-then-create pattern for ETS tables | OPEN |
 | **Hardcoded Dev Secrets** | `dev.exs`, `test.exs`, `.env.example` | Secrets in version control | OPEN |
@@ -120,10 +121,12 @@
 - **Issue:** Certificate routes outside authenticated session block
 - **Risk:** Users could download other tenants' certificates
 
-**authorize?: false Usage**
-- **Files:** `api_tab.ex:123,135`, `security_tab.ex:46,48`
+**authorize?: false Usage** - FIXED
+- **Files:** `api_tab.ex:123,137`, `security_tab.ex:47,50`
 - **Issue:** Disables Ash policy enforcement, bypassing authorization checks
-- **Fix:** Always pass `actor: current_user` to maintain policy enforcement
+- **Fix Applied:** Replaced `authorize?: false` with `actor: current_user` to enforce existing policies:
+  - `ApiKey` policy allows users to manage keys in their current tenant
+  - `User` policy allows users to read themselves and change their own password
 
 ### 4. Sensitive Data Exposure
 
@@ -271,7 +274,7 @@
 ### Medium-term
 
 1. ~~Add regex complexity validation to `regex_cache.ex`~~ - MITIGATED (Erlang has built-in protection)
-2. Replace `authorize?: false` with explicit `actor:` context
+2. ~~Replace `authorize?: false` with explicit `actor:` context~~ - FIXED: Implemented `ReactiveProxy.SystemActor` pattern across entire codebase. See `docs/AUTHORIZATION_PATTERN.md`
 3. Add error logging to all file operations
 4. Implement proper ETS table initialization patterns
 5. Add TTL-based eviction to GenServer state maps

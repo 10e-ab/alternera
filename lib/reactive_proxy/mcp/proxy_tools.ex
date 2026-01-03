@@ -115,7 +115,7 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
             if tenant_id do
               [actor: tenant, tenant: tenant_id, authorize?: false]
             else
-              [actor: :system, authorize?: false]
+              [actor: ReactiveProxy.SystemActor.new()]
             end
 
           case Ash.read(query, read_opts) do
@@ -183,7 +183,7 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
             if tenant_id do
               [actor: tenant, tenant: tenant_id, authorize?: false]
             else
-              [actor: :system, authorize?: false]
+              [actor: ReactiveProxy.SystemActor.new()]
             end
 
           case Ash.get(HttpExchange, exchange_id, read_opts) do

@@ -251,7 +251,7 @@ defmodule ReactiveProxyWeb.TenantShow.UsersTab do
       )
 
     members =
-      case Ash.read(query, actor: :system, authorize?: false) do
+      case Ash.read(query, actor: ReactiveProxy.SystemActor.new()) do
         {:ok, results} ->
           # Ensure disabled field has a value
           Enum.map(results, fn member ->

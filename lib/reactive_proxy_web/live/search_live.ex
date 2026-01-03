@@ -2272,7 +2272,7 @@ defmodule ReactiveProxyWeb.SearchLive do
       if tenant_id do
         [actor: actor, tenant: tenant_id]
       else
-        [actor: :system, authorize?: false]
+        [actor: ReactiveProxy.SystemActor.new()]
       end
 
     case ReactiveProxy.Proxy.HttpExchange |> Ash.get(record_id, opts) do

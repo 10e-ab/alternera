@@ -341,6 +341,11 @@ defmodule ReactiveProxy.Testing.Test do
       authorize_if always()
     end
 
+    # System actor bypass for internal operations (test execution, matching, compilation)
+    bypass actor_attribute_equals(:system, true) do
+      authorize_if always()
+    end
+
     # Super admins can manage all tests
     bypass actor_attribute_equals(:is_super_admin, true) do
       authorize_if always()

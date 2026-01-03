@@ -53,6 +53,7 @@ Ideas and features that might be worth exploring but aren't committed yet:
 - [ ] Create rule form exchange, similar to create test from exchange
 - [ ] Investigate: RFC 8441 "Bootstrapping WebSockets with HTTP/2"
 - [ ] **Size-based data cleanup**: Implement `enforce_storage_limits` in DataCleanupWorker to delete oldest records when tenant exceeds `max_http_exchanges_storage_mb` or `max_websocket_messages_storage_mb` limits (FIFO deletion)
+- [ ] Support for large file uploads/downloads in Probes and Tests (streaming, multipart/form-data)
 
 ## Known Issues
 - [ ] Integration test "Different HTTP methods" fails - PUT/PATCH requests fail with "socket closed" after successful POST in rapid succession using Req's connection pooling. Individual requests work fine. Likely an edge case with Req's connection reuse behavior (10/11 tests passing - 91%)

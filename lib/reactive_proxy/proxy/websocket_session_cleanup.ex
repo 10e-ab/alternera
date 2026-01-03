@@ -108,7 +108,9 @@ defmodule ReactiveProxy.Proxy.WebSocketSessionCleanup do
               case Ash.update(changeset, tenant: session.tenant_id) do
                 {:ok, updated_session} ->
                   # Broadcast session update via StreamBuffer
-                  tenant_id_str = ReactiveProxy.StreamTypes.normalize_tenant_id(updated_session.tenant_id)
+                  tenant_id_str =
+                    ReactiveProxy.StreamTypes.normalize_tenant_id(updated_session.tenant_id)
+
                   stream_type = ReactiveProxy.StreamTypes.websocket_sessions(tenant_id_str)
 
                   ReactiveProxy.StreamBuffer.add_message(
@@ -156,5 +158,4 @@ defmodule ReactiveProxy.Proxy.WebSocketSessionCleanup do
         {:error, error}
     end
   end
-
 end

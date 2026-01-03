@@ -1858,7 +1858,7 @@ defmodule ReactiveProxyWeb.TestsLive do
     # Get ALL tests for the tenant (enabled and disabled)
     all_tests =
       Test
-      |> Ash.Query.for_read(:list_by_priority, %{}, actor: :system, authorize?: false)
+      |> Ash.Query.for_read(:list_by_priority, %{}, actor: ReactiveProxy.SystemActor.new())
       |> Ash.read!(tenant: tenant_id)
 
     # Filter by test type

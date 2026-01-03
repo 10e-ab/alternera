@@ -33,7 +33,7 @@ defmodule ReactiveProxyWeb.Settings.ApiTab do
 
       api_keys =
         if current_tenant,
-          do: load_user_api_keys(current_user.id, current_tenant.id),
+          do: load_user_api_keys(current_user.id, current_user),
           else: []
 
       socket
@@ -84,7 +84,7 @@ defmodule ReactiveProxyWeb.Settings.ApiTab do
 
   @impl true
   def handle_event("delete_api_key", %{"id" => key_id}, socket) do
-    case find_and_delete_api_key(key_id, socket.assigns.api_keys) do
+    case find_and_delete_api_key(key_id, socket.assigns.api_keys, socket.assigns.current_user) do
       {:ok, deleted_key} ->
         {:noreply,
          socket
@@ -114,25 +114,29 @@ defmodule ReactiveProxyWeb.Settings.ApiTab do
 
   # Private helpers
 
-  defp load_user_api_keys(user_id, tenant_id) do
+  defp load_user_api_keys(user_id, current_user) do
     query =
       ReactiveProxy.Accounts.ApiKey
-      |> Ash.Query.filter(user_id: user_id, tenant_id: tenant_id)
+      |> Ash.Query.filter(user_id: user_id, tenant_id: current_user.current_tenant_id)
       |> Ash.Query.load([:valid])
 
-    case Ash.read(query, authorize?: false) do
-      {:ok, keys} -> keys
-      _ -> []
+    case Ash.read(query, actor: current_user) do
+      {:ok, keys} ->
+        keys
+
+      {:error, error} ->
+        Logger.warning("Failed to load API keys for user #{user_id}: #{inspect(error)}")
+        []
     end
   end
 
-  defp find_and_delete_api_key(key_id, api_keys) do
+  defp find_and_delete_api_key(key_id, api_keys, current_user) do
     case Enum.find(api_keys, &(&1.id == key_id)) do
       nil ->
         {:error, :not_found}
 
       api_key ->
-        case Ash.destroy(api_key, authorize?: false) do
+        case Ash.destroy(api_key, actor: current_user) do
           :ok -> {:ok, api_key}
           error -> error
         end

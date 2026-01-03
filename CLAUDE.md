@@ -19,6 +19,7 @@ This means:
 
 - Use `mix precommit` alias when you are done with all changes and fix any pending issues
 - Use `mcp__tidewave__project_eval` to run `recompile()` after making code changes. This hot-reloads changed modules in the running IEx session without a full Mix build
+- **IMPORTANT:** Always use `timeout: 10000` (10 seconds) when calling `mcp__tidewave__project_eval` with `recompile()` to prevent getting stuck. Example: `mcp__tidewave__project_eval(code: "recompile()", timeout: 10000)`
 ### Phoenix v1.8 guidelines
 
 - **Always** begin your LiveView templates with `<Layouts.app flash={@flash} ...>` which wraps all inner content

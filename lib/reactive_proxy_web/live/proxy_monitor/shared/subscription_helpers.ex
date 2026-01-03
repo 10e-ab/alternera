@@ -47,10 +47,20 @@ defmodule ReactiveProxyWeb.ProxyMonitor.Shared.SubscriptionHelpers do
 
   # Private helper to map base type to stream function
   defp stream_for_base(:http_exchanges, tenant_id), do: StreamTypes.http_exchanges(tenant_id)
-  defp stream_for_base(:websocket_sessions, tenant_id), do: StreamTypes.websocket_sessions(tenant_id)
-  defp stream_for_base(:websocket_messages, tenant_id), do: StreamTypes.websocket_messages(tenant_id)
-  defp stream_for_base(:certificate_errors, tenant_id), do: StreamTypes.certificate_errors(tenant_id)
+
+  defp stream_for_base(:websocket_sessions, tenant_id),
+    do: StreamTypes.websocket_sessions(tenant_id)
+
+  defp stream_for_base(:websocket_messages, tenant_id),
+    do: StreamTypes.websocket_messages(tenant_id)
+
+  defp stream_for_base(:certificate_errors, tenant_id),
+    do: StreamTypes.certificate_errors(tenant_id)
+
   defp stream_for_base(:rule_executions, tenant_id), do: StreamTypes.rule_executions(tenant_id)
-  defp stream_for_base(:passthrough_stats, tenant_id), do: StreamTypes.passthrough_stats(tenant_id)
+
+  defp stream_for_base(:passthrough_stats, tenant_id),
+    do: StreamTypes.passthrough_stats(tenant_id)
+
   defp stream_for_base(:rate_limit_stats, tenant_id), do: StreamTypes.rate_limit_stats(tenant_id)
 end
