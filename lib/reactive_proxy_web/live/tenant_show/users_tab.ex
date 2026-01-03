@@ -79,9 +79,9 @@ defmodule ReactiveProxyWeb.TenantShow.UsersTab do
     email = form_params["email"]
     role = String.to_existing_atom(form_params["role"])
 
-    case find_or_create_user(email) do
+    case find_or_create_user(email, current_user) do
       {:ok, user} ->
-        if member_exists?(tenant.id, user.id) do
+        if member_exists?(tenant.id, user.id, current_user) do
           socket =
             socket
             |> assign(:add_member_error, "User is already a member of this organization")
@@ -100,7 +100,7 @@ defmodule ReactiveProxyWeb.TenantShow.UsersTab do
   end
 
   def handle_event("edit_member_role", %{"member-id" => member_id}, socket) do
-    case get_membership(member_id) do
+    case get_membership(member_id, socket.assigns.current_user) do
       {:ok, member} ->
         socket =
           socket
@@ -127,7 +127,7 @@ defmodule ReactiveProxyWeb.TenantShow.UsersTab do
   def handle_event("update_member_role", %{"member-id" => member_id, "role" => role}, socket) do
     current_user = socket.assigns.current_user
 
-    case get_membership(member_id) do
+    case get_membership(member_id, current_user) do
       {:ok, membership} ->
         case UserTenantMembership.update(membership, %{role: String.to_existing_atom(role)},
                actor: current_user
@@ -157,7 +157,7 @@ defmodule ReactiveProxyWeb.TenantShow.UsersTab do
   def handle_event("delete_member", %{"member-id" => member_id}, socket) do
     current_user = socket.assigns.current_user
 
-    case get_membership(member_id) do
+    case get_membership(member_id, current_user) do
       {:ok, membership} ->
         # Don't allow deleting yourself
         if membership.user_id == current_user.id do
@@ -185,10 +185,11 @@ defmodule ReactiveProxyWeb.TenantShow.UsersTab do
 
   def handle_event("resend_invitation", %{"user-id" => user_id}, socket) do
     tenant = socket.assigns.tenant
+    current_user = socket.assigns.current_user
 
-    case get_membership_by_user(tenant.id, user_id) do
+    case get_membership_by_user(tenant.id, user_id, current_user) do
       {:ok, membership} when not is_nil(membership.user) ->
-        resend_user_invitation(membership.user)
+        resend_user_invitation(membership.user, current_user)
         notify_parent({:info, "Invitation email has been resent to #{membership.user.email}"})
         {:noreply, socket}
 
@@ -201,7 +202,7 @@ defmodule ReactiveProxyWeb.TenantShow.UsersTab do
   def handle_event("toggle_member_status", %{"member-id" => member_id}, socket) do
     current_user = socket.assigns.current_user
 
-    case get_membership(member_id) do
+    case get_membership(member_id, current_user) do
       {:ok, membership} ->
         # Don't allow disabling yourself
         if membership.user_id == current_user.id do
@@ -240,6 +241,7 @@ defmodule ReactiveProxyWeb.TenantShow.UsersTab do
 
   defp load_members(socket) do
     tenant = socket.assigns.tenant
+    current_user = socket.assigns.current_user
 
     # Only select fields needed for the table display
     query =
@@ -251,7 +253,7 @@ defmodule ReactiveProxyWeb.TenantShow.UsersTab do
       )
 
     members =
-      case Ash.read(query, actor: ReactiveProxy.SystemActor.new()) do
+      case Ash.read(query, actor: current_user) do
         {:ok, results} ->
           # Ensure disabled field has a value
           Enum.map(results, fn member ->
@@ -267,33 +269,33 @@ defmodule ReactiveProxyWeb.TenantShow.UsersTab do
     |> assign(:members_empty?, members == [])
   end
 
-  defp get_membership(member_id) do
-    case Ash.get(UserTenantMembership, member_id, load: [:user], authorize?: false) do
+  defp get_membership(member_id, current_user) do
+    case Ash.get(UserTenantMembership, member_id, load: [:user], actor: current_user) do
       {:ok, membership} -> {:ok, Map.put_new(membership, :disabled, false)}
       error -> error
     end
   end
 
-  defp get_membership_by_user(tenant_id, user_id) do
+  defp get_membership_by_user(tenant_id, user_id, current_user) do
     query =
       UserTenantMembership
       |> Ash.Query.filter(tenant_id == ^tenant_id and user_id == ^user_id)
       |> Ash.Query.load([:user])
       |> Ash.Query.limit(1)
 
-    case Ash.read(query, authorize?: false) do
+    case Ash.read(query, actor: current_user) do
       {:ok, [membership | _]} -> {:ok, Map.put_new(membership, :disabled, false)}
       _ -> {:error, :not_found}
     end
   end
 
-  defp member_exists?(tenant_id, user_id) do
+  defp member_exists?(tenant_id, user_id, current_user) do
     query =
       UserTenantMembership
       |> Ash.Query.filter(tenant_id == ^tenant_id and user_id == ^user_id)
       |> Ash.Query.limit(1)
 
-    case Ash.read(query, authorize?: false) do
+    case Ash.read(query, actor: current_user) do
       {:ok, [_ | _]} -> true
       _ -> false
     end
@@ -322,14 +324,14 @@ defmodule ReactiveProxyWeb.TenantShow.UsersTab do
     end
   end
 
-  defp find_or_create_user(email) do
+  defp find_or_create_user(email, current_user) do
     # Try to find existing user by email using proper Ash query
     query =
       User
       |> Ash.Query.filter(email == ^email)
       |> Ash.Query.limit(1)
 
-    case Ash.read(query, authorize?: false) do
+    case Ash.read(query, actor: current_user) do
       {:ok, []} ->
         # User doesn't exist, create an invitation
         # Generate a random temporary password for the user
@@ -340,11 +342,11 @@ defmodule ReactiveProxyWeb.TenantShow.UsersTab do
                password: temp_password,
                password_confirmation: temp_password
              })
-             |> Ash.create(authorize?: false) do
+             |> Ash.create(actor: current_user) do
           {:ok, user} ->
             # Send password setup email instead of relying on confirmation email
             # This lets the user set their own password and auto-confirms their email
-            send_invite_email(user)
+            send_invite_email(user, current_user)
             {:ok, user}
 
           {:error, %Ash.Changeset{} = changeset} ->
@@ -366,22 +368,22 @@ defmodule ReactiveProxyWeb.TenantShow.UsersTab do
     end
   end
 
-  defp resend_user_invitation(user) do
+  defp resend_user_invitation(user, current_user) do
     # Use password reset flow for resending invites
     # This lets the user set their password and auto-confirms their email
-    send_invite_email(user)
+    send_invite_email(user, current_user)
   end
 
   # Send an invite email using password reset token
   # This allows the user to set their own password and auto-confirms their email
-  defp send_invite_email(user) do
+  defp send_invite_email(user, current_user) do
     # Use the request_password_reset_token action to generate and send the email
     # This action looks up user by email and sends the password reset email
     input =
       User
       |> Ash.ActionInput.for_action(:request_password_reset_token, %{email: user.email})
 
-    case Ash.run_action(input, authorize?: false) do
+    case Ash.run_action(input, actor: current_user) do
       :ok ->
         Logger.info("Sent invite/password setup email to #{user.email}")
         :ok

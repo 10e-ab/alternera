@@ -325,7 +325,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
       |> Ash.Query.for_read(:read)
       |> Ash.Query.sort(inserted_at: :desc)
 
-    case Ash.read(query, authorize?: false, tenant: tenant.id) do
+    case Ash.read(query, actor: ReactiveProxy.SystemActor.new(), tenant: tenant.id) do
       {:ok, certs} ->
         certs
 
@@ -341,7 +341,11 @@ defmodule ReactiveProxyWeb.TenantShowLive do
       |> Ash.Query.filter(tenant_id == ^tenant.id)
       |> Ash.Query.sort(inserted_at: :desc)
 
-    case Ash.read(query, domain: ReactiveProxy.SSL, authorize?: false, tenant: tenant.id) do
+    case Ash.read(query,
+           domain: ReactiveProxy.SSL,
+           actor: ReactiveProxy.SystemActor.new(),
+           tenant: tenant.id
+         ) do
       {:ok, certs} ->
         certs
 
@@ -384,7 +388,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
       try do
         HttpExchange
         |> Ash.Query.new()
-        |> Ash.count!(authorize?: false, tenant: tenant.id)
+        |> Ash.count!(actor: ReactiveProxy.SystemActor.new(), tenant: tenant.id)
       rescue
         _ -> 0
       end
@@ -393,7 +397,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
       try do
         Test
         |> Ash.Query.new()
-        |> Ash.count!(authorize?: false, tenant: tenant.id)
+        |> Ash.count!(actor: ReactiveProxy.SystemActor.new(), tenant: tenant.id)
       rescue
         _ -> 0
       end
@@ -603,10 +607,10 @@ defmodule ReactiveProxyWeb.TenantShowLive do
         |> Ash.Query.filter(tenant_id == ^tenant.id)
         |> Ash.Query.limit(1)
 
-      case Ash.read(query, authorize?: false) do
+      case Ash.read(query, actor: socket.assigns.current_user) do
         {:ok, []} ->
           # No users, safe to delete
-          case Ash.destroy(tenant, authorize?: false) do
+          case Ash.destroy(tenant, actor: socket.assigns.current_user) do
             :ok ->
               socket =
                 socket
@@ -651,7 +655,10 @@ defmodule ReactiveProxyWeb.TenantShowLive do
   # Private helper functions
 
   defp toggle_tenant_status(socket, tenant) do
-    case Ash.update(tenant, %{disabled: !tenant.disabled}, action: :update, authorize?: false) do
+    case Ash.update(tenant, %{disabled: !tenant.disabled},
+           action: :update,
+           actor: socket.assigns.current_user
+         ) do
       {:ok, updated_tenant} -> handle_tenant_toggle_success(socket, tenant, updated_tenant)
       {:error, error} -> handle_tenant_toggle_error(socket, error)
     end
@@ -696,7 +703,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
       )
       |> Ash.Query.limit(1)
 
-    case Ash.read(query, authorize?: false) do
+    case Ash.read(query, actor: ReactiveProxy.SystemActor.new()) do
       {:ok, [_membership]} -> true
       _ -> false
     end
@@ -712,7 +719,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
         |> Ash.Query.filter(tenant_id == ^tenant_id)
 
       case Ash.bulk_update(api_key_query, :update, %{disabled: true},
-             authorize?: false,
+             actor: ReactiveProxy.SystemActor.new(),
              return_errors?: true
            ) do
         %Ash.BulkResult{status: :success, records: records} ->
@@ -733,7 +740,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
         |> Ash.Query.filter(tenant_id == ^tenant_id)
 
       case Ash.bulk_update(proxy_user_query, :update, %{active: false},
-             authorize?: false,
+             actor: ReactiveProxy.SystemActor.new(),
              return_errors?: true
            ) do
         %Ash.BulkResult{status: :success, records: records} ->
@@ -911,9 +918,9 @@ defmodule ReactiveProxyWeb.TenantShowLive do
 
     total_count =
       if is_websocket_message do
-        Ash.count!(total_query, authorize?: false)
+        Ash.count!(total_query, actor: ReactiveProxy.SystemActor.new())
       else
-        Ash.count!(total_query, authorize?: false, tenant: tenant.id)
+        Ash.count!(total_query, actor: ReactiveProxy.SystemActor.new(), tenant: tenant.id)
       end
 
     # Count old records if retention policy is set
@@ -937,9 +944,9 @@ defmodule ReactiveProxyWeb.TenantShowLive do
           end
 
         if is_websocket_message do
-          Ash.count!(old_query, authorize?: false)
+          Ash.count!(old_query, actor: ReactiveProxy.SystemActor.new())
         else
-          Ash.count!(old_query, authorize?: false, tenant: tenant.id)
+          Ash.count!(old_query, actor: ReactiveProxy.SystemActor.new(), tenant: tenant.id)
         end
       end
 
@@ -969,7 +976,10 @@ defmodule ReactiveProxyWeb.TenantShowLive do
 
   # Environment and Variable loading helpers (used by async fetch)
   defp load_environments(tenant_id) do
-    case Environment.by_tenant(tenant_id, tenant: tenant_id, authorize?: false) do
+    case Environment.by_tenant(tenant_id,
+           tenant: tenant_id,
+           actor: ReactiveProxy.SystemActor.new()
+         ) do
       {:ok, environments} ->
         environments
 
@@ -980,7 +990,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
   end
 
   defp load_global_variables(tenant_id) do
-    case Variable.by_tenant(tenant_id, tenant: tenant_id, authorize?: false) do
+    case Variable.by_tenant(tenant_id, tenant: tenant_id, actor: ReactiveProxy.SystemActor.new()) do
       {:ok, variables} ->
         Enum.filter(variables, & &1.is_global)
 
@@ -994,7 +1004,10 @@ defmodule ReactiveProxyWeb.TenantShowLive do
   end
 
   defp load_env_variables(tenant_id, environment_id) do
-    case Variable.list_by_environment(environment_id, tenant: tenant_id, authorize?: false) do
+    case Variable.list_by_environment(environment_id,
+           tenant: tenant_id,
+           actor: ReactiveProxy.SystemActor.new()
+         ) do
       {:ok, variables} ->
         variables
 

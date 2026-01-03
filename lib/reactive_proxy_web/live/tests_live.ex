@@ -532,7 +532,7 @@ defmodule ReactiveProxyWeb.TestsLive do
     # Load the exchange to get the new status code (if status code changed)
     candidate =
       if candidate.status_code_changed do
-        case Ash.get(HttpExchange, candidate.exchange_id, tenant: tenant_id, authorize?: false) do
+        case Ash.get(HttpExchange, candidate.exchange_id, tenant: tenant_id, actor: current_user) do
           {:ok, exchange} ->
             # Add computed status code values to candidate map
             candidate
@@ -2309,7 +2309,6 @@ defmodule ReactiveProxyWeb.TestsLive do
         TestExecution
         |> Ash.Query.for_read(:read, %{},
           actor: current_user,
-          authorize?: false,
           tenant: tenant_id
         )
         |> Ash.Query.filter(test_id == ^test_id)

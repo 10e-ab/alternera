@@ -134,7 +134,7 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
   def handle_event("toggle_proxy_user", %{"id" => proxy_user_id}, socket) do
     current_user = socket.assigns.current_user
 
-    case get_proxy_user(proxy_user_id, socket.assigns.tenant.id) do
+    case get_proxy_user(proxy_user_id, socket.assigns.tenant.id, socket.assigns.current_user) do
       {:ok, proxy_user} ->
         new_status = !proxy_user.active
 
@@ -162,7 +162,7 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
   def handle_event("delete_proxy_user", %{"id" => proxy_user_id}, socket) do
     current_user = socket.assigns.current_user
 
-    case get_proxy_user(proxy_user_id, socket.assigns.tenant.id) do
+    case get_proxy_user(proxy_user_id, socket.assigns.tenant.id, socket.assigns.current_user) do
       {:ok, proxy_user} ->
         case ProxyUser.destroy(proxy_user, actor: current_user, tenant: socket.assigns.tenant.id) do
           :ok ->
@@ -199,7 +199,7 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
   def handle_event("regenerate_proxy_password", %{"id" => proxy_user_id}, socket) do
     current_user = socket.assigns.current_user
 
-    case get_proxy_user(proxy_user_id, socket.assigns.tenant.id) do
+    case get_proxy_user(proxy_user_id, socket.assigns.tenant.id, socket.assigns.current_user) do
       {:ok, proxy_user} when proxy_user.auth_mode != :ip ->
         case ProxyUser.regenerate(proxy_user, actor: current_user) do
           {:ok, updated_proxy_user} ->
@@ -231,9 +231,14 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
   end
 
   def handle_event("manage_ip_addresses", %{"id" => proxy_user_id}, socket) do
-    case get_proxy_user(proxy_user_id, socket.assigns.tenant.id) do
+    case get_proxy_user(proxy_user_id, socket.assigns.tenant.id, socket.assigns.current_user) do
       {:ok, proxy_user} ->
-        ip_addresses = load_proxy_user_ip_addresses(proxy_user.id, socket.assigns.tenant.id)
+        ip_addresses =
+          load_proxy_user_ip_addresses(
+            proxy_user.id,
+            socket.assigns.tenant.id,
+            socket.assigns.current_user
+          )
 
         {:noreply,
          socket
@@ -274,12 +279,16 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
                description: if(String.trim(description) == "", do: nil, else: description),
                active: true
              },
-             authorize?: false,
+             actor: socket.assigns.current_user,
              tenant: socket.assigns.tenant.id
            ) do
         {:ok, _ip_address} ->
           ip_addresses =
-            load_proxy_user_ip_addresses(proxy_user_id, socket.assigns.tenant.id)
+            load_proxy_user_ip_addresses(
+              proxy_user_id,
+              socket.assigns.tenant.id,
+              socket.assigns.current_user
+            )
 
           socket = load_proxy_users(socket)
 
@@ -317,12 +326,17 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
   end
 
   def handle_event("toggle_ip_address", %{"id" => ip_id}, socket) do
-    case find_and_toggle_ip_address(ip_id, socket.assigns.managing_ip_addresses) do
+    case find_and_toggle_ip_address(
+           ip_id,
+           socket.assigns.managing_ip_addresses,
+           socket.assigns.current_user
+         ) do
       {:ok, _} ->
         ip_addresses =
           load_proxy_user_ip_addresses(
             socket.assigns.managing_ip_user.id,
-            socket.assigns.tenant.id
+            socket.assigns.tenant.id,
+            socket.assigns.current_user
           )
 
         socket = load_proxy_users(socket)
@@ -341,12 +355,17 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
   end
 
   def handle_event("delete_ip_address", %{"id" => ip_id}, socket) do
-    case find_and_delete_ip_address(ip_id, socket.assigns.managing_ip_addresses) do
+    case find_and_delete_ip_address(
+           ip_id,
+           socket.assigns.managing_ip_addresses,
+           socket.assigns.current_user
+         ) do
       {:ok, _} ->
         ip_addresses =
           load_proxy_user_ip_addresses(
             socket.assigns.managing_ip_user.id,
-            socket.assigns.tenant.id
+            socket.assigns.tenant.id,
+            socket.assigns.current_user
           )
 
         socket = load_proxy_users(socket)
@@ -372,6 +391,7 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
 
   defp load_proxy_users(socket) do
     tenant = socket.assigns.tenant
+    current_user = socket.assigns.current_user
 
     # Only select fields needed for the table display
     query =
@@ -385,7 +405,7 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
       ])
 
     proxy_users =
-      case Ash.read(query, actor: ReactiveProxy.SystemActor.new(), tenant: tenant.id) do
+      case Ash.read(query, actor: current_user, tenant: tenant.id) do
         {:ok, results} -> results
         _ -> []
       end
@@ -395,34 +415,34 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
     |> assign(:proxy_users_empty?, proxy_users == [])
   end
 
-  defp get_proxy_user(proxy_user_id, tenant_id) do
+  defp get_proxy_user(proxy_user_id, tenant_id, current_user) do
     # Only select fields needed for toggle, delete, regenerate, and manage_ip operations
     query =
       ProxyUser
       |> Ash.Query.filter(id == ^proxy_user_id)
       |> Ash.Query.select([:id, :display_name, :username, :active, :auth_mode])
 
-    case Ash.read_one(query, authorize?: false, tenant: tenant_id) do
+    case Ash.read_one(query, actor: current_user, tenant: tenant_id) do
       {:ok, nil} -> {:error, :not_found}
       {:ok, proxy_user} -> {:ok, proxy_user}
       error -> error
     end
   end
 
-  defp load_proxy_user_ip_addresses(proxy_user_id, tenant_id) do
+  defp load_proxy_user_ip_addresses(proxy_user_id, tenant_id, current_user) do
     query =
       ProxyIpAddress
       |> Ash.Query.filter(proxy_user_id == ^proxy_user_id)
       |> Ash.Query.select([:id, :ip_address, :description, :active, :tenant_id])
       |> Ash.Query.load([:total_requests, :last_used_at])
 
-    case Ash.read(query, authorize?: false, tenant: tenant_id) do
+    case Ash.read(query, actor: current_user, tenant: tenant_id) do
       {:ok, addresses} -> addresses
       _ -> []
     end
   end
 
-  defp find_and_toggle_ip_address(ip_id, ip_addresses) do
+  defp find_and_toggle_ip_address(ip_id, ip_addresses, current_user) do
     case Enum.find(ip_addresses, &(&1.id == ip_id)) do
       nil ->
         {:error, :not_found}
@@ -431,13 +451,13 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
         ProxyIpAddress.update(
           ip_address,
           %{active: !ip_address.active},
-          authorize?: false,
+          actor: current_user,
           tenant: ip_address.tenant_id
         )
     end
   end
 
-  defp find_and_delete_ip_address(ip_id, ip_addresses) do
+  defp find_and_delete_ip_address(ip_id, ip_addresses, current_user) do
     case Enum.find(ip_addresses, &(&1.id == ip_id)) do
       nil ->
         {:error, :not_found}
@@ -445,7 +465,7 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
       ip_address ->
         case ProxyIpAddress.destroy(
                ip_address,
-               authorize?: false,
+               actor: current_user,
                tenant: ip_address.tenant_id
              ) do
           :ok -> {:ok, ip_address}

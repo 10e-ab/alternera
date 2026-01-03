@@ -133,6 +133,7 @@ defmodule ReactiveProxyWeb.TenantShow.ApiTab do
 
   defp load_api_keys(socket) do
     tenant = socket.assigns.tenant
+    current_user = socket.assigns.current_user
 
     query =
       ApiKey
@@ -141,7 +142,7 @@ defmodule ReactiveProxyWeb.TenantShow.ApiTab do
       |> Ash.Query.sort(inserted_at: :desc)
 
     api_keys =
-      case Ash.read(query, actor: ReactiveProxy.SystemActor.new(), tenant: tenant.id) do
+      case Ash.read(query, actor: current_user, tenant: tenant.id) do
         {:ok, results} ->
           results
 

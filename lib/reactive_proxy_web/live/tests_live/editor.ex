@@ -291,7 +291,6 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   defp fetch_exchange_data(exchange_id, test, tenant_id, current_user) do
     case Ash.get(HttpExchange, exchange_id,
            actor: current_user,
-           authorize?: false,
            tenant: tenant_id
          ) do
       {:ok, exchange} ->
@@ -693,7 +692,10 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   end
 
   defp load_available_environments(tenant_id) do
-    case Environment.by_tenant(tenant_id, tenant: tenant_id, authorize?: false) do
+    case Environment.by_tenant(tenant_id,
+           tenant: tenant_id,
+           actor: ReactiveProxy.SystemActor.new()
+         ) do
       {:ok, environments} ->
         Enum.map(environments, fn env ->
           %{id: env.id, name: env.name}
@@ -711,7 +713,10 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   defp load_env_variables(_tenant_id, nil), do: []
 
   defp load_env_variables(tenant_id, environment_id) do
-    case Variable.list_by_environment(environment_id, tenant: tenant_id, authorize?: false) do
+    case Variable.list_by_environment(environment_id,
+           tenant: tenant_id,
+           actor: ReactiveProxy.SystemActor.new()
+         ) do
       {:ok, variables} ->
         variables
 
@@ -725,7 +730,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   end
 
   defp load_global_variables(tenant_id) do
-    case Variable.by_tenant(tenant_id, tenant: tenant_id, authorize?: false) do
+    case Variable.by_tenant(tenant_id, tenant: tenant_id, actor: ReactiveProxy.SystemActor.new()) do
       {:ok, variables} ->
         Enum.filter(variables, & &1.is_global)
 
@@ -1479,7 +1484,6 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
                  ReactiveProxy.Proxy.HttpExchange,
                  valid_uuid,
                  actor: socket.assigns.current_user,
-                 authorize?: false,
                  tenant: socket.assigns.tenant_id
                ) do
             {:ok, _exchange} ->
@@ -1542,7 +1546,6 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
              ReactiveProxy.Proxy.HttpExchange,
              exchange_id,
              actor: socket.assigns.current_user,
-             authorize?: false,
              tenant: socket.assigns.tenant_id
            ) do
         {:ok, exchange} ->
@@ -2744,7 +2747,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
         # current values, not the database values. Since our params equal the modified struct's
         # values, Ash doesn't see any changes to apply.
         # By reloading from DB, Ash will correctly detect that the params differ from DB values.
-        case Ash.get(Testing.Test, test.id, tenant: tenant_id, authorize?: false) do
+        case Ash.get(Testing.Test, test.id, tenant: tenant_id, actor: current_user) do
           {:ok, fresh_test} ->
             Logger.info("[TestEditor.save] Reloaded fresh test from DB")
 

@@ -161,7 +161,7 @@ defmodule ReactiveProxyWeb.CertificatesLive do
     cert = Enum.find(socket.assigns.certificates, &(&1.id == id))
 
     if cert do
-      case TenantCertificate.deactivate(cert, authorize?: false) do
+      case TenantCertificate.deactivate(cert, actor: socket.assigns.current_user) do
         {:ok, _} ->
           # Clean up certificate files and cache for this tenant
           CertificateManager.deactivate_tenant_certificate(socket.assigns.current_tenant.id)
@@ -191,7 +191,7 @@ defmodule ReactiveProxyWeb.CertificatesLive do
     cert = Enum.find(socket.assigns.certificates, &(&1.id == id))
 
     if cert do
-      case TenantCertificate.destroy(cert, authorize?: false) do
+      case TenantCertificate.destroy(cert, actor: socket.assigns.current_user) do
         {:ok, _} ->
           # Clean up certificate files from disk
           CertificateManager.delete_tenant_certificate(
@@ -251,10 +251,11 @@ defmodule ReactiveProxyWeb.CertificatesLive do
 
   defp activate_certificate(socket, cert, all_certs) do
     tenant_id = socket.assigns.current_tenant.id
+    current_user = socket.assigns.current_user
     active_certs = Enum.filter(all_certs, &(&1.active && &1.id != cert.id))
 
-    with :ok <- deactivate_existing_certificates(active_certs),
-         {:ok, updated_cert} <- activate_certificate_in_db(cert),
+    with :ok <- deactivate_existing_certificates(active_certs, current_user),
+         {:ok, updated_cert} <- activate_certificate_in_db(cert, current_user),
          :ok <- activate_certificate_on_disk(tenant_id, cert, updated_cert) do
       updated_certificates = update_certificates_activation(all_certs, cert.id)
 
@@ -272,20 +273,20 @@ defmodule ReactiveProxyWeb.CertificatesLive do
         {:noreply, put_flash(socket, :error, "Failed to activate certificate: #{message}")}
 
       {:error, :disk_activation_failed, reason, updated_cert} ->
-        TenantCertificate.deactivate(updated_cert, authorize?: false)
+        TenantCertificate.deactivate(updated_cert, actor: current_user)
 
         {:noreply,
          put_flash(socket, :error, "Failed to activate certificate on disk: #{inspect(reason)}")}
     end
   end
 
-  defp deactivate_existing_certificates(active_certs) do
+  defp deactivate_existing_certificates(active_certs, current_user) do
     Logger.info("Found #{length(active_certs)} active certificates to deactivate")
 
     results =
       Enum.map(active_certs, fn active_cert ->
         Logger.info("Deactivating certificate: #{active_cert.id}")
-        result = TenantCertificate.deactivate(active_cert, authorize?: false)
+        result = TenantCertificate.deactivate(active_cert, actor: current_user)
         Logger.info("Deactivation result for #{active_cert.id}: #{inspect(result)}")
         result
       end)
@@ -298,10 +299,10 @@ defmodule ReactiveProxyWeb.CertificatesLive do
     end
   end
 
-  defp activate_certificate_in_db(cert) do
+  defp activate_certificate_in_db(cert, current_user) do
     Logger.info("Activating certificate #{cert.id} in database")
 
-    case TenantCertificate.activate(cert, authorize?: false) do
+    case TenantCertificate.activate(cert, actor: current_user) do
       {:ok, updated_cert} ->
         Logger.info("Certificate #{cert.id} activated in database")
         {:ok, updated_cert}
@@ -350,7 +351,9 @@ defmodule ReactiveProxyWeb.CertificatesLive do
     tenant_id = user.current_tenant_id || get_first_tenant_id(user)
 
     if tenant_id do
-      case Ash.get(ReactiveProxy.Accounts.Tenant, tenant_id, authorize?: false) do
+      case Ash.get(ReactiveProxy.Accounts.Tenant, tenant_id,
+             actor: ReactiveProxy.SystemActor.new()
+           ) do
         {:ok, tenant} -> tenant
         _ -> nil
       end
@@ -364,7 +367,7 @@ defmodule ReactiveProxyWeb.CertificatesLive do
          |> Ash.Query.filter(user_id == ^user.id)
          |> Ash.Query.select([:tenant_id])
          |> Ash.Query.limit(1)
-         |> Ash.read(authorize?: false) do
+         |> Ash.read(actor: ReactiveProxy.SystemActor.new()) do
       {:ok, [membership | _]} -> membership.tenant_id
       _ -> nil
     end
@@ -376,7 +379,7 @@ defmodule ReactiveProxyWeb.CertificatesLive do
     case Ash.Query.for_read(ReactiveProxy.Accounts.UserTenantMembership, :read)
          |> Ash.Query.filter(user_id == ^user.id and tenant_id == ^tenant.id)
          |> Ash.Query.select([:id, :role])
-         |> Ash.read(authorize?: false) do
+         |> Ash.read(actor: ReactiveProxy.SystemActor.new()) do
       {:ok, [membership | _]} -> membership
       _ -> nil
     end
@@ -412,7 +415,7 @@ defmodule ReactiveProxyWeb.CertificatesLive do
       ])
       |> Ash.Query.sort(inserted_at: :desc)
 
-    case Ash.read(query, authorize?: false) do
+    case Ash.read(query, actor: ReactiveProxy.SystemActor.new()) do
       {:ok, certs} -> certs
       _ -> []
     end
@@ -472,7 +475,7 @@ defmodule ReactiveProxyWeb.CertificatesLive do
             fingerprint: metadata.fingerprint,
             serial_number: metadata.serial_number
           },
-          authorize?: false
+          actor: ReactiveProxy.SystemActor.new()
         )
 
       error ->
@@ -506,7 +509,7 @@ defmodule ReactiveProxyWeb.CertificatesLive do
             fingerprint: metadata.fingerprint,
             serial_number: metadata.serial_number
           },
-          authorize?: false
+          actor: ReactiveProxy.SystemActor.new()
         )
 
       error ->
@@ -535,7 +538,7 @@ defmodule ReactiveProxyWeb.CertificatesLive do
       |> Ash.Query.select([:role])
       |> Ash.Query.load(tenant: Ash.Query.select(Tenant, [:id, :name]))
 
-    case Ash.read(query, authorize?: false) do
+    case Ash.read(query, actor: ReactiveProxy.SystemActor.new()) do
       {:ok, memberships} ->
         Enum.map(memberships, fn m ->
           %{

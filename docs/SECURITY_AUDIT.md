@@ -22,7 +22,7 @@
 | Code Injection | **FIXED** | Added `sanitize_for_comment()` to escape test name/id in `tests_compiler.ex` |
 | ReDoS Risk | **MITIGATED** | Erlang VM has built-in `match_limit` protection; added explicit detection in `regex_cache.ex` |
 | Atom Table Exhaustion | **FALSE POSITIVE** | Tenant creation is admin-only; atoms bounded by tenant count |
-| authorize?: false overuse | **FIXED** | Implemented `ReactiveProxy.SystemActor` pattern. Replaced all `actor: :system, authorize?: false` with proper actor throughout codebase |
+| authorize?: false overuse | **IN PROGRESS** | Phase 1-2 complete (SystemActor pattern, redundant removals). Phase 3 pending (~100 LiveView locations need `actor: current_user`) |
 
 ---
 
@@ -57,7 +57,7 @@
 
 | Issue | Location | Description | Status |
 |-------|----------|-------------|--------|
-| **authorize?: false overuse** | `api_tab.ex`, `security_tab.ex` | Bypasses Ash policy enforcement | **FIXED** |
+| **authorize?: false overuse** | ~100 LiveView locations | Bypasses Ash policy enforcement | **IN PROGRESS** |
 | **Missing Error Logging** | 30+ file operations | Silent failures in `File.rm()` calls | OPEN |
 | **ETS Race Conditions** | `protocol_upgrader.ex:244-265` | Check-then-create pattern for ETS tables | OPEN |
 | **Hardcoded Dev Secrets** | `dev.exs`, `test.exs`, `.env.example` | Secrets in version control | OPEN |
@@ -121,12 +121,26 @@
 - **Issue:** Certificate routes outside authenticated session block
 - **Risk:** Users could download other tenants' certificates
 
-**authorize?: false Usage** - FIXED
-- **Files:** `api_tab.ex:123,137`, `security_tab.ex:47,50`
+**authorize?: false Usage** - IN PROGRESS
+- **Scope:** ~110 occurrences across LiveView modules
 - **Issue:** Disables Ash policy enforcement, bypassing authorization checks
-- **Fix Applied:** Replaced `authorize?: false` with `actor: current_user` to enforce existing policies:
-  - `ApiKey` policy allows users to manage keys in their current tenant
-  - `User` policy allows users to read themselves and change their own password
+- **Remediation Phases:**
+
+  **Phase 1: SystemActor Pattern (COMPLETE)**
+  - Created `ReactiveProxy.SystemActor` struct for internal operations
+  - Added `bypass actor_attribute_equals(:system, true)` to resources
+  - Replaced all `actor: :system, authorize?: false` with `actor: SystemActor.new()`
+  - Files: `test_executor.ex`, `tests_runtime.ex`, `test_matcher.ex`, `mcp/*_tools.ex`, etc.
+
+  **Phase 2: Remove Redundant Patterns (COMPLETE)**
+  - Removed `authorize?: false` where `actor: current_user` already passed
+  - Files: `routing_rules_live/index.ex`, `scenarios_tab.ex`, `tests_list_tab.ex`, `web_socket_messages_tab.ex`
+  - 11 locations fixed
+
+  **Phase 3: Add actor: current_user (PENDING)**
+  - ~100 remaining locations need `actor: current_user` added
+  - Key files: `certificates_live.ex`, `variables_tab.ex`, `users_tab.ex`, `editor.ex`, etc.
+  - These are authenticated LiveViews where user context is available
 
 ### 4. Sensitive Data Exposure
 
@@ -274,7 +288,10 @@
 ### Medium-term
 
 1. ~~Add regex complexity validation to `regex_cache.ex`~~ - MITIGATED (Erlang has built-in protection)
-2. ~~Replace `authorize?: false` with explicit `actor:` context~~ - FIXED: Implemented `ReactiveProxy.SystemActor` pattern across entire codebase. See `docs/AUTHORIZATION_PATTERN.md`
+2. **Replace `authorize?: false` with explicit `actor:` context** - IN PROGRESS
+   - Phase 1-2 complete (SystemActor pattern, redundant removals)
+   - Phase 3 pending: ~100 LiveView locations need `actor: current_user`
+   - See `docs/AUTHORIZATION_PATTERN.md` for guidelines
 3. Add error logging to all file operations
 4. Implement proper ETS table initialization patterns
 5. Add TTL-based eviction to GenServer state maps

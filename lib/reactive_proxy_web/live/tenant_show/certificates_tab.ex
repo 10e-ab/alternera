@@ -71,9 +71,10 @@ defmodule ReactiveProxyWeb.TenantShow.CertificatesTab do
 
   def handle_event("generate_certificate", %{"certificate" => params}, socket) do
     tenant = socket.assigns.tenant
+    current_user = socket.assigns.current_user
     Logger.info("Generating certificate with params: #{inspect(params)}")
 
-    case generate_and_save_certificate(params, tenant.id) do
+    case generate_and_save_certificate(params, tenant.id, current_user) do
       {:ok, cert} ->
         Logger.info("Certificate generated successfully: #{inspect(cert.id)}")
 
@@ -94,8 +95,9 @@ defmodule ReactiveProxyWeb.TenantShow.CertificatesTab do
 
   def handle_event("upload_certificate", %{"certificate" => params}, socket) do
     tenant = socket.assigns.tenant
+    current_user = socket.assigns.current_user
 
-    case upload_and_save_certificate(params, tenant.id) do
+    case upload_and_save_certificate(params, tenant.id, current_user) do
       {:ok, _cert} ->
         socket =
           socket
@@ -117,15 +119,17 @@ defmodule ReactiveProxyWeb.TenantShow.CertificatesTab do
     tenant_id = socket.assigns.tenant.id
 
     if cert do
+      current_user = socket.assigns.current_user
+
       # Deactivate any currently active certificates
       Enum.each(socket.assigns.certificates, fn c ->
         if c.active && c.id != cert.id do
-          TenantCertificate.deactivate(c, authorize?: false)
+          TenantCertificate.deactivate(c, actor: current_user)
         end
       end)
 
       # Activate the selected certificate
-      case TenantCertificate.activate(cert, authorize?: false) do
+      case TenantCertificate.activate(cert, actor: socket.assigns.current_user) do
         {:ok, _} ->
           # Update filesystem and clear cache
           CertificateManager.activate_tenant_certificate(tenant_id, cert.id)
@@ -148,7 +152,7 @@ defmodule ReactiveProxyWeb.TenantShow.CertificatesTab do
     cert = Enum.find(socket.assigns.certificates, &(&1.id == id))
 
     if cert do
-      case TenantCertificate.deactivate(cert, authorize?: false) do
+      case TenantCertificate.deactivate(cert, actor: socket.assigns.current_user) do
         {:ok, _} ->
           # Clean up certificate files and cache
           CertificateManager.deactivate_tenant_certificate(socket.assigns.tenant.id)
@@ -171,7 +175,7 @@ defmodule ReactiveProxyWeb.TenantShow.CertificatesTab do
     cert = Enum.find(socket.assigns.certificates, &(&1.id == id))
 
     if cert do
-      case TenantCertificate.destroy(cert, authorize?: false) do
+      case TenantCertificate.destroy(cert, actor: socket.assigns.current_user) do
         {:ok, _} ->
           # Clean up certificate files from disk
           CertificateManager.delete_tenant_certificate(
@@ -223,6 +227,7 @@ defmodule ReactiveProxyWeb.TenantShow.CertificatesTab do
 
   defp load_certificates(socket) do
     tenant = socket.assigns.tenant
+    current_user = socket.assigns.current_user
 
     query =
       TenantCertificate
@@ -230,7 +235,7 @@ defmodule ReactiveProxyWeb.TenantShow.CertificatesTab do
       |> Ash.Query.sort(inserted_at: :desc)
 
     certificates =
-      case Ash.read(query, authorize?: false, tenant: tenant.id) do
+      case Ash.read(query, actor: current_user, tenant: tenant.id) do
         {:ok, certs} -> certs
         _ -> []
       end
@@ -240,7 +245,7 @@ defmodule ReactiveProxyWeb.TenantShow.CertificatesTab do
     |> assign(:has_certificates, certificates != [])
   end
 
-  defp generate_and_save_certificate(params, tenant_id) do
+  defp generate_and_save_certificate(params, tenant_id, current_user) do
     # Generate the certificate
     gen_params = %{
       organization: params["organization"],
@@ -275,7 +280,7 @@ defmodule ReactiveProxyWeb.TenantShow.CertificatesTab do
             valid_until: metadata.valid_until,
             active: false
           },
-          authorize?: false,
+          actor: current_user,
           tenant: tenant_id
         )
 
@@ -285,7 +290,7 @@ defmodule ReactiveProxyWeb.TenantShow.CertificatesTab do
     end
   end
 
-  defp upload_and_save_certificate(params, tenant_id) do
+  defp upload_and_save_certificate(params, tenant_id, current_user) do
     cert_pem = params["cert_pem"]
     key_pem = params["key_pem"]
 
@@ -323,7 +328,7 @@ defmodule ReactiveProxyWeb.TenantShow.CertificatesTab do
           valid_until: metadata.valid_until,
           active: false
         },
-        authorize?: false,
+        actor: current_user,
         tenant: tenant_id
       )
     end

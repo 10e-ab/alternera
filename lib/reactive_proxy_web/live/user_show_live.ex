@@ -129,6 +129,7 @@ defmodule ReactiveProxyWeb.UserShowLive do
   @impl true
   def handle_event("resend_confirmation", _params, socket) do
     user = socket.assigns.user
+    current_user = socket.assigns.current_user
 
     if user.confirmed_at do
       {:noreply,
@@ -137,7 +138,7 @@ defmodule ReactiveProxyWeb.UserShowLive do
          message: "User email is already confirmed"
        })}
     else
-      case send_confirmation_email(user) do
+      case send_confirmation_email(user, current_user) do
         {:ok, _} ->
           {:noreply,
            push_event(socket, "notification", %{
@@ -352,15 +353,12 @@ defmodule ReactiveProxyWeb.UserShowLive do
 
   defp build_section_update_params(_section, _params), do: {:update, %{}}
 
-  defp send_confirmation_email(user) do
+  defp send_confirmation_email(user, current_user) do
     # Get the confirmation strategy
     {:ok, strategy} = AuthInfo.strategy(User, :confirm_new_user)
 
     # Create a changeset for the user (needed for token generation)
-    # Note: Using authorize?: false here is safe because this is only for generating
-    # a confirmation token, not actually modifying the user. The parent action
-    # (resend_confirmation) is already authorized via the super_admin bypass.
-    changeset = Ash.Changeset.for_update(user, :update, %{}, authorize?: false)
+    changeset = Ash.Changeset.for_update(user, :update, %{}, actor: current_user)
 
     # Generate a confirmation token
     case Confirmation.confirmation_token(strategy, changeset, user) do

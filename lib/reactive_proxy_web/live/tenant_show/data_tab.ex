@@ -197,10 +197,11 @@ defmodule ReactiveProxyWeb.TenantShow.DataTab do
 
   def handle_event("show_delete_exchanges_modal", _params, socket) do
     tenant = socket.assigns.tenant
+    current_user = socket.assigns.current_user
 
     query = HttpExchange |> Ash.Query.new()
 
-    case Ash.count(query, tenant: tenant.id, authorize?: false) do
+    case Ash.count(query, tenant: tenant.id, actor: current_user) do
       {:ok, count} ->
         {:noreply,
          socket
@@ -536,9 +537,9 @@ defmodule ReactiveProxyWeb.TenantShow.DataTab do
 
     total_count =
       if is_websocket_message do
-        Ash.count!(total_query, authorize?: false)
+        Ash.count!(total_query, actor: ReactiveProxy.SystemActor.new())
       else
-        Ash.count!(total_query, authorize?: false, tenant: tenant.id)
+        Ash.count!(total_query, actor: ReactiveProxy.SystemActor.new(), tenant: tenant.id)
       end
 
     old_count =
@@ -560,9 +561,9 @@ defmodule ReactiveProxyWeb.TenantShow.DataTab do
           end
 
         if is_websocket_message do
-          Ash.count!(old_query, authorize?: false)
+          Ash.count!(old_query, actor: ReactiveProxy.SystemActor.new())
         else
-          Ash.count!(old_query, authorize?: false, tenant: tenant.id)
+          Ash.count!(old_query, actor: ReactiveProxy.SystemActor.new(), tenant: tenant.id)
         end
       end
 

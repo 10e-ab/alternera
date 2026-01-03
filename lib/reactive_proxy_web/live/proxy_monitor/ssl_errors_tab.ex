@@ -285,7 +285,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
            {:ok, _} <- validate_certificate_pem(error_record),
            {:ok, cert_info} <- extract_certificate_info(error_record.server_certificate_pem),
            attrs = build_certificate_attrs(host, error_record, cert_info, tenant_id),
-           {:ok, _ca_cert} <- UpstreamCaCertificate.create(attrs, authorize?: false) do
+           {:ok, _ca_cert} <- UpstreamCaCertificate.create(attrs, actor: current_user) do
         delete_certificate_error(error_record, current_user, error_id)
         socket = reload_errors(socket, "imported successfully", host)
         {:noreply, socket}
@@ -325,7 +325,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
 
     with {:ok, _} <- validate_tenant_id(tenant_id),
          {:ok, cert_info} <- extract_certificate_from_host(host, port_int),
-         {:ok, _ca_cert} <- create_upstream_ca_certificate(cert_info, tenant_id, host, port) do
+         {:ok, _ca_cert} <-
+           create_upstream_ca_certificate(cert_info, tenant_id, host, port, current_user) do
       cleanup_certificate_error(error_id, tenant_id, current_user)
       socket = reload_errors(socket, "extracted and imported", host)
       {:noreply, socket}
@@ -690,7 +691,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
     end
   end
 
-  defp create_upstream_ca_certificate(cert_info, tenant_id, host, port) do
+  defp create_upstream_ca_certificate(cert_info, tenant_id, host, port, current_user) do
     attrs = %{
       tenant_id: tenant_id,
       name: "#{host} CA Certificate",
@@ -706,7 +707,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
       key_size: cert_info.key_size
     }
 
-    UpstreamCaCertificate.create(attrs, authorize?: false)
+    UpstreamCaCertificate.create(attrs, actor: current_user)
   end
 
   defp notify_parent(msg) do

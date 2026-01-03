@@ -490,10 +490,12 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
         |> Ash.Query.sort(connected_at: :desc)
         |> apply_session_filters(filters)
 
+      current_user = socket.assigns.current_user
+
       # Get total count for pagination
       total_count =
         base_query
-        |> Ash.count!(tenant: tenant_id, authorize?: false)
+        |> Ash.count!(tenant: tenant_id, actor: current_user)
 
       # Calculate offset for pagination
       offset = (page - 1) * per_page
@@ -504,7 +506,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
         |> Ash.Query.select(websocket_session_display_fields())
         |> Ash.Query.limit(per_page)
         |> Ash.Query.offset(offset)
-        |> Ash.read!(tenant: tenant_id, authorize?: false)
+        |> Ash.read!(tenant: tenant_id, actor: current_user)
 
       Logger.info(
         "[WebSocket Tab] Loading #{length(sessions)} sessions (page #{page}, #{per_page} per page, time_range: #{inspect(ws_time_range)}) for tenant #{tenant_id}"

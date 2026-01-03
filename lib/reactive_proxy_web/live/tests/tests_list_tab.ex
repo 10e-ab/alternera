@@ -526,7 +526,10 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
 
       candidate =
         if candidate.status_code_changed do
-          case Ash.get(HttpExchange, candidate.exchange_id, tenant: tenant_id, authorize?: false) do
+          case Ash.get(HttpExchange, candidate.exchange_id,
+                 tenant: tenant_id,
+                 actor: current_user
+               ) do
             {:ok, exchange} ->
               candidate
               |> Map.put(:status_code_old, test.status_code)
@@ -1402,7 +1405,6 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
         TestExecution
         |> Ash.Query.for_read(:read, %{},
           actor: current_user,
-          authorize?: false,
           tenant: tenant_id
         )
         |> Ash.Query.filter(test_id == ^test_id)

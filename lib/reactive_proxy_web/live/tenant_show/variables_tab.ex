@@ -64,7 +64,8 @@ defmodule ReactiveProxyWeb.TenantShow.VariablesTab do
 
   @impl true
   def handle_event("select_env_tab", %{"id" => env_id}, socket) do
-    env_variables = load_env_variables(socket.assigns.tenant.id, env_id)
+    current_user = socket.assigns.current_user
+    env_variables = load_env_variables(socket.assigns.tenant.id, env_id, current_user)
 
     socket =
       socket
@@ -90,7 +91,7 @@ defmodule ReactiveProxyWeb.TenantShow.VariablesTab do
   def handle_event("edit_environment", %{"id" => env_id}, socket) do
     tenant_id = socket.assigns.tenant.id
 
-    case Ash.get(Environment, env_id, tenant: tenant_id, authorize?: false) do
+    case Ash.get(Environment, env_id, tenant: tenant_id, actor: socket.assigns.current_user) do
       {:ok, env} ->
         socket =
           socket
@@ -134,16 +135,19 @@ defmodule ReactiveProxyWeb.TenantShow.VariablesTab do
 
   def handle_event("delete_environment", %{"id" => env_id}, socket) do
     tenant_id = socket.assigns.tenant.id
+    current_user = socket.assigns.current_user
 
-    case Ash.get(Environment, env_id, tenant: tenant_id, authorize?: false) do
+    case Ash.get(Environment, env_id, tenant: tenant_id, actor: current_user) do
       {:ok, env} ->
-        case Ash.destroy(env, tenant: tenant_id, authorize?: false) do
+        case Ash.destroy(env, tenant: tenant_id, actor: current_user) do
           :ok ->
-            environments = load_environments(tenant_id)
+            environments = load_environments(tenant_id, current_user)
             selected_env_id = if(environments != [], do: hd(environments).id, else: nil)
 
             env_variables =
-              if selected_env_id, do: load_env_variables(tenant_id, selected_env_id), else: []
+              if selected_env_id,
+                do: load_env_variables(tenant_id, selected_env_id, current_user),
+                else: []
 
             socket =
               socket
@@ -195,7 +199,7 @@ defmodule ReactiveProxyWeb.TenantShow.VariablesTab do
   def handle_event("edit_variable", %{"id" => var_id}, socket) do
     tenant_id = socket.assigns.tenant.id
 
-    case Ash.get(Variable, var_id, tenant: tenant_id, authorize?: false) do
+    case Ash.get(Variable, var_id, tenant: tenant_id, actor: socket.assigns.current_user) do
       {:ok, var} ->
         socket =
           socket
@@ -246,9 +250,9 @@ defmodule ReactiveProxyWeb.TenantShow.VariablesTab do
   def handle_event("delete_variable", %{"id" => var_id}, socket) do
     tenant_id = socket.assigns.tenant.id
 
-    case Ash.get(Variable, var_id, tenant: tenant_id, authorize?: false) do
+    case Ash.get(Variable, var_id, tenant: tenant_id, actor: socket.assigns.current_user) do
       {:ok, var} ->
-        case Ash.destroy(var, tenant: tenant_id, authorize?: false) do
+        case Ash.destroy(var, tenant: tenant_id, actor: socket.assigns.current_user) do
           :ok ->
             socket = reload_variables(socket)
             notify_parent({:success, "Variable deleted"})
@@ -284,7 +288,7 @@ defmodule ReactiveProxyWeb.TenantShow.VariablesTab do
     case Environment
          |> Ash.Changeset.for_create(:create, create_attrs,
            tenant: tenant_id,
-           authorize?: false
+           actor: socket.assigns.current_user
          )
          |> Ash.create() do
       {:ok, _env} ->
@@ -312,7 +316,7 @@ defmodule ReactiveProxyWeb.TenantShow.VariablesTab do
     case env
          |> Ash.Changeset.for_update(:update, update_attrs,
            tenant: tenant_id,
-           authorize?: false
+           actor: socket.assigns.current_user
          )
          |> Ash.update() do
       {:ok, _updated_env} ->
@@ -344,7 +348,7 @@ defmodule ReactiveProxyWeb.TenantShow.VariablesTab do
     case Variable
          |> Ash.Changeset.for_create(:create, create_attrs,
            tenant: tenant_id,
-           authorize?: false
+           actor: socket.assigns.current_user
          )
          |> Ash.create() do
       {:ok, _var} ->
@@ -387,7 +391,7 @@ defmodule ReactiveProxyWeb.TenantShow.VariablesTab do
     case var
          |> Ash.Changeset.for_update(:update, update_attrs,
            tenant: tenant_id,
-           authorize?: false
+           actor: socket.assigns.current_user
          )
          |> Ash.update() do
       {:ok, _updated_var} ->
@@ -407,11 +411,12 @@ defmodule ReactiveProxyWeb.TenantShow.VariablesTab do
 
   defp reload_variables(socket) do
     tenant_id = socket.assigns.tenant.id
-    global_variables = load_global_variables(tenant_id)
+    current_user = socket.assigns.current_user
+    global_variables = load_global_variables(tenant_id, current_user)
 
     env_variables =
       if socket.assigns.selected_env_id,
-        do: load_env_variables(tenant_id, socket.assigns.selected_env_id),
+        do: load_env_variables(tenant_id, socket.assigns.selected_env_id, current_user),
         else: []
 
     socket
@@ -423,8 +428,9 @@ defmodule ReactiveProxyWeb.TenantShow.VariablesTab do
 
   defp load_environments_and_variables(socket) do
     tenant_id = socket.assigns.tenant.id
-    environments = load_environments(tenant_id)
-    global_variables = load_global_variables(tenant_id)
+    current_user = socket.assigns.current_user
+    environments = load_environments(tenant_id, current_user)
+    global_variables = load_global_variables(tenant_id, current_user)
 
     # Select first environment if any exist
     selected_env_id =
@@ -435,7 +441,7 @@ defmodule ReactiveProxyWeb.TenantShow.VariablesTab do
 
     env_variables =
       if selected_env_id,
-        do: load_env_variables(tenant_id, selected_env_id),
+        do: load_env_variables(tenant_id, selected_env_id, current_user),
         else: []
 
     socket
@@ -449,14 +455,14 @@ defmodule ReactiveProxyWeb.TenantShow.VariablesTab do
     |> assign(:selected_env_id, selected_env_id)
   end
 
-  defp load_environments(tenant_id) do
+  defp load_environments(tenant_id, current_user) do
     # Only select fields needed for display
     query =
       Environment
       |> Ash.Query.filter(tenant_id == ^tenant_id)
       |> Ash.Query.select([:id, :name, :description, :color])
 
-    case Ash.read(query, tenant: tenant_id, authorize?: false) do
+    case Ash.read(query, tenant: tenant_id, actor: current_user) do
       {:ok, environments} ->
         environments
 
@@ -466,14 +472,14 @@ defmodule ReactiveProxyWeb.TenantShow.VariablesTab do
     end
   end
 
-  defp load_global_variables(tenant_id) do
+  defp load_global_variables(tenant_id, current_user) do
     # Only select fields needed for display, filter by is_global
     query =
       Variable
       |> Ash.Query.filter(tenant_id == ^tenant_id and is_global == true)
       |> Ash.Query.select([:id, :key, :value, :description, :is_secret])
 
-    case Ash.read(query, tenant: tenant_id, authorize?: false) do
+    case Ash.read(query, tenant: tenant_id, actor: current_user) do
       {:ok, variables} ->
         variables
 
@@ -486,14 +492,14 @@ defmodule ReactiveProxyWeb.TenantShow.VariablesTab do
     end
   end
 
-  defp load_env_variables(tenant_id, environment_id) do
+  defp load_env_variables(tenant_id, environment_id, current_user) do
     # Only select fields needed for display
     query =
       Variable
       |> Ash.Query.filter(environment_id == ^environment_id)
       |> Ash.Query.select([:id, :key, :value, :description, :is_secret])
 
-    case Ash.read(query, tenant: tenant_id, authorize?: false) do
+    case Ash.read(query, tenant: tenant_id, actor: current_user) do
       {:ok, variables} ->
         variables
 

@@ -97,8 +97,9 @@ defmodule ReactiveProxyWeb.TenantShow.SslVerificationTab do
 
   def handle_event("upload_ca_certificate", %{"ca_certificate" => params}, socket) do
     tenant = socket.assigns.tenant
+    current_user = socket.assigns.current_user
 
-    case upload_ca_certificate(params, tenant.id) do
+    case upload_ca_certificate(params, tenant.id, current_user) do
       {:ok, _cert} ->
         socket = load_ca_certificates(socket)
         notify_parent({:success, "CA certificate uploaded successfully"})
@@ -142,8 +143,10 @@ defmodule ReactiveProxyWeb.TenantShow.SslVerificationTab do
     tenant = socket.assigns.tenant
     extracted_cert = socket.assigns.extracted_cert_info
 
+    current_user = socket.assigns.current_user
+
     if extracted_cert && extracted_cert.cert_pem do
-      case save_extracted_certificate(name, description, extracted_cert, tenant.id) do
+      case save_extracted_certificate(name, description, extracted_cert, tenant.id, current_user) do
         {:ok, _cert} ->
           socket =
             socket
@@ -206,9 +209,10 @@ defmodule ReactiveProxyWeb.TenantShow.SslVerificationTab do
 
   def handle_event("delete_ca_cert", %{"id" => id}, socket) do
     cert = Enum.find(socket.assigns.ca_certificates, &(&1.id == id))
+    current_user = socket.assigns.current_user
 
     if cert do
-      case UpstreamCaCertificate.destroy(cert, authorize?: false) do
+      case UpstreamCaCertificate.destroy(cert, actor: current_user) do
         :ok ->
           socket = load_ca_certificates(socket)
           notify_parent({:success, "CA certificate deleted successfully"})
@@ -237,6 +241,7 @@ defmodule ReactiveProxyWeb.TenantShow.SslVerificationTab do
 
   defp load_ca_certificates(socket) do
     tenant = socket.assigns.tenant
+    current_user = socket.assigns.current_user
 
     query =
       UpstreamCaCertificate
@@ -244,7 +249,7 @@ defmodule ReactiveProxyWeb.TenantShow.SslVerificationTab do
       |> Ash.Query.sort(inserted_at: :desc)
 
     ca_certificates =
-      case Ash.read(query, domain: ReactiveProxy.SSL, authorize?: false, tenant: tenant.id) do
+      case Ash.read(query, domain: ReactiveProxy.SSL, actor: current_user, tenant: tenant.id) do
         {:ok, certs} ->
           certs
 
@@ -259,7 +264,7 @@ defmodule ReactiveProxyWeb.TenantShow.SslVerificationTab do
     assign(socket, :ca_certificates, ca_certificates)
   end
 
-  defp upload_ca_certificate(params, tenant_id) do
+  defp upload_ca_certificate(params, tenant_id, current_user) do
     cert_pem = params["cert_pem"]
     name = params["name"]
     description = params["description"]
@@ -282,7 +287,7 @@ defmodule ReactiveProxyWeb.TenantShow.SslVerificationTab do
             key_type: cert_info[:key_type],
             key_size: cert_info[:key_size]
           },
-          authorize?: false
+          actor: current_user
         )
 
       {:error, reason} ->
@@ -290,7 +295,7 @@ defmodule ReactiveProxyWeb.TenantShow.SslVerificationTab do
     end
   end
 
-  defp save_extracted_certificate(name, description, extracted_cert, tenant_id) do
+  defp save_extracted_certificate(name, description, extracted_cert, tenant_id, current_user) do
     UpstreamCaCertificate.create(
       %{
         tenant_id: tenant_id,
@@ -306,7 +311,7 @@ defmodule ReactiveProxyWeb.TenantShow.SslVerificationTab do
         key_type: extracted_cert.key_type,
         key_size: extracted_cert.key_size
       },
-      authorize?: false
+      actor: current_user
     )
   end
 end

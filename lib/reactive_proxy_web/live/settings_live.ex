@@ -147,7 +147,7 @@ defmodule ReactiveProxyWeb.SettingsLive do
     tenant_id = user.current_tenant_id
 
     if tenant_id do
-      case Ash.get(ReactiveProxy.Accounts.Tenant, tenant_id, authorize?: false) do
+      case Ash.get(ReactiveProxy.Accounts.Tenant, tenant_id, actor: user) do
         {:ok, tenant} -> tenant
         _ -> create_or_get_default_tenant(user)
       end
@@ -165,7 +165,7 @@ defmodule ReactiveProxyWeb.SettingsLive do
       |> Ash.Query.filter(user_id: user_id)
       |> Ash.Query.load([:tenant])
 
-    case Ash.read(query, authorize?: false) do
+    case Ash.read(query, actor: user) do
       {:ok, [membership | _]} ->
         tenant = membership.tenant
         # Set as current tenant
@@ -173,7 +173,7 @@ defmodule ReactiveProxyWeb.SettingsLive do
           user,
           %{current_tenant_id: tenant.id},
           action: :set_current_tenant,
-          authorize?: false
+          actor: user
         )
 
         tenant
@@ -195,7 +195,7 @@ defmodule ReactiveProxyWeb.SettingsLive do
       ReactiveProxy.Accounts.UserTenantMembership
       |> Ash.Query.filter(user_id == ^user_id and tenant_id == ^tenant_id)
 
-    case Ash.read(query, authorize?: false) do
+    case Ash.read(query, actor: user) do
       {:ok, [membership | _]} -> membership
       _ -> nil
     end

@@ -248,7 +248,7 @@ defmodule ReactiveProxyWeb.Admin.TenantsTab do
         {:ok, tenants} ->
           # Batch query for member counts - single query instead of N+1
           tenant_ids = Enum.map(tenants, & &1.id)
-          member_counts = get_member_counts_for_tenants(tenant_ids)
+          member_counts = get_member_counts_for_tenants(tenant_ids, current_user)
 
           Enum.map(tenants, fn tenant ->
             Map.put(tenant, :member_count, Map.get(member_counts, tenant.id, 0))
@@ -274,17 +274,15 @@ defmodule ReactiveProxyWeb.Admin.TenantsTab do
   end
 
   # Batch query for member counts - avoids N+1 queries
-  # Note: UserTenantMembership queries use authorize?: false as this is an internal
-  # aggregation and the parent Tenant read is already authorized
-  defp get_member_counts_for_tenants([]), do: %{}
+  defp get_member_counts_for_tenants([], _actor), do: %{}
 
-  defp get_member_counts_for_tenants(tenant_ids) do
+  defp get_member_counts_for_tenants(tenant_ids, actor) do
     query =
       UserTenantMembership
       |> Ash.Query.filter(tenant_id in ^tenant_ids)
       |> Ash.Query.select([:tenant_id])
 
-    case Ash.read(query, authorize?: false) do
+    case Ash.read(query, actor: actor) do
       {:ok, memberships} ->
         Enum.reduce(memberships, %{}, fn m, acc ->
           Map.update(acc, m.tenant_id, 1, &(&1 + 1))

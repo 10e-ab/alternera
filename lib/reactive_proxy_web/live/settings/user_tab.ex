@@ -55,8 +55,7 @@ defmodule ReactiveProxyWeb.Settings.UserTab do
              auto_pause_on_expand: params["auto_pause_on_expand"] == "true"
            },
            action: :update_preferences,
-           # Safe: LiveView authenticated, updating own record only
-           authorize?: false
+           actor: current_user
          ) do
       {:ok, updated_user} ->
         # Notify parent to update current_user/current_scope

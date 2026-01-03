@@ -18,6 +18,7 @@ defmodule ReactiveProxyWeb.Settings.CertificatesTab do
     socket =
       socket
       |> assign(:current_tenant, assigns.current_tenant)
+      |> assign(:current_user, assigns.current_user)
       |> maybe_initialize(assigns)
 
     {:ok, socket}
@@ -28,11 +29,12 @@ defmodule ReactiveProxyWeb.Settings.CertificatesTab do
       socket
     else
       current_tenant = socket.assigns.current_tenant
+      current_user = socket.assigns.current_user
 
       {tenant_certificates, app_ca_info, domain_certificates} =
         if current_tenant do
           {
-            load_tenant_certificates(current_tenant.id),
+            load_tenant_certificates(current_tenant.id, current_user),
             load_app_ca_info(),
             CertificateBundleBuilder.list_domain_certificates(current_tenant.id)
           }
@@ -50,10 +52,10 @@ defmodule ReactiveProxyWeb.Settings.CertificatesTab do
 
   # Private helpers
 
-  defp load_tenant_certificates(tenant_id) do
+  defp load_tenant_certificates(tenant_id, current_user) do
     query = TenantCertificate
 
-    case Ash.read(query, authorize?: false, tenant: tenant_id) do
+    case Ash.read(query, actor: current_user, tenant: tenant_id) do
       {:ok, certs} ->
         certs
 

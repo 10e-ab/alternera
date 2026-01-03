@@ -673,14 +673,15 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
 
   defp do_set_active_version(socket, tenant_id, active_version) do
     require Logger
+    current_user = socket.assigns.current_user
 
-    case RoutingRules.get_compilation_status_by_tenant(tenant_id, authorize?: false) do
+    case RoutingRules.get_compilation_status_by_tenant(tenant_id, actor: current_user) do
       {:ok, [status]} ->
         Logger.info(
           "Current status before update: active_version=#{inspect(status.active_version)}"
         )
 
-        update_active_version(socket, tenant_id, status, active_version)
+        update_active_version(socket, tenant_id, status, active_version, current_user)
 
       error ->
         Logger.error("No compilation status found: #{inspect(error)}")
@@ -688,11 +689,11 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
     end
   end
 
-  defp update_active_version(socket, tenant_id, status, active_version) do
+  defp update_active_version(socket, tenant_id, status, active_version, current_user) do
     require Logger
 
     case RoutingRules.update_compilation_status(status, %{active_version: active_version},
-           authorize?: false
+           actor: current_user
          ) do
       {:ok, updated_status} ->
         Logger.info("Successfully updated to: #{inspect(updated_status.active_version)}")
@@ -1142,8 +1143,9 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
 
   defp load_compilation_status(socket) do
     tenant_id = socket.assigns.tenant_id
+    current_user = socket.assigns.current_user
 
-    case RoutingRules.get_compilation_status_by_tenant(tenant_id, authorize?: false) do
+    case RoutingRules.get_compilation_status_by_tenant(tenant_id, actor: current_user) do
       {:ok, [status | _]} ->
         # Found a compilation status record
         socket
@@ -1177,7 +1179,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
 
   defp tenant_admin?(user, tenant_id) do
     # Check user's role in the tenant using the by_user_and_tenant query
-    case UserTenantMembership.by_user_and_tenant(user.id, tenant_id, authorize?: false) do
+    case UserTenantMembership.by_user_and_tenant(user.id, tenant_id, actor: user) do
       {:ok, [membership | _]} ->
         # Check if the user has tenant_admin role
         membership.role == :tenant_admin && !membership.disabled
