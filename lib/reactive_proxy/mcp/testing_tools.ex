@@ -66,7 +66,7 @@ defmodule ReactiveProxy.Mcp.TestingTools do
 
           read_opts =
             if tenant_id do
-              [actor: tenant, tenant: tenant_id, authorize?: false]
+              [actor: tenant, tenant: tenant_id]
             else
               [actor: ReactiveProxy.SystemActor.new()]
             end
@@ -107,7 +107,7 @@ defmodule ReactiveProxy.Mcp.TestingTools do
 
           read_opts =
             if tenant_id do
-              [actor: tenant, tenant: tenant_id, authorize?: false]
+              [actor: tenant, tenant: tenant_id]
             else
               [actor: ReactiveProxy.SystemActor.new()]
             end
@@ -228,7 +228,7 @@ defmodule ReactiveProxy.Mcp.TestingTools do
           # Remove nil values
           attrs = Map.reject(attrs, fn {_k, v} -> is_nil(v) end)
 
-          create_opts = [actor: tenant, tenant: tenant_id, authorize?: false]
+          create_opts = [actor: tenant, tenant: tenant_id]
 
           case Ash.create(Test, attrs, create_opts) do
             {:ok, test} ->
@@ -309,7 +309,7 @@ defmodule ReactiveProxy.Mcp.TestingTools do
 
           read_opts =
             if tenant_id do
-              [actor: tenant, tenant: tenant_id, authorize?: false]
+              [actor: tenant, tenant: tenant_id]
             else
               [actor: ReactiveProxy.SystemActor.new()]
             end
@@ -326,7 +326,7 @@ defmodule ReactiveProxy.Mcp.TestingTools do
                 |> Map.reject(fn {_k, v} -> is_nil(v) end)
                 |> maybe_convert_type()
 
-              update_opts = [actor: tenant, tenant: tenant_id, authorize?: false]
+              update_opts = [actor: tenant, tenant: tenant_id]
 
               case Ash.update(test, attrs, update_opts) do
                 {:ok, updated_test} ->
@@ -368,7 +368,7 @@ defmodule ReactiveProxy.Mcp.TestingTools do
 
           read_opts =
             if tenant_id do
-              [actor: tenant, tenant: tenant_id, authorize?: false]
+              [actor: tenant, tenant: tenant_id]
             else
               [actor: ReactiveProxy.SystemActor.new()]
             end
@@ -378,7 +378,7 @@ defmodule ReactiveProxy.Mcp.TestingTools do
               {:error, "Test not found"}
 
             {:ok, test} ->
-              delete_opts = [actor: tenant, tenant: tenant_id, authorize?: false]
+              delete_opts = [actor: tenant, tenant: tenant_id]
 
               case Ash.destroy(test, delete_opts) do
                 :ok ->
@@ -435,7 +435,7 @@ defmodule ReactiveProxy.Mcp.TestingTools do
 
           read_opts =
             if tenant_id do
-              [actor: tenant, tenant: tenant_id, authorize?: false]
+              [actor: tenant, tenant: tenant_id]
             else
               [actor: ReactiveProxy.SystemActor.new()]
             end
@@ -509,7 +509,7 @@ defmodule ReactiveProxy.Mcp.TestingTools do
               other -> throw({:error, "Invalid test type: #{other}. Use 'mock' or 'spy'"})
             end
 
-          read_opts = [actor: tenant, tenant: tenant_id, authorize?: false]
+          read_opts = [actor: tenant, tenant: tenant_id]
 
           # Fetch the exchange
           case Ash.get(HttpExchange, input.arguments[:exchange_id], read_opts) do
@@ -592,7 +592,7 @@ defmodule ReactiveProxy.Mcp.TestingTools do
                 created_from_request_id: exchange.id
               }
 
-              create_opts = [actor: tenant, tenant: tenant_id, authorize?: false]
+              create_opts = [actor: tenant, tenant: tenant_id]
 
               case Ash.create(Test, test_params, create_opts) do
                 {:ok, test} ->
@@ -652,7 +652,7 @@ defmodule ReactiveProxy.Mcp.TestingTools do
 
           read_opts =
             if tenant_id do
-              [actor: tenant, tenant: tenant_id, authorize?: false]
+              [actor: tenant, tenant: tenant_id]
             else
               [actor: ReactiveProxy.SystemActor.new()]
             end
@@ -693,7 +693,7 @@ defmodule ReactiveProxy.Mcp.TestingTools do
 
           read_opts =
             if tenant_id do
-              [actor: tenant, tenant: tenant_id, authorize?: false]
+              [actor: tenant, tenant: tenant_id]
             else
               [actor: ReactiveProxy.SystemActor.new()]
             end
@@ -796,7 +796,7 @@ defmodule ReactiveProxy.Mcp.TestingTools do
           # Remove nil values
           attrs = Map.reject(attrs, fn {_k, v} -> is_nil(v) end)
 
-          create_opts = [actor: tenant, tenant: tenant_id, authorize?: false]
+          create_opts = [actor: tenant, tenant: tenant_id]
 
           case Ash.create(Scenario, attrs, create_opts) do
             {:ok, scenario} ->
@@ -867,7 +867,7 @@ defmodule ReactiveProxy.Mcp.TestingTools do
 
           read_opts =
             if tenant_id do
-              [actor: tenant, tenant: tenant_id, authorize?: false]
+              [actor: tenant, tenant: tenant_id]
             else
               [actor: ReactiveProxy.SystemActor.new()]
             end
@@ -883,7 +883,7 @@ defmodule ReactiveProxy.Mcp.TestingTools do
                 |> Map.reject(fn {_k, v} -> is_nil(v) end)
                 |> maybe_convert_failure_mode()
 
-              update_opts = [actor: tenant, tenant: tenant_id, authorize?: false]
+              update_opts = [actor: tenant, tenant: tenant_id]
 
               case Ash.update(scenario, attrs, update_opts) do
                 {:ok, updated_scenario} ->
@@ -925,7 +925,7 @@ defmodule ReactiveProxy.Mcp.TestingTools do
 
           read_opts =
             if tenant_id do
-              [actor: tenant, tenant: tenant_id, authorize?: false]
+              [actor: tenant, tenant: tenant_id]
             else
               [actor: ReactiveProxy.SystemActor.new()]
             end
@@ -935,7 +935,7 @@ defmodule ReactiveProxy.Mcp.TestingTools do
               {:error, "Scenario not found"}
 
             {:ok, scenario} ->
-              delete_opts = [actor: tenant, tenant: tenant_id, authorize?: false]
+              delete_opts = [actor: tenant, tenant: tenant_id]
 
               case Ash.destroy(scenario, delete_opts) do
                 :ok ->
@@ -980,7 +980,7 @@ defmodule ReactiveProxy.Mcp.TestingTools do
             throw({:error, "Tenant context required for running scenarios"})
           end
 
-          read_opts = [actor: tenant, tenant: tenant_id, authorize?: false]
+          read_opts = [actor: tenant, tenant: tenant_id]
 
           case Ash.get(Scenario, input.arguments[:scenario_id], read_opts) do
             {:ok, nil} ->
@@ -1051,7 +1051,7 @@ defmodule ReactiveProxy.Mcp.TestingTools do
 
           read_opts =
             if tenant_id do
-              [actor: tenant, tenant: tenant_id, authorize?: false]
+              [actor: tenant, tenant: tenant_id]
             else
               [actor: ReactiveProxy.SystemActor.new()]
             end

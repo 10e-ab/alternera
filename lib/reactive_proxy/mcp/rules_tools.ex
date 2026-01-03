@@ -39,7 +39,7 @@ defmodule ReactiveProxy.Mcp.RulesTools do
 
           read_opts =
             if tenant_id do
-              [actor: tenant, tenant: tenant_id, authorize?: false]
+              [actor: tenant, tenant: tenant_id]
             else
               [actor: ReactiveProxy.SystemActor.new()]
             end
@@ -80,7 +80,7 @@ defmodule ReactiveProxy.Mcp.RulesTools do
 
           read_opts =
             if tenant_id do
-              [actor: tenant, tenant: tenant_id, authorize?: false]
+              [actor: tenant, tenant: tenant_id]
             else
               [actor: ReactiveProxy.SystemActor.new()]
             end
@@ -208,7 +208,7 @@ defmodule ReactiveProxy.Mcp.RulesTools do
           # Remove nil values
           attrs = Map.reject(attrs, fn {_k, v} -> is_nil(v) end)
 
-          create_opts = [actor: tenant, tenant: tenant_id, authorize?: false]
+          create_opts = [actor: tenant, tenant: tenant_id]
 
           case Ash.create(RoutingRule, attrs, create_opts) do
             {:ok, rule} ->
@@ -287,7 +287,7 @@ defmodule ReactiveProxy.Mcp.RulesTools do
 
           read_opts =
             if tenant_id do
-              [actor: tenant, tenant: tenant_id, authorize?: false]
+              [actor: tenant, tenant: tenant_id]
             else
               [actor: ReactiveProxy.SystemActor.new()]
             end
@@ -303,7 +303,7 @@ defmodule ReactiveProxy.Mcp.RulesTools do
                 |> Map.drop([:rule_id])
                 |> Map.reject(fn {_k, v} -> is_nil(v) end)
 
-              update_opts = [actor: tenant, tenant: tenant_id, authorize?: false]
+              update_opts = [actor: tenant, tenant: tenant_id]
 
               case Ash.update(rule, attrs, update_opts) do
                 {:ok, updated_rule} ->
@@ -345,7 +345,7 @@ defmodule ReactiveProxy.Mcp.RulesTools do
 
           read_opts =
             if tenant_id do
-              [actor: tenant, tenant: tenant_id, authorize?: false]
+              [actor: tenant, tenant: tenant_id]
             else
               [actor: ReactiveProxy.SystemActor.new()]
             end
@@ -355,7 +355,7 @@ defmodule ReactiveProxy.Mcp.RulesTools do
               {:error, "Rule not found"}
 
             {:ok, rule} ->
-              delete_opts = [actor: tenant, tenant: tenant_id, authorize?: false]
+              delete_opts = [actor: tenant, tenant: tenant_id]
 
               case Ash.destroy(rule, delete_opts) do
                 :ok ->
@@ -408,7 +408,7 @@ defmodule ReactiveProxy.Mcp.RulesTools do
 
           read_opts =
             if tenant_id do
-              [actor: tenant, tenant: tenant_id, authorize?: false]
+              [actor: tenant, tenant: tenant_id]
             else
               [actor: ReactiveProxy.SystemActor.new()]
             end

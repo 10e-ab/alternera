@@ -22,7 +22,7 @@
 | Code Injection | **FIXED** | Added `sanitize_for_comment()` to escape test name/id in `tests_compiler.ex` |
 | ReDoS Risk | **MITIGATED** | Erlang VM has built-in `match_limit` protection; added explicit detection in `regex_cache.ex` |
 | Atom Table Exhaustion | **FALSE POSITIVE** | Tenant creation is admin-only; atoms bounded by tenant count |
-| authorize?: false overuse | **IN PROGRESS** | Phase 1-2 complete (SystemActor pattern, redundant removals). Phase 3 pending (~100 LiveView locations need `actor: current_user`) |
+| authorize?: false overuse | **COMPLETE** | Phase 1-4 complete. SystemActor pattern, redundant removals, current_user in LiveViews, and Tenant actor policies for MCP tools |
 
 ---
 
@@ -57,7 +57,7 @@
 
 | Issue | Location | Description | Status |
 |-------|----------|-------------|--------|
-| **authorize?: false overuse** | ~100 LiveView locations | Bypasses Ash policy enforcement | **IN PROGRESS** |
+| **authorize?: false overuse** | ~100 LiveView locations | Bypasses Ash policy enforcement | **COMPLETE** |
 | **Missing Error Logging** | 30+ file operations | Silent failures in `File.rm()` calls | OPEN |
 | **ETS Race Conditions** | `protocol_upgrader.ex:244-265` | Check-then-create pattern for ETS tables | OPEN |
 | **Hardcoded Dev Secrets** | `dev.exs`, `test.exs`, `.env.example` | Secrets in version control | OPEN |
@@ -121,8 +121,8 @@
 - **Issue:** Certificate routes outside authenticated session block
 - **Risk:** Users could download other tenants' certificates
 
-**authorize?: false Usage** - IN PROGRESS
-- **Scope:** ~110 occurrences across LiveView modules
+**authorize?: false Usage** - COMPLETE
+- **Scope:** ~110 occurrences across LiveView modules and MCP tools
 - **Issue:** Disables Ash policy enforcement, bypassing authorization checks
 - **Remediation Phases:**
 
@@ -130,17 +130,43 @@
   - Created `ReactiveProxy.SystemActor` struct for internal operations
   - Added `bypass actor_attribute_equals(:system, true)` to resources
   - Replaced all `actor: :system, authorize?: false` with `actor: SystemActor.new()`
-  - Files: `test_executor.ex`, `tests_runtime.ex`, `test_matcher.ex`, `mcp/*_tools.ex`, etc.
+  - Files: `test_executor.ex`, `tests_runtime.ex`, `test_matcher.ex`, etc.
 
   **Phase 2: Remove Redundant Patterns (COMPLETE)**
   - Removed `authorize?: false` where `actor: current_user` already passed
   - Files: `routing_rules_live/index.ex`, `scenarios_tab.ex`, `tests_list_tab.ex`, `web_socket_messages_tab.ex`
   - 11 locations fixed
 
-  **Phase 3: Add actor: current_user (PENDING)**
-  - ~100 remaining locations need `actor: current_user` added
-  - Key files: `certificates_live.ex`, `variables_tab.ex`, `users_tab.ex`, `editor.ex`, etc.
-  - These are authenticated LiveViews where user context is available
+  **Phase 3: Add actor: current_user (COMPLETE)**
+  - Replaced `SystemActor.new()` with `actor: current_user` in all authenticated LiveViews
+  - Fixed ~35 locations across:
+    - `tenant_show_live.ex` - all helper functions now pass current_user
+    - `certificates_live.ex` - tenant/membership lookups, certificate operations
+    - `tests_live.ex` - test compilation tasks
+    - `tests_live/editor.ex` - environment/variable loading
+    - `search_live.ex` - uses current_user when available, SystemActor fallback for edge cases
+    - `proxy_monitor/applied_rules_tab.ex` - rule execution loading
+    - `tenant_show/*.ex` tabs - variables, users, api, certificates
+  - Remaining legitimate `SystemActor` uses:
+    - `data_tab.ex` - background async Tasks without socket context
+    - `search_live.ex` - defensive fallback when no user context available
+
+  **Phase 4: MCP Tools Tenant Actor Policies (COMPLETE)**
+  - MCP tools use API key authentication where the actor is a `Tenant` struct
+  - Added `actor_attribute_equals(:__struct__, ReactiveProxy.Accounts.Tenant)` bypass policies to all MCP-accessed resources
+  - Policy explicitly checks `tenant_id == ^actor(:id)` ensuring API keys can only access their own tenant's data
+  - This is MORE secure than `authorize?: false` - it enforces tenant isolation at the policy level
+  - Resources updated:
+    - `testing/test.ex` - Tenant can access its own tests
+    - `testing/test_execution.ex` - Tenant can access its own test executions
+    - `testing/scenario.ex` - Tenant can access its own scenarios
+    - `proxy/http_exchange.ex` - Tenant can access its own HTTP exchanges
+    - `routing_rules/routing_rule.ex` - Tenant can access its own routing rules
+    - `routing_rules/rule_execution.ex` - Tenant can access its own rule executions
+  - Removed `authorize?: false` from all MCP tool Ash calls:
+    - `mcp/testing_tools.ex` - 19 occurrences
+    - `mcp/rules_tools.ex` - 8 occurrences
+    - `mcp/proxy_tools.ex` - 2 occurrences
 
 ### 4. Sensitive Data Exposure
 
@@ -288,9 +314,9 @@
 ### Medium-term
 
 1. ~~Add regex complexity validation to `regex_cache.ex`~~ - MITIGATED (Erlang has built-in protection)
-2. **Replace `authorize?: false` with explicit `actor:` context** - IN PROGRESS
-   - Phase 1-2 complete (SystemActor pattern, redundant removals)
-   - Phase 3 pending: ~100 LiveView locations need `actor: current_user`
+2. ~~**Replace `authorize?: false` with explicit `actor:` context**~~ - COMPLETE
+   - All 4 phases complete (SystemActor, redundant removals, current_user in LiveViews, Tenant policies for MCP)
+   - MCP tools now use proper Tenant actor policies with tenant isolation enforcement
    - See `docs/AUTHORIZATION_PATTERN.md` for guidelines
 3. Add error logging to all file operations
 4. Implement proper ETS table initialization patterns

@@ -351,6 +351,11 @@ defmodule ReactiveProxy.Testing.Test do
       authorize_if always()
     end
 
+    # Tenant actors (MCP API key authentication) can access their own resources
+    bypass actor_attribute_equals(:__struct__, ReactiveProxy.Accounts.Tenant) do
+      authorize_if expr(tenant_id == ^actor(:id))
+    end
+
     # For create actions, we can't use expr() with relationships as the record doesn't exist yet
     # Multitenancy ensures tests are created in the correct tenant
     # Super admin bypass above handles admin users

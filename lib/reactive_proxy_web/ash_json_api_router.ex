@@ -77,7 +77,8 @@ defmodule ReactiveProxyWeb.AshJsonApiRouter do
           {:ok, conn}
         else
           # Check for active membership in the tenant
-          case UserTenantMembership.by_user_and_tenant(user.id, tenant_id, authorize?: false) do
+          # User can read their own memberships per UserTenantMembership policies
+          case UserTenantMembership.by_user_and_tenant(user.id, tenant_id, actor: user) do
             {:ok, [membership | _]} when not membership.disabled ->
               {:ok, conn}
 

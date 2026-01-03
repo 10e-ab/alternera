@@ -113,7 +113,7 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
           # Execute the query with tenant context
           read_opts =
             if tenant_id do
-              [actor: tenant, tenant: tenant_id, authorize?: false]
+              [actor: tenant, tenant: tenant_id]
             else
               [actor: ReactiveProxy.SystemActor.new()]
             end
@@ -181,7 +181,7 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
           # Fetch the exchange
           read_opts =
             if tenant_id do
-              [actor: tenant, tenant: tenant_id, authorize?: false]
+              [actor: tenant, tenant: tenant_id]
             else
               [actor: ReactiveProxy.SystemActor.new()]
             end
