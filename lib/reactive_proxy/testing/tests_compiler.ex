@@ -531,12 +531,14 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
     # Get non-method conditions that need checking
     runtime_checks = build_runtime_condition_checks(conditions)
 
-    # Build comment with test info
+    # Build comment with test info (sanitized to prevent code injection)
     test_name = get_in_map(test, ["name"]) || get_in_map(test, [:name]) || "Unnamed"
     test_id = get_in_map(test, ["id"]) || get_in_map(test, [:id]) || "?"
     priority = get_priority(test)
     enabled = if test_enabled?(test), do: "enabled", else: "disabled"
-    comment = "# Test: #{test_name}\n  # ID: #{test_id} | Priority: #{priority} | #{enabled}"
+    safe_name = sanitize_for_comment(test_name)
+    safe_id = sanitize_for_comment(test_id)
+    comment = "# Test: #{safe_name}\n  # ID: #{safe_id} | Priority: #{priority} | #{enabled}"
 
     if runtime_checks == [] do
       "#{comment}\n  {:match, #{inspect(test_data, limit: :infinity)}, %{match_type: :compiled}}"
@@ -572,15 +574,17 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
             Enum.join(runtime_checks, " and ")
           end
 
-        # Add comment with test info
+        # Add comment with test info (sanitized to prevent code injection)
         test_name = get_in_map(test, ["name"]) || get_in_map(test, [:name]) || "Unnamed"
         test_id = get_in_map(test, ["id"]) || get_in_map(test, [:id]) || "?"
         priority = get_priority(test)
         enabled = if test_enabled?(test), do: "enabled", else: "disabled"
+        safe_name = sanitize_for_comment(test_name)
+        safe_id = sanitize_for_comment(test_id)
 
         """
-            # Test: #{test_name}
-            # ID: #{test_id} | Priority: #{priority} | #{enabled}
+            # Test: #{safe_name}
+            # ID: #{safe_id} | Priority: #{priority} | #{enabled}
             #{condition_code} ->
               {:match, #{inspect(test_data, limit: :infinity)}, %{match_type: :compiled}}
         """
@@ -703,6 +707,21 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
   end
 
   # Helper functions
+
+  # Sanitize user input for safe inclusion in generated code comments.
+  # Removes newlines and other characters that could break out of comments
+  # or inject code into the compiled module.
+  defp sanitize_for_comment(value) when is_binary(value) do
+    value
+    # Replace newlines with spaces
+    |> String.replace(~r/[\r\n]/, " ")
+    # Keep letters, numbers, punctuation, symbols, spaces
+    |> String.replace(~r/[^\p{L}\p{N}\p{P}\p{S}\s]/u, "")
+    # Limit length to prevent comment bloat
+    |> String.slice(0, 100)
+  end
+
+  defp sanitize_for_comment(value), do: inspect(value)
 
   defp mock_test?(test) do
     type = get_in_map(test, ["type"]) || get_in_map(test, [:type])

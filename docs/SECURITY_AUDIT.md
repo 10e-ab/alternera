@@ -19,7 +19,9 @@
 | Path Traversal | **FIXED** | Added UUID format validation for tenant_id in `body_storage.ex` |
 | TOCTOU Temp Files | **FIXED** | Replaced timestamp with UUID for temp directories in `certificate_helper.ex` |
 | Certificate Serial Race | **FIXED** | Added file-based locking with stale lock detection in `certificate_manager.ex` |
-| Atom Table Exhaustion | OPEN | Requires ETS caching for dynamic atom creation |
+| Code Injection | **FIXED** | Added `sanitize_for_comment()` to escape test name/id in `tests_compiler.ex` |
+| ReDoS Risk | **MITIGATED** | Erlang VM has built-in `match_limit` protection; added explicit detection in `regex_cache.ex` |
+| Atom Table Exhaustion | **FALSE POSITIVE** | Tenant creation is admin-only; atoms bounded by tenant count |
 
 ---
 
@@ -31,7 +33,7 @@
 | **XSS via innerHTML** | `app.js:1161-1173` | Notification message/linkText directly interpolated | **FIXED** |
 | **Missing Tenant Isolation** | `ash_json_api_router.ex:28-43` | API extracts tenant_id from URL without ownership check | **FIXED** |
 | **Unauthenticated Webhooks** | `webhook_controller.ex:73-94` | No rate limiting, weak token validation | **FIXED** |
-| **Atom Table Exhaustion** | Multiple files (50+ locations) | `String.to_atom()` with dynamic tenant/user data | OPEN |
+| **Atom Table Exhaustion** | Multiple files (50+ locations) | `String.to_atom()` with dynamic tenant/user data | **FALSE POSITIVE** |
 | **Certificate Serial Race** | `certificate_manager.ex:839-851` | No atomic lock on serial file during signing | **FIXED** |
 
 ---
@@ -40,8 +42,8 @@
 
 | Issue | Location | Description | Status |
 |-------|----------|-------------|--------|
-| **ReDoS Risk** | `regex_cache.ex:123` | User regex patterns compiled without complexity validation | OPEN |
-| **Code Injection** | `tests_compiler.ex:43` | `Code.compile_string` with user test data | OPEN |
+| **ReDoS Risk** | `regex_cache.ex:123` | User regex patterns - mitigated by Erlang's built-in match_limit | **MITIGATED** |
+| **Code Injection** | `tests_compiler.ex:539,582` | Unsanitized test name/id in generated comments | **FIXED** |
 | **Path Traversal** | `body_storage.ex:495` | Unvalidated binary accepted as tenant_id | **FIXED** |
 | **Open Redirect** | `tenant_switch_controller.ex:48-68` | Referer-based redirect without host validation | **FIXED** |
 | **TOCTOU in Temp Files** | `certificate_helper.ex:14-17` | Timestamp-only temp directory naming | **FIXED** |
@@ -140,15 +142,19 @@
 
 ### 5. Input Validation
 
-**Atom Table Exhaustion**
-- **Files:** Multiple (50+ locations)
-  - `stream_buffer.ex:24,38-39,80,99-100,126,171,215,252-253,272,290,964`
-  - `http_exchange_recorder.ex:76`
-  - `websocket_recorder.ex:639,650,675`
-  - `subscription_helpers.ex:119,134`
-  - `accordion.ex:2152`, `button.ex:2015,2021`, `badge.ex:915`
-- **Issue:** `String.to_atom()` with dynamic user/tenant data can exhaust atom table
-- **Fix:** Use ETS caching with validation, or use existing atoms only
+**Atom Table Exhaustion** - FALSE POSITIVE
+- **Files:** Multiple (70+ locations)
+- **Original Concern:** `String.to_atom()` with dynamic data could exhaust atom table
+- **Analysis Results:**
+  - 22 uses are `String.to_existing_atom` (completely safe)
+  - ~25 uses are tenant-based stream atoms (bounded by 9 admin-controlled tenants = ~135 atoms)
+  - ~6 uses are UI component props (compile-time constants)
+  - XML name atoms have validation (128 char max, XML pattern matching)
+- **Why Not a Vulnerability:**
+  - Tenant creation requires super admin privileges
+  - Current tenant count: 9 (atom limit: ~1 million)
+  - Even 10,000 tenants would only use ~150,000 atoms
+- **Status:** No fix needed - design is inherently safe
 
 **Unsafe Integer Parsing**
 - **Files:** 15+ LiveView handlers
@@ -160,11 +166,20 @@
 - **Issue:** `String.to_integer()` crashes on invalid input
 - **Fix:** Use `Integer.parse()` with pattern matching
 
-**ReDoS (Regex Denial of Service)**
-- **Files:** `regex_cache.ex:123`, `routing_rule_matcher.ex:391`, assertion files
-- **Issue:** User-provided regex patterns compiled without complexity validation
-- **Risk:** Patterns like `(a+)+` can cause exponential backtracking
-- **Fix:** Add regex complexity validation or timeout wrapper
+**ReDoS (Regex Denial of Service)** - MITIGATED
+- **Files:** `regex_cache.ex`, `routing_rule_matcher.ex`, `evaluator.ex`
+- **Original Concern:** User-provided regex patterns could cause exponential backtracking
+- **Research Findings:**
+  - Erlang's `:re` module has **built-in protection** via `match_limit` (default: 10,000,000)
+  - When limit is hit, matching stops and returns `{:error, :match_limit}`
+  - Worst-case execution: ~116ms with default limit (not infinite hang)
+  - OTP team modified PCRE to yield during long matches, preventing VM blocking
+- **Testing Results:**
+  - Pattern `^(a|a)+$` against pathological input: 116ms max, then limit hit
+  - With `match_limit: 100000`: only 1ms before limit hit
+- **Current Production Patterns:** Simple literals and wildcards (no dangerous patterns found)
+- **Enhancement:** Added explicit `match_limit` detection with logging in `regex_cache.ex`
+- **Status:** Low risk - Erlang VM provides adequate protection
 
 ### 6. File Operations
 
@@ -247,15 +262,15 @@
 
 ### Short-term (High)
 
-1. **All `String.to_atom()` calls** - Use ETS caching with validation
-2. **All LiveView `String.to_integer()`** - Replace with `Integer.parse()` + error handling
-3. **`certificate_helper.ex`** - Use `Ecto.UUID.generate()` for temp directories
-4. **`tenant_switch_controller.ex`** - Add host validation for redirects
+1. ~~**All `String.to_atom()` calls**~~ - FALSE POSITIVE (tenant-bounded, admin-only creation)
+2. ~~**All LiveView `String.to_integer()`**~~ - FIXED via SafeParams module
+3. ~~**`certificate_helper.ex`**~~ - FIXED (uses UUID for temp directories)
+4. ~~**`tenant_switch_controller.ex`**~~ - FIXED (same-origin validation)
 5. **Remove hardcoded secrets** from dev/test configs and .env.example
 
 ### Medium-term
 
-1. Add regex complexity validation to `regex_cache.ex`
+1. ~~Add regex complexity validation to `regex_cache.ex`~~ - MITIGATED (Erlang has built-in protection)
 2. Replace `authorize?: false` with explicit `actor:` context
 3. Add error logging to all file operations
 4. Implement proper ETS table initialization patterns

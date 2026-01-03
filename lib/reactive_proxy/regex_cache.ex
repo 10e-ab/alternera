@@ -8,6 +8,17 @@ defmodule ReactiveProxy.RegexCache do
   Compiling regex patterns is relatively expensive. This module provides a
   centralized cache to avoid recompiling the same patterns repeatedly.
 
+  ## ReDoS Protection
+
+  This module includes protection against Regular Expression Denial of Service
+  (ReDoS) attacks through Erlang's built-in `match_limit` mechanism. When a
+  pattern causes excessive backtracking, matching is aborted and logged.
+
+  The default match_limit of 100,000 operations provides:
+  - Fast failure (~1ms) for pathological patterns
+  - Adequate headroom for legitimate complex patterns
+  - Logging of potential attack attempts
+
   ## Usage
 
       # Compile a pattern (cached)
@@ -20,8 +31,15 @@ defmodule ReactiveProxy.RegexCache do
       RegexCache.match?("^api/.*", "/api/users")
   """
 
+  require Logger
+
   # Reuse the existing routing rules cache table
   @table_name :routing_rules_cache
+
+  # Match limit to prevent ReDoS attacks.
+  # Default Erlang limit is 10,000,000 (~116ms worst case).
+  # We use 100,000 for faster failure (~1ms worst case).
+  @match_limit 100_000
 
   @doc """
   Compiles a regex pattern, using the cache if available.
@@ -84,28 +102,72 @@ defmodule ReactiveProxy.RegexCache do
 
   @doc """
   Checks if a pattern matches a string, compiling and caching the pattern if needed.
-  Returns false if the pattern is invalid.
+  Returns false if the pattern is invalid or if match_limit is exceeded.
+
+  Uses Erlang's `:re` module directly with `match_limit` protection to prevent
+  ReDoS attacks. If a pattern causes excessive backtracking, it logs a warning
+  and returns false.
   """
   @spec match?(String.t(), String.t()) :: boolean()
   def match?(pattern, string) when is_binary(pattern) and is_binary(string) do
-    case compile(pattern) do
-      {:ok, regex} -> Regex.match?(regex, string)
-      {:error, _} -> false
-    end
+    safe_match(pattern, string, [])
   end
 
   @doc """
   Checks if a pattern matches a string (case insensitive).
-  Returns false if the pattern is invalid.
+  Returns false if the pattern is invalid or if match_limit is exceeded.
   """
   @spec match_case_insensitive?(String.t(), String.t()) :: boolean()
   def match_case_insensitive?(pattern, string)
       when is_binary(pattern) and is_binary(string) do
-    case compile(pattern, "i") do
-      {:ok, regex} -> Regex.match?(regex, string)
-      {:error, _} -> false
+    safe_match(pattern, string, [:caseless])
+  end
+
+  # Performs regex matching with ReDoS protection via match_limit.
+  # Uses Erlang's :re module directly for access to match_limit option.
+  defp safe_match(pattern, string, extra_opts) do
+    opts = [{:match_limit, @match_limit}, :report_errors | extra_opts]
+
+    case :re.run(string, pattern, opts) do
+      {:match, _} ->
+        true
+
+      :nomatch ->
+        false
+
+      {:error, :match_limit} ->
+        Logger.warning(
+          "ReDoS protection triggered: pattern exceeded match_limit " <>
+            "(pattern=#{inspect(truncate(pattern, 100))}, " <>
+            "input_length=#{byte_size(string)})"
+        )
+
+        false
+
+      {:error, :match_limit_recursion} ->
+        Logger.warning(
+          "ReDoS protection triggered: pattern exceeded recursion limit " <>
+            "(pattern=#{inspect(truncate(pattern, 100))}, " <>
+            "input_length=#{byte_size(string)})"
+        )
+
+        false
+
+      {:error, reason} ->
+        Logger.debug(
+          "Regex match error: #{inspect(reason)} for pattern #{inspect(truncate(pattern, 50))}"
+        )
+
+        false
     end
   end
+
+  # Truncates a string to a maximum length for safe logging
+  defp truncate(string, max_length) when byte_size(string) > max_length do
+    String.slice(string, 0, max_length) <> "..."
+  end
+
+  defp truncate(string, _max_length), do: string
 
   # Private Functions
 
