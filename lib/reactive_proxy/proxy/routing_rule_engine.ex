@@ -607,8 +607,8 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
   end
 
   defp broadcast_rule_execution(execution, tenant_id) do
-    tenant_id_str = normalize_tenant_id(tenant_id)
-    stream_type = String.to_atom("rule_executions_tenant_#{tenant_id_str}")
+    tenant_id_str = ReactiveProxy.StreamTypes.normalize_tenant_id(tenant_id)
+    stream_type = ReactiveProxy.StreamTypes.rule_executions(tenant_id_str)
 
     ReactiveProxy.StreamBuffer.add_message(
       stream_type,
@@ -616,7 +616,4 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
       %{tenant_id: tenant_id_str}
     )
   end
-
-  defp normalize_tenant_id(<<_::128>> = tenant_id), do: Ecto.UUID.cast!(tenant_id)
-  defp normalize_tenant_id(str) when is_binary(str), do: str
 end

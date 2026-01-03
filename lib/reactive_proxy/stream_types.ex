@@ -1,0 +1,144 @@
+defmodule ReactiveProxy.StreamTypes do
+  @moduledoc """
+  Centralized tenant-specific stream type atom generation.
+
+  This module provides a single source of truth for creating stream type atoms
+  used by StreamBuffer for tenant-specific message routing.
+
+  ## Usage
+
+  Producers normalize tenant_id once, then use for both stream and metadata:
+
+      tenant_id_str = StreamTypes.normalize_tenant_id(tenant_id)
+      stream_type = StreamTypes.http_exchanges(tenant_id_str)
+      StreamBuffer.add_message(stream_type, msg, %{tenant_id: tenant_id_str})
+
+  Consumers use these for subscribing:
+
+      streams = StreamTypes.all_streams(tenant_id)
+      StreamBuffer.subscribe(streams, self())
+  """
+
+  @base_stream_types ~w(
+    http_exchanges
+    websocket_sessions
+    websocket_messages
+    certificate_errors
+    rule_executions
+    passthrough_stats
+    rate_limit_stats
+  )a
+
+  # Stream type functions - expect normalized string tenant_id
+
+  @doc "Returns the http_exchanges stream atom for a tenant."
+  def http_exchanges(tenant_id_str) when is_binary(tenant_id_str) do
+    String.to_atom("http_exchanges_tenant_#{tenant_id_str}")
+  end
+
+  @doc "Returns the websocket_sessions stream atom for a tenant."
+  def websocket_sessions(tenant_id_str) when is_binary(tenant_id_str) do
+    String.to_atom("websocket_sessions_tenant_#{tenant_id_str}")
+  end
+
+  @doc "Returns the websocket_messages stream atom for a tenant."
+  def websocket_messages(tenant_id_str) when is_binary(tenant_id_str) do
+    String.to_atom("websocket_messages_tenant_#{tenant_id_str}")
+  end
+
+  @doc "Returns the certificate_errors stream atom for a tenant."
+  def certificate_errors(tenant_id_str) when is_binary(tenant_id_str) do
+    String.to_atom("certificate_errors_tenant_#{tenant_id_str}")
+  end
+
+  @doc "Returns the rule_executions stream atom for a tenant."
+  def rule_executions(tenant_id_str) when is_binary(tenant_id_str) do
+    String.to_atom("rule_executions_tenant_#{tenant_id_str}")
+  end
+
+  @doc "Returns the passthrough_stats stream atom for a tenant."
+  def passthrough_stats(tenant_id_str) when is_binary(tenant_id_str) do
+    String.to_atom("passthrough_stats_tenant_#{tenant_id_str}")
+  end
+
+  @doc "Returns the rate_limit_stats stream atom for a tenant."
+  def rate_limit_stats(tenant_id_str) when is_binary(tenant_id_str) do
+    String.to_atom("rate_limit_stats_tenant_#{tenant_id_str}")
+  end
+
+  # Utility functions
+
+  @doc """
+  Returns all stream atoms for a tenant.
+  Accepts raw tenant_id (binary UUID or string) and normalizes internally.
+  """
+  def all_streams(tenant_id) do
+    tenant_id_str = normalize_tenant_id(tenant_id)
+
+    Enum.map(@base_stream_types, fn base ->
+      stream_for_base(base, tenant_id_str)
+    end)
+  end
+
+  @doc """
+  Returns stream atoms for a specific tab.
+  Accepts raw tenant_id (binary UUID or string) and normalizes internally.
+  """
+  def streams_for_tab(tab, tenant_id) do
+    tenant_id_str = normalize_tenant_id(tenant_id)
+
+    tab
+    |> base_streams_for_tab()
+    |> Enum.map(&stream_for_base(&1, tenant_id_str))
+  end
+
+  @doc """
+  Returns the base stream types for a given tab.
+  """
+  def base_streams_for_tab(tab) do
+    case tab do
+      "recorded" -> [:http_exchanges]
+      "websocket" -> [:websocket_messages]
+      "websocket_messages" -> [:websocket_messages]
+      "ssl_errors" -> [:certificate_errors]
+      "applied_rules" -> [:rule_executions]
+      "passthrough" -> [:passthrough_stats]
+      _ -> []
+    end
+  end
+
+  @doc """
+  Extracts base stream type from tenant-specific stream atom.
+
+  ## Examples
+
+      iex> extract_base_type(:http_exchanges_tenant_abc123)
+      :http_exchanges
+  """
+  def extract_base_type(stream_atom) when is_atom(stream_atom) do
+    stream_atom
+    |> Atom.to_string()
+    |> String.split("_tenant_")
+    |> List.first()
+    |> String.to_atom()
+  end
+
+  @doc """
+  Normalizes tenant_id to string format.
+
+  Handles both binary UUID (16 bytes) and string UUID formats.
+  """
+  def normalize_tenant_id(nil), do: nil
+  def normalize_tenant_id(<<_::128>> = binary_uuid), do: Ecto.UUID.cast!(binary_uuid)
+  def normalize_tenant_id(str) when is_binary(str), do: str
+
+  # Private helpers
+
+  defp stream_for_base(:http_exchanges, tenant_id_str), do: http_exchanges(tenant_id_str)
+  defp stream_for_base(:websocket_sessions, tenant_id_str), do: websocket_sessions(tenant_id_str)
+  defp stream_for_base(:websocket_messages, tenant_id_str), do: websocket_messages(tenant_id_str)
+  defp stream_for_base(:certificate_errors, tenant_id_str), do: certificate_errors(tenant_id_str)
+  defp stream_for_base(:rule_executions, tenant_id_str), do: rule_executions(tenant_id_str)
+  defp stream_for_base(:passthrough_stats, tenant_id_str), do: passthrough_stats(tenant_id_str)
+  defp stream_for_base(:rate_limit_stats, tenant_id_str), do: rate_limit_stats(tenant_id_str)
+end

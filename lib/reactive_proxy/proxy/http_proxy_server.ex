@@ -5969,13 +5969,8 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   end
 
   defp broadcast_certificate_error(tenant_id, error_record) do
-    tenant_id_str =
-      case tenant_id do
-        <<_::128>> -> Ecto.UUID.cast!(tenant_id)
-        str when is_binary(str) -> str
-      end
-
-    stream_type = String.to_atom("certificate_errors_tenant_#{tenant_id_str}")
+    tenant_id_str = ReactiveProxy.StreamTypes.normalize_tenant_id(tenant_id)
+    stream_type = ReactiveProxy.StreamTypes.certificate_errors(tenant_id_str)
 
     ReactiveProxy.StreamBuffer.add_message(
       stream_type,
@@ -6751,15 +6746,8 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         )
 
         # Broadcast to LiveView subscribers via StreamBuffer
-        # Ensure tenant_id is a string
-        tenant_id_str =
-          case tenant_id do
-            <<_::128>> -> Ecto.UUID.cast!(tenant_id)
-            str when is_binary(str) -> str
-          end
-
-        # Build tenant-specific stream type
-        stream_type = String.to_atom("certificate_errors_tenant_#{tenant_id_str}")
+        tenant_id_str = ReactiveProxy.StreamTypes.normalize_tenant_id(tenant_id)
+        stream_type = ReactiveProxy.StreamTypes.certificate_errors(tenant_id_str)
 
         ReactiveProxy.StreamBuffer.add_message(
           stream_type,
@@ -6855,14 +6843,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
             Logger.debug("[Mock] Recorded mocked exchange: #{exchange.id}")
 
             # Broadcast the complete exchange for real-time UI updates
-            # Convert tenant_id to string if it's a binary UUID
-            tenant_id_str =
-              case tenant_id do
-                <<_::128>> -> Ecto.UUID.cast!(tenant_id)
-                str when is_binary(str) -> str
-              end
-
-            stream_type = String.to_atom("http_exchanges_tenant_#{tenant_id_str}")
+            # Build stream type for real-time UI updates
+            tenant_id_str = ReactiveProxy.StreamTypes.normalize_tenant_id(tenant_id)
+            stream_type = ReactiveProxy.StreamTypes.http_exchanges(tenant_id_str)
 
             Logger.debug("[Mock] Broadcasting to stream: #{stream_type}")
 

@@ -12,7 +12,6 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
   alias ReactiveProxy.Proxy.PassthroughStats
 
   @ets_table :passthrough_stats
-  @atom_cache_table :passthrough_stats_atom_cache
   @default_flush_interval :timer.minutes(1)
   # Removed broadcast interval - now broadcasting immediately
   @default_cleanup_interval :timer.minutes(5)
@@ -89,15 +88,6 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
 
       _tid ->
         # Table already exists, use it
-        :ok
-    end
-
-    # Create atom cache table for tenant-specific stream types
-    case :ets.whereis(@atom_cache_table) do
-      :undefined ->
-        :ets.new(@atom_cache_table, [:named_table, :public, :set, {:read_concurrency, true}])
-
-      _tid ->
         :ok
     end
 
@@ -799,10 +789,8 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
   defp broadcast_stats_update(tenant_id) do
     # Broadcast aggregated stats for a specific tenant via StreamBuffer
     stats = get_tenant_stats(tenant_id)
-    tenant_id_str = normalize_tenant_id(tenant_id)
-
-    # Use cached stream type atom to avoid repeated String.to_atom calls
-    stream_type = get_cached_stream_atom(tenant_id_str)
+    tenant_id_str = ReactiveProxy.StreamTypes.normalize_tenant_id(tenant_id)
+    stream_type = ReactiveProxy.StreamTypes.passthrough_stats(tenant_id_str)
 
     ReactiveProxy.StreamBuffer.add_message(
       stream_type,
@@ -820,10 +808,8 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
     host = Map.get(metrics, :host)
 
     if host do
-      tenant_id_str = normalize_tenant_id(tenant_id)
-
-      # Use cached stream type atom to avoid repeated String.to_atom calls
-      stream_type = get_cached_stream_atom(tenant_id_str)
+      tenant_id_str = ReactiveProxy.StreamTypes.normalize_tenant_id(tenant_id)
+      stream_type = ReactiveProxy.StreamTypes.passthrough_stats(tenant_id_str)
 
       ReactiveProxy.StreamBuffer.add_message(
         stream_type,
@@ -836,23 +822,6 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
          }},
         %{tenant_id: tenant_id}
       )
-    end
-  end
-
-  # Normalize tenant_id to string format
-  defp normalize_tenant_id(<<_::128>> = binary_uuid), do: Ecto.UUID.cast!(binary_uuid)
-  defp normalize_tenant_id(str) when is_binary(str), do: str
-
-  # Get cached stream type atom, creating and caching if not exists
-  defp get_cached_stream_atom(tenant_id_str) do
-    case :ets.lookup(@atom_cache_table, tenant_id_str) do
-      [{^tenant_id_str, atom}] ->
-        atom
-
-      [] ->
-        atom = String.to_atom("passthrough_stats_tenant_#{tenant_id_str}")
-        :ets.insert(@atom_cache_table, {tenant_id_str, atom})
-        atom
     end
   end
 

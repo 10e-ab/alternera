@@ -65,15 +65,9 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       raise ArgumentError, "tenant_id is required for broadcasting requests"
     end
 
-    # Ensure tenant_id is a string (convert from binary UUID if needed)
-    tenant_id_str =
-      case tenant_id do
-        <<_::128>> -> Ecto.UUID.cast!(tenant_id)
-        str when is_binary(str) -> str
-      end
-
-    # Build tenant-specific stream type: :http_exchanges_tenant_88db662f...
-    stream_type = String.to_atom("http_exchanges_tenant_#{tenant_id_str}")
+    # Build tenant-specific stream type
+    tenant_id_str = ReactiveProxy.StreamTypes.normalize_tenant_id(tenant_id)
+    stream_type = ReactiveProxy.StreamTypes.http_exchanges(tenant_id_str)
 
     Logger.info("[HttpExchangeRecorder] Adding :new_request to StreamBuffer #{stream_type}")
 
@@ -831,15 +825,9 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       raise ArgumentError, "tenant_id is required for broadcasting exchange responses"
     end
 
-    # Ensure tenant_id is a string (convert from binary UUID if needed)
-    tenant_id_str =
-      case tenant_id do
-        <<_::128>> -> Ecto.UUID.cast!(tenant_id)
-        str when is_binary(str) -> str
-      end
-
-    # Build tenant-specific stream type: :http_exchanges_tenant_88db662f...
-    stream_type = String.to_atom("http_exchanges_tenant_#{tenant_id_str}")
+    # Build tenant-specific stream type
+    tenant_id_str = ReactiveProxy.StreamTypes.normalize_tenant_id(tenant_id)
+    stream_type = ReactiveProxy.StreamTypes.http_exchanges(tenant_id_str)
 
     ReactiveProxy.StreamBuffer.add_message(
       stream_type,

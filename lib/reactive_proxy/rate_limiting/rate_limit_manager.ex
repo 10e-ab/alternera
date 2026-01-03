@@ -417,15 +417,8 @@ defmodule ReactiveProxy.RateLimiting.RateLimitManager do
   # StreamBuffer Broadcasting Helpers
 
   defp broadcast_rate_limit_update(tenant_id, event_type, data) do
-    # Ensure tenant_id is a string
-    tenant_id_str =
-      case tenant_id do
-        <<_::128>> -> Ecto.UUID.cast!(tenant_id)
-        str when is_binary(str) -> str
-      end
-
-    # Build tenant-specific stream type
-    stream_type = String.to_atom("rate_limit_stats_tenant_#{tenant_id_str}")
+    tenant_id_str = ReactiveProxy.StreamTypes.normalize_tenant_id(tenant_id)
+    stream_type = ReactiveProxy.StreamTypes.rate_limit_stats(tenant_id_str)
 
     # Broadcast update to StreamBuffer (will batch automatically)
     ReactiveProxy.StreamBuffer.add_message(

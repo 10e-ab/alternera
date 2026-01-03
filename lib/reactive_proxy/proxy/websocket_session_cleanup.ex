@@ -108,8 +108,8 @@ defmodule ReactiveProxy.Proxy.WebSocketSessionCleanup do
               case Ash.update(changeset, tenant: session.tenant_id) do
                 {:ok, updated_session} ->
                   # Broadcast session update via StreamBuffer
-                  tenant_id_str = normalize_tenant_id(updated_session.tenant_id)
-                  stream_type = String.to_atom("websocket_sessions_tenant_#{tenant_id_str}")
+                  tenant_id_str = ReactiveProxy.StreamTypes.normalize_tenant_id(updated_session.tenant_id)
+                  stream_type = ReactiveProxy.StreamTypes.websocket_sessions(tenant_id_str)
 
                   ReactiveProxy.StreamBuffer.add_message(
                     stream_type,
@@ -157,10 +157,4 @@ defmodule ReactiveProxy.Proxy.WebSocketSessionCleanup do
     end
   end
 
-  defp normalize_tenant_id(tenant_id) do
-    case tenant_id do
-      <<_::128>> -> Ecto.UUID.cast!(tenant_id)
-      str when is_binary(str) -> str
-    end
-  end
 end

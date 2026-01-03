@@ -635,8 +635,8 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
   # Broadcast helper functions for real-time updates
 
   defp broadcast_session_created(session) do
-    tenant_id_str = normalize_tenant_id(session.tenant_id)
-    stream_type = String.to_atom("websocket_sessions_tenant_#{tenant_id_str}")
+    tenant_id_str = ReactiveProxy.StreamTypes.normalize_tenant_id(session.tenant_id)
+    stream_type = ReactiveProxy.StreamTypes.websocket_sessions(tenant_id_str)
 
     ReactiveProxy.StreamBuffer.add_message(
       stream_type,
@@ -646,8 +646,8 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
   end
 
   defp broadcast_session_updated(session) do
-    tenant_id_str = normalize_tenant_id(session.tenant_id)
-    stream_type = String.to_atom("websocket_sessions_tenant_#{tenant_id_str}")
+    tenant_id_str = ReactiveProxy.StreamTypes.normalize_tenant_id(session.tenant_id)
+    stream_type = ReactiveProxy.StreamTypes.websocket_sessions(tenant_id_str)
 
     ReactiveProxy.StreamBuffer.add_message(
       stream_type,
@@ -656,23 +656,9 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
     )
   end
 
-  defp normalize_tenant_id(tenant_id) do
-    case tenant_id do
-      <<_::128>> -> Ecto.UUID.cast!(tenant_id)
-      str when is_binary(str) -> str
-    end
-  end
-
   defp broadcast_message_created(message, tenant_id) do
-    # Ensure tenant_id is a string
-    tenant_id_str =
-      case tenant_id do
-        <<_::128>> -> Ecto.UUID.cast!(tenant_id)
-        str when is_binary(str) -> str
-      end
-
-    # Build tenant-specific stream type
-    stream_type = String.to_atom("websocket_messages_tenant_#{tenant_id_str}")
+    tenant_id_str = ReactiveProxy.StreamTypes.normalize_tenant_id(tenant_id)
+    stream_type = ReactiveProxy.StreamTypes.websocket_messages(tenant_id_str)
 
     ReactiveProxy.StreamBuffer.add_message(
       stream_type,
