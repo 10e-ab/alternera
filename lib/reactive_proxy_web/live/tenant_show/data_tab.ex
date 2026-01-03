@@ -464,8 +464,9 @@ defmodule ReactiveProxyWeb.TenantShow.DataTab do
 
   defp load_data_stats(socket) do
     tenant = socket.assigns.tenant
+    current_user = socket.assigns.current_user
 
-    case count_data_stats(tenant) do
+    case count_data_stats(tenant, current_user) do
       {:ok, stats} ->
         assign(socket, :data_stats, stats)
 
@@ -481,7 +482,7 @@ defmodule ReactiveProxyWeb.TenantShow.DataTab do
     assign(socket, :storage_stats, stats)
   end
 
-  defp count_data_stats(tenant) do
+  defp count_data_stats(tenant, current_user) do
     # Define all resources to count with their configurations
     resources = [
       {:http_exchanges, HttpExchange, tenant.retention_http_exchanges_days, :requested_at},
@@ -502,7 +503,8 @@ defmodule ReactiveProxyWeb.TenantShow.DataTab do
       resources
       |> Task.async_stream(
         fn {key, module, retention_days, timestamp_field} ->
-          {key, count_resource_stats(module, tenant, retention_days, timestamp_field)}
+          {key,
+           count_resource_stats(module, tenant, retention_days, timestamp_field, current_user)}
         end,
         max_concurrency: 7,
         timeout: 30_000,
@@ -524,7 +526,13 @@ defmodule ReactiveProxyWeb.TenantShow.DataTab do
       {:error, error}
   end
 
-  defp count_resource_stats(resource_module, tenant, retention_days, timestamp_field) do
+  defp count_resource_stats(
+         resource_module,
+         tenant,
+         retention_days,
+         timestamp_field,
+         current_user
+       ) do
     is_websocket_message = resource_module == WebSocketMessage
 
     total_query =
@@ -537,9 +545,9 @@ defmodule ReactiveProxyWeb.TenantShow.DataTab do
 
     total_count =
       if is_websocket_message do
-        Ash.count!(total_query, actor: ReactiveProxy.SystemActor.new())
+        Ash.count!(total_query, actor: current_user)
       else
-        Ash.count!(total_query, actor: ReactiveProxy.SystemActor.new(), tenant: tenant.id)
+        Ash.count!(total_query, actor: current_user, tenant: tenant.id)
       end
 
     old_count =
@@ -561,9 +569,9 @@ defmodule ReactiveProxyWeb.TenantShow.DataTab do
           end
 
         if is_websocket_message do
-          Ash.count!(old_query, actor: ReactiveProxy.SystemActor.new())
+          Ash.count!(old_query, actor: current_user)
         else
-          Ash.count!(old_query, actor: ReactiveProxy.SystemActor.new(), tenant: tenant.id)
+          Ash.count!(old_query, actor: current_user, tenant: tenant.id)
         end
       end
 
