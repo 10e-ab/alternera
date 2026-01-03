@@ -488,12 +488,24 @@ defmodule ReactiveProxy.BodyStorage do
     # Using /tenants/<id>/body_storage/... structure (similar to certificate storage)
     # If no tenant_id, use "system" folder
     # Convert binary UUID to string if necessary
+    # SECURITY: Validate tenant_id format to prevent path traversal attacks
     tenant_id_str =
       case tenant_id do
-        nil -> "system"
-        <<_::128>> = uuid -> Ecto.UUID.cast!(uuid)
-        id when is_binary(id) -> id
-        _ -> "system"
+        nil ->
+          "system"
+
+        <<_::128>> = uuid ->
+          Ecto.UUID.cast!(uuid)
+
+        id when is_binary(id) ->
+          # Validate that the string is a valid UUID format to prevent path traversal
+          case Ecto.UUID.cast(id) do
+            {:ok, valid_uuid} -> valid_uuid
+            :error -> "system"
+          end
+
+        _ ->
+          "system"
       end
 
     # Build path: /tenants/<tenant_id>/year/month/day/

@@ -836,7 +836,30 @@ defmodule ReactiveProxy.SSL.CertificateManager do
     unless File.exists?(file), do: File.write!(file, "01\n")
   end
 
+  # Lock timeout in milliseconds (30 seconds)
+  @lock_timeout_ms 30_000
+  # Stale lock threshold in seconds (locks older than this are considered stale)
+  @stale_lock_threshold_seconds 60
+
   defp sign_certificate(csr_file, ca_cert, ca_key, cert_file, config_file, serial_file_path) do
+    lock_file = serial_file_path <> ".lock"
+
+    # Acquire lock with retry logic to prevent race conditions on serial file
+    case acquire_serial_lock(lock_file) do
+      :ok ->
+        try do
+          do_sign_certificate(csr_file, ca_cert, ca_key, cert_file, config_file, serial_file_path)
+        after
+          release_serial_lock(lock_file)
+        end
+
+      {:error, :timeout} ->
+        Logger.error("Failed to acquire serial file lock after timeout - proceeding without lock")
+        do_sign_certificate(csr_file, ca_cert, ca_key, cert_file, config_file, serial_file_path)
+    end
+  end
+
+  defp do_sign_certificate(csr_file, ca_cert, ca_key, cert_file, config_file, serial_file_path) do
     serial_args = ["-CAserial", serial_file_path]
     sign_args = build_sign_args(csr_file, ca_cert, ca_key, cert_file, config_file, serial_args)
 
@@ -849,6 +872,76 @@ defmodule ReactiveProxy.SSL.CertificateManager do
         recover_serial_file()
         retry_sign_certificate(csr_file, cert_file, config_file, serial_args)
     end
+  end
+
+  defp acquire_serial_lock(lock_file, start_time \\ nil) do
+    start_time = start_time || System.monotonic_time(:millisecond)
+    elapsed = System.monotonic_time(:millisecond) - start_time
+
+    if elapsed > @lock_timeout_ms do
+      {:error, :timeout}
+    else
+      # Check for stale lock
+      if File.exists?(lock_file) do
+        case File.stat(lock_file) do
+          {:ok, %{mtime: mtime}} ->
+            lock_age = :os.system_time(:second) - to_unix_timestamp(mtime)
+
+            if lock_age > @stale_lock_threshold_seconds do
+              Logger.warning("Removing stale serial file lock (age: #{lock_age}s)")
+              File.rm(lock_file)
+              acquire_serial_lock(lock_file, start_time)
+            else
+              # Lock is held by another process, wait and retry
+              Process.sleep(50)
+              acquire_serial_lock(lock_file, start_time)
+            end
+
+          {:error, _} ->
+            # Lock file gone, try to acquire
+            acquire_serial_lock(lock_file, start_time)
+        end
+      else
+        # Try to create lock file atomically
+        # Using :exclusive flag to prevent race conditions
+        case File.open(lock_file, [:write, :exclusive]) do
+          {:ok, file} ->
+            # Write our PID and timestamp for debugging
+            IO.write(file, "#{node()}:#{inspect(self())}:#{:os.system_time(:second)}")
+            File.close(file)
+            :ok
+
+          {:error, :eexist} ->
+            # Another process created the lock, retry
+            Process.sleep(50)
+            acquire_serial_lock(lock_file, start_time)
+
+          {:error, reason} ->
+            Logger.warning("Failed to create serial lock file: #{inspect(reason)}")
+            # Proceed without lock rather than fail completely
+            :ok
+        end
+      end
+    end
+  end
+
+  defp release_serial_lock(lock_file) do
+    case File.rm(lock_file) do
+      :ok ->
+        :ok
+
+      {:error, :enoent} ->
+        :ok
+
+      {:error, reason} ->
+        Logger.warning("Failed to remove serial lock file: #{inspect(reason)}")
+        :ok
+    end
+  end
+
+  defp to_unix_timestamp({{year, month, day}, {hour, min, sec}}) do
+    :calendar.datetime_to_gregorian_seconds({{year, month, day}, {hour, min, sec}}) -
+      :calendar.datetime_to_gregorian_seconds({{1970, 1, 1}, {0, 0, 0}})
   end
 
   defp build_sign_args(csr_file, ca_cert, ca_key, cert_file, config_file, serial_args) do

@@ -52,11 +52,23 @@ defmodule ReactiveProxyWeb.TenantSwitchController do
 
   defp get_return_path(conn) do
     # Return to the referring page with query params if available, otherwise go to root
+    # SECURITY: Only allow redirects to same-origin paths to prevent open redirect attacks
     case get_req_header(conn, "referer") do
       [referer | _] ->
         uri = URI.parse(referer)
 
-        if uri.path && uri.path != "/switch-tenant" do
+        # Only redirect if:
+        # 1. The referer has no host (relative URL) OR host matches our host
+        # 2. The path is not the switch-tenant page itself
+        # 3. The path starts with "/" (is a valid path)
+        host_header = get_req_header(conn, "host") |> List.first()
+
+        is_same_origin =
+          uri.host == nil or
+            (host_header != nil and uri.host == String.split(host_header, ":") |> List.first())
+
+        if is_same_origin && uri.path && uri.path != "/switch-tenant" &&
+             String.starts_with?(uri.path, "/") do
           # Preserve query params when switching tenant
           if uri.query do
             uri.path <> "?" <> uri.query

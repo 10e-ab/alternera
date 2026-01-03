@@ -5,15 +5,21 @@ defmodule ReactiveProxy.SSL.CertificateHelper do
 
   require Logger
 
+  # Generate a unique temporary directory path using UUID to prevent TOCTOU race conditions
+  defp unique_temp_dir(prefix) do
+    temp_dir = System.tmp_dir!()
+    unique_id = Ecto.UUID.generate()
+    Path.join(temp_dir, "#{prefix}_#{unique_id}")
+  end
+
   @doc """
   Generate a new CA certificate for a tenant.
   Returns {:ok, %{cert_pem: String.t(), key_pem: String.t(), metadata: map()}} or {:error, reason}
   """
   def generate_ca_certificate(params) do
     # Create temporary directory for certificate generation
-    temp_dir = System.tmp_dir!()
-    timestamp = :os.system_time(:second)
-    work_dir = Path.join(temp_dir, "cert_gen_#{timestamp}")
+    # Using UUID instead of timestamp to prevent TOCTOU race conditions
+    work_dir = unique_temp_dir("cert_gen")
     File.mkdir_p!(work_dir)
 
     cert_file = Path.join(work_dir, "ca-cert.pem")
@@ -106,9 +112,8 @@ defmodule ReactiveProxy.SSL.CertificateHelper do
   Returns {:ok, metadata} or {:error, reason}
   """
   def validate_certificate_pair(cert_pem, key_pem) do
-    temp_dir = System.tmp_dir!()
-    timestamp = :os.system_time(:second)
-    work_dir = Path.join(temp_dir, "cert_validate_#{timestamp}")
+    # Using UUID instead of timestamp to prevent TOCTOU race conditions
+    work_dir = unique_temp_dir("cert_validate")
     File.mkdir_p!(work_dir)
 
     cert_file = Path.join(work_dir, "cert.pem")
@@ -205,9 +210,10 @@ defmodule ReactiveProxy.SSL.CertificateHelper do
   Extract metadata from a PEM-encoded certificate.
   """
   def extract_certificate_metadata(cert_pem) do
+    # Using UUID instead of timestamp to prevent TOCTOU race conditions
     temp_dir = System.tmp_dir!()
-    timestamp = :os.system_time(:second)
-    cert_file = Path.join(temp_dir, "cert_meta_#{timestamp}.pem")
+    unique_id = Ecto.UUID.generate()
+    cert_file = Path.join(temp_dir, "cert_meta_#{unique_id}.pem")
 
     try do
       File.write!(cert_file, cert_pem)

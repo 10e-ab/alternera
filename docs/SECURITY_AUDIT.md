@@ -2,7 +2,7 @@
 
 **Date:** 2025-12-31
 **Scope:** Full codebase scan for bugs and security vulnerabilities
-**Last Updated:** 2025-12-31
+**Last Updated:** 2026-01-03
 
 ---
 
@@ -15,8 +15,11 @@
 | Missing Tenant Isolation | **FIXED** | Added `validate_tenant_access/2` with membership check in `ash_json_api_router.ex` |
 | Unauthenticated Webhooks | **FIXED** | Added IP/token rate limiting and UUID format validation in `webhook_controller.ex` |
 | Unprotected Integer Parse | **FIXED** | Created `SafeParams` module and updated critical LiveViews to use safe parsing |
+| Open Redirect | **FIXED** | Added same-origin validation in `tenant_switch_controller.ex` |
+| Path Traversal | **FIXED** | Added UUID format validation for tenant_id in `body_storage.ex` |
+| TOCTOU Temp Files | **FIXED** | Replaced timestamp with UUID for temp directories in `certificate_helper.ex` |
+| Certificate Serial Race | **FIXED** | Added file-based locking with stale lock detection in `certificate_manager.ex` |
 | Atom Table Exhaustion | OPEN | Requires ETS caching for dynamic atom creation |
-| Certificate Serial Race | OPEN | Requires file-based lock implementation |
 
 ---
 
@@ -29,7 +32,7 @@
 | **Missing Tenant Isolation** | `ash_json_api_router.ex:28-43` | API extracts tenant_id from URL without ownership check | **FIXED** |
 | **Unauthenticated Webhooks** | `webhook_controller.ex:73-94` | No rate limiting, weak token validation | **FIXED** |
 | **Atom Table Exhaustion** | Multiple files (50+ locations) | `String.to_atom()` with dynamic tenant/user data | OPEN |
-| **Certificate Serial Race** | `certificate_manager.ex:839-851` | No atomic lock on serial file during signing | OPEN |
+| **Certificate Serial Race** | `certificate_manager.ex:839-851` | No atomic lock on serial file during signing | **FIXED** |
 
 ---
 
@@ -39,9 +42,9 @@
 |-------|----------|-------------|--------|
 | **ReDoS Risk** | `regex_cache.ex:123` | User regex patterns compiled without complexity validation | OPEN |
 | **Code Injection** | `tests_compiler.ex:43` | `Code.compile_string` with user test data | OPEN |
-| **Path Traversal** | `body_storage.ex:495` | Unvalidated binary accepted as tenant_id | OPEN |
-| **Open Redirect** | `tenant_switch_controller.ex:48-68` | Referer-based redirect without host validation | OPEN |
-| **TOCTOU in Temp Files** | `certificate_helper.ex:14-17` | Timestamp-only temp directory naming | OPEN |
+| **Path Traversal** | `body_storage.ex:495` | Unvalidated binary accepted as tenant_id | **FIXED** |
+| **Open Redirect** | `tenant_switch_controller.ex:48-68` | Referer-based redirect without host validation | **FIXED** |
+| **TOCTOU in Temp Files** | `certificate_helper.ex:14-17` | Timestamp-only temp directory naming | **FIXED** |
 | **Unprotected Integer Parse** | 15+ LiveView handlers | `String.to_integer()` crashes on invalid input | **FIXED** |
 | **Certificate Download Auth** | `router.ex:45-59` | Weak tenant validation for downloads | OPEN |
 
