@@ -1987,10 +1987,8 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   defp get_proxy_user_name(%{proxy_user_name: name}) when is_binary(name), do: name
   defp get_proxy_user_name(_), do: nil
 
-  # Get the row ID for expanding - use real DB id when available (completed exchange)
-  # Fall back to row_id (temp ID) for pending exchanges, then to id
-  defp get_row_id_for_expand(%{status_code: status, id: id}) when not is_nil(status), do: id
-  defp get_row_id_for_expand(%{row_id: row_id}) when not is_nil(row_id), do: row_id
+  # Get the row ID for expanding - now just uses id directly.
+  # Previously needed row_id fallback when pending/completed had different IDs.
   defp get_row_id_for_expand(%{id: id}), do: id
   defp get_row_id_for_expand(_), do: nil
 
@@ -2170,7 +2168,10 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
     case get_cached_rule_info(rule_id) do
       nil ->
         # If not in cache, try to fetch from database
-        case ReactiveProxy.RoutingRules.get_rule(rule_id, authorize?: false, tenant: tenant_id) do
+        case ReactiveProxy.RoutingRules.get_rule(rule_id,
+               actor: ReactiveProxy.SystemActor.new(),
+               tenant: tenant_id
+             ) do
           {:ok, rule} ->
             rule_info = %{id: rule_id, name: rule.name, description: rule.description}
             cache_rule_info(rule_id, rule_info)
@@ -2306,8 +2307,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
         test =
           if assigns.test_executed && assigns.test_id do
             case Ash.get(ReactiveProxy.Testing.Test, assigns.test_id,
-                   actor: :system,
-                   authorize?: false,
+                   actor: ReactiveProxy.SystemActor.new(),
                    tenant: assigns.tenant_id,
                    domain: ReactiveProxy.Testing
                  ) do
@@ -2321,8 +2321,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
         test_execution =
           if assigns.test_execution_id do
             case Ash.get(ReactiveProxy.Testing.TestExecution, assigns.test_execution_id,
-                   actor: :system,
-                   authorize?: false,
+                   actor: ReactiveProxy.SystemActor.new(),
                    tenant: assigns.tenant_id,
                    domain: ReactiveProxy.Testing
                  ) do
@@ -2458,8 +2457,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
     test =
       if assigns.test_executed && assigns.test_id && assigns.tenant_id do
         case Ash.get(ReactiveProxy.Testing.Test, assigns.test_id,
-               actor: :system,
-               authorize?: false,
+               actor: ReactiveProxy.SystemActor.new(),
                tenant: assigns.tenant_id,
                domain: ReactiveProxy.Testing
              ) do
@@ -2474,8 +2472,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
     test_execution =
       if assigns.test_execution_id && assigns.tenant_id do
         case Ash.get(ReactiveProxy.Testing.TestExecution, assigns.test_execution_id,
-               actor: :system,
-               authorize?: false,
+               actor: ReactiveProxy.SystemActor.new(),
                tenant: assigns.tenant_id,
                domain: ReactiveProxy.Testing
              ) do

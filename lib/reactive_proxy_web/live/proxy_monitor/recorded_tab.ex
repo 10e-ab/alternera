@@ -740,17 +740,17 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
   end
 
   defp process_http_batch(socket, batch) do
-    # Build sets to detect when both :new_request and :new_exchange for the same temp_id
+    # Build sets to detect when both :new_request and :new_exchange for the same ID
     # are in the same batch. In that case, we skip inserting the pending row
-    # (stream_delete_by_dom_id doesn't work within the same render cycle).
+    # and insert the completed exchange directly (optimization to avoid flicker).
     # Single pass to build both sets efficiently.
-    {request_ids_in_batch, exchange_temp_ids_in_batch} =
+    {request_ids_in_batch, exchange_ids_in_batch} =
       Enum.reduce(batch.messages, {MapSet.new(), MapSet.new()}, fn
         {:new_request, req}, {req_set, ex_set} ->
           {MapSet.put(req_set, req.id), ex_set}
 
-        {:new_exchange, temp_id, _}, {req_set, ex_set} ->
-          {req_set, MapSet.put(ex_set, temp_id)}
+        {:new_exchange, exchange}, {req_set, ex_set} ->
+          {req_set, MapSet.put(ex_set, exchange.id)}
 
         _, acc ->
           acc
@@ -761,20 +761,20 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
       case message do
         {:new_request, request} ->
           # Skip pending row if the completed exchange is in the same batch
-          if MapSet.member?(exchange_temp_ids_in_batch, request.id) do
+          if MapSet.member?(exchange_ids_in_batch, request.id) do
             acc_socket
           else
             process_new_request(acc_socket, request)
           end
 
-        {:new_exchange, temp_request_id, exchange} ->
+        {:new_exchange, exchange} ->
           # If the request was also in this batch, we skipped inserting the pending row,
           # so just insert the completed exchange directly (no delete needed)
-          if MapSet.member?(request_ids_in_batch, temp_request_id) do
+          if MapSet.member?(request_ids_in_batch, exchange.id) do
             process_completed_exchange_direct(acc_socket, exchange)
           else
-            # Request was in a previous batch - pending row exists, delete it
-            process_new_exchange(acc_socket, temp_request_id, exchange)
+            # Request was in a previous batch - pending row exists, update it in place
+            process_new_exchange(acc_socket, exchange)
           end
 
         _ ->
@@ -814,7 +814,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
   defp build_pending_exchange(request) do
     # Include fields needed for table display and expanded view
     # Headers and query_params are included from the broadcast for pending requests
-    # id = temp_request_id, used as DOM ID for the pending row
     %{
       id: request.id,
       method: request.method,
@@ -867,38 +866,22 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
     end
   end
 
-  defp process_new_exchange(socket, temp_request_id, exchange) do
+  defp process_new_exchange(socket, exchange) do
     # Check if exchange passes filters BEFORE stripping fields
     # This allows filtering on body/headers which aren't kept in the minimal map
     passes_filters =
       exchange_passes_filters?(exchange, socket.assigns.filters, socket.assigns.filters_lowercase)
 
-    # Convert Ash struct to minimal map to reduce memory usage
-    # Don't include proxy_user_name - it's only needed for expanded rows
-    was_expanded = MapSet.member?(socket.assigns.expanded_rows, temp_request_id)
+    # Convert to minimal map to reduce memory usage
+    was_expanded = MapSet.member?(socket.assigns.expanded_rows, exchange.id)
 
     updated_exchange =
       exchange
       |> Map.take(exchange_base_fields())
-      # Don't set row_id on completed exchange - let DOM ID be the real id
-      # This allows stream_insert during expand to match by id
       |> Map.put(:expanded, was_expanded)
 
-    # If the row was expanded, update expanded_rows to use the real ID
-    socket =
-      if was_expanded do
-        expanded_rows =
-          socket.assigns.expanded_rows
-          |> MapSet.delete(temp_request_id)
-          |> MapSet.put(exchange.id)
-
-        assign(socket, :expanded_rows, expanded_rows)
-      else
-        socket
-      end
-
     # Handle the exchange update, passing whether it passes filters
-    socket = handle_exchange_update(socket, updated_exchange, temp_request_id, passes_filters)
+    socket = handle_exchange_update(socket, updated_exchange, passes_filters)
 
     if was_expanded do
       fetch_or_mark_expanded(socket, exchange.id)
@@ -907,25 +890,19 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
     end
   end
 
-  # Handle exchange update with explicit temp_request_id for replacing pending row.
-  # This is called when request and exchange arrive in DIFFERENT batches.
+  # Handle completed exchange update.
   # passes_filters is computed on the full exchange before stripping fields.
-  defp handle_exchange_update(socket, exchange, temp_request_id, passes_filters) do
+  defp handle_exchange_update(socket, exchange, passes_filters) do
     if socket.assigns.paused do
       socket
     else
       if socket.assigns.recorded_page == 1 do
-        # Build the full DOM ID (stream name + item id)
-        pending_dom_id = "http_exchanges-#{temp_request_id}"
-
         if passes_filters do
-          # Delete pending row by DOM ID, then insert completed exchange
-          socket
-          |> stream_delete_by_dom_id(:http_exchanges, pending_dom_id)
-          |> stream_insert(:http_exchanges, exchange, at: 0, limit: @page_size)
+          # Update in place - same ID as pending row, so LiveView updates the DOM element
+          stream_insert(socket, :http_exchanges, exchange, at: 0, limit: @page_size)
         else
-          # Exchange doesn't pass filters - remove the pending row
-          stream_delete_by_dom_id(socket, :http_exchanges, pending_dom_id)
+          # Exchange doesn't pass filters - remove by ID
+          stream_delete(socket, :http_exchanges, exchange)
         end
       else
         update(socket, :new_messages_count, &(&1 + 1))
@@ -933,7 +910,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
     end
   end
 
-  # Handle new pending request (no temp_request_id to replace)
+  # Handle new pending request
   defp handle_exchange_update(socket, exchange) do
     # When paused, parent tracks pending_updates and doesn't forward to us
     if socket.assigns.paused do
@@ -2311,8 +2288,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
 
     Logger.debug("[RecordedTab] fetch_or_mark_expanded called with exchange_id=#{exchange_id}")
 
-    # For completed exchanges, the template now sends the real DB id
-    # For pending exchanges, it sends the temp_request_id (which won't be in DB)
+    # Pending exchanges won't be found in DB (not yet recorded)
     case Ash.get(HttpExchange, exchange_id, actor: current_user, tenant: tenant_id) do
       {:ok, exchange} ->
         Logger.debug("[RecordedTab] Found exchange in DB, loading details...")
