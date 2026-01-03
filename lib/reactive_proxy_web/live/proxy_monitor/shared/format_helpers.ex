@@ -6,14 +6,14 @@ defmodule ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers do
   @doc """
   Formats a duration for a WebSocket session based on connected_at and disconnected_at timestamps.
   """
-  def format_duration(%{connected_at: connected_at, disconnected_at: nil} = _session)
-      when not is_nil(connected_at) do
+  def format_duration(%{connected_at: connected_at, disconnected_at: nil})
+      when is_struct(connected_at, DateTime) do
     diff_seconds = DateTime.diff(DateTime.utc_now(), connected_at, :second)
     format_duration_seconds(diff_seconds)
   end
 
   def format_duration(%{connected_at: connected_at, disconnected_at: disconnected_at})
-      when not is_nil(connected_at) and not is_nil(disconnected_at) do
+      when is_struct(connected_at, DateTime) and is_struct(disconnected_at, DateTime) do
     diff_seconds = DateTime.diff(disconnected_at, connected_at, :second)
     format_duration_seconds(diff_seconds)
   end
