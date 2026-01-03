@@ -25,6 +25,17 @@ config :reactive_proxy, ReactiveProxy.Repo,
   show_sensitive_data_on_connection_error: true,
   pool_size: 10
 
+# TrafficRepo for high-throughput traffic inserts (synchronous_commit=off)
+config :reactive_proxy, ReactiveProxy.TrafficRepo,
+  username: System.get_env("DB_USER") || "postgres",
+  password: System.get_env("DB_PASSWORD") || "postgres",
+  hostname: System.get_env("DB_HOST") || "localhost",
+  database: System.get_env("DB_NAME") || "reactive_proxy_dev",
+  port: String.to_integer(System.get_env("DB_PORT") || "5432"),
+  stacktrace: true,
+  show_sensitive_data_on_connection_error: true,
+  pool_size: 5
+
 # For development, we disable any cache and enable
 # debugging and code reloading.
 #

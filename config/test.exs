@@ -19,6 +19,15 @@ config :reactive_proxy, ReactiveProxy.Repo,
   pool: Ecto.Adapters.SQL.Sandbox,
   pool_size: System.schedulers_online() * 2
 
+# TrafficRepo for high-throughput traffic inserts (synchronous_commit=off)
+config :reactive_proxy, ReactiveProxy.TrafficRepo,
+  username: "postgres",
+  password: "postgres",
+  hostname: "localhost",
+  database: "reactive_proxy_test#{System.get_env("MIX_TEST_PARTITION")}",
+  pool: Ecto.Adapters.SQL.Sandbox,
+  pool_size: System.schedulers_online() * 2
+
 # We don't run a server during test. If one is required,
 # you can enable the server option below.
 config :reactive_proxy, ReactiveProxyWeb.Endpoint,

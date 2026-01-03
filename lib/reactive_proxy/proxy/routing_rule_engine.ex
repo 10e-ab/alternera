@@ -12,6 +12,7 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
   alias ReactiveProxy.Proxy.RoutingRuleTransformer
   alias ReactiveProxy.RoutingRules
   alias ReactiveProxy.RoutingRules.RuleEvaluator
+  alias ReactiveProxy.TrafficRepo
 
   # Cache TTL: 10 minutes by default, configurable via environment variable
   @cache_ttl_ms System.get_env("ROUTING_RULES_CACHE_TTL_MS", "600000") |> String.to_integer()
@@ -571,10 +572,11 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
   @doc """
   Save rule executions after an exchange has been created.
   This allows us to correlate rule executions with the exchange ID.
+  Uses bulk insert for better performance when multiple rules match.
   """
   def save_rule_executions(matching_rules, exchange_id, tenant_id) when is_list(matching_rules) do
     Task.start(fn ->
-      Enum.each(matching_rules, &process_rule_execution(&1, exchange_id, tenant_id))
+      bulk_create_rule_executions(matching_rules, exchange_id, tenant_id)
     end)
 
     :ok
@@ -582,32 +584,79 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
 
   def save_rule_executions(_, _, _), do: :ok
 
-  defp process_rule_execution(rule, exchange_id, tenant_id) do
+  defp bulk_create_rule_executions(matching_rules, exchange_id, tenant_id) do
+    now = DateTime.utc_now()
+
+    # Build all execution records, filtering out rules without execution_data
+    {db_records, broadcast_records} =
+      matching_rules
+      |> Enum.map(&build_execution_record(&1, exchange_id, tenant_id, now))
+      |> Enum.reject(&is_nil/1)
+      |> Enum.unzip()
+
+    if db_records != [] do
+      case TrafficRepo.insert_all("rule_executions", db_records) do
+        {count, _} when count > 0 ->
+          # Broadcast all executions after successful insert
+          Enum.each(broadcast_records, &broadcast_rule_execution(&1, tenant_id))
+
+        _ ->
+          Logger.warning(
+            "Failed to bulk insert #{length(db_records)} rule executions for exchange #{exchange_id}"
+          )
+      end
+    end
+  end
+
+  defp build_execution_record(rule, exchange_id, tenant_id, now) do
     case Map.get(rule, :execution_data) do
       nil ->
-        :skip
+        nil
 
       execution_data ->
-        execution_attrs = Map.put(execution_data, :exchange_id, exchange_id)
-        create_and_broadcast_execution(execution_attrs, exchange_id, tenant_id)
+        execution_id = Ecto.UUID.generate()
+
+        db_record = %{
+          id: Ecto.UUID.dump!(execution_id),
+          tenant_id: Ecto.UUID.dump!(tenant_id),
+          exchange_id: if(exchange_id, do: Ecto.UUID.dump!(exchange_id), else: nil),
+          routing_rule_id: dump_uuid(execution_data[:routing_rule_id]),
+          request_id: execution_data[:request_id],
+          method: execution_data[:method],
+          original_url: execution_data[:original_url],
+          transformed_url: execution_data[:transformed_url],
+          conditions_matched: execution_data[:conditions_matched],
+          transformations_applied: execution_data[:transformations_applied] || %{},
+          execution_time_ms: execution_data[:execution_time_ms],
+          success: execution_data[:success],
+          error_message: execution_data[:error_message],
+          inserted_at: now
+        }
+
+        # Build a map for broadcasting (with string UUIDs for JSON serialization)
+        broadcast_record = %{
+          id: execution_id,
+          tenant_id: tenant_id,
+          exchange_id: exchange_id,
+          routing_rule_id: execution_data[:routing_rule_id],
+          request_id: execution_data[:request_id],
+          method: execution_data[:method],
+          original_url: execution_data[:original_url],
+          transformed_url: execution_data[:transformed_url],
+          conditions_matched: execution_data[:conditions_matched],
+          transformations_applied: execution_data[:transformations_applied] || %{},
+          execution_time_ms: execution_data[:execution_time_ms],
+          success: execution_data[:success],
+          error_message: execution_data[:error_message],
+          inserted_at: now
+        }
+
+        {db_record, broadcast_record}
     end
   end
 
-  defp create_and_broadcast_execution(execution_attrs, exchange_id, tenant_id) do
-    case RoutingRules.create_execution(execution_attrs,
-           actor: ReactiveProxy.SystemActor.new(),
-           tenant: tenant_id
-         ) do
-      {:ok, execution} ->
-        broadcast_rule_execution(execution, tenant_id)
-        :ok
-
-      {:error, error} ->
-        Logger.warning(
-          "Failed to create execution log for exchange #{exchange_id}: #{inspect(error)}"
-        )
-    end
-  end
+  defp dump_uuid(nil), do: nil
+  defp dump_uuid(uuid) when is_binary(uuid), do: Ecto.UUID.dump!(uuid)
 
   defp broadcast_rule_execution(execution, tenant_id) do
     tenant_id_str = ReactiveProxy.StreamTypes.normalize_tenant_id(tenant_id)

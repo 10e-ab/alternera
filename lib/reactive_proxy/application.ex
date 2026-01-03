@@ -37,6 +37,8 @@ defmodule ReactiveProxy.Application do
       # Core infrastructure (independent services)
       ReactiveProxyWeb.Telemetry,
       ReactiveProxy.Repo,
+      # TrafficRepo for high-throughput traffic inserts (synchronous_commit=off)
+      ReactiveProxy.TrafficRepo,
       # Cloak vault for encrypting sensitive data (variables/secrets)
       ReactiveProxy.Vault,
       {Oban, Application.fetch_env!(:reactive_proxy, Oban)},
