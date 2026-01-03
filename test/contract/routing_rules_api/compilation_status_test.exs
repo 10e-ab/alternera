@@ -218,10 +218,11 @@ defmodule ReactiveProxy.Contract.RoutingRulesApi.CompilationStatusTest do
 
       conn = get(conn, "/api/tenants/#{other_tenant.id}/compilation-status")
 
-      # Since this is an index action with filtering, it returns 200 with empty data
-      # rather than 403 when user doesn't have access to that tenant
-      assert json = json_response(conn, 200)
-      assert json["data"] == []
+      # User is not a member of the other tenant, so authorization fails with 403
+      assert json = json_response(conn, 403)
+      assert [error] = json["errors"]
+      assert error["status"] == "403"
+      assert error["title"] == "Forbidden"
     end
 
     test "validates tenant exists", %{conn: conn} do
@@ -229,10 +230,11 @@ defmodule ReactiveProxy.Contract.RoutingRulesApi.CompilationStatusTest do
 
       conn = get(conn, "/api/tenants/#{non_existent_tenant_id}/compilation-status")
 
-      # With index action, it returns 200 with empty data for non-existent tenants
-      # (filtering happens at the resource level, not route level)
-      assert json = json_response(conn, 200)
-      assert json["data"] == []
+      # User is not a member of the non-existent tenant, so authorization fails with 403
+      assert json = json_response(conn, 403)
+      assert [error] = json["errors"]
+      assert error["status"] == "403"
+      assert error["title"] == "Forbidden"
     end
 
     test "returns last compilation attempt details even after new rules are added", %{
