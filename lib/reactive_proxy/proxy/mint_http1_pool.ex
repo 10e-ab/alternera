@@ -35,10 +35,13 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
     }
   end
 
+  # Connection idle timeout - close idle connections to free sockets
+  @conn_idle_timeout_ms 10_000
+
   def start_link(opts) do
     name = Keyword.fetch!(opts, :name)
     pool_size = Keyword.get(opts, :pool_size, 10)
-    conn_max_idle_time = Keyword.get(opts, :conn_max_idle_time, 10_000)
+    conn_max_idle_time = Keyword.get(opts, :conn_max_idle_time, @conn_idle_timeout_ms)
 
     NimblePool.start_link(
       worker: {__MODULE__, opts},
@@ -202,8 +205,14 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
       parent = self()
 
       case Mint.HTTP1.controlling_process(conn.mint, parent) do
-        {:ok, mint} -> %{conn | mint: mint}
-        {:error, _} -> nil
+        {:ok, mint} ->
+          %{conn | mint: mint}
+
+        {:error, reason} ->
+          # IMPORTANT: Close the connection to prevent socket leak!
+          Logger.debug("Failed to transfer connection to pool: #{inspect(reason)}, closing")
+          Mint.HTTP1.close(conn.mint)
+          nil
       end
     else
       conn
@@ -364,8 +373,9 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
   end
 
   @impl NimblePool
-  def handle_ping(_conn, _pool_state) do
-    # Pool has been idle too long, stop it
+  def handle_ping(_worker_state, _pool_state) do
+    # Connection has been idle too long - close it to free the socket
+    Logger.debug("HTTP/1.1 connection idle, closing")
     {:stop, :idle_timeout}
   end
 

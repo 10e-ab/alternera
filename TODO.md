@@ -27,6 +27,7 @@
 - [ ] Investigate table partitioning for traffic data tables (exchanges, websocket messages)
 
 ### Performance & Scalability
+- [ ] Investigate if HTTP/2 pool needs idle timeout (MintHttp2Pool uses gen_statem, has :last_used_at but no cleanup)
 
 ### Features
 
