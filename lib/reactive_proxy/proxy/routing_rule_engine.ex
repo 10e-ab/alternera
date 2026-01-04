@@ -274,6 +274,9 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
 
     :ets.select_delete(:routing_rules_cache, match_spec)
 
+    # Invalidate host no-match cache for this tenant
+    RuleEvaluator.invalidate_host_no_match_cache(tenant_id)
+
     # Remove cache timestamp to force refresh
     new_state = %{state | cache_timestamps: Map.delete(state.cache_timestamps, tenant_id)}
 
@@ -294,6 +297,9 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
     # Clear everything for this tenant
     :ets.delete(:routing_rules_cache, {tenant_id, :rules})
     :ets.match_delete(:routing_rules_cache, {{:pattern, tenant_id, :_}, :_})
+
+    # Invalidate host no-match cache for this tenant
+    RuleEvaluator.invalidate_host_no_match_cache(tenant_id)
 
     new_state = %{state | cache_timestamps: Map.delete(state.cache_timestamps, tenant_id)}
 

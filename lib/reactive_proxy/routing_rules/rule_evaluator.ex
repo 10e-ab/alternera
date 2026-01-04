@@ -177,23 +177,50 @@ defmodule ReactiveProxy.RoutingRules.RuleEvaluator do
     # Get rules if not provided
     rules = rules || get_tenant_rules(tenant_id)
 
-    # Find matching rules respecting the continue parameter
-    {transformed_request, applied_rules} = apply_rules_with_cascade(request, rules)
+    # Extract host for no-match cache check
+    host = get_request_host(request)
 
-    evaluation_time = System.monotonic_time(:microsecond) - start_time
-    log_evaluation(:interpreted, tenant_id, start_time, length(applied_rules))
+    # Check if this host is cached as "no rules match"
+    case check_host_no_match_cache(tenant_id, host) do
+      :no_match ->
+        # Fast path: we know no rules match this host
+        evaluation_time = System.monotonic_time(:microsecond) - start_time
+        log_evaluation(:interpreted_cached, tenant_id, start_time, 0)
 
-    # Add tracking data to transformed request
-    tracked_request =
-      Map.merge(transformed_request, %{
-        compiled_rules_version: nil,
-        rule_evaluation_time_us: evaluation_time,
-        rule_evaluation_mode: :interpreted,
-        # Always record for interpreted mode
-        record_execution: true
-      })
+        tracked_request =
+          Map.merge(request, %{
+            compiled_rules_version: nil,
+            rule_evaluation_time_us: evaluation_time,
+            rule_evaluation_mode: :interpreted_cached,
+            record_execution: true
+          })
 
-    {:ok, tracked_request, applied_rules}
+        {:ok, tracked_request, []}
+
+      :not_cached ->
+        # Need to evaluate rules
+        {transformed_request, applied_rules} = apply_rules_with_cascade(request, rules)
+
+        evaluation_time = System.monotonic_time(:microsecond) - start_time
+        log_evaluation(:interpreted, tenant_id, start_time, length(applied_rules))
+
+        # Cache the result if no rules matched
+        if applied_rules == [] and host != nil do
+          cache_host_no_match(tenant_id, host)
+        end
+
+        # Add tracking data to transformed request
+        tracked_request =
+          Map.merge(transformed_request, %{
+            compiled_rules_version: nil,
+            rule_evaluation_time_us: evaluation_time,
+            rule_evaluation_mode: :interpreted,
+            # Always record for interpreted mode
+            record_execution: true
+          })
+
+        {:ok, tracked_request, applied_rules}
+    end
   end
 
   # Apply rules with cascade support (continue parameter)
@@ -283,5 +310,55 @@ defmodule ReactiveProxy.RoutingRules.RuleEvaluator do
       _ ->
         %{}
     end
+  end
+
+  # Host no-match cache functions
+
+  # Extract host from request
+  defp get_request_host(request) do
+    request[:host] || ReactiveProxy.Proxy.HttpUtils.get_host_from_request(request)
+  end
+
+  # Check if host is cached as "no rules match"
+  # Cache is invalidated via PubSub when rules change, no TTL needed
+  defp check_host_no_match_cache(tenant_id, host) when is_binary(host) do
+    cache_key = {tenant_id, :no_match_host, host}
+
+    case :ets.lookup(:routing_rules_cache, cache_key) do
+      [{^cache_key, true}] ->
+        :no_match
+
+      _ ->
+        :not_cached
+    end
+  end
+
+  defp check_host_no_match_cache(_tenant_id, _host), do: :not_cached
+
+  # Cache host as "no rules match"
+  # Invalidated via PubSub when rules change for this tenant
+  defp cache_host_no_match(tenant_id, host) when is_binary(host) do
+    cache_key = {tenant_id, :no_match_host, host}
+    :ets.insert(:routing_rules_cache, {cache_key, true})
+
+    Logger.debug("Cached host #{host} as no-match for tenant #{tenant_id}")
+    :ok
+  end
+
+  defp cache_host_no_match(_tenant_id, _host), do: :ok
+
+  @doc """
+  Invalidates the host no-match cache for a tenant.
+  Call this when routing rules change for the tenant.
+  """
+  def invalidate_host_no_match_cache(tenant_id) do
+    # Delete all no-match entries for this tenant
+    match_spec = [
+      {{{:"$1", :no_match_host, :_}, :_}, [{:==, :"$1", tenant_id}], [true]}
+    ]
+
+    deleted = :ets.select_delete(:routing_rules_cache, match_spec)
+    Logger.debug("Invalidated #{deleted} host no-match cache entries for tenant #{tenant_id}")
+    :ok
   end
 end
