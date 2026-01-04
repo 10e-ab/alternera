@@ -107,6 +107,8 @@ defmodule ReactiveProxy.Accounts.User do
 
     update :update_preferences do
       accept [:timezone, :auto_pause_on_expand]
+      # Disable atomic updates to ensure expr-based policy authorization works correctly
+      require_atomic? false
     end
 
     update :update_admin_status do
@@ -314,23 +316,23 @@ defmodule ReactiveProxy.Accounts.User do
       authorize_if expr(id == ^actor(:id))
     end
 
-    # Allow users to update their own preferences
-    policy action(:update_preferences) do
+    # Allow users to update their own preferences (actor must be the same user)
+    bypass action(:update_preferences) do
       authorize_if expr(id == ^actor(:id))
     end
 
     # Allow users to set their current tenant
-    policy action(:set_current_tenant) do
+    bypass action(:set_current_tenant) do
       authorize_if expr(id == ^actor(:id))
     end
 
     # Allow users to change their own password
-    policy action(:change_password) do
+    bypass action(:change_password) do
       authorize_if expr(id == ^actor(:id))
     end
 
     # Allow recording sign-in for the user themselves (called during auth flow)
-    policy action(:record_sign_in) do
+    bypass action(:record_sign_in) do
       authorize_if expr(id == ^actor(:id))
     end
 
