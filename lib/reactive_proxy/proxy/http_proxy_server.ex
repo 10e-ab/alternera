@@ -1813,7 +1813,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
               :ssl.setopts(ssl_socket, [{:packet, :http_bin}, {:active, false}])
 
               # Handle all SSL requests as mocked - never connect to upstream
-              handle_fully_mocked_ssl_requests(ssl_socket, host, port, client_ip, mock_mock_id)
+              handle_fully_mocked_ssl_requests(ssl_socket, host, port, client_ip, mock_mock_id, auth_info)
 
             _ ->
               # HTTP/1.1 or no ALPN - use HTTP/1.1 handler
@@ -1823,7 +1823,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
               :ssl.setopts(ssl_socket, [{:packet, :http_bin}, {:active, false}])
 
               # Handle all SSL requests as mocked - never connect to upstream
-              handle_fully_mocked_ssl_requests(ssl_socket, host, port, client_ip, mock_mock_id)
+              handle_fully_mocked_ssl_requests(ssl_socket, host, port, client_ip, mock_mock_id, auth_info)
           end
 
         {:error, reason} ->
@@ -1979,7 +1979,15 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     Logger.debug("[SSL] Processing as HTTP/1.1 for #{host}")
     start_time = System.monotonic_time(:millisecond)
 
-    case TestExecutor.execute(request_data, tenant_id) do
+    # Skip test matching for bypassed hosts
+    test_result =
+      if should_ignore_host?(host, tenant_id) do
+        {:error, :bypassed}
+      else
+        TestExecutor.execute(request_data, tenant_id)
+      end
+
+    case test_result do
       {:ok, mock_response} ->
         handle_ssl_mock_match(
           ssl_socket,
@@ -2059,10 +2067,10 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     handle_ssl_requests(ssl_socket, host, port, client_ip, user_id, auth_info)
   end
 
-  defp handle_fully_mocked_ssl_requests(ssl_socket, host, port, client_ip, mock_mock_id) do
-    # For fully mocked requests, we don't have tenant_id context available
-    # Domain filtering won't apply here (mocked requests are special case)
-    case parse_ssl_request(ssl_socket, client_ip, nil, host) do
+  defp handle_fully_mocked_ssl_requests(ssl_socket, host, port, client_ip, mock_mock_id, auth_info) do
+    tenant_id = Map.get(auth_info, :tenant_id)
+
+    case parse_ssl_request(ssl_socket, client_ip, tenant_id, host) do
       {:ok, request_data} ->
         Logger.info(
           "🎭 MOCKED HTTPS REQUEST: #{request_data.method} #{inspect(request_data.uri)} (using mock ID: #{mock_mock_id})"
@@ -2070,7 +2078,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
         # Always use the mock request ID from the CONNECT header
         # The actual request might not have the header, so we use the one from CONNECT
-        handle_mocked_ssl_request_with_id(ssl_socket, mock_mock_id, host, port, client_ip)
+        handle_mocked_ssl_request_with_id(ssl_socket, mock_mock_id, host, port, client_ip, auth_info)
 
       {:error, :closed} ->
         Logger.debug("SSL connection closed by client for mocked #{host}")
@@ -2097,11 +2105,10 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     end
   end
 
-  defp handle_mocked_ssl_request_with_id(ssl_socket, test_id, host, port, client_ip) do
+  defp handle_mocked_ssl_request_with_id(ssl_socket, test_id, host, port, client_ip, auth_info) do
     Logger.info("🎭 Retrieving test response for ID: #{test_id}")
 
-    # Get tenant_id from process dictionary (set during connection handling)
-    tenant_id = Process.get(:tenant_id)
+    tenant_id = Map.get(auth_info, :tenant_id)
 
     case TestExecutor.get_test_response(test_id, tenant_id) do
       {:ok, test_response} ->
@@ -2116,7 +2123,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         send_ssl_response_to_client(ssl_socket, response)
 
         # Continue handling more requests on this SSL connection
-        handle_fully_mocked_ssl_requests(ssl_socket, host, port, client_ip, test_id)
+        handle_fully_mocked_ssl_requests(ssl_socket, host, port, client_ip, test_id, auth_info)
 
       {:error, :test_disabled} ->
         Logger.warning("❌ Test failed - test disabled: #{test_id}")
@@ -2127,7 +2134,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         send_ssl_response_to_client(ssl_socket, error_response)
 
         # Continue handling more requests
-        handle_fully_mocked_ssl_requests(ssl_socket, host, port, client_ip, test_id)
+        handle_fully_mocked_ssl_requests(ssl_socket, host, port, client_ip, test_id, auth_info)
 
       {:error, :not_a_mock} ->
         Logger.warning("❌ Test failed - not a mock test: #{test_id}")
@@ -2138,7 +2145,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         send_ssl_response_to_client(ssl_socket, error_response)
 
         # Continue handling more requests
-        handle_fully_mocked_ssl_requests(ssl_socket, host, port, client_ip, test_id)
+        handle_fully_mocked_ssl_requests(ssl_socket, host, port, client_ip, test_id, auth_info)
 
       {:error, :test_not_found} ->
         Logger.warning("❌ Test not found: #{test_id}")
@@ -2149,7 +2156,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         send_ssl_response_to_client(ssl_socket, error_response)
 
         # Continue handling more requests
-        handle_fully_mocked_ssl_requests(ssl_socket, host, port, client_ip, test_id)
+        handle_fully_mocked_ssl_requests(ssl_socket, host, port, client_ip, test_id, auth_info)
 
       {:error, reason} ->
         Logger.error("❌ Test failed with error: #{inspect(reason)}")
@@ -2160,7 +2167,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         send_ssl_response_to_client(ssl_socket, error_response)
 
         # Continue handling more requests
-        handle_fully_mocked_ssl_requests(ssl_socket, host, port, client_ip, test_id)
+        handle_fully_mocked_ssl_requests(ssl_socket, host, port, client_ip, test_id, auth_info)
     end
   end
 
@@ -2199,14 +2206,23 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   defp handle_http_request(socket, request_data) do
     # ALWAYS try test/mock matching first (just like routing rules)
     # This is the primary mechanism for test matching, not the Mock-ID header
-    tenant_id = Process.get(:tenant_id)
-    user_id = Process.get(:user_id)
-    auth_info = Process.get(:auth_info) || %{}
+    auth_info = request_data[:auth_info] || %{}
+    tenant_id = Map.get(auth_info, :tenant_id)
+    user_id = request_data[:user_id]
+    # Extract host from headers (request_data doesn't have :host key for HTTP requests)
+    host = get_header_value(request_data.headers, "Host") || ""
 
-    # Try condition-based test matching first
+    # Try condition-based test matching first (skip for bypassed hosts)
     start_time = System.monotonic_time(:millisecond)
 
-    case TestExecutor.execute(request_data, tenant_id) do
+    test_result =
+      if should_ignore_host?(host, tenant_id) do
+        {:error, :bypassed}
+      else
+        TestExecutor.execute(request_data, tenant_id)
+      end
+
+    case test_result do
       {:ok, mock_response} ->
         # Found a matching test based on conditions
         response_time_ms = System.monotonic_time(:millisecond) - start_time
@@ -2827,15 +2843,26 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   defp handle_regular_http_request(socket, request_data) do
     auth_info = Map.get(request_data, :auth_info, %{})
     tenant_id = Map.get(auth_info, :tenant_id)
-
-    # Apply routing rules and get final URL
-    {request_data, url} = apply_http_routing_rules(request_data, tenant_id)
+    url = build_url(request_data)
     host = extract_host_from_url(url)
 
-    if should_ignore_host?(host, tenant_id) do
-      handle_passthrough_http(socket, request_data, url, auth_info)
-    else
-      do_handle_regular_http_request(socket, request_data, url, auth_info, tenant_id)
+    # Check if host has routing rules (cached check)
+    has_rules = has_possible_routing_rules?(tenant_id, host)
+
+    cond do
+      # If host has rules, always intercept and apply them (even if in bypass list)
+      has_rules ->
+        {request_data, url} = apply_http_routing_rules(request_data, tenant_id)
+        do_handle_regular_http_request(socket, request_data, url, auth_info, tenant_id)
+
+      # If no rules and host is in bypass list, passthrough without processing
+      should_ignore_host?(host, tenant_id) ->
+        handle_passthrough_http(socket, request_data, url, auth_info)
+
+      # No rules and not bypassed, normal processing
+      true ->
+        {request_data, url} = apply_http_routing_rules(request_data, tenant_id)
+        do_handle_regular_http_request(socket, request_data, url, auth_info, tenant_id)
     end
   end
 
@@ -2848,7 +2875,8 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     url = build_url(request_data)
     result = apply_routing_rules(request_data, url, tenant_id)
 
-    if result[:transformed_url] do
+    # Only log if URL actually changed
+    if result[:transformed_url] && result[:transformed_url] != url do
       Logger.info("HTTP request transformed: #{url} -> #{result[:transformed_url]}")
     end
 
@@ -3389,7 +3417,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   end
 
   defp handle_passthrough_http(socket, request_data, url, auth_info) do
-    Logger.info("🔓 PASSTHROUGH HTTP request to ignored host: #{url}")
+    Logger.debug("🔓 PASSTHROUGH HTTP request to ignored host: #{url}")
 
     tenant_id = Map.get(auth_info, :tenant_id)
     {host, port} = extract_host_port_from_url(url)
@@ -4038,6 +4066,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     maybe_add_content_length(headers, body, is_streaming)
   end
 
+  # Headers that should not be forwarded to upstream servers
   @hop_by_hop_headers [
     "connection",
     "proxy-connection",
@@ -5539,6 +5568,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
   # Helper functions for ignored hosts
 
+  # When tenant_id is nil, don't ignore (can't check settings without tenant)
+  def should_ignore_host?(_host, nil), do: false
+
   def should_ignore_host?(host, tenant_id) when is_binary(host) do
     # Strip any port that might be in the host string
     clean_host =
@@ -5612,8 +5644,16 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
   defp extract_host_from_url(url) when is_binary(url) do
     case URI.parse(url) do
-      %URI{host: host} when not is_nil(host) -> host
-      _ -> nil
+      %URI{host: host, port: port} when not is_nil(host) ->
+        # Include port if non-standard
+        if port && port != 80 && port != 443 do
+          "#{host}:#{port}"
+        else
+          host
+        end
+
+      _ ->
+        nil
     end
   end
 
