@@ -22,6 +22,77 @@ defmodule ReactiveProxy.Testing.TestMatcher do
   # Header name for test identification (normalized to uppercase for comparison)
   @test_header "REACTIVE-PROXY-TEST-ID"
 
+  # ETS table for host no-match cache
+  @no_match_cache :test_no_match_cache
+
+  @doc """
+  Initializes the host no-match cache.
+  Should be called on application startup.
+  """
+  def init_no_match_cache do
+    case :ets.info(@no_match_cache) do
+      :undefined ->
+        :ets.new(@no_match_cache, [:set, :public, :named_table, read_concurrency: true])
+        :ok
+
+      _ ->
+        :ok
+    end
+  end
+
+  @doc """
+  Invalidates the host no-match cache for a tenant.
+  Should be called when tests are created, updated, or deleted.
+  """
+  def invalidate_host_no_match_cache(tenant_id) do
+    case :ets.info(@no_match_cache) do
+      :undefined ->
+        :ok
+
+      _ ->
+        # Delete all entries for this tenant
+        match_spec = [
+          {{{:"$1", :_}, :_}, [{:==, :"$1", tenant_id}], [true]}
+        ]
+
+        :ets.select_delete(@no_match_cache, match_spec)
+        :ok
+    end
+  end
+
+  # Check if host is cached as "no tests match"
+  defp check_host_no_match_cache(tenant_id, host) when is_binary(host) do
+    case :ets.info(@no_match_cache) do
+      :undefined ->
+        :not_cached
+
+      _ ->
+        cache_key = {tenant_id, host}
+
+        case :ets.lookup(@no_match_cache, cache_key) do
+          [{^cache_key, true}] -> :no_match
+          [] -> :not_cached
+        end
+    end
+  end
+
+  defp check_host_no_match_cache(_tenant_id, _host), do: :not_cached
+
+  # Cache that a host has no matching tests
+  defp cache_host_no_match(tenant_id, host) when is_binary(host) do
+    case :ets.info(@no_match_cache) do
+      :undefined ->
+        :ok
+
+      _ ->
+        cache_key = {tenant_id, host}
+        :ets.insert(@no_match_cache, {cache_key, true})
+        :ok
+    end
+  end
+
+  defp cache_host_no_match(_tenant_id, _host), do: :ok
+
   @doc """
   Checks if a request has a test/mock header.
   Returns {:test_id, test_id} if present, :no_header otherwise.
@@ -46,11 +117,27 @@ defmodule ReactiveProxy.Testing.TestMatcher do
   @doc """
   Finds matching tests for a request.
 
-  First tries compiled tests (if enabled), then falls back to interpreted matching.
+  First checks the host no-match cache to skip evaluation for hosts with no matching tests.
+  Then tries compiled tests (if enabled), then falls back to interpreted matching.
   For mock tests, compiled matches include inline response data for fast responses.
   Returns {:ok, test, match_info} or {:error, reason}
   """
   def find_matching_test(request, tenant_id) do
+    host = request[:host] || ""
+
+    # Check host no-match cache first
+    case check_host_no_match_cache(tenant_id, host) do
+      :no_match ->
+        # Host is cached as having no matching tests
+        {:error, :no_match}
+
+      :not_cached ->
+        # Not cached, do full evaluation
+        do_find_matching_test(request, tenant_id, host)
+    end
+  end
+
+  defp do_find_matching_test(request, tenant_id, host) do
     Logger.debug("[TestMatcher] Finding matching test for request")
 
     # Try compiled tests first if enabled
@@ -71,14 +158,29 @@ defmodule ReactiveProxy.Testing.TestMatcher do
         end
 
       {:error, :no_match} ->
-        # No compiled match, return error
+        # No compiled match - cache the host as no-match
         Logger.debug("[TestMatcher] No compiled test match")
+        cache_host_no_match(tenant_id, host)
         {:error, :no_match}
 
       {:fallback, :interpreted} ->
         # Compiled tests disabled or not available, use interpreted matching
         Logger.debug("[TestMatcher] Using interpreted test matching")
-        find_test_by_conditions(request, tenant_id)
+        result = find_test_by_conditions(request, tenant_id)
+
+        # Cache if no match found
+        case result do
+          {:error, :no_match} ->
+            cache_host_no_match(tenant_id, host)
+
+          {:error, :no_tests} ->
+            cache_host_no_match(tenant_id, host)
+
+          _ ->
+            :ok
+        end
+
+        result
     end
   end
 

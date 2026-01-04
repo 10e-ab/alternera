@@ -27,6 +27,12 @@ defmodule ReactiveProxy.Application do
     # Initialize proxy authentication cache
     Authenticator.init_cache()
 
+    # Initialize variable substitutor cache
+    ReactiveProxy.Testing.VariableSubstitutor.init_cache()
+
+    # Initialize test matcher no-match cache
+    ReactiveProxy.Testing.TestMatcher.init_no_match_cache()
+
     # Initialize routing rules cache (ETS table)
     ReactiveProxy.RoutingRules.start_cache()
 

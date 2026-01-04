@@ -17,14 +17,67 @@ defmodule ReactiveProxy.Testing.VariableSubstitutor do
 
   Secret values are decrypted only when needed for substitution.
   For logging/display, secrets are masked back to `{{VARIABLE_NAME}}` format.
+
+  ## Caching
+
+  Variables are cached in ETS to avoid repeated database queries during test matching.
+  Cache is invalidated when variables are created, updated, or deleted.
   """
 
   alias ReactiveProxy.Testing.Variable
 
   require Logger
 
+  # ETS table for caching variables
+  @cache_table :variable_substitutor_cache
+
   # Pattern for {{VARIABLE_NAME}} - only uppercase letters, numbers, and underscores
   @variable_pattern ~r/\{\{([A-Z0-9_]+)\}\}/
+
+  @doc """
+  Initializes the ETS cache for variables.
+  Should be called on application startup.
+  """
+  def init_cache do
+    case :ets.info(@cache_table) do
+      :undefined ->
+        :ets.new(@cache_table, [:set, :public, :named_table, read_concurrency: true])
+        :ok
+
+      _ ->
+        :ok
+    end
+  end
+
+  @doc """
+  Invalidates the variable cache for a tenant.
+  Should be called when variables are created, updated, or deleted.
+  """
+  def invalidate_cache(tenant_id) do
+    case :ets.info(@cache_table) do
+      :undefined ->
+        :ok
+
+      _ ->
+        # Delete all entries for this tenant (matching on tenant_id in the key tuple)
+        match_spec = [
+          {{{:"$1", :_}, :_}, [{:==, :"$1", tenant_id}], [true]}
+        ]
+
+        :ets.select_delete(@cache_table, match_spec)
+        :ok
+    end
+  end
+
+  @doc """
+  Clears the entire variable cache.
+  """
+  def clear_cache do
+    case :ets.info(@cache_table) do
+      :undefined -> :ok
+      _ -> :ets.delete_all_objects(@cache_table)
+    end
+  end
 
   @doc """
   Extracts all variable names from a string.
@@ -159,6 +212,43 @@ defmodule ReactiveProxy.Testing.VariableSubstitutor do
   """
   @spec load_variables_with_secrets(String.t(), String.t() | nil) :: {map(), [String.t()]}
   def load_variables_with_secrets(tenant_id, environment_id) do
+    cache_key = {tenant_id, environment_id}
+
+    # Check cache first
+    case lookup_cache(cache_key) do
+      {:ok, cached} ->
+        cached
+
+      :miss ->
+        # Load from database
+        result = do_load_variables_with_secrets(tenant_id, environment_id)
+        # Cache the result
+        cache_put(cache_key, result)
+        result
+    end
+  end
+
+  defp lookup_cache(cache_key) do
+    case :ets.info(@cache_table) do
+      :undefined ->
+        :miss
+
+      _ ->
+        case :ets.lookup(@cache_table, cache_key) do
+          [{^cache_key, result}] -> {:ok, result}
+          [] -> :miss
+        end
+    end
+  end
+
+  defp cache_put(cache_key, result) do
+    case :ets.info(@cache_table) do
+      :undefined -> :ok
+      _ -> :ets.insert(@cache_table, {cache_key, result})
+    end
+  end
+
+  defp do_load_variables_with_secrets(tenant_id, environment_id) do
     # Load global variables first
     global_vars = load_global_variables(tenant_id)
 

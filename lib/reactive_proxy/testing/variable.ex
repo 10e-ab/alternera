@@ -78,7 +78,18 @@ defmodule ReactiveProxy.Testing.Variable do
   end
 
   actions do
-    defaults [:read, :destroy]
+    defaults [:read]
+
+    destroy :destroy do
+      primary? true
+      require_atomic? false
+
+      # Invalidate variable cache after deletion
+      change after_action(fn _changeset, record, _context ->
+               ReactiveProxy.Testing.VariableSubstitutor.invalidate_cache(record.tenant_id)
+               {:ok, record}
+             end)
+    end
 
     create :create do
       primary? true
@@ -127,6 +138,12 @@ defmodule ReactiveProxy.Testing.Variable do
           changeset
         end
       end
+
+      # Invalidate variable cache after creation
+      change after_action(fn changeset, record, _context ->
+               ReactiveProxy.Testing.VariableSubstitutor.invalidate_cache(record.tenant_id)
+               {:ok, record}
+             end)
     end
 
     update :update do
@@ -174,6 +191,12 @@ defmodule ReactiveProxy.Testing.Variable do
             changeset
         end
       end
+
+      # Invalidate variable cache after update
+      change after_action(fn changeset, record, _context ->
+               ReactiveProxy.Testing.VariableSubstitutor.invalidate_cache(record.tenant_id)
+               {:ok, record}
+             end)
     end
 
     read :by_tenant do
