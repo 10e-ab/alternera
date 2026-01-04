@@ -568,20 +568,10 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
   defp get_captured_response_body(result_pid) do
     storage_result =
       try do
-        result = Agent.get(result_pid, & &1)
-        # Stop the Agent to prevent process leak
-        Agent.stop(result_pid)
-        result
+        Agent.get(result_pid, & &1)
       rescue
         error ->
           Logger.error("Failed to retrieve response body result from Agent: #{inspect(error)}")
-          # Try to stop even on error
-          try do
-            Agent.stop(result_pid)
-          rescue
-            _ -> :ok
-          end
-
           nil
       end
 
