@@ -773,15 +773,19 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
 
   defp flush_stats_type(_tenant_id, _period_start, _type, _data), do: :ok
 
-  defp create_stats_record(attrs) do
+  defp create_stats_record(nil), do: :ok
+
+  defp create_stats_record(attrs) when is_map(attrs) do
     # Generate ID and timestamp
     record_id = Ecto.UUID.generate()
     now = DateTime.utc_now()
 
+    # Handle both structs and plain maps
+    base_map = if is_struct(attrs), do: Map.from_struct(attrs), else: attrs
+
     # Build database record with proper UUID encoding
     db_record =
-      attrs
-      |> Map.from_struct()
+      base_map
       |> Map.put(:id, Ecto.UUID.dump!(record_id))
       |> Map.put(:created_at, now)
       |> Map.put(:updated_at, now)

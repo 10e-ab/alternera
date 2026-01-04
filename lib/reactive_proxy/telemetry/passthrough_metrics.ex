@@ -80,7 +80,8 @@ defmodule ReactiveProxy.Telemetry.PassthroughMetrics do
       port: metadata[:port],
       client_ip: metadata[:client_ip],
       timestamp: metadata[:timestamp] || System.system_time(:millisecond),
-      passthrough_type: :intentional,
+      # Must use :type field to match update_stats pattern in PassthroughStatsCollector
+      type: :https_passthrough,
       stats_type: :connection,
       connection_count: measurements[:count] || 1,
       request_count: 0,
@@ -98,13 +99,15 @@ defmodule ReactiveProxy.Telemetry.PassthroughMetrics do
       port: metadata[:port] || 80,
       client_ip: metadata[:client_ip],
       timestamp: metadata[:timestamp] || System.system_time(:millisecond),
-      passthrough_type: :http,
+      # Must use :type field to match update_stats pattern in PassthroughStatsCollector
+      type: :http_passthrough,
       stats_type: :http,
       connection_count: 0,
       request_count: measurements[:count] || 1,
       bytes_sent: measurements[:bytes_sent] || 0,
       bytes_received: measurements[:bytes_received] || 0,
-      response_time_ms: measurements[:response_time_ms] || 0
+      response_time_ms: measurements[:response_time_ms] || 0,
+      status_code: metadata[:status_code]
     }
 
     PassthroughStatsCollector.record_passthrough_request(metadata[:tenant_id], metrics)
@@ -116,14 +119,15 @@ defmodule ReactiveProxy.Telemetry.PassthroughMetrics do
       port: metadata[:port],
       client_ip: metadata[:client_ip],
       timestamp: metadata[:timestamp] || System.system_time(:millisecond),
-      passthrough_type: :fallback,
+      # Must use :type field to match update_stats pattern in PassthroughStatsCollector
+      type: :https_fallback,
       stats_type: :fallback,
       connection_count: measurements[:count] || 1,
       request_count: 0,
       bytes_sent: measurements[:bytes_sent] || 0,
       bytes_received: measurements[:bytes_received] || 0,
       response_time_ms: measurements[:response_time_ms] || 0,
-      fallback_reason: metadata[:reason]
+      reason: metadata[:reason]
     }
 
     PassthroughStatsCollector.record_passthrough_request(metadata[:tenant_id], metrics)
