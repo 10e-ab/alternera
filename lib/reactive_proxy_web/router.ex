@@ -39,11 +39,30 @@ defmodule ReactiveProxyWeb.Router do
       required?: true
   end
 
+  pipeline :browser_authenticated do
+    plug :accepts, ["html"]
+    plug :fetch_session
+    plug :fetch_live_flash
+    plug :put_root_layout, html: {ReactiveProxyWeb.Layouts, :root}
+    plug :protect_from_forgery
+    plug :put_secure_browser_headers
+    plug :load_from_session
+    plug ReactiveProxyWeb.Plugs.RequireAuthenticatedUser
+  end
+
+  # Public browser routes (no authentication required)
   scope "/", ReactiveProxyWeb do
     pipe_through :browser
 
-    # Certificate download routes (outside of live session for regular controller)
+    # Public CA certificate download (shared across all tenants)
     get "/download-certificate", CertificateController, :download
+  end
+
+  # Authenticated browser routes (requires login)
+  scope "/", ReactiveProxyWeb do
+    pipe_through :browser_authenticated
+
+    # Tenant-specific certificate downloads (require authentication)
     get "/api/certificates/tenant/:id/download", CertificateController, :download_tenant_ca
 
     get "/api/certificates/tenant/:tenant_id/domain-bundle",
@@ -60,6 +79,11 @@ defmodule ReactiveProxyWeb.Router do
 
     # Tenant switching route (requires authentication)
     get "/switch-tenant/:tenant_id", TenantSwitchController, :switch
+  end
+
+  # LiveView routes with Ash authentication session
+  scope "/", ReactiveProxyWeb do
+    pipe_through :browser
 
     ash_authentication_live_session :authenticated_routes do
       # in each liveview, add one of the following at the top of the module:

@@ -23,6 +23,7 @@
 | ReDoS Risk | **MITIGATED** | Erlang VM has built-in `match_limit` protection; added explicit detection in `regex_cache.ex` |
 | Atom Table Exhaustion | **FALSE POSITIVE** | Tenant creation is admin-only; atoms bounded by tenant count |
 | authorize?: false overuse | **COMPLETE** | Phase 1-4 complete. SystemActor pattern, redundant removals, current_user in LiveViews, and Tenant actor policies for MCP tools |
+| Certificate Download Auth | **FIXED** | Added RequireAuthenticatedUser plug, moved tenant cert routes to authenticated pipeline |
 
 ---
 
@@ -49,7 +50,7 @@
 | **Open Redirect** | `tenant_switch_controller.ex:48-68` | Referer-based redirect without host validation | **FIXED** |
 | **TOCTOU in Temp Files** | `certificate_helper.ex:14-17` | Timestamp-only temp directory naming | **FIXED** |
 | **Unprotected Integer Parse** | 15+ LiveView handlers | `String.to_integer()` crashes on invalid input | **FIXED** |
-| **Certificate Download Auth** | `router.ex:45-59` | Weak tenant validation for downloads | OPEN |
+| **Certificate Download Auth** | `router.ex:45-59` | Weak tenant validation for downloads | **FIXED** |
 
 ---
 
@@ -116,10 +117,11 @@
 - **Issue:** Token-only authentication without rate limiting or expiration
 - **Risk:** Token enumeration, brute force, DoS via scenario triggering
 
-**Certificate Downloads Without Proper Auth**
+**Certificate Downloads Without Proper Auth** - FIXED
 - **File:** `lib/reactive_proxy_web/router.ex:45-59`
 - **Issue:** Certificate routes outside authenticated session block
 - **Risk:** Users could download other tenants' certificates
+- **Fix:** Created `RequireAuthenticatedUser` plug and moved tenant-specific certificate routes to `browser_authenticated` pipeline. Public CA cert download remains accessible without login.
 
 **authorize?: false Usage** - COMPLETE
 - **Scope:** ~110 occurrences across LiveView modules and MCP tools
