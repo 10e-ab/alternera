@@ -635,9 +635,19 @@ defmodule ReactiveProxy.StreamingBodyCollector do
     else
       {:error, :exdev} ->
         # Cross-device link error - need to copy+delete instead
-        with {:ok, _} <- File.copy(temp_path, final_path),
-             :ok <- File.rm(temp_path) do
-          {:ok, final_path}
+        case File.copy(temp_path, final_path) do
+          {:ok, _} ->
+            # Copy succeeded - clean up temp file (non-critical if this fails)
+            case File.rm(temp_path) do
+              :ok -> :ok
+              {:error, rm_reason} ->
+                Logger.warning("Failed to remove temp file after cross-device copy #{temp_path}: #{inspect(rm_reason)}")
+            end
+
+            {:ok, final_path}
+
+          {:error, reason} ->
+            {:error, reason}
         end
 
       {:error, reason} ->

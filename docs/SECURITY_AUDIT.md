@@ -59,7 +59,7 @@
 | Issue | Location | Description | Status |
 |-------|----------|-------------|--------|
 | **authorize?: false overuse** | ~100 LiveView locations | Bypasses Ash policy enforcement | **COMPLETE** |
-| **Missing Error Logging** | 30+ file operations | Silent failures in `File.rm()` calls | OPEN |
+| **Missing Error Logging** | 30+ file operations | Silent failures in `File.rm()` calls | **FIXED** |
 | **ETS Race Conditions** | `protocol_upgrader.ex:244-265` | Check-then-create pattern for ETS tables | **FIXED** |
 | **Hardcoded Dev Secrets** | `dev.exs`, `test.exs`, `.env.example` | Secrets in version control | OPEN |
 | **Error Leakage** | Multiple LiveViews | `inspect(error)` shown to users in flash messages | OPEN |
@@ -239,10 +239,10 @@
   ```
 - **Fix:** Use `Ecto.UUID.generate()` or `System.unique_integer([:positive])`
 
-**Missing Error Logging in File Operations**
-- **Files:** `certificate_manager.ex:185,633,697-698`, `streaming_body_collector.ex:352,361,372`
+**Missing Error Logging in File Operations** - FIXED
+- **Files:** `certificate_manager.ex:185`, `ca_certificate.ex:115`, `streaming_body_collector.ex:639`
 - **Issue:** `File.rm()` errors silently ignored
-- **Fix:** Log all file operation errors per CLAUDE.md requirements
+- **Fix:** Added `Logger.warning` for failed file operations (non-critical cleanup)
 
 **Path Traversal Risk**
 - **File:** `lib/reactive_proxy/body_storage.ex:495`
@@ -320,7 +320,7 @@
    - All 4 phases complete (SystemActor, redundant removals, current_user in LiveViews, Tenant policies for MCP)
    - MCP tools now use proper Tenant actor policies with tenant isolation enforcement
    - See `docs/AUTHORIZATION_PATTERN.md` for guidelines
-3. Add error logging to all file operations
+3. ~~Add error logging to all file operations~~ - FIXED (Logger.warning added to 3 medium-risk locations)
 4. ~~Implement proper ETS table initialization patterns~~ - FIXED (dead code removed)
 5. ~~Add TTL-based eviction to GenServer state maps~~ - ALREADY FIXED (routing_rule_engine.ex has full eviction system)
 

@@ -182,7 +182,14 @@ defmodule ReactiveProxy.SSL.CertificateManager do
 
   @impl true
   def handle_info({:cleanup_temp_files, files}, state) do
-    Enum.each(files, &File.rm/1)
+    Enum.each(files, fn file ->
+      case File.rm(file) do
+        :ok -> :ok
+        {:error, :enoent} -> :ok
+        {:error, reason} -> Logger.warning("Failed to cleanup temp file #{file}: #{inspect(reason)}")
+      end
+    end)
+
     {:noreply, state}
   end
 

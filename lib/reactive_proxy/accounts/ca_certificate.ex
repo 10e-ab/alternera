@@ -112,7 +112,11 @@ defmodule ReactiveProxy.Accounts.CaCertificate do
         Ash.Changeset.before_action(changeset, fn changeset ->
           # Delete file from filesystem (idempotent - don't fail if already deleted)
           if File.exists?(file_path) do
-            File.rm(file_path)
+            case File.rm(file_path) do
+              :ok -> :ok
+              {:error, reason} ->
+                Logger.warning("Failed to delete CA certificate file #{file_path}: #{inspect(reason)}")
+            end
           end
 
           changeset
