@@ -25,10 +25,10 @@ defmodule ReactiveProxyWeb.TenantShowLive do
   alias ReactiveProxyWeb.TenantShow.{
     ApiTab,
     CertificatesTab,
-    DataTab,
     ProxyUsersTab,
     SettingsTab,
     SslVerificationTab,
+    StorageTab,
     UsersTab,
     VariablesTab
   }
@@ -246,7 +246,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
     end
 
     socket
-    |> maybe_load_data_stats(active_tab)
+    |> maybe_load_storage_stats(active_tab)
   end
 
   # Fetch functions that return data without socket (for async loading)
@@ -421,7 +421,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
       |> assign(:current_uri, uri)
       |> assign(:show_extract_cert_form, show_extract_form)
       |> assign(:extract_form_data, extract_form_data)
-      |> maybe_load_data_stats(active_tab)
+      |> maybe_load_storage_stats(active_tab)
 
     {:noreply, socket}
   end
@@ -440,7 +440,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
     end
   end
 
-  defp maybe_load_data_stats(socket, "data") do
+  defp maybe_load_storage_stats(socket, "storage") do
     if is_nil(socket.assigns[:data_stats]) do
       case count_data_stats(socket.assigns.tenant, socket.assigns.current_user) do
         {:ok, stats} -> assign(socket, :data_stats, stats)
@@ -451,7 +451,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
     end
   end
 
-  defp maybe_load_data_stats(socket, _active_tab), do: socket
+  defp maybe_load_storage_stats(socket, _active_tab), do: socket
 
   # Async data loading handler - loads tenant data in parallel after mount
   @impl true
@@ -532,7 +532,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
     handle_component_notification(socket, msg)
   end
 
-  def handle_info({:data_tab_notify, msg}, socket) do
+  def handle_info({:storage_tab_notify, msg}, socket) do
     handle_component_notification(socket, msg)
   end
 

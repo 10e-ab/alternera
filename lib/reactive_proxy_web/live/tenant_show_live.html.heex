@@ -124,7 +124,7 @@
         <:tab id="certificates" label="Certificates" />
         <:tab id="ssl_verification" label="SSL Verification" />
         <:tab id="variables" label="Variables" />
-        <:tab id="data" label="Data" />
+        <:tab id="storage" label="Storage" />
       </.reactive_tabs>
     </div>
 
@@ -179,10 +179,10 @@
           tenant={@tenant}
           current_user={@current_user}
         />
-      <% "data" -> %>
+      <% "storage" -> %>
         <.live_component
-          module={DataTab}
-          id="data-tab"
+          module={StorageTab}
+          id="storage-tab"
           tenant={@tenant}
           current_user={@current_user}
           is_super_admin={@is_super_admin}
