@@ -61,13 +61,11 @@ defmodule ReactiveProxy.Telemetry.RoutingRulesHandler do
       Logger.warning(
         "Slow routing rule evaluation: #{Float.round(duration_ms, 2)}ms, " <>
           "tenant: #{metadata.tenant_id}, " <>
-          "evaluated: #{measurements.rules_evaluated}, " <>
           "matched: #{measurements.rules_matched}"
       )
     else
       Logger.debug(
         "Routing rules applied in #{Float.round(duration_ms, 2)}ms, " <>
-          "evaluated: #{measurements.rules_evaluated}, " <>
           "matched: #{measurements.rules_matched}, " <>
           "transformed: #{measurements.transformed}"
       )

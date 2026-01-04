@@ -319,9 +319,12 @@ defmodule ReactiveProxy.RoutingRules.RuleEvaluator do
     request[:host] || ReactiveProxy.Proxy.HttpUtils.get_host_from_request(request)
   end
 
-  # Check if host is cached as "no rules match"
-  # Cache is invalidated via PubSub when rules change, no TTL needed
-  defp check_host_no_match_cache(tenant_id, host) when is_binary(host) do
+  @doc """
+  Check if host is cached as "no rules match".
+  Returns :no_match if cached, :not_cached otherwise.
+  Cache is invalidated via PubSub when rules change, no TTL needed.
+  """
+  def check_host_no_match_cache(tenant_id, host) when is_binary(host) do
     cache_key = {tenant_id, :no_match_host, host}
 
     case :ets.lookup(:routing_rules_cache, cache_key) do
@@ -333,11 +336,13 @@ defmodule ReactiveProxy.RoutingRules.RuleEvaluator do
     end
   end
 
-  defp check_host_no_match_cache(_tenant_id, _host), do: :not_cached
+  def check_host_no_match_cache(_tenant_id, _host), do: :not_cached
 
-  # Cache host as "no rules match"
-  # Invalidated via PubSub when rules change for this tenant
-  defp cache_host_no_match(tenant_id, host) when is_binary(host) do
+  @doc """
+  Cache host as "no rules match".
+  Invalidated via PubSub when rules change for this tenant.
+  """
+  def cache_host_no_match(tenant_id, host) when is_binary(host) do
     cache_key = {tenant_id, :no_match_host, host}
     :ets.insert(:routing_rules_cache, {cache_key, true})
 
@@ -345,7 +350,7 @@ defmodule ReactiveProxy.RoutingRules.RuleEvaluator do
     :ok
   end
 
-  defp cache_host_no_match(_tenant_id, _host), do: :ok
+  def cache_host_no_match(_tenant_id, _host), do: :ok
 
   @doc """
   Invalidates the host no-match cache for a tenant.

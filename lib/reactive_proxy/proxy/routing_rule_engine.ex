@@ -109,68 +109,32 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
   @impl true
   def handle_call({:apply_rules, request, tenant_id}, _from, state) do
     start_time = System.monotonic_time(:microsecond)
+    host = request[:host]
 
-    # Emit telemetry start event
-    metadata = %{
-      tenant_id: tenant_id,
-      request_method: request[:method],
-      request_host: request[:host]
-    }
+    # Check host no-match cache FIRST - before loading any rules
+    # This is the fast path for hosts that we know don't match any rules
+    case RuleEvaluator.check_host_no_match_cache(tenant_id, host) do
+      :no_match ->
+        # Fast path: host is cached as "no rules match"
+        evaluation_time = System.monotonic_time(:microsecond) - start_time
 
-    :telemetry.execute(
-      [:reactive_proxy, :routing_rules, :apply, :start],
-      %{system_time: System.system_time()},
-      metadata
-    )
-
-    # Get rules from cache or database
-    cache_start = System.monotonic_time(:microsecond)
-    {rules, cache_hit?, state} = get_tenant_rules(tenant_id, state)
-    cache_duration = System.monotonic_time(:microsecond) - cache_start
-
-    # Emit cache telemetry
-    :telemetry.execute(
-      [:reactive_proxy, :routing_rules, :cache, if(cache_hit?, do: :hit, else: :miss)],
-      %{duration: cache_duration, rules_count: length(rules)},
-      metadata
-    )
-
-    # Update cache stats
-    state = update_cache_stats(state, cache_hit?)
-
-    # Find matching rules and apply transformations
-    case process_request(request, rules, tenant_id, start_time) do
-      {:ok, transformed_request, applied_rules} ->
-        # Calculate total duration
-        total_duration = System.monotonic_time(:microsecond) - start_time
-
-        # Emit telemetry stop event
-        :telemetry.execute(
-          [:reactive_proxy, :routing_rules, :apply, :stop],
-          %{
-            duration: total_duration,
-            rules_evaluated: length(rules),
-            rules_matched: length(applied_rules),
-            transformed: request != transformed_request
-          },
-          Map.put(metadata, :rule_ids, Enum.map(applied_rules, & &1.id))
-        )
-
-        # Store applied rules for response transformation (with size limit)
-        state =
-          if applied_rules != [] do
-            request_id = request[:request_id] || generate_request_id()
-            store_request_rules(state, request_id, applied_rules)
-          else
-            state
-          end
+        # Add tracking data to request
+        tracked_request =
+          Map.merge(request, %{
+            compiled_rules_version: nil,
+            rule_evaluation_time_us: evaluation_time,
+            rule_evaluation_mode: :host_cached,
+            record_execution: true
+          })
 
         state = update_in(state.stats.requests_processed, &(&1 + 1))
+        state = update_in(state.stats.cache_hits, &(&1 + 1))
 
-        state =
-          if applied_rules != [], do: update_in(state.stats.rules_applied, &(&1 + 1)), else: state
+        {:reply, {:ok, tracked_request, []}, state}
 
-        {:reply, {:ok, transformed_request, applied_rules}, state}
+      :not_cached ->
+        # Need to load and evaluate rules
+        do_apply_rules(request, tenant_id, host, start_time, state)
     end
   end
 
@@ -363,6 +327,76 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
   end
 
   # Private Functions
+
+  # Actual rule evaluation when host is not in no-match cache
+  defp do_apply_rules(request, tenant_id, host, start_time, state) do
+    # Emit telemetry start event
+    metadata = %{
+      tenant_id: tenant_id,
+      request_method: request[:method],
+      request_host: request[:host]
+    }
+
+    :telemetry.execute(
+      [:reactive_proxy, :routing_rules, :apply, :start],
+      %{system_time: System.system_time()},
+      metadata
+    )
+
+    # Get rules from cache or database
+    cache_start = System.monotonic_time(:microsecond)
+    {rules, cache_hit?, state} = get_tenant_rules(tenant_id, state)
+    cache_duration = System.monotonic_time(:microsecond) - cache_start
+
+    # Emit cache telemetry
+    :telemetry.execute(
+      [:reactive_proxy, :routing_rules, :cache, if(cache_hit?, do: :hit, else: :miss)],
+      %{duration: cache_duration, rules_count: length(rules)},
+      metadata
+    )
+
+    # Update cache stats
+    state = update_cache_stats(state, cache_hit?)
+
+    # Find matching rules and apply transformations
+    case process_request(request, rules, tenant_id, start_time) do
+      {:ok, transformed_request, applied_rules} ->
+        # Cache the host as no-match if no rules matched
+        if applied_rules == [] and host != nil do
+          RuleEvaluator.cache_host_no_match(tenant_id, host)
+        end
+
+        # Calculate total duration
+        total_duration = System.monotonic_time(:microsecond) - start_time
+
+        # Emit telemetry stop event
+        :telemetry.execute(
+          [:reactive_proxy, :routing_rules, :apply, :stop],
+          %{
+            duration: total_duration,
+            rules_matched: length(applied_rules),
+            transformed: request != transformed_request
+          },
+          Map.put(metadata, :rule_ids, Enum.map(applied_rules, & &1.id))
+        )
+
+        # Store applied rules for response transformation (with size limit)
+        state =
+          if applied_rules != [] do
+            request_id = request[:request_id] || generate_request_id()
+            store_request_rules(state, request_id, applied_rules)
+          else
+            state
+          end
+
+        state = update_in(state.stats.requests_processed, &(&1 + 1))
+
+        state =
+          if applied_rules != [], do: update_in(state.stats.rules_applied, &(&1 + 1)), else: state
+
+        {:reply, {:ok, transformed_request, applied_rules}, state}
+    end
+  end
 
   defp get_tenant_rules(tenant_id, state) do
     now = System.monotonic_time(:millisecond)
