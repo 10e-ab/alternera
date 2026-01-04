@@ -773,8 +773,6 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
 
   defp flush_stats_type(_tenant_id, _period_start, _type, _data), do: :ok
 
-  defp create_stats_record(nil), do: :ok
-
   defp create_stats_record(attrs) when is_map(attrs) do
     # Generate ID and timestamp
     record_id = Ecto.UUID.generate()

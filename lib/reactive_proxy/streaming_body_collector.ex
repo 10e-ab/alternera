@@ -639,9 +639,13 @@ defmodule ReactiveProxy.StreamingBodyCollector do
           {:ok, _} ->
             # Copy succeeded - clean up temp file (non-critical if this fails)
             case File.rm(temp_path) do
-              :ok -> :ok
+              :ok ->
+                :ok
+
               {:error, rm_reason} ->
-                Logger.warning("Failed to remove temp file after cross-device copy #{temp_path}: #{inspect(rm_reason)}")
+                Logger.warning(
+                  "Failed to remove temp file after cross-device copy #{temp_path}: #{inspect(rm_reason)}"
+                )
             end
 
             {:ok, final_path}

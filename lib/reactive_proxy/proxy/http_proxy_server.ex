@@ -1813,7 +1813,14 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
               :ssl.setopts(ssl_socket, [{:packet, :http_bin}, {:active, false}])
 
               # Handle all SSL requests as mocked - never connect to upstream
-              handle_fully_mocked_ssl_requests(ssl_socket, host, port, client_ip, mock_mock_id, auth_info)
+              handle_fully_mocked_ssl_requests(
+                ssl_socket,
+                host,
+                port,
+                client_ip,
+                mock_mock_id,
+                auth_info
+              )
 
             _ ->
               # HTTP/1.1 or no ALPN - use HTTP/1.1 handler
@@ -1823,7 +1830,14 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
               :ssl.setopts(ssl_socket, [{:packet, :http_bin}, {:active, false}])
 
               # Handle all SSL requests as mocked - never connect to upstream
-              handle_fully_mocked_ssl_requests(ssl_socket, host, port, client_ip, mock_mock_id, auth_info)
+              handle_fully_mocked_ssl_requests(
+                ssl_socket,
+                host,
+                port,
+                client_ip,
+                mock_mock_id,
+                auth_info
+              )
           end
 
         {:error, reason} ->
@@ -2067,7 +2081,14 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     handle_ssl_requests(ssl_socket, host, port, client_ip, user_id, auth_info)
   end
 
-  defp handle_fully_mocked_ssl_requests(ssl_socket, host, port, client_ip, mock_mock_id, auth_info) do
+  defp handle_fully_mocked_ssl_requests(
+         ssl_socket,
+         host,
+         port,
+         client_ip,
+         mock_mock_id,
+         auth_info
+       ) do
     tenant_id = Map.get(auth_info, :tenant_id)
 
     case parse_ssl_request(ssl_socket, client_ip, tenant_id, host) do
@@ -2078,7 +2099,14 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
         # Always use the mock request ID from the CONNECT header
         # The actual request might not have the header, so we use the one from CONNECT
-        handle_mocked_ssl_request_with_id(ssl_socket, mock_mock_id, host, port, client_ip, auth_info)
+        handle_mocked_ssl_request_with_id(
+          ssl_socket,
+          mock_mock_id,
+          host,
+          port,
+          client_ip,
+          auth_info
+        )
 
       {:error, :closed} ->
         Logger.debug("SSL connection closed by client for mocked #{host}")
@@ -2588,13 +2616,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
   # Retrieve body from capture agent if needed
   defp retrieve_body_from_capture(response) do
-    if Map.has_key?(response, :body_capture_result_pid) &&
+    if Map.has_key?(response, :body_capture_result) &&
          (is_nil(response.body) || response.body == "") do
-      Logger.debug(
-        "[SSL Response] Retrieving body from capture agent PID: #{inspect(response.body_capture_result_pid)}"
-      )
-
-      storage_result = Agent.get(response.body_capture_result_pid, & &1)
+      storage_result = response.body_capture_result
 
       body =
         case storage_result do
@@ -2654,6 +2678,11 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         tenant_id,
         request_data_with_rules
       )
+
+    # CRITICAL: Resolve body capture Agent BEFORE passing to async consumers
+    # This reads from Agent once, stops it immediately, and stores result in :body_capture_result
+    # Both recorder (async) and client sending can then use :body_capture_result safely
+    final_response = resolve_and_cleanup_body_capture(final_response)
 
     # Evaluate spy assertions if applicable
     assertion_result =
@@ -2959,6 +2988,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     final_response =
       apply_http_response_transformations(response_with_content_length, request_data, tenant_id)
 
+    # CRITICAL: Resolve body capture Agent BEFORE passing to async consumers
+    final_response = resolve_and_cleanup_body_capture(final_response)
+
     was_streamed = Map.get(final_response, :headers_sent, false)
 
     assertion_result =
@@ -3238,12 +3270,10 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   end
 
   defp retrieve_body_from_capture_if_needed(
-         %{body_capture_result_pid: pid, body: body} = response
+         %{body_capture_result: storage_result, body: body} = response
        )
        when is_nil(body) or body == "" do
-    Logger.debug("[HTTP Response] Retrieving body from capture agent PID: #{inspect(pid)}")
-    storage_result = Agent.get(pid, & &1)
-    Logger.debug("[HTTP Response] Storage result: #{inspect(storage_result)}")
+    Logger.debug("[HTTP Response] Retrieving body from pre-resolved capture result")
 
     body = extract_body_from_storage_result(storage_result)
 
@@ -3453,6 +3483,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     final_response =
       apply_passthrough_response_transformations(response, request_data, tracking_ctx.tenant_id)
 
+    # Resolve and cleanup Agent before sending
+    final_response = resolve_and_cleanup_body_capture(final_response)
+
     send_passthrough_response(socket, final_response, was_streamed)
     handle_http_connection_loop(socket, request_data)
   end
@@ -3554,22 +3587,47 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   end
 
   defp resolve_captured_body(response) do
-    if Map.has_key?(response, :body_capture_result_pid) &&
+    if Map.has_key?(response, :body_capture_result) &&
          (is_nil(response.body) || response.body == "") do
-      body = retrieve_captured_body(response.body_capture_result_pid)
+      body =
+        case response.body_capture_result do
+          %{storage_type: :inline_text, content: content} when is_binary(content) -> content
+          %{storage_type: :inline_binary, content: content} when is_binary(content) -> content
+          _ -> ""
+        end
+
       %{response | body: body}
     else
       response
     end
   end
 
-  defp retrieve_captured_body(result_pid) do
-    case Agent.get(result_pid, & &1) do
-      %{storage_type: :inline_text, content: content} when is_binary(content) -> content
-      %{storage_type: :inline_binary, content: content} when is_binary(content) -> content
-      _ -> ""
+  # Resolve body from capture Agent and stop the Agent
+  # Call this ONCE before passing response to async consumers
+  defp resolve_and_cleanup_body_capture(%{body_capture_result_pid: pid} = response)
+       when is_pid(pid) do
+    # Read the result from Agent
+    result =
+      try do
+        Agent.get(pid, & &1)
+      catch
+        :exit, _ -> nil
+      end
+
+    # Stop the Agent immediately - we have the data
+    try do
+      Agent.stop(pid, :normal, 5000)
+    catch
+      :exit, _ -> :ok
     end
+
+    # Store resolved result and remove the pid
+    response
+    |> Map.put(:body_capture_result, result)
+    |> Map.delete(:body_capture_result_pid)
   end
+
+  defp resolve_and_cleanup_body_capture(response), do: response
 
   defp handle_websocket_upgrade(socket, request_data) do
     Logger.info("🔌 WebSocket upgrade request detected")

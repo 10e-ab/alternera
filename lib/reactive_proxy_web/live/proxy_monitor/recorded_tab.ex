@@ -118,6 +118,40 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
     {:ok, assign(socket, :expanded_rows, expanded_rows)}
   end
 
+  def update(%{download_body: params}, socket) do
+    # Handle download_body event forwarded from parent
+    %{"record-id" => record_id, "type" => type} = params
+    record = find_record_by_id_and_type_from_db(record_id, type, socket.assigns[:current_user])
+
+    socket =
+      case record do
+        nil ->
+          socket
+
+        %{storage_type: :file, body_file_path: file_path, content_type: content_type}
+        when is_binary(file_path) ->
+          case File.read(file_path) do
+            {:ok, content} ->
+              filename = Path.basename(file_path)
+
+              push_event(socket, "download", %{
+                "content" => Base.encode64(content),
+                "filename" => filename,
+                "content_type" => content_type || "application/octet-stream"
+              })
+
+            {:error, reason} ->
+              Logger.error("Failed to read body file #{file_path}: #{inspect(reason)}")
+              socket
+          end
+
+        _ ->
+          socket
+      end
+
+    {:ok, socket}
+  end
+
   def update(assigns, socket) do
     socket =
       socket

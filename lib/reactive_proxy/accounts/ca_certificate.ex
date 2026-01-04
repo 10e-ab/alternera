@@ -113,9 +113,13 @@ defmodule ReactiveProxy.Accounts.CaCertificate do
           # Delete file from filesystem (idempotent - don't fail if already deleted)
           if File.exists?(file_path) do
             case File.rm(file_path) do
-              :ok -> :ok
+              :ok ->
+                :ok
+
               {:error, reason} ->
-                Logger.warning("Failed to delete CA certificate file #{file_path}: #{inspect(reason)}")
+                Logger.warning(
+                  "Failed to delete CA certificate file #{file_path}: #{inspect(reason)}"
+                )
             end
           end
 

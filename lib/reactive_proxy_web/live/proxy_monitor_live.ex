@@ -786,6 +786,19 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     {:noreply, socket}
   end
 
+  # Forward download_body event to the active tab component
+  def handle_event("download_body", params, socket) do
+    case Map.get(@all_tabs, socket.assigns.active_tab) do
+      {module, id} ->
+        send_update(module, [{:id, id}, {:download_body, params}])
+
+      nil ->
+        :ok
+    end
+
+    {:noreply, socket}
+  end
+
   def handle_event("change_time_range", %{"time_range" => "custom"}, socket) do
     # When custom is selected, just update the time_range assign
     # The user will then need to set date_from and date_to

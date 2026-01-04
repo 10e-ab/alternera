@@ -516,9 +516,9 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
   end
 
   defp handle_response_body_storage(response, storage_context) do
-    case Map.get(response, :body_capture_result_pid) do
+    case Map.get(response, :body_capture_result) do
       nil -> store_regular_response_body(response.body, storage_context)
-      result_pid -> get_captured_response_body(result_pid)
+      storage_result -> storage_result
     end
   end
 
@@ -564,26 +564,6 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
   end
 
   defp store_regular_response_body(_, _storage_context), do: create_empty_storage_result()
-
-  defp get_captured_response_body(result_pid) do
-    storage_result =
-      try do
-        Agent.get(result_pid, & &1)
-      rescue
-        error ->
-          Logger.error("Failed to retrieve response body result from Agent: #{inspect(error)}")
-          nil
-      end
-
-    case storage_result do
-      nil ->
-        Logger.warning("[RESPONSE STREAMING] No storage result available")
-        create_empty_storage_result()
-
-      result ->
-        result
-    end
-  end
 
   defp store_error_body(error_body, record_id, content_type, tenant_id, url, tenant) do
     case BodyStorage.store_body(
