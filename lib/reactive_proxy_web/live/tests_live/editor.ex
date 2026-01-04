@@ -274,13 +274,22 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
   # Get request and response data from the linked exchange
   defp get_exchange_data(test, tenant_id, current_user) do
-    exchange_id = Map.get(test, :created_from_request_id)
+    # First, check if we have a valid snapshot
+    case Map.get(test, :source_exchange_snapshot) do
+      snapshot when is_map(snapshot) and map_size(snapshot) > 0 ->
+        Logger.debug("[TestEditor] Using snapshot for exchange data")
+        build_data_from_snapshot(snapshot, test)
 
-    if exchange_id do
-      fetch_exchange_data(exchange_id, test, tenant_id, current_user)
-    else
-      Logger.debug("[TestEditor] No created_from_request_id on test")
-      build_data_from_test(test)
+      _ ->
+        # No snapshot, fall back to live fetch
+        exchange_id = Map.get(test, :created_from_request_id)
+
+        if exchange_id do
+          fetch_exchange_data(exchange_id, test, tenant_id, current_user)
+        else
+          Logger.debug("[TestEditor] No created_from_request_id on test")
+          build_data_from_test(test)
+        end
     end
   rescue
     e ->
@@ -299,6 +308,60 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       error ->
         Logger.warning("[TestEditor] Failed to load exchange #{exchange_id}: #{inspect(error)}")
         build_data_from_test(test)
+    end
+  end
+
+  defp build_data_from_snapshot(snapshot, test) do
+    request_headers = Map.get(snapshot, "request_headers") || %{}
+    response_headers = Map.get(snapshot, "response_headers") || %{}
+    query_params = Map.get(snapshot, "query_params") || %{}
+    {path, host, scheme, port} = extract_url_components_from_snapshot(snapshot)
+    response_body = determine_response_body_from_snapshot(test, snapshot)
+
+    %{
+      request_body: Map.get(snapshot, "request_text_body") || "",
+      response_body: response_body,
+      status_code: Map.get(snapshot, "status_code"),
+      method: Map.get(snapshot, "method"),
+      path: path,
+      host: host,
+      scheme: scheme,
+      port: port,
+      client_ip: Map.get(snapshot, "client_ip") || "",
+      response_time_ms: Map.get(snapshot, "response_time_ms"),
+      request_headers: request_headers,
+      response_headers: response_headers,
+      query_params: query_params,
+      request_header_names: Map.keys(request_headers),
+      response_header_names: Map.keys(response_headers),
+      query_param_names: Map.keys(query_params)
+    }
+  end
+
+  defp extract_url_components_from_snapshot(snapshot) do
+    case Map.get(snapshot, "url") do
+      nil ->
+        {"", "", "https", nil}
+
+      url ->
+        case URI.parse(url) do
+          %URI{path: p, host: h, scheme: s, port: port} ->
+            {p || "/", h || "", s || "https", port}
+
+          _ ->
+            {"", "", "https", nil}
+        end
+    end
+  end
+
+  defp determine_response_body_from_snapshot(test, snapshot) do
+    test_type = Map.get(test, :type)
+    test_response_body = Map.get(test, :response_text_body, "") || ""
+
+    if test_type == :probe and test_response_body != "" do
+      test_response_body
+    else
+      Map.get(snapshot, "response_text_body") || ""
     end
   end
 

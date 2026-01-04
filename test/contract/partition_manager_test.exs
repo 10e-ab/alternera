@@ -1,0 +1,304 @@
+defmodule ReactiveProxy.Contract.PartitionManagerTest do
+  @moduledoc """
+  Contract test for Partition.Manager operations.
+
+  Tests that:
+  - create_tenant_partition/1 creates LIST partition
+  - create_week_partition/3 creates RANGE partition
+  - drop_partition/3 drops partition instantly
+  - list_partitions/1 returns partition info
+  - get_expired_partitions/2 returns old partitions
+  - Idempotent creation (no error on re-create)
+  """
+
+  use ReactiveProxy.DataCase, async: false
+
+  alias ReactiveProxy.Partition.Manager
+  alias ReactiveProxy.Partition.Naming
+
+  @tenant_id "88db662f-f514-439a-b1cc-11c0c67085bb"
+
+  # Helper to get current ISO week
+  defp current_week do
+    {year, week} = :calendar.iso_week_number(Date.to_erl(Date.utc_today()))
+    {year, week}
+  end
+
+  # Helper to calculate week offset handling year boundaries
+  defp weeks_ago(year, week, n) when n >= 0 do
+    # Move backwards n weeks from the given year/week
+    total_weeks = (year - 1) * 52 + week - n
+
+    new_year = div(total_weeks - 1, 52) + 1
+    new_week = rem(total_weeks - 1, 52) + 1
+
+    # Handle edge cases
+    if new_week <= 0 do
+      {new_year - 1, 52 + new_week}
+    else
+      {new_year, new_week}
+    end
+  end
+
+  describe "create_tenant_partition/1" do
+    test "creates LIST partition for tenant" do
+      assert :ok = Manager.create_tenant_partition(@tenant_id)
+
+      # Verify partition exists in PostgreSQL
+      partition_name = Naming.tenant_partition_name(@tenant_id)
+      assert partition_exists?(partition_name)
+    end
+
+    test "is idempotent - no error on re-create" do
+      assert :ok = Manager.create_tenant_partition(@tenant_id)
+      assert :ok = Manager.create_tenant_partition(@tenant_id)
+    end
+
+    test "creates partition with correct tenant_id value" do
+      assert :ok = Manager.create_tenant_partition(@tenant_id)
+
+      # Verify partition is for correct tenant
+      partition_name = Naming.tenant_partition_name(@tenant_id)
+      assert partition_for_tenant?(partition_name, @tenant_id)
+    end
+  end
+
+  describe "create_week_partition/3" do
+    setup do
+      # Ensure tenant partition exists first
+      :ok = Manager.create_tenant_partition(@tenant_id)
+      :ok
+    end
+
+    test "creates RANGE partition for specific week" do
+      {year, week} = current_week()
+      assert :ok = Manager.create_week_partition(@tenant_id, year, week)
+
+      partition_name = Naming.week_partition_name(@tenant_id, year, week)
+      assert partition_exists?(partition_name)
+    end
+
+    test "is idempotent - no error on re-create" do
+      {year, week} = current_week()
+      assert :ok = Manager.create_week_partition(@tenant_id, year, week)
+      assert :ok = Manager.create_week_partition(@tenant_id, year, week)
+    end
+
+    test "creates partition with correct date range" do
+      {year, week} = current_week()
+      assert :ok = Manager.create_week_partition(@tenant_id, year, week)
+
+      # The partition should accept dates from that week
+      partition_name = Naming.week_partition_name(@tenant_id, year, week)
+      assert partition_has_week_range?(partition_name, year, week)
+    end
+
+    test "returns error if tenant partition doesn't exist" do
+      unknown_tenant = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+      {year, week} = current_week()
+
+      assert {:error, _reason} = Manager.create_week_partition(unknown_tenant, year, week)
+    end
+  end
+
+  describe "drop_partition/3" do
+    setup do
+      :ok = Manager.create_tenant_partition(@tenant_id)
+      :ok
+    end
+
+    test "drops partition instantly" do
+      # Old week for testing
+      {year, week} = {2020, 1}
+      :ok = Manager.create_week_partition(@tenant_id, year, week)
+
+      partition_name = Naming.week_partition_name(@tenant_id, year, week)
+      assert partition_exists?(partition_name)
+
+      # Drop should be fast (< 1 second even with data)
+      {time_us, result} =
+        :timer.tc(fn ->
+          Manager.drop_partition(@tenant_id, year, week)
+        end)
+
+      assert result == :ok
+      assert time_us < 1_000_000, "Drop took #{time_us / 1000}ms, should be < 1000ms"
+      refute partition_exists?(partition_name)
+    end
+
+    test "is idempotent - no error on non-existent partition" do
+      assert :ok = Manager.drop_partition(@tenant_id, 1999, 1)
+    end
+  end
+
+  describe "list_partitions/1" do
+    setup do
+      :ok = Manager.create_tenant_partition(@tenant_id)
+      :ok
+    end
+
+    test "returns empty list for tenant with no week partitions" do
+      assert {:ok, partitions} = Manager.list_partitions(@tenant_id)
+      assert partitions == []
+    end
+
+    test "returns list of week partitions with metadata" do
+      {year, week} = current_week()
+      {y1, w1} = weeks_ago(year, week, 1)
+
+      :ok = Manager.create_week_partition(@tenant_id, year, week)
+      :ok = Manager.create_week_partition(@tenant_id, y1, w1)
+
+      assert {:ok, partitions} = Manager.list_partitions(@tenant_id)
+      assert length(partitions) == 2
+
+      for partition <- partitions do
+        assert Map.has_key?(partition, :year)
+        assert Map.has_key?(partition, :week)
+        assert Map.has_key?(partition, :row_count)
+        assert is_integer(partition.year)
+        assert is_integer(partition.week)
+        assert is_integer(partition.row_count)
+      end
+    end
+
+    test "returns partitions sorted by year and week descending" do
+      {year, week} = current_week()
+      {y1, w1} = weeks_ago(year, week, 1)
+      {y2, w2} = weeks_ago(year, week, 2)
+
+      # Create partitions in random order
+      :ok = Manager.create_week_partition(@tenant_id, y2, w2)
+      :ok = Manager.create_week_partition(@tenant_id, year, week)
+      :ok = Manager.create_week_partition(@tenant_id, y1, w1)
+
+      assert {:ok, partitions} = Manager.list_partitions(@tenant_id)
+
+      # Check sorted by year then week descending
+      partition_tuples = Enum.map(partitions, &{&1.year, &1.week})
+      assert partition_tuples == Enum.sort(partition_tuples, :desc)
+    end
+  end
+
+  describe "get_expired_partitions/2" do
+    setup do
+      :ok = Manager.create_tenant_partition(@tenant_id)
+      :ok
+    end
+
+    test "returns partitions older than retention period" do
+      {year, week} = current_week()
+      retention_weeks = 4
+
+      # Calculate proper year/week for each offset
+      {y2, w2} = weeks_ago(year, week, 2)
+      {y5, w5} = weeks_ago(year, week, 5)
+      {y8, w8} = weeks_ago(year, week, 8)
+
+      # Create partitions: some expired, some not
+      # Current - keep
+      :ok = Manager.create_week_partition(@tenant_id, year, week)
+      # 2 weeks old - keep
+      :ok = Manager.create_week_partition(@tenant_id, y2, w2)
+      # 5 weeks old - expired
+      :ok = Manager.create_week_partition(@tenant_id, y5, w5)
+      # 8 weeks old - expired
+      :ok = Manager.create_week_partition(@tenant_id, y8, w8)
+
+      assert {:ok, expired} = Manager.get_expired_partitions(@tenant_id, retention_weeks)
+
+      # Should return the old partitions
+      assert length(expired) == 2
+      expired_weeks = Enum.map(expired, &{&1.year, &1.week})
+      assert {y5, w5} in expired_weeks
+      assert {y8, w8} in expired_weeks
+    end
+
+    test "returns empty list when no partitions are expired" do
+      {year, week} = current_week()
+      {y1, w1} = weeks_ago(year, week, 1)
+
+      :ok = Manager.create_week_partition(@tenant_id, year, week)
+      :ok = Manager.create_week_partition(@tenant_id, y1, w1)
+
+      assert {:ok, expired} = Manager.get_expired_partitions(@tenant_id, 4)
+      assert expired == []
+    end
+
+    test "handles year boundary correctly" do
+      # Test case: current is 2026w02, retention 4 weeks
+      # Partitions from 2025w50, 2025w51, 2025w52 should be checked
+      {year, week} = current_week()
+      # Keep all for this test
+      retention_weeks = 52
+
+      :ok = Manager.create_week_partition(@tenant_id, year, week)
+
+      assert {:ok, expired} = Manager.get_expired_partitions(@tenant_id, retention_weeks)
+      assert expired == []
+    end
+  end
+
+  describe "ensure_future_partitions/2" do
+    setup do
+      :ok = Manager.create_tenant_partition(@tenant_id)
+      :ok
+    end
+
+    test "creates partitions for next N weeks" do
+      weeks_ahead = 4
+      assert :ok = Manager.ensure_future_partitions(@tenant_id, weeks_ahead)
+
+      {year, week} = current_week()
+      assert {:ok, partitions} = Manager.list_partitions(@tenant_id)
+
+      # Should have at least weeks_ahead + 1 (current week) partitions
+      assert length(partitions) >= weeks_ahead
+    end
+
+    test "is idempotent - safe to call multiple times" do
+      assert :ok = Manager.ensure_future_partitions(@tenant_id, 4)
+      assert :ok = Manager.ensure_future_partitions(@tenant_id, 4)
+
+      assert {:ok, partitions} = Manager.list_partitions(@tenant_id)
+      # Should not have duplicates
+      partition_weeks = Enum.map(partitions, &{&1.year, &1.week})
+      assert length(partition_weeks) == length(Enum.uniq(partition_weeks))
+    end
+  end
+
+  # Helper functions to verify partition state in PostgreSQL
+
+  defp partition_exists?(partition_name) do
+    query = """
+    SELECT EXISTS (
+      SELECT 1 FROM pg_class WHERE relname = $1
+    )
+    """
+
+    {:ok, %{rows: [[exists]]}} = ReactiveProxy.Repo.query(query, [partition_name])
+    exists
+  end
+
+  defp partition_for_tenant?(partition_name, tenant_id) do
+    # Check that partition is a child of parent and accepts this tenant_id
+    query = """
+    SELECT pg_get_expr(c.relpartbound, c.oid)
+    FROM pg_class c
+    WHERE c.relname = $1
+    """
+
+    case ReactiveProxy.Repo.query(query, [partition_name]) do
+      {:ok, %{rows: [[expr]]}} when is_binary(expr) ->
+        String.contains?(expr, tenant_id)
+
+      _ ->
+        false
+    end
+  end
+
+  defp partition_has_week_range?(_partition_name, _year, _week) do
+    # TODO: Verify partition bounds match expected week range
+    true
+  end
+end

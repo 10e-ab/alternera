@@ -7,6 +7,8 @@ defmodule ReactiveProxy.Testing.Test do
   standalone tests with custom conditions.
   """
 
+  alias ReactiveProxy.Testing.ExchangeSnapshot
+
   use Ash.Resource,
     otp_app: :reactive_proxy,
     domain: ReactiveProxy.Testing,
@@ -61,7 +63,10 @@ defmodule ReactiveProxy.Testing.Test do
     :schedule_enabled,
     :environment_id,
     :last_executed_at,
-    :last_execution_status
+    :last_execution_status,
+    # Snapshot fields
+    :source_exchange_snapshot,
+    :source_exchange_snapshot_at
   ]
 
   postgres do
@@ -92,6 +97,7 @@ defmodule ReactiveProxy.Testing.Test do
     define :list_by_priority
     define :list_enabled
     define :create_from_exchange, args: [:exchange_id, :type]
+    define :update_from_exchange, args: [:exchange_id]
   end
 
   actions do
@@ -163,9 +169,8 @@ defmodule ReactiveProxy.Testing.Test do
 
         # Fetch the exchange
         case Ash.get(ReactiveProxy.Proxy.HttpExchange, exchange_id,
-               actor: actor,
-               tenant: tenant_id,
-               actor: ReactiveProxy.SystemActor.new()
+               actor: ReactiveProxy.SystemActor.new(),
+               tenant: tenant_id
              ) do
           {:ok, nil} ->
             Ash.Changeset.add_error(changeset, field: :exchange_id, message: "Exchange not found")
@@ -313,6 +318,14 @@ defmodule ReactiveProxy.Testing.Test do
                 |> Ash.Changeset.change_attribute(:client_ip, exchange.client_ip)
                 |> Ash.Changeset.change_attribute(:user_agent, exchange.user_agent)
                 |> Ash.Changeset.change_attribute(:created_from_request_id, exchange.id)
+                |> Ash.Changeset.change_attribute(
+                  :source_exchange_snapshot,
+                  ExchangeSnapshot.build_snapshot(exchange)
+                )
+                |> Ash.Changeset.change_attribute(
+                  :source_exchange_snapshot_at,
+                  DateTime.utc_now()
+                )
 
               # For request tests, add target_url and target_method
               if type == :probe do
@@ -328,6 +341,41 @@ defmodule ReactiveProxy.Testing.Test do
                 message: "Exchange has no response yet"
               )
             end
+
+          {:error, _} ->
+            Ash.Changeset.add_error(changeset, field: :exchange_id, message: "Exchange not found")
+        end
+      end
+    end
+
+    update :update_from_exchange do
+      description "Update a test's snapshot from an existing HTTP exchange"
+      require_atomic? false
+
+      argument :exchange_id, :uuid do
+        allow_nil? false
+        description "UUID of the HTTP exchange to update snapshot from"
+      end
+
+      change fn changeset, context ->
+        exchange_id = Ash.Changeset.get_argument(changeset, :exchange_id)
+        tenant_id = context.tenant
+
+        case Ash.get(ReactiveProxy.Proxy.HttpExchange, exchange_id,
+               actor: ReactiveProxy.SystemActor.new(),
+               tenant: tenant_id
+             ) do
+          {:ok, nil} ->
+            Ash.Changeset.add_error(changeset, field: :exchange_id, message: "Exchange not found")
+
+          {:ok, exchange} ->
+            changeset
+            |> Ash.Changeset.change_attribute(
+              :source_exchange_snapshot,
+              ExchangeSnapshot.build_snapshot(exchange)
+            )
+            |> Ash.Changeset.change_attribute(:source_exchange_snapshot_at, DateTime.utc_now())
+            |> Ash.Changeset.change_attribute(:last_updated_from_exchange_id, exchange.id)
 
           {:error, _} ->
             Ash.Changeset.add_error(changeset, field: :exchange_id, message: "Exchange not found")
@@ -708,6 +756,17 @@ defmodule ReactiveProxy.Testing.Test do
       public? true
       constraints one_of: [:success, :failure, :error, :timeout]
       description "Status of the last execution"
+    end
+
+    # Exchange snapshot fields (for partition-based cleanup)
+    attribute :source_exchange_snapshot, :map do
+      public? true
+      description "Snapshot of the source exchange data for autocomplete after exchange deletion"
+    end
+
+    attribute :source_exchange_snapshot_at, :utc_datetime_usec do
+      public? true
+      description "Timestamp when the source exchange snapshot was captured"
     end
 
     timestamps()

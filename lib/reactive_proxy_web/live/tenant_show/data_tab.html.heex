@@ -99,14 +99,17 @@
                 <div></div>
 
                 <.reactive_input
-                  label="HTTP Exchanges (days)"
+                  label="HTTP Exchanges (weeks)"
                   type="number"
-                  name="retention_http_exchanges_days"
+                  name="http_exchanges_retention_weeks"
+                  min={@retention_min_weeks}
+                  max={@retention_max_weeks}
+                  help={"#{@retention_min_weeks}-#{@retention_max_weeks} weeks. Partitions older than this are dropped."}
                   value={
                     Map.get(
                       @form_data,
-                      "retention_http_exchanges_days",
-                      @tenant.retention_http_exchanges_days
+                      "http_exchanges_retention_weeks",
+                      @tenant.http_exchanges_retention_weeks
                     )
                   }
                 />
@@ -215,10 +218,10 @@
                   HTTP Exchanges
                 </dt>
                 <dd class="text-sm text-gray-900 dark:text-white">
-                  <%= if @tenant.retention_http_exchanges_days do %>
-                    {@tenant.retention_http_exchanges_days} days
+                  <%= if @tenant.http_exchanges_retention_weeks do %>
+                    {@tenant.http_exchanges_retention_weeks} week(s)
                   <% else %>
-                    <span class="text-gray-500">Disabled</span>
+                    <span class="text-gray-500">Not set</span>
                   <% end %>
                 </dd>
               </div>
@@ -379,14 +382,21 @@
                   <strong>{stats.total}</strong>
                   total {if stats.total == 1, do: "exchange", else: "exchanges"}
                 </p>
-                <%= if stats.retention_days && stats.retention_days > 0 do %>
+                <%= if stats.retention_weeks && stats.retention_weeks > 0 do %>
                   <p class="text-sm text-blue-700 dark:text-blue-300">
                     <%= if stats.old == 0 do %>
-                      <strong>0</strong> exchanges older than {stats.retention_days} days.
+                      <strong>0</strong>
+                      exchanges older than {stats.retention_weeks} {if stats.retention_weeks == 1,
+                        do: "week",
+                        else: "weeks"}.
                     <% else %>
                       <strong>{stats.old}</strong> {if stats.old == 1,
                         do: "exchange is",
-                        else: "exchanges are"} older than {stats.retention_days} days.
+                        else: "exchanges are"} older than {stats.retention_weeks} {if stats.retention_weeks ==
+                                                                                        1,
+                                                                                      do: "week",
+                                                                                      else:
+                                                                                        "weeks"}.
                     <% end %>
                   </p>
                 <% else %>

@@ -60,10 +60,10 @@
 |-------|----------|-------------|--------|
 | **authorize?: false overuse** | ~100 LiveView locations | Bypasses Ash policy enforcement | **COMPLETE** |
 | **Missing Error Logging** | 30+ file operations | Silent failures in `File.rm()` calls | OPEN |
-| **ETS Race Conditions** | `protocol_upgrader.ex:244-265` | Check-then-create pattern for ETS tables | OPEN |
+| **ETS Race Conditions** | `protocol_upgrader.ex:244-265` | Check-then-create pattern for ETS tables | **FIXED** |
 | **Hardcoded Dev Secrets** | `dev.exs`, `test.exs`, `.env.example` | Secrets in version control | OPEN |
 | **Error Leakage** | Multiple LiveViews | `inspect(error)` shown to users in flash messages | OPEN |
-| **GenServer State Bloat** | `routing_rule_engine.ex:88-91` | `request_rules` map grows without cleanup | OPEN |
+| **GenServer State Bloat** | `routing_rule_engine.ex:88-91` | `request_rules` map grows without cleanup | **ALREADY FIXED** |
 
 ---
 
@@ -257,15 +257,15 @@
 - **Risk:** Duplicate serial numbers breaking SSL chain validation
 - **Fix:** Add file-based lock or use database sequence
 
-**ETS Table Creation Race**
+**ETS Table Creation Race** - FIXED (Dead code removed)
 - **File:** `lib/reactive_proxy/proxy/protocol_upgrader.ex:244-265`
 - **Issue:** Check-then-create pattern for ETS tables
-- **Fix:** Use atomic operations or proper locking
+- **Fix:** Removed dead code (`protocol_upgrader.ex`, `protocol_tracking_enhancement.ex`, `protocol_stats_component.ex`) - never integrated into proxy flow
 
-**GenServer State Accumulation**
+**GenServer State Accumulation** - ALREADY FIXED
 - **File:** `lib/reactive_proxy/proxy/routing_rule_engine.ex:88-91`
 - **Issue:** `request_rules` map grows to 50,000 entries without TTL
-- **Fix:** Add TTL-based eviction
+- **Fix:** Already implemented: TTL-based cleanup (10 min), size limit (50K), oldest-first eviction (10%), periodic cleanup (5 min)
 
 ### 8. Error Handling
 
@@ -321,8 +321,8 @@
    - MCP tools now use proper Tenant actor policies with tenant isolation enforcement
    - See `docs/AUTHORIZATION_PATTERN.md` for guidelines
 3. Add error logging to all file operations
-4. Implement proper ETS table initialization patterns
-5. Add TTL-based eviction to GenServer state maps
+4. ~~Implement proper ETS table initialization patterns~~ - FIXED (dead code removed)
+5. ~~Add TTL-based eviction to GenServer state maps~~ - ALREADY FIXED (routing_rule_engine.ex has full eviction system)
 
 ---
 

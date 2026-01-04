@@ -65,6 +65,13 @@ config :reactive_proxy, storage_paths: storage_paths
 config :reactive_proxy,
   proxy_protocol_enabled: System.get_env("PROXY_PROTOCOL_ENABLED") == "true"
 
+# Partition-based retention configuration
+# Controls how long HTTP exchanges are kept before cleanup
+config :reactive_proxy, :retention,
+  min_weeks: String.to_integer(System.get_env("RETENTION_MIN_WEEKS") || "1"),
+  max_weeks: String.to_integer(System.get_env("RETENTION_MAX_WEEKS") || "12"),
+  default_weeks: String.to_integer(System.get_env("RETENTION_DEFAULT_WEEKS") || "4")
+
 # Log rotation configuration from environment variables
 # These override the defaults set in config.exs
 log_rotation_enabled = System.get_env("LOG_ROTATION_ENABLED", "true") == "true"

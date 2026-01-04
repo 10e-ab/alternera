@@ -4,9 +4,14 @@ defmodule ReactiveProxy.StreamingBodyCollector do
 
   Supports both chunked transfer encoding and regular content-length transfers.
   Dynamically switches between in-memory and file storage based on content size.
+
+  File storage is organized by week for efficient partition-based cleanup:
+  `{storage_dir}/{tenant_id}/http/{year}w{week}/{record_id}/body.{ext}`
   """
 
   require Logger
+
+  alias ReactiveProxy.Partition.Naming
 
   # 64KB
   @inline_threshold 64 * 1024
@@ -31,6 +36,8 @@ defmodule ReactiveProxy.StreamingBodyCollector do
     :first_chunk_analyzed,
     :z_stream,
     :was_decompressed,
+    # Timestamp for week-aligned storage path
+    :requested_at,
     decompression_enabled: true
   ]
 
@@ -51,6 +58,7 @@ defmodule ReactiveProxy.StreamingBodyCollector do
           first_chunk_analyzed: boolean(),
           z_stream: reference() | nil,
           was_decompressed: boolean(),
+          requested_at: DateTime.t() | nil,
           decompression_enabled: boolean()
         }
 
@@ -65,6 +73,7 @@ defmodule ReactiveProxy.StreamingBodyCollector do
   - `:request_host` - Host being requested
   - `:save_large_payload_domains` - List of domains allowed for large payload file storage
   - `:decompression_enabled` - Whether to decompress bodies (default: true)
+  - `:requested_at` - Timestamp for week-aligned file storage (default: current time)
   """
   @spec start_collection(String.t(), keyword()) :: t()
   def start_collection(record_id, opts \\ []) do
@@ -75,6 +84,7 @@ defmodule ReactiveProxy.StreamingBodyCollector do
     request_host = Keyword.get(opts, :request_host)
     save_large_payload_domains = Keyword.get(opts, :save_large_payload_domains, [])
     decompression_enabled = Keyword.get(opts, :decompression_enabled, true)
+    requested_at = Keyword.get(opts, :requested_at, DateTime.utc_now())
 
     # Initialize zlib stream for gzip/deflate decompression only if enabled
     {z_stream, will_decompress} =
@@ -102,6 +112,7 @@ defmodule ReactiveProxy.StreamingBodyCollector do
       first_chunk_analyzed: false,
       z_stream: z_stream,
       was_decompressed: will_decompress,
+      requested_at: requested_at,
       decompression_enabled: decompression_enabled
     }
   end
@@ -608,13 +619,9 @@ defmodule ReactiveProxy.StreamingBodyCollector do
       Application.get_env(:reactive_proxy, :storage_paths, [])[:body_storage_dir] ||
         "priv/body_storage"
 
-    # Build final path: {storage_dir}/{tenant_id}/{record_id}/body.{ext}
-    base_path =
-      if collector.tenant_id do
-        Path.join([storage_dir, collector.tenant_id, collector.record_id])
-      else
-        Path.join([storage_dir, "default", collector.record_id])
-      end
+    # Build final path with week-aligned structure for partition-based cleanup:
+    # {storage_dir}/{tenant_id}/http/{year}w{week}/{record_id}/body.{ext}
+    base_path = build_week_aligned_storage_path(storage_dir, collector)
 
     # Determine file extension from content type
     extension = get_file_extension(collector.content_type)
@@ -636,6 +643,22 @@ defmodule ReactiveProxy.StreamingBodyCollector do
       {:error, reason} ->
         {:error, reason}
     end
+  end
+
+  # Build storage path with week-aligned directory structure
+  # Path format: {storage_dir}/{tenant_id}/http/{year}w{week}/{record_id}
+  defp build_week_aligned_storage_path(storage_dir, collector) do
+    tenant_id = collector.tenant_id || "default"
+
+    # Get year/week from requested_at timestamp
+    requested_at = collector.requested_at || DateTime.utc_now()
+    date = DateTime.to_date(requested_at)
+    {year, week} = :calendar.iso_week_number(Date.to_erl(date))
+
+    # Build week-aligned path using Naming module
+    week_path = Naming.week_storage_path(tenant_id, year, week)
+
+    Path.join([storage_dir, week_path, collector.record_id])
   end
 
   defp get_file_extension(nil), do: "bin"

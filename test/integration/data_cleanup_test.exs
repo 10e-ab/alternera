@@ -20,11 +20,12 @@ defmodule ReactiveProxy.Integration.DataCleanupTest do
   describe "perform/1 with tenant_id" do
     setup do
       # Create a test tenant with retention policies
+      # Note: http_exchanges uses http_exchanges_retention_weeks (partition-based cleanup)
       tenant =
         Tenant
         |> Ash.Changeset.for_create(:create, %{
           name: "Test Tenant",
-          retention_http_exchanges_days: 30,
+          http_exchanges_retention_weeks: 4,
           retention_websocket_sessions_days: 30,
           retention_rule_executions_days: 30,
           retention_passthrough_stats_days: 30,
@@ -41,7 +42,7 @@ defmodule ReactiveProxy.Integration.DataCleanupTest do
                DataCleanupWorker.perform(%Oban.Job{args: %{"tenant_id" => tenant.id}})
 
       # Verify stats structure
-      assert is_integer(stats.http_exchanges_deleted)
+      # Note: http_exchanges cleanup is now handled by PartitionCleanupWorker
       assert is_integer(stats.websocket_sessions_deleted)
       assert is_integer(stats.rule_executions_deleted)
       assert is_integer(stats.passthrough_stats_deleted)
@@ -67,10 +68,10 @@ defmodule ReactiveProxy.Integration.DataCleanupTest do
 
     test "handles tenant with no retention policies (cleanup disabled)", %{tenant: tenant} do
       # Update tenant to disable all cleanup
+      # Note: http_exchanges_retention_weeks cannot be nil, only the *_days fields can be nil
       tenant =
         tenant
         |> Ash.Changeset.for_update(:update, %{
-          retention_http_exchanges_days: nil,
           retention_websocket_sessions_days: nil,
           retention_rule_executions_days: nil,
           retention_passthrough_stats_days: nil,
@@ -83,7 +84,7 @@ defmodule ReactiveProxy.Integration.DataCleanupTest do
                DataCleanupWorker.perform(%Oban.Job{args: %{"tenant_id" => tenant.id}})
 
       # Verify stats show zero deletions
-      assert stats.http_exchanges_deleted == 0
+      # Note: http_exchanges cleanup is now handled by PartitionCleanupWorker
       assert stats.websocket_sessions_deleted == 0
       assert stats.rule_executions_deleted == 0
       assert stats.passthrough_stats_deleted == 0
@@ -105,7 +106,7 @@ defmodule ReactiveProxy.Integration.DataCleanupTest do
         Tenant
         |> Ash.Changeset.for_create(:create, %{
           name: "Interval Test Tenant",
-          retention_http_exchanges_days: 30,
+          http_exchanges_retention_weeks: 4,
           cleanup_interval_hours: 6
         })
         |> Ash.create!(authorize?: false)
@@ -152,7 +153,7 @@ defmodule ReactiveProxy.Integration.DataCleanupTest do
         Tenant
         |> Ash.Changeset.for_create(:create, %{
           name: "No Interval Tenant",
-          retention_http_exchanges_days: 30
+          http_exchanges_retention_weeks: 4
         })
         |> Ash.create!(authorize?: false)
 

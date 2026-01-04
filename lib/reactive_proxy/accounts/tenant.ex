@@ -47,7 +47,7 @@ defmodule ReactiveProxy.Accounts.Tenant do
   ]
 
   @retention_fields [
-    :retention_http_exchanges_days,
+    :http_exchanges_retention_weeks,
     :retention_websocket_sessions_days,
     :retention_rule_executions_days,
     :retention_passthrough_stats_days,
@@ -239,6 +239,9 @@ defmodule ReactiveProxy.Accounts.Tenant do
 
   validations do
     validate {Ash.Resource.Validation.Function, [fun: &__MODULE__.validate_rate_limits/2]}
+
+    validate {Ash.Resource.Validation.Function,
+              [fun: &__MODULE__.validate_http_exchanges_retention_weeks/2]}
   end
 
   attributes do
@@ -378,6 +381,15 @@ defmodule ReactiveProxy.Accounts.Tenant do
       description "List of hostnames that should skip SSL certificate verification (supports wildcards)"
       default []
       public? true
+    end
+
+    # Partition-based retention (weeks) for http_exchanges table partitioning
+    attribute :http_exchanges_retention_weeks, :integer do
+      description "Number of weeks to retain HTTP exchanges (for partition-based cleanup)"
+      allow_nil? false
+      default &Defaults.retention_default_weeks/0
+      public? true
+      constraints min: 1
     end
 
     # Data retention and cleanup settings
@@ -673,5 +685,30 @@ defmodule ReactiveProxy.Accounts.Tenant do
     Enum.any?(fields, fn field ->
       Ash.Changeset.get_attribute(changeset, field) != nil
     end)
+  end
+
+  # Custom validation function for http_exchanges_retention_weeks bounds
+  def validate_http_exchanges_retention_weeks(changeset, _context) do
+    case Ash.Changeset.get_attribute(changeset, :http_exchanges_retention_weeks) do
+      nil ->
+        :ok
+
+      value ->
+        min = Defaults.retention_min_weeks()
+        max = Defaults.retention_max_weeks()
+
+        cond do
+          value < min ->
+            {:error,
+             field: :http_exchanges_retention_weeks, message: "must be at least #{min} week(s)"}
+
+          value > max ->
+            {:error,
+             field: :http_exchanges_retention_weeks, message: "must be at most #{max} week(s)"}
+
+          true ->
+            :ok
+        end
+    end
   end
 end

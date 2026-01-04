@@ -5,8 +5,11 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
   Runs every hour to clean up old data based on tenant retention policies.
   Uses batched deletion to handle large datasets efficiently.
 
+  NOTE: http_exchanges cleanup is now handled by PartitionCleanupWorker
+  which drops entire partitions instantly. This worker handles other
+  data types (websocket sessions, rule executions, etc.).
+
   ## Safety Features
-  - Never deletes files referenced by active mocks
   - Idempotent operations (safe to retry)
   - Strict tenant isolation
   - Records cleanup statistics for auditing
@@ -28,7 +31,6 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
 
   alias ReactiveProxy.Proxy.{
     CertificateError,
-    HttpExchange,
     PassthroughStats,
     WebSocketMessage,
     WebSocketSession
@@ -156,7 +158,7 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
 
   defp cleanup_tenant_data(tenant) do
     stats = %{
-      http_exchanges_deleted: 0,
+      # http_exchanges cleanup is now handled by PartitionCleanupWorker
       websocket_sessions_deleted: 0,
       websocket_messages_deleted: 0,
       rule_executions_deleted: 0,
@@ -168,12 +170,9 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
     }
 
     # Run each cleanup operation, accumulating stats
-    # Note: rule_executions and test_executions are cleaned up BEFORE http_exchanges
-    # because they have cascade deletes from http_exchanges. Cleaning them first
-    # ensures we don't try to delete already-cascade-deleted records.
+    # Note: http_exchanges cleanup is handled by PartitionCleanupWorker (drops partitions)
     with {:ok, stats} <- cleanup_rule_executions(tenant, stats),
          {:ok, stats} <- cleanup_test_executions(tenant, stats),
-         {:ok, stats} <- cleanup_http_exchanges(tenant, stats),
          {:ok, stats} <- cleanup_websocket_sessions(tenant, stats),
          {:ok, stats} <- cleanup_websocket_messages(tenant, stats),
          {:ok, stats} <- cleanup_passthrough_stats(tenant, stats),
@@ -182,97 +181,9 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
     end
   end
 
-  defp cleanup_http_exchanges(tenant, stats) do
-    retention_days = tenant.retention_http_exchanges_days
-
-    if retention_days && retention_days > 0 do
-      cutoff_date = Date.utc_today() |> Date.add(-retention_days) |> DateTime.new!(~T[00:00:00])
-
-      # Delete in batches to avoid memory issues with large datasets
-      batch_size = 1000
-
-      {total_deleted, files_deleted, storage_freed} =
-        delete_exchanges_in_batches(tenant.id, cutoff_date, batch_size)
-
-      {:ok,
-       Map.merge(stats, %{
-         http_exchanges_deleted: total_deleted,
-         files_deleted: stats.files_deleted + files_deleted,
-         storage_freed_mb: stats.storage_freed_mb + storage_freed
-       })}
-    else
-      {:ok, stats}
-    end
-  end
-
-  defp delete_exchanges_in_batches(tenant_id, cutoff_date, batch_size) do
-    delete_exchanges_in_batches(tenant_id, cutoff_date, batch_size, {0, 0, 0.0})
-  end
-
-  defp delete_exchanges_in_batches(
-         tenant_id,
-         cutoff_date,
-         batch_size,
-         {total_deleted, total_files, total_storage}
-       ) do
-    # Get a batch of exchanges to delete (IDs only for efficiency)
-    batch =
-      HttpExchange
-      |> Ash.Query.filter(expr(tenant_id == ^tenant_id and requested_at < ^cutoff_date))
-      |> Ash.Query.limit(batch_size)
-      |> Ash.read!(actor: ReactiveProxy.SystemActor.new(), tenant: tenant_id)
-
-    if batch == [] do
-      {total_deleted, total_files, total_storage}
-    else
-      # Delete files for this batch
-      {files_deleted, storage_freed} = delete_exchange_files(batch, tenant_id)
-
-      batch_count = length(batch)
-
-      # Delete the batch
-      case Ash.bulk_destroy(batch, :destroy, %{},
-             actor: ReactiveProxy.SystemActor.new(),
-             return_errors?: true,
-             tenant: tenant_id
-           ) do
-        %{errors: []} ->
-          Logger.debug("Deleted batch of #{batch_count} exchanges for tenant #{tenant_id}")
-          # Continue with next batch
-          delete_exchanges_in_batches(
-            tenant_id,
-            cutoff_date,
-            batch_size,
-            {total_deleted + batch_count, total_files + files_deleted,
-             total_storage + storage_freed}
-          )
-
-        %{errors: errors} when is_list(errors) and errors != [] ->
-          Logger.error(
-            "Failed to delete #{length(errors)} exchanges in batch: #{inspect(Enum.take(errors, 3))}"
-          )
-
-          # Continue anyway with partial count
-          delete_exchanges_in_batches(
-            tenant_id,
-            cutoff_date,
-            batch_size,
-            {total_deleted + batch_count - length(errors), total_files + files_deleted,
-             total_storage + storage_freed}
-          )
-
-        _ ->
-          # Success
-          delete_exchanges_in_batches(
-            tenant_id,
-            cutoff_date,
-            batch_size,
-            {total_deleted + batch_count, total_files + files_deleted,
-             total_storage + storage_freed}
-          )
-      end
-    end
-  end
+  # NOTE: cleanup_http_exchanges has been removed.
+  # HTTP exchange cleanup is now handled by PartitionCleanupWorker
+  # which drops entire partitions instantly instead of row-by-row deletion.
 
   defp cleanup_websocket_sessions(tenant, stats) do
     retention_days = tenant.retention_websocket_sessions_days
@@ -540,58 +451,9 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
     {:ok, stats}
   end
 
-  defp delete_exchange_files(exchanges, tenant_id) do
-    # Get all file paths used by mocks for this tenant
-    mock_file_paths = get_mock_file_paths(tenant_id)
-
-    files_deleted = 0
-    storage_freed_mb = 0.0
-
-    # For each exchange, check if files should be deleted
-    {files_deleted, storage_freed_mb} =
-      Enum.reduce(exchanges, {files_deleted, storage_freed_mb}, fn exchange, {files, storage} ->
-        {new_files, new_storage} = delete_exchange_file_if_safe(exchange, mock_file_paths)
-        {files + new_files, storage + new_storage}
-      end)
-
-    {files_deleted, storage_freed_mb}
-  end
-
-  # Mock resource has been removed, so no mock file paths to protect
-  defp get_mock_file_paths(_tenant_id) do
-    MapSet.new()
-  end
-
-  defp delete_exchange_file_if_safe(exchange, mock_file_paths) do
-    files_deleted = 0
-    storage_freed = 0.0
-
-    # Check request body file
-    {files_deleted, storage_freed} =
-      if exchange.request_body_file_path &&
-           !MapSet.member?(mock_file_paths, exchange.request_body_file_path) do
-        case delete_file_and_get_size(exchange.request_body_file_path) do
-          {:ok, size_mb} -> {files_deleted + 1, storage_freed + size_mb}
-          {:error, _} -> {files_deleted, storage_freed}
-        end
-      else
-        {files_deleted, storage_freed}
-      end
-
-    # Check response body file
-    {files_deleted, storage_freed} =
-      if exchange.response_body_file_path &&
-           !MapSet.member?(mock_file_paths, exchange.response_body_file_path) do
-        case delete_file_and_get_size(exchange.response_body_file_path) do
-          {:ok, size_mb} -> {files_deleted + 1, storage_freed + size_mb}
-          {:error, _} -> {files_deleted, storage_freed}
-        end
-      else
-        {files_deleted, storage_freed}
-      end
-
-    {files_deleted, storage_freed}
-  end
+  # NOTE: delete_exchange_files, get_mock_file_paths, and delete_exchange_file_if_safe
+  # have been removed. HTTP exchange file cleanup is now handled by PartitionCleanupWorker
+  # via FileCleanup.delete_week_files/3 which deletes entire week directories.
 
   defp delete_file_and_get_size(file_path) do
     case File.stat(file_path) do
@@ -622,7 +484,8 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
       |> Ash.Changeset.for_create(:create, %{
         tenant_id: tenant_id,
         cleanup_date: Date.utc_today(),
-        http_exchanges_deleted: Map.get(stats, :http_exchanges_deleted, 0),
+        # http_exchanges cleanup is now handled by PartitionCleanupWorker
+        http_exchanges_deleted: 0,
         websocket_sessions_deleted: Map.get(stats, :websocket_sessions_deleted, 0),
         websocket_messages_deleted: Map.get(stats, :websocket_messages_deleted, 0),
         rule_executions_deleted: Map.get(stats, :rule_executions_deleted, 0),

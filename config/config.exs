@@ -369,8 +369,12 @@ config :reactive_proxy, Oban,
   plugins: [
     {Oban.Plugins.Cron,
      crontab: [
-       # Run data cleanup every hour
+       # Run data cleanup every hour (websocket, rule executions, etc. - NOT http_exchanges)
        {"0 * * * *", ReactiveProxy.Workers.DataCleanupWorker},
+       # Run partition maintenance daily at 2 AM (creates future partitions, moves misrouted rows)
+       {"0 2 * * *", ReactiveProxy.Workers.PartitionMaintenanceWorker},
+       # Run partition cleanup every 3 hours (drops expired partitions based on http_exchanges_retention_weeks)
+       {"0 */3 * * *", ReactiveProxy.Workers.PartitionCleanupWorker},
        # Run test staleness check 4 times per day (at 03:00, 09:00, 15:00, 21:00 UTC)
        {"0 3,9,15,21 * * *", ReactiveProxy.Workers.TestStalenessChecker},
        # Check for scheduled probe tests every minute
@@ -380,7 +384,7 @@ config :reactive_proxy, Oban,
      ]},
     {Oban.Plugins.Pruner, max_age: 60 * 24 * 3600}
   ],
-  queues: [default: 10, cleanup: 1, staleness_check: 2, probes: 5, scenarios: 3]
+  queues: [default: 10, cleanup: 1, maintenance: 1, staleness_check: 2, probes: 5, scenarios: 3]
 
 # Import environment specific config. This must remain at the bottom
 # of this file so it overrides the configuration defined above.

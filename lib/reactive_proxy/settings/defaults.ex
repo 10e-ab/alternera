@@ -100,6 +100,47 @@ defmodule ReactiveProxy.Settings.Defaults do
   @doc "Get default cleanup interval in hours"
   def cleanup_interval_hours, do: get(:cleanup_interval_hours) || 1
 
+  # Partition-based retention (weeks)
+  # Configured via environment variables in config/runtime.exs:
+  #   RETENTION_MIN_WEEKS, RETENTION_MAX_WEEKS, RETENTION_DEFAULT_WEEKS
+
+  @doc """
+  Get minimum retention weeks allowed for any tenant.
+  Configured via RETENTION_MIN_WEEKS environment variable.
+  Default: 1 week
+  """
+  @spec retention_min_weeks() :: pos_integer()
+  def retention_min_weeks do
+    get_retention_config(:min_weeks, 1)
+  end
+
+  @doc """
+  Get maximum retention weeks allowed for any tenant.
+  Configured via RETENTION_MAX_WEEKS environment variable.
+  Default: 12 weeks
+  """
+  @spec retention_max_weeks() :: pos_integer()
+  def retention_max_weeks do
+    get_retention_config(:max_weeks, 12)
+  end
+
+  @doc """
+  Get default retention weeks for new tenants.
+  Configured via RETENTION_DEFAULT_WEEKS environment variable.
+  Default: 4 weeks
+  """
+  @spec retention_default_weeks() :: pos_integer()
+  def retention_default_weeks do
+    get_retention_config(:default_weeks, 4)
+  end
+
+  defp get_retention_config(key, default) do
+    case Application.get_env(:reactive_proxy, :retention) do
+      nil -> default
+      config -> Keyword.get(config, key, default)
+    end
+  end
+
   @doc """
   Get all defaults for a specific section.
   Useful for bulk loading defaults for a settings section.

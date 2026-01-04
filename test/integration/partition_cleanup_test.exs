@@ -1,0 +1,202 @@
+defmodule ReactiveProxy.Integration.PartitionCleanupTest do
+  @moduledoc """
+  Integration test for partition cleanup workflow.
+
+  Tests that:
+  - Cleanup drops expired partitions
+  - Cleanup deletes week's file directory
+  - Cleanup time < 5 seconds for any volume
+  - Cleanup preserves non-expired partitions
+  """
+
+  use ReactiveProxy.DataCase, async: false
+
+  @moduletag :integration
+
+  alias ReactiveProxy.Partition.Manager
+  alias ReactiveProxy.Partition.Naming
+  alias ReactiveProxy.Partition.FileCleanup
+  alias ReactiveProxy.Workers.PartitionCleanupWorker
+  alias ReactiveProxy.Accounts.Tenant
+
+  @storage_dir Application.compile_env(
+                 :reactive_proxy,
+                 [:storage_paths, :body_storage_dir],
+                 "/tmp/proxy_data/body_storage"
+               )
+
+  setup do
+    # Create test tenant
+    tenant =
+      Tenant
+      |> Ash.Changeset.for_create(:create, %{
+        name: "Cleanup Test Tenant #{System.unique_integer([:positive])}",
+        http_exchanges_retention_weeks: 4
+      })
+      |> Ash.create!(authorize?: false)
+
+    # Ensure tenant partition exists
+    :ok = Manager.create_tenant_partition(tenant.id)
+
+    on_exit(fn ->
+      # Cleanup any test files
+      tenant_dir = Path.join(@storage_dir, tenant.id)
+      File.rm_rf(tenant_dir)
+    end)
+
+    %{tenant: tenant}
+  end
+
+  describe "cleanup drops expired partitions" do
+    test "drops partitions older than retention period", %{tenant: tenant} do
+      {year, week} = current_week()
+
+      # Create partitions: current week and 8 weeks ago (expired with 4 week retention)
+      :ok = Manager.create_week_partition(tenant.id, year, week)
+      expired_week = week - 8
+      {exp_year, exp_week} = normalize_week(year, expired_week)
+      :ok = Manager.create_week_partition(tenant.id, exp_year, exp_week)
+
+      # Verify expired partition exists
+      expired_name = Naming.week_partition_name(tenant.id, exp_year, exp_week)
+      assert partition_exists?(expired_name)
+
+      # Run cleanup
+      :ok = PartitionCleanupWorker.perform(%Oban.Job{args: %{"tenant_id" => tenant.id}})
+
+      # Expired partition should be gone
+      refute partition_exists?(expired_name)
+
+      # Current partition should still exist
+      current_name = Naming.week_partition_name(tenant.id, year, week)
+      assert partition_exists?(current_name)
+    end
+
+    test "preserves partitions within retention period", %{tenant: tenant} do
+      {year, week} = current_week()
+
+      # Create partitions for last 3 weeks (all within 4 week retention)
+      :ok = Manager.create_week_partition(tenant.id, year, week)
+      :ok = Manager.create_week_partition(tenant.id, year, week - 1)
+      :ok = Manager.create_week_partition(tenant.id, year, week - 2)
+
+      # Run cleanup
+      :ok = PartitionCleanupWorker.perform(%Oban.Job{args: %{"tenant_id" => tenant.id}})
+
+      # All partitions should still exist
+      assert partition_exists?(Naming.week_partition_name(tenant.id, year, week))
+      assert partition_exists?(Naming.week_partition_name(tenant.id, year, week - 1))
+      assert partition_exists?(Naming.week_partition_name(tenant.id, year, week - 2))
+    end
+  end
+
+  describe "cleanup deletes week's file directory" do
+    test "removes entire week directory when partition is dropped", %{tenant: tenant} do
+      {year, week} = current_week()
+
+      # Create an expired partition
+      expired_week = week - 8
+      {exp_year, exp_week} = normalize_week(year, expired_week)
+      :ok = Manager.create_week_partition(tenant.id, exp_year, exp_week)
+
+      # Create test files for that week
+      week_dir = create_week_files(tenant.id, exp_year, exp_week)
+      assert File.exists?(week_dir)
+
+      # Run cleanup
+      :ok = PartitionCleanupWorker.perform(%Oban.Job{args: %{"tenant_id" => tenant.id}})
+
+      # Week directory should be gone
+      refute File.exists?(week_dir)
+    end
+
+    test "handles missing directory gracefully", %{tenant: tenant} do
+      {year, week} = current_week()
+
+      # Create expired partition without files
+      expired_week = week - 8
+      {exp_year, exp_week} = normalize_week(year, expired_week)
+      :ok = Manager.create_week_partition(tenant.id, exp_year, exp_week)
+
+      # Run cleanup - should not error
+      assert :ok = PartitionCleanupWorker.perform(%Oban.Job{args: %{"tenant_id" => tenant.id}})
+    end
+  end
+
+  describe "cleanup time < 5 seconds" do
+    @tag timeout: 10_000
+    test "completes in under 5 seconds regardless of data volume", %{tenant: tenant} do
+      {year, week} = current_week()
+
+      # Create an expired partition
+      expired_week = week - 8
+      {exp_year, exp_week} = normalize_week(year, expired_week)
+      :ok = Manager.create_week_partition(tenant.id, exp_year, exp_week)
+
+      # Measure cleanup time
+      {time_us, :ok} =
+        :timer.tc(fn ->
+          PartitionCleanupWorker.perform(%Oban.Job{args: %{"tenant_id" => tenant.id}})
+        end)
+
+      time_ms = time_us / 1000
+      assert time_ms < 5000, "Cleanup took #{time_ms}ms, should be < 5000ms"
+    end
+  end
+
+  describe "file cleanup" do
+    test "delete_week_files/3 removes entire directory", %{tenant: tenant} do
+      {year, week} = current_week()
+
+      # Create files for a week
+      week_dir = create_week_files(tenant.id, year, week)
+      assert File.exists?(week_dir)
+      assert length(File.ls!(week_dir)) > 0
+
+      # Delete the week's files
+      :ok = FileCleanup.delete_week_files(tenant.id, year, week)
+
+      # Directory should be gone
+      refute File.exists?(week_dir)
+    end
+
+    test "delete_week_files/3 is idempotent", %{tenant: tenant} do
+      {year, week} = current_week()
+
+      # Delete non-existent week - should not error
+      assert :ok = FileCleanup.delete_week_files(tenant.id, year, 99)
+    end
+  end
+
+  # Helper functions
+
+  defp current_week do
+    {year, week} = :calendar.iso_week_number(Date.to_erl(Date.utc_today()))
+    {year, week}
+  end
+
+  defp normalize_week(year, week) when week > 0, do: {year, week}
+  defp normalize_week(year, week) when week <= 0, do: {year - 1, 52 + week}
+
+  defp partition_exists?(partition_name) do
+    query = "SELECT EXISTS (SELECT 1 FROM pg_class WHERE relname = $1)"
+    {:ok, %{rows: [[exists]]}} = ReactiveProxy.Repo.query(query, [partition_name])
+    exists
+  end
+
+  defp create_week_files(tenant_id, year, week) do
+    week_str = "#{year}w#{String.pad_leading("#{week}", 2, "0")}"
+    week_dir = Path.join([@storage_dir, tenant_id, "http", week_str])
+
+    # Create directory and some test files
+    File.mkdir_p!(week_dir)
+
+    for i <- 1..5 do
+      record_dir = Path.join(week_dir, "record_#{i}")
+      File.mkdir_p!(record_dir)
+      File.write!(Path.join(record_dir, "body.json"), ~s({"test": #{i}}))
+    end
+
+    week_dir
+  end
+end

@@ -3,6 +3,7 @@
 ## UI/Frontend
 - [ ] Show in the scenario view that the verify steps is async(We also need to change back to use async verify steps)
 - [ ] Manually test body transformers
+- [ ] Rename "Data" tab to "Storage" 
 
 ### High Priority
 
@@ -29,6 +30,7 @@
 ### Features
 
 ## Code Quality & Refactoring
+- [ ] Can we start fresh with one migration?
 
 
 ## Maybe/Future Ideas

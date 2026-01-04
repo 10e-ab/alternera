@@ -12,6 +12,7 @@ defmodule ReactiveProxyWeb.TenantShow.DataTab do
   alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.Proxy.{HttpExchange, PassthroughStats, RuleExecution}
   alias ReactiveProxy.Settings
+  alias ReactiveProxy.Settings.Defaults
   alias ReactiveProxy.SSL.CertificateError
   alias ReactiveProxy.Testing.TestExecution
   alias ReactiveProxy.WebSockets.{WebSocketMessage, WebSocketSession}
@@ -29,6 +30,8 @@ defmodule ReactiveProxyWeb.TenantShow.DataTab do
       |> assign(:show_cleanup_confirmation, false)
       |> assign(:show_delete_exchanges_modal, false)
       |> assign(:exchanges_count, 0)
+      |> assign(:retention_min_weeks, Defaults.retention_min_weeks())
+      |> assign(:retention_max_weeks, Defaults.retention_max_weeks())
 
     {:ok, socket}
   end
@@ -84,7 +87,8 @@ defmodule ReactiveProxyWeb.TenantShow.DataTab do
     current_user = socket.assigns.current_user
 
     update_params = %{
-      retention_http_exchanges_days: parse_integer_field(params["retention_http_exchanges_days"]),
+      http_exchanges_retention_weeks:
+        parse_integer_field(params["http_exchanges_retention_weeks"]),
       retention_websocket_sessions_days:
         parse_integer_field(params["retention_websocket_sessions_days"]),
       retention_rule_executions_days:
@@ -95,9 +99,6 @@ defmodule ReactiveProxyWeb.TenantShow.DataTab do
         parse_integer_field(params["retention_certificate_errors_days"]),
       retention_test_executions_days:
         parse_integer_field(params["retention_test_executions_days"]),
-      max_http_exchanges_storage_mb: parse_integer_field(params["max_http_exchanges_storage_mb"]),
-      max_websocket_messages_storage_mb:
-        parse_integer_field(params["max_websocket_messages_storage_mb"]),
       cleanup_interval_hours: parse_integer_field(params["cleanup_interval_hours"])
     }
 
@@ -447,7 +448,7 @@ defmodule ReactiveProxyWeb.TenantShow.DataTab do
 
   defp build_section_form_data("retention_policies", tenant) do
     %{
-      "retention_http_exchanges_days" => to_string(tenant.retention_http_exchanges_days || ""),
+      "http_exchanges_retention_weeks" => to_string(tenant.http_exchanges_retention_weeks || ""),
       "retention_websocket_sessions_days" =>
         to_string(tenant.retention_websocket_sessions_days || ""),
       "retention_rule_executions_days" => to_string(tenant.retention_rule_executions_days || ""),
@@ -484,27 +485,44 @@ defmodule ReactiveProxyWeb.TenantShow.DataTab do
 
   defp count_data_stats(tenant, current_user) do
     # Define all resources to count with their configurations
+    # HTTP exchanges use weeks, others use days
+    http_exchanges_retention_days =
+      if tenant.http_exchanges_retention_weeks,
+        do: tenant.http_exchanges_retention_weeks * 7,
+        else: nil
+
     resources = [
-      {:http_exchanges, HttpExchange, tenant.retention_http_exchanges_days, :requested_at},
+      {:http_exchanges, HttpExchange, http_exchanges_retention_days, :requested_at,
+       tenant.http_exchanges_retention_weeks},
       {:websocket_sessions, WebSocketSession, tenant.retention_websocket_sessions_days,
-       :connected_at},
+       :connected_at, nil},
       {:websocket_messages, WebSocketMessage, tenant.retention_websocket_sessions_days,
-       :timestamp},
-      {:rule_executions, RuleExecution, tenant.retention_rule_executions_days, :inserted_at},
+       :timestamp, nil},
+      {:rule_executions, RuleExecution, tenant.retention_rule_executions_days, :inserted_at, nil},
       {:passthrough_stats, PassthroughStats, tenant.retention_passthrough_stats_days,
-       :period_start},
+       :period_start, nil},
       {:certificate_errors, CertificateError, tenant.retention_certificate_errors_days,
-       :occurred_at},
-      {:test_executions, TestExecution, tenant.retention_test_executions_days, :inserted_at}
+       :occurred_at, nil},
+      {:test_executions, TestExecution, tenant.retention_test_executions_days, :inserted_at, nil}
     ]
 
     # Run all count queries in parallel for better performance
     stats =
       resources
       |> Task.async_stream(
-        fn {key, module, retention_days, timestamp_field} ->
-          {key,
-           count_resource_stats(module, tenant, retention_days, timestamp_field, current_user)}
+        fn {key, module, retention_days, timestamp_field, retention_weeks} ->
+          result =
+            count_resource_stats(module, tenant, retention_days, timestamp_field, current_user)
+
+          # For http_exchanges, use retention_weeks instead of retention_days in output
+          result =
+            if retention_weeks do
+              Map.put(result, :retention_weeks, retention_weeks)
+            else
+              result
+            end
+
+          {key, result}
         end,
         max_concurrency: 7,
         timeout: 30_000,
