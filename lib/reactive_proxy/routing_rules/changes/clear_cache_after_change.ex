@@ -39,8 +39,10 @@ defmodule ReactiveProxy.RoutingRules.Changes.ClearCacheAfterChange do
         RoutingRuleEngine.clear_cache(tenant_id)
 
         # Also clear from the ETS cache if it exists
+        # Clear both cache key formats used by RoutingRuleEngine and Cache module
         try do
           :ets.delete(:routing_rules_cache, {tenant_id, :rules})
+          :ets.delete(:routing_rules_cache, tenant_id)
           Logger.debug("Cleared ETS cache for tenant #{tenant_id}")
         rescue
           ArgumentError ->

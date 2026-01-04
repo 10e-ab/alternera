@@ -9,6 +9,9 @@ defmodule ReactiveProxy.RoutingRules.RuleEvaluator do
   alias ReactiveProxy.RoutingRules
   alias ReactiveProxy.RoutingRules.{RulesCompiler, Runtime, Storage}
 
+  # Cache TTL for evaluation mode (5 minutes)
+  @eval_mode_cache_ttl_ms 300_000
+
   @doc """
   Evaluates routing rules for a request, using compiled modules when available.
   Returns {:ok, transformed_request, applied_rules} or {:ok, request, []} if no rules apply.
@@ -29,8 +32,36 @@ defmodule ReactiveProxy.RoutingRules.RuleEvaluator do
   @doc """
   Gets the evaluation mode for a tenant (compiled vs interpreted).
   Returns {:compiled, module_name, version} or :interpreted.
+  Uses caching to avoid database queries on every request.
   """
   def get_evaluation_mode(tenant_id) do
+    cache_key = {tenant_id, :eval_mode}
+    now = System.monotonic_time(:millisecond)
+
+    # Check cache first
+    case :ets.lookup(:routing_rules_cache, cache_key) do
+      [{^cache_key, {mode, cached_at}}] when now - cached_at < @eval_mode_cache_ttl_ms ->
+        # Cache hit
+        mode
+
+      _ ->
+        # Cache miss or expired - fetch and cache
+        mode = fetch_evaluation_mode(tenant_id)
+        :ets.insert(:routing_rules_cache, {cache_key, {mode, now}})
+        mode
+    end
+  end
+
+  @doc """
+  Invalidates the cached evaluation mode for a tenant.
+  Call this when compilation status changes.
+  """
+  def invalidate_eval_mode_cache(tenant_id) do
+    :ets.delete(:routing_rules_cache, {tenant_id, :eval_mode})
+    Logger.debug("Invalidated evaluation mode cache for tenant #{tenant_id}")
+  end
+
+  defp fetch_evaluation_mode(tenant_id) do
     # Check compilation status for this tenant
     case RoutingRules.get_compilation_status_by_tenant(tenant_id,
            actor: ReactiveProxy.SystemActor.new()

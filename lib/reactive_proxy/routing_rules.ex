@@ -215,7 +215,10 @@ defmodule ReactiveProxy.RoutingRules do
   # Private functions
 
   defp fetch_rules_from_db(tenant_id) do
-    case list_enabled_rules_by_tenant(tenant_id, tenant: tenant_id) do
+    case list_enabled_rules_by_tenant(tenant_id,
+           actor: ReactiveProxy.SystemActor.new(),
+           tenant: tenant_id
+         ) do
       {:ok, rules} -> rules
       {:error, _} -> []
       rules when is_list(rules) -> rules

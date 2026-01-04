@@ -262,8 +262,9 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
   def handle_info({:rule_changed, tenant_id}, state) do
     Logger.debug("Routing rule changed for tenant #{tenant_id}, invalidating cache")
 
-    # Clear ETS cache for this tenant
+    # Clear ETS cache for this tenant (both key formats)
     :ets.delete(:routing_rules_cache, {tenant_id, :rules})
+    :ets.delete(:routing_rules_cache, tenant_id)
 
     # Clear compiled pattern cache for this tenant using select_delete for better performance
     # Match spec: delete all entries where key is {:pattern, tenant_id, _}

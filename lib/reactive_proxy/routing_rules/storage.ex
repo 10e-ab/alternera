@@ -315,43 +315,49 @@ defmodule ReactiveProxy.RoutingRules.Storage do
   @spec update_compilation_status(binary(), map()) ::
           {:ok, CompilationStatus.t()} | {:error, term()}
   def update_compilation_status(tenant_id, attrs) do
-    case get_compilation_status(tenant_id) do
-      {:ok, status} ->
-        case ReactiveProxy.RoutingRules.update_compilation_status(status, attrs,
-               actor: ReactiveProxy.SystemActor.new()
-             ) do
-          {:ok, updated_status} ->
-            {:ok, updated_status}
+    result =
+      case get_compilation_status(tenant_id) do
+        {:ok, status} ->
+          case ReactiveProxy.RoutingRules.update_compilation_status(status, attrs,
+                 actor: ReactiveProxy.SystemActor.new()
+               ) do
+            {:ok, updated_status} ->
+              {:ok, updated_status}
 
-          {:error, error} ->
-            Logger.error(
-              "Failed to update compilation status for tenant #{tenant_id}: #{inspect(error)}"
-            )
+            {:error, error} ->
+              Logger.error(
+                "Failed to update compilation status for tenant #{tenant_id}: #{inspect(error)}"
+              )
 
-            {:error, error}
-        end
+              {:error, error}
+          end
 
-      {:error, :not_found} ->
-        # Create new status record
-        create_attrs = Map.put(attrs, :tenant_id, tenant_id)
+        {:error, :not_found} ->
+          # Create new status record
+          create_attrs = Map.put(attrs, :tenant_id, tenant_id)
 
-        case ReactiveProxy.RoutingRules.create_compilation_status(create_attrs,
-               actor: ReactiveProxy.SystemActor.new()
-             ) do
-          {:ok, status} ->
-            {:ok, status}
+          case ReactiveProxy.RoutingRules.create_compilation_status(create_attrs,
+                 actor: ReactiveProxy.SystemActor.new()
+               ) do
+            {:ok, status} ->
+              {:ok, status}
 
-          {:error, error} ->
-            Logger.error(
-              "Failed to create compilation status for tenant #{tenant_id}: #{inspect(error)}"
-            )
+            {:error, error} ->
+              Logger.error(
+                "Failed to create compilation status for tenant #{tenant_id}: #{inspect(error)}"
+              )
 
-            {:error, error}
-        end
+              {:error, error}
+          end
 
-      {:error, error} ->
-        {:error, error}
-    end
+        {:error, error} ->
+          {:error, error}
+      end
+
+    # Invalidate cached evaluation mode when compilation status changes
+    ReactiveProxy.RoutingRules.RuleEvaluator.invalidate_eval_mode_cache(tenant_id)
+
+    result
   end
 
   @doc """
@@ -429,6 +435,7 @@ defmodule ReactiveProxy.RoutingRules.Storage do
           {:ok, CompilationStatus.t()} | {:error, term()}
   def set_active_version(tenant_id, version) do
     attrs = %{active_version: version}
+    # Cache invalidation happens in update_compilation_status
     update_compilation_status(tenant_id, attrs)
   end
 
