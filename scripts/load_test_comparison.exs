@@ -56,10 +56,10 @@ defmodule LoadTestComparison do
       {"Medium load", 25, 100},
       {"Heavy load", 50, 200},
       {"Very heavy load", 100, 400},
-      {"Extreme load", 200, 800},
-      {"Ultra extreme load", 300, 1200},
-      {"Insane load", 500, 2000},
-      {"Brutal load", 1000, 4000}
+      {"Extreme load", 200, 800}
+      # {"Ultra extreme load", 300, 1200},
+      # {"Insane load", 500, 2000},
+      # {"Brutal load", 1000, 4000}
     ]
     
     results = Enum.map(scenarios, fn {name, concurrency, total} ->

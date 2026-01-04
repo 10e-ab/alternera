@@ -3,7 +3,8 @@
 ## UI/Frontend
 - [ ] Show in the scenario view that the verify steps is async(We also need to change back to use async verify steps)
 - [ ] Manually test body transformers
-- [ ] Rename "Data" tab to "Storage" 
+- [ ] Rename "Data" tab to "Storage"
+- [ ] Add action to remove host from ignore list in passthrough table 
 
 ### High Priority
 
@@ -37,6 +38,7 @@
 
 Ideas and features that might be worth exploring but aren't committed yet:
 
+- [ ] Insert trafic in batches instead of one by one
 - [ ] Add "Simlulator" feataure to /tests. The idea is to have a way to simulate traffic based on recorded exchanges. So you can replay traffic to a target system based on recorded exchanges. Or maybe we have to use use Probes
 - [ ] **XPath Namespace Wildcard Support**: Add automatic conversion of `/*:element` and `//*:element` to `//*[local-name()='element']` for better UX
   - Currently requires verbose XPath 1.0 syntax: `//*[local-name()='identifier']`
@@ -59,6 +61,8 @@ Ideas and features that might be worth exploring but aren't committed yet:
 
 ## Known Issues
 - [ ] Integration test "Different HTTP methods" fails - PUT/PATCH requests fail with "socket closed" after successful POST in rapid succession using Req's connection pooling. Individual requests work fine. Likely an edge case with Req's connection reuse behavior (10/11 tests passing - 91%)
+- [ ] Foreign key violation when saving rule executions - `save_rule_executions` runs in an async `Task.start` which can execute before the http_exchange is committed to the database. Error: `foreign_key_violation on rule_executions_exchange_id_fkey - Key (exchange_id) is not present in table http_exchanges_legacy`. Need to either defer rule execution creation, make exchange_id nullable, or save in same transaction.
+- [ ] zlib :data_error in test script - Test script reports `Erlang error: :data_error` for localhost:9999 endpoints. Pre-existing issue unrelated to recent pool fixes. Likely incorrect decompression being triggered for uncompressed responses.
 
 ## Completed Items
 - [x] Http/2 support is still not fully working - It works better now, currently no known issues 

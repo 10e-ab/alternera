@@ -1,8 +1,25 @@
 #!/bin/bash
 # Run load test with external Bandit mock server
+#
+# IMPORTANT: This script needs the Phoenix server to be running with sufficient
+# file descriptor limits. macOS defaults to only 256, which is too low.
+#
+# Before running this script, start the server with:
+#   ./scripts/start_server.sh
+#
+# Or manually set the limit before starting Phoenix:
+#   ulimit -n 65536
+#   mix phx.server
+
+# Increase file descriptor limit for the mock server
+ulimit -n 65536 2>/dev/null || true
 
 echo "🚀 Starting Bandit mock server..."
 echo "================================"
+echo "Note: For best results, ensure Phoenix server was started with:"
+echo "  ./scripts/start_server.sh"
+echo "This ensures sufficient file descriptor limits for high concurrency."
+echo ""
 
 # Set up cleanup function
 cleanup() {
