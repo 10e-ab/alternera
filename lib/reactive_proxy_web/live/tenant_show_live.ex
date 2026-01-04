@@ -254,7 +254,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
     query =
       UserTenantMembership
       |> Ash.Query.filter(tenant_id == ^tenant.id)
-      |> Ash.Query.select([:id, :tenant_id, :user_id, :role, :disabled, :inserted_at])
+      |> Ash.Query.select([:id, :tenant_id, :user_id, :role, :disabled, :joined_at])
       |> Ash.Query.load(user: Ash.Query.select(ReactiveProxy.Accounts.User, [:id, :email, :name]))
 
     case Ash.read(query, actor: current_user) do
@@ -303,7 +303,6 @@ defmodule ReactiveProxyWeb.TenantShowLive do
         :name,
         :disabled,
         :expires_at,
-        :permissions,
         :inserted_at
       ])
       |> Ash.Query.load(user: Ash.Query.select(ReactiveProxy.Accounts.User, [:id, :email, :name]))
@@ -806,7 +805,6 @@ defmodule ReactiveProxyWeb.TenantShowLive do
         :name,
         :disabled,
         :expires_at,
-        :permissions,
         :inserted_at
       ])
       |> Ash.Query.load(user: Ash.Query.select(ReactiveProxy.Accounts.User, [:id, :email, :name]))

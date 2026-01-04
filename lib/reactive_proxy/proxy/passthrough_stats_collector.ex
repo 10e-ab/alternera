@@ -787,7 +787,7 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
     db_record =
       base_map
       |> Map.put(:id, Ecto.UUID.dump!(record_id))
-      |> Map.put(:created_at, now)
+      |> Map.put(:inserted_at, now)
       |> Map.put(:updated_at, now)
       |> Map.update(:tenant_id, nil, &dump_uuid/1)
       |> Map.update(:stats_type, nil, &atom_to_string/1)

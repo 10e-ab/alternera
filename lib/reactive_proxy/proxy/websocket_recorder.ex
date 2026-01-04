@@ -457,7 +457,8 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
       attrs
       |> Map.put(:id, Ecto.UUID.dump!(message_id))
       |> Map.put(:tenant_id, Ecto.UUID.dump!(tenant_id))
-      |> Map.put(:created_at, now)
+      |> Map.put(:inserted_at, now)
+      |> Map.put(:updated_at, now)
       |> Map.put(:message_type, message_type)
       |> Map.put(:opcode, opcode)
       |> Map.update(:session_id, nil, &dump_uuid/1)
