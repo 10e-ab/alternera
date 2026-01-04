@@ -447,11 +447,13 @@ defmodule ReactiveProxy.Testing.TestMatcher do
       variables = load_test_variables(test)
 
       # Conditions are stored as a map, so we need to get the values
-      # Filter out disabled conditions before evaluating
+      # Filter out disabled conditions and invalid (non-map) entries before evaluating
       matched =
         conditions
         |> Map.values()
-        |> Enum.filter(fn condition -> Map.get(condition, "enabled", true) end)
+        |> Enum.filter(fn condition ->
+          is_map(condition) and Map.get(condition, "enabled", true)
+        end)
         |> Enum.reduce_while(%{}, fn condition, acc ->
           # Substitute variables in condition values
           substituted_condition = substitute_condition_variables(condition, variables)
