@@ -1611,9 +1611,22 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         do: [{:alpn_preferred_protocols, alpn_protocols} | ssl_opts],
         else: ssl_opts
 
-    case :ssl.handshake(socket, ssl_opts, 5000) do
+    handshake_start = System.monotonic_time(:microsecond)
+    result = :ssl.handshake(socket, ssl_opts, 5000)
+    handshake_duration = System.monotonic_time(:microsecond) - handshake_start
+
+    :telemetry.execute(
+      [:reactive_proxy, :ssl, :client_handshake],
+      %{duration: handshake_duration},
+      %{host: host, port: port, tenant_id: tenant_id, success: match?({:ok, _}, result)}
+    )
+
+    case result do
       {:ok, ssl_socket} ->
-        Logger.debug("[CONNECT] SSL handshake succeeded for #{host}")
+        Logger.debug(
+          "[CONNECT] SSL handshake succeeded for #{host} in #{div(handshake_duration, 1000)}ms"
+        )
+
         :ssl.setopts(ssl_socket, [{:packet, :http_bin}, {:active, false}])
         handle_ssl_requests(ssl_socket, host, port, request_data.client_ip, user_id, auth_info)
 

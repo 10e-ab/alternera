@@ -86,10 +86,21 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
       opts: opts
     }
 
+    # Track pool checkout time separately
+    checkout_start = System.monotonic_time(:microsecond)
+
     NimblePool.checkout!(
       pool,
       :checkout,
       fn {pid, _ref}, {_state_type, conn, _idle_time} ->
+        checkout_duration = System.monotonic_time(:microsecond) - checkout_start
+
+        :telemetry.execute(
+          [:reactive_proxy, :pool, :checkout],
+          %{duration: checkout_duration},
+          %{host: host, port: port, tenant_id: tenant_id}
+        )
+
         execute_pooled_request(conn, pid, request_context)
       end,
       pool_timeout
@@ -173,8 +184,15 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
   end
 
   defp handle_successful_request(response, conn, host, start_time) do
-    duration = System.monotonic_time(:millisecond) - start_time
-    Logger.debug("HTTP/1.1 request completed in #{duration}ms")
+    duration_ms = System.monotonic_time(:millisecond) - start_time
+    Logger.debug("HTTP/1.1 request completed in #{duration_ms}ms")
+
+    :telemetry.execute(
+      [:reactive_proxy, :pool, :request],
+      # microseconds for consistency
+      %{duration: duration_ms * 1000},
+      %{host: host, port: conn.port, status: response.status}
+    )
 
     protocol = detect_protocol(conn)
     response = add_protocol_metadata(response, protocol, host)
@@ -414,15 +432,27 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
     ]
 
     Logger.debug("Connection options: #{inspect(conn_opts)}")
-    start = System.monotonic_time(:millisecond)
+    start = System.monotonic_time(:microsecond)
 
     # Use Mint.HTTP1.connect directly for HTTP/1.1
     result = Mint.HTTP1.connect(scheme, host, port, conn_opts)
-    duration = System.monotonic_time(:millisecond) - start
+    duration = System.monotonic_time(:microsecond) - start
+
+    :telemetry.execute(
+      [:reactive_proxy, :pool, :connect],
+      %{duration: duration},
+      %{
+        host: host,
+        port: port,
+        tenant_id: tenant_id,
+        scheme: scheme,
+        success: match?({:ok, _}, result)
+      }
+    )
 
     case result do
       {:ok, mint} ->
-        Logger.debug("Connected successfully in #{duration}ms")
+        Logger.debug("Connected successfully in #{div(duration, 1000)}ms")
 
         conn = %Connection{
           mint: mint,
@@ -436,7 +466,7 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
         {conn, nil}
 
       {:error, reason} ->
-        Logger.error("Failed to connect after #{duration}ms: #{inspect(reason)}")
+        Logger.error("Failed to connect after #{div(duration, 1000)}ms: #{inspect(reason)}")
         # Return nil connection and the error reason
         {nil, reason}
     end
