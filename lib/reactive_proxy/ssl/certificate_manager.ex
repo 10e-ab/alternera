@@ -45,6 +45,9 @@ defmodule ReactiveProxy.SSL.CertificateManager do
   # 1 year
   @cert_validity_days 365
 
+  # ETS table for concurrent cert path lookups
+  @cert_cache_table :ssl_cert_path_cache
+
   # GenServer state
   defmodule State do
     @moduledoc false
@@ -63,6 +66,16 @@ defmodule ReactiveProxy.SSL.CertificateManager do
   """
   @impl true
   def init(_opts) do
+    # Create ETS table for concurrent cert path lookups
+    # Using :set for unique keys, :public for access from any process,
+    # :named_table for global access, :read_concurrency for fast concurrent reads
+    :ets.new(@cert_cache_table, [
+      :set,
+      :public,
+      :named_table,
+      {:read_concurrency, true}
+    ])
+
     # Ensure SSL directories exist
     ssl_dir = Path.dirname(ca_cert_file())
     File.mkdir_p!(ssl_dir)
@@ -110,8 +123,69 @@ defmodule ReactiveProxy.SSL.CertificateManager do
   Includes in-memory caching to avoid repeated disk reads
   """
   def get_certificate_for_domain(hostname, tenant_id \\ nil) do
-    # Use GenServer for coordinated access
-    GenServer.call(__MODULE__, {:get_certificate, hostname, tenant_id}, 30_000)
+    start = System.monotonic_time(:microsecond)
+    cache_key = {hostname, tenant_id}
+
+    # Fast path: check ETS cache first (concurrent, no GenServer)
+    # Trust the cache - files won't disappear during normal operation
+    # If SSL handshake fails due to missing file, the error handling will recover
+    {result, ets_hit} =
+      case :ets.lookup(@cert_cache_table, cache_key) do
+        [{^cache_key, cert_file, key_file}] ->
+          # Cache hit - return immediately without file system checks
+          {{:ok, cert_file, key_file}, true}
+
+        [] ->
+          # Cache miss - use GenServer for coordinated generation
+          {generate_and_cache_cert(hostname, tenant_id, cache_key), false}
+      end
+
+    duration = System.monotonic_time(:microsecond) - start
+
+    :telemetry.execute(
+      [:reactive_proxy, :ssl, :cert_lookup],
+      %{duration: duration},
+      %{
+        hostname: hostname,
+        tenant_id: tenant_id,
+        ets_hit: ets_hit,
+        success: match?({:ok, _, _}, result)
+      }
+    )
+
+    result
+  end
+
+  @doc """
+  Clear the ETS certificate cache. Useful when certificates are regenerated.
+  """
+  def clear_cache do
+    :ets.delete_all_objects(@cert_cache_table)
+    :ok
+  end
+
+  @doc """
+  Get cache statistics.
+  """
+  def cache_stats do
+    %{
+      size: :ets.info(@cert_cache_table, :size),
+      memory: :ets.info(@cert_cache_table, :memory)
+    }
+  end
+
+  defp generate_and_cache_cert(hostname, tenant_id, cache_key) do
+    result = GenServer.call(__MODULE__, {:get_certificate, hostname, tenant_id}, 30_000)
+
+    # Cache successful results in ETS for future fast lookups
+    case result do
+      {:ok, cert_file, key_file} ->
+        :ets.insert(@cert_cache_table, {cache_key, cert_file, key_file})
+        result
+
+      error ->
+        error
+    end
   end
 
   @invalid_hostname_chars ["/", "\\", ":", "?", "\"", "<", ">", "|"]
