@@ -72,13 +72,6 @@ defmodule ReactiveProxy.Proxy.AcceptWorker do
   end
 
   @impl true
-  def handle_info({:DOWN, _ref, :process, _pid, _reason}, state) do
-    # Handler process died - connection cleanup is handled by the handler's after block
-    # Just continue accepting
-    {:noreply, state, {:continue, :accept}}
-  end
-
-  @impl true
   def terminate(reason, state) do
     Logger.info(
       "[AcceptWorker #{state.worker_id}] Terminating: #{inspect(reason)}, " <>
@@ -173,9 +166,8 @@ defmodule ReactiveProxy.Proxy.AcceptWorker do
     # Transfer socket ownership to the handler process
     case :gen_tcp.controlling_process(client_socket, handler_pid) do
       :ok ->
-        # Monitor the handler process to cleanup if it crashes
-        Process.monitor(handler_pid)
-
+        # Note: We don't monitor the handler - cleanup is handled by the handler's
+        # after block which always runs (normal exit or crash)
         connection_count = get_connection_count()
 
         Logger.debug(

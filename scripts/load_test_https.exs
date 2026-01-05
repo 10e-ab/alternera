@@ -1,10 +1,69 @@
 #!/usr/bin/env elixir
 
 Mix.install([
-  {:req, "~> 0.3.0"},
+  {:req, "~> 0.5"},
   {:jason, "~> 1.4"},
-  {:castore, "~> 1.0"}
+  {:castore, "~> 1.0"},
+  {:telemetry, "~> 1.0"}
 ])
+
+defmodule ConnectionReuseTracker do
+  @moduledoc """
+  Tracks Finch connection reuse via telemetry events.
+
+  - [:finch, :connect, :start] fires ONLY for new connections (not when reusing)
+  - [:finch, :reused_connection] fires when an existing connection is reused
+  """
+
+  use Agent
+
+  def start_link(_opts \\ []) do
+    Agent.start_link(fn -> %{reused: 0, new: 0} end, name: __MODULE__)
+  end
+
+  def reset do
+    Agent.update(__MODULE__, fn _ -> %{reused: 0, new: 0} end)
+  end
+
+  def increment_reused do
+    Agent.update(__MODULE__, fn state -> %{state | reused: state.reused + 1} end)
+  end
+
+  def increment_new do
+    Agent.update(__MODULE__, fn state -> %{state | new: state.new + 1} end)
+  end
+
+  def get_counts do
+    Agent.get(__MODULE__, & &1)
+  end
+
+  def attach_telemetry do
+    # Track new connections - fires ONLY when opening a new connection
+    :telemetry.attach(
+      "load-test-new-conn",
+      [:finch, :connect, :start],
+      fn _event, _measurements, _metadata, _config ->
+        increment_new()
+      end,
+      nil
+    )
+
+    # Track reused connections - fires when an existing HTTP1 connection is reused
+    :telemetry.attach(
+      "load-test-reused-conn",
+      [:finch, :reused_connection],
+      fn _event, _measurements, _metadata, _config ->
+        increment_reused()
+      end,
+      nil
+    )
+  end
+
+  def detach_telemetry do
+    :telemetry.detach("load-test-new-conn")
+    :telemetry.detach("load-test-reused-conn")
+  end
+end
 
 defmodule LoadTestHttps do
   @moduledoc """
@@ -14,20 +73,27 @@ defmodule LoadTestHttps do
 
   # Configuration
   @proxy_port 8888
-  @mock_server_port 9443
+  @mock_server_base_port 9443
+  @mock_server_num_ports 10
 
   def run do
     IO.puts("\n🚀 ReactiveProxy HTTPS Load Test")
     IO.puts(String.duplicate("=", 60))
 
-    # Check if HTTPS mock server is running
-    if not check_mock_server() do
-      IO.puts("❌ HTTPS mock server not found on port #{@mock_server_port}")
-      IO.puts("   Start it with: elixir scripts/mock_server_https.exs")
+    # Start connection reuse tracking
+    ConnectionReuseTracker.start_link()
+    ConnectionReuseTracker.attach_telemetry()
+
+    # Check if HTTPS mock servers are running
+    available_ports = check_mock_servers()
+
+    if Enum.empty?(available_ports) do
+      IO.puts("❌ No HTTPS mock servers found on ports #{@mock_server_base_port}-#{@mock_server_base_port + @mock_server_num_ports - 1}")
+      IO.puts("   Start them with: elixir scripts/mock_server_https.exs")
       System.halt(1)
     end
 
-    IO.puts("✅ HTTPS mock server is running")
+    IO.puts("✅ #{length(available_ports)} HTTPS mock servers running (ports: #{Enum.join(available_ports, ", ")})")
 
     # Check if proxy is available
     proxy_available = check_proxy()
@@ -46,9 +112,7 @@ defmodule LoadTestHttps do
       {"Medium load", 25, 100},
       {"Heavy load", 50, 200},
       {"Very heavy load", 100, 400},
-      {"Ultra extreme load", 300, 1200},
-      # {"Insane load", 500, 2000},
-      # {"Brutal load", 1000, 4000}
+      # {"Ultra extreme load", 300, 1200}
     ]
 
     results = Enum.map(scenarios, fn {name, concurrency, total} ->
@@ -75,13 +139,18 @@ defmodule LoadTestHttps do
     IO.puts("\n✅ HTTPS Load test completed")
   end
 
-  defp check_mock_server do
-    # Try to connect via SSL
+  defp check_mock_servers do
+    # Check all configured ports and return list of available ones
+    @mock_server_base_port..(@mock_server_base_port + @mock_server_num_ports - 1)
+    |> Enum.filter(&check_single_port/1)
+  end
+
+  defp check_single_port(port) do
     try do
-      case :ssl.connect(~c"127.0.0.1", @mock_server_port, [
+      case :ssl.connect(~c"127.0.0.1", port, [
         verify: :verify_none,
         active: false
-      ], 2000) do
+      ], 1000) do
         {:ok, socket} ->
           :ssl.close(socket)
           true
@@ -104,6 +173,9 @@ defmodule LoadTestHttps do
   end
 
   defp run_scenario(concurrency, total_requests, mode) do
+    # Reset telemetry counters before this scenario
+    ConnectionReuseTracker.reset()
+
     start_time = System.monotonic_time(:millisecond)
 
     # Create tasks for concurrent requests
@@ -120,16 +192,24 @@ defmodule LoadTestHttps do
     end_time = System.monotonic_time(:millisecond)
     duration = end_time - start_time
 
-    analyze_results(results, duration, total_requests)
+    # Get telemetry-based connection reuse counts
+    conn_counts = ConnectionReuseTracker.get_counts()
+
+    analyze_results(results, duration, total_requests, conn_counts)
   end
 
   defp run_requests(count, worker_id, mode) do
+    # Create a reusable Req client for connection pooling
+    client = build_client(mode)
+
     for i <- 1..count do
-      endpoint = pick_endpoint()
+      # Use worker_id * count + i for globally unique request index
+      request_index = worker_id * count + i
+      endpoint = pick_endpoint(request_index)
       start_time = System.monotonic_time(:millisecond)
 
       try do
-        response = make_request(endpoint, mode)
+        response = make_request(client, endpoint)
         end_time = System.monotonic_time(:millisecond)
 
         %{
@@ -157,20 +237,26 @@ defmodule LoadTestHttps do
     end
   end
 
-  defp pick_endpoint do
-    endpoints = [
-      "https://localhost:#{@mock_server_port}/fast",
-      "https://localhost:#{@mock_server_port}/slow",
-      "https://localhost:#{@mock_server_port}/json",
-      "https://localhost:#{@mock_server_port}/large"
-    ]
-    Enum.random(endpoints)
+  # Cycle through endpoints and ports deterministically for consistent results
+  # This distributes load across all 10 ports and 4 endpoint types (40 combinations)
+  defp pick_endpoint(request_index) do
+    endpoint_types = ["/fast", "/slow", "/json", "/large"]
+    num_endpoints = length(endpoint_types)
+
+    # Distribute across ports first, then endpoints
+    port_index = rem(request_index, @mock_server_num_ports)
+    endpoint_index = rem(div(request_index, @mock_server_num_ports), num_endpoints)
+
+    port = @mock_server_base_port + port_index
+    endpoint = Enum.at(endpoint_types, endpoint_index)
+
+    "https://localhost:#{port}#{endpoint}"
   end
 
-  defp make_request(url, :direct) do
-    # Direct HTTPS - skip certificate verification for self-signed cert
-    # Disable automatic decompression to avoid zlib :data_error on malformed responses
-    Req.get!(url,
+  # Build a reusable Req client for connection pooling
+  defp build_client(:direct) do
+    Req.new(
+      headers: [{"connection", "keep-alive"}],
       connect_options: [
         transport_opts: [verify: :verify_none]
       ],
@@ -181,11 +267,9 @@ defmodule LoadTestHttps do
     )
   end
 
-  defp make_request(url, :proxy) do
-    # Through proxy - uses CONNECT tunnel for HTTPS
-    # The proxy will terminate SSL and re-encrypt to upstream
-    # Disable automatic decompression to avoid zlib :data_error on malformed responses
-    Req.get!(url,
+  defp build_client(:proxy) do
+    Req.new(
+      headers: [{"connection", "keep-alive"}],
       connect_options: [
         proxy: {:http, "127.0.0.1", @proxy_port, []},
         transport_opts: [verify: :verify_none]
@@ -197,7 +281,11 @@ defmodule LoadTestHttps do
     )
   end
 
-  defp analyze_results(worker_results, duration, total_requests) do
+  defp make_request(client, url) do
+    Req.get!(client, url: url)
+  end
+
+  defp analyze_results(worker_results, duration, total_requests, conn_counts) do
     all_results = List.flatten(worker_results)
 
     success_count = Enum.count(all_results, &(&1.status == :success))
@@ -237,6 +325,14 @@ defmodule LoadTestHttps do
       []
     end
 
+    # Connection reuse from Finch telemetry:
+    # - [:finch, :connect, :start] = new connection opened
+    # - [:finch, :reused_connection] = existing connection reused
+    reused_count = conn_counts.reused
+    new_conn_count = conn_counts.new
+    total_conn_uses = reused_count + new_conn_count
+    reuse_rate = if total_conn_uses > 0, do: Float.round(reused_count / total_conn_uses * 100, 1), else: 0.0
+
     %{
       duration: duration,
       success_rate: Float.round(success_count / total_requests * 100, 1),
@@ -247,7 +343,10 @@ defmodule LoadTestHttps do
       p95_response: p95_response,
       max_response: max_response,
       error_count: error_count,
-      error_breakdown: error_breakdown
+      error_breakdown: error_breakdown,
+      conn_reused: reused_count,
+      conn_new: new_conn_count,
+      conn_reuse_rate: reuse_rate
     }
   end
 
@@ -265,12 +364,11 @@ defmodule LoadTestHttps do
       IO.puts(String.duplicate("-", 80))
 
       if proxy_available and proxy do
-        overhead_rps = Float.round(direct.requests_per_sec / max(proxy.requests_per_sec, 0.1), 1)
         IO.puts(format_row([
           "Requests/sec",
-          "#{direct.requests_per_sec}",
-          "#{proxy.requests_per_sec}",
-          "#{overhead_rps}x slower"
+          format_number(direct.requests_per_sec),
+          format_number(proxy.requests_per_sec),
+          format_rps_overhead(direct.requests_per_sec, proxy.requests_per_sec)
         ]))
 
         IO.puts(format_row([
@@ -281,62 +379,83 @@ defmodule LoadTestHttps do
         ]))
 
         if proxy.min_response > 0 and direct.min_response > 0 do
-          overhead_min = Float.round(proxy.min_response / max(direct.min_response, 1), 1)
           IO.puts(format_row([
             "Min response",
             "#{direct.min_response}ms",
             "#{proxy.min_response}ms",
-            "#{overhead_min}x slower"
+            format_overhead(direct.min_response, proxy.min_response)
           ]))
         end
 
         if direct.median_response > 0 do
-          overhead_median = Float.round(proxy.median_response / max(direct.median_response, 1), 1)
           IO.puts(format_row([
             "Median response",
             "#{direct.median_response}ms",
             "#{proxy.median_response}ms",
-            "#{overhead_median}x slower"
+            format_overhead(direct.median_response, proxy.median_response)
           ]))
         end
 
-        overhead_avg = Float.round(proxy.avg_response / max(direct.avg_response, 0.1), 1)
         IO.puts(format_row([
           "Avg response",
           "#{direct.avg_response}ms",
           "#{proxy.avg_response}ms",
-          "#{overhead_avg}x slower"
+          format_overhead(direct.avg_response, proxy.avg_response)
         ]))
 
         if direct.p95_response > 0 do
-          overhead_p95 = Float.round(proxy.p95_response / max(direct.p95_response, 1), 1)
           IO.puts(format_row([
             "95th percentile",
             "#{direct.p95_response}ms",
             "#{proxy.p95_response}ms",
-            "#{overhead_p95}x slower"
+            format_overhead(direct.p95_response, proxy.p95_response)
           ]))
         end
 
-        overhead_max = Float.round(proxy.max_response / max(direct.max_response, 1), 1)
         IO.puts(format_row([
           "Max response",
           "#{direct.max_response}ms",
           "#{proxy.max_response}ms",
-          "#{overhead_max}x slower"
+          format_overhead(direct.max_response, proxy.max_response)
         ]))
 
-        overhead_duration = Float.round(proxy.duration / max(direct.duration, 1), 1)
         IO.puts(format_row([
           "Total duration",
           "#{direct.duration}ms",
           "#{proxy.duration}ms",
-          "#{overhead_duration}x slower"
+          format_duration_overhead(direct.duration, proxy.duration)
+        ]))
+
+        # Connection reuse statistics
+        IO.puts(String.duplicate("-", 80))
+        IO.puts(format_row([
+          "Conn reuse rate",
+          "#{direct.conn_reuse_rate}%",
+          "#{proxy.conn_reuse_rate}%",
+          "-"
+        ]))
+
+        IO.puts(format_row([
+          "Reused conns",
+          "#{direct.conn_reused}",
+          "#{proxy.conn_reused}",
+          "-"
+        ]))
+
+        IO.puts(format_row([
+          "New conns",
+          "#{direct.conn_new}",
+          "#{proxy.conn_new}",
+          "-"
         ]))
       else
         IO.puts(format_row(["Requests/sec", "#{direct.requests_per_sec}", "N/A", "N/A"]))
         IO.puts(format_row(["Success rate", "#{direct.success_rate}%", "N/A", "N/A"]))
         IO.puts(format_row(["Avg response", "#{direct.avg_response}ms", "N/A", "N/A"]))
+        IO.puts(String.duplicate("-", 80))
+        IO.puts(format_row(["Conn reuse rate", "#{direct.conn_reuse_rate}%", "N/A", "N/A"]))
+        IO.puts(format_row(["Reused conns", "#{direct.conn_reused}", "N/A", "N/A"]))
+        IO.puts(format_row(["New conns", "#{direct.conn_new}", "N/A", "N/A"]))
       end
 
       # Error details
@@ -363,6 +482,10 @@ defmodule LoadTestHttps do
       IO.puts("   - Client -> Proxy: SSL handshake + encryption")
       IO.puts("   - Proxy -> Upstream: SSL handshake + encryption")
       IO.puts("   - Certificate generation for intercepted domains")
+      IO.puts("")
+      IO.puts("   📌 Connection reuse tracking:")
+      IO.puts("   - Uses Finch telemetry [:finch, :reused_connection] events")
+      IO.puts("   - Reuse rate = reused / (reused + new) connections")
     end
   end
 
@@ -370,6 +493,54 @@ defmodule LoadTestHttps do
     [c1, c2, c3, c4] = columns
     "| #{String.pad_trailing(c1, 18)} | #{String.pad_trailing(c2, 15)} | #{String.pad_trailing(c3, 15)} | #{String.pad_trailing(c4, 15)} |"
   end
+
+  # Format number without scientific notation
+  defp format_number(num) when is_float(num) do
+    :erlang.float_to_binary(num, decimals: 1)
+  end
+
+  defp format_number(num), do: "#{num}"
+
+  # Format overhead as absolute difference (more meaningful for latency)
+  defp format_overhead(direct, proxy) when is_number(direct) and is_number(proxy) do
+    diff = proxy - direct
+
+    cond do
+      diff < 0 -> "#{abs(round(diff))}ms faster"
+      diff == 0 -> "same"
+      true -> "+#{round(diff)}ms"
+    end
+  end
+
+  defp format_overhead(_, _), do: "-"
+
+  # Format requests/sec overhead (higher = better)
+  defp format_rps_overhead(direct, proxy) when is_number(direct) and is_number(proxy) do
+    cond do
+      proxy > direct ->
+        ratio = Float.round(proxy / direct, 1)
+        "#{ratio}x faster"
+      proxy < direct ->
+        ratio = Float.round(direct / proxy, 1)
+        "#{ratio}x slower"
+      true -> "same"
+    end
+  end
+
+  defp format_rps_overhead(_, _), do: "-"
+
+  # Format duration overhead (lower = better)
+  defp format_duration_overhead(direct, proxy) when is_number(direct) and is_number(proxy) do
+    diff = proxy - direct
+
+    cond do
+      diff < 0 -> "#{abs(round(diff))}ms faster"
+      diff == 0 -> "same"
+      true -> "+#{round(diff)}ms slower"
+    end
+  end
+
+  defp format_duration_overhead(_, _), do: "-"
 end
 
 # Run the test

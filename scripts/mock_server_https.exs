@@ -135,6 +135,7 @@ defmodule MockServer.Router do
 
   # Load test endpoints
   get "/fast" do
+    Process.sleep(20)
     conn
     |> put_resp_content_type("application/json")
     |> send_resp(200, Jason.encode!(%{
@@ -145,7 +146,7 @@ defmodule MockServer.Router do
   end
 
   get "/slow" do
-    Process.sleep(500)
+    Process.sleep(300)
     conn
     |> put_resp_content_type("application/json")
     |> send_resp(200, Jason.encode!(%{
@@ -157,6 +158,7 @@ defmodule MockServer.Router do
   end
 
   get "/json" do
+    Process.sleep(50)
     body = %{
       users: Enum.map(1..10, fn i ->
         %{
@@ -180,6 +182,7 @@ defmodule MockServer.Router do
   end
 
   get "/large" do
+    Process.sleep(70)
     large_data = Enum.map(1..100, fn i ->
       %{
         id: i,
@@ -296,21 +299,22 @@ defmodule MockServer.Router do
 end
 
 defmodule MockServer do
-  @port 9443
+  @base_port 9443
+  @num_ports 10
 
   def start do
-    IO.puts("🚀 Starting HTTPS mock server on port #{@port}...")
+    IO.puts("🚀 Starting HTTPS mock servers on ports #{@base_port}-#{@base_port + @num_ports - 1}...")
 
     case MockServer.CertGenerator.ensure_certs() do
       {:ok, key_path, cert_path} ->
-        start_server(key_path, cert_path)
+        start_servers(key_path, cert_path)
       {:error, reason} ->
         IO.puts("❌ Failed to generate certificates: #{inspect(reason)}")
         {:error, reason}
     end
   end
 
-  defp start_server(key_path, cert_path) do
+  defp start_servers(key_path, cert_path) do
     IO.puts("📝 Available endpoints:")
     IO.puts("  - Echo: /echo, /get, /post, /put, /patch, /delete")
     IO.puts("  - Headers: /headers, /echo/headers")
@@ -320,8 +324,34 @@ defmodule MockServer do
     IO.puts("  - Health: /health")
     IO.puts("")
 
+    results =
+      Enum.map(0..(@num_ports - 1), fn offset ->
+        port = @base_port + offset
+        start_server(port, key_path, cert_path)
+      end)
+
+    successes = Enum.filter(results, fn {status, _} -> status == :ok end)
+    failures = Enum.filter(results, fn {status, _} -> status == :error end)
+
+    IO.puts("")
+    IO.puts("✅ Started #{length(successes)} servers successfully")
+
+    if length(failures) > 0 do
+      IO.puts("❌ Failed to start #{length(failures)} servers")
+    end
+
+    IO.puts("⚠️  Note: Using self-signed certificate - use -k with curl")
+
+    if length(successes) > 0 do
+      {:ok, successes}
+    else
+      {:error, :no_servers_started}
+    end
+  end
+
+  defp start_server(port, key_path, cert_path) do
     bandit_options = [
-      port: @port,
+      port: port,
       plug: MockServer.Router,
       scheme: :https,
       certfile: cert_path,
@@ -333,12 +363,11 @@ defmodule MockServer do
 
     case Bandit.start_link(bandit_options) do
       {:ok, pid} ->
-        IO.puts("✅ HTTPS Mock server running on https://localhost:#{@port}")
-        IO.puts("⚠️  Note: Using self-signed certificate - use -k with curl")
-        {:ok, pid}
+        IO.puts("  ✓ Port #{port} ready")
+        {:ok, {port, pid}}
       {:error, reason} ->
-        IO.puts("❌ Failed to start server: #{inspect(reason)}")
-        {:error, reason}
+        IO.puts("  ✗ Port #{port} failed: #{inspect(reason)}")
+        {:error, {port, reason}}
     end
   end
 
