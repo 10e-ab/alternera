@@ -24,6 +24,9 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
   # Warning threshold: log when approaching the limit (80%)
   @request_rules_warning_threshold trunc(@max_request_rules * 0.8)
 
+  # ETS table for request_rules storage (concurrent read/write)
+  @request_rules_table :routing_request_rules_ets
+
   # Client API
 
   @doc """
@@ -36,89 +39,20 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
   @doc """
   Applies routing rules to a request for a given tenant.
   Returns {:ok, transformed_request} or {:ok, original_request} if no rules apply.
+
+  Fast path: checks host no-match cache directly (ETS) before going through GenServer.
+  This avoids serialization for the common case where hosts don't match any rules.
   """
   def apply_rules(request, tenant_id) do
-    GenServer.call(__MODULE__, {:apply_rules, request, tenant_id})
-  catch
-    :exit, {:timeout, _} ->
-      Logger.error("Routing rule engine timeout for tenant #{tenant_id}")
-      {:ok, request}
-  end
-
-  @doc """
-  Applies response transformations based on previously matched rules.
-  """
-  def apply_response_transformations(response, request_id, tenant_id) do
-    GenServer.call(__MODULE__, {:apply_response_transformations, response, request_id, tenant_id})
-  catch
-    :exit, {:timeout, _} ->
-      Logger.error("Response transformation timeout for request #{request_id}")
-      {:ok, response}
-  end
-
-  @doc """
-  Clears the cache for a specific tenant or all tenants.
-  """
-  def clear_cache(tenant_id \\ :all) do
-    GenServer.cast(__MODULE__, {:clear_cache, tenant_id})
-  end
-
-  @doc """
-  Gets statistics about rule processing.
-  """
-  def get_stats do
-    GenServer.call(__MODULE__, :get_stats)
-  end
-
-  # Server Callbacks
-
-  @impl true
-  def init(_opts) do
-    state = %{
-      stats: %{
-        requests_processed: 0,
-        rules_applied: 0,
-        cache_hits: 0,
-        cache_misses: 0,
-        errors: 0,
-        # Track evictions due to size limit
-        evictions: 0,
-        # Track peak request_rules size
-        peak_request_rules_size: 0
-      },
-      # Maps request_id to applied rules
-      request_rules: %{},
-      # Track cache age per tenant
-      cache_timestamps: %{}
-    }
-
-    # Subscribe to routing rule changes for cache invalidation
-    Phoenix.PubSub.subscribe(ReactiveProxy.PubSub, "routing_rules:changes")
-
-    # Schedule periodic cleanup every 5 minutes
-    schedule_cleanup()
-
-    Logger.info(
-      "RoutingRuleEngine started with cache TTL: #{@cache_ttl_ms}ms, " <>
-        "max pending rules: #{@max_request_rules}"
-    )
-
-    {:ok, state}
-  end
-
-  @impl true
-  def handle_call({:apply_rules, request, tenant_id}, _from, state) do
-    start_time = System.monotonic_time(:microsecond)
     host = request[:host]
+    start_time = System.monotonic_time(:microsecond)
 
-    # Check host no-match cache FIRST - before loading any rules
-    # This is the fast path for hosts that we know don't match any rules
+    # Fast path: check host no-match cache BEFORE GenServer (concurrent ETS read)
     case RuleEvaluator.check_host_no_match_cache(tenant_id, host) do
       :no_match ->
-        # Fast path: host is cached as "no rules match"
+        # Fast path: host is cached as "no rules match" - skip GenServer entirely
         evaluation_time = System.monotonic_time(:microsecond) - start_time
 
-        # Add tracking data to request
         tracked_request =
           Map.merge(request, %{
             compiled_rules_version: nil,
@@ -127,29 +61,30 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
             record_execution: true
           })
 
-        state = update_in(state.stats.requests_processed, &(&1 + 1))
-        state = update_in(state.stats.cache_hits, &(&1 + 1))
-
-        {:reply, {:ok, tracked_request, []}, state}
+        {:ok, tracked_request, []}
 
       :not_cached ->
-        # Need to load and evaluate rules
-        do_apply_rules(request, tenant_id, host, start_time, state)
+        # Need to evaluate rules - use GenServer
+        GenServer.call(__MODULE__, {:apply_rules, request, tenant_id})
     end
+  catch
+    :exit, {:timeout, _} ->
+      Logger.error("Routing rule engine timeout for tenant #{tenant_id}")
+      {:ok, request}
   end
 
-  @impl true
-  def handle_call(
-        {:apply_response_transformations, response, request_id, tenant_id},
-        _from,
-        state
-      ) do
-    case Map.get(state.request_rules, request_id) do
-      nil ->
-        # No rules were applied to this request
-        {:reply, {:ok, response}, state}
+  @doc """
+  Applies response transformations based on previously matched rules.
 
-      applied_rules ->
+  Uses ETS for direct lookup - no GenServer serialization.
+  """
+  def apply_response_transformations(response, request_id, tenant_id) do
+    case :ets.lookup(@request_rules_table, request_id) do
+      [] ->
+        # No rules were applied to this request
+        {:ok, response}
+
+      [{^request_id, applied_rules, _timestamp}] ->
         start_time = System.monotonic_time(:microsecond)
 
         # Apply response transformations from the matched rules
@@ -197,15 +132,87 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
         end)
 
         # Clean up stored rules for this request
-        state = Map.update!(state, :request_rules, &Map.delete(&1, request_id))
+        :ets.delete(@request_rules_table, request_id)
 
-        {:reply, {:ok, transformed_response}, state}
+        {:ok, transformed_response}
     end
   end
 
+  @doc """
+  Clears the cache for a specific tenant or all tenants.
+  """
+  def clear_cache(tenant_id \\ :all) do
+    GenServer.cast(__MODULE__, {:clear_cache, tenant_id})
+  end
+
+  @doc """
+  Gets statistics about rule processing.
+  """
+  def get_stats do
+    GenServer.call(__MODULE__, :get_stats)
+  end
+
+  # Server Callbacks
+
+  @impl true
+  def init(_opts) do
+    # Create ETS table for request_rules storage (concurrent read/write)
+    # This allows apply_response_transformations to bypass GenServer
+    :ets.new(@request_rules_table, [
+      :set,
+      :public,
+      :named_table,
+      {:read_concurrency, true},
+      {:write_concurrency, true}
+    ])
+
+    state = %{
+      stats: %{
+        requests_processed: 0,
+        rules_applied: 0,
+        cache_hits: 0,
+        cache_misses: 0,
+        errors: 0,
+        # Track evictions due to size limit
+        evictions: 0,
+        # Track peak request_rules size
+        peak_request_rules_size: 0
+      },
+      # Track cache age per tenant
+      cache_timestamps: %{}
+    }
+
+    # Subscribe to routing rule changes for cache invalidation
+    Phoenix.PubSub.subscribe(ReactiveProxy.PubSub, "routing_rules:changes")
+
+    # Schedule periodic cleanup every 5 minutes
+    schedule_cleanup()
+
+    Logger.info(
+      "RoutingRuleEngine started with cache TTL: #{@cache_ttl_ms}ms, " <>
+        "max pending rules: #{@max_request_rules} (using ETS for request_rules)"
+    )
+
+    {:ok, state}
+  end
+
+  @impl true
+  def handle_call({:apply_rules, request, tenant_id}, _from, state) do
+    # Note: host no-match cache is now checked BEFORE calling GenServer (in apply_rules/2)
+    # This handle_call is only reached when we need to actually evaluate rules
+    start_time = System.monotonic_time(:microsecond)
+    host = request[:host]
+    do_apply_rules(request, tenant_id, host, start_time, state)
+  end
+
+  # Note: apply_response_transformations now uses ETS directly (no GenServer call needed)
+
   @impl true
   def handle_call(:get_stats, _from, state) do
-    {:reply, state.stats, state}
+    # Include ETS table size in stats
+    ets_size = :ets.info(@request_rules_table, :size)
+    stats_with_ets = Map.put(state.stats, :request_rules_size, ets_size)
+    {:reply, stats_with_ets, state}
   end
 
   @impl true
@@ -278,27 +285,17 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
 
   @impl true
   def handle_info(:cleanup, state) do
-    # Clean up old request rules (older than 10 minutes)
+    # Clean up old request rules from ETS (older than 10 minutes)
     cutoff_time = System.system_time(:millisecond) - 600_000
+    size_before = :ets.info(@request_rules_table, :size)
 
-    cleaned_request_rules =
-      state.request_rules
-      |> Enum.filter(fn {request_id, _rules} ->
-        # Parse timestamp from request_id format: "req-X-timestamp"
-        case String.split(request_id, "-") do
-          [_prefix, _unique, timestamp_str] ->
-            case Integer.parse(timestamp_str) do
-              {timestamp, ""} -> timestamp > cutoff_time
-              # Keep if we can't parse timestamp
-              _ -> true
-            end
+    # Use select_delete for efficient cleanup
+    # Match entries where timestamp < cutoff_time
+    match_spec = [
+      {{:_, :_, :"$1"}, [{:<, :"$1", cutoff_time}], [true]}
+    ]
 
-          # Keep if format doesn't match
-          _ ->
-            true
-        end
-      end)
-      |> Map.new()
+    deleted_count = :ets.select_delete(@request_rules_table, match_spec)
 
     # Clean up stale cache timestamps (older than 1 hour)
     stale_cutoff = System.system_time(:millisecond) - 3_600_000
@@ -308,20 +305,21 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
       |> Enum.filter(fn {_tenant_id, timestamp} -> timestamp > stale_cutoff end)
       |> Map.new()
 
+    stale_timestamps_removed =
+      map_size(state.cache_timestamps) - map_size(cleaned_cache_timestamps)
+
     # Schedule next cleanup
     schedule_cleanup()
 
-    new_state = %{
-      state
-      | request_rules: cleaned_request_rules,
-        cache_timestamps: cleaned_cache_timestamps
-    }
+    new_state = %{state | cache_timestamps: cleaned_cache_timestamps}
 
-    Logger.debug(
-      "Cleaned up routing rule engine state: " <>
-        "#{map_size(state.request_rules) - map_size(cleaned_request_rules)} old request rules, " <>
-        "#{map_size(state.cache_timestamps) - map_size(cleaned_cache_timestamps)} stale cache timestamps"
-    )
+    if deleted_count > 0 or stale_timestamps_removed > 0 do
+      Logger.debug(
+        "Cleaned up routing rule engine: " <>
+          "#{deleted_count} old request rules (ETS size: #{size_before} -> #{size_before - deleted_count}), " <>
+          "#{stale_timestamps_removed} stale cache timestamps"
+      )
+    end
 
     {:noreply, new_state}
   end
@@ -500,36 +498,32 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
     HttpUtils.build_url(request)
   end
 
-  # Store request rules with size limit enforcement
+  # Store request rules in ETS with size limit enforcement
+  # Returns updated state (for stats tracking only)
   defp store_request_rules(state, request_id, applied_rules) do
-    current_size = map_size(state.request_rules)
+    current_size = :ets.info(@request_rules_table, :size)
+    timestamp = System.system_time(:millisecond)
 
     # Log warning when approaching limit
-    state =
-      if current_size >= @request_rules_warning_threshold and
-           rem(current_size, 1000) == 0 do
-        Logger.warning(
-          "RoutingRuleEngine request_rules approaching limit: #{current_size}/#{@max_request_rules}"
-        )
+    if current_size >= @request_rules_warning_threshold and rem(current_size, 1000) == 0 do
+      Logger.warning(
+        "RoutingRuleEngine request_rules approaching limit: #{current_size}/#{@max_request_rules}"
+      )
+    end
 
-        state
-      else
-        state
-      end
-
-    # Evict oldest entries if at limit
+    # Evict oldest entries if at limit (async to avoid blocking)
     state =
       if current_size >= @max_request_rules do
-        evict_oldest_request_rules(state)
+        evict_oldest_request_rules_ets(state)
       else
         state
       end
 
-    # Add the new entry
-    state = put_in(state.request_rules[request_id], applied_rules)
+    # Add the new entry to ETS with timestamp
+    :ets.insert(@request_rules_table, {request_id, applied_rules, timestamp})
 
     # Update peak size statistic
-    new_size = map_size(state.request_rules)
+    new_size = :ets.info(@request_rules_table, :size)
 
     if new_size > state.stats.peak_request_rules_size do
       put_in(state.stats.peak_request_rules_size, new_size)
@@ -538,41 +532,41 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
     end
   end
 
-  # Evict oldest 10% of entries when at capacity
-  defp evict_oldest_request_rules(state) do
+  # Evict oldest 10% of entries from ETS when at capacity
+  defp evict_oldest_request_rules_ets(state) do
     entries_to_evict = max(trunc(@max_request_rules * 0.1), 100)
+    current_size = :ets.info(@request_rules_table, :size)
 
-    # Sort by timestamp extracted from request_id (format: "req-X-timestamp")
+    # Get all entries and sort by timestamp
+    all_entries = :ets.tab2list(@request_rules_table)
+
     sorted_entries =
-      state.request_rules
-      |> Enum.map(fn {request_id, rules} ->
-        timestamp = extract_timestamp_from_request_id(request_id)
-        {request_id, rules, timestamp}
-      end)
-      |> Enum.sort_by(fn {_, _, timestamp} -> timestamp end)
+      all_entries
+      |> Enum.sort_by(fn {_request_id, _rules, timestamp} -> timestamp end)
 
     # Get the oldest entries to evict
     {to_evict, _to_keep} = Enum.split(sorted_entries, entries_to_evict)
-    evicted_ids = Enum.map(to_evict, fn {id, _, _} -> id end)
+
+    # Delete evicted entries from ETS
+    Enum.each(to_evict, fn {request_id, _rules, _timestamp} ->
+      :ets.delete(@request_rules_table, request_id)
+    end)
+
+    evicted_count = length(to_evict)
 
     Logger.warning(
-      "RoutingRuleEngine evicting #{length(evicted_ids)} oldest entries " <>
-        "(limit: #{@max_request_rules}, total evictions: #{state.stats.evictions + length(evicted_ids)})"
+      "RoutingRuleEngine evicting #{evicted_count} oldest entries " <>
+        "(limit: #{@max_request_rules}, total evictions: #{state.stats.evictions + evicted_count})"
     )
 
     # Emit telemetry for eviction event
     :telemetry.execute(
       [:reactive_proxy, :routing_rules, :request_rules, :eviction],
-      %{evicted_count: length(evicted_ids), current_size: map_size(state.request_rules)},
+      %{evicted_count: evicted_count, current_size: current_size},
       %{}
     )
 
-    # Remove evicted entries and update stats
-    new_request_rules = Map.drop(state.request_rules, evicted_ids)
-
-    state
-    |> Map.put(:request_rules, new_request_rules)
-    |> update_in([:stats, :evictions], &(&1 + length(evicted_ids)))
+    update_in(state.stats.evictions, &(&1 + evicted_count))
   end
 
   # Extract timestamp from request_id format "req-X-timestamp"
