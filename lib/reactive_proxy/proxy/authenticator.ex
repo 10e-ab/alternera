@@ -50,9 +50,22 @@ defmodule ReactiveProxy.Proxy.Authenticator do
   :tenant_id, and :display_name.
   """
   def authenticate(headers, client_ip \\ nil) do
+    start_time = System.monotonic_time(:microsecond)
     ip_auth_result = if client_ip, do: authenticate_by_ip(client_ip), else: {:error, :no_ip}
-    handle_ip_auth_result(ip_auth_result, headers)
+    result = handle_ip_auth_result(ip_auth_result, headers)
+    duration = System.monotonic_time(:microsecond) - start_time
+
+    :telemetry.execute(
+      [:reactive_proxy, :hot_path, :authentication],
+      %{duration: duration},
+      %{success: match?({:ok, _, _}, result), method: extract_auth_method(result)}
+    )
+
+    result
   end
+
+  defp extract_auth_method({:ok, _, %{method: method}}), do: method
+  defp extract_auth_method(_), do: nil
 
   defp handle_ip_auth_result({:ok, proxy_user_id, ip, :ip, tenant_id, display_name}, _headers) do
     {:ok, proxy_user_id,
@@ -227,76 +240,71 @@ defmodule ReactiveProxy.Proxy.Authenticator do
   # IP-based authentication functions
 
   defp authenticate_by_ip(client_ip) do
-    # Ensure table exists
-    ensure_ip_cache_table_exists()
-
-    # Check IP cache first
+    # Fast path: direct ETS lookup without any checks
+    # Table is created in init_cache/0 during application startup
     case :ets.lookup(@ip_cache_table, client_ip) do
       [{^client_ip, proxy_user_id, auth_mode, tenant_id, display_name, expiry}] ->
         if System.monotonic_time(:millisecond) < expiry do
-          Logger.debug(
-            "✓ IP cache HIT for #{client_ip} -> proxy user #{inspect(proxy_user_id)} (auth_mode: #{auth_mode})"
-          )
-
           {:ok, proxy_user_id, client_ip, auth_mode, tenant_id, display_name}
         else
-          Logger.debug("✗ IP cache EXPIRED for #{client_ip} - refreshing cache")
-          refresh_ip_cache()
-          authenticate_by_ip(client_ip)
+          # Cache expired - refresh and retry
+          do_refresh_ip_cache_once()
+          retry_ip_lookup(client_ip)
         end
 
       [] ->
-        Logger.debug("✗ IP cache MISS for #{client_ip} - checking if refresh needed")
-        # Not in cache, check if we need to refresh
-        maybe_refresh_ip_cache()
-
-        # Check again after potential refresh
-        case :ets.lookup(@ip_cache_table, client_ip) do
-          [{^client_ip, proxy_user_id, auth_mode, tenant_id, display_name, _}] ->
-            Logger.debug(
-              "✓ IP found after refresh: #{client_ip} -> proxy user #{inspect(proxy_user_id)}"
-            )
-
-            {:ok, proxy_user_id, client_ip, auth_mode, tenant_id, display_name}
-
-          [] ->
-            Logger.debug("✗ IP not authorized: #{client_ip}")
-            {:error, :ip_not_authorized}
-        end
+        # Not in cache - try refresh once
+        do_refresh_ip_cache_once()
+        retry_ip_lookup(client_ip)
     end
   end
 
-  defp ensure_ip_cache_table_exists do
-    if :ets.whereis(@ip_cache_table) == :undefined do
-      :ets.new(@ip_cache_table, [:set, :public, :named_table, {:read_concurrency, true}])
-    end
-  end
-
-  defp maybe_refresh_ip_cache do
-    # Use a simple time-based refresh strategy
-    # Check if we've refreshed recently
-    case :ets.lookup(@ip_cache_table, :last_refresh) do
-      [{:last_refresh, last_refresh_time}] ->
-        current_time = System.monotonic_time(:millisecond)
-
-        # Only refresh if it's been more than 1 second since last refresh
-        if current_time - last_refresh_time > 1000 do
-          refresh_ip_cache()
-        end
+  # Separate function for retry to avoid recursion and keep hot path clean
+  defp retry_ip_lookup(client_ip) do
+    case :ets.lookup(@ip_cache_table, client_ip) do
+      [{^client_ip, proxy_user_id, auth_mode, tenant_id, display_name, _}] ->
+        {:ok, proxy_user_id, client_ip, auth_mode, tenant_id, display_name}
 
       [] ->
-        # Never refreshed, do it now
-        refresh_ip_cache()
+        {:error, :ip_not_authorized}
     end
   end
 
-  defp refresh_ip_cache do
-    Logger.debug("Refreshing IP authentication cache...")
-    require Ash.Query
+  # Atomic refresh with lock to prevent thundering herd
+  defp do_refresh_ip_cache_once do
+    current_time = System.monotonic_time(:millisecond)
 
-    # We need to get all IP addresses across all tenants for authentication
-    # Since we don't know which tenant the request is for yet
-    # We'll use Ecto directly to bypass tenant requirements
+    # Use :ets.update_counter with a default to atomically check-and-set
+    # This prevents multiple processes from refreshing simultaneously
+    case :ets.lookup(@ip_cache_table, :refresh_lock) do
+      [{:refresh_lock, last_refresh}] when current_time - last_refresh < 1000 ->
+        # Recently refreshed, skip
+        :ok
+
+      _ ->
+        # Try to acquire lock atomically
+        # insert_new returns false if key already exists
+        if :ets.insert_new(@ip_cache_table, {:refresh_lock, current_time}) do
+          # We got the lock, do the refresh
+          do_refresh_ip_cache()
+        else
+          # Someone else is refreshing, check if it's recent
+          case :ets.lookup(@ip_cache_table, :refresh_lock) do
+            [{:refresh_lock, lock_time}] when current_time - lock_time < 1000 ->
+              # Recent refresh in progress or completed, wait briefly
+              Process.sleep(10)
+
+            _ ->
+              # Lock is stale, try to update it
+              :ets.insert(@ip_cache_table, {:refresh_lock, current_time})
+              do_refresh_ip_cache()
+          end
+        end
+    end
+  end
+
+  # Called from do_refresh_ip_cache_once with lock protection
+  defp do_refresh_ip_cache do
     import Ecto.Query
 
     query =
@@ -307,7 +315,6 @@ defmodule ReactiveProxy.Proxy.Authenticator do
         select: %{
           ip_address: ip.ip_address,
           proxy_user_id: type(ip.proxy_user_id, Ecto.UUID),
-          proxy_user_username: pu.username,
           proxy_user_display_name: pu.display_name,
           proxy_user_auth_mode: pu.auth_mode,
           tenant_id: type(ip.tenant_id, Ecto.UUID)
@@ -318,64 +325,42 @@ defmodule ReactiveProxy.Proxy.Authenticator do
         current_time = System.monotonic_time(:millisecond)
         expiry = current_time + @cache_ttl_ms
 
-        # Clear old entries (except last_refresh marker)
+        # Clear old IP entries (keep lock and last_refresh markers)
         :ets.match_delete(@ip_cache_table, {:_, :_, :_, :_, :_, :_})
 
         # Add new entries
         Enum.each(ip_addresses, fn ip_data ->
-          auth_mode =
-            case ip_data.proxy_user_auth_mode do
-              "ip" ->
-                :ip
-
-              # Legacy support - convert ip_only to ip
-              "ip_only" ->
-                :ip
-
-              "basic" ->
-                :basic
-
-              "both" ->
-                :both
-
-              "ip_and_basic" ->
-                :ip_and_basic
-
-              # Default to :ip for unknown modes to prevent atom exhaustion
-              mode when is_binary(mode) ->
-                Logger.warning(
-                  "Unknown auth_mode '#{mode}' for user #{ip_data.proxy_user_id}, defaulting to :ip"
-                )
-
-                :ip
-
-              mode when is_atom(mode) ->
-                mode
-
-              _ ->
-                :ip
-            end
+          auth_mode = parse_auth_mode(ip_data.proxy_user_auth_mode)
 
           :ets.insert(
             @ip_cache_table,
             {ip_data.ip_address, ip_data.proxy_user_id, auth_mode, ip_data.tenant_id,
              ip_data.proxy_user_display_name, expiry}
           )
-
-          Logger.debug(
-            "Cached IP #{ip_data.ip_address} -> proxy user #{inspect(ip_data.proxy_user_id)} (#{ip_data.proxy_user_display_name}, auth_mode: #{auth_mode})"
-          )
         end)
 
         # Update last refresh time
         :ets.insert(@ip_cache_table, {:last_refresh, current_time})
-
         Logger.info("IP cache refreshed with #{length(ip_addresses)} active IP addresses")
 
       error ->
         Logger.error("Failed to refresh IP cache: #{inspect(error)}")
     end
   end
+
+  defp parse_auth_mode("ip"), do: :ip
+  defp parse_auth_mode("ip_only"), do: :ip
+  defp parse_auth_mode("basic"), do: :basic
+  defp parse_auth_mode("both"), do: :both
+  defp parse_auth_mode("ip_and_basic"), do: :ip_and_basic
+  defp parse_auth_mode(mode) when is_atom(mode), do: mode
+
+  defp parse_auth_mode(mode) when is_binary(mode) do
+    Logger.warning("Unknown auth_mode '#{mode}', defaulting to :ip")
+    :ip
+  end
+
+  defp parse_auth_mode(_), do: :ip
 
   # Cache helpers
 

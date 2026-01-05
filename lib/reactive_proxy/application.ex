@@ -30,6 +30,9 @@ defmodule ReactiveProxy.Application do
     # Initialize variable substitutor cache
     ReactiveProxy.Testing.VariableSubstitutor.init_cache()
 
+    # Initialize test compilation status cache
+    ReactiveProxy.Testing.TestsStorage.init_cache()
+
     # Initialize test matcher no-match cache
     ReactiveProxy.Testing.TestMatcher.init_no_match_cache()
 

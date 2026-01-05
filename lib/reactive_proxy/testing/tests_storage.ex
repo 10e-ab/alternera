@@ -27,6 +27,40 @@ defmodule ReactiveProxy.Testing.TestsStorage do
   require Logger
   alias ReactiveProxy.Testing.{CompiledTestModule, TestCompilationStatus}
 
+  # ETS cache for compilation status - avoids DB query per request
+  @compilation_status_cache :test_compilation_status_cache
+  # 1 minute TTL
+  @cache_ttl_ms 60_000
+
+  @doc """
+  Initialize ETS cache for compilation status.
+  Should be called during application startup.
+  """
+  def init_cache do
+    if :ets.whereis(@compilation_status_cache) == :undefined do
+      :ets.new(@compilation_status_cache, [
+        :set,
+        :public,
+        :named_table,
+        {:read_concurrency, true}
+      ])
+    end
+
+    :ok
+  end
+
+  @doc """
+  Invalidate cached compilation status for a tenant.
+  Call this when status changes.
+  """
+  def invalidate_cache(tenant_id) do
+    if :ets.whereis(@compilation_status_cache) != :undefined do
+      :ets.delete(@compilation_status_cache, tenant_id)
+    end
+
+    :ok
+  end
+
   @doc """
   Stores compiled bytecode and metadata in the database.
 
@@ -275,6 +309,7 @@ defmodule ReactiveProxy.Testing.TestsStorage do
 
   @doc """
   Gets the compilation status for a tenant.
+  Uses ETS cache to avoid DB query on every request.
 
   ## Returns
   - `{:ok, status}` - Compilation status record
@@ -282,20 +317,57 @@ defmodule ReactiveProxy.Testing.TestsStorage do
   """
   @spec get_compilation_status(binary()) :: {:ok, TestCompilationStatus.t()} | {:error, term()}
   def get_compilation_status(tenant_id) do
-    case TestCompilationStatus.by_tenant(tenant_id, actor: ReactiveProxy.SystemActor.new()) do
-      {:ok, [status]} ->
-        {:ok, status}
-
-      {:ok, []} ->
-        {:error, :not_found}
-
-      {:error, error} ->
-        Logger.error(
-          "Failed to get test compilation status for tenant #{tenant_id}: #{inspect(error)}"
-        )
-
-        {:error, error}
+    # Check ETS cache first
+    case check_status_cache(tenant_id) do
+      {:ok, _} = result -> result
+      {:error, :not_found} = result -> result
+      :miss -> fetch_and_cache_status(tenant_id)
     end
+  end
+
+  defp check_status_cache(tenant_id) do
+    if :ets.whereis(@compilation_status_cache) == :undefined do
+      :miss
+    else
+      case :ets.lookup(@compilation_status_cache, tenant_id) do
+        [{^tenant_id, result, expiry}] ->
+          if System.monotonic_time(:millisecond) < expiry do
+            result
+          else
+            :ets.delete(@compilation_status_cache, tenant_id)
+            :miss
+          end
+
+        [] ->
+          :miss
+      end
+    end
+  end
+
+  defp fetch_and_cache_status(tenant_id) do
+    result =
+      case TestCompilationStatus.by_tenant(tenant_id, actor: ReactiveProxy.SystemActor.new()) do
+        {:ok, [status]} ->
+          {:ok, status}
+
+        {:ok, []} ->
+          {:error, :not_found}
+
+        {:error, error} ->
+          Logger.error(
+            "Failed to get test compilation status for tenant #{tenant_id}: #{inspect(error)}"
+          )
+
+          {:error, error}
+      end
+
+    # Cache the result (including :not_found to avoid repeated DB queries)
+    if :ets.whereis(@compilation_status_cache) != :undefined do
+      expiry = System.monotonic_time(:millisecond) + @cache_ttl_ms
+      :ets.insert(@compilation_status_cache, {tenant_id, result, expiry})
+    end
+
+    result
   end
 
   @doc """
@@ -336,23 +408,31 @@ defmodule ReactiveProxy.Testing.TestsStorage do
   @spec update_compilation_status(binary(), map()) ::
           {:ok, TestCompilationStatus.t()} | {:error, term()}
   def update_compilation_status(tenant_id, attrs) do
-    case get_compilation_status(tenant_id) do
-      {:ok, status} ->
-        status
-        |> Ash.Changeset.for_update(:update, attrs)
-        |> Ash.update(actor: ReactiveProxy.SystemActor.new())
+    # Invalidate cache before update
+    invalidate_cache(tenant_id)
 
-      {:error, :not_found} ->
-        # Create new status record
-        create_attrs = Map.put(attrs, :tenant_id, tenant_id)
+    result =
+      case get_compilation_status(tenant_id) do
+        {:ok, status} ->
+          status
+          |> Ash.Changeset.for_update(:update, attrs)
+          |> Ash.update(actor: ReactiveProxy.SystemActor.new())
 
-        TestCompilationStatus
-        |> Ash.Changeset.for_create(:create, create_attrs)
-        |> Ash.create(actor: ReactiveProxy.SystemActor.new())
+        {:error, :not_found} ->
+          # Create new status record
+          create_attrs = Map.put(attrs, :tenant_id, tenant_id)
 
-      {:error, error} ->
-        {:error, error}
-    end
+          TestCompilationStatus
+          |> Ash.Changeset.for_create(:create, create_attrs)
+          |> Ash.create(actor: ReactiveProxy.SystemActor.new())
+
+        {:error, error} ->
+          {:error, error}
+      end
+
+    # Invalidate cache after update to ensure fresh data on next read
+    invalidate_cache(tenant_id)
+    result
   end
 
   @doc """

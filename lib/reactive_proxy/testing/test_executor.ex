@@ -31,6 +31,29 @@ defmodule ReactiveProxy.Testing.TestExecutor do
   Finds matching test and executes it based on type.
   """
   def execute(request, tenant_id) do
+    telemetry_start = System.monotonic_time(:microsecond)
+
+    result = do_execute(request, tenant_id)
+
+    duration = System.monotonic_time(:microsecond) - telemetry_start
+
+    matched =
+      case result do
+        {:ok, _} -> true
+        {:spy_and_continue, _} -> true
+        _ -> false
+      end
+
+    :telemetry.execute(
+      [:reactive_proxy, :hot_path, :test_matching],
+      %{duration: duration},
+      %{tenant_id: tenant_id, matched: matched}
+    )
+
+    result
+  end
+
+  defp do_execute(request, tenant_id) do
     start_time = System.monotonic_time(:millisecond)
 
     case TestMatcher.find_matching_test(request, tenant_id) do
