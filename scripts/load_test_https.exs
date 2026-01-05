@@ -148,7 +148,7 @@ defmodule LoadTestHttps do
       {"Light load", 10, 50},
       {"Medium load", 25, 100},
       {"Heavy load", 50, 200},
-      {"Very heavy load", 100, 400},
+      {"Very heavy load", 100, 1200},
       # {"Ultra extreme load", 300, 1200}
     ]
 
