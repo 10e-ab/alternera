@@ -2,6 +2,9 @@ defmodule ReactiveProxy.SettingsCache do
   @moduledoc """
   GenServer that caches proxy settings in memory to avoid database queries on every request.
   Now supports multi-tenancy by caching settings for all tenants.
+
+  Uses ETS with :read_concurrency for fast concurrent reads from the hot path.
+  GenServer is only used for write operations (refresh, update).
   """
   use GenServer
   require Logger
@@ -13,6 +16,9 @@ defmodule ReactiveProxy.SettingsCache do
   # Refresh cache every 5 minutes as a safety measure
   @refresh_interval :timer.minutes(5)
 
+  # ETS table for concurrent settings lookups (hot path)
+  @settings_table :settings_cache_ets
+
   # Client API
 
   def start_link(opts \\ []) do
@@ -23,22 +29,28 @@ defmodule ReactiveProxy.SettingsCache do
   Get cached settings for a specific tenant. Returns a map with settings or empty defaults if not loaded.
   Handles both binary and string UUID formats.
   Requires a valid tenant_id.
+
+  Uses ETS for fast concurrent reads - no GenServer serialization.
   """
   def get_settings(tenant_id) when not is_nil(tenant_id) do
-    # Normalize tenant_id to string format if it's a binary UUID
     normalized_id = normalize_tenant_id(tenant_id)
-    GenServer.call(__MODULE__, {:get_settings, normalized_id})
+
+    case :ets.lookup(@settings_table, {:settings, normalized_id}) do
+      [{_, settings}] -> settings
+      [] -> %{}
+    end
   end
 
   @doc """
   Get only the ignored hosts list from cached settings for a specific tenant.
   Handles both binary and string UUID formats.
   Requires a valid tenant_id.
+
+  Uses ETS for fast concurrent reads - no GenServer serialization.
   """
   def get_ignored_hosts(tenant_id) when not is_nil(tenant_id) do
-    # Normalize tenant_id to string format if it's a binary UUID
-    normalized_id = normalize_tenant_id(tenant_id)
-    GenServer.call(__MODULE__, {:get_ignored_hosts, normalized_id})
+    settings = get_settings(tenant_id)
+    settings[:ignored_hosts] || []
   end
 
   @doc """
@@ -46,11 +58,12 @@ defmodule ReactiveProxy.SettingsCache do
   Returns :record_all (default) or :record_selected.
   Handles both binary and string UUID formats.
   Requires a valid tenant_id.
+
+  Uses ETS for fast concurrent reads - no GenServer serialization.
   """
   def get_recording_mode(tenant_id) when not is_nil(tenant_id) do
-    # Normalize tenant_id to string format if it's a binary UUID
-    normalized_id = normalize_tenant_id(tenant_id)
-    GenServer.call(__MODULE__, {:get_recording_mode, normalized_id})
+    settings = get_settings(tenant_id)
+    settings[:recording_mode] || :record_all
   end
 
   @doc """
@@ -58,11 +71,12 @@ defmodule ReactiveProxy.SettingsCache do
   Only relevant when recording_mode is :record_selected.
   Handles both binary and string UUID formats.
   Requires a valid tenant_id.
+
+  Uses ETS for fast concurrent reads - no GenServer serialization.
   """
   def get_recorded_hosts(tenant_id) when not is_nil(tenant_id) do
-    # Normalize tenant_id to string format if it's a binary UUID
-    normalized_id = normalize_tenant_id(tenant_id)
-    GenServer.call(__MODULE__, {:get_recorded_hosts, normalized_id})
+    settings = get_settings(tenant_id)
+    settings[:recorded_hosts] || []
   end
 
   @doc """
@@ -70,11 +84,13 @@ defmodule ReactiveProxy.SettingsCache do
   Returns nil if no active certificate, or :no_active_cert as a sentinel value
   to avoid repeated database queries.
   Handles both binary and string UUID formats.
+
+  Uses ETS for fast concurrent reads - no GenServer serialization.
   """
   def get_active_certificate_id(tenant_id) do
-    # Normalize tenant_id to string format if it's a binary UUID
     normalized_id = normalize_tenant_id(tenant_id)
-    GenServer.call(__MODULE__, {:get_active_certificate_id, normalized_id})
+    settings = get_settings(normalized_id)
+    Map.get(settings, :active_certificate_id)
   end
 
   # Helper function to normalize tenant_id to string format
@@ -110,80 +126,70 @@ defmodule ReactiveProxy.SettingsCache do
 
   @impl true
   def init(_opts) do
-    # Load settings immediately on startup
+    # Create ETS table for concurrent reads
+    # :set for unique keys, :public for access from any process,
+    # :named_table for global access, :read_concurrency for fast concurrent reads
+    :ets.new(@settings_table, [
+      :set,
+      :public,
+      :named_table,
+      {:read_concurrency, true}
+    ])
+
+    # Load settings immediately on startup and populate ETS
     tenant_settings = load_tenant_settings()
+    populate_ets(tenant_settings)
 
     # Schedule periodic refresh as a safety measure
     schedule_refresh()
 
     Logger.info(
-      "Settings cache initialized with settings for #{map_size(tenant_settings)} tenants"
+      "Settings cache initialized with settings for #{map_size(tenant_settings)} tenants (using ETS)"
     )
 
-    {:ok, %{tenant_settings: tenant_settings}}
-  end
-
-  @impl true
-  def handle_call({:get_settings, tenant_id}, _from, state) do
-    settings = Map.get(state.tenant_settings, tenant_id, %{})
-    {:reply, settings, state}
-  end
-
-  @impl true
-  def handle_call({:get_ignored_hosts, tenant_id}, _from, state) do
-    settings = Map.get(state.tenant_settings, tenant_id, %{})
-    ignored_hosts = settings[:ignored_hosts] || []
-    {:reply, ignored_hosts, state}
-  end
-
-  @impl true
-  def handle_call({:get_recording_mode, tenant_id}, _from, state) do
-    settings = Map.get(state.tenant_settings, tenant_id, %{})
-    recording_mode = settings[:recording_mode] || :record_all
-    {:reply, recording_mode, state}
-  end
-
-  @impl true
-  def handle_call({:get_recorded_hosts, tenant_id}, _from, state) do
-    settings = Map.get(state.tenant_settings, tenant_id, %{})
-    recorded_hosts = settings[:recorded_hosts] || []
-    {:reply, recorded_hosts, state}
-  end
-
-  @impl true
-  def handle_call({:get_active_certificate_id, tenant_id}, _from, state) do
-    settings = Map.get(state.tenant_settings, tenant_id, %{})
-    active_cert_id = Map.get(settings, :active_certificate_id)
-    {:reply, active_cert_id, state}
+    # GenServer state only used for tracking, all reads go through ETS
+    {:ok, %{tenant_count: map_size(tenant_settings)}}
   end
 
   @impl true
   def handle_cast(:refresh, state) do
     tenant_settings = load_tenant_settings()
+    populate_ets(tenant_settings)
 
     Logger.info("Settings cache refreshed with settings for #{map_size(tenant_settings)} tenants")
 
-    {:noreply, %{state | tenant_settings: tenant_settings}}
+    {:noreply, %{state | tenant_count: map_size(tenant_settings)}}
   end
 
   @impl true
   def handle_cast({:update_tenant, tenant_id, tenant}, state) do
-    # Update the specific tenant's settings in the cache
+    # Update the specific tenant's settings in ETS
     updated_settings = tenant_to_settings_map(tenant)
-    updated_tenant_settings = Map.put(state.tenant_settings, tenant_id, updated_settings)
+    :ets.insert(@settings_table, {{:settings, tenant_id}, updated_settings})
 
     Logger.debug(
-      "Updated cache for tenant #{tenant_id} with settings: #{inspect(updated_settings)}"
+      "Updated ETS cache for tenant #{tenant_id} with settings: #{inspect(updated_settings)}"
     )
 
-    {:noreply, %{state | tenant_settings: updated_tenant_settings}}
+    {:noreply, state}
   end
 
   @impl true
   def handle_info(:scheduled_refresh, state) do
     tenant_settings = load_tenant_settings()
+    populate_ets(tenant_settings)
     schedule_refresh()
-    {:noreply, %{state | tenant_settings: tenant_settings}}
+    {:noreply, %{state | tenant_count: map_size(tenant_settings)}}
+  end
+
+  # Populate ETS table with tenant settings
+  defp populate_ets(tenant_settings) do
+    # Clear existing entries and insert new ones
+    :ets.delete_all_objects(@settings_table)
+
+    Enum.each(tenant_settings, fn {tenant_id, settings} ->
+      :ets.insert(@settings_table, {{:settings, tenant_id}, settings})
+    end)
   end
 
   # Private Functions
