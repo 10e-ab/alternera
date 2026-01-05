@@ -9,20 +9,21 @@ Mix.install([
 
 defmodule ConnectionReuseTracker do
   @moduledoc """
-  Tracks Finch connection reuse via telemetry events.
+  Tracks Finch connection reuse and queue times via telemetry events.
 
   - [:finch, :connect, :start] fires ONLY for new connections (not when reusing)
   - [:finch, :reused_connection] fires when an existing connection is reused
+  - [:finch, :queue, :stop] includes queue duration (time waiting for connection)
   """
 
   use Agent
 
   def start_link(_opts \\ []) do
-    Agent.start_link(fn -> %{reused: 0, new: 0} end, name: __MODULE__)
+    Agent.start_link(fn -> %{reused: 0, new: 0, queue_times: []} end, name: __MODULE__)
   end
 
   def reset do
-    Agent.update(__MODULE__, fn _ -> %{reused: 0, new: 0} end)
+    Agent.update(__MODULE__, fn _ -> %{reused: 0, new: 0, queue_times: []} end)
   end
 
   def increment_reused do
@@ -33,8 +34,31 @@ defmodule ConnectionReuseTracker do
     Agent.update(__MODULE__, fn state -> %{state | new: state.new + 1} end)
   end
 
+  def add_queue_time(duration_native) do
+    # Convert native time units to milliseconds
+    duration_ms = System.convert_time_unit(duration_native, :native, :millisecond)
+    Agent.update(__MODULE__, fn state ->
+      %{state | queue_times: [duration_ms | state.queue_times]}
+    end)
+  end
+
   def get_counts do
-    Agent.get(__MODULE__, & &1)
+    state = Agent.get(__MODULE__, & &1)
+    queue_times = state.queue_times
+
+    queue_stats = if length(queue_times) > 0 do
+      sorted = Enum.sort(queue_times)
+      %{
+        avg: Float.round(Enum.sum(queue_times) / length(queue_times), 1),
+        min: List.first(sorted),
+        max: List.last(sorted),
+        p95: Enum.at(sorted, round(length(sorted) * 0.95) - 1) || 0
+      }
+    else
+      %{avg: 0, min: 0, max: 0, p95: 0}
+    end
+
+    Map.put(state, :queue_stats, queue_stats)
   end
 
   def attach_telemetry do
@@ -57,11 +81,24 @@ defmodule ConnectionReuseTracker do
       end,
       nil
     )
+
+    # Track queue times - how long requests wait for a connection
+    :telemetry.attach(
+      "load-test-queue-stop",
+      [:finch, :queue, :stop],
+      fn _event, measurements, _metadata, _config ->
+        if duration = measurements[:duration] do
+          add_queue_time(duration)
+        end
+      end,
+      nil
+    )
   end
 
   def detach_telemetry do
     :telemetry.detach("load-test-new-conn")
     :telemetry.detach("load-test-reused-conn")
+    :telemetry.detach("load-test-queue-stop")
   end
 end
 
@@ -333,6 +370,9 @@ defmodule LoadTestHttps do
     total_conn_uses = reused_count + new_conn_count
     reuse_rate = if total_conn_uses > 0, do: Float.round(reused_count / total_conn_uses * 100, 1), else: 0.0
 
+    # Queue stats (time waiting for connection from pool)
+    queue_stats = conn_counts.queue_stats
+
     %{
       duration: duration,
       success_rate: Float.round(success_count / total_requests * 100, 1),
@@ -346,7 +386,11 @@ defmodule LoadTestHttps do
       error_breakdown: error_breakdown,
       conn_reused: reused_count,
       conn_new: new_conn_count,
-      conn_reuse_rate: reuse_rate
+      conn_reuse_rate: reuse_rate,
+      queue_avg: queue_stats.avg,
+      queue_min: queue_stats.min,
+      queue_max: queue_stats.max,
+      queue_p95: queue_stats.p95
     }
   end
 
@@ -447,6 +491,29 @@ defmodule LoadTestHttps do
           "#{direct.conn_new}",
           "#{proxy.conn_new}",
           "-"
+        ]))
+
+        # Queue time statistics (time waiting for connection from pool)
+        IO.puts(String.duplicate("-", 80))
+        IO.puts(format_row([
+          "Queue avg",
+          "#{direct.queue_avg}ms",
+          "#{proxy.queue_avg}ms",
+          format_overhead(direct.queue_avg, proxy.queue_avg)
+        ]))
+
+        IO.puts(format_row([
+          "Queue p95",
+          "#{direct.queue_p95}ms",
+          "#{proxy.queue_p95}ms",
+          format_overhead(direct.queue_p95, proxy.queue_p95)
+        ]))
+
+        IO.puts(format_row([
+          "Queue max",
+          "#{direct.queue_max}ms",
+          "#{proxy.queue_max}ms",
+          format_overhead(direct.queue_max, proxy.queue_max)
         ]))
       else
         IO.puts(format_row(["Requests/sec", "#{direct.requests_per_sec}", "N/A", "N/A"]))
