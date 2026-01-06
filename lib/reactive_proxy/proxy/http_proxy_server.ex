@@ -351,7 +351,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         process_request(socket, request_data_with_protocol, connection_id)
 
       {:error, :timeout} ->
-        Logger.warning("Initial request timeout (#{get_inbound_timeout(:initial_request_timeout_ms, 30_000)}ms)")
+        Logger.warning(
+          "Initial request timeout (#{get_inbound_timeout(:initial_request_timeout_ms, 30_000)}ms)"
+        )
 
         send_error_response(
           socket,
@@ -544,13 +546,13 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   end
 
   defp parse_header_lines(lines) do
-    Enum.map(lines, fn line ->
+    lines
+    |> Enum.reduce(%{}, fn line, acc ->
       case String.split(line, ": ", parts: 2) do
-        [key, value] -> {key, value}
-        _ -> nil
+        [key, value] -> Map.put(acc, key, value)
+        _ -> acc
       end
     end)
-    |> Enum.filter(&(&1 != nil))
   end
 
   defp read_remaining_headers(socket, connection_id) do
