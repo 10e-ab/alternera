@@ -297,8 +297,40 @@ defmodule ReactiveProxy.Contract.PartitionManagerTest do
     end
   end
 
-  defp partition_has_week_range?(_partition_name, _year, _week) do
-    # TODO: Verify partition bounds match expected week range
-    true
+  defp partition_has_week_range?(partition_name, year, week) do
+    # Query PostgreSQL for the partition bounds expression
+    query = """
+    SELECT pg_get_expr(c.relpartbound, c.oid)
+    FROM pg_class c
+    WHERE c.relname = $1
+    """
+
+    case ReactiveProxy.Repo.query(query, [partition_name]) do
+      {:ok, %{rows: [[expr]]}} when is_binary(expr) ->
+        # Parse the partition bounds: "FOR VALUES FROM ('2026-01-05 00:00:00') TO ('2026-01-12 00:00:00')"
+        # PostgreSQL returns datetime format, we extract just the date portion
+        case Regex.run(
+               ~r/FOR VALUES FROM \('(\d{4}-\d{2}-\d{2})(?: \d{2}:\d{2}:\d{2})?'\) TO \('(\d{4}-\d{2}-\d{2})(?: \d{2}:\d{2}:\d{2})?'\)/,
+               expr
+             ) do
+          [_, from_str, to_str] ->
+            # Calculate expected dates
+            expected_start = Naming.week_start_date(year, week)
+            expected_end = Date.add(expected_start, 7)
+
+            # Parse actual dates from partition bounds
+            actual_start = Date.from_iso8601!(from_str)
+            actual_end = Date.from_iso8601!(to_str)
+
+            # Verify bounds match
+            actual_start == expected_start and actual_end == expected_end
+
+          _ ->
+            false
+        end
+
+      _ ->
+        false
+    end
   end
 end
