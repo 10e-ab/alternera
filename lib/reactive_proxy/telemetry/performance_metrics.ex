@@ -4,22 +4,29 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
 
   Provides real-time metrics for:
   - Database connection pools (Repo + TrafficRepo)
-  - Acceptor pool (incoming connections)
-  - Upstream connection pools (NimblePool/Mint)
+  - Inbound connections (client acceptor workers)
+  - Outbound connection pools (NimblePool/Mint)
   - Hot path timing (request processing phases)
+  - Queue pressure monitoring (rolling window sampling)
 
   ## Usage
 
-      # Enable metrics collection
+      # Enable metrics collection (also starts queue sampling)
       ReactiveProxy.Telemetry.PerformanceMetrics.enable()
 
       # Run your load test...
 
-      # Print summary report
+      # Print summary report (includes queue pressure analysis)
       ReactiveProxy.Telemetry.PerformanceMetrics.report()
 
       # Get raw pool stats (useful during load)
       ReactiveProxy.Telemetry.PerformanceMetrics.pool_stats()
+
+      # View detailed queue pressure analysis
+      ReactiveProxy.Telemetry.PerformanceMetrics.queue_pressure_summary()
+
+      # Get raw queue history for custom analysis
+      ReactiveProxy.Telemetry.PerformanceMetrics.get_queue_history(30_000)  # last 30s
 
       # Disable and clear
       ReactiveProxy.Telemetry.PerformanceMetrics.disable()
@@ -31,6 +38,15 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
 
       # Stop periodic reporting
       ReactiveProxy.Telemetry.PerformanceMetrics.stop_periodic()
+
+  ## Queue Pressure Monitoring
+
+  Queue sampling is automatically enabled with `enable/0`. It captures snapshots
+  every 100ms and keeps the last 60 seconds of samples. This allows you to see:
+  - Maximum queue depth reached during load
+  - Average and P95 queue depths
+  - Which pools experienced queuing (DB, inbound, outbound)
+  - Timeline of high-queue periods
   """
 
   use GenServer
@@ -67,11 +83,21 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     [:reactive_proxy, :repo, :query]
   ]
 
+  # Queue sampling configuration
+  # Sample interval: how often to capture queue depths
+  @queue_sample_interval_ms 100
+  # Window size: keep 60 seconds of samples (600 samples at 100ms interval)
+  @queue_window_size 600
+
   defstruct [
     :enabled,
     :metrics,
     :periodic_timer,
-    :start_time
+    :start_time,
+    # Rolling window of queue samples: [{timestamp_ms, queue_snapshot}]
+    :queue_history,
+    # Timer for periodic queue sampling
+    :queue_sample_timer
   ]
 
   # ------------------------------------------------------------------
@@ -108,14 +134,23 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   def report do
     pool_stats = pool_stats()
     metrics = get_metrics()
+    queue_history = get_queue_history()
 
     IO.puts("\n" <> String.duplicate("=", 70))
     IO.puts("  PERFORMANCE METRICS REPORT")
     IO.puts(String.duplicate("=", 70))
 
+    report_configuration()
     report_pool_stats(pool_stats)
     report_timing_metrics(metrics)
     report_db_queue_metrics(metrics)
+
+    # Include queue pressure analysis if samples are available
+    if queue_history.samples != [] do
+      IO.puts("\n  QUEUE PRESSURE SUMMARY")
+      IO.puts("  " <> String.duplicate("-", 40))
+      report_queue_pressure_inline(queue_history.analysis)
+    end
 
     IO.puts(String.duplicate("=", 70) <> "\n")
     :ok
@@ -127,8 +162,8 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
 
     %{
       database: get_database_pool_stats(),
-      acceptor: get_acceptor_pool_stats(),
-      upstream: get_upstream_pool_stats()
+      inbound: get_inbound_pool_stats(),
+      outbound: get_outbound_pool_stats()
     }
   end
 
@@ -143,6 +178,35 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     GenServer.call(@name, :stop_periodic)
   end
 
+  @doc """
+  Get queue history for analysis.
+  Returns samples from the last `window_ms` milliseconds (default: 60000ms = 60s).
+
+  Returns a map with:
+  - :samples - list of {timestamp_ms, snapshot} tuples
+  - :analysis - computed statistics (min, max, avg, p95, etc.)
+  """
+  def get_queue_history(window_ms \\ 60_000) do
+    ensure_started()
+    GenServer.call(@name, {:get_queue_history, window_ms})
+  end
+
+  @doc """
+  Get a summary of queue pressure from the sampling window.
+  Useful for understanding if queuing occurred during load.
+  """
+  def queue_pressure_summary do
+    case get_queue_history() do
+      %{samples: []} ->
+        IO.puts("No queue samples available. Call enable() first.")
+        :no_data
+
+      %{samples: samples, analysis: analysis} ->
+        print_queue_pressure_report(samples, analysis)
+        :ok
+    end
+  end
+
   # ------------------------------------------------------------------
   # GenServer Implementation
   # ------------------------------------------------------------------
@@ -153,7 +217,9 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       enabled: false,
       metrics: reset_metrics(),
       periodic_timer: nil,
-      start_time: nil
+      start_time: nil,
+      queue_history: [],
+      queue_sample_timer: nil
     }
 
     {:ok, state}
@@ -163,14 +229,19 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   def handle_call(:enable, _from, state) do
     attach_handlers()
 
+    # Start queue sampling
+    queue_timer = Process.send_after(self(), :sample_queues, @queue_sample_interval_ms)
+
     new_state = %{
       state
       | enabled: true,
         metrics: reset_metrics(),
-        start_time: System.monotonic_time(:millisecond)
+        start_time: System.monotonic_time(:millisecond),
+        queue_history: [],
+        queue_sample_timer: queue_timer
     }
 
-    Logger.info("PerformanceMetrics enabled")
+    Logger.info("PerformanceMetrics enabled (with queue sampling)")
     {:reply, :ok, new_state}
   end
 
@@ -181,7 +252,18 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       Process.cancel_timer(state.periodic_timer)
     end
 
-    new_state = %{state | enabled: false, metrics: reset_metrics(), periodic_timer: nil}
+    if state.queue_sample_timer do
+      Process.cancel_timer(state.queue_sample_timer)
+    end
+
+    new_state = %{
+      state
+      | enabled: false,
+        metrics: reset_metrics(),
+        periodic_timer: nil,
+        queue_sample_timer: nil
+    }
+
     Logger.info("PerformanceMetrics disabled")
     {:reply, :ok, new_state}
   end
@@ -217,6 +299,22 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     {:reply, :ok, %{state | periodic_timer: nil}}
   end
 
+  def handle_call({:get_queue_history, window_ms}, _from, state) do
+    now = System.monotonic_time(:millisecond)
+    cutoff = now - window_ms
+
+    # Filter to samples within the window
+    samples =
+      state.queue_history
+      |> Enum.filter(fn {ts, _} -> ts >= cutoff end)
+      |> Enum.reverse()
+
+    # Compute analysis
+    analysis = analyze_queue_samples(samples)
+
+    {:reply, %{samples: samples, analysis: analysis}, state}
+  end
+
   @impl true
   def handle_info(:periodic_report, state) do
     if state.enabled do
@@ -225,6 +323,26 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       {:noreply, %{state | periodic_timer: timer}}
     else
       {:noreply, %{state | periodic_timer: nil}}
+    end
+  end
+
+  def handle_info(:sample_queues, state) do
+    if state.queue_sample_timer do
+      # Capture current queue depths
+      now = System.monotonic_time(:millisecond)
+      snapshot = capture_queue_snapshot()
+
+      # Add to history, keeping only the last @queue_window_size samples
+      new_history =
+        [{now, snapshot} | state.queue_history]
+        |> Enum.take(@queue_window_size)
+
+      # Schedule next sample
+      timer = Process.send_after(self(), :sample_queues, @queue_sample_interval_ms)
+
+      {:noreply, %{state | queue_history: new_history, queue_sample_timer: timer}}
+    else
+      {:noreply, state}
     end
   end
 
@@ -278,7 +396,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     end
   end
 
-  defp get_acceptor_pool_stats do
+  defp get_inbound_pool_stats do
     try do
       workers = ReactiveProxy.Proxy.AcceptWorkerSupervisor.worker_info()
 
@@ -302,12 +420,12 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       }
     rescue
       e ->
-        Logger.debug("Failed to get acceptor stats: #{inspect(e)}")
+        Logger.debug("Failed to get inbound stats: #{inspect(e)}")
         %{worker_count: :error}
     end
   end
 
-  defp get_upstream_pool_stats do
+  defp get_outbound_pool_stats do
     try do
       pool_stats = ReactiveProxy.Proxy.MintPoolHttpClient.get_stats()
 
@@ -348,7 +466,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       }
     rescue
       e ->
-        Logger.debug("Failed to get upstream pool stats: #{inspect(e)}")
+        Logger.debug("Failed to get outbound pool stats: #{inspect(e)}")
         %{pool_count: :error}
     end
   end
@@ -490,14 +608,15 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   # ------------------------------------------------------------------
 
   defp attach_handlers do
-    pid = self()
+    # Use registered name instead of PID to survive process restarts
+    name = @name
 
     # Hot path and pool events
     :telemetry.attach_many(
       "perf-metrics-hot-path",
       @hot_path_events,
       fn event, measurements, metadata, _config ->
-        send(pid, {:telemetry_event, event, measurements, metadata})
+        send(name, {:telemetry_event, event, measurements, metadata})
       end,
       nil
     )
@@ -507,7 +626,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       "perf-metrics-db",
       @db_events,
       fn event, measurements, metadata, _config ->
-        send(pid, {:telemetry_event, event, measurements, metadata})
+        send(name, {:telemetry_event, event, measurements, metadata})
       end,
       nil
     )
@@ -534,9 +653,9 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       IO.puts("  #{name}: ready=#{ready}, queue=#{queue}")
     end)
 
-    IO.puts("\n  ACCEPTOR POOL (Incoming Connections)")
+    IO.puts("\n  INBOUND (Client Connections)")
     IO.puts("  " <> String.duplicate("-", 40))
-    a = stats.acceptor
+    a = stats.inbound
 
     IO.puts(
       "  Workers: #{format_value(a[:worker_count])} (active: #{format_value(a[:active_workers])})"
@@ -545,9 +664,9 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     IO.puts("  Active connections: #{format_value(a[:active_connections])}")
     IO.puts("  Message queue total: #{format_value(a[:total_message_queue])}")
 
-    IO.puts("\n  UPSTREAM CONNECTION POOLS (Mint)")
+    IO.puts("\n  OUTBOUND CONNECTION POOLS (Mint)")
     IO.puts("  " <> String.duplicate("-", 40))
-    u = stats.upstream
+    u = stats.outbound
     IO.puts("  Pool count: #{format_value(u[:pool_count])}")
     IO.puts("  Message queue total: #{format_value(u[:total_message_queue])}")
 
@@ -569,6 +688,100 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     end
   end
 
+  defp report_configuration do
+    outbound = ReactiveProxy.Proxy.MintPoolHttpClient.get_outbound_config()
+    inbound_workers = Application.get_env(:reactive_proxy, :proxy, []) |> Keyword.get(:accept_worker_count, 10)
+
+    IO.puts("\n  CONFIGURATION")
+    IO.puts("  " <> String.duplicate("-", 40))
+    IO.puts("  Inbound:")
+    IO.puts("    accept_worker_count: #{inbound_workers}")
+    IO.puts("  Outbound HTTP/1.1:")
+    IO.puts("    pool_size: #{outbound.http1_pool_size}")
+    IO.puts("    idle_timeout: #{outbound.http1_idle_timeout_ms}ms")
+    IO.puts("    pool_timeout: #{outbound.http1_pool_timeout_ms}ms")
+    IO.puts("  Outbound HTTP/2:")
+    IO.puts("    max_concurrent_streams: #{outbound.http2_max_concurrent_streams}")
+    IO.puts("  Shared:")
+    IO.puts("    response_timeout: #{outbound.response_timeout_ms}ms")
+
+    # Show tenant protocol preferences
+    report_tenant_protocol_settings()
+  rescue
+    _ ->
+      IO.puts("\n  CONFIGURATION: Unable to retrieve")
+  end
+
+  defp report_tenant_protocol_settings do
+    # Get tenants with active traffic (outbound pools)
+    active_tenant_ids = get_active_tenant_ids()
+
+    # Get cached settings only for active tenants
+    tenant_settings =
+      get_all_cached_tenant_settings()
+      |> Enum.filter(fn {tenant_id, _} -> tenant_id in active_tenant_ids end)
+
+    if tenant_settings != [] do
+      IO.puts("  Tenant Settings (#{length(tenant_settings)} active):")
+
+      Enum.each(tenant_settings, fn {tenant_id, settings} ->
+        protocol_pref = Map.get(settings, :outbound_protocol_preference, :auto)
+        inbound_pref = Map.get(settings, :inbound_protocol_preference, :http1_only)
+        rate_limit_enabled = Map.get(settings, :rate_limit_enabled, false)
+
+        # Truncate tenant_id for display (first 8 chars of UUID)
+        short_id = String.slice(tenant_id, 0, 8)
+
+        rate_limit_str = if rate_limit_enabled do
+          limits = format_rate_limits(settings)
+          "rate_limit=#{limits}"
+        else
+          "rate_limit=off"
+        end
+
+        IO.puts("    #{short_id}...: outbound=#{protocol_pref}, inbound=#{inbound_pref}, #{rate_limit_str}")
+      end)
+    else
+      IO.puts("  Tenant Settings: No active tenants")
+    end
+  rescue
+    _ -> :ok
+  end
+
+  defp format_rate_limits(settings) do
+    limits = []
+
+    limits = if settings[:rate_limit_http_per_second], do: limits ++ ["#{settings[:rate_limit_http_per_second]}/s"], else: limits
+    limits = if settings[:rate_limit_http_per_minute], do: limits ++ ["#{settings[:rate_limit_http_per_minute]}/m"], else: limits
+    limits = if settings[:rate_limit_http_per_hour], do: limits ++ ["#{settings[:rate_limit_http_per_hour]}/h"], else: limits
+    limits = if settings[:rate_limit_http_per_day], do: limits ++ ["#{settings[:rate_limit_http_per_day]}/d"], else: limits
+
+    if limits == [], do: "on", else: Enum.join(limits, ",")
+  end
+
+  defp get_all_cached_tenant_settings do
+    try do
+      # Query ETS for all {:settings, tenant_id} entries
+      :ets.match_object(:settings_cache_ets, {{:settings, :_}, :_})
+      |> Enum.map(fn {{:settings, tenant_id}, settings} -> {tenant_id, settings} end)
+    rescue
+      _ -> []
+    end
+  end
+
+  defp get_active_tenant_ids do
+    try do
+      # Get unique tenant IDs from active outbound pools
+      pool_stats = ReactiveProxy.Proxy.MintPoolHttpClient.get_stats()
+
+      pool_stats.pools
+      |> Enum.map(& &1.tenant_id)
+      |> Enum.uniq()
+    rescue
+      _ -> []
+    end
+  end
+
   defp report_timing_metrics(metrics) do
     IO.puts("\n  TIMING METRICS (microseconds)")
     IO.puts("  " <> String.duplicate("-", 40))
@@ -583,8 +796,8 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       {"Cert Lookup (GenServer)", metrics.cert_lookup_genserver},
       {"Client SSL Handshake", metrics.client_handshake},
       {"Pool Checkout", metrics.checkout},
-      {"New Connection (upstream)", metrics.connect},
-      {"Upstream Request", metrics.request},
+      {"New Connection (outbound)", metrics.connect},
+      {"Outbound Request", metrics.request},
       {"Total Request Time", metrics.total_request},
       {"Response Processing (total)", metrics.resp_proc_total},
       {"Response Send (SSL write)", metrics.response_send},
@@ -640,28 +853,28 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     report_proxy_overhead(metrics.total_request, metrics.request)
   end
 
-  defp report_proxy_overhead(total_samples, upstream_samples)
-       when length(total_samples) > 0 and length(upstream_samples) > 0 do
+  defp report_proxy_overhead(total_samples, outbound_samples)
+       when length(total_samples) > 0 and length(outbound_samples) > 0 do
     avg_total = Enum.sum(total_samples) / length(total_samples)
-    avg_upstream = Enum.sum(upstream_samples) / length(upstream_samples)
-    avg_overhead = avg_total - avg_upstream
+    avg_outbound = Enum.sum(outbound_samples) / length(outbound_samples)
+    avg_overhead = avg_total - avg_outbound
 
     # Calculate percentiles for overhead estimation
     sorted_total = Enum.sort(total_samples)
-    sorted_upstream = Enum.sort(upstream_samples)
+    sorted_outbound = Enum.sort(outbound_samples)
     total_p95 = Enum.at(sorted_total, round(length(sorted_total) * 0.95) - 1) || 0
-    upstream_p95 = Enum.at(sorted_upstream, round(length(sorted_upstream) * 0.95) - 1) || 0
-    overhead_p95 = total_p95 - upstream_p95
+    outbound_p95 = Enum.at(sorted_outbound, round(length(sorted_outbound) * 0.95) - 1) || 0
+    overhead_p95 = total_p95 - outbound_p95
 
-    IO.puts("\n  PROXY OVERHEAD (Total - Upstream)")
+    IO.puts("\n  PROXY OVERHEAD (Total - Outbound)")
     IO.puts("  " <> String.duplicate("-", 40))
     IO.puts("  Average overhead: #{format_us(avg_overhead)}")
     IO.puts("  P95 overhead:     #{format_us(overhead_p95)}")
-    IO.puts("  (Overhead = Total Request Time - Upstream Request Time)")
+    IO.puts("  (Overhead = Total Request Time - Outbound Request Time)")
   end
 
   defp report_proxy_overhead(_, _) do
-    IO.puts("\n  PROXY OVERHEAD: Insufficient data (need both total and upstream samples)")
+    IO.puts("\n  PROXY OVERHEAD: Insufficient data (need both total and outbound samples)")
   end
 
   defp report_timing_metric(name, samples) when length(samples) > 0 do
@@ -705,13 +918,69 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     end
   end
 
+  defp report_queue_pressure_inline(analysis) when map_size(analysis) == 0 do
+    IO.puts("  No queue samples collected")
+  end
+
+  defp report_queue_pressure_inline(analysis) do
+    IO.puts("  Samples: #{analysis.sample_count} over #{analysis.duration_ms}ms")
+
+    total = analysis.total
+
+    if total.max > 0 or analysis.outbound_http2_streams.max > 0 do
+      IO.puts("  Total queue: max=#{total.max}, avg=#{Float.round(total.avg, 1)}, p95=#{total.p95}")
+      IO.puts("  Samples with queuing: #{total.non_zero_count}/#{analysis.sample_count}")
+
+      # Show breakdown
+      breakdown = []
+
+      breakdown =
+        if analysis.db_main.max > 0,
+          do: breakdown ++ ["db_main(#{analysis.db_main.max})"],
+          else: breakdown
+
+      breakdown =
+        if analysis.db_traffic.max > 0,
+          do: breakdown ++ ["db_traffic(#{analysis.db_traffic.max})"],
+          else: breakdown
+
+      breakdown =
+        if analysis.inbound.max > 0,
+          do: breakdown ++ ["inbound(#{analysis.inbound.max})"],
+          else: breakdown
+
+      breakdown =
+        if analysis.outbound_http1.max > 0,
+          do: breakdown ++ ["http1(#{analysis.outbound_http1.max})"],
+          else: breakdown
+
+      breakdown =
+        if analysis.outbound_http2_msg_queue.max > 0,
+          do: breakdown ++ ["http2_queue(#{analysis.outbound_http2_msg_queue.max})"],
+          else: breakdown
+
+      if length(breakdown) > 0 do
+        IO.puts("  Breakdown: #{Enum.join(breakdown, ", ")}")
+      end
+
+      # HTTP/2 streams (separate line - shows in-flight requests, not queuing)
+      if analysis.outbound_http2_streams.max > 0 do
+        streams = analysis.outbound_http2_streams
+        max_per_pool = analysis.outbound_http2_max_streams
+        IO.puts("  HTTP/2 streams: total_max=#{streams.max}, avg=#{Float.round(streams.avg, 1)}, max_per_pool=#{max_per_pool.max}")
+      end
+    else
+      IO.puts("  No queuing detected during sampling period")
+    end
+  end
+
   defp print_periodic_stats do
     stats = pool_stats()
 
     db_main = stats.database[:main]
     db_traffic = stats.database[:traffic]
-    acceptor = stats.acceptor
-    upstream = stats.upstream
+    inbound = stats.inbound
+    outbound = stats.outbound
 
     timestamp = DateTime.utc_now() |> DateTime.to_time() |> Time.to_string()
 
@@ -719,10 +988,247 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       "[#{timestamp}] " <>
         "DB: main(r:#{db_main.ready},q:#{db_main.queue}) " <>
         "traffic(r:#{db_traffic.ready},q:#{db_traffic.queue}) | " <>
-        "Accept: conn=#{acceptor[:active_connections]} queue=#{acceptor[:total_message_queue]} | " <>
-        "Upstream: pools=#{upstream[:pool_count]} queue=#{upstream[:total_message_queue]}"
+        "In: conn=#{inbound[:active_connections]} queue=#{inbound[:total_message_queue]} | " <>
+        "Out: pools=#{outbound[:pool_count]} queue=#{outbound[:total_message_queue]}"
 
     IO.puts(line)
+  end
+
+  # ------------------------------------------------------------------
+  # Queue Sampling Functions
+  # ------------------------------------------------------------------
+
+  defp capture_queue_snapshot do
+    {http1_queue, http2} = get_outbound_queues_by_protocol()
+
+    %{
+      db_main: get_db_queue(:main),
+      db_traffic: get_db_queue(:traffic),
+      inbound: get_inbound_queue(),
+      outbound_http1: http1_queue,
+      outbound_http2_msg_queue: http2.msg_queue,
+      outbound_http2_streams: http2.active_streams,
+      outbound_http2_max_streams: http2.max_streams_per_pool
+    }
+  end
+
+  defp get_db_queue(repo_name) do
+    repo =
+      case repo_name do
+        :main -> ReactiveProxy.Repo
+        :traffic -> ReactiveProxy.TrafficRepo
+      end
+
+    try do
+      [{_, pool_pid, _, _}] = Supervisor.which_children(repo)
+      metrics = DBConnection.get_connection_metrics(pool_pid)
+
+      Enum.reduce(metrics, 0, fn m, acc ->
+        acc + Map.get(m, :checkout_queue_length, 0)
+      end)
+    rescue
+      _ -> 0
+    end
+  end
+
+  defp get_inbound_queue do
+    try do
+      workers = ReactiveProxy.Proxy.AcceptWorkerSupervisor.worker_info()
+
+      workers
+      |> Enum.filter(&(&1.status == :running))
+      |> Enum.map(& &1.message_queue_len)
+      |> Enum.sum()
+    rescue
+      _ -> 0
+    end
+  end
+
+  defp get_outbound_queues_by_protocol do
+    try do
+      pool_stats = ReactiveProxy.Proxy.MintPoolHttpClient.get_stats()
+
+      {http1_pools, http2_pools} = Enum.split_with(pool_stats.pools, & &1.protocol == :http1)
+
+      # HTTP/1.1: just message queue (NimblePool)
+      http1_queue =
+        http1_pools
+        |> Enum.map(fn pool ->
+          case Process.whereis(pool.pool_name) do
+            nil -> 0
+            pid -> Process.info(pid, :message_queue_len) |> elem(1)
+          end
+        end)
+        |> Enum.sum()
+
+      # HTTP/2: message queue + active streams (gen_statem)
+      http2_details =
+        http2_pools
+        |> Enum.map(fn pool ->
+          case Process.whereis(pool.pool_name) do
+            nil ->
+              %{msg_queue: 0, active_streams: 0}
+
+            pid ->
+              msg_queue = Process.info(pid, :message_queue_len) |> elem(1)
+
+              active_streams =
+                try do
+                  {_state_name, state_data} = :sys.get_state(pid, 100)
+                  map_size(state_data.requests)
+                rescue
+                  _ -> 0
+                end
+
+              %{msg_queue: msg_queue, active_streams: active_streams}
+          end
+        end)
+
+      http2 = %{
+        msg_queue: Enum.sum(Enum.map(http2_details, & &1.msg_queue)),
+        active_streams: Enum.sum(Enum.map(http2_details, & &1.active_streams)),
+        max_streams_per_pool: Enum.max(Enum.map(http2_details, & &1.active_streams), fn -> 0 end)
+      }
+
+      {http1_queue, http2}
+    rescue
+      _ -> {0, %{msg_queue: 0, active_streams: 0, max_streams_per_pool: 0}}
+    end
+  end
+
+  defp analyze_queue_samples([]), do: %{}
+
+  defp analyze_queue_samples(samples) do
+    db_main_queues = Enum.map(samples, fn {_, s} -> s.db_main end)
+    db_traffic_queues = Enum.map(samples, fn {_, s} -> s.db_traffic end)
+    inbound_queues = Enum.map(samples, fn {_, s} -> s.inbound end)
+
+    # HTTP/1.1 outbound
+    http1_queues = Enum.map(samples, fn {_, s} -> s.outbound_http1 end)
+
+    # HTTP/2 outbound: message queue (callers waiting)
+    http2_msg_queues = Enum.map(samples, fn {_, s} -> s.outbound_http2_msg_queue end)
+
+    # HTTP/2 outbound: active streams (in-flight requests)
+    http2_streams = Enum.map(samples, fn {_, s} -> s.outbound_http2_streams end)
+
+    # HTTP/2 max streams per pool
+    http2_max_streams = Enum.map(samples, fn {_, s} -> s.outbound_http2_max_streams end)
+
+    # Total pressure: queues + active streams
+    total_queues =
+      Enum.map(samples, fn {_, s} ->
+        s.db_main + s.db_traffic + s.inbound + s.outbound_http1 + s.outbound_http2_msg_queue
+      end)
+
+    %{
+      sample_count: length(samples),
+      duration_ms: calculate_sample_duration(samples),
+      db_main: compute_queue_stats(db_main_queues),
+      db_traffic: compute_queue_stats(db_traffic_queues),
+      inbound: compute_queue_stats(inbound_queues),
+      outbound_http1: compute_queue_stats(http1_queues),
+      outbound_http2_msg_queue: compute_queue_stats(http2_msg_queues),
+      outbound_http2_streams: compute_queue_stats(http2_streams),
+      outbound_http2_max_streams: compute_queue_stats(http2_max_streams),
+      total: compute_queue_stats(total_queues)
+    }
+  end
+
+  defp calculate_sample_duration([]), do: 0
+  defp calculate_sample_duration([_single]), do: 0
+
+  defp calculate_sample_duration(samples) do
+    timestamps = Enum.map(samples, fn {ts, _} -> ts end)
+    Enum.max(timestamps) - Enum.min(timestamps)
+  end
+
+  defp compute_queue_stats([]), do: %{min: 0, max: 0, avg: 0.0, p95: 0, sum: 0}
+
+  defp compute_queue_stats(values) do
+    sorted = Enum.sort(values)
+    count = length(sorted)
+    sum = Enum.sum(sorted)
+
+    %{
+      min: List.first(sorted),
+      max: List.last(sorted),
+      avg: sum / count,
+      p95: Enum.at(sorted, round(count * 0.95) - 1) || List.last(sorted),
+      sum: sum,
+      # Count of samples where queue > 0
+      non_zero_count: Enum.count(values, &(&1 > 0))
+    }
+  end
+
+  defp print_queue_pressure_report(samples, analysis) do
+    IO.puts("\n" <> String.duplicate("=", 70))
+    IO.puts("  QUEUE PRESSURE ANALYSIS")
+    IO.puts(String.duplicate("=", 70))
+
+    IO.puts("\n  Sampling: #{analysis.sample_count} samples over #{analysis.duration_ms}ms")
+    IO.puts("  " <> String.duplicate("-", 40))
+
+    # Print per-pool stats
+    print_pool_queue_stats("Database (main)", analysis.db_main)
+    print_pool_queue_stats("Database (traffic)", analysis.db_traffic)
+    print_pool_queue_stats("Inbound (client connections)", analysis.inbound)
+    print_pool_queue_stats("Outbound pools", analysis.outbound)
+
+    IO.puts("\n  TOTAL QUEUE PRESSURE")
+    IO.puts("  " <> String.duplicate("-", 40))
+    print_pool_queue_stats("Combined", analysis.total)
+
+    # Print queue timeline summary (show when queuing occurred)
+    print_queue_timeline_summary(samples)
+
+    IO.puts(String.duplicate("=", 70) <> "\n")
+  end
+
+  defp print_pool_queue_stats(name, stats) do
+    if stats.max > 0 do
+      IO.puts("  #{name}:")
+      IO.puts("    min=#{stats.min}, max=#{stats.max}, avg=#{Float.round(stats.avg, 1)}, p95=#{stats.p95}")
+      IO.puts("    samples with queue > 0: #{stats.non_zero_count}")
+    else
+      IO.puts("  #{name}: No queuing detected")
+    end
+  end
+
+  defp print_queue_timeline_summary(samples) when length(samples) < 2, do: :ok
+
+  defp print_queue_timeline_summary(samples) do
+    # Find periods of high queuing (total > 5)
+    high_queue_periods =
+      samples
+      |> Enum.filter(fn {_, s} ->
+        s.db_main + s.db_traffic + s.inbound + s.outbound > 5
+      end)
+
+    if length(high_queue_periods) > 0 do
+      IO.puts("\n  HIGH QUEUE PERIODS (total > 5)")
+      IO.puts("  " <> String.duplicate("-", 40))
+
+      # Get the earliest timestamp as reference
+      first_ts = samples |> Enum.map(fn {ts, _} -> ts end) |> Enum.min()
+
+      high_queue_periods
+      |> Enum.sort_by(fn {ts, _} -> ts end)
+      |> Enum.take(10)
+      |> Enum.each(fn {ts, s} ->
+        relative_ms = ts - first_ts
+        total = s.db_main + s.db_traffic + s.inbound + s.outbound
+
+        IO.puts(
+          "    +#{relative_ms}ms: total=#{total} " <>
+            "(db:#{s.db_main + s.db_traffic}, in:#{s.inbound}, out:#{s.outbound})"
+        )
+      end)
+
+      if length(high_queue_periods) > 10 do
+        IO.puts("    ... and #{length(high_queue_periods) - 10} more periods")
+      end
+    end
   end
 
   # ------------------------------------------------------------------

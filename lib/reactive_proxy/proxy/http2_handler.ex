@@ -1344,10 +1344,10 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     |> Map.put("Host", stream.authority)
   end
 
-  # Check if HTTP/2 is allowed for tenant
+  # Check if HTTP/2 is allowed for tenant (inbound connections)
   defp http2_allowed_for_tenant?(tenant_id) do
     settings = ReactiveProxy.SettingsCache.get_settings(tenant_id)
-    Map.get(settings, :client_protocol_preference, :http1_only) == :auto
+    Map.get(settings, :inbound_protocol_preference, :http1_only) == :auto
   end
 
   # Apply routing rules to request data
@@ -1389,7 +1389,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     tenant_id = Map.get(auth_info, :tenant_id)
 
     Logger.warning(
-      "[HTTP/2] Stream #{stream.id} rejecting - tenant #{tenant_id} has client_protocol_preference: http1_only"
+      "[HTTP/2] Stream #{stream.id} rejecting - tenant #{tenant_id} has inbound_protocol_preference: http1_only"
     )
 
     prepared_request =

@@ -539,55 +539,55 @@
           <div class="space-y-4">
             <div>
               <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                HTTP Protocol Preference (Upstream)
+                Outbound Protocol Preference
               </label>
               <select
-                name="form[protocol_preference]"
+                name="form[outbound_protocol_preference]"
                 class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
               >
                 <option
                   value="auto"
-                  selected={@form_data["protocol_preference"] == "auto"}
+                  selected={@form_data["outbound_protocol_preference"] == "auto"}
                 >
                   Auto (Negotiate best available)
                 </option>
                 <option
                   value="http1"
-                  selected={@form_data["protocol_preference"] == "http1"}
+                  selected={@form_data["outbound_protocol_preference"] == "http1"}
                 >
                   Force HTTP/1.1
                 </option>
               </select>
               <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
-                Controls which HTTP protocol version to use for upstream connections.
+                Controls which HTTP protocol version to use for outbound connections to backend servers.
                 Auto will negotiate the best available protocol.
               </p>
             </div>
 
             <div>
               <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                Client Protocol Preference
+                Inbound Protocol Preference
               </label>
               <select
-                name="form[client_protocol_preference]"
+                name="form[inbound_protocol_preference]"
                 class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
               >
                 <option
                   value="auto"
-                  selected={@form_data["client_protocol_preference"] == "auto"}
+                  selected={@form_data["inbound_protocol_preference"] == "auto"}
                 >
                   Auto (Allow HTTP/2 and HTTP/1.1)
                 </option>
                 <option
                   value="http1_only"
-                  selected={@form_data["client_protocol_preference"] == "http1_only"}
+                  selected={@form_data["inbound_protocol_preference"] == "http1_only"}
                 >
                   HTTP/1.1 Only
                 </option>
               </select>
               <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
-                Controls which protocols clients can use when connecting to the proxy.
-                HTTP/1.1 Only will disable HTTP/2 for client connections.
+                Controls which protocols clients can use for inbound connections to the proxy.
+                HTTP/1.1 Only will disable HTTP/2 for inbound connections.
               </p>
             </div>
 
@@ -792,16 +792,16 @@
         </.reactive_inline_form>
       <% else %>
         <.reactive_detail_list>
-          <:item label="HTTP Protocol Preference (Upstream)">
-            <%= case @tenant.protocol_preference || :auto do %>
+          <:item label="Outbound Protocol Preference">
+            <%= case @tenant.outbound_protocol_preference || :auto do %>
               <% :auto -> %>
                 Auto (Negotiate best available)
               <% :http1 -> %>
                 Force HTTP/1.1
             <% end %>
           </:item>
-          <:item label="Client Protocol Preference">
-            <%= case @tenant.client_protocol_preference || :http1_only do %>
+          <:item label="Inbound Protocol Preference">
+            <%= case @tenant.inbound_protocol_preference || :http1_only do %>
               <% :auto -> %>
                 Auto (Allow HTTP/2 and HTTP/1.1)
               <% :http1_only -> %>

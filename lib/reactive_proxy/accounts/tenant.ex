@@ -37,8 +37,8 @@ defmodule ReactiveProxy.Accounts.Tenant do
   ]
 
   @protocol_fields [
-    :protocol_preference,
-    :client_protocol_preference,
+    :outbound_protocol_preference,
+    :inbound_protocol_preference,
     :websocket_enabled,
     :retry_policy,
     :enable_response_decompression,
@@ -336,15 +336,15 @@ defmodule ReactiveProxy.Accounts.Tenant do
       public? true
     end
 
-    attribute :protocol_preference, :atom do
-      description "HTTP protocol preference for upstream connections (auto, http1)"
+    attribute :outbound_protocol_preference, :atom do
+      description "HTTP protocol preference for outbound connections to backend servers (auto, http1)"
       default :auto
       public? true
       constraints one_of: [:auto, :http1]
     end
 
-    attribute :client_protocol_preference, :atom do
-      description "HTTP protocol preference for client connections to proxy (auto, http1_only)"
+    attribute :inbound_protocol_preference, :atom do
+      description "HTTP protocol preference for inbound connections to the proxy (auto, http1_only)"
       default :http1_only
       public? true
       constraints one_of: [:auto, :http1_only]

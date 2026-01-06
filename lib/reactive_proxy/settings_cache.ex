@@ -258,8 +258,8 @@ defmodule ReactiveProxy.SettingsCache do
 
   defp protocol_settings(tenant, active_certificate_id) do
     %{
-      protocol_preference: tenant.protocol_preference || :auto,
-      client_protocol_preference: tenant.client_protocol_preference || :http1_only,
+      outbound_protocol_preference: tenant.outbound_protocol_preference || :auto,
+      inbound_protocol_preference: tenant.inbound_protocol_preference || :http1_only,
       websocket_enabled: tenant.websocket_enabled || false,
       retry_policy: tenant.retry_policy || :safe,
       active_certificate_id: active_certificate_id,

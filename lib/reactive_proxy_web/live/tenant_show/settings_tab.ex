@@ -186,8 +186,8 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
       "recording_mode" => to_string(tenant.recording_mode || :record_all),
       "ignored_hosts" => Enum.join(tenant.ignored_hosts || [], "\n"),
       "recorded_hosts" => Enum.join(tenant.recorded_hosts || [], "\n"),
-      "protocol_preference" => to_string(tenant.protocol_preference || :auto),
-      "client_protocol_preference" => to_string(tenant.client_protocol_preference || :http1_only),
+      "outbound_protocol_preference" => to_string(tenant.outbound_protocol_preference || :auto),
+      "inbound_protocol_preference" => to_string(tenant.inbound_protocol_preference || :http1_only),
       "websocket_enabled" => tenant.websocket_enabled || false,
       "retry_policy" => to_string(tenant.retry_policy || :safe),
       "enable_response_decompression" => tenant.enable_response_decompression != false
@@ -235,8 +235,8 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
       recording_mode: String.to_existing_atom(params["recording_mode"]),
       ignored_hosts: parse_list_field(params["ignored_hosts"]),
       recorded_hosts: parse_list_field(params["recorded_hosts"]),
-      protocol_preference: String.to_existing_atom(params["protocol_preference"]),
-      client_protocol_preference: String.to_existing_atom(params["client_protocol_preference"]),
+      outbound_protocol_preference: String.to_existing_atom(params["outbound_protocol_preference"]),
+      inbound_protocol_preference: String.to_existing_atom(params["inbound_protocol_preference"]),
       websocket_enabled: params["websocket_enabled"] == "true",
       retry_policy: String.to_existing_atom(params["retry_policy"]),
       enable_response_decompression: params["enable_response_decompression"] == "true"
@@ -296,33 +296,33 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
   end
 
   defp maybe_clear_connection_pools("proxy", update_params, tenant) do
-    protocol_changed = protocol_preference_changed?(update_params, tenant)
-    client_protocol_changed = client_protocol_preference_changed?(update_params, tenant)
+    outbound_changed = outbound_protocol_preference_changed?(update_params, tenant)
+    inbound_changed = inbound_protocol_preference_changed?(update_params, tenant)
 
-    if protocol_changed || client_protocol_changed do
+    if outbound_changed || inbound_changed do
       MintPoolHttpClient.remove_pools(tenant.id)
-      reason = pool_clear_reason(protocol_changed, client_protocol_changed)
+      reason = pool_clear_reason(outbound_changed, inbound_changed)
       Logger.info("Cleared connection pools for tenant #{tenant.id} due to #{reason}")
     end
   end
 
   defp maybe_clear_connection_pools(_section, _update_params, _tenant), do: :ok
 
-  defp protocol_preference_changed?(params, tenant) do
-    Map.has_key?(params, :protocol_preference) &&
-      params.protocol_preference != tenant.protocol_preference
+  defp outbound_protocol_preference_changed?(params, tenant) do
+    Map.has_key?(params, :outbound_protocol_preference) &&
+      params.outbound_protocol_preference != tenant.outbound_protocol_preference
   end
 
-  defp client_protocol_preference_changed?(params, tenant) do
-    Map.has_key?(params, :client_protocol_preference) &&
-      params.client_protocol_preference != tenant.client_protocol_preference
+  defp inbound_protocol_preference_changed?(params, tenant) do
+    Map.has_key?(params, :inbound_protocol_preference) &&
+      params.inbound_protocol_preference != tenant.inbound_protocol_preference
   end
 
   defp pool_clear_reason(true, true),
-    do: "protocol preference and client protocol preference changes"
+    do: "outbound and inbound protocol preference changes"
 
-  defp pool_clear_reason(true, false), do: "protocol preference change"
-  defp pool_clear_reason(false, true), do: "client protocol preference change"
+  defp pool_clear_reason(true, false), do: "outbound protocol preference change"
+  defp pool_clear_reason(false, true), do: "inbound protocol preference change"
 
   defp parse_list_field(string) when is_binary(string) do
     string

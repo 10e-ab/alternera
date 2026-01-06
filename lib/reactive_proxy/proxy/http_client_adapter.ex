@@ -26,15 +26,15 @@ defmodule ReactiveProxy.Proxy.HttpClientAdapter do
     tenant_id = Keyword.get(opts, :tenant_id, "default")
     settings = Settings.get_settings(tenant_id)
 
-    # Add protocol preference to options if not already specified
+    # Add protocol preference to options if not already specified (for outbound connections)
     opts_with_protocol =
       if Keyword.has_key?(opts, :protocol_preference) do
         opts
       else
-        protocol_pref = Map.get(settings, :protocol_preference, :auto)
+        protocol_pref = Map.get(settings, :outbound_protocol_preference, :auto)
 
         Logger.debug(
-          "HttpClientAdapter: Tenant #{tenant_id} has protocol_preference: #{inspect(protocol_pref)}"
+          "HttpClientAdapter: Tenant #{tenant_id} has outbound_protocol_preference: #{inspect(protocol_pref)}"
         )
 
         Keyword.put(opts, :protocol_preference, protocol_pref)

@@ -76,8 +76,8 @@ defmodule ReactiveProxy.Settings.Defaults do
   @doc "Get default recording mode"
   def recording_mode, do: get(:recording_mode) || :record_all
 
-  @doc "Get default protocol preference for HTTP connections"
-  def protocol_preference, do: get(:protocol_preference) || :http1
+  @doc "Get default outbound protocol preference for HTTP connections to backend servers"
+  def outbound_protocol_preference, do: get(:outbound_protocol_preference) || :http1
 
   @doc "Get default retention days for HTTP exchanges"
   def retention_http_exchanges_days, do: get(:retention_http_exchanges_days) || 30
