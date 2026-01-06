@@ -70,6 +70,16 @@ config :reactive_proxy, ReactiveProxy.TrafficRepo,
   show_sensitive_data_on_connection_error: true,
   pool_size: 5
 
+# ObanRepo for background jobs (keeps Oban queries out of app metrics)
+config :reactive_proxy, ReactiveProxy.ObanRepo,
+  username: System.get_env("DB_USER") || "postgres",
+  password: System.get_env("DB_PASSWORD") || "postgres",
+  hostname: System.get_env("DB_HOST") || "localhost",
+  database: System.get_env("DB_NAME") || "reactive_proxy_dev",
+  port: String.to_integer(System.get_env("DB_PORT") || "5432"),
+  log: false,
+  pool_size: 1
+
 # For development, we disable any cache and enable
 # debugging and code reloading.
 #

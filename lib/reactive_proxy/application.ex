@@ -48,6 +48,8 @@ defmodule ReactiveProxy.Application do
       ReactiveProxy.Repo,
       # TrafficRepo for high-throughput traffic inserts (synchronous_commit=off)
       ReactiveProxy.TrafficRepo,
+      # ObanRepo for background jobs (keeps Oban queries out of app metrics)
+      ReactiveProxy.ObanRepo,
       # Cloak vault for encrypting sensitive data (variables/secrets)
       ReactiveProxy.Vault,
       {Oban, Application.fetch_env!(:reactive_proxy, Oban)},

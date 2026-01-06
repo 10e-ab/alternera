@@ -40,7 +40,12 @@ defmodule ReactiveProxy.DataCase do
   """
   def setup_sandbox(tags) do
     pid = Sandbox.start_owner!(ReactiveProxy.Repo, shared: not tags[:async])
-    on_exit(fn -> Sandbox.stop_owner(pid) end)
+    oban_pid = Sandbox.start_owner!(ReactiveProxy.ObanRepo, shared: not tags[:async])
+
+    on_exit(fn ->
+      Sandbox.stop_owner(pid)
+      Sandbox.stop_owner(oban_pid)
+    end)
   end
 
   @doc """

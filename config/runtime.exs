@@ -79,11 +79,18 @@ config :reactive_proxy, :proxy,
 # REACTIVE_PROXY_INBOUND_IDLE_TIMEOUT_MS: Idle connection timeout (default: 600000)
 # REACTIVE_PROXY_INBOUND_TUNNEL_IDLE_TIMEOUT_MS: CONNECT tunnel idle timeout (default: 600000)
 config :reactive_proxy, :inbound,
-  initial_request_timeout_ms: String.to_integer(System.get_env("REACTIVE_PROXY_INBOUND_INITIAL_REQUEST_TIMEOUT_MS") || "30000"),
-  headers_timeout_ms: String.to_integer(System.get_env("REACTIVE_PROXY_INBOUND_HEADERS_TIMEOUT_MS") || "10000"),
-  body_timeout_ms: String.to_integer(System.get_env("REACTIVE_PROXY_INBOUND_BODY_TIMEOUT_MS") || "60000"),
-  idle_timeout_ms: String.to_integer(System.get_env("REACTIVE_PROXY_INBOUND_IDLE_TIMEOUT_MS") || "600000"),
-  tunnel_idle_timeout_ms: String.to_integer(System.get_env("REACTIVE_PROXY_INBOUND_TUNNEL_IDLE_TIMEOUT_MS") || "600000")
+  initial_request_timeout_ms:
+    String.to_integer(
+      System.get_env("REACTIVE_PROXY_INBOUND_INITIAL_REQUEST_TIMEOUT_MS") || "30000"
+    ),
+  headers_timeout_ms:
+    String.to_integer(System.get_env("REACTIVE_PROXY_INBOUND_HEADERS_TIMEOUT_MS") || "10000"),
+  body_timeout_ms:
+    String.to_integer(System.get_env("REACTIVE_PROXY_INBOUND_BODY_TIMEOUT_MS") || "60000"),
+  idle_timeout_ms:
+    String.to_integer(System.get_env("REACTIVE_PROXY_INBOUND_IDLE_TIMEOUT_MS") || "600000"),
+  tunnel_idle_timeout_ms:
+    String.to_integer(System.get_env("REACTIVE_PROXY_INBOUND_TUNNEL_IDLE_TIMEOUT_MS") || "600000")
 
 # Outbound settings (proxy -> upstream/backend servers)
 # HTTP/1.1 specific
@@ -96,13 +103,20 @@ config :reactive_proxy, :inbound,
 # REACTIVE_PROXY_OUTBOUND_RESPONSE_TIMEOUT_MS: Wait for upstream server to respond (default: 30000)
 config :reactive_proxy, :outbound,
   # HTTP/1.1 specific
-  http1_pool_size: String.to_integer(System.get_env("REACTIVE_PROXY_OUTBOUND_HTTP1_POOL_SIZE") || "10"),
-  http1_pool_timeout_ms: String.to_integer(System.get_env("REACTIVE_PROXY_OUTBOUND_HTTP1_POOL_TIMEOUT_MS") || "5000"),
-  http1_idle_timeout_ms: String.to_integer(System.get_env("REACTIVE_PROXY_OUTBOUND_HTTP1_IDLE_TIMEOUT_MS") || "10000"),
+  http1_pool_size:
+    String.to_integer(System.get_env("REACTIVE_PROXY_OUTBOUND_HTTP1_POOL_SIZE") || "10"),
+  http1_pool_timeout_ms:
+    String.to_integer(System.get_env("REACTIVE_PROXY_OUTBOUND_HTTP1_POOL_TIMEOUT_MS") || "5000"),
+  http1_idle_timeout_ms:
+    String.to_integer(System.get_env("REACTIVE_PROXY_OUTBOUND_HTTP1_IDLE_TIMEOUT_MS") || "10000"),
   # HTTP/2 specific
-  http2_max_concurrent_streams: String.to_integer(System.get_env("REACTIVE_PROXY_OUTBOUND_HTTP2_MAX_CONCURRENT_STREAMS") || "100"),
+  http2_max_concurrent_streams:
+    String.to_integer(
+      System.get_env("REACTIVE_PROXY_OUTBOUND_HTTP2_MAX_CONCURRENT_STREAMS") || "100"
+    ),
   # Shared
-  response_timeout_ms: String.to_integer(System.get_env("REACTIVE_PROXY_OUTBOUND_RESPONSE_TIMEOUT_MS") || "30000")
+  response_timeout_ms:
+    String.to_integer(System.get_env("REACTIVE_PROXY_OUTBOUND_RESPONSE_TIMEOUT_MS") || "30000")
 
 # Partition-based retention configuration
 # Controls how long HTTP exchanges are kept before cleanup
@@ -171,6 +185,12 @@ if config_env() == :prod do
   config :reactive_proxy, ReactiveProxy.TrafficRepo,
     url: database_url,
     pool_size: String.to_integer(System.get_env("TRAFFIC_POOL_SIZE") || "5"),
+    socket_options: maybe_ipv6
+
+  # ObanRepo for background jobs (keeps Oban queries out of app metrics)
+  config :reactive_proxy, ReactiveProxy.ObanRepo,
+    url: database_url,
+    pool_size: String.to_integer(System.get_env("OBAN_POOL_SIZE") || "1"),
     socket_options: maybe_ipv6
 
   # The secret key base is used to sign/encrypt cookies and other secrets.

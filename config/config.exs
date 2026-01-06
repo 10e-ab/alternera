@@ -365,7 +365,7 @@ config :elixir, :time_zone_database, Tzdata.TimeZoneDatabase
 
 # Configure Oban for background job processing
 config :reactive_proxy, Oban,
-  repo: ReactiveProxy.Repo,
+  repo: ReactiveProxy.ObanRepo,
   plugins: [
     {Oban.Plugins.Cron,
      crontab: [
