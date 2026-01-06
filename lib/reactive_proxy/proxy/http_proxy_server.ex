@@ -38,9 +38,15 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   # Trade-off: Performance/stability prioritized over complete redaction for large payloads
   @streaming_threshold 64 * 1024
 
-  # Helper to get timeout configuration
-  defp get_timeout(key, default) do
-    Application.get_env(:reactive_proxy, :timeouts, [])
+  # Helper to get inbound timeout configuration (client -> proxy)
+  defp get_inbound_timeout(key, default) do
+    Application.get_env(:reactive_proxy, :inbound, [])
+    |> Keyword.get(key, default)
+  end
+
+  # Helper to get outbound timeout configuration (proxy -> upstream)
+  defp get_outbound_timeout(key, default) do
+    Application.get_env(:reactive_proxy, :outbound, [])
     |> Keyword.get(key, default)
   end
 
@@ -331,7 +337,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     Logger.debug("New HTTP/1.1 connection from #{real_client_ip}")
 
     # Set socket timeouts
-    connection_timeout = get_timeout(:connection_idle, 600_000)
+    connection_timeout = get_inbound_timeout(:idle_timeout_ms, 600_000)
     :inet.setopts(socket, [{:send_timeout, connection_timeout}])
 
     # Parse the initial data as an HTTP/1.1 request
@@ -345,7 +351,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         process_request(socket, request_data_with_protocol, connection_id)
 
       {:error, :timeout} ->
-        Logger.warning("Initial request timeout (#{get_timeout(:initial_request, 30_000)}ms)")
+        Logger.warning("Initial request timeout (#{get_inbound_timeout(:initial_request_timeout_ms, 30_000)}ms)")
 
         send_error_response(
           socket,
@@ -446,7 +452,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
   # Read HTTP request from socket when in :http_bin packet mode
   defp read_http_request_from_socket(socket, connection_id, client_ip) do
-    timeout = get_timeout(:initial_request, 30_000)
+    timeout = get_inbound_timeout(:initial_request_timeout_ms, 30_000)
 
     # Increase packet size limit for long URIs (WebSocket requests with many query params)
     :inet.setopts(socket, [{:packet_size, 65_536}])
@@ -556,7 +562,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
   # Unused function - kept for potential future use
   # defp read_request_line(socket, connection_id) do
-  #   initial_timeout = get_timeout(:initial_request, 30_000)
+  #   initial_timeout = get_inbound_timeout(:initial_request_timeout_ms, 30_000)
   #
   #   case :gen_tcp.recv(socket, 0, initial_timeout) do
   #     {:ok, {:http_request, _method, _uri, _version}} = result ->
@@ -566,7 +572,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   #
   #     {:error, :timeout} ->
   #       Logger.warning(
-  #         "[Conn #{connection_id}] Request line timeout (#{get_timeout(:initial_request, 30_000)}ms)"
+  #         "[Conn #{connection_id}] Request line timeout (#{get_inbound_timeout(:initial_request_timeout_ms, 30_000)}ms)"
   #       )
   #
   #       {:error, :timeout}
@@ -581,7 +587,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   end
 
   defp read_headers_acc(socket, headers, connection_id) do
-    headers_timeout = get_timeout(:request_headers, 10_000)
+    headers_timeout = get_inbound_timeout(:headers_timeout_ms, 10_000)
 
     case :gen_tcp.recv(socket, 0, headers_timeout) do
       {:ok, {:http_header, _, field, _, value}} ->
@@ -675,7 +681,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       start_streaming_with_collector(socket, content_length, headers, tenant_id, request_host)
     else
       :inet.setopts(socket, [{:packet, :raw}])
-      body_timeout = get_timeout(:request_body, 60_000)
+      body_timeout = get_inbound_timeout(:body_timeout_ms, 60_000)
       :gen_tcp.recv(socket, content_length, body_timeout)
     end
   end
@@ -1914,19 +1920,19 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     end
   end
 
-  # Get ALPN protocols based on tenant's client protocol preference
+  # Get ALPN protocols based on tenant's inbound protocol preference
   defp get_alpn_protocols(tenant_id) do
     settings = ReactiveProxy.SettingsCache.get_settings(tenant_id)
-    client_protocol_preference = Map.get(settings, :client_protocol_preference, :http1_only)
+    inbound_protocol_preference = Map.get(settings, :inbound_protocol_preference, :http1_only)
 
     alpn_protocols =
-      case client_protocol_preference do
+      case inbound_protocol_preference do
         :auto -> ["h2", "http/1.1"]
         :http1_only -> ["http/1.1"]
       end
 
     Logger.debug(
-      "[ALPN] Tenant #{tenant_id} client_protocol_preference: #{client_protocol_preference}, ALPN: #{inspect(alpn_protocols)}"
+      "[ALPN] Tenant #{tenant_id} inbound_protocol_preference: #{inbound_protocol_preference}, ALPN: #{inspect(alpn_protocols)}"
     )
 
     alpn_protocols
@@ -2996,11 +3002,11 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   end
 
   defp handle_h2c_upgrade_request(socket, request_data, tenant_id) do
-    # Check tenant's client protocol preference
+    # Check tenant's inbound protocol preference
     settings = Settings.get_settings(tenant_id)
-    client_protocol_preference = Map.get(settings, :client_protocol_preference, :http1_only)
+    inbound_protocol_preference = Map.get(settings, :inbound_protocol_preference, :http1_only)
 
-    case client_protocol_preference do
+    case inbound_protocol_preference do
       :auto ->
         # Perform h2c upgrade (RFC 7540 Section 3.2)
         Logger.info("[h2c] Performing h2c upgrade for tenant #{tenant_id}")
@@ -4356,7 +4362,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
     [
       tenant_id: tenant_id || "default",
-      timeout: rule_overrides[:timeout_ms] || get_timeout(:upstream_response, 600_000),
+      timeout: rule_overrides[:timeout_ms] || get_outbound_timeout(:response_timeout_ms, 600_000),
       follow_redirects: false,
       decode_body: false
     ]
@@ -4831,7 +4837,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   defp tunnel_loop(from_socket, to_socket, parent, direction, stats_table, stats_key) do
     # Use upstream timeout for tunnel idle to match long-running requests
     # Previously 30s caused failures for long HTTPS requests through CONNECT
-    tunnel_timeout = get_timeout(:tunnel_idle, 600_000)
+    tunnel_timeout = get_inbound_timeout(:tunnel_idle_timeout_ms, 600_000)
 
     case :gen_tcp.recv(from_socket, 0, tunnel_timeout) do
       {:ok, data} ->
@@ -5258,7 +5264,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   # IMPORTANT: Socket must be in :http_bin packet mode before calling this function
   # to ensure paths and headers are returned as binaries (not charlists)
   defp parse_ssl_request(ssl_socket, client_ip, tenant_id, request_host) do
-    initial_timeout = get_timeout(:initial_request, 30_000)
+    initial_timeout = get_inbound_timeout(:initial_request_timeout_ms, 30_000)
 
     case :ssl.recv(ssl_socket, 0, initial_timeout) do
       {:ok, {:http_request, method, uri, version}} ->
@@ -5503,7 +5509,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   end
 
   defp read_ssl_headers_acc(ssl_socket, headers) do
-    headers_timeout = get_timeout(:request_headers, 10_000)
+    headers_timeout = get_inbound_timeout(:headers_timeout_ms, 10_000)
 
     case :ssl.recv(ssl_socket, 0, headers_timeout) do
       {:ok, {:http_header, _, field, _, value}} ->
@@ -5578,7 +5584,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         else
           # Buffer small bodies (< 64KB) in memory
           :ssl.setopts(ssl_socket, [{:packet, :raw}])
-          body_timeout = get_timeout(:request_body, 60_000)
+          body_timeout = get_inbound_timeout(:body_timeout_ms, 60_000)
           :ssl.recv(ssl_socket, content_length, body_timeout)
         end
       else
@@ -5944,7 +5950,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   # Timeout errors
   defp determine_error_status(%ReactiveProxy.Proxy.TransportError{reason: :timeout}) do
     {504,
-     "Gateway Timeout - Upstream server did not respond within #{get_timeout(:upstream_response, 600_000)}ms"}
+     "Gateway Timeout - Upstream server did not respond within #{get_outbound_timeout(:response_timeout_ms, 600_000)}ms"}
   end
 
   defp determine_error_status(:timeout), do: {504, "Gateway Timeout"}
@@ -6042,7 +6048,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     do: "Connection refused - The upstream server is not accepting connections"
 
   defp format_error_reason(%ReactiveProxy.Proxy.TransportError{reason: :timeout}) do
-    timeout_ms = get_timeout(:upstream_response, 600_000)
+    timeout_ms = get_outbound_timeout(:response_timeout_ms, 600_000)
     timeout_seconds = div(timeout_ms, 1000)
 
     """

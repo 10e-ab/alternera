@@ -12,6 +12,40 @@ config :reactive_proxy,
   tls: [
     log_level: :debug,
     log_alert: true
+  ],
+  # Proxy server configuration (client -> proxy)
+  proxy: [
+    port: 8888,
+    accept_workers: 10
+  ],
+  # Inbound timeouts (client -> proxy)
+  inbound: [
+    # How long to wait for client to send first bytes of request
+    initial_request_timeout_ms: 30_000,
+    # How long to wait for client to send all headers
+    headers_timeout_ms: 10_000,
+    # How long to wait for client to send full request body
+    body_timeout_ms: 60_000,
+    # How long before closing an idle client connection
+    idle_timeout_ms: 600_000,
+    # How long before closing an idle CONNECT tunnel
+    tunnel_idle_timeout_ms: 600_000
+  ],
+  # Outbound settings (proxy -> upstream/backend servers)
+  outbound: [
+    # HTTP/1.1 specific
+    # Number of connections per tenant/host
+    http1_pool_size: 10,
+    # Timeout to acquire a connection from the pool
+    http1_pool_timeout_ms: 5_000,
+    # How long before closing an idle connection
+    http1_idle_timeout_ms: 10_000,
+    # HTTP/2 specific
+    # Max concurrent streams per connection
+    http2_max_concurrent_streams: 100,
+    # Shared
+    # How long to wait for upstream server to respond
+    response_timeout_ms: 30_000
   ]
 
 # Configure your database
@@ -94,7 +128,10 @@ config :reactive_proxy, dev_routes: true, token_signing_secret: "vcq3Jj0JV0F6TbP
 # Configure logger
 # File handlers with rotation are configured in application.ex using Erlang's :logger_std_h
 config :logger,
-  level: :debug
+  level: :info
+
+# Disable debug.log file handler for performance testing
+config :reactive_proxy, :log_rotation, debug: [enabled: false]
 
 # Console configuration
 config :logger, :console,

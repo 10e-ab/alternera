@@ -88,8 +88,10 @@ defmodule ReactiveProxy.Proxy.Supervisor do
     # Start proxy server unless explicitly disabled
     # In test environment, set DISABLE_PROXY_SERVER=true
     if System.get_env("DISABLE_PROXY_SERVER") != "true" do
-      proxy_port = System.get_env("PROXY_PORT", "8888") |> String.to_integer()
-      [{ReactiveProxy.Proxy.HttpProxyServer, [port: proxy_port]}]
+      proxy_config = Application.get_env(:reactive_proxy, :proxy, [])
+      proxy_port = Keyword.get(proxy_config, :port, 8888)
+      accept_workers = Keyword.get(proxy_config, :accept_workers, 10)
+      [{ReactiveProxy.Proxy.HttpProxyServer, [port: proxy_port, accept_workers: accept_workers]}]
     else
       []
     end

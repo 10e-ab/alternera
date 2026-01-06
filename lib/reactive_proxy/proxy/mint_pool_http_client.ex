@@ -19,10 +19,50 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
 
   @pool_registry :mint_tenant_pool_registry
   @pool_supervisor ReactiveProxy.MintTenantPoolSupervisor
-  # Increased from 25 to reduce connection establishment overhead
-  @default_pool_size 50
   @max_pool_lock_retries 10
   @base_backoff_ms 10
+
+  # Outbound pool configuration - read from application config
+  defp outbound_config do
+    Application.get_env(:reactive_proxy, :outbound, [])
+  end
+
+  # Outbound HTTP/1.1 specific settings
+  defp default_outbound_http1_pool_size do
+    Keyword.get(outbound_config(), :http1_pool_size, 10)
+  end
+
+  defp default_outbound_http1_idle_timeout do
+    Keyword.get(outbound_config(), :http1_idle_timeout_ms, 10_000)
+  end
+
+  defp default_outbound_http1_pool_timeout do
+    Keyword.get(outbound_config(), :http1_pool_timeout_ms, 5_000)
+  end
+
+  # Outbound HTTP/2 specific settings
+  defp default_outbound_http2_max_concurrent_streams do
+    Keyword.get(outbound_config(), :http2_max_concurrent_streams, 100)
+  end
+
+  # Shared outbound settings
+  defp default_outbound_response_timeout do
+    Keyword.get(outbound_config(), :response_timeout_ms, 30_000)
+  end
+
+  @doc """
+  Returns the current outbound pool configuration.
+  Useful for debugging and performance tuning.
+  """
+  def get_outbound_config do
+    %{
+      http1_pool_size: default_outbound_http1_pool_size(),
+      http1_idle_timeout_ms: default_outbound_http1_idle_timeout(),
+      http1_pool_timeout_ms: default_outbound_http1_pool_timeout(),
+      http2_max_concurrent_streams: default_outbound_http2_max_concurrent_streams(),
+      response_timeout_ms: default_outbound_response_timeout()
+    }
+  end
 
   # Known HTTP schemes - prevents atom table exhaustion from malicious input
   @known_schemes %{
@@ -174,6 +214,12 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
   defp make_http1_request(tenant_id, scheme, host, port, path, method, headers, body, opts) do
     pool_name = ensure_http1_pool_exists(tenant_id, host, port, opts)
     retry_policy = Keyword.get(opts, :retry_policy, :safe)
+
+    # Add pool timeouts from config if not already specified
+    opts =
+      opts
+      |> Keyword.put_new(:pool_timeout, default_outbound_http1_pool_timeout())
+      |> Keyword.put_new(:timeout, default_outbound_response_timeout())
 
     try do
       case MintHttp1Pool.request(
@@ -447,8 +493,8 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
             # Create the HTTP/1.1 pool
             pool_opts = [
               name: pool_name,
-              pool_size: Keyword.get(opts, :pool_size, @default_pool_size),
-              conn_max_idle_time: Keyword.get(opts, :conn_max_idle_time, 10_000)
+              pool_size: Keyword.get(opts, :pool_size, default_outbound_http1_pool_size()),
+              conn_max_idle_time: Keyword.get(opts, :conn_max_idle_time, default_outbound_http1_idle_timeout())
             ]
 
             child_spec = MintHttp1Pool.child_spec(pool_opts)
@@ -511,7 +557,7 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
             # Create the HTTP/2 pool
             pool_opts = [
               name: pool_name,
-              max_concurrent_streams: Keyword.get(opts, :max_concurrent_streams, 100)
+              max_concurrent_streams: Keyword.get(opts, :max_concurrent_streams, default_outbound_http2_max_concurrent_streams())
             ]
 
             child_spec = MintHttp2Pool.child_spec(pool_opts)
