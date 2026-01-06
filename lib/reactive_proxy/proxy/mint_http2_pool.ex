@@ -462,12 +462,21 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
           [verify: :verify_none]
       end
 
-    # Merge with HTTP/2-specific options
+    # Merge with HTTP/2-specific TLS options
     ssl_opts ++
       [
-        versions: [:"tlsv1.2", :"tlsv1.3"],
+        # TLS 1.3 preferred - 1-RTT handshake vs 2-RTT for TLS 1.2
+        versions: [:"tlsv1.3", :"tlsv1.2"],
+        # TLS 1.3 session tickets for 0-RTT resumption
+        session_tickets: :auto,
+        # TLS 1.2 session resumption
         reuse_sessions: true,
-        alpn_advertised_protocols: ["h2", "http/1.1"]
+        # ALPN for HTTP/2 negotiation
+        alpn_advertised_protocols: ["h2", "http/1.1"],
+        # Larger buffers for faster TLS handshakes
+        sndbuf: 256 * 1024,
+        recbuf: 256 * 1024,
+        nodelay: true
       ]
   end
 
@@ -475,9 +484,16 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
     # Fallback when tenant_id or hostname not available
     [
       verify: :verify_none,
-      versions: [:"tlsv1.2", :"tlsv1.3"],
+      # TLS 1.3 preferred
+      versions: [:"tlsv1.3", :"tlsv1.2"],
+      # TLS 1.3 session tickets for 0-RTT resumption
+      session_tickets: :auto,
+      # TLS 1.2 session resumption
       reuse_sessions: true,
-      alpn_advertised_protocols: ["h2", "http/1.1"]
+      alpn_advertised_protocols: ["h2", "http/1.1"],
+      sndbuf: 256 * 1024,
+      recbuf: 256 * 1024,
+      nodelay: true
     ]
   end
 

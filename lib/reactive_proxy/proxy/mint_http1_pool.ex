@@ -509,14 +509,20 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
           [verify: :verify_none]
       end
 
-    # Merge with TCP options
+    # Merge with TLS and TCP optimizations
     ssl_opts ++
       [
+        # TLS 1.3 preferred - 1-RTT handshake vs 2-RTT for TLS 1.2 (~40% faster)
+        versions: [:"tlsv1.3", :"tlsv1.2"],
+        # TLS 1.3 session tickets for 0-RTT resumption
+        session_tickets: :auto,
+        # TLS 1.2 session resumption via session IDs
+        reuse_sessions: true,
         # Enable TCP keepalive to prevent server from closing idle connections
         keepalive: true,
         # Disable Nagle's algorithm for lower latency
         nodelay: true,
-        # Match client-side buffer sizes for consistency
+        # Larger buffers for faster TLS handshakes
         sndbuf: 256 * 1024,
         recbuf: 256 * 1024
       ]
@@ -526,6 +532,12 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
     # Fallback when tenant_id or hostname not available
     [
       verify: :verify_none,
+      # TLS 1.3 preferred - 1-RTT handshake vs 2-RTT for TLS 1.2
+      versions: [:"tlsv1.3", :"tlsv1.2"],
+      # TLS 1.3 session tickets for 0-RTT resumption
+      session_tickets: :auto,
+      # TLS 1.2 session resumption
+      reuse_sessions: true,
       keepalive: true,
       nodelay: true,
       sndbuf: 256 * 1024,
