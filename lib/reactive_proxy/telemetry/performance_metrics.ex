@@ -80,7 +80,8 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
 
   # DB Connection telemetry events
   @db_events [
-    [:reactive_proxy, :repo, :query]
+    [:reactive_proxy, :repo, :query],
+    [:reactive_proxy, :traffic_repo, :query]
   ]
 
   # Queue sampling configuration
@@ -503,9 +504,11 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       request_complete: [],
       connect_setup: [],
       routing_rules: [],
-      # DB queue time (nanoseconds from Ecto)
-      db_queue_time: [],
-      db_query_time: [],
+      # DB metrics per repo (microseconds, converted from Ecto native units)
+      db_main_queue_time: [],
+      db_main_query_time: [],
+      db_traffic_queue_time: [],
+      db_traffic_query_time: [],
       # Counters
       idle_timeout_count: 0,
       connection_closed_count: 0
@@ -593,12 +596,27 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   end
 
   defp record_metric(metrics, [:reactive_proxy, :repo, :query], measurements, _meta) do
+    record_db_metric(metrics, measurements, :main)
+  end
+
+  defp record_metric(metrics, [:reactive_proxy, :traffic_repo, :query], measurements, _meta) do
+    record_db_metric(metrics, measurements, :traffic)
+  end
+
+  defp record_db_metric(metrics, measurements, repo) do
+    # Ecto reports times in native units, convert to microseconds for consistency
     queue_time = Map.get(measurements, :queue_time, 0)
     query_time = Map.get(measurements, :query_time, 0)
 
+    queue_us = System.convert_time_unit(queue_time, :native, :microsecond)
+    query_us = System.convert_time_unit(query_time, :native, :microsecond)
+
+    queue_key = :"db_#{repo}_queue_time"
+    query_key = :"db_#{repo}_query_time"
+
     metrics
-    |> update_in([:db_queue_time], &[queue_time | &1])
-    |> update_in([:db_query_time], &[query_time | &1])
+    |> update_in([queue_key], &[queue_us | &1])
+    |> update_in([query_key], &[query_us | &1])
   end
 
   defp record_metric(metrics, _event, _measurements, _meta), do: metrics
@@ -608,16 +626,11 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   # ------------------------------------------------------------------
 
   defp attach_handlers do
-    # Use registered name instead of PID to survive process restarts
-    name = @name
-
     # Hot path and pool events
     :telemetry.attach_many(
       "perf-metrics-hot-path",
       @hot_path_events,
-      fn event, measurements, metadata, _config ->
-        send(name, {:telemetry_event, event, measurements, metadata})
-      end,
+      &__MODULE__.handle_telemetry_event/4,
       nil
     )
 
@@ -625,11 +638,19 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     :telemetry.attach_many(
       "perf-metrics-db",
       @db_events,
-      fn event, measurements, metadata, _config ->
-        send(name, {:telemetry_event, event, measurements, metadata})
-      end,
+      &__MODULE__.handle_telemetry_event/4,
       nil
     )
+  end
+
+  @doc false
+  # Public handler for telemetry events (must be public for telemetry to call it)
+  def handle_telemetry_event(event, measurements, metadata, _config) do
+    # Safely send to the GenServer if it's running
+    case Process.whereis(@name) do
+      nil -> :ok
+      pid -> send(pid, {:telemetry_event, event, measurements, metadata})
+    end
   end
 
   defp detach_handlers do
@@ -900,22 +921,32 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   end
 
   defp report_db_queue_metrics(metrics) do
-    queue_samples = metrics.db_queue_time
-    query_samples = metrics.db_query_time
+    main_count = length(metrics.db_main_queue_time)
+    traffic_count = length(metrics.db_traffic_queue_time)
 
-    if length(queue_samples) > 0 do
-      IO.puts("\n  DATABASE QUERY METRICS (nanoseconds → ms)")
+    if main_count > 0 or traffic_count > 0 do
+      IO.puts("\n  DATABASE QUERY METRICS")
       IO.puts("  " <> String.duplicate("-", 40))
 
-      avg_queue = Enum.sum(queue_samples) / length(queue_samples)
-      avg_query = Enum.sum(query_samples) / length(query_samples)
-      max_queue = Enum.max(queue_samples)
-      max_query = Enum.max(query_samples)
+      if main_count > 0 do
+        report_repo_metrics("Main Repo", metrics.db_main_queue_time, metrics.db_main_query_time)
+      end
 
-      IO.puts("  Queue time: avg=#{format_ns(avg_queue)}, max=#{format_ns(max_queue)}")
-      IO.puts("  Query time: avg=#{format_ns(avg_query)}, max=#{format_ns(max_query)}")
-      IO.puts("  Total queries: #{length(queue_samples)}")
+      if traffic_count > 0 do
+        report_repo_metrics("Traffic Repo", metrics.db_traffic_queue_time, metrics.db_traffic_query_time)
+      end
     end
+  end
+
+  defp report_repo_metrics(name, queue_samples, query_samples) do
+    avg_queue = Enum.sum(queue_samples) / length(queue_samples)
+    avg_query = Enum.sum(query_samples) / length(query_samples)
+    max_queue = Enum.max(queue_samples)
+    max_query = Enum.max(query_samples)
+
+    IO.puts("  #{name}: #{length(queue_samples)} queries")
+    IO.puts("    Queue: avg=#{format_us(avg_queue)}, max=#{format_us(max_queue)}")
+    IO.puts("    Query: avg=#{format_us(avg_query)}, max=#{format_us(max_query)}")
   end
 
   defp report_queue_pressure_inline(analysis) when map_size(analysis) == 0 do
@@ -1237,8 +1268,17 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
 
   defp ensure_started do
     case Process.whereis(@name) do
-      nil -> start_link()
-      _pid -> :ok
+      nil ->
+        # Start unlinked so the GenServer survives even if the caller exits
+        # (e.g., when called via RPC from the load test script)
+        case GenServer.start(__MODULE__, [], name: @name) do
+          {:ok, _pid} -> :ok
+          {:error, {:already_started, _pid}} -> :ok
+          error -> error
+        end
+
+      _pid ->
+        :ok
     end
   end
 
@@ -1246,9 +1286,12 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   defp format_value(nil), do: "-"
   defp format_value(v), do: to_string(v)
 
-  defp format_us(us) when is_float(us), do: "#{Float.round(us / 1000, 2)}ms"
-  defp format_us(us), do: "#{Float.round(us / 1000, 2)}ms"
-
   defp format_ns(ns) when is_float(ns), do: "#{Float.round(ns / 1_000_000, 3)}ms"
   defp format_ns(ns), do: "#{Float.round(ns / 1_000_000, 3)}ms"
+
+  # Format microseconds to human readable
+  defp format_us(us) when is_float(us) and us >= 1000, do: "#{Float.round(us / 1000, 2)}ms"
+  defp format_us(us) when us >= 1000, do: "#{Float.round(us / 1000, 2)}ms"
+  defp format_us(us) when is_float(us), do: "#{Float.round(us, 1)}µs"
+  defp format_us(us), do: "#{us}µs"
 end
