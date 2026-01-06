@@ -489,13 +489,13 @@ defmodule ReactiveProxy.RoutingRules.RulesCompiler do
 
     if has_catch_all do
       # If there's a catch-all pattern, all hosts have rules
-      """
-      @doc \"\"\"
+      ~s'''
+      @doc """
       Checks if any rule's host_pattern could match the given host.
       Returns true if there are potentially matching rules, false otherwise.
-      \"\"\"
-      def has_rules_for_host?(_host), do: true
       """
+      def has_rules_for_host?(_host), do: true
+      '''
     else
       # Generate pattern-specific checks
       generate_host_pattern_checks(host_patterns)
@@ -552,12 +552,12 @@ defmodule ReactiveProxy.RoutingRules.RulesCompiler do
       end
 
     # Combine all clauses
-    doc = """
-    @doc \"\"\"
+    doc = ~s'''
+    @doc """
     Checks if any rule's host_pattern could match the given host.
     Returns true if there are potentially matching rules, false otherwise.
-    \"\"\"
     """
+    '''
 
     clauses = Enum.join(exact_clauses, "\n")
 
