@@ -62,8 +62,8 @@ defmodule ReactiveProxy.SSL.TLSConfig do
       certfile: cert_file,
       keyfile: key_file,
 
-      # Only specify TLS 1.2 for maximum compatibility
-      versions: [:"tlsv1.2"],
+      # TLS 1.3 for faster handshakes (1-RTT vs 2-RTT), with 1.2 fallback
+      versions: [:"tlsv1.3", :"tlsv1.2"],
 
       # Don't specify ciphers - let Erlang use defaults
       # ciphers: get_cipher_list(hostname),
@@ -75,6 +75,10 @@ defmodule ReactiveProxy.SSL.TLSConfig do
       # Performance options
       reuse_sessions: true,
       secure_renegotiate: true,
+      # TLS 1.3 session tickets disabled - not supported for TCP->SSL upgrades
+      # (session ticket workers require ssl:listen/2, not ssl:handshake/3)
+      # TLS 1.3 still benefits from 1-RTT handshake (vs TLS 1.2's 2-RTT)
+      session_tickets: :disabled,
 
       # Mode options
       mode: :binary,
@@ -106,8 +110,10 @@ defmodule ReactiveProxy.SSL.TLSConfig do
       # SNI
       server_name_indication: String.to_charlist(hostname),
 
-      # Performance
+      # Performance: Session resumption
       reuse_sessions: true,
+      # TLS 1.3: Use session tickets for faster reconnects
+      session_tickets: :auto,
 
       # Mode
       mode: :binary,

@@ -1159,6 +1159,13 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   # end
 
   defp process_request(socket, request_data, connection_id) do
+    # Start timing from the very beginning of request processing (before auth)
+    # This is used for request_complete telemetry to capture full proxy overhead
+    process_start_time = System.monotonic_time(:microsecond)
+
+    # Store process_start_time in request_data so it flows through all handlers
+    request_data = Map.put(request_data, :process_start_time, process_start_time)
+
     # Check authentication (pass client IP for IP-based auth)
     case Authenticator.authenticate(
            request_data.headers,
@@ -1177,6 +1184,15 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
         case request_data.method do
           "CONNECT" ->
+            # Emit connect_setup telemetry (auth + pre-processing time)
+            setup_duration = System.monotonic_time(:microsecond) - process_start_time
+
+            :telemetry.execute(
+              [:reactive_proxy, :hot_path, :connect_setup],
+              %{duration: setup_duration},
+              %{method: "CONNECT", client_ip: request_data.client_ip}
+            )
+
             # CONNECT has its own combined log line
             handle_connect_request(socket, request_data_with_user, connection_id)
 
@@ -1595,6 +1611,17 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
        ) do
     tenant_id = Map.get(auth_info, :tenant_id)
 
+    # NOTE: TLS 1.3 session tickets are NOT supported for TCP->SSL upgrades in Erlang OTP.
+    # The ssl:handshake/3 function only creates session_id_tracker, not session_tickets_tracker.
+    # Session ticket workers require a listen socket (created via ssl:listen/2) for lifecycle management.
+    # See: https://github.com/erlang/otp/blob/master/lib/ssl/src/tls_socket.erl (upgrade/4 function)
+    #
+    # Performance optimizations that DO work for TCP->SSL upgrades:
+    # - TLS 1.3 preference: 1-RTT handshake vs 2-RTT for TLS 1.2 (~40% faster)
+    # - reuse_sessions: TLS 1.2 session resumption (session IDs)
+    # - Socket buffer tuning: Reduces syscall overhead
+    # - TCP_NODELAY: Eliminates Nagle algorithm delay
+
     ssl_opts = [
       certfile: cert_file,
       keyfile: key_file,
@@ -1603,7 +1630,18 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       mode: :binary,
       active: false,
       packet: :raw,
-      versions: [:"tlsv1.2", :"tlsv1.3"]
+      # TLS 1.3 preferred for faster 1-RTT handshakes (vs 2-RTT for TLS 1.2)
+      versions: [:"tlsv1.3", :"tlsv1.2"],
+      # TLS 1.2 session resumption via session IDs (works for upgrades)
+      reuse_sessions: true,
+      # TLS 1.3 session tickets disabled - not supported for TCP->SSL upgrades
+      session_tickets: :disabled,
+      # Secure renegotiation for TLS 1.2
+      secure_renegotiate: true,
+      # Socket buffer tuning for faster handshakes
+      sndbuf: 256 * 1024,
+      recbuf: 256 * 1024,
+      nodelay: true
     ]
 
     ssl_opts =
@@ -1612,7 +1650,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         else: ssl_opts
 
     handshake_start = System.monotonic_time(:microsecond)
-    result = :ssl.handshake(socket, ssl_opts, 5000)
+
+    # Reduced timeout from 5000ms - 2000ms covers even high-latency clients (TLS 1.2 ~500ms worst case)
+    result = :ssl.handshake(socket, ssl_opts, 2000)
     handshake_duration = System.monotonic_time(:microsecond) - handshake_start
 
     :telemetry.execute(
@@ -1942,9 +1982,16 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
     tenant_id = if auth_info, do: Map.get(auth_info, :tenant_id), else: nil
 
+    # Capture process_start_time for tunneled HTTPS requests (before parsing)
+    process_start_time = System.monotonic_time(:microsecond)
+
     case parse_ssl_request(ssl_socket, client_ip, tenant_id, host) do
       {:ok, request_data} ->
-        request_data = prepare_ssl_request_data(request_data, host, port)
+        # Add process_start_time to request_data for request_complete telemetry
+        request_data =
+          request_data
+          |> prepare_ssl_request_data(host, port)
+          |> Map.put(:process_start_time, process_start_time)
 
         handle_ssl_test_matching(
           ssl_socket,
@@ -2047,7 +2094,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         )
 
       {:error, reason} ->
-        Logger.info("❌ No test matched for HTTPS request: #{inspect(reason)}")
+        Logger.debug(fn -> "❌ No test matched for HTTPS request: #{inspect(reason)}" end)
 
         process_normal_ssl_request(
           ssl_socket,
@@ -2298,7 +2345,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
       {:error, reason} ->
         # No test match, continue with normal request processing
-        Logger.info("❌ No test matched for HTTP request: #{inspect(reason)}")
+        Logger.debug(fn -> "❌ No test matched for HTTP request: #{inspect(reason)}" end)
         handle_normal_http_request(socket, request_data)
     end
   end
@@ -2341,9 +2388,13 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
          auth_info,
          tenant_id
        ) do
-    Logger.info(
+    # Start timing request preparation (before upstream request)
+    prep_start = System.monotonic_time(:microsecond)
+
+    # Use debug level for hot path - info level logging is expensive under load
+    Logger.debug(fn ->
       "🔓 INTERCEPTED HTTPS REQUEST: #{request_data.method} #{inspect(request_data.uri)} to #{host} from #{client_ip}"
-    )
+    end)
 
     url = build_url_from_request(request_data, host, port)
     request_data_with_rules = apply_routing_rules_if_tenant(request_data, url, tenant_id)
@@ -2362,6 +2413,15 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         user_id,
         auth_info
       )
+
+    # Emit request preparation telemetry
+    prep_duration = System.monotonic_time(:microsecond) - prep_start
+
+    :telemetry.execute(
+      [:reactive_proxy, :hot_path, :request_prep],
+      %{duration: prep_duration},
+      %{host: host, port: port, recording: should_record}
+    )
 
     request_start_time = System.monotonic_time(:millisecond)
     Logger.debug("About to make upstream HTTPS request for #{final_host}")
@@ -2522,17 +2582,18 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   # Helper functions for handle_successful_ssl_response complexity reduction
 
   # Log response info (redirects and standard responses)
+  # Use debug level for hot path - info level logging is expensive under load
   defp log_response_info(response, host, request_data_with_rules) do
     if response.status in [301, 302, 303, 307, 308] do
       location = get_header_value(response.headers, "location")
 
-      Logger.info(
+      Logger.debug(fn ->
         "🔄 REDIRECT #{response.status} from #{host}: #{inspect(request_data_with_rules.uri)} -> #{location}"
-      )
+      end)
 
       check_redirect_loop(request_data_with_rules, host, location)
     else
-      Logger.info("🔒 UPSTREAM RESPONSE from #{host}: #{response.status}")
+      Logger.debug(fn -> "🔒 UPSTREAM RESPONSE from #{host}: #{response.status}" end)
     end
   end
 
@@ -2676,6 +2737,16 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
        ) do
     response_time = System.monotonic_time(:millisecond) - request_start_time
 
+    # Emit total request time telemetry (convert to microseconds for consistency)
+    :telemetry.execute(
+      [:reactive_proxy, :hot_path, :total_request],
+      %{duration: response_time * 1000},
+      %{host: host, port: port, status: response.status}
+    )
+
+    # Start measuring response processing phase
+    resp_proc_start = System.monotonic_time(:microsecond)
+
     # Normalize and prepare the response
     response = normalize_response_headers(response)
 
@@ -2692,10 +2763,18 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         request_data_with_rules
       )
 
+    # Measure body capture resolution
+    body_capture_start = System.monotonic_time(:microsecond)
+
     # CRITICAL: Resolve body capture Agent BEFORE passing to async consumers
     # This reads from Agent once, stops it immediately, and stores result in :body_capture_result
     # Both recorder (async) and client sending can then use :body_capture_result safely
     final_response = resolve_and_cleanup_body_capture(final_response)
+
+    body_capture_duration = System.monotonic_time(:microsecond) - body_capture_start
+
+    # Measure spy assertion evaluation
+    spy_eval_start = System.monotonic_time(:microsecond)
 
     # Evaluate spy assertions if applicable
     assertion_result =
@@ -2708,6 +2787,8 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         tenant_id
       )
 
+    spy_eval_duration = System.monotonic_time(:microsecond) - spy_eval_start
+
     # Add assertion result headers to the response BEFORE recording
     response_to_record =
       if assertion_result do
@@ -2715,6 +2796,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       else
         final_response
       end
+
+    # Measure recording preparation
+    record_start = System.monotonic_time(:microsecond)
 
     # Record the exchange with headers included
     if should_record do
@@ -2746,6 +2830,8 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       )
     end
 
+    record_duration = System.monotonic_time(:microsecond) - record_start
+
     # Log passthrough stats if not recording
     if not should_record do
       record_passthrough_stats(
@@ -2756,6 +2842,20 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         "rate_limited_http"
       )
     end
+
+    # Emit response processing telemetry
+    resp_proc_duration = System.monotonic_time(:microsecond) - resp_proc_start
+
+    :telemetry.execute(
+      [:reactive_proxy, :hot_path, :response_processing],
+      %{
+        total: resp_proc_duration,
+        body_capture: body_capture_duration,
+        spy_eval: spy_eval_duration,
+        record_async: record_duration
+      },
+      %{host: host, port: port, recording: should_record, has_spy: assertion_result != nil}
+    )
 
     # Send response to client (unless already streamed)
     unless Map.get(final_response, :headers_sent, false) do
@@ -2769,7 +2869,31 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           if response_to_send != final_response, do: response_to_send, else: response_to_record
         end
 
+      # Measure response send time
+      send_start = System.monotonic_time(:microsecond)
       send_ssl_response_to_client(ssl_socket, final_response_to_send)
+      send_duration = System.monotonic_time(:microsecond) - send_start
+
+      body_size =
+        if final_response_to_send.body, do: byte_size(final_response_to_send.body), else: 0
+
+      :telemetry.execute(
+        [:reactive_proxy, :hot_path, :response_send],
+        %{duration: send_duration, body_size: body_size},
+        %{host: host, port: port, status: response.status}
+      )
+
+      # Emit request_complete telemetry AFTER response is sent to client
+      # Use process_start_time (set before auth) for full proxy overhead measurement
+      if process_start_time = Map.get(request_data_with_rules, :process_start_time) do
+        complete_duration = System.monotonic_time(:microsecond) - process_start_time
+
+        :telemetry.execute(
+          [:reactive_proxy, :hot_path, :request_complete],
+          %{duration: complete_duration},
+          %{host: host, port: port, status: response.status}
+        )
+      end
     end
 
     # Continue handling more requests on this SSL connection
@@ -2790,6 +2914,13 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
          auth_info
        ) do
     response_time = System.monotonic_time(:millisecond) - request_start_time
+
+    # Emit total request time telemetry (convert to microseconds for consistency)
+    :telemetry.execute(
+      [:reactive_proxy, :hot_path, :total_request],
+      %{duration: response_time * 1000},
+      %{host: host, port: port, status: 502}
+    )
 
     Logger.error("Upstream HTTPS request failed for #{host}: #{inspect(reason)}")
 
@@ -2829,6 +2960,18 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     }
 
     send_ssl_response_to_client(ssl_socket, error_response)
+
+    # Emit request_complete telemetry AFTER error response is sent
+    # Use process_start_time (set before auth) for full proxy overhead measurement
+    if process_start_time = Map.get(request_data, :process_start_time) do
+      complete_duration = System.monotonic_time(:microsecond) - process_start_time
+
+      :telemetry.execute(
+        [:reactive_proxy, :hot_path, :request_complete],
+        %{duration: complete_duration},
+        %{host: host, port: port, status: status_code}
+      )
+    end
 
     # Continue handling more requests on this SSL connection
     handle_ssl_requests(ssl_socket, host, port, client_ip, user_id, auth_info)
@@ -2941,6 +3084,13 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       {:ok, {response, retry_count}} ->
         response_time = System.monotonic_time(:millisecond) - request_start_time
 
+        # Emit total request time telemetry for HTTP (convert to microseconds)
+        :telemetry.execute(
+          [:reactive_proxy, :hot_path, :total_request],
+          %{duration: response_time * 1000},
+          %{url: url, status: response.status}
+        )
+
         handle_http_success(
           socket,
           request_data,
@@ -2954,6 +3104,13 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
       {:error, reason} ->
         response_time = System.monotonic_time(:millisecond) - request_start_time
+
+        # Emit total request time telemetry for failed HTTP (convert to microseconds)
+        :telemetry.execute(
+          [:reactive_proxy, :hot_path, :total_request],
+          %{duration: response_time * 1000},
+          %{url: url, status: 502}
+        )
 
         handle_http_error(
           socket,
@@ -3043,6 +3200,18 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       assertion_result,
       was_streamed
     )
+
+    # Emit request_complete telemetry AFTER response is sent to client (HTTP path)
+    if process_start_time = Map.get(request_data, :process_start_time) do
+      complete_duration = System.monotonic_time(:microsecond) - process_start_time
+      url = build_url(request_data)
+
+      :telemetry.execute(
+        [:reactive_proxy, :hot_path, :request_complete],
+        %{duration: complete_duration},
+        %{url: url, status: response.status}
+      )
+    end
 
     handle_http_connection_loop(socket, request_data)
   end
@@ -3396,6 +3565,19 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     maybe_record_upstream_certificate_error(reason, request_data, prepared_request)
 
     send_error_response(socket, status_code, status_text, request_data.headers, reason)
+
+    # Emit request_complete telemetry AFTER error response is sent (HTTP path)
+    if process_start_time = Map.get(request_data, :process_start_time) do
+      complete_duration = System.monotonic_time(:microsecond) - process_start_time
+      url = build_url(request_data)
+
+      :telemetry.execute(
+        [:reactive_proxy, :hot_path, :request_complete],
+        %{duration: complete_duration},
+        %{url: url, status: status_code}
+      )
+    end
+
     handle_http_connection_loop(socket, request_data)
   end
 
