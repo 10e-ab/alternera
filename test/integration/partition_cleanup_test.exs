@@ -151,7 +151,7 @@ defmodule ReactiveProxy.Integration.PartitionCleanupTest do
       # Create files for a week
       week_dir = create_week_files(tenant.id, year, week)
       assert File.exists?(week_dir)
-      assert length(File.ls!(week_dir)) > 0
+      refute Enum.empty?(File.ls!(week_dir))
 
       # Delete the week's files
       :ok = FileCleanup.delete_week_files(tenant.id, year, week)

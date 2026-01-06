@@ -74,7 +74,7 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorker do
   @doc """
   Runs maintenance for a single tenant.
   """
-  @spec maintain_tenant(%Tenant{} | String.t()) :: :ok | {:error, term()}
+  @spec maintain_tenant(Tenant.t() | String.t()) :: :ok | {:error, term()}
   def maintain_tenant(%Tenant{id: tenant_id}), do: maintain_tenant(tenant_id)
 
   def maintain_tenant(tenant_id) when is_binary(tenant_id) do

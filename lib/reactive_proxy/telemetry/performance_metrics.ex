@@ -717,7 +717,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     IO.puts("  Pool count: #{format_value(u[:pool_count])}")
     IO.puts("  Message queue total: #{format_value(u[:total_message_queue])}")
 
-    if u[:pools] && length(u[:pools]) > 0 do
+    if u[:pools] && u[:pools] != [] do
       # Show top 5 pools by message queue
       top_pools =
         u[:pools]
@@ -725,7 +725,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
         |> Enum.sort_by(&(&1[:message_queue_len] || 0), :desc)
         |> Enum.take(5)
 
-      if length(top_pools) > 0 do
+      if top_pools != [] do
         IO.puts("  Top pools by queue:")
 
         Enum.each(top_pools, fn p ->
@@ -878,7 +878,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     end)
 
     # Report broadcast_request breakdown if we have samples
-    if length(metrics.broadcast_total) > 0 do
+    if metrics.broadcast_total != [] do
       IO.puts("\n  BROADCAST REQUEST BREAKDOWN (microseconds)")
       IO.puts("  " <> String.duplicate("-", 40))
 
@@ -896,7 +896,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     end
 
     # Report response processing breakdown if we have samples
-    if length(metrics.resp_proc_total) > 0 do
+    if metrics.resp_proc_total != [] do
       IO.puts("\n  RESPONSE PROCESSING BREAKDOWN (microseconds)")
       IO.puts("  " <> String.duplicate("-", 40))
 
@@ -923,8 +923,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     report_proxy_overhead(metrics.total_request, outbound_samples)
   end
 
-  defp report_proxy_overhead(total_samples, outbound_samples)
-       when length(total_samples) > 0 and length(outbound_samples) > 0 do
+  defp report_proxy_overhead([_ | _] = total_samples, [_ | _] = outbound_samples) do
     avg_total = Enum.sum(total_samples) / length(total_samples)
     avg_outbound = Enum.sum(outbound_samples) / length(outbound_samples)
     avg_overhead = avg_total - avg_outbound
@@ -947,7 +946,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     IO.puts("\n  PROXY OVERHEAD: Insufficient data (need both total and outbound samples)")
   end
 
-  defp report_timing_metric(name, samples) when length(samples) > 0 do
+  defp report_timing_metric(name, [_ | _] = samples) do
     sorted = Enum.sort(samples)
     count = length(sorted)
     avg = Enum.sum(sorted) / count
@@ -1046,7 +1045,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
           do: breakdown ++ ["http2_queue(#{analysis.outbound_http2_msg_queue.max})"],
           else: breakdown
 
-      if length(breakdown) > 0 do
+      if breakdown != [] do
         IO.puts("  Breakdown: #{Enum.join(breakdown, ", ")}")
       end
 
@@ -1289,7 +1288,8 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     end
   end
 
-  defp print_queue_timeline_summary(samples) when length(samples) < 2, do: :ok
+  defp print_queue_timeline_summary([]), do: :ok
+  defp print_queue_timeline_summary([_]), do: :ok
 
   defp print_queue_timeline_summary(samples) do
     # Find periods of high queuing (total > 5)
@@ -1299,7 +1299,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
         s.db_main + s.db_traffic + s.inbound + s.outbound > 5
       end)
 
-    if length(high_queue_periods) > 0 do
+    if high_queue_periods != [] do
       IO.puts("\n  HIGH QUEUE PERIODS (total > 5)")
       IO.puts("  " <> String.duplicate("-", 40))
 

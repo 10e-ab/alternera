@@ -140,7 +140,7 @@ defmodule ReactiveProxy.Proxy.WebSocketSessionCleanup do
           end
 
           # Clean up in-memory state for successfully cleaned sessions
-          if length(cleaned_session_ids) > 0 do
+          if cleaned_session_ids != [] do
             try do
               WebSocketRecorder.cleanup_stale_memory(cleaned_session_ids)
             catch
