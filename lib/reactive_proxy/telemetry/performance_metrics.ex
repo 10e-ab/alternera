@@ -711,7 +711,9 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
 
   defp report_configuration do
     outbound = ReactiveProxy.Proxy.MintPoolHttpClient.get_outbound_config()
-    inbound_workers = Application.get_env(:reactive_proxy, :proxy, []) |> Keyword.get(:accept_worker_count, 10)
+
+    inbound_workers =
+      Application.get_env(:reactive_proxy, :proxy, []) |> Keyword.get(:accept_worker_count, 10)
 
     IO.puts("\n  CONFIGURATION")
     IO.puts("  " <> String.duplicate("-", 40))
@@ -753,14 +755,17 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
         # Truncate tenant_id for display (first 8 chars of UUID)
         short_id = String.slice(tenant_id, 0, 8)
 
-        rate_limit_str = if rate_limit_enabled do
-          limits = format_rate_limits(settings)
-          "rate_limit=#{limits}"
-        else
-          "rate_limit=off"
-        end
+        rate_limit_str =
+          if rate_limit_enabled do
+            limits = format_rate_limits(settings)
+            "rate_limit=#{limits}"
+          else
+            "rate_limit=off"
+          end
 
-        IO.puts("    #{short_id}...: outbound=#{protocol_pref}, inbound=#{inbound_pref}, #{rate_limit_str}")
+        IO.puts(
+          "    #{short_id}...: outbound=#{protocol_pref}, inbound=#{inbound_pref}, #{rate_limit_str}"
+        )
       end)
     else
       IO.puts("  Tenant Settings: No active tenants")
@@ -772,10 +777,25 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   defp format_rate_limits(settings) do
     limits = []
 
-    limits = if settings[:rate_limit_http_per_second], do: limits ++ ["#{settings[:rate_limit_http_per_second]}/s"], else: limits
-    limits = if settings[:rate_limit_http_per_minute], do: limits ++ ["#{settings[:rate_limit_http_per_minute]}/m"], else: limits
-    limits = if settings[:rate_limit_http_per_hour], do: limits ++ ["#{settings[:rate_limit_http_per_hour]}/h"], else: limits
-    limits = if settings[:rate_limit_http_per_day], do: limits ++ ["#{settings[:rate_limit_http_per_day]}/d"], else: limits
+    limits =
+      if settings[:rate_limit_http_per_second],
+        do: limits ++ ["#{settings[:rate_limit_http_per_second]}/s"],
+        else: limits
+
+    limits =
+      if settings[:rate_limit_http_per_minute],
+        do: limits ++ ["#{settings[:rate_limit_http_per_minute]}/m"],
+        else: limits
+
+    limits =
+      if settings[:rate_limit_http_per_hour],
+        do: limits ++ ["#{settings[:rate_limit_http_per_hour]}/h"],
+        else: limits
+
+    limits =
+      if settings[:rate_limit_http_per_day],
+        do: limits ++ ["#{settings[:rate_limit_http_per_day]}/d"],
+        else: limits
 
     if limits == [], do: "on", else: Enum.join(limits, ",")
   end
@@ -933,7 +953,11 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       end
 
       if traffic_count > 0 do
-        report_repo_metrics("Traffic Repo", metrics.db_traffic_queue_time, metrics.db_traffic_query_time)
+        report_repo_metrics(
+          "Traffic Repo",
+          metrics.db_traffic_queue_time,
+          metrics.db_traffic_query_time
+        )
       end
     end
   end
@@ -959,7 +983,10 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     total = analysis.total
 
     if total.max > 0 or analysis.outbound_http2_streams.max > 0 do
-      IO.puts("  Total queue: max=#{total.max}, avg=#{Float.round(total.avg, 1)}, p95=#{total.p95}")
+      IO.puts(
+        "  Total queue: max=#{total.max}, avg=#{Float.round(total.avg, 1)}, p95=#{total.p95}"
+      )
+
       IO.puts("  Samples with queuing: #{total.non_zero_count}/#{analysis.sample_count}")
 
       # Show breakdown
@@ -998,7 +1025,10 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       if analysis.outbound_http2_streams.max > 0 do
         streams = analysis.outbound_http2_streams
         max_per_pool = analysis.outbound_http2_max_streams
-        IO.puts("  HTTP/2 streams: total_max=#{streams.max}, avg=#{Float.round(streams.avg, 1)}, max_per_pool=#{max_per_pool.max}")
+
+        IO.puts(
+          "  HTTP/2 streams: total_max=#{streams.max}, avg=#{Float.round(streams.avg, 1)}, max_per_pool=#{max_per_pool.max}"
+        )
       end
     else
       IO.puts("  No queuing detected during sampling period")
@@ -1079,7 +1109,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     try do
       pool_stats = ReactiveProxy.Proxy.MintPoolHttpClient.get_stats()
 
-      {http1_pools, http2_pools} = Enum.split_with(pool_stats.pools, & &1.protocol == :http1)
+      {http1_pools, http2_pools} = Enum.split_with(pool_stats.pools, &(&1.protocol == :http1))
 
       # HTTP/1.1: just message queue (NimblePool)
       http1_queue =
@@ -1219,7 +1249,11 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   defp print_pool_queue_stats(name, stats) do
     if stats.max > 0 do
       IO.puts("  #{name}:")
-      IO.puts("    min=#{stats.min}, max=#{stats.max}, avg=#{Float.round(stats.avg, 1)}, p95=#{stats.p95}")
+
+      IO.puts(
+        "    min=#{stats.min}, max=#{stats.max}, avg=#{Float.round(stats.avg, 1)}, p95=#{stats.p95}"
+      )
+
       IO.puts("    samples with queue > 0: #{stats.non_zero_count}")
     else
       IO.puts("  #{name}: No queuing detected")

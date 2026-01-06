@@ -494,7 +494,8 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
             pool_opts = [
               name: pool_name,
               pool_size: Keyword.get(opts, :pool_size, default_outbound_http1_pool_size()),
-              conn_max_idle_time: Keyword.get(opts, :conn_max_idle_time, default_outbound_http1_idle_timeout())
+              conn_max_idle_time:
+                Keyword.get(opts, :conn_max_idle_time, default_outbound_http1_idle_timeout())
             ]
 
             child_spec = MintHttp1Pool.child_spec(pool_opts)
@@ -557,7 +558,12 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
             # Create the HTTP/2 pool
             pool_opts = [
               name: pool_name,
-              max_concurrent_streams: Keyword.get(opts, :max_concurrent_streams, default_outbound_http2_max_concurrent_streams())
+              max_concurrent_streams:
+                Keyword.get(
+                  opts,
+                  :max_concurrent_streams,
+                  default_outbound_http2_max_concurrent_streams()
+                )
             ]
 
             child_spec = MintHttp2Pool.child_spec(pool_opts)

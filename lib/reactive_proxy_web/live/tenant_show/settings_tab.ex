@@ -187,7 +187,8 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
       "ignored_hosts" => Enum.join(tenant.ignored_hosts || [], "\n"),
       "recorded_hosts" => Enum.join(tenant.recorded_hosts || [], "\n"),
       "outbound_protocol_preference" => to_string(tenant.outbound_protocol_preference || :auto),
-      "inbound_protocol_preference" => to_string(tenant.inbound_protocol_preference || :http1_only),
+      "inbound_protocol_preference" =>
+        to_string(tenant.inbound_protocol_preference || :http1_only),
       "websocket_enabled" => tenant.websocket_enabled || false,
       "retry_policy" => to_string(tenant.retry_policy || :safe),
       "enable_response_decompression" => tenant.enable_response_decompression != false
@@ -235,7 +236,8 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
       recording_mode: String.to_existing_atom(params["recording_mode"]),
       ignored_hosts: parse_list_field(params["ignored_hosts"]),
       recorded_hosts: parse_list_field(params["recorded_hosts"]),
-      outbound_protocol_preference: String.to_existing_atom(params["outbound_protocol_preference"]),
+      outbound_protocol_preference:
+        String.to_existing_atom(params["outbound_protocol_preference"]),
       inbound_protocol_preference: String.to_existing_atom(params["inbound_protocol_preference"]),
       websocket_enabled: params["websocket_enabled"] == "true",
       retry_policy: String.to_existing_atom(params["retry_policy"]),
