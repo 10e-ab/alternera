@@ -108,15 +108,17 @@ defmodule ReactiveProxy.Application do
       log_dir = Keyword.get(config, :log_dir, "logs")
       File.mkdir_p!(log_dir)
 
-      # Debug log handler (captures all levels)
+      # Debug log handler (captures all levels) - can be disabled via config
       debug_config = Keyword.get(config, :debug, [])
 
-      add_rotating_file_handler(
-        :debug_file,
-        Path.join(log_dir, Keyword.get(debug_config, :filename, "debug.log")),
-        :debug,
-        debug_config
-      )
+      if Keyword.get(debug_config, :enabled, true) do
+        add_rotating_file_handler(
+          :debug_file,
+          Path.join(log_dir, Keyword.get(debug_config, :filename, "debug.log")),
+          :debug,
+          debug_config
+        )
+      end
 
       # Info log handler (info level and above)
       info_config = Keyword.get(config, :info, [])

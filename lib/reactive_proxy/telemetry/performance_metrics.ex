@@ -44,11 +44,20 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     [:reactive_proxy, :pool, :checkout],
     [:reactive_proxy, :pool, :connect],
     [:reactive_proxy, :pool, :request],
+    [:reactive_proxy, :pool, :idle_timeout],
+    [:reactive_proxy, :pool, :connection_closed],
     [:reactive_proxy, :ssl, :client_handshake],
     [:reactive_proxy, :ssl, :cert_lookup],
     # Hot path events
     [:reactive_proxy, :hot_path, :authentication],
     [:reactive_proxy, :hot_path, :test_matching],
+    [:reactive_proxy, :hot_path, :request_prep],
+    [:reactive_proxy, :hot_path, :broadcast_request],
+    [:reactive_proxy, :hot_path, :total_request],
+    [:reactive_proxy, :hot_path, :response_processing],
+    [:reactive_proxy, :hot_path, :response_send],
+    [:reactive_proxy, :hot_path, :request_complete],
+    [:reactive_proxy, :hot_path, :connect_setup],
     # Routing rules events (already exist in RoutingRuleEngine)
     [:reactive_proxy, :routing_rules, :apply, :stop]
   ]
@@ -359,10 +368,29 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       cert_lookup_genserver: [],
       authentication: [],
       test_matching: [],
+      request_prep: [],
+      # Broadcast request breakdown
+      broadcast_url_parse: [],
+      broadcast_header_redact: [],
+      broadcast_query_redact: [],
+      broadcast_stream_buffer: [],
+      broadcast_total: [],
+      total_request: [],
+      # Response processing breakdown
+      resp_proc_total: [],
+      resp_proc_body_capture: [],
+      resp_proc_spy_eval: [],
+      resp_proc_record_async: [],
+      response_send: [],
+      request_complete: [],
+      connect_setup: [],
       routing_rules: [],
       # DB queue time (nanoseconds from Ecto)
       db_queue_time: [],
-      db_query_time: []
+      db_query_time: [],
+      # Counters
+      idle_timeout_count: 0,
+      connection_closed_count: 0
     }
   end
 
@@ -378,6 +406,14 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     update_in(metrics, [:request], &[d | &1])
   end
 
+  defp record_metric(metrics, [:reactive_proxy, :pool, :idle_timeout], %{count: c}, _meta) do
+    update_in(metrics, [:idle_timeout_count], &(&1 + c))
+  end
+
+  defp record_metric(metrics, [:reactive_proxy, :pool, :connection_closed], %{count: c}, _meta) do
+    update_in(metrics, [:connection_closed_count], &(&1 + c))
+  end
+
   defp record_metric(metrics, [:reactive_proxy, :ssl, :client_handshake], %{duration: d}, _meta) do
     update_in(metrics, [:client_handshake], &[d | &1])
   end
@@ -388,6 +424,35 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     else
       update_in(metrics, [:cert_lookup_genserver], &[d | &1])
     end
+  end
+
+  # Handle broadcast_request with multiple measurements
+  defp record_metric(
+         metrics,
+         [:reactive_proxy, :hot_path, :broadcast_request],
+         measurements,
+         _meta
+       ) do
+    metrics
+    |> update_in([:broadcast_url_parse], &[Map.get(measurements, :url_parse, 0) | &1])
+    |> update_in([:broadcast_header_redact], &[Map.get(measurements, :header_redact, 0) | &1])
+    |> update_in([:broadcast_query_redact], &[Map.get(measurements, :query_redact, 0) | &1])
+    |> update_in([:broadcast_stream_buffer], &[Map.get(measurements, :stream_buffer, 0) | &1])
+    |> update_in([:broadcast_total], &[Map.get(measurements, :total, 0) | &1])
+  end
+
+  # Handle response_processing with multiple measurements
+  defp record_metric(
+         metrics,
+         [:reactive_proxy, :hot_path, :response_processing],
+         measurements,
+         _meta
+       ) do
+    metrics
+    |> update_in([:resp_proc_total], &[Map.get(measurements, :total, 0) | &1])
+    |> update_in([:resp_proc_body_capture], &[Map.get(measurements, :body_capture, 0) | &1])
+    |> update_in([:resp_proc_spy_eval], &[Map.get(measurements, :spy_eval, 0) | &1])
+    |> update_in([:resp_proc_record_async], &[Map.get(measurements, :record_async, 0) | &1])
   end
 
   defp record_metric(metrics, [:reactive_proxy, :hot_path, phase], %{duration: d}, _meta) do
@@ -509,20 +574,94 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     IO.puts("  " <> String.duplicate("-", 40))
 
     timing_metrics = [
+      {"CONNECT Setup (auth+prep)", metrics.connect_setup},
       {"Authentication", metrics.authentication},
       {"Test Matching", metrics.test_matching},
+      {"Request Prep (total)", metrics.request_prep},
       {"Routing Rules", metrics.routing_rules},
       {"Cert Lookup (ETS)", metrics.cert_lookup_ets},
       {"Cert Lookup (GenServer)", metrics.cert_lookup_genserver},
       {"Client SSL Handshake", metrics.client_handshake},
       {"Pool Checkout", metrics.checkout},
       {"New Connection (upstream)", metrics.connect},
-      {"Request Execution", metrics.request}
+      {"Upstream Request", metrics.request},
+      {"Total Request Time", metrics.total_request},
+      {"Response Processing (total)", metrics.resp_proc_total},
+      {"Response Send (SSL write)", metrics.response_send},
+      {"Request Complete (full cycle)", metrics.request_complete}
     ]
 
     Enum.each(timing_metrics, fn {name, samples} ->
       report_timing_metric(name, samples)
     end)
+
+    # Report broadcast_request breakdown if we have samples
+    if length(metrics.broadcast_total) > 0 do
+      IO.puts("\n  BROADCAST REQUEST BREAKDOWN (microseconds)")
+      IO.puts("  " <> String.duplicate("-", 40))
+
+      broadcast_metrics = [
+        {"  URL Parse", metrics.broadcast_url_parse},
+        {"  Header Redaction", metrics.broadcast_header_redact},
+        {"  Query Redaction", metrics.broadcast_query_redact},
+        {"  StreamBuffer.add_message", metrics.broadcast_stream_buffer},
+        {"  Total", metrics.broadcast_total}
+      ]
+
+      Enum.each(broadcast_metrics, fn {name, samples} ->
+        report_timing_metric(name, samples)
+      end)
+    end
+
+    # Report response processing breakdown if we have samples
+    if length(metrics.resp_proc_total) > 0 do
+      IO.puts("\n  RESPONSE PROCESSING BREAKDOWN (microseconds)")
+      IO.puts("  " <> String.duplicate("-", 40))
+
+      resp_proc_metrics = [
+        {"  Body Capture Resolution", metrics.resp_proc_body_capture},
+        {"  Spy Assertion Evaluation", metrics.resp_proc_spy_eval},
+        {"  Record Async (Task.start)", metrics.resp_proc_record_async},
+        {"  Total", metrics.resp_proc_total}
+      ]
+
+      Enum.each(resp_proc_metrics, fn {name, samples} ->
+        report_timing_metric(name, samples)
+      end)
+    end
+
+    # Report connection lifecycle counters
+    if metrics.idle_timeout_count > 0 or metrics.connection_closed_count > 0 do
+      IO.puts("  Connection Idle Timeouts: #{metrics.idle_timeout_count}")
+      IO.puts("  Connections Closed (remote/error): #{metrics.connection_closed_count}")
+    end
+
+    # Calculate and report proxy overhead
+    report_proxy_overhead(metrics.total_request, metrics.request)
+  end
+
+  defp report_proxy_overhead(total_samples, upstream_samples)
+       when length(total_samples) > 0 and length(upstream_samples) > 0 do
+    avg_total = Enum.sum(total_samples) / length(total_samples)
+    avg_upstream = Enum.sum(upstream_samples) / length(upstream_samples)
+    avg_overhead = avg_total - avg_upstream
+
+    # Calculate percentiles for overhead estimation
+    sorted_total = Enum.sort(total_samples)
+    sorted_upstream = Enum.sort(upstream_samples)
+    total_p95 = Enum.at(sorted_total, round(length(sorted_total) * 0.95) - 1) || 0
+    upstream_p95 = Enum.at(sorted_upstream, round(length(sorted_upstream) * 0.95) - 1) || 0
+    overhead_p95 = total_p95 - upstream_p95
+
+    IO.puts("\n  PROXY OVERHEAD (Total - Upstream)")
+    IO.puts("  " <> String.duplicate("-", 40))
+    IO.puts("  Average overhead: #{format_us(avg_overhead)}")
+    IO.puts("  P95 overhead:     #{format_us(overhead_p95)}")
+    IO.puts("  (Overhead = Total Request Time - Upstream Request Time)")
+  end
+
+  defp report_proxy_overhead(_, _) do
+    IO.puts("\n  PROXY OVERHEAD: Insufficient data (need both total and upstream samples)")
   end
 
   defp report_timing_metric(name, samples) when length(samples) > 0 do
