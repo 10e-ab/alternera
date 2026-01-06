@@ -103,6 +103,8 @@ defmodule ReactiveProxy.RoutingRules.RulesCompiler do
 
       def rules_metadata, do: @rules_metadata
 
+      #{generate_host_check_function(sorted_rules)}
+
       #{generate_pattern_match_functions(rules_by_host)}
 
       #{generate_evaluate_function()}
@@ -470,4 +472,146 @@ defmodule ReactiveProxy.RoutingRules.RulesCompiler do
     end
     """
   end
+
+  # Generates the has_rules_for_host?/1 function that checks if ANY rule's
+  # host_pattern matches a given host. This is used for the fast path to
+  # skip rule evaluation entirely for hosts that don't match any pattern.
+  defp generate_host_check_function(rules) do
+    # Extract unique host patterns from enabled rules
+    host_patterns =
+      rules
+      |> Enum.map(& &1["host_pattern"])
+      |> Enum.reject(&is_nil/1)
+      |> Enum.uniq()
+
+    # Check if we have a catch-all pattern
+    has_catch_all = Enum.any?(host_patterns, &catch_all_pattern?/1)
+
+    if has_catch_all do
+      # If there's a catch-all pattern, all hosts have rules
+      """
+      @doc \"\"\"
+      Checks if any rule's host_pattern could match the given host.
+      Returns true if there are potentially matching rules, false otherwise.
+      \"\"\"
+      def has_rules_for_host?(_host), do: true
+      """
+    else
+      # Generate pattern-specific checks
+      generate_host_pattern_checks(host_patterns)
+    end
+  end
+
+  # Check if a pattern matches all hosts
+  defp catch_all_pattern?("*"), do: true
+  defp catch_all_pattern?(".*"), do: true
+  defp catch_all_pattern?("^.*$"), do: true
+  defp catch_all_pattern?(_), do: false
+
+  # Generate the has_rules_for_host? function with pattern checks
+  defp generate_host_pattern_checks(host_patterns) do
+    # Separate patterns into exact matches and wildcards/regex
+    {exact_patterns, wildcard_patterns} =
+      Enum.split_with(host_patterns, &exact_pattern?/1)
+
+    # Build the function clauses
+    exact_clauses =
+      Enum.map(exact_patterns, fn pattern ->
+        # Remove port from pattern for host-only matching
+        host_only = extract_host_from_pattern(pattern)
+        "  def has_rules_for_host?(#{inspect(host_only)}), do: true"
+      end)
+
+    # For wildcard/regex patterns, we need runtime regex matching
+    wildcard_check =
+      if Enum.empty?(wildcard_patterns) do
+        ""
+      else
+        regex_patterns =
+          wildcard_patterns
+          |> Enum.map(&pattern_to_regex/1)
+          |> Enum.reject(&is_nil/1)
+
+        if Enum.empty?(regex_patterns) do
+          ""
+        else
+          # Store compiled regexes as a module attribute
+          """
+            @host_pattern_regexes #{inspect(regex_patterns)}
+
+            def has_rules_for_host?(host) when is_binary(host) do
+              Enum.any?(@host_pattern_regexes, fn pattern ->
+                case Regex.compile(pattern, "i") do
+                  {:ok, regex} -> Regex.match?(regex, host)
+                  _ -> false
+                end
+              end)
+            end
+          """
+        end
+      end
+
+    # Combine all clauses
+    doc = """
+    @doc \"\"\"
+    Checks if any rule's host_pattern could match the given host.
+    Returns true if there are potentially matching rules, false otherwise.
+    \"\"\"
+    """
+
+    clauses = Enum.join(exact_clauses, "\n")
+
+    catch_all =
+      if wildcard_check == "" do
+        "  def has_rules_for_host?(_), do: false"
+      else
+        ""
+      end
+
+    doc <> clauses <> "\n" <> wildcard_check <> "\n" <> catch_all
+  end
+
+  # Check if a pattern is an exact match (no wildcards or regex)
+  defp exact_pattern?(pattern) when is_binary(pattern) do
+    not (String.contains?(pattern, "*") or String.starts_with?(pattern, "^"))
+  end
+
+  defp exact_pattern?(_), do: false
+
+  # Extract host from pattern (remove port if present)
+  defp extract_host_from_pattern(pattern) when is_binary(pattern) do
+    case String.split(pattern, ":") do
+      [host] -> host
+      [host, _port] -> host
+      _ -> pattern
+    end
+  end
+
+  defp extract_host_from_pattern(pattern), do: pattern
+
+  # Convert a wildcard pattern to a regex pattern string
+  defp pattern_to_regex(pattern) when is_binary(pattern) do
+    cond do
+      # Already a regex pattern
+      String.starts_with?(pattern, "^") ->
+        pattern
+
+      # Contains wildcards - convert to regex
+      String.contains?(pattern, "*") ->
+        # Escape regex special chars except *
+        escaped =
+          pattern
+          |> String.replace(~r/([.+?^${}()|[\]\\])/, "\\\\\\1")
+          # Convert * to regex .*
+          |> String.replace("*", ".*")
+
+        "^#{escaped}$"
+
+      # Exact match - shouldn't reach here but handle anyway
+      true ->
+        nil
+    end
+  end
+
+  defp pattern_to_regex(_), do: nil
 end

@@ -41,6 +41,27 @@ defmodule ReactiveProxy.Proxy.RoutingRuleMatcher do
   end
 
   @doc """
+  Checks if a host pattern matches a given host string.
+  Used for determining if any rule could potentially match a host.
+  Does NOT check other conditions (path, headers, etc.).
+  """
+  def host_pattern_matches?(pattern, host) when is_binary(pattern) and is_binary(host) do
+    # Handle patterns with ports - extract just the host part
+    {pattern_host, _pattern_port} = split_host_port(pattern)
+
+    # For patterns with ports, we only match the host part here
+    # (port matching would need to be done separately with request port)
+    pattern_to_check = pattern_host || pattern
+
+    case compile_pattern(pattern_to_check) do
+      %Regex{} = regex -> Regex.match?(regex, host)
+      nil -> false
+    end
+  end
+
+  def host_pattern_matches?(_, _), do: false
+
+  @doc """
   Checks if the host pattern matches the request host.
   Handles patterns with explicit ports (e.g., "example.com:443").
   """

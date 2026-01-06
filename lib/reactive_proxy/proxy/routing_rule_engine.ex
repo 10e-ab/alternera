@@ -40,31 +40,32 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
   Applies routing rules to a request for a given tenant.
   Returns {:ok, transformed_request} or {:ok, original_request} if no rules apply.
 
-  Fast path: checks host no-match cache directly (ETS) before going through GenServer.
-  This avoids serialization for the common case where hosts don't match any rules.
+  Fast path: checks if any rule's host_pattern matches this host before evaluating.
+  This avoids rule evaluation for hosts that don't match any rule's host_pattern.
   """
   def apply_rules(request, tenant_id) do
     host = request[:host]
     start_time = System.monotonic_time(:microsecond)
 
-    # Fast path: check host no-match cache BEFORE GenServer (concurrent ETS read)
-    case RuleEvaluator.check_host_no_match_cache(tenant_id, host) do
-      :no_match ->
-        # Fast path: host is cached as "no rules match" - skip GenServer entirely
+    # Fast path: check if ANY rule has a host_pattern that matches this host
+    # This is checked BEFORE GenServer call (concurrent ETS read)
+    case RuleEvaluator.has_rules_for_host?(tenant_id, host) do
+      :no_rules ->
+        # Fast path: no rule's host_pattern matches - skip evaluation entirely
         evaluation_time = System.monotonic_time(:microsecond) - start_time
 
         tracked_request =
           Map.merge(request, %{
             compiled_rules_version: nil,
             rule_evaluation_time_us: evaluation_time,
-            rule_evaluation_mode: :host_cached,
+            rule_evaluation_mode: :no_host_rules,
             record_execution: true
           })
 
         {:ok, tracked_request, []}
 
-      :not_cached ->
-        # Need to evaluate rules - use GenServer
+      _has_rules_or_not_cached ->
+        # There are rules for this host (or we need to check) - use GenServer
         GenServer.call(__MODULE__, {:apply_rules, request, tenant_id})
     end
   catch
@@ -245,8 +246,8 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
 
     :ets.select_delete(:routing_rules_cache, match_spec)
 
-    # Invalidate host no-match cache for this tenant
-    RuleEvaluator.invalidate_host_no_match_cache(tenant_id)
+    # Invalidate host rules cache for this tenant
+    RuleEvaluator.invalidate_host_rules_cache(tenant_id)
 
     # Remove cache timestamp to force refresh
     new_state = %{state | cache_timestamps: Map.delete(state.cache_timestamps, tenant_id)}
@@ -269,8 +270,8 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
     :ets.delete(:routing_rules_cache, {tenant_id, :rules})
     :ets.match_delete(:routing_rules_cache, {{:pattern, tenant_id, :_}, :_})
 
-    # Invalidate host no-match cache for this tenant
-    RuleEvaluator.invalidate_host_no_match_cache(tenant_id)
+    # Invalidate host rules cache for this tenant
+    RuleEvaluator.invalidate_host_rules_cache(tenant_id)
 
     new_state = %{state | cache_timestamps: Map.delete(state.cache_timestamps, tenant_id)}
 
@@ -327,7 +328,7 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
   # Private Functions
 
   # Actual rule evaluation when host is not in no-match cache
-  defp do_apply_rules(request, tenant_id, host, start_time, state) do
+  defp do_apply_rules(request, tenant_id, _host, start_time, state) do
     # Emit telemetry start event
     metadata = %{
       tenant_id: tenant_id,
@@ -359,10 +360,9 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
     # Find matching rules and apply transformations
     case process_request(request, rules, tenant_id, start_time) do
       {:ok, transformed_request, applied_rules} ->
-        # Cache the host as no-match if no rules matched
-        if applied_rules == [] and host != nil do
-          RuleEvaluator.cache_host_no_match(tenant_id, host)
-        end
+        # Note: We no longer cache "no match" per request.
+        # The has_rules_for_host? check at the entry point handles
+        # caching whether any rule's host_pattern matches this host.
 
         # Calculate total duration
         total_duration = System.monotonic_time(:microsecond) - start_time

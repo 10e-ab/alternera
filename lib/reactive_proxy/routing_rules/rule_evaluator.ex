@@ -172,55 +172,31 @@ defmodule ReactiveProxy.RoutingRules.RuleEvaluator do
   end
 
   # Evaluate using interpreted rules
+  # Note: The fast path for "no rules for host" is now handled at a higher level
+  # (in RoutingRuleEngine.apply_rules/2) using has_rules_for_host?/2.
+  # By the time we get here, we know there ARE rules that could match this host.
   defp evaluate_interpreted(request, tenant_id, rules, start_time) do
     # For interpreted mode, we always record metrics (no compiled options to check)
     # Get rules if not provided
     rules = rules || get_tenant_rules(tenant_id)
 
-    # Extract host for no-match cache check
-    host = get_request_host(request)
+    # Evaluate rules (we know there are rules for this host)
+    {transformed_request, applied_rules} = apply_rules_with_cascade(request, rules)
 
-    # Check if this host is cached as "no rules match"
-    case check_host_no_match_cache(tenant_id, host) do
-      :no_match ->
-        # Fast path: we know no rules match this host
-        evaluation_time = System.monotonic_time(:microsecond) - start_time
-        log_evaluation(:interpreted_cached, tenant_id, start_time, 0)
+    evaluation_time = System.monotonic_time(:microsecond) - start_time
+    log_evaluation(:interpreted, tenant_id, start_time, length(applied_rules))
 
-        tracked_request =
-          Map.merge(request, %{
-            compiled_rules_version: nil,
-            rule_evaluation_time_us: evaluation_time,
-            rule_evaluation_mode: :interpreted_cached,
-            record_execution: true
-          })
+    # Add tracking data to transformed request
+    tracked_request =
+      Map.merge(transformed_request, %{
+        compiled_rules_version: nil,
+        rule_evaluation_time_us: evaluation_time,
+        rule_evaluation_mode: :interpreted,
+        # Always record for interpreted mode
+        record_execution: true
+      })
 
-        {:ok, tracked_request, []}
-
-      :not_cached ->
-        # Need to evaluate rules
-        {transformed_request, applied_rules} = apply_rules_with_cascade(request, rules)
-
-        evaluation_time = System.monotonic_time(:microsecond) - start_time
-        log_evaluation(:interpreted, tenant_id, start_time, length(applied_rules))
-
-        # Cache the result if no rules matched
-        if applied_rules == [] and host != nil do
-          cache_host_no_match(tenant_id, host)
-        end
-
-        # Add tracking data to transformed request
-        tracked_request =
-          Map.merge(transformed_request, %{
-            compiled_rules_version: nil,
-            rule_evaluation_time_us: evaluation_time,
-            rule_evaluation_mode: :interpreted,
-            # Always record for interpreted mode
-            record_execution: true
-          })
-
-        {:ok, tracked_request, applied_rules}
-    end
+    {:ok, tracked_request, applied_rules}
   end
 
   # Apply rules with cascade support (continue parameter)
@@ -312,58 +288,101 @@ defmodule ReactiveProxy.RoutingRules.RuleEvaluator do
     end
   end
 
-  # Host no-match cache functions
-
-  # Extract host from request
-  defp get_request_host(request) do
-    request[:host] || ReactiveProxy.Proxy.HttpUtils.get_host_from_request(request)
-  end
+  # Host pattern cache functions
+  #
+  # These functions determine if ANY enabled rule has a host_pattern that matches
+  # a given host. This is semantically different from the old approach which cached
+  # "this request didn't match" - now we cache "does any rule's host_pattern match?".
+  #
+  # This allows us to skip rule evaluation entirely for hosts that don't match
+  # any rule's host_pattern, regardless of other conditions (headers, path, etc.).
 
   @doc """
-  Check if host is cached as "no rules match".
-  Returns :no_match if cached, :not_cached otherwise.
-  Cache is invalidated via PubSub when rules change, no TTL needed.
-  """
-  def check_host_no_match_cache(tenant_id, host) when is_binary(host) do
-    cache_key = {tenant_id, :no_match_host, host}
+  Checks if any enabled rule has a host_pattern that matches the given host.
 
+  Returns:
+  - :has_rules - at least one rule's host_pattern matches this host
+  - :no_rules - no rule's host_pattern matches (safe to skip evaluation)
+  - :not_cached - need to compute (will cache result)
+
+  This function caches results and is invalidated when rules change.
+  For compiled mode, it delegates to the compiled module's has_rules_for_host?/1.
+  For interpreted mode, it checks against cached rules' host patterns.
+  """
+  def has_rules_for_host?(tenant_id, host) when is_binary(host) do
+    cache_key = {tenant_id, :host_has_rules, host}
+
+    # Check cache first
     case :ets.lookup(:routing_rules_cache, cache_key) do
       [{^cache_key, true}] ->
-        :no_match
+        :has_rules
 
-      _ ->
-        :not_cached
+      [{^cache_key, false}] ->
+        :no_rules
+
+      [] ->
+        # Not cached - compute and cache
+        compute_and_cache_host_rules(tenant_id, host, cache_key)
     end
   end
 
-  def check_host_no_match_cache(_tenant_id, _host), do: :not_cached
+  def has_rules_for_host?(_tenant_id, _host), do: :not_cached
 
-  @doc """
-  Cache host as "no rules match".
-  Invalidated via PubSub when rules change for this tenant.
-  """
-  def cache_host_no_match(tenant_id, host) when is_binary(host) do
-    cache_key = {tenant_id, :no_match_host, host}
-    :ets.insert(:routing_rules_cache, {cache_key, true})
+  # Compute whether any rule matches the host and cache the result
+  defp compute_and_cache_host_rules(tenant_id, host, cache_key) do
+    result =
+      case get_evaluation_mode(tenant_id) do
+        {:compiled, module_name, _version} ->
+          # Use compiled module's function if available
+          if function_exported?(module_name, :has_rules_for_host?, 1) do
+            module_name.has_rules_for_host?(host)
+          else
+            # Fallback to interpreted check if function not available
+            check_rules_for_host_interpreted(tenant_id, host)
+          end
 
-    Logger.debug("Cached host #{host} as no-match for tenant #{tenant_id}")
-    :ok
+        :interpreted ->
+          check_rules_for_host_interpreted(tenant_id, host)
+      end
+
+    # Cache the result
+    :ets.insert(:routing_rules_cache, {cache_key, result})
+
+    if result do
+      :has_rules
+    else
+      :no_rules
+    end
   end
 
-  def cache_host_no_match(_tenant_id, _host), do: :ok
+  # Check if any rule's host_pattern matches using interpreted rules
+  defp check_rules_for_host_interpreted(tenant_id, host) do
+    rules = get_tenant_rules(tenant_id)
+
+    Enum.any?(rules, fn rule ->
+      pattern = rule.host_pattern || rule[:host_pattern]
+      pattern && RoutingRuleMatcher.host_pattern_matches?(pattern, host)
+    end)
+  end
 
   @doc """
-  Invalidates the host no-match cache for a tenant.
+  Invalidates the host pattern cache for a tenant.
   Call this when routing rules change for the tenant.
   """
-  def invalidate_host_no_match_cache(tenant_id) do
-    # Delete all no-match entries for this tenant
+  def invalidate_host_rules_cache(tenant_id) do
+    # Delete all host_has_rules entries for this tenant
     match_spec = [
-      {{{:"$1", :no_match_host, :_}, :_}, [{:==, :"$1", tenant_id}], [true]}
+      {{{:"$1", :host_has_rules, :_}, :_}, [{:==, :"$1", tenant_id}], [true]}
     ]
 
     deleted = :ets.select_delete(:routing_rules_cache, match_spec)
-    Logger.debug("Invalidated #{deleted} host no-match cache entries for tenant #{tenant_id}")
+    Logger.debug("Invalidated #{deleted} host rules cache entries for tenant #{tenant_id}")
     :ok
+  end
+
+  # Keep the old function name as an alias for backward compatibility during transition
+  @doc false
+  def invalidate_host_no_match_cache(tenant_id) do
+    invalidate_host_rules_cache(tenant_id)
   end
 end
