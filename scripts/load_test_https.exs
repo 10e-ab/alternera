@@ -111,7 +111,7 @@ defmodule LoadTestHttps do
   # Configuration
   @proxy_port 8888
   @mock_server_base_port 9443
-  @mock_server_num_ports 10
+  @mock_server_num_ports 100
 
   def run do
     IO.puts("\n🚀 ReactiveProxy HTTPS Load Test")
@@ -144,30 +144,31 @@ defmodule LoadTestHttps do
     IO.puts("\n📊 Running HTTPS load tests...")
     IO.puts(String.duplicate("-", 60))
 
+    # {name, concurrency, total_requests, num_ports}
     scenarios = [
-      {"Light load", 10, 50},
-      {"Medium load", 25, 100},
-      {"Heavy load", 50, 200},
-      {"Very heavy load", 100, 1200},
-      # {"Ultra extreme load", 300, 1200}
+      {"Light load", 10, 50, 10},
+      {"Medium load", 25, 100, 10},
+      {"Heavy load", 50, 200, 10},
+      {"Very heavy load", 100, 1200, 50},
+      {"Ultra extreme load", 300, 1200, 100}
     ]
 
-    results = Enum.map(scenarios, fn {name, concurrency, total} ->
-      IO.puts("\n🔄 Testing: #{name} (#{concurrency} concurrent, #{total} requests)")
+    results = Enum.map(scenarios, fn {name, concurrency, total, num_ports} ->
+      IO.puts("\n🔄 Testing: #{name} (#{concurrency} concurrent, #{total} requests, #{num_ports} ports)")
 
       # Run direct HTTPS test
       IO.puts("   └─ Direct HTTPS connection...")
-      direct_results = run_scenario(concurrency, total, :direct)
+      direct_results = run_scenario(concurrency, total, num_ports, :direct)
 
       # Run proxy test if available
       proxy_results = if proxy_available do
         IO.puts("   └─ Through proxy (CONNECT tunnel)...")
-        run_scenario(concurrency, total, :proxy)
+        run_scenario(concurrency, total, num_ports, :proxy)
       else
         nil
       end
 
-      {name, concurrency, total, direct_results, proxy_results}
+      {name, concurrency, total, num_ports, direct_results, proxy_results}
     end)
 
     # Display results
@@ -209,7 +210,7 @@ defmodule LoadTestHttps do
     end
   end
 
-  defp run_scenario(concurrency, total_requests, mode) do
+  defp run_scenario(concurrency, total_requests, num_ports, mode) do
     # Reset telemetry counters before this scenario
     ConnectionReuseTracker.reset()
 
@@ -219,7 +220,7 @@ defmodule LoadTestHttps do
     tasks = for i <- 1..concurrency do
       requests_per_task = div(total_requests, concurrency)
       Task.async(fn ->
-        run_requests(requests_per_task, i, mode)
+        run_requests(requests_per_task, i, num_ports, mode)
       end)
     end
 
@@ -235,14 +236,14 @@ defmodule LoadTestHttps do
     analyze_results(results, duration, total_requests, conn_counts)
   end
 
-  defp run_requests(count, worker_id, mode) do
+  defp run_requests(count, worker_id, num_ports, mode) do
     # Create a reusable Req client for connection pooling
     client = build_client(mode)
 
     for i <- 1..count do
       # Use worker_id * count + i for globally unique request index
       request_index = worker_id * count + i
-      endpoint = pick_endpoint(request_index)
+      endpoint = pick_endpoint(request_index, num_ports)
       start_time = System.monotonic_time(:millisecond)
 
       try do
@@ -275,14 +276,14 @@ defmodule LoadTestHttps do
   end
 
   # Cycle through endpoints and ports deterministically for consistent results
-  # This distributes load across all 10 ports and 4 endpoint types (40 combinations)
-  defp pick_endpoint(request_index) do
+  # This distributes load across the specified number of ports and 4 endpoint types
+  defp pick_endpoint(request_index, num_ports) do
     endpoint_types = ["/fast", "/slow", "/json", "/large"]
     num_endpoints = length(endpoint_types)
 
     # Distribute across ports first, then endpoints
-    port_index = rem(request_index, @mock_server_num_ports)
-    endpoint_index = rem(div(request_index, @mock_server_num_ports), num_endpoints)
+    port_index = rem(request_index, num_ports)
+    endpoint_index = rem(div(request_index, num_ports), num_endpoints)
 
     port = @mock_server_base_port + port_index
     endpoint = Enum.at(endpoint_types, endpoint_index)
@@ -400,8 +401,8 @@ defmodule LoadTestHttps do
     IO.puts("📊 HTTPS PERFORMANCE COMPARISON RESULTS")
     IO.puts(String.duplicate("=", 100))
 
-    Enum.each(results, fn {name, concurrency, total, direct, proxy} ->
-      IO.puts("\n### #{name}: #{concurrency} concurrent, #{total} total requests")
+    Enum.each(results, fn {name, concurrency, total, num_ports, direct, proxy} ->
+      IO.puts("\n### #{name}: #{concurrency} concurrent, #{total} requests, #{num_ports} ports")
       IO.puts(String.duplicate("-", 80))
 
       IO.puts(format_row(["Metric", "Direct HTTPS", "Via Proxy", "Overhead"]))

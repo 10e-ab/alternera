@@ -300,7 +300,7 @@ end
 
 defmodule MockServer do
   @base_port 9443
-  @num_ports 10
+  @num_ports 100
 
   def start do
     IO.puts("🚀 Starting HTTPS mock servers on ports #{@base_port}-#{@base_port + @num_ports - 1}...")
