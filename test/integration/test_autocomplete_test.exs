@@ -12,10 +12,10 @@ defmodule ReactiveProxy.Integration.TestAutocompleteTest do
 
   @moduletag :integration
 
-  alias ReactiveProxy.Testing.Test, as: ProxyTest
-  alias ReactiveProxy.Testing.ExchangeSnapshot
-  alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.Accounts.Tenant
+  alias ReactiveProxy.Proxy.HttpExchange
+  alias ReactiveProxy.Testing.ExchangeSnapshot
+  alias ReactiveProxy.Testing.Test, as: ProxyTest
 
   setup do
     tenant =
@@ -282,43 +282,46 @@ defmodule ReactiveProxy.Integration.TestAutocompleteTest do
     # This simulates what the test editor does to get autocomplete data
     case test.source_exchange_snapshot do
       snapshot when is_map(snapshot) and map_size(snapshot) > 0 ->
-        # Use snapshot data
-        %{
-          method: snapshot["method"],
-          url: snapshot["url"],
-          request_headers: snapshot["request_headers"] || %{},
-          response_headers: snapshot["response_headers"] || %{},
-          query_params: snapshot["query_params"] || %{},
-          request_text_body: snapshot["request_text_body"],
-          response_text_body: snapshot["response_text_body"],
-          status_code: snapshot["status_code"]
-        }
+        autocomplete_data_from_snapshot(snapshot)
 
       _ ->
-        # Fallback to live fetch (or empty if exchange deleted)
-        case test.created_from_request_id do
-          nil ->
-            empty_autocomplete_data()
-
-          exchange_id ->
-            case Ash.get(HttpExchange, exchange_id, actor: nil, tenant: tenant.id) do
-              {:ok, exchange} ->
-                %{
-                  method: exchange.method,
-                  url: exchange.url,
-                  request_headers: exchange.request_headers || %{},
-                  response_headers: exchange.response_headers || %{},
-                  query_params: exchange.query_params || %{},
-                  request_text_body: exchange.request_text_body,
-                  response_text_body: exchange.response_text_body,
-                  status_code: exchange.status_code
-                }
-
-              {:error, _} ->
-                empty_autocomplete_data()
-            end
-        end
+        autocomplete_data_from_exchange(test.created_from_request_id, tenant)
     end
+  end
+
+  defp autocomplete_data_from_snapshot(snapshot) do
+    %{
+      method: snapshot["method"],
+      url: snapshot["url"],
+      request_headers: snapshot["request_headers"] || %{},
+      response_headers: snapshot["response_headers"] || %{},
+      query_params: snapshot["query_params"] || %{},
+      request_text_body: snapshot["request_text_body"],
+      response_text_body: snapshot["response_text_body"],
+      status_code: snapshot["status_code"]
+    }
+  end
+
+  defp autocomplete_data_from_exchange(nil, _tenant), do: empty_autocomplete_data()
+
+  defp autocomplete_data_from_exchange(exchange_id, tenant) do
+    case Ash.get(HttpExchange, exchange_id, actor: nil, tenant: tenant.id) do
+      {:ok, exchange} -> autocomplete_data_from_record(exchange)
+      {:error, _} -> empty_autocomplete_data()
+    end
+  end
+
+  defp autocomplete_data_from_record(exchange) do
+    %{
+      method: exchange.method,
+      url: exchange.url,
+      request_headers: exchange.request_headers || %{},
+      response_headers: exchange.response_headers || %{},
+      query_params: exchange.query_params || %{},
+      request_text_body: exchange.request_text_body,
+      response_text_body: exchange.response_text_body,
+      status_code: exchange.status_code
+    }
   end
 
   defp empty_autocomplete_data do

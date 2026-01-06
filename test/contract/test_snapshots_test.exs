@@ -12,10 +12,10 @@ defmodule ReactiveProxy.Contract.TestSnapshotsTest do
 
   use ReactiveProxy.DataCase, async: true
 
+  alias ReactiveProxy.Accounts.Tenant
+  alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.Testing.ExchangeSnapshot
   alias ReactiveProxy.Testing.Test, as: ProxyTest
-  alias ReactiveProxy.Proxy.HttpExchange
-  alias ReactiveProxy.Accounts.Tenant
 
   # 64KB
   @max_body_size 64 * 1024

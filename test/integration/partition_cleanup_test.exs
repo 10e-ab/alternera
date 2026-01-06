@@ -13,11 +13,11 @@ defmodule ReactiveProxy.Integration.PartitionCleanupTest do
 
   @moduletag :integration
 
+  alias ReactiveProxy.Accounts.Tenant
+  alias ReactiveProxy.Partition.FileCleanup
   alias ReactiveProxy.Partition.Manager
   alias ReactiveProxy.Partition.Naming
-  alias ReactiveProxy.Partition.FileCleanup
   alias ReactiveProxy.Workers.PartitionCleanupWorker
-  alias ReactiveProxy.Accounts.Tenant
 
   @storage_dir Application.compile_env(
                  :reactive_proxy,

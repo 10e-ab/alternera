@@ -135,7 +135,7 @@ defmodule ReactiveProxyWeb.SafeParams do
   def to_time_range(value, opts \\ []) do
     default = Keyword.get(opts, :default, 60)
     # 1 week default max
-    max = Keyword.get(opts, :max, 10080)
+    max = Keyword.get(opts, :max, 10_080)
 
     to_integer_bounded(value, min: 1, max: max, default: default)
   end

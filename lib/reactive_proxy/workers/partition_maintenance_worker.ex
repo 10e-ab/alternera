@@ -26,8 +26,8 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorker do
 
   require Logger
 
-  alias ReactiveProxy.Partition.Manager
   alias ReactiveProxy.Accounts.Tenant
+  alias ReactiveProxy.Partition.Manager
   alias ReactiveProxy.Repo
 
   import Ecto.Query

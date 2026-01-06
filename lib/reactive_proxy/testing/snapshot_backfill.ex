@@ -19,10 +19,10 @@ defmodule ReactiveProxy.Testing.SnapshotBackfill do
 
   require Logger
 
-  alias ReactiveProxy.Testing.Test, as: ProxyTest
-  alias ReactiveProxy.Testing.ExchangeSnapshot
   alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.Repo
+  alias ReactiveProxy.Testing.ExchangeSnapshot
+  alias ReactiveProxy.Testing.Test, as: ProxyTest
 
   import Ecto.Query
 

@@ -24,11 +24,11 @@ defmodule ReactiveProxy.Workers.PartitionCleanupWorker do
 
   require Logger
 
-  alias ReactiveProxy.Partition.Manager
-  alias ReactiveProxy.Partition.FileCleanup
   alias ReactiveProxy.Accounts.Tenant
-  alias ReactiveProxy.Settings.Defaults
+  alias ReactiveProxy.Partition.FileCleanup
+  alias ReactiveProxy.Partition.Manager
   alias ReactiveProxy.Repo
+  alias ReactiveProxy.Settings.Defaults
 
   @impl Oban.Worker
   def perform(%Oban.Job{args: %{"tenant_id" => tenant_id} = args}) do

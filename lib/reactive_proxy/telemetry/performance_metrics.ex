@@ -376,100 +376,94 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   end
 
   defp get_repo_stats(repo) do
-    try do
-      # Get pool pid from repo's supervisor children
-      [{_, pool_pid, _, _}] = Supervisor.which_children(repo)
+    # Get pool pid from repo's supervisor children
+    [{_, pool_pid, _, _}] = Supervisor.which_children(repo)
 
-      # Get connection metrics from DBConnection
-      metrics = DBConnection.get_connection_metrics(pool_pid)
+    # Get connection metrics from DBConnection
+    metrics = DBConnection.get_connection_metrics(pool_pid)
 
-      # Aggregate the metrics
-      Enum.reduce(metrics, %{ready: 0, queue: 0}, fn m, acc ->
-        %{
-          ready: acc.ready + Map.get(m, :ready_conn_count, 0),
-          queue: acc.queue + Map.get(m, :checkout_queue_length, 0)
-        }
-      end)
-    rescue
-      e ->
-        Logger.debug("Failed to get repo stats: #{inspect(e)}")
-        %{ready: :error, queue: :error}
-    end
+    # Aggregate the metrics
+    Enum.reduce(metrics, %{ready: 0, queue: 0}, fn m, acc ->
+      %{
+        ready: acc.ready + Map.get(m, :ready_conn_count, 0),
+        queue: acc.queue + Map.get(m, :checkout_queue_length, 0)
+      }
+    end)
+  rescue
+    e ->
+      Logger.debug("Failed to get repo stats: #{inspect(e)}")
+      %{ready: :error, queue: :error}
   end
 
   defp get_inbound_pool_stats do
-    try do
-      workers = ReactiveProxy.Proxy.AcceptWorkerSupervisor.worker_info()
+    workers = ReactiveProxy.Proxy.AcceptWorkerSupervisor.worker_info()
 
-      total_queue =
-        workers
-        |> Enum.filter(&(&1.status == :running))
-        |> Enum.map(& &1.message_queue_len)
-        |> Enum.sum()
+    total_queue =
+      workers
+      |> Enum.filter(&(&1.status == :running))
+      |> Enum.map(& &1.message_queue_len)
+      |> Enum.sum()
 
-      active_connections =
-        case :ets.info(:proxy_connections, :size) do
-          :undefined -> 0
-          count -> count
-        end
+    active_connections =
+      case :ets.info(:proxy_connections, :size) do
+        :undefined -> 0
+        count -> count
+      end
 
-      %{
-        worker_count: length(workers),
-        active_workers: Enum.count(workers, &(&1.status == :running)),
-        total_message_queue: total_queue,
-        active_connections: active_connections
-      }
-    rescue
-      e ->
-        Logger.debug("Failed to get inbound stats: #{inspect(e)}")
-        %{worker_count: :error}
-    end
+    %{
+      worker_count: length(workers),
+      active_workers: Enum.count(workers, &(&1.status == :running)),
+      total_message_queue: total_queue,
+      active_connections: active_connections
+    }
+  rescue
+    e ->
+      Logger.debug("Failed to get inbound stats: #{inspect(e)}")
+      %{worker_count: :error}
   end
 
   defp get_outbound_pool_stats do
-    try do
-      pool_stats = ReactiveProxy.Proxy.MintPoolHttpClient.get_stats()
+    pool_stats = ReactiveProxy.Proxy.MintPoolHttpClient.get_stats()
 
-      # Get NimblePool stats for each pool if possible
-      pools_with_stats =
-        Enum.map(pool_stats.pools, fn pool ->
-          pool_name = pool.pool_name
+    # Get NimblePool stats for each pool if possible
+    pools_with_stats =
+      Enum.map(pool_stats.pools, fn pool ->
+        pool_name = pool.pool_name
 
-          # Try to get NimblePool process info
-          case Process.whereis(pool_name) do
-            nil ->
-              Map.put(pool, :status, :dead)
+        # Try to get NimblePool process info
+        case Process.whereis(pool_name) do
+          nil ->
+            Map.put(pool, :status, :dead)
 
-            pid ->
-              case Process.info(pid, [:message_queue_len, :memory]) do
-                nil ->
-                  Map.put(pool, :status, :dead)
+          pid ->
+            case Process.info(pid, [:message_queue_len, :memory]) do
+              nil ->
+                Map.put(pool, :status, :dead)
 
-                info ->
-                  pool
-                  |> Map.put(:status, :alive)
-                  |> Map.put(:message_queue_len, Keyword.get(info, :message_queue_len, 0))
-                  |> Map.put(:memory, Keyword.get(info, :memory, 0))
-              end
-          end
-        end)
+              info ->
+                pool
+                |> Map.put(:status, :alive)
+                |> Map.put(:message_queue_len, Keyword.get(info, :message_queue_len, 0))
+                |> Map.put(:memory, Keyword.get(info, :memory, 0))
+            end
+        end
+      end)
 
-      total_queue =
-        pools_with_stats
-        |> Enum.filter(&(&1.status == :alive))
-        |> Enum.map(&Map.get(&1, :message_queue_len, 0))
-        |> Enum.sum()
+    total_queue =
+      pools_with_stats
+      |> Enum.filter(&(&1.status == :alive))
+      |> Enum.map(&Map.get(&1, :message_queue_len, 0))
+      |> Enum.sum()
 
-      %{
-        pool_count: pool_stats.pool_count,
-        total_message_queue: total_queue,
-        pools: pools_with_stats
-      }
-    rescue
-      e ->
-        Logger.debug("Failed to get outbound pool stats: #{inspect(e)}")
-        %{pool_count: :error}
-    end
+    %{
+      pool_count: pool_stats.pool_count,
+      total_message_queue: total_queue,
+      pools: pools_with_stats
+    }
+  rescue
+    e ->
+      Logger.debug("Failed to get outbound pool stats: #{inspect(e)}")
+      %{pool_count: :error}
   end
 
   # ------------------------------------------------------------------
@@ -827,26 +821,22 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   end
 
   defp get_all_cached_tenant_settings do
-    try do
-      # Query ETS for all {:settings, tenant_id} entries
-      :ets.match_object(:settings_cache_ets, {{:settings, :_}, :_})
-      |> Enum.map(fn {{:settings, tenant_id}, settings} -> {tenant_id, settings} end)
-    rescue
-      _ -> []
-    end
+    # Query ETS for all {:settings, tenant_id} entries
+    :ets.match_object(:settings_cache_ets, {{:settings, :_}, :_})
+    |> Enum.map(fn {{:settings, tenant_id}, settings} -> {tenant_id, settings} end)
+  rescue
+    _ -> []
   end
 
   defp get_active_tenant_ids do
-    try do
-      # Get unique tenant IDs from active outbound pools
-      pool_stats = ReactiveProxy.Proxy.MintPoolHttpClient.get_stats()
+    # Get unique tenant IDs from active outbound pools
+    pool_stats = ReactiveProxy.Proxy.MintPoolHttpClient.get_stats()
 
-      pool_stats.pools
-      |> Enum.map(& &1.tenant_id)
-      |> Enum.uniq()
-    rescue
-      _ -> []
-    end
+    pool_stats.pools
+    |> Enum.map(& &1.tenant_id)
+    |> Enum.uniq()
+  rescue
+    _ -> []
   end
 
   defp report_timing_metrics(metrics) do
@@ -1121,68 +1111,64 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   end
 
   defp get_inbound_queue do
-    try do
-      workers = ReactiveProxy.Proxy.AcceptWorkerSupervisor.worker_info()
+    workers = ReactiveProxy.Proxy.AcceptWorkerSupervisor.worker_info()
 
-      workers
-      |> Enum.filter(&(&1.status == :running))
-      |> Enum.map(& &1.message_queue_len)
-      |> Enum.sum()
-    rescue
-      _ -> 0
-    end
+    workers
+    |> Enum.filter(&(&1.status == :running))
+    |> Enum.map(& &1.message_queue_len)
+    |> Enum.sum()
+  rescue
+    _ -> 0
   end
 
   defp get_outbound_queues_by_protocol do
-    try do
-      pool_stats = ReactiveProxy.Proxy.MintPoolHttpClient.get_stats()
+    pool_stats = ReactiveProxy.Proxy.MintPoolHttpClient.get_stats()
 
-      {http1_pools, http2_pools} = Enum.split_with(pool_stats.pools, &(&1.protocol == :http1))
+    {http1_pools, http2_pools} = Enum.split_with(pool_stats.pools, &(&1.protocol == :http1))
 
-      # HTTP/1.1: just message queue (NimblePool)
-      http1_queue =
-        http1_pools
-        |> Enum.map(fn pool ->
-          case Process.whereis(pool.pool_name) do
-            nil -> 0
-            pid -> Process.info(pid, :message_queue_len) |> elem(1)
-          end
-        end)
-        |> Enum.sum()
+    # HTTP/1.1: just message queue (NimblePool)
+    http1_queue =
+      http1_pools
+      |> Enum.map(fn pool ->
+        case Process.whereis(pool.pool_name) do
+          nil -> 0
+          pid -> Process.info(pid, :message_queue_len) |> elem(1)
+        end
+      end)
+      |> Enum.sum()
 
-      # HTTP/2: message queue + active streams (gen_statem)
-      http2_details =
-        http2_pools
-        |> Enum.map(fn pool ->
-          case Process.whereis(pool.pool_name) do
-            nil ->
-              %{msg_queue: 0, active_streams: 0}
+    # HTTP/2: message queue + active streams (gen_statem)
+    http2_details =
+      http2_pools
+      |> Enum.map(fn pool ->
+        case Process.whereis(pool.pool_name) do
+          nil ->
+            %{msg_queue: 0, active_streams: 0}
 
-            pid ->
-              msg_queue = Process.info(pid, :message_queue_len) |> elem(1)
+          pid ->
+            msg_queue = Process.info(pid, :message_queue_len) |> elem(1)
 
-              active_streams =
-                try do
-                  {_state_name, state_data} = :sys.get_state(pid, 100)
-                  map_size(state_data.requests)
-                rescue
-                  _ -> 0
-                end
+            active_streams =
+              try do
+                {_state_name, state_data} = :sys.get_state(pid, 100)
+                map_size(state_data.requests)
+              rescue
+                _ -> 0
+              end
 
-              %{msg_queue: msg_queue, active_streams: active_streams}
-          end
-        end)
+            %{msg_queue: msg_queue, active_streams: active_streams}
+        end
+      end)
 
-      http2 = %{
-        msg_queue: Enum.sum(Enum.map(http2_details, & &1.msg_queue)),
-        active_streams: Enum.sum(Enum.map(http2_details, & &1.active_streams)),
-        max_streams_per_pool: Enum.max(Enum.map(http2_details, & &1.active_streams), fn -> 0 end)
-      }
+    http2 = %{
+      msg_queue: Enum.sum(Enum.map(http2_details, & &1.msg_queue)),
+      active_streams: Enum.sum(Enum.map(http2_details, & &1.active_streams)),
+      max_streams_per_pool: Enum.max(Enum.map(http2_details, & &1.active_streams), fn -> 0 end)
+    }
 
-      {http1_queue, http2}
-    rescue
-      _ -> {0, %{msg_queue: 0, active_streams: 0, max_streams_per_pool: 0}}
-    end
+    {http1_queue, http2}
+  rescue
+    _ -> {0, %{msg_queue: 0, active_streams: 0, max_streams_per_pool: 0}}
   end
 
   defp analyze_queue_samples([]), do: %{}

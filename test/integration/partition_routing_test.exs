@@ -12,10 +12,10 @@ defmodule ReactiveProxy.Integration.PartitionRoutingTest do
 
   @moduletag :integration
 
+  alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.Partition.Manager
   alias ReactiveProxy.Partition.Naming
   alias ReactiveProxy.Proxy.HttpExchange
-  alias ReactiveProxy.Accounts.Tenant
 
   setup do
     # Create test tenant

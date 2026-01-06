@@ -573,9 +573,8 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   #       result
   #
   #     {:error, :timeout} ->
-  #       Logger.warning(
-  #         "[Conn #{connection_id}] Request line timeout (#{get_inbound_timeout(:initial_request_timeout_ms, 30_000)}ms)"
-  #       )
+  #       timeout_ms = get_inbound_timeout(:initial_request_timeout_ms, 30_000)
+  #       Logger.warning("[Conn #{connection_id}] Request line timeout (#{timeout_ms}ms)")
   #
   #       {:error, :timeout}
   #
@@ -2794,45 +2793,20 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     spy_eval_duration = System.monotonic_time(:microsecond) - spy_eval_start
 
     # Add assertion result headers to the response BEFORE recording
-    response_to_record =
-      if assertion_result do
-        add_assertion_result_headers(final_response, assertion_result)
-      else
-        final_response
-      end
+    response_to_record = maybe_add_assertion_headers(final_response, assertion_result)
 
     # Measure recording preparation
     record_start = System.monotonic_time(:microsecond)
 
     # Record the exchange with headers included
-    if should_record do
-      # Add assertion evaluation results and response snapshot to prepared_request for the recorder
-      prepared_request_with_assertion =
-        if assertion_result do
-          Map.update(prepared_request, :spy_test_info, nil, fn info ->
-            if info do
-              Map.merge(info, %{
-                assertion_status: assertion_result.status,
-                assertion_results: assertion_result.assertion_results,
-                evaluation_duration: 0,
-                response_snapshot:
-                  build_response_snapshot_for_spy(response_to_record, response_time)
-              })
-            else
-              info
-            end
-          end)
-        else
-          prepared_request
-        end
-
-      HttpExchangeRecorder.record_exchange_async(
-        prepared_request_with_assertion,
-        response_to_record,
-        response_time,
-        retry_count
-      )
-    end
+    maybe_record_exchange(
+      should_record,
+      prepared_request,
+      response_to_record,
+      response_time,
+      retry_count,
+      assertion_result
+    )
 
     record_duration = System.monotonic_time(:microsecond) - record_start
 
@@ -2867,19 +2841,19 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
       # Apply assertion headers if body was retrieved separately
       final_response_to_send =
-        if response_to_send != final_response && assertion_result do
-          add_assertion_result_headers(response_to_send, assertion_result)
-        else
-          if response_to_send != final_response, do: response_to_send, else: response_to_record
-        end
+        prepare_response_for_send(
+          response_to_send,
+          final_response,
+          response_to_record,
+          assertion_result
+        )
 
       # Measure response send time
       send_start = System.monotonic_time(:microsecond)
       send_ssl_response_to_client(ssl_socket, final_response_to_send)
       send_duration = System.monotonic_time(:microsecond) - send_start
 
-      body_size =
-        if final_response_to_send.body, do: byte_size(final_response_to_send.body), else: 0
+      body_size = response_body_size(final_response_to_send.body)
 
       :telemetry.execute(
         [:reactive_proxy, :hot_path, :response_send],
@@ -2888,20 +2862,111 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       )
 
       # Emit request_complete telemetry AFTER response is sent to client
-      # Use process_start_time (set before auth) for full proxy overhead measurement
-      if process_start_time = Map.get(request_data_with_rules, :process_start_time) do
+      emit_request_complete_telemetry(request_data_with_rules, host, port, response.status)
+    end
+
+    # Continue handling more requests on this SSL connection
+    handle_ssl_requests(ssl_socket, host, port, client_ip, user_id, auth_info)
+  end
+
+  # Helper to record exchange with assertion info
+  defp maybe_record_exchange(
+         false,
+         _prepared_request,
+         _response_to_record,
+         _response_time,
+         _retry_count,
+         _assertion_result
+       ), do: :ok
+
+  defp maybe_record_exchange(
+         true,
+         prepared_request,
+         response_to_record,
+         response_time,
+         retry_count,
+         assertion_result
+       ) do
+    prepared_request_with_assertion =
+      enrich_prepared_request_with_assertion(
+        prepared_request,
+        assertion_result,
+        response_to_record,
+        response_time
+      )
+
+    HttpExchangeRecorder.record_exchange_async(
+      prepared_request_with_assertion,
+      response_to_record,
+      response_time,
+      retry_count
+    )
+  end
+
+  defp enrich_prepared_request_with_assertion(prepared_request, nil, _response, _response_time),
+    do: prepared_request
+
+  defp enrich_prepared_request_with_assertion(
+         prepared_request,
+         assertion_result,
+         response,
+         response_time
+       ) do
+    Map.update(prepared_request, :spy_test_info, nil, fn
+      nil ->
+        nil
+
+      info ->
+        Map.merge(info, %{
+          assertion_status: assertion_result.status,
+          assertion_results: assertion_result.assertion_results,
+          evaluation_duration: 0,
+          response_snapshot: build_response_snapshot_for_spy(response, response_time)
+        })
+    end)
+  end
+
+  # Helper to prepare final response for sending
+  defp prepare_response_for_send(
+         response_to_send,
+         final_response,
+         _response_to_record,
+         assertion_result
+       )
+       when response_to_send != final_response do
+    if assertion_result do
+      add_assertion_result_headers(response_to_send, assertion_result)
+    else
+      response_to_send
+    end
+  end
+
+  defp prepare_response_for_send(
+         _response_to_send,
+         _final_response,
+         response_to_record,
+         _assertion_result
+       ) do
+    response_to_record
+  end
+
+  defp response_body_size(nil), do: 0
+  defp response_body_size(body), do: byte_size(body)
+
+  defp emit_request_complete_telemetry(request_data_with_rules, host, port, status) do
+    case Map.get(request_data_with_rules, :process_start_time) do
+      nil ->
+        :ok
+
+      process_start_time ->
         complete_duration = System.monotonic_time(:microsecond) - process_start_time
 
         :telemetry.execute(
           [:reactive_proxy, :hot_path, :request_complete],
           %{duration: complete_duration},
-          %{host: host, port: port, status: response.status}
+          %{host: host, port: port, status: status}
         )
-      end
     end
-
-    # Continue handling more requests on this SSL connection
-    handle_ssl_requests(ssl_socket, host, port, client_ip, user_id, auth_info)
   end
 
   defp handle_failed_ssl_response(
