@@ -101,29 +101,7 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
     case validate_section(section) do
       {:ok, section_atom} ->
         defaults = Defaults.section(section_atom)
-        tenant = socket.assigns.tenant
-
-        form_data =
-          case section do
-            "masking" ->
-              %{
-                "mask_headers" => Enum.join(defaults.mask_headers || [], "\n"),
-                "mask_query_params" => Enum.join(defaults.mask_query_params || [], "\n"),
-                "mask_body_patterns" => Enum.join(defaults.mask_body_patterns || [], "\n"),
-                "allow_filter_on_masked_data" => to_string(tenant.allow_filter_on_masked_data)
-              }
-
-            "redaction" ->
-              %{
-                "redaction_enabled" => to_string(tenant.redaction_enabled),
-                "redact_headers" => Enum.join(defaults.redact_headers || [], "\n"),
-                "redact_query_params" => Enum.join(defaults.redact_query_params || [], "\n"),
-                "redact_body_patterns" => Enum.join(defaults.redact_body_patterns || [], "\n")
-              }
-
-            _ ->
-              %{}
-          end
+        form_data = build_default_form_data(section, defaults, socket.assigns.tenant)
 
         socket =
           socket
@@ -152,6 +130,27 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
   end
 
   defp validate_section(_), do: :error
+
+  # Build form data from defaults (for "Load Defaults" button)
+  defp build_default_form_data("masking", defaults, tenant) do
+    %{
+      "mask_headers" => Enum.join(defaults.mask_headers || [], "\n"),
+      "mask_query_params" => Enum.join(defaults.mask_query_params || [], "\n"),
+      "mask_body_patterns" => Enum.join(defaults.mask_body_patterns || [], "\n"),
+      "allow_filter_on_masked_data" => to_string(tenant.allow_filter_on_masked_data)
+    }
+  end
+
+  defp build_default_form_data("redaction", defaults, tenant) do
+    %{
+      "redaction_enabled" => to_string(tenant.redaction_enabled),
+      "redact_headers" => Enum.join(defaults.redact_headers || [], "\n"),
+      "redact_query_params" => Enum.join(defaults.redact_query_params || [], "\n"),
+      "redact_body_patterns" => Enum.join(defaults.redact_body_patterns || [], "\n")
+    }
+  end
+
+  defp build_default_form_data(_section, _defaults, _tenant), do: %{}
 
   # Private helpers
 

@@ -68,13 +68,12 @@ defmodule ReactiveProxy.Proxy.SocketMonitor do
     sample =
       Port.list()
       |> Enum.take(10)
-      |> Enum.map(fn port ->
+      |> Enum.map_join("\n", fn port ->
         info = Port.info(port)
         name = Keyword.get(info, :name, "unknown")
         connected = Keyword.get(info, :connected, nil)
         "  #{inspect(port)} - #{name} (connected: #{inspect(connected)})"
       end)
-      |> Enum.join("\n")
 
     Logger.error("[SocketMonitor] Sample ports:\n#{sample}")
   end

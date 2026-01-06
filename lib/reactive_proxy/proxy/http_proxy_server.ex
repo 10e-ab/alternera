@@ -2877,7 +2877,8 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
          _response_time,
          _retry_count,
          _assertion_result
-       ), do: :ok
+       ),
+       do: :ok
 
   defp maybe_record_exchange(
          true,

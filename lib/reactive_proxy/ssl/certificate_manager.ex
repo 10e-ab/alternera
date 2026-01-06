@@ -1077,56 +1077,11 @@ defmodule ReactiveProxy.SSL.CertificateManager do
     ca_key_path = ca_key_file()
     ca_cert_path = ca_cert_file()
 
-    # Load CA private key (handle both RSA and PKCS#8 formats)
-    ca_key_pem =
-      case File.read(ca_key_path) do
-        {:ok, content} ->
-          content
+    ca_key_pem = read_pem_file!(ca_key_path, "CA private key")
+    ca_key = decode_private_key!(ca_key_pem, "CA private key")
 
-        {:error, reason} ->
-          Logger.error("Failed to read CA private key from #{ca_key_path}: #{inspect(reason)}")
-          raise "CA private key not found: #{ca_key_path}"
-      end
-
-    # Improved error handling for PEM decoding
-    ca_key =
-      case :public_key.pem_decode(ca_key_pem) do
-        [{:RSAPrivateKey, key_der, _}] ->
-          :public_key.der_decode(:RSAPrivateKey, key_der)
-
-        [{:PrivateKeyInfo, key_der, _}] ->
-          :public_key.der_decode(:PrivateKeyInfo, key_der)
-
-        [] ->
-          raise "Empty PEM decode result for CA private key"
-
-        other ->
-          raise "Unsupported key format: #{inspect(other)}"
-      end
-
-    # Load CA certificate
-    ca_cert_pem =
-      case File.read(ca_cert_path) do
-        {:ok, content} ->
-          content
-
-        {:error, reason} ->
-          Logger.error("Failed to read CA certificate from #{ca_cert_path}: #{inspect(reason)}")
-          raise "CA certificate not found: #{ca_cert_path}"
-      end
-
-    ca_cert_der =
-      case :public_key.pem_decode(ca_cert_pem) do
-        [{:Certificate, cert_der, _}] ->
-          cert_der
-
-        [] ->
-          raise "Empty PEM decode result for CA certificate"
-
-        other ->
-          raise "Unsupported certificate format: #{inspect(other)}"
-      end
-
+    ca_cert_pem = read_pem_file!(ca_cert_path, "CA certificate")
+    ca_cert_der = decode_certificate!(ca_cert_pem, "CA certificate")
     ca_cert = :public_key.pkix_decode_cert(ca_cert_der, :otp)
 
     {ca_key, ca_cert}
@@ -1195,60 +1150,58 @@ defmodule ReactiveProxy.SSL.CertificateManager do
     cert_file = Path.join(cert_dir, "#{cert_name}.pem")
     key_file = Path.join(cert_dir, "#{cert_name}-key.pem")
 
-    # Load private key (handle both RSA and PKCS#8 formats)
-    key_pem =
-      case File.read(key_file) do
-        {:ok, content} ->
-          content
+    key_pem = read_pem_file!(key_file, "domain private key (#{cert_name})")
+    private_key = decode_private_key!(key_pem, "domain private key (#{cert_name})")
 
-        {:error, reason} ->
-          Logger.error("Failed to read domain private key from #{key_file}: #{inspect(reason)}")
-          raise "Domain private key not found: #{key_file}"
-      end
-
-    # Improved error handling for PEM decoding
-    private_key =
-      case :public_key.pem_decode(key_pem) do
-        [{:RSAPrivateKey, key_der, _}] ->
-          :public_key.der_decode(:RSAPrivateKey, key_der)
-
-        [{:PrivateKeyInfo, key_der, _}] ->
-          :public_key.der_decode(:PrivateKeyInfo, key_der)
-
-        [] ->
-          raise "Empty PEM decode result for domain private key: #{cert_name}"
-
-        other ->
-          raise "Unsupported key format for #{cert_name}: #{inspect(other)}"
-      end
-
-    # Load certificate
-    cert_pem =
-      case File.read(cert_file) do
-        {:ok, content} ->
-          content
-
-        {:error, reason} ->
-          Logger.error("Failed to read domain certificate from #{cert_file}: #{inspect(reason)}")
-          raise "Domain certificate not found: #{cert_file}"
-      end
-
-    cert_der =
-      case :public_key.pem_decode(cert_pem) do
-        [{:Certificate, certificate_der, _}] ->
-          certificate_der
-
-        [] ->
-          raise "Empty PEM decode result for domain certificate: #{cert_name}"
-
-        other ->
-          raise "Unsupported certificate format for #{cert_name}: #{inspect(other)}"
-      end
+    cert_pem = read_pem_file!(cert_file, "domain certificate (#{cert_name})")
+    cert_der = decode_certificate!(cert_pem, "domain certificate (#{cert_name})")
 
     # Return both the private key and the DER-encoded certificate
     # The DER format is what SSL expects for the cert option if passing data directly
     # But since we're using file paths, we return this for compatibility
     # Also return the file paths for the proxy server to use
     {:ok, {private_key, cert_der, cert_file, key_file}}
+  end
+
+  # Helper functions for PEM file reading and decoding
+
+  defp read_pem_file!(path, description) do
+    case File.read(path) do
+      {:ok, content} ->
+        content
+
+      {:error, reason} ->
+        Logger.error("Failed to read #{description} from #{path}: #{inspect(reason)}")
+        raise "#{description} not found: #{path}"
+    end
+  end
+
+  defp decode_private_key!(pem_content, description) do
+    case :public_key.pem_decode(pem_content) do
+      [{:RSAPrivateKey, key_der, _}] ->
+        :public_key.der_decode(:RSAPrivateKey, key_der)
+
+      [{:PrivateKeyInfo, key_der, _}] ->
+        :public_key.der_decode(:PrivateKeyInfo, key_der)
+
+      [] ->
+        raise "Empty PEM decode result for #{description}"
+
+      other ->
+        raise "Unsupported key format for #{description}: #{inspect(other)}"
+    end
+  end
+
+  defp decode_certificate!(pem_content, description) do
+    case :public_key.pem_decode(pem_content) do
+      [{:Certificate, cert_der, _}] ->
+        cert_der
+
+      [] ->
+        raise "Empty PEM decode result for #{description}"
+
+      other ->
+        raise "Unsupported certificate format for #{description}: #{inspect(other)}"
+    end
   end
 end
