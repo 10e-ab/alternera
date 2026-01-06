@@ -2636,15 +2636,11 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     if tenant_id && request_data_with_rules[:routing_rules_applied] do
       request_id = request_data_with_rules[:request_id] || generate_request_id()
 
-      case RoutingRuleEngine.apply_response_transformations(response, request_id, tenant_id) do
-        {:ok, transformed_response} ->
-          Logger.debug("Applied response transformations for SSL request #{request_id}")
-          transformed_response
+      {:ok, transformed_response} =
+        RoutingRuleEngine.apply_response_transformations(response, request_id, tenant_id)
 
-        {:error, reason} ->
-          Logger.error("Failed to apply response transformations: #{inspect(reason)}")
-          response
-      end
+      Logger.debug("Applied response transformations for SSL request #{request_id}")
+      transformed_response
     else
       response
     end
@@ -3256,15 +3252,11 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     if request_data[:routing_rules_applied] do
       request_id = request_data[:request_id] || generate_request_id()
 
-      case RoutingRuleEngine.apply_response_transformations(response, request_id, tenant_id) do
-        {:ok, transformed_response} ->
-          Logger.debug("Applied response transformations for request #{request_id}")
-          transformed_response
+      {:ok, transformed_response} =
+        RoutingRuleEngine.apply_response_transformations(response, request_id, tenant_id)
 
-        {:error, reason} ->
-          Logger.error("Failed to apply response transformations: #{inspect(reason)}")
-          response
-      end
+      Logger.debug("Applied response transformations for request #{request_id}")
+      transformed_response
     else
       response
     end
@@ -3764,15 +3756,11 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     if request_data[:routing_rules_applied] do
       request_id = request_data[:request_id] || generate_request_id()
 
-      case RoutingRuleEngine.apply_response_transformations(response, request_id, tenant_id) do
-        {:ok, transformed} ->
-          Logger.debug("Applied response transformations for passthrough request #{request_id}")
-          transformed
+      {:ok, transformed} =
+        RoutingRuleEngine.apply_response_transformations(response, request_id, tenant_id)
 
-        {:error, reason} ->
-          Logger.error("Failed to apply response transformations: #{inspect(reason)}")
-          response
-      end
+      Logger.debug("Applied response transformations for passthrough request #{request_id}")
+      transformed
     else
       response
     end

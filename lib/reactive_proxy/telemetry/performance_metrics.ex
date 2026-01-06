@@ -526,11 +526,15 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   end
 
   # Outbound connection - split by protocol
-  defp record_metric(metrics, [:reactive_proxy, :pool, :connect], %{duration: d}, %{protocol: :http2}) do
+  defp record_metric(metrics, [:reactive_proxy, :pool, :connect], %{duration: d}, %{
+         protocol: :http2
+       }) do
     update_in(metrics, [:connect_http2], &[d | &1])
   end
 
-  defp record_metric(metrics, [:reactive_proxy, :pool, :connect], %{duration: d}, %{protocol: "HTTP/2"}) do
+  defp record_metric(metrics, [:reactive_proxy, :pool, :connect], %{duration: d}, %{
+         protocol: "HTTP/2"
+       }) do
     update_in(metrics, [:connect_http2], &[d | &1])
   end
 
@@ -539,7 +543,9 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   end
 
   # Outbound request - split by protocol
-  defp record_metric(metrics, [:reactive_proxy, :pool, :request], %{duration: d}, %{protocol: :http2}) do
+  defp record_metric(metrics, [:reactive_proxy, :pool, :request], %{duration: d}, %{
+         protocol: :http2
+       }) do
     update_in(metrics, [:request_http2], &[d | &1])
   end
 
@@ -623,6 +629,8 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     record_db_metric(metrics, measurements, :traffic)
   end
 
+  defp record_metric(metrics, _event, _measurements, _meta), do: metrics
+
   defp record_db_metric(metrics, measurements, repo) do
     # Ecto reports times in native units, convert to microseconds for consistency
     queue_time = Map.get(measurements, :queue_time, 0)
@@ -638,8 +646,6 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     |> update_in([queue_key], &[queue_us | &1])
     |> update_in([query_key], &[query_us | &1])
   end
-
-  defp record_metric(metrics, _event, _measurements, _meta), do: metrics
 
   # ------------------------------------------------------------------
   # Telemetry Handlers
@@ -1342,9 +1348,6 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   defp format_value(:error), do: "err"
   defp format_value(nil), do: "-"
   defp format_value(v), do: to_string(v)
-
-  defp format_ns(ns) when is_float(ns), do: "#{Float.round(ns / 1_000_000, 3)}ms"
-  defp format_ns(ns), do: "#{Float.round(ns / 1_000_000, 3)}ms"
 
   # Format microseconds to human readable
   defp format_us(us) when is_float(us) and us >= 1000, do: "#{Float.round(us / 1000, 2)}ms"

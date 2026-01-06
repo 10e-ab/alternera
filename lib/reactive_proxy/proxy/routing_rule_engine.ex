@@ -569,24 +569,6 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
     update_in(state.stats.evictions, &(&1 + evicted_count))
   end
 
-  # Extract timestamp from request_id format "req-X-timestamp"
-  defp extract_timestamp_from_request_id(request_id) when is_binary(request_id) do
-    case String.split(request_id, "-") do
-      [_prefix, _unique, timestamp_str] ->
-        case Integer.parse(timestamp_str) do
-          {timestamp, ""} -> timestamp
-          # Use 0 for unparseable (will be evicted first)
-          _ -> 0
-        end
-
-      # Use 0 for non-standard format (will be evicted first)
-      _ ->
-        0
-    end
-  end
-
-  defp extract_timestamp_from_request_id(_), do: 0
-
   defp generate_request_id do
     HttpUtils.generate_request_id()
   end
