@@ -114,6 +114,8 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
       prepared_request: nil,
       # Timestamp when upstream request started
       request_start_time: nil,
+      # Timestamp when request processing started (for request_complete metric)
+      process_start_time: nil,
       response_headers: [],
       response_body: <<>>,
       window_size: 65_535
@@ -389,7 +391,8 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
 
   @impl GenServer
   def handle_info(
-        {:stream_recording_info, stream_id, prepared_request, request_start_time},
+        {:stream_recording_info, stream_id, prepared_request, request_start_time,
+         process_start_time},
         state
       ) do
     # Store recording info for later use in handle_stream_complete
@@ -399,6 +402,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
       stream_data
       |> Map.put(:prepared_request, prepared_request)
       |> Map.put(:request_start_time, request_start_time)
+      |> Map.put(:process_start_time, process_start_time)
 
     updated_state = %{
       state
@@ -660,6 +664,9 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
           end
 
         # Create or update stream
+        # Capture process_start_time early for request_complete metric
+        process_start_time = System.monotonic_time(:microsecond)
+
         stream = %Stream{
           id: stream_id,
           state: if(end_stream, do: :half_closed_remote, else: :open),
@@ -668,7 +675,8 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
           authority: authority,
           scheme: scheme,
           headers: regular_headers,
-          request_collector: request_collector
+          request_collector: request_collector,
+          process_start_time: process_start_time
         }
 
         new_state = %{
@@ -1052,6 +1060,9 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     data_frame = build_frame(@frame_type_data, 0x01, stream_id, "")
     socket_send(state, data_frame)
 
+    # Emit request_complete telemetry after response is fully sent
+    emit_request_complete_telemetry(stream_data, response.status)
+
     total_bytes = Map.get(stream_data, :bytes_sent, 0)
     Logger.info("[HTTP/2] Stream #{stream_id} completed successfully, #{total_bytes} bytes sent")
 
@@ -1093,6 +1104,21 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
 
   defp calculate_stream_response_time(_stream_data), do: 0
 
+  # Emit request_complete telemetry for HTTP/2 streams (measures from process_start_time)
+  defp emit_request_complete_telemetry(%{process_start_time: start_time} = stream_data, status)
+       when not is_nil(start_time) do
+    complete_duration = System.monotonic_time(:microsecond) - start_time
+    authority = Map.get(stream_data, :authority, "unknown")
+
+    :telemetry.execute(
+      [:reactive_proxy, :hot_path, :request_complete],
+      %{duration: complete_duration},
+      %{host: authority, port: 443, status: status, protocol: :http2}
+    )
+  end
+
+  defp emit_request_complete_telemetry(_stream_data, _status), do: :ok
+
   defp attach_storage_to_response(response, {:ok, storage_info}) do
     response
     |> Map.put(:body, storage_info.content)
@@ -1107,6 +1133,8 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     if headers_sent? do
       Logger.error("[HTTP/2] Stream #{stream_id} failed after headers sent: #{message}")
       send_rst_stream(state, stream_id, 0x02)
+      # Emit telemetry after RST_STREAM sent
+      emit_request_complete_telemetry(stream_data, status_code)
       state
     else
       handle_failed_stream_before_headers(state, stream_id, stream_data, status_code, message)
@@ -1116,6 +1144,8 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   defp handle_failed_stream_before_headers(state, stream_id, stream_data, status_code, message) do
     Logger.error("[HTTP/2] Stream #{stream_id} failed before headers sent: #{message}")
     updated_hpack_state = send_simple_error_response(state, stream_id, status_code, message)
+    # Emit telemetry after error response sent
+    emit_request_complete_telemetry(stream_data, status_code)
     maybe_record_failed_exchange(stream_data, status_code, message, stream_id)
     %{state | send_hpack_state: updated_hpack_state}
   end
@@ -1257,9 +1287,11 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
 
         {:recording_info, prepared_request, request_start_time} ->
           # Send recording info back to handler so it can record the exchange
+          # Include process_start_time from stream for request_complete metric
           send(
             parent_pid,
-            {:stream_recording_info, stream.id, prepared_request, request_start_time}
+            {:stream_recording_info, stream.id, prepared_request, request_start_time,
+             stream.process_start_time}
           )
       end
 
@@ -1439,6 +1471,13 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
       {:ok, response} ->
         response_time = System.monotonic_time(:millisecond) - request_start_time
 
+        # Emit upstream request telemetry (convert ms to microseconds for consistency)
+        :telemetry.execute(
+          [:reactive_proxy, :pool, :request],
+          %{duration: response_time * 1000},
+          %{host: stream.authority, status: response.status, protocol: :http2}
+        )
+
         Logger.info(
           "[HTTP/2] Stream #{stream.id} got response: #{response.status} from #{url} (#{response_time}ms)"
         )
@@ -1451,6 +1490,13 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
 
       {:error, reason} ->
         response_time = System.monotonic_time(:millisecond) - request_start_time
+
+        # Emit upstream request telemetry for errors too
+        :telemetry.execute(
+          [:reactive_proxy, :pool, :request],
+          %{duration: response_time * 1000},
+          %{host: stream.authority, status: 502, protocol: :http2, error: true}
+        )
 
         Logger.error(
           "[HTTP/2] Stream #{stream.id} upstream request failed: #{inspect(reason)} (#{response_time}ms)"

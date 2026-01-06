@@ -19,7 +19,8 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
 
   @pool_registry :mint_tenant_pool_registry
   @pool_supervisor ReactiveProxy.MintTenantPoolSupervisor
-  @default_pool_size 25
+  # Increased from 25 to reduce connection establishment overhead
+  @default_pool_size 50
   @max_pool_lock_retries 10
   @base_backoff_ms 10
 

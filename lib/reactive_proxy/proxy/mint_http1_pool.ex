@@ -40,7 +40,8 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
 
   def start_link(opts) do
     name = Keyword.fetch!(opts, :name)
-    pool_size = Keyword.get(opts, :pool_size, 10)
+    # Increased default from 10 to reduce connection establishment overhead
+    pool_size = Keyword.get(opts, :pool_size, 50)
     conn_max_idle_time = Keyword.get(opts, :conn_max_idle_time, @conn_idle_timeout_ms)
 
     NimblePool.start_link(
@@ -208,6 +209,13 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
   defp handle_failed_request(reason, conn, start_time) do
     duration = System.monotonic_time(:millisecond) - start_time
     Logger.warning("HTTP/1.1 request failed after #{duration}ms: #{inspect(reason)}")
+
+    # Emit telemetry for failed requests too
+    :telemetry.execute(
+      [:reactive_proxy, :pool, :request],
+      %{duration: duration * 1000},
+      %{host: conn.host, port: conn.port, status: 0, error: true}
+    )
 
     conn = transfer_to_pool(conn)
 
@@ -391,9 +399,21 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
   end
 
   @impl NimblePool
-  def handle_ping(_worker_state, _pool_state) do
+  def handle_ping(worker_state, _pool_state) do
     # Connection has been idle too long - close it to free the socket
     Logger.debug("HTTP/1.1 connection idle, closing")
+
+    # Emit telemetry for idle timeout
+    :telemetry.execute(
+      [:reactive_proxy, :pool, :idle_timeout],
+      %{count: 1},
+      %{
+        host: worker_state && worker_state.host,
+        port: worker_state && worker_state.port,
+        protocol: :http1
+      }
+    )
+
     {:stop, :idle_timeout}
   end
 

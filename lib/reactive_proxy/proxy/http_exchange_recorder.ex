@@ -29,15 +29,23 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
         auth_info \\ %{},
         original_body_size \\ nil
       ) do
-    # Extract query parameters from URL and get clean URL
+    # Measure URL parsing
+    url_start = System.monotonic_time(:microsecond)
     {query_params, clean_url} = extract_query_params_and_clean_url(url)
+    url_duration = System.monotonic_time(:microsecond) - url_start
 
     # Get tenant_id from auth_info for tenant-specific redaction
     tenant_id = Map.get(auth_info, :tenant_id)
 
-    # Apply redaction to headers and query params
+    # Measure header redaction
+    header_redact_start = System.monotonic_time(:microsecond)
     redacted_headers = DataRedactor.redact_headers(request_data.headers, tenant_id)
+    header_redact_duration = System.monotonic_time(:microsecond) - header_redact_start
+
+    # Measure query param redaction
+    query_redact_start = System.monotonic_time(:microsecond)
     redacted_query_params = DataRedactor.redact_query_params(query_params, tenant_id)
+    query_redact_duration = System.monotonic_time(:microsecond) - query_redact_start
 
     # Generate the record ID upfront - used for both UI and database
     record_id = Ecto.UUID.generate()
@@ -69,12 +77,30 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
     tenant_id_str = ReactiveProxy.StreamTypes.normalize_tenant_id(tenant_id)
     stream_type = ReactiveProxy.StreamTypes.http_exchanges(tenant_id_str)
 
-    Logger.info("[HttpExchangeRecorder] Adding :new_request to StreamBuffer #{stream_type}")
+    Logger.debug("[HttpExchangeRecorder] Adding :new_request to StreamBuffer #{stream_type}")
+
+    # Measure StreamBuffer.add_message
+    stream_start = System.monotonic_time(:microsecond)
 
     ReactiveProxy.StreamBuffer.add_message(
       stream_type,
       {:new_request, request_for_broadcast},
       %{tenant_id: tenant_id_str}
+    )
+
+    stream_duration = System.monotonic_time(:microsecond) - stream_start
+
+    # Emit granular telemetry for broadcast_request
+    :telemetry.execute(
+      [:reactive_proxy, :hot_path, :broadcast_request],
+      %{
+        url_parse: url_duration,
+        header_redact: header_redact_duration,
+        query_redact: query_redact_duration,
+        stream_buffer: stream_duration,
+        total: url_duration + header_redact_duration + query_redact_duration + stream_duration
+      },
+      %{tenant_id: tenant_id}
     )
 
     # Return the prepared request data for later use when recording the exchange

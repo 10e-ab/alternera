@@ -141,7 +141,8 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
               meta: %{},
               responses: [],
               callback: response_callback,
-              bytes_received: 0
+              bytes_received: 0,
+              start_time: System.monotonic_time(:microsecond)
             }
 
             new_state = %{
@@ -206,6 +207,13 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
         new_state = %{state | conn: conn}
         new_state = handle_responses_state(new_state, responses)
 
+        # Emit telemetry for connection error
+        :telemetry.execute(
+          [:reactive_proxy, :pool, :connection_closed],
+          %{count: 1},
+          %{host: state.host, port: state.port, reason: :error, error: reason, protocol: :http2}
+        )
+
         # Log error and close connection
         Logger.error("Connection error: #{inspect(reason)}")
         Mint.HTTP.close(conn)
@@ -246,7 +254,23 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
          {scheme, host, port, path, method, headers, body, tenant_id, response_callback},
          state
        ) do
-    if state.conn, do: Mint.HTTP.close(state.conn)
+    # Emit telemetry for connection closed due to host mismatch
+    if state.conn do
+      :telemetry.execute(
+        [:reactive_proxy, :pool, :connection_closed],
+        %{count: 1},
+        %{
+          host: state.host,
+          port: state.port,
+          reason: :host_mismatch,
+          new_host: host,
+          protocol: :http2
+        }
+      )
+
+      Mint.HTTP.close(state.conn)
+    end
+
     new_state = %{state | conn: nil, scheme: nil, host: nil, port: nil, protocol: nil}
 
     disconnected(
@@ -262,6 +286,14 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
          state
        ) do
     Logger.debug("HTTP/2 connection is closed, reconnecting")
+
+    # Emit telemetry for connection closed (likely idle timeout from server)
+    :telemetry.execute(
+      [:reactive_proxy, :pool, :connection_closed],
+      %{count: 1},
+      %{host: state.host, port: state.port, reason: :idle_or_remote_close, protocol: :http2}
+    )
+
     if state.conn, do: Mint.HTTP.close(state.conn)
     new_state = %{state | conn: nil}
 
@@ -308,7 +340,8 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
       meta: %{},
       responses: [],
       callback: response_callback,
-      bytes_received: 0
+      bytes_received: 0,
+      start_time: System.monotonic_time(:microsecond)
     }
 
     %{
@@ -341,7 +374,8 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
               meta: %{},
               responses: [],
               callback: response_callback,
-              bytes_received: 0
+              bytes_received: 0,
+              start_time: System.monotonic_time(:microsecond)
             }
 
             new_state = %{
@@ -367,6 +401,8 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
   # Private functions
 
   defp establish_connection(scheme, host, port, tenant_id) do
+    start_time = System.monotonic_time(:microsecond)
+
     conn_opts = [
       mode: :active,
       # Try HTTP/2 with fallback to HTTP/1.1
@@ -376,6 +412,8 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
 
     case Mint.HTTP.connect(scheme, host, port, conn_opts) do
       {:ok, conn} ->
+        duration = System.monotonic_time(:microsecond) - start_time
+
         # Detect the negotiated protocol
         protocol =
           case Mint.HTTP.protocol(conn) do
@@ -384,10 +422,26 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
             _ -> "HTTP/1.1"
           end
 
+        # Emit connect telemetry
+        :telemetry.execute(
+          [:reactive_proxy, :pool, :connect],
+          %{duration: duration},
+          %{host: host, port: port, protocol: protocol, scheme: scheme}
+        )
+
         Logger.debug("Connected with protocol: #{protocol}")
         {:ok, conn, protocol}
 
       {:error, reason} ->
+        duration = System.monotonic_time(:microsecond) - start_time
+
+        # Emit connect telemetry for failures too
+        :telemetry.execute(
+          [:reactive_proxy, :pool, :connect],
+          %{duration: duration},
+          %{host: host, port: port, protocol: nil, scheme: scheme, error: true}
+        )
+
         {:error, reason}
     end
   end
@@ -522,6 +576,18 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
               state.host
             )
           end
+
+        # Emit telemetry for upstream request timing (if start_time available)
+        if start_time = Map.get(request_state, :start_time) do
+          duration = System.monotonic_time(:microsecond) - start_time
+          status = Map.get(request_state.meta, :status, 0)
+
+          :telemetry.execute(
+            [:reactive_proxy, :pool, :request],
+            %{duration: duration},
+            %{host: state.host, port: state.port, status: status, protocol: :http2}
+          )
+        end
 
         {:reply, request_state.from, {:ok, response}}
       end)
