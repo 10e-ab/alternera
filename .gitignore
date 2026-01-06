@@ -50,3 +50,4 @@ FLY.md
 .elixir_ls/
 test/tmp/
 .vscode/
+priv/mock_server_certs/

@@ -535,7 +535,6 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   end
 
   defp record_metric(metrics, [:reactive_proxy, :pool, :connect], %{duration: d}, _meta) do
-    # Default to HTTP/1.1 for backwards compatibility
     update_in(metrics, [:connect_http1], &[d | &1])
   end
 
@@ -545,7 +544,6 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   end
 
   defp record_metric(metrics, [:reactive_proxy, :pool, :request], %{duration: d}, _meta) do
-    # Default to HTTP/1.1 for backwards compatibility
     update_in(metrics, [:request_http1], &[d | &1])
   end
 
