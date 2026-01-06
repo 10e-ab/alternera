@@ -22,6 +22,8 @@ defmodule ReactiveProxy.Testing.Variable do
   Environment variables override global variables with the same key.
   """
 
+  alias ReactiveProxy.Testing.VariableSubstitutor
+
   use Ash.Resource,
     otp_app: :reactive_proxy,
     domain: ReactiveProxy.Testing,
@@ -86,7 +88,7 @@ defmodule ReactiveProxy.Testing.Variable do
 
       # Invalidate variable cache after deletion
       change after_action(fn _changeset, record, _context ->
-               ReactiveProxy.Testing.VariableSubstitutor.invalidate_cache(record.tenant_id)
+               VariableSubstitutor.invalidate_cache(record.tenant_id)
                {:ok, record}
              end)
     end
@@ -141,7 +143,7 @@ defmodule ReactiveProxy.Testing.Variable do
 
       # Invalidate variable cache after creation
       change after_action(fn changeset, record, _context ->
-               ReactiveProxy.Testing.VariableSubstitutor.invalidate_cache(record.tenant_id)
+               VariableSubstitutor.invalidate_cache(record.tenant_id)
                {:ok, record}
              end)
     end
@@ -194,7 +196,7 @@ defmodule ReactiveProxy.Testing.Variable do
 
       # Invalidate variable cache after update
       change after_action(fn changeset, record, _context ->
-               ReactiveProxy.Testing.VariableSubstitutor.invalidate_cache(record.tenant_id)
+               VariableSubstitutor.invalidate_cache(record.tenant_id)
                {:ok, record}
              end)
     end

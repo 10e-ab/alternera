@@ -11,6 +11,9 @@ defmodule ReactiveProxy.Application do
   alias ReactiveProxy.SSL.CertificateManager
   alias ReactiveProxy.Telemetry.PassthroughMetrics
   alias ReactiveProxy.Telemetry.RoutingRulesHandler
+  alias ReactiveProxy.Testing.TestMatcher
+  alias ReactiveProxy.Testing.TestsStorage
+  alias ReactiveProxy.Testing.VariableSubstitutor
 
   @impl true
   def start(_type, _args) do
@@ -28,13 +31,13 @@ defmodule ReactiveProxy.Application do
     Authenticator.init_cache()
 
     # Initialize variable substitutor cache
-    ReactiveProxy.Testing.VariableSubstitutor.init_cache()
+    VariableSubstitutor.init_cache()
 
     # Initialize test compilation status cache
-    ReactiveProxy.Testing.TestsStorage.init_cache()
+    TestsStorage.init_cache()
 
     # Initialize test matcher no-match cache
-    ReactiveProxy.Testing.TestMatcher.init_no_match_cache()
+    TestMatcher.init_no_match_cache()
 
     # Initialize routing rules cache (ETS table)
     ReactiveProxy.RoutingRules.start_cache()

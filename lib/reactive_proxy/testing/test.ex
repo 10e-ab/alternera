@@ -8,6 +8,7 @@ defmodule ReactiveProxy.Testing.Test do
   """
 
   alias ReactiveProxy.Testing.ExchangeSnapshot
+  alias ReactiveProxy.Testing.TestMatcher
 
   use Ash.Resource,
     otp_app: :reactive_proxy,
@@ -109,7 +110,7 @@ defmodule ReactiveProxy.Testing.Test do
 
       # Invalidate test matcher cache after deletion
       change after_action(fn _changeset, record, _context ->
-               ReactiveProxy.Testing.TestMatcher.invalidate_host_no_match_cache(record.tenant_id)
+               TestMatcher.invalidate_host_no_match_cache(record.tenant_id)
                {:ok, record}
              end)
     end
@@ -120,7 +121,7 @@ defmodule ReactiveProxy.Testing.Test do
 
       # Invalidate test matcher cache after creation
       change after_action(fn _changeset, record, _context ->
-               ReactiveProxy.Testing.TestMatcher.invalidate_host_no_match_cache(record.tenant_id)
+               TestMatcher.invalidate_host_no_match_cache(record.tenant_id)
                {:ok, record}
              end)
     end
@@ -132,7 +133,7 @@ defmodule ReactiveProxy.Testing.Test do
 
       # Invalidate test matcher cache after update
       change after_action(fn _changeset, record, _context ->
-               ReactiveProxy.Testing.TestMatcher.invalidate_host_no_match_cache(record.tenant_id)
+               TestMatcher.invalidate_host_no_match_cache(record.tenant_id)
                {:ok, record}
              end)
     end
@@ -372,7 +373,7 @@ defmodule ReactiveProxy.Testing.Test do
 
       # Invalidate test matcher cache after creation
       change after_action(fn _changeset, record, _context ->
-               ReactiveProxy.Testing.TestMatcher.invalidate_host_no_match_cache(record.tenant_id)
+               TestMatcher.invalidate_host_no_match_cache(record.tenant_id)
                {:ok, record}
              end)
     end
@@ -413,7 +414,7 @@ defmodule ReactiveProxy.Testing.Test do
 
       # Invalidate test matcher cache after update
       change after_action(fn _changeset, record, _context ->
-               ReactiveProxy.Testing.TestMatcher.invalidate_host_no_match_cache(record.tenant_id)
+               TestMatcher.invalidate_host_no_match_cache(record.tenant_id)
                {:ok, record}
              end)
     end

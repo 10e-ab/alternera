@@ -24,6 +24,7 @@ defmodule ReactiveProxy.RoutingRules.Storage do
 
   require Logger
   alias ReactiveProxy.RoutingRules.{CompilationStatus, CompiledModule}
+  alias ReactiveProxy.RoutingRules.RuleEvaluator
 
   @doc """
   Stores compiled bytecode and metadata in the database.
@@ -355,7 +356,7 @@ defmodule ReactiveProxy.RoutingRules.Storage do
       end
 
     # Invalidate cached evaluation mode when compilation status changes
-    ReactiveProxy.RoutingRules.RuleEvaluator.invalidate_eval_mode_cache(tenant_id)
+    RuleEvaluator.invalidate_eval_mode_cache(tenant_id)
 
     result
   end

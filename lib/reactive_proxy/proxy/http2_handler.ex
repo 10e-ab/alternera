@@ -14,6 +14,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   alias ReactiveProxy.Proxy.HttpClientAdapter
   alias ReactiveProxy.Proxy.HttpExchangeRecorder
   alias ReactiveProxy.Proxy.HttpProxyServer
+  alias ReactiveProxy.Proxy.MintPoolHttpClient
   alias ReactiveProxy.Proxy.RoutingRuleEngine
 
   # HTTP/2 Frame Types (RFC 7540)
@@ -1619,7 +1620,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     # Use HttpClientAdapter to make the request
     # decode_body: false - keep original compressed response for client forwarding
     # We'll decompress separately for database storage and broadcasting
-    method_atom = ReactiveProxy.Proxy.MintPoolHttpClient.method_to_atom(method)
+    method_atom = MintPoolHttpClient.method_to_atom(method)
 
     case HttpClientAdapter.request(
            method_atom,

@@ -5,6 +5,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
   use GenServer
   require Logger
+  alias ReactiveProxy.Proxy.AcceptWorkerSupervisor
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.Proxy.CertificateError
   alias ReactiveProxy.Proxy.ConnectionProtocolDetector
@@ -13,6 +14,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.Proxy.HttpExchangeRecorder
   alias ReactiveProxy.Proxy.HttpUtils
+  alias ReactiveProxy.Proxy.MintPoolHttpClient
   alias ReactiveProxy.Proxy.PassthroughStatsCollector
   alias ReactiveProxy.Proxy.ProtocolDetector
   alias ReactiveProxy.Proxy.RoutingRuleEngine
@@ -128,7 +130,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
     # Start accept workers via DynamicSupervisor
     # Workers are properly supervised and will restart on crash
-    case ReactiveProxy.Proxy.AcceptWorkerSupervisor.start_workers(
+    case AcceptWorkerSupervisor.start_workers(
            state.listen_socket,
            state.max_connections,
            state.accept_workers
@@ -4464,7 +4466,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   end
 
   defp execute_upstream_request(method, url, headers, body, opts, streaming_state) do
-    method_atom = ReactiveProxy.Proxy.MintPoolHttpClient.method_to_atom(method)
+    method_atom = MintPoolHttpClient.method_to_atom(method)
 
     case HttpClientAdapter.request(method_atom, url, headers, body, opts) do
       {:ok, %Req.Response{} = response} ->

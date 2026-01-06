@@ -28,6 +28,7 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorker do
 
   alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.Partition.Manager
+  alias ReactiveProxy.Partition.Naming
   alias ReactiveProxy.Repo
 
   import Ecto.Query
@@ -157,7 +158,7 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorker do
       # Move rows from default to correct partition
       # We use INSERT ... SELECT ... ON CONFLICT DO NOTHING to handle any edge cases
       # Then delete the moved rows
-      week_start = ReactiveProxy.Partition.Naming.week_start_date(year, week)
+      week_start = Naming.week_start_date(year, week)
       week_end = Date.add(week_start, 7)
 
       # Count rows first

@@ -52,6 +52,9 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   use GenServer
   require Logger
 
+  alias ReactiveProxy.Proxy.AcceptWorkerSupervisor
+  alias ReactiveProxy.Proxy.MintPoolHttpClient
+
   @name __MODULE__
 
   # Telemetry events to track
@@ -396,7 +399,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   end
 
   defp get_inbound_pool_stats do
-    workers = ReactiveProxy.Proxy.AcceptWorkerSupervisor.worker_info()
+    workers = AcceptWorkerSupervisor.worker_info()
 
     total_queue =
       workers
@@ -423,7 +426,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   end
 
   defp get_outbound_pool_stats do
-    pool_stats = ReactiveProxy.Proxy.MintPoolHttpClient.get_stats()
+    pool_stats = MintPoolHttpClient.get_stats()
 
     # Get NimblePool stats for each pool if possible
     pools_with_stats =
@@ -730,7 +733,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   end
 
   defp report_configuration do
-    outbound = ReactiveProxy.Proxy.MintPoolHttpClient.get_outbound_config()
+    outbound = MintPoolHttpClient.get_outbound_config()
 
     inbound_workers =
       Application.get_env(:reactive_proxy, :proxy, []) |> Keyword.get(:accept_worker_count, 10)
@@ -830,7 +833,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
 
   defp get_active_tenant_ids do
     # Get unique tenant IDs from active outbound pools
-    pool_stats = ReactiveProxy.Proxy.MintPoolHttpClient.get_stats()
+    pool_stats = MintPoolHttpClient.get_stats()
 
     pool_stats.pools
     |> Enum.map(& &1.tenant_id)
@@ -1111,7 +1114,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   end
 
   defp get_inbound_queue do
-    workers = ReactiveProxy.Proxy.AcceptWorkerSupervisor.worker_info()
+    workers = AcceptWorkerSupervisor.worker_info()
 
     workers
     |> Enum.filter(&(&1.status == :running))
@@ -1122,7 +1125,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   end
 
   defp get_outbound_queues_by_protocol do
-    pool_stats = ReactiveProxy.Proxy.MintPoolHttpClient.get_stats()
+    pool_stats = MintPoolHttpClient.get_stats()
 
     {http1_pools, http2_pools} = Enum.split_with(pool_stats.pools, &(&1.protocol == :http1))
 

@@ -11,6 +11,7 @@ defmodule ReactiveProxy.Proxy.AcceptWorker do
 
   use GenServer, restart: :permanent
   require Logger
+  alias ReactiveProxy.Proxy.HttpProxyServer
 
   @doc """
   Starts an accept worker.
@@ -150,7 +151,7 @@ defmodule ReactiveProxy.Proxy.AcceptWorker do
         Logger.debug("[AcceptWorker #{worker_id}] Handler process started")
 
         try do
-          ReactiveProxy.Proxy.HttpProxyServer.handle_connection(client_socket, connection_id)
+          HttpProxyServer.handle_connection(client_socket, connection_id)
         rescue
           e ->
             Logger.error("[AcceptWorker #{worker_id}] Handler crashed: #{inspect(e)}")

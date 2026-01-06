@@ -13,6 +13,7 @@ defmodule ReactiveProxy.Contract.RetentionUITest do
   import Phoenix.LiveViewTest
   import ReactiveProxy.TestHelpers
 
+  alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.Settings.Defaults
 
   @moduletag :contract
@@ -58,9 +59,7 @@ defmodule ReactiveProxy.Contract.RetentionUITest do
     test "display shows weeks not days", %{conn: conn, tenant: tenant, user: user} do
       # Update tenant to have http_exchanges_retention_weeks set
       {:ok, tenant} =
-        ReactiveProxy.Accounts.Tenant.update(tenant, %{http_exchanges_retention_weeks: 4},
-          authorize?: false
-        )
+        Tenant.update(tenant, %{http_exchanges_retention_weeks: 4}, authorize?: false)
 
       {:ok, view, _html} =
         conn
@@ -102,7 +101,7 @@ defmodule ReactiveProxy.Contract.RetentionUITest do
 
       # Reload tenant and verify
       {:ok, updated_tenant} =
-        ReactiveProxy.Accounts.Tenant.get_by_id(tenant.id, authorize?: false)
+        Tenant.get_by_id(tenant.id, authorize?: false)
 
       assert updated_tenant.http_exchanges_retention_weeks == 6
     end
@@ -110,9 +109,7 @@ defmodule ReactiveProxy.Contract.RetentionUITest do
     test "stats show weeks for http_exchanges", %{conn: conn, tenant: tenant, user: user} do
       # Update tenant to have http_exchanges_retention_weeks set
       {:ok, _tenant} =
-        ReactiveProxy.Accounts.Tenant.update(tenant, %{http_exchanges_retention_weeks: 3},
-          authorize?: false
-        )
+        Tenant.update(tenant, %{http_exchanges_retention_weeks: 3}, authorize?: false)
 
       {:ok, view, _html} =
         conn
