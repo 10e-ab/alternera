@@ -479,9 +479,14 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   defp reset_metrics do
     %{
       # Timing samples (microseconds)
-      checkout: [],
-      connect: [],
-      request: [],
+      # HTTP/1.1 outbound
+      checkout_http1: [],
+      connect_http1: [],
+      request_http1: [],
+      # HTTP/2 outbound
+      connect_http2: [],
+      request_http2: [],
+      # Inbound
       client_handshake: [],
       cert_lookup_ets: [],
       cert_lookup_genserver: [],
@@ -515,16 +520,33 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     }
   end
 
+  # HTTP/1.1 pool checkout (only HTTP/1.1 uses NimblePool checkout)
   defp record_metric(metrics, [:reactive_proxy, :pool, :checkout], %{duration: d}, _meta) do
-    update_in(metrics, [:checkout], &[d | &1])
+    update_in(metrics, [:checkout_http1], &[d | &1])
+  end
+
+  # Outbound connection - split by protocol
+  defp record_metric(metrics, [:reactive_proxy, :pool, :connect], %{duration: d}, %{protocol: :http2}) do
+    update_in(metrics, [:connect_http2], &[d | &1])
+  end
+
+  defp record_metric(metrics, [:reactive_proxy, :pool, :connect], %{duration: d}, %{protocol: "HTTP/2"}) do
+    update_in(metrics, [:connect_http2], &[d | &1])
   end
 
   defp record_metric(metrics, [:reactive_proxy, :pool, :connect], %{duration: d}, _meta) do
-    update_in(metrics, [:connect], &[d | &1])
+    # Default to HTTP/1.1 for backwards compatibility
+    update_in(metrics, [:connect_http1], &[d | &1])
+  end
+
+  # Outbound request - split by protocol
+  defp record_metric(metrics, [:reactive_proxy, :pool, :request], %{duration: d}, %{protocol: :http2}) do
+    update_in(metrics, [:request_http2], &[d | &1])
   end
 
   defp record_metric(metrics, [:reactive_proxy, :pool, :request], %{duration: d}, _meta) do
-    update_in(metrics, [:request], &[d | &1])
+    # Default to HTTP/1.1 for backwards compatibility
+    update_in(metrics, [:request_http1], &[d | &1])
   end
 
   defp record_metric(metrics, [:reactive_proxy, :pool, :idle_timeout], %{count: c}, _meta) do
@@ -828,20 +850,22 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     IO.puts("  " <> String.duplicate("-", 40))
 
     timing_metrics = [
-      {"CONNECT Setup (auth+prep)", metrics.connect_setup},
-      {"Authentication", metrics.authentication},
-      {"Test Matching", metrics.test_matching},
-      {"Request Prep (total)", metrics.request_prep},
-      {"Routing Rules", metrics.routing_rules},
-      {"Cert Lookup (ETS)", metrics.cert_lookup_ets},
-      {"Cert Lookup (GenServer)", metrics.cert_lookup_genserver},
-      {"Client SSL Handshake", metrics.client_handshake},
-      {"Pool Checkout", metrics.checkout},
-      {"New Connection (outbound)", metrics.connect},
-      {"Outbound Request", metrics.request},
+      {"Inbound: CONNECT Setup", metrics.connect_setup},
+      {"Inbound: Authentication", metrics.authentication},
+      {"Inbound: Test Matching", metrics.test_matching},
+      {"Inbound: Request Prep", metrics.request_prep},
+      {"Inbound: Routing Rules", metrics.routing_rules},
+      {"Inbound: Cert Lookup (ETS)", metrics.cert_lookup_ets},
+      {"Inbound: Cert Lookup (GenServer)", metrics.cert_lookup_genserver},
+      {"Inbound: SSL Handshake", metrics.client_handshake},
+      {"Outbound HTTP/1.1: Pool Checkout", metrics.checkout_http1},
+      {"Outbound HTTP/1.1: New Connection (TCP+TLS)", metrics.connect_http1},
+      {"Outbound HTTP/1.1: Request/Response", metrics.request_http1},
+      {"Outbound HTTP/2: New Connection (TCP+TLS)", metrics.connect_http2},
+      {"Outbound HTTP/2: Request/Response", metrics.request_http2},
       {"Total Request Time", metrics.total_request},
-      {"Response Processing (total)", metrics.resp_proc_total},
-      {"Response Send (SSL write)", metrics.response_send},
+      {"Inbound: Response Processing", metrics.resp_proc_total},
+      {"Inbound: Response Send (SSL)", metrics.response_send},
       {"Request Complete (full cycle)", metrics.request_complete}
     ]
 
@@ -884,14 +908,15 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       end)
     end
 
-    # Report connection lifecycle counters
+    # Report outbound connection lifecycle counters
     if metrics.idle_timeout_count > 0 or metrics.connection_closed_count > 0 do
-      IO.puts("  Connection Idle Timeouts: #{metrics.idle_timeout_count}")
-      IO.puts("  Connections Closed (remote/error): #{metrics.connection_closed_count}")
+      IO.puts("  Outbound: Idle Timeouts: #{metrics.idle_timeout_count}")
+      IO.puts("  Outbound: Closed (remote/error): #{metrics.connection_closed_count}")
     end
 
-    # Calculate and report proxy overhead
-    report_proxy_overhead(metrics.total_request, metrics.request)
+    # Calculate and report proxy overhead (combine HTTP/1.1 and HTTP/2 request samples)
+    outbound_samples = metrics.request_http1 ++ metrics.request_http2
+    report_proxy_overhead(metrics.total_request, outbound_samples)
   end
 
   defp report_proxy_overhead(total_samples, outbound_samples)
@@ -907,11 +932,11 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     outbound_p95 = Enum.at(sorted_outbound, round(length(sorted_outbound) * 0.95) - 1) || 0
     overhead_p95 = total_p95 - outbound_p95
 
-    IO.puts("\n  PROXY OVERHEAD (Total - Outbound)")
+    IO.puts("\n  PROXY OVERHEAD (Total - Outbound Request/Response)")
     IO.puts("  " <> String.duplicate("-", 40))
     IO.puts("  Average overhead: #{format_us(avg_overhead)}")
     IO.puts("  P95 overhead:     #{format_us(overhead_p95)}")
-    IO.puts("  (Overhead = Total Request Time - Outbound Request Time)")
+    IO.puts("  (Overhead = Total Request Time - Outbound Request/Response)")
   end
 
   defp report_proxy_overhead(_, _) do
