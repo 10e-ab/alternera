@@ -1,5 +1,5 @@
 #!/bin/bash
-# Run HTTP load test with external Bandit mock server
+# Run HTTP load test with embedded mock server
 #
 # IMPORTANT: This script needs the Phoenix server to be running with sufficient
 # file descriptor limits. macOS defaults to only 256, which is too low.
@@ -22,36 +22,6 @@ echo "=========================================="
 echo ""
 echo "Note: Ensure Phoenix server was started with:"
 echo "  ./scripts/start_server.sh"
-echo ""
-
-# Set up cleanup function
-cleanup() {
-    echo ""
-    echo "Stopping mock server..."
-    if [ ! -z "$MOCK_PID" ]; then
-        kill $MOCK_PID 2>/dev/null || true
-    fi
-}
-
-# Set up signal trap for cleanup on exit/interrupt
-trap cleanup INT TERM EXIT
-
-# Start the mock server in background from /tmp to avoid path issues
-# Using exec so elixir replaces the subshell and inherits its PID
-echo "Starting HTTP mock server on port 9999..."
-(cd /tmp && ulimit -n 65536 2>/dev/null || true; exec elixir "$PROJECT_DIR/scripts/mock_server_http.exs") &
-MOCK_PID=$!
-
-# Wait for server to start
-sleep 2
-
-# Check if mock server is running
-if ! lsof -i :9999 > /dev/null 2>&1; then
-    echo "Failed to start mock server on port 9999"
-    exit 1
-fi
-
-echo "Mock server started (PID: $MOCK_PID)"
 echo ""
 
 # Reset and enable PerformanceMetrics on the running Phoenix server
@@ -91,12 +61,13 @@ elixir --name loadtest@127.0.0.1 --cookie reactive_proxy_secret -e '
 ' || { echo "Note: Could not connect to Phoenix server for metrics (is it running with --name reactive_proxy@127.0.0.1?)"; exit 1; }
 
 echo ""
-echo "Running HTTP load test..."
+echo "Running HTTP load test (mock servers start automatically)..."
 echo "=========================================="
 
-# Run the load test
+# Run the load test (mock servers are embedded and auto-cleanup on exit)
 cd "$PROJECT_DIR"
-USE_EXTERNAL_MOCK=true elixir scripts/load_test_http.exs
+ulimit -n 65536 2>/dev/null || true
+elixir scripts/load_test_http.exs
 
 echo ""
 echo "=========================================="

@@ -3,8 +3,76 @@
 Mix.install([
   {:req, "~> 0.5"},
   {:jason, "~> 1.4"},
-  {:telemetry, "~> 1.0"}
+  {:telemetry, "~> 1.0"},
+  {:bandit, "~> 1.0"},
+  {:plug, "~> 1.15"}
 ])
+
+# =============================================================================
+# Embedded Mock Server (starts automatically, cleans up on script exit)
+# =============================================================================
+
+defmodule MockServer.Router do
+  use Plug.Router
+
+  plug :match
+  plug Plug.Parsers, parsers: [:json], pass: ["application/json"], json_decoder: Jason
+  plug :dispatch
+
+  get "/fast" do
+    Process.sleep(20)
+    conn |> put_resp_content_type("application/json") |> send_resp(200, Jason.encode!(%{message: "Fast", protocol: "http"}))
+  end
+
+  get "/slow" do
+    Process.sleep(300)
+    conn |> put_resp_content_type("application/json") |> send_resp(200, Jason.encode!(%{message: "Slow", protocol: "http"}))
+  end
+
+  get "/json" do
+    Process.sleep(50)
+    body = %{users: Enum.map(1..10, &%{id: &1, name: "User #{&1}"}), protocol: "http"}
+    conn |> put_resp_content_type("application/json") |> send_resp(200, Jason.encode!(body))
+  end
+
+  get "/large" do
+    Process.sleep(70)
+    data = Enum.map(1..100, &%{id: &1, data: String.duplicate("x", 100)})
+    conn |> put_resp_content_type("application/json") |> send_resp(200, Jason.encode!(data))
+  end
+
+  get "/health" do
+    conn |> put_resp_content_type("application/json") |> send_resp(200, Jason.encode!(%{status: "healthy"}))
+  end
+
+  match _ do
+    conn |> put_resp_content_type("application/json") |> send_resp(404, Jason.encode!(%{error: "Not found"}))
+  end
+end
+
+defmodule MockServer do
+  @base_port 9999
+  @num_ports 100
+
+  def start do
+    results = Enum.map(0..(@num_ports - 1), fn offset ->
+      port = @base_port + offset
+      opts = [port: port, plug: MockServer.Router, scheme: :http, thousand_island_options: [num_acceptors: 100]]
+      case Bandit.start_link(opts) do
+        {:ok, pid} -> {:ok, {port, pid}}
+        {:error, reason} -> {:error, {port, reason}}
+      end
+    end)
+
+    successes = Enum.filter(results, &match?({:ok, _}, &1))
+    IO.puts("✅ Started #{length(successes)} HTTP mock servers (ports #{@base_port}-#{@base_port + @num_ports - 1})")
+    {:ok, successes}
+  end
+end
+
+# =============================================================================
+# Connection Tracking
+# =============================================================================
 
 defmodule ConnectionReuseTracker do
   @moduledoc """
@@ -116,20 +184,20 @@ defmodule LoadTestComparison do
     IO.puts("\n🚀 ReactiveProxy HTTP Load Test Comparison")
     IO.puts(String.duplicate("=", 60))
 
+    # Start embedded mock servers (auto-cleanup on exit)
+    case MockServer.start() do
+      {:ok, _} -> :ok
+      {:error, reason} ->
+        IO.puts("❌ Failed to start mock servers: #{inspect(reason)}")
+        System.halt(1)
+    end
+
+    # Brief pause to let servers fully initialize
+    Process.sleep(500)
+
     # Start connection reuse tracking
     ConnectionReuseTracker.start_link()
     ConnectionReuseTracker.attach_telemetry()
-
-    # Check if HTTP mock servers are running
-    available_ports = check_mock_servers()
-
-    if Enum.empty?(available_ports) do
-      IO.puts("❌ No HTTP mock servers found on ports #{@mock_server_base_port}-#{@mock_server_base_port + @mock_server_num_ports - 1}")
-      IO.puts("   Start them with: elixir scripts/mock_server.exs")
-      System.halt(1)
-    end
-
-    IO.puts("✅ #{length(available_ports)} HTTP mock servers running (ports: #{Enum.join(available_ports, ", ")})")
 
     # Check if proxy is available
     proxy_available = check_proxy()
@@ -174,26 +242,6 @@ defmodule LoadTestComparison do
     display_comparison(results, proxy_available)
 
     IO.puts("\n✅ HTTP Load test completed")
-  end
-
-  defp check_mock_servers do
-    # Check all configured ports and return list of available ones
-    @mock_server_base_port..(@mock_server_base_port + @mock_server_num_ports - 1)
-    |> Enum.filter(&check_single_port/1)
-  end
-
-  defp check_single_port(port) do
-    try do
-      case :gen_tcp.connect(~c"127.0.0.1", port, [:binary, active: false], 1000) do
-        {:ok, socket} ->
-          :gen_tcp.close(socket)
-          true
-        {:error, _} ->
-          false
-      end
-    rescue
-      _ -> false
-    end
   end
 
   defp check_proxy do
@@ -575,14 +623,14 @@ defmodule LoadTestComparison do
   defp format_overhead(_, _), do: "-"
 
   # Format requests/sec overhead (higher = better)
-  defp format_rps_overhead(direct, proxy) when is_number(direct) and is_number(proxy) do
+  defp format_rps_overhead(direct, proxy) when is_number(direct) and is_number(proxy) and direct > 0 do
+    percent_change = (proxy - direct) / direct * 100
+
     cond do
-      proxy > direct ->
-        ratio = Float.round(proxy / direct, 1)
-        "#{ratio}x faster"
-      proxy < direct ->
-        ratio = Float.round(direct / proxy, 1)
-        "#{ratio}x slower"
+      percent_change > 0 ->
+        "+#{Float.round(percent_change, 1)}% faster"
+      percent_change < 0 ->
+        "#{Float.round(abs(percent_change), 1)}% slower"
       true -> "same"
     end
   end

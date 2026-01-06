@@ -23,11 +23,11 @@ if [ "$FD_LIMIT" -lt 10000 ]; then
     echo "Or add to /etc/launchd.conf: limit maxfiles 65536 200000"
 fi
 
-# Start the server
+# Start the server with distributed Erlang enabled (required for PerformanceMetrics RPC)
 if [ "$1" = "iex" ]; then
     echo "Starting with iex -S mix phx.server..."
     exec iex --name reactive_proxy@127.0.0.1 --cookie reactive_proxy_secret -S mix phx.server
 else
-    echo "Starting with mix phx.server..."
-    exec mix phx.server
+    echo "Starting with elixir --name reactive_proxy@127.0.0.1..."
+    exec elixir --name reactive_proxy@127.0.0.1 --cookie reactive_proxy_secret -S mix phx.server
 fi
