@@ -15,6 +15,18 @@ This means:
 
 **If you commit without explicit permission, you are violating a critical rule.**
 
+## 🚫 NEVER REVERT WITHOUT PERMISSION 🚫
+**ABSOLUTE RULE: NEVER, EVER revert changes unless EXPLICITLY asked by the user!**
+
+This means:
+- ❌ DO NOT revert changes because you think they didn't work
+- ❌ DO NOT revert changes because tests failed
+- ❌ DO NOT revert changes because of performance issues
+- ❌ DO NOT undo work without explicit permission
+- ✅ ONLY revert when the user says: "revert", "undo", "rollback", etc.
+
+**If you revert without explicit permission, you are violating a critical rule.**
+
 ## Project guidelines
 
 - Use `mix precommit` alias when you are done with all changes and fix any pending issues
