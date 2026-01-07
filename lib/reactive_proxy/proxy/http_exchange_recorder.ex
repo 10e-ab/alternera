@@ -3,12 +3,22 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
   Handles recording of HTTP exchanges (request + response) to the new combined table.
   This module broadcasts requests immediately without database INSERT,
   then INSERTs the complete exchange when the response is received.
+
+  ## Adaptive Buffering
+
+  When enabled via config, high-load scenarios automatically switch to bulk inserts
+  to reduce database pool pressure. Set in config:
+
+      config :reactive_proxy, :exchange_buffer_enabled, true
+
+  See `ReactiveProxy.Proxy.ExchangeBuffer` for configuration options.
   """
 
   require Logger
   alias ReactiveProxy.BodyStorage
   alias ReactiveProxy.ContentTypeDetector
   alias ReactiveProxy.DataRedactor
+  alias ReactiveProxy.Proxy.ExchangeBuffer
   alias ReactiveProxy.Proxy.HttpProxyServer
   alias ReactiveProxy.Proxy.RoutingRuleEngine
   alias ReactiveProxy.Settings
@@ -201,6 +211,26 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
     end)
   end
 
+  @doc """
+  Creates a test execution from buffered test result data.
+  Called by ExchangeBuffer after bulk insert completes.
+  """
+  def create_test_execution_from_result(nil), do: nil
+
+  def create_test_execution_from_result(%{test_executed: false}), do: nil
+
+  def create_test_execution_from_result(%{
+        test_executed: true,
+        spy_test_info: spy_test_info,
+        headers: headers,
+        exchange_id: exchange_id,
+        tenant_id: tenant_id
+      }) do
+    create_test_execution_for_assertion(spy_test_info, exchange_id, tenant_id, headers)
+  end
+
+  def create_test_execution_from_result(_), do: nil
+
   # Private functions
 
   defp record_exchange(prepared_request, response, response_time_ms, retry_count) do
@@ -234,11 +264,31 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
     now = DateTime.utc_now()
     db_record = attrs_to_db_record(attrs, record_id, now)
 
+    # Build exchange map for downstream use (broadcasts, rule executions, etc.)
+    exchange = build_exchange_from_attrs(attrs, record_id, now)
+
+    # Build options for post-insert handling
+    buffer_opts = build_buffer_opts(prepared_request, attrs)
+
+    # Use adaptive buffering if enabled, otherwise direct insert
+    if exchange_buffer_enabled?() do
+      ExchangeBuffer.record_exchange_async(db_record, exchange, buffer_opts)
+    else
+      do_direct_insert(db_record, exchange, prepared_request, attrs)
+    end
+  rescue
+    error ->
+      Logger.error("Failed to record HTTP exchange: #{inspect(error)}")
+      {:error, error}
+  end
+
+  # Direct insert path (original behavior)
+  defp do_direct_insert(db_record, exchange, prepared_request, attrs) do
+    tenant_id = exchange.tenant_id
+
     case TrafficRepo.insert_all("http_exchanges", [db_record]) do
       {1, _} ->
-        # Build exchange map for downstream use (broadcasts, rule executions, etc.)
-        exchange = build_exchange_from_attrs(attrs, record_id, now)
-        # Create test execution with exchange ID if this was an spy test
+        # Create test execution with exchange ID if this was a spy test
         if spy_test_info = prepared_request[:spy_test_info] do
           create_test_execution_for_assertion(
             spy_test_info,
@@ -272,31 +322,66 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
           :ok
         end
 
-        # Remove full body fields from broadcast - they cause memory bloat (up to 64KB each).
-        # Include small previews (1KB) for real-time body filtering.
-        # Full body content is fetched on-demand when rows are expanded in the UI.
-        body_fields_to_drop = [
-          :request_text_body,
-          :request_binary_body,
-          :response_text_body,
-          :response_binary_body
-        ]
-
-        exchange_for_broadcast =
-          exchange
-          |> Map.drop(body_fields_to_drop)
-          |> Map.put(:request_body_preview, body_preview(exchange[:request_text_body]))
-          |> Map.put(:response_body_preview, body_preview(exchange[:response_text_body]))
-          |> Map.put(:test_executed, Map.get(attrs, :test_executed, false))
-          |> Map.put(:executed_test_id, Map.get(attrs, :executed_test_id))
+        # Build exchange for broadcast (without full bodies)
+        exchange_for_broadcast = build_exchange_for_broadcast(exchange, attrs)
 
         # Broadcast the exchange without body fields (fetched on-demand when expanded)
         broadcast_complete_exchange(exchange_for_broadcast)
     end
-  rescue
-    error ->
-      Logger.error("Failed to record HTTP exchange: #{inspect(error)}")
-      {:error, error}
+  end
+
+  defp build_buffer_opts(prepared_request, _attrs) do
+    opts = []
+
+    # Add spy test info if present
+    opts =
+      if spy_test_info = prepared_request[:spy_test_info] do
+        test_result = %{
+          test_executed: true,
+          spy_test_info: spy_test_info,
+          headers: prepared_request[:headers] || %{}
+        }
+
+        Keyword.put(opts, :test_result, test_result)
+      else
+        opts
+      end
+
+    # Add matching rules if present and recording is enabled
+    should_record = Map.get(prepared_request, :record_execution, false)
+
+    opts =
+      if should_record && prepared_request[:matching_rules] &&
+           prepared_request.matching_rules != [] do
+        Keyword.put(opts, :matching_rules, prepared_request.matching_rules)
+      else
+        opts
+      end
+
+    opts
+  end
+
+  defp build_exchange_for_broadcast(exchange, attrs) do
+    # Remove full body fields from broadcast - they cause memory bloat (up to 64KB each).
+    # Include small previews (1KB) for real-time body filtering.
+    # Full body content is fetched on-demand when rows are expanded in the UI.
+    body_fields_to_drop = [
+      :request_text_body,
+      :request_binary_body,
+      :response_text_body,
+      :response_binary_body
+    ]
+
+    exchange
+    |> Map.drop(body_fields_to_drop)
+    |> Map.put(:request_body_preview, body_preview(exchange[:request_text_body]))
+    |> Map.put(:response_body_preview, body_preview(exchange[:response_text_body]))
+    |> Map.put(:test_executed, Map.get(attrs, :test_executed, false))
+    |> Map.put(:executed_test_id, Map.get(attrs, :executed_test_id))
+  end
+
+  defp exchange_buffer_enabled? do
+    Application.get_env(:reactive_proxy, :exchange_buffer_enabled, false)
   end
 
   defp record_failed_exchange(

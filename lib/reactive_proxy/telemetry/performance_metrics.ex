@@ -89,7 +89,12 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     # HTTP/2 connection management events
     [:reactive_proxy, :outbound, :http2, :connection_created],
     [:reactive_proxy, :outbound, :http2, :connections_exhausted],
-    [:reactive_proxy, :outbound, :http2, :fallback_to_http1]
+    [:reactive_proxy, :outbound, :http2, :fallback_to_http1],
+    # ExchangeBuffer adaptive bulk insert events
+    [:reactive_proxy, :exchange_buffer, :insert],
+    [:reactive_proxy, :exchange_buffer, :flush],
+    [:reactive_proxy, :exchange_buffer, :mode_change],
+    [:reactive_proxy, :exchange_buffer, :error]
   ]
 
   # DB Connection telemetry events
@@ -547,7 +552,17 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       http2_connections_created: 0,
       http2_connections_exhausted: 0,
       # HTTP/2 to HTTP/1.1 fallback reasons (map of reason => count)
-      http2_fallback_reasons: %{}
+      http2_fallback_reasons: %{},
+      # ExchangeBuffer adaptive bulk insert metrics
+      exchange_buffer_direct_inserts: 0,
+      exchange_buffer_bulk_inserts: 0,
+      exchange_buffer_direct_duration: [],
+      exchange_buffer_bulk_duration: [],
+      exchange_buffer_flush_count: 0,
+      exchange_buffer_flush_sizes: [],
+      exchange_buffer_flush_latencies: [],
+      exchange_buffer_mode_changes: [],
+      exchange_buffer_errors: %{}
     }
   end
 
@@ -776,6 +791,64 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
        ) do
     update_in(metrics, [:http2_fallback_reasons], fn reasons ->
       Map.update(reasons, reason, 1, &(&1 + 1))
+    end)
+  end
+
+  # ExchangeBuffer insert events (direct or bulk)
+  defp record_metric(
+         metrics,
+         [:reactive_proxy, :exchange_buffer, :insert],
+         %{count: count, duration_us: duration},
+         %{mode: :direct}
+       ) do
+    metrics
+    |> update_in([:exchange_buffer_direct_inserts], &(&1 + count))
+    |> update_in([:exchange_buffer_direct_duration], &[duration | &1])
+  end
+
+  defp record_metric(
+         metrics,
+         [:reactive_proxy, :exchange_buffer, :insert],
+         %{count: count, duration_us: duration},
+         %{mode: :bulk}
+       ) do
+    metrics
+    |> update_in([:exchange_buffer_bulk_inserts], &(&1 + count))
+    |> update_in([:exchange_buffer_bulk_duration], &[duration | &1])
+  end
+
+  # ExchangeBuffer flush events
+  defp record_metric(
+         metrics,
+         [:reactive_proxy, :exchange_buffer, :flush],
+         %{count: count, avg_buffer_latency_ms: avg_latency},
+         _meta
+       ) do
+    metrics
+    |> update_in([:exchange_buffer_flush_count], &(&1 + 1))
+    |> update_in([:exchange_buffer_flush_sizes], &[count | &1])
+    |> update_in([:exchange_buffer_flush_latencies], &[avg_latency | &1])
+  end
+
+  # ExchangeBuffer mode change events
+  defp record_metric(
+         metrics,
+         [:reactive_proxy, :exchange_buffer, :mode_change],
+         %{rate: rate},
+         %{mode: mode}
+       ) do
+    update_in(metrics, [:exchange_buffer_mode_changes], &[{mode, rate} | &1])
+  end
+
+  # ExchangeBuffer error events
+  defp record_metric(
+         metrics,
+         [:reactive_proxy, :exchange_buffer, :error],
+         _measurements,
+         %{error_type: error_type}
+       ) do
+    update_in(metrics, [:exchange_buffer_errors], fn errors ->
+      Map.update(errors, error_type, 1, &(&1 + 1))
     end)
   end
 
@@ -1164,9 +1237,112 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       end
     end
 
+    # Report ExchangeBuffer adaptive bulk insert metrics
+    report_exchange_buffer_metrics(metrics)
+
     # Calculate and report proxy overhead (combine HTTP/1.1 and HTTP/2 request samples)
     outbound_samples = metrics.request_http1 ++ metrics.request_http2
     report_proxy_overhead(metrics.total_request, outbound_samples)
+  end
+
+  defp report_exchange_buffer_metrics(metrics) do
+    total_inserts = metrics.exchange_buffer_direct_inserts + metrics.exchange_buffer_bulk_inserts
+    has_data = total_inserts > 0 or metrics.exchange_buffer_flush_count > 0
+
+    if has_data do
+      IO.puts("\n  EXCHANGE BUFFER (Adaptive Bulk Insert)")
+      IO.puts("  " <> String.duplicate("-", 40))
+
+      # Check if buffer is enabled
+      buffer_enabled = Application.get_env(:reactive_proxy, :exchange_buffer_enabled, false)
+      IO.puts("  Status: #{if buffer_enabled, do: "ENABLED", else: "DISABLED"}")
+
+      # Live stats from ExchangeBuffer if available
+      try do
+        buffer_stats = ReactiveProxy.Proxy.ExchangeBuffer.stats()
+        IO.puts("  Current mode: #{if buffer_stats.buffering, do: "BUFFERING", else: "DIRECT"}")
+        IO.puts("  Current rate: #{Float.round(buffer_stats.current_rate, 1)}/sec")
+        IO.puts("  Buffer size: #{buffer_stats.buffer_size} pending")
+        IO.puts("  Threshold: #{buffer_stats.threshold}/sec")
+      catch
+        :exit, _ -> :ok
+      end
+
+      # Insert counts
+      if total_inserts > 0 do
+        IO.puts("\n  Insert Statistics:")
+        IO.puts("    Direct inserts: #{metrics.exchange_buffer_direct_inserts}")
+        IO.puts("    Bulk inserts: #{metrics.exchange_buffer_bulk_inserts}")
+
+        direct_pct =
+          Float.round(metrics.exchange_buffer_direct_inserts / total_inserts * 100, 1)
+
+        bulk_pct = Float.round(metrics.exchange_buffer_bulk_inserts / total_inserts * 100, 1)
+        IO.puts("    Ratio: #{direct_pct}% direct, #{bulk_pct}% bulk")
+      end
+
+      # Direct insert timing
+      if length(metrics.exchange_buffer_direct_duration) > 0 do
+        IO.puts("\n  Direct Insert Timing:")
+        report_timing_metric("    Duration", metrics.exchange_buffer_direct_duration)
+      end
+
+      # Bulk insert timing
+      if length(metrics.exchange_buffer_bulk_duration) > 0 do
+        IO.puts("\n  Bulk Insert Timing:")
+        report_timing_metric("    Duration", metrics.exchange_buffer_bulk_duration)
+      end
+
+      # Flush statistics
+      if metrics.exchange_buffer_flush_count > 0 do
+        IO.puts("\n  Flush Statistics:")
+        IO.puts("    Flush count: #{metrics.exchange_buffer_flush_count}")
+
+        if length(metrics.exchange_buffer_flush_sizes) > 0 do
+          avg_size =
+            Enum.sum(metrics.exchange_buffer_flush_sizes) /
+              length(metrics.exchange_buffer_flush_sizes)
+
+          max_size = Enum.max(metrics.exchange_buffer_flush_sizes)
+          IO.puts("    Batch sizes: avg=#{Float.round(avg_size, 1)}, max=#{max_size}")
+        end
+
+        if length(metrics.exchange_buffer_flush_latencies) > 0 do
+          avg_latency =
+            Enum.sum(metrics.exchange_buffer_flush_latencies) /
+              length(metrics.exchange_buffer_flush_latencies)
+
+          max_latency = Enum.max(metrics.exchange_buffer_flush_latencies)
+
+          IO.puts(
+            "    Buffer latency: avg=#{Float.round(avg_latency, 1)}ms, max=#{Float.round(max_latency, 1)}ms"
+          )
+        end
+      end
+
+      # Mode changes
+      if length(metrics.exchange_buffer_mode_changes) > 0 do
+        IO.puts("\n  Mode Changes:")
+        IO.puts("    Total switches: #{length(metrics.exchange_buffer_mode_changes)}")
+
+        # Show last 5 mode changes
+        metrics.exchange_buffer_mode_changes
+        |> Enum.take(5)
+        |> Enum.reverse()
+        |> Enum.each(fn {mode, rate} ->
+          IO.puts("    → #{mode} at #{Float.round(rate, 1)}/sec")
+        end)
+      end
+
+      # Errors
+      if map_size(metrics.exchange_buffer_errors) > 0 do
+        IO.puts("\n  Errors:")
+
+        Enum.each(metrics.exchange_buffer_errors, fn {error_type, count} ->
+          IO.puts("    #{error_type}: #{count}")
+        end)
+      end
+    end
   end
 
   defp report_proxy_overhead([_ | _] = total_samples, [_ | _] = outbound_samples) do

@@ -1687,6 +1687,8 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
   defp format_query_params_for_copy(_), do: ""
 
+  defp format_timestamp(nil, _timezone), do: "-"
+
   defp format_timestamp(timestamp, timezone) do
     case DateTime.shift_zone(timestamp, timezone) do
       {:ok, shifted} ->

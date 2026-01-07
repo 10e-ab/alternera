@@ -48,6 +48,20 @@ config :reactive_proxy,
     # Shared
     # How long to wait for upstream server to respond
     response_timeout_ms: 30_000
+  ],
+  # Adaptive bulk insert buffering for high-throughput scenarios
+  exchange_buffer_enabled: true,
+  exchange_buffer: [
+    # Switch to bulk mode when insert rate exceeds this (requests/sec)
+    buffer_threshold: 50,
+    # Switch back to single inserts when rate drops below this
+    cooldown_threshold: 30,
+    # Flush buffer every N milliseconds
+    flush_interval: 100,
+    # Max records to insert in single batch
+    flush_batch_size: 100,
+    # Sliding window for rate calculation (seconds)
+    rate_window: 5
   ]
 
 # Configure your database

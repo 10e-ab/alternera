@@ -10,6 +10,7 @@ defmodule ReactiveProxy.Proxy.Supervisor do
 
   Child startup order:
   1. StreamBuffer - batches high-frequency updates
+  1b. ExchangeBuffer - adaptive bulk insert buffering (optional, if enabled)
   2. ProtocolCache - caches HTTP/2 protocol detection results
   3. MintPoolHttpClient - HTTP client with connection pooling
   4. SocketMonitor - monitors for socket leaks
@@ -43,45 +44,58 @@ defmodule ReactiveProxy.Proxy.Supervisor do
         # StreamBuffer for batching high-frequency LiveView updates
         ReactiveProxy.StreamBuffer,
         # StreamBuffer telemetry metrics
-        ReactiveProxy.Telemetry.StreamBufferMetrics,
-        # Protocol detection and caching
-        ReactiveProxy.Proxy.ProtocolCache,
-        # Mint-based HTTP client with direct protocol detection
-        ReactiveProxy.Proxy.MintPoolHttpClient,
-        # Socket monitor to detect leaks
-        ReactiveProxy.Proxy.SocketMonitor,
-        # Passthrough stats collector for aggregating proxy statistics
-        ReactiveProxy.Proxy.PassthroughStatsCollector,
-        # Passthrough stats aggregator for hourly/daily rollups and cleanup
-        ReactiveProxy.Proxy.PassthroughStatsAggregator,
-        # Routing rule engine for processing request transformations
-        ReactiveProxy.Proxy.RoutingRuleEngine,
-        # Compiled rules runtime manager for hot-code reloading
-        ReactiveProxy.RoutingRules.Runtime,
-        # Compilation supervisor for managing rule compilation
-        ReactiveProxy.RoutingRules.CompilationSupervisor,
-        # Compiled tests runtime manager for hot-code reloading of mocks/spies
-        ReactiveProxy.Testing.TestsRuntime,
-        # WebSocket recorder for tracking WebSocket sessions and messages
-        ReactiveProxy.Proxy.WebSocketRecorder,
-        # WebSocket session cleanup worker for periodic stale session removal
-        ReactiveProxy.Proxy.WebSocketSessionCleanupWorker,
-        # Temp file cleanup worker for removing orphaned streaming body files
-        ReactiveProxy.TempFileCleanup,
-        # Rate limit manager for tracking counters and mode state
-        ReactiveProxy.RateLimiting.RateLimitManager,
-        # Settings cache MUST come before proxy server (server depends on it)
-        ReactiveProxy.SettingsCache,
-        # Accept worker supervisor - manages the pool of accept workers
-        # Must start before HttpProxyServer so it's ready to receive workers
-        ReactiveProxy.Proxy.AcceptWorkerSupervisor
-      ] ++ proxy_server_child()
+        ReactiveProxy.Telemetry.StreamBufferMetrics
+      ] ++
+        exchange_buffer_child() ++
+        [
+          # Protocol detection and caching
+          ReactiveProxy.Proxy.ProtocolCache,
+          # Mint-based HTTP client with direct protocol detection
+          ReactiveProxy.Proxy.MintPoolHttpClient,
+          # Socket monitor to detect leaks
+          ReactiveProxy.Proxy.SocketMonitor,
+          # Passthrough stats collector for aggregating proxy statistics
+          ReactiveProxy.Proxy.PassthroughStatsCollector,
+          # Passthrough stats aggregator for hourly/daily rollups and cleanup
+          ReactiveProxy.Proxy.PassthroughStatsAggregator,
+          # Routing rule engine for processing request transformations
+          ReactiveProxy.Proxy.RoutingRuleEngine,
+          # Compiled rules runtime manager for hot-code reloading
+          ReactiveProxy.RoutingRules.Runtime,
+          # Compilation supervisor for managing rule compilation
+          ReactiveProxy.RoutingRules.CompilationSupervisor,
+          # Compiled tests runtime manager for hot-code reloading of mocks/spies
+          ReactiveProxy.Testing.TestsRuntime,
+          # WebSocket recorder for tracking WebSocket sessions and messages
+          ReactiveProxy.Proxy.WebSocketRecorder,
+          # WebSocket session cleanup worker for periodic stale session removal
+          ReactiveProxy.Proxy.WebSocketSessionCleanupWorker,
+          # Temp file cleanup worker for removing orphaned streaming body files
+          ReactiveProxy.TempFileCleanup,
+          # Rate limit manager for tracking counters and mode state
+          ReactiveProxy.RateLimiting.RateLimitManager,
+          # Settings cache MUST come before proxy server (server depends on it)
+          ReactiveProxy.SettingsCache,
+          # Accept worker supervisor - manages the pool of accept workers
+          # Must start before HttpProxyServer so it's ready to receive workers
+          ReactiveProxy.Proxy.AcceptWorkerSupervisor
+        ] ++ proxy_server_child()
 
     # Use :rest_for_one strategy:
     # If SettingsCache (or any earlier child) crashes and restarts,
     # HttpProxyServer will also restart to ensure it doesn't operate
     # with stale cached data or missing dependencies.
     Supervisor.init(children, strategy: :rest_for_one)
+  end
+
+  defp exchange_buffer_child do
+    # Only start ExchangeBuffer when adaptive buffering is enabled
+    if Application.get_env(:reactive_proxy, :exchange_buffer_enabled, false) do
+      buffer_config = Application.get_env(:reactive_proxy, :exchange_buffer, [])
+      [{ReactiveProxy.Proxy.ExchangeBuffer, buffer_config}]
+    else
+      []
+    end
   end
 
   defp proxy_server_child do
