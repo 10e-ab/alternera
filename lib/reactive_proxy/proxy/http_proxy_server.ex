@@ -3080,7 +3080,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
       _ ->
         # Reject HTTP/2 upgrade, strip headers and process as HTTP/1.1
-        Logger.info("[HTTP/2] Rejecting h2c upgrade for tenant #{tenant_id} (http1_only mode)")
+        Logger.debug("[HTTP/2] Rejecting h2c upgrade for tenant #{tenant_id} (http1_only mode)")
 
         # Remove HTTP/2 upgrade headers
         filtered_headers =

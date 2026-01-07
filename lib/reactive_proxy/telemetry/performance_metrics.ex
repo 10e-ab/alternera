@@ -94,6 +94,9 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     [:reactive_proxy, :outbound, :http2, :queue_wait_start],
     [:reactive_proxy, :outbound, :http2, :queue_wait_success],
     [:reactive_proxy, :outbound, :http2, :queue_wait_timeout],
+    # HTTP/2 stream contention and retry events
+    [:reactive_proxy, :outbound, :http2, :stream_contention],
+    [:reactive_proxy, :outbound, :http2, :immediate_retry_success],
     # ExchangeBuffer adaptive bulk insert events
     [:reactive_proxy, :exchange_buffer, :insert],
     [:reactive_proxy, :exchange_buffer, :flush],
@@ -564,6 +567,10 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       http2_queue_wait_success: 0,
       http2_queue_wait_timeout: 0,
       http2_queue_wait_times: [],
+      # HTTP/2 stream contention and retry metrics
+      http2_stream_contention_count: 0,
+      http2_immediate_retry_success: 0,
+      http2_immediate_retry_reasons: %{},
       # ExchangeBuffer adaptive bulk insert metrics
       exchange_buffer_direct_inserts: 0,
       exchange_buffer_bulk_inserts: 0,
@@ -837,6 +844,30 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     metrics
     |> update_in([:http2_queue_wait_timeout], &(&1 + 1))
     |> update_in([:http2_queue_wait_times], &[wait_time | &1])
+  end
+
+  # HTTP/2 stream contention (race condition when getting stream slot)
+  defp record_metric(
+         metrics,
+         [:reactive_proxy, :outbound, :http2, :stream_contention],
+         _measurements,
+         _meta
+       ) do
+    update_in(metrics, [:http2_stream_contention_count], &(&1 + 1))
+  end
+
+  # HTTP/2 immediate retry success (found capacity without waiting)
+  defp record_metric(
+         metrics,
+         [:reactive_proxy, :outbound, :http2, :immediate_retry_success],
+         _measurements,
+         %{reason: reason}
+       ) do
+    metrics
+    |> update_in([:http2_immediate_retry_success], &(&1 + 1))
+    |> update_in([:http2_immediate_retry_reasons], fn reasons ->
+      Map.update(reasons, reason, 1, &(&1 + 1))
+    end)
   end
 
   # ExchangeBuffer insert events (direct or bulk)
@@ -1231,9 +1262,26 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
         IO.puts("  Connections exhausted (backpressure): #{metrics.http2_connections_exhausted}")
       end
 
-      # Report queue waiting stats
+      # Report stream contention (race conditions)
+      if metrics.http2_stream_contention_count > 0 do
+        IO.puts("  Stream contention (race conditions): #{metrics.http2_stream_contention_count}")
+
+        if metrics.http2_immediate_retry_success > 0 do
+          IO.puts("    Immediate retry success: #{metrics.http2_immediate_retry_success}")
+
+          if map_size(metrics.http2_immediate_retry_reasons) > 0 do
+            metrics.http2_immediate_retry_reasons
+            |> Enum.sort_by(fn {_reason, count} -> -count end)
+            |> Enum.each(fn {reason, count} ->
+              IO.puts("      - #{reason}: #{count}")
+            end)
+          end
+        end
+      end
+
+      # Report queue waiting stats (actual waits > 0ms)
       if metrics.http2_queue_wait_count > 0 do
-        IO.puts("  Queue waiting:")
+        IO.puts("  Queue waiting (actual waits):")
         IO.puts("    Requests that waited: #{metrics.http2_queue_wait_count}")
         IO.puts("    Successful (got capacity): #{metrics.http2_queue_wait_success}")
         IO.puts("    Timeouts (fell back): #{metrics.http2_queue_wait_timeout}")

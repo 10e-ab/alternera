@@ -466,6 +466,12 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
             _ -> "HTTP/1.1"
           end
 
+        # Log server's max_concurrent_streams for HTTP/2 connections
+        server_max_streams =
+          if protocol == "HTTP/2" do
+            Mint.HTTP2.get_server_setting(conn, :max_concurrent_streams)
+          end
+
         # Emit connect telemetry
         :telemetry.execute(
           [:reactive_proxy, :pool, :connect],
@@ -473,7 +479,14 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
           %{host: host, port: port, protocol: protocol, scheme: scheme}
         )
 
-        Logger.debug("Connected with protocol: #{protocol}")
+        if server_max_streams do
+          Logger.info(
+            "[HTTP/2] Connected to #{host}:#{port}, server max_concurrent_streams: #{server_max_streams}"
+          )
+        else
+          Logger.debug("Connected with protocol: #{protocol}")
+        end
+
         {:ok, conn, protocol}
 
       {:error, reason} ->

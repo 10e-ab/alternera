@@ -46,10 +46,10 @@ config :reactive_proxy,
     # Fallback max concurrent streams (used if server doesn't advertise in SETTINGS)
     http2_max_concurrent_streams_fallback: 100,
     # Max HTTP/2 connections per host (grown on demand)
-    http2_max_connections_per_host: 5,
+    http2_max_connections_per_host: 10,
     # Threshold (0.0-1.0) at which a connection is considered "busy" (triggers new connection creation)
     # Lower = more aggressive connection creation, higher = more stream reuse
-    http2_busy_threshold: 0.3,
+    http2_busy_threshold: 0.8,
     # Timeout (ms) for waiting in HTTP/2 queue when all connections are busy
     # Set to 0 to disable queuing and fall back to HTTP/1.1 immediately
     http2_queue_timeout_ms: 5_000,
