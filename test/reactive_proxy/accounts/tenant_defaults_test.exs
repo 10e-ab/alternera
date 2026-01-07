@@ -79,14 +79,14 @@ defmodule ReactiveProxy.Accounts.TenantDefaultsTest do
       assert tenant.recording_mode == :record_all
     end
 
-    test "new tenant gets default protocol_preference" do
+    test "new tenant gets default outbound_protocol_preference" do
       {:ok, tenant} =
         Tenant
         |> Ash.Changeset.for_create(:create, %{name: "Test Tenant"})
         |> Ash.create(authorize?: false)
 
-      assert tenant.protocol_preference == Defaults.protocol_preference()
-      assert tenant.protocol_preference == :http1
+      assert tenant.outbound_protocol_preference == Defaults.outbound_protocol_preference()
+      assert tenant.outbound_protocol_preference == :http1
     end
 
     test "explicitly provided values override defaults" do

@@ -85,8 +85,8 @@ defmodule ReactiveProxy.Settings.DefaultsTest do
       assert mode == :record_all
     end
 
-    test "protocol_preference/0 returns atom (default :http1)" do
-      pref = Defaults.protocol_preference()
+    test "outbound_protocol_preference/0 returns atom (default :http1)" do
+      pref = Defaults.outbound_protocol_preference()
       assert pref == :http1
     end
 

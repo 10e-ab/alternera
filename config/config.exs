@@ -248,7 +248,7 @@ config :reactive_proxy,
     # Recording settings
     recording_mode: :record_all,
     # Protocol settings
-    protocol_preference: :http1,
+    outbound_protocol_preference: :http1,
     # Retention settings (in days)
     retention_http_exchanges_days: 30,
     retention_websocket_sessions_days: 30,
