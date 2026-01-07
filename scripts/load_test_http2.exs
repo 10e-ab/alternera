@@ -37,14 +37,17 @@ defmodule MockServer.CertGenerator do
     File.mkdir_p!(base_dir)
 
     private_key = X509.PrivateKey.new_rsa(2048)
-    cert = X509.Certificate.self_signed(
-      private_key,
-      "/CN=localhost/O=MockServer",
-      validity: 365 * 2,
-      extensions: [
-        subject_alt_name: X509.Certificate.Extension.subject_alt_name(["localhost", "127.0.0.1"])
-      ]
-    )
+
+    cert =
+      X509.Certificate.self_signed(
+        private_key,
+        "/CN=localhost/O=MockServer",
+        validity: 365 * 2,
+        extensions: [
+          subject_alt_name:
+            X509.Certificate.Extension.subject_alt_name(["localhost", "127.0.0.1"])
+        ]
+      )
 
     File.write!(key_path, X509.PrivateKey.to_pem(private_key))
     File.write!(cert_path, X509.Certificate.to_pem(cert))
@@ -62,12 +65,18 @@ defmodule MockServer.Router do
 
   get "/fast" do
     Process.sleep(20)
-    conn |> put_resp_content_type("application/json") |> send_resp(200, Jason.encode!(%{message: "Fast", protocol: "h2"}))
+
+    conn
+    |> put_resp_content_type("application/json")
+    |> send_resp(200, Jason.encode!(%{message: "Fast", protocol: "h2"}))
   end
 
   get "/slow" do
     Process.sleep(300)
-    conn |> put_resp_content_type("application/json") |> send_resp(200, Jason.encode!(%{message: "Slow", protocol: "h2"}))
+
+    conn
+    |> put_resp_content_type("application/json")
+    |> send_resp(200, Jason.encode!(%{message: "Slow", protocol: "h2"}))
   end
 
   get "/json" do
@@ -83,11 +92,15 @@ defmodule MockServer.Router do
   end
 
   get "/health" do
-    conn |> put_resp_content_type("application/json") |> send_resp(200, Jason.encode!(%{status: "healthy"}))
+    conn
+    |> put_resp_content_type("application/json")
+    |> send_resp(200, Jason.encode!(%{status: "healthy"}))
   end
 
   match _ do
-    conn |> put_resp_content_type("application/json") |> send_resp(404, Jason.encode!(%{error: "Not found"}))
+    conn
+    |> put_resp_content_type("application/json")
+    |> send_resp(404, Jason.encode!(%{error: "Not found"}))
   end
 end
 
@@ -98,24 +111,31 @@ defmodule MockServer do
   def start do
     case MockServer.CertGenerator.ensure_certs() do
       {:ok, key_path, cert_path} ->
-        results = Enum.map(0..(@num_ports - 1), fn offset ->
-          port = @base_port + offset
-          opts = [
-            port: port,
-            plug: MockServer.Router,
-            scheme: :https,
-            certfile: cert_path,
-            keyfile: key_path,
-            thousand_island_options: [num_acceptors: 50]
-          ]
-          case Bandit.start_link(opts) do
-            {:ok, pid} -> {:ok, {port, pid}}
-            {:error, reason} -> {:error, {port, reason}}
-          end
-        end)
+        results =
+          Enum.map(0..(@num_ports - 1), fn offset ->
+            port = @base_port + offset
+
+            opts = [
+              port: port,
+              plug: MockServer.Router,
+              scheme: :https,
+              certfile: cert_path,
+              keyfile: key_path,
+              thousand_island_options: [num_acceptors: 50]
+            ]
+
+            case Bandit.start_link(opts) do
+              {:ok, pid} -> {:ok, {port, pid}}
+              {:error, reason} -> {:error, {port, reason}}
+            end
+          end)
 
         successes = Enum.filter(results, &match?({:ok, _}, &1))
-        IO.puts("✅ Started #{length(successes)} mock servers (ports #{@base_port}-#{@base_port + @num_ports - 1})")
+
+        IO.puts(
+          "✅ Started #{length(successes)} mock servers (ports #{@base_port}-#{@base_port + @num_ports - 1})"
+        )
+
         {:ok, Enum.map(successes, fn {:ok, {port, _}} -> port end)}
 
       {:error, reason} ->
@@ -185,8 +205,11 @@ defmodule Http2ConnectionPool do
         # Create new connection
         case create_connection(state.mode, port, state.proxy_port) do
           {:ok, conn} ->
+            # Track new connection creation
+            Http2ConnectionTracker.increment_connections()
             new_state = put_in(state.connections[port], conn)
             {:reply, {:ok, conn}, new_state}
+
           {:error, reason} ->
             {:reply, {:error, reason}, state}
         end
@@ -199,8 +222,11 @@ defmodule Http2ConnectionPool do
           # Reconnect
           case create_connection(state.mode, port, state.proxy_port) do
             {:ok, new_conn} ->
+              # Track reconnection as new connection
+              Http2ConnectionTracker.increment_connections()
               new_state = put_in(state.connections[port], new_conn)
               {:reply, {:ok, new_conn}, new_state}
+
             {:error, reason} ->
               new_state = %{state | connections: Map.delete(state.connections, port)}
               {:reply, {:error, reason}, new_state}
@@ -213,6 +239,7 @@ defmodule Http2ConnectionPool do
     Enum.each(state.connections, fn {_port, conn} ->
       if conn && Mint.HTTP.open?(conn), do: Mint.HTTP.close(conn)
     end)
+
     {:reply, :ok, %{state | connections: %{}}}
   end
 
@@ -231,7 +258,9 @@ defmodule Http2ConnectionPool do
 
   def handle_cast({:close_connection, port}, state) do
     case Map.get(state.connections, port) do
-      nil -> {:noreply, state}
+      nil ->
+        {:noreply, state}
+
       conn ->
         if Mint.HTTP.open?(conn), do: Mint.HTTP.close(conn)
         {:noreply, %{state | connections: Map.delete(state.connections, port)}}
@@ -241,14 +270,17 @@ defmodule Http2ConnectionPool do
   defp create_connection(:direct, port, _proxy_port) do
     Mint.HTTP.connect(:https, "localhost", port,
       transport_opts: [verify: :verify_none],
-      protocols: [:http2])
+      protocols: [:http2]
+    )
   end
 
   defp create_connection(:proxy, port, proxy_port) do
     proxy = {:http, "127.0.0.1", proxy_port, []}
+
     case Mint.HTTP.connect(:https, "localhost", port,
            proxy: proxy,
-           transport_opts: [verify: :verify_none]) do
+           transport_opts: [verify: :verify_none]
+         ) do
       {:ok, conn} ->
         if conn.__struct__ == Mint.HTTP2 do
           {:ok, conn}
@@ -256,7 +288,9 @@ defmodule Http2ConnectionPool do
           Mint.HTTP.close(conn)
           {:error, :not_http2}
         end
-      error -> error
+
+      error ->
+        error
     end
   end
 end
@@ -279,25 +313,32 @@ defmodule Http2ConnectionTracker do
   use Agent
 
   def start_link(_opts \\ []) do
-    Agent.start_link(fn -> %{
-      connections: 0,
-      requests: 0,
-      connect_times: [],
-      request_times: [],
-      send_bytes: 0,
-      recv_bytes: 0
-    } end, name: __MODULE__)
+    Agent.start_link(
+      fn ->
+        %{
+          connections: 0,
+          requests: 0,
+          connect_times: [],
+          request_times: [],
+          send_bytes: 0,
+          recv_bytes: 0
+        }
+      end,
+      name: __MODULE__
+    )
   end
 
   def reset do
-    Agent.update(__MODULE__, fn _ -> %{
-      connections: 0,
-      requests: 0,
-      connect_times: [],
-      request_times: [],
-      send_bytes: 0,
-      recv_bytes: 0
-    } end)
+    Agent.update(__MODULE__, fn _ ->
+      %{
+        connections: 0,
+        requests: 0,
+        connect_times: [],
+        request_times: [],
+        send_bytes: 0,
+        recv_bytes: 0
+      }
+    end)
   end
 
   def increment_connections do
@@ -310,6 +351,7 @@ defmodule Http2ConnectionTracker do
 
   def add_connect_time(duration_native) do
     duration_ms = System.convert_time_unit(duration_native, :native, :millisecond)
+
     Agent.update(__MODULE__, fn state ->
       %{state | connect_times: [duration_ms | state.connect_times]}
     end)
@@ -317,6 +359,7 @@ defmodule Http2ConnectionTracker do
 
   def add_request_time(duration_native) do
     duration_ms = System.convert_time_unit(duration_native, :native, :millisecond)
+
     Agent.update(__MODULE__, fn state ->
       %{state | request_times: [duration_ms | state.request_times]}
     end)
@@ -341,11 +384,12 @@ defmodule Http2ConnectionTracker do
     request_stats = calculate_percentiles(state.request_times)
 
     # Calculate multiplexing ratio (requests per connection)
-    multiplex_ratio = if state.connections > 0 do
-      Float.round(state.requests / state.connections, 1)
-    else
-      0.0
-    end
+    multiplex_ratio =
+      if state.connections > 0 do
+        Float.round(state.requests / state.connections, 1)
+      else
+        0.0
+      end
 
     %{
       connections: state.connections,
@@ -359,9 +403,11 @@ defmodule Http2ConnectionTracker do
   end
 
   defp calculate_percentiles(times) when times == [], do: %{avg: 0, min: 0, max: 0, p95: 0}
+
   defp calculate_percentiles(times) do
     sorted = Enum.sort(times)
     len = length(sorted)
+
     %{
       avg: Float.round(Enum.sum(sorted) / len, 1),
       min: List.first(sorted),
@@ -377,6 +423,7 @@ defmodule Http2ConnectionTracker do
       [:finch, :connect, :stop],
       fn _event, measurements, _metadata, _config ->
         increment_connections()
+
         if duration = measurements[:duration] do
           add_connect_time(duration)
         end
@@ -390,6 +437,7 @@ defmodule Http2ConnectionTracker do
       [:finch, :request, :stop],
       fn _event, measurements, _metadata, _config ->
         increment_requests()
+
         if duration = measurements[:duration] do
           add_request_time(duration)
         end
@@ -449,7 +497,10 @@ defmodule LoadTestHttp2 do
 
     # Start mock servers
     {:ok, ports} = MockServer.start()
-    IO.puts("Target: localhost ports #{MockServer.base_port()}-#{MockServer.base_port() + MockServer.num_ports() - 1}")
+
+    IO.puts(
+      "Target: localhost ports #{MockServer.base_port()}-#{MockServer.base_port() + MockServer.num_ports() - 1}"
+    )
 
     # Start HTTP/2 connection tracking
     Http2ConnectionTracker.start_link()
@@ -468,39 +519,46 @@ defmodule LoadTestHttp2 do
     IO.puts(String.duplicate("-", 60))
 
     # {name, concurrency, total_requests, num_ports}
-    # Note: Total connections = concurrency × num_ports × 2 (direct + proxy)
-    # Keep modest to avoid overwhelming mock servers
+    # HTTP/2 multiplexing: workers are assigned to specific ports
+    # Each worker creates ONE connection to their assigned port
+    # Total connections = concurrency (since each worker → one port)
+    # Multiplex ratio = requests / connections
     scenarios = [
-      {"Light load", 10, 50, 10},
-      {"Medium load", 25, 100, 10},
-      {"Heavy load", 50, 200, 10},
-      # Fewer workers = fewer concurrent TLS handshakes
-      # More requests per worker = better HTTP/2 multiplexing
-      # 25 workers × 48 req/worker = 1200 requests across 10 ports
-      {"Very heavy load", 25, 1200, 10},
-      # 50 workers × 48 req/worker = 2400 requests
-      # Fewer concurrent connections, more streams per connection
-      {"Ultra extreme load", 50, 2400, 10}
+      # 10 workers, 10 ports = 10 connections, 100 requests = 10x multiplex
+      {"Light load", 10, 100, 10},
+      # 20 workers, 10 ports = 20 connections, 500 requests = 25x multiplex
+      {"Medium load", 20, 500, 10},
+      # 30 workers, 10 ports = 30 connections, 1000 requests = 33x multiplex
+      {"Heavy load", 30, 1000, 10},
+      # 50 workers, 10 ports = 50 connections, 2000 requests = 40x multiplex
+      {"Very heavy load", 50, 2000, 10},
+      # 100 workers, 10 ports = 100 connections, 5000 requests = 50x multiplex
+      {"Ultra extreme load", 100, 5000, 10}
     ]
 
-    results = Enum.map(scenarios, fn {name, concurrency, total, num_ports} ->
-      active_ports = Enum.take(ports, num_ports)
-      IO.puts("\n🔄 Testing: #{name} (#{concurrency} concurrent, #{total} requests, #{num_ports} ports)")
+    results =
+      Enum.map(scenarios, fn {name, concurrency, total, num_ports} ->
+        active_ports = Enum.take(ports, num_ports)
 
-      # Run direct HTTP/2 test
-      IO.puts("   └─ Direct HTTP/2 to mock servers...")
-      direct_results = run_scenario(concurrency, total, :direct, active_ports)
+        IO.puts(
+          "\n🔄 Testing: #{name} (#{concurrency} concurrent, #{total} requests, #{num_ports} ports)"
+        )
 
-      # Run proxy test if available - TRUE HTTP/2 inbound!
-      proxy_results = if proxy_available do
-        IO.puts("   └─ HTTP/2 through proxy to mock servers...")
-        run_scenario(concurrency, total, :proxy, active_ports)
-      else
-        nil
-      end
+        # Run direct HTTP/2 test
+        IO.puts("   └─ Direct HTTP/2 to mock servers...")
+        direct_results = run_scenario(concurrency, total, :direct, active_ports)
 
-      {name, concurrency, total, direct_results, proxy_results}
-    end)
+        # Run proxy test if available - TRUE HTTP/2 inbound!
+        proxy_results =
+          if proxy_available do
+            IO.puts("   └─ HTTP/2 through proxy to mock servers...")
+            run_scenario(concurrency, total, :proxy, active_ports)
+          else
+            nil
+          end
+
+        {name, concurrency, total, direct_results, proxy_results}
+      end)
 
     # Display results
     display_comparison(results, proxy_available)
@@ -513,6 +571,7 @@ defmodule LoadTestHttp2 do
       {:ok, socket} ->
         :gen_tcp.close(socket)
         true
+
       {:error, _} ->
         false
     end
@@ -524,17 +583,19 @@ defmodule LoadTestHttp2 do
 
     start_time = System.monotonic_time(:millisecond)
 
-    # Using HTTP/2 multiplexing - one connection per port, multiple streams
+    # Using HTTP/2 multiplexing - each worker reuses connections per port
     IO.puts("      Multiplexing requests across #{length(ports)} ports...")
 
     # Create tasks for concurrent requests
-    tasks = for i <- 1..concurrency do
-      requests_per_task = div(total_requests, concurrency)
-      Task.async(fn ->
-        # Each worker establishes its own connections and reuses them
-        run_requests_with_pool(requests_per_task, i, mode, ports)
-      end)
-    end
+    tasks =
+      for i <- 1..concurrency do
+        requests_per_task = div(total_requests, concurrency)
+
+        Task.async(fn ->
+          # Each worker establishes its own connections and reuses them
+          run_requests_with_pool(requests_per_task, i, mode, ports)
+        end)
+      end
 
     # Wait for all tasks
     results = Enum.map(tasks, &Task.await(&1, 120_000))
@@ -549,38 +610,111 @@ defmodule LoadTestHttp2 do
   end
 
   # Run requests with TRUE HTTP/2 multiplexing
-  # Send multiple requests concurrently on each connection, then collect responses
+  # Each worker is assigned to ONE port based on worker_id
+  # All requests from this worker go to that single port = one connection, many streams
   defp run_requests_with_pool(count, worker_id, mode, ports) do
-    # Group requests by port for multiplexing
-    requests_by_port =
+    # Assign this worker to a specific port (round-robin by worker_id)
+    assigned_port = Enum.at(ports, rem(worker_id - 1, length(ports)))
+
+    # All requests go to the assigned port
+    requests =
       1..count
       |> Enum.map(fn i ->
         request_index = worker_id * count + i
-        port = pick_port(request_index, ports)
         path = pick_path(request_index)
-        {port, path, i}
+        {assigned_port, path, i}
       end)
-      |> Enum.group_by(fn {port, _path, _i} -> port end)
 
-    # Process ALL ports in PARALLEL using Task.async_stream
-    results =
-      requests_by_port
-      |> Task.async_stream(
-        fn {port, port_requests} ->
-          run_multiplexed_requests(port, port_requests, mode, worker_id)
-        end,
-        max_concurrency: length(ports),
-        timeout: 30_000
-      )
-      |> Enum.flat_map(fn
-        {:ok, results} -> results
-        {:exit, _reason} -> []
-      end)
+    # Single port = single connection with all requests multiplexed
+    {results, connections} =
+      run_multiplexed_with_reuse(assigned_port, requests, mode, worker_id, %{})
+
+    # Close the connection
+    Enum.each(connections, fn {_port, conn} ->
+      if conn && Mint.HTTP.open?(conn), do: Mint.HTTP.close(conn)
+    end)
 
     results
   end
 
   # Run multiple requests on a single connection using HTTP/2 multiplexing
+  # Reuses existing connection from worker's connection map, or creates new one
+  defp run_multiplexed_with_reuse(port, requests, mode, worker_id, connections) do
+    start_time = System.monotonic_time(:millisecond)
+
+    # Get or create connection for this port
+    {conn, connections} =
+      case Map.get(connections, port) do
+        nil ->
+          case connect(mode, port) do
+            {:ok, conn} ->
+              Http2ConnectionTracker.increment_connections()
+              {conn, Map.put(connections, port, conn)}
+
+            {:error, _reason} ->
+              {nil, connections}
+          end
+
+        existing_conn ->
+          if Mint.HTTP.open?(existing_conn) do
+            {existing_conn, connections}
+          else
+            # Reconnect if closed
+            case connect(mode, port) do
+              {:ok, conn} ->
+                Http2ConnectionTracker.increment_connections()
+                {conn, Map.put(connections, port, conn)}
+
+              {:error, _reason} ->
+                {nil, Map.delete(connections, port)}
+            end
+          end
+      end
+
+    if conn == nil do
+      # Return errors for all requests on this port
+      results =
+        Enum.map(requests, fn {_port, path, i} ->
+          %{
+            status: :error,
+            response_time: System.monotonic_time(:millisecond) - start_time,
+            error: "connect_failed",
+            error_type: :mint_error,
+            port: port,
+            path: path,
+            worker_id: worker_id,
+            request_id: i,
+            mode: mode
+          }
+        end)
+
+      {results, connections}
+    else
+      # Send ALL requests first (non-blocking), collecting refs
+      {conn, pending_requests} =
+        Enum.reduce(requests, {conn, []}, fn {_port, path, i}, {conn, pending} ->
+          case Mint.HTTP.request(conn, "GET", path, [], nil) do
+            {:ok, conn, ref} ->
+              req_start = System.monotonic_time(:millisecond)
+              Http2ConnectionTracker.increment_requests()
+              {conn, [{ref, path, i, req_start} | pending]}
+
+            {:error, conn, _reason} ->
+              {conn, pending}
+          end
+        end)
+
+      # Now collect ALL responses
+      {conn, results} = collect_all_responses(conn, pending_requests, worker_id, port, mode)
+
+      # Update connection in map for reuse
+      connections = Map.put(connections, port, conn)
+
+      {results, connections}
+    end
+  end
+
+  # Legacy function - kept for reference but not used
   defp run_multiplexed_requests(port, requests, mode, worker_id) do
     start_time = System.monotonic_time(:millisecond)
 
@@ -594,7 +728,9 @@ defmodule LoadTestHttp2 do
             case Mint.HTTP.request(conn, "GET", path, [], nil) do
               {:ok, conn, ref} ->
                 req_start = System.monotonic_time(:millisecond)
+                Http2ConnectionTracker.increment_requests()
                 {conn, [{ref, path, i, req_start} | pending]}
+
               {:error, conn, _reason} ->
                 {conn, pending}
             end
@@ -629,9 +765,10 @@ defmodule LoadTestHttp2 do
   # Collect responses for all pending requests
   defp collect_all_responses(conn, pending_requests, worker_id, port, mode) do
     # Build a map of ref -> request info
-    pending_map = Map.new(pending_requests, fn {ref, path, i, start} ->
-      {ref, %{path: path, request_id: i, start_time: start, status: nil, done: false}}
-    end)
+    pending_map =
+      Map.new(pending_requests, fn {ref, path, i, start} ->
+        {ref, %{path: path, request_id: i, start_time: start, status: nil, done: false}}
+      end)
 
     # Set overall timeout - 15 seconds to handle high load scenarios
     deadline = System.monotonic_time(:millisecond) + 15_000
@@ -643,9 +780,11 @@ defmodule LoadTestHttp2 do
       final_pending
       |> Enum.map(fn {_ref, info} ->
         end_time = System.monotonic_time(:millisecond)
+
         if info.done do
           Http2ConnectionTracker.increment_requests()
           Http2ConnectionTracker.add_request_time((end_time - info.start_time) * 1_000_000)
+
           %{
             status: :success,
             response_time: end_time - info.start_time,
@@ -693,8 +832,10 @@ defmodule LoadTestHttp2 do
                   case response do
                     {:status, ref, status} ->
                       update_pending(acc, ref, fn info -> %{info | status: status} end)
+
                     {:done, ref} ->
                       update_pending(acc, ref, fn info -> %{info | done: true} end)
+
                     _ ->
                       acc
                   end
@@ -725,15 +866,18 @@ defmodule LoadTestHttp2 do
   defp connect(:direct, port) do
     Mint.HTTP.connect(:https, "localhost", port,
       transport_opts: [verify: :verify_none],
-      timeout: 5_000)
+      timeout: 5_000
+    )
   end
 
   defp connect(:proxy, port) do
     proxy = {:http, "127.0.0.1", @proxy_port, []}
+
     case Mint.HTTP.connect(:https, "localhost", port,
            proxy: proxy,
            transport_opts: [verify: :verify_none],
-           timeout: 5_000) do
+           timeout: 5_000
+         ) do
       {:ok, conn} ->
         if conn.__struct__ == Mint.HTTP2 do
           {:ok, conn}
@@ -741,7 +885,9 @@ defmodule LoadTestHttp2 do
           Mint.HTTP.close(conn)
           {:error, :not_http2}
         end
-      error -> error
+
+      error ->
+        error
     end
   end
 
@@ -763,15 +909,17 @@ defmodule LoadTestHttp2 do
     error_count = Enum.count(all_results, &(&1.status == :error))
     errors = Enum.filter(all_results, &(&1.status == :error))
 
-    response_times = all_results
-                    |> Enum.map(&Map.get(&1, :response_time))
-                    |> Enum.sort()
+    response_times =
+      all_results
+      |> Enum.map(&Map.get(&1, :response_time))
+      |> Enum.sort()
 
-    avg_response = if length(response_times) > 0 do
-      Enum.sum(response_times) / length(response_times)
-    else
-      0
-    end
+    avg_response =
+      if length(response_times) > 0 do
+        Enum.sum(response_times) / length(response_times)
+      else
+        0
+      end
 
     median_response = Enum.at(response_times, div(length(response_times), 2)) || 0
     p95_response = Enum.at(response_times, round(length(response_times) * 0.95) - 1) || 0
@@ -780,21 +928,23 @@ defmodule LoadTestHttp2 do
 
     requests_per_sec = total_requests / (duration / 1000)
 
-    error_breakdown = if error_count > 0 do
-      errors
-      |> Enum.group_by(fn e -> {e[:error_type], e[:error]} end)
-      |> Enum.map(fn {{type, msg}, instances} ->
-        %{
-          type: type,
-          message: msg,
-          count: length(instances),
-          endpoints: instances |> Enum.map(&Map.get(&1, :endpoint)) |> Enum.uniq() |> Enum.take(3)
-        }
-      end)
-      |> Enum.sort_by(& &1.count, :desc)
-    else
-      []
-    end
+    error_breakdown =
+      if error_count > 0 do
+        errors
+        |> Enum.group_by(fn e -> {e[:error_type], e[:error]} end)
+        |> Enum.map(fn {{type, msg}, instances} ->
+          %{
+            type: type,
+            message: msg,
+            count: length(instances),
+            endpoints:
+              instances |> Enum.map(&Map.get(&1, :endpoint)) |> Enum.uniq() |> Enum.take(3)
+          }
+        end)
+        |> Enum.sort_by(& &1.count, :desc)
+      else
+        []
+      end
 
     %{
       duration: duration,
@@ -834,122 +984,151 @@ defmodule LoadTestHttp2 do
       IO.puts(String.duplicate("-", 80))
 
       if proxy_available and proxy do
-        IO.puts(format_row([
-          "Requests/sec",
-          format_number(direct.requests_per_sec),
-          format_number(proxy.requests_per_sec),
-          format_rps_overhead(direct.requests_per_sec, proxy.requests_per_sec)
-        ]))
+        IO.puts(
+          format_row([
+            "Requests/sec",
+            format_number(direct.requests_per_sec),
+            format_number(proxy.requests_per_sec),
+            format_rps_overhead(direct.requests_per_sec, proxy.requests_per_sec)
+          ])
+        )
 
-        IO.puts(format_row([
-          "Success rate",
-          "#{direct.success_rate}%",
-          "#{proxy.success_rate}%",
-          "-"
-        ]))
+        IO.puts(
+          format_row([
+            "Success rate",
+            "#{direct.success_rate}%",
+            "#{proxy.success_rate}%",
+            "-"
+          ])
+        )
 
         if proxy.min_response > 0 and direct.min_response > 0 do
-          IO.puts(format_row([
-            "Min response",
-            "#{direct.min_response}ms",
-            "#{proxy.min_response}ms",
-            format_overhead(direct.min_response, proxy.min_response)
-          ]))
+          IO.puts(
+            format_row([
+              "Min response",
+              "#{direct.min_response}ms",
+              "#{proxy.min_response}ms",
+              format_overhead(direct.min_response, proxy.min_response)
+            ])
+          )
         end
 
         if direct.median_response > 0 do
-          IO.puts(format_row([
-            "Median response",
-            "#{direct.median_response}ms",
-            "#{proxy.median_response}ms",
-            format_overhead(direct.median_response, proxy.median_response)
-          ]))
+          IO.puts(
+            format_row([
+              "Median response",
+              "#{direct.median_response}ms",
+              "#{proxy.median_response}ms",
+              format_overhead(direct.median_response, proxy.median_response)
+            ])
+          )
         end
 
-        IO.puts(format_row([
-          "Avg response",
-          "#{direct.avg_response}ms",
-          "#{proxy.avg_response}ms",
-          format_overhead(direct.avg_response, proxy.avg_response)
-        ]))
+        IO.puts(
+          format_row([
+            "Avg response",
+            "#{direct.avg_response}ms",
+            "#{proxy.avg_response}ms",
+            format_overhead(direct.avg_response, proxy.avg_response)
+          ])
+        )
 
         if direct.p95_response > 0 do
-          IO.puts(format_row([
-            "95th percentile",
-            "#{direct.p95_response}ms",
-            "#{proxy.p95_response}ms",
-            format_overhead(direct.p95_response, proxy.p95_response)
-          ]))
+          IO.puts(
+            format_row([
+              "95th percentile",
+              "#{direct.p95_response}ms",
+              "#{proxy.p95_response}ms",
+              format_overhead(direct.p95_response, proxy.p95_response)
+            ])
+          )
         end
 
-        IO.puts(format_row([
-          "Max response",
-          "#{direct.max_response}ms",
-          "#{proxy.max_response}ms",
-          format_overhead(direct.max_response, proxy.max_response)
-        ]))
+        IO.puts(
+          format_row([
+            "Max response",
+            "#{direct.max_response}ms",
+            "#{proxy.max_response}ms",
+            format_overhead(direct.max_response, proxy.max_response)
+          ])
+        )
 
-        IO.puts(format_row([
-          "Total duration",
-          "#{direct.duration}ms",
-          "#{proxy.duration}ms",
-          format_duration_overhead(direct.duration, proxy.duration)
-        ]))
+        IO.puts(
+          format_row([
+            "Total duration",
+            "#{direct.duration}ms",
+            "#{proxy.duration}ms",
+            format_duration_overhead(direct.duration, proxy.duration)
+          ])
+        )
 
         # HTTP/2 specific statistics
         IO.puts(String.duplicate("-", 80))
         IO.puts("📡 HTTP/2 Multiplexing Statistics:")
         IO.puts(String.duplicate("-", 80))
 
-        IO.puts(format_row([
-          "H2 connections",
-          "#{direct.h2_connections}",
-          "#{proxy.h2_connections}",
-          "-"
-        ]))
+        IO.puts(
+          format_row([
+            "H2 connections",
+            "#{direct.h2_connections}",
+            "#{proxy.h2_connections}",
+            "-"
+          ])
+        )
 
-        IO.puts(format_row([
-          "H2 streams",
-          "#{direct.h2_requests}",
-          "#{proxy.h2_requests}",
-          "-"
-        ]))
+        IO.puts(
+          format_row([
+            "H2 streams",
+            "#{direct.h2_requests}",
+            "#{proxy.h2_requests}",
+            "-"
+          ])
+        )
 
-        IO.puts(format_row([
-          "Multiplex ratio",
-          "#{direct.h2_multiplex_ratio}x",
-          "#{proxy.h2_multiplex_ratio}x",
-          "-"
-        ]))
+        IO.puts(
+          format_row([
+            "Multiplex ratio",
+            "#{direct.h2_multiplex_ratio}x",
+            "#{proxy.h2_multiplex_ratio}x",
+            "-"
+          ])
+        )
 
-        IO.puts(format_row([
-          "Connect avg",
-          "#{direct.h2_connect_avg}ms",
-          "#{proxy.h2_connect_avg}ms",
-          format_overhead(direct.h2_connect_avg, proxy.h2_connect_avg)
-        ]))
+        IO.puts(
+          format_row([
+            "Connect avg",
+            "#{direct.h2_connect_avg}ms",
+            "#{proxy.h2_connect_avg}ms",
+            format_overhead(direct.h2_connect_avg, proxy.h2_connect_avg)
+          ])
+        )
 
-        IO.puts(format_row([
-          "Connect p95",
-          "#{direct.h2_connect_p95}ms",
-          "#{proxy.h2_connect_p95}ms",
-          format_overhead(direct.h2_connect_p95, proxy.h2_connect_p95)
-        ]))
+        IO.puts(
+          format_row([
+            "Connect p95",
+            "#{direct.h2_connect_p95}ms",
+            "#{proxy.h2_connect_p95}ms",
+            format_overhead(direct.h2_connect_p95, proxy.h2_connect_p95)
+          ])
+        )
 
-        IO.puts(format_row([
-          "Data sent",
-          format_bytes(direct.h2_send_bytes),
-          format_bytes(proxy.h2_send_bytes),
-          "-"
-        ]))
+        IO.puts(
+          format_row([
+            "Data sent",
+            format_bytes(direct.h2_send_bytes),
+            format_bytes(proxy.h2_send_bytes),
+            "-"
+          ])
+        )
 
-        IO.puts(format_row([
-          "Data received",
-          format_bytes(direct.h2_recv_bytes),
-          format_bytes(proxy.h2_recv_bytes),
-          "-"
-        ]))
-
+        IO.puts(
+          format_row([
+            "Data received",
+            format_bytes(direct.h2_recv_bytes),
+            format_bytes(proxy.h2_recv_bytes),
+            "-"
+          ])
+        )
       else
         IO.puts(format_row(["Requests/sec", "#{direct.requests_per_sec}", "N/A", "N/A"]))
         IO.puts(format_row(["Success rate", "#{direct.success_rate}%", "N/A", "N/A"]))
@@ -964,6 +1143,7 @@ defmodule LoadTestHttp2 do
       # Error details
       if direct.error_count > 0 do
         IO.puts("\n  ⚠️  Direct HTTP/2 errors (#{direct.error_count} total):")
+
         Enum.each(direct.error_breakdown, fn error ->
           IO.puts("      - #{error.type}: #{error.message} (#{error.count}x)")
         end)
@@ -971,6 +1151,7 @@ defmodule LoadTestHttp2 do
 
       if proxy_available and proxy != nil and proxy.error_count > 0 do
         IO.puts("\n  ⚠️  Proxy errors (#{proxy.error_count} total):")
+
         Enum.each(proxy.error_breakdown, fn error ->
           IO.puts("      - #{error.type}: #{error.message} (#{error.count}x)")
         end)
@@ -986,7 +1167,11 @@ defmodule LoadTestHttp2 do
       IO.puts("")
       IO.puts("   ✅ Uses Mint directly for true HTTP/2 client-to-proxy connections")
       IO.puts("   ✅ ALPN negotiates h2 after CONNECT tunnel establishment")
-      IO.puts("   ✅ Mock servers run on ports #{MockServer.base_port()}-#{MockServer.base_port() + MockServer.num_ports() - 1}")
+
+      IO.puts(
+        "   ✅ Mock servers run on ports #{MockServer.base_port()}-#{MockServer.base_port() + MockServer.num_ports() - 1}"
+      )
+
       IO.puts("")
       IO.puts("   📌 Key HTTP/2 metrics:")
       IO.puts("   - Multiplex ratio = streams / connections (higher = better reuse)")
@@ -997,6 +1182,7 @@ defmodule LoadTestHttp2 do
 
   defp format_row(columns) do
     [c1, c2, c3, c4] = columns
+
     "| #{String.pad_trailing(c1, 18)} | #{String.pad_trailing(c2, 15)} | #{String.pad_trailing(c3, 15)} | #{String.pad_trailing(c4, 15)} |"
   end
 
@@ -1028,15 +1214,19 @@ defmodule LoadTestHttp2 do
 
   defp format_overhead(_, _), do: "-"
 
-  defp format_rps_overhead(direct, proxy) when is_number(direct) and is_number(proxy) and direct > 0 do
+  defp format_rps_overhead(direct, proxy)
+       when is_number(direct) and is_number(proxy) and direct > 0 do
     percent_change = (proxy - direct) / direct * 100
 
     cond do
       percent_change > 0 ->
         "+#{Float.round(percent_change, 1)}% faster"
+
       percent_change < 0 ->
         "#{Float.round(abs(percent_change), 1)}% slower"
-      true -> "same"
+
+      true ->
+        "same"
     end
   end
 

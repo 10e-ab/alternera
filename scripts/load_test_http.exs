@@ -21,12 +21,18 @@ defmodule MockServer.Router do
 
   get "/fast" do
     Process.sleep(20)
-    conn |> put_resp_content_type("application/json") |> send_resp(200, Jason.encode!(%{message: "Fast", protocol: "http"}))
+
+    conn
+    |> put_resp_content_type("application/json")
+    |> send_resp(200, Jason.encode!(%{message: "Fast", protocol: "http"}))
   end
 
   get "/slow" do
     Process.sleep(300)
-    conn |> put_resp_content_type("application/json") |> send_resp(200, Jason.encode!(%{message: "Slow", protocol: "http"}))
+
+    conn
+    |> put_resp_content_type("application/json")
+    |> send_resp(200, Jason.encode!(%{message: "Slow", protocol: "http"}))
   end
 
   get "/json" do
@@ -42,11 +48,15 @@ defmodule MockServer.Router do
   end
 
   get "/health" do
-    conn |> put_resp_content_type("application/json") |> send_resp(200, Jason.encode!(%{status: "healthy"}))
+    conn
+    |> put_resp_content_type("application/json")
+    |> send_resp(200, Jason.encode!(%{status: "healthy"}))
   end
 
   match _ do
-    conn |> put_resp_content_type("application/json") |> send_resp(404, Jason.encode!(%{error: "Not found"}))
+    conn
+    |> put_resp_content_type("application/json")
+    |> send_resp(404, Jason.encode!(%{error: "Not found"}))
   end
 end
 
@@ -55,17 +65,29 @@ defmodule MockServer do
   @num_ports 100
 
   def start do
-    results = Enum.map(0..(@num_ports - 1), fn offset ->
-      port = @base_port + offset
-      opts = [port: port, plug: MockServer.Router, scheme: :http, thousand_island_options: [num_acceptors: 100]]
-      case Bandit.start_link(opts) do
-        {:ok, pid} -> {:ok, {port, pid}}
-        {:error, reason} -> {:error, {port, reason}}
-      end
-    end)
+    results =
+      Enum.map(0..(@num_ports - 1), fn offset ->
+        port = @base_port + offset
+
+        opts = [
+          port: port,
+          plug: MockServer.Router,
+          scheme: :http,
+          thousand_island_options: [num_acceptors: 100]
+        ]
+
+        case Bandit.start_link(opts) do
+          {:ok, pid} -> {:ok, {port, pid}}
+          {:error, reason} -> {:error, {port, reason}}
+        end
+      end)
 
     successes = Enum.filter(results, &match?({:ok, _}, &1))
-    IO.puts("✅ Started #{length(successes)} HTTP mock servers (ports #{@base_port}-#{@base_port + @num_ports - 1})")
+
+    IO.puts(
+      "✅ Started #{length(successes)} HTTP mock servers (ports #{@base_port}-#{@base_port + @num_ports - 1})"
+    )
+
     {:ok, successes}
   end
 end
@@ -104,6 +126,7 @@ defmodule ConnectionReuseTracker do
   def add_queue_time(duration_native) do
     # Convert native time units to milliseconds
     duration_ms = System.convert_time_unit(duration_native, :native, :millisecond)
+
     Agent.update(__MODULE__, fn state ->
       %{state | queue_times: [duration_ms | state.queue_times]}
     end)
@@ -113,17 +136,19 @@ defmodule ConnectionReuseTracker do
     state = Agent.get(__MODULE__, & &1)
     queue_times = state.queue_times
 
-    queue_stats = if length(queue_times) > 0 do
-      sorted = Enum.sort(queue_times)
-      %{
-        avg: Float.round(Enum.sum(queue_times) / length(queue_times), 1),
-        min: List.first(sorted),
-        max: List.last(sorted),
-        p95: Enum.at(sorted, round(length(sorted) * 0.95) - 1) || 0
-      }
-    else
-      %{avg: 0, min: 0, max: 0, p95: 0}
-    end
+    queue_stats =
+      if length(queue_times) > 0 do
+        sorted = Enum.sort(queue_times)
+
+        %{
+          avg: Float.round(Enum.sum(queue_times) / length(queue_times), 1),
+          min: List.first(sorted),
+          max: List.last(sorted),
+          p95: Enum.at(sorted, round(length(sorted) * 0.95) - 1) || 0
+        }
+      else
+        %{avg: 0, min: 0, max: 0, p95: 0}
+      end
 
     Map.put(state, :queue_stats, queue_stats)
   end
@@ -185,12 +210,7 @@ defmodule LoadTestComparison do
     IO.puts(String.duplicate("=", 60))
 
     # Start embedded mock servers (auto-cleanup on exit)
-    case MockServer.start() do
-      {:ok, _} -> :ok
-      {:error, reason} ->
-        IO.puts("❌ Failed to start mock servers: #{inspect(reason)}")
-        System.halt(1)
-    end
+    {:ok, _} = MockServer.start()
 
     # Brief pause to let servers fully initialize
     Process.sleep(500)
@@ -220,23 +240,27 @@ defmodule LoadTestComparison do
       {"Ultra extreme load", 300, 1200, 100}
     ]
 
-    results = Enum.map(scenarios, fn {name, concurrency, total, num_ports} ->
-      IO.puts("\n🔄 Testing: #{name} (#{concurrency} concurrent, #{total} requests, #{num_ports} ports)")
+    results =
+      Enum.map(scenarios, fn {name, concurrency, total, num_ports} ->
+        IO.puts(
+          "\n🔄 Testing: #{name} (#{concurrency} concurrent, #{total} requests, #{num_ports} ports)"
+        )
 
-      # Run direct HTTP test
-      IO.puts("   └─ Direct HTTP connection...")
-      direct_results = run_scenario(concurrency, total, num_ports, :direct)
+        # Run direct HTTP test
+        IO.puts("   └─ Direct HTTP connection...")
+        direct_results = run_scenario(concurrency, total, num_ports, :direct)
 
-      # Run proxy test if available
-      proxy_results = if proxy_available do
-        IO.puts("   └─ Through proxy...")
-        run_scenario(concurrency, total, num_ports, :proxy)
-      else
-        nil
-      end
+        # Run proxy test if available
+        proxy_results =
+          if proxy_available do
+            IO.puts("   └─ Through proxy...")
+            run_scenario(concurrency, total, num_ports, :proxy)
+          else
+            nil
+          end
 
-      {name, concurrency, total, num_ports, direct_results, proxy_results}
-    end)
+        {name, concurrency, total, num_ports, direct_results, proxy_results}
+      end)
 
     # Display results
     display_comparison(results, proxy_available)
@@ -261,12 +285,14 @@ defmodule LoadTestComparison do
     start_time = System.monotonic_time(:millisecond)
 
     # Create tasks for concurrent requests
-    tasks = for i <- 1..concurrency do
-      requests_per_task = div(total_requests, concurrency)
-      Task.async(fn ->
-        run_requests(requests_per_task, i, num_ports, mode)
-      end)
-    end
+    tasks =
+      for i <- 1..concurrency do
+        requests_per_task = div(total_requests, concurrency)
+
+        Task.async(fn ->
+          run_requests(requests_per_task, i, num_ports, mode)
+        end)
+      end
 
     # Wait for all tasks
     results = Enum.map(tasks, &Task.await(&1, 120_000))
@@ -305,6 +331,7 @@ defmodule LoadTestComparison do
       rescue
         e ->
           end_time = System.monotonic_time(:millisecond)
+
           %{
             status: :error,
             response_time: end_time - start_time,
@@ -370,15 +397,17 @@ defmodule LoadTestComparison do
     error_count = Enum.count(all_results, &(&1.status == :error))
     errors = Enum.filter(all_results, &(&1.status == :error))
 
-    response_times = all_results
-                    |> Enum.map(&Map.get(&1, :response_time))
-                    |> Enum.sort()
+    response_times =
+      all_results
+      |> Enum.map(&Map.get(&1, :response_time))
+      |> Enum.sort()
 
-    avg_response = if length(response_times) > 0 do
-      Enum.sum(response_times) / length(response_times)
-    else
-      0
-    end
+    avg_response =
+      if length(response_times) > 0 do
+        Enum.sum(response_times) / length(response_times)
+      else
+        0
+      end
 
     median_response = Enum.at(response_times, div(length(response_times), 2)) || 0
     p95_response = Enum.at(response_times, round(length(response_times) * 0.95) - 1) || 0
@@ -387,21 +416,23 @@ defmodule LoadTestComparison do
 
     requests_per_sec = total_requests / (duration / 1000)
 
-    error_breakdown = if error_count > 0 do
-      errors
-      |> Enum.group_by(fn e -> {e[:error_type], e[:error]} end)
-      |> Enum.map(fn {{type, msg}, instances} ->
-        %{
-          type: type,
-          message: msg,
-          count: length(instances),
-          endpoints: instances |> Enum.map(&Map.get(&1, :endpoint)) |> Enum.uniq() |> Enum.take(3)
-        }
-      end)
-      |> Enum.sort_by(& &1.count, :desc)
-    else
-      []
-    end
+    error_breakdown =
+      if error_count > 0 do
+        errors
+        |> Enum.group_by(fn e -> {e[:error_type], e[:error]} end)
+        |> Enum.map(fn {{type, msg}, instances} ->
+          %{
+            type: type,
+            message: msg,
+            count: length(instances),
+            endpoints:
+              instances |> Enum.map(&Map.get(&1, :endpoint)) |> Enum.uniq() |> Enum.take(3)
+          }
+        end)
+        |> Enum.sort_by(& &1.count, :desc)
+      else
+        []
+      end
 
     # Connection reuse from Finch telemetry:
     # - [:finch, :connect, :start] = new connection opened
@@ -409,7 +440,9 @@ defmodule LoadTestComparison do
     reused_count = conn_counts.reused
     new_conn_count = conn_counts.new
     total_conn_uses = reused_count + new_conn_count
-    reuse_rate = if total_conn_uses > 0, do: Float.round(reused_count / total_conn_uses * 100, 1), else: 0.0
+
+    reuse_rate =
+      if total_conn_uses > 0, do: Float.round(reused_count / total_conn_uses * 100, 1), else: 0.0
 
     # Queue stats (time waiting for connection from pool)
     queue_stats = conn_counts.queue_stats
@@ -449,113 +482,143 @@ defmodule LoadTestComparison do
       IO.puts(String.duplicate("-", 80))
 
       if proxy_available and proxy do
-        IO.puts(format_row([
-          "Requests/sec",
-          format_number(direct.requests_per_sec),
-          format_number(proxy.requests_per_sec),
-          format_rps_overhead(direct.requests_per_sec, proxy.requests_per_sec)
-        ]))
+        IO.puts(
+          format_row([
+            "Requests/sec",
+            format_number(direct.requests_per_sec),
+            format_number(proxy.requests_per_sec),
+            format_rps_overhead(direct.requests_per_sec, proxy.requests_per_sec)
+          ])
+        )
 
-        IO.puts(format_row([
-          "Success rate",
-          "#{direct.success_rate}%",
-          "#{proxy.success_rate}%",
-          "-"
-        ]))
+        IO.puts(
+          format_row([
+            "Success rate",
+            "#{direct.success_rate}%",
+            "#{proxy.success_rate}%",
+            "-"
+          ])
+        )
 
         if proxy.min_response > 0 and direct.min_response > 0 do
-          IO.puts(format_row([
-            "Min response",
-            "#{direct.min_response}ms",
-            "#{proxy.min_response}ms",
-            format_overhead(direct.min_response, proxy.min_response)
-          ]))
+          IO.puts(
+            format_row([
+              "Min response",
+              "#{direct.min_response}ms",
+              "#{proxy.min_response}ms",
+              format_overhead(direct.min_response, proxy.min_response)
+            ])
+          )
         end
 
         if direct.median_response > 0 do
-          IO.puts(format_row([
-            "Median response",
-            "#{direct.median_response}ms",
-            "#{proxy.median_response}ms",
-            format_overhead(direct.median_response, proxy.median_response)
-          ]))
+          IO.puts(
+            format_row([
+              "Median response",
+              "#{direct.median_response}ms",
+              "#{proxy.median_response}ms",
+              format_overhead(direct.median_response, proxy.median_response)
+            ])
+          )
         end
 
-        IO.puts(format_row([
-          "Avg response",
-          "#{direct.avg_response}ms",
-          "#{proxy.avg_response}ms",
-          format_overhead(direct.avg_response, proxy.avg_response)
-        ]))
+        IO.puts(
+          format_row([
+            "Avg response",
+            "#{direct.avg_response}ms",
+            "#{proxy.avg_response}ms",
+            format_overhead(direct.avg_response, proxy.avg_response)
+          ])
+        )
 
         if direct.p95_response > 0 do
-          IO.puts(format_row([
-            "95th percentile",
-            "#{direct.p95_response}ms",
-            "#{proxy.p95_response}ms",
-            format_overhead(direct.p95_response, proxy.p95_response)
-          ]))
+          IO.puts(
+            format_row([
+              "95th percentile",
+              "#{direct.p95_response}ms",
+              "#{proxy.p95_response}ms",
+              format_overhead(direct.p95_response, proxy.p95_response)
+            ])
+          )
         end
 
-        IO.puts(format_row([
-          "Max response",
-          "#{direct.max_response}ms",
-          "#{proxy.max_response}ms",
-          format_overhead(direct.max_response, proxy.max_response)
-        ]))
+        IO.puts(
+          format_row([
+            "Max response",
+            "#{direct.max_response}ms",
+            "#{proxy.max_response}ms",
+            format_overhead(direct.max_response, proxy.max_response)
+          ])
+        )
 
-        IO.puts(format_row([
-          "Total duration",
-          "#{direct.duration}ms",
-          "#{proxy.duration}ms",
-          format_duration_overhead(direct.duration, proxy.duration)
-        ]))
+        IO.puts(
+          format_row([
+            "Total duration",
+            "#{direct.duration}ms",
+            "#{proxy.duration}ms",
+            format_duration_overhead(direct.duration, proxy.duration)
+          ])
+        )
 
         # Connection reuse statistics
         IO.puts(String.duplicate("-", 80))
-        IO.puts(format_row([
-          "Conn reuse rate",
-          "#{direct.conn_reuse_rate}%",
-          "#{proxy.conn_reuse_rate}%",
-          "-"
-        ]))
 
-        IO.puts(format_row([
-          "Reused conns",
-          "#{direct.conn_reused}",
-          "#{proxy.conn_reused}",
-          "-"
-        ]))
+        IO.puts(
+          format_row([
+            "Conn reuse rate",
+            "#{direct.conn_reuse_rate}%",
+            "#{proxy.conn_reuse_rate}%",
+            "-"
+          ])
+        )
 
-        IO.puts(format_row([
-          "New conns",
-          "#{direct.conn_new}",
-          "#{proxy.conn_new}",
-          "-"
-        ]))
+        IO.puts(
+          format_row([
+            "Reused conns",
+            "#{direct.conn_reused}",
+            "#{proxy.conn_reused}",
+            "-"
+          ])
+        )
+
+        IO.puts(
+          format_row([
+            "New conns",
+            "#{direct.conn_new}",
+            "#{proxy.conn_new}",
+            "-"
+          ])
+        )
 
         # Queue time statistics (time waiting for connection from pool)
         IO.puts(String.duplicate("-", 80))
-        IO.puts(format_row([
-          "Queue avg",
-          "#{direct.queue_avg}ms",
-          "#{proxy.queue_avg}ms",
-          format_overhead(direct.queue_avg, proxy.queue_avg)
-        ]))
 
-        IO.puts(format_row([
-          "Queue p95",
-          "#{direct.queue_p95}ms",
-          "#{proxy.queue_p95}ms",
-          format_overhead(direct.queue_p95, proxy.queue_p95)
-        ]))
+        IO.puts(
+          format_row([
+            "Queue avg",
+            "#{direct.queue_avg}ms",
+            "#{proxy.queue_avg}ms",
+            format_overhead(direct.queue_avg, proxy.queue_avg)
+          ])
+        )
 
-        IO.puts(format_row([
-          "Queue max",
-          "#{direct.queue_max}ms",
-          "#{proxy.queue_max}ms",
-          format_overhead(direct.queue_max, proxy.queue_max)
-        ]))
+        IO.puts(
+          format_row([
+            "Queue p95",
+            "#{direct.queue_p95}ms",
+            "#{proxy.queue_p95}ms",
+            format_overhead(direct.queue_p95, proxy.queue_p95)
+          ])
+        )
+
+        IO.puts(
+          format_row([
+            "Queue max",
+            "#{direct.queue_max}ms",
+            "#{proxy.queue_max}ms",
+            format_overhead(direct.queue_max, proxy.queue_max)
+          ])
+        )
       else
         IO.puts(format_row(["Requests/sec", "#{direct.requests_per_sec}", "N/A", "N/A"]))
         IO.puts(format_row(["Success rate", "#{direct.success_rate}%", "N/A", "N/A"]))
@@ -569,6 +632,7 @@ defmodule LoadTestComparison do
       # Error details
       if direct.error_count > 0 do
         IO.puts("\n  ⚠️  Direct HTTP errors (#{direct.error_count} total):")
+
         Enum.each(direct.error_breakdown, fn error ->
           IO.puts("      - #{error.type}: #{error.message} (#{error.count}x)")
         end)
@@ -576,6 +640,7 @@ defmodule LoadTestComparison do
 
       if proxy_available and proxy != nil and proxy.error_count > 0 do
         IO.puts("\n  ⚠️  Proxy errors (#{proxy.error_count} total):")
+
         Enum.each(proxy.error_breakdown, fn error ->
           IO.puts("      - #{error.type}: #{error.message} (#{error.count}x)")
         end)
@@ -599,6 +664,7 @@ defmodule LoadTestComparison do
 
   defp format_row(columns) do
     [c1, c2, c3, c4] = columns
+
     "| #{String.pad_trailing(c1, 18)} | #{String.pad_trailing(c2, 15)} | #{String.pad_trailing(c3, 15)} | #{String.pad_trailing(c4, 15)} |"
   end
 
@@ -623,15 +689,19 @@ defmodule LoadTestComparison do
   defp format_overhead(_, _), do: "-"
 
   # Format requests/sec overhead (higher = better)
-  defp format_rps_overhead(direct, proxy) when is_number(direct) and is_number(proxy) and direct > 0 do
+  defp format_rps_overhead(direct, proxy)
+       when is_number(direct) and is_number(proxy) and direct > 0 do
     percent_change = (proxy - direct) / direct * 100
 
     cond do
       percent_change > 0 ->
         "+#{Float.round(percent_change, 1)}% faster"
+
       percent_change < 0 ->
         "#{Float.round(abs(percent_change), 1)}% slower"
-      true -> "same"
+
+      true ->
+        "same"
     end
   end
 
