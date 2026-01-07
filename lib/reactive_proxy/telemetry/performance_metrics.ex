@@ -90,11 +90,17 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     [:reactive_proxy, :outbound, :http2, :connection_created],
     [:reactive_proxy, :outbound, :http2, :connections_exhausted],
     [:reactive_proxy, :outbound, :http2, :fallback_to_http1],
+    # HTTP/2 queue waiting events
+    [:reactive_proxy, :outbound, :http2, :queue_wait_start],
+    [:reactive_proxy, :outbound, :http2, :queue_wait_success],
+    [:reactive_proxy, :outbound, :http2, :queue_wait_timeout],
     # ExchangeBuffer adaptive bulk insert events
     [:reactive_proxy, :exchange_buffer, :insert],
     [:reactive_proxy, :exchange_buffer, :flush],
     [:reactive_proxy, :exchange_buffer, :mode_change],
-    [:reactive_proxy, :exchange_buffer, :error]
+    [:reactive_proxy, :exchange_buffer, :error],
+    # Inbound HTTP/2 max_concurrent_streams enforcement
+    [:reactive_proxy, :inbound, :http2, :stream_refused]
   ]
 
   # DB Connection telemetry events
@@ -553,6 +559,11 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       http2_connections_exhausted: 0,
       # HTTP/2 to HTTP/1.1 fallback reasons (map of reason => count)
       http2_fallback_reasons: %{},
+      # HTTP/2 queue waiting metrics
+      http2_queue_wait_count: 0,
+      http2_queue_wait_success: 0,
+      http2_queue_wait_timeout: 0,
+      http2_queue_wait_times: [],
       # ExchangeBuffer adaptive bulk insert metrics
       exchange_buffer_direct_inserts: 0,
       exchange_buffer_bulk_inserts: 0,
@@ -562,7 +573,9 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       exchange_buffer_flush_sizes: [],
       exchange_buffer_flush_latencies: [],
       exchange_buffer_mode_changes: [],
-      exchange_buffer_errors: %{}
+      exchange_buffer_errors: %{},
+      # Inbound HTTP/2 max_concurrent_streams enforcement
+      inbound_http2_streams_refused: 0
     }
   end
 
@@ -794,6 +807,38 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     end)
   end
 
+  # HTTP/2 queue waiting events
+  defp record_metric(
+         metrics,
+         [:reactive_proxy, :outbound, :http2, :queue_wait_start],
+         _measurements,
+         _meta
+       ) do
+    update_in(metrics, [:http2_queue_wait_count], &(&1 + 1))
+  end
+
+  defp record_metric(
+         metrics,
+         [:reactive_proxy, :outbound, :http2, :queue_wait_success],
+         %{wait_time_ms: wait_time},
+         _meta
+       ) do
+    metrics
+    |> update_in([:http2_queue_wait_success], &(&1 + 1))
+    |> update_in([:http2_queue_wait_times], &[wait_time | &1])
+  end
+
+  defp record_metric(
+         metrics,
+         [:reactive_proxy, :outbound, :http2, :queue_wait_timeout],
+         %{wait_time_ms: wait_time},
+         _meta
+       ) do
+    metrics
+    |> update_in([:http2_queue_wait_timeout], &(&1 + 1))
+    |> update_in([:http2_queue_wait_times], &[wait_time | &1])
+  end
+
   # ExchangeBuffer insert events (direct or bulk)
   defp record_metric(
          metrics,
@@ -850,6 +895,16 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     update_in(metrics, [:exchange_buffer_errors], fn errors ->
       Map.update(errors, error_type, 1, &(&1 + 1))
     end)
+  end
+
+  # Inbound HTTP/2 stream refused (max_concurrent_streams enforcement)
+  defp record_metric(
+         metrics,
+         [:reactive_proxy, :inbound, :http2, :stream_refused],
+         %{count: count},
+         _meta
+       ) do
+    update_in(metrics, [:inbound_http2_streams_refused], &(&1 + count))
   end
 
   defp record_metric(metrics, _event, _measurements, _meta), do: metrics
@@ -967,10 +1022,14 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     inbound_workers =
       Application.get_env(:reactive_proxy, :proxy, []) |> Keyword.get(:accept_worker_count, 10)
 
+    inbound_config = Application.get_env(:reactive_proxy, :inbound, [])
+    inbound_h2_max_streams = Keyword.get(inbound_config, :http2_max_concurrent_streams, 128)
+
     IO.puts("\n  CONFIGURATION")
     IO.puts("  " <> String.duplicate("-", 40))
     IO.puts("  Inbound:")
     IO.puts("    accept_worker_count: #{inbound_workers}")
+    IO.puts("    http2_max_concurrent_streams: #{inbound_h2_max_streams}")
     IO.puts("  Outbound HTTP/1.1:")
     IO.puts("    pool_size: #{outbound.http1_pool_size}")
     IO.puts("    idle_timeout: #{outbound.http1_idle_timeout_ms}ms")
@@ -1146,14 +1205,22 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       IO.puts("  Outbound: Closed (remote/error): #{metrics.connection_closed_count}")
     end
 
+    # Report inbound HTTP/2 max_concurrent_streams enforcement
+    if metrics.inbound_http2_streams_refused > 0 do
+      IO.puts("\n  INBOUND HTTP/2 STREAM LIMITING")
+      IO.puts("  " <> String.duplicate("-", 40))
+      IO.puts("  Streams refused (REFUSED_STREAM): #{metrics.inbound_http2_streams_refused}")
+    end
+
     # Report HTTP/2 connection management events
     has_h2_mgmt_data =
       metrics.http2_connections_created > 0 or
         metrics.http2_connections_exhausted > 0 or
-        map_size(metrics.http2_fallback_reasons) > 0
+        map_size(metrics.http2_fallback_reasons) > 0 or
+        metrics.http2_queue_wait_count > 0
 
     if has_h2_mgmt_data do
-      IO.puts("\n  HTTP/2 CONNECTION MANAGEMENT")
+      IO.puts("\n  HTTP/2 OUTBOUND CONNECTION MANAGEMENT")
       IO.puts("  " <> String.duplicate("-", 40))
 
       if metrics.http2_connections_created > 0 do
@@ -1162,6 +1229,23 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
 
       if metrics.http2_connections_exhausted > 0 do
         IO.puts("  Connections exhausted (backpressure): #{metrics.http2_connections_exhausted}")
+      end
+
+      # Report queue waiting stats
+      if metrics.http2_queue_wait_count > 0 do
+        IO.puts("  Queue waiting:")
+        IO.puts("    Requests that waited: #{metrics.http2_queue_wait_count}")
+        IO.puts("    Successful (got capacity): #{metrics.http2_queue_wait_success}")
+        IO.puts("    Timeouts (fell back): #{metrics.http2_queue_wait_timeout}")
+
+        if length(metrics.http2_queue_wait_times) > 0 do
+          sorted = Enum.sort(metrics.http2_queue_wait_times)
+          count = length(sorted)
+          avg = Enum.sum(sorted) / count
+          max = List.last(sorted)
+          p95 = Enum.at(sorted, round(count * 0.95) - 1) || max
+          IO.puts("    Wait times: avg=#{Float.round(avg, 1)}ms, p95=#{p95}ms, max=#{max}ms")
+        end
       end
 
       # Report fallback reasons

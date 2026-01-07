@@ -53,7 +53,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   # @settings_timeout 0x04
   # @stream_closed 0x05
   # @frame_size_error 0x06
-  # @refused_stream 0x07
+  @refused_stream 0x07
   # @cancel 0x08
   # @connect_error 0x0A
   # @enhance_your_calm 0x0B
@@ -79,7 +79,8 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
         header_table_size: 4096,
         # Disabled for proxies
         enable_push: false,
-        max_concurrent_streams: 100,
+        # Default 128, can be overridden by config :reactive_proxy, :inbound, http2_max_concurrent_streams
+        max_concurrent_streams: 128,
         initial_window_size: 65_535,
         max_frame_size: 16_384,
         max_header_list_size: 8192
@@ -131,9 +132,12 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   Used by h2c upgrade to send SETTINGS immediately after 101 response.
   """
   def build_settings_frame do
-    # Default settings (same as State struct defaults)
+    # Read max_concurrent_streams from config
+    inbound_config = Application.get_env(:reactive_proxy, :inbound, [])
+    max_concurrent_streams = Keyword.get(inbound_config, :http2_max_concurrent_streams, 128)
+
     settings = %{
-      max_concurrent_streams: 100,
+      max_concurrent_streams: max_concurrent_streams,
       initial_window_size: 65_535,
       max_frame_size: 16_384
     }
@@ -231,8 +235,18 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
 
   @impl GenServer
   def init(initial_state) do
-    # Convert initial state map to State struct
+    # Read inbound HTTP/2 config
+    inbound_config = Application.get_env(:reactive_proxy, :inbound, [])
+    max_concurrent_streams = Keyword.get(inbound_config, :http2_max_concurrent_streams, 128)
+
+    # Convert initial state map to State struct with configured max_concurrent_streams
     state = struct(State, initial_state)
+
+    # Update settings with configured max_concurrent_streams
+    state = %{
+      state
+      | settings: %{state.settings | max_concurrent_streams: max_concurrent_streams}
+    }
 
     # DON'T set socket to active mode yet - we don't own the socket until
     # controlling_process is called. We'll do it in handle_cast(:start_processing)
@@ -695,6 +709,42 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
        ) do
     Logger.debug("[HTTP/2] Received HEADERS frame on stream #{stream_id}, flags: #{flags}")
 
+    # Enforce max_concurrent_streams limit (RFC 7540 Section 5.1.2)
+    # Count active streams (not closed) and reject if at or over limit
+    active_stream_count =
+      state.streams
+      |> Map.values()
+      |> Enum.count(fn stream -> stream.state != :closed end)
+
+    max_streams = state.settings.max_concurrent_streams
+
+    if active_stream_count >= max_streams do
+      Logger.warning(
+        "[HTTP/2] Rejecting stream #{stream_id}: at max_concurrent_streams limit (#{active_stream_count}/#{max_streams})"
+      )
+
+      # Emit telemetry for stream rejection
+      :telemetry.execute(
+        [:reactive_proxy, :inbound, :http2, :stream_refused],
+        %{count: 1},
+        %{
+          stream_id: stream_id,
+          active_streams: active_stream_count,
+          max_streams: max_streams,
+          connection_id: state.connection_id
+        }
+      )
+
+      # Send RST_STREAM with REFUSED_STREAM error code
+      send_rst_stream(state, stream_id, @refused_stream)
+      {:continue, state}
+    else
+      handle_headers_frame_impl(stream_id, payload, flags, state)
+    end
+  end
+
+  # Implementation of HEADERS frame handling after limit check
+  defp handle_headers_frame_impl(stream_id, payload, flags, state) do
     fragment = extract_header_fragment(flags, payload)
 
     Logger.debug(
@@ -1192,9 +1242,12 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     # Clean up direct streaming ETS entry
     H2DirectWriter.disable_direct_streaming(state.connection_id, stream_id)
 
+    # Clean up both streams and streaming_responses maps to free the stream slot
+    # This is essential for max_concurrent_streams enforcement
     state_with_deleted_stream = %{
       state
-      | streaming_responses: Map.delete(state.streaming_responses, stream_id)
+      | streams: Map.delete(state.streams, stream_id),
+        streaming_responses: Map.delete(state.streaming_responses, stream_id)
     }
 
     case result do

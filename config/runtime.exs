@@ -78,6 +78,7 @@ config :reactive_proxy, :proxy,
 # REACTIVE_PROXY_INBOUND_BODY_TIMEOUT_MS: Wait for client to send full body (default: 60000)
 # REACTIVE_PROXY_INBOUND_IDLE_TIMEOUT_MS: Idle connection timeout (default: 600000)
 # REACTIVE_PROXY_INBOUND_TUNNEL_IDLE_TIMEOUT_MS: CONNECT tunnel idle timeout (default: 600000)
+# REACTIVE_PROXY_INBOUND_HTTP2_MAX_CONCURRENT_STREAMS: HTTP/2 max concurrent streams per connection (default: 128)
 config :reactive_proxy, :inbound,
   initial_request_timeout_ms:
     String.to_integer(
@@ -90,7 +91,11 @@ config :reactive_proxy, :inbound,
   idle_timeout_ms:
     String.to_integer(System.get_env("REACTIVE_PROXY_INBOUND_IDLE_TIMEOUT_MS") || "600000"),
   tunnel_idle_timeout_ms:
-    String.to_integer(System.get_env("REACTIVE_PROXY_INBOUND_TUNNEL_IDLE_TIMEOUT_MS") || "600000")
+    String.to_integer(System.get_env("REACTIVE_PROXY_INBOUND_TUNNEL_IDLE_TIMEOUT_MS") || "600000"),
+  http2_max_concurrent_streams:
+    String.to_integer(
+      System.get_env("REACTIVE_PROXY_INBOUND_HTTP2_MAX_CONCURRENT_STREAMS") || "128"
+    )
 
 # Outbound settings (proxy -> upstream/backend servers)
 # HTTP/1.1 specific

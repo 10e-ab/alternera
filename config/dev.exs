@@ -29,7 +29,9 @@ config :reactive_proxy,
     # How long before closing an idle client connection
     idle_timeout_ms: 600_000,
     # How long before closing an idle CONNECT tunnel
-    tunnel_idle_timeout_ms: 600_000
+    tunnel_idle_timeout_ms: 600_000,
+    # HTTP/2 max concurrent streams per connection (RFC 7540 recommends >= 100, NGINX default is 128)
+    http2_max_concurrent_streams: 128
   ],
   # Outbound settings (proxy -> upstream/backend servers)
   outbound: [
@@ -44,7 +46,13 @@ config :reactive_proxy,
     # Fallback max concurrent streams (used if server doesn't advertise in SETTINGS)
     http2_max_concurrent_streams_fallback: 100,
     # Max HTTP/2 connections per host (grown on demand)
-    http2_max_connections_per_host: 10,
+    http2_max_connections_per_host: 5,
+    # Threshold (0.0-1.0) at which a connection is considered "busy" (triggers new connection creation)
+    # Lower = more aggressive connection creation, higher = more stream reuse
+    http2_busy_threshold: 0.3,
+    # Timeout (ms) for waiting in HTTP/2 queue when all connections are busy
+    # Set to 0 to disable queuing and fall back to HTTP/1.1 immediately
+    http2_queue_timeout_ms: 5_000,
     # Shared
     # How long to wait for upstream server to respond
     response_timeout_ms: 30_000
