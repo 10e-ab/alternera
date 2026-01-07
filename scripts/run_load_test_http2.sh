@@ -74,9 +74,6 @@ echo "=========================================="
 echo "  Performance Report"
 echo "=========================================="
 
-# Wait for all telemetry events to be processed
-echo "Waiting 3 seconds for metrics to settle..."
-sleep 3
 
 # Print PerformanceMetrics report (redirect remote IO to local stdout)
 elixir --name loadtest_report@127.0.0.1 --cookie reactive_proxy_secret -e '
