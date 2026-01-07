@@ -11,6 +11,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   require Logger
   import Bitwise
   alias ReactiveProxy.Proxy.Authenticator
+  alias ReactiveProxy.Proxy.H2DirectWriter
   alias ReactiveProxy.Proxy.HttpClientAdapter
   alias ReactiveProxy.Proxy.HttpExchangeRecorder
   alias ReactiveProxy.Proxy.HttpProxyServer
@@ -216,7 +217,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
       {:DOWN, ^ref, :process, ^pid, reason} ->
         case reason do
           :normal ->
-            Logger.info("[HTTP/2] Connection #{connection_id} closed normally")
+            Logger.debug("[HTTP/2] Connection #{connection_id} closed normally")
 
           other ->
             Logger.error(
@@ -307,13 +308,13 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
 
   @impl GenServer
   def handle_info({:ssl_closed, socket}, %{socket: socket} = state) do
-    Logger.info("[HTTP/2] SSL connection closed by client")
+    Logger.debug("[HTTP/2] SSL connection closed by client")
     {:stop, :normal, state}
   end
 
   @impl GenServer
   def handle_info({:tcp_closed, socket}, %{socket: socket} = state) do
-    Logger.info("[HTTP/2] TCP connection closed by client")
+    Logger.debug("[HTTP/2] TCP connection closed by client")
     {:stop, :normal, state}
   end
 
@@ -337,7 +338,27 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   end
 
   @impl GenServer
+  def handle_info({:stream_status, stream_id, status, send_time}, state) do
+    # Calculate and emit queue delay telemetry
+    receive_time = System.monotonic_time(:microsecond)
+    queue_delay = receive_time - send_time
+
+    :telemetry.execute(
+      [:reactive_proxy, :hot_path, :h2_stream_queue_delay],
+      %{delay: queue_delay},
+      %{stream_id: stream_id, message_type: :status, protocol: :http2}
+    )
+
+    handle_stream_status_impl(stream_id, status, state)
+  end
+
+  # Legacy handler without timestamp
+  @impl GenServer
   def handle_info({:stream_status, stream_id, status}, state) do
+    handle_stream_status_impl(stream_id, status, state)
+  end
+
+  defp handle_stream_status_impl(stream_id, status, state) do
     # Handle streaming status - start response collector and prepare for recording
     Logger.debug("[HTTP/2] Stream #{stream_id} received status: #{status}")
 
@@ -414,24 +435,86 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   end
 
   @impl GenServer
-  def handle_info({:stream_headers, stream_id, headers}, state) do
+  def handle_info({:stream_headers, stream_id, headers, send_time}, state) do
+    # Calculate and emit queue delay telemetry
+    receive_time = System.monotonic_time(:microsecond)
+    queue_delay = receive_time - send_time
+
+    :telemetry.execute(
+      [:reactive_proxy, :hot_path, :h2_stream_queue_delay],
+      %{delay: queue_delay},
+      %{stream_id: stream_id, message_type: :headers, protocol: :http2}
+    )
+
     # Handle streaming headers - send HEADERS frame to client immediately
     Logger.debug("[HTTP/2] Stream #{stream_id} received #{length(headers)} headers")
     updated_state = handle_stream_headers(state, stream_id, headers)
     {:noreply, updated_state}
   end
 
+  # Legacy handler without timestamp
   @impl GenServer
-  def handle_info({:stream_data, stream_id, chunk}, state) do
+  def handle_info({:stream_headers, stream_id, headers}, state) do
+    Logger.debug("[HTTP/2] Stream #{stream_id} received #{length(headers)} headers")
+    updated_state = handle_stream_headers(state, stream_id, headers)
+    {:noreply, updated_state}
+  end
+
+  @impl GenServer
+  def handle_info({:stream_data, stream_id, chunk, send_time}, state) do
+    # Calculate and emit queue delay telemetry
+    receive_time = System.monotonic_time(:microsecond)
+    queue_delay = receive_time - send_time
+
+    :telemetry.execute(
+      [:reactive_proxy, :hot_path, :h2_stream_queue_delay],
+      %{delay: queue_delay},
+      %{stream_id: stream_id, message_type: :data, protocol: :http2}
+    )
+
     # Handle streaming data - send DATA frame to client immediately
     Logger.debug("[HTTP/2] Stream #{stream_id} received #{byte_size(chunk)} bytes")
     updated_state = handle_stream_data(state, stream_id, chunk)
     {:noreply, updated_state}
   end
 
+  # Legacy handler without timestamp
+  @impl GenServer
+  def handle_info({:stream_data, stream_id, chunk}, state) do
+    Logger.debug("[HTTP/2] Stream #{stream_id} received #{byte_size(chunk)} bytes")
+    updated_state = handle_stream_data(state, stream_id, chunk)
+    {:noreply, updated_state}
+  end
+
+  # Handle body chunk for recording only (direct write already sent to socket)
+  @impl GenServer
+  def handle_info({:stream_body_chunk, stream_id, chunk}, state) do
+    # Lightweight handler - only updates body capture, no socket write needed
+    updated_state = handle_body_chunk_for_recording(state, stream_id, chunk)
+    {:noreply, updated_state}
+  end
+
+  @impl GenServer
+  def handle_info({:stream_complete, stream_id, result, task_complete_time}, state) do
+    # Calculate message queue delay
+    handler_receive_time = System.monotonic_time(:microsecond)
+    queue_delay = handler_receive_time - task_complete_time
+
+    :telemetry.execute(
+      [:reactive_proxy, :hot_path, :h2_message_queue_delay],
+      %{delay: queue_delay},
+      %{stream_id: stream_id, message_type: :stream_complete, protocol: :http2}
+    )
+
+    # Handle stream completion - send final DATA frame with END_STREAM
+    Logger.debug("[HTTP/2] Stream #{stream_id} complete: #{inspect(result)}")
+    updated_state = handle_stream_complete(state, stream_id, result)
+    {:noreply, updated_state}
+  end
+
+  # Legacy handler without timestamp (for backwards compatibility)
   @impl GenServer
   def handle_info({:stream_complete, stream_id, result}, state) do
-    # Handle stream completion - send final DATA frame with END_STREAM
     Logger.debug("[HTTP/2] Stream #{stream_id} complete: #{inspect(result)}")
     updated_state = handle_stream_complete(state, stream_id, result)
     {:noreply, updated_state}
@@ -483,7 +566,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
             # Connection should be closed - terminate GenServer
             # Note: We can't return {:stop, ...} from a helper function
             # Just log and mark for closure
-            Logger.info("[HTTP/2] Connection closing: #{inspect(reason)}")
+            Logger.debug("[HTTP/2] Connection closing: #{inspect(reason)}")
             send_goaway(new_state, 0x00, "")
             new_state
 
@@ -829,7 +912,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   defp extract_fragment_by_flags(false, false, data), do: data
 
   defp handle_goaway_frame(_frame, _state) do
-    Logger.info("[HTTP/2] Received GOAWAY frame")
+    Logger.debug("[HTTP/2] Received GOAWAY frame")
     {:stop, :goaway_received}
   end
 
@@ -873,6 +956,8 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
 
   # Handle streaming headers - send HEADERS frame immediately
   defp handle_stream_headers(state, stream_id, headers) do
+    headers_start = System.monotonic_time(:microsecond)
+
     # Get status from streaming_responses state
     status = get_in(state.streaming_responses, [stream_id, :status]) || 200
 
@@ -901,17 +986,45 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     response_headers = response_headers ++ filtered_headers
 
     # Encode headers using HPACK
+    encode_start = System.monotonic_time(:microsecond)
+
     {encoded_headers, new_send_hpack_state} =
       HPAX.encode(response_headers, state.send_hpack_state)
 
+    encode_duration = System.monotonic_time(:microsecond) - encode_start
+
     # Send HEADERS frame with END_HEADERS flag only (0x04)
     # No END_STREAM yet - data will follow
+    send_start = System.monotonic_time(:microsecond)
+
     headers_frame =
       build_frame(@frame_type_headers, 0x04, stream_id, IO.iodata_to_binary(encoded_headers))
 
     socket_send(state, headers_frame)
+    send_duration = System.monotonic_time(:microsecond) - send_start
+
+    total_duration = System.monotonic_time(:microsecond) - headers_start
+
+    # Emit streaming headers telemetry
+    :telemetry.execute(
+      [:reactive_proxy, :hot_path, :streaming_headers_send],
+      %{total: total_duration, encode: encode_duration, send: send_duration},
+      %{stream_id: stream_id, status: status, protocol: :http2}
+    )
 
     Logger.debug("[HTTP/2] Sent HEADERS frame for stream #{stream_id} (status: #{status})")
+
+    # Enable direct DATA streaming to bypass GenServer mailbox bottleneck
+    # DATA frames will be written directly to socket from the upstream callback
+    max_frame_size = Map.get(state.peer_settings, :max_frame_size, 16_384)
+
+    H2DirectWriter.enable_direct_streaming(
+      state.connection_id,
+      stream_id,
+      state.socket,
+      state.socket_type,
+      max_frame_size
+    )
 
     # Update state with new HPACK state and mark headers sent
     stream_data = Map.get(state.streaming_responses, stream_id, %{})
@@ -957,13 +1070,48 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     end
   end
 
+  # Handle body chunk for recording only (socket write already done via direct write)
+  # This is a lightweight handler that bypasses socket operations
+  defp handle_body_chunk_for_recording(state, stream_id, chunk) do
+    chunk_size = byte_size(chunk)
+
+    # Add chunk to response collector if present
+    stream_data = Map.get(state.streaming_responses, stream_id, %{})
+
+    updated_stream_data =
+      if Map.has_key?(stream_data, :response_collector) do
+        case ReactiveProxy.StreamingBodyCollector.add_chunk(stream_data.response_collector, chunk) do
+          {:ok, updated_collector} ->
+            Map.put(stream_data, :response_collector, updated_collector)
+
+          {:stop_collecting, _reason, collector_with_partial} ->
+            Logger.debug("[HTTP/2] Response collector stopped for stream #{stream_id}")
+            Map.put(stream_data, :response_collector, collector_with_partial)
+        end
+      else
+        stream_data
+      end
+
+    # Update bytes sent counter
+    current_bytes = Map.get(updated_stream_data, :bytes_sent, 0)
+    updated_stream_data = Map.put(updated_stream_data, :bytes_sent, current_bytes + chunk_size)
+
+    %{
+      state
+      | streaming_responses: Map.put(state.streaming_responses, stream_id, updated_stream_data)
+    }
+  end
+
   # Handle streaming data - send DATA frame immediately and capture body
   defp handle_stream_data(state, stream_id, chunk) do
+    send_start = System.monotonic_time(:microsecond)
+    chunk_size = byte_size(chunk)
+
     # Send DATA frame without END_STREAM flag (more data may follow)
     max_frame_size = Map.get(state.peer_settings, :max_frame_size, 16_384)
 
     # If chunk is larger than max_frame_size, need to split it
-    if byte_size(chunk) <= max_frame_size do
+    if chunk_size <= max_frame_size do
       # Fits in one frame
       data_frame = build_frame(@frame_type_data, 0x00, stream_id, chunk)
       socket_send(state, data_frame)
@@ -971,6 +1119,15 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
       # Need to split into multiple frames
       send_data_chunks_no_end_stream(state, stream_id, chunk, max_frame_size, 0)
     end
+
+    send_duration = System.monotonic_time(:microsecond) - send_start
+
+    # Emit streaming data telemetry
+    :telemetry.execute(
+      [:reactive_proxy, :hot_path, :streaming_data_send],
+      %{duration: send_duration, chunk_size: chunk_size},
+      %{stream_id: stream_id, protocol: :http2}
+    )
 
     # Add chunk to response collector if present
     stream_data = Map.get(state.streaming_responses, stream_id, %{})
@@ -1032,6 +1189,9 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     # race condition where stream ID gets reused before we finish recording
     stream_data = Map.get(state.streaming_responses, stream_id, %{})
 
+    # Clean up direct streaming ETS entry
+    H2DirectWriter.disable_direct_streaming(state.connection_id, stream_id)
+
     state_with_deleted_stream = %{
       state
       | streaming_responses: Map.delete(state.streaming_responses, stream_id)
@@ -1058,16 +1218,39 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   end
 
   defp handle_successful_stream_complete(state, stream_id, stream_data, response) do
+    complete_start = System.monotonic_time(:microsecond)
+
+    # Send final empty DATA frame with END_STREAM
+    send_start = System.monotonic_time(:microsecond)
     data_frame = build_frame(@frame_type_data, 0x01, stream_id, "")
     socket_send(state, data_frame)
+    send_duration = System.monotonic_time(:microsecond) - send_start
 
     # Emit request_complete telemetry after response is fully sent
     emit_request_complete_telemetry(stream_data, response.status)
 
     total_bytes = Map.get(stream_data, :bytes_sent, 0)
-    Logger.info("[HTTP/2] Stream #{stream_id} completed successfully, #{total_bytes} bytes sent")
+    Logger.debug("[HTTP/2] Stream #{stream_id} completed successfully, #{total_bytes} bytes sent")
 
+    # Record exchange (async)
+    record_start = System.monotonic_time(:microsecond)
     maybe_record_successful_exchange(stream_data, response, stream_id)
+    record_duration = System.monotonic_time(:microsecond) - record_start
+
+    total_duration = System.monotonic_time(:microsecond) - complete_start
+
+    # Emit stream completion telemetry
+    :telemetry.execute(
+      [:reactive_proxy, :hot_path, :streaming_complete],
+      %{
+        total: total_duration,
+        send: send_duration,
+        record: record_duration,
+        bytes_sent: total_bytes
+      },
+      %{stream_id: stream_id, status: response.status, protocol: :http2, success: true}
+    )
+
     state
   end
 
@@ -1187,7 +1370,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     payload = <<last_stream_id::32, error_code::32, debug_data::binary>>
     frame = build_frame(@frame_type_goaway, 0x00, 0, payload)
     socket_send(state, frame)
-    Logger.info("[HTTP/2] Sent GOAWAY with error #{error_code}: #{debug_data}")
+    Logger.debug("[HTTP/2] Sent GOAWAY with error #{error_code}: #{debug_data}")
   end
 
   # Process the initial request from h2c upgrade as stream 1
@@ -1273,18 +1456,38 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     # Spawn a task to handle this stream's request
     parent_pid = self()
     client_ip = state.client_ip
+    connection_id = state.connection_id
 
     Task.start(fn ->
       # Create streaming callback that sends messages back to handler
+      # For DATA chunks, tries direct socket write first to bypass GenServer mailbox
       stream_callback = fn
         {:status, status} ->
-          send(parent_pid, {:stream_status, stream.id, status})
+          send_time = System.monotonic_time(:microsecond)
+          send(parent_pid, {:stream_status, stream.id, status, send_time})
 
         {:headers, headers} ->
-          send(parent_pid, {:stream_headers, stream.id, headers})
+          send_time = System.monotonic_time(:microsecond)
+          send(parent_pid, {:stream_headers, stream.id, headers, send_time})
 
         {:data, chunk} ->
-          send(parent_pid, {:stream_data, stream.id, chunk})
+          # Try direct write to bypass GenServer mailbox bottleneck
+          case H2DirectWriter.try_direct_write(connection_id, stream.id, chunk) do
+            {:ok, :direct} ->
+              # Direct write succeeded - send lightweight message for body capture only
+              send(parent_pid, {:stream_body_chunk, stream.id, chunk})
+
+            {:ok, :queued} ->
+              # Direct streaming not enabled yet (before HEADERS sent), use GenServer path
+              send_time = System.monotonic_time(:microsecond)
+              send(parent_pid, {:stream_data, stream.id, chunk, send_time})
+
+            {:error, reason} ->
+              # Socket write failed - log error, stream will fail on complete
+              Logger.error(
+                "[HTTP/2] Direct write failed for stream #{stream.id}: #{inspect(reason)}"
+              )
+          end
 
         {:recording_info, prepared_request, request_start_time} ->
           # Send recording info back to handler so it can record the exchange
@@ -1298,8 +1501,11 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
 
       result = process_http2_request_sync(client_ip, stream, stream_callback)
 
-      # Send completion message (either success or error)
-      send(parent_pid, {:stream_complete, stream.id, result})
+      # Record timestamp when task is about to send completion message
+      task_complete_time = System.monotonic_time(:microsecond)
+
+      # Send completion message with timestamp for queue delay tracking
+      send(parent_pid, {:stream_complete, stream.id, result, task_complete_time})
     end)
 
     # Return state immediately - response will be sent when we receive the message
@@ -1417,6 +1623,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
          auth_info,
          stream_callback
        ) do
+    prep_start = System.monotonic_time(:microsecond)
     tenant_id = Map.get(auth_info, :tenant_id)
     Logger.debug("[HTTP/2] Stream #{stream.id} tenant allows HTTP/2")
 
@@ -1437,6 +1644,15 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
       else
         %{request_data: request_data_with_rules, url: final_url, user_id: user_id}
       end
+
+    # Emit request_prep telemetry (routing rules, recording prep, etc.)
+    prep_duration = System.monotonic_time(:microsecond) - prep_start
+
+    :telemetry.execute(
+      [:reactive_proxy, :hot_path, :request_prep],
+      %{duration: prep_duration},
+      %{host: stream.authority, port: 443, recording: should_record, protocol: :http2}
+    )
 
     request_start_time = System.monotonic_time(:millisecond)
 
@@ -1479,7 +1695,14 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
           %{host: stream.authority, status: response.status, protocol: :http2}
         )
 
-        Logger.info(
+        # Emit total_request telemetry for consistency with HTTP/1 path
+        :telemetry.execute(
+          [:reactive_proxy, :hot_path, :total_request],
+          %{duration: response_time * 1000},
+          %{host: stream.authority, port: 443, status: response.status, protocol: :http2}
+        )
+
+        Logger.debug(
           "[HTTP/2] Stream #{stream.id} got response: #{response.status} from #{url} (#{response_time}ms)"
         )
 
@@ -1497,6 +1720,13 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
           [:reactive_proxy, :pool, :request],
           %{duration: response_time * 1000},
           %{host: stream.authority, status: 502, protocol: :http2, error: true}
+        )
+
+        # Emit total_request telemetry for errors too
+        :telemetry.execute(
+          [:reactive_proxy, :hot_path, :total_request],
+          %{duration: response_time * 1000},
+          %{host: stream.authority, port: 443, status: 502, protocol: :http2}
         )
 
         Logger.error(
@@ -1522,6 +1752,16 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
 
   # Synchronous version for processing within a task
   defp process_http2_request_sync(client_ip, stream, stream_callback) do
+    # Calculate delay from headers received to task processing start
+    task_start_time = System.monotonic_time(:microsecond)
+    task_schedule_delay = task_start_time - stream.process_start_time
+
+    :telemetry.execute(
+      [:reactive_proxy, :hot_path, :h2_task_schedule_delay],
+      %{delay: task_schedule_delay},
+      %{stream_id: stream.id, protocol: :http2}
+    )
+
     url = build_full_url(stream)
     uri_path = extract_uri_path(stream)
     headers_with_host = build_headers_map(stream)
@@ -1638,6 +1878,8 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   end
 
   defp send_http2_response(state, stream_id, %Req.Response{} = response) do
+    resp_proc_start = System.monotonic_time(:microsecond)
+
     # Prepare response body
     body_binary =
       if response.body do
@@ -1686,7 +1928,18 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     {encoded_headers, new_send_hpack_state} =
       HPAX.encode(response_headers, state.send_hpack_state)
 
+    # Emit response_processing telemetry
+    resp_proc_duration = System.monotonic_time(:microsecond) - resp_proc_start
+
+    :telemetry.execute(
+      [:reactive_proxy, :hot_path, :response_processing],
+      %{total: resp_proc_duration, body_capture: 0, spy_eval: 0, record_async: 0},
+      %{protocol: :http2, status: response.status}
+    )
+
     # Send HEADERS frame with END_HEADERS flag only (0x04)
+    send_start = System.monotonic_time(:microsecond)
+
     headers_frame =
       build_frame(@frame_type_headers, 0x04, stream_id, IO.iodata_to_binary(encoded_headers))
 
@@ -1696,6 +1949,20 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     # Split body into chunks if needed
     max_frame_size = Map.get(state.peer_settings, :max_frame_size, 16_384)
     send_data_frames(state, stream_id, body_binary, max_frame_size)
+
+    # Emit response_send telemetry
+    send_duration = System.monotonic_time(:microsecond) - send_start
+    body_size = byte_size(body_binary)
+
+    # Get authority from stream for telemetry
+    stream = Map.get(state.streams, stream_id)
+    authority = if stream, do: stream.authority, else: "unknown"
+
+    :telemetry.execute(
+      [:reactive_proxy, :hot_path, :response_send],
+      %{duration: send_duration, body_size: body_size},
+      %{host: authority, port: 443, status: response.status, protocol: :http2}
+    )
 
     Logger.debug(
       "[HTTP/2] Sent response #{response.status} on stream #{stream_id} with body size: #{byte_size(body_binary)} bytes, content-encoding: #{inspect(response.headers["content-encoding"])}"
@@ -1746,6 +2013,8 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   end
 
   defp send_simple_error_response(state, stream_id, status_code, message) do
+    resp_proc_start = System.monotonic_time(:microsecond)
+
     # Get Accept header from the original request stream
     stream = Map.get(state.streams, stream_id)
     accept_header = get_accept_header(stream)
@@ -1762,8 +2031,19 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     {encoded_headers, new_send_hpack_state} =
       HPAX.encode(response_headers, state.send_hpack_state)
 
+    # Emit response_processing telemetry
+    resp_proc_duration = System.monotonic_time(:microsecond) - resp_proc_start
+
+    :telemetry.execute(
+      [:reactive_proxy, :hot_path, :response_processing],
+      %{total: resp_proc_duration, body_capture: 0, spy_eval: 0, record_async: 0},
+      %{protocol: :http2, status: status_code}
+    )
+
     # Send HEADERS frame with END_HEADERS flag only (0x04)
     # Do NOT set END_STREAM here since we're sending a DATA frame after
+    send_start = System.monotonic_time(:microsecond)
+
     headers_frame =
       build_frame(@frame_type_headers, 0x04, stream_id, IO.iodata_to_binary(encoded_headers))
 
@@ -1772,6 +2052,16 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     # Send DATA frames, respecting peer's max_frame_size
     max_frame_size = Map.get(state.peer_settings, :max_frame_size, 16_384)
     send_data_frames(state, stream_id, body, max_frame_size)
+
+    # Emit response_send telemetry
+    send_duration = System.monotonic_time(:microsecond) - send_start
+    authority = if stream, do: stream.authority, else: "unknown"
+
+    :telemetry.execute(
+      [:reactive_proxy, :hot_path, :response_send],
+      %{duration: send_duration, body_size: byte_size(body)},
+      %{host: authority, port: 443, status: status_code, protocol: :http2}
+    )
 
     Logger.debug("[HTTP/2] Sent HPACK-encoded response #{status_code} on stream #{stream_id}")
 

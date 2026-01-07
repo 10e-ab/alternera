@@ -9,6 +9,7 @@ defmodule ReactiveProxy.Application do
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.Proxy.WebSocketSessionCleanup
   alias ReactiveProxy.SSL.CertificateManager
+  alias ReactiveProxy.Proxy.H2DirectWriter
   alias ReactiveProxy.Telemetry.PassthroughMetrics
   alias ReactiveProxy.Telemetry.RoutingRulesHandler
   alias ReactiveProxy.Testing.TestMatcher
@@ -41,6 +42,9 @@ defmodule ReactiveProxy.Application do
 
     # Initialize routing rules cache (ETS table)
     ReactiveProxy.RoutingRules.start_cache()
+
+    # Initialize HTTP/2 direct writer ETS table for bypassing GenServer mailbox
+    H2DirectWriter.init()
 
     # Setup file logging with rotation using Erlang's built-in :logger_std_h
     setup_file_logging()
