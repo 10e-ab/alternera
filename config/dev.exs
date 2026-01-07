@@ -43,6 +43,8 @@ config :reactive_proxy,
     # HTTP/2 specific
     # Max concurrent streams per connection
     http2_max_concurrent_streams: 100,
+    # Max HTTP/2 connections per host (grown on demand)
+    http2_max_connections_per_host: 10,
     # Shared
     # How long to wait for upstream server to respond
     response_timeout_ms: 30_000
@@ -68,7 +70,7 @@ config :reactive_proxy, ReactiveProxy.TrafficRepo,
   port: String.to_integer(System.get_env("DB_PORT") || "5432"),
   stacktrace: true,
   show_sensitive_data_on_connection_error: true,
-  pool_size: 5
+  pool_size: 10
 
 # ObanRepo for background jobs (keeps Oban queries out of app metrics)
 config :reactive_proxy, ReactiveProxy.ObanRepo,

@@ -77,8 +77,19 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     [:reactive_proxy, :hot_path, :response_send],
     [:reactive_proxy, :hot_path, :request_complete],
     [:reactive_proxy, :hot_path, :connect_setup],
+    # HTTP/2 streaming response events
+    [:reactive_proxy, :hot_path, :streaming_headers_send],
+    [:reactive_proxy, :hot_path, :streaming_data_send],
+    [:reactive_proxy, :hot_path, :streaming_complete],
+    [:reactive_proxy, :hot_path, :h2_task_schedule_delay],
+    [:reactive_proxy, :hot_path, :h2_message_queue_delay],
+    [:reactive_proxy, :hot_path, :h2_stream_queue_delay],
     # Routing rules events (already exist in RoutingRuleEngine)
-    [:reactive_proxy, :routing_rules, :apply, :stop]
+    [:reactive_proxy, :routing_rules, :apply, :stop],
+    # HTTP/2 connection management events
+    [:reactive_proxy, :outbound, :http2, :connection_created],
+    [:reactive_proxy, :outbound, :http2, :connections_exhausted],
+    [:reactive_proxy, :outbound, :http2, :fallback_to_http1]
   ]
 
   # DB Connection telemetry events
@@ -513,7 +524,30 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       db_traffic_query_time: [],
       # Counters
       idle_timeout_count: 0,
-      connection_closed_count: 0
+      connection_closed_count: 0,
+      # HTTP/2 streaming response metrics
+      streaming_headers_total: [],
+      streaming_headers_encode: [],
+      streaming_headers_send: [],
+      streaming_data_duration: [],
+      streaming_data_bytes: 0,
+      streaming_data_chunks: 0,
+      streaming_complete_total: [],
+      streaming_complete_send: [],
+      streaming_complete_record: [],
+      streaming_complete_bytes: 0,
+      # HTTP/2 task scheduling and message queue delay
+      h2_task_schedule_delay: [],
+      h2_message_queue_delay: [],
+      # HTTP/2 streaming message queue delays (status, headers, data)
+      h2_stream_queue_status: [],
+      h2_stream_queue_headers: [],
+      h2_stream_queue_data: [],
+      # HTTP/2 connection management counters
+      http2_connections_created: 0,
+      http2_connections_exhausted: 0,
+      # HTTP/2 to HTTP/1.1 fallback reasons (map of reason => count)
+      http2_fallback_reasons: %{}
     }
   end
 
@@ -626,6 +660,125 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     record_db_metric(metrics, measurements, :traffic)
   end
 
+  # HTTP/2 streaming headers send
+  defp record_metric(
+         metrics,
+         [:reactive_proxy, :hot_path, :streaming_headers_send],
+         measurements,
+         _meta
+       ) do
+    metrics
+    |> update_in([:streaming_headers_total], &[Map.get(measurements, :total, 0) | &1])
+    |> update_in([:streaming_headers_encode], &[Map.get(measurements, :encode, 0) | &1])
+    |> update_in([:streaming_headers_send], &[Map.get(measurements, :send, 0) | &1])
+  end
+
+  # HTTP/2 streaming data send
+  defp record_metric(
+         metrics,
+         [:reactive_proxy, :hot_path, :streaming_data_send],
+         measurements,
+         _meta
+       ) do
+    metrics
+    |> update_in([:streaming_data_duration], &[Map.get(measurements, :duration, 0) | &1])
+    |> update_in([:streaming_data_bytes], &(&1 + Map.get(measurements, :chunk_size, 0)))
+    |> update_in([:streaming_data_chunks], &(&1 + 1))
+  end
+
+  # HTTP/2 streaming complete
+  defp record_metric(
+         metrics,
+         [:reactive_proxy, :hot_path, :streaming_complete],
+         measurements,
+         _meta
+       ) do
+    metrics
+    |> update_in([:streaming_complete_total], &[Map.get(measurements, :total, 0) | &1])
+    |> update_in([:streaming_complete_send], &[Map.get(measurements, :send, 0) | &1])
+    |> update_in([:streaming_complete_record], &[Map.get(measurements, :record, 0) | &1])
+    |> update_in([:streaming_complete_bytes], &(&1 + Map.get(measurements, :bytes_sent, 0)))
+  end
+
+  # HTTP/2 task schedule delay
+  defp record_metric(
+         metrics,
+         [:reactive_proxy, :hot_path, :h2_task_schedule_delay],
+         %{delay: delay},
+         _meta
+       ) do
+    update_in(metrics, [:h2_task_schedule_delay], &[delay | &1])
+  end
+
+  # HTTP/2 message queue delay
+  defp record_metric(
+         metrics,
+         [:reactive_proxy, :hot_path, :h2_message_queue_delay],
+         %{delay: delay},
+         _meta
+       ) do
+    update_in(metrics, [:h2_message_queue_delay], &[delay | &1])
+  end
+
+  # HTTP/2 streaming message queue delays (per message type)
+  defp record_metric(
+         metrics,
+         [:reactive_proxy, :hot_path, :h2_stream_queue_delay],
+         %{delay: delay},
+         %{message_type: :status}
+       ) do
+    update_in(metrics, [:h2_stream_queue_status], &[delay | &1])
+  end
+
+  defp record_metric(
+         metrics,
+         [:reactive_proxy, :hot_path, :h2_stream_queue_delay],
+         %{delay: delay},
+         %{message_type: :headers}
+       ) do
+    update_in(metrics, [:h2_stream_queue_headers], &[delay | &1])
+  end
+
+  defp record_metric(
+         metrics,
+         [:reactive_proxy, :hot_path, :h2_stream_queue_delay],
+         %{delay: delay},
+         %{message_type: :data}
+       ) do
+    update_in(metrics, [:h2_stream_queue_data], &[delay | &1])
+  end
+
+  # HTTP/2 connection management events
+  defp record_metric(
+         metrics,
+         [:reactive_proxy, :outbound, :http2, :connection_created],
+         _measurements,
+         _meta
+       ) do
+    update_in(metrics, [:http2_connections_created], &(&1 + 1))
+  end
+
+  defp record_metric(
+         metrics,
+         [:reactive_proxy, :outbound, :http2, :connections_exhausted],
+         _measurements,
+         _meta
+       ) do
+    update_in(metrics, [:http2_connections_exhausted], &(&1 + 1))
+  end
+
+  # HTTP/2 to HTTP/1.1 fallback tracking
+  defp record_metric(
+         metrics,
+         [:reactive_proxy, :outbound, :http2, :fallback_to_http1],
+         _measurements,
+         %{reason: reason}
+       ) do
+    update_in(metrics, [:http2_fallback_reasons], fn reasons ->
+      Map.update(reasons, reason, 1, &(&1 + 1))
+    end)
+  end
+
   defp record_metric(metrics, _event, _measurements, _meta), do: metrics
 
   defp record_db_metric(metrics, measurements, repo) do
@@ -671,8 +824,11 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   def handle_telemetry_event(event, measurements, metadata, _config) do
     # Safely send to the GenServer if it's running
     case Process.whereis(@name) do
-      nil -> :ok
-      pid -> send(pid, {:telemetry_event, event, measurements, metadata})
+      nil ->
+        :ok
+
+      pid ->
+        send(pid, {:telemetry_event, event, measurements, metadata})
     end
   end
 
@@ -748,6 +904,8 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     IO.puts("    pool_timeout: #{outbound.http1_pool_timeout_ms}ms")
     IO.puts("  Outbound HTTP/2:")
     IO.puts("    max_concurrent_streams: #{outbound.http2_max_concurrent_streams}")
+    IO.puts("    max_connections_per_host: #{outbound.http2_max_connections_per_host}")
+    IO.puts("    busy_threshold: #{outbound.http2_busy_threshold}")
     IO.puts("  Shared:")
     IO.puts("    response_timeout: #{outbound.response_timeout_ms}ms")
 
@@ -911,6 +1069,101 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       IO.puts("  Outbound: Closed (remote/error): #{metrics.connection_closed_count}")
     end
 
+    # Report HTTP/2 connection management events
+    has_h2_mgmt_data =
+      metrics.http2_connections_created > 0 or
+        metrics.http2_connections_exhausted > 0 or
+        map_size(metrics.http2_fallback_reasons) > 0
+
+    if has_h2_mgmt_data do
+      IO.puts("\n  HTTP/2 CONNECTION MANAGEMENT")
+      IO.puts("  " <> String.duplicate("-", 40))
+
+      if metrics.http2_connections_created > 0 do
+        IO.puts("  Connections created (on demand): #{metrics.http2_connections_created}")
+      end
+
+      if metrics.http2_connections_exhausted > 0 do
+        IO.puts("  Connections exhausted (backpressure): #{metrics.http2_connections_exhausted}")
+      end
+
+      # Report fallback reasons
+      if map_size(metrics.http2_fallback_reasons) > 0 do
+        total_fallbacks = Enum.sum(Map.values(metrics.http2_fallback_reasons))
+        IO.puts("  HTTP/1.1 fallbacks: #{total_fallbacks}")
+
+        metrics.http2_fallback_reasons
+        |> Enum.sort_by(fn {_reason, count} -> -count end)
+        |> Enum.each(fn {reason, count} ->
+          IO.puts("    - #{reason}: #{count}")
+        end)
+      end
+
+      # Show per-host connection stats
+      report_http2_per_host_stats()
+    end
+
+    # Report HTTP/2 streaming response metrics
+    if length(metrics.streaming_headers_total) > 0 do
+      IO.puts("\n  HTTP/2 STREAMING RESPONSE METRICS (microseconds)")
+      IO.puts("  " <> String.duplicate("-", 40))
+
+      if length(metrics.h2_task_schedule_delay) > 0 do
+        IO.puts("  Task Schedule Delay (headers recv → task start):")
+        report_timing_metric("    Delay", metrics.h2_task_schedule_delay)
+      end
+
+      if length(metrics.h2_message_queue_delay) > 0 do
+        IO.puts("  Message Queue Delay (task send → handler recv):")
+        report_timing_metric("    Delay", metrics.h2_message_queue_delay)
+      end
+
+      # Streaming message queue delays (per message type)
+      has_stream_queue_data =
+        length(metrics.h2_stream_queue_status) > 0 or
+          length(metrics.h2_stream_queue_headers) > 0 or
+          length(metrics.h2_stream_queue_data) > 0
+
+      if has_stream_queue_data do
+        IO.puts("  Streaming Message Queue Delays:")
+
+        if length(metrics.h2_stream_queue_status) > 0 do
+          report_timing_metric("    Status msgs", metrics.h2_stream_queue_status)
+        end
+
+        if length(metrics.h2_stream_queue_headers) > 0 do
+          report_timing_metric("    Headers msgs", metrics.h2_stream_queue_headers)
+        end
+
+        if length(metrics.h2_stream_queue_data) > 0 do
+          report_timing_metric(
+            "    Data msgs (#{length(metrics.h2_stream_queue_data)} chunks)",
+            metrics.h2_stream_queue_data
+          )
+        end
+      end
+
+      IO.puts("  Headers Send:")
+      report_timing_metric("    Total", metrics.streaming_headers_total)
+      report_timing_metric("    HPACK Encode", metrics.streaming_headers_encode)
+      report_timing_metric("    Socket Send", metrics.streaming_headers_send)
+
+      if length(metrics.streaming_data_duration) > 0 do
+        IO.puts("  Data Send:")
+        report_timing_metric("    Per-chunk duration", metrics.streaming_data_duration)
+        IO.puts("    Total chunks: #{metrics.streaming_data_chunks}")
+        IO.puts("    Total bytes: #{format_bytes(metrics.streaming_data_bytes)}")
+      end
+
+      if length(metrics.streaming_complete_total) > 0 do
+        IO.puts("  Stream Complete:")
+        report_timing_metric("    Total", metrics.streaming_complete_total)
+        report_timing_metric("    Final frame send", metrics.streaming_complete_send)
+        report_timing_metric("    Record async call", metrics.streaming_complete_record)
+        IO.puts("    Total bytes sent: #{format_bytes(metrics.streaming_complete_bytes)}")
+      end
+    end
+
     # Calculate and report proxy overhead (combine HTTP/1.1 and HTTP/2 request samples)
     outbound_samples = metrics.request_http1 ++ metrics.request_http2
     report_proxy_overhead(metrics.total_request, outbound_samples)
@@ -959,6 +1212,34 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
 
   defp report_timing_metric(name, _samples) do
     IO.puts("  #{name}: No samples")
+  end
+
+  defp report_http2_per_host_stats do
+    stats = MintPoolHttpClient.get_http2_connection_stats()
+
+    if length(stats.hosts) > 0 do
+      IO.puts(
+        "  Per-host connections (max: #{stats.max_connections_per_host}, busy threshold: #{stats.busy_threshold}):"
+      )
+
+      stats.hosts
+      |> Enum.sort_by(fn h -> -h.connection_count end)
+      |> Enum.take(10)
+      |> Enum.each(fn host ->
+        IO.puts(
+          "    #{host.host}:#{host.port}: #{host.connection_count} conn, " <>
+            "#{host.total_open_streams}/#{host.total_max_streams} streams (#{host.avg_utilization}%)"
+        )
+      end)
+
+      if length(stats.hosts) > 10 do
+        IO.puts("    ... and #{length(stats.hosts) - 10} more hosts")
+      end
+    end
+  rescue
+    e ->
+      Logger.debug("Failed to get HTTP/2 per-host stats: #{inspect(e)}")
+      :ok
   end
 
   defp report_db_queue_metrics(metrics) do
@@ -1155,8 +1436,10 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
               try do
                 {_state_name, state_data} = :sys.get_state(pid, 100)
                 map_size(state_data.requests)
-              rescue
-                _ -> 0
+              catch
+                # Handle both exits (like timeout) and exceptions
+                :exit, _ -> 0
+                _, _ -> 0
               end
 
             %{msg_queue: msg_queue, active_streams: active_streams}
@@ -1343,4 +1626,9 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   defp format_us(us) when us >= 1000, do: "#{Float.round(us / 1000, 2)}ms"
   defp format_us(us) when is_float(us), do: "#{Float.round(us, 1)}µs"
   defp format_us(us), do: "#{us}µs"
+
+  # Format bytes to human readable
+  defp format_bytes(bytes) when bytes >= 1_000_000, do: "#{Float.round(bytes / 1_000_000, 2)} MB"
+  defp format_bytes(bytes) when bytes >= 1_000, do: "#{Float.round(bytes / 1_000, 2)} KB"
+  defp format_bytes(bytes), do: "#{bytes} B"
 end

@@ -45,6 +45,17 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
     Keyword.get(outbound_config(), :http2_max_concurrent_streams, 100)
   end
 
+  # Max HTTP/2 connections per host (grown on demand when connections are busy)
+  defp default_outbound_http2_max_connections_per_host do
+    Keyword.get(outbound_config(), :http2_max_connections_per_host, 4)
+  end
+
+  # Threshold (0.0-1.0) at which a connection is considered "busy"
+  # E.g., 0.8 means 80% of max_concurrent_streams
+  defp default_outbound_http2_busy_threshold do
+    Keyword.get(outbound_config(), :http2_busy_threshold, 0.8)
+  end
+
   # Shared outbound settings
   defp default_outbound_response_timeout do
     Keyword.get(outbound_config(), :response_timeout_ms, 30_000)
@@ -60,6 +71,8 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
       http1_idle_timeout_ms: default_outbound_http1_idle_timeout(),
       http1_pool_timeout_ms: default_outbound_http1_pool_timeout(),
       http2_max_concurrent_streams: default_outbound_http2_max_concurrent_streams(),
+      http2_max_connections_per_host: default_outbound_http2_max_connections_per_host(),
+      http2_busy_threshold: default_outbound_http2_busy_threshold(),
       response_timeout_ms: default_outbound_response_timeout()
     }
   end
@@ -327,6 +340,7 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
           "HTTP/2 failed for #{host}:#{port} with error: #{inspect(error)}, blacklisting and using HTTP/1.1"
         )
 
+        emit_http1_fallback_telemetry(host, port, tenant_id, :blacklisted, error)
         ProtocolCache.blacklist_http2(host, port)
         make_http1_request(tenant_id, scheme, host, port, path, method, headers, body, opts)
 
@@ -340,6 +354,7 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
           "HTTP/2 request failed for #{host}:#{port}: #{inspect(reason)}, trying HTTP/1.1"
         )
 
+        emit_http1_fallback_telemetry(host, port, tenant_id, :request_error, reason)
         make_http1_request(tenant_id, scheme, host, port, path, method, headers, body, opts)
     end
   end
@@ -356,6 +371,7 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
           "HTTP/2 pool #{pool_name} is dead, recreating and falling back to HTTP/1.1"
         )
 
+        emit_http1_fallback_telemetry(host, port, tenant_id, :pool_dead, nil)
         # Remove dead pool from registry
         :ets.delete(@pool_registry, pool_key)
         # Try HTTP/1.1 instead
@@ -379,17 +395,20 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
           :exit, {:noproc, _} ->
             # Process died during the call
             Logger.warning("HTTP/2 pool died during request, falling back to HTTP/1.1")
+            emit_http1_fallback_telemetry(host, port, tenant_id, :pool_died_during_request, nil)
             :ets.delete(@pool_registry, pool_key)
             make_http1_request(tenant_id, scheme, host, port, path, method, headers, body, opts)
 
           :exit, {:shutdown, _} ->
             # Process shutting down
             Logger.warning("HTTP/2 pool shutting down, falling back to HTTP/1.1")
+            emit_http1_fallback_telemetry(host, port, tenant_id, :pool_shutdown, nil)
             :ets.delete(@pool_registry, pool_key)
             make_http1_request(tenant_id, scheme, host, port, path, method, headers, body, opts)
 
           :exit, reason ->
             Logger.error("HTTP/2 pool crashed: #{inspect(reason)}, falling back to HTTP/1.1")
+            emit_http1_fallback_telemetry(host, port, tenant_id, :pool_crashed, reason)
             :ets.delete(@pool_registry, pool_key)
             make_http1_request(tenant_id, scheme, host, port, path, method, headers, body, opts)
         end
@@ -400,19 +419,104 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
           {:error, %Mint.HTTPError{reason: {:protocol_error, :http1_fallback}}} ->
             # HTTP/2 not supported, fallback to HTTP/1.1
             Logger.debug("HTTP/2 not supported for #{host}, falling back to HTTP/1.1")
+            emit_http1_fallback_telemetry(host, port, tenant_id, :http2_not_supported, nil)
             make_http1_request(tenant_id, scheme, host, port, path, method, headers, body, opts)
 
-          {:error, %Mint.HTTPError{reason: {:protocol_error, _}}} ->
+          {:error, %Mint.HTTPError{reason: {:protocol_error, proto_error}}} ->
             # Other protocol error, fallback to HTTP/1.1
             Logger.debug("HTTP/2 protocol error for #{host}, falling back to HTTP/1.1")
+            emit_http1_fallback_telemetry(host, port, tenant_id, :protocol_error, proto_error)
             make_http1_request(tenant_id, scheme, host, port, path, method, headers, body, opts)
+
+          {:error, %Mint.HTTPError{reason: :too_many_concurrent_requests}} ->
+            # Stream limit hit - try to create new connection if under max
+            handle_too_many_streams(
+              tenant_id,
+              scheme,
+              host,
+              port,
+              path,
+              method,
+              headers,
+              body,
+              opts
+            )
 
           {:error, reason} ->
             Logger.error("HTTP/2 request failed: #{inspect(reason)}")
             # For any error, try HTTP/1.1 as fallback
             Logger.debug("Falling back to HTTP/1.1 after error")
+            emit_http1_fallback_telemetry(host, port, tenant_id, :other_error, reason)
             make_http1_request(tenant_id, scheme, host, port, path, method, headers, body, opts)
         end
+    end
+  end
+
+  # Handle too_many_concurrent_requests by trying to create a new connection
+  defp handle_too_many_streams(tenant_id, scheme, host, port, path, method, headers, body, opts) do
+    max_connections = default_outbound_http2_max_connections_per_host()
+    count_key = {:http2_count, tenant_id, host, port}
+
+    current_count =
+      case :ets.lookup(@pool_registry, count_key) do
+        [{^count_key, count}] -> count
+        [] -> 0
+      end
+
+    if current_count < max_connections do
+      # We can create a new connection
+      new_index = current_count
+      pool_name = create_http2_pool_at_index(tenant_id, host, port, new_index, opts, 0)
+
+      # Update connection count
+      :ets.insert(@pool_registry, {count_key, current_count + 1})
+
+      # Emit telemetry for new connection
+      :telemetry.execute(
+        [:reactive_proxy, :outbound, :http2, :connection_created],
+        %{count: 1, total_connections: current_count + 1},
+        %{host: host, port: port, tenant_id: tenant_id, reason: :stream_limit_hit}
+      )
+
+      Logger.info(
+        "[HTTP/2] Created new connection #{new_index + 1}/#{max_connections} to #{host}:#{port} after stream limit hit"
+      )
+
+      # Retry with the new pool
+      case MintHttp2Pool.request(pool_name, scheme, host, port, path, method, headers, body, opts) do
+        {:ok, response} ->
+          {:ok, response}
+
+        {:error, %Mint.HTTPError{reason: :too_many_concurrent_requests}} ->
+          # Still hit limit after retry - fall back to HTTP/1.1
+          Logger.debug(
+            "HTTP/2 stream limit hit even on new connection for #{host}:#{port}, falling back to HTTP/1.1"
+          )
+
+          emit_http1_fallback_telemetry(
+            host,
+            port,
+            tenant_id,
+            :too_many_concurrent_requests_after_retry,
+            nil
+          )
+
+          make_http1_request(tenant_id, scheme, host, port, path, method, headers, body, opts)
+
+        {:error, reason} ->
+          # Other error - fall back to HTTP/1.1
+          Logger.debug("HTTP/2 request failed on new connection: #{inspect(reason)}")
+          emit_http1_fallback_telemetry(host, port, tenant_id, :new_connection_error, reason)
+          make_http1_request(tenant_id, scheme, host, port, path, method, headers, body, opts)
+      end
+    else
+      # At max connections - fall back to HTTP/1.1
+      Logger.debug(
+        "HTTP/2 at max connections (#{max_connections}) for #{host}:#{port}, falling back to HTTP/1.1"
+      )
+
+      emit_http1_fallback_telemetry(host, port, tenant_id, :at_max_connections, nil)
+      make_http1_request(tenant_id, scheme, host, port, path, method, headers, body, opts)
     end
   end
 
@@ -441,27 +545,114 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
   end
 
   defp ensure_http2_pool_exists(tenant_id, host, port, opts) do
-    pool_key = {tenant_id, host, port, :http2}
+    # Envoy-style connection management:
+    # 1. Find first connection that's not busy
+    # 2. If all busy and under max, create new connection
+    # 3. If at max and all busy, return error (backpressure)
+    max_connections = default_outbound_http2_max_connections_per_host()
+    busy_threshold = default_outbound_http2_busy_threshold()
 
-    case :ets.lookup(@pool_registry, pool_key) do
-      [{^pool_key, name}] ->
-        # Verify the pool process is actually alive
-        case Process.whereis(name) do
-          nil ->
-            # Pool process doesn't exist, clean up stale ETS entry and recreate
-            Logger.warning("Found stale pool entry for #{name}, cleaning up and recreating pool")
+    # Get existing connection count for this host
+    count_key = {:http2_count, tenant_id, host, port}
 
-            :ets.delete(@pool_registry, pool_key)
-            create_http2_pool(tenant_id, host, port, opts, 0)
+    current_count =
+      case :ets.lookup(@pool_registry, count_key) do
+        [{^count_key, count}] -> count
+        [] -> 0
+      end
 
-          _pid ->
-            # Pool exists and is alive
-            name
-        end
+    # Try to find an available connection
+    case find_available_http2_pool(tenant_id, host, port, current_count, busy_threshold) do
+      {:ok, pool_name} ->
+        pool_name
 
-      [] ->
-        create_http2_pool(tenant_id, host, port, opts, 0)
+      :all_busy when current_count < max_connections ->
+        # All existing connections are busy, create a new one
+        new_index = current_count
+        pool_name = create_http2_pool_at_index(tenant_id, host, port, new_index, opts, 0)
+
+        # Update connection count
+        :ets.insert(@pool_registry, {count_key, current_count + 1})
+
+        # Emit telemetry for new connection
+        :telemetry.execute(
+          [:reactive_proxy, :outbound, :http2, :connection_created],
+          %{count: 1, total_connections: current_count + 1},
+          %{host: host, port: port, tenant_id: tenant_id, reason: :capacity}
+        )
+
+        Logger.info(
+          "[HTTP/2] Created new connection #{new_index + 1}/#{max_connections} to #{host}:#{port} (existing connections busy)"
+        )
+
+        pool_name
+
+      :all_busy ->
+        # At max connections and all are busy - emit telemetry and warning
+        :telemetry.execute(
+          [:reactive_proxy, :outbound, :http2, :connections_exhausted],
+          %{count: 1, max_connections: max_connections},
+          %{host: host, port: port, tenant_id: tenant_id}
+        )
+
+        Logger.warning(
+          "[HTTP/2] All #{max_connections} connections to #{host}:#{port} are at capacity"
+        )
+
+        # Return first pool anyway - request will likely get too_many_concurrent_requests
+        # which triggers HTTP/1.1 fallback
+        get_http2_pool_name(tenant_id, host, port, 0)
+
+      :no_connections ->
+        # No connections exist yet, create the first one
+        pool_name = create_http2_pool_at_index(tenant_id, host, port, 0, opts, 0)
+        :ets.insert(@pool_registry, {count_key, 1})
+
+        # Emit telemetry for first connection
+        :telemetry.execute(
+          [:reactive_proxy, :outbound, :http2, :connection_created],
+          %{count: 1, total_connections: 1},
+          %{host: host, port: port, tenant_id: tenant_id, reason: :initial}
+        )
+
+        pool_name
     end
+  end
+
+  # Find first HTTP/2 pool that has capacity (not busy)
+  defp find_available_http2_pool(_tenant_id, _host, _port, 0, _threshold), do: :no_connections
+
+  defp find_available_http2_pool(tenant_id, host, port, count, threshold) do
+    # Check each existing pool for capacity
+    Enum.reduce_while(0..(count - 1), :all_busy, fn index, _acc ->
+      pool_name = get_http2_pool_name(tenant_id, host, port, index)
+
+      case Process.whereis(pool_name) do
+        nil ->
+          # Pool is dead, skip it (will be cleaned up later)
+          {:cont, :all_busy}
+
+        _pid ->
+          case MintHttp2Pool.get_capacity(pool_name) do
+            {:ok, %{open_streams: open, max_streams: max}} ->
+              busy_limit = trunc(max * threshold)
+
+              if open < busy_limit do
+                {:halt, {:ok, pool_name}}
+              else
+                {:cont, :all_busy}
+              end
+
+            {:error, _} ->
+              # Connection not ready, skip
+              {:cont, :all_busy}
+          end
+      end
+    end)
+  end
+
+  defp get_http2_pool_name(tenant_id, host, port, index) do
+    :"ReactiveProxy.MintPool.#{tenant_id}.#{host}.#{port}.HTTP2.#{index}"
   end
 
   defp create_http1_pool(tenant_id, host, port, _opts, attempt)
@@ -529,19 +720,19 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
     end
   end
 
-  defp create_http2_pool(tenant_id, host, port, _opts, attempt)
+  defp create_http2_pool_at_index(tenant_id, host, port, pool_index, _opts, attempt)
        when attempt >= @max_pool_lock_retries do
     Logger.error(
-      "Failed to acquire pool lock for tenant #{tenant_id} host #{host}:#{port} after #{attempt} attempts"
+      "Failed to acquire pool lock for tenant #{tenant_id} host #{host}:#{port} pool #{pool_index} after #{attempt} attempts"
     )
 
     raise "Failed to acquire HTTP/2 pool lock after #{@max_pool_lock_retries} attempts"
   end
 
-  defp create_http2_pool(tenant_id, host, port, opts, attempt) do
-    pool_key = {tenant_id, host, port, :http2}
-    # Create unique pool name including host and port
-    pool_name = :"ReactiveProxy.MintPool.#{tenant_id}.#{host}.#{port}.HTTP2"
+  defp create_http2_pool_at_index(tenant_id, host, port, pool_index, opts, attempt) do
+    pool_key = {tenant_id, host, port, :http2, pool_index}
+    # Create unique pool name including host, port, and index
+    pool_name = get_http2_pool_name(tenant_id, host, port, pool_index)
 
     # Use a lock to prevent race conditions
     lock_key = {:lock, pool_key}
@@ -571,7 +762,11 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
             case DynamicSupervisor.start_child(@pool_supervisor, child_spec) do
               {:ok, _pid} ->
                 :ets.insert(@pool_registry, {pool_key, pool_name})
-                Logger.info("Created HTTP/2 pool for tenant #{tenant_id}")
+
+                Logger.debug(
+                  "[HTTP/2] Created pool #{pool_index} for tenant #{tenant_id} host #{host}:#{port}"
+                )
+
                 pool_name
 
               {:error, {:already_started, _pid}} ->
@@ -580,7 +775,7 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
 
               {:error, reason} ->
                 Logger.error(
-                  "Failed to create HTTP/2 pool for tenant #{tenant_id}: #{inspect(reason)}"
+                  "Failed to create HTTP/2 pool #{pool_index} for tenant #{tenant_id}: #{inspect(reason)}"
                 )
 
                 raise "Failed to create HTTP/2 pool: #{inspect(reason)}"
@@ -593,7 +788,7 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
       # Someone else has the lock, wait with exponential backoff and retry
       backoff_ms = min(@base_backoff_ms * :math.pow(2, attempt), 500) |> round()
       Process.sleep(backoff_ms)
-      create_http2_pool(tenant_id, host, port, opts, attempt + 1)
+      create_http2_pool_at_index(tenant_id, host, port, pool_index, opts, attempt + 1)
     end
   end
 
@@ -681,4 +876,115 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
   end
 
   defp add_retry_count_to_response(response, _retry_count), do: response
+
+  # Emit telemetry when falling back from HTTP/2 to HTTP/1.1
+  defp emit_http1_fallback_telemetry(host, port, tenant_id, reason, details) do
+    :telemetry.execute(
+      [:reactive_proxy, :outbound, :http2, :fallback_to_http1],
+      %{count: 1},
+      %{
+        host: host,
+        port: port,
+        tenant_id: tenant_id,
+        reason: reason,
+        details: details
+      }
+    )
+  end
+
+  @doc """
+  Get detailed HTTP/2 connection statistics per host.
+
+  Returns a map with per-host connection counts and utilization.
+  """
+  def get_http2_connection_stats do
+    # Get all HTTP/2 pool entries
+    all_entries = :ets.tab2list(@pool_registry)
+
+    # Get connection counts per host (stored in ETS for tracking)
+    _count_entries =
+      all_entries
+      |> Enum.filter(fn
+        {{:http2_count, _tenant_id, _host, _port}, _count} -> true
+        _ -> false
+      end)
+      |> Enum.map(fn {{:http2_count, tenant_id, host, port}, count} ->
+        %{tenant_id: tenant_id, host: host, port: port, connection_count: count}
+      end)
+
+    # Get individual pool entries with their capacity
+    pool_entries =
+      all_entries
+      |> Enum.filter(fn
+        {{_tenant_id, _host, _port, :http2, _index}, _name} -> true
+        _ -> false
+      end)
+      |> Enum.map(fn {{tenant_id, host, port, :http2, index}, pool_name} ->
+        capacity =
+          case Process.whereis(pool_name) do
+            nil ->
+              %{status: :dead}
+
+            _pid ->
+              case MintHttp2Pool.get_capacity(pool_name) do
+                {:ok, cap} ->
+                  utilization = cap.open_streams / max(cap.max_streams, 1) * 100
+                  Map.merge(cap, %{status: :connected, utilization: Float.round(utilization, 1)})
+
+                {:error, reason} ->
+                  %{status: :error, error: reason}
+              end
+          end
+
+        %{
+          tenant_id: tenant_id,
+          host: host,
+          port: port,
+          index: index,
+          pool_name: pool_name,
+          capacity: capacity
+        }
+      end)
+
+    # Group by host for summary
+    hosts_summary =
+      pool_entries
+      |> Enum.group_by(fn e -> {e.tenant_id, e.host, e.port} end)
+      |> Enum.map(fn {{tenant_id, host, port}, pools} ->
+        total_open =
+          pools
+          |> Enum.map(fn p -> Map.get(p.capacity, :open_streams, 0) end)
+          |> Enum.sum()
+
+        total_max =
+          pools
+          |> Enum.map(fn p -> Map.get(p.capacity, :max_streams, 0) end)
+          |> Enum.sum()
+
+        avg_utilization =
+          if total_max > 0 do
+            Float.round(total_open / total_max * 100, 1)
+          else
+            0.0
+          end
+
+        %{
+          tenant_id: tenant_id,
+          host: host,
+          port: port,
+          connection_count: length(pools),
+          total_open_streams: total_open,
+          total_max_streams: total_max,
+          avg_utilization: avg_utilization,
+          pools: pools
+        }
+      end)
+
+    %{
+      hosts: hosts_summary,
+      total_connections: length(pool_entries),
+      max_connections_per_host: default_outbound_http2_max_connections_per_host(),
+      busy_threshold: default_outbound_http2_busy_threshold()
+    }
+  end
 end

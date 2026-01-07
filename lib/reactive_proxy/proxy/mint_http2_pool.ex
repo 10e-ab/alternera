@@ -76,6 +76,22 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
     end
   end
 
+  @doc """
+  Returns capacity info for this connection.
+
+  Returns `{:ok, %{open_streams: n, max_streams: m}}` if connected,
+  or `{:error, :not_connected}` if disconnected.
+
+  Use this to check if a connection has room before sending a request.
+  """
+  def get_capacity(pool) do
+    try do
+      :gen_statem.call(pool, :get_capacity, 5000)
+    catch
+      :exit, _ -> {:error, :not_available}
+    end
+  end
+
   # gen_statem callbacks
 
   @impl true
@@ -167,6 +183,10 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
     end
   end
 
+  def disconnected({:call, from}, :get_capacity, _state) do
+    {:keep_state_and_data, [{:reply, from, {:error, :not_connected}}]}
+  end
+
   def disconnected(:info, _msg, _state) do
     :keep_state_and_data
   end
@@ -193,6 +213,18 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
 
       true ->
         handle_http2_request(from, request_params, state)
+    end
+  end
+
+  def connected({:call, from}, :get_capacity, state) do
+    if state.conn do
+      open_streams = Mint.HTTP2.open_request_count(state.conn)
+      max_streams = Mint.HTTP2.get_server_setting(state.conn, :max_concurrent_streams) || 100
+
+      {:keep_state_and_data,
+       [{:reply, from, {:ok, %{open_streams: open_streams, max_streams: max_streams}}}]}
+    else
+      {:keep_state_and_data, [{:reply, from, {:error, :not_connected}}]}
     end
   end
 
@@ -313,6 +345,12 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
       {:ok, conn, ref} ->
         new_state = track_request(state, conn, ref, from, response_callback)
         {:keep_state, new_state}
+
+      {:error, conn, %Mint.HTTPError{reason: :too_many_concurrent_requests} = reason} ->
+        # Connection is at stream capacity but still healthy - don't close it
+        # Just return the error and let the caller try another connection
+        Logger.debug("HTTP/2 connection at stream capacity for #{host}:#{port}")
+        {:keep_state, %{state | conn: conn}, [{:reply, from, {:error, reason}}]}
 
       {:error, conn, reason} ->
         Logger.error("Request failed: #{inspect(reason)}")
