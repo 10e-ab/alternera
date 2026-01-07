@@ -109,10 +109,10 @@ config :reactive_proxy, :outbound,
     String.to_integer(System.get_env("REACTIVE_PROXY_OUTBOUND_HTTP1_POOL_TIMEOUT_MS") || "5000"),
   http1_idle_timeout_ms:
     String.to_integer(System.get_env("REACTIVE_PROXY_OUTBOUND_HTTP1_IDLE_TIMEOUT_MS") || "10000"),
-  # HTTP/2 specific
-  http2_max_concurrent_streams:
+  # HTTP/2 specific (fallback if server doesn't advertise in SETTINGS)
+  http2_max_concurrent_streams_fallback:
     String.to_integer(
-      System.get_env("REACTIVE_PROXY_OUTBOUND_HTTP2_MAX_CONCURRENT_STREAMS") || "100"
+      System.get_env("REACTIVE_PROXY_OUTBOUND_HTTP2_MAX_CONCURRENT_STREAMS_FALLBACK") || "100"
     ),
   # Shared
   response_timeout_ms:

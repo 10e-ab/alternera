@@ -41,8 +41,9 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
   end
 
   # Outbound HTTP/2 specific settings
-  defp default_outbound_http2_max_concurrent_streams do
-    Keyword.get(outbound_config(), :http2_max_concurrent_streams, 100)
+  # Fallback value used when upstream server doesn't advertise max_concurrent_streams in SETTINGS
+  defp default_outbound_http2_max_concurrent_streams_fallback do
+    Keyword.get(outbound_config(), :http2_max_concurrent_streams_fallback, 100)
   end
 
   # Max HTTP/2 connections per host (grown on demand when connections are busy)
@@ -70,11 +71,20 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
       http1_pool_size: default_outbound_http1_pool_size(),
       http1_idle_timeout_ms: default_outbound_http1_idle_timeout(),
       http1_pool_timeout_ms: default_outbound_http1_pool_timeout(),
-      http2_max_concurrent_streams: default_outbound_http2_max_concurrent_streams(),
+      http2_max_concurrent_streams_fallback:
+        default_outbound_http2_max_concurrent_streams_fallback(),
       http2_max_connections_per_host: default_outbound_http2_max_connections_per_host(),
       http2_busy_threshold: default_outbound_http2_busy_threshold(),
       response_timeout_ms: default_outbound_response_timeout()
     }
+  end
+
+  @doc """
+  Returns the fallback value for HTTP/2 max concurrent streams.
+  Used when upstream server doesn't advertise the setting.
+  """
+  def http2_max_concurrent_streams_fallback do
+    default_outbound_http2_max_concurrent_streams_fallback()
   end
 
   # Known HTTP schemes - prevents atom table exhaustion from malicious input
@@ -749,11 +759,11 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
             # Create the HTTP/2 pool
             pool_opts = [
               name: pool_name,
-              max_concurrent_streams:
+              max_concurrent_streams_fallback:
                 Keyword.get(
                   opts,
-                  :max_concurrent_streams,
-                  default_outbound_http2_max_concurrent_streams()
+                  :max_concurrent_streams_fallback,
+                  default_outbound_http2_max_concurrent_streams_fallback()
                 )
             ]
 

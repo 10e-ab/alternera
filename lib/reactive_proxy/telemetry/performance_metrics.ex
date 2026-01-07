@@ -976,7 +976,11 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     IO.puts("    idle_timeout: #{outbound.http1_idle_timeout_ms}ms")
     IO.puts("    pool_timeout: #{outbound.http1_pool_timeout_ms}ms")
     IO.puts("  Outbound HTTP/2:")
-    IO.puts("    max_concurrent_streams: #{outbound.http2_max_concurrent_streams}")
+
+    IO.puts(
+      "    max_concurrent_streams_fallback: #{outbound.http2_max_concurrent_streams_fallback}"
+    )
+
     IO.puts("    max_connections_per_host: #{outbound.http2_max_connections_per_host}")
     IO.puts("    busy_threshold: #{outbound.http2_busy_threshold}")
     IO.puts("  Shared:")

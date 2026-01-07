@@ -41,8 +41,8 @@ config :reactive_proxy,
     # How long before closing an idle connection
     http1_idle_timeout_ms: 10_000,
     # HTTP/2 specific
-    # Max concurrent streams per connection
-    http2_max_concurrent_streams: 100,
+    # Fallback max concurrent streams (used if server doesn't advertise in SETTINGS)
+    http2_max_concurrent_streams_fallback: 100,
     # Max HTTP/2 connections per host (grown on demand)
     http2_max_connections_per_host: 10,
     # Shared

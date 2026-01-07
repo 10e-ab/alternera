@@ -26,7 +26,8 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
     :buffer,
     :protocol,
     :last_used_at,
-    :timeout
+    :timeout,
+    :max_concurrent_streams_fallback
   ]
 
   @default_timeout 30_000
@@ -110,7 +111,8 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
       buffer: [],
       protocol: nil,
       last_used_at: nil,
-      timeout: @default_timeout
+      timeout: @default_timeout,
+      max_concurrent_streams_fallback: Keyword.get(opts, :max_concurrent_streams_fallback, 100)
     }
 
     {:ok, :disconnected, state}
@@ -219,7 +221,11 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
   def connected({:call, from}, :get_capacity, state) do
     if state.conn do
       open_streams = Mint.HTTP2.open_request_count(state.conn)
-      max_streams = Mint.HTTP2.get_server_setting(state.conn, :max_concurrent_streams) || 100
+
+      # Use server-advertised value, falling back to configured default
+      max_streams =
+        Mint.HTTP2.get_server_setting(state.conn, :max_concurrent_streams) ||
+          state.max_concurrent_streams_fallback
 
       {:keep_state_and_data,
        [{:reply, from, {:ok, %{open_streams: open_streams, max_streams: max_streams}}}]}
