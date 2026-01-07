@@ -1263,25 +1263,51 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
   Remove all pools for a tenant (for cleanup).
   """
   def remove_pools(tenant_id) do
-    # Find all pools for this tenant
+    # Find all pools for this tenant (both 4-tuple HTTP/1 and 5-tuple HTTP/2 keys)
     pools_to_remove =
       :ets.tab2list(@pool_registry)
       |> Enum.filter(fn
+        # HTTP/2 pools have 5-tuple keys
+        {{^tenant_id, _host, _port, :http2, _index}, _} -> true
+        # HTTP/1 pools have 4-tuple keys
         {{^tenant_id, _host, _port, _protocol}, _} -> true
+        # Also remove HTTP/2 count keys for this tenant
+        {{:http2_count, ^tenant_id, _host, _port}, _} -> true
         _ -> false
       end)
 
     # Remove each pool
-    Enum.each(pools_to_remove, fn {key = {^tenant_id, host, port, protocol}, pool_name} ->
-      case Process.whereis(pool_name) do
-        nil ->
-          :ok
+    Enum.each(pools_to_remove, fn
+      # HTTP/2 pools with 5-tuple key
+      {key = {^tenant_id, host, port, :http2, index}, pool_name} ->
+        case Process.whereis(pool_name) do
+          nil ->
+            :ets.delete(@pool_registry, key)
 
-        pid ->
-          DynamicSupervisor.terminate_child(@pool_supervisor, pid)
-          :ets.delete(@pool_registry, key)
-          Logger.info("Removed #{protocol} pool for tenant #{tenant_id}, host #{host}:#{port}")
-      end
+          pid ->
+            DynamicSupervisor.terminate_child(@pool_supervisor, pid)
+            :ets.delete(@pool_registry, key)
+
+            Logger.info(
+              "Removed HTTP/2 pool #{index} for tenant #{tenant_id}, host #{host}:#{port}"
+            )
+        end
+
+      # HTTP/1 pools with 4-tuple key
+      {key = {^tenant_id, host, port, protocol}, pool_name} ->
+        case Process.whereis(pool_name) do
+          nil ->
+            :ets.delete(@pool_registry, key)
+
+          pid ->
+            DynamicSupervisor.terminate_child(@pool_supervisor, pid)
+            :ets.delete(@pool_registry, key)
+            Logger.info("Removed #{protocol} pool for tenant #{tenant_id}, host #{host}:#{port}")
+        end
+
+      # HTTP/2 count keys
+      {key = {:http2_count, ^tenant_id, _host, _port}, _count} ->
+        :ets.delete(@pool_registry, key)
     end)
 
     Logger.info("Removed #{length(pools_to_remove)} pools for tenant: #{tenant_id}")
@@ -1294,15 +1320,31 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
     pools =
       :ets.tab2list(@pool_registry)
       |> Enum.reject(fn
+        # Filter out lock keys
         {{:lock, _}, _} -> true
+        # Filter out HTTP/2 connection count keys
+        {{:http2_count, _, _, _}, _} -> true
         _ -> false
       end)
 
     %{
       pool_count: length(pools),
       pools:
-        Enum.map(pools, fn {{tenant_id, host, port, protocol}, name} ->
-          %{tenant_id: tenant_id, host: host, port: port, protocol: protocol, pool_name: name}
+        Enum.map(pools, fn
+          # HTTP/2 pools have 5-tuple keys (with index)
+          {{tenant_id, host, port, :http2, index}, name} ->
+            %{
+              tenant_id: tenant_id,
+              host: host,
+              port: port,
+              protocol: :http2,
+              index: index,
+              pool_name: name
+            }
+
+          # HTTP/1 pools have 4-tuple keys
+          {{tenant_id, host, port, protocol}, name} ->
+            %{tenant_id: tenant_id, host: host, port: port, protocol: protocol, pool_name: name}
         end)
     }
   end

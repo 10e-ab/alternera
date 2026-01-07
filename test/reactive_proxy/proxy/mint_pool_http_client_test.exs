@@ -32,6 +32,9 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClientTest do
       pools =
         :ets.tab2list(:mint_tenant_pool_registry)
         |> Enum.filter(fn
+          # HTTP/2 pools have 5-tuple keys
+          {{@test_tenant_id, _host, _port, :http2, _index}, _} -> true
+          # HTTP/1 pools have 4-tuple keys
           {{@test_tenant_id, _host, _port, _protocol}, _} -> true
           _ -> false
         end)
@@ -40,7 +43,13 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClientTest do
       assert length(pools) >= 2
 
       # Verify different hosts in pools
-      hosts = Enum.map(pools, fn {{_, host, _, _}, _} -> host end) |> Enum.uniq()
+      hosts =
+        Enum.map(pools, fn
+          {{_, host, _, :http2, _}, _} -> host
+          {{_, host, _, _}, _} -> host
+        end)
+        |> Enum.uniq()
+
       assert "httpbin.org" in hosts
       assert "example.com" in hosts
     end
@@ -118,12 +127,26 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClientTest do
       pools =
         :ets.tab2list(:mint_tenant_pool_registry)
         |> Enum.filter(fn
-          {{tenant_id, "httpbin.org", _, _}, _} when tenant_id in [tenant1, tenant2] -> true
-          _ -> false
+          # HTTP/2 pools have 5-tuple keys
+          {{tenant_id, "httpbin.org", _, :http2, _}, _} when tenant_id in [tenant1, tenant2] ->
+            true
+
+          # HTTP/1 pools have 4-tuple keys
+          {{tenant_id, "httpbin.org", _, _}, _} when tenant_id in [tenant1, tenant2] ->
+            true
+
+          _ ->
+            false
         end)
 
       # Should have pools for both tenants
-      tenant_ids = Enum.map(pools, fn {{tenant_id, _, _, _}, _} -> tenant_id end) |> Enum.uniq()
+      tenant_ids =
+        Enum.map(pools, fn
+          {{tenant_id, _, _, :http2, _}, _} -> tenant_id
+          {{tenant_id, _, _, _}, _} -> tenant_id
+        end)
+        |> Enum.uniq()
+
       assert tenant1 in tenant_ids
       assert tenant2 in tenant_ids
     end
@@ -156,6 +179,9 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClientTest do
       pools_before =
         :ets.tab2list(:mint_tenant_pool_registry)
         |> Enum.filter(fn
+          # HTTP/2 pools have 5-tuple keys
+          {{@test_tenant_id, _, _, :http2, _}, _} -> true
+          # HTTP/1 pools have 4-tuple keys
           {{@test_tenant_id, _, _, _}, _} -> true
           _ -> false
         end)
@@ -169,6 +195,9 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClientTest do
       pools_after =
         :ets.tab2list(:mint_tenant_pool_registry)
         |> Enum.filter(fn
+          # HTTP/2 pools have 5-tuple keys
+          {{@test_tenant_id, _, _, :http2, _}, _} -> true
+          # HTTP/1 pools have 4-tuple keys
           {{@test_tenant_id, _, _, _}, _} -> true
           _ -> false
         end)

@@ -49,7 +49,7 @@ defmodule ReactiveProxy.Testing.Variable do
       get :read
       post :create
       patch :update
-      delete :destroy
+      delete :destroy, read_action: :read_for_api
       index :by_tenant
     end
 
@@ -82,6 +82,11 @@ defmodule ReactiveProxy.Testing.Variable do
   actions do
     defaults [:read]
 
+    # Read action that ensures all fields are loaded (for JSON API operations)
+    read :read_for_api do
+      primary? false
+    end
+
     destroy :destroy do
       primary? true
       require_atomic? false
@@ -89,6 +94,14 @@ defmodule ReactiveProxy.Testing.Variable do
       # Invalidate variable cache after deletion
       change after_action(fn _changeset, record, _context ->
                VariableSubstitutor.invalidate_cache(record.tenant_id)
+
+               # Ensure timestamps are loaded for the JSON API response
+               # If they're NotLoaded, use current time as fallback since record was just deleted
+               record =
+                 record
+                 |> ensure_timestamp_loaded(:inserted_at)
+                 |> ensure_timestamp_loaded(:updated_at)
+
                {:ok, record}
              end)
     end
@@ -360,6 +373,15 @@ defmodule ReactiveProxy.Testing.Variable do
     identity :unique_env_key, [:tenant_id, :environment_id, :key],
       where: expr(is_global == false),
       message: "Variable with this key already exists in this environment"
+  end
+
+  # Ensure a timestamp field is loaded, using current time as fallback
+  # This is needed for destroy actions where the record's timestamps may be NotLoaded
+  defp ensure_timestamp_loaded(record, field) do
+    case Map.get(record, field) do
+      %Ash.NotLoaded{} -> Map.put(record, field, DateTime.utc_now())
+      _ -> record
+    end
   end
 
   @doc """

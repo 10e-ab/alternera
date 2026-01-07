@@ -17,7 +17,7 @@ defmodule ReactiveProxy.SSL.CertificateVerifierTest do
       )
 
     # Update SettingsCache with tenant struct (not just settings map)
-    ReactiveProxy.SettingsCache.update_tenant_settings(tenant.id, tenant)
+    ReactiveProxy.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
 
     {:ok, tenant: tenant}
   end
@@ -38,7 +38,7 @@ defmodule ReactiveProxy.SSL.CertificateVerifierTest do
         Tenant.update(tenant, %{ssl_verification_mode: :verify_none}, authorize?: false)
 
       # Update cache with tenant struct
-      ReactiveProxy.SettingsCache.update_tenant_settings(updated_tenant.id, updated_tenant)
+      ReactiveProxy.SettingsCache.update_tenant_settings_sync(updated_tenant.id, updated_tenant)
 
       assert {:ok, ssl_opts} =
                CertificateVerifier.get_ssl_options(updated_tenant.id, "api.example.com")
@@ -59,7 +59,7 @@ defmodule ReactiveProxy.SSL.CertificateVerifierTest do
         )
 
       # Update cache
-      ReactiveProxy.SettingsCache.update_tenant_settings(updated_tenant.id, updated_tenant)
+      ReactiveProxy.SettingsCache.update_tenant_settings_sync(updated_tenant.id, updated_tenant)
 
       # Hostname in skip list should return verify_none
       assert {:ok, ssl_opts} =
@@ -82,7 +82,7 @@ defmodule ReactiveProxy.SSL.CertificateVerifierTest do
           authorize?: false
         )
 
-      ReactiveProxy.SettingsCache.update_tenant_settings(updated_tenant.id, updated_tenant)
+      ReactiveProxy.SettingsCache.update_tenant_settings_sync(updated_tenant.id, updated_tenant)
 
       assert {:ok, ssl_opts} = CertificateVerifier.get_ssl_options(updated_tenant.id, "localhost")
       assert ssl_opts[:verify] == :verify_none
@@ -96,7 +96,7 @@ defmodule ReactiveProxy.SSL.CertificateVerifierTest do
           authorize?: false
         )
 
-      ReactiveProxy.SettingsCache.update_tenant_settings(updated_tenant.id, updated_tenant)
+      ReactiveProxy.SettingsCache.update_tenant_settings_sync(updated_tenant.id, updated_tenant)
 
       # Wildcard should match subdomain
       assert {:ok, ssl_opts} =
@@ -147,7 +147,7 @@ defmodule ReactiveProxy.SSL.CertificateVerifierTest do
           authorize?: false
         )
 
-      ReactiveProxy.SettingsCache.update_tenant_settings(updated_tenant.id, updated_tenant)
+      ReactiveProxy.SettingsCache.update_tenant_settings_sync(updated_tenant.id, updated_tenant)
 
       assert {:ok, ssl_opts} =
                CertificateVerifier.get_ssl_options(updated_tenant.id, "api.example.com")
@@ -223,7 +223,7 @@ defmodule ReactiveProxy.SSL.CertificateVerifierTest do
           authorize?: false
         )
 
-      ReactiveProxy.SettingsCache.update_tenant_settings(updated_tenant.id, updated_tenant)
+      ReactiveProxy.SettingsCache.update_tenant_settings_sync(updated_tenant.id, updated_tenant)
 
       # Skipped hostname
       assert {:ok, ssl_opts1} =

@@ -54,7 +54,8 @@ defmodule ReactiveProxy.SSL.CertificateBundleBuilderTest do
   # Helper function to update recorded hosts and refresh the cache
   defp update_recorded_hosts(tenant, hosts) do
     {:ok, tenant} = Ash.update(tenant, %{recorded_hosts: hosts}, authorize?: false)
-    Settings.update_tenant_settings(tenant.id, tenant)
+    # Use sync version to ensure cache is updated before test continues
+    ReactiveProxy.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
     tenant
   end
 

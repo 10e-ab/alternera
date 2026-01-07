@@ -117,9 +117,18 @@ defmodule ReactiveProxy.SettingsCache do
 
   @doc """
   Update settings for a specific tenant. Called when tenant settings are updated.
+  Uses async cast for performance - callers don't need to wait for ETS update.
   """
   def update_tenant_settings(tenant_id, tenant) do
     GenServer.cast(__MODULE__, {:update_tenant, tenant_id, tenant})
+  end
+
+  @doc """
+  Synchronous version of update_tenant_settings.
+  Blocks until the ETS cache is updated. Use in tests where immediate consistency is needed.
+  """
+  def update_tenant_settings_sync(tenant_id, tenant) do
+    GenServer.call(__MODULE__, {:update_tenant_sync, tenant_id, tenant})
   end
 
   # Server Callbacks
@@ -172,6 +181,19 @@ defmodule ReactiveProxy.SettingsCache do
     )
 
     {:noreply, state}
+  end
+
+  @impl true
+  def handle_call({:update_tenant_sync, tenant_id, tenant}, _from, state) do
+    # Synchronous update - same as cast but returns :ok when done
+    updated_settings = tenant_to_settings_map(tenant)
+    :ets.insert(@settings_table, {{:settings, tenant_id}, updated_settings})
+
+    Logger.debug(
+      "Updated ETS cache (sync) for tenant #{tenant_id} with settings: #{inspect(updated_settings)}"
+    )
+
+    {:reply, :ok, state}
   end
 
   @impl true

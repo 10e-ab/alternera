@@ -1,3 +1,9 @@
+# Implement Jason.Encoder for Ash.NotLoaded to handle serialization gracefully
+# This is needed for AshJsonApi responses where some fields may be NotLoaded
+defimpl Jason.Encoder, for: Ash.NotLoaded do
+  def encode(_value, _opts), do: "null"
+end
+
 defmodule ReactiveProxy.Application do
   # See https://hexdocs.pm/elixir/Application.html
   # for more information on OTP Applications
@@ -10,6 +16,7 @@ defmodule ReactiveProxy.Application do
   alias ReactiveProxy.Proxy.WebSocketSessionCleanup
   alias ReactiveProxy.SSL.CertificateManager
   alias ReactiveProxy.Proxy.H2DirectWriter
+  alias ReactiveProxy.Proxy.HPAXWriterAgent
   alias ReactiveProxy.Telemetry.PassthroughMetrics
   alias ReactiveProxy.Telemetry.RoutingRulesHandler
   alias ReactiveProxy.Testing.TestMatcher
@@ -45,6 +52,9 @@ defmodule ReactiveProxy.Application do
 
     # Initialize HTTP/2 direct writer ETS table for bypassing GenServer mailbox
     H2DirectWriter.init()
+
+    # Initialize HPAX writer registry for per-connection HPACK encoding agents
+    HPAXWriterAgent.start_registry()
 
     # Setup file logging with rotation using Erlang's built-in :logger_std_h
     setup_file_logging()
