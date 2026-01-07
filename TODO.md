@@ -3,8 +3,9 @@
 ## UI/Frontend
 - [ ] Show in the scenario view that the verify steps is async(We also need to change back to use async verify steps)
 - [ ] Manually test body transformers
-- [ ] Rename "Data" tab to "Storage"
+- [x] Rename "Data" tab to "Storage"
 - [ ] Add action to remove host from ignore list in passthrough table 
+- [ ] Rename "Monitoring" to "Live" or "Live Monitor"
 
 ### High Priority
 
