@@ -2338,7 +2338,8 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         )
 
         send_response_to_client(socket, response)
-        handle_http_connection_loop(socket, %{client_ip: request_data.client_ip})
+        # Pass auth info for keep-alive connection reuse
+        handle_http_connection_loop(socket, request_data)
 
       {:spy_and_continue, assert_info} ->
         # Found a matching spy test - let request proceed normally
@@ -3680,8 +3681,13 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
        do: :ok
 
   # Handle HTTP/1.1 keep-alive connections by reading and processing the next request
-  defp handle_http_connection_loop(socket, _request_data) do
+  # Uses cached auth from the first request on the connection (no per-request re-authentication)
+  defp handle_http_connection_loop(socket, request_data) do
     client_ip = get_client_ip(socket)
+
+    # Extract cached auth from previous request on this connection
+    cached_user_id = Map.get(request_data, :user_id)
+    cached_auth_info = Map.get(request_data, :auth_info)
 
     # CRITICAL: Reset socket to :http_bin packet mode for HTTP parsing
     # The socket may have been set to :raw mode after reading a request body
@@ -3692,8 +3698,19 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     case read_http_request_from_socket(socket, nil, client_ip) do
       {:ok, next_request_data} ->
         Logger.debug("HTTP keep-alive: received next request on connection")
-        # Process the next request (this will recursively call back to this function)
-        process_request(socket, next_request_data, nil)
+
+        # Use cached auth if available (connection already authenticated)
+        if cached_user_id && cached_auth_info do
+          process_request_with_cached_auth(
+            socket,
+            next_request_data,
+            cached_user_id,
+            cached_auth_info
+          )
+        else
+          # Fallback: no cached auth, authenticate normally
+          process_request(socket, next_request_data, nil)
+        end
 
       {:error, :closed} ->
         Logger.debug("HTTP connection closed by client (normal keep-alive termination)")
@@ -3706,6 +3723,38 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       {:error, reason} ->
         Logger.debug("HTTP connection ended: #{inspect(reason)}")
         close_socket(socket)
+    end
+  end
+
+  # Process request using cached auth from connection (no re-authentication)
+  defp process_request_with_cached_auth(socket, request_data, user_id, auth_info) do
+    process_start_time = System.monotonic_time(:microsecond)
+    request_data = Map.put(request_data, :process_start_time, process_start_time)
+
+    # Add cached auth to request_data
+    request_data_with_user =
+      request_data
+      |> Map.put(:user_id, user_id)
+      |> Map.put(:auth_info, auth_info)
+
+    # Set tenant_id in Logger metadata
+    tenant_id = Map.get(auth_info, :tenant_id)
+    if tenant_id, do: Logger.metadata(ten_id: String.slice(tenant_id, 0, 8))
+
+    case request_data.method do
+      "CONNECT" ->
+        setup_duration = System.monotonic_time(:microsecond) - process_start_time
+
+        :telemetry.execute(
+          [:reactive_proxy, :hot_path, :connect_setup],
+          %{duration: setup_duration},
+          %{method: "CONNECT", client_ip: request_data.client_ip}
+        )
+
+        handle_connect_request(socket, request_data_with_user, nil)
+
+      _ ->
+        handle_http_request(socket, request_data_with_user)
     end
   end
 
