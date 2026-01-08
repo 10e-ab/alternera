@@ -143,7 +143,7 @@ defmodule ReactiveProxy.SSL.CertificateVerifier do
     # Check if hostname should skip verification
     skip_verification? = HostnameMatcher.matches?(hostname, ssl_settings.verification_skip_hosts)
 
-    Logger.info(
+    Logger.debug(
       "Building SSL options for #{hostname}, tenant #{tenant_id}, mode: #{ssl_settings.verification_mode}, trust_store: #{ssl_settings.trust_store_source}, skip: #{skip_verification?}"
     )
 
@@ -178,7 +178,7 @@ defmodule ReactiveProxy.SSL.CertificateVerifier do
         ssl_opts
       end
 
-    Logger.info(
+    Logger.debug(
       "Final SSL options for #{hostname}: verify=#{verification_mode}, has_cacerts=#{Keyword.has_key?(ssl_opts, :cacerts)}"
     )
 
