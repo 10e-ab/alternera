@@ -921,10 +921,11 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
 
   # Find HTTP/2 pool with least load (lowest open_streams)
   # This distributes requests evenly across connections, reducing contention
+  # Uses ETS-cached capacity for O(1) lookups instead of O(n) GenServer calls
   defp find_available_http2_pool(_tenant_id, _host, _port, 0, _threshold), do: :no_connections
 
   defp find_available_http2_pool(tenant_id, host, port, count, threshold) do
-    # Collect capacity info from all pools
+    # Collect capacity info from all pools using ETS cache (non-blocking)
     {available_pools, disconnected_pool} =
       Enum.reduce(0..(count - 1), {[], nil}, fn index, {pools, disconnected} ->
         pool_name = get_http2_pool_name(tenant_id, host, port, index)
@@ -935,8 +936,9 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
             {pools, disconnected}
 
           _pid ->
-            case MintHttp2Pool.get_capacity(pool_name) do
-              {:ok, %{open_streams: open, max_streams: max}} ->
+            # Use ETS-cached capacity (fast, non-blocking)
+            case MintHttp2Pool.get_capacity_cached(pool_name) do
+              {:ok, open, max} ->
                 busy_limit = trunc(max * threshold)
 
                 if open < busy_limit do
@@ -947,13 +949,10 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
                   {pools, disconnected}
                 end
 
-              {:error, :not_connected} ->
-                # Pool is connecting - remember as fallback
+              :not_found ->
+                # Pool exists but no capacity cached yet - likely connecting
+                # Remember as fallback
                 {pools, disconnected || pool_name}
-
-              {:error, _} ->
-                # Other error, skip
-                {pools, disconnected}
             end
         end
       end)
@@ -1268,12 +1267,24 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
       :ets.tab2list(@pool_registry)
       |> Enum.filter(fn
         # HTTP/2 pools have 5-tuple keys
-        {{^tenant_id, _host, _port, :http2, _index}, _} -> true
+        {{^tenant_id, _host, _port, :http2, _index}, _} ->
+          true
+
         # HTTP/1 pools have 4-tuple keys
-        {{^tenant_id, _host, _port, _protocol}, _} -> true
+        {{^tenant_id, _host, _port, _protocol}, _} ->
+          true
+
         # Also remove HTTP/2 count keys for this tenant
-        {{:http2_count, ^tenant_id, _host, _port}, _} -> true
-        _ -> false
+        {{:http2_count, ^tenant_id, _host, _port}, _} ->
+          true
+
+        # Also remove capacity cache keys for this tenant's pools
+        {{:capacity, pool_name}, _, _} when is_atom(pool_name) ->
+          pool_str = Atom.to_string(pool_name)
+          String.contains?(pool_str, tenant_id)
+
+        _ ->
+          false
       end)
 
     # Remove each pool
@@ -1308,6 +1319,10 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
       # HTTP/2 count keys
       {key = {:http2_count, ^tenant_id, _host, _port}, _count} ->
         :ets.delete(@pool_registry, key)
+
+      # Capacity cache keys
+      {key = {:capacity, _pool_name}, _, _} ->
+        :ets.delete(@pool_registry, key)
     end)
 
     Logger.info("Removed #{length(pools_to_remove)} pools for tenant: #{tenant_id}")
@@ -1324,6 +1339,8 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
         {{:lock, _}, _} -> true
         # Filter out HTTP/2 connection count keys
         {{:http2_count, _, _, _}, _} -> true
+        # Filter out capacity cache keys
+        {{:capacity, _}, _, _} -> true
         _ -> false
       end)
 

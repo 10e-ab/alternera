@@ -27,8 +27,13 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
     :protocol,
     :last_used_at,
     :timeout,
-    :max_concurrent_streams_fallback
+    :max_concurrent_streams_fallback,
+    # Cached max_streams from server settings (for ETS capacity tracking)
+    :max_streams
   ]
+
+  # ETS table for capacity caching (shared with MintPoolHttpClient)
+  @capacity_ets :mint_tenant_pool_registry
 
   @default_timeout 30_000
 
@@ -93,6 +98,29 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
     end
   end
 
+  @doc """
+  Get capacity from ETS cache (fast, non-blocking).
+  Returns `{:ok, open_streams, max_streams}` or `:not_found`.
+  """
+  def get_capacity_cached(pool_name) do
+    case :ets.lookup(@capacity_ets, {:capacity, pool_name}) do
+      [{{:capacity, ^pool_name}, open, max}] -> {:ok, open, max}
+      [] -> :not_found
+    end
+  end
+
+  # ETS capacity cache helpers
+
+  defp update_ets_capacity(state) do
+    open = map_size(state.requests)
+    max = state.max_streams || state.max_concurrent_streams_fallback
+    :ets.insert(@capacity_ets, {{:capacity, state.name}, open, max})
+  end
+
+  defp remove_ets_capacity(state) do
+    :ets.delete(@capacity_ets, {:capacity, state.name})
+  end
+
   # gen_statem callbacks
 
   @impl true
@@ -141,14 +169,19 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
            %Mint.HTTPError{reason: {:protocol_error, :http1_fallback}, module: Mint.HTTP2}}}}
 
       {:ok, conn, protocol} ->
-        # Connection established with HTTP/2, make the request
+        # Connection established with HTTP/2, cache max_streams from server settings
+        max_streams =
+          Mint.HTTP2.get_server_setting(conn, :max_concurrent_streams) ||
+            state.max_concurrent_streams_fallback
+
         new_state = %{
           state
           | conn: conn,
             scheme: scheme,
             host: host,
             port: port,
-            protocol: protocol
+            protocol: protocol,
+            max_streams: max_streams
         }
 
         case make_request(conn, path, method, headers, body) do
@@ -168,6 +201,9 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
               | conn: conn,
                 requests: Map.put(new_state.requests, ref, request_state)
             }
+
+            # Update ETS capacity cache
+            update_ets_capacity(new_state)
 
             {:next_state, :connected, new_state}
 
@@ -261,6 +297,9 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
           Enum.map(new_state.requests, fn {_ref, request_state} ->
             {:reply, request_state.from, {:error, reason}}
           end)
+
+        # Remove from ETS capacity cache on disconnect
+        remove_ets_capacity(new_state)
 
         {:next_state, :disconnected, %{new_state | conn: nil, requests: %{}}, replies}
 
@@ -388,12 +427,17 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
       start_time: System.monotonic_time(:microsecond)
     }
 
-    %{
+    new_state = %{
       state
       | conn: conn,
         requests: Map.put(state.requests, ref, request_state),
         last_used_at: System.monotonic_time()
     }
+
+    # Update ETS capacity cache
+    update_ets_capacity(new_state)
+
+    new_state
   end
 
   defp retry_with_reconnect(
@@ -665,7 +709,14 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
         {:reply, request_state.from, {:ok, response}}
       end)
 
-    {:keep_state, %{new_state | requests: pending}, replies}
+    final_state = %{new_state | requests: pending}
+
+    # Update ETS capacity cache after requests complete
+    if map_size(completed) > 0 do
+      update_ets_capacity(final_state)
+    end
+
+    {:keep_state, final_state, replies}
   end
 
   defp handle_responses_state(state, responses) do
