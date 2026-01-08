@@ -398,74 +398,70 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
          make_http1_request(tenant_id, scheme, host, port, path, method, headers, body, opts)}
 
       _pid ->
-        # Pool exists, try to use it
-        try do
-          MintHttp2Pool.request(
-            pool_name,
-            scheme,
-            host,
-            port,
-            path,
-            method,
-            headers,
-            body,
-            opts
-          )
-        catch
-          :exit, {:noproc, _} ->
-            # Process died during the call - mark as final (don't retry HTTP/1.1 in caller)
-            Logger.warning("HTTP/2 pool died during request, falling back to HTTP/1.1")
-            emit_http1_fallback_telemetry(host, port, tenant_id, :pool_died_during_request, nil)
-            :ets.delete(@pool_registry, pool_key)
+        # Pool exists, send async request and wait for completion
+        do_async_http2_request(
+          pool_name,
+          pool_key,
+          tenant_id,
+          scheme,
+          host,
+          port,
+          path,
+          method,
+          headers,
+          body,
+          opts
+        )
+    end
+  end
 
-            {:http1_fallback_final,
-             make_http1_request(tenant_id, scheme, host, port, path, method, headers, body, opts)}
+  # Send async HTTP/2 request and wait for completion via callback
+  defp do_async_http2_request(
+         pool_name,
+         pool_key,
+         tenant_id,
+         scheme,
+         host,
+         port,
+         path,
+         method,
+         headers,
+         body,
+         opts
+       ) do
+    caller = self()
+    caller_ref = make_ref()
+    timeout = Keyword.get(opts, :timeout, default_outbound_response_timeout())
 
-          :exit, {:shutdown, _} ->
-            # Process shutting down - mark as final (don't retry HTTP/1.1 in caller)
-            Logger.warning("HTTP/2 pool shutting down, falling back to HTTP/1.1")
-            emit_http1_fallback_telemetry(host, port, tenant_id, :pool_shutdown, nil)
-            :ets.delete(@pool_registry, pool_key)
+    # Completion callback sends result to caller
+    completion_callback = fn {result, ref} ->
+      send(caller, {:http2_completion, ref, result})
+    end
 
-            {:http1_fallback_final,
-             make_http1_request(tenant_id, scheme, host, port, path, method, headers, body, opts)}
+    # Add completion callback and caller_ref to opts
+    opts =
+      opts
+      |> Keyword.put(:completion_callback, completion_callback)
+      |> Keyword.put(:caller_ref, caller_ref)
 
-          :exit, reason ->
-            # Pool crashed - mark as final (don't retry HTTP/1.1 in caller)
-            Logger.error("HTTP/2 pool crashed: #{inspect(reason)}, falling back to HTTP/1.1")
-            emit_http1_fallback_telemetry(host, port, tenant_id, :pool_crashed, reason)
-            :ets.delete(@pool_registry, pool_key)
-
-            {:http1_fallback_final,
-             make_http1_request(tenant_id, scheme, host, port, path, method, headers, body, opts)}
-        end
-        |> case do
-          # HTTP/1.1 fallback already attempted - pass result through without retry
-          {:http1_fallback_final, result} ->
-            {:http1_fallback_final, result}
-
-          {:ok, response} ->
-            {:ok, response}
-
-          {:error, %Mint.HTTPError{reason: {:protocol_error, :http1_fallback}}} ->
-            # HTTP/2 not supported, fallback to HTTP/1.1 - mark as final
-            Logger.debug("HTTP/2 not supported for #{host}, falling back to HTTP/1.1")
-            emit_http1_fallback_telemetry(host, port, tenant_id, :http2_not_supported, nil)
-
-            {:http1_fallback_final,
-             make_http1_request(tenant_id, scheme, host, port, path, method, headers, body, opts)}
-
-          {:error, %Mint.HTTPError{reason: {:protocol_error, proto_error}}} ->
-            # Other protocol error, fallback to HTTP/1.1 - mark as final
-            Logger.debug("HTTP/2 protocol error for #{host}, falling back to HTTP/1.1")
-            emit_http1_fallback_telemetry(host, port, tenant_id, :protocol_error, proto_error)
-
-            {:http1_fallback_final,
-             make_http1_request(tenant_id, scheme, host, port, path, method, headers, body, opts)}
-
-          {:error, %Mint.HTTPError{reason: :too_many_concurrent_requests}} ->
-            # Stream limit hit - try to create new connection if under max
-            handle_too_many_streams(
+    # Send async request (returns immediately)
+    case MintHttp2Pool.request(
+           pool_name,
+           scheme,
+           host,
+           port,
+           path,
+           method,
+           headers,
+           body,
+           opts
+         ) do
+      {:ok, ^caller_ref} ->
+        # Wait for completion
+        receive do
+          {:http2_completion, ^caller_ref, result} ->
+            handle_http2_result(
+              result,
               tenant_id,
               scheme,
               host,
@@ -476,16 +472,153 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
               body,
               opts
             )
-
-          {:error, reason} ->
-            Logger.error("HTTP/2 request failed: #{inspect(reason)}")
-            # For any error, try HTTP/1.1 as fallback - mark as final
-            Logger.debug("Falling back to HTTP/1.1 after error")
-            emit_http1_fallback_telemetry(host, port, tenant_id, :other_error, reason)
+        after
+          timeout ->
+            Logger.error("HTTP/2 request timeout after #{timeout}ms for #{host}:#{port}")
+            emit_http1_fallback_telemetry(host, port, tenant_id, :timeout, nil)
 
             {:http1_fallback_final,
              make_http1_request(tenant_id, scheme, host, port, path, method, headers, body, opts)}
         end
+
+      {:ok, _other_ref} ->
+        # Unexpected ref - should not happen
+        Logger.error("HTTP/2 request returned unexpected ref")
+
+        {:http1_fallback_final,
+         make_http1_request(tenant_id, scheme, host, port, path, method, headers, body, opts)}
+    end
+  catch
+    :exit, {:noproc, _} ->
+      # Process died during the call - mark as final (don't retry HTTP/1.1 in caller)
+      Logger.warning("HTTP/2 pool died during request, falling back to HTTP/1.1")
+      emit_http1_fallback_telemetry(host, port, tenant_id, :pool_died_during_request, nil)
+      :ets.delete(@pool_registry, pool_key)
+
+      {:http1_fallback_final,
+       make_http1_request(tenant_id, scheme, host, port, path, method, headers, body, opts)}
+
+    :exit, {:shutdown, _} ->
+      # Process shutting down - mark as final (don't retry HTTP/1.1 in caller)
+      Logger.warning("HTTP/2 pool shutting down, falling back to HTTP/1.1")
+      emit_http1_fallback_telemetry(host, port, tenant_id, :pool_shutdown, nil)
+      :ets.delete(@pool_registry, pool_key)
+
+      {:http1_fallback_final,
+       make_http1_request(tenant_id, scheme, host, port, path, method, headers, body, opts)}
+
+    :exit, reason ->
+      # Pool crashed - mark as final (don't retry HTTP/1.1 in caller)
+      Logger.error("HTTP/2 pool crashed: #{inspect(reason)}, falling back to HTTP/1.1")
+      emit_http1_fallback_telemetry(host, port, tenant_id, :pool_crashed, reason)
+      :ets.delete(@pool_registry, pool_key)
+
+      {:http1_fallback_final,
+       make_http1_request(tenant_id, scheme, host, port, path, method, headers, body, opts)}
+  end
+
+  # Handle result from async HTTP/2 request
+  defp handle_http2_result(
+         result,
+         tenant_id,
+         scheme,
+         host,
+         port,
+         path,
+         method,
+         headers,
+         body,
+         opts
+       ) do
+    case result do
+      {:ok, response} ->
+        {:ok, response}
+
+      {:error, %Mint.HTTPError{reason: {:protocol_error, :http1_fallback}}} ->
+        # HTTP/2 not supported, fallback to HTTP/1.1 - mark as final
+        Logger.debug("HTTP/2 not supported for #{host}, falling back to HTTP/1.1")
+        emit_http1_fallback_telemetry(host, port, tenant_id, :http2_not_supported, nil)
+
+        {:http1_fallback_final,
+         make_http1_request(tenant_id, scheme, host, port, path, method, headers, body, opts)}
+
+      {:error, %Mint.HTTPError{reason: {:protocol_error, proto_error}}} ->
+        # Other protocol error, fallback to HTTP/1.1 - mark as final
+        Logger.debug("HTTP/2 protocol error for #{host}, falling back to HTTP/1.1")
+        emit_http1_fallback_telemetry(host, port, tenant_id, :protocol_error, proto_error)
+
+        {:http1_fallback_final,
+         make_http1_request(tenant_id, scheme, host, port, path, method, headers, body, opts)}
+
+      {:error, %Mint.HTTPError{reason: :too_many_concurrent_requests}} ->
+        # Stream limit hit - try to create new connection if under max
+        handle_too_many_streams(
+          tenant_id,
+          scheme,
+          host,
+          port,
+          path,
+          method,
+          headers,
+          body,
+          opts
+        )
+
+      {:error, reason} ->
+        Logger.error("HTTP/2 request failed: #{inspect(reason)}")
+        # For any error, try HTTP/1.1 as fallback - mark as final
+        Logger.debug("Falling back to HTTP/1.1 after error")
+        emit_http1_fallback_telemetry(host, port, tenant_id, :other_error, reason)
+
+        {:http1_fallback_final,
+         make_http1_request(tenant_id, scheme, host, port, path, method, headers, body, opts)}
+    end
+  end
+
+  # Send async request to HTTP/2 pool and wait for completion
+  # This is a helper used by handle_too_many_streams and retry_request_on_pool
+  # Returns {:ok, response} or {:error, reason}
+  defp do_http2_pool_request(pool_name, scheme, host, port, path, method, headers, body, opts) do
+    caller = self()
+    caller_ref = make_ref()
+    timeout = Keyword.get(opts, :timeout, default_outbound_response_timeout())
+
+    # Completion callback sends result to caller
+    completion_callback = fn {result, ref} ->
+      send(caller, {:http2_completion, ref, result})
+    end
+
+    # Add completion callback and caller_ref to opts
+    opts =
+      opts
+      |> Keyword.put(:completion_callback, completion_callback)
+      |> Keyword.put(:caller_ref, caller_ref)
+
+    # Send async request (returns immediately)
+    case MintHttp2Pool.request(
+           pool_name,
+           scheme,
+           host,
+           port,
+           path,
+           method,
+           headers,
+           body,
+           opts
+         ) do
+      {:ok, ^caller_ref} ->
+        # Wait for completion
+        receive do
+          {:http2_completion, ^caller_ref, result} ->
+            result
+        after
+          timeout ->
+            {:error, :timeout}
+        end
+
+      {:ok, _other_ref} ->
+        # Unexpected ref - should not happen
+        {:error, :unexpected_ref}
     end
   end
 
@@ -508,17 +641,7 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
     case try_create_new_http2_connection(tenant_id, host, port, count_key, max_connections, opts) do
       {:ok, pool_name} ->
         # Successfully created or found a new connection, retry the request
-        case MintHttp2Pool.request(
-               pool_name,
-               scheme,
-               host,
-               port,
-               path,
-               method,
-               headers,
-               body,
-               opts
-             ) do
+        case do_http2_pool_request(pool_name, scheme, host, port, path, method, headers, body, opts) do
           {:ok, response} ->
             # Immediate retry succeeded on new/different connection
             :telemetry.execute(
@@ -640,7 +763,7 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
          busy_threshold,
          queue_timeout
        ) do
-    case MintHttp2Pool.request(pool_name, scheme, host, port, path, method, headers, body, opts) do
+    case do_http2_pool_request(pool_name, scheme, host, port, path, method, headers, body, opts) do
       {:ok, response} ->
         # Immediate retry succeeded on available pool
         :telemetry.execute(
@@ -707,17 +830,7 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
         )
 
       # Try the request on the returned pool (final attempt)
-      case MintHttp2Pool.request(
-             pool_name,
-             scheme,
-             host,
-             port,
-             path,
-             method,
-             headers,
-             body,
-             opts
-           ) do
+      case do_http2_pool_request(pool_name, scheme, host, port, path, method, headers, body, opts) do
         {:ok, response} ->
           {:ok, response}
 

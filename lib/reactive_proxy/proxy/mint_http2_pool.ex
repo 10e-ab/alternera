@@ -55,7 +55,10 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
   end
 
   @doc """
-  Make an HTTP request using the HTTP/2 connection.
+  Make an async HTTP request using the HTTP/2 connection.
+
+  Returns `{:ok, caller_ref}` immediately after sending the request.
+  Completion is signaled via `completion_callback`.
 
   ## Options
 
@@ -63,23 +66,24 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
   - `:tenant_id` - Tenant ID for certificate verification
   - `:response_callback` - Callback function for streaming responses. When provided,
     the function will be called with `{:status, status}`, `{:headers, headers}`, and
-    `{:data, chunk}` tuples as the response streams in. Returns a summary with
-    `:bytes_received` instead of buffering the full body.
+    `{:data, chunk}` tuples as the response streams in.
+  - `:completion_callback` - Required. Called with `{:done, caller_ref, response_meta}`
+    on success or `{:error, caller_ref, reason}` on failure.
+  - `:caller_ref` - Optional reference for correlation (defaults to make_ref())
   """
   def request(pool, scheme, host, port, path, method, headers, body, opts) do
-    timeout = Keyword.get(opts, :timeout, @default_timeout)
+    caller_ref = Keyword.get(opts, :caller_ref, make_ref())
     tenant_id = Keyword.get(opts, :tenant_id, "default")
     response_callback = Keyword.get(opts, :response_callback)
+    completion_callback = Keyword.fetch!(opts, :completion_callback)
 
-    case :gen_statem.call(
-           pool,
-           {:request, scheme, host, port, path, method, headers, body, tenant_id,
-            response_callback},
-           timeout + 1000
-         ) do
-      {:ok, response} -> {:ok, response}
-      {:error, reason} -> {:error, reason}
-    end
+    :gen_statem.cast(
+      pool,
+      {:request, scheme, host, port, path, method, headers, body, tenant_id,
+       response_callback, completion_callback, caller_ref}
+    )
+
+    {:ok, caller_ref}
   end
 
   @doc """
@@ -121,6 +125,16 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
     :ets.delete(@capacity_ets, {:capacity, state.name})
   end
 
+  # Signal completion to caller via callback
+  defp signal_completion(callback, caller_ref, result) when is_function(callback, 1) do
+    callback.({result, caller_ref})
+  end
+
+  defp signal_completion(nil, _caller_ref, _result) do
+    # No callback provided, ignore
+    :ok
+  end
+
   # gen_statem callbacks
 
   @impl true
@@ -149,8 +163,9 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
   # State: disconnected - no connection established
 
   def disconnected(
-        {:call, from},
-        {:request, scheme, host, port, path, method, headers, body, tenant_id, response_callback},
+        :cast,
+        {:request, scheme, host, port, path, method, headers, body, tenant_id,
+         response_callback, completion_callback, caller_ref},
         state
       ) do
     # Need to establish connection
@@ -163,10 +178,13 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
         Mint.HTTP.close(conn)
         Logger.debug("HTTP/2 pool got HTTP/1.1 connection, triggering fallback")
 
-        {:keep_state_and_data,
-         {:reply, from,
-          {:error,
-           %Mint.HTTPError{reason: {:protocol_error, :http1_fallback}, module: Mint.HTTP2}}}}
+        signal_completion(
+          completion_callback,
+          caller_ref,
+          {:error, %Mint.HTTPError{reason: {:protocol_error, :http1_fallback}, module: Mint.HTTP2}}
+        )
+
+        :keep_state_and_data
 
       {:ok, conn, protocol} ->
         # Connection established with HTTP/2, cache max_streams from server settings
@@ -188,7 +206,8 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
           {:ok, conn, ref} ->
             # Track the request with callback info
             request_state = %{
-              from: from,
+              caller_ref: caller_ref,
+              completion_callback: completion_callback,
               meta: %{},
               responses: [],
               callback: response_callback,
@@ -211,13 +230,15 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
             # Request failed
             Logger.error("Failed to make request: #{inspect(reason)}")
             Mint.HTTP.close(conn)
-            {:keep_state, %{state | conn: nil}, [{:reply, from, {:error, reason}}]}
+            signal_completion(completion_callback, caller_ref, {:error, reason})
+            {:keep_state, %{state | conn: nil}}
         end
 
       {:error, reason} ->
         # Connection failed
         Logger.error("Failed to connect: #{inspect(reason)}")
-        {:keep_state_and_data, [{:reply, from, {:error, reason}}]}
+        signal_completion(completion_callback, caller_ref, {:error, reason})
+        :keep_state_and_data
     end
   end
 
@@ -232,25 +253,27 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
   # State: connected - connection established and active
 
   def connected(
-        {:call, from},
-        {:request, scheme, host, port, path, method, headers, body, tenant_id, response_callback},
+        :cast,
+        {:request, scheme, host, port, path, method, headers, body, tenant_id,
+         response_callback, completion_callback, caller_ref},
         state
       ) do
     request_params =
-      {scheme, host, port, path, method, headers, body, tenant_id, response_callback}
+      {scheme, host, port, path, method, headers, body, tenant_id, response_callback,
+       completion_callback, caller_ref}
 
     cond do
       not host_matches?(state, scheme, host, port) ->
-        handle_host_mismatch(from, request_params, state)
+        handle_host_mismatch(request_params, state)
 
       not connection_open?(state) ->
-        handle_closed_connection(from, request_params, state)
+        handle_closed_connection(request_params, state)
 
       state.protocol == "HTTP/1.1" ->
-        handle_http1_fallback(from, state)
+        handle_http1_fallback(completion_callback, caller_ref, state)
 
       true ->
-        handle_http2_request(from, request_params, state)
+        handle_http2_request(request_params, state)
     end
   end
 
@@ -292,16 +315,15 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
         Logger.error("Connection error: #{inspect(reason)}")
         Mint.HTTP.close(conn)
 
-        # Reply to all pending requests with error
-        replies =
-          Enum.map(new_state.requests, fn {_ref, request_state} ->
-            {:reply, request_state.from, {:error, reason}}
-          end)
+        # Signal error to all pending requests via callbacks
+        Enum.each(new_state.requests, fn {_ref, request_state} ->
+          signal_completion(request_state.completion_callback, request_state.caller_ref, {:error, reason})
+        end)
 
         # Remove from ETS capacity cache on disconnect
         remove_ets_capacity(new_state)
 
-        {:next_state, :disconnected, %{new_state | conn: nil, requests: %{}}, replies}
+        {:next_state, :disconnected, %{new_state | conn: nil, requests: %{}}}
 
       :unknown ->
         # Not a message for this connection
@@ -317,18 +339,22 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
     state.conn && Mint.HTTP.open?(state.conn)
   end
 
-  defp handle_http1_fallback(from, state) do
+  defp handle_http1_fallback(completion_callback, caller_ref, state) do
     Mint.HTTP.close(state.conn)
     Logger.debug("HTTP/2 pool has HTTP/1.1 connection, triggering fallback")
 
-    {:next_state, :disconnected, %{state | conn: nil},
-     {:reply, from,
-      {:error, %Mint.HTTPError{reason: {:protocol_error, :http1_fallback}, module: Mint.HTTP2}}}}
+    signal_completion(
+      completion_callback,
+      caller_ref,
+      {:error, %Mint.HTTPError{reason: {:protocol_error, :http1_fallback}, module: Mint.HTTP2}}
+    )
+
+    {:next_state, :disconnected, %{state | conn: nil}}
   end
 
   defp handle_host_mismatch(
-         from,
-         {scheme, host, port, path, method, headers, body, tenant_id, response_callback},
+         {scheme, host, port, path, method, headers, body, tenant_id, response_callback,
+          completion_callback, caller_ref},
          state
        ) do
     # Emit telemetry for connection closed due to host mismatch
@@ -351,15 +377,16 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
     new_state = %{state | conn: nil, scheme: nil, host: nil, port: nil, protocol: nil}
 
     disconnected(
-      {:call, from},
-      {:request, scheme, host, port, path, method, headers, body, tenant_id, response_callback},
+      :cast,
+      {:request, scheme, host, port, path, method, headers, body, tenant_id, response_callback,
+       completion_callback, caller_ref},
       new_state
     )
   end
 
   defp handle_closed_connection(
-         from,
-         {scheme, host, port, path, method, headers, body, tenant_id, response_callback},
+         {scheme, host, port, path, method, headers, body, tenant_id, response_callback,
+          completion_callback, caller_ref},
          state
        ) do
     Logger.debug("HTTP/2 connection is closed, reconnecting")
@@ -375,34 +402,37 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
     new_state = %{state | conn: nil}
 
     disconnected(
-      {:call, from},
-      {:request, scheme, host, port, path, method, headers, body, tenant_id, response_callback},
+      :cast,
+      {:request, scheme, host, port, path, method, headers, body, tenant_id, response_callback,
+       completion_callback, caller_ref},
       new_state
     )
   end
 
   defp handle_http2_request(
-         from,
-         {scheme, host, port, path, method, headers, body, tenant_id, response_callback},
+         {scheme, host, port, path, method, headers, body, tenant_id, response_callback,
+          completion_callback, caller_ref},
          state
        ) do
     case make_request(state.conn, path, method, headers, body) do
       {:ok, conn, ref} ->
-        new_state = track_request(state, conn, ref, from, response_callback)
+        new_state =
+          track_request(state, conn, ref, caller_ref, completion_callback, response_callback)
+
         {:keep_state, new_state}
 
       {:error, conn, %Mint.HTTPError{reason: :too_many_concurrent_requests} = reason} ->
         # Connection is at stream capacity but still healthy - don't close it
-        # Just return the error and let the caller try another connection
+        # Just signal the error and let the caller try another connection
         Logger.debug("HTTP/2 connection at stream capacity for #{host}:#{port}")
-        {:keep_state, %{state | conn: conn}, [{:reply, from, {:error, reason}}]}
+        signal_completion(completion_callback, caller_ref, {:error, reason})
+        {:keep_state, %{state | conn: conn}}
 
       {:error, conn, reason} ->
         Logger.error("Request failed: #{inspect(reason)}")
         Mint.HTTP.close(conn)
 
         retry_with_reconnect(
-          from,
           scheme,
           host,
           port,
@@ -412,14 +442,17 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
           body,
           tenant_id,
           response_callback,
+          completion_callback,
+          caller_ref,
           state
         )
     end
   end
 
-  defp track_request(state, conn, ref, from, response_callback) do
+  defp track_request(state, conn, ref, caller_ref, completion_callback, response_callback) do
     request_state = %{
-      from: from,
+      caller_ref: caller_ref,
+      completion_callback: completion_callback,
       meta: %{},
       responses: [],
       callback: response_callback,
@@ -441,7 +474,6 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
   end
 
   defp retry_with_reconnect(
-         from,
          scheme,
          host,
          port,
@@ -451,6 +483,8 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
          body,
          tenant_id,
          response_callback,
+         completion_callback,
+         caller_ref,
          state
        ) do
     case establish_connection(scheme, host, port, tenant_id) do
@@ -458,7 +492,8 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
         case make_request(new_conn, path, method, headers, body) do
           {:ok, conn, ref} ->
             request_state = %{
-              from: from,
+              caller_ref: caller_ref,
+              completion_callback: completion_callback,
               meta: %{},
               responses: [],
               callback: response_callback,
@@ -478,11 +513,13 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
 
           {:error, _, reason} ->
             Mint.HTTP.close(new_conn)
-            {:next_state, :disconnected, %{state | conn: nil}, [{:reply, from, {:error, reason}}]}
+            signal_completion(completion_callback, caller_ref, {:error, reason})
+            {:next_state, :disconnected, %{state | conn: nil}}
         end
 
       {:error, reason} ->
-        {:next_state, :disconnected, %{state | conn: nil}, [{:reply, from, {:error, reason}}]}
+        signal_completion(completion_callback, caller_ref, {:error, reason})
+        {:next_state, :disconnected, %{state | conn: nil}}
     end
   end
 
@@ -663,7 +700,7 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
   defp handle_responses(state, responses) do
     new_state = handle_responses_state(state, responses)
 
-    # Check for completed requests and send replies
+    # Check for completed requests
     {completed, pending} =
       Map.split_with(new_state.requests, fn {_ref, request_state} ->
         Enum.any?(request_state.responses, fn
@@ -672,42 +709,42 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
         end)
       end)
 
-    # Send replies for completed requests
-    replies =
-      Enum.map(completed, fn {_ref, request_state} ->
-        response =
-          if request_state.callback do
-            # Streaming mode - return summary without body
-            build_streaming_response_summary(
-              request_state.meta,
-              request_state.bytes_received,
-              state.protocol,
-              state.host
-            )
-          else
-            # Buffered mode - return full response
-            build_response(
-              request_state.meta,
-              request_state.responses,
-              state.protocol,
-              state.host
-            )
-          end
-
-        # Emit telemetry for upstream request timing (if start_time available)
-        if start_time = Map.get(request_state, :start_time) do
-          duration = System.monotonic_time(:microsecond) - start_time
-          status = Map.get(request_state.meta, :status, 0)
-
-          :telemetry.execute(
-            [:reactive_proxy, :pool, :request],
-            %{duration: duration},
-            %{host: state.host, port: state.port, status: status, protocol: :http2}
+    # Signal completion for completed requests via callbacks
+    Enum.each(completed, fn {_ref, request_state} ->
+      response =
+        if request_state.callback do
+          # Streaming mode - return summary without body
+          build_streaming_response_summary(
+            request_state.meta,
+            request_state.bytes_received,
+            state.protocol,
+            state.host
+          )
+        else
+          # Buffered mode - return full response
+          build_response(
+            request_state.meta,
+            request_state.responses,
+            state.protocol,
+            state.host
           )
         end
 
-        {:reply, request_state.from, {:ok, response}}
-      end)
+      # Emit telemetry for upstream request timing (if start_time available)
+      if start_time = Map.get(request_state, :start_time) do
+        duration = System.monotonic_time(:microsecond) - start_time
+        status = Map.get(request_state.meta, :status, 0)
+
+        :telemetry.execute(
+          [:reactive_proxy, :pool, :request],
+          %{duration: duration},
+          %{host: state.host, port: state.port, status: status, protocol: :http2}
+        )
+      end
+
+      # Signal completion via callback
+      signal_completion(request_state.completion_callback, request_state.caller_ref, {:ok, response})
+    end)
 
     final_state = %{new_state | requests: pending}
 
@@ -716,7 +753,7 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
       update_ets_capacity(final_state)
     end
 
-    {:keep_state, final_state, replies}
+    {:keep_state, final_state}
   end
 
   defp handle_responses_state(state, responses) do
