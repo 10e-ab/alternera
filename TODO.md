@@ -6,6 +6,7 @@
 - [x] Rename "Data" tab to "Storage"
 - [ ] Add action to remove host from ignore list in passthrough table 
 - [ ] Rename "Monitoring" to "Live" or "Live Monitor"
+- [x] When changing tabs or app we lost the "expanded row" state
 
 ### High Priority
 

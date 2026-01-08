@@ -850,6 +850,12 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   # record_passthrough_host and record_passthrough_domain moved to PassthroughTab
   # create_mock/assertion/probe events go directly to RecordedTab via target={@myself}
 
+  # Body display events - these are handled by JavaScript hooks but may bubble up
+  # when triggered from dynamic content. Just acknowledge and return.
+  def handle_event("prettify_body", _params, socket), do: {:noreply, socket}
+  def handle_event("show_raw_body", _params, socket), do: {:noreply, socket}
+  def handle_event("expand_nested_json", _params, socket), do: {:noreply, socket}
+
   # Handle both param formats (hyphen and underscore) for compatibility
   def handle_event("view_ws_messages", params, socket) do
     session_id = params["session-id"] || params["session_id"]

@@ -25,6 +25,10 @@ defmodule ReactiveProxyWeb.Components.WebSocketMessageComponents do
   attr :displayed_count, :integer, default: 0
   attr :id, :string, default: "ws-messages-stream"
 
+  attr :target, :any,
+    default: nil,
+    doc: "Target for action events (e.g., @myself for LiveComponent)"
+
   def websocket_message_table(assigns) do
     ~H"""
     <div class="bg-white dark:bg-gray-800 shadow-sm rounded-lg overflow-hidden">
@@ -389,6 +393,7 @@ defmodule ReactiveProxyWeb.Components.WebSocketMessageComponents do
                             data-has-nested={to_string(get_payload_info(message, :has_nested))}
                             data-record-id={message.id}
                             data-record-type="websocket_message"
+                            data-target={@target}
                             class="text-xs text-gray-800 dark:text-gray-200 whitespace-pre-wrap break-words font-mono max-h-[70vh] overflow-y-auto"
                           ><%= format_full_payload(message) %></pre>
                         </div>
@@ -625,6 +630,7 @@ defmodule ReactiveProxyWeb.Components.WebSocketMessageComponents do
         :if={!@is_prettified}
         type="button"
         phx-click="prettify_body"
+        phx-target={@target}
         phx-value-body-id={@body_id}
         phx-value-record-id={@message.id}
         phx-value-record-type="websocket_message"
@@ -638,6 +644,7 @@ defmodule ReactiveProxyWeb.Components.WebSocketMessageComponents do
         :if={@is_prettified}
         type="button"
         phx-click="show_raw_body"
+        phx-target={@target}
         phx-value-body-id={@body_id}
         class="inline-flex items-center px-2 py-1 text-xs font-medium text-gray-700 bg-white hover:bg-gray-50 dark:bg-gray-700 dark:text-gray-300 dark:hover:bg-gray-600 border border-gray-300 dark:border-gray-600 rounded shadow-sm transition-colors duration-150"
         title="Show raw JSON"
@@ -650,6 +657,7 @@ defmodule ReactiveProxyWeb.Components.WebSocketMessageComponents do
         id={"expand-button-#{@body_id}"}
         type="button"
         phx-click="expand_nested_json"
+        phx-target={@target}
         phx-value-body-id={@body_id}
         phx-value-record-id={@message.id}
         phx-value-record-type="websocket_message"

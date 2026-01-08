@@ -543,7 +543,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
     <!-- Expanded details (render based on server state) -->
                 <div
                   class="row-details bg-gray-50 dark:bg-gray-800 px-6 py-4 border-t border-gray-300 dark:border-gray-600"
-                  style={"display: #{if Map.get(exchange, :expanded, false), do: "block", else: "none"};"}
+                  style={"display: #{if row_expanded?(exchange, @expanded_rows), do: "block", else: "none"};"}
                 >
                   <!-- Collapse header -->
                   <div class="flex items-center mb-4">
@@ -1086,6 +1086,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                 record={@full_exchange}
                 tenant_id={@tenant_id}
                 body_type="probe"
+                target={@target}
               />
             </div>
           </div>
@@ -1250,6 +1251,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                 record={@full_exchange}
                 tenant_id={@tenant_id}
                 body_type="response"
+                target={@target}
               />
             </div>
           </div>
@@ -1286,6 +1288,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   attr :body_size, :integer, default: nil
   attr :is_truncated, :boolean, default: false
   attr :content_type, :string, default: nil
+  attr :target, :any, default: nil
 
   def json_display(assigns) do
     # Default is_prettified to false if not provided
@@ -1328,6 +1331,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
             :if={(@is_json || @is_xml || @is_html) && !@is_prettified}
             type="button"
             phx-click="prettify_body"
+            phx-target={@target}
             phx-value-body-id={@body_id}
             phx-value-record-id={@record_id}
             phx-value-record-type={@record_type}
@@ -1346,6 +1350,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
             :if={(@is_json || @is_xml || @is_html) && @is_prettified}
             type="button"
             phx-click="show_raw_body"
+            phx-target={@target}
             phx-value-body-id={@body_id}
             class="inline-flex items-center px-2 py-1 text-xs font-medium text-gray-700 bg-white hover:bg-gray-50 dark:bg-gray-700 dark:text-gray-300 dark:hover:bg-gray-600 border border-gray-300 dark:border-gray-600 rounded shadow-sm transition-colors duration-150"
             title={"Show raw #{cond do
@@ -1363,6 +1368,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
             id={"expand-button-#{@body_id}"}
             type="button"
             phx-click="expand_nested_json"
+            phx-target={@target}
             phx-value-body-id={@body_id}
             phx-value-record-id={@record_id}
             phx-value-record-type={@record_type}
@@ -1385,6 +1391,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           data-is-html={to_string(@is_html)}
           data-record-id={@record_id}
           data-record-type={@record_type}
+          data-target={@target}
         ><%= @content %></pre>
       </div>
 
@@ -1414,6 +1421,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   attr :record, :map, required: true
   attr :tenant_id, :string, default: nil
   attr :body_type, :string, default: nil
+  attr :target, :any, default: nil
 
   def body_display(assigns) do
     record_type = determine_body_record_type(assigns.record, assigns[:body_type])
@@ -1483,6 +1491,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
         is_truncated={@is_truncated}
         content_type={@content_type_attr}
         is_prettified={@is_prettified}
+        target={@target}
       />
     </div>
     """

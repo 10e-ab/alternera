@@ -672,8 +672,10 @@ const BodyDisplay = {
     // Check if there's nested JSON from data attribute
     const hasNestedAttr = this.el.dataset.hasNested;
     this.hasNested = hasNestedAttr === 'true';
-    
-    
+
+    // Store the phx-target from the data attribute for button updates
+    this.phxTarget = this.el.dataset.target;
+
     this.handleEvent("update_body_display", (payload) => {
       
       if (payload.body_id === this.el.id) {
@@ -703,6 +705,7 @@ const BodyDisplay = {
             expandBtn.appendChild(document.createTextNode(' Raw nested'));
             expandBtn.setAttribute('phx-click', 'collapse_nested_json');
             expandBtn.setAttribute('title', 'Show raw nested view');
+            if (this.phxTarget) expandBtn.setAttribute('phx-target', this.phxTarget);
           }
           
           // Keep the Original button visible (don't hide it)
@@ -725,6 +728,7 @@ const BodyDisplay = {
               expandBtn.appendChild(document.createTextNode(' Prettify nested'));
               expandBtn.setAttribute('phx-click', 'expand_nested_json');
               expandBtn.setAttribute('title', 'Prettify nested JSON strings');
+              if (this.phxTarget) expandBtn.setAttribute('phx-target', this.phxTarget);
             }
           }
           
@@ -760,13 +764,14 @@ const BodyDisplay = {
           if (button) {
             const icon = button.querySelector('svg');
             const bodyId = button.getAttribute('phx-value-body-id');
-            
+
             button.innerHTML = '';
             if (icon) button.appendChild(icon.cloneNode(true));
             button.appendChild(document.createTextNode(' Raw'));
             button.setAttribute('phx-click', 'show_raw_body');
             button.setAttribute('phx-value-body-id', bodyId);
             button.setAttribute('title', 'Show raw format');
+            if (this.phxTarget) button.setAttribute('phx-target', this.phxTarget);
           }
           
           // Show expand button if there's nested JSON (check from payload or stored state)
@@ -815,7 +820,7 @@ const BodyDisplay = {
               const bodyId = btn.getAttribute('phx-value-body-id') || this.el.id.replace('body-', '');
               const recordId = btn.getAttribute('phx-value-record-id') || this.el.dataset.recordId;
               const recordType = btn.getAttribute('phx-value-record-type') || this.el.dataset.recordType;
-              
+
               btn.innerHTML = '';
               const iconHtml = '<svg class="w-3 h-3 mr-1" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 20l2-2m0 0l2-2m-2 2l-2-2m2 2l2 2m7-2a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>';
               const iconSpan = document.createElement('span');
@@ -827,15 +832,16 @@ const BodyDisplay = {
               if (recordId) btn.setAttribute('phx-value-record-id', recordId);
               if (recordType) btn.setAttribute('phx-value-record-type', recordType);
               btn.setAttribute('title', 'Prettify JSON');
+              if (this.phxTarget) btn.setAttribute('phx-target', this.phxTarget);
               btn.style.display = '';
             }
-            
+
             // Reset expand/collapse button back to expand
             if (clickHandler === 'collapse_nested_json') {
               const bodyId = btn.getAttribute('phx-value-body-id') || this.el.id.replace('body-', '');
               const recordId = btn.getAttribute('phx-value-record-id') || this.el.dataset.recordId;
               const recordType = btn.getAttribute('phx-value-record-type') || this.el.dataset.recordType;
-              
+
               btn.innerHTML = '';
               const iconHtml = '<svg class="w-3 h-3 mr-1" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5l-5-5m5 5v-4m0 4h-4"></path></svg>';
               const iconSpan = document.createElement('span');
@@ -847,6 +853,7 @@ const BodyDisplay = {
               if (recordId) btn.setAttribute('phx-value-record-id', recordId);
               if (recordType) btn.setAttribute('phx-value-record-type', recordType);
               btn.setAttribute('title', 'Prettify nested JSON strings');
+              if (this.phxTarget) btn.setAttribute('phx-target', this.phxTarget);
               // Hide it since we're back to original
               btn.style.display = 'none';
             }

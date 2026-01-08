@@ -1282,9 +1282,14 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
       "[Recorded Tab] Loaded #{displayed_count} of #{total_count} exchanges (page #{page})"
     )
 
+    # Clean up expanded_rows to only keep IDs that exist in the loaded exchanges
+    loaded_ids = MapSet.new(exchanges, & &1.id)
+    cleaned_expanded_rows = MapSet.intersection(socket.assigns.expanded_rows, loaded_ids)
+
     socket
     |> assign(:recorded_total_count, total_count)
     |> assign(:displayed_count, displayed_count)
+    |> assign(:expanded_rows, cleaned_expanded_rows)
     |> stream(:http_exchanges, exchanges, reset: true)
   end
 
