@@ -10,7 +10,6 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   use GenServer
   require Logger
   import Bitwise
-  alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.Proxy.H2DirectWriter
   alias ReactiveProxy.Proxy.HPAXWriterAgent
   alias ReactiveProxy.Proxy.HttpClientAdapter
@@ -1688,6 +1687,11 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     socket = state.socket
     socket_type = state.socket_type
 
+    # Connection-level auth (from CONNECT or initial h2c auth)
+    # No per-stream re-authentication - connection is already authenticated
+    user_id = state.user_id
+    auth_info = state.auth_info
+
     # Check if HPAXWriterAgent is available for direct HEADERS writes
     use_direct_headers = HPAXWriterAgent.exists?(connection_id)
 
@@ -1824,8 +1828,8 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
           {callback, :genserver}
         end
 
-      # Execute the request
-      result = process_http2_request_sync(client_ip, stream, stream_callback)
+      # Execute the request (using connection-level auth, no per-stream re-auth)
+      result = process_http2_request_sync(client_ip, stream, stream_callback, user_id, auth_info)
 
       # Record timestamp when task is about to send completion message
       task_complete_time = System.monotonic_time(:microsecond)
@@ -2112,7 +2116,8 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   end
 
   # Synchronous version for processing within a task
-  defp process_http2_request_sync(client_ip, stream, stream_callback) do
+  # Uses connection-level auth passed from handler state (no per-stream re-authentication)
+  defp process_http2_request_sync(client_ip, stream, stream_callback, user_id, auth_info) do
     # Calculate delay from headers received to task processing start
     task_start_time = System.monotonic_time(:microsecond)
     task_schedule_delay = task_start_time - stream.process_start_time
@@ -2137,35 +2142,21 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
       client_protocol: "HTTP/2"
     }
 
-    Logger.debug("[HTTP/2] Processing request: #{inspect(request_data, pretty: true)}")
+    Logger.debug("[HTTP/2] Processing stream #{stream.id} with connection-level auth")
 
-    case Authenticator.authenticate(request_data.headers, client_ip) do
-      {:ok, user_id, auth_info} ->
-        Logger.info(
-          "[HTTP/2] Stream #{stream.id} ✓ Authenticated - Method: #{Map.get(auth_info, :method, "unknown")}"
-        )
+    tenant_id = Map.get(auth_info, :tenant_id)
 
-        tenant_id = Map.get(auth_info, :tenant_id)
-
-        if http2_allowed_for_tenant?(tenant_id) do
-          process_authenticated_http2_request(
-            request_data,
-            url,
-            stream,
-            user_id,
-            auth_info,
-            stream_callback
-          )
-        else
-          reject_http2_not_allowed(request_data, url, user_id, auth_info, stream)
-        end
-
-      {:error, reason} ->
-        Logger.warning(
-          "[HTTP/2] Stream #{stream.id} authentication failed for IP #{client_ip}: #{inspect(reason)}"
-        )
-
-        {:error, {407, "Proxy Authentication Required"}}
+    if http2_allowed_for_tenant?(tenant_id) do
+      process_authenticated_http2_request(
+        request_data,
+        url,
+        stream,
+        user_id,
+        auth_info,
+        stream_callback
+      )
+    else
+      reject_http2_not_allowed(request_data, url, user_id, auth_info, stream)
     end
   end
 
