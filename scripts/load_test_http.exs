@@ -237,7 +237,7 @@ defmodule LoadTestComparison do
       {"Medium load", 25, 100, 25},
       {"Heavy load", 50, 200, 50},
       {"Very heavy load", 100, 1200, 100},
-      {"Ultra extreme load", 300, 1200, 100}
+      {"Ultra extreme load", 1000, 1000, 100}
     ]
 
     results =

@@ -1,4 +1,5 @@
 #!/bin/bash
+ulimit -n 65536
 # Run HTTP load test with embedded mock server
 #
 # IMPORTANT: This script needs the Phoenix server to be running with sufficient
