@@ -27,6 +27,7 @@
 
 ## Proxy/Backend
 - [ ] Investigate table partitioning for traffic data tables (exchanges, websocket messages)
+- [ ] Implement HTTP/2 CONNECT method support (RFC 7540 Section 8.3) - see docs/HTTP2_CONNECT_IMPLEMENTATION_PLAN.md
 
 ### Performance & Scalability
 - [ ] Investigate if HTTP/2 pool needs idle timeout (MintHttp2Pool uses gen_statem, has :last_used_at but no cleanup)
