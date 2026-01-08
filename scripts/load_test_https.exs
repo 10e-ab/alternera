@@ -286,7 +286,7 @@ defmodule LoadTestHttps do
       {"Medium load", 25, 100, 10},
       {"Heavy load", 50, 200, 10},
       {"Very heavy load", 100, 1200, 50},
-      {"Ultra extreme load", 300, 1200, 100}
+      {"Ultra extreme load", 1000, 10000, 100}
     ]
 
     results =
@@ -333,13 +333,19 @@ defmodule LoadTestHttps do
 
     start_time = System.monotonic_time(:millisecond)
 
+    # Calculate available ports for this scenario
+    ports = Enum.map(0..(num_ports - 1), &(@mock_server_base_port + &1))
+
     # Create tasks for concurrent requests
+    # Each worker is assigned to a specific port for maximum connection reuse
     tasks =
       for i <- 1..concurrency do
         requests_per_task = div(total_requests, concurrency)
+        # Assign worker to a specific port (round-robin)
+        assigned_port = Enum.at(ports, rem(i - 1, length(ports)))
 
         Task.async(fn ->
-          run_requests(requests_per_task, i, num_ports, mode)
+          run_requests(requests_per_task, i, assigned_port, mode)
         end)
       end
 
@@ -355,14 +361,13 @@ defmodule LoadTestHttps do
     analyze_results(results, duration, total_requests, conn_counts)
   end
 
-  defp run_requests(count, worker_id, num_ports, mode) do
+  defp run_requests(count, worker_id, assigned_port, mode) do
     # Create a reusable Req client for connection pooling
     client = build_client(mode)
 
     for i <- 1..count do
-      # Use worker_id * count + i for globally unique request index
-      request_index = worker_id * count + i
-      endpoint = pick_endpoint(request_index, num_ports)
+      # All requests from this worker go to the assigned port for connection reuse
+      endpoint = pick_endpoint(i, assigned_port)
       start_time = System.monotonic_time(:millisecond)
 
       try do
@@ -395,19 +400,11 @@ defmodule LoadTestHttps do
     end
   end
 
-  # Cycle through endpoints and ports deterministically for consistent results
-  # This distributes load across the specified number of ports and 4 endpoint types
-  defp pick_endpoint(request_index, num_ports) do
+  # Pick endpoint path for the assigned port
+  # Worker is already assigned to a specific port, so we just cycle through paths
+  defp pick_endpoint(request_index, port) do
     endpoint_types = ["/fast", "/slow", "/json", "/large"]
-    num_endpoints = length(endpoint_types)
-
-    # Distribute across ports first, then endpoints
-    port_index = rem(request_index, num_ports)
-    endpoint_index = rem(div(request_index, num_ports), num_endpoints)
-
-    port = @mock_server_base_port + port_index
-    endpoint = Enum.at(endpoint_types, endpoint_index)
-
+    endpoint = Enum.at(endpoint_types, rem(request_index - 1, length(endpoint_types)))
     "https://localhost:#{port}#{endpoint}"
   end
 
@@ -709,7 +706,10 @@ defmodule LoadTestHttps do
       IO.puts("   - Proxy -> Upstream: SSL handshake + encryption")
       IO.puts("   - Certificate generation for intercepted domains")
       IO.puts("")
-      IO.puts("   📌 Connection reuse tracking:")
+      IO.puts("   📌 Connection reuse optimization:")
+      IO.puts("   - Each worker is assigned to a specific port (round-robin)")
+      IO.puts("   - All requests from a worker go to the same port")
+      IO.puts("   - This maximizes HTTPS keep-alive connection reuse")
       IO.puts("   - Uses Finch telemetry [:finch, :reused_connection] events")
       IO.puts("   - Reuse rate = reused / (reused + new) connections")
     end
