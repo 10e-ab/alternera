@@ -68,6 +68,11 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
     Keyword.get(outbound_config(), :response_timeout_ms, 30_000)
   end
 
+  # Get per-tenant pool configuration with fallback to global defaults
+  defp get_tenant_pool_config(tenant_id) do
+    ReactiveProxy.Settings.get_pool_config(tenant_id)
+  end
+
   @doc """
   Returns the current outbound pool configuration.
   Useful for debugging and performance tuning.
@@ -245,11 +250,14 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
     pool_name = ensure_http1_pool_exists(tenant_id, host, port, opts)
     retry_policy = Keyword.get(opts, :retry_policy, :safe)
 
-    # Add pool timeouts from config if not already specified
+    # Get per-tenant pool configuration
+    tenant_config = get_tenant_pool_config(tenant_id)
+
+    # Add pool timeouts from tenant config if not already specified
     opts =
       opts
-      |> Keyword.put_new(:pool_timeout, default_outbound_http1_pool_timeout())
-      |> Keyword.put_new(:timeout, default_outbound_response_timeout())
+      |> Keyword.put_new(:pool_timeout, tenant_config.http1_pool_timeout_ms)
+      |> Keyword.put_new(:timeout, tenant_config.response_timeout_ms)
 
     try do
       case MintHttp1Pool.request(
@@ -431,7 +439,8 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
        ) do
     caller = self()
     caller_ref = make_ref()
-    timeout = Keyword.get(opts, :timeout, default_outbound_response_timeout())
+    tenant_config = get_tenant_pool_config(tenant_id)
+    timeout = Keyword.get(opts, :timeout, tenant_config.response_timeout_ms)
 
     # Completion callback sends result to caller
     completion_callback = fn {result, ref} ->
@@ -581,7 +590,9 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
   defp do_http2_pool_request(pool_name, scheme, host, port, path, method, headers, body, opts) do
     caller = self()
     caller_ref = make_ref()
-    timeout = Keyword.get(opts, :timeout, default_outbound_response_timeout())
+    tenant_id = Keyword.get(opts, :tenant_id, "default")
+    tenant_config = get_tenant_pool_config(tenant_id)
+    timeout = Keyword.get(opts, :timeout, tenant_config.response_timeout_ms)
 
     # Completion callback sends result to caller
     completion_callback = fn {result, ref} ->
@@ -625,10 +636,12 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
   # Handle too_many_concurrent_requests by trying to create a new connection or waiting for capacity
   # Uses atomic increment to avoid race conditions in index allocation
   defp handle_too_many_streams(tenant_id, scheme, host, port, path, method, headers, body, opts) do
-    max_connections = default_outbound_http2_max_connections_per_host()
+    # Get per-tenant pool configuration
+    tenant_config = get_tenant_pool_config(tenant_id)
+    max_connections = tenant_config.http2_max_connections_per_host
     count_key = {:http2_count, tenant_id, host, port}
-    busy_threshold = default_outbound_http2_busy_threshold()
-    queue_timeout = default_outbound_http2_queue_timeout()
+    busy_threshold = tenant_config.http2_busy_threshold
+    queue_timeout = tenant_config.http2_queue_timeout_ms
 
     # Emit telemetry for stream contention (race condition hit)
     :telemetry.execute(
@@ -641,7 +654,17 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
     case try_create_new_http2_connection(tenant_id, host, port, count_key, max_connections, opts) do
       {:ok, pool_name} ->
         # Successfully created or found a new connection, retry the request
-        case do_http2_pool_request(pool_name, scheme, host, port, path, method, headers, body, opts) do
+        case do_http2_pool_request(
+               pool_name,
+               scheme,
+               host,
+               port,
+               path,
+               method,
+               headers,
+               body,
+               opts
+             ) do
           {:ok, response} ->
             # Immediate retry succeeded on new/different connection
             :telemetry.execute(
@@ -951,8 +974,11 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
     # 1. Find first connection that's not busy
     # 2. If all busy and under max, create new connection
     # 3. If at max and all busy, return error (backpressure)
-    max_connections = default_outbound_http2_max_connections_per_host()
-    busy_threshold = default_outbound_http2_busy_threshold()
+
+    # Get per-tenant pool configuration
+    tenant_config = get_tenant_pool_config(tenant_id)
+    max_connections = tenant_config.http2_max_connections_per_host
+    busy_threshold = tenant_config.http2_busy_threshold
 
     # Get existing connection count for this host
     count_key = {:http2_count, tenant_id, host, port}
@@ -995,7 +1021,7 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
 
       :all_busy ->
         # At max connections and all are busy - wait for capacity with queue timeout
-        queue_timeout = default_outbound_http2_queue_timeout()
+        queue_timeout = tenant_config.http2_queue_timeout_ms
 
         if queue_timeout > 0 do
           wait_for_http2_capacity(
@@ -1249,12 +1275,14 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
             name
 
           [] ->
-            # Create the HTTP/1.1 pool
+            # Create the HTTP/1.1 pool with per-tenant settings
+            tenant_config = get_tenant_pool_config(tenant_id)
+
             pool_opts = [
               name: pool_name,
-              pool_size: Keyword.get(opts, :pool_size, default_outbound_http1_pool_size()),
+              pool_size: Keyword.get(opts, :pool_size, tenant_config.http1_pool_size),
               conn_max_idle_time:
-                Keyword.get(opts, :conn_max_idle_time, default_outbound_http1_idle_timeout())
+                Keyword.get(opts, :conn_max_idle_time, tenant_config.http1_idle_timeout_ms)
             ]
 
             child_spec = MintHttp1Pool.child_spec(pool_opts)

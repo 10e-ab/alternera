@@ -80,13 +80,24 @@ defmodule ReactiveProxy.Accounts.Tenant do
     :rate_limit_persist_month
   ]
 
+  @pool_tuning_fields [
+    :http1_pool_size,
+    :http1_pool_timeout_ms,
+    :http1_idle_timeout_ms,
+    :http2_max_connections_per_host,
+    :http2_busy_threshold,
+    :http2_queue_timeout_ms,
+    :response_timeout_ms
+  ]
+
   # Combined fields for backwards-compatible create/update actions
   @tenant_settings_fields @basic_fields ++
                             @masking_fields ++
                             @recording_fields ++
                             @protocol_fields ++
                             @retention_fields ++
-                            @rate_limit_fields
+                            @rate_limit_fields ++
+                            @pool_tuning_fields
 
   authentication do
     strategies do
@@ -193,6 +204,12 @@ defmodule ReactiveProxy.Accounts.Tenant do
       accept @rate_limit_fields
       require_atomic? false
       description "Update rate limiting configuration"
+    end
+
+    update :update_pool_settings do
+      accept @pool_tuning_fields
+      require_atomic? false
+      description "Update connection pool tuning settings"
     end
 
     read :get_by_id do
@@ -591,6 +608,56 @@ defmodule ReactiveProxy.Accounts.Tenant do
       allow_nil? false
       default true
       public? true
+    end
+
+    # Connection pool tuning settings (nullable - nil means use global default)
+    attribute :http1_pool_size, :integer do
+      description "HTTP/1.1 connection pool size per host (nil = global default)"
+      allow_nil? true
+      public? true
+      constraints min: 1, max: 200
+    end
+
+    attribute :http1_pool_timeout_ms, :integer do
+      description "HTTP/1.1 pool checkout timeout in milliseconds (nil = global default)"
+      allow_nil? true
+      public? true
+      constraints min: 100, max: 60_000
+    end
+
+    attribute :http1_idle_timeout_ms, :integer do
+      description "HTTP/1.1 connection idle timeout in milliseconds (nil = global default)"
+      allow_nil? true
+      public? true
+      constraints min: 1_000, max: 300_000
+    end
+
+    attribute :http2_max_connections_per_host, :integer do
+      description "Maximum HTTP/2 connections per host (nil = global default)"
+      allow_nil? true
+      public? true
+      constraints min: 1, max: 50
+    end
+
+    attribute :http2_busy_threshold, :float do
+      description "HTTP/2 stream utilization threshold before opening new connection (nil = global default)"
+      allow_nil? true
+      public? true
+      constraints min: 0.1, max: 1.0
+    end
+
+    attribute :http2_queue_timeout_ms, :integer do
+      description "HTTP/2 request queue timeout in milliseconds (nil = global default)"
+      allow_nil? true
+      public? true
+      constraints min: 0, max: 60_000
+    end
+
+    attribute :response_timeout_ms, :integer do
+      description "Response timeout in milliseconds for all protocols (nil = global default)"
+      allow_nil? true
+      public? true
+      constraints min: 1_000, max: 600_000
     end
 
     create_timestamp :inserted_at, public?: true

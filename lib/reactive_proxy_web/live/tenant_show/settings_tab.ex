@@ -9,11 +9,12 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
 
   alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.Proxy.MintPoolHttpClient
+  alias ReactiveProxy.Proxy.PoolManager
   alias ReactiveProxy.Settings
   alias ReactiveProxy.Settings.Defaults
 
   # Valid section names for settings - prevents atom table exhaustion from user input
-  @valid_sections ~w(basic masking redaction proxy file_storage rate_limits)a
+  @valid_sections ~w(basic masking redaction proxy file_storage rate_limits pool_tuning)a
 
   @rate_limit_fields [
     :rate_limit_enabled,
@@ -31,14 +32,27 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
     :rate_limit_websocket_per_month
   ]
 
+  @pool_tuning_fields [
+    :http1_pool_size,
+    :http1_pool_timeout_ms,
+    :http1_idle_timeout_ms,
+    :http2_max_connections_per_host,
+    :http2_busy_threshold,
+    :http2_queue_timeout_ms,
+    :response_timeout_ms
+  ]
+
   @impl true
   def mount(socket) do
+    # Merge general defaults with pool defaults
+    all_defaults = Map.merge(Defaults.all(), Defaults.pool_defaults())
+
     socket =
       socket
       |> assign(:editing_section, nil)
       |> assign(:form_data, %{})
       |> assign(:error, nil)
-      |> assign(:defaults, Defaults.all())
+      |> assign(:defaults, all_defaults)
 
     {:ok, socket}
   end
@@ -208,6 +222,17 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
     end)
   end
 
+  defp build_section_form_data("pool_tuning", tenant) do
+    defaults = Defaults.pool_defaults()
+
+    Map.new(@pool_tuning_fields, fn field ->
+      tenant_value = Map.get(tenant, field)
+      default_value = Map.get(defaults, field)
+      # Store both the tenant value (or empty) and whether it's using default
+      {to_string(field), format_pool_setting(tenant_value, default_value)}
+    end)
+  end
+
   defp build_section_form_data(_section, _tenant), do: %{}
 
   defp build_section_update_params("basic", params), do: %{name: params["name"]}
@@ -272,6 +297,19 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
     }
   end
 
+  defp build_section_update_params("pool_tuning", params) do
+    %{
+      http1_pool_size: parse_integer_field(params["http1_pool_size"]),
+      http1_pool_timeout_ms: parse_integer_field(params["http1_pool_timeout_ms"]),
+      http1_idle_timeout_ms: parse_integer_field(params["http1_idle_timeout_ms"]),
+      http2_max_connections_per_host:
+        parse_integer_field(params["http2_max_connections_per_host"]),
+      http2_busy_threshold: parse_float_field(params["http2_busy_threshold"]),
+      http2_queue_timeout_ms: parse_integer_field(params["http2_queue_timeout_ms"]),
+      response_timeout_ms: parse_integer_field(params["response_timeout_ms"])
+    }
+  end
+
   defp build_section_update_params(_section, _params), do: %{}
 
   defp handle_successful_section_update(
@@ -307,6 +345,27 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
     end
   end
 
+  defp maybe_clear_connection_pools("pool_tuning", update_params, tenant) do
+    # Check if any pool settings actually changed
+    pool_settings_changed = pool_tuning_settings_changed?(update_params, tenant)
+
+    if pool_settings_changed do
+      # Use graceful pool recreation
+      case PoolManager.recreate_pools(tenant.id, update_params) do
+        {:ok, status} ->
+          Logger.info("Initiated graceful pool recreation for tenant #{tenant.id}: #{status}")
+
+        {:error, :already_recreating} ->
+          Logger.warning("Pool recreation already in progress for tenant #{tenant.id}")
+
+        {:error, reason} ->
+          Logger.error(
+            "Failed to initiate pool recreation for tenant #{tenant.id}: #{inspect(reason)}"
+          )
+      end
+    end
+  end
+
   defp maybe_clear_connection_pools(_section, _update_params, _tenant), do: :ok
 
   defp outbound_protocol_preference_changed?(params, tenant) do
@@ -324,6 +383,14 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
 
   defp pool_clear_reason(true, false), do: "outbound protocol preference change"
   defp pool_clear_reason(false, true), do: "inbound protocol preference change"
+
+  defp pool_tuning_settings_changed?(params, tenant) do
+    Enum.any?(@pool_tuning_fields, fn field ->
+      new_value = Map.get(params, field)
+      old_value = Map.get(tenant, field)
+      new_value != old_value
+    end)
+  end
 
   defp parse_list_field(string) when is_binary(string) do
     string
@@ -345,6 +412,23 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
   end
 
   defp parse_integer_field(value) when is_integer(value), do: value
+
+  defp parse_float_field(nil), do: nil
+  defp parse_float_field(""), do: nil
+
+  defp parse_float_field(value) when is_binary(value) do
+    case Float.parse(value) do
+      {float, _} -> float
+      :error -> nil
+    end
+  end
+
+  defp parse_float_field(value) when is_float(value), do: value
+  defp parse_float_field(value) when is_integer(value), do: value / 1
+
+  # Format pool setting for display in form
+  defp format_pool_setting(nil, _default), do: ""
+  defp format_pool_setting(value, _default), do: to_string(value)
 
   defp format_changeset_errors(%Ash.Changeset{errors: errors}) when errors != [] do
     Enum.map_join(errors, ", ", fn error ->

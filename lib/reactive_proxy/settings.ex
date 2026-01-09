@@ -235,6 +235,82 @@ defmodule ReactiveProxy.Settings do
   end
 
   # ============================================================================
+  # Pool Tuning Settings
+  # ============================================================================
+
+  alias ReactiveProxy.Settings.Defaults
+
+  @pool_setting_keys [
+    :http1_pool_size,
+    :http1_pool_timeout_ms,
+    :http1_idle_timeout_ms,
+    :http2_max_connections_per_host,
+    :http2_busy_threshold,
+    :http2_queue_timeout_ms,
+    :response_timeout_ms
+  ]
+
+  @doc """
+  Get all pool tuning settings for a tenant with global default fallback.
+
+  Returns a map with all 7 pool settings. For each setting, returns the
+  tenant-specific value if set, otherwise falls back to the global default.
+
+  ## Examples
+
+      iex> Settings.get_pool_config("tenant-123")
+      %{
+        http1_pool_size: 20,          # tenant-specific
+        http1_pool_timeout_ms: 5000,  # global default
+        ...
+      }
+  """
+  def get_pool_config(tenant_id) do
+    tenant_settings = get_settings(tenant_id)
+    defaults = Defaults.pool_defaults()
+
+    Map.new(@pool_setting_keys, fn key ->
+      value = Map.get(tenant_settings, key) || Map.get(defaults, key)
+      {key, value}
+    end)
+  end
+
+  @doc """
+  Get a specific pool setting for a tenant with global default fallback.
+
+  ## Examples
+
+      iex> Settings.get_pool_setting("tenant-123", :http1_pool_size)
+      20
+  """
+  def get_pool_setting(tenant_id, key) when key in @pool_setting_keys do
+    tenant_settings = get_settings(tenant_id)
+    defaults = Defaults.pool_defaults()
+
+    case Map.get(tenant_settings, key) do
+      nil -> Map.get(defaults, key)
+      value -> value
+    end
+  end
+
+  @doc """
+  Check if a tenant has any custom pool settings.
+  Returns true if at least one pool setting is non-nil.
+  """
+  def has_custom_pool_settings?(tenant_id) do
+    tenant_settings = get_settings(tenant_id)
+
+    Enum.any?(@pool_setting_keys, fn key ->
+      Map.get(tenant_settings, key) != nil
+    end)
+  end
+
+  @doc """
+  Get the list of pool setting keys.
+  """
+  def pool_setting_keys, do: @pool_setting_keys
+
+  # ============================================================================
   # Ignore List Management
   # ============================================================================
 

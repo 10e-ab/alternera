@@ -358,6 +358,12 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     {:noreply, socket}
   end
 
+  # Handle metrics refresh timer from MetricsTab component
+  def handle_info({:metrics_refresh, component_id}, socket) do
+    send_update(ReactiveProxyWeb.ProxyMonitor.MetricsTab, id: component_id, refresh: true)
+    {:noreply, socket}
+  end
+
   def handle_info({:DOWN, _ref, :process, _pid, reason}, socket) do
     Logger.error("[ProxyMonitor] StreamBuffer crashed: #{inspect(reason)} - resubscribing...")
 
@@ -762,7 +768,8 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     "ws_messages" => {ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab, "ws-messages-tab"},
     "ssl_errors" => {ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab, "ssl-errors-tab"},
     "applied_rules" => {ReactiveProxyWeb.ProxyMonitor.AppliedRulesTab, "applied-rules-tab"},
-    "passthrough" => {ReactiveProxyWeb.ProxyMonitor.PassthroughTab, "passthrough-tab"}
+    "passthrough" => {ReactiveProxyWeb.ProxyMonitor.PassthroughTab, "passthrough-tab"},
+    "metrics" => {ReactiveProxyWeb.ProxyMonitor.MetricsTab, "metrics-tab"}
   }
 
   # Consolidated row/rule expansion handlers

@@ -1305,4 +1305,300 @@
       <% end %>
     </div>
   </div>
+
+  <%!-- Connection Pool Tuning Settings --%>
+  <div class="bg-white dark:bg-gray-800 shadow rounded-lg" data-section="pool_tuning">
+    <div class="px-4 py-5 sm:p-6">
+      <div class="flex items-center justify-between mb-4">
+        <div>
+          <h3 class="text-lg font-medium text-gray-900 dark:text-white">
+            Connection Pool Tuning
+          </h3>
+          <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
+            Configure connection pool settings for this tenant. Leave empty to use global defaults.
+          </p>
+        </div>
+        <%= if @editing_section != "pool_tuning" do %>
+          <.reactive_action_link
+            variant="edit"
+            phx-click="edit_section"
+            phx-target={@myself}
+            phx-value-section="pool_tuning"
+            class="text-sm"
+            data-edit-section="pool_tuning"
+          >
+            Edit
+          </.reactive_action_link>
+        <% end %>
+      </div>
+
+      <%= if @editing_section == "pool_tuning" do %>
+        <.reactive_inline_form
+          id="edit-pool-tuning-form"
+          for={%{}}
+          phx-submit="save_section"
+          phx-change="update_form"
+          phx-target={@myself}
+          on_cancel="cancel_edit"
+          on_cancel_target={@myself}
+        >
+          <div class="space-y-6">
+            <%!-- Warning about pool recreation --%>
+            <div class="rounded-md bg-yellow-50 dark:bg-yellow-900/20 p-4 border border-yellow-300 dark:border-yellow-800">
+              <div class="flex">
+                <div class="flex-shrink-0">
+                  <.icon
+                    name="hero-exclamation-triangle"
+                    class="h-5 w-5 text-yellow-600 dark:text-yellow-400"
+                  />
+                </div>
+                <div class="ml-3">
+                  <h3 class="text-sm font-medium text-yellow-900 dark:text-yellow-200">
+                    Pool Recreation Warning
+                  </h3>
+                  <div class="mt-2 text-sm text-yellow-800 dark:text-yellow-300">
+                    <p>
+                      Changing pool settings will trigger graceful pool recreation. Active connections will be allowed to complete before being replaced with new pools using the updated configuration.
+                    </p>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <%!-- HTTP/1.1 Settings --%>
+            <div>
+              <h4 class="text-md font-semibold text-gray-900 dark:text-white mb-3">
+                HTTP/1.1 Pool Settings
+              </h4>
+              <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div>
+                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                    Pool Size
+                  </label>
+                  <input
+                    type="number"
+                    name="form[http1_pool_size]"
+                    value={@form_data["http1_pool_size"]}
+                    placeholder={"#{@defaults.http1_pool_size} (default)"}
+                    min="1"
+                    max="200"
+                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                  />
+                  <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                    Connections per host (1-200)
+                  </p>
+                </div>
+                <div>
+                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                    Pool Timeout (ms)
+                  </label>
+                  <input
+                    type="number"
+                    name="form[http1_pool_timeout_ms]"
+                    value={@form_data["http1_pool_timeout_ms"]}
+                    placeholder={"#{@defaults.http1_pool_timeout_ms} (default)"}
+                    min="100"
+                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                  />
+                  <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                    Checkout wait time
+                  </p>
+                </div>
+                <div>
+                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                    Idle Timeout (ms)
+                  </label>
+                  <input
+                    type="number"
+                    name="form[http1_idle_timeout_ms]"
+                    value={@form_data["http1_idle_timeout_ms"]}
+                    placeholder={"#{@defaults.http1_idle_timeout_ms} (default)"}
+                    min="0"
+                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                  />
+                  <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                    Connection idle time before close
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <%!-- HTTP/2 Settings --%>
+            <div>
+              <h4 class="text-md font-semibold text-gray-900 dark:text-white mb-3">
+                HTTP/2 Pool Settings
+              </h4>
+              <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div>
+                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                    Max Connections Per Host
+                  </label>
+                  <input
+                    type="number"
+                    name="form[http2_max_connections_per_host]"
+                    value={@form_data["http2_max_connections_per_host"]}
+                    placeholder={"#{@defaults.http2_max_connections_per_host} (default)"}
+                    min="1"
+                    max="50"
+                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                  />
+                  <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                    Maximum HTTP/2 connections (1-50)
+                  </p>
+                </div>
+                <div>
+                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                    Busy Threshold
+                  </label>
+                  <input
+                    type="number"
+                    name="form[http2_busy_threshold]"
+                    value={@form_data["http2_busy_threshold"]}
+                    placeholder={"#{@defaults.http2_busy_threshold} (default)"}
+                    min="0.1"
+                    max="1.0"
+                    step="0.1"
+                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                  />
+                  <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                    Stream utilization before scaling (0.1-1.0)
+                  </p>
+                </div>
+                <div>
+                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                    Queue Timeout (ms)
+                  </label>
+                  <input
+                    type="number"
+                    name="form[http2_queue_timeout_ms]"
+                    value={@form_data["http2_queue_timeout_ms"]}
+                    placeholder={"#{@defaults.http2_queue_timeout_ms} (default)"}
+                    min="0"
+                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                  />
+                  <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                    Wait time when all connections busy (0 = disable)
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <%!-- Shared Settings --%>
+            <div>
+              <h4 class="text-md font-semibold text-gray-900 dark:text-white mb-3">
+                Shared Settings
+              </h4>
+              <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div>
+                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                    Response Timeout (ms)
+                  </label>
+                  <input
+                    type="number"
+                    name="form[response_timeout_ms]"
+                    value={@form_data["response_timeout_ms"]}
+                    placeholder={"#{@defaults.response_timeout_ms} (default)"}
+                    min="1000"
+                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                  />
+                  <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                    Max wait time for response
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <%= if @error do %>
+              <div class="rounded-md bg-red-50 dark:bg-red-900/20 p-3">
+                <p class="text-sm text-red-800 dark:text-red-200">{@error}</p>
+              </div>
+            <% end %>
+
+            <div class="flex justify-end space-x-3">
+              <button
+                type="button"
+                phx-click="cancel_edit"
+                phx-target={@myself}
+                class="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                class="px-4 py-2 text-sm font-medium text-white bg-indigo-600 rounded-md hover:bg-indigo-700"
+              >
+                Save
+              </button>
+            </div>
+          </div>
+        </.reactive_inline_form>
+      <% else %>
+        <.reactive_detail_list>
+          <:item label="HTTP/1.1 Pool Size">
+            <%= if @tenant.http1_pool_size do %>
+              {@tenant.http1_pool_size}
+            <% else %>
+              <span class="text-gray-400 dark:text-gray-500 italic">
+                {@defaults.http1_pool_size} (global default)
+              </span>
+            <% end %>
+          </:item>
+          <:item label="HTTP/1.1 Pool Timeout">
+            <%= if @tenant.http1_pool_timeout_ms do %>
+              {@tenant.http1_pool_timeout_ms} ms
+            <% else %>
+              <span class="text-gray-400 dark:text-gray-500 italic">
+                {@defaults.http1_pool_timeout_ms} ms (global default)
+              </span>
+            <% end %>
+          </:item>
+          <:item label="HTTP/1.1 Idle Timeout">
+            <%= if @tenant.http1_idle_timeout_ms do %>
+              {@tenant.http1_idle_timeout_ms} ms
+            <% else %>
+              <span class="text-gray-400 dark:text-gray-500 italic">
+                {@defaults.http1_idle_timeout_ms} ms (global default)
+              </span>
+            <% end %>
+          </:item>
+          <:item label="HTTP/2 Max Connections">
+            <%= if @tenant.http2_max_connections_per_host do %>
+              {@tenant.http2_max_connections_per_host}
+            <% else %>
+              <span class="text-gray-400 dark:text-gray-500 italic">
+                {@defaults.http2_max_connections_per_host} (global default)
+              </span>
+            <% end %>
+          </:item>
+          <:item label="HTTP/2 Busy Threshold">
+            <%= if @tenant.http2_busy_threshold do %>
+              {@tenant.http2_busy_threshold}
+            <% else %>
+              <span class="text-gray-400 dark:text-gray-500 italic">
+                {@defaults.http2_busy_threshold} (global default)
+              </span>
+            <% end %>
+          </:item>
+          <:item label="HTTP/2 Queue Timeout">
+            <%= if @tenant.http2_queue_timeout_ms do %>
+              {@tenant.http2_queue_timeout_ms} ms
+            <% else %>
+              <span class="text-gray-400 dark:text-gray-500 italic">
+                {@defaults.http2_queue_timeout_ms} ms (global default)
+              </span>
+            <% end %>
+          </:item>
+          <:item label="Response Timeout">
+            <%= if @tenant.response_timeout_ms do %>
+              {@tenant.response_timeout_ms} ms
+            <% else %>
+              <span class="text-gray-400 dark:text-gray-500 italic">
+                {@defaults.response_timeout_ms} ms (global default)
+              </span>
+            <% end %>
+          </:item>
+        </.reactive_detail_list>
+      <% end %>
+    </div>
+  </div>
 </div>

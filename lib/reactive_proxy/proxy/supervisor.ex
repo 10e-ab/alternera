@@ -52,6 +52,8 @@ defmodule ReactiveProxy.Proxy.Supervisor do
           ReactiveProxy.Proxy.ProtocolCache,
           # Mint-based HTTP client with direct protocol detection
           ReactiveProxy.Proxy.MintPoolHttpClient,
+          # Pool manager for graceful pool recreation when settings change
+          ReactiveProxy.Proxy.PoolManager,
           # Socket monitor to detect leaks
           ReactiveProxy.Proxy.SocketMonitor,
           # Passthrough stats collector for aggregating proxy statistics

@@ -246,6 +246,7 @@ defmodule ReactiveProxy.SettingsCache do
     |> Map.merge(protocol_settings(tenant, active_certificate_id))
     |> Map.merge(rate_limit_settings(tenant))
     |> Map.merge(rate_limit_persist_settings(tenant))
+    |> Map.merge(pool_tuning_settings(tenant))
     |> Map.put(:auto_pause_on_expand, false)
     |> Map.put(:timezone, "UTC")
   end
@@ -316,6 +317,19 @@ defmodule ReactiveProxy.SettingsCache do
       rate_limit_persist_day: tenant.rate_limit_persist_day || true,
       rate_limit_persist_week: tenant.rate_limit_persist_week || true,
       rate_limit_persist_month: tenant.rate_limit_persist_month || true
+    }
+  end
+
+  defp pool_tuning_settings(tenant) do
+    # Pool tuning settings - nil values mean "use global default"
+    %{
+      http1_pool_size: tenant.http1_pool_size,
+      http1_pool_timeout_ms: tenant.http1_pool_timeout_ms,
+      http1_idle_timeout_ms: tenant.http1_idle_timeout_ms,
+      http2_max_connections_per_host: tenant.http2_max_connections_per_host,
+      http2_busy_threshold: tenant.http2_busy_threshold,
+      http2_queue_timeout_ms: tenant.http2_queue_timeout_ms,
+      response_timeout_ms: tenant.response_timeout_ms
     }
   end
 

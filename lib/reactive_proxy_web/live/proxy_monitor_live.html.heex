@@ -40,6 +40,7 @@
       >
         <:tab id="recorded" label="Recorded Traffic" />
         <:tab id="passthrough" label="Passthrough" />
+        <:tab id="metrics" label="Metrics" />
         <:tab id="applied_rules" label="Applied Rules" />
         <:tab id="websocket" label="WebSocket Sessions" />
         <:tab id="websocket_messages" label="WebSocket Messages" />
@@ -90,6 +91,18 @@
       initial_date_to={@date_to}
       initial_paused={@paused}
       pending_updates={@pending_updates}
+    />
+
+    <%!-- Metrics Tab --%>
+    <.live_component
+      :if={@active_tab == "metrics"}
+      module={ReactiveProxyWeb.ProxyMonitor.MetricsTab}
+      id="metrics-tab"
+      tenant_id={@current_tenant_id}
+      current_user={@current_user}
+      timezone={@timezone}
+      stats_collapsed={@stats_collapsed}
+      filters_collapsed={@filters_collapsed}
     />
 
     <%!-- Applied Rules (only for applied_rules tab) --%>

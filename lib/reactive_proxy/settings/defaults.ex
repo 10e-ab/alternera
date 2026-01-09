@@ -187,5 +187,52 @@ defmodule ReactiveProxy.Settings.Defaults do
     }
   end
 
+  def section(:pool_tuning) do
+    pool_defaults()
+  end
+
   def section(_), do: %{}
+
+  # Pool tuning defaults
+  # These values are read from :reactive_proxy, :outbound config or use sensible defaults
+
+  @doc """
+  Get all pool tuning defaults as a map.
+  Used by Settings module to merge with tenant-specific overrides.
+  """
+  def pool_defaults do
+    outbound_config = Application.get_env(:reactive_proxy, :outbound, [])
+
+    %{
+      http1_pool_size: Keyword.get(outbound_config, :http1_pool_size, 10),
+      http1_pool_timeout_ms: Keyword.get(outbound_config, :http1_pool_timeout_ms, 5_000),
+      http1_idle_timeout_ms: Keyword.get(outbound_config, :http1_idle_timeout_ms, 10_000),
+      http2_max_connections_per_host:
+        Keyword.get(outbound_config, :http2_max_connections_per_host, 4),
+      http2_busy_threshold: Keyword.get(outbound_config, :http2_busy_threshold, 0.8),
+      http2_queue_timeout_ms: Keyword.get(outbound_config, :http2_queue_timeout_ms, 5_000),
+      response_timeout_ms: Keyword.get(outbound_config, :response_timeout_ms, 30_000)
+    }
+  end
+
+  @doc "Get default HTTP/1.1 pool size per host"
+  def http1_pool_size, do: pool_defaults().http1_pool_size
+
+  @doc "Get default HTTP/1.1 pool checkout timeout in ms"
+  def http1_pool_timeout_ms, do: pool_defaults().http1_pool_timeout_ms
+
+  @doc "Get default HTTP/1.1 connection idle timeout in ms"
+  def http1_idle_timeout_ms, do: pool_defaults().http1_idle_timeout_ms
+
+  @doc "Get default max HTTP/2 connections per host"
+  def http2_max_connections_per_host, do: pool_defaults().http2_max_connections_per_host
+
+  @doc "Get default HTTP/2 busy threshold (0.0-1.0)"
+  def http2_busy_threshold, do: pool_defaults().http2_busy_threshold
+
+  @doc "Get default HTTP/2 queue timeout in ms"
+  def http2_queue_timeout_ms, do: pool_defaults().http2_queue_timeout_ms
+
+  @doc "Get default response timeout in ms"
+  def response_timeout_ms, do: pool_defaults().response_timeout_ms
 end
