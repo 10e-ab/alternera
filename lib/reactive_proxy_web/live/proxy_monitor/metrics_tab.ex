@@ -15,6 +15,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
   alias ReactiveProxy.Settings
 
   @refresh_interval 5_000
+  @default_per_page 10
 
   @impl true
   def mount(socket) do
@@ -24,6 +25,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
      |> assign(:pool_stats, %{pool_count: 0, pools: []})
      |> assign(:pool_config, %{})
      |> assign(:tenant_pools, [])
+     |> assign(:host_search, "")
+     |> assign(:pools_page, 1)
+     |> assign(:pools_per_page, @default_per_page)
+     |> assign(:sort_field, :total_pools)
+     |> assign(:sort_direction, :desc)
      |> assign(:last_refresh, System.system_time(:second))}
   end
 
@@ -119,5 +125,51 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
   def handle_event("toggle_stats", _params, socket) do
     send(self(), {:toggle_stats_collapsed})
     {:noreply, socket}
+  end
+
+  def handle_event("search_hosts", %{"host_search" => search}, socket) do
+    {:noreply,
+     socket
+     |> assign(:host_search, search)
+     |> assign(:pools_page, 1)}
+  end
+
+  def handle_event("change_pools_page", %{"page" => page}, socket) do
+    {:noreply, assign(socket, :pools_page, String.to_integer(page))}
+  end
+
+  def handle_event("sort_pools", %{"field" => field, "direction" => direction}, socket) do
+    {:noreply,
+     socket
+     |> assign(:sort_field, String.to_existing_atom(field))
+     |> assign(:sort_direction, String.to_existing_atom(direction))}
+  end
+
+  # Helper functions for filtering and pagination
+
+  def filtered_pools(tenant_pools, host_search) do
+    if host_search == "" do
+      tenant_pools
+    else
+      search_lower = String.downcase(host_search)
+
+      Enum.filter(tenant_pools, fn pool ->
+        String.contains?(String.downcase(pool.host), search_lower)
+      end)
+    end
+  end
+
+  def sorted_pools(pools, sort_field, sort_direction) do
+    Enum.sort_by(pools, &Map.get(&1, sort_field), sort_direction)
+  end
+
+  def paginated_pools(pools, page, per_page) do
+    pools
+    |> Enum.drop((page - 1) * per_page)
+    |> Enum.take(per_page)
+  end
+
+  def total_pages(total_count, per_page) do
+    max(1, ceil(total_count / per_page))
   end
 end
