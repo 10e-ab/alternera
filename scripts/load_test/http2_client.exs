@@ -1,0 +1,389 @@
+# HTTP/2 client for load testing
+# Uses Mint library directly for true HTTP/2 multiplexing
+# This file is loaded via Code.require_file from the main load_test.exs
+
+defmodule LoadTest.Http2Client do
+  @moduledoc """
+  HTTP/2 client for load testing with true multiplexing support.
+  Uses Mint library directly for HTTP/2 connections.
+  """
+
+  alias LoadTest.Common
+  alias LoadTest.ConnectionTracker.Http2, as: Tracker
+
+  @proxy_port 8888
+
+  def run_scenario(concurrency, total_requests, mode, ports) do
+    # Reset telemetry counters before this scenario
+    Tracker.reset()
+
+    start_time = System.monotonic_time(:millisecond)
+
+    IO.puts("      Multiplexing requests across #{length(ports)} ports...")
+
+    # Create tasks for concurrent requests
+    tasks =
+      for i <- 1..concurrency do
+        requests_per_task = div(total_requests, concurrency)
+
+        Task.async(fn ->
+          # Each worker establishes its own connections and reuses them
+          run_requests_with_pool(requests_per_task, i, mode, ports)
+        end)
+      end
+
+    # Wait for all tasks
+    results = Enum.map(tasks, &Task.await(&1, 120_000))
+
+    end_time = System.monotonic_time(:millisecond)
+    duration = end_time - start_time
+
+    # Get HTTP/2 connection statistics
+    h2_stats = Tracker.get_stats()
+
+    Common.analyze_results(results, duration, total_requests, h2_stats)
+  end
+
+  # Run requests with TRUE HTTP/2 multiplexing
+  # Each worker is assigned to ONE port based on worker_id
+  # All requests from this worker go to that single port = one connection, many streams
+  defp run_requests_with_pool(count, worker_id, mode, ports) do
+    # Assign this worker to a specific port (round-robin by worker_id)
+    assigned_port = Enum.at(ports, rem(worker_id - 1, length(ports)))
+
+    # All requests go to the assigned port
+    requests =
+      1..count
+      |> Enum.map(fn i ->
+        request_index = worker_id * count + i
+        path = pick_path(request_index)
+        {assigned_port, path, i}
+      end)
+
+    # Single port = single connection with all requests multiplexed
+    {results, connections} =
+      run_multiplexed_with_reuse(assigned_port, requests, mode, worker_id, %{})
+
+    # Close the connection
+    Enum.each(connections, fn {_port, conn} ->
+      if conn && Mint.HTTP.open?(conn), do: Mint.HTTP.close(conn)
+    end)
+
+    results
+  end
+
+  # Run multiple requests on a single connection using HTTP/2 multiplexing
+  defp run_multiplexed_with_reuse(port, requests, mode, worker_id, connections) do
+    start_time = System.monotonic_time(:millisecond)
+
+    # Get or create connection for this port
+    {conn, connections, error_reason} =
+      case Map.get(connections, port) do
+        nil ->
+          case connect(mode, port) do
+            {:ok, conn} ->
+              Tracker.increment_connections()
+              {conn, Map.put(connections, port, conn), nil}
+
+            {:error, reason} ->
+              {nil, connections, reason}
+          end
+
+        existing_conn ->
+          if Mint.HTTP.open?(existing_conn) do
+            {existing_conn, connections, nil}
+          else
+            # Reconnect if closed
+            case connect(mode, port) do
+              {:ok, conn} ->
+                Tracker.increment_connections()
+                {conn, Map.put(connections, port, conn), nil}
+
+              {:error, reason} ->
+                {nil, Map.delete(connections, port), reason}
+            end
+          end
+      end
+
+    if conn == nil do
+      # Return errors for all requests on this port
+      error_str = if error_reason, do: inspect(error_reason), else: "connect_failed"
+
+      results =
+        Enum.map(requests, fn {_port, path, i} ->
+          %{
+            status: :error,
+            response_time: System.monotonic_time(:millisecond) - start_time,
+            error: error_str,
+            error_type: :mint_error,
+            port: port,
+            path: path,
+            worker_id: worker_id,
+            request_id: i,
+            mode: mode
+          }
+        end)
+
+      {results, connections}
+    else
+      # Send ALL requests first (non-blocking), collecting refs
+      {conn, pending_requests} =
+        Enum.reduce(requests, {conn, []}, fn {_port, path, i}, {conn, pending} ->
+          case Mint.HTTP.request(conn, "GET", path, [], nil) do
+            {:ok, conn, ref} ->
+              req_start = System.monotonic_time(:millisecond)
+              Tracker.increment_requests()
+              {conn, [{ref, path, i, req_start} | pending]}
+
+            {:error, conn, _reason} ->
+              {conn, pending}
+          end
+        end)
+
+      # Now collect ALL responses
+      {conn, results} = collect_all_responses(conn, pending_requests, worker_id, port, mode)
+
+      # Update connection in map for reuse
+      connections = Map.put(connections, port, conn)
+
+      {results, connections}
+    end
+  end
+
+  # Collect responses for all pending requests
+  defp collect_all_responses(conn, pending_requests, worker_id, port, mode) do
+    # Build a map of ref -> request info
+    pending_map =
+      Map.new(pending_requests, fn {ref, path, i, start} ->
+        {ref, %{path: path, request_id: i, start_time: start, status: nil, done: false}}
+      end)
+
+    # Set overall timeout - 15 seconds to handle high load scenarios
+    deadline = System.monotonic_time(:millisecond) + 15_000
+
+    {final_conn, final_pending} = receive_responses_loop(conn, pending_map, deadline)
+
+    # Convert pending map to results
+    results =
+      final_pending
+      |> Enum.map(fn {_ref, info} ->
+        end_time = System.monotonic_time(:millisecond)
+
+        if info.done do
+          Tracker.increment_requests()
+          Tracker.add_request_time((end_time - info.start_time) * 1_000_000)
+
+          %{
+            status: :success,
+            response_time: end_time - info.start_time,
+            status_code: info.status || 200,
+            port: port,
+            path: info.path,
+            worker_id: worker_id,
+            request_id: info.request_id
+          }
+        else
+          %{
+            status: :error,
+            response_time: end_time - info.start_time,
+            error: "timeout",
+            error_type: :mint_error,
+            port: port,
+            path: info.path,
+            worker_id: worker_id,
+            request_id: info.request_id,
+            mode: mode
+          }
+        end
+      end)
+
+    {final_conn, results}
+  end
+
+  defp receive_responses_loop(conn, pending, deadline) do
+    now = System.monotonic_time(:millisecond)
+    remaining = max(deadline - now, 0)
+
+    # Check if all done
+    all_done = Enum.all?(pending, fn {_ref, info} -> info.done end)
+
+    if all_done or remaining <= 0 do
+      {conn, pending}
+    else
+      receive do
+        msg ->
+          case Mint.HTTP.stream(conn, msg) do
+            {:ok, conn, responses} ->
+              # Process responses and update pending map
+              new_pending =
+                Enum.reduce(responses, pending, fn response, acc ->
+                  case response do
+                    {:status, ref, status} ->
+                      update_pending(acc, ref, fn info -> %{info | status: status} end)
+
+                    {:done, ref} ->
+                      update_pending(acc, ref, fn info -> %{info | done: true} end)
+
+                    _ ->
+                      acc
+                  end
+                end)
+
+              receive_responses_loop(conn, new_pending, deadline)
+
+            {:error, conn, _reason, _responses} ->
+              {conn, pending}
+
+            :unknown ->
+              receive_responses_loop(conn, pending, deadline)
+          end
+      after
+        remaining ->
+          {conn, pending}
+      end
+    end
+  end
+
+  defp update_pending(pending, ref, update_fn) do
+    case Map.get(pending, ref) do
+      nil -> pending
+      info -> Map.put(pending, ref, update_fn.(info))
+    end
+  end
+
+  defp connect(:direct, port) do
+    Mint.HTTP.connect(:https, "localhost", port,
+      transport_opts: [verify: :verify_none],
+      timeout: 5_000
+    )
+  end
+
+  defp connect(:proxy, port) do
+    # Bind to load test IP so proxy sees requests from this source
+    # For proxy connections, the IP must be in the proxy opts (for the TCP connection to proxy)
+    local_ip = LoadTest.Setup.load_test_ip_tuple()
+    proxy = {:http, "127.0.0.1", @proxy_port, [transport_opts: [ip: local_ip]]}
+
+    case Mint.HTTP.connect(:https, "localhost", port,
+           proxy: proxy,
+           transport_opts: [
+             verify: :verify_none,
+             verify_fun: {fn _, _, state -> {:valid, state} end, []}
+           ],
+           timeout: 5_000
+         ) do
+      {:ok, conn} ->
+        if conn.__struct__ == Mint.HTTP2 do
+          {:ok, conn}
+        else
+          Mint.HTTP.close(conn)
+          {:error, :not_http2}
+        end
+
+      error ->
+        error
+    end
+  end
+
+  # Cycle through paths for variety
+  defp pick_path(request_index) do
+    paths = ["/fast", "/json", "/slow", "/large", "/health"]
+    Enum.at(paths, rem(request_index, length(paths)))
+  end
+
+  # =============================================================================
+  # Display functions for HTTP/2 specific metrics
+  # =============================================================================
+
+  def display_h2_stats(direct, proxy) do
+    IO.puts(String.duplicate("-", 80))
+    IO.puts("📡 HTTP/2 Multiplexing Statistics:")
+    IO.puts(String.duplicate("-", 80))
+
+    IO.puts(
+      Common.format_row([
+        "H2 connections",
+        "#{direct.h2_connections}",
+        "#{proxy.h2_connections}",
+        "-"
+      ])
+    )
+
+    IO.puts(
+      Common.format_row([
+        "H2 streams",
+        "#{direct.h2_requests}",
+        "#{proxy.h2_requests}",
+        "-"
+      ])
+    )
+
+    IO.puts(
+      Common.format_row([
+        "Multiplex ratio",
+        "#{direct.h2_multiplex_ratio}x",
+        "#{proxy.h2_multiplex_ratio}x",
+        "-"
+      ])
+    )
+
+    IO.puts(
+      Common.format_row([
+        "Connect avg",
+        "#{direct.h2_connect_avg}ms",
+        "#{proxy.h2_connect_avg}ms",
+        Common.format_overhead(direct.h2_connect_avg, proxy.h2_connect_avg)
+      ])
+    )
+
+    IO.puts(
+      Common.format_row([
+        "Connect p95",
+        "#{direct.h2_connect_p95}ms",
+        "#{proxy.h2_connect_p95}ms",
+        Common.format_overhead(direct.h2_connect_p95, proxy.h2_connect_p95)
+      ])
+    )
+
+    IO.puts(
+      Common.format_row([
+        "Data sent",
+        Common.format_bytes(direct.h2_send_bytes),
+        Common.format_bytes(proxy.h2_send_bytes),
+        "-"
+      ])
+    )
+
+    IO.puts(
+      Common.format_row([
+        "Data received",
+        Common.format_bytes(direct.h2_recv_bytes),
+        Common.format_bytes(proxy.h2_recv_bytes),
+        "-"
+      ])
+    )
+  end
+
+  def display_no_proxy_h2_stats(direct) do
+    IO.puts(String.duplicate("-", 80))
+    IO.puts("📡 HTTP/2 Multiplexing Statistics:")
+    IO.puts(Common.format_row(["H2 connections", "#{direct.h2_connections}", "N/A", "N/A"]))
+    IO.puts(Common.format_row(["H2 streams", "#{direct.h2_requests}", "N/A", "N/A"]))
+    IO.puts(Common.format_row(["Multiplex ratio", "#{direct.h2_multiplex_ratio}x", "N/A", "N/A"]))
+  end
+
+  def display_summary(base_port, num_ports) do
+    IO.puts("\n💡 HTTP/2 INBOUND PROTOCOL FLOW:")
+    IO.puts("   Direct: Client ──HTTP/2──> Mock Server (localhost)")
+    IO.puts("   Proxy:  Client ──HTTP/2──> Proxy ──HTTP/2──> Mock Server")
+    IO.puts("")
+    IO.puts("   ✅ Uses Mint directly for true HTTP/2 client-to-proxy connections")
+    IO.puts("   ✅ ALPN negotiates h2 after CONNECT tunnel establishment")
+    IO.puts("   ✅ Mock servers run on ports #{base_port}-#{base_port + num_ports - 1}")
+    IO.puts("")
+    IO.puts("   📌 Key HTTP/2 metrics:")
+    IO.puts("   - Multiplex ratio = streams / connections (higher = better reuse)")
+    IO.puts("   - Connect time includes TLS + ALPN + HTTP/2 SETTINGS exchange")
+    IO.puts("   - Request time = individual stream duration")
+  end
+end

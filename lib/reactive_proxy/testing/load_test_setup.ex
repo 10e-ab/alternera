@@ -1,0 +1,237 @@
+defmodule ReactiveProxy.Testing.LoadTestSetup do
+  @moduledoc """
+  Sets up a dedicated tenant and proxy user for load testing.
+  Uses IP 127.0.0.4 for authentication to isolate load test traffic.
+
+  Called via RPC from scripts/setup_load_test.sh and scripts/run_load_test.sh
+  """
+
+  require Logger
+  require Ash.Query
+
+  @tenant_name "Load Test"
+  @proxy_user_display_name "Load Test User"
+  @load_test_ip "127.0.0.4"
+
+  def tenant_name, do: @tenant_name
+  def load_test_ip, do: @load_test_ip
+
+  @doc """
+  Ensures the load test tenant, proxy user, and IP authorization exist.
+  Returns {:ok, tenant_id} or {:error, reason}.
+  """
+  def ensure_setup do
+    Logger.info("Setting up Load Test tenant and user...")
+
+    with {:ok, tenant} <- ensure_tenant(),
+         {:ok, proxy_user} <- ensure_proxy_user(tenant),
+         {:ok, _ip} <- ensure_ip_address(proxy_user, tenant) do
+      Logger.info(
+        "Load Test setup complete (tenant: #{short_id(tenant.id)}, IP: #{@load_test_ip})"
+      )
+
+      {:ok, tenant.id}
+    else
+      {:error, reason} ->
+        Logger.error("Load Test setup failed: #{inspect(reason)}")
+        {:error, reason}
+    end
+  end
+
+  @doc """
+  Gets the load test tenant if it exists.
+  """
+  def get_tenant do
+    ReactiveProxy.Accounts.Tenant
+    |> Ash.Query.filter(name: @tenant_name)
+    |> Ash.read_one(authorize?: false)
+  end
+
+  @doc """
+  Configures the load test tenant for a specific protocol.
+  - :http  → outbound: :http1, inbound: :http1_only
+  - :https → outbound: :http1, inbound: :http1_only
+  - :http2 → outbound: :http1, inbound: :auto (allows HTTP/2 inbound)
+  """
+  def configure_for_protocol(protocol) when protocol in [:http, :https, :http2] do
+    case get_tenant() do
+      {:ok, tenant} when not is_nil(tenant) ->
+        {outbound, inbound} = protocol_settings(protocol)
+
+        Logger.info(
+          "Configuring Load Test tenant for #{protocol}: outbound=#{outbound}, inbound=#{inbound}"
+        )
+
+        result =
+          ReactiveProxy.Accounts.Tenant.update(
+            tenant,
+            %{
+              outbound_protocol_preference: outbound,
+              inbound_protocol_preference: inbound
+            },
+            authorize?: false
+          )
+
+        # Refresh the settings cache so proxy uses new settings immediately
+        case result do
+          {:ok, updated_tenant} ->
+            ReactiveProxy.SettingsCache.update_tenant_settings_sync(
+              updated_tenant.id,
+              updated_tenant
+            )
+
+            {:ok, updated_tenant}
+
+          error ->
+            error
+        end
+
+      {:ok, nil} ->
+        {:error, :tenant_not_found}
+
+      {:error, reason} ->
+        {:error, reason}
+    end
+  end
+
+  defp protocol_settings(:http), do: {:http1, :http1_only}
+  defp protocol_settings(:https), do: {:http1, :http1_only}
+
+  # HTTP/2: auto for both inbound (accept HTTP/2 from clients) and outbound (connect to servers with HTTP/2)
+  defp protocol_settings(:http2), do: {:auto, :auto}
+
+  @doc """
+  Cleans up load test data (HTTP exchanges) but keeps tenant/user.
+  Returns the count of deleted exchanges.
+  """
+  def cleanup_exchanges do
+    case get_tenant() do
+      {:ok, tenant} when not is_nil(tenant) ->
+        Logger.info("Cleaning up load test HTTP exchanges...")
+
+        case ReactiveProxy.Proxy.HttpExchange
+             |> Ash.Query.filter(tenant_id == ^tenant.id)
+             |> Ash.bulk_destroy(:destroy, %{},
+               authorize?: false,
+               tenant: tenant.id,
+               return_errors?: false
+             ) do
+          {:ok, result} ->
+            count = Map.get(result, :count, 0)
+            Logger.info("Deleted #{count} load test exchanges")
+            {:ok, count}
+
+          {:error, reason} ->
+            Logger.error("Failed to cleanup exchanges: #{inspect(reason)}")
+            {:error, reason}
+        end
+
+      _ ->
+        Logger.info("No load test tenant found, nothing to clean")
+        {:ok, 0}
+    end
+  end
+
+  # Private functions
+
+  defp ensure_tenant do
+    case get_tenant() do
+      {:ok, tenant} when not is_nil(tenant) ->
+        Logger.info("Found existing Load Test tenant")
+        {:ok, tenant}
+
+      _ ->
+        Logger.info("Creating Load Test tenant...")
+        create_tenant()
+    end
+  end
+
+  defp create_tenant do
+    ReactiveProxy.Accounts.Tenant.create(
+      %{
+        name: @tenant_name,
+        disabled: false,
+        ignored_hosts: [],
+        mask_headers: [],
+        mask_query_params: [],
+        mask_body_patterns: [],
+        allow_filter_on_masked_data: false,
+        redaction_enabled: false,
+        redact_headers: [],
+        redact_query_params: [],
+        redact_body_patterns: [],
+        save_large_payload_to_file_domains: [],
+        # Skip SSL verification for localhost (mock servers use self-signed certs)
+        ssl_skip_verification_hostnames: ["localhost"]
+      },
+      authorize?: false
+    )
+  end
+
+  defp ensure_proxy_user(tenant) do
+    case find_proxy_user(tenant) do
+      {:ok, proxy_user} when not is_nil(proxy_user) ->
+        Logger.info("Found existing Load Test proxy user")
+        {:ok, proxy_user}
+
+      _ ->
+        Logger.info("Creating Load Test proxy user...")
+        create_proxy_user(tenant)
+    end
+  end
+
+  defp find_proxy_user(tenant) do
+    ReactiveProxy.Accounts.ProxyUser
+    |> Ash.Query.filter(tenant_id == ^tenant.id and display_name == @proxy_user_display_name)
+    |> Ash.read_one(authorize?: false, tenant: tenant.id)
+  end
+
+  defp create_proxy_user(tenant) do
+    ReactiveProxy.Accounts.ProxyUser.create(
+      %{
+        display_name: @proxy_user_display_name,
+        auth_mode: :ip,
+        active: true,
+        tenant_id: tenant.id
+      },
+      authorize?: false,
+      tenant: tenant.id
+    )
+  end
+
+  defp ensure_ip_address(proxy_user, tenant) do
+    case find_ip_address(proxy_user, tenant) do
+      {:ok, ip} when not is_nil(ip) ->
+        Logger.info("Found existing IP authorization for #{@load_test_ip}")
+        {:ok, ip}
+
+      _ ->
+        Logger.info("Creating IP authorization for #{@load_test_ip}...")
+        create_ip_address(proxy_user, tenant)
+    end
+  end
+
+  defp find_ip_address(proxy_user, tenant) do
+    ReactiveProxy.Accounts.ProxyIpAddress
+    |> Ash.Query.filter(proxy_user_id == ^proxy_user.id and ip_address == @load_test_ip)
+    |> Ash.read_one(authorize?: false, tenant: tenant.id)
+  end
+
+  defp create_ip_address(proxy_user, tenant) do
+    ReactiveProxy.Accounts.ProxyIpAddress.create(
+      %{
+        ip_address: @load_test_ip,
+        proxy_user_id: proxy_user.id,
+        tenant_id: tenant.id,
+        active: true,
+        description: "Load test client IP"
+      },
+      authorize?: false,
+      tenant: tenant.id
+    )
+  end
+
+  defp short_id(uuid) when is_binary(uuid) do
+    String.slice(uuid, 0, 8) <> "..."
+  end
+end

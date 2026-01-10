@@ -1,6 +1,12 @@
 #!/bin/bash
-ulimit -n 65536
-# Run HTTP load test with embedded mock server
+# =============================================================================
+# Unified Load Test Runner
+# =============================================================================
+#
+# Usage:
+#   ./scripts/run_load_test.sh http
+#   ./scripts/run_load_test.sh https
+#   ./scripts/run_load_test.sh http2
 #
 # IMPORTANT: This script needs the Phoenix server to be running with sufficient
 # file descriptor limits. macOS defaults to only 256, which is too low.
@@ -11,14 +17,71 @@ ulimit -n 65536
 # Or manually set the limit before starting Phoenix:
 #   ulimit -n 65536
 #   mix phx.server
+# =============================================================================
 
 set -e
+
+# Set file descriptor limit
+ulimit -n 65536 2>/dev/null || true
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
 
+# Parse arguments
+PROTOCOL="${1:-}"
+
+show_usage() {
+    echo "Usage: $0 <protocol>"
+    echo ""
+    echo "Protocols:"
+    echo "  http   - Test HTTP/1.1 plain text"
+    echo "  https  - Test HTTPS with SSL termination"
+    echo "  http2  - Test HTTP/2 with multiplexing"
+    echo ""
+    echo "Examples:"
+    echo "  $0 http"
+    echo "  $0 https"
+    echo "  $0 http2"
+}
+
+if [ -z "$PROTOCOL" ]; then
+    echo "Error: Protocol argument required"
+    echo ""
+    show_usage
+    exit 1
+fi
+
+case "$PROTOCOL" in
+    http|https|http2)
+        # Valid protocol
+        ;;
+    -h|--help)
+        show_usage
+        exit 0
+        ;;
+    *)
+        echo "Error: Invalid protocol '$PROTOCOL'"
+        echo ""
+        show_usage
+        exit 1
+        ;;
+esac
+
+# Format protocol for display
+case "$PROTOCOL" in
+    http)
+        DISPLAY_NAME="HTTP"
+        ;;
+    https)
+        DISPLAY_NAME="HTTPS"
+        ;;
+    http2)
+        DISPLAY_NAME="HTTP/2"
+        ;;
+esac
+
 echo "=========================================="
-echo "  HTTP Load Test"
+echo "  ${DISPLAY_NAME} Load Test"
 echo "=========================================="
 echo ""
 echo "Note: Ensure Phoenix server was started with:"
@@ -61,14 +124,29 @@ elixir --name loadtest@127.0.0.1 --cookie reactive_proxy_secret -e '
   end
 ' || { echo "Note: Could not connect to Phoenix server for metrics (is it running with --name reactive_proxy@127.0.0.1?)"; exit 1; }
 
+# Configure Load Test tenant for the protocol
 echo ""
-echo "Running HTTP load test (mock servers start automatically)..."
+echo "Configuring Load Test tenant for ${DISPLAY_NAME}..."
+elixir --name loadtest_config@127.0.0.1 --cookie reactive_proxy_secret -e "
+  true = Node.connect(:\"reactive_proxy@127.0.0.1\")
+  protocol = String.to_atom(\"$PROTOCOL\")
+  case :rpc.call(:\"reactive_proxy@127.0.0.1\", ReactiveProxy.Testing.LoadTestSetup, :configure_for_protocol, [protocol]) do
+    {:ok, _tenant} ->
+      IO.puts(\"✓ Tenant configured for #{inspect(protocol)}\")
+    {:error, reason} ->
+      IO.puts(\"✗ Failed to configure tenant: #{inspect(reason)}\")
+      System.halt(1)
+  end
+" || { echo "Failed to configure tenant"; exit 1; }
+
+echo ""
+echo "Running ${DISPLAY_NAME} load test (mock servers start automatically)..."
 echo "=========================================="
 
 # Run the load test (mock servers are embedded and auto-cleanup on exit)
 cd "$PROJECT_DIR"
 ulimit -n 65536 2>/dev/null || true
-elixir scripts/load_test_http.exs
+elixir scripts/load_test.exs --protocol "$PROTOCOL"
 
 echo ""
 echo "=========================================="

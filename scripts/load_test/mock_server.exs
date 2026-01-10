@@ -1,0 +1,199 @@
+# Mock server for load testing
+# This file is loaded via Code.require_file from the main load_test.exs
+
+defmodule LoadTest.MockServer.CertGenerator do
+  @moduledoc """
+  Generates self-signed certificates for HTTPS mock servers.
+  """
+
+  @cert_dir "priv/mock_server_certs"
+  @key_file "server.key"
+  @cert_file "server.crt"
+
+  def ensure_certs do
+    base_dir = Path.expand(@cert_dir)
+    cert_path = Path.join(base_dir, @cert_file)
+    key_path = Path.join(base_dir, @key_file)
+
+    if File.exists?(cert_path) and File.exists?(key_path) do
+      {:ok, key_path, cert_path}
+    else
+      generate_certs(base_dir, key_path, cert_path)
+    end
+  end
+
+  defp generate_certs(base_dir, key_path, cert_path) do
+    with :ok <- File.mkdir_p(base_dir),
+         private_key <- X509.PrivateKey.new_rsa(2048),
+         cert <-
+           X509.Certificate.self_signed(
+             private_key,
+             "/CN=localhost/O=MockServer",
+             validity: 365 * 2,
+             extensions: [
+               subject_alt_name:
+                 X509.Certificate.Extension.subject_alt_name(["localhost", "127.0.0.1", "::1"])
+             ]
+           ),
+         :ok <- File.write(key_path, X509.PrivateKey.to_pem(private_key)),
+         :ok <- File.write(cert_path, X509.Certificate.to_pem(cert)) do
+      {:ok, key_path, cert_path}
+    else
+      {:error, reason} -> {:error, reason}
+    end
+  end
+end
+
+defmodule LoadTest.MockServer.Router do
+  @moduledoc """
+  Simple Plug router for mock HTTP endpoints.
+  Protocol is set dynamically based on the server configuration.
+  """
+
+  use Plug.Router
+
+  plug :match
+  plug Plug.Parsers, parsers: [:json], pass: ["application/json"], json_decoder: Jason
+  plug :dispatch
+
+  # Protocol is stored in process dictionary during request handling
+  # by the server setup, but we default to "unknown" here
+  defp protocol do
+    Process.get(:mock_server_protocol, "unknown")
+  end
+
+  get "/fast" do
+    Process.sleep(20)
+
+    conn
+    |> put_resp_content_type("application/json")
+    |> send_resp(200, Jason.encode!(%{message: "Fast", protocol: protocol()}))
+  end
+
+  get "/slow" do
+    Process.sleep(300)
+
+    conn
+    |> put_resp_content_type("application/json")
+    |> send_resp(200, Jason.encode!(%{message: "Slow", protocol: protocol()}))
+  end
+
+  get "/json" do
+    Process.sleep(50)
+    body = %{users: Enum.map(1..10, &%{id: &1, name: "User #{&1}"}), protocol: protocol()}
+    conn |> put_resp_content_type("application/json") |> send_resp(200, Jason.encode!(body))
+  end
+
+  get "/large" do
+    Process.sleep(70)
+    data = Enum.map(1..100, &%{id: &1, data: String.duplicate("x", 100)})
+    conn |> put_resp_content_type("application/json") |> send_resp(200, Jason.encode!(data))
+  end
+
+  get "/health" do
+    conn
+    |> put_resp_content_type("application/json")
+    |> send_resp(200, Jason.encode!(%{status: "healthy"}))
+  end
+
+  match _ do
+    conn
+    |> put_resp_content_type("application/json")
+    |> send_resp(404, Jason.encode!(%{error: "Not found"}))
+  end
+end
+
+defmodule LoadTest.MockServer do
+  @moduledoc """
+  Starts mock HTTP/HTTPS servers for load testing.
+  """
+
+  @default_num_ports 100
+
+  def start(protocol, opts \\ []) do
+    base_port = opts[:base_port] || default_base_port(protocol)
+    num_ports = opts[:num_ports] || @default_num_ports
+
+    case protocol do
+      :http ->
+        start_http_servers(base_port, num_ports)
+
+      :https ->
+        start_https_servers(base_port, num_ports)
+
+      :http2 ->
+        # HTTP/2 uses HTTPS servers (ALPN negotiates h2)
+        start_https_servers(base_port, num_ports)
+    end
+  end
+
+  def default_base_port(:http), do: 9999
+  def default_base_port(:https), do: 9443
+  def default_base_port(:http2), do: 9443
+
+  def default_num_ports, do: @default_num_ports
+
+  defp start_http_servers(base_port, num_ports) do
+    results =
+      Enum.map(0..(num_ports - 1), fn offset ->
+        port = base_port + offset
+
+        opts = [
+          port: port,
+          plug: LoadTest.MockServer.Router,
+          scheme: :http,
+          thousand_island_options: [num_acceptors: 100]
+        ]
+
+        case Bandit.start_link(opts) do
+          {:ok, pid} -> {:ok, {port, pid}}
+          {:error, reason} -> {:error, {port, reason}}
+        end
+      end)
+
+    successes = Enum.filter(results, &match?({:ok, _}, &1))
+    ports = Enum.map(successes, fn {:ok, {port, _}} -> port end)
+
+    IO.puts(
+      "✅ Started #{length(successes)} HTTP mock servers (ports #{base_port}-#{base_port + num_ports - 1})"
+    )
+
+    {:ok, ports}
+  end
+
+  defp start_https_servers(base_port, num_ports) do
+    case LoadTest.MockServer.CertGenerator.ensure_certs() do
+      {:ok, key_path, cert_path} ->
+        results =
+          Enum.map(0..(num_ports - 1), fn offset ->
+            port = base_port + offset
+
+            opts = [
+              port: port,
+              plug: LoadTest.MockServer.Router,
+              scheme: :https,
+              certfile: cert_path,
+              keyfile: key_path,
+              thousand_island_options: [num_acceptors: 100]
+            ]
+
+            case Bandit.start_link(opts) do
+              {:ok, pid} -> {:ok, {port, pid}}
+              {:error, reason} -> {:error, {port, reason}}
+            end
+          end)
+
+        successes = Enum.filter(results, &match?({:ok, _}, &1))
+        ports = Enum.map(successes, fn {:ok, {port, _}} -> port end)
+
+        IO.puts(
+          "✅ Started #{length(successes)} HTTPS mock servers (ports #{base_port}-#{base_port + num_ports - 1})"
+        )
+
+        {:ok, ports}
+
+      {:error, reason} ->
+        {:error, reason}
+    end
+  end
+end

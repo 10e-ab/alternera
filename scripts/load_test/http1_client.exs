@@ -1,0 +1,321 @@
+# HTTP/1.1 client for load testing (HTTP and HTTPS)
+# Uses Mint library directly for connection control
+# This file is loaded via Code.require_file from the main load_test.exs
+
+defmodule LoadTest.Http1Client do
+  @moduledoc """
+  HTTP/1.1 client for load testing HTTP and HTTPS endpoints.
+  Uses Mint directly for explicit connection control and cleanup.
+  """
+
+  alias LoadTest.Common
+  alias LoadTest.ConnectionTracker.Http1, as: Tracker
+
+  @proxy_port 8888
+
+  def run_scenario(protocol, concurrency, total_requests, num_ports, mode, ports) do
+    # Reset telemetry counters before this scenario
+    Tracker.reset()
+
+    start_time = System.monotonic_time(:millisecond)
+
+    # Calculate available ports for this scenario
+    active_ports = Enum.take(ports, num_ports)
+
+    # Create tasks for concurrent requests
+    # Each worker is assigned to a specific port for maximum connection reuse
+    tasks =
+      for i <- 1..concurrency do
+        requests_per_task = div(total_requests, concurrency)
+        # Assign worker to a specific port (round-robin)
+        assigned_port = Enum.at(active_ports, rem(i - 1, length(active_ports)))
+
+        Task.async(fn ->
+          run_requests(protocol, requests_per_task, i, assigned_port, mode)
+        end)
+      end
+
+    # Wait for all tasks
+    results = Enum.map(tasks, &Task.await(&1, 120_000))
+
+    end_time = System.monotonic_time(:millisecond)
+    duration = end_time - start_time
+
+    # Get telemetry-based connection reuse counts
+    conn_stats = Tracker.get_stats()
+
+    Common.analyze_results(results, duration, total_requests, conn_stats)
+  end
+
+  defp run_requests(protocol, count, worker_id, assigned_port, mode) do
+    # Establish connection once and reuse for all requests
+    case connect(protocol, assigned_port, mode) do
+      {:ok, conn} ->
+        {results, conn} = run_requests_on_conn(conn, protocol, count, worker_id, assigned_port, mode)
+        # Close connection when done
+        if conn && Mint.HTTP.open?(conn), do: Mint.HTTP.close(conn)
+        results
+
+      {:error, reason} ->
+        # Return error results for all requests
+        for i <- 1..count do
+          %{
+            status: :error,
+            response_time: 0,
+            error: inspect(reason),
+            error_type: :connect_failed,
+            endpoint: "#{protocol}://localhost:#{assigned_port}",
+            worker_id: worker_id,
+            request_id: i,
+            mode: mode
+          }
+        end
+    end
+  end
+
+  defp run_requests_on_conn(conn, protocol, count, worker_id, assigned_port, mode) do
+    Enum.reduce(1..count, {[], conn}, fn i, {results, conn} ->
+      path = pick_path(i)
+      start_time = System.monotonic_time(:millisecond)
+
+      case make_request(conn, path) do
+        {:ok, conn, status_code} ->
+          end_time = System.monotonic_time(:millisecond)
+          Tracker.increment_reused()
+
+          result = %{
+            status: :success,
+            response_time: end_time - start_time,
+            status_code: status_code,
+            endpoint: "#{protocol}://localhost:#{assigned_port}#{path}",
+            worker_id: worker_id,
+            request_id: i
+          }
+
+          {[result | results], conn}
+
+        {:error, conn, reason} ->
+          end_time = System.monotonic_time(:millisecond)
+
+          result = %{
+            status: :error,
+            response_time: end_time - start_time,
+            error: inspect(reason),
+            error_type: :request_failed,
+            endpoint: "#{protocol}://localhost:#{assigned_port}#{path}",
+            worker_id: worker_id,
+            request_id: i,
+            mode: mode
+          }
+
+          # Try to reconnect if connection closed
+          conn =
+            if conn && Mint.HTTP.open?(conn) do
+              conn
+            else
+              case connect(protocol, assigned_port, mode) do
+                {:ok, new_conn} ->
+                  Tracker.increment_new()
+                  new_conn
+                {:error, _} ->
+                  nil
+              end
+            end
+
+          {[result | results], conn}
+      end
+    end)
+    |> then(fn {results, conn} -> {Enum.reverse(results), conn} end)
+  end
+
+  defp connect(:http, port, :direct) do
+    Tracker.increment_new()
+    Mint.HTTP.connect(:http, "localhost", port, mode: :passive)
+  end
+
+  defp connect(:http, port, :proxy) do
+    local_ip = LoadTest.Setup.load_test_ip_tuple()
+    Tracker.increment_new()
+
+    Mint.HTTP.connect(:http, "localhost", port,
+      mode: :passive,
+      proxy: {:http, "127.0.0.1", @proxy_port, [transport_opts: [ip: local_ip]]}
+    )
+  end
+
+  defp connect(:https, port, :direct) do
+    Tracker.increment_new()
+
+    # Force HTTP/1.1 to avoid HTTP/2 negotiation (we have a separate HTTP/2 client)
+    Mint.HTTP.connect(:https, "localhost", port,
+      mode: :passive,
+      protocols: [:http1],
+      transport_opts: [verify: :verify_none]
+    )
+  end
+
+  defp connect(:https, port, :proxy) do
+    local_ip = LoadTest.Setup.load_test_ip_tuple()
+    Tracker.increment_new()
+
+    # Force HTTP/1.1 to avoid HTTP/2 negotiation (we have a separate HTTP/2 client)
+    # Need explicit verify_fun to accept proxy's generated certificates
+    Mint.HTTP.connect(:https, "localhost", port,
+      mode: :passive,
+      protocols: [:http1],
+      proxy: {:http, "127.0.0.1", @proxy_port, [transport_opts: [ip: local_ip]]},
+      transport_opts: [
+        verify: :verify_none,
+        verify_fun: {fn _, _, state -> {:valid, state} end, []}
+      ]
+    )
+  end
+
+  defp make_request(nil, _path), do: {:error, nil, :no_connection}
+
+  defp make_request(conn, path) do
+    case Mint.HTTP.request(conn, "GET", path, [{"connection", "keep-alive"}], nil) do
+      {:ok, conn, ref} ->
+        receive_response(conn, ref, nil)
+
+      {:error, conn, reason} ->
+        {:error, conn, reason}
+    end
+  end
+
+  defp receive_response(conn, ref, status, retries \\ 0)
+
+  defp receive_response(conn, ref, status, retries) when retries > 100 do
+    {:error, conn, :timeout}
+  end
+
+  defp receive_response(conn, ref, status, retries) do
+    case Mint.HTTP.recv(conn, 0, 5_000) do
+      {:ok, conn, []} ->
+        # No data yet, retry
+        receive_response(conn, ref, status, retries + 1)
+
+      {:ok, conn, responses} ->
+        {conn, status, done?} =
+          Enum.reduce(responses, {conn, status, false}, fn
+            {:status, ^ref, new_status}, {conn, _, done?} -> {conn, new_status, done?}
+            {:done, ^ref}, {conn, status, _} -> {conn, status, true}
+            _, acc -> acc
+          end)
+
+        if done? do
+          {:ok, conn, status || 200}
+        else
+          receive_response(conn, ref, status, 0)
+        end
+
+      {:error, conn, reason, _responses} ->
+        {:error, conn, reason}
+    end
+  end
+
+  # Pick endpoint path
+  defp pick_path(request_index) do
+    endpoint_types = ["/fast", "/slow", "/json", "/large"]
+    Enum.at(endpoint_types, rem(request_index - 1, length(endpoint_types)))
+  end
+
+  # =============================================================================
+  # Display functions for HTTP/1.1 specific metrics
+  # =============================================================================
+
+  def display_connection_stats(direct, proxy) do
+    IO.puts(String.duplicate("-", 80))
+
+    IO.puts(
+      Common.format_row([
+        "Conn reuse rate",
+        "#{direct.conn_reuse_rate}%",
+        "#{proxy.conn_reuse_rate}%",
+        "-"
+      ])
+    )
+
+    IO.puts(
+      Common.format_row([
+        "Reused conns",
+        "#{direct.conn_reused}",
+        "#{proxy.conn_reused}",
+        "-"
+      ])
+    )
+
+    IO.puts(
+      Common.format_row([
+        "New conns",
+        "#{direct.conn_new}",
+        "#{proxy.conn_new}",
+        "-"
+      ])
+    )
+
+    # Queue time statistics (time waiting for connection from pool)
+    IO.puts(String.duplicate("-", 80))
+
+    IO.puts(
+      Common.format_row([
+        "Queue avg",
+        "#{direct.queue_avg}ms",
+        "#{proxy.queue_avg}ms",
+        Common.format_overhead(direct.queue_avg, proxy.queue_avg)
+      ])
+    )
+
+    IO.puts(
+      Common.format_row([
+        "Queue p95",
+        "#{direct.queue_p95}ms",
+        "#{proxy.queue_p95}ms",
+        Common.format_overhead(direct.queue_p95, proxy.queue_p95)
+      ])
+    )
+
+    IO.puts(
+      Common.format_row([
+        "Queue max",
+        "#{direct.queue_max}ms",
+        "#{proxy.queue_max}ms",
+        Common.format_overhead(direct.queue_max, proxy.queue_max)
+      ])
+    )
+  end
+
+  def display_no_proxy_connection_stats(direct) do
+    IO.puts(String.duplicate("-", 80))
+    IO.puts(Common.format_row(["Conn reuse rate", "#{direct.conn_reuse_rate}%", "N/A", "N/A"]))
+    IO.puts(Common.format_row(["Reused conns", "#{direct.conn_reused}", "N/A", "N/A"]))
+    IO.puts(Common.format_row(["New conns", "#{direct.conn_new}", "N/A", "N/A"]))
+  end
+
+  def display_summary(protocol) do
+    IO.puts("\n💡 SUMMARY:")
+
+    case protocol do
+      :http ->
+        IO.puts("   HTTP through proxy includes processing overhead:")
+        IO.puts("   - Request parsing and routing")
+        IO.puts("   - Database recording (async)")
+        IO.puts("   - Rule matching and transformations")
+
+      :https ->
+        IO.puts("   HTTPS through proxy includes SSL termination overhead:")
+        IO.puts("   - Client -> Proxy: SSL handshake + encryption")
+        IO.puts("   - Proxy -> Upstream: SSL handshake + encryption")
+        IO.puts("   - Certificate generation for intercepted domains")
+    end
+
+    IO.puts("")
+    IO.puts("   📌 Connection reuse optimization:")
+    IO.puts("   - Each worker is assigned to a specific port (round-robin)")
+    IO.puts("   - All requests from a worker go to the same port")
+
+    keep_alive_type = if protocol == :http, do: "HTTP", else: "HTTPS"
+    IO.puts("   - This maximizes #{keep_alive_type} keep-alive connection reuse")
+    IO.puts("   - Using Mint directly for explicit connection control")
+  end
+end
