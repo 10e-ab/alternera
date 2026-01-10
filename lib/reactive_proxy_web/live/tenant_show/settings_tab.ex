@@ -130,6 +130,21 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
     end
   end
 
+  def handle_event("force_apply_pools", _params, socket) do
+    tenant = socket.assigns.tenant
+
+    # Force remove all pools for this tenant - new pools will be created with current settings
+    removed_count = MintPoolHttpClient.remove_pools(tenant.id)
+
+    Logger.info(
+      "Force applied pool settings for tenant #{tenant.id}: removed #{removed_count} pools"
+    )
+
+    notify_parent({:success, "Pool settings applied. #{removed_count} pools cleared."})
+
+    {:noreply, socket}
+  end
+
   # Safely converts section string to atom, preventing atom table exhaustion
   defp validate_section(section) when is_binary(section) do
     section_atom = String.to_existing_atom(section)
