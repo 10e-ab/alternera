@@ -18,8 +18,14 @@
 # Parse command line arguments
 {opts, _, _} =
   OptionParser.parse(System.argv(),
-    strict: [protocol: :string, help: :boolean],
-    aliases: [p: :protocol, h: :help]
+    strict: [
+      protocol: :string,
+      scenario: :string,
+      multiplier: :float,
+      list: :boolean,
+      help: :boolean
+    ],
+    aliases: [p: :protocol, s: :scenario, m: :multiplier, l: :list, h: :help]
   )
 
 if opts[:help] do
@@ -27,19 +33,38 @@ if opts[:help] do
   Load Test Script - Compare direct vs proxy performance
 
   Usage:
-    elixir scripts/load_test.exs --protocol <protocol>
+    elixir scripts/load_test.exs --protocol <protocol> [options]
 
   Options:
-    -p, --protocol   Protocol to test: http, https, or http2 (required)
-    -h, --help       Show this help message
+    -p, --protocol     Protocol to test: http, https, or http2 (required)
+    -s, --scenario     Run specific scenario(s): 1-5, "light", "medium", "heavy",
+                       "very heavy", "ultra", or comma-separated like "1,3,5"
+    -m, --multiplier   Multiply request count (e.g., 2.0 doubles requests)
+    -l, --list         List available scenarios and exit
+    -h, --help         Show this help message
+
+  Scenarios (1-5):
+    1. Light load       - Low concurrency baseline
+    2. Medium load      - Moderate traffic
+    3. Heavy load       - High concurrency
+    4. Very heavy load  - Stress testing
+    5. Ultra extreme    - Maximum load
 
   Examples:
-    elixir scripts/load_test.exs --protocol http
-    elixir scripts/load_test.exs -p https
+    elixir scripts/load_test.exs -p http                    # Run all scenarios
+    elixir scripts/load_test.exs -p https -s 3              # Run only heavy load
+    elixir scripts/load_test.exs -p http2 -s 1,2,3          # Run first 3 scenarios
+    elixir scripts/load_test.exs -p http -s ultra           # Run ultra extreme only
+    elixir scripts/load_test.exs -p https -m 2.0            # Double all request counts
+    elixir scripts/load_test.exs -p http2 -s 5 -m 3.0       # Ultra with 3x requests
   """)
 
   System.halt(0)
 end
+
+# Store options for later use
+scenario_filter = opts[:scenario]
+request_multiplier = opts[:multiplier] || 1.0
 
 protocol =
   case opts[:protocol] do
@@ -47,8 +72,13 @@ protocol =
     "https" -> :https
     "http2" -> :http2
     nil ->
-      IO.puts("Error: --protocol is required. Use --help for usage.")
-      System.halt(1)
+      if opts[:list] do
+        # Allow --list without protocol to show generic info
+        :http
+      else
+        IO.puts("Error: --protocol is required. Use --help for usage.")
+        System.halt(1)
+      end
     other ->
       IO.puts("Error: Invalid protocol '#{other}'. Must be http, https, or http2.")
       System.halt(1)
@@ -151,6 +181,89 @@ defmodule LoadTest.Scenarios do
       {"Ultra extreme load", 100, 5000, 10}
     ]
   end
+
+  @doc "List all scenarios for a protocol"
+  def list(protocol) do
+    scenarios = for_protocol(protocol)
+
+    IO.puts("\nAvailable scenarios for #{protocol}:")
+    IO.puts(String.duplicate("-", 60))
+
+    scenarios
+    |> Enum.with_index(1)
+    |> Enum.each(fn {{name, concurrency, total, ports}, index} ->
+      IO.puts("  #{index}. #{name}")
+      IO.puts("     Concurrency: #{concurrency}, Requests: #{total}, Ports: #{ports}")
+    end)
+
+    IO.puts(String.duplicate("-", 60))
+    IO.puts("\nUse -s <number> or -s <name> to run specific scenarios")
+    IO.puts("Examples: -s 1  |  -s 3,4,5  |  -s heavy  |  -s \"very heavy\"")
+  end
+
+  @doc "Filter scenarios based on user input"
+  def filter(scenarios, nil), do: scenarios
+
+  def filter(scenarios, filter_string) do
+    indices = parse_filter(filter_string, length(scenarios))
+
+    scenarios
+    |> Enum.with_index(1)
+    |> Enum.filter(fn {_, index} -> index in indices end)
+    |> Enum.map(fn {scenario, _} -> scenario end)
+  end
+
+  defp parse_filter(filter_string, max_index) do
+    filter_string
+    |> String.split(",")
+    |> Enum.flat_map(&parse_single_filter(&1, max_index))
+    |> Enum.uniq()
+    |> Enum.sort()
+  end
+
+  defp parse_single_filter(filter, max_index) do
+    trimmed = String.trim(filter) |> String.downcase()
+
+    cond do
+      # Numeric index
+      match = Regex.run(~r/^(\d+)$/, trimmed) ->
+        index = String.to_integer(Enum.at(match, 1))
+        if index >= 1 and index <= max_index, do: [index], else: []
+
+      # Range like "1-3"
+      match = Regex.run(~r/^(\d+)-(\d+)$/, trimmed) ->
+        start_idx = String.to_integer(Enum.at(match, 1))
+        end_idx = String.to_integer(Enum.at(match, 2))
+        Enum.to_list(max(1, start_idx)..min(max_index, end_idx))
+
+      # Name matching
+      String.contains?(trimmed, "light") -> [1]
+      String.contains?(trimmed, "medium") -> [2]
+      trimmed == "heavy" -> [3]
+      String.contains?(trimmed, "very") -> [4]
+      String.contains?(trimmed, "ultra") or String.contains?(trimmed, "extreme") -> [5]
+
+      true ->
+        IO.puts("Warning: Unknown scenario filter '#{filter}', ignoring")
+        []
+    end
+  end
+
+  @doc "Apply multiplier to request counts"
+  def apply_multiplier(scenarios, multiplier) when multiplier == 1.0, do: scenarios
+
+  def apply_multiplier(scenarios, multiplier) do
+    Enum.map(scenarios, fn {name, concurrency, total, ports} ->
+      new_total = round(total * multiplier)
+      {name, concurrency, new_total, ports}
+    end)
+  end
+end
+
+# Handle --list option
+if opts[:list] do
+  LoadTest.Scenarios.list(protocol)
+  System.halt(0)
 end
 
 # =============================================================================
@@ -166,7 +279,10 @@ defmodule LoadTest.Runner do
   alias LoadTest.Http2Client
   alias LoadTest.Scenarios
 
-  def run(protocol) do
+  def run(protocol, opts \\ []) do
+    scenario_filter = Keyword.get(opts, :scenario_filter)
+    request_multiplier = Keyword.get(opts, :request_multiplier, 1.0)
+
     title = protocol_title(protocol)
     IO.puts("\n🚀 ReactiveProxy #{title} Load Test")
     IO.puts(String.duplicate("=", 60))
@@ -195,11 +311,27 @@ defmodule LoadTest.Runner do
       IO.puts("   Only direct tests will be run")
     end
 
-    # Run tests
-    IO.puts("\n📊 Running #{title} load tests...")
-    IO.puts(String.duplicate("-", 60))
+    # Get and filter scenarios
+    scenarios =
+      Scenarios.for_protocol(protocol)
+      |> Scenarios.filter(scenario_filter)
+      |> Scenarios.apply_multiplier(request_multiplier)
 
-    scenarios = Scenarios.for_protocol(protocol)
+    if scenarios == [] do
+      IO.puts("\n#{IO.ANSI.red()}Error: No scenarios matched the filter '#{scenario_filter}'#{IO.ANSI.reset()}")
+      IO.puts("Use --list to see available scenarios")
+      System.halt(1)
+    end
+
+    # Show what we're running
+    scenario_count = length(scenarios)
+    total_requests = Enum.reduce(scenarios, 0, fn {_, _, total, _}, acc -> acc + total end)
+
+    IO.puts("\n📊 Running #{scenario_count} scenario(s), #{total_requests} total requests...")
+    if request_multiplier != 1.0 do
+      IO.puts("   (Request multiplier: #{request_multiplier}x)")
+    end
+    IO.puts(String.duplicate("-", 60))
 
     results =
       Enum.map(scenarios, fn {name, concurrency, total, num_ports} ->
@@ -347,5 +479,8 @@ defmodule LoadTest.Runner do
   end
 end
 
-# Run the test with the specified protocol
-LoadTest.Runner.run(protocol)
+# Run the test with the specified protocol and options
+LoadTest.Runner.run(protocol,
+  scenario_filter: scenario_filter,
+  request_multiplier: request_multiplier
+)
