@@ -79,7 +79,7 @@ defmodule ReactiveProxyWeb.Admin.UsersTab do
   end
 
   @impl true
-  def handle_event("search_users", %{"value" => query}, socket) do
+  def handle_event("search_users", %{"user_search" => query}, socket) do
     # Notify parent to update URL
     send(self(), {:update_user_search, query})
 
