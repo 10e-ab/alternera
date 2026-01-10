@@ -66,62 +66,100 @@ config :reactive_proxy,
   proxy_protocol_enabled: System.get_env("PROXY_PROTOCOL_ENABLED") == "true"
 
 # Proxy server configuration (client -> proxy)
-# REACTIVE_PROXY_PORT: The port the proxy listens on (default: 8888)
-# REACTIVE_PROXY_ACCEPT_WORKERS: Number of concurrent accept workers (default: 10)
-config :reactive_proxy, :proxy,
-  port: String.to_integer(System.get_env("REACTIVE_PROXY_PORT") || "8888"),
-  accept_workers: String.to_integer(System.get_env("REACTIVE_PROXY_ACCEPT_WORKERS") || "10")
+# Only set when environment variables are explicitly provided.
+# Defaults are in config.exs under :proxy_defaults.
+#
+# Environment variables:
+# REACTIVE_PROXY_PORT: The port the proxy listens on
+# REACTIVE_PROXY_ACCEPT_WORKERS: Number of concurrent accept workers
+proxy_overrides =
+  [
+    if(env = System.get_env("REACTIVE_PROXY_PORT"), do: {:port, String.to_integer(env)}),
+    if(env = System.get_env("REACTIVE_PROXY_ACCEPT_WORKERS"),
+      do: {:accept_workers, String.to_integer(env)}
+    )
+  ]
+  |> Enum.reject(&is_nil/1)
+
+if proxy_overrides != [], do: config(:reactive_proxy, :proxy, proxy_overrides)
 
 # Inbound timeouts (client -> proxy) in milliseconds
-# REACTIVE_PROXY_INBOUND_INITIAL_REQUEST_TIMEOUT_MS: Wait for client to send first bytes (default: 30000)
-# REACTIVE_PROXY_INBOUND_HEADERS_TIMEOUT_MS: Wait for client to send all headers (default: 10000)
-# REACTIVE_PROXY_INBOUND_BODY_TIMEOUT_MS: Wait for client to send full body (default: 60000)
-# REACTIVE_PROXY_INBOUND_IDLE_TIMEOUT_MS: Idle connection timeout (default: 600000)
-# REACTIVE_PROXY_INBOUND_TUNNEL_IDLE_TIMEOUT_MS: CONNECT tunnel idle timeout (default: 600000)
-# REACTIVE_PROXY_INBOUND_HTTP2_MAX_CONCURRENT_STREAMS: HTTP/2 max concurrent streams per connection (default: 128)
-config :reactive_proxy, :inbound,
-  initial_request_timeout_ms:
-    String.to_integer(
-      System.get_env("REACTIVE_PROXY_INBOUND_INITIAL_REQUEST_TIMEOUT_MS") || "30000"
+# Only set when environment variables are explicitly provided.
+#
+# Environment variables:
+# REACTIVE_PROXY_INBOUND_INITIAL_REQUEST_TIMEOUT_MS: Wait for client to send first bytes
+# REACTIVE_PROXY_INBOUND_HEADERS_TIMEOUT_MS: Wait for client to send all headers
+# REACTIVE_PROXY_INBOUND_BODY_TIMEOUT_MS: Wait for client to send full body
+# REACTIVE_PROXY_INBOUND_IDLE_TIMEOUT_MS: Idle connection timeout
+# REACTIVE_PROXY_INBOUND_TUNNEL_IDLE_TIMEOUT_MS: CONNECT tunnel idle timeout
+# REACTIVE_PROXY_INBOUND_HTTP2_MAX_CONCURRENT_STREAMS: HTTP/2 max concurrent streams
+inbound_overrides =
+  [
+    if(env = System.get_env("REACTIVE_PROXY_INBOUND_INITIAL_REQUEST_TIMEOUT_MS"),
+      do: {:initial_request_timeout_ms, String.to_integer(env)}
     ),
-  headers_timeout_ms:
-    String.to_integer(System.get_env("REACTIVE_PROXY_INBOUND_HEADERS_TIMEOUT_MS") || "10000"),
-  body_timeout_ms:
-    String.to_integer(System.get_env("REACTIVE_PROXY_INBOUND_BODY_TIMEOUT_MS") || "60000"),
-  idle_timeout_ms:
-    String.to_integer(System.get_env("REACTIVE_PROXY_INBOUND_IDLE_TIMEOUT_MS") || "600000"),
-  tunnel_idle_timeout_ms:
-    String.to_integer(System.get_env("REACTIVE_PROXY_INBOUND_TUNNEL_IDLE_TIMEOUT_MS") || "600000"),
-  http2_max_concurrent_streams:
-    String.to_integer(
-      System.get_env("REACTIVE_PROXY_INBOUND_HTTP2_MAX_CONCURRENT_STREAMS") || "128"
+    if(env = System.get_env("REACTIVE_PROXY_INBOUND_HEADERS_TIMEOUT_MS"),
+      do: {:headers_timeout_ms, String.to_integer(env)}
+    ),
+    if(env = System.get_env("REACTIVE_PROXY_INBOUND_BODY_TIMEOUT_MS"),
+      do: {:body_timeout_ms, String.to_integer(env)}
+    ),
+    if(env = System.get_env("REACTIVE_PROXY_INBOUND_IDLE_TIMEOUT_MS"),
+      do: {:idle_timeout_ms, String.to_integer(env)}
+    ),
+    if(env = System.get_env("REACTIVE_PROXY_INBOUND_TUNNEL_IDLE_TIMEOUT_MS"),
+      do: {:tunnel_idle_timeout_ms, String.to_integer(env)}
+    ),
+    if(env = System.get_env("REACTIVE_PROXY_INBOUND_HTTP2_MAX_CONCURRENT_STREAMS"),
+      do: {:http2_max_concurrent_streams, String.to_integer(env)}
     )
+  ]
+  |> Enum.reject(&is_nil/1)
+
+if inbound_overrides != [], do: config(:reactive_proxy, :inbound, inbound_overrides)
 
 # Outbound settings (proxy -> upstream/backend servers)
-# HTTP/1.1 specific
-# REACTIVE_PROXY_OUTBOUND_HTTP1_POOL_SIZE: Connections per tenant/host (default: 10)
-# REACTIVE_PROXY_OUTBOUND_HTTP1_POOL_TIMEOUT_MS: Timeout to acquire connection from pool (default: 5000)
-# REACTIVE_PROXY_OUTBOUND_HTTP1_IDLE_TIMEOUT_MS: Idle connection timeout (default: 10000)
-# HTTP/2 specific
-# REACTIVE_PROXY_OUTBOUND_HTTP2_MAX_CONCURRENT_STREAMS: Max concurrent streams per connection (default: 100)
-# Shared
-# REACTIVE_PROXY_OUTBOUND_RESPONSE_TIMEOUT_MS: Wait for upstream server to respond (default: 30000)
-config :reactive_proxy, :outbound,
-  # HTTP/1.1 specific
-  http1_pool_size:
-    String.to_integer(System.get_env("REACTIVE_PROXY_OUTBOUND_HTTP1_POOL_SIZE") || "10"),
-  http1_pool_timeout_ms:
-    String.to_integer(System.get_env("REACTIVE_PROXY_OUTBOUND_HTTP1_POOL_TIMEOUT_MS") || "5000"),
-  http1_idle_timeout_ms:
-    String.to_integer(System.get_env("REACTIVE_PROXY_OUTBOUND_HTTP1_IDLE_TIMEOUT_MS") || "10000"),
-  # HTTP/2 specific (fallback if server doesn't advertise in SETTINGS)
-  http2_max_concurrent_streams_fallback:
-    String.to_integer(
-      System.get_env("REACTIVE_PROXY_OUTBOUND_HTTP2_MAX_CONCURRENT_STREAMS_FALLBACK") || "100"
+# Only set when environment variables are explicitly provided.
+#
+# Environment variables:
+# REACTIVE_PROXY_OUTBOUND_HTTP1_POOL_SIZE: HTTP/1.1 connections per tenant/host
+# REACTIVE_PROXY_OUTBOUND_HTTP1_POOL_TIMEOUT_MS: Timeout to acquire connection from pool
+# REACTIVE_PROXY_OUTBOUND_HTTP1_IDLE_TIMEOUT_MS: HTTP/1.1 idle connection timeout
+# REACTIVE_PROXY_OUTBOUND_HTTP2_MAX_CONCURRENT_STREAMS_FALLBACK: Fallback if server doesn't advertise
+# REACTIVE_PROXY_OUTBOUND_HTTP2_MAX_CONNECTIONS_PER_HOST: Max HTTP/2 connections per host
+# REACTIVE_PROXY_OUTBOUND_HTTP2_BUSY_THRESHOLD: Threshold (0.0-1.0) for busy connection
+# REACTIVE_PROXY_OUTBOUND_HTTP2_QUEUE_TIMEOUT_MS: Timeout for waiting in HTTP/2 queue
+# REACTIVE_PROXY_OUTBOUND_RESPONSE_TIMEOUT_MS: Wait for upstream server to respond
+outbound_overrides =
+  [
+    if(env = System.get_env("REACTIVE_PROXY_OUTBOUND_HTTP1_POOL_SIZE"),
+      do: {:http1_pool_size, String.to_integer(env)}
     ),
-  # Shared
-  response_timeout_ms:
-    String.to_integer(System.get_env("REACTIVE_PROXY_OUTBOUND_RESPONSE_TIMEOUT_MS") || "30000")
+    if(env = System.get_env("REACTIVE_PROXY_OUTBOUND_HTTP1_POOL_TIMEOUT_MS"),
+      do: {:http1_pool_timeout_ms, String.to_integer(env)}
+    ),
+    if(env = System.get_env("REACTIVE_PROXY_OUTBOUND_HTTP1_IDLE_TIMEOUT_MS"),
+      do: {:http1_idle_timeout_ms, String.to_integer(env)}
+    ),
+    if(env = System.get_env("REACTIVE_PROXY_OUTBOUND_HTTP2_MAX_CONCURRENT_STREAMS_FALLBACK"),
+      do: {:http2_max_concurrent_streams_fallback, String.to_integer(env)}
+    ),
+    if(env = System.get_env("REACTIVE_PROXY_OUTBOUND_HTTP2_MAX_CONNECTIONS_PER_HOST"),
+      do: {:http2_max_connections_per_host, String.to_integer(env)}
+    ),
+    if(env = System.get_env("REACTIVE_PROXY_OUTBOUND_HTTP2_BUSY_THRESHOLD"),
+      do: {:http2_busy_threshold, String.to_float(env)}
+    ),
+    if(env = System.get_env("REACTIVE_PROXY_OUTBOUND_HTTP2_QUEUE_TIMEOUT_MS"),
+      do: {:http2_queue_timeout_ms, String.to_integer(env)}
+    ),
+    if(env = System.get_env("REACTIVE_PROXY_OUTBOUND_RESPONSE_TIMEOUT_MS"),
+      do: {:response_timeout_ms, String.to_integer(env)}
+    )
+  ]
+  |> Enum.reject(&is_nil/1)
+
+if outbound_overrides != [], do: config(:reactive_proxy, :outbound, outbound_overrides)
 
 # Partition-based retention configuration
 # Controls how long HTTP exchanges are kept before cleanup

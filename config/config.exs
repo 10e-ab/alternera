@@ -79,12 +79,11 @@ config :reactive_proxy,
     ReactiveProxy.SSL,
     ReactiveProxy.RoutingRules,
     ReactiveProxy.Monitoring,
-    ReactiveProxy.Testing
+    ReactiveProxy.Testing,
+    ReactiveProxy.Telemetry
   ],
   # Show LiveView process memory in the navbar (useful for debugging)
   show_navbar_memory: true,
-  # Hosts that should be passed through without SSL interception or recording
-  ignored_hosts: [],
   # Storage paths - can be overridden in runtime.exs or environment variables
   storage_paths: [
     # Directory for storing SSL certificates
@@ -100,26 +99,39 @@ config :reactive_proxy,
     # Directory for storing large request/response bodies
     body_storage_dir: "priv/body_storage"
   ],
-  # Proxy timeout configuration - all values in milliseconds
-  timeouts: [
-    # Time to wait for initial request line from client
-    initial_request: 30_000,
-    # Time to wait for request headers from client
-    request_headers: 10_000,
-    # Time to wait for request body from client
-    request_body: 60_000,
-    # Time to wait for each chunk when reading chunked bodies
-    request_chunk: 30_000,
-    # Time to wait for response from upstream server
-    upstream_response: 600_000,
-    # Time to wait to checkout connection from pool
-    upstream_pool: 5_000,
-    # Time to wait to connect to upstream server
-    upstream_connect: 30_000,
-    # Idle timeout for CONNECT tunnel bidirectional streaming
-    tunnel_idle: 30_000,
-    # Overall connection idle timeout
-    connection_idle: 600_000
+  # Proxy configuration defaults
+  # These are the single source of truth for all proxy settings.
+  # Runtime config (runtime.exs) only overrides when env vars are explicitly set.
+  # Per-tenant settings (via UI) override these when configured.
+  proxy_defaults: [
+    # Proxy server (client -> proxy)
+    port: 8888,
+    accept_workers: 10,
+
+    # Inbound timeouts (client -> proxy) in milliseconds
+    inbound_initial_request_timeout_ms: 30_000,
+    inbound_headers_timeout_ms: 10_000,
+    inbound_body_timeout_ms: 60_000,
+    inbound_idle_timeout_ms: 600_000,
+    inbound_tunnel_idle_timeout_ms: 600_000,
+    inbound_http2_max_concurrent_streams: 128,
+
+    # Outbound HTTP/1.1 (proxy -> upstream)
+    outbound_http1_pool_size: 20,
+    outbound_http1_pool_timeout_ms: 5_000,
+    outbound_http1_idle_timeout_ms: 10_000,
+
+    # Outbound HTTP/2 (proxy -> upstream)
+    outbound_http2_max_concurrent_streams_fallback: 100,
+    outbound_http2_max_connections_per_host: 20,
+    outbound_http2_busy_threshold: 0.8,
+    outbound_http2_queue_timeout_ms: 5_000,
+    # Idle timeout for HTTP/2 connections with no active requests (2 minutes)
+    # Longer than HTTP/1.1 (10s) since HTTP/2 connections are more expensive to establish
+    outbound_http2_idle_timeout_ms: 120_000,
+
+    # Shared outbound
+    outbound_response_timeout_ms: 30_000
   ],
   # TLS configuration
   tls: [
