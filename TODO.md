@@ -19,6 +19,14 @@
 - [ ] Create a new system test suite for e2e tests
 
 ### Settings & Configuration
+- [x] Refactor config files (dev.exs/runtime.exs) - see docs/CONFIG_REFACTORING_PLAN.md
+  - Added :proxy_defaults to config.exs as single source of truth
+  - runtime.exs now only sets config when env var is explicitly provided
+  - Removed duplicate proxy/inbound/outbound from dev.exs
+  - All code now uses fallback chain: env var -> proxy_defaults -> hardcoded default
+- [x] Per-tenant pool tuning settings - see docs/PER_TENANT_POOL_TUNING_PLAN.md
+  - Allow superusers to tune http1_pool_size, http2_max_connections_per_host, etc. per tenant
+  - Graceful pool recreation when settings change
 
 ### User Management & Admin
 - [ ] Manually test the invite flow end-to-end (add member, receive email, set password, login)
@@ -28,9 +36,17 @@
 ## Proxy/Backend
 - [ ] Investigate table partitioning for traffic data tables (exchanges, websocket messages)
 - [ ] Implement HTTP/2 CONNECT method support (RFC 7540 Section 8.3) - see docs/HTTP2_CONNECT_IMPLEMENTATION_PLAN.md
+- [ ] Add support for "sampling" during high load - e.g. only record 1 in N requests when load is high
+- [ ] Should we add "same as inbound" option for http2 outbound support?
+- [ ] Should we add "http/2" only for inbound Protocol?
+- [ ] Add force/apply now to Tenant pool config changes
+- [ ] Add auto shrink/grow of pool based on max number of "ports" per tenant. 
 
 ### Performance & Scalability
-- [ ] Investigate if HTTP/2 pool needs idle timeout (MintHttp2Pool uses gen_statem, has :last_used_at but no cleanup)
+- [x] Investigate if HTTP/2 pool needs idle timeout (MintHttp2Pool uses gen_statem, has :last_used_at but no cleanup)
+  - Added 60-second idle timeout for connections with no active requests
+  - Added `connected_read_only` state for graceful GOAWAY handling (like Finch)
+  - Added state transition checks after processing responses to detect GOAWAY
 
 ### Features
 
