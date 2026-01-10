@@ -41,15 +41,25 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   @streaming_threshold 64 * 1024
 
   # Helper to get inbound timeout configuration (client -> proxy)
+  # Precedence: :inbound (env var overrides) -> :proxy_defaults (config.exs)
   defp get_inbound_timeout(key, default) do
-    Application.get_env(:reactive_proxy, :inbound, [])
-    |> Keyword.get(key, default)
+    inbound_config = Application.get_env(:reactive_proxy, :inbound, [])
+    proxy_defaults = Application.get_env(:reactive_proxy, :proxy_defaults, [])
+    # Map inbound keys to proxy_defaults keys (prefixed with inbound_)
+    defaults_key = :"inbound_#{key}"
+
+    Keyword.get(inbound_config, key, Keyword.get(proxy_defaults, defaults_key, default))
   end
 
   # Helper to get outbound timeout configuration (proxy -> upstream)
+  # Precedence: :outbound (env var overrides) -> :proxy_defaults (config.exs)
   defp get_outbound_timeout(key, default) do
-    Application.get_env(:reactive_proxy, :outbound, [])
-    |> Keyword.get(key, default)
+    outbound_config = Application.get_env(:reactive_proxy, :outbound, [])
+    proxy_defaults = Application.get_env(:reactive_proxy, :proxy_defaults, [])
+    # Map outbound keys to proxy_defaults keys (prefixed with outbound_)
+    defaults_key = :"outbound_#{key}"
+
+    Keyword.get(outbound_config, key, Keyword.get(proxy_defaults, defaults_key, default))
   end
 
   # Client API
@@ -1199,7 +1209,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
             :telemetry.execute(
               [:reactive_proxy, :hot_path, :connect_setup],
               %{duration: setup_duration},
-              %{method: "CONNECT", client_ip: request_data.client_ip}
+              %{method: "CONNECT", client_ip: request_data.client_ip, tenant_id: tenant_id}
             )
 
             # CONNECT has its own combined log line
@@ -2430,7 +2440,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     :telemetry.execute(
       [:reactive_proxy, :hot_path, :request_prep],
       %{duration: prep_duration},
-      %{host: host, port: port, recording: should_record}
+      %{host: host, port: port, recording: should_record, tenant_id: tenant_id}
     )
 
     request_start_time = System.monotonic_time(:millisecond)
@@ -2566,7 +2576,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
          _request_data_with_rules,
          prepared_request,
          should_record,
-         _tenant_id,
+         tenant_id,
          request_start_time,
          host,
          port,
@@ -2580,6 +2590,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       request_data,
       prepared_request,
       should_record,
+      tenant_id,
       request_start_time,
       host,
       port,
@@ -2747,7 +2758,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     :telemetry.execute(
       [:reactive_proxy, :hot_path, :total_request],
       %{duration: response_time * 1000},
-      %{host: host, port: port, status: response.status}
+      %{host: host, port: port, status: response.status, tenant_id: tenant_id}
     )
 
     # Start measuring response processing phase
@@ -2835,7 +2846,13 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         spy_eval: spy_eval_duration,
         record_async: record_duration
       },
-      %{host: host, port: port, recording: should_record, has_spy: assertion_result != nil}
+      %{
+        host: host,
+        port: port,
+        recording: should_record,
+        has_spy: assertion_result != nil,
+        tenant_id: tenant_id
+      }
     )
 
     # Send response to client (unless already streamed)
@@ -2861,7 +2878,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       :telemetry.execute(
         [:reactive_proxy, :hot_path, :response_send],
         %{duration: send_duration, body_size: body_size},
-        %{host: host, port: port, status: response.status}
+        %{host: host, port: port, status: response.status, tenant_id: tenant_id}
       )
 
       # Emit request_complete telemetry AFTER response is sent to client
@@ -2979,6 +2996,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
          request_data,
          prepared_request,
          should_record,
+         tenant_id,
          request_start_time,
          host,
          port,
@@ -2992,7 +3010,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     :telemetry.execute(
       [:reactive_proxy, :hot_path, :total_request],
       %{duration: response_time * 1000},
-      %{host: host, port: port, status: 502}
+      %{host: host, port: port, status: 502, tenant_id: tenant_id}
     )
 
     Logger.error("Upstream HTTPS request failed for #{host}: #{inspect(reason)}")
@@ -3161,7 +3179,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         :telemetry.execute(
           [:reactive_proxy, :hot_path, :total_request],
           %{duration: response_time * 1000},
-          %{url: url, status: response.status}
+          %{url: url, status: response.status, tenant_id: tenant_id}
         )
 
         handle_http_success(
@@ -3182,7 +3200,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         :telemetry.execute(
           [:reactive_proxy, :hot_path, :total_request],
           %{duration: response_time * 1000},
-          %{url: url, status: 502}
+          %{url: url, status: 502, tenant_id: tenant_id}
         )
 
         handle_http_error(
@@ -3748,7 +3766,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         :telemetry.execute(
           [:reactive_proxy, :hot_path, :connect_setup],
           %{duration: setup_duration},
-          %{method: "CONNECT", client_ip: request_data.client_ip}
+          %{method: "CONNECT", client_ip: request_data.client_ip, tenant_id: tenant_id}
         )
 
         handle_connect_request(socket, request_data_with_user, nil)

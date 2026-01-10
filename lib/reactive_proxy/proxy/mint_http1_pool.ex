@@ -177,14 +177,14 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
            ctx.response_callback
          ) do
       {:ok, response, conn} ->
-        handle_successful_request(response, conn, ctx.host, start_time)
+        handle_successful_request(response, conn, ctx.host, ctx.tenant_id, start_time)
 
       {:error, reason, conn} ->
-        handle_failed_request(reason, conn, start_time)
+        handle_failed_request(reason, conn, ctx.tenant_id, start_time)
     end
   end
 
-  defp handle_successful_request(response, conn, host, start_time) do
+  defp handle_successful_request(response, conn, host, tenant_id, start_time) do
     duration_ms = System.monotonic_time(:millisecond) - start_time
     Logger.debug("HTTP/1.1 request completed in #{duration_ms}ms")
 
@@ -192,7 +192,7 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
       [:reactive_proxy, :pool, :request],
       # microseconds for consistency
       %{duration: duration_ms * 1000},
-      %{host: host, port: conn.port, status: response.status}
+      %{host: host, port: conn.port, status: response.status, tenant_id: tenant_id}
     )
 
     protocol = detect_protocol(conn)
@@ -206,7 +206,7 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
     end
   end
 
-  defp handle_failed_request(reason, conn, start_time) do
+  defp handle_failed_request(reason, conn, tenant_id, start_time) do
     duration = System.monotonic_time(:millisecond) - start_time
     Logger.warning("HTTP/1.1 request failed after #{duration}ms: #{inspect(reason)}")
 
@@ -214,7 +214,7 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
     :telemetry.execute(
       [:reactive_proxy, :pool, :request],
       %{duration: duration * 1000},
-      %{host: conn.host, port: conn.port, status: 0, error: true}
+      %{host: conn.host, port: conn.port, status: 0, error: true, tenant_id: tenant_id}
     )
 
     conn = transfer_to_pool(conn)

@@ -58,7 +58,11 @@ defmodule ReactiveProxy.Proxy.Authenticator do
     :telemetry.execute(
       [:reactive_proxy, :hot_path, :authentication],
       %{duration: duration},
-      %{success: match?({:ok, _, _}, result), method: extract_auth_method(result)}
+      %{
+        success: match?({:ok, _, _}, result),
+        method: extract_auth_method(result),
+        tenant_id: extract_tenant_id(result)
+      }
     )
 
     result
@@ -66,6 +70,9 @@ defmodule ReactiveProxy.Proxy.Authenticator do
 
   defp extract_auth_method({:ok, _, %{method: method}}), do: method
   defp extract_auth_method(_), do: nil
+
+  defp extract_tenant_id({:ok, _, %{tenant_id: tenant_id}}), do: tenant_id
+  defp extract_tenant_id(_), do: nil
 
   defp handle_ip_auth_result({:ok, proxy_user_id, ip, :ip, tenant_id, display_name}, _headers) do
     {:ok, proxy_user_id,
