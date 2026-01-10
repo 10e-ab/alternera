@@ -63,4 +63,10 @@ defmodule ReactiveProxyWeb.ProxyMonitor.Shared.SubscriptionHelpers do
     do: StreamTypes.passthrough_stats(tenant_id)
 
   defp stream_for_base(:rate_limit_stats, tenant_id), do: StreamTypes.rate_limit_stats(tenant_id)
+
+  defp stream_for_base(:metrics_snapshots, tenant_id),
+    do: StreamTypes.metrics_snapshots(tenant_id)
+
+  defp stream_for_base(:pool_stats, tenant_id),
+    do: StreamTypes.pool_stats(tenant_id)
 end

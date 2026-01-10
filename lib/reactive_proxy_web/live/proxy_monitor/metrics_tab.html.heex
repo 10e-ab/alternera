@@ -1,25 +1,593 @@
 <div id={@id} class="space-y-6">
-  <%!-- Pool Statistics Overview --%>
+  <%!-- Filter Panel --%>
+  <div class="bg-white dark:bg-gray-800 shadow-sm rounded-lg p-4">
+    <div class="flex items-center justify-between">
+      <div class="flex items-center gap-2">
+        <.icon name="hero-funnel" class="w-4 h-4 text-gray-400 dark:text-gray-500" />
+        <span class="text-sm text-gray-600 dark:text-gray-400">
+          Filter metrics
+        </span>
+      </div>
+
+      <div class="flex items-center gap-4">
+        <%!-- Time Range Filter --%>
+        <div class="flex items-center gap-2">
+          <label class="text-sm font-medium text-gray-700 dark:text-gray-300">
+            Time Range
+          </label>
+          <form phx-change="change_time_range" phx-target={@myself}>
+            <select
+              name="time_range"
+              class="block rounded-md border-0 py-1.5 pl-3 pr-8 text-sm text-gray-900 ring-1 ring-inset ring-gray-300 focus:ring-2 focus:ring-blue-600 dark:bg-gray-700 dark:ring-gray-600 dark:text-white"
+            >
+              <%= for {label, minutes} <- @time_range_options do %>
+                <option value={minutes} selected={@time_range_minutes == minutes}>
+                  Last {label}
+                </option>
+              <% end %>
+            </select>
+          </form>
+        </div>
+
+        <%!-- Refresh Button --%>
+        <button
+          type="button"
+          phx-click="refresh_metrics"
+          phx-target={@myself}
+          class="inline-flex items-center px-4 py-1.5 border border-transparent text-sm font-medium rounded-md text-white bg-blue-600 hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 dark:focus:ring-offset-gray-800"
+        >
+          <.icon name="hero-arrow-path" class="h-4 w-4 mr-1.5" /> Refresh
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <%!-- Timeline Chart --%>
+  <ReactiveProxyWeb.Components.TimelineChart.timeline_chart
+    id="metrics-timeline"
+    collapsed={@timeline_collapsed}
+    loading={@timeline_loading}
+    has_data={@timeline_has_data}
+    total_count={@timeline_total_count}
+    resolution={@timeline_resolution}
+    bucket_duration={@timeline_bucket_duration}
+    graph={@timeline_graph}
+    graph_types={[
+      {"total_overhead", "Proxy Overhead", "hero-bolt"},
+      {"response_time", "Total Request Time", "hero-clock"},
+      {"requests_per_sec", "Req/sec", "hero-chart-bar"}
+    ]}
+    empty_message="No metrics data available. Metrics are saved every minute."
+    target={@myself}
+  />
+
+  <%!-- Request Throughput Overview --%>
   <div class="bg-white dark:bg-gray-800 shadow rounded-lg">
     <div class="px-4 py-5 sm:p-6">
       <div class="flex items-center justify-between mb-4">
         <div>
           <h3 class="text-lg font-medium text-gray-900 dark:text-white">
-            Pool Statistics
+            Request Throughput
           </h3>
           <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
-            Connection pool metrics for this tenant
+            Request volume and distribution for this tenant
           </p>
         </div>
-        <button
-          type="button"
-          phx-click="refresh_metrics"
-          phx-target={@myself}
-          class="inline-flex items-center px-3 py-1.5 border border-gray-300 shadow-sm text-xs font-medium rounded-md text-gray-700 bg-white hover:bg-gray-50 dark:bg-gray-700 dark:text-gray-300 dark:border-gray-600 dark:hover:bg-gray-600"
-        >
-          <.icon name="hero-arrow-path" class="h-4 w-4 mr-1" /> Refresh
-        </button>
       </div>
+
+      <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
+        <div class="bg-gray-50 dark:bg-gray-700 rounded-lg p-4">
+          <div class="text-sm font-medium text-gray-500 dark:text-gray-400">
+            Total Requests
+          </div>
+          <div class="mt-1 text-2xl font-semibold text-gray-900 dark:text-white">
+            {__MODULE__.format_number(@perf_metrics.total_requests)}
+          </div>
+        </div>
+        <div class="bg-gray-50 dark:bg-gray-700 rounded-lg p-4">
+          <div class="text-sm font-medium text-gray-500 dark:text-gray-400">
+            Requests/sec
+          </div>
+          <div class="mt-1 text-2xl font-semibold text-green-600 dark:text-green-400">
+            {__MODULE__.format_rps(@requests_per_second)}
+          </div>
+        </div>
+        <div class="bg-gray-50 dark:bg-gray-700 rounded-lg p-4">
+          <div class="text-sm font-medium text-gray-500 dark:text-gray-400">
+            HTTP/1.1
+          </div>
+          <div class="mt-1 text-2xl font-semibold text-blue-600 dark:text-blue-400">
+            {__MODULE__.format_number(@perf_metrics.http1_requests)}
+          </div>
+        </div>
+        <div class="bg-gray-50 dark:bg-gray-700 rounded-lg p-4">
+          <div class="text-sm font-medium text-gray-500 dark:text-gray-400">
+            HTTP/2
+          </div>
+          <div class="mt-1 text-2xl font-semibold text-purple-600 dark:text-purple-400">
+            {__MODULE__.format_number(@perf_metrics.http2_requests)}
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <%!-- Latency Metrics --%>
+  <div class="bg-white dark:bg-gray-800 shadow rounded-lg">
+    <div class="px-4 py-5 sm:p-6">
+      <div class="flex items-center justify-between mb-4">
+        <h3 class="text-lg font-medium text-gray-900 dark:text-white">
+          Latency Metrics
+        </h3>
+        <span class="text-xs text-gray-500 dark:text-gray-400">
+          <%= if @perf_metrics_updated_at do %>
+            Updated {__MODULE__.format_time_ago(@perf_metrics_updated_at, @time_now)}
+          <% else %>
+            No data yet
+          <% end %>
+        </span>
+      </div>
+
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
+        <%!-- Total Request Latency --%>
+        <div>
+          <h4 class="text-sm font-semibold text-gray-700 dark:text-gray-300 mb-2">
+            Total Request Time
+          </h4>
+          <div class="bg-gray-50 dark:bg-gray-700 rounded-lg p-3 space-y-2">
+            <div class="flex justify-between text-sm">
+              <span class="text-gray-500 dark:text-gray-400">Average</span>
+              <span class="font-mono text-gray-900 dark:text-white">
+                {__MODULE__.format_microseconds(@perf_metrics.latency.avg)}
+              </span>
+            </div>
+            <div class="flex justify-between text-sm">
+              <span class="text-gray-500 dark:text-gray-400">P50</span>
+              <span class="font-mono text-gray-900 dark:text-white">
+                {__MODULE__.format_microseconds(@perf_metrics.latency.p50)}
+              </span>
+            </div>
+            <div class="flex justify-between text-sm">
+              <span class="text-gray-500 dark:text-gray-400">P95</span>
+              <span class="font-mono text-yellow-600 dark:text-yellow-400">
+                {__MODULE__.format_microseconds(@perf_metrics.latency.p95)}
+              </span>
+            </div>
+            <div class="flex justify-between text-sm">
+              <span class="text-gray-500 dark:text-gray-400">P99</span>
+              <span class="font-mono text-orange-600 dark:text-orange-400">
+                {__MODULE__.format_microseconds(@perf_metrics.latency.p99)}
+              </span>
+            </div>
+            <div class="flex justify-between text-sm">
+              <span class="text-gray-500 dark:text-gray-400">Max</span>
+              <span class="font-mono text-red-600 dark:text-red-400">
+                {__MODULE__.format_microseconds(@perf_metrics.latency.max)}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <%!-- Pool Checkout Latency --%>
+        <div>
+          <h4 class="text-sm font-semibold text-gray-700 dark:text-gray-300 mb-2">
+            HTTP/1.1 Pool Checkout
+          </h4>
+          <div class="bg-gray-50 dark:bg-gray-700 rounded-lg p-3 space-y-2">
+            <div class="flex justify-between text-sm">
+              <span class="text-gray-500 dark:text-gray-400">Average</span>
+              <span class="font-mono text-gray-900 dark:text-white">
+                {__MODULE__.format_microseconds(@perf_metrics.checkout_latency.avg)}
+              </span>
+            </div>
+            <div class="flex justify-between text-sm">
+              <span class="text-gray-500 dark:text-gray-400">P95</span>
+              <span class="font-mono text-yellow-600 dark:text-yellow-400">
+                {__MODULE__.format_microseconds(@perf_metrics.checkout_latency.p95)}
+              </span>
+            </div>
+            <div class="flex justify-between text-sm">
+              <span class="text-gray-500 dark:text-gray-400">Max</span>
+              <span class="font-mono text-red-600 dark:text-red-400">
+                {__MODULE__.format_microseconds(@perf_metrics.checkout_latency.max)}
+              </span>
+            </div>
+            <div class="flex justify-between text-sm pt-2 border-t border-gray-200 dark:border-gray-600">
+              <span class="text-gray-500 dark:text-gray-400">Samples</span>
+              <span class="font-mono text-gray-600 dark:text-gray-300">
+                {__MODULE__.format_number(@perf_metrics.checkout_latency.count)}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <%!-- SSL Handshake --%>
+        <div>
+          <h4 class="text-sm font-semibold text-gray-700 dark:text-gray-300 mb-2">
+            SSL Handshake
+          </h4>
+          <div class="bg-gray-50 dark:bg-gray-700 rounded-lg p-3 space-y-2">
+            <div class="flex justify-between text-sm">
+              <span class="text-gray-500 dark:text-gray-400">Average</span>
+              <span class="font-mono text-gray-900 dark:text-white">
+                {__MODULE__.format_microseconds(@perf_metrics.ssl_handshake.avg)}
+              </span>
+            </div>
+            <div class="flex justify-between text-sm">
+              <span class="text-gray-500 dark:text-gray-400">P95</span>
+              <span class="font-mono text-yellow-600 dark:text-yellow-400">
+                {__MODULE__.format_microseconds(@perf_metrics.ssl_handshake.p95)}
+              </span>
+            </div>
+            <div class="flex justify-between text-sm">
+              <span class="text-gray-500 dark:text-gray-400">Max</span>
+              <span class="font-mono text-red-600 dark:text-red-400">
+                {__MODULE__.format_microseconds(@perf_metrics.ssl_handshake.max)}
+              </span>
+            </div>
+            <div class="flex justify-between text-sm pt-2 border-t border-gray-200 dark:border-gray-600">
+              <span class="text-gray-500 dark:text-gray-400">Samples</span>
+              <span class="font-mono text-gray-600 dark:text-gray-300">
+                {__MODULE__.format_number(@perf_metrics.ssl_handshake.count)}
+              </span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <%!-- Proxy Overhead Metrics --%>
+  <div class="bg-white dark:bg-gray-800 shadow rounded-lg">
+    <div class="px-4 py-5 sm:p-6">
+      <h3 class="text-lg font-medium text-gray-900 dark:text-white mb-4">
+        Proxy Overhead
+      </h3>
+
+      <%!-- Total Overhead Summary --%>
+      <div class="bg-gradient-to-r from-purple-50 to-indigo-50 dark:from-purple-900/20 dark:to-indigo-900/20 rounded-lg p-4 mb-4 border border-purple-200 dark:border-purple-800">
+        <div class="flex items-center justify-between">
+          <div>
+            <h4 class="text-sm font-semibold text-purple-800 dark:text-purple-200">
+              Total Proxy Overhead
+            </h4>
+            <p class="text-xs text-purple-600 dark:text-purple-400 mt-1">
+              Total Request Time − Outbound Request/Response
+            </p>
+          </div>
+          <div class="text-right">
+            <div class="flex items-baseline gap-4">
+              <div>
+                <span class="text-xs text-purple-600 dark:text-purple-400">Average</span>
+                <p class="text-2xl font-bold text-purple-900 dark:text-purple-100 font-mono">
+                  {__MODULE__.format_microseconds(@perf_metrics.total_overhead.avg)}
+                </p>
+              </div>
+              <div>
+                <span class="text-xs text-purple-600 dark:text-purple-400">P95</span>
+                <p class="text-2xl font-bold text-purple-900 dark:text-purple-100 font-mono">
+                  {__MODULE__.format_microseconds(@perf_metrics.total_overhead.p95)}
+                </p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <p class="text-sm text-gray-500 dark:text-gray-400 mb-4">
+        Breakdown by processing stage
+      </p>
+
+      <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+        <%!-- Request Preparation --%>
+        <div class="bg-gray-50 dark:bg-gray-700 rounded-lg p-3">
+          <h4 class="text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider mb-2">
+            Authentication
+          </h4>
+          <div class="space-y-1">
+            <div class="flex justify-between text-sm">
+              <span class="text-gray-500 dark:text-gray-400">Avg</span>
+              <span class="font-mono text-gray-900 dark:text-white">
+                {__MODULE__.format_microseconds(@perf_metrics.overhead.authentication.avg)}
+              </span>
+            </div>
+            <div class="flex justify-between text-sm">
+              <span class="text-gray-500 dark:text-gray-400">P95</span>
+              <span class="font-mono text-yellow-600 dark:text-yellow-400">
+                {__MODULE__.format_microseconds(@perf_metrics.overhead.authentication.p95)}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <div class="bg-gray-50 dark:bg-gray-700 rounded-lg p-3">
+          <h4 class="text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider mb-2">
+            Routing Rules
+          </h4>
+          <div class="space-y-1">
+            <div class="flex justify-between text-sm">
+              <span class="text-gray-500 dark:text-gray-400">Avg</span>
+              <span class="font-mono text-gray-900 dark:text-white">
+                {__MODULE__.format_microseconds(@perf_metrics.overhead.routing_rules.avg)}
+              </span>
+            </div>
+            <div class="flex justify-between text-sm">
+              <span class="text-gray-500 dark:text-gray-400">P95</span>
+              <span class="font-mono text-yellow-600 dark:text-yellow-400">
+                {__MODULE__.format_microseconds(@perf_metrics.overhead.routing_rules.p95)}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <div class="bg-gray-50 dark:bg-gray-700 rounded-lg p-3">
+          <h4 class="text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider mb-2">
+            Request Prep
+          </h4>
+          <div class="space-y-1">
+            <div class="flex justify-between text-sm">
+              <span class="text-gray-500 dark:text-gray-400">Avg</span>
+              <span class="font-mono text-gray-900 dark:text-white">
+                {__MODULE__.format_microseconds(@perf_metrics.overhead.request_prep.avg)}
+              </span>
+            </div>
+            <div class="flex justify-between text-sm">
+              <span class="text-gray-500 dark:text-gray-400">P95</span>
+              <span class="font-mono text-yellow-600 dark:text-yellow-400">
+                {__MODULE__.format_microseconds(@perf_metrics.overhead.request_prep.p95)}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <div class="bg-gray-50 dark:bg-gray-700 rounded-lg p-3">
+          <h4 class="text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider mb-2">
+            Connect Setup
+          </h4>
+          <div class="space-y-1">
+            <div class="flex justify-between text-sm">
+              <span class="text-gray-500 dark:text-gray-400">Avg</span>
+              <span class="font-mono text-gray-900 dark:text-white">
+                {__MODULE__.format_microseconds(@perf_metrics.overhead.connect_setup.avg)}
+              </span>
+            </div>
+            <div class="flex justify-between text-sm">
+              <span class="text-gray-500 dark:text-gray-400">P95</span>
+              <span class="font-mono text-yellow-600 dark:text-yellow-400">
+                {__MODULE__.format_microseconds(@perf_metrics.overhead.connect_setup.p95)}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <div class="bg-gray-50 dark:bg-gray-700 rounded-lg p-3">
+          <h4 class="text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider mb-2">
+            Broadcast
+          </h4>
+          <div class="space-y-1">
+            <div class="flex justify-between text-sm">
+              <span class="text-gray-500 dark:text-gray-400">Avg</span>
+              <span class="font-mono text-gray-900 dark:text-white">
+                {__MODULE__.format_microseconds(@perf_metrics.overhead.broadcast_total.avg)}
+              </span>
+            </div>
+            <div class="flex justify-between text-sm">
+              <span class="text-gray-500 dark:text-gray-400">P95</span>
+              <span class="font-mono text-yellow-600 dark:text-yellow-400">
+                {__MODULE__.format_microseconds(@perf_metrics.overhead.broadcast_total.p95)}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <div class="bg-gray-50 dark:bg-gray-700 rounded-lg p-3">
+          <h4 class="text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider mb-2">
+            Response Processing
+          </h4>
+          <div class="space-y-1">
+            <div class="flex justify-between text-sm">
+              <span class="text-gray-500 dark:text-gray-400">Avg</span>
+              <span class="font-mono text-gray-900 dark:text-white">
+                {__MODULE__.format_microseconds(@perf_metrics.overhead.resp_proc_total.avg)}
+              </span>
+            </div>
+            <div class="flex justify-between text-sm">
+              <span class="text-gray-500 dark:text-gray-400">P95</span>
+              <span class="font-mono text-yellow-600 dark:text-yellow-400">
+                {__MODULE__.format_microseconds(@perf_metrics.overhead.resp_proc_total.p95)}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <div class="bg-gray-50 dark:bg-gray-700 rounded-lg p-3">
+          <h4 class="text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider mb-2">
+            Response Send
+          </h4>
+          <div class="space-y-1">
+            <div class="flex justify-between text-sm">
+              <span class="text-gray-500 dark:text-gray-400">Avg</span>
+              <span class="font-mono text-gray-900 dark:text-white">
+                {__MODULE__.format_microseconds(@perf_metrics.overhead.response_send.avg)}
+              </span>
+            </div>
+            <div class="flex justify-between text-sm">
+              <span class="text-gray-500 dark:text-gray-400">P95</span>
+              <span class="font-mono text-yellow-600 dark:text-yellow-400">
+                {__MODULE__.format_microseconds(@perf_metrics.overhead.response_send.p95)}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <div class="bg-gray-50 dark:bg-gray-700 rounded-lg p-3">
+          <h4 class="text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider mb-2">
+            Test Matching
+          </h4>
+          <div class="space-y-1">
+            <div class="flex justify-between text-sm">
+              <span class="text-gray-500 dark:text-gray-400">Avg</span>
+              <span class="font-mono text-gray-900 dark:text-white">
+                {__MODULE__.format_microseconds(@perf_metrics.overhead.test_matching.avg)}
+              </span>
+            </div>
+            <div class="flex justify-between text-sm">
+              <span class="text-gray-500 dark:text-gray-400">P95</span>
+              <span class="font-mono text-yellow-600 dark:text-yellow-400">
+                {__MODULE__.format_microseconds(@perf_metrics.overhead.test_matching.p95)}
+              </span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <%!-- Connection Health & HTTP/2 Metrics --%>
+  <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+    <%!-- Connection Health --%>
+    <div class="bg-white dark:bg-gray-800 shadow rounded-lg">
+      <div class="px-4 py-5 sm:p-6">
+        <h3 class="text-lg font-medium text-gray-900 dark:text-white mb-4">
+          Connection Health
+        </h3>
+        <div class="space-y-3">
+          <div class="flex items-center justify-between p-3 bg-gray-50 dark:bg-gray-700 rounded-lg">
+            <div class="flex items-center">
+              <.icon name="hero-clock" class="h-5 w-5 text-gray-400 mr-2" />
+              <span class="text-sm text-gray-700 dark:text-gray-300">Idle Timeouts</span>
+            </div>
+            <span class={[
+              "text-lg font-semibold",
+              if(@perf_metrics.idle_timeouts > 0,
+                do: "text-yellow-600 dark:text-yellow-400",
+                else: "text-gray-500 dark:text-gray-400"
+              )
+            ]}>
+              {@perf_metrics.idle_timeouts}
+            </span>
+          </div>
+          <div class="flex items-center justify-between p-3 bg-gray-50 dark:bg-gray-700 rounded-lg">
+            <div class="flex items-center">
+              <.icon name="hero-x-circle" class="h-5 w-5 text-gray-400 mr-2" />
+              <span class="text-sm text-gray-700 dark:text-gray-300">Connections Closed</span>
+            </div>
+            <span class={[
+              "text-lg font-semibold",
+              if(@perf_metrics.connections_closed > 0,
+                do: "text-red-600 dark:text-red-400",
+                else: "text-gray-500 dark:text-gray-400"
+              )
+            ]}>
+              {@perf_metrics.connections_closed}
+            </span>
+          </div>
+          <div class="flex items-center justify-between p-3 bg-gray-50 dark:bg-gray-700 rounded-lg">
+            <div class="flex items-center">
+              <.icon name="hero-no-symbol" class="h-5 w-5 text-gray-400 mr-2" />
+              <span class="text-sm text-gray-700 dark:text-gray-300">HTTP/2 Streams Refused</span>
+            </div>
+            <span class={[
+              "text-lg font-semibold",
+              if(@perf_metrics.http2_streams_refused > 0,
+                do: "text-red-600 dark:text-red-400",
+                else: "text-gray-500 dark:text-gray-400"
+              )
+            ]}>
+              {@perf_metrics.http2_streams_refused}
+            </span>
+          </div>
+          <div class="flex items-center justify-between p-3 bg-gray-50 dark:bg-gray-700 rounded-lg">
+            <div class="flex items-center">
+              <.icon name="hero-arrow-right-start-on-rectangle" class="h-5 w-5 text-gray-400 mr-2" />
+              <span class="text-sm text-gray-700 dark:text-gray-300">HTTP/2 GOAWAY Received</span>
+            </div>
+            <span class={[
+              "text-lg font-semibold",
+              if(@perf_metrics.http2_goaway > 0,
+                do: "text-orange-600 dark:text-orange-400",
+                else: "text-gray-500 dark:text-gray-400"
+              )
+            ]}>
+              {@perf_metrics.http2_goaway}
+            </span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <%!-- HTTP/2 Metrics --%>
+    <div class="bg-white dark:bg-gray-800 shadow rounded-lg">
+      <div class="px-4 py-5 sm:p-6">
+        <h3 class="text-lg font-medium text-gray-900 dark:text-white mb-4">
+          HTTP/2 Connection Management
+        </h3>
+        <div class="space-y-3">
+          <div class="flex items-center justify-between p-3 bg-gray-50 dark:bg-gray-700 rounded-lg">
+            <div class="flex items-center">
+              <.icon name="hero-plus-circle" class="h-5 w-5 text-green-500 mr-2" />
+              <span class="text-sm text-gray-700 dark:text-gray-300">Connections Created</span>
+            </div>
+            <span class="text-lg font-semibold text-green-600 dark:text-green-400">
+              {@perf_metrics.http2_connections_created}
+            </span>
+          </div>
+          <div class="flex items-center justify-between p-3 bg-gray-50 dark:bg-gray-700 rounded-lg">
+            <div class="flex items-center">
+              <.icon name="hero-exclamation-triangle" class="h-5 w-5 text-yellow-500 mr-2" />
+              <span class="text-sm text-gray-700 dark:text-gray-300">Connections Exhausted</span>
+            </div>
+            <span class={[
+              "text-lg font-semibold",
+              if(@perf_metrics.http2_connections_exhausted > 0,
+                do: "text-yellow-600 dark:text-yellow-400",
+                else: "text-gray-500 dark:text-gray-400"
+              )
+            ]}>
+              {@perf_metrics.http2_connections_exhausted}
+            </span>
+          </div>
+          <div class="flex items-center justify-between p-3 bg-gray-50 dark:bg-gray-700 rounded-lg">
+            <div class="flex items-center">
+              <.icon name="hero-arrow-path" class="h-5 w-5 text-orange-500 mr-2" />
+              <span class="text-sm text-gray-700 dark:text-gray-300">Stream Contention</span>
+            </div>
+            <span class={[
+              "text-lg font-semibold",
+              if(@perf_metrics.http2_stream_contention > 0,
+                do: "text-orange-600 dark:text-orange-400",
+                else: "text-gray-500 dark:text-gray-400"
+              )
+            ]}>
+              {@perf_metrics.http2_stream_contention}
+            </span>
+          </div>
+          <div class="flex items-center justify-between p-3 bg-gray-50 dark:bg-gray-700 rounded-lg">
+            <div class="flex items-center">
+              <.icon name="hero-arrow-down-on-square" class="h-5 w-5 text-purple-500 mr-2" />
+              <span class="text-sm text-gray-700 dark:text-gray-300">Fallbacks to HTTP/1.1</span>
+            </div>
+            <span class={[
+              "text-lg font-semibold",
+              if(@perf_metrics.http2_fallbacks > 0,
+                do: "text-purple-600 dark:text-purple-400",
+                else: "text-gray-500 dark:text-gray-400"
+              )
+            ]}>
+              {@perf_metrics.http2_fallbacks}
+            </span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <%!-- Pool Statistics Overview --%>
+  <div class="bg-white dark:bg-gray-800 shadow rounded-lg">
+    <div class="px-4 py-5 sm:p-6">
+      <h3 class="text-lg font-medium text-gray-900 dark:text-white mb-4">
+        Pool Statistics
+      </h3>
 
       <div class="grid grid-cols-1 md:grid-cols-4 gap-4">
         <div class="bg-gray-50 dark:bg-gray-700 rounded-lg p-4">
@@ -44,7 +612,11 @@
           </div>
           <div class="mt-1 text-2xl font-semibold text-blue-600 dark:text-blue-400">
             {Enum.sum(Enum.map(@tenant_pools, & &1.http1_count))}
+            <span class="text-sm text-gray-400 dark:text-gray-500 font-normal">
+              / {Enum.sum(Enum.map(@tenant_pools, & &1.http1_registered))}
+            </span>
           </div>
+          <div class="text-xs text-gray-400 dark:text-gray-500 mt-1">live / registered</div>
         </div>
         <div class="bg-gray-50 dark:bg-gray-700 rounded-lg p-4">
           <div class="text-sm font-medium text-gray-500 dark:text-gray-400">
@@ -52,7 +624,11 @@
           </div>
           <div class="mt-1 text-2xl font-semibold text-green-600 dark:text-green-400">
             {Enum.sum(Enum.map(@tenant_pools, & &1.http2_count))}
+            <span class="text-sm text-gray-400 dark:text-gray-500 font-normal">
+              / {Enum.sum(Enum.map(@tenant_pools, & &1.http2_registered))}
+            </span>
           </div>
+          <div class="text-xs text-gray-400 dark:text-gray-500 mt-1">live / registered</div>
         </div>
       </div>
     </div>
@@ -132,14 +708,12 @@
   </div>
 
   <%!-- Pools by Host --%>
-  <%
-    # Filter, sort, and paginate pools
-    filtered = __MODULE__.filtered_pools(@tenant_pools, @host_search)
-    sorted = __MODULE__.sorted_pools(filtered, @sort_field, @sort_direction)
-    total_count = length(sorted)
-    total_pages = __MODULE__.total_pages(total_count, @pools_per_page)
-    display_pools = __MODULE__.paginated_pools(sorted, @pools_page, @pools_per_page)
-  %>
+  <% # Filter, sort, and paginate pools
+  filtered = __MODULE__.filtered_pools(@tenant_pools, @host_search)
+  sorted = __MODULE__.sorted_pools(filtered, @sort_field, @sort_direction)
+  total_count = length(sorted)
+  total_pages = __MODULE__.total_pages(total_count, @pools_per_page)
+  display_pools = __MODULE__.paginated_pools(sorted, @pools_page, @pools_per_page) %>
   <div class="bg-white dark:bg-gray-800 shadow rounded-lg">
     <div class="px-4 py-5 sm:p-6">
       <div class="flex items-center justify-between mb-4">
@@ -158,7 +732,7 @@
               value={@host_search}
               placeholder="Search hosts..."
               phx-debounce="300"
-              class="block w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500 sm:text-sm dark:bg-gray-700 dark:border-gray-600 dark:text-white dark:placeholder-gray-400"
+              class="block w-full px-3 py-2 rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500 text-sm dark:bg-gray-700 dark:border-gray-600 dark:text-white dark:placeholder-gray-400"
             />
           </form>
         </div>
@@ -173,46 +747,73 @@
         sort_event="sort_pools"
         sort_target={@myself}
       >
-        <:col :let={pool} label="Host" field={:host} sortable={true}>
-          <span class="font-mono">{pool.host}</span>
+        <:col :let={pool} label="Host" field={:host} sortable={true} class="flex-1 min-w-0">
+          <span class="font-mono truncate">{pool.host}</span>
         </:col>
-        <:col :let={pool} label="Port" field={:port} sortable={true}>
+        <:col
+          :let={pool}
+          label="Port"
+          field={:port}
+          sortable={true}
+          class="w-28 flex justify-center"
+        >
           {pool.port}
         </:col>
-        <:col :let={pool} label="HTTP/1.1" field={:http1_count} sortable={true} class="text-center">
-          <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200">
-            {pool.http1_count}
+        <:col
+          :let={pool}
+          label="HTTP/1.1"
+          field={:http1_count}
+          sortable={true}
+          class="w-32 flex justify-center"
+        >
+          <span class={[
+            "inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium",
+            if(pool.http1_count > 0,
+              do: "bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200",
+              else: "bg-gray-100 text-gray-500 dark:bg-gray-700 dark:text-gray-400"
+            )
+          ]}>
+            {pool.http1_count}<span class="text-gray-400 dark:text-gray-500">/{pool.http1_registered}</span>
           </span>
         </:col>
-        <:col :let={pool} label="HTTP/2" field={:http2_count} sortable={true} class="text-center">
-          <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200">
-            {pool.http2_count}
+        <:col
+          :let={pool}
+          label="HTTP/2"
+          field={:http2_count}
+          sortable={true}
+          class="w-32 flex justify-center"
+        >
+          <span class={[
+            "inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium",
+            if(pool.http2_count > 0,
+              do: "bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200",
+              else: "bg-gray-100 text-gray-500 dark:bg-gray-700 dark:text-gray-400"
+            )
+          ]}>
+            {pool.http2_count}<span class="text-gray-400 dark:text-gray-500">/{pool.http2_registered}</span>
           </span>
         </:col>
-        <:col :let={pool} label="Total" field={:total_pools} sortable={true} class="text-center">
+        <:col
+          :let={pool}
+          label="Total"
+          field={:total_pools}
+          sortable={true}
+          class="w-28 flex justify-center"
+        >
           <span class="font-medium">{pool.total_pools}</span>
         </:col>
       </.reactive_simple_table>
 
       <%!-- Pagination --%>
-      <div
+      <.reactive_pagination
         :if={total_pages > 1}
-        class="mt-4 flex items-center justify-between border-t border-gray-200 dark:border-gray-700 pt-4"
-      >
-        <div class="text-sm text-gray-500 dark:text-gray-400">
-          Showing {(@pools_page - 1) * @pools_per_page + 1} to {min(
-            @pools_page * @pools_per_page,
-            total_count
-          )} of {total_count} hosts
-        </div>
-        <.pagination
-          total={total_pages}
-          active={@pools_page}
-          on_select={JS.push("change_pools_page", target: @myself)}
-          size="small"
-          siblings={1}
-        />
-      </div>
+        current_page={@pools_page}
+        total_pages={total_pages}
+        total_count={total_count}
+        per_page={@pools_per_page}
+        page_event="change_pools_page"
+        target={@myself}
+      />
 
       <%!-- Empty state when no pools at all --%>
       <div :if={length(@tenant_pools) == 0} class="text-center py-12">

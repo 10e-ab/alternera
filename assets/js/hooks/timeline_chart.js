@@ -19,8 +19,10 @@ const TimelineChart = {
   // Color schemes for different graph types
   colors: {
     requests: ["#3B82F6"],  // Blue
+    requests_per_sec: ["#3B82F6", "#EF4444"],  // Blue (avg), Red (peak)
     status_codes: ["#10B981", "#3B82F6", "#F59E0B", "#EF4444"],  // Green, Blue, Yellow, Red (2xx, 3xx, 4xx, 5xx)
     response_time: ["#10B981", "#F59E0B", "#EF4444"],  // Green (avg), Amber (p95), Red (max)
+    total_overhead: ["#10B981", "#F59E0B", "#EF4444"],  // Green (avg), Amber (p95), Red (max)
     body_size: ["#06B6D4", "#F97316", "#8B5CF6", "#EC4899"]  // Cyan (avg req), Orange (avg resp), Purple (max req), Pink (max resp)
   },
 
@@ -28,6 +30,7 @@ const TimelineChart = {
     // Subscribe to server events
     this.handleEvent("timeline:init", (config) => this.handleInit(config));
     this.handleEvent("timeline:data", (data) => this.handleData(data));
+    this.handleEvent("timeline:append", (data) => this.handleAppend(data));
     this.handleEvent("timeline:loading", (state) => this.handleLoading(state));
     this.handleEvent("timeline:error", (error) => this.handleError(error));
 
@@ -53,9 +56,12 @@ const TimelineChart = {
     switch (graphType) {
       case "requests":
         return "bar";
+      case "requests_per_sec":
+        return "line";  // Line chart to show both avg and peak
       case "status_codes":
         return "bar";
       case "response_time":
+      case "total_overhead":
         return "line";
       case "body_size":
         return "line";
@@ -68,6 +74,11 @@ const TimelineChart = {
     switch (graphType) {
       case "requests":
         return [{ name: "Requests", data: [] }];
+      case "requests_per_sec":
+        return [
+          { name: "Avg Req/sec", data: [] },
+          { name: "Peak Req/sec", data: [] }
+        ];
       case "status_codes":
         return [
           { name: "2xx", data: [] },
@@ -76,6 +87,12 @@ const TimelineChart = {
           { name: "5xx", data: [] }
         ];
       case "response_time":
+        return [
+          { name: "Average", data: [] },
+          { name: "P95", data: [] },
+          { name: "Max", data: [] }
+        ];
+      case "total_overhead":
         return [
           { name: "Average", data: [] },
           { name: "P95", data: [] },
@@ -97,13 +114,20 @@ const TimelineChart = {
     switch (graphType) {
       case "requests":
         return (val) => `${val} requests`;
+      case "requests_per_sec":
+        return (val, { seriesIndex }) => {
+          const labels = ["avg", "peak"];
+          return `${val.toFixed(2)} req/sec (${labels[seriesIndex]})`;
+        };
       case "status_codes":
         return (val, { seriesIndex }) => {
           const codes = ["2xx", "3xx", "4xx", "5xx"];
           return `${val} ${codes[seriesIndex]} responses`;
         };
       case "response_time":
-        return (val) => `${Math.round(val)} ms`;
+        return (val) => `${Math.round(val)} μs`;
+      case "total_overhead":
+        return (val) => this.formatMicroseconds(val);
       case "body_size":
         return (val) => this.formatBytes(val);
       default:
@@ -119,12 +143,20 @@ const TimelineChart = {
     return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + ' ' + sizes[i];
   },
 
+  formatMicroseconds(us) {
+    if (us === 0) return '0μs';
+    if (us < 1000) return Math.round(us) + 'μs';
+    if (us < 1000000) return (us / 1000).toFixed(1) + 'ms';
+    return (us / 1000000).toFixed(2) + 's';
+  },
+
   getYAxisFormatter(graphType) {
     switch (graphType) {
       case "body_size":
         return (val) => this.formatBytes(val);
       case "response_time":
-        return (val) => Math.round(val) + "ms";
+      case "total_overhead":
+        return (val) => this.formatMicroseconds(val);
       default:
         return (val) => Math.round(val);
     }
@@ -336,22 +368,86 @@ const TimelineChart = {
     this.chart.updateSeries(series);
   },
 
+  handleAppend(data) {
+    // Efficiently append a single data point without reloading everything
+    const graphType = data.graph_type || this.graphType || "requests";
+    const bucket = data.bucket;
+
+    if (!this.chart || !bucket) {
+      return;
+    }
+
+    const timestamp = new Date(bucket.t).getTime();
+
+    // Append based on graph type
+    switch (graphType) {
+      case "requests_per_sec":
+        this.appendMultiSeries([
+          { x: timestamp, y: bucket.avg || 0 },
+          { x: timestamp, y: bucket.peak || 0 }
+        ]);
+        break;
+      case "response_time":
+        this.appendMultiSeries([
+          { x: timestamp, y: bucket.avg },
+          { x: timestamp, y: bucket.p95 },
+          { x: timestamp, y: bucket.max }
+        ]);
+        break;
+      case "total_overhead":
+        this.appendMultiSeries([
+          { x: timestamp, y: bucket.avg },
+          { x: timestamp, y: bucket.p95 },
+          { x: timestamp, y: bucket.max }
+        ]);
+        break;
+      default:
+        this.appendToSeries([{ x: timestamp, y: bucket.count || 0 }]);
+    }
+  },
+
+  appendToSeries(points) {
+    // Append points to single-series chart
+    if (this.chart && this.chart.w.config.series[0]) {
+      const currentData = this.chart.w.config.series[0].data || [];
+      const newData = [...currentData, ...points].sort((a, b) => a.x - b.x);
+      this.chart.updateSeries([{ data: newData }]);
+    }
+  },
+
+  appendMultiSeries(points) {
+    // Append points to multi-series chart (e.g., avg, p95, max)
+    if (this.chart && this.chart.w.config.series.length >= points.length) {
+      const newSeries = this.chart.w.config.series.map((series, idx) => {
+        const currentData = series.data || [];
+        const newPoint = points[idx];
+        const newData = [...currentData, newPoint].sort((a, b) => a.x - b.x);
+        return { ...series, data: newData };
+      });
+      this.chart.updateSeries(newSeries);
+    }
+  },
+
   transformDataForGraphType(graphType, buckets, mode) {
     switch (graphType) {
       case "requests":
-        return this.transformRequestsData(buckets, mode);
+        return this.transformRequestsData(buckets, mode, "Requests");
+      case "requests_per_sec":
+        return this.transformRequestsPerSecData(buckets, mode);
       case "status_codes":
         return this.transformStatusCodesData(buckets, mode);
       case "response_time":
         return this.transformResponseTimeData(buckets, mode);
+      case "total_overhead":
+        return this.transformTotalOverheadData(buckets, mode);
       case "body_size":
         return this.transformBodySizeData(buckets, mode);
       default:
-        return this.transformRequestsData(buckets, mode);
+        return this.transformRequestsData(buckets, mode, "Requests");
     }
   },
 
-  transformRequestsData(buckets, mode) {
+  transformRequestsData(buckets, mode, name = "Requests") {
     const chartData = buckets.map((bucket) => ({
       x: new Date(bucket.t).getTime(),
       y: bucket.count
@@ -366,7 +462,66 @@ const TimelineChart = {
       this.data.sort((a, b) => a.x - b.x);
     }
 
-    return [{ name: "Requests", data: this.data }];
+    return [{ name: name, data: this.data }];
+  },
+
+  transformRequestsPerSecData(buckets, mode) {
+    const avgData = [];
+    const peakData = [];
+
+    buckets.forEach((bucket) => {
+      const time = new Date(bucket.t).getTime();
+      avgData.push({ x: time, y: bucket.avg || 0 });
+      peakData.push({ x: time, y: bucket.peak || 0 });
+    });
+
+    // Sort by time
+    avgData.sort((a, b) => a.x - b.x);
+    peakData.sort((a, b) => a.x - b.x);
+
+    if (mode === "replace") {
+      this.data = {
+        avg: this.fillEmptyBuckets(avgData, 0),
+        peak: this.fillEmptyBuckets(peakData, 0)
+      };
+    }
+
+    return [
+      { name: "Avg Req/sec", data: this.data.avg || avgData },
+      { name: "Peak Req/sec", data: this.data.peak || peakData }
+    ];
+  },
+
+  transformTotalOverheadData(buckets, mode) {
+    const avgData = [];
+    const p95Data = [];
+    const maxData = [];
+
+    buckets.forEach((bucket) => {
+      const time = new Date(bucket.t).getTime();
+      avgData.push({ x: time, y: bucket.avg || 0 });
+      p95Data.push({ x: time, y: bucket.p95 || 0 });
+      maxData.push({ x: time, y: bucket.max || 0 });
+    });
+
+    // Sort by time
+    avgData.sort((a, b) => a.x - b.x);
+    p95Data.sort((a, b) => a.x - b.x);
+    maxData.sort((a, b) => a.x - b.x);
+
+    if (mode === "replace") {
+      this.data = {
+        avg: this.fillEmptyBuckets(avgData, 0),
+        p95: this.fillEmptyBuckets(p95Data, 0),
+        max: this.fillEmptyBuckets(maxData, 0)
+      };
+    }
+
+    return [
+      { name: "Average", data: this.data.avg || avgData },
+      { name: "P95", data: this.data.p95 || p95Data },
+      { name: "Max", data: this.data.max || maxData }
+    ];
   },
 
   transformStatusCodesData(buckets, mode) {

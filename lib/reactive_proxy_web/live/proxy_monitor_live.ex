@@ -358,12 +358,6 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     {:noreply, socket}
   end
 
-  # Handle metrics refresh timer from MetricsTab component
-  def handle_info({:metrics_refresh, component_id}, socket) do
-    send_update(ReactiveProxyWeb.ProxyMonitor.MetricsTab, id: component_id, refresh: true)
-    {:noreply, socket}
-  end
-
   def handle_info({:DOWN, _ref, :process, _pid, reason}, socket) do
     Logger.error("[ProxyMonitor] StreamBuffer crashed: #{inspect(reason)} - resubscribing...")
 
@@ -1134,6 +1128,48 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     end)
   end
 
+  defp process_stream_batch_by_type(socket, :metrics_snapshots, batch) do
+    # Forward batch to MetricsTab if active
+    if socket.assigns.active_tab == "metrics" do
+      # Process each snapshot in the batch
+      Enum.each(batch.messages, fn message ->
+        case message do
+          {:metrics_snapshot, snapshot_data} ->
+            send_update(ReactiveProxyWeb.ProxyMonitor.MetricsTab,
+              id: "metrics-tab",
+              new_snapshot: snapshot_data
+            )
+
+          _ ->
+            :ok
+        end
+      end)
+    end
+
+    socket
+  end
+
+  defp process_stream_batch_by_type(socket, :pool_stats, batch) do
+    # Forward pool stats to MetricsTab if active
+    if socket.assigns.active_tab == "metrics" do
+      # Process each pool stats update in the batch (usually just one)
+      Enum.each(batch.messages, fn message ->
+        case message do
+          {:pool_stats_update, pool_stats_data} ->
+            send_update(ReactiveProxyWeb.ProxyMonitor.MetricsTab,
+              id: "metrics-tab",
+              pool_stats_update: pool_stats_data
+            )
+
+          _ ->
+            :ok
+        end
+      end)
+    end
+
+    socket
+  end
+
   # Update rate limit stats from StreamBuffer messages
   defp update_rate_limit_stats(socket, data) do
     updated_stats = RateLimitHelpers.update_stats(socket.assigns.rate_limit_stats, data)
@@ -1343,6 +1379,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     tenant_streams = SubscriptionHelpers.all_tenant_streams(tenant_id)
 
     # NOTE: We never pass paused: true to StreamBuffer - parent tracks pending_updates internally
+    # Metrics snapshots are now also delivered via StreamBuffer (metrics_snapshots stream type)
     ReactiveProxy.StreamBuffer.subscribe(
       tenant_streams,
       self(),

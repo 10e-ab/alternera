@@ -181,7 +181,9 @@ defmodule ReactiveProxy.StreamBuffer do
     :certificate_errors,
     :rule_executions,
     :passthrough_stats,
-    :rate_limit_stats
+    :rate_limit_stats,
+    :metrics_snapshots,
+    :pool_stats
   ]
 
   # Client API
@@ -353,6 +355,16 @@ defmodule ReactiveProxy.StreamBuffer do
     GenServer.call(__MODULE__, {:get_stats, stream_type})
   end
 
+  @doc """
+  Returns a list of tenant IDs that have active (non-paused) subscribers
+  for the given base stream type (e.g., :pool_stats, :metrics_snapshots).
+
+  This is useful for determining which tenants should receive broadcasts.
+  """
+  def get_tenants_with_active_subscribers(base_stream_type) do
+    GenServer.call(__MODULE__, {:get_tenants_with_active_subscribers, base_stream_type})
+  end
+
   # Server Callbacks
 
   @impl true
@@ -394,7 +406,9 @@ defmodule ReactiveProxy.StreamBuffer do
 
       subscriber_config ->
         new_active = MapSet.new(stream_types)
-        new_config = %{subscriber_config | active_streams: new_active}
+        # Remove new active streams from paused_streams to ensure they can receive messages
+        new_paused = MapSet.difference(subscriber_config.paused_streams, new_active)
+        new_config = %{subscriber_config | active_streams: new_active, paused_streams: new_paused}
         new_subscribers = Map.put(state.subscribers, pid, new_config)
 
         {:noreply, %{state | subscribers: new_subscribers}}
@@ -615,6 +629,33 @@ defmodule ReactiveProxy.StreamBuffer do
       end
 
     {:reply, stats, state}
+  end
+
+  @impl true
+  def handle_call({:get_tenants_with_active_subscribers, base_stream_type}, _from, state) do
+    # Find all tenant IDs that have active (non-paused) subscribers for the given base stream type
+    # Stream names follow pattern: base_stream_type_tenant_<tenant_id>
+    base_prefix = Atom.to_string(base_stream_type) <> "_tenant_"
+
+    tenant_ids =
+      state.subscribers
+      |> Enum.flat_map(fn {_pid, config} ->
+        # Find active streams that match the base type and are not paused
+        config.active_streams
+        |> MapSet.difference(config.paused_streams)
+        |> Enum.filter(fn stream ->
+          String.starts_with?(Atom.to_string(stream), base_prefix)
+        end)
+        |> Enum.map(fn stream ->
+          # Extract tenant_id from stream name
+          stream
+          |> Atom.to_string()
+          |> String.replace_prefix(base_prefix, "")
+        end)
+      end)
+      |> Enum.uniq()
+
+    {:reply, tenant_ids, state}
   end
 
   defp process_batch_for_stream(state, stream_type, buffer) do
@@ -903,12 +944,13 @@ defmodule ReactiveProxy.StreamBuffer do
       "websocket_messages" => ["websocket_messages"],
       "ssl_errors" => ["certificate_errors"],
       "applied_rules" => ["rule_executions"],
-      "passthrough" => ["passthrough_stats"]
+      "passthrough" => ["passthrough_stats"],
+      "metrics" => ["metrics_snapshots", "pool_stats"]
     }
 
     relevant_base_streams = Map.get(tab_base_streams, active_tab, [])
 
-    if relevant_base_streams == [] && active_tab do
+    if not Map.has_key?(tab_base_streams, active_tab) && active_tab do
       Logger.warning(
         "[StreamBuffer] Unknown tab '#{active_tab}' in filter_streams_by_tab, not filtering streams"
       )

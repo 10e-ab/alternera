@@ -27,6 +27,8 @@ defmodule ReactiveProxy.StreamTypes do
     rule_executions
     passthrough_stats
     rate_limit_stats
+    metrics_snapshots
+    pool_stats
   )a
 
   # Stream type functions - expect normalized string tenant_id
@@ -66,6 +68,16 @@ defmodule ReactiveProxy.StreamTypes do
     String.to_atom("rate_limit_stats_tenant_#{tenant_id_str}")
   end
 
+  @doc "Returns the metrics_snapshots stream atom for a tenant."
+  def metrics_snapshots(tenant_id_str) when is_binary(tenant_id_str) do
+    String.to_atom("metrics_snapshots_tenant_#{tenant_id_str}")
+  end
+
+  @doc "Returns the pool_stats stream atom for a tenant."
+  def pool_stats(tenant_id_str) when is_binary(tenant_id_str) do
+    String.to_atom("pool_stats_tenant_#{tenant_id_str}")
+  end
+
   # Utility functions
 
   @doc """
@@ -103,6 +115,7 @@ defmodule ReactiveProxy.StreamTypes do
       "ssl_errors" -> [:certificate_errors]
       "applied_rules" -> [:rule_executions]
       "passthrough" -> [:passthrough_stats]
+      "metrics" -> [:metrics_snapshots, :pool_stats]
       _ -> []
     end
   end
@@ -141,4 +154,6 @@ defmodule ReactiveProxy.StreamTypes do
   defp stream_for_base(:rule_executions, tenant_id_str), do: rule_executions(tenant_id_str)
   defp stream_for_base(:passthrough_stats, tenant_id_str), do: passthrough_stats(tenant_id_str)
   defp stream_for_base(:rate_limit_stats, tenant_id_str), do: rate_limit_stats(tenant_id_str)
+  defp stream_for_base(:metrics_snapshots, tenant_id_str), do: metrics_snapshots(tenant_id_str)
+  defp stream_for_base(:pool_stats, tenant_id_str), do: pool_stats(tenant_id_str)
 end

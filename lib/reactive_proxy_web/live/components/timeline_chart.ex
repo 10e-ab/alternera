@@ -13,7 +13,7 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
   use Phoenix.Component
   import ReactiveProxyWeb.CoreComponents, only: [icon: 1]
 
-  @graph_types [
+  @default_graph_types [
     {"requests", "Requests", "hero-chart-bar"},
     {"status_codes", "Status Codes", "hero-signal"},
     {"response_time", "Response Time", "hero-clock"},
@@ -33,7 +33,10 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
     * `resolution` - Current time resolution (e.g., :minutes, :hours)
     * `bucket_duration` - Duration of each bucket in seconds
     * `graph` - Current graph type (default: "requests")
+    * `graph_types` - List of allowed graph types as {id, label, icon} tuples (optional)
     * `class` - Additional CSS classes for the container
+    * `empty_message` - Custom message when no data (optional)
+    * `target` - Target for phx-click events (e.g., @myself for LiveComponents)
 
   """
   attr :id, :string, required: true
@@ -44,10 +47,15 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
   attr :resolution, :atom, default: :minutes
   attr :bucket_duration, :integer, default: 60
   attr :graph, :string, default: "requests"
+  attr :graph_types, :list, default: nil
   attr :class, :string, default: ""
+  attr :empty_message, :string, default: "No data to display. Run a search to see the timeline."
+  attr :target, :any, default: nil
 
   def timeline_chart(assigns) do
-    assigns = assign(assigns, :graph_types, @graph_types)
+    # Use provided graph_types or fall back to defaults
+    graph_types = assigns[:graph_types] || @default_graph_types
+    assigns = assign(assigns, :graph_types, graph_types)
 
     ~H"""
     <div class={["mb-4 bg-white dark:bg-gray-800 shadow-sm rounded-lg", @class]}>
@@ -63,6 +71,7 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
         <button
           type="button"
           phx-click="toggle_timeline"
+          phx-target={@target}
           class="flex items-center gap-1.5 text-left hover:bg-gray-50 dark:hover:bg-gray-700 rounded px-1 py-0.5 transition-colors"
           aria-label={if @collapsed, do: "Expand timeline", else: "Collapse timeline"}
         >
@@ -84,6 +93,7 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
             :for={{id, label, _icon} <- @graph_types}
             type="button"
             phx-click="switch_timeline_graph"
+            phx-target={@target}
             phx-value-graph={id}
             class={[
               "px-2 py-0.5 text-xs font-medium rounded transition-colors",
@@ -102,6 +112,7 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
         <button
           type="button"
           phx-click="toggle_timeline"
+          phx-target={@target}
           class="flex-1 flex items-center justify-end h-6 cursor-pointer"
           aria-label="Collapse timeline"
         >
@@ -142,7 +153,7 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
               class="h-full flex items-center justify-center text-sm text-gray-500 dark:text-gray-400"
             >
               <.icon name="hero-chart-bar" class="w-5 h-5 mr-2 opacity-50" />
-              No data to display. Run a search to see the timeline.
+              {@empty_message}
             </div>
           </div>
         </div>
@@ -155,7 +166,7 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
       >
         <span>Drag on the chart to zoom into a time range</span>
         <%!-- Legend for multi-series charts - clickable to toggle series --%>
-        <div :if={@graph != "requests"} class="flex items-center gap-1">
+        <div :if={@graph not in ["requests"]} class="flex items-center gap-1">
           <%= case @graph do %>
             <% "status_codes" -> %>
               <.legend_button series="0" color="bg-emerald-500" label="2xx" chart_id={@id} />
@@ -166,11 +177,18 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
               <.legend_button series="0" color="bg-emerald-500" label="Average" chart_id={@id} />
               <.legend_button series="1" color="bg-amber-500" label="P95" chart_id={@id} />
               <.legend_button series="2" color="bg-red-500" label="Max" chart_id={@id} />
+            <% "total_overhead" -> %>
+              <.legend_button series="0" color="bg-emerald-500" label="Average" chart_id={@id} />
+              <.legend_button series="1" color="bg-amber-500" label="P95" chart_id={@id} />
+              <.legend_button series="2" color="bg-red-500" label="Max" chart_id={@id} />
             <% "body_size" -> %>
               <.legend_button series="0" color="bg-cyan-500" label="Avg Request" chart_id={@id} />
               <.legend_button series="1" color="bg-orange-500" label="Avg Response" chart_id={@id} />
               <.legend_button series="2" color="bg-violet-500" label="Max Request" chart_id={@id} />
               <.legend_button series="3" color="bg-pink-500" label="Max Response" chart_id={@id} />
+            <% "requests_per_sec" -> %>
+              <.legend_button series="0" color="bg-blue-500" label="Avg Req/sec" chart_id={@id} />
+              <.legend_button series="1" color="bg-red-500" label="Peak Req/sec" chart_id={@id} />
             <% _ -> %>
           <% end %>
         </div>
