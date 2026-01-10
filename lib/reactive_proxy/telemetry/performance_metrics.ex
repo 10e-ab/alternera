@@ -2,6 +2,9 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   @moduledoc """
   Performance telemetry for debugging bottlenecks.
 
+  Metrics collection is **enabled by default** since the performance impact is
+  minimal (telemetry events are emitted anyway, we just collect and aggregate them).
+
   Provides real-time metrics for:
   - Database connection pools (Repo + TrafficRepo)
   - Inbound connections (client acceptor workers)
@@ -10,11 +13,6 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   - Queue pressure monitoring (rolling window sampling)
 
   ## Usage
-
-      # Enable metrics collection (also starts queue sampling)
-      ReactiveProxy.Telemetry.PerformanceMetrics.enable()
-
-      # Run your load test...
 
       # Print summary report (includes queue pressure analysis)
       ReactiveProxy.Telemetry.PerformanceMetrics.report()
@@ -28,8 +26,11 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       # Get raw queue history for custom analysis
       ReactiveProxy.Telemetry.PerformanceMetrics.get_queue_history(30_000)  # last 30s
 
-      # Disable and clear
+      # Disable collection (rarely needed)
       ReactiveProxy.Telemetry.PerformanceMetrics.disable()
+
+      # Re-enable if previously disabled
+      ReactiveProxy.Telemetry.PerformanceMetrics.enable()
 
   ## Periodic Monitoring
 
@@ -41,8 +42,8 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
 
   ## Queue Pressure Monitoring
 
-  Queue sampling is automatically enabled with `enable/0`. It captures snapshots
-  every 100ms and keeps the last 60 seconds of samples. This allows you to see:
+  Queue sampling is enabled by default. It captures snapshots every 100ms and
+  keeps the last 60 seconds of samples. This allows you to see:
   - Maximum queue depth reached during load
   - Average and P95 queue depths
   - Which pools experienced queuing (DB, inbound, outbound)
@@ -65,6 +66,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     [:reactive_proxy, :pool, :request],
     [:reactive_proxy, :pool, :idle_timeout],
     [:reactive_proxy, :pool, :connection_closed],
+    [:reactive_proxy, :pool, :goaway],
     [:reactive_proxy, :ssl, :client_handshake],
     [:reactive_proxy, :ssl, :cert_lookup],
     # Hot path events
@@ -97,6 +99,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     # HTTP/2 stream contention and retry events
     [:reactive_proxy, :outbound, :http2, :stream_contention],
     [:reactive_proxy, :outbound, :http2, :immediate_retry_success],
+    [:reactive_proxy, :outbound, :http2, :post_queue_retry_success],
     # ExchangeBuffer adaptive bulk insert events
     [:reactive_proxy, :exchange_buffer, :insert],
     [:reactive_proxy, :exchange_buffer, :flush],
@@ -117,6 +120,10 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   @queue_sample_interval_ms 100
   # Window size: keep 60 seconds of samples (600 samples at 100ms interval)
   @queue_window_size 600
+  # Flush metrics to database every 60 seconds
+  @flush_interval_ms 60_000
+  # Broadcast pool stats every 5 seconds
+  @pool_stats_broadcast_interval_ms 5_000
 
   defstruct [
     :enabled,
@@ -126,7 +133,11 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     # Rolling window of queue samples: [{timestamp_ms, queue_snapshot}]
     :queue_history,
     # Timer for periodic queue sampling
-    :queue_sample_timer
+    :queue_sample_timer,
+    # Track tenants that have been active (for broadcasting zeros when idle)
+    :active_tenants
+    # Note: flush_timer is NOT stored in state - we use fire-and-forget scheduling
+    # like other robust schedulers in this codebase (see temp_file_cleanup.ex)
   ]
 
   # ------------------------------------------------------------------
@@ -148,15 +159,88 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     GenServer.call(@name, :disable)
   end
 
-  @doc "Reset metrics without disabling"
+  @doc """
+  Reset metrics without disabling.
+  Flushes current metrics to the database before resetting.
+  """
   def reset do
-    GenServer.call(@name, :reset)
+    GenServer.call(@name, :reset, 30_000)
+  end
+
+  @doc """
+  Flush current metrics to the database without resetting.
+  Creates snapshots for each tenant with metrics data.
+  Returns {:ok, count} where count is the number of snapshots created.
+  """
+  def flush_to_db do
+    ensure_started()
+    GenServer.call(@name, :flush_to_db, 30_000)
   end
 
   @doc "Get current metrics data"
   def get_metrics do
     ensure_started()
     GenServer.call(@name, :get_metrics)
+  end
+
+  @doc """
+  Get metrics for a specific tenant combining DB snapshots and current in-memory data.
+
+  ## Options
+  - `:from` - Start time (DateTime), required
+  - `:to` - End time (DateTime), optional, defaults to now
+  - `:include_current` - Include current in-memory buffer, defaults to true
+
+  Returns a map with aggregated statistics for the time range.
+  """
+  def get_metrics_for_tenant(tenant_id, opts \\ []) do
+    ensure_started()
+    from_time = Keyword.fetch!(opts, :from)
+    to_time = Keyword.get(opts, :to)
+    include_current = Keyword.get(opts, :include_current, true)
+
+    # Get historical snapshots from DB
+    db_snapshots = load_db_snapshots(tenant_id, from_time, to_time)
+
+    # Get current in-memory metrics if requested
+    current_metrics =
+      if include_current do
+        GenServer.call(@name, {:get_tenant_metrics, tenant_id})
+      else
+        nil
+      end
+
+    # Combine and aggregate
+    aggregate_metrics(db_snapshots, current_metrics)
+  end
+
+  @doc """
+  Get metrics for all tenants within a time range.
+  Useful for global monitoring view.
+
+  ## Options
+  - `:from` - Start time (DateTime), required
+  - `:to` - End time (DateTime), optional
+  """
+  def get_global_metrics(opts \\ []) do
+    ensure_started()
+    from_time = Keyword.fetch!(opts, :from)
+    to_time = Keyword.get(opts, :to)
+    include_current = Keyword.get(opts, :include_current, true)
+
+    # Get all tenants with metrics in the time range
+    db_snapshots = load_all_db_snapshots(from_time, to_time)
+
+    # Get current in-memory metrics
+    current_metrics =
+      if include_current do
+        GenServer.call(@name, :get_metrics)
+      else
+        nil
+      end
+
+    # Aggregate globally
+    aggregate_global_metrics(db_snapshots, current_metrics)
   end
 
   @doc "Print a comprehensive performance report"
@@ -180,6 +264,13 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       IO.puts("  " <> String.duplicate("-", 40))
       report_queue_pressure_inline(queue_history.analysis)
     end
+
+    # Calculate and report proxy overhead at the very end
+    # (combine HTTP/1.1 and HTTP/2 request samples)
+    # Extract values from tuples for global reporting
+    outbound_samples = extract_values(metrics.request_http1 ++ metrics.request_http2)
+    total_samples = extract_values(metrics.total_request)
+    report_proxy_overhead(total_samples, outbound_samples)
 
     IO.puts(String.duplicate("=", 70) <> "\n")
     :ok
@@ -242,14 +333,30 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
 
   @impl true
   def init(_opts) do
+    # Attach telemetry handlers immediately - metrics are enabled by default
+    # since the performance impact is minimal (telemetry events are emitted anyway)
+    attach_handlers()
+
+    # Start queue sampling
+    queue_timer = Process.send_after(self(), :sample_queues, @queue_sample_interval_ms)
+
+    # Start periodic DB flush timer (fire-and-forget, not stored in state)
+    schedule_flush()
+
+    # Start pool stats broadcast timer (fire-and-forget)
+    schedule_pool_stats_broadcast()
+
     state = %__MODULE__{
-      enabled: false,
+      enabled: true,
       metrics: reset_metrics(),
       periodic_timer: nil,
-      start_time: nil,
+      start_time: System.monotonic_time(:millisecond),
       queue_history: [],
-      queue_sample_timer: nil
+      queue_sample_timer: queue_timer,
+      active_tenants: MapSet.new()
     }
+
+    Logger.info("PerformanceMetrics started - flush every #{div(@flush_interval_ms, 1000)}s")
 
     {:ok, state}
   end
@@ -285,30 +392,84 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       Process.cancel_timer(state.queue_sample_timer)
     end
 
+    # Note: We don't cancel flush_timer since we use fire-and-forget scheduling.
+    # The periodic flush will continue to fire but will be a no-op with empty metrics.
+
+    # Flush to DB before clearing metrics
+    {count, snapshots, _updated_active_tenants} =
+      do_flush_to_db(state.metrics, state.start_time, state.active_tenants)
+
+    if count > 0 do
+      Logger.info("PerformanceMetrics disabled: flushed #{count} tenant snapshots to DB")
+      broadcast_metrics_snapshot(snapshots)
+    else
+      Logger.info("PerformanceMetrics disabled")
+    end
+
     new_state = %{
       state
       | enabled: false,
         metrics: reset_metrics(),
         periodic_timer: nil,
-        queue_sample_timer: nil
+        queue_sample_timer: nil,
+        active_tenants: MapSet.new()
     }
 
-    Logger.info("PerformanceMetrics disabled")
     {:reply, :ok, new_state}
   end
 
   def handle_call(:reset, _from, state) do
+    # Flush to DB before resetting
+    {count, snapshots, updated_active_tenants} =
+      do_flush_to_db(state.metrics, state.start_time, state.active_tenants)
+
+    Logger.debug("PerformanceMetrics reset: flushed #{count} tenant snapshots to DB")
+
+    # Broadcast to notify views
+    if length(snapshots) > 0 do
+      broadcast_metrics_snapshot(snapshots)
+    end
+
     new_state = %{
       state
       | metrics: reset_metrics(),
-        start_time: System.monotonic_time(:millisecond)
+        start_time: System.monotonic_time(:millisecond),
+        active_tenants: updated_active_tenants
     }
 
     {:reply, :ok, new_state}
   end
 
+  def handle_call(:flush_to_db, _from, state) do
+    # Manual flush: flush and reset metrics (same as periodic flush)
+    # This prevents duplicates if periodic flush runs shortly after manual flush
+    {count, snapshots, updated_active_tenants} =
+      do_flush_to_db(state.metrics, state.start_time, state.active_tenants)
+
+    # Broadcast to notify views (includes zeros for idle tenants)
+    if length(snapshots) > 0 do
+      broadcast_metrics_snapshot(snapshots)
+    end
+
+    # Reset metrics after manual flush (same as periodic flush)
+    new_state = %{
+      state
+      | metrics: reset_metrics(),
+        start_time: System.monotonic_time(:millisecond),
+        active_tenants: updated_active_tenants
+    }
+
+    {:reply, {:ok, count}, new_state}
+  end
+
   def handle_call(:get_metrics, _from, state) do
     {:reply, state.metrics, state}
+  end
+
+  def handle_call({:get_tenant_metrics, tenant_id}, _from, state) do
+    # Build a metrics map with only this tenant's data
+    tenant_metrics = filter_metrics_for_tenant(state.metrics, tenant_id)
+    {:reply, tenant_metrics, state}
   end
 
   def handle_call({:start_periodic, interval_ms}, _from, state) do
@@ -373,6 +534,61 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     else
       {:noreply, state}
     end
+  end
+
+  def handle_info(:flush_to_db_periodic, state) do
+    # Flush metrics to database and reset counters
+    # Use try/rescue to ensure we ALWAYS reschedule, even if flush fails
+    new_state =
+      try do
+        {count, snapshots, updated_active_tenants} =
+          do_flush_to_db(state.metrics, state.start_time, state.active_tenants)
+
+        # Always broadcast if we have active tenants (includes zeros for idle tenants)
+        if length(snapshots) > 0 do
+          Logger.debug(
+            "PerformanceMetrics periodic flush: saved #{count} snapshots, broadcasting #{length(snapshots)} updates"
+          )
+
+          broadcast_metrics_snapshot(snapshots)
+        end
+
+        # Reset metrics and start time for next interval
+        %{
+          state
+          | metrics: reset_metrics(),
+            start_time: System.monotonic_time(:millisecond),
+            active_tenants: updated_active_tenants
+        }
+      rescue
+        error ->
+          Logger.error("PerformanceMetrics periodic flush failed: #{inspect(error)}")
+          # Don't reset metrics on error, keep them for next flush attempt
+          state
+      end
+
+    # ALWAYS schedule next flush, regardless of success or failure
+    # This is the robust pattern used by other schedulers (temp_file_cleanup, passthrough_stats)
+    schedule_flush()
+
+    {:noreply, new_state}
+  end
+
+  def handle_info(:broadcast_pool_stats, state) do
+    # Broadcast pool stats for all active tenants
+    # Use try/rescue to ensure we ALWAYS reschedule, even if broadcast fails
+    try do
+      # Pass state.metrics so we can calculate tenant perf_metrics without GenServer.call
+      broadcast_pool_stats_for_active_tenants(state.metrics)
+    rescue
+      error ->
+        Logger.error("PerformanceMetrics pool stats broadcast failed: #{inspect(error)}")
+    end
+
+    # ALWAYS schedule next broadcast, regardless of success or failure
+    schedule_pool_stats_broadcast()
+
+    {:noreply, state}
   end
 
   def handle_info({:telemetry_event, event_name, measurements, metadata}, state) do
@@ -539,17 +755,18 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       # Counters
       idle_timeout_count: 0,
       connection_closed_count: 0,
+      http2_goaway_count: 0,
       # HTTP/2 streaming response metrics
       streaming_headers_total: [],
       streaming_headers_encode: [],
       streaming_headers_send: [],
       streaming_data_duration: [],
-      streaming_data_bytes: 0,
+      streaming_data_bytes: [],
       streaming_data_chunks: 0,
       streaming_complete_total: [],
       streaming_complete_send: [],
       streaming_complete_record: [],
-      streaming_complete_bytes: 0,
+      streaming_complete_bytes: [],
       # HTTP/2 task scheduling and message queue delay
       h2_task_schedule_delay: [],
       h2_message_queue_delay: [],
@@ -571,6 +788,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       http2_stream_contention_count: 0,
       http2_immediate_retry_success: 0,
       http2_immediate_retry_reasons: %{},
+      http2_post_queue_retry_success: 0,
       # ExchangeBuffer adaptive bulk insert metrics
       exchange_buffer_direct_inserts: 0,
       exchange_buffer_bulk_inserts: 0,
@@ -582,41 +800,65 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       exchange_buffer_mode_changes: [],
       exchange_buffer_errors: %{},
       # Inbound HTTP/2 max_concurrent_streams enforcement
-      inbound_http2_streams_refused: 0
+      inbound_http2_streams_refused: 0,
+      # Per-second request counts for peak RPS calculation
+      # Map of {tenant_id, unix_second} => count
+      rps_buckets: %{}
     }
   end
 
   # HTTP/1.1 pool checkout (only HTTP/1.1 uses NimblePool checkout)
-  defp record_metric(metrics, [:reactive_proxy, :pool, :checkout], %{duration: d}, _meta) do
-    update_in(metrics, [:checkout_http1], &[d | &1])
+  defp record_metric(metrics, [:reactive_proxy, :pool, :checkout], %{duration: d}, meta) do
+    tenant_id = meta[:tenant_id]
+    update_in(metrics, [:checkout_http1], &[{tenant_id, d} | &1])
   end
 
   # Outbound connection - split by protocol
-  defp record_metric(metrics, [:reactive_proxy, :pool, :connect], %{duration: d}, %{
-         protocol: :http2
-       }) do
-    update_in(metrics, [:connect_http2], &[d | &1])
+  defp record_metric(
+         metrics,
+         [:reactive_proxy, :pool, :connect],
+         %{duration: d},
+         %{
+           protocol: :http2
+         } = meta
+       ) do
+    tenant_id = meta[:tenant_id]
+    update_in(metrics, [:connect_http2], &[{tenant_id, d} | &1])
   end
 
-  defp record_metric(metrics, [:reactive_proxy, :pool, :connect], %{duration: d}, %{
-         protocol: "HTTP/2"
-       }) do
-    update_in(metrics, [:connect_http2], &[d | &1])
+  defp record_metric(
+         metrics,
+         [:reactive_proxy, :pool, :connect],
+         %{duration: d},
+         %{
+           protocol: "HTTP/2"
+         } = meta
+       ) do
+    tenant_id = meta[:tenant_id]
+    update_in(metrics, [:connect_http2], &[{tenant_id, d} | &1])
   end
 
-  defp record_metric(metrics, [:reactive_proxy, :pool, :connect], %{duration: d}, _meta) do
-    update_in(metrics, [:connect_http1], &[d | &1])
+  defp record_metric(metrics, [:reactive_proxy, :pool, :connect], %{duration: d}, meta) do
+    tenant_id = meta[:tenant_id]
+    update_in(metrics, [:connect_http1], &[{tenant_id, d} | &1])
   end
 
   # Outbound request - split by protocol
-  defp record_metric(metrics, [:reactive_proxy, :pool, :request], %{duration: d}, %{
-         protocol: :http2
-       }) do
-    update_in(metrics, [:request_http2], &[d | &1])
+  defp record_metric(
+         metrics,
+         [:reactive_proxy, :pool, :request],
+         %{duration: d},
+         %{
+           protocol: :http2
+         } = meta
+       ) do
+    tenant_id = meta[:tenant_id]
+    update_in(metrics, [:request_http2], &[{tenant_id, d} | &1])
   end
 
-  defp record_metric(metrics, [:reactive_proxy, :pool, :request], %{duration: d}, _meta) do
-    update_in(metrics, [:request_http1], &[d | &1])
+  defp record_metric(metrics, [:reactive_proxy, :pool, :request], %{duration: d}, meta) do
+    tenant_id = meta[:tenant_id]
+    update_in(metrics, [:request_http1], &[{tenant_id, d} | &1])
   end
 
   defp record_metric(metrics, [:reactive_proxy, :pool, :idle_timeout], %{count: c}, _meta) do
@@ -627,15 +869,22 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     update_in(metrics, [:connection_closed_count], &(&1 + c))
   end
 
-  defp record_metric(metrics, [:reactive_proxy, :ssl, :client_handshake], %{duration: d}, _meta) do
-    update_in(metrics, [:client_handshake], &[d | &1])
+  defp record_metric(metrics, [:reactive_proxy, :pool, :goaway], %{count: c}, _meta) do
+    update_in(metrics, [:http2_goaway_count], &(&1 + c))
+  end
+
+  defp record_metric(metrics, [:reactive_proxy, :ssl, :client_handshake], %{duration: d}, meta) do
+    tenant_id = meta[:tenant_id]
+    update_in(metrics, [:client_handshake], &[{tenant_id, d} | &1])
   end
 
   defp record_metric(metrics, [:reactive_proxy, :ssl, :cert_lookup], %{duration: d}, meta) do
+    tenant_id = meta[:tenant_id]
+
     if meta[:ets_hit] do
-      update_in(metrics, [:cert_lookup_ets], &[d | &1])
+      update_in(metrics, [:cert_lookup_ets], &[{tenant_id, d} | &1])
     else
-      update_in(metrics, [:cert_lookup_genserver], &[d | &1])
+      update_in(metrics, [:cert_lookup_genserver], &[{tenant_id, d} | &1])
     end
   end
 
@@ -644,14 +893,28 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
          metrics,
          [:reactive_proxy, :hot_path, :broadcast_request],
          measurements,
-         _meta
+         meta
        ) do
+    tenant_id = meta[:tenant_id]
+
     metrics
-    |> update_in([:broadcast_url_parse], &[Map.get(measurements, :url_parse, 0) | &1])
-    |> update_in([:broadcast_header_redact], &[Map.get(measurements, :header_redact, 0) | &1])
-    |> update_in([:broadcast_query_redact], &[Map.get(measurements, :query_redact, 0) | &1])
-    |> update_in([:broadcast_stream_buffer], &[Map.get(measurements, :stream_buffer, 0) | &1])
-    |> update_in([:broadcast_total], &[Map.get(measurements, :total, 0) | &1])
+    |> update_in(
+      [:broadcast_url_parse],
+      &[{tenant_id, Map.get(measurements, :url_parse, 0)} | &1]
+    )
+    |> update_in(
+      [:broadcast_header_redact],
+      &[{tenant_id, Map.get(measurements, :header_redact, 0)} | &1]
+    )
+    |> update_in(
+      [:broadcast_query_redact],
+      &[{tenant_id, Map.get(measurements, :query_redact, 0)} | &1]
+    )
+    |> update_in(
+      [:broadcast_stream_buffer],
+      &[{tenant_id, Map.get(measurements, :stream_buffer, 0)} | &1]
+    )
+    |> update_in([:broadcast_total], &[{tenant_id, Map.get(measurements, :total, 0)} | &1])
   end
 
   # Handle response_processing with multiple measurements
@@ -659,20 +922,42 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
          metrics,
          [:reactive_proxy, :hot_path, :response_processing],
          measurements,
-         _meta
+         meta
        ) do
+    tenant_id = meta[:tenant_id]
+
     metrics
-    |> update_in([:resp_proc_total], &[Map.get(measurements, :total, 0) | &1])
-    |> update_in([:resp_proc_body_capture], &[Map.get(measurements, :body_capture, 0) | &1])
-    |> update_in([:resp_proc_spy_eval], &[Map.get(measurements, :spy_eval, 0) | &1])
-    |> update_in([:resp_proc_record_async], &[Map.get(measurements, :record_async, 0) | &1])
+    |> update_in([:resp_proc_total], &[{tenant_id, Map.get(measurements, :total, 0)} | &1])
+    |> update_in(
+      [:resp_proc_body_capture],
+      &[{tenant_id, Map.get(measurements, :body_capture, 0)} | &1]
+    )
+    |> update_in([:resp_proc_spy_eval], &[{tenant_id, Map.get(measurements, :spy_eval, 0)} | &1])
+    |> update_in(
+      [:resp_proc_record_async],
+      &[{tenant_id, Map.get(measurements, :record_async, 0)} | &1]
+    )
   end
 
-  defp record_metric(metrics, [:reactive_proxy, :hot_path, phase], %{duration: d}, _meta) do
+  # Special handler for total_request to also track per-second counts for peak RPS
+  defp record_metric(metrics, [:reactive_proxy, :hot_path, :total_request], %{duration: d}, meta) do
+    tenant_id = meta[:tenant_id]
+    current_second = System.system_time(:second)
+
+    metrics
+    |> update_in([:total_request], &[{tenant_id, d} | &1])
+    |> update_in([:rps_buckets], fn buckets ->
+      key = {tenant_id, current_second}
+      Map.update(buckets, key, 1, &(&1 + 1))
+    end)
+  end
+
+  defp record_metric(metrics, [:reactive_proxy, :hot_path, phase], %{duration: d}, meta) do
     key = phase
+    tenant_id = meta[:tenant_id]
 
     if Map.has_key?(metrics, key) do
-      update_in(metrics, [key], &[d | &1])
+      update_in(metrics, [key], &[{tenant_id, d} | &1])
     else
       metrics
     end
@@ -682,9 +967,10 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
          metrics,
          [:reactive_proxy, :routing_rules, :apply, :stop],
          %{duration: d},
-         _meta
+         meta
        ) do
-    update_in(metrics, [:routing_rules], &[d | &1])
+    tenant_id = meta[:tenant_id]
+    update_in(metrics, [:routing_rules], &[{tenant_id, d} | &1])
   end
 
   defp record_metric(metrics, [:reactive_proxy, :repo, :query], measurements, _meta) do
@@ -700,12 +986,20 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
          metrics,
          [:reactive_proxy, :hot_path, :streaming_headers_send],
          measurements,
-         _meta
+         meta
        ) do
+    tenant_id = meta[:tenant_id]
+
     metrics
-    |> update_in([:streaming_headers_total], &[Map.get(measurements, :total, 0) | &1])
-    |> update_in([:streaming_headers_encode], &[Map.get(measurements, :encode, 0) | &1])
-    |> update_in([:streaming_headers_send], &[Map.get(measurements, :send, 0) | &1])
+    |> update_in(
+      [:streaming_headers_total],
+      &[{tenant_id, Map.get(measurements, :total, 0)} | &1]
+    )
+    |> update_in(
+      [:streaming_headers_encode],
+      &[{tenant_id, Map.get(measurements, :encode, 0)} | &1]
+    )
+    |> update_in([:streaming_headers_send], &[{tenant_id, Map.get(measurements, :send, 0)} | &1])
   end
 
   # HTTP/2 streaming data send
@@ -713,11 +1007,19 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
          metrics,
          [:reactive_proxy, :hot_path, :streaming_data_send],
          measurements,
-         _meta
+         meta
        ) do
+    tenant_id = meta[:tenant_id]
+
     metrics
-    |> update_in([:streaming_data_duration], &[Map.get(measurements, :duration, 0) | &1])
-    |> update_in([:streaming_data_bytes], &(&1 + Map.get(measurements, :chunk_size, 0)))
+    |> update_in(
+      [:streaming_data_duration],
+      &[{tenant_id, Map.get(measurements, :duration, 0)} | &1]
+    )
+    |> update_in(
+      [:streaming_data_bytes],
+      &[{tenant_id, Map.get(measurements, :chunk_size, 0)} | &1]
+    )
     |> update_in([:streaming_data_chunks], &(&1 + 1))
   end
 
@@ -726,13 +1028,24 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
          metrics,
          [:reactive_proxy, :hot_path, :streaming_complete],
          measurements,
-         _meta
+         meta
        ) do
+    tenant_id = meta[:tenant_id]
+
     metrics
-    |> update_in([:streaming_complete_total], &[Map.get(measurements, :total, 0) | &1])
-    |> update_in([:streaming_complete_send], &[Map.get(measurements, :send, 0) | &1])
-    |> update_in([:streaming_complete_record], &[Map.get(measurements, :record, 0) | &1])
-    |> update_in([:streaming_complete_bytes], &(&1 + Map.get(measurements, :bytes_sent, 0)))
+    |> update_in(
+      [:streaming_complete_total],
+      &[{tenant_id, Map.get(measurements, :total, 0)} | &1]
+    )
+    |> update_in([:streaming_complete_send], &[{tenant_id, Map.get(measurements, :send, 0)} | &1])
+    |> update_in(
+      [:streaming_complete_record],
+      &[{tenant_id, Map.get(measurements, :record, 0)} | &1]
+    )
+    |> update_in(
+      [:streaming_complete_bytes],
+      &[{tenant_id, Map.get(measurements, :bytes_sent, 0)} | &1]
+    )
   end
 
   # HTTP/2 task schedule delay
@@ -740,9 +1053,10 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
          metrics,
          [:reactive_proxy, :hot_path, :h2_task_schedule_delay],
          %{delay: delay},
-         _meta
+         meta
        ) do
-    update_in(metrics, [:h2_task_schedule_delay], &[delay | &1])
+    tenant_id = meta[:tenant_id]
+    update_in(metrics, [:h2_task_schedule_delay], &[{tenant_id, delay} | &1])
   end
 
   # HTTP/2 message queue delay
@@ -750,9 +1064,10 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
          metrics,
          [:reactive_proxy, :hot_path, :h2_message_queue_delay],
          %{delay: delay},
-         _meta
+         meta
        ) do
-    update_in(metrics, [:h2_message_queue_delay], &[delay | &1])
+    tenant_id = meta[:tenant_id]
+    update_in(metrics, [:h2_message_queue_delay], &[{tenant_id, delay} | &1])
   end
 
   # HTTP/2 streaming message queue delays (per message type)
@@ -760,27 +1075,30 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
          metrics,
          [:reactive_proxy, :hot_path, :h2_stream_queue_delay],
          %{delay: delay},
-         %{message_type: :status}
+         %{message_type: :status} = meta
        ) do
-    update_in(metrics, [:h2_stream_queue_status], &[delay | &1])
+    tenant_id = meta[:tenant_id]
+    update_in(metrics, [:h2_stream_queue_status], &[{tenant_id, delay} | &1])
   end
 
   defp record_metric(
          metrics,
          [:reactive_proxy, :hot_path, :h2_stream_queue_delay],
          %{delay: delay},
-         %{message_type: :headers}
+         %{message_type: :headers} = meta
        ) do
-    update_in(metrics, [:h2_stream_queue_headers], &[delay | &1])
+    tenant_id = meta[:tenant_id]
+    update_in(metrics, [:h2_stream_queue_headers], &[{tenant_id, delay} | &1])
   end
 
   defp record_metric(
          metrics,
          [:reactive_proxy, :hot_path, :h2_stream_queue_delay],
          %{delay: delay},
-         %{message_type: :data}
+         %{message_type: :data} = meta
        ) do
-    update_in(metrics, [:h2_stream_queue_data], &[delay | &1])
+    tenant_id = meta[:tenant_id]
+    update_in(metrics, [:h2_stream_queue_data], &[{tenant_id, delay} | &1])
   end
 
   # HTTP/2 connection management events
@@ -821,6 +1139,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
          _measurements,
          _meta
        ) do
+    # Counter - remains global
     update_in(metrics, [:http2_queue_wait_count], &(&1 + 1))
   end
 
@@ -828,22 +1147,26 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
          metrics,
          [:reactive_proxy, :outbound, :http2, :queue_wait_success],
          %{wait_time_ms: wait_time},
-         _meta
+         meta
        ) do
+    tenant_id = meta[:tenant_id]
+
     metrics
     |> update_in([:http2_queue_wait_success], &(&1 + 1))
-    |> update_in([:http2_queue_wait_times], &[wait_time | &1])
+    |> update_in([:http2_queue_wait_times], &[{tenant_id, wait_time} | &1])
   end
 
   defp record_metric(
          metrics,
          [:reactive_proxy, :outbound, :http2, :queue_wait_timeout],
          %{wait_time_ms: wait_time},
-         _meta
+         meta
        ) do
+    tenant_id = meta[:tenant_id]
+
     metrics
     |> update_in([:http2_queue_wait_timeout], &(&1 + 1))
-    |> update_in([:http2_queue_wait_times], &[wait_time | &1])
+    |> update_in([:http2_queue_wait_times], &[{tenant_id, wait_time} | &1])
   end
 
   # HTTP/2 stream contention (race condition when getting stream slot)
@@ -870,27 +1193,42 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     end)
   end
 
+  # HTTP/2 post-queue retry success (retry succeeded after waiting in queue)
+  defp record_metric(
+         metrics,
+         [:reactive_proxy, :outbound, :http2, :post_queue_retry_success],
+         _measurements,
+         _meta
+       ) do
+    update_in(metrics, [:http2_post_queue_retry_success], &(&1 + 1))
+  end
+
   # ExchangeBuffer insert events (direct or bulk)
+  # Note: ExchangeBuffer is global infrastructure, tenant_id may not be available
   defp record_metric(
          metrics,
          [:reactive_proxy, :exchange_buffer, :insert],
          %{count: count, duration_us: duration},
-         %{mode: :direct}
+         %{mode: :direct} = meta
        ) do
+    tenant_id = meta[:tenant_id]
+
     metrics
     |> update_in([:exchange_buffer_direct_inserts], &(&1 + count))
-    |> update_in([:exchange_buffer_direct_duration], &[duration | &1])
+    |> update_in([:exchange_buffer_direct_duration], &[{tenant_id, duration} | &1])
   end
 
   defp record_metric(
          metrics,
          [:reactive_proxy, :exchange_buffer, :insert],
          %{count: count, duration_us: duration},
-         %{mode: :bulk}
+         %{mode: :bulk} = meta
        ) do
+    tenant_id = meta[:tenant_id]
+
     metrics
     |> update_in([:exchange_buffer_bulk_inserts], &(&1 + count))
-    |> update_in([:exchange_buffer_bulk_duration], &[duration | &1])
+    |> update_in([:exchange_buffer_bulk_duration], &[{tenant_id, duration} | &1])
   end
 
   # ExchangeBuffer flush events
@@ -900,10 +1238,11 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
          %{count: count, avg_buffer_latency_ms: avg_latency},
          _meta
        ) do
+    # Flush is global (aggregates multiple tenants), no tenant_id
     metrics
     |> update_in([:exchange_buffer_flush_count], &(&1 + 1))
-    |> update_in([:exchange_buffer_flush_sizes], &[count | &1])
-    |> update_in([:exchange_buffer_flush_latencies], &[avg_latency | &1])
+    |> update_in([:exchange_buffer_flush_sizes], &[{nil, count} | &1])
+    |> update_in([:exchange_buffer_flush_latencies], &[{nil, avg_latency} | &1])
   end
 
   # ExchangeBuffer mode change events
@@ -998,6 +1337,17 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     _ -> :ok
   end
 
+  # Schedule next periodic flush (fire-and-forget, not stored in state)
+  # This pattern ensures the timer ALWAYS gets scheduled, even if flush fails
+  defp schedule_flush do
+    Process.send_after(self(), :flush_to_db_periodic, @flush_interval_ms)
+  end
+
+  # Schedule next pool stats broadcast (fire-and-forget, not stored in state)
+  defp schedule_pool_stats_broadcast do
+    Process.send_after(self(), :broadcast_pool_stats, @pool_stats_broadcast_interval_ms)
+  end
+
   # ------------------------------------------------------------------
   # Reporting
   # ------------------------------------------------------------------
@@ -1048,42 +1398,40 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   end
 
   defp report_configuration do
-    outbound = MintPoolHttpClient.get_outbound_config()
+    # Precedence: :proxy/:inbound (env var overrides) -> :proxy_defaults (config.exs)
+    proxy_config = Application.get_env(:reactive_proxy, :proxy, [])
+    proxy_defaults = Application.get_env(:reactive_proxy, :proxy_defaults, [])
 
     inbound_workers =
-      Application.get_env(:reactive_proxy, :proxy, []) |> Keyword.get(:accept_worker_count, 10)
+      Keyword.get(
+        proxy_config,
+        :accept_workers,
+        Keyword.get(proxy_defaults, :accept_workers, 10)
+      )
 
     inbound_config = Application.get_env(:reactive_proxy, :inbound, [])
-    inbound_h2_max_streams = Keyword.get(inbound_config, :http2_max_concurrent_streams, 128)
+
+    inbound_h2_max_streams =
+      Keyword.get(
+        inbound_config,
+        :http2_max_concurrent_streams,
+        Keyword.get(proxy_defaults, :inbound_http2_max_concurrent_streams, 128)
+      )
 
     IO.puts("\n  CONFIGURATION")
     IO.puts("  " <> String.duplicate("-", 40))
     IO.puts("  Inbound:")
     IO.puts("    accept_worker_count: #{inbound_workers}")
     IO.puts("    http2_max_concurrent_streams: #{inbound_h2_max_streams}")
-    IO.puts("  Outbound HTTP/1.1:")
-    IO.puts("    pool_size: #{outbound.http1_pool_size}")
-    IO.puts("    idle_timeout: #{outbound.http1_idle_timeout_ms}ms")
-    IO.puts("    pool_timeout: #{outbound.http1_pool_timeout_ms}ms")
-    IO.puts("  Outbound HTTP/2:")
 
-    IO.puts(
-      "    max_concurrent_streams_fallback: #{outbound.http2_max_concurrent_streams_fallback}"
-    )
-
-    IO.puts("    max_connections_per_host: #{outbound.http2_max_connections_per_host}")
-    IO.puts("    busy_threshold: #{outbound.http2_busy_threshold}")
-    IO.puts("  Shared:")
-    IO.puts("    response_timeout: #{outbound.response_timeout_ms}ms")
-
-    # Show tenant protocol preferences
-    report_tenant_protocol_settings()
+    # Show per-tenant pool settings for active tenants
+    report_tenant_pool_settings()
   rescue
     _ ->
       IO.puts("\n  CONFIGURATION: Unable to retrieve")
   end
 
-  defp report_tenant_protocol_settings do
+  defp report_tenant_pool_settings do
     # Get tenants with active traffic (outbound pools)
     active_tenant_ids = get_active_tenant_ids()
 
@@ -1092,16 +1440,59 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       get_all_cached_tenant_settings()
       |> Enum.filter(fn {tenant_id, _} -> tenant_id in active_tenant_ids end)
 
-    if tenant_settings != [] do
-      IO.puts("  Tenant Settings (#{length(tenant_settings)} active):")
+    global_defaults = MintPoolHttpClient.get_outbound_config()
 
+    if tenant_settings != [] do
       Enum.each(tenant_settings, fn {tenant_id, settings} ->
+        # Get tenant name if available
+        tenant_name = get_tenant_name(tenant_id)
+
+        IO.puts("  Tenant: #{tenant_name} (#{String.slice(tenant_id, 0, 8)}...)")
+
+        # Get effective pool config (with fallbacks to defaults)
+        pool_config = ReactiveProxy.Settings.get_pool_config(tenant_id)
+
+        IO.puts("    Outbound HTTP/1.1:")
+
+        pool_size = pool_config.http1_pool_size
+        pool_size_indicator = if settings[:http1_pool_size], do: "", else: " (default)"
+        IO.puts("      pool_size: #{pool_size}#{pool_size_indicator}")
+
+        idle_timeout = pool_config.http1_idle_timeout_ms
+        idle_indicator = if settings[:http1_idle_timeout_ms], do: "", else: " (default)"
+        IO.puts("      idle_timeout: #{idle_timeout}ms#{idle_indicator}")
+
+        pool_timeout = pool_config.http1_pool_timeout_ms
+        pool_timeout_indicator = if settings[:http1_pool_timeout_ms], do: "", else: " (default)"
+        IO.puts("      pool_timeout: #{pool_timeout}ms#{pool_timeout_indicator}")
+
+        IO.puts("    Outbound HTTP/2:")
+
+        IO.puts(
+          "      max_concurrent_streams_fallback: #{global_defaults.http2_max_concurrent_streams_fallback}"
+        )
+
+        max_conns = pool_config.http2_max_connections_per_host
+
+        max_conns_indicator =
+          if settings[:http2_max_connections_per_host], do: "", else: " (default)"
+
+        IO.puts("      max_connections_per_host: #{max_conns}#{max_conns_indicator}")
+
+        busy_threshold = pool_config.http2_busy_threshold
+        busy_indicator = if settings[:http2_busy_threshold], do: "", else: " (default)"
+        IO.puts("      busy_threshold: #{busy_threshold}#{busy_indicator}")
+
+        IO.puts("    Shared:")
+
+        response_timeout = pool_config.response_timeout_ms
+        response_indicator = if settings[:response_timeout_ms], do: "", else: " (default)"
+        IO.puts("      response_timeout: #{response_timeout}ms#{response_indicator}")
+
+        # Also show protocol and rate limit settings
         protocol_pref = Map.get(settings, :outbound_protocol_preference, :auto)
         inbound_pref = Map.get(settings, :inbound_protocol_preference, :http1_only)
         rate_limit_enabled = Map.get(settings, :rate_limit_enabled, false)
-
-        # Truncate tenant_id for display (first 8 chars of UUID)
-        short_id = String.slice(tenant_id, 0, 8)
 
         rate_limit_str =
           if rate_limit_enabled do
@@ -1112,14 +1503,39 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
           end
 
         IO.puts(
-          "    #{short_id}...: outbound=#{protocol_pref}, inbound=#{inbound_pref}, #{rate_limit_str}"
+          "    Protocol: outbound=#{protocol_pref}, inbound=#{inbound_pref}, #{rate_limit_str}"
         )
       end)
     else
-      IO.puts("  Tenant Settings: No active tenants")
+      # No active tenants - show global defaults
+      IO.puts("  No active tenants - showing global defaults:")
+      IO.puts("  Outbound HTTP/1.1:")
+      IO.puts("    pool_size: #{global_defaults.http1_pool_size}")
+      IO.puts("    idle_timeout: #{global_defaults.http1_idle_timeout_ms}ms")
+      IO.puts("    pool_timeout: #{global_defaults.http1_pool_timeout_ms}ms")
+      IO.puts("  Outbound HTTP/2:")
+
+      IO.puts(
+        "    max_concurrent_streams_fallback: #{global_defaults.http2_max_concurrent_streams_fallback}"
+      )
+
+      IO.puts("    max_connections_per_host: #{global_defaults.http2_max_connections_per_host}")
+      IO.puts("    busy_threshold: #{global_defaults.http2_busy_threshold}")
+      IO.puts("  Shared:")
+      IO.puts("    response_timeout: #{global_defaults.response_timeout_ms}ms")
     end
   rescue
-    _ -> :ok
+    _ ->
+      IO.puts("  Tenant Pool Settings: Unable to retrieve")
+  end
+
+  defp get_tenant_name(tenant_id) do
+    case Ash.get(ReactiveProxy.Accounts.Tenant, tenant_id, actor: ReactiveProxy.SystemActor.new()) do
+      {:ok, tenant} -> tenant.name
+      _ -> "Unknown"
+    end
+  rescue
+    _ -> "Unknown"
   end
 
   defp format_rate_limits(settings) do
@@ -1231,9 +1647,11 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     end
 
     # Report outbound connection lifecycle counters
-    if metrics.idle_timeout_count > 0 or metrics.connection_closed_count > 0 do
+    if metrics.idle_timeout_count > 0 or metrics.connection_closed_count > 0 or
+         Map.get(metrics, :http2_goaway_count, 0) > 0 do
       IO.puts("  Outbound: Idle Timeouts: #{metrics.idle_timeout_count}")
       IO.puts("  Outbound: Closed (remote/error): #{metrics.connection_closed_count}")
+      IO.puts("  Outbound: HTTP/2 GOAWAY: #{Map.get(metrics, :http2_goaway_count, 0)}")
     end
 
     # Report inbound HTTP/2 max_concurrent_streams enforcement
@@ -1286,8 +1704,14 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
         IO.puts("    Successful (got capacity): #{metrics.http2_queue_wait_success}")
         IO.puts("    Timeouts (fell back): #{metrics.http2_queue_wait_timeout}")
 
-        if length(metrics.http2_queue_wait_times) > 0 do
-          sorted = Enum.sort(metrics.http2_queue_wait_times)
+        if metrics.http2_post_queue_retry_success > 0 do
+          IO.puts("    Post-queue retry success: #{metrics.http2_post_queue_retry_success}")
+        end
+
+        wait_times = extract_values(metrics.http2_queue_wait_times)
+
+        if length(wait_times) > 0 do
+          sorted = Enum.sort(wait_times)
           count = length(sorted)
           avg = Enum.sum(sorted) / count
           max = List.last(sorted)
@@ -1361,7 +1785,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
         IO.puts("  Data Send:")
         report_timing_metric("    Per-chunk duration", metrics.streaming_data_duration)
         IO.puts("    Total chunks: #{metrics.streaming_data_chunks}")
-        IO.puts("    Total bytes: #{format_bytes(metrics.streaming_data_bytes)}")
+        IO.puts("    Total bytes: #{format_bytes(sum_values(metrics.streaming_data_bytes))}")
       end
 
       if length(metrics.streaming_complete_total) > 0 do
@@ -1369,16 +1793,15 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
         report_timing_metric("    Total", metrics.streaming_complete_total)
         report_timing_metric("    Final frame send", metrics.streaming_complete_send)
         report_timing_metric("    Record async call", metrics.streaming_complete_record)
-        IO.puts("    Total bytes sent: #{format_bytes(metrics.streaming_complete_bytes)}")
+
+        IO.puts(
+          "    Total bytes sent: #{format_bytes(sum_values(metrics.streaming_complete_bytes))}"
+        )
       end
     end
 
     # Report ExchangeBuffer adaptive bulk insert metrics
     report_exchange_buffer_metrics(metrics)
-
-    # Calculate and report proxy overhead (combine HTTP/1.1 and HTTP/2 request samples)
-    outbound_samples = metrics.request_http1 ++ metrics.request_http2
-    report_proxy_overhead(metrics.total_request, outbound_samples)
   end
 
   defp report_exchange_buffer_metrics(metrics) do
@@ -1434,21 +1857,19 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
         IO.puts("\n  Flush Statistics:")
         IO.puts("    Flush count: #{metrics.exchange_buffer_flush_count}")
 
-        if length(metrics.exchange_buffer_flush_sizes) > 0 do
-          avg_size =
-            Enum.sum(metrics.exchange_buffer_flush_sizes) /
-              length(metrics.exchange_buffer_flush_sizes)
+        sizes = extract_values(metrics.exchange_buffer_flush_sizes)
 
-          max_size = Enum.max(metrics.exchange_buffer_flush_sizes)
+        if length(sizes) > 0 do
+          avg_size = Enum.sum(sizes) / length(sizes)
+          max_size = Enum.max(sizes)
           IO.puts("    Batch sizes: avg=#{Float.round(avg_size, 1)}, max=#{max_size}")
         end
 
-        if length(metrics.exchange_buffer_flush_latencies) > 0 do
-          avg_latency =
-            Enum.sum(metrics.exchange_buffer_flush_latencies) /
-              length(metrics.exchange_buffer_flush_latencies)
+        latencies = extract_values(metrics.exchange_buffer_flush_latencies)
 
-          max_latency = Enum.max(metrics.exchange_buffer_flush_latencies)
+        if length(latencies) > 0 do
+          avg_latency = Enum.sum(latencies) / length(latencies)
+          max_latency = Enum.max(latencies)
 
           IO.puts(
             "    Buffer latency: avg=#{Float.round(avg_latency, 1)}ms, max=#{Float.round(max_latency, 1)}ms"
@@ -1504,22 +1925,29 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     IO.puts("\n  PROXY OVERHEAD: Insufficient data (need both total and outbound samples)")
   end
 
-  defp report_timing_metric(name, [_ | _] = samples) do
-    sorted = Enum.sort(samples)
-    count = length(sorted)
-    avg = Enum.sum(sorted) / count
-    min = List.first(sorted)
-    max = List.last(sorted)
-    p50 = Enum.at(sorted, div(count, 2)) || 0
-    p95 = Enum.at(sorted, round(count * 0.95) - 1) || max
-    p99 = Enum.at(sorted, round(count * 0.99) - 1) || max
+  defp report_timing_metric(name, [_ | _] = raw_samples) do
+    # Extract values from {tenant_id, value} tuples
+    values = extract_values(raw_samples)
 
-    IO.puts("  #{name}:")
-    IO.puts("    count=#{count}, min=#{format_us(min)}, avg=#{format_us(avg)}")
+    if values == [] do
+      IO.puts("  #{name}: No samples")
+    else
+      sorted = Enum.sort(values)
+      count = length(sorted)
+      avg = Enum.sum(sorted) / count
+      min = List.first(sorted)
+      max = List.last(sorted)
+      p50 = Enum.at(sorted, div(count, 2)) || 0
+      p95 = Enum.at(sorted, round(count * 0.95) - 1) || max
+      p99 = Enum.at(sorted, round(count * 0.99) - 1) || max
 
-    IO.puts(
-      "    p50=#{format_us(p50)}, p95=#{format_us(p95)}, p99=#{format_us(p99)}, max=#{format_us(max)}"
-    )
+      IO.puts("  #{name}:")
+      IO.puts("    count=#{count}, min=#{format_us(min)}, avg=#{format_us(avg)}")
+
+      IO.puts(
+        "    p50=#{format_us(p50)}, p95=#{format_us(p95)}, p99=#{format_us(p99)}, max=#{format_us(max)}"
+      )
+    end
   end
 
   defp report_timing_metric(name, _samples) do
@@ -1910,8 +2338,984 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   end
 
   # ------------------------------------------------------------------
+  # Database Query Functions
+  # ------------------------------------------------------------------
+
+  alias ReactiveProxy.Telemetry.PerformanceMetricSnapshot
+
+  defp load_db_snapshots(tenant_id, from_time, to_time) do
+    opts = [actor: ReactiveProxy.SystemActor.new()]
+
+    case PerformanceMetricSnapshot.for_tenant_in_range(
+           %{tenant_id: tenant_id, from_time: from_time, to_time: to_time},
+           opts
+         ) do
+      {:ok, snapshots} ->
+        snapshots
+
+      {:error, error} ->
+        Logger.error("Failed to load performance metric snapshots: #{inspect(error)}")
+        []
+    end
+  end
+
+  defp load_all_db_snapshots(from_time, to_time) do
+    import Ash.Query
+
+    query =
+      PerformanceMetricSnapshot
+      |> filter(snapshot_at >= ^from_time)
+
+    query =
+      if to_time do
+        filter(query, snapshot_at <= ^to_time)
+      else
+        query
+      end
+
+    query = sort(query, snapshot_at: :asc)
+
+    case Ash.read(query, actor: ReactiveProxy.SystemActor.new()) do
+      {:ok, snapshots} ->
+        snapshots
+
+      {:error, error} ->
+        Logger.error("Failed to load global performance metric snapshots: #{inspect(error)}")
+        []
+    end
+  end
+
+  defp filter_metrics_for_tenant(metrics, tenant_id) do
+    # Filter list fields to only include samples for this tenant
+    %{
+      total_request: filter_samples(metrics.total_request, tenant_id),
+      request_http1: filter_samples(metrics.request_http1, tenant_id),
+      request_http2: filter_samples(metrics.request_http2, tenant_id),
+      checkout_http1: filter_samples(metrics.checkout_http1, tenant_id),
+      connect_http1: filter_samples(metrics.connect_http1, tenant_id),
+      connect_http2: filter_samples(metrics.connect_http2, tenant_id),
+      client_handshake: filter_samples(metrics.client_handshake, tenant_id),
+      authentication: filter_samples(metrics.authentication, tenant_id),
+      routing_rules: filter_samples(metrics.routing_rules, tenant_id),
+      request_prep: filter_samples(metrics.request_prep, tenant_id),
+      connect_setup: filter_samples(metrics.connect_setup, tenant_id),
+      broadcast_total: filter_samples(metrics.broadcast_total, tenant_id),
+      resp_proc_total: filter_samples(metrics.resp_proc_total, tenant_id),
+      response_send: filter_samples(metrics.response_send, tenant_id),
+      test_matching: filter_samples(metrics.test_matching, tenant_id),
+      # Keep global counters as-is
+      idle_timeout_count: metrics.idle_timeout_count,
+      connection_closed_count: metrics.connection_closed_count,
+      http2_connections_created: metrics.http2_connections_created,
+      http2_connections_exhausted: metrics.http2_connections_exhausted,
+      http2_stream_contention_count: metrics.http2_stream_contention_count,
+      http2_queue_wait_count: metrics.http2_queue_wait_count,
+      http2_queue_wait_timeout: metrics.http2_queue_wait_timeout,
+      http2_fallback_reasons: metrics.http2_fallback_reasons,
+      inbound_http2_streams_refused: metrics.inbound_http2_streams_refused,
+      http2_goaway_count: Map.get(metrics, :http2_goaway_count, 0),
+      # DB queue times are global
+      db_main_queue_time: metrics.db_main_queue_time,
+      db_traffic_queue_time: metrics.db_traffic_queue_time
+    }
+  end
+
+  defp filter_samples(samples, tenant_id) when is_list(samples) do
+    Enum.filter(samples, fn
+      {tid, _value} -> tid == tenant_id
+      _value -> false
+    end)
+  end
+
+  defp aggregate_metrics(db_snapshots, nil) do
+    aggregate_db_snapshots(db_snapshots)
+  end
+
+  defp aggregate_metrics(db_snapshots, current_metrics) do
+    db_aggregated = aggregate_db_snapshots(db_snapshots)
+    current_aggregated = aggregate_current_metrics(current_metrics)
+
+    # Merge the two
+    merge_aggregated_metrics(db_aggregated, current_aggregated)
+  end
+
+  defp aggregate_global_metrics(db_snapshots, nil) do
+    aggregate_db_snapshots(db_snapshots)
+  end
+
+  defp aggregate_global_metrics(db_snapshots, current_metrics) do
+    db_aggregated = aggregate_db_snapshots(db_snapshots)
+    current_aggregated = aggregate_current_metrics_global(current_metrics)
+
+    merge_aggregated_metrics(db_aggregated, current_aggregated)
+  end
+
+  defp aggregate_db_snapshots([]) do
+    empty_aggregated_metrics()
+  end
+
+  defp aggregate_db_snapshots(snapshots) do
+    # Aggregate all snapshots
+    %{
+      total_requests: Enum.sum(Enum.map(snapshots, & &1.total_requests)),
+      http1_requests: Enum.sum(Enum.map(snapshots, & &1.http1_requests)),
+      http2_requests: Enum.sum(Enum.map(snapshots, & &1.http2_requests)),
+      # Weighted average for latency
+      latency_avg: weighted_avg(snapshots, :latency_avg, :latency_samples),
+      latency_p95: max_value(snapshots, :latency_p95),
+      latency_max: max_value(snapshots, :latency_max),
+      latency_samples: Enum.sum(Enum.map(snapshots, & &1.latency_samples)),
+      # Checkout latency
+      checkout_latency_avg:
+        weighted_avg(snapshots, :checkout_latency_avg, :checkout_latency_samples),
+      checkout_latency_p95: max_value(snapshots, :checkout_latency_p95),
+      checkout_latency_max: max_value(snapshots, :checkout_latency_max),
+      checkout_latency_samples: Enum.sum(Enum.map(snapshots, & &1.checkout_latency_samples)),
+      # SSL handshake
+      ssl_handshake_avg: weighted_avg(snapshots, :ssl_handshake_avg, :ssl_handshake_samples),
+      ssl_handshake_p95: max_value(snapshots, :ssl_handshake_p95),
+      ssl_handshake_max: max_value(snapshots, :ssl_handshake_max),
+      ssl_handshake_samples: Enum.sum(Enum.map(snapshots, & &1.ssl_handshake_samples)),
+      # Counters
+      idle_timeouts: Enum.sum(Enum.map(snapshots, & &1.idle_timeouts)),
+      connections_closed: Enum.sum(Enum.map(snapshots, & &1.connections_closed)),
+      http2_connections_created: Enum.sum(Enum.map(snapshots, & &1.http2_connections_created)),
+      http2_connections_exhausted:
+        Enum.sum(Enum.map(snapshots, & &1.http2_connections_exhausted)),
+      http2_stream_contention: Enum.sum(Enum.map(snapshots, & &1.http2_stream_contention)),
+      http2_queue_waits: Enum.sum(Enum.map(snapshots, & &1.http2_queue_waits)),
+      http2_queue_timeouts: Enum.sum(Enum.map(snapshots, & &1.http2_queue_timeouts)),
+      http2_fallbacks: Enum.sum(Enum.map(snapshots, & &1.http2_fallbacks)),
+      http2_streams_refused: Enum.sum(Enum.map(snapshots, & &1.http2_streams_refused)),
+      http2_goaway: Enum.sum(Enum.map(snapshots, & &1.http2_goaway)),
+      # DB queue time
+      db_queue_time_avg: weighted_avg(snapshots, :db_queue_time_avg, :db_queue_time_samples),
+      db_queue_time_p95: max_value(snapshots, :db_queue_time_p95),
+      db_queue_time_max: max_value(snapshots, :db_queue_time_max),
+      db_queue_time_samples: Enum.sum(Enum.map(snapshots, & &1.db_queue_time_samples)),
+      # Overhead metrics
+      overhead_auth_avg: simple_avg(snapshots, :overhead_auth_avg),
+      overhead_auth_p95: max_value(snapshots, :overhead_auth_p95),
+      overhead_routing_avg: simple_avg(snapshots, :overhead_routing_avg),
+      overhead_routing_p95: max_value(snapshots, :overhead_routing_p95),
+      overhead_request_prep_avg: simple_avg(snapshots, :overhead_request_prep_avg),
+      overhead_request_prep_p95: max_value(snapshots, :overhead_request_prep_p95),
+      overhead_connect_setup_avg: simple_avg(snapshots, :overhead_connect_setup_avg),
+      overhead_connect_setup_p95: max_value(snapshots, :overhead_connect_setup_p95),
+      overhead_broadcast_avg: simple_avg(snapshots, :overhead_broadcast_avg),
+      overhead_broadcast_p95: max_value(snapshots, :overhead_broadcast_p95),
+      overhead_resp_proc_avg: simple_avg(snapshots, :overhead_resp_proc_avg),
+      overhead_resp_proc_p95: max_value(snapshots, :overhead_resp_proc_p95),
+      overhead_response_send_avg: simple_avg(snapshots, :overhead_response_send_avg),
+      overhead_response_send_p95: max_value(snapshots, :overhead_response_send_p95),
+      overhead_test_matching_avg: simple_avg(snapshots, :overhead_test_matching_avg),
+      overhead_test_matching_p95: max_value(snapshots, :overhead_test_matching_p95),
+      total_overhead_avg: simple_avg(snapshots, :total_overhead_avg),
+      total_overhead_p95: max_value(snapshots, :total_overhead_p95),
+      total_overhead_max: max_value(snapshots, :total_overhead_max),
+      # Time range info
+      from_time: List.first(snapshots).snapshot_at,
+      to_time: List.last(snapshots).snapshot_at,
+      snapshot_count: length(snapshots)
+    }
+  end
+
+  defp aggregate_current_metrics(metrics) do
+    # Extract values from tenant-filtered metrics
+    total_request = extract_values(metrics.total_request)
+    request_http1 = extract_values(metrics.request_http1)
+    request_http2 = extract_values(metrics.request_http2)
+    checkout_http1 = extract_values(metrics.checkout_http1)
+    client_handshake = extract_values(metrics.client_handshake)
+
+    latency_stats = calculate_stats(total_request)
+    checkout_stats = calculate_stats(checkout_http1)
+    ssl_stats = calculate_stats(client_handshake)
+
+    # Overhead
+    auth_stats = calculate_stats(extract_values(metrics.authentication))
+    routing_stats = calculate_stats(extract_values(metrics.routing_rules))
+    request_prep_stats = calculate_stats(extract_values(metrics.request_prep))
+    connect_setup_stats = calculate_stats(extract_values(metrics.connect_setup))
+    broadcast_stats = calculate_stats(extract_values(metrics.broadcast_total))
+    resp_proc_stats = calculate_stats(extract_values(metrics.resp_proc_total))
+    response_send_stats = calculate_stats(extract_values(metrics.response_send))
+    test_matching_stats = calculate_stats(extract_values(metrics.test_matching))
+
+    outbound_samples = request_http1 ++ request_http2
+    total_overhead_stats = calculate_overhead_stats(total_request, outbound_samples)
+
+    db_queue = metrics.db_main_queue_time ++ metrics.db_traffic_queue_time
+    db_queue_stats = calculate_stats(db_queue)
+
+    %{
+      total_requests: length(total_request),
+      http1_requests: length(request_http1),
+      http2_requests: length(request_http2),
+      latency_avg: latency_stats.avg,
+      latency_p95: latency_stats.p95,
+      latency_max: latency_stats.max,
+      latency_samples: latency_stats.count,
+      checkout_latency_avg: checkout_stats.avg,
+      checkout_latency_p95: checkout_stats.p95,
+      checkout_latency_max: checkout_stats.max,
+      checkout_latency_samples: checkout_stats.count,
+      ssl_handshake_avg: ssl_stats.avg,
+      ssl_handshake_p95: ssl_stats.p95,
+      ssl_handshake_max: ssl_stats.max,
+      ssl_handshake_samples: ssl_stats.count,
+      idle_timeouts: metrics.idle_timeout_count,
+      connections_closed: metrics.connection_closed_count,
+      http2_connections_created: metrics.http2_connections_created,
+      http2_connections_exhausted: metrics.http2_connections_exhausted,
+      http2_stream_contention: metrics.http2_stream_contention_count,
+      http2_queue_waits: metrics.http2_queue_wait_count,
+      http2_queue_timeouts: metrics.http2_queue_wait_timeout,
+      http2_fallbacks: Enum.sum(Map.values(metrics.http2_fallback_reasons || %{})),
+      http2_streams_refused: metrics.inbound_http2_streams_refused,
+      http2_goaway: Map.get(metrics, :http2_goaway_count, 0),
+      db_queue_time_avg: db_queue_stats.avg,
+      db_queue_time_p95: db_queue_stats.p95,
+      db_queue_time_max: db_queue_stats.max,
+      db_queue_time_samples: db_queue_stats.count,
+      overhead_auth_avg: auth_stats.avg,
+      overhead_auth_p95: auth_stats.p95,
+      overhead_routing_avg: routing_stats.avg,
+      overhead_routing_p95: routing_stats.p95,
+      overhead_request_prep_avg: request_prep_stats.avg,
+      overhead_request_prep_p95: request_prep_stats.p95,
+      overhead_connect_setup_avg: connect_setup_stats.avg,
+      overhead_connect_setup_p95: connect_setup_stats.p95,
+      overhead_broadcast_avg: broadcast_stats.avg,
+      overhead_broadcast_p95: broadcast_stats.p95,
+      overhead_resp_proc_avg: resp_proc_stats.avg,
+      overhead_resp_proc_p95: resp_proc_stats.p95,
+      overhead_response_send_avg: response_send_stats.avg,
+      overhead_response_send_p95: response_send_stats.p95,
+      overhead_test_matching_avg: test_matching_stats.avg,
+      overhead_test_matching_p95: test_matching_stats.p95,
+      total_overhead_avg: total_overhead_stats.avg,
+      total_overhead_p95: total_overhead_stats.p95,
+      total_overhead_max: total_overhead_stats.max,
+      from_time: nil,
+      to_time: nil,
+      snapshot_count: 0
+    }
+  end
+
+  defp aggregate_current_metrics_global(metrics) do
+    # Use all samples (global view)
+    aggregate_current_metrics(%{
+      total_request: metrics.total_request,
+      request_http1: metrics.request_http1,
+      request_http2: metrics.request_http2,
+      checkout_http1: metrics.checkout_http1,
+      client_handshake: metrics.client_handshake,
+      authentication: metrics.authentication,
+      routing_rules: metrics.routing_rules,
+      request_prep: metrics.request_prep,
+      connect_setup: metrics.connect_setup,
+      broadcast_total: metrics.broadcast_total,
+      resp_proc_total: metrics.resp_proc_total,
+      response_send: metrics.response_send,
+      test_matching: metrics.test_matching,
+      idle_timeout_count: metrics.idle_timeout_count,
+      connection_closed_count: metrics.connection_closed_count,
+      http2_connections_created: metrics.http2_connections_created,
+      http2_connections_exhausted: metrics.http2_connections_exhausted,
+      http2_stream_contention_count: metrics.http2_stream_contention_count,
+      http2_queue_wait_count: metrics.http2_queue_wait_count,
+      http2_queue_wait_timeout: metrics.http2_queue_wait_timeout,
+      http2_fallback_reasons: metrics.http2_fallback_reasons,
+      inbound_http2_streams_refused: metrics.inbound_http2_streams_refused,
+      db_main_queue_time: metrics.db_main_queue_time,
+      db_traffic_queue_time: metrics.db_traffic_queue_time
+    })
+  end
+
+  defp merge_aggregated_metrics(db_metrics, current_metrics) do
+    total_samples = db_metrics.latency_samples + current_metrics.latency_samples
+
+    if total_samples == 0 do
+      empty_aggregated_metrics()
+    else
+      %{
+        total_requests: db_metrics.total_requests + current_metrics.total_requests,
+        http1_requests: db_metrics.http1_requests + current_metrics.http1_requests,
+        http2_requests: db_metrics.http2_requests + current_metrics.http2_requests,
+        # Weighted average for latency
+        latency_avg:
+          weighted_merge_avg(
+            db_metrics.latency_avg,
+            db_metrics.latency_samples,
+            current_metrics.latency_avg,
+            current_metrics.latency_samples
+          ),
+        latency_p95: max(db_metrics.latency_p95, current_metrics.latency_p95),
+        latency_max: max(db_metrics.latency_max, current_metrics.latency_max),
+        latency_samples: total_samples,
+        # Checkout
+        checkout_latency_avg:
+          weighted_merge_avg(
+            db_metrics.checkout_latency_avg,
+            db_metrics.checkout_latency_samples,
+            current_metrics.checkout_latency_avg,
+            current_metrics.checkout_latency_samples
+          ),
+        checkout_latency_p95:
+          max(db_metrics.checkout_latency_p95, current_metrics.checkout_latency_p95),
+        checkout_latency_max:
+          max(db_metrics.checkout_latency_max, current_metrics.checkout_latency_max),
+        checkout_latency_samples:
+          db_metrics.checkout_latency_samples + current_metrics.checkout_latency_samples,
+        # SSL
+        ssl_handshake_avg:
+          weighted_merge_avg(
+            db_metrics.ssl_handshake_avg,
+            db_metrics.ssl_handshake_samples,
+            current_metrics.ssl_handshake_avg,
+            current_metrics.ssl_handshake_samples
+          ),
+        ssl_handshake_p95: max(db_metrics.ssl_handshake_p95, current_metrics.ssl_handshake_p95),
+        ssl_handshake_max: max(db_metrics.ssl_handshake_max, current_metrics.ssl_handshake_max),
+        ssl_handshake_samples:
+          db_metrics.ssl_handshake_samples + current_metrics.ssl_handshake_samples,
+        # Counters
+        idle_timeouts: db_metrics.idle_timeouts + current_metrics.idle_timeouts,
+        connections_closed: db_metrics.connections_closed + current_metrics.connections_closed,
+        http2_connections_created:
+          db_metrics.http2_connections_created + current_metrics.http2_connections_created,
+        http2_connections_exhausted:
+          db_metrics.http2_connections_exhausted + current_metrics.http2_connections_exhausted,
+        http2_stream_contention:
+          db_metrics.http2_stream_contention + current_metrics.http2_stream_contention,
+        http2_queue_waits: db_metrics.http2_queue_waits + current_metrics.http2_queue_waits,
+        http2_queue_timeouts:
+          db_metrics.http2_queue_timeouts + current_metrics.http2_queue_timeouts,
+        http2_fallbacks: db_metrics.http2_fallbacks + current_metrics.http2_fallbacks,
+        http2_streams_refused:
+          db_metrics.http2_streams_refused + current_metrics.http2_streams_refused,
+        http2_goaway: db_metrics.http2_goaway + current_metrics.http2_goaway,
+        # DB queue time
+        db_queue_time_avg:
+          weighted_merge_avg(
+            db_metrics.db_queue_time_avg,
+            db_metrics.db_queue_time_samples,
+            current_metrics.db_queue_time_avg,
+            current_metrics.db_queue_time_samples
+          ),
+        db_queue_time_p95: max(db_metrics.db_queue_time_p95, current_metrics.db_queue_time_p95),
+        db_queue_time_max: max(db_metrics.db_queue_time_max, current_metrics.db_queue_time_max),
+        db_queue_time_samples:
+          db_metrics.db_queue_time_samples + current_metrics.db_queue_time_samples,
+        # Overhead - simple average merge
+        overhead_auth_avg:
+          avg_of_two(db_metrics.overhead_auth_avg, current_metrics.overhead_auth_avg),
+        overhead_auth_p95: max(db_metrics.overhead_auth_p95, current_metrics.overhead_auth_p95),
+        overhead_routing_avg:
+          avg_of_two(db_metrics.overhead_routing_avg, current_metrics.overhead_routing_avg),
+        overhead_routing_p95:
+          max(db_metrics.overhead_routing_p95, current_metrics.overhead_routing_p95),
+        overhead_request_prep_avg:
+          avg_of_two(
+            db_metrics.overhead_request_prep_avg,
+            current_metrics.overhead_request_prep_avg
+          ),
+        overhead_request_prep_p95:
+          max(db_metrics.overhead_request_prep_p95, current_metrics.overhead_request_prep_p95),
+        overhead_connect_setup_avg:
+          avg_of_two(
+            db_metrics.overhead_connect_setup_avg,
+            current_metrics.overhead_connect_setup_avg
+          ),
+        overhead_connect_setup_p95:
+          max(db_metrics.overhead_connect_setup_p95, current_metrics.overhead_connect_setup_p95),
+        overhead_broadcast_avg:
+          avg_of_two(db_metrics.overhead_broadcast_avg, current_metrics.overhead_broadcast_avg),
+        overhead_broadcast_p95:
+          max(db_metrics.overhead_broadcast_p95, current_metrics.overhead_broadcast_p95),
+        overhead_resp_proc_avg:
+          avg_of_two(db_metrics.overhead_resp_proc_avg, current_metrics.overhead_resp_proc_avg),
+        overhead_resp_proc_p95:
+          max(db_metrics.overhead_resp_proc_p95, current_metrics.overhead_resp_proc_p95),
+        overhead_response_send_avg:
+          avg_of_two(
+            db_metrics.overhead_response_send_avg,
+            current_metrics.overhead_response_send_avg
+          ),
+        overhead_response_send_p95:
+          max(db_metrics.overhead_response_send_p95, current_metrics.overhead_response_send_p95),
+        overhead_test_matching_avg:
+          avg_of_two(
+            db_metrics.overhead_test_matching_avg,
+            current_metrics.overhead_test_matching_avg
+          ),
+        overhead_test_matching_p95:
+          max(db_metrics.overhead_test_matching_p95, current_metrics.overhead_test_matching_p95),
+        total_overhead_avg:
+          avg_of_two(db_metrics.total_overhead_avg, current_metrics.total_overhead_avg),
+        total_overhead_p95:
+          max(db_metrics.total_overhead_p95, current_metrics.total_overhead_p95),
+        total_overhead_max:
+          max(db_metrics.total_overhead_max, current_metrics.total_overhead_max),
+        # Time range
+        from_time: db_metrics.from_time,
+        to_time: db_metrics.to_time,
+        snapshot_count: db_metrics.snapshot_count
+      }
+    end
+  end
+
+  defp empty_aggregated_metrics do
+    %{
+      total_requests: 0,
+      http1_requests: 0,
+      http2_requests: 0,
+      latency_avg: 0.0,
+      latency_p95: 0.0,
+      latency_max: 0.0,
+      latency_samples: 0,
+      checkout_latency_avg: 0.0,
+      checkout_latency_p95: 0.0,
+      checkout_latency_max: 0.0,
+      checkout_latency_samples: 0,
+      ssl_handshake_avg: 0.0,
+      ssl_handshake_p95: 0.0,
+      ssl_handshake_max: 0.0,
+      ssl_handshake_samples: 0,
+      idle_timeouts: 0,
+      connections_closed: 0,
+      http2_connections_created: 0,
+      http2_connections_exhausted: 0,
+      http2_stream_contention: 0,
+      http2_queue_waits: 0,
+      http2_queue_timeouts: 0,
+      http2_fallbacks: 0,
+      http2_streams_refused: 0,
+      http2_goaway: 0,
+      db_queue_time_avg: 0.0,
+      db_queue_time_p95: 0.0,
+      db_queue_time_max: 0.0,
+      db_queue_time_samples: 0,
+      overhead_auth_avg: 0.0,
+      overhead_auth_p95: 0.0,
+      overhead_routing_avg: 0.0,
+      overhead_routing_p95: 0.0,
+      overhead_request_prep_avg: 0.0,
+      overhead_request_prep_p95: 0.0,
+      overhead_connect_setup_avg: 0.0,
+      overhead_connect_setup_p95: 0.0,
+      overhead_broadcast_avg: 0.0,
+      overhead_broadcast_p95: 0.0,
+      overhead_resp_proc_avg: 0.0,
+      overhead_resp_proc_p95: 0.0,
+      overhead_response_send_avg: 0.0,
+      overhead_response_send_p95: 0.0,
+      overhead_test_matching_avg: 0.0,
+      overhead_test_matching_p95: 0.0,
+      total_overhead_avg: 0.0,
+      total_overhead_p95: 0.0,
+      total_overhead_max: 0.0,
+      from_time: nil,
+      to_time: nil,
+      snapshot_count: 0
+    }
+  end
+
+  defp weighted_avg(snapshots, avg_field, samples_field) do
+    total_samples = Enum.sum(Enum.map(snapshots, &Map.get(&1, samples_field, 0)))
+
+    if total_samples == 0 do
+      0.0
+    else
+      weighted_sum =
+        Enum.reduce(snapshots, 0.0, fn snapshot, acc ->
+          samples = Map.get(snapshot, samples_field, 0)
+          avg = Map.get(snapshot, avg_field, 0.0)
+          acc + avg * samples
+        end)
+
+      weighted_sum / total_samples
+    end
+  end
+
+  defp simple_avg(snapshots, field) do
+    values = Enum.map(snapshots, &Map.get(&1, field, 0.0))
+    non_zero = Enum.reject(values, &(&1 == 0.0))
+
+    if non_zero == [] do
+      0.0
+    else
+      Enum.sum(non_zero) / length(non_zero)
+    end
+  end
+
+  defp max_value(snapshots, field) do
+    snapshots
+    |> Enum.map(&Map.get(&1, field, 0.0))
+    |> Enum.max(fn -> 0.0 end)
+  end
+
+  defp weighted_merge_avg(avg1, samples1, avg2, samples2) do
+    total_samples = samples1 + samples2
+
+    if total_samples == 0 do
+      0.0
+    else
+      (avg1 * samples1 + avg2 * samples2) / total_samples
+    end
+  end
+
+  defp avg_of_two(val1, val2) do
+    cond do
+      val1 == 0.0 -> val2
+      val2 == 0.0 -> val1
+      true -> (val1 + val2) / 2
+    end
+  end
+
+  # ------------------------------------------------------------------
+  # Database Flush Functions
+  # ------------------------------------------------------------------
+
+  defp do_flush_to_db(metrics, start_time, active_tenants) do
+    # Skip if metrics collection wasn't started (no start_time)
+    if is_nil(start_time) do
+      {0, [], active_tenants}
+    else
+      # Calculate interval in seconds
+      now = System.monotonic_time(:millisecond)
+      interval_seconds = div(now - start_time, 1000)
+
+      # Skip if interval is too short (< 1 second)
+      if interval_seconds < 1 do
+        {0, [], active_tenants}
+      else
+        snapshot_at = DateTime.utc_now()
+
+        # Get tenant_ids with actual data
+        tenant_ids_with_data = get_unique_tenant_ids(metrics) |> MapSet.new()
+
+        # Update active tenants: add new ones with data
+        updated_active_tenants = MapSet.union(active_tenants, tenant_ids_with_data)
+
+        # Save to DB and create broadcast data for tenants WITH data
+        {db_count, snapshots_with_data} =
+          Enum.reduce(tenant_ids_with_data, {0, []}, fn tenant_id, {acc_count, acc_snapshots} ->
+            case create_tenant_snapshot(tenant_id, metrics, snapshot_at, interval_seconds) do
+              {:ok, snapshot} ->
+                snapshot_data = build_snapshot_data(snapshot, tenant_id, snapshot_at, interval_seconds)
+                {acc_count + 1, [snapshot_data | acc_snapshots]}
+
+              {:error, error} ->
+                Logger.error(
+                  "Failed to create performance metric snapshot for tenant #{tenant_id}: #{inspect(error)}"
+                )
+
+                {acc_count, acc_snapshots}
+            end
+          end)
+
+        # Create zero broadcast data for idle active tenants (NOT saved to DB)
+        idle_tenant_ids = MapSet.difference(active_tenants, tenant_ids_with_data)
+
+        zero_snapshots =
+          Enum.map(idle_tenant_ids, fn tenant_id ->
+            build_zero_snapshot_data(tenant_id, snapshot_at)
+          end)
+
+        # Combine all broadcast data
+        all_snapshots = snapshots_with_data ++ zero_snapshots
+
+        {db_count, all_snapshots, updated_active_tenants}
+      end
+    end
+  end
+
+  defp build_snapshot_data(snapshot, tenant_id, snapshot_at, interval_seconds) do
+    requests_per_second =
+      if interval_seconds > 0,
+        do: snapshot.total_requests / interval_seconds,
+        else: 0.0
+
+    %{
+      tenant_id: tenant_id,
+      snapshot_at: snapshot_at,
+      total_overhead_avg: snapshot.total_overhead_avg,
+      total_overhead_p95: snapshot.total_overhead_p95,
+      total_overhead_max: snapshot.total_overhead_max,
+      latency_avg: snapshot.latency_avg,
+      latency_p95: snapshot.latency_p95,
+      latency_max: snapshot.latency_max,
+      requests_per_second: requests_per_second,
+      max_requests_per_second: snapshot.max_requests_per_second || 0
+    }
+  end
+
+  defp build_zero_snapshot_data(tenant_id, snapshot_at) do
+    %{
+      tenant_id: tenant_id,
+      snapshot_at: snapshot_at,
+      total_overhead_avg: 0.0,
+      total_overhead_p95: 0.0,
+      total_overhead_max: 0.0,
+      latency_avg: 0.0,
+      latency_p95: 0.0,
+      latency_max: 0.0,
+      requests_per_second: 0.0,
+      max_requests_per_second: 0
+    }
+  end
+
+  defp get_unique_tenant_ids(metrics) do
+    # Collect tenant_ids from the main request metrics
+    metrics.total_request
+    |> Enum.map(fn {tenant_id, _} -> tenant_id end)
+    |> Enum.reject(&is_nil/1)
+    |> Enum.uniq()
+  end
+
+  defp broadcast_metrics_snapshot(snapshots) do
+    Enum.each(snapshots, fn snapshot_data ->
+      tenant_id_str = ReactiveProxy.StreamTypes.normalize_tenant_id(snapshot_data.tenant_id)
+      stream_type = ReactiveProxy.StreamTypes.metrics_snapshots(tenant_id_str)
+
+      ReactiveProxy.StreamBuffer.add_message(
+        stream_type,
+        {:metrics_snapshot, snapshot_data},
+        %{tenant_id: tenant_id_str}
+      )
+    end)
+  end
+
+  defp broadcast_pool_stats_for_active_tenants(metrics) do
+    # Get tenants that have active subscribers for pool_stats streams
+    # This ensures we broadcast to tenants viewing the metrics tab, not just those with traffic
+    tenant_ids = ReactiveProxy.StreamBuffer.get_tenants_with_active_subscribers(:pool_stats)
+
+    if tenant_ids == [] do
+      :ok
+    else
+      # Get pool stats once (shared across all tenants)
+      pool_stats = ReactiveProxy.Proxy.MintPoolHttpClient.get_stats()
+      http2_stats = ReactiveProxy.Proxy.MintPoolHttpClient.get_http2_connection_stats()
+
+      # Broadcast for each tenant with active subscribers
+      Enum.each(tenant_ids, fn tenant_id_str ->
+        stream_type = ReactiveProxy.StreamTypes.pool_stats(tenant_id_str)
+
+        # Build pool stats for this tenant (tenant_id_str is already a string)
+        # Pass metrics so we can calculate perf_metrics without GenServer.call
+        tenant_pool_stats = build_tenant_pool_stats(tenant_id_str, pool_stats, http2_stats, metrics)
+
+        ReactiveProxy.StreamBuffer.add_message(
+          stream_type,
+          {:pool_stats_update, tenant_pool_stats},
+          %{tenant_id: tenant_id_str}
+        )
+      end)
+    end
+  end
+
+  defp build_tenant_pool_stats(tenant_id, pool_stats, http2_stats, metrics) do
+    # Filter pools for current tenant with live connection counts
+    tenant_pools =
+      pool_stats.pools
+      |> Enum.filter(fn pool -> pool.tenant_id == tenant_id end)
+      |> Enum.group_by(&{&1.host, &1.port})
+      |> Enum.map(fn {{host, port}, pools} ->
+        http1_pools = Enum.filter(pools, &(&1.protocol == :http1))
+        _http2_pools = Enum.filter(pools, &(&1.protocol == :http2))
+
+        # Count live HTTP/1.1 pools (check if process exists)
+        http1_live =
+          Enum.count(http1_pools, fn pool ->
+            pool.pool_name && Process.whereis(pool.pool_name) != nil
+          end)
+
+        # Get live HTTP/2 connection count from detailed stats
+        http2_host_stats =
+          Enum.find(http2_stats.hosts, fn h ->
+            h.tenant_id == tenant_id && h.host == host && h.port == port
+          end)
+
+        # Get HTTP/2 counts from detailed stats (more accurate than pool_stats)
+        {http2_live, http2_total} =
+          if http2_host_stats do
+            live =
+              Enum.count(http2_host_stats.pools, fn p ->
+                p.capacity[:status] == :connected
+              end)
+
+            {live, length(http2_host_stats.pools)}
+          else
+            {0, 0}
+          end
+
+        %{
+          host: host,
+          port: port,
+          http1_count: http1_live,
+          http1_registered: length(http1_pools),
+          http2_count: http2_live,
+          http2_registered: http2_total,
+          total_pools: http1_live + http2_live
+        }
+      end)
+      |> Enum.sort_by(& &1.total_pools, :desc)
+
+    # Get tenant pool configuration
+    pool_config =
+      if tenant_id do
+        ReactiveProxy.Settings.get_pool_config(tenant_id)
+      else
+        ReactiveProxy.Settings.Defaults.pool_defaults()
+      end
+
+    # Build summary
+    summary = %{
+      total_http1_pools: Enum.sum(Enum.map(tenant_pools, & &1.http1_count)),
+      total_http2_pools: Enum.sum(Enum.map(tenant_pools, & &1.http2_count)),
+      total_hosts: length(tenant_pools)
+    }
+
+    # Get performance metrics for this tenant (latency, overhead, etc.)
+    # Calculate directly from passed metrics to avoid GenServer self-call
+    tenant_metrics = filter_metrics_for_tenant(metrics, tenant_id)
+
+    # Only include perf_metrics if we have actual samples
+    # Otherwise return :no_update so the client keeps showing last known values
+    perf_metrics =
+      if has_meaningful_samples?(tenant_metrics) do
+        aggregate_current_metrics(tenant_metrics)
+      else
+        :no_update
+      end
+
+    %{
+      tenant_id: tenant_id,
+      timestamp: DateTime.utc_now(),
+      pools: tenant_pools,
+      summary: summary,
+      pool_config: pool_config,
+      perf_metrics: perf_metrics
+    }
+  end
+
+  # Check if we have any meaningful sample data to display
+  defp has_meaningful_samples?(metrics) do
+    # Check the main timing lists - if any have samples, we have data to show
+    length(metrics.total_request || []) > 0 or
+      length(metrics.checkout_http1 || []) > 0 or
+      length(metrics.client_handshake || []) > 0 or
+      length(metrics.request_http1 || []) > 0 or
+      length(metrics.request_http2 || []) > 0
+  end
+
+  defp create_tenant_snapshot(tenant_id, metrics, snapshot_at, interval_seconds) do
+    # Extract values for this tenant
+    total_request = extract_values_for_tenant(metrics.total_request, tenant_id)
+    request_http1 = extract_values_for_tenant(metrics.request_http1, tenant_id)
+    request_http2 = extract_values_for_tenant(metrics.request_http2, tenant_id)
+    checkout_http1 = extract_values_for_tenant(metrics.checkout_http1, tenant_id)
+    client_handshake = extract_values_for_tenant(metrics.client_handshake, tenant_id)
+
+    # Overhead metrics
+    authentication = extract_values_for_tenant(metrics.authentication, tenant_id)
+    routing_rules = extract_values_for_tenant(metrics.routing_rules, tenant_id)
+    request_prep = extract_values_for_tenant(metrics.request_prep, tenant_id)
+    connect_setup = extract_values_for_tenant(metrics.connect_setup, tenant_id)
+    broadcast_total = extract_values_for_tenant(metrics.broadcast_total, tenant_id)
+    resp_proc_total = extract_values_for_tenant(metrics.resp_proc_total, tenant_id)
+    response_send = extract_values_for_tenant(metrics.response_send, tenant_id)
+    test_matching = extract_values_for_tenant(metrics.test_matching, tenant_id)
+
+    # Calculate latency stats
+    latency_stats = calculate_stats(total_request)
+    checkout_stats = calculate_stats(checkout_http1)
+    ssl_stats = calculate_stats(client_handshake)
+
+    # Calculate overhead stats
+    auth_stats = calculate_stats(authentication)
+    routing_stats = calculate_stats(routing_rules)
+    request_prep_stats = calculate_stats(request_prep)
+    connect_setup_stats = calculate_stats(connect_setup)
+    broadcast_stats = calculate_stats(broadcast_total)
+    resp_proc_stats = calculate_stats(resp_proc_total)
+    response_send_stats = calculate_stats(response_send)
+    test_matching_stats = calculate_stats(test_matching)
+
+    # Calculate total overhead (total - outbound request time)
+    outbound_samples = request_http1 ++ request_http2
+    total_overhead_stats = calculate_overhead_stats(total_request, outbound_samples)
+
+    # DB queue time (global, not per-tenant)
+    db_queue = metrics.db_main_queue_time ++ metrics.db_traffic_queue_time
+    db_queue_stats = calculate_stats(db_queue)
+
+    # Calculate max RPS from per-second buckets for this tenant
+    max_rps = calculate_max_rps_for_tenant(metrics.rps_buckets, tenant_id)
+
+    # Build the snapshot params
+    params = %{
+      tenant_id: tenant_id,
+      snapshot_at: snapshot_at,
+      interval_seconds: interval_seconds,
+      # Request counts
+      total_requests: length(total_request),
+      http1_requests: length(request_http1),
+      http2_requests: length(request_http2),
+      # Latency
+      latency_avg: latency_stats.avg,
+      latency_p50: latency_stats.p50,
+      latency_p95: latency_stats.p95,
+      latency_p99: latency_stats.p99,
+      latency_max: latency_stats.max,
+      latency_samples: latency_stats.count,
+      # Checkout
+      checkout_latency_avg: checkout_stats.avg,
+      checkout_latency_p95: checkout_stats.p95,
+      checkout_latency_max: checkout_stats.max,
+      checkout_latency_samples: checkout_stats.count,
+      # SSL
+      ssl_handshake_avg: ssl_stats.avg,
+      ssl_handshake_p95: ssl_stats.p95,
+      ssl_handshake_max: ssl_stats.max,
+      ssl_handshake_samples: ssl_stats.count,
+      # Connection health (global counters)
+      idle_timeouts: metrics.idle_timeout_count,
+      connections_closed: metrics.connection_closed_count,
+      # HTTP/2 specific (global counters)
+      http2_connections_created: metrics.http2_connections_created,
+      http2_connections_exhausted: metrics.http2_connections_exhausted,
+      http2_stream_contention: metrics.http2_stream_contention_count,
+      http2_queue_waits: metrics.http2_queue_wait_count,
+      http2_queue_timeouts: metrics.http2_queue_wait_timeout,
+      http2_fallbacks: Enum.sum(Map.values(metrics.http2_fallback_reasons)),
+      http2_streams_refused: metrics.inbound_http2_streams_refused,
+      http2_goaway: Map.get(metrics, :http2_goaway_count, 0),
+      # DB queue time
+      db_queue_time_avg: db_queue_stats.avg,
+      db_queue_time_p95: db_queue_stats.p95,
+      db_queue_time_max: db_queue_stats.max,
+      db_queue_time_samples: db_queue_stats.count,
+      # Overhead metrics
+      overhead_auth_avg: auth_stats.avg,
+      overhead_auth_p95: auth_stats.p95,
+      overhead_routing_avg: routing_stats.avg,
+      overhead_routing_p95: routing_stats.p95,
+      overhead_request_prep_avg: request_prep_stats.avg,
+      overhead_request_prep_p95: request_prep_stats.p95,
+      overhead_connect_setup_avg: connect_setup_stats.avg,
+      overhead_connect_setup_p95: connect_setup_stats.p95,
+      overhead_broadcast_avg: broadcast_stats.avg,
+      overhead_broadcast_p95: broadcast_stats.p95,
+      overhead_resp_proc_avg: resp_proc_stats.avg,
+      overhead_resp_proc_p95: resp_proc_stats.p95,
+      overhead_response_send_avg: response_send_stats.avg,
+      overhead_response_send_p95: response_send_stats.p95,
+      overhead_test_matching_avg: test_matching_stats.avg,
+      overhead_test_matching_p95: test_matching_stats.p95,
+      # Total overhead
+      total_overhead_avg: total_overhead_stats.avg,
+      total_overhead_p95: total_overhead_stats.p95,
+      total_overhead_max: total_overhead_stats.max,
+      # Peak RPS (max requests in any single second)
+      max_requests_per_second: max_rps
+    }
+
+    PerformanceMetricSnapshot.create(params, actor: ReactiveProxy.SystemActor.new())
+  end
+
+  # Calculate max RPS from per-second buckets for a specific tenant
+  defp calculate_max_rps_for_tenant(rps_buckets, tenant_id) when is_map(rps_buckets) do
+    rps_buckets
+    |> Enum.filter(fn {{tid, _second}, _count} -> tid == tenant_id end)
+    |> Enum.map(fn {_key, count} -> count end)
+    |> Enum.max(fn -> 0 end)
+  end
+
+  defp calculate_max_rps_for_tenant(_, _), do: 0
+
+  defp calculate_stats([]), do: %{count: 0, avg: 0.0, p50: 0.0, p95: 0.0, p99: 0.0, max: 0.0}
+
+  defp calculate_stats(samples) do
+    sorted = Enum.sort(samples)
+    count = length(sorted)
+    avg = Enum.sum(sorted) / count
+    max = List.last(sorted)
+    p50 = Enum.at(sorted, div(count, 2)) || 0.0
+    p95 = Enum.at(sorted, round(count * 0.95) - 1) || max
+    p99 = Enum.at(sorted, round(count * 0.99) - 1) || max
+
+    %{
+      count: count,
+      avg: avg / 1.0,
+      p50: p50 / 1.0,
+      p95: p95 / 1.0,
+      p99: p99 / 1.0,
+      max: max / 1.0
+    }
+  end
+
+  defp calculate_overhead_stats([], _), do: %{avg: 0.0, p95: 0.0, max: 0.0}
+  defp calculate_overhead_stats(_, []), do: %{avg: 0.0, p95: 0.0, max: 0.0}
+
+  defp calculate_overhead_stats(total_samples, outbound_samples) do
+    avg_total = Enum.sum(total_samples) / length(total_samples)
+    avg_outbound = Enum.sum(outbound_samples) / length(outbound_samples)
+    avg_overhead = avg_total - avg_outbound
+
+    sorted_total = Enum.sort(total_samples)
+    sorted_outbound = Enum.sort(outbound_samples)
+    total_p95 = Enum.at(sorted_total, round(length(sorted_total) * 0.95) - 1) || 0
+    outbound_p95 = Enum.at(sorted_outbound, round(length(sorted_outbound) * 0.95) - 1) || 0
+    overhead_p95 = total_p95 - outbound_p95
+
+    # Max overhead: max total time minus average outbound time
+    max_total = List.last(sorted_total) || 0
+    overhead_max = max_total - avg_outbound
+
+    %{
+      avg: max(avg_overhead / 1.0, 0.0),
+      p95: max(overhead_p95 / 1.0, 0.0),
+      max: max(overhead_max / 1.0, 0.0)
+    }
+  end
+
+  # ------------------------------------------------------------------
   # Helpers
   # ------------------------------------------------------------------
+
+  # Extract all values from {tenant_id, value} tuples (for global reporting)
+  defp extract_values(samples) when is_list(samples) do
+    Enum.map(samples, fn
+      {_tenant_id, value} -> value
+      value -> value
+    end)
+  end
+
+  # Filter samples by tenant_id and extract values
+  # nil means include all samples (global view)
+  defp extract_values_for_tenant(samples, nil), do: extract_values(samples)
+
+  defp extract_values_for_tenant(samples, tenant_id) when is_list(samples) do
+    samples
+    |> Enum.filter(fn
+      {tid, _value} -> tid == tenant_id
+      _value -> false
+    end)
+    |> Enum.map(fn {_tid, value} -> value end)
+  end
+
+  # Sum values from {tenant_id, value} tuples
+  defp sum_values(samples) when is_list(samples) do
+    Enum.reduce(samples, 0, fn
+      {_tenant_id, value}, acc -> acc + value
+      value, acc when is_number(value) -> acc + value
+      _, acc -> acc
+    end)
+  end
 
   defp ensure_started do
     case Process.whereis(@name) do

@@ -37,6 +37,7 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
   }
 
   alias ReactiveProxy.RoutingRules.RuleExecution
+  alias ReactiveProxy.Telemetry.PerformanceMetricSnapshot
   alias ReactiveProxy.Testing.TestExecution
 
   @doc """
@@ -165,6 +166,7 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
       passthrough_stats_deleted: 0,
       certificate_errors_deleted: 0,
       test_executions_deleted: 0,
+      performance_metric_snapshots_deleted: 0,
       files_deleted: 0,
       storage_freed_mb: 0.0
     }
@@ -176,7 +178,8 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
          {:ok, stats} <- cleanup_websocket_sessions(tenant, stats),
          {:ok, stats} <- cleanup_websocket_messages(tenant, stats),
          {:ok, stats} <- cleanup_passthrough_stats(tenant, stats),
-         {:ok, stats} <- cleanup_certificate_errors(tenant, stats) do
+         {:ok, stats} <- cleanup_certificate_errors(tenant, stats),
+         {:ok, stats} <- cleanup_performance_metric_snapshots(tenant, stats) do
       enforce_storage_limits(tenant, stats)
     end
   end
@@ -385,6 +388,26 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
         )
 
       {:ok, Map.put(stats, :test_executions_deleted, total_deleted)}
+    else
+      {:ok, stats}
+    end
+  end
+
+  defp cleanup_performance_metric_snapshots(tenant, stats) do
+    retention_days = tenant.retention_performance_metrics_days
+
+    if retention_days && retention_days > 0 do
+      cutoff_date = Date.utc_today() |> Date.add(-retention_days) |> DateTime.new!(~T[00:00:00])
+
+      total_deleted =
+        delete_in_batches(
+          PerformanceMetricSnapshot,
+          expr(tenant_id == ^tenant.id and snapshot_at < ^cutoff_date),
+          tenant.id,
+          "performance metric snapshots"
+        )
+
+      {:ok, Map.put(stats, :performance_metric_snapshots_deleted, total_deleted)}
     else
       {:ok, stats}
     end

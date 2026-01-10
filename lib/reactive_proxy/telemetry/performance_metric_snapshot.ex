@@ -1,0 +1,244 @@
+defmodule ReactiveProxy.Telemetry.PerformanceMetricSnapshot do
+  @moduledoc """
+  Stores aggregated performance metric snapshots for historical analysis.
+
+  Metrics are flushed from the in-memory PerformanceMetrics GenServer:
+  - Periodically (every minute)
+  - On reset() calls
+  - On graceful shutdown
+
+  Each snapshot contains aggregated statistics for a time interval,
+  enabling time-range queries in the Metrics tab while keeping
+  real-time data available from the in-memory buffer.
+  """
+
+  use Ash.Resource,
+    domain: ReactiveProxy.Telemetry,
+    data_layer: AshPostgres.DataLayer,
+    authorizers: [Ash.Policy.Authorizer]
+
+  postgres do
+    table "performance_metric_snapshots"
+    repo ReactiveProxy.Repo
+  end
+
+  code_interface do
+    domain ReactiveProxy.Telemetry
+    define :create
+    define :read
+    define :destroy
+    define :for_tenant_in_range, action: :for_tenant_in_range
+  end
+
+  actions do
+    defaults [:read, :destroy]
+
+    create :create do
+      primary? true
+
+      accept [
+        :tenant_id,
+        :snapshot_at,
+        :interval_seconds,
+        # Request counts
+        :total_requests,
+        :http1_requests,
+        :http2_requests,
+        # Total request latency (microseconds)
+        :latency_avg,
+        :latency_p50,
+        :latency_p95,
+        :latency_p99,
+        :latency_max,
+        :latency_samples,
+        # HTTP/1.1 checkout latency
+        :checkout_latency_avg,
+        :checkout_latency_p95,
+        :checkout_latency_max,
+        :checkout_latency_samples,
+        # SSL handshake
+        :ssl_handshake_avg,
+        :ssl_handshake_p95,
+        :ssl_handshake_max,
+        :ssl_handshake_samples,
+        # Connection health
+        :idle_timeouts,
+        :connections_closed,
+        # HTTP/2 specific
+        :http2_connections_created,
+        :http2_connections_exhausted,
+        :http2_stream_contention,
+        :http2_queue_waits,
+        :http2_queue_timeouts,
+        :http2_fallbacks,
+        :http2_streams_refused,
+        :http2_goaway,
+        # DB queue time
+        :db_queue_time_avg,
+        :db_queue_time_p95,
+        :db_queue_time_max,
+        :db_queue_time_samples,
+        # Proxy overhead metrics
+        :overhead_auth_avg,
+        :overhead_auth_p95,
+        :overhead_routing_avg,
+        :overhead_routing_p95,
+        :overhead_request_prep_avg,
+        :overhead_request_prep_p95,
+        :overhead_connect_setup_avg,
+        :overhead_connect_setup_p95,
+        :overhead_broadcast_avg,
+        :overhead_broadcast_p95,
+        :overhead_resp_proc_avg,
+        :overhead_resp_proc_p95,
+        :overhead_response_send_avg,
+        :overhead_response_send_p95,
+        :overhead_test_matching_avg,
+        :overhead_test_matching_p95,
+        # Total overhead (calculated)
+        :total_overhead_avg,
+        :total_overhead_p95,
+        :total_overhead_max,
+        # Peak RPS
+        :max_requests_per_second
+      ]
+    end
+
+    read :for_tenant_in_range do
+      description "Get metrics for a tenant within a time range"
+
+      argument :tenant_id, :uuid do
+        allow_nil? false
+      end
+
+      argument :from_time, :utc_datetime do
+        allow_nil? false
+      end
+
+      argument :to_time, :utc_datetime do
+        allow_nil? true
+      end
+
+      filter expr(
+               tenant_id == ^arg(:tenant_id) and
+                 snapshot_at >= ^arg(:from_time) and
+                 (is_nil(^arg(:to_time)) or snapshot_at <= ^arg(:to_time))
+             )
+
+      prepare build(sort: [snapshot_at: :asc])
+    end
+  end
+
+  policies do
+    policy action_type(:read) do
+      authorize_if always()
+    end
+
+    policy action_type(:create) do
+      authorize_if always()
+    end
+
+    policy action_type(:destroy) do
+      authorize_if always()
+    end
+  end
+
+  attributes do
+    uuid_primary_key :id
+
+    attribute :tenant_id, :uuid do
+      allow_nil? false
+      public? true
+    end
+
+    attribute :snapshot_at, :utc_datetime_usec do
+      allow_nil? false
+      public? true
+      description "Start time of this snapshot interval"
+    end
+
+    attribute :interval_seconds, :integer do
+      allow_nil? false
+      default 60
+      public? true
+      description "Duration of the aggregation interval in seconds"
+    end
+
+    # Request counts
+    attribute :total_requests, :integer, default: 0, public?: true
+    attribute :http1_requests, :integer, default: 0, public?: true
+    attribute :http2_requests, :integer, default: 0, public?: true
+
+    # Total request latency (microseconds)
+    attribute :latency_avg, :float, default: 0.0, public?: true
+    attribute :latency_p50, :float, default: 0.0, public?: true
+    attribute :latency_p95, :float, default: 0.0, public?: true
+    attribute :latency_p99, :float, default: 0.0, public?: true
+    attribute :latency_max, :float, default: 0.0, public?: true
+    attribute :latency_samples, :integer, default: 0, public?: true
+
+    # HTTP/1.1 checkout latency
+    attribute :checkout_latency_avg, :float, default: 0.0, public?: true
+    attribute :checkout_latency_p95, :float, default: 0.0, public?: true
+    attribute :checkout_latency_max, :float, default: 0.0, public?: true
+    attribute :checkout_latency_samples, :integer, default: 0, public?: true
+
+    # SSL handshake
+    attribute :ssl_handshake_avg, :float, default: 0.0, public?: true
+    attribute :ssl_handshake_p95, :float, default: 0.0, public?: true
+    attribute :ssl_handshake_max, :float, default: 0.0, public?: true
+    attribute :ssl_handshake_samples, :integer, default: 0, public?: true
+
+    # Connection health counters
+    attribute :idle_timeouts, :integer, default: 0, public?: true
+    attribute :connections_closed, :integer, default: 0, public?: true
+
+    # HTTP/2 specific counters
+    attribute :http2_connections_created, :integer, default: 0, public?: true
+    attribute :http2_connections_exhausted, :integer, default: 0, public?: true
+    attribute :http2_stream_contention, :integer, default: 0, public?: true
+    attribute :http2_queue_waits, :integer, default: 0, public?: true
+    attribute :http2_queue_timeouts, :integer, default: 0, public?: true
+    attribute :http2_fallbacks, :integer, default: 0, public?: true
+    attribute :http2_streams_refused, :integer, default: 0, public?: true
+    attribute :http2_goaway, :integer, default: 0, public?: true
+
+    # DB queue time
+    attribute :db_queue_time_avg, :float, default: 0.0, public?: true
+    attribute :db_queue_time_p95, :float, default: 0.0, public?: true
+    attribute :db_queue_time_max, :float, default: 0.0, public?: true
+    attribute :db_queue_time_samples, :integer, default: 0, public?: true
+
+    # Proxy overhead metrics (all in microseconds)
+    attribute :overhead_auth_avg, :float, default: 0.0, public?: true
+    attribute :overhead_auth_p95, :float, default: 0.0, public?: true
+    attribute :overhead_routing_avg, :float, default: 0.0, public?: true
+    attribute :overhead_routing_p95, :float, default: 0.0, public?: true
+    attribute :overhead_request_prep_avg, :float, default: 0.0, public?: true
+    attribute :overhead_request_prep_p95, :float, default: 0.0, public?: true
+    attribute :overhead_connect_setup_avg, :float, default: 0.0, public?: true
+    attribute :overhead_connect_setup_p95, :float, default: 0.0, public?: true
+    attribute :overhead_broadcast_avg, :float, default: 0.0, public?: true
+    attribute :overhead_broadcast_p95, :float, default: 0.0, public?: true
+    attribute :overhead_resp_proc_avg, :float, default: 0.0, public?: true
+    attribute :overhead_resp_proc_p95, :float, default: 0.0, public?: true
+    attribute :overhead_response_send_avg, :float, default: 0.0, public?: true
+    attribute :overhead_response_send_p95, :float, default: 0.0, public?: true
+    attribute :overhead_test_matching_avg, :float, default: 0.0, public?: true
+    attribute :overhead_test_matching_p95, :float, default: 0.0, public?: true
+
+    # Total proxy overhead (calculated: total - outbound)
+    attribute :total_overhead_avg, :float, default: 0.0, public?: true
+    attribute :total_overhead_p95, :float, default: 0.0, public?: true
+    attribute :total_overhead_max, :float, default: 0.0, public?: true
+
+    # Peak RPS (max requests in any single second during the interval)
+    attribute :max_requests_per_second, :integer, default: 0, public?: true
+
+    timestamps()
+  end
+
+  identities do
+    identity :unique_tenant_snapshot, [:tenant_id, :snapshot_at]
+  end
+end
