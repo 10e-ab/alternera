@@ -13,7 +13,7 @@ defmodule LoadTest.Http2Client do
 
   @proxy_port 8888
 
-  def run_scenario(concurrency, total_requests, mode, ports) do
+  def run_scenario(concurrency, requests_per_iteration, iterations, mode, ports) do
     # Reset telemetry counters before this scenario
     Tracker.reset()
 
@@ -21,19 +21,31 @@ defmodule LoadTest.Http2Client do
 
     IO.puts("      Multiplexing requests across #{length(ports)} ports...")
 
-    # Create tasks for concurrent requests
-    tasks =
-      for i <- 1..concurrency do
-        requests_per_task = div(total_requests, concurrency)
+    # Calculate requests per worker per iteration
+    requests_per_task = div(requests_per_iteration, concurrency)
+    actual_total = concurrency * requests_per_task * iterations
 
-        Task.async(fn ->
-          # Each worker establishes its own connections and reuses them
-          run_requests_with_pool(requests_per_task, i, mode, ports)
-        end)
-      end
+    IO.puts("      Running #{iterations} iteration(s) of #{requests_per_task} requests/worker...")
 
-    # Wait for all tasks
-    results = Enum.map(tasks, &Task.await(&1, 120_000))
+    # Run iterations to achieve total requests while maintaining same load pattern
+    all_results =
+      Enum.flat_map(1..iterations, fn iteration ->
+        if iterations > 1 and rem(iteration, 5) == 0 do
+          IO.puts("        Iteration #{iteration}/#{iterations}...")
+        end
+
+        # Create tasks for concurrent requests
+        tasks =
+          for i <- 1..concurrency do
+            Task.async(fn ->
+              # Each worker establishes its own connections and reuses them
+              run_requests_with_pool(requests_per_task, i, mode, ports)
+            end)
+          end
+
+        # Wait for all tasks in this iteration
+        Enum.flat_map(tasks, &Task.await(&1, 120_000))
+      end)
 
     end_time = System.monotonic_time(:millisecond)
     duration = end_time - start_time
@@ -41,7 +53,9 @@ defmodule LoadTest.Http2Client do
     # Get HTTP/2 connection statistics
     h2_stats = Tracker.get_stats()
 
-    Common.analyze_results(results, duration, total_requests, h2_stats)
+    IO.puts("      Completed #{length(all_results)} requests in #{iterations} iteration(s)")
+
+    Common.analyze_results([all_results], duration, actual_total, h2_stats)
   end
 
   # Run requests with TRUE HTTP/2 multiplexing

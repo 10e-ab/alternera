@@ -249,13 +249,18 @@ defmodule LoadTest.Scenarios do
     end
   end
 
-  @doc "Apply multiplier to request counts"
-  def apply_multiplier(scenarios, multiplier) when multiplier == 1.0, do: scenarios
+  @doc "Apply multiplier - adds iteration count to scenarios instead of inflating totals"
+  def apply_multiplier(scenarios, multiplier) when multiplier == 1.0 do
+    # Add iterations=1 to each scenario tuple
+    Enum.map(scenarios, fn {name, concurrency, total, ports} ->
+      {name, concurrency, total, ports, 1}
+    end)
+  end
 
   def apply_multiplier(scenarios, multiplier) do
+    iterations = round(multiplier)
     Enum.map(scenarios, fn {name, concurrency, total, ports} ->
-      new_total = round(total * multiplier)
-      {name, concurrency, new_total, ports}
+      {name, concurrency, total, ports, iterations}
     end)
   end
 end
@@ -325,24 +330,26 @@ defmodule LoadTest.Runner do
 
     # Show what we're running
     scenario_count = length(scenarios)
-    total_requests = Enum.reduce(scenarios, 0, fn {_, _, total, _}, acc -> acc + total end)
+    total_requests = Enum.reduce(scenarios, 0, fn {_, _, total, _, iterations}, acc -> acc + (total * iterations) end)
 
     IO.puts("\n📊 Running #{scenario_count} scenario(s), #{total_requests} total requests...")
     if request_multiplier != 1.0 do
-      IO.puts("   (Request multiplier: #{request_multiplier}x)")
+      IO.puts("   (Multiplier: #{request_multiplier}x = #{round(request_multiplier)} iterations per scenario)")
     end
     IO.puts(String.duplicate("-", 60))
 
     results =
-      Enum.map(scenarios, fn {name, concurrency, total, num_ports} ->
+      Enum.map(scenarios, fn {name, concurrency, total, num_ports, iterations} ->
+        effective_total = total * iterations
+        iter_info = if iterations > 1, do: " x#{iterations} iterations", else: ""
         IO.puts(
-          "\n🔄 Testing: #{name} (#{concurrency} concurrent, #{total} requests, #{num_ports} ports)"
+          "\n🔄 Testing: #{name} (#{concurrency} concurrent, #{total} req/iter#{iter_info} = #{effective_total} total, #{num_ports} ports)"
         )
 
         # Run direct test
         direct_label = if protocol == :http2, do: "Direct HTTP/2", else: "Direct #{title}"
         IO.puts("   └─ #{direct_label} connection...")
-        direct_results = run_scenario(protocol, concurrency, total, num_ports, :direct, ports)
+        direct_results = run_scenario(protocol, concurrency, total, num_ports, iterations, :direct, ports)
 
         # Run proxy test if available
         proxy_results =
@@ -355,7 +362,7 @@ defmodule LoadTest.Runner do
               end
 
             IO.puts("   └─ #{proxy_label}")
-            run_scenario(protocol, concurrency, total, num_ports, :proxy, ports)
+            run_scenario(protocol, concurrency, total, num_ports, iterations, :proxy, ports)
           else
             nil
           end
@@ -364,7 +371,7 @@ defmodule LoadTest.Runner do
         :erlang.garbage_collect()
         Process.sleep(500)
 
-        {name, concurrency, total, num_ports, direct_results, proxy_results}
+        {name, concurrency, effective_total, num_ports, direct_results, proxy_results}
       end)
 
     # Display results
@@ -392,17 +399,17 @@ defmodule LoadTest.Runner do
     Http2Tracker.attach_telemetry()
   end
 
-  defp run_scenario(:http, concurrency, total, num_ports, mode, ports) do
-    Http1Client.run_scenario(:http, concurrency, total, num_ports, mode, ports)
+  defp run_scenario(:http, concurrency, total, num_ports, iterations, mode, ports) do
+    Http1Client.run_scenario(:http, concurrency, total, num_ports, iterations, mode, ports)
   end
 
-  defp run_scenario(:https, concurrency, total, num_ports, mode, ports) do
-    Http1Client.run_scenario(:https, concurrency, total, num_ports, mode, ports)
+  defp run_scenario(:https, concurrency, total, num_ports, iterations, mode, ports) do
+    Http1Client.run_scenario(:https, concurrency, total, num_ports, iterations, mode, ports)
   end
 
-  defp run_scenario(:http2, concurrency, total, num_ports, mode, ports) do
+  defp run_scenario(:http2, concurrency, total, num_ports, iterations, mode, ports) do
     active_ports = Enum.take(ports, num_ports)
-    Http2Client.run_scenario(concurrency, total, mode, active_ports)
+    Http2Client.run_scenario(concurrency, total, iterations, mode, active_ports)
   end
 
   defp display_results(protocol, results, proxy_available, base_port, num_ports) do

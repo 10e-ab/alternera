@@ -13,7 +13,7 @@ defmodule LoadTest.Http1Client do
 
   @proxy_port 8888
 
-  def run_scenario(protocol, concurrency, total_requests, num_ports, mode, ports) do
+  def run_scenario(protocol, concurrency, requests_per_iteration, num_ports, iterations, mode, ports) do
     # Reset telemetry counters before this scenario
     Tracker.reset()
 
@@ -22,21 +22,34 @@ defmodule LoadTest.Http1Client do
     # Calculate available ports for this scenario
     active_ports = Enum.take(ports, num_ports)
 
-    # Create tasks for concurrent requests
-    # Each worker is assigned to a specific port for maximum connection reuse
-    tasks =
-      for i <- 1..concurrency do
-        requests_per_task = div(total_requests, concurrency)
-        # Assign worker to a specific port (round-robin)
-        assigned_port = Enum.at(active_ports, rem(i - 1, length(active_ports)))
+    # Calculate requests per worker per iteration
+    requests_per_task = div(requests_per_iteration, concurrency)
+    actual_total = concurrency * requests_per_task * iterations
 
-        Task.async(fn ->
-          run_requests(protocol, requests_per_task, i, assigned_port, mode)
-        end)
-      end
+    IO.puts("      Running #{iterations} iteration(s) of #{requests_per_task} requests/worker...")
 
-    # Wait for all tasks
-    results = Enum.map(tasks, &Task.await(&1, 120_000))
+    # Run iterations to achieve total requests while maintaining same load pattern
+    all_results =
+      Enum.flat_map(1..iterations, fn iteration ->
+        if iterations > 1 and rem(iteration, 5) == 0 do
+          IO.puts("        Iteration #{iteration}/#{iterations}...")
+        end
+
+        # Create tasks for concurrent requests
+        # Each worker is assigned to a specific port for maximum connection reuse
+        tasks =
+          for i <- 1..concurrency do
+            # Assign worker to a specific port (round-robin)
+            assigned_port = Enum.at(active_ports, rem(i - 1, length(active_ports)))
+
+            Task.async(fn ->
+              run_requests(protocol, requests_per_task, i, assigned_port, mode)
+            end)
+          end
+
+        # Wait for all tasks in this iteration
+        Enum.flat_map(tasks, &Task.await(&1, 120_000))
+      end)
 
     end_time = System.monotonic_time(:millisecond)
     duration = end_time - start_time
@@ -44,7 +57,9 @@ defmodule LoadTest.Http1Client do
     # Get telemetry-based connection reuse counts
     conn_stats = Tracker.get_stats()
 
-    Common.analyze_results(results, duration, total_requests, conn_stats)
+    IO.puts("      Completed #{length(all_results)} requests in #{iterations} iteration(s)")
+
+    Common.analyze_results([all_results], duration, actual_total, conn_stats)
   end
 
   defp run_requests(protocol, count, worker_id, assigned_port, mode) do
