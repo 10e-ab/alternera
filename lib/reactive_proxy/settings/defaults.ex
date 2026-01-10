@@ -97,6 +97,9 @@ defmodule ReactiveProxy.Settings.Defaults do
   @doc "Get default retention days for test executions"
   def retention_test_executions_days, do: get(:retention_test_executions_days) || 7
 
+  @doc "Get default retention days for performance metrics"
+  def retention_performance_metrics_days, do: get(:retention_performance_metrics_days) || 7
+
   @doc "Get default cleanup interval in hours"
   def cleanup_interval_hours, do: get(:cleanup_interval_hours) || 1
 
@@ -194,24 +197,71 @@ defmodule ReactiveProxy.Settings.Defaults do
   def section(_), do: %{}
 
   # Pool tuning defaults
-  # These values are read from :reactive_proxy, :outbound config or use sensible defaults
+  # Precedence: :outbound config (env var overrides) -> :proxy_defaults (config.exs)
+  # Tenant-specific overrides are applied separately by the Settings module.
 
   @doc """
   Get all pool tuning defaults as a map.
   Used by Settings module to merge with tenant-specific overrides.
+
+  Reads from :outbound config first (which may contain env var overrides),
+  then falls back to :proxy_defaults (the single source of truth in config.exs).
   """
   def pool_defaults do
+    # Runtime overrides from env vars (may be empty if no env vars set)
     outbound_config = Application.get_env(:reactive_proxy, :outbound, [])
+    # Base defaults from config.exs
+    proxy_defaults = Application.get_env(:reactive_proxy, :proxy_defaults, [])
 
     %{
-      http1_pool_size: Keyword.get(outbound_config, :http1_pool_size, 10),
-      http1_pool_timeout_ms: Keyword.get(outbound_config, :http1_pool_timeout_ms, 5_000),
-      http1_idle_timeout_ms: Keyword.get(outbound_config, :http1_idle_timeout_ms, 10_000),
+      http1_pool_size:
+        Keyword.get(
+          outbound_config,
+          :http1_pool_size,
+          Keyword.get(proxy_defaults, :outbound_http1_pool_size, 20)
+        ),
+      http1_pool_timeout_ms:
+        Keyword.get(
+          outbound_config,
+          :http1_pool_timeout_ms,
+          Keyword.get(proxy_defaults, :outbound_http1_pool_timeout_ms, 5_000)
+        ),
+      http1_idle_timeout_ms:
+        Keyword.get(
+          outbound_config,
+          :http1_idle_timeout_ms,
+          Keyword.get(proxy_defaults, :outbound_http1_idle_timeout_ms, 10_000)
+        ),
       http2_max_connections_per_host:
-        Keyword.get(outbound_config, :http2_max_connections_per_host, 4),
-      http2_busy_threshold: Keyword.get(outbound_config, :http2_busy_threshold, 0.8),
-      http2_queue_timeout_ms: Keyword.get(outbound_config, :http2_queue_timeout_ms, 5_000),
-      response_timeout_ms: Keyword.get(outbound_config, :response_timeout_ms, 30_000)
+        Keyword.get(
+          outbound_config,
+          :http2_max_connections_per_host,
+          Keyword.get(proxy_defaults, :outbound_http2_max_connections_per_host, 20)
+        ),
+      http2_busy_threshold:
+        Keyword.get(
+          outbound_config,
+          :http2_busy_threshold,
+          Keyword.get(proxy_defaults, :outbound_http2_busy_threshold, 0.8)
+        ),
+      http2_queue_timeout_ms:
+        Keyword.get(
+          outbound_config,
+          :http2_queue_timeout_ms,
+          Keyword.get(proxy_defaults, :outbound_http2_queue_timeout_ms, 5_000)
+        ),
+      http2_idle_timeout_ms:
+        Keyword.get(
+          outbound_config,
+          :http2_idle_timeout_ms,
+          Keyword.get(proxy_defaults, :outbound_http2_idle_timeout_ms, 120_000)
+        ),
+      response_timeout_ms:
+        Keyword.get(
+          outbound_config,
+          :response_timeout_ms,
+          Keyword.get(proxy_defaults, :outbound_response_timeout_ms, 30_000)
+        )
     }
   end
 

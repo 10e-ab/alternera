@@ -53,6 +53,7 @@ defmodule ReactiveProxy.Accounts.Tenant do
     :retention_passthrough_stats_days,
     :retention_certificate_errors_days,
     :retention_test_executions_days,
+    :retention_performance_metrics_days,
     :max_http_exchanges_storage_mb,
     :max_websocket_messages_storage_mb,
     :cleanup_interval_hours
@@ -87,6 +88,7 @@ defmodule ReactiveProxy.Accounts.Tenant do
     :http2_max_connections_per_host,
     :http2_busy_threshold,
     :http2_queue_timeout_ms,
+    :http2_idle_timeout_ms,
     :response_timeout_ms
   ]
 
@@ -452,6 +454,13 @@ defmodule ReactiveProxy.Accounts.Tenant do
       constraints min: 0
     end
 
+    attribute :retention_performance_metrics_days, :integer do
+      description "Number of days to retain performance metrics (0 = disable cleanup, null = system default of 7 days)"
+      allow_nil? true
+      public? true
+      constraints min: 0
+    end
+
     attribute :max_http_exchanges_storage_mb, :integer do
       description "Maximum storage for HTTP exchanges in MB (0 = disable limit, null = system default)"
       allow_nil? true
@@ -651,6 +660,13 @@ defmodule ReactiveProxy.Accounts.Tenant do
       allow_nil? true
       public? true
       constraints min: 0, max: 60_000
+    end
+
+    attribute :http2_idle_timeout_ms, :integer do
+      description "HTTP/2 connection idle timeout in milliseconds (nil = global default)"
+      allow_nil? true
+      public? true
+      constraints min: 10_000, max: 900_000
     end
 
     attribute :response_timeout_ms, :integer do
