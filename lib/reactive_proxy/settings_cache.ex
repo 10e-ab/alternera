@@ -28,11 +28,13 @@ defmodule ReactiveProxy.SettingsCache do
   @doc """
   Get cached settings for a specific tenant. Returns a map with settings or empty defaults if not loaded.
   Handles both binary and string UUID formats.
-  Requires a valid tenant_id.
+  Returns empty map for nil tenant_id.
 
   Uses ETS for fast concurrent reads - no GenServer serialization.
   """
-  def get_settings(tenant_id) when not is_nil(tenant_id) do
+  def get_settings(nil), do: %{}
+
+  def get_settings(tenant_id) do
     normalized_id = normalize_tenant_id(tenant_id)
 
     case :ets.lookup(@settings_table, {:settings, normalized_id}) do
@@ -44,11 +46,13 @@ defmodule ReactiveProxy.SettingsCache do
   @doc """
   Get only the ignored hosts list from cached settings for a specific tenant.
   Handles both binary and string UUID formats.
-  Requires a valid tenant_id.
+  Returns empty list for nil tenant_id.
 
   Uses ETS for fast concurrent reads - no GenServer serialization.
   """
-  def get_ignored_hosts(tenant_id) when not is_nil(tenant_id) do
+  def get_ignored_hosts(nil), do: []
+
+  def get_ignored_hosts(tenant_id) do
     settings = get_settings(tenant_id)
     settings[:ignored_hosts] || []
   end
@@ -57,11 +61,13 @@ defmodule ReactiveProxy.SettingsCache do
   Get the recording mode for a specific tenant from cached settings.
   Returns :record_all (default) or :record_selected.
   Handles both binary and string UUID formats.
-  Requires a valid tenant_id.
+  Returns :record_all for nil tenant_id.
 
   Uses ETS for fast concurrent reads - no GenServer serialization.
   """
-  def get_recording_mode(tenant_id) when not is_nil(tenant_id) do
+  def get_recording_mode(nil), do: :record_all
+
+  def get_recording_mode(tenant_id) do
     settings = get_settings(tenant_id)
     settings[:recording_mode] || :record_all
   end
@@ -70,11 +76,13 @@ defmodule ReactiveProxy.SettingsCache do
   Get the recorded hosts list from cached settings for a specific tenant.
   Only relevant when recording_mode is :record_selected.
   Handles both binary and string UUID formats.
-  Requires a valid tenant_id.
+  Returns empty list for nil tenant_id.
 
   Uses ETS for fast concurrent reads - no GenServer serialization.
   """
-  def get_recorded_hosts(tenant_id) when not is_nil(tenant_id) do
+  def get_recorded_hosts(nil), do: []
+
+  def get_recorded_hosts(tenant_id) do
     settings = get_settings(tenant_id)
     settings[:recorded_hosts] || []
   end

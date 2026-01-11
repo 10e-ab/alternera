@@ -453,10 +453,12 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
     now = DateTime.utc_now()
 
     # Build database record with proper UUID encoding
+    # Note: tenant_id is NOT included - websocket_messages table doesn't have this column
+    # The message gets tenant context through the session relationship
     db_record =
       attrs
       |> Map.put(:id, Ecto.UUID.dump!(message_id))
-      |> Map.put(:tenant_id, Ecto.UUID.dump!(tenant_id))
+      |> Map.put(:timestamp, now)
       |> Map.put(:inserted_at, now)
       |> Map.put(:updated_at, now)
       |> Map.put(:message_type, message_type)
@@ -466,13 +468,17 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
     case TrafficRepo.insert_all("websocket_messages", [db_record]) do
       {1, _} ->
         # Build message map for broadcast
+        # Include all fields the LiveView component expects with defaults
         message =
           attrs
           |> Map.put(:id, message_id)
           |> Map.put(:tenant_id, tenant_id)
-          |> Map.put(:created_at, now)
+          |> Map.put(:timestamp, now)
           |> Map.put(:message_type, message_type)
           |> Map.put(:opcode, opcode)
+          |> Map.put_new(:is_masked, false)
+          |> Map.put_new(:is_compressed, false)
+          |> Map.put_new(:is_fragmented, false)
 
         # Broadcast message creation to LiveView subscribers
         broadcast_message_created(message, tenant_id)

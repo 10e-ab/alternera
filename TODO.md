@@ -40,6 +40,7 @@
 - [ ] Add force/apply now to Tenant pool config changes
 - [ ] Add auto shrink/grow of pool based on max number of "ports" per tenant. 
 - [ ] Add auth info to each exchange and save it in the database. The idea is that we should see the auth and then "connection" path. Did we originate from CONNECT or CONNECT h/2
+- [ ] Large messages in websockets should be save to different folder then http messages
 
 ### Performance & Scalability
 
