@@ -391,6 +391,9 @@ defmodule ReactiveProxyWeb.Components.WebSocketMessageComponents do
                             data-original-content={get_raw_payload(message)}
                             data-is-prettified={to_string(get_payload_info(message, :is_prettified))}
                             data-has-nested={to_string(get_payload_info(message, :has_nested))}
+                            data-is-json={to_string(get_payload_info(message, :is_json))}
+                            data-is-xml="false"
+                            data-is-html="false"
                             data-record-id={message.id}
                             data-record-type="websocket_message"
                             data-target={@target}

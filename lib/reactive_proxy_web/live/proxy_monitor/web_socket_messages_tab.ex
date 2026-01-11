@@ -257,6 +257,64 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
     {:noreply, socket}
   end
 
+  def handle_event("show_raw_body", params, socket) do
+    body_id = params["body_id"] || params["body-id"]
+
+    socket =
+      push_event(socket, "update_body_display", %{
+        "body_id" => body_id,
+        "is_prettified" => false
+      })
+
+    {:noreply, socket}
+  end
+
+  def handle_event("prettify_body", params, socket) do
+    body_id = params["body_id"] || params["body-id"]
+
+    socket =
+      push_event(socket, "update_body_display", %{
+        "body_id" => body_id,
+        "is_prettified" => true
+      })
+
+    {:noreply, socket}
+  end
+
+  def handle_event("expand_nested_json", params, socket) do
+    body_id = params["body_id"] || params["body-id"]
+    record_id = params["record_id"] || params["record-id"]
+    tenant_id = socket.assigns.tenant_id
+
+    # Fetch the full message to get the complete payload
+    case fetch_message_payload(record_id, tenant_id) do
+      {:ok, payload} ->
+        socket =
+          push_event(socket, "update_body_display", %{
+            "body_id" => body_id,
+            "is_expanded" => true,
+            "expanded_content" => payload
+          })
+
+        {:noreply, socket}
+
+      {:error, _reason} ->
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("collapse_nested_json", params, socket) do
+    body_id = params["body_id"] || params["body-id"]
+
+    socket =
+      push_event(socket, "update_body_display", %{
+        "body_id" => body_id,
+        "is_collapsed" => true
+      })
+
+    {:noreply, socket}
+  end
+
   # Private functions
 
   defp default_filters do
@@ -664,5 +722,29 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
 
   defp websocket_session_fields_for_messages do
     [:upstream_url, :query_params, :headers]
+  end
+
+  defp fetch_message_payload(message_id, tenant_id) do
+    case WebSocketMessage
+         |> Ash.Query.filter(id == ^message_id)
+         |> Ash.Query.select([:payload_text, :payload_binary, :payload_preview])
+         |> Ash.read_one(actor: ReactiveProxy.SystemActor.new(), tenant: tenant_id) do
+      {:ok, nil} ->
+        {:error, :not_found}
+
+      {:ok, message} ->
+        payload =
+          cond do
+            message.payload_text -> message.payload_text
+            message.payload_binary -> Base.encode64(message.payload_binary)
+            true -> message.payload_preview || ""
+          end
+
+        {:ok, payload}
+
+      {:error, reason} ->
+        Logger.error("Failed to fetch WebSocket message payload: #{inspect(reason)}")
+        {:error, reason}
+    end
   end
 end
