@@ -1229,43 +1229,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           "Authentication failed for IP #{request_data.client_ip}: #{inspect(reason)}"
         )
 
-        Logger.warning("Headers provided: #{inspect(Map.keys(request_data.headers))}")
-
-        # Record authentication failure (tenant_id will be nil since auth failed)
-        # This is important for security auditing and debugging auth issues
-        url = build_url(request_data)
-
-        # Create minimal auth_info for unauthenticated requests
-        auth_info = %{
-          ip: request_data.client_ip,
-          method: "none",
-          tenant_id: nil
-        }
-
-        # Always record authentication failures for security auditing
-        # We don't check should_record_exchange since this is a security event
-        prepared_request =
-          HttpExchangeRecorder.broadcast_request(
-            request_data,
-            url,
-            nil,
-            # user_id
-            auth_info,
-            nil
-          )
-
-        error_reason = "Authentication failed: #{inspect(reason)}"
-
-        HttpExchangeRecorder.record_failed_exchange_async(
-          prepared_request,
-          error_reason,
-          0,
-          407,
-          "Proxy Authentication Required",
-          "text/plain"
-        )
-
-        # Send 407 Proxy Authentication Required
+        # Send 407 Proxy Authentication Required and close
         response = Authenticator.build_auth_required_response()
         send_to_socket(socket, response)
         close_socket(socket)
