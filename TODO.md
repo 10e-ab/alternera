@@ -31,7 +31,9 @@
 
 ## Proxy/Backend
 - [ ] Investigate table partitioning for traffic data tables (exchanges, websocket messages)
-- [ ] Implement HTTP/2 CONNECT method support (RFC 7540 Section 8.3) - see docs/HTTP2_CONNECT_IMPLEMENTATION_PLAN.md
+- [-] Implement HTTP/2 CONNECT method support (RFC 7540 Section 8.3) - see docs/HTTP2_CONNECT_IMPLEMENTATION_PLAN.md
+  - In progress on branch `feature/http2-connect`
+  - Authentication, intercept/passthrough modes, and traffic recording implemented
 - [ ] Add support for "sampling" during high load - e.g. only record 1 in N requests when load is high
 - [ ] Should we add "same as inbound" option for http2 outbound support?
 - [ ] Should we add "http/2" only for inbound Protocol?
