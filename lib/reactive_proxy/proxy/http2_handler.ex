@@ -420,59 +420,6 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     handle_stream_status_impl(stream_id, status, state)
   end
 
-  defp handle_stream_status_impl(stream_id, status, state) do
-    # Handle streaming status - start response collector and prepare for recording
-    Logger.debug("[HTTP/2] Stream #{stream_id} received status: #{status}")
-
-    # Get the stream to access request info for recording
-    stream = Map.get(state.streams, stream_id)
-
-    # Get existing stream_data (may already have prepared_request from recording_info message)
-    existing_stream_data = Map.get(state.streaming_responses, stream_id, %{})
-
-    # Initialize response collector and recording if we have stream info
-    new_data =
-      if stream do
-        # Generate record ID for this exchange
-        record_id = Ecto.UUID.generate()
-
-        # Get tenant_id from prepared_request if available (recording_info arrives first)
-        tenant_id = get_in(existing_stream_data, [:prepared_request, :tenant_id]) || "unknown"
-
-        # Get decompression setting for tenant
-        decompression_enabled =
-          ReactiveProxy.Settings.get_enable_response_decompression(tenant_id)
-
-        # Start response body collector
-        response_collector =
-          ReactiveProxy.StreamingBodyCollector.start_collection(record_id,
-            # Will be updated when headers arrive
-            content_type: "application/octet-stream",
-            tenant_id: tenant_id,
-            request_host: stream.authority,
-            decompression_enabled: decompression_enabled
-          )
-
-        %{
-          status: status,
-          response_collector: response_collector,
-          record_id: record_id
-        }
-      else
-        %{status: status}
-      end
-
-    # IMPORTANT: Merge with existing data to preserve prepared_request if already set
-    updated_stream_data = Map.merge(existing_stream_data, new_data)
-
-    updated_state = %{
-      state
-      | streaming_responses: Map.put(state.streaming_responses, stream_id, updated_stream_data)
-    }
-
-    {:noreply, updated_state}
-  end
-
   @impl GenServer
   def handle_info(
         {:stream_recording_info, stream_id, prepared_request, request_start_time,
@@ -622,6 +569,59 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   end
 
   ## Private Functions
+
+  defp handle_stream_status_impl(stream_id, status, state) do
+    # Handle streaming status - start response collector and prepare for recording
+    Logger.debug("[HTTP/2] Stream #{stream_id} received status: #{status}")
+
+    # Get the stream to access request info for recording
+    stream = Map.get(state.streams, stream_id)
+
+    # Get existing stream_data (may already have prepared_request from recording_info message)
+    existing_stream_data = Map.get(state.streaming_responses, stream_id, %{})
+
+    # Initialize response collector and recording if we have stream info
+    new_data =
+      if stream do
+        # Generate record ID for this exchange
+        record_id = Ecto.UUID.generate()
+
+        # Get tenant_id from prepared_request if available (recording_info arrives first)
+        tenant_id = get_in(existing_stream_data, [:prepared_request, :tenant_id]) || "unknown"
+
+        # Get decompression setting for tenant
+        decompression_enabled =
+          ReactiveProxy.Settings.get_enable_response_decompression(tenant_id)
+
+        # Start response body collector
+        response_collector =
+          ReactiveProxy.StreamingBodyCollector.start_collection(record_id,
+            # Will be updated when headers arrive
+            content_type: "application/octet-stream",
+            tenant_id: tenant_id,
+            request_host: stream.authority,
+            decompression_enabled: decompression_enabled
+          )
+
+        %{
+          status: status,
+          response_collector: response_collector,
+          record_id: record_id
+        }
+      else
+        %{status: status}
+      end
+
+    # IMPORTANT: Merge with existing data to preserve prepared_request if already set
+    updated_stream_data = Map.merge(existing_stream_data, new_data)
+
+    updated_state = %{
+      state
+      | streaming_responses: Map.put(state.streaming_responses, stream_id, updated_stream_data)
+    }
+
+    {:noreply, updated_state}
+  end
 
   defp send_settings(state) do
     settings_payload =
