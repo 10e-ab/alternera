@@ -80,16 +80,13 @@ defmodule ReactiveProxyWeb.Admin.UsersTab do
 
   @impl true
   def handle_event("search_users", %{"user_search" => query}, socket) do
-    # Notify parent to update URL
-    send(self(), {:update_user_search, query})
+    do_search_users(query, socket)
+  end
 
-    socket =
-      socket
-      |> assign(:user_search, query)
-      |> assign(:current_page, 1)
-      |> load_users()
-
-    {:noreply, socket}
+  # Handle phx-keyup event format which sends %{"value" => value}
+  @impl true
+  def handle_event("search_users", %{"value" => query}, socket) do
+    do_search_users(query, socket)
   end
 
   @impl true
@@ -220,6 +217,19 @@ defmodule ReactiveProxyWeb.Admin.UsersTab do
   end
 
   # Private helpers
+
+  defp do_search_users(query, socket) do
+    # Notify parent to update URL
+    send(self(), {:update_user_search, query})
+
+    socket =
+      socket
+      |> assign(:user_search, query)
+      |> assign(:current_page, 1)
+      |> load_users()
+
+    {:noreply, socket}
+  end
 
   defp load_users(socket) do
     sort_field = socket.assigns.user_sort_field

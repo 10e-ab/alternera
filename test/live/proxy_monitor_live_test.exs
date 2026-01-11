@@ -45,7 +45,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLiveTest do
 
       {:ok, _view, html} = live(conn, "/monitor")
 
-      assert html =~ "Proxy Monitor"
+      assert html =~ "Reactive Proxy"
       # Pagination only shows when there are results, so just check page loads without error
       refute html =~ "Something went wrong"
     end
@@ -436,7 +436,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLiveTest do
       {:ok, _view, html} = live(conn, "/monitor")
 
       # Should not crash with empty state
-      assert html =~ "Proxy Monitor"
+      assert html =~ "Reactive Proxy"
       # Pagination only shows when there are results
       # Check that there's no error message displayed
       refute html =~ "Something went wrong"
@@ -449,7 +449,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLiveTest do
       # Should handle invalid parameters gracefully
       {:ok, _view, html} = live(conn, "/monitor?row_limit=invalid&status=badstatus")
 
-      assert html =~ "Proxy Monitor"
+      assert html =~ "Reactive Proxy"
       # Should fall back to defaults without crashing
       refute html =~ "Something went wrong"
       refute html =~ "Error occurred"
@@ -470,7 +470,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLiveTest do
 
       # View should still be responsive
       html = render(view)
-      assert html =~ "Proxy Monitor"
+      assert html =~ "Reactive Proxy"
       # Check that no error message is displayed
       refute html =~ "Something went wrong"
       refute html =~ "Failed to"
@@ -518,7 +518,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLiveTest do
 
       # View should still be responsive
       html = render(view)
-      assert html =~ "Proxy Monitor"
+      assert html =~ "Reactive Proxy"
       # Should have processed at least some events
     end
   end

@@ -9,7 +9,7 @@ defmodule ReactiveProxy.Settings.PoolSettingsTest do
   alias ReactiveProxy.Settings.Defaults
 
   describe "pool_defaults/0" do
-    test "returns map with all 7 pool settings" do
+    test "returns map with all 11 pool settings" do
       defaults = Defaults.pool_defaults()
 
       assert is_map(defaults)
@@ -19,8 +19,12 @@ defmodule ReactiveProxy.Settings.PoolSettingsTest do
       assert Map.has_key?(defaults, :http2_max_connections_per_host)
       assert Map.has_key?(defaults, :http2_busy_threshold)
       assert Map.has_key?(defaults, :http2_queue_timeout_ms)
+      assert Map.has_key?(defaults, :http2_retry_max_attempts)
+      assert Map.has_key?(defaults, :http2_retry_wait_increment_ms)
+      assert Map.has_key?(defaults, :http2_idle_timeout_ms)
+      assert Map.has_key?(defaults, :http2_fallback_to_http1)
       assert Map.has_key?(defaults, :response_timeout_ms)
-      assert map_size(defaults) == 7
+      assert map_size(defaults) == 11
     end
 
     test "http1_pool_size has sensible default" do
@@ -41,9 +45,9 @@ defmodule ReactiveProxy.Settings.PoolSettingsTest do
       assert defaults.http1_idle_timeout_ms == 10_000
     end
 
-    test "http2_max_connections_per_host has sensible default (4)" do
+    test "http2_max_connections_per_host has sensible default (20)" do
       defaults = Defaults.pool_defaults()
-      assert defaults.http2_max_connections_per_host == 4
+      assert defaults.http2_max_connections_per_host == 20
     end
 
     test "http2_busy_threshold has sensible default (0.8)" do
@@ -86,7 +90,7 @@ defmodule ReactiveProxy.Settings.PoolSettingsTest do
     end
 
     test "http2_max_connections_per_host/0 returns default value" do
-      assert Defaults.http2_max_connections_per_host() == 4
+      assert Defaults.http2_max_connections_per_host() == 20
     end
 
     test "http2_busy_threshold/0 returns default value" do
@@ -103,7 +107,7 @@ defmodule ReactiveProxy.Settings.PoolSettingsTest do
   end
 
   describe "get_pool_config/1" do
-    test "returns map with all 7 pool settings" do
+    test "returns map with all 11 pool settings" do
       # Using a non-existent tenant should return all defaults
       config = Settings.get_pool_config("non-existent-tenant")
 
@@ -114,8 +118,12 @@ defmodule ReactiveProxy.Settings.PoolSettingsTest do
       assert Map.has_key?(config, :http2_max_connections_per_host)
       assert Map.has_key?(config, :http2_busy_threshold)
       assert Map.has_key?(config, :http2_queue_timeout_ms)
+      assert Map.has_key?(config, :http2_retry_max_attempts)
+      assert Map.has_key?(config, :http2_retry_wait_increment_ms)
+      assert Map.has_key?(config, :http2_idle_timeout_ms)
+      assert Map.has_key?(config, :http2_fallback_to_http1)
       assert Map.has_key?(config, :response_timeout_ms)
-      assert map_size(config) == 7
+      assert map_size(config) == 11
     end
 
     test "returns global defaults when tenant has no custom settings" do
@@ -156,13 +164,17 @@ defmodule ReactiveProxy.Settings.PoolSettingsTest do
       keys = Settings.pool_setting_keys()
 
       assert is_list(keys)
-      assert length(keys) == 7
+      assert length(keys) == 11
       assert :http1_pool_size in keys
       assert :http1_pool_timeout_ms in keys
       assert :http1_idle_timeout_ms in keys
       assert :http2_max_connections_per_host in keys
       assert :http2_busy_threshold in keys
       assert :http2_queue_timeout_ms in keys
+      assert :http2_retry_max_attempts in keys
+      assert :http2_retry_wait_increment_ms in keys
+      assert :http2_idle_timeout_ms in keys
+      assert :http2_fallback_to_http1 in keys
       assert :response_timeout_ms in keys
     end
   end

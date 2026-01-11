@@ -3,12 +3,16 @@
 ## UI/Frontend
 - [ ] Show in the scenario view that the verify steps is async(We also need to change back to use async verify steps)
 - [ ] Manually test body transformers
-- [x] Rename "Data" tab to "Storage"
 - [ ] Add action to remove host from ignore list in passthrough table 
-- [ ] Rename "Monitoring" to "Live" or "Live Monitor"
-- [x] When changing tabs or app we lost the "expanded row" state
+- [-] Rename "Monitoring" to "Live" or "Live Monitor"
+  - Renamed the label only
 
 ### High Priority
+- [ ] Create a test solution for verifying the authentication and authorization flows
+   - Proxy authentication
+   - UI authentication
+   - API key authentication
+   - MCP authentication
 
 ### Search & Monitoring
 
@@ -19,14 +23,6 @@
 - [ ] Create a new system test suite for e2e tests
 
 ### Settings & Configuration
-- [x] Refactor config files (dev.exs/runtime.exs) - see docs/CONFIG_REFACTORING_PLAN.md
-  - Added :proxy_defaults to config.exs as single source of truth
-  - runtime.exs now only sets config when env var is explicitly provided
-  - Removed duplicate proxy/inbound/outbound from dev.exs
-  - All code now uses fallback chain: env var -> proxy_defaults -> hardcoded default
-- [x] Per-tenant pool tuning settings - see docs/PER_TENANT_POOL_TUNING_PLAN.md
-  - Allow superusers to tune http1_pool_size, http2_max_connections_per_host, etc. per tenant
-  - Graceful pool recreation when settings change
 
 ### User Management & Admin
 - [ ] Manually test the invite flow end-to-end (add member, receive email, set password, login)
@@ -41,6 +37,7 @@
 - [ ] Should we add "http/2" only for inbound Protocol?
 - [ ] Add force/apply now to Tenant pool config changes
 - [ ] Add auto shrink/grow of pool based on max number of "ports" per tenant. 
+- [ ] Add auth info to each exchange and save it in the database. The idea is that we should see the auth and then "connection" path. Did we originate from CONNECT or CONNECT h/2
 
 ### Performance & Scalability
 - [x] Investigate if HTTP/2 pool needs idle timeout (MintHttp2Pool uses gen_statem, has :last_used_at but no cleanup)
@@ -84,7 +81,18 @@ Ideas and features that might be worth exploring but aren't committed yet:
 - [ ] Foreign key violation when saving rule executions - `save_rule_executions` runs in an async `Task.start` which can execute before the http_exchange is committed to the database. Error: `foreign_key_violation on rule_executions_exchange_id_fkey - Key (exchange_id) is not present in table http_exchanges_legacy`. Need to either defer rule execution creation, make exchange_id nullable, or save in same transaction.
 - [ ] zlib :data_error in test script - Test script reports `Erlang error: :data_error` for localhost:9999 endpoints. Pre-existing issue unrelated to recent pool fixes. Likely incorrect decompression being triggered for uncompressed responses.
 
-## Completed Items
+#- [x] Refactor config files (dev.exs/runtime.exs) - see docs/CONFIG_REFACTORING_PLAN.md
+  - Added :proxy_defaults to config.exs as single source of truth
+  - runtime.exs now only sets config when env var is explicitly provided
+  - Removed duplicate proxy/inbound/outbound from dev.exs
+  - All code now uses fallback chain: env var -> proxy_defaults -> hardcoded default
+
+# Completed Items
+- [x] When changing tabs or app we lost the "expanded row" state
+- [x] Per-tenant pool tuning settings - see docs/PER_TENANT_POOL_TUNING_PLAN.md
+  - Allow superusers to tune http1_pool_size, http2_max_connections_per_host, etc. per tenant
+  - Graceful pool recreation when settings change
+- [x] Rename "Data" tab to "Storage"
 - [x] Http/2 support is still not fully working - It works better now, currently no known issues 
 - [x] Why do we have authorize?: false all over the place? docs/AUTHORIZATION_PATTERN.md
 - [x] Add support for Compiling Mocks and Tests, similar to what we have for Rules
