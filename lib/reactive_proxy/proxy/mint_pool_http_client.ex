@@ -38,7 +38,12 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
       http2_max_connections_per_host:
         Keyword.get(proxy_defaults, :outbound_http2_max_connections_per_host, 20),
       http2_busy_threshold: Keyword.get(proxy_defaults, :outbound_http2_busy_threshold, 0.8),
-      http2_queue_timeout_ms: Keyword.get(proxy_defaults, :outbound_http2_queue_timeout_ms, 5_000),
+      http2_queue_timeout_ms:
+        Keyword.get(proxy_defaults, :outbound_http2_queue_timeout_ms, 5_000),
+      http2_retry_max_attempts:
+        Keyword.get(proxy_defaults, :outbound_http2_retry_max_attempts, 3),
+      http2_retry_wait_increment_ms:
+        Keyword.get(proxy_defaults, :outbound_http2_retry_wait_increment_ms, 1_000),
       response_timeout_ms: Keyword.get(proxy_defaults, :outbound_response_timeout_ms, 30_000)
     ]
 
@@ -80,6 +85,16 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
   # Set to 0 to disable queuing and fall back to HTTP/1.1 immediately
   defp default_outbound_http2_queue_timeout do
     Keyword.get(outbound_config(), :http2_queue_timeout_ms, 5_000)
+  end
+
+  # Max retry attempts after queue wait before falling back to HTTP/1.1
+  defp default_outbound_http2_retry_max_attempts do
+    Keyword.get(outbound_config(), :http2_retry_max_attempts, 3)
+  end
+
+  # Increment per retry for progressive backoff (1s, 2s, 3s with default 1000ms)
+  defp default_outbound_http2_retry_wait_increment_ms do
+    Keyword.get(outbound_config(), :http2_retry_wait_increment_ms, 1_000)
   end
 
   # Shared outbound settings
@@ -424,9 +439,7 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
       nil ->
         # Pool process was closed (likely due to idle timeout)
         # Clean up the dead pool entry and recreate
-        Logger.debug(
-          "HTTP/2 pool #{pool_name} closed (idle timeout?), recreating"
-        )
+        Logger.debug("HTTP/2 pool #{pool_name} closed (idle timeout?), recreating")
 
         # Find and remove the dead pool entry from registry (it has index in key)
         cleanup_dead_http2_pool(tenant_id, host, port, pool_name)
@@ -439,6 +452,7 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
             # Still can't create pool, fall back to HTTP/1.1
             Logger.debug("Failed to recreate HTTP/2 pool, falling back to HTTP/1.1")
             emit_http1_fallback_telemetry(host, port, tenant_id, :pool_recreation_failed, nil)
+
             {:http1_fallback_final,
              make_http1_request(tenant_id, scheme, host, port, path, method, headers, body, opts)}
 
@@ -887,7 +901,7 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
   # Wait for HTTP/2 capacity or fallback to HTTP/1.1
   # Maximum retries after queue wait before falling back to HTTP/1.1
   # When requests race for the same capacity slot, retry instead of immediate fallback
-  @max_retries_after_queue_wait 5
+  # Uses progressive backoff: 1s, 2s, 3s (configurable via outbound_http2_retry_*)
 
   defp wait_or_fallback(
          tenant_id,
@@ -920,6 +934,9 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
         )
 
       # Try the request with retries - race conditions can cause first attempt to fail
+      max_retries = default_outbound_http2_retry_max_attempts()
+      wait_increment = default_outbound_http2_retry_wait_increment_ms()
+
       retry_http2_after_queue_wait(
         pool_name,
         tenant_id,
@@ -933,7 +950,9 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
         opts,
         pool_count,
         busy_threshold,
-        @max_retries_after_queue_wait
+        max_retries,
+        wait_increment,
+        max_retries
       )
     else
       # Queuing disabled - immediate fallback
@@ -948,6 +967,9 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
 
   # Retry HTTP/2 request after queue wait with multiple attempts
   # Tries different pools on each retry to handle race conditions
+  # max_retries: total number of retries (for calculating wait time)
+  # wait_increment_ms: progressive backoff increment (1s, 2s, 3s with 1000ms)
+  # retries_left: remaining retries
   defp retry_http2_after_queue_wait(
          pool_name,
          tenant_id,
@@ -961,61 +983,58 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
          opts,
          pool_count,
          busy_threshold,
+         max_retries,
+         wait_increment_ms,
          retries_left
        ) do
     case do_http2_pool_request(pool_name, scheme, host, port, path, method, headers, body, opts) do
       {:ok, response} ->
         # Track if this was a retry (less than max retries remaining)
-        if retries_left < @max_retries_after_queue_wait do
+        if retries_left < max_retries do
           :telemetry.execute(
             [:reactive_proxy, :outbound, :http2, :post_queue_retry_success],
             %{count: 1},
-            %{host: host, port: port, tenant_id: tenant_id, attempts: @max_retries_after_queue_wait - retries_left + 1}
+            %{
+              host: host,
+              port: port,
+              tenant_id: tenant_id,
+              attempts: max_retries - retries_left + 1
+            }
           )
         end
 
         {:ok, response}
 
       {:error, _reason} when retries_left > 0 ->
-        # Any error - retry on a different pool or same pool after brief pause
-        case find_available_http2_pool(tenant_id, host, port, pool_count, busy_threshold) do
-          {:ok, new_pool_name} ->
-            retry_http2_after_queue_wait(
-              new_pool_name,
-              tenant_id,
-              scheme,
-              host,
-              port,
-              path,
-              method,
-              headers,
-              body,
-              opts,
-              pool_count,
-              busy_threshold,
-              retries_left - 1
-            )
+        # Any error - wait with progressive backoff, then retry
+        # Wait time increases: 1s, 2s, 3s for each retry (configurable)
+        wait_ms = (max_retries - retries_left + 1) * wait_increment_ms
+        Process.sleep(wait_ms)
 
-          _no_capacity ->
-            # All pools busy or no connections - brief pause then retry on same pool
-            Process.sleep(10)
+        # Try to find a pool with capacity, or retry on same pool
+        next_pool =
+          case find_available_http2_pool(tenant_id, host, port, pool_count, busy_threshold) do
+            {:ok, available_pool} -> available_pool
+            _no_capacity -> pool_name
+          end
 
-            retry_http2_after_queue_wait(
-              pool_name,
-              tenant_id,
-              scheme,
-              host,
-              port,
-              path,
-              method,
-              headers,
-              body,
-              opts,
-              pool_count,
-              busy_threshold,
-              retries_left - 1
-            )
-        end
+        retry_http2_after_queue_wait(
+          next_pool,
+          tenant_id,
+          scheme,
+          host,
+          port,
+          path,
+          method,
+          headers,
+          body,
+          opts,
+          pool_count,
+          busy_threshold,
+          max_retries,
+          wait_increment_ms,
+          retries_left - 1
+        )
 
       {:error, _reason} ->
         # No retries left - fall back to HTTP/1.1
@@ -1603,9 +1622,7 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
             :ok
         end
 
-        Logger.debug(
-          "Cleaned up dead HTTP/2 pool #{index} for #{host}:#{port}"
-        )
+        Logger.debug("Cleaned up dead HTTP/2 pool #{index} for #{host}:#{port}")
 
       nil ->
         # Entry not found, might have been cleaned up already

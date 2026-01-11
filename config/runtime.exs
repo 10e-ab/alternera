@@ -153,6 +153,12 @@ outbound_overrides =
     if(env = System.get_env("REACTIVE_PROXY_OUTBOUND_HTTP2_QUEUE_TIMEOUT_MS"),
       do: {:http2_queue_timeout_ms, String.to_integer(env)}
     ),
+    if(env = System.get_env("REACTIVE_PROXY_OUTBOUND_HTTP2_RETRY_MAX_ATTEMPTS"),
+      do: {:http2_retry_max_attempts, String.to_integer(env)}
+    ),
+    if(env = System.get_env("REACTIVE_PROXY_OUTBOUND_HTTP2_RETRY_WAIT_INCREMENT_MS"),
+      do: {:http2_retry_wait_increment_ms, String.to_integer(env)}
+    ),
     if(env = System.get_env("REACTIVE_PROXY_OUTBOUND_RESPONSE_TIMEOUT_MS"),
       do: {:response_timeout_ms, String.to_integer(env)}
     )

@@ -2904,7 +2904,9 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
           Enum.reduce(tenant_ids_with_data, {0, []}, fn tenant_id, {acc_count, acc_snapshots} ->
             case create_tenant_snapshot(tenant_id, metrics, snapshot_at, interval_seconds) do
               {:ok, snapshot} ->
-                snapshot_data = build_snapshot_data(snapshot, tenant_id, snapshot_at, interval_seconds)
+                snapshot_data =
+                  build_snapshot_data(snapshot, tenant_id, snapshot_at, interval_seconds)
+
                 {acc_count + 1, [snapshot_data | acc_snapshots]}
 
               {:error, error} ->
@@ -3006,7 +3008,8 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
 
         # Build pool stats for this tenant (tenant_id_str is already a string)
         # Pass metrics so we can calculate perf_metrics without GenServer.call
-        tenant_pool_stats = build_tenant_pool_stats(tenant_id_str, pool_stats, http2_stats, metrics)
+        tenant_pool_stats =
+          build_tenant_pool_stats(tenant_id_str, pool_stats, http2_stats, metrics)
 
         ReactiveProxy.StreamBuffer.add_message(
           stream_type,

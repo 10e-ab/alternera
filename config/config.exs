@@ -126,6 +126,10 @@ config :reactive_proxy,
     outbound_http2_max_connections_per_host: 20,
     outbound_http2_busy_threshold: 0.8,
     outbound_http2_queue_timeout_ms: 5_000,
+    # Retry configuration for HTTP/2 requests after queue wait
+    # Uses progressive backoff: 1s, 2s, 3s (total 6s with 3 retries)
+    outbound_http2_retry_max_attempts: 3,
+    outbound_http2_retry_wait_increment_ms: 1_000,
     # Idle timeout for HTTP/2 connections with no active requests (2 minutes)
     # Longer than HTTP/1.1 (10s) since HTTP/2 connections are more expensive to establish
     outbound_http2_idle_timeout_ms: 120_000,
