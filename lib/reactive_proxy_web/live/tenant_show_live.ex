@@ -10,11 +10,11 @@ defmodule ReactiveProxyWeb.TenantShowLive do
   alias ReactiveProxy.Accounts.{ProxyUser, Tenant, UserTenantMembership}
   alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.Proxy.PassthroughStats
-  alias ReactiveProxy.Proxy.RuleExecution
+  alias ReactiveProxy.RoutingRules.RuleExecution
   alias ReactiveProxy.Proxy.WebSocketMessage
   alias ReactiveProxy.Proxy.WebSocketSession
   alias ReactiveProxy.Settings.Defaults
-  alias ReactiveProxy.SSL.CertificateError
+  alias ReactiveProxy.Proxy.CertificateError
   alias ReactiveProxy.SSL.{TenantCertificate, UpstreamCaCertificate}
   alias ReactiveProxy.Testing.Environment
   alias ReactiveProxy.Testing.Test
