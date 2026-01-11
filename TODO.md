@@ -3,12 +3,16 @@
 ## UI/Frontend
 - [ ] Show in the scenario view that the verify steps is async(We also need to change back to use async verify steps)
 - [ ] Manually test body transformers
-- [x] Rename "Data" tab to "Storage"
 - [ ] Add action to remove host from ignore list in passthrough table 
-- [ ] Rename "Monitoring" to "Live" or "Live Monitor"
-- [x] When changing tabs or app we lost the "expanded row" state
+- [-] Rename "Monitoring" to "Live" or "Live Monitor"
+  - Renamed the label only
 
 ### High Priority
+- [ ] Create a test solution for verifying the authentication and authorization flows
+   - Proxy authentication
+   - UI authentication
+   - API key authentication
+   - MCP authentication
 
 ### Search & Monitoring
 
@@ -27,11 +31,17 @@
 
 ## Proxy/Backend
 - [ ] Investigate table partitioning for traffic data tables (exchanges, websocket messages)
-- [ ] Implement HTTP/2 CONNECT method support (RFC 7540 Section 8.3) - see docs/HTTP2_CONNECT_IMPLEMENTATION_PLAN.md
+- [-] Implement HTTP/2 CONNECT method support (RFC 7540 Section 8.3) - see docs/HTTP2_CONNECT_IMPLEMENTATION_PLAN.md
+  - In progress on branch `feature/http2-connect`
+  - Authentication, intercept/passthrough modes, and traffic recording implemented
+- [ ] Add support for "sampling" during high load - e.g. only record 1 in N requests when load is high
+- [ ] Should we add "same as inbound" option for http2 outbound support?
+- [ ] Should we add "http/2" only for inbound Protocol?
+- [ ] Add force/apply now to Tenant pool config changes
+- [ ] Add auto shrink/grow of pool based on max number of "ports" per tenant. 
+- [ ] Add auth info to each exchange and save it in the database. The idea is that we should see the auth and then "connection" path. Did we originate from CONNECT or CONNECT h/2
 
 ### Performance & Scalability
-- [ ] Investigate if HTTP/2 pool needs idle timeout (MintHttp2Pool uses gen_statem, has :last_used_at but no cleanup)
-
 ### Features
 
 ## Code Quality & Refactoring
@@ -42,7 +52,11 @@
 
 Ideas and features that might be worth exploring but aren't committed yet:
 
-- [ ] Insert trafic in batches instead of one by one
+- [ ] Should we listen to multiple ports that only allow http, https or https/2?
+  - 8888 All protocols
+  - 8887 https only
+  - 8886 http only
+  - 8885 https/2 only
 - [ ] Add "Simlulator" feataure to /tests. The idea is to have a way to simulate traffic based on recorded exchanges. So you can replay traffic to a target system based on recorded exchanges. Or maybe we have to use use Probes
 - [ ] **XPath Namespace Wildcard Support**: Add automatic conversion of `/*:element` and `//*:element` to `//*[local-name()='element']` for better UX
   - Currently requires verbose XPath 1.0 syntax: `//*[local-name()='identifier']`
@@ -68,7 +82,23 @@ Ideas and features that might be worth exploring but aren't committed yet:
 - [ ] Foreign key violation when saving rule executions - `save_rule_executions` runs in an async `Task.start` which can execute before the http_exchange is committed to the database. Error: `foreign_key_violation on rule_executions_exchange_id_fkey - Key (exchange_id) is not present in table http_exchanges_legacy`. Need to either defer rule execution creation, make exchange_id nullable, or save in same transaction.
 - [ ] zlib :data_error in test script - Test script reports `Erlang error: :data_error` for localhost:9999 endpoints. Pre-existing issue unrelated to recent pool fixes. Likely incorrect decompression being triggered for uncompressed responses.
 
-## Completed Items
+#- [x] Refactor config files (dev.exs/runtime.exs) - see docs/CONFIG_REFACTORING_PLAN.md
+  - Added :proxy_defaults to config.exs as single source of truth
+  - runtime.exs now only sets config when env var is explicitly provided
+  - Removed duplicate proxy/inbound/outbound from dev.exs
+  - All code now uses fallback chain: env var -> proxy_defaults -> hardcoded default
+
+# Completed Items
+- [x] Investigate if HTTP/2 pool needs idle timeout (MintHttp2Pool uses gen_statem, has :last_used_at but no cleanup)
+  - Added 60-second idle timeout for connections with no active requests
+  - Added `connected_read_only` state for graceful GOAWAY handling (like Finch)
+  - Added state transition checks after processing responses to detect GOAWAY
+- [x] Insert trafic in batches instead of one by one
+- [x] When changing tabs or app we lost the "expanded row" state
+- [x] Per-tenant pool tuning settings - see docs/PER_TENANT_POOL_TUNING_PLAN.md
+  - Allow superusers to tune http1_pool_size, http2_max_connections_per_host, etc. per tenant
+  - Graceful pool recreation when settings change
+- [x] Rename "Data" tab to "Storage"
 - [x] Http/2 support is still not fully working - It works better now, currently no known issues 
 - [x] Why do we have authorize?: false all over the place? docs/AUTHORIZATION_PATTERN.md
 - [x] Add support for Compiling Mocks and Tests, similar to what we have for Rules
