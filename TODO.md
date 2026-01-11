@@ -42,10 +42,6 @@
 - [ ] Add auth info to each exchange and save it in the database. The idea is that we should see the auth and then "connection" path. Did we originate from CONNECT or CONNECT h/2
 
 ### Performance & Scalability
-- [x] Investigate if HTTP/2 pool needs idle timeout (MintHttp2Pool uses gen_statem, has :last_used_at but no cleanup)
-  - Added 60-second idle timeout for connections with no active requests
-  - Added `connected_read_only` state for graceful GOAWAY handling (like Finch)
-  - Added state transition checks after processing responses to detect GOAWAY
 
 ### Features
 
@@ -57,7 +53,11 @@
 
 Ideas and features that might be worth exploring but aren't committed yet:
 
-- [ ] Insert trafic in batches instead of one by one
+- [ ] Should we listen to multiple ports that only allow http, https or https/2?
+  - 8888 All protocols
+  - 8887 https only
+  - 8886 http only
+  - 8885 https/2 only
 - [ ] Add "Simlulator" feataure to /tests. The idea is to have a way to simulate traffic based on recorded exchanges. So you can replay traffic to a target system based on recorded exchanges. Or maybe we have to use use Probes
 - [ ] **XPath Namespace Wildcard Support**: Add automatic conversion of `/*:element` and `//*:element` to `//*[local-name()='element']` for better UX
   - Currently requires verbose XPath 1.0 syntax: `//*[local-name()='identifier']`
@@ -90,6 +90,11 @@ Ideas and features that might be worth exploring but aren't committed yet:
   - All code now uses fallback chain: env var -> proxy_defaults -> hardcoded default
 
 # Completed Items
+- [x] Investigate if HTTP/2 pool needs idle timeout (MintHttp2Pool uses gen_statem, has :last_used_at but no cleanup)
+  - Added 60-second idle timeout for connections with no active requests
+  - Added `connected_read_only` state for graceful GOAWAY handling (like Finch)
+  - Added state transition checks after processing responses to detect GOAWAY
+- [x] Insert trafic in batches instead of one by one
 - [x] When changing tabs or app we lost the "expanded row" state
 - [x] Per-tenant pool tuning settings - see docs/PER_TENANT_POOL_TUNING_PLAN.md
   - Allow superusers to tune http1_pool_size, http2_max_connections_per_host, etc. per tenant
