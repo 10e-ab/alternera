@@ -39,6 +39,10 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
     :http2_max_connections_per_host,
     :http2_busy_threshold,
     :http2_queue_timeout_ms,
+    :http2_retry_max_attempts,
+    :http2_retry_wait_increment_ms,
+    :http2_fallback_to_http1,
+    :http2_idle_timeout_ms,
     :response_timeout_ms
   ]
 
@@ -321,6 +325,10 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
         parse_integer_field(params["http2_max_connections_per_host"]),
       http2_busy_threshold: parse_float_field(params["http2_busy_threshold"]),
       http2_queue_timeout_ms: parse_integer_field(params["http2_queue_timeout_ms"]),
+      http2_retry_max_attempts: parse_integer_field(params["http2_retry_max_attempts"]),
+      http2_retry_wait_increment_ms: parse_integer_field(params["http2_retry_wait_increment_ms"]),
+      http2_fallback_to_http1: parse_boolean_field(params["http2_fallback_to_http1"]),
+      http2_idle_timeout_ms: parse_integer_field(params["http2_idle_timeout_ms"]),
       response_timeout_ms: parse_integer_field(params["response_timeout_ms"])
     }
   end
@@ -440,6 +448,13 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
 
   defp parse_float_field(value) when is_float(value), do: value
   defp parse_float_field(value) when is_integer(value), do: value / 1
+
+  # Parse boolean field - "true"/"false" strings, nil for empty/unset
+  defp parse_boolean_field(nil), do: nil
+  defp parse_boolean_field(""), do: nil
+  defp parse_boolean_field("true"), do: true
+  defp parse_boolean_field("false"), do: false
+  defp parse_boolean_field(value) when is_boolean(value), do: value
 
   # Format pool setting for display in form
   defp format_pool_setting(nil, _default), do: ""

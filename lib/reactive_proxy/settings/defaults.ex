@@ -250,6 +250,24 @@ defmodule ReactiveProxy.Settings.Defaults do
           :http2_queue_timeout_ms,
           Keyword.get(proxy_defaults, :outbound_http2_queue_timeout_ms, 5_000)
         ),
+      http2_retry_max_attempts:
+        Keyword.get(
+          outbound_config,
+          :http2_retry_max_attempts,
+          Keyword.get(proxy_defaults, :outbound_http2_retry_max_attempts, 3)
+        ),
+      http2_retry_wait_increment_ms:
+        Keyword.get(
+          outbound_config,
+          :http2_retry_wait_increment_ms,
+          Keyword.get(proxy_defaults, :outbound_http2_retry_wait_increment_ms, 1_000)
+        ),
+      http2_fallback_to_http1:
+        Keyword.get(
+          outbound_config,
+          :http2_fallback_to_http1,
+          Keyword.get(proxy_defaults, :outbound_http2_fallback_to_http1, true)
+        ),
       http2_idle_timeout_ms:
         Keyword.get(
           outbound_config,
@@ -282,6 +300,15 @@ defmodule ReactiveProxy.Settings.Defaults do
 
   @doc "Get default HTTP/2 queue timeout in ms"
   def http2_queue_timeout_ms, do: pool_defaults().http2_queue_timeout_ms
+
+  @doc "Get default HTTP/2 retry max attempts"
+  def http2_retry_max_attempts, do: pool_defaults().http2_retry_max_attempts
+
+  @doc "Get default HTTP/2 retry wait increment in ms"
+  def http2_retry_wait_increment_ms, do: pool_defaults().http2_retry_wait_increment_ms
+
+  @doc "Get default HTTP/2 fallback to HTTP/1.1 setting"
+  def http2_fallback_to_http1, do: pool_defaults().http2_fallback_to_http1
 
   @doc "Get default response timeout in ms"
   def response_timeout_ms, do: pool_defaults().response_timeout_ms

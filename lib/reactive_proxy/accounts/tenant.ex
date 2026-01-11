@@ -88,6 +88,9 @@ defmodule ReactiveProxy.Accounts.Tenant do
     :http2_max_connections_per_host,
     :http2_busy_threshold,
     :http2_queue_timeout_ms,
+    :http2_retry_max_attempts,
+    :http2_retry_wait_increment_ms,
+    :http2_fallback_to_http1,
     :http2_idle_timeout_ms,
     :response_timeout_ms
   ]
@@ -660,6 +663,26 @@ defmodule ReactiveProxy.Accounts.Tenant do
       allow_nil? true
       public? true
       constraints min: 0, max: 60_000
+    end
+
+    attribute :http2_retry_max_attempts, :integer do
+      description "Max retry attempts after HTTP/2 queue wait (nil = global default)"
+      allow_nil? true
+      public? true
+      constraints min: 0, max: 10
+    end
+
+    attribute :http2_retry_wait_increment_ms, :integer do
+      description "Wait increment per retry in milliseconds for progressive backoff (nil = global default)"
+      allow_nil? true
+      public? true
+      constraints min: 100, max: 10_000
+    end
+
+    attribute :http2_fallback_to_http1, :boolean do
+      description "Fallback to HTTP/1.1 when HTTP/2 pools are exhausted (nil = global default of true)"
+      allow_nil? true
+      public? true
     end
 
     attribute :http2_idle_timeout_ms, :integer do

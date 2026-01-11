@@ -247,6 +247,9 @@ defmodule ReactiveProxy.Settings do
     :http2_max_connections_per_host,
     :http2_busy_threshold,
     :http2_queue_timeout_ms,
+    :http2_retry_max_attempts,
+    :http2_retry_wait_increment_ms,
+    :http2_fallback_to_http1,
     :http2_idle_timeout_ms,
     :response_timeout_ms
   ]

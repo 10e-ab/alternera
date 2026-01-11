@@ -708,6 +708,12 @@
               </dd>
             </div>
             <div class="flex justify-between">
+              <dt class="text-sm text-gray-500 dark:text-gray-400">Fallback to HTTP/1.1</dt>
+              <dd class="text-sm font-medium text-gray-900 dark:text-white">
+                {if @pool_config.http2_fallback_to_http1, do: "Enabled", else: "Disabled"}
+              </dd>
+            </div>
+            <div class="flex justify-between">
               <dt class="text-sm text-gray-500 dark:text-gray-400">Idle Timeout</dt>
               <dd class="text-sm font-medium text-gray-900 dark:text-white">
                 {@pool_config.http2_idle_timeout_ms} ms

@@ -1482,6 +1482,70 @@
                 </div>
                 <div>
                   <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                    Retry Max Attempts
+                  </label>
+                  <input
+                    type="number"
+                    name="form[http2_retry_max_attempts]"
+                    value={@form_data["http2_retry_max_attempts"]}
+                    placeholder={"#{@defaults.http2_retry_max_attempts} (default)"}
+                    min="0"
+                    max="10"
+                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                  />
+                  <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                    Retries after queue wait (0-10)
+                  </p>
+                </div>
+                <div>
+                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                    Retry Wait Increment (ms)
+                  </label>
+                  <input
+                    type="number"
+                    name="form[http2_retry_wait_increment_ms]"
+                    value={@form_data["http2_retry_wait_increment_ms"]}
+                    placeholder={"#{@defaults.http2_retry_wait_increment_ms} (default)"}
+                    min="100"
+                    max="10000"
+                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                  />
+                  <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                    Progressive backoff per retry (100-10000)
+                  </p>
+                </div>
+                <div>
+                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                    Fallback to HTTP/1.1
+                  </label>
+                  <select
+                    name="form[http2_fallback_to_http1]"
+                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                  >
+                    <option value="" selected={is_nil(@form_data["http2_fallback_to_http1"])}>
+                      Use default ({if @defaults.http2_fallback_to_http1,
+                        do: "enabled",
+                        else: "disabled"})
+                    </option>
+                    <option
+                      value="true"
+                      selected={@form_data["http2_fallback_to_http1"] == "true"}
+                    >
+                      Enabled
+                    </option>
+                    <option
+                      value="false"
+                      selected={@form_data["http2_fallback_to_http1"] == "false"}
+                    >
+                      Disabled
+                    </option>
+                  </select>
+                  <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                    Fallback to HTTP/1.1 when HTTP/2 exhausted
+                  </p>
+                </div>
+                <div>
+                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
                     Idle Timeout (ms)
                   </label>
                   <input
@@ -1601,6 +1665,33 @@
             <% else %>
               <span class="text-gray-400 dark:text-gray-500 italic">
                 {@defaults.http2_queue_timeout_ms} ms (global default)
+              </span>
+            <% end %>
+          </:item>
+          <:item label="HTTP/2 Retry Max Attempts">
+            <%= if @tenant.http2_retry_max_attempts do %>
+              {@tenant.http2_retry_max_attempts}
+            <% else %>
+              <span class="text-gray-400 dark:text-gray-500 italic">
+                {@defaults.http2_retry_max_attempts} (global default)
+              </span>
+            <% end %>
+          </:item>
+          <:item label="HTTP/2 Retry Wait Increment">
+            <%= if @tenant.http2_retry_wait_increment_ms do %>
+              {@tenant.http2_retry_wait_increment_ms} ms
+            <% else %>
+              <span class="text-gray-400 dark:text-gray-500 italic">
+                {@defaults.http2_retry_wait_increment_ms} ms (global default)
+              </span>
+            <% end %>
+          </:item>
+          <:item label="HTTP/2 Fallback to HTTP/1.1">
+            <%= if not is_nil(@tenant.http2_fallback_to_http1) do %>
+              {if @tenant.http2_fallback_to_http1, do: "Enabled", else: "Disabled"}
+            <% else %>
+              <span class="text-gray-400 dark:text-gray-500 italic">
+                {if @defaults.http2_fallback_to_http1, do: "Enabled", else: "Disabled"} (global default)
               </span>
             <% end %>
           </:item>

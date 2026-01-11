@@ -87,16 +87,6 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
     Keyword.get(outbound_config(), :http2_queue_timeout_ms, 5_000)
   end
 
-  # Max retry attempts after queue wait before falling back to HTTP/1.1
-  defp default_outbound_http2_retry_max_attempts do
-    Keyword.get(outbound_config(), :http2_retry_max_attempts, 3)
-  end
-
-  # Increment per retry for progressive backoff (1s, 2s, 3s with default 1000ms)
-  defp default_outbound_http2_retry_wait_increment_ms do
-    Keyword.get(outbound_config(), :http2_retry_wait_increment_ms, 1_000)
-  end
-
   # Shared outbound settings
   defp default_outbound_response_timeout do
     Keyword.get(outbound_config(), :response_timeout_ms, 30_000)
@@ -934,8 +924,11 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
         )
 
       # Try the request with retries - race conditions can cause first attempt to fail
-      max_retries = default_outbound_http2_retry_max_attempts()
-      wait_increment = default_outbound_http2_retry_wait_increment_ms()
+      # Use per-tenant retry config with fallback to global defaults
+      tenant_config = get_tenant_pool_config(tenant_id)
+      max_retries = tenant_config.http2_retry_max_attempts
+      wait_increment = tenant_config.http2_retry_wait_increment_ms
+      fallback_enabled = tenant_config.http2_fallback_to_http1
 
       retry_http2_after_queue_wait(
         pool_name,
@@ -952,16 +945,26 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
         busy_threshold,
         max_retries,
         wait_increment,
+        fallback_enabled,
         max_retries
       )
     else
-      # Queuing disabled - immediate fallback
-      Logger.debug("HTTP/2 all pools at capacity for #{host}:#{port}, falling back to HTTP/1.1")
+      # Queuing disabled - check if fallback is enabled
+      tenant_config = get_tenant_pool_config(tenant_id)
 
-      emit_http1_fallback_telemetry(host, port, tenant_id, fallback_reason, nil)
+      if tenant_config.http2_fallback_to_http1 do
+        Logger.debug("HTTP/2 all pools at capacity for #{host}:#{port}, falling back to HTTP/1.1")
+        emit_http1_fallback_telemetry(host, port, tenant_id, fallback_reason, nil)
 
-      {:http1_fallback_final,
-       make_http1_request(tenant_id, scheme, host, port, path, method, headers, body, opts)}
+        {:http1_fallback_final,
+         make_http1_request(tenant_id, scheme, host, port, path, method, headers, body, opts)}
+      else
+        Logger.debug(
+          "HTTP/2 all pools at capacity for #{host}:#{port}, fallback disabled - returning error"
+        )
+
+        {:error, :http2_capacity_exhausted}
+      end
     end
   end
 
@@ -969,6 +972,7 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
   # Tries different pools on each retry to handle race conditions
   # max_retries: total number of retries (for calculating wait time)
   # wait_increment_ms: progressive backoff increment (1s, 2s, 3s with 1000ms)
+  # fallback_enabled: whether to fallback to HTTP/1.1 when retries exhausted
   # retries_left: remaining retries
   defp retry_http2_after_queue_wait(
          pool_name,
@@ -985,6 +989,7 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
          busy_threshold,
          max_retries,
          wait_increment_ms,
+         fallback_enabled,
          retries_left
        ) do
     case do_http2_pool_request(pool_name, scheme, host, port, path, method, headers, body, opts) do
@@ -1033,35 +1038,44 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
           busy_threshold,
           max_retries,
           wait_increment_ms,
+          fallback_enabled,
           retries_left - 1
         )
 
       {:error, _reason} ->
-        # No retries left - fall back to HTTP/1.1
-        Logger.debug(
-          "HTTP/2 request failed after queue wait for #{host}:#{port}, falling back to HTTP/1.1"
-        )
+        # No retries left - check if fallback is enabled
+        if fallback_enabled do
+          Logger.debug(
+            "HTTP/2 request failed after queue wait for #{host}:#{port}, falling back to HTTP/1.1"
+          )
 
-        emit_http1_fallback_telemetry(
-          host,
-          port,
-          tenant_id,
-          :failed_after_queue_wait,
-          nil
-        )
+          emit_http1_fallback_telemetry(
+            host,
+            port,
+            tenant_id,
+            :failed_after_queue_wait,
+            nil
+          )
 
-        {:http1_fallback_final,
-         make_http1_request(
-           tenant_id,
-           scheme,
-           host,
-           port,
-           path,
-           method,
-           headers,
-           body,
-           opts
-         )}
+          {:http1_fallback_final,
+           make_http1_request(
+             tenant_id,
+             scheme,
+             host,
+             port,
+             path,
+             method,
+             headers,
+             body,
+             opts
+           )}
+        else
+          Logger.debug(
+            "HTTP/2 request failed after queue wait for #{host}:#{port}, fallback disabled - returning error"
+          )
+
+          {:error, :http2_capacity_exhausted}
+        end
     end
   end
 
