@@ -79,27 +79,6 @@ defmodule ReactiveProxy.Settings.Defaults do
   @doc "Get default outbound protocol preference for HTTP connections to backend servers"
   def outbound_protocol_preference, do: get(:outbound_protocol_preference) || :http1
 
-  @doc "Get default retention days for HTTP exchanges"
-  def retention_http_exchanges_days, do: get(:retention_http_exchanges_days) || 30
-
-  @doc "Get default retention days for WebSocket sessions"
-  def retention_websocket_sessions_days, do: get(:retention_websocket_sessions_days) || 30
-
-  @doc "Get default retention days for certificate errors"
-  def retention_certificate_errors_days, do: get(:retention_certificate_errors_days) || 7
-
-  @doc "Get default retention days for passthrough stats"
-  def retention_passthrough_stats_days, do: get(:retention_passthrough_stats_days) || 7
-
-  @doc "Get default retention days for rule executions"
-  def retention_rule_executions_days, do: get(:retention_rule_executions_days) || 7
-
-  @doc "Get default retention days for test executions"
-  def retention_test_executions_days, do: get(:retention_test_executions_days) || 7
-
-  @doc "Get default retention days for performance metrics"
-  def retention_performance_metrics_days, do: get(:retention_performance_metrics_days) || 7
-
   @doc "Get default cleanup interval in hours"
   def cleanup_interval_hours, do: get(:cleanup_interval_hours) || 1
 
@@ -128,13 +107,79 @@ defmodule ReactiveProxy.Settings.Defaults do
   end
 
   @doc """
-  Get default retention weeks for new tenants.
+  Get default retention weeks for HTTP exchanges for new tenants.
   Configured via RETENTION_DEFAULT_WEEKS environment variable.
   Default: 4 weeks
   """
   @spec retention_default_weeks() :: pos_integer()
   def retention_default_weeks do
     get_retention_config(:default_weeks, 4)
+  end
+
+  @doc """
+  Get default retention weeks for WebSocket sessions for new tenants.
+  Configured via WEBSOCKET_RETENTION_DEFAULT_WEEKS environment variable.
+  Falls back to RETENTION_DEFAULT_WEEKS if not set.
+  Default: 4 weeks
+  """
+  @spec websocket_retention_default_weeks() :: pos_integer()
+  def websocket_retention_default_weeks do
+    get_retention_config(:websocket_default_weeks, retention_default_weeks())
+  end
+
+  @doc """
+  Get default retention weeks for rule executions for new tenants.
+  Configured via RULE_EXECUTIONS_RETENTION_DEFAULT_WEEKS environment variable.
+  Falls back to RETENTION_DEFAULT_WEEKS if not set.
+  Default: 4 weeks
+  """
+  @spec rule_executions_retention_default_weeks() :: pos_integer()
+  def rule_executions_retention_default_weeks do
+    get_retention_config(:rule_executions_default_weeks, retention_default_weeks())
+  end
+
+  @doc """
+  Get default retention weeks for test executions for new tenants.
+  Configured via TEST_EXECUTIONS_RETENTION_DEFAULT_WEEKS environment variable.
+  Falls back to RETENTION_DEFAULT_WEEKS if not set.
+  Default: 4 weeks
+  """
+  @spec test_executions_retention_default_weeks() :: pos_integer()
+  def test_executions_retention_default_weeks do
+    get_retention_config(:test_executions_default_weeks, retention_default_weeks())
+  end
+
+  @doc """
+  Get default retention weeks for passthrough stats for new tenants.
+  Configured via PASSTHROUGH_STATS_RETENTION_DEFAULT_WEEKS environment variable.
+  Falls back to RETENTION_DEFAULT_WEEKS if not set.
+  Default: 4 weeks
+  """
+  @spec passthrough_stats_retention_default_weeks() :: pos_integer()
+  def passthrough_stats_retention_default_weeks do
+    get_retention_config(:passthrough_stats_default_weeks, retention_default_weeks())
+  end
+
+  @doc """
+  Get default retention weeks for certificate errors for new tenants.
+  Configured via CERTIFICATE_ERRORS_RETENTION_DEFAULT_WEEKS environment variable.
+  Falls back to RETENTION_DEFAULT_WEEKS if not set.
+  Default: 4 weeks
+  """
+  @spec certificate_errors_retention_default_weeks() :: pos_integer()
+  def certificate_errors_retention_default_weeks do
+    get_retention_config(:certificate_errors_default_weeks, retention_default_weeks())
+  end
+
+  @doc """
+  Get default retention weeks for performance metrics for new tenants.
+  Configured via PERFORMANCE_METRICS_RETENTION_DEFAULT_WEEKS environment variable.
+  Falls back to RETENTION_DEFAULT_WEEKS if not set.
+  Default: 4 weeks
+  """
+  @spec performance_metrics_retention_default_weeks() :: pos_integer()
+  def performance_metrics_retention_default_weeks do
+    get_retention_config(:performance_metrics_default_weeks, retention_default_weeks())
   end
 
   defp get_retention_config(key, default) do
@@ -152,7 +197,7 @@ defmodule ReactiveProxy.Settings.Defaults do
 
   - `:masking` - mask_headers, mask_query_params, mask_body_patterns
   - `:redaction` - redact_headers, redact_query_params, redact_body_patterns
-  - `:retention` - all retention_*_days fields
+  - `:retention` - all *_retention_weeks fields
   - `:network` - ignored_hosts, ssl_skip_verification_hostnames
   """
   def section(:masking) do
@@ -173,12 +218,13 @@ defmodule ReactiveProxy.Settings.Defaults do
 
   def section(:retention) do
     %{
-      retention_http_exchanges_days: retention_http_exchanges_days(),
-      retention_websocket_sessions_days: retention_websocket_sessions_days(),
-      retention_certificate_errors_days: retention_certificate_errors_days(),
-      retention_passthrough_stats_days: retention_passthrough_stats_days(),
-      retention_rule_executions_days: retention_rule_executions_days(),
-      retention_test_executions_days: retention_test_executions_days(),
+      http_exchanges_retention_weeks: retention_default_weeks(),
+      websocket_sessions_retention_weeks: websocket_retention_default_weeks(),
+      rule_executions_retention_weeks: rule_executions_retention_default_weeks(),
+      test_executions_retention_weeks: test_executions_retention_default_weeks(),
+      passthrough_stats_retention_weeks: passthrough_stats_retention_default_weeks(),
+      certificate_errors_retention_weeks: certificate_errors_retention_default_weeks(),
+      performance_metrics_retention_weeks: performance_metrics_retention_default_weeks(),
       cleanup_interval_hours: cleanup_interval_hours()
     }
   end

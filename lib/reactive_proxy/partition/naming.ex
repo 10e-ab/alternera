@@ -2,31 +2,188 @@ defmodule ReactiveProxy.Partition.Naming do
   @moduledoc """
   Provides naming conventions for PostgreSQL partitions.
 
+  Supports multiple table types:
+  - `:http_exchanges` - HTTP request/response pairs
+  - `:websocket_sessions` - WebSocket connection sessions
+  - `:websocket_messages` - Individual WebSocket messages
+  - `:rule_executions` - Routing rule execution logs
+  - `:test_executions` - Test execution logs
+  - `:passthrough_stats` - Passthrough statistics
+  - `:certificate_errors` - SSL certificate errors
+  - `:performance_metrics` - Performance metric snapshots
+
   Partition names follow the format:
-  - Tenant partition: `http_exchanges_tenant_{short_id}`
-  - Week partition: `http_exchanges_tenant_{short_id}_{year}w{week}`
+  - Tenant partition: `{prefix}_tenant_{short_id}`
+  - Week partition: `{prefix}_tenant_{short_id}_{year}w{week}`
 
   Where:
+  - `prefix` is the table-specific prefix (e.g., http_exchanges, ws_sessions)
   - `short_id` is the first 8 characters of the tenant UUID
   - `year` is the 4-digit year
   - `week` is the ISO week number, zero-padded to 2 digits
   """
 
-  # After cutover, partitioned table is renamed to http_exchanges
-  @parent_table "http_exchanges"
-  @default_partition "http_exchanges_default_partition"
+  @type table_type ::
+          :http_exchanges
+          | :websocket_sessions
+          | :websocket_messages
+          | :rule_executions
+          | :test_executions
+          | :passthrough_stats
+          | :certificate_errors
+          | :performance_metrics
+
+  # Default table for backward compatibility
+  @default_table_type :http_exchanges
+
+  # Table type configurations
+  @table_configs %{
+    http_exchanges: %{
+      parent_table: "http_exchanges",
+      prefix: "http_exchanges",
+      timestamp_column: :requested_at,
+      storage_subdir: "http"
+    },
+    websocket_sessions: %{
+      parent_table: "websocket_sessions",
+      prefix: "ws_sessions",
+      timestamp_column: :connected_at,
+      storage_subdir: nil
+    },
+    websocket_messages: %{
+      parent_table: "websocket_messages",
+      prefix: "ws_messages",
+      timestamp_column: :timestamp,
+      storage_subdir: "websocket"
+    },
+    rule_executions: %{
+      parent_table: "rule_executions",
+      prefix: "rule_exec",
+      timestamp_column: :inserted_at,
+      storage_subdir: nil
+    },
+    test_executions: %{
+      parent_table: "test_executions",
+      prefix: "test_exec",
+      timestamp_column: :inserted_at,
+      storage_subdir: nil
+    },
+    passthrough_stats: %{
+      parent_table: "passthrough_stats",
+      prefix: "pass_stats",
+      timestamp_column: :period_start,
+      storage_subdir: nil
+    },
+    certificate_errors: %{
+      parent_table: "certificate_errors",
+      prefix: "cert_errors",
+      timestamp_column: :occurred_at,
+      storage_subdir: nil
+    },
+    performance_metrics: %{
+      parent_table: "performance_metric_snapshots",
+      prefix: "perf_metrics",
+      timestamp_column: :snapshot_at,
+      storage_subdir: nil
+    }
+  }
+
+  # Regex patterns for parsing partition names
+  @prefix_to_table_type %{
+    "http_exchanges" => :http_exchanges,
+    "ws_sessions" => :websocket_sessions,
+    "ws_messages" => :websocket_messages,
+    "rule_exec" => :rule_executions,
+    "test_exec" => :test_executions,
+    "pass_stats" => :passthrough_stats,
+    "cert_errors" => :certificate_errors,
+    "perf_metrics" => :performance_metrics
+  }
+
+  # ============================================================================
+  # Table Type Functions
+  # ============================================================================
 
   @doc """
-  Returns the parent partitioned table name.
+  Returns the parent partitioned table name for a given table type.
+
+  ## Examples
+
+      iex> Naming.parent_table(:http_exchanges)
+      "http_exchanges"
+
+      iex> Naming.parent_table(:websocket_sessions)
+      "websocket_sessions"
+  """
+  @spec parent_table(table_type()) :: String.t()
+  def parent_table(table_type) when is_atom(table_type) do
+    get_config(table_type, :parent_table)
+  end
+
+  @doc """
+  Returns the parent partitioned table name for http_exchanges (backward compatible).
   """
   @spec parent_table() :: String.t()
-  def parent_table, do: @parent_table
+  def parent_table, do: parent_table(@default_table_type)
 
   @doc """
-  Returns the default partition name for unmatched tenant_ids.
+  Returns the partition name prefix for a given table type.
+
+  ## Examples
+
+      iex> Naming.table_prefix(:http_exchanges)
+      "http_exchanges"
+
+      iex> Naming.table_prefix(:websocket_sessions)
+      "ws_sessions"
+
+      iex> Naming.table_prefix(:rule_executions)
+      "rule_exec"
+  """
+  @spec table_prefix(table_type()) :: String.t()
+  def table_prefix(table_type) when is_atom(table_type) do
+    get_config(table_type, :prefix)
+  end
+
+  @doc """
+  Returns the timestamp column used for partitioning a given table type.
+
+  ## Examples
+
+      iex> Naming.timestamp_column(:http_exchanges)
+      :requested_at
+
+      iex> Naming.timestamp_column(:websocket_sessions)
+      :connected_at
+
+      iex> Naming.timestamp_column(:websocket_messages)
+      :timestamp
+
+      iex> Naming.timestamp_column(:rule_executions)
+      :inserted_at
+  """
+  @spec timestamp_column(table_type()) :: atom()
+  def timestamp_column(table_type) when is_atom(table_type) do
+    get_config(table_type, :timestamp_column)
+  end
+
+  @doc """
+  Returns the default partition name for unmatched tenant_ids for a given table type.
+  """
+  @spec default_partition(table_type()) :: String.t()
+  def default_partition(table_type) when is_atom(table_type) do
+    "#{table_prefix(table_type)}_default"
+  end
+
+  @doc """
+  Returns the default partition name for http_exchanges (backward compatible).
   """
   @spec default_partition() :: String.t()
-  def default_partition, do: @default_partition
+  def default_partition, do: "http_exchanges_default_partition"
+
+  # ============================================================================
+  # ID and String Helpers
+  # ============================================================================
 
   @doc """
   Returns the first 8 characters of a UUID.
@@ -65,8 +222,29 @@ defmodule ReactiveProxy.Partition.Naming do
     "#{year}w#{String.pad_leading(Integer.to_string(week), 2, "0")}"
   end
 
+  # ============================================================================
+  # Partition Naming Functions
+  # ============================================================================
+
   @doc """
-  Returns the tenant partition name (LIST partition by tenant_id).
+  Returns the tenant partition name (LIST partition by tenant_id) for a specific table type.
+
+  ## Examples
+
+      iex> Naming.tenant_partition_name(:http_exchanges, "88db662f-f514-439a-b1cc-11c0c67085bb")
+      "http_exchanges_tenant_88db662f"
+
+      iex> Naming.tenant_partition_name(:websocket_sessions, "88db662f-f514-439a-b1cc-11c0c67085bb")
+      "ws_sessions_tenant_88db662f"
+  """
+  @spec tenant_partition_name(table_type(), String.t()) :: String.t()
+  def tenant_partition_name(table_type, tenant_id)
+      when is_atom(table_type) and is_binary(tenant_id) do
+    "#{table_prefix(table_type)}_tenant_#{short_tenant_id(tenant_id)}"
+  end
+
+  @doc """
+  Returns the tenant partition name for http_exchanges (backward compatible).
 
   ## Examples
 
@@ -75,67 +253,108 @@ defmodule ReactiveProxy.Partition.Naming do
   """
   @spec tenant_partition_name(String.t()) :: String.t()
   def tenant_partition_name(tenant_id) when is_binary(tenant_id) do
-    "http_exchanges_tenant_#{short_tenant_id(tenant_id)}"
+    tenant_partition_name(@default_table_type, tenant_id)
   end
 
   @doc """
-  Returns the week partition name (RANGE partition by requested_at week).
+  Returns the week partition name (RANGE partition) for a specific table type.
+
+  ## Examples
+
+      iex> Naming.week_partition_name(:http_exchanges, "88db662f-...", 2025, 48)
+      "http_exchanges_tenant_88db662f_2025w48"
+
+      iex> Naming.week_partition_name(:websocket_sessions, "88db662f-...", 2025, 48)
+      "ws_sessions_tenant_88db662f_2025w48"
+  """
+  @spec week_partition_name(table_type(), String.t(), integer(), integer()) :: String.t()
+  def week_partition_name(table_type, tenant_id, year, week)
+      when is_atom(table_type) and is_binary(tenant_id) and is_integer(year) and is_integer(week) do
+    "#{tenant_partition_name(table_type, tenant_id)}_#{week_string(year, week)}"
+  end
+
+  @doc """
+  Returns the week partition name for http_exchanges (backward compatible).
 
   ## Examples
 
       iex> Naming.week_partition_name("88db662f-f514-439a-b1cc-11c0c67085bb", 2025, 48)
       "http_exchanges_tenant_88db662f_2025w48"
-
-      iex> Naming.week_partition_name("88db662f-f514-439a-b1cc-11c0c67085bb", 2025, 1)
-      "http_exchanges_tenant_88db662f_2025w01"
   """
   @spec week_partition_name(String.t(), integer(), integer()) :: String.t()
   def week_partition_name(tenant_id, year, week)
       when is_binary(tenant_id) and is_integer(year) and is_integer(week) do
-    "#{tenant_partition_name(tenant_id)}_#{week_string(year, week)}"
+    week_partition_name(@default_table_type, tenant_id, year, week)
   end
+
+  # ============================================================================
+  # Partition Name Parsing
+  # ============================================================================
 
   @doc """
   Parses a partition name back into its components.
 
-  Returns `{:ok, map}` with the parsed components, or `:error` if the format is invalid.
+  Returns `{:ok, map}` with the parsed components including table_type,
+  or `:error` if the format is invalid.
 
   ## Examples
 
       iex> Naming.parse_partition_name("http_exchanges_tenant_88db662f")
-      {:ok, %{tenant_short_id: "88db662f", year: nil, week: nil}}
+      {:ok, %{table_type: :http_exchanges, tenant_short_id: "88db662f", year: nil, week: nil}}
 
-      iex> Naming.parse_partition_name("http_exchanges_tenant_88db662f_2025w48")
-      {:ok, %{tenant_short_id: "88db662f", year: 2025, week: 48}}
+      iex> Naming.parse_partition_name("ws_sessions_tenant_88db662f_2025w48")
+      {:ok, %{table_type: :websocket_sessions, tenant_short_id: "88db662f", year: 2025, week: 48}}
 
       iex> Naming.parse_partition_name("invalid_name")
       :error
   """
   @spec parse_partition_name(String.t()) ::
-          {:ok, %{tenant_short_id: String.t(), year: integer() | nil, week: integer() | nil}}
+          {:ok,
+           %{
+             table_type: table_type(),
+             tenant_short_id: String.t(),
+             year: integer() | nil,
+             week: integer() | nil
+           }}
           | :error
   def parse_partition_name(name) when is_binary(name) do
+    # Try each prefix pattern
+    prefixes = Map.keys(@prefix_to_table_type) |> Enum.join("|")
+
     cond do
-      # Week partition format: http_exchanges_tenant_{short_id}_{year}w{week}
-      match = Regex.run(~r/^http_exchanges_tenant_([a-f0-9]{8})_(\d{4})w(\d{2})$/, name) ->
-        [_, short_id, year_str, week_str] = match
+      # Week partition format: {prefix}_tenant_{short_id}_{year}w{week}
+      match =
+          Regex.run(~r/^(#{prefixes})_tenant_([a-f0-9]{8})_(\d{4})w(\d{2})$/, name) ->
+        [_, prefix, short_id, year_str, week_str] = match
 
         {:ok,
          %{
+           table_type: Map.fetch!(@prefix_to_table_type, prefix),
            tenant_short_id: short_id,
            year: String.to_integer(year_str),
            week: String.to_integer(week_str)
          }}
 
-      # Tenant partition format: http_exchanges_tenant_{short_id}
-      match = Regex.run(~r/^http_exchanges_tenant_([a-f0-9]{8})$/, name) ->
-        [_, short_id] = match
-        {:ok, %{tenant_short_id: short_id, year: nil, week: nil}}
+      # Tenant partition format: {prefix}_tenant_{short_id}
+      match = Regex.run(~r/^(#{prefixes})_tenant_([a-f0-9]{8})$/, name) ->
+        [_, prefix, short_id] = match
+
+        {:ok,
+         %{
+           table_type: Map.fetch!(@prefix_to_table_type, prefix),
+           tenant_short_id: short_id,
+           year: nil,
+           week: nil
+         }}
 
       true ->
         :error
     end
   end
+
+  # ============================================================================
+  # Date/Week Utilities
+  # ============================================================================
 
   @doc """
   Returns the week start date (Monday) for a given ISO year and week.
@@ -186,11 +405,38 @@ defmodule ReactiveProxy.Partition.Naming do
     date_to_week(Date.utc_today())
   end
 
-  @doc """
-  Returns the file storage path for a tenant and week.
+  # ============================================================================
+  # File Storage Paths
+  # ============================================================================
 
-  The path includes an `/http/` subdirectory to distinguish HTTP exchange
-  body files from other tenant data (websocket, etc.).
+  @doc """
+  Returns the file storage path for a tenant and week for a specific table type.
+
+  Returns nil for table types that don't use file storage (websocket_sessions, rule_executions).
+
+  ## Examples
+
+      iex> Naming.week_storage_path(:http_exchanges, "88db662f-...", 2025, 48)
+      "88db662f-.../http/2025w48"
+
+      iex> Naming.week_storage_path(:websocket_messages, "88db662f-...", 2025, 48)
+      "88db662f-.../websocket/2025w48"
+
+      iex> Naming.week_storage_path(:websocket_sessions, "88db662f-...", 2025, 48)
+      nil
+  """
+  @spec week_storage_path(table_type(), String.t(), integer(), integer()) :: String.t() | nil
+  def week_storage_path(table_type, tenant_id, year, week)
+      when is_atom(table_type) and is_binary(tenant_id) and is_integer(year) and
+             is_integer(week) do
+    case get_config(table_type, :storage_subdir) do
+      nil -> nil
+      subdir -> Path.join([tenant_id, subdir, week_string(year, week)])
+    end
+  end
+
+  @doc """
+  Returns the file storage path for http_exchanges (backward compatible).
 
   ## Examples
 
@@ -199,6 +445,17 @@ defmodule ReactiveProxy.Partition.Naming do
   """
   @spec week_storage_path(String.t(), integer(), integer()) :: String.t()
   def week_storage_path(tenant_id, year, week) do
-    Path.join([tenant_id, "http", week_string(year, week)])
+    week_storage_path(@default_table_type, tenant_id, year, week)
+  end
+
+  # ============================================================================
+  # Private Helpers
+  # ============================================================================
+
+  defp get_config(table_type, key) do
+    case Map.fetch(@table_configs, table_type) do
+      {:ok, config} -> Map.fetch!(config, key)
+      :error -> raise ArgumentError, "Unknown table type: #{inspect(table_type)}"
+    end
   end
 end

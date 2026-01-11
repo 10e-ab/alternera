@@ -168,11 +168,41 @@ outbound_overrides =
 if outbound_overrides != [], do: config(:reactive_proxy, :outbound, outbound_overrides)
 
 # Partition-based retention configuration
-# Controls how long HTTP exchanges are kept before cleanup
+# Controls how long data is kept before cleanup
 config :reactive_proxy, :retention,
   min_weeks: String.to_integer(System.get_env("RETENTION_MIN_WEEKS") || "1"),
   max_weeks: String.to_integer(System.get_env("RETENTION_MAX_WEEKS") || "12"),
-  default_weeks: String.to_integer(System.get_env("RETENTION_DEFAULT_WEEKS") || "4")
+  default_weeks: String.to_integer(System.get_env("RETENTION_DEFAULT_WEEKS") || "4"),
+  websocket_default_weeks:
+    String.to_integer(
+      System.get_env("WEBSOCKET_RETENTION_DEFAULT_WEEKS") ||
+        System.get_env("RETENTION_DEFAULT_WEEKS") || "4"
+    ),
+  rule_executions_default_weeks:
+    String.to_integer(
+      System.get_env("RULE_EXECUTIONS_RETENTION_DEFAULT_WEEKS") ||
+        System.get_env("RETENTION_DEFAULT_WEEKS") || "4"
+    ),
+  test_executions_default_weeks:
+    String.to_integer(
+      System.get_env("TEST_EXECUTIONS_RETENTION_DEFAULT_WEEKS") ||
+        System.get_env("RETENTION_DEFAULT_WEEKS") || "4"
+    ),
+  passthrough_stats_default_weeks:
+    String.to_integer(
+      System.get_env("PASSTHROUGH_STATS_RETENTION_DEFAULT_WEEKS") ||
+        System.get_env("RETENTION_DEFAULT_WEEKS") || "4"
+    ),
+  certificate_errors_default_weeks:
+    String.to_integer(
+      System.get_env("CERTIFICATE_ERRORS_RETENTION_DEFAULT_WEEKS") ||
+        System.get_env("RETENTION_DEFAULT_WEEKS") || "4"
+    ),
+  performance_metrics_default_weeks:
+    String.to_integer(
+      System.get_env("PERFORMANCE_METRICS_RETENTION_DEFAULT_WEEKS") ||
+        System.get_env("RETENTION_DEFAULT_WEEKS") || "4"
+    )
 
 # Log rotation configuration from environment variables
 # These override the defaults set in config.exs

@@ -13,10 +13,59 @@ defmodule ReactiveProxy.Partition.FileCleanup do
   alias ReactiveProxy.Partition.Naming
 
   @doc """
-  Deletes all files for a specific tenant and week.
+  Deletes all files for a specific table type, tenant, and week.
 
   Uses `File.rm_rf!/1` for instant directory deletion.
   The operation is idempotent - deleting a non-existent directory succeeds.
+
+  For table types without file storage (websocket_sessions, rule_executions),
+  this is a no-op and returns :ok.
+
+  ## Examples
+
+      iex> FileCleanup.delete_week_files(:http_exchanges, "88db662f-...", 2025, 48)
+      :ok
+
+      iex> FileCleanup.delete_week_files(:websocket_messages, "88db662f-...", 2025, 48)
+      :ok
+  """
+  @spec delete_week_files(Naming.table_type(), String.t(), integer(), integer()) ::
+          :ok | {:error, term()}
+  def delete_week_files(table_type, tenant_id, year, week)
+      when is_atom(table_type) and is_binary(tenant_id) and is_integer(year) and is_integer(week) do
+    case Naming.week_storage_path(table_type, tenant_id, year, week) do
+      nil ->
+        # Table type doesn't have file storage
+        :ok
+
+      week_relative_path ->
+        storage_dir = get_storage_dir()
+        week_path = Path.join(storage_dir, week_relative_path)
+
+        if File.exists?(week_path) do
+          case File.rm_rf(week_path) do
+            {:ok, _files} ->
+              Logger.info("Deleted #{table_type} week files: #{week_path}")
+              :ok
+
+            {:error, reason, file} ->
+              Logger.error(
+                "Failed to delete #{table_type} week files #{week_path}: #{inspect(reason)} at #{file}"
+              )
+
+              {:error, {reason, file}}
+          end
+        else
+          # Directory doesn't exist, nothing to delete
+          :ok
+        end
+    end
+  end
+
+  @doc """
+  Deletes all files for a specific tenant and week (backward compatible).
+
+  Defaults to :http_exchanges table type.
 
   ## Examples
 
@@ -26,23 +75,7 @@ defmodule ReactiveProxy.Partition.FileCleanup do
   @spec delete_week_files(String.t(), integer(), integer()) :: :ok | {:error, term()}
   def delete_week_files(tenant_id, year, week)
       when is_binary(tenant_id) and is_integer(year) and is_integer(week) do
-    storage_dir = get_storage_dir()
-    week_path = Path.join([storage_dir, Naming.week_storage_path(tenant_id, year, week)])
-
-    if File.exists?(week_path) do
-      case File.rm_rf(week_path) do
-        {:ok, _files} ->
-          Logger.info("Deleted week files: #{week_path}")
-          :ok
-
-        {:error, reason, file} ->
-          Logger.error("Failed to delete week files #{week_path}: #{inspect(reason)} at #{file}")
-          {:error, {reason, file}}
-      end
-    else
-      # Directory doesn't exist, nothing to delete
-      :ok
-    end
+    delete_week_files(:http_exchanges, tenant_id, year, week)
   end
 
   @doc """

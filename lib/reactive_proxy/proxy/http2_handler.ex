@@ -1398,7 +1398,13 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
         :telemetry.execute(
           [:reactive_proxy, :hot_path, :response_send],
           %{duration: total_duration, body_size: task_metadata.bytes_sent},
-          %{host: authority, port: 443, status: response.status, protocol: :http2, tenant_id: tenant_id}
+          %{
+            host: authority,
+            port: 443,
+            status: response.status,
+            protocol: :http2,
+            tenant_id: tenant_id
+          }
         )
 
         # Emit response_processing telemetry for direct writes
@@ -1453,7 +1459,13 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
           :telemetry.execute(
             [:reactive_proxy, :hot_path, :response_send],
             %{duration: total_duration, body_size: task_metadata.bytes_sent},
-            %{host: authority, port: 443, status: status_code, protocol: :http2, tenant_id: tenant_id}
+            %{
+              host: authority,
+              port: 443,
+              status: status_code,
+              protocol: :http2,
+              tenant_id: tenant_id
+            }
           )
 
           # Emit response_processing telemetry for error cases

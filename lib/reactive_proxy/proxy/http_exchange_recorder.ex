@@ -78,9 +78,23 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
     }
 
     # Broadcast the request for real-time UI updates (tenant-specific)
-    # Require tenant_id for proper isolation - crash if missing
+    # Skip broadcasting if no tenant_id (e.g., authentication failures)
     unless tenant_id do
-      raise ArgumentError, "tenant_id is required for broadcasting requests"
+      Logger.debug(
+        "[HttpExchangeRecorder] Skipping broadcast - no tenant_id (auth failure or system request)"
+      )
+
+      return_request_for_broadcast(
+        request_for_broadcast,
+        record_id,
+        url_duration,
+        header_redact_duration,
+        query_redact_duration,
+        user_id,
+        auth_info,
+        original_body_size,
+        request_data
+      )
     end
 
     # Build tenant-specific stream type

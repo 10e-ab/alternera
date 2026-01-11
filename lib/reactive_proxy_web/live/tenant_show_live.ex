@@ -845,13 +845,14 @@ defmodule ReactiveProxyWeb.TenantShowLive do
   end
 
   # Helper function to count data older than retention policy and total count
+  # Converts weeks to days for the count_resource_stats function
   defp count_data_stats(tenant, current_user) do
     stats = %{
       http_exchanges:
         count_resource_stats(
           HttpExchange,
           tenant,
-          tenant.retention_http_exchanges_days,
+          weeks_to_days(tenant.http_exchanges_retention_weeks),
           :requested_at,
           current_user
         ),
@@ -859,7 +860,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
         count_resource_stats(
           WebSocketSession,
           tenant,
-          tenant.retention_websocket_sessions_days,
+          weeks_to_days(tenant.websocket_sessions_retention_weeks),
           :connected_at,
           current_user
         ),
@@ -867,7 +868,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
         count_resource_stats(
           WebSocketMessage,
           tenant,
-          tenant.retention_websocket_sessions_days,
+          weeks_to_days(tenant.websocket_sessions_retention_weeks),
           :timestamp,
           current_user
         ),
@@ -875,7 +876,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
         count_resource_stats(
           RuleExecution,
           tenant,
-          tenant.retention_rule_executions_days,
+          weeks_to_days(tenant.rule_executions_retention_weeks),
           :inserted_at,
           current_user
         ),
@@ -883,7 +884,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
         count_resource_stats(
           PassthroughStats,
           tenant,
-          tenant.retention_passthrough_stats_days,
+          weeks_to_days(tenant.passthrough_stats_retention_weeks),
           :period_start,
           current_user
         ),
@@ -891,7 +892,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
         count_resource_stats(
           CertificateError,
           tenant,
-          tenant.retention_certificate_errors_days,
+          weeks_to_days(tenant.certificate_errors_retention_weeks),
           :occurred_at,
           current_user
         ),
@@ -899,7 +900,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
         count_resource_stats(
           TestExecution,
           tenant,
-          tenant.retention_test_executions_days,
+          weeks_to_days(tenant.test_executions_retention_weeks),
           :inserted_at,
           current_user
         )
@@ -911,6 +912,9 @@ defmodule ReactiveProxyWeb.TenantShowLive do
       Logger.error("Failed to count data stats for tenant #{tenant.id}: #{inspect(error)}")
       {:error, error}
   end
+
+  defp weeks_to_days(nil), do: nil
+  defp weeks_to_days(weeks) when is_integer(weeks), do: weeks * 7
 
   defp count_resource_stats(
          resource_module,

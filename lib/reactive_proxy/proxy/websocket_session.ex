@@ -76,11 +76,19 @@ defmodule ReactiveProxy.Proxy.WebSocketSession do
         :upstream_port,
         :protocol,
         :headers,
-        :metadata
+        :metadata,
+        :connected_at
       ]
 
       change set_attribute(:status, "connecting")
-      change set_attribute(:connected_at, &DateTime.utc_now/0)
+
+      # Set connected_at to now if not provided
+      change fn changeset, _context ->
+        case Ash.Changeset.get_attribute(changeset, :connected_at) do
+          nil -> Ash.Changeset.change_attribute(changeset, :connected_at, DateTime.utc_now())
+          _ -> changeset
+        end
+      end
     end
 
     update :update do

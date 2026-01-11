@@ -177,6 +177,7 @@ defmodule ReactiveProxy.StreamBuffer do
 
   @stream_types [
     :http_exchanges,
+    :websocket_sessions,
     :websocket_messages,
     :certificate_errors,
     :rule_executions,

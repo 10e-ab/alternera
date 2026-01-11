@@ -89,16 +89,18 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
     update_params = %{
       http_exchanges_retention_weeks:
         parse_integer_field(params["http_exchanges_retention_weeks"]),
-      retention_websocket_sessions_days:
-        parse_integer_field(params["retention_websocket_sessions_days"]),
-      retention_rule_executions_days:
-        parse_integer_field(params["retention_rule_executions_days"]),
-      retention_passthrough_stats_days:
-        parse_integer_field(params["retention_passthrough_stats_days"]),
-      retention_certificate_errors_days:
-        parse_integer_field(params["retention_certificate_errors_days"]),
-      retention_test_executions_days:
-        parse_integer_field(params["retention_test_executions_days"]),
+      websocket_sessions_retention_weeks:
+        parse_integer_field(params["websocket_sessions_retention_weeks"]),
+      rule_executions_retention_weeks:
+        parse_integer_field(params["rule_executions_retention_weeks"]),
+      test_executions_retention_weeks:
+        parse_integer_field(params["test_executions_retention_weeks"]),
+      passthrough_stats_retention_weeks:
+        parse_integer_field(params["passthrough_stats_retention_weeks"]),
+      certificate_errors_retention_weeks:
+        parse_integer_field(params["certificate_errors_retention_weeks"]),
+      performance_metrics_retention_weeks:
+        parse_integer_field(params["performance_metrics_retention_weeks"]),
       cleanup_interval_hours: parse_integer_field(params["cleanup_interval_hours"])
     }
 
@@ -449,14 +451,18 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
   defp build_section_form_data("retention_policies", tenant) do
     %{
       "http_exchanges_retention_weeks" => to_string(tenant.http_exchanges_retention_weeks || ""),
-      "retention_websocket_sessions_days" =>
-        to_string(tenant.retention_websocket_sessions_days || ""),
-      "retention_rule_executions_days" => to_string(tenant.retention_rule_executions_days || ""),
-      "retention_passthrough_stats_days" =>
-        to_string(tenant.retention_passthrough_stats_days || ""),
-      "retention_certificate_errors_days" =>
-        to_string(tenant.retention_certificate_errors_days || ""),
-      "retention_test_executions_days" => to_string(tenant.retention_test_executions_days || ""),
+      "websocket_sessions_retention_weeks" =>
+        to_string(tenant.websocket_sessions_retention_weeks || ""),
+      "rule_executions_retention_weeks" =>
+        to_string(tenant.rule_executions_retention_weeks || ""),
+      "test_executions_retention_weeks" =>
+        to_string(tenant.test_executions_retention_weeks || ""),
+      "passthrough_stats_retention_weeks" =>
+        to_string(tenant.passthrough_stats_retention_weeks || ""),
+      "certificate_errors_retention_weeks" =>
+        to_string(tenant.certificate_errors_retention_weeks || ""),
+      "performance_metrics_retention_weeks" =>
+        to_string(tenant.performance_metrics_retention_weeks || ""),
       "cleanup_interval_hours" => to_string(tenant.cleanup_interval_hours || "")
     }
   end
@@ -485,25 +491,51 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
 
   defp count_data_stats(tenant, current_user) do
     # Define all resources to count with their configurations
-    # HTTP exchanges use weeks, others use days
+    # HTTP exchanges, websocket sessions/messages use weeks (partition-based)
+    # Others use days (row-based cleanup)
     http_exchanges_retention_days =
       if tenant.http_exchanges_retention_weeks,
         do: tenant.http_exchanges_retention_weeks * 7,
         else: nil
 
+    websocket_retention_days =
+      if tenant.websocket_sessions_retention_weeks,
+        do: tenant.websocket_sessions_retention_weeks * 7,
+        else: nil
+
+    rule_executions_retention_days =
+      if tenant.rule_executions_retention_weeks,
+        do: tenant.rule_executions_retention_weeks * 7,
+        else: nil
+
+    passthrough_stats_retention_days =
+      if tenant.passthrough_stats_retention_weeks,
+        do: tenant.passthrough_stats_retention_weeks * 7,
+        else: nil
+
+    certificate_errors_retention_days =
+      if tenant.certificate_errors_retention_weeks,
+        do: tenant.certificate_errors_retention_weeks * 7,
+        else: nil
+
     resources = [
       {:http_exchanges, HttpExchange, http_exchanges_retention_days, :requested_at,
        tenant.http_exchanges_retention_weeks},
-      {:websocket_sessions, WebSocketSession, tenant.retention_websocket_sessions_days,
-       :connected_at, nil},
-      {:websocket_messages, WebSocketMessage, tenant.retention_websocket_sessions_days,
-       :timestamp, nil},
-      {:rule_executions, RuleExecution, tenant.retention_rule_executions_days, :inserted_at, nil},
-      {:passthrough_stats, PassthroughStats, tenant.retention_passthrough_stats_days,
-       :period_start, nil},
-      {:certificate_errors, CertificateError, tenant.retention_certificate_errors_days,
-       :occurred_at, nil},
-      {:test_executions, TestExecution, tenant.retention_test_executions_days, :inserted_at, nil}
+      {:websocket_sessions, WebSocketSession, websocket_retention_days, :connected_at,
+       tenant.websocket_sessions_retention_weeks},
+      {:websocket_messages, WebSocketMessage, websocket_retention_days, :timestamp,
+       tenant.websocket_sessions_retention_weeks},
+      {:rule_executions, RuleExecution, rule_executions_retention_days, :inserted_at,
+       tenant.rule_executions_retention_weeks},
+      {:passthrough_stats, PassthroughStats, passthrough_stats_retention_days, :period_start,
+       tenant.passthrough_stats_retention_weeks},
+      {:certificate_errors, CertificateError, certificate_errors_retention_days, :occurred_at,
+       tenant.certificate_errors_retention_weeks},
+      {:test_executions, TestExecution,
+       if(tenant.test_executions_retention_weeks,
+         do: tenant.test_executions_retention_weeks * 7,
+         else: nil
+       ), :inserted_at, tenant.test_executions_retention_weeks}
     ]
 
     # Run all count queries in parallel for better performance

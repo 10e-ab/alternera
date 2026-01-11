@@ -35,18 +35,31 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorker do
 
   @weeks_ahead 4
 
+  # All partitioned table types
+  @table_types [
+    :http_exchanges,
+    :websocket_sessions,
+    :websocket_messages,
+    :rule_executions,
+    :test_executions,
+    :passthrough_stats,
+    :certificate_errors,
+    :performance_metrics
+  ]
+
   @impl Oban.Worker
   def perform(%Oban.Job{args: _args}) do
     start_time = System.monotonic_time(:millisecond)
 
-    if Manager.parent_table_exists?() do
+    # Check if at least one partitioned table exists
+    if Enum.any?(@table_types, &Manager.parent_table_exists?/1) do
       run_maintenance()
       elapsed = System.monotonic_time(:millisecond) - start_time
 
       Logger.info("Partition maintenance complete", elapsed_ms: elapsed)
       :ok
     else
-      Logger.info("Partitioned table does not exist yet, skipping maintenance")
+      Logger.info("No partitioned tables exist yet, skipping maintenance")
       :ok
     end
   end
@@ -79,18 +92,33 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorker do
   def maintain_tenant(%Tenant{id: tenant_id}), do: maintain_tenant(tenant_id)
 
   def maintain_tenant(tenant_id) when is_binary(tenant_id) do
-    with :ok <- Manager.create_tenant_partition(tenant_id),
-         :ok <- Manager.ensure_future_partitions(tenant_id, @weeks_ahead) do
+    # Maintain partitions for all table types
+    results =
+      for table_type <- @table_types do
+        if Manager.parent_table_exists?(table_type) do
+          with :ok <- Manager.create_tenant_partition(table_type, tenant_id),
+               :ok <- Manager.ensure_future_partitions(table_type, tenant_id, @weeks_ahead) do
+            :ok
+          else
+            {:error, reason} ->
+              Logger.error("Partition maintenance failed for tenant",
+                tenant_id: tenant_id,
+                table_type: table_type,
+                error: inspect(reason)
+              )
+
+              {:error, reason}
+          end
+        else
+          :ok
+        end
+      end
+
+    if Enum.all?(results, &(&1 == :ok)) do
       Logger.debug("Partition maintenance complete for tenant", tenant_id: tenant_id)
       :ok
     else
-      {:error, reason} = error ->
-        Logger.error("Partition maintenance failed for tenant",
-          tenant_id: tenant_id,
-          error: inspect(reason)
-        )
-
-        error
+      {:error, :partial_failure}
     end
   end
 
@@ -102,15 +130,38 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorker do
   - The tenant_id was unknown
 
   This function creates missing partitions and moves rows in batches.
+  Handles all partitioned table types.
   """
   @spec move_misrouted_rows() :: {:ok, integer()} | {:error, term()}
   def move_misrouted_rows do
-    # Find distinct tenant_ids in the default partition
+    total_moved =
+      Enum.reduce(@table_types, 0, fn table_type, acc ->
+        if Manager.parent_table_exists?(table_type) do
+          case move_misrouted_rows_for_table(table_type) do
+            {:ok, count} -> acc + count
+            {:error, _} -> acc
+          end
+        else
+          acc
+        end
+      end)
+
+    {:ok, total_moved}
+  end
+
+  @doc """
+  Moves misrouted rows for a specific table type.
+  """
+  @spec move_misrouted_rows_for_table(atom()) :: {:ok, integer()} | {:error, term()}
+  def move_misrouted_rows_for_table(table_type) do
+    default_table = Naming.default_partition(table_type)
+    timestamp_col = timestamp_column_for(table_type)
+
     sql = """
     SELECT DISTINCT tenant_id,
-           DATE_PART('isoyear', requested_at)::integer AS year,
-           DATE_PART('week', requested_at)::integer AS week
-    FROM http_exchanges_default
+           DATE_PART('isoyear', #{timestamp_col})::integer AS year,
+           DATE_PART('week', #{timestamp_col})::integer AS week
+    FROM #{default_table}
     LIMIT 1000
     """
 
@@ -119,8 +170,8 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorker do
         {:ok, 0}
 
       {:ok, %{rows: rows}} ->
-        moved = move_rows_for_partitions(rows)
-        Logger.info("Moved misrouted rows from default partition", count: moved)
+        moved = move_rows_for_partitions(table_type, rows)
+        Logger.info("Moved misrouted rows from #{default_table}", count: moved)
         {:ok, moved}
 
       {:error, %Postgrex.Error{postgres: %{code: :undefined_table}}} ->
@@ -128,10 +179,20 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorker do
         {:ok, 0}
 
       {:error, reason} = error ->
-        Logger.error("Failed to query default partition: #{inspect(reason)}")
+        Logger.error("Failed to query #{default_table}: #{inspect(reason)}")
         error
     end
   end
+
+  # Returns the timestamp column name for each table type
+  defp timestamp_column_for(:http_exchanges), do: "requested_at"
+  defp timestamp_column_for(:websocket_sessions), do: "connected_at"
+  defp timestamp_column_for(:websocket_messages), do: "timestamp"
+  defp timestamp_column_for(:rule_executions), do: "inserted_at"
+  defp timestamp_column_for(:test_executions), do: "inserted_at"
+  defp timestamp_column_for(:passthrough_stats), do: "period_start"
+  defp timestamp_column_for(:certificate_errors), do: "occurred_at"
+  defp timestamp_column_for(:performance_metrics), do: "snapshot_at"
 
   # Private helpers
 
@@ -141,33 +202,37 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorker do
     |> Repo.all()
   end
 
-  defp move_rows_for_partitions(rows) do
+  defp move_rows_for_partitions(table_type, rows) do
     rows
     |> Enum.reduce(0, fn [tenant_id, year, week], count ->
-      case move_partition_rows(tenant_id, trunc(year), trunc(week)) do
+      case move_partition_rows(table_type, tenant_id, trunc(year), trunc(week)) do
         {:ok, moved} -> count + moved
         {:error, _} -> count
       end
     end)
   end
 
-  defp move_partition_rows(tenant_id, year, week) do
+  defp move_partition_rows(table_type, tenant_id, year, week) do
     # Ensure partitions exist
-    with :ok <- Manager.create_tenant_partition(tenant_id),
-         :ok <- Manager.create_week_partition(tenant_id, year, week) do
+    with :ok <- Manager.create_tenant_partition(table_type, tenant_id),
+         :ok <- Manager.create_week_partition(table_type, tenant_id, year, week) do
       # Move rows from default to correct partition
       # We use INSERT ... SELECT ... ON CONFLICT DO NOTHING to handle any edge cases
       # Then delete the moved rows
       week_start = Naming.week_start_date(year, week)
       week_end = Date.add(week_start, 7)
 
+      default_table = Naming.default_partition(table_type)
+      parent_table = Naming.parent_table(table_type)
+      timestamp_col = timestamp_column_for(table_type)
+
       # Count rows first
       count_sql = """
       SELECT COUNT(*)
-      FROM http_exchanges_default
+      FROM #{default_table}
       WHERE tenant_id = $1
-        AND requested_at >= $2
-        AND requested_at < $3
+        AND #{timestamp_col} >= $2
+        AND #{timestamp_col} < $3
       """
 
       case Repo.query(count_sql, [tenant_id, week_start, week_end]) do
@@ -178,19 +243,19 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorker do
           # Move rows in batches
           move_sql = """
           WITH moved AS (
-            DELETE FROM http_exchanges_default
+            DELETE FROM #{default_table}
             WHERE id IN (
-              SELECT id FROM http_exchanges_default
+              SELECT id FROM #{default_table}
               WHERE tenant_id = $1
-                AND requested_at >= $2
-                AND requested_at < $3
+                AND #{timestamp_col} >= $2
+                AND #{timestamp_col} < $3
               LIMIT 1000
             )
             RETURNING *
           )
-          INSERT INTO http_exchanges_partitioned
+          INSERT INTO #{parent_table}
           SELECT * FROM moved
-          ON CONFLICT (id, tenant_id, requested_at) DO NOTHING
+          ON CONFLICT (id, tenant_id, #{timestamp_col}) DO NOTHING
           """
 
           # Execute in batches until done

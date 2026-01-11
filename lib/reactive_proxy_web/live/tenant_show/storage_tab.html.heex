@@ -115,66 +115,97 @@
                 />
 
                 <.reactive_input
-                  label="WebSocket Sessions & Messages (days)"
+                  label="WebSocket Sessions & Messages (weeks)"
                   type="number"
-                  name="retention_websocket_sessions_days"
+                  name="websocket_sessions_retention_weeks"
+                  min={@retention_min_weeks}
+                  max={@retention_max_weeks}
+                  help={"#{@retention_min_weeks}-#{@retention_max_weeks} weeks. Partitions older than this are dropped."}
                   value={
                     Map.get(
                       @form_data,
-                      "retention_websocket_sessions_days",
-                      @tenant.retention_websocket_sessions_days
+                      "websocket_sessions_retention_weeks",
+                      @tenant.websocket_sessions_retention_weeks
                     )
                   }
                 />
 
                 <.reactive_input
-                  label="Rule Executions (days)"
+                  label="Rule Executions (weeks)"
                   type="number"
-                  name="retention_rule_executions_days"
+                  name="rule_executions_retention_weeks"
+                  min={@retention_min_weeks}
+                  max={@retention_max_weeks}
+                  help={"#{@retention_min_weeks}-#{@retention_max_weeks} weeks. Partitions older than this are dropped."}
                   value={
                     Map.get(
                       @form_data,
-                      "retention_rule_executions_days",
-                      @tenant.retention_rule_executions_days
+                      "rule_executions_retention_weeks",
+                      @tenant.rule_executions_retention_weeks
                     )
                   }
                 />
 
                 <.reactive_input
-                  label="Passthrough Stats (days)"
+                  label="Passthrough Stats (weeks)"
                   type="number"
-                  name="retention_passthrough_stats_days"
+                  name="passthrough_stats_retention_weeks"
+                  min={@retention_min_weeks}
+                  max={@retention_max_weeks}
+                  help={"#{@retention_min_weeks}-#{@retention_max_weeks} weeks. Partitions older than this are dropped."}
                   value={
                     Map.get(
                       @form_data,
-                      "retention_passthrough_stats_days",
-                      @tenant.retention_passthrough_stats_days
+                      "passthrough_stats_retention_weeks",
+                      @tenant.passthrough_stats_retention_weeks
                     )
                   }
                 />
 
                 <.reactive_input
-                  label="Certificate Errors (days)"
+                  label="Certificate Errors (weeks)"
                   type="number"
-                  name="retention_certificate_errors_days"
+                  name="certificate_errors_retention_weeks"
+                  min={@retention_min_weeks}
+                  max={@retention_max_weeks}
+                  help={"#{@retention_min_weeks}-#{@retention_max_weeks} weeks. Partitions older than this are dropped."}
                   value={
                     Map.get(
                       @form_data,
-                      "retention_certificate_errors_days",
-                      @tenant.retention_certificate_errors_days
+                      "certificate_errors_retention_weeks",
+                      @tenant.certificate_errors_retention_weeks
                     )
                   }
                 />
 
                 <.reactive_input
-                  label="Test Executions (days)"
+                  label="Performance Metrics (weeks)"
                   type="number"
-                  name="retention_test_executions_days"
+                  name="performance_metrics_retention_weeks"
+                  min={@retention_min_weeks}
+                  max={@retention_max_weeks}
+                  help={"#{@retention_min_weeks}-#{@retention_max_weeks} weeks. Partitions older than this are dropped."}
                   value={
                     Map.get(
                       @form_data,
-                      "retention_test_executions_days",
-                      @tenant.retention_test_executions_days
+                      "performance_metrics_retention_weeks",
+                      @tenant.performance_metrics_retention_weeks
+                    )
+                  }
+                />
+
+                <.reactive_input
+                  label="Test Executions (weeks)"
+                  type="number"
+                  name="test_executions_retention_weeks"
+                  min={@retention_min_weeks}
+                  max={@retention_max_weeks}
+                  help={"#{@retention_min_weeks}-#{@retention_max_weeks} weeks. Partitions older than this are dropped."}
+                  value={
+                    Map.get(
+                      @form_data,
+                      "test_executions_retention_weeks",
+                      @tenant.test_executions_retention_weeks
                     )
                   }
                 />
@@ -231,11 +262,7 @@
                   WebSocket Sessions & Messages
                 </dt>
                 <dd class="text-sm text-gray-900 dark:text-white">
-                  <%= if @tenant.retention_websocket_sessions_days do %>
-                    {@tenant.retention_websocket_sessions_days} days
-                  <% else %>
-                    <span class="text-gray-500">Disabled</span>
-                  <% end %>
+                  {@tenant.websocket_sessions_retention_weeks} week(s)
                 </dd>
               </div>
 
@@ -244,11 +271,7 @@
                   Rule Executions
                 </dt>
                 <dd class="text-sm text-gray-900 dark:text-white">
-                  <%= if @tenant.retention_rule_executions_days do %>
-                    {@tenant.retention_rule_executions_days} days
-                  <% else %>
-                    <span class="text-gray-500">Disabled</span>
-                  <% end %>
+                  {@tenant.rule_executions_retention_weeks} week(s)
                 </dd>
               </div>
 
@@ -257,11 +280,7 @@
                   Passthrough Stats
                 </dt>
                 <dd class="text-sm text-gray-900 dark:text-white">
-                  <%= if @tenant.retention_passthrough_stats_days do %>
-                    {@tenant.retention_passthrough_stats_days} days
-                  <% else %>
-                    <span class="text-gray-500">Disabled</span>
-                  <% end %>
+                  {@tenant.passthrough_stats_retention_weeks} week(s)
                 </dd>
               </div>
 
@@ -270,11 +289,16 @@
                   Certificate Errors
                 </dt>
                 <dd class="text-sm text-gray-900 dark:text-white">
-                  <%= if @tenant.retention_certificate_errors_days do %>
-                    {@tenant.retention_certificate_errors_days} days
-                  <% else %>
-                    <span class="text-gray-500">Disabled</span>
-                  <% end %>
+                  {@tenant.certificate_errors_retention_weeks} week(s)
+                </dd>
+              </div>
+
+              <div>
+                <dt class="text-xs font-medium text-gray-500 dark:text-gray-400">
+                  Performance Metrics
+                </dt>
+                <dd class="text-sm text-gray-900 dark:text-white">
+                  {@tenant.performance_metrics_retention_weeks} week(s)
                 </dd>
               </div>
 
@@ -283,11 +307,7 @@
                   Test Executions
                 </dt>
                 <dd class="text-sm text-gray-900 dark:text-white">
-                  <%= if @tenant.retention_test_executions_days do %>
-                    {@tenant.retention_test_executions_days} days
-                  <% else %>
-                    <span class="text-gray-500">Disabled</span>
-                  <% end %>
+                  {@tenant.test_executions_retention_weeks} week(s)
                 </dd>
               </div>
             </dl>
@@ -443,19 +463,21 @@
                   <strong>{stats.total}</strong>
                   total {if stats.total == 1, do: "session", else: "sessions"}
                 </p>
-                <%= if stats.retention_days && stats.retention_days > 0 do %>
+                <%= if stats.retention_weeks && stats.retention_weeks > 0 do %>
                   <p class="text-sm text-blue-700 dark:text-blue-300">
                     <%= if stats.old == 0 do %>
-                      <strong>0</strong> sessions older than {stats.retention_days} days.
+                      <strong>0</strong>
+                      sessions older than {stats.retention_weeks} {if stats.retention_weeks == 1,
+                        do: "week",
+                        else: "weeks"}.
                     <% else %>
                       <strong>{stats.old}</strong> {if stats.old == 1,
                         do: "session is",
-                        else: "sessions are"} older than {stats.retention_days} days.
+                        else: "sessions are"} older than {stats.retention_weeks} {if stats.retention_weeks ==
+                                                                                       1,
+                                                                                     do: "week",
+                                                                                     else: "weeks"}.
                     <% end %>
-                  </p>
-                <% else %>
-                  <p class="text-sm text-blue-700 dark:text-blue-300">
-                    No retention policy configured.
                   </p>
                 <% end %>
               </div>
@@ -496,19 +518,21 @@
                   <strong>{stats.total}</strong>
                   total {if stats.total == 1, do: "message", else: "messages"}
                 </p>
-                <%= if stats.retention_days && stats.retention_days > 0 do %>
+                <%= if stats.retention_weeks && stats.retention_weeks > 0 do %>
                   <p class="text-sm text-blue-700 dark:text-blue-300">
                     <%= if stats.old == 0 do %>
-                      <strong>0</strong> messages older than {stats.retention_days} days.
+                      <strong>0</strong>
+                      messages older than {stats.retention_weeks} {if stats.retention_weeks == 1,
+                        do: "week",
+                        else: "weeks"}.
                     <% else %>
                       <strong>{stats.old}</strong> {if stats.old == 1,
                         do: "message is",
-                        else: "messages are"} older than {stats.retention_days} days.
+                        else: "messages are"} older than {stats.retention_weeks} {if stats.retention_weeks ==
+                                                                                       1,
+                                                                                     do: "week",
+                                                                                     else: "weeks"}.
                     <% end %>
-                  </p>
-                <% else %>
-                  <p class="text-sm text-blue-700 dark:text-blue-300">
-                    No retention policy configured.
                   </p>
                 <% end %>
               </div>
@@ -549,14 +573,21 @@
                   <strong>{stats.total}</strong>
                   total {if stats.total == 1, do: "execution", else: "executions"}
                 </p>
-                <%= if stats.retention_days && stats.retention_days > 0 do %>
+                <%= if stats.retention_weeks && stats.retention_weeks > 0 do %>
                   <p class="text-sm text-blue-700 dark:text-blue-300">
                     <%= if stats.old == 0 do %>
-                      <strong>0</strong> executions older than {stats.retention_days} days.
+                      <strong>0</strong>
+                      executions older than {stats.retention_weeks} {if stats.retention_weeks == 1,
+                        do: "week",
+                        else: "weeks"}.
                     <% else %>
                       <strong>{stats.old}</strong> {if stats.old == 1,
                         do: "execution is",
-                        else: "executions are"} older than {stats.retention_days} days.
+                        else: "executions are"} older than {stats.retention_weeks} {if stats.retention_weeks ==
+                                                                                         1,
+                                                                                       do: "week",
+                                                                                       else:
+                                                                                         "weeks"}.
                     <% end %>
                   </p>
                 <% else %>
@@ -602,14 +633,20 @@
                   <strong>{stats.total}</strong>
                   total {if stats.total == 1, do: "record", else: "records"}
                 </p>
-                <%= if stats.retention_days && stats.retention_days > 0 do %>
+                <%= if stats.retention_weeks && stats.retention_weeks > 0 do %>
                   <p class="text-sm text-blue-700 dark:text-blue-300">
                     <%= if stats.old == 0 do %>
-                      <strong>0</strong> records older than {stats.retention_days} days.
+                      <strong>0</strong>
+                      records older than {stats.retention_weeks} {if stats.retention_weeks == 1,
+                        do: "week",
+                        else: "weeks"}.
                     <% else %>
                       <strong>{stats.old}</strong> {if stats.old == 1,
                         do: "record is",
-                        else: "records are"} older than {stats.retention_days} days.
+                        else: "records are"} older than {stats.retention_weeks} {if stats.retention_weeks ==
+                                                                                      1,
+                                                                                    do: "week",
+                                                                                    else: "weeks"}.
                     <% end %>
                   </p>
                 <% else %>
@@ -655,14 +692,20 @@
                   <strong>{stats.total}</strong>
                   total {if stats.total == 1, do: "error", else: "errors"}
                 </p>
-                <%= if stats.retention_days && stats.retention_days > 0 do %>
+                <%= if stats.retention_weeks && stats.retention_weeks > 0 do %>
                   <p class="text-sm text-blue-700 dark:text-blue-300">
                     <%= if stats.old == 0 do %>
-                      <strong>0</strong> errors older than {stats.retention_days} days.
+                      <strong>0</strong>
+                      errors older than {stats.retention_weeks} {if stats.retention_weeks == 1,
+                        do: "week",
+                        else: "weeks"}.
                     <% else %>
                       <strong>{stats.old}</strong> {if stats.old == 1,
                         do: "error is",
-                        else: "errors are"} older than {stats.retention_days} days.
+                        else: "errors are"} older than {stats.retention_weeks} {if stats.retention_weeks ==
+                                                                                     1,
+                                                                                   do: "week",
+                                                                                   else: "weeks"}.
                     <% end %>
                   </p>
                 <% else %>
@@ -708,19 +751,22 @@
                   <strong>{stats.total}</strong>
                   total {if stats.total == 1, do: "execution", else: "executions"}
                 </p>
-                <%= if stats.retention_days && stats.retention_days > 0 do %>
+                <%= if stats.retention_weeks && stats.retention_weeks > 0 do %>
                   <p class="text-sm text-blue-700 dark:text-blue-300">
                     <%= if stats.old == 0 do %>
-                      <strong>0</strong> executions older than {stats.retention_days} days.
+                      <strong>0</strong>
+                      executions older than {stats.retention_weeks} {if stats.retention_weeks == 1,
+                        do: "week",
+                        else: "weeks"}.
                     <% else %>
                       <strong>{stats.old}</strong> {if stats.old == 1,
                         do: "execution is",
-                        else: "executions are"} older than {stats.retention_days} days.
+                        else: "executions are"} older than {stats.retention_weeks} {if stats.retention_weeks ==
+                                                                                         1,
+                                                                                       do: "week",
+                                                                                       else:
+                                                                                         "weeks"}.
                     <% end %>
-                  </p>
-                <% else %>
-                  <p class="text-sm text-blue-700 dark:text-blue-300">
-                    No retention policy configured.
                   </p>
                 <% end %>
               </div>

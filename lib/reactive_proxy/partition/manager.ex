@@ -1,10 +1,16 @@
 defmodule ReactiveProxy.Partition.Manager do
   @moduledoc """
-  Manages PostgreSQL table partitions for http_exchanges.
+  Manages PostgreSQL table partitions for multiple table types.
+
+  Supports the following table types:
+  - `:http_exchanges` - HTTP request/response pairs (default)
+  - `:websocket_sessions` - WebSocket connection sessions
+  - `:websocket_messages` - Individual WebSocket messages
+  - `:rule_executions` - Routing rule execution logs
 
   Provides operations for:
   - Creating tenant partitions (LIST by tenant_id)
-  - Creating week partitions (RANGE by requested_at)
+  - Creating week partitions (RANGE by timestamp column)
   - Dropping partitions (instant cleanup)
   - Listing and querying partition metadata
   """
@@ -14,6 +20,13 @@ defmodule ReactiveProxy.Partition.Manager do
   alias ReactiveProxy.Partition.Naming
   alias ReactiveProxy.Repo
 
+  # Default table for backward compatibility
+  @default_table_type :http_exchanges
+
+  # ============================================================================
+  # Tenant Partition Operations
+  # ============================================================================
+
   @doc """
   Creates a LIST partition for a tenant under the parent partitioned table.
 
@@ -22,19 +35,24 @@ defmodule ReactiveProxy.Partition.Manager do
 
   ## Examples
 
-      iex> Manager.create_tenant_partition("88db662f-f514-439a-b1cc-11c0c67085bb")
+      iex> Manager.create_tenant_partition(:websocket_sessions, "88db662f-...")
+      :ok
+
+      iex> Manager.create_tenant_partition(:http_exchanges, "88db662f-...")
       :ok
   """
-  @spec create_tenant_partition(String.t()) :: :ok | {:error, term()}
-  def create_tenant_partition(tenant_id) when is_binary(tenant_id) do
-    partition_name = Naming.tenant_partition_name(tenant_id)
-    parent_table = Naming.parent_table()
+  @spec create_tenant_partition(Naming.table_type(), String.t()) :: :ok | {:error, term()}
+  def create_tenant_partition(table_type, tenant_id)
+      when is_atom(table_type) and is_binary(tenant_id) do
+    partition_name = Naming.tenant_partition_name(table_type, tenant_id)
+    parent_table = Naming.parent_table(table_type)
+    timestamp_column = Naming.timestamp_column(table_type)
 
     sql = """
     CREATE TABLE IF NOT EXISTS #{partition_name}
     PARTITION OF #{parent_table}
     FOR VALUES IN ('#{tenant_id}')
-    PARTITION BY RANGE (requested_at)
+    PARTITION BY RANGE (#{timestamp_column})
     """
 
     case Repo.query(sql) do
@@ -53,20 +71,41 @@ defmodule ReactiveProxy.Partition.Manager do
   end
 
   @doc """
+  Creates a LIST partition for a tenant for http_exchanges (backward compatible).
+
+  ## Examples
+
+      iex> Manager.create_tenant_partition("88db662f-f514-439a-b1cc-11c0c67085bb")
+      :ok
+  """
+  @spec create_tenant_partition(String.t()) :: :ok | {:error, term()}
+  def create_tenant_partition(tenant_id) when is_binary(tenant_id) do
+    create_tenant_partition(@default_table_type, tenant_id)
+  end
+
+  # ============================================================================
+  # Week Partition Operations
+  # ============================================================================
+
+  @doc """
   Creates a RANGE partition for a specific ISO week within a tenant's partition.
 
   The tenant partition must exist first. The operation is idempotent.
 
   ## Examples
 
-      iex> Manager.create_week_partition("88db662f-...", 2025, 48)
+      iex> Manager.create_week_partition(:websocket_sessions, "88db662f-...", 2025, 48)
+      :ok
+
+      iex> Manager.create_week_partition(:http_exchanges, "88db662f-...", 2025, 48)
       :ok
   """
-  @spec create_week_partition(String.t(), integer(), integer()) :: :ok | {:error, term()}
-  def create_week_partition(tenant_id, year, week)
-      when is_binary(tenant_id) and is_integer(year) and is_integer(week) do
-    tenant_partition = Naming.tenant_partition_name(tenant_id)
-    week_partition = Naming.week_partition_name(tenant_id, year, week)
+  @spec create_week_partition(Naming.table_type(), String.t(), integer(), integer()) ::
+          :ok | {:error, term()}
+  def create_week_partition(table_type, tenant_id, year, week)
+      when is_atom(table_type) and is_binary(tenant_id) and is_integer(year) and is_integer(week) do
+    tenant_partition = Naming.tenant_partition_name(table_type, tenant_id)
+    week_partition = Naming.week_partition_name(table_type, tenant_id, year, week)
 
     # Calculate week boundaries
     week_start = Naming.week_start_date(year, week)
@@ -98,6 +137,24 @@ defmodule ReactiveProxy.Partition.Manager do
   end
 
   @doc """
+  Creates a RANGE partition for http_exchanges (backward compatible).
+
+  ## Examples
+
+      iex> Manager.create_week_partition("88db662f-...", 2025, 48)
+      :ok
+  """
+  @spec create_week_partition(String.t(), integer(), integer()) :: :ok | {:error, term()}
+  def create_week_partition(tenant_id, year, week)
+      when is_binary(tenant_id) and is_integer(year) and is_integer(week) do
+    create_week_partition(@default_table_type, tenant_id, year, week)
+  end
+
+  # ============================================================================
+  # Drop Partition Operations
+  # ============================================================================
+
+  @doc """
   Drops a week partition instantly.
 
   This is a fast operation regardless of row count - PostgreSQL simply removes
@@ -105,13 +162,17 @@ defmodule ReactiveProxy.Partition.Manager do
 
   ## Examples
 
-      iex> Manager.drop_partition("88db662f-...", 2025, 40)
+      iex> Manager.drop_partition(:websocket_sessions, "88db662f-...", 2025, 40)
+      :ok
+
+      iex> Manager.drop_partition(:http_exchanges, "88db662f-...", 2025, 40)
       :ok
   """
-  @spec drop_partition(String.t(), integer(), integer()) :: :ok | {:error, term()}
-  def drop_partition(tenant_id, year, week)
-      when is_binary(tenant_id) and is_integer(year) and is_integer(week) do
-    partition_name = Naming.week_partition_name(tenant_id, year, week)
+  @spec drop_partition(Naming.table_type(), String.t(), integer(), integer()) ::
+          :ok | {:error, term()}
+  def drop_partition(table_type, tenant_id, year, week)
+      when is_atom(table_type) and is_binary(tenant_id) and is_integer(year) and is_integer(week) do
+    partition_name = Naming.week_partition_name(table_type, tenant_id, year, week)
 
     sql = "DROP TABLE IF EXISTS #{partition_name}"
 
@@ -127,27 +188,47 @@ defmodule ReactiveProxy.Partition.Manager do
   end
 
   @doc """
+  Drops a week partition for http_exchanges (backward compatible).
+
+  ## Examples
+
+      iex> Manager.drop_partition("88db662f-...", 2025, 40)
+      :ok
+  """
+  @spec drop_partition(String.t(), integer(), integer()) :: :ok | {:error, term()}
+  def drop_partition(tenant_id, year, week)
+      when is_binary(tenant_id) and is_integer(year) and is_integer(week) do
+    drop_partition(@default_table_type, tenant_id, year, week)
+  end
+
+  # ============================================================================
+  # List Partition Operations
+  # ============================================================================
+
+  @doc """
   Lists all week partitions for a tenant with metadata.
 
   Returns partitions sorted by year and week descending (most recent first).
 
   ## Examples
 
-      iex> Manager.list_partitions("88db662f-...")
+      iex> Manager.list_partitions(:websocket_sessions, "88db662f-...")
       {:ok, [
         %{year: 2025, week: 48, row_count: 1234},
         %{year: 2025, week: 47, row_count: 5678}
       ]}
   """
-  @spec list_partitions(String.t()) ::
+  @spec list_partitions(Naming.table_type(), String.t()) ::
           {:ok, [%{year: integer(), week: integer(), row_count: integer()}]}
           | {:error, term()}
-  def list_partitions(tenant_id) when is_binary(tenant_id) do
-    tenant_partition = Naming.tenant_partition_name(tenant_id)
+  def list_partitions(table_type, tenant_id)
+      when is_atom(table_type) and is_binary(tenant_id) do
+    tenant_partition = Naming.tenant_partition_name(table_type, tenant_id)
+    prefix = Naming.table_prefix(table_type)
     short_id = Naming.short_tenant_id(tenant_id)
 
-    # Pattern to match week partitions: http_exchanges_tenant_{short_id}_{year}w{week}
-    pattern = "http_exchanges_tenant_#{short_id}_%"
+    # Pattern to match week partitions: {prefix}_tenant_{short_id}_{year}w{week}
+    pattern = "#{prefix}_tenant_#{short_id}_%"
 
     sql = """
     SELECT
@@ -188,18 +269,37 @@ defmodule ReactiveProxy.Partition.Manager do
   end
 
   @doc """
+  Lists all week partitions for http_exchanges (backward compatible).
+
+  ## Examples
+
+      iex> Manager.list_partitions("88db662f-...")
+      {:ok, [%{year: 2025, week: 48, row_count: 1234}]}
+  """
+  @spec list_partitions(String.t()) ::
+          {:ok, [%{year: integer(), week: integer(), row_count: integer()}]}
+          | {:error, term()}
+  def list_partitions(tenant_id) when is_binary(tenant_id) do
+    list_partitions(@default_table_type, tenant_id)
+  end
+
+  # ============================================================================
+  # Expired Partition Operations
+  # ============================================================================
+
+  @doc """
   Returns partitions that are older than the retention period.
 
   ## Examples
 
-      iex> Manager.get_expired_partitions("88db662f-...", 4)
+      iex> Manager.get_expired_partitions(:websocket_sessions, "88db662f-...", 4)
       {:ok, [%{year: 2025, week: 40}, %{year: 2025, week: 39}]}
   """
-  @spec get_expired_partitions(String.t(), integer()) ::
+  @spec get_expired_partitions(Naming.table_type(), String.t(), integer()) ::
           {:ok, [%{year: integer(), week: integer()}]} | {:error, term()}
-  def get_expired_partitions(tenant_id, retention_weeks)
-      when is_binary(tenant_id) and is_integer(retention_weeks) do
-    case list_partitions(tenant_id) do
+  def get_expired_partitions(table_type, tenant_id, retention_weeks)
+      when is_atom(table_type) and is_binary(tenant_id) and is_integer(retention_weeks) do
+    case list_partitions(table_type, tenant_id) do
       {:ok, partitions} ->
         {current_year, current_week} = Naming.current_week()
         cutoff = weeks_ago(current_year, current_week, retention_weeks)
@@ -219,24 +319,44 @@ defmodule ReactiveProxy.Partition.Manager do
   end
 
   @doc """
+  Returns expired partitions for http_exchanges (backward compatible).
+
+  ## Examples
+
+      iex> Manager.get_expired_partitions("88db662f-...", 4)
+      {:ok, [%{year: 2025, week: 40}, %{year: 2025, week: 39}]}
+  """
+  @spec get_expired_partitions(String.t(), integer()) ::
+          {:ok, [%{year: integer(), week: integer()}]} | {:error, term()}
+  def get_expired_partitions(tenant_id, retention_weeks)
+      when is_binary(tenant_id) and is_integer(retention_weeks) do
+    get_expired_partitions(@default_table_type, tenant_id, retention_weeks)
+  end
+
+  # ============================================================================
+  # Future Partition Operations
+  # ============================================================================
+
+  @doc """
   Ensures partitions exist for the current week and N weeks ahead.
 
   Creates any missing week partitions. Safe to call repeatedly.
 
   ## Examples
 
-      iex> Manager.ensure_future_partitions("88db662f-...", 4)
+      iex> Manager.ensure_future_partitions(:websocket_sessions, "88db662f-...", 4)
       :ok
   """
-  @spec ensure_future_partitions(String.t(), integer()) :: :ok | {:error, term()}
-  def ensure_future_partitions(tenant_id, weeks_ahead \\ 4)
-      when is_binary(tenant_id) and is_integer(weeks_ahead) do
+  @spec ensure_future_partitions(Naming.table_type(), String.t(), integer()) ::
+          :ok | {:error, term()}
+  def ensure_future_partitions(table_type, tenant_id, weeks_ahead)
+      when is_atom(table_type) and is_binary(tenant_id) and is_integer(weeks_ahead) do
     {current_year, current_week} = Naming.current_week()
 
     results =
       for offset <- 0..weeks_ahead do
         {year, week} = weeks_forward(current_year, current_week, offset)
-        create_week_partition(tenant_id, year, week)
+        create_week_partition(table_type, tenant_id, year, week)
       end
 
     case Enum.find(results, &match?({:error, _}, &1)) do
@@ -246,16 +366,42 @@ defmodule ReactiveProxy.Partition.Manager do
   end
 
   @doc """
-  Checks if the parent partitioned table exists.
+  Ensures future partitions for http_exchanges (backward compatible).
+
+  ## Examples
+
+      iex> Manager.ensure_future_partitions("88db662f-...", 4)
+      :ok
   """
-  @spec parent_table_exists?() :: boolean()
-  def parent_table_exists? do
+  @spec ensure_future_partitions(String.t(), integer()) :: :ok | {:error, term()}
+  def ensure_future_partitions(tenant_id, weeks_ahead \\ 4)
+      when is_binary(tenant_id) and is_integer(weeks_ahead) do
+    ensure_future_partitions(@default_table_type, tenant_id, weeks_ahead)
+  end
+
+  # ============================================================================
+  # Table Existence Checks
+  # ============================================================================
+
+  @doc """
+  Checks if the parent partitioned table exists for a specific table type.
+  """
+  @spec parent_table_exists?(Naming.table_type()) :: boolean()
+  def parent_table_exists?(table_type) when is_atom(table_type) do
     sql = "SELECT EXISTS (SELECT 1 FROM pg_class WHERE relname = $1)"
 
-    case Repo.query(sql, [Naming.parent_table()]) do
+    case Repo.query(sql, [Naming.parent_table(table_type)]) do
       {:ok, %{rows: [[true]]}} -> true
       _ -> false
     end
+  end
+
+  @doc """
+  Checks if the http_exchanges parent table exists (backward compatible).
+  """
+  @spec parent_table_exists?() :: boolean()
+  def parent_table_exists? do
+    parent_table_exists?(@default_table_type)
   end
 
   @doc """

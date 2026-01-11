@@ -99,7 +99,8 @@ defmodule ReactiveProxy.Proxy.WebSocketMessage do
         :is_compressed,
         :is_fragmented,
         :sequence_number,
-        :metadata
+        :metadata,
+        :timestamp
       ]
 
       change fn changeset, _context ->
@@ -284,8 +285,37 @@ defmodule ReactiveProxy.Proxy.WebSocketMessage do
   end
 
   changes do
+    # Auto-populate tenant_id from session
     change fn changeset, _context ->
-             # Generate payload preview if payload data is provided
+             case Ash.Changeset.get_attribute(changeset, :tenant_id) do
+               nil ->
+                 # Fetch tenant_id from the session
+                 session_id = Ash.Changeset.get_attribute(changeset, :session_id)
+
+                 if session_id do
+                   case ReactiveProxy.Repo.query(
+                          "SELECT tenant_id FROM websocket_sessions WHERE id = $1",
+                          [Ecto.UUID.dump!(session_id)]
+                        ) do
+                     {:ok, %{rows: [[tenant_id_binary]]}} when not is_nil(tenant_id_binary) ->
+                       {:ok, tenant_id} = Ecto.UUID.load(tenant_id_binary)
+                       Ash.Changeset.change_attribute(changeset, :tenant_id, tenant_id)
+
+                     _ ->
+                       changeset
+                   end
+                 else
+                   changeset
+                 end
+
+               _ ->
+                 changeset
+             end
+           end,
+           on: [:create]
+
+    # Generate payload preview if payload data is provided
+    change fn changeset, _context ->
              case Ash.Changeset.get_attribute(changeset, :payload_preview) do
                nil ->
                  case Ash.Changeset.get_attribute(changeset, :metadata) do
@@ -306,6 +336,14 @@ defmodule ReactiveProxy.Proxy.WebSocketMessage do
 
   attributes do
     uuid_primary_key :id
+
+    # Denormalized tenant_id for partitioning purposes
+    # Auto-populated from session.tenant_id on create
+    attribute :tenant_id, :uuid do
+      allow_nil? false
+      description "Tenant ID (denormalized from session for partitioning)"
+      public? true
+    end
 
     attribute :direction, :string do
       allow_nil? false

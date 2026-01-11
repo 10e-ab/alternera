@@ -453,11 +453,10 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
     now = DateTime.utc_now()
 
     # Build database record with proper UUID encoding
-    # Note: tenant_id is NOT included - websocket_messages table doesn't have this column
-    # The message gets tenant context through the session relationship
     db_record =
       attrs
       |> Map.put(:id, Ecto.UUID.dump!(message_id))
+      |> Map.put(:tenant_id, Ecto.UUID.dump!(tenant_id))
       |> Map.put(:timestamp, now)
       |> Map.put(:inserted_at, now)
       |> Map.put(:updated_at, now)
