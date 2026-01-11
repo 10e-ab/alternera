@@ -187,7 +187,7 @@ defmodule ReactiveProxy.Integration.WebSocketSessionPartitionTest do
       session_id: "test-session-#{System.unique_integer([:positive])}",
       tenant_id: tenant.id,
       client_ip: "127.0.0.1",
-      client_port: 12345,
+      client_port: 12_345,
       upstream_url: "wss://example.com/ws",
       upstream_host: "example.com",
       upstream_port: 443,

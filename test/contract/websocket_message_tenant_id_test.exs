@@ -13,13 +13,14 @@ defmodule ReactiveProxy.Contract.WebSocketMessageTenantIdTest do
   import Ash.Expr
   import ReactiveProxy.TestHelpers
 
+  alias Ash.Resource.Info, as: ResourceInfo
   alias ReactiveProxy.Proxy.WebSocketMessage
   alias ReactiveProxy.Proxy.WebSocketSession
 
   @valid_session_attrs %{
     session_id: "test-session-id-123",
     client_ip: "127.0.0.1",
-    client_port: 12345,
+    client_port: 12_345,
     upstream_url: "wss://example.com/ws",
     upstream_host: "example.com",
     upstream_port: 443,
@@ -38,14 +39,14 @@ defmodule ReactiveProxy.Contract.WebSocketMessageTenantIdTest do
   describe "WebSocketMessage tenant_id attribute" do
     test "schema has tenant_id attribute" do
       # Verify the attribute exists in the schema
-      attributes = Ash.Resource.Info.attributes(WebSocketMessage)
+      attributes = ResourceInfo.attributes(WebSocketMessage)
       attribute_names = Enum.map(attributes, & &1.name)
 
       assert :tenant_id in attribute_names
     end
 
     test "tenant_id is a uuid type" do
-      attributes = Ash.Resource.Info.attributes(WebSocketMessage)
+      attributes = ResourceInfo.attributes(WebSocketMessage)
       tenant_id_attr = Enum.find(attributes, &(&1.name == :tenant_id))
 
       assert tenant_id_attr != nil
@@ -186,7 +187,7 @@ defmodule ReactiveProxy.Contract.WebSocketMessageTenantIdTest do
         |> Ash.Query.filter(expr(tenant_id == ^tenant1_id))
         |> Ash.read(authorize?: false)
 
-      assert length(messages) >= 1
+      assert messages != []
       assert Enum.all?(messages, &(&1.tenant_id == tenant1.id))
       assert msg1.id in Enum.map(messages, & &1.id)
     end

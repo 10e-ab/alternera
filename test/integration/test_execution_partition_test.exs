@@ -13,9 +13,9 @@ defmodule ReactiveProxy.Integration.TestExecutionPartitionTest do
 
   alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.Partition.{Manager, Naming}
-  alias ReactiveProxy.Testing.TestExecution
   alias ReactiveProxy.Repo
   alias ReactiveProxy.SystemActor
+  alias ReactiveProxy.Testing.TestExecution
 
   @moduletag :integration
 

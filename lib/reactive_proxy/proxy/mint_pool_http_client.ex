@@ -1380,7 +1380,9 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
         :all_busy ->
           # Emit queue_wait_start on first wait only
           emitted_start? =
-            if not emitted_start? do
+            if emitted_start? do
+              emitted_start?
+            else
               max_connections = default_outbound_http2_max_connections_per_host()
 
               :telemetry.execute(
@@ -1394,8 +1396,6 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
               )
 
               true
-            else
-              emitted_start?
             end
 
           # Sleep and retry

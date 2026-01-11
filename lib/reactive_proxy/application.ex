@@ -13,10 +13,10 @@ defmodule ReactiveProxy.Application do
   require Logger
 
   alias ReactiveProxy.Proxy.Authenticator
-  alias ReactiveProxy.Proxy.WebSocketSessionCleanup
-  alias ReactiveProxy.SSL.CertificateManager
   alias ReactiveProxy.Proxy.H2DirectWriter
   alias ReactiveProxy.Proxy.HPAXWriterAgent
+  alias ReactiveProxy.Proxy.WebSocketSessionCleanup
+  alias ReactiveProxy.SSL.CertificateManager
   alias ReactiveProxy.Telemetry.PassthroughMetrics
   alias ReactiveProxy.Telemetry.RoutingRulesHandler
   alias ReactiveProxy.Testing.TestMatcher

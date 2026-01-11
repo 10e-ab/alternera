@@ -9,6 +9,10 @@ defmodule ReactiveProxy.Testing.LoadTestSetup do
   require Logger
   require Ash.Query
 
+  alias ReactiveProxy.Accounts.ProxyIpAddress
+  alias ReactiveProxy.Accounts.ProxyUser
+  alias ReactiveProxy.Accounts.Tenant
+
   @tenant_name "Load Test"
   @proxy_user_display_name "Load Test User"
   @load_test_ip "127.0.0.4"
@@ -42,7 +46,7 @@ defmodule ReactiveProxy.Testing.LoadTestSetup do
   Gets the load test tenant if it exists.
   """
   def get_tenant do
-    ReactiveProxy.Accounts.Tenant
+    Tenant
     |> Ash.Query.filter(name: @tenant_name)
     |> Ash.read_one(authorize?: false)
   end
@@ -63,7 +67,7 @@ defmodule ReactiveProxy.Testing.LoadTestSetup do
         )
 
         result =
-          ReactiveProxy.Accounts.Tenant.update(
+          Tenant.update(
             tenant,
             %{
               outbound_protocol_preference: outbound,
@@ -147,7 +151,7 @@ defmodule ReactiveProxy.Testing.LoadTestSetup do
   end
 
   defp create_tenant do
-    ReactiveProxy.Accounts.Tenant.create(
+    Tenant.create(
       %{
         name: @tenant_name,
         disabled: false,
@@ -181,13 +185,13 @@ defmodule ReactiveProxy.Testing.LoadTestSetup do
   end
 
   defp find_proxy_user(tenant) do
-    ReactiveProxy.Accounts.ProxyUser
+    ProxyUser
     |> Ash.Query.filter(tenant_id == ^tenant.id and display_name == @proxy_user_display_name)
     |> Ash.read_one(authorize?: false, tenant: tenant.id)
   end
 
   defp create_proxy_user(tenant) do
-    ReactiveProxy.Accounts.ProxyUser.create(
+    ProxyUser.create(
       %{
         display_name: @proxy_user_display_name,
         auth_mode: :ip,
@@ -212,13 +216,13 @@ defmodule ReactiveProxy.Testing.LoadTestSetup do
   end
 
   defp find_ip_address(proxy_user, tenant) do
-    ReactiveProxy.Accounts.ProxyIpAddress
+    ProxyIpAddress
     |> Ash.Query.filter(proxy_user_id == ^proxy_user.id and ip_address == @load_test_ip)
     |> Ash.read_one(authorize?: false, tenant: tenant.id)
   end
 
   defp create_ip_address(proxy_user, tenant) do
-    ReactiveProxy.Accounts.ProxyIpAddress.create(
+    ProxyIpAddress.create(
       %{
         ip_address: @load_test_ip,
         proxy_user_id: proxy_user.id,

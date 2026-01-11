@@ -8,13 +8,13 @@ defmodule ReactiveProxyWeb.TenantShowLive do
   require Logger
   alias ReactiveProxy.Accounts.ApiKey
   alias ReactiveProxy.Accounts.{ProxyUser, Tenant, UserTenantMembership}
+  alias ReactiveProxy.Proxy.CertificateError
   alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.Proxy.PassthroughStats
-  alias ReactiveProxy.RoutingRules.RuleExecution
   alias ReactiveProxy.Proxy.WebSocketMessage
   alias ReactiveProxy.Proxy.WebSocketSession
+  alias ReactiveProxy.RoutingRules.RuleExecution
   alias ReactiveProxy.Settings.Defaults
-  alias ReactiveProxy.Proxy.CertificateError
   alias ReactiveProxy.SSL.{TenantCertificate, UpstreamCaCertificate}
   alias ReactiveProxy.Testing.Environment
   alias ReactiveProxy.Testing.Test

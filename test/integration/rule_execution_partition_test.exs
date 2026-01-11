@@ -13,12 +13,11 @@ defmodule ReactiveProxy.Integration.RuleExecutionPartitionTest do
 
   alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.Partition.{Manager, Naming}
-  alias ReactiveProxy.RoutingRules.RuleExecution
   alias ReactiveProxy.Repo
+  alias ReactiveProxy.RoutingRules.RuleExecution
+  alias ReactiveProxy.SystemActor
 
   @moduletag :integration
-
-  alias ReactiveProxy.SystemActor
 
   setup do
     system_actor = SystemActor.new()

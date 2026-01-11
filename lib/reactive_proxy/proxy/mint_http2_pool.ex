@@ -112,11 +112,9 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
   Use this to check if a connection has room before sending a request.
   """
   def get_capacity(pool) do
-    try do
-      :gen_statem.call(pool, :get_capacity, 5000)
-    catch
-      :exit, _ -> {:error, :not_available}
-    end
+    :gen_statem.call(pool, :get_capacity, 5000)
+  catch
+    :exit, _ -> {:error, :not_available}
   end
 
   @doc """

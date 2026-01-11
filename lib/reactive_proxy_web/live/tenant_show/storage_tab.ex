@@ -10,11 +10,11 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
   import Ash.Expr
 
   alias ReactiveProxy.Accounts.Tenant
+  alias ReactiveProxy.Proxy.CertificateError
   alias ReactiveProxy.Proxy.{HttpExchange, PassthroughStats, WebSocketMessage, WebSocketSession}
   alias ReactiveProxy.RoutingRules.RuleExecution
   alias ReactiveProxy.Settings
   alias ReactiveProxy.Settings.Defaults
-  alias ReactiveProxy.Proxy.CertificateError
   alias ReactiveProxy.Testing.TestExecution
   alias ReactiveProxy.Workers.DataCleanupWorker
 

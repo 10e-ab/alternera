@@ -54,7 +54,10 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   require Logger
 
   alias ReactiveProxy.Proxy.AcceptWorkerSupervisor
+  alias ReactiveProxy.Proxy.ExchangeBuffer
   alias ReactiveProxy.Proxy.MintPoolHttpClient
+  alias ReactiveProxy.Settings.Defaults, as: SettingsDefaults
+  alias ReactiveProxy.StreamBuffer
 
   @name __MODULE__
 
@@ -426,7 +429,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     Logger.debug("PerformanceMetrics reset: flushed #{count} tenant snapshots to DB")
 
     # Broadcast to notify views
-    if length(snapshots) > 0 do
+    if snapshots != [] do
       broadcast_metrics_snapshot(snapshots)
     end
 
@@ -447,7 +450,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       do_flush_to_db(state.metrics, state.start_time, state.active_tenants)
 
     # Broadcast to notify views (includes zeros for idle tenants)
-    if length(snapshots) > 0 do
+    if snapshots != [] do
       broadcast_metrics_snapshot(snapshots)
     end
 
@@ -545,9 +548,9 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
           do_flush_to_db(state.metrics, state.start_time, state.active_tenants)
 
         # Always broadcast if we have active tenants (includes zeros for idle tenants)
-        if length(snapshots) > 0 do
+        if snapshots != [] do
           Logger.debug(
-            "PerformanceMetrics periodic flush: saved #{count} snapshots, broadcasting #{length(snapshots)} updates"
+            "PerformanceMetrics periodic flush: saved #{count} snapshots, broadcasting #{Enum.count(snapshots)} updates"
           )
 
           broadcast_metrics_snapshot(snapshots)
@@ -1710,7 +1713,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
 
         wait_times = extract_values(metrics.http2_queue_wait_times)
 
-        if length(wait_times) > 0 do
+        if wait_times != [] do
           sorted = Enum.sort(wait_times)
           count = length(sorted)
           avg = Enum.sum(sorted) / count
@@ -1737,40 +1740,40 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     end
 
     # Report HTTP/2 streaming response metrics
-    if length(metrics.streaming_headers_total) > 0 do
+    if metrics.streaming_headers_total != [] do
       IO.puts("\n  HTTP/2 STREAMING RESPONSE METRICS (microseconds)")
       IO.puts("  " <> String.duplicate("-", 40))
 
-      if length(metrics.h2_task_schedule_delay) > 0 do
+      if metrics.h2_task_schedule_delay != [] do
         IO.puts("  Task Schedule Delay (headers recv → task start):")
         report_timing_metric("    Delay", metrics.h2_task_schedule_delay)
       end
 
-      if length(metrics.h2_message_queue_delay) > 0 do
+      if metrics.h2_message_queue_delay != [] do
         IO.puts("  Message Queue Delay (task send → handler recv):")
         report_timing_metric("    Delay", metrics.h2_message_queue_delay)
       end
 
       # Streaming message queue delays (per message type)
       has_stream_queue_data =
-        length(metrics.h2_stream_queue_status) > 0 or
-          length(metrics.h2_stream_queue_headers) > 0 or
-          length(metrics.h2_stream_queue_data) > 0
+        metrics.h2_stream_queue_status != [] or
+          metrics.h2_stream_queue_headers != [] or
+          metrics.h2_stream_queue_data != []
 
       if has_stream_queue_data do
         IO.puts("  Streaming Message Queue Delays:")
 
-        if length(metrics.h2_stream_queue_status) > 0 do
+        if metrics.h2_stream_queue_status != [] do
           report_timing_metric("    Status msgs", metrics.h2_stream_queue_status)
         end
 
-        if length(metrics.h2_stream_queue_headers) > 0 do
+        if metrics.h2_stream_queue_headers != [] do
           report_timing_metric("    Headers msgs", metrics.h2_stream_queue_headers)
         end
 
-        if length(metrics.h2_stream_queue_data) > 0 do
+        if metrics.h2_stream_queue_data != [] do
           report_timing_metric(
-            "    Data msgs (#{length(metrics.h2_stream_queue_data)} chunks)",
+            "    Data msgs (#{Enum.count(metrics.h2_stream_queue_data)} chunks)",
             metrics.h2_stream_queue_data
           )
         end
@@ -1781,14 +1784,14 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       report_timing_metric("    HPACK Encode", metrics.streaming_headers_encode)
       report_timing_metric("    Socket Send", metrics.streaming_headers_send)
 
-      if length(metrics.streaming_data_duration) > 0 do
+      if metrics.streaming_data_duration != [] do
         IO.puts("  Data Send:")
         report_timing_metric("    Per-chunk duration", metrics.streaming_data_duration)
         IO.puts("    Total chunks: #{metrics.streaming_data_chunks}")
         IO.puts("    Total bytes: #{format_bytes(sum_values(metrics.streaming_data_bytes))}")
       end
 
-      if length(metrics.streaming_complete_total) > 0 do
+      if metrics.streaming_complete_total != [] do
         IO.puts("  Stream Complete:")
         report_timing_metric("    Total", metrics.streaming_complete_total)
         report_timing_metric("    Final frame send", metrics.streaming_complete_send)
@@ -1818,7 +1821,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
 
       # Live stats from ExchangeBuffer if available
       try do
-        buffer_stats = ReactiveProxy.Proxy.ExchangeBuffer.stats()
+        buffer_stats = ExchangeBuffer.stats()
         IO.puts("  Current mode: #{if buffer_stats.buffering, do: "BUFFERING", else: "DIRECT"}")
         IO.puts("  Current rate: #{Float.round(buffer_stats.current_rate, 1)}/sec")
         IO.puts("  Buffer size: #{buffer_stats.buffer_size} pending")
@@ -1841,13 +1844,13 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       end
 
       # Direct insert timing
-      if length(metrics.exchange_buffer_direct_duration) > 0 do
+      if metrics.exchange_buffer_direct_duration != [] do
         IO.puts("\n  Direct Insert Timing:")
         report_timing_metric("    Duration", metrics.exchange_buffer_direct_duration)
       end
 
       # Bulk insert timing
-      if length(metrics.exchange_buffer_bulk_duration) > 0 do
+      if metrics.exchange_buffer_bulk_duration != [] do
         IO.puts("\n  Bulk Insert Timing:")
         report_timing_metric("    Duration", metrics.exchange_buffer_bulk_duration)
       end
@@ -1859,16 +1862,16 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
 
         sizes = extract_values(metrics.exchange_buffer_flush_sizes)
 
-        if length(sizes) > 0 do
-          avg_size = Enum.sum(sizes) / length(sizes)
+        if sizes != [] do
+          avg_size = Enum.sum(sizes) / Enum.count(sizes)
           max_size = Enum.max(sizes)
           IO.puts("    Batch sizes: avg=#{Float.round(avg_size, 1)}, max=#{max_size}")
         end
 
         latencies = extract_values(metrics.exchange_buffer_flush_latencies)
 
-        if length(latencies) > 0 do
-          avg_latency = Enum.sum(latencies) / length(latencies)
+        if latencies != [] do
+          avg_latency = Enum.sum(latencies) / Enum.count(latencies)
           max_latency = Enum.max(latencies)
 
           IO.puts(
@@ -1878,9 +1881,9 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       end
 
       # Mode changes
-      if length(metrics.exchange_buffer_mode_changes) > 0 do
+      if metrics.exchange_buffer_mode_changes != [] do
         IO.puts("\n  Mode Changes:")
-        IO.puts("    Total switches: #{length(metrics.exchange_buffer_mode_changes)}")
+        IO.puts("    Total switches: #{Enum.count(metrics.exchange_buffer_mode_changes)}")
 
         # Show last 5 mode changes
         metrics.exchange_buffer_mode_changes
@@ -1957,7 +1960,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   defp report_http2_per_host_stats do
     stats = MintPoolHttpClient.get_http2_connection_stats()
 
-    if length(stats.hosts) > 0 do
+    if stats.hosts != [] do
       IO.puts(
         "  Per-host connections (max: #{stats.max_connections_per_host}, busy threshold: #{stats.busy_threshold}):"
       )
@@ -1972,8 +1975,10 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
         )
       end)
 
-      if length(stats.hosts) > 10 do
-        IO.puts("    ... and #{length(stats.hosts) - 10} more hosts")
+      host_count = Enum.count(stats.hosts)
+
+      if host_count > 10 do
+        IO.puts("    ... and #{host_count - 10} more hosts")
       end
     end
   rescue
@@ -2993,14 +2998,14 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   defp broadcast_pool_stats_for_active_tenants(metrics) do
     # Get tenants that have active subscribers for pool_stats streams
     # This ensures we broadcast to tenants viewing the metrics tab, not just those with traffic
-    tenant_ids = ReactiveProxy.StreamBuffer.get_tenants_with_active_subscribers(:pool_stats)
+    tenant_ids = StreamBuffer.get_tenants_with_active_subscribers(:pool_stats)
 
     if tenant_ids == [] do
       :ok
     else
       # Get pool stats once (shared across all tenants)
-      pool_stats = ReactiveProxy.Proxy.MintPoolHttpClient.get_stats()
-      http2_stats = ReactiveProxy.Proxy.MintPoolHttpClient.get_http2_connection_stats()
+      pool_stats = MintPoolHttpClient.get_stats()
+      http2_stats = MintPoolHttpClient.get_http2_connection_stats()
 
       # Broadcast for each tenant with active subscribers
       Enum.each(tenant_ids, fn tenant_id_str ->
@@ -3011,7 +3016,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
         tenant_pool_stats =
           build_tenant_pool_stats(tenant_id_str, pool_stats, http2_stats, metrics)
 
-        ReactiveProxy.StreamBuffer.add_message(
+        StreamBuffer.add_message(
           stream_type,
           {:pool_stats_update, tenant_pool_stats},
           %{tenant_id: tenant_id_str}
@@ -3072,7 +3077,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       if tenant_id do
         ReactiveProxy.Settings.get_pool_config(tenant_id)
       else
-        ReactiveProxy.Settings.Defaults.pool_defaults()
+        SettingsDefaults.pool_defaults()
       end
 
     # Build summary
@@ -3108,11 +3113,11 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   # Check if we have any meaningful sample data to display
   defp has_meaningful_samples?(metrics) do
     # Check the main timing lists - if any have samples, we have data to show
-    length(metrics.total_request || []) > 0 or
-      length(metrics.checkout_http1 || []) > 0 or
-      length(metrics.client_handshake || []) > 0 or
-      length(metrics.request_http1 || []) > 0 or
-      length(metrics.request_http2 || []) > 0
+    (metrics.total_request || []) != [] or
+      (metrics.checkout_http1 || []) != [] or
+      (metrics.client_handshake || []) != [] or
+      (metrics.request_http1 || []) != [] or
+      (metrics.request_http2 || []) != []
   end
 
   defp create_tenant_snapshot(tenant_id, metrics, snapshot_at, interval_seconds) do

@@ -9,8 +9,8 @@ defmodule ReactiveProxy.Contract.WebSocketFileStorageTest do
 
   use ReactiveProxy.DataCase, async: true
 
-  alias ReactiveProxy.Partition.Naming
   alias ReactiveProxy.Partition.FileCleanup
+  alias ReactiveProxy.Partition.Naming
 
   @tenant_id "88db662f-f514-439a-b1cc-11c0c67085bb"
 

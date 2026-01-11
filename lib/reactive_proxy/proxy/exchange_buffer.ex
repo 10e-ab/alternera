@@ -24,10 +24,10 @@ defmodule ReactiveProxy.Proxy.ExchangeBuffer do
   use GenServer
   require Logger
 
-  alias ReactiveProxy.TrafficRepo
   alias ReactiveProxy.Proxy.HttpExchangeRecorder
   alias ReactiveProxy.Proxy.RoutingRuleEngine
   alias ReactiveProxy.StreamBuffer
+  alias ReactiveProxy.TrafficRepo
 
   # Configuration defaults
   @default_buffer_threshold 500

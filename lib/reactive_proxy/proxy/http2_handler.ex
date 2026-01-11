@@ -1438,7 +1438,12 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
       {:error, {status_code, message}} ->
         # For direct-write errors, we may need to send an error response
         # if headers weren't written yet
-        if not task_metadata.headers_written do
+        if task_metadata.headers_written do
+          # Headers already sent - just log and cleanup
+          Logger.warning(
+            "[HTTP/2] Stream #{stream_id} failed after headers sent: #{status_code} - #{message}"
+          )
+        else
           # Headers not sent - can still send error response via GenServer
           handle_failed_stream_complete(
             state_with_deleted_stream,
@@ -1446,11 +1451,6 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
             stream_data,
             status_code,
             message
-          )
-        else
-          # Headers already sent - just log and cleanup
-          Logger.warning(
-            "[HTTP/2] Stream #{stream_id} failed after headers sent: #{status_code} - #{message}"
           )
 
           total_duration = System.monotonic_time(:microsecond) - complete_start

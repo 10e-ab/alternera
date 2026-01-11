@@ -27,7 +27,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
     {"1 hour", 60},
     {"4 hours", 240},
     {"24 hours", 1440},
-    {"7 days", 10080}
+    {"7 days", 10_080}
   ]
 
   @impl true
@@ -462,119 +462,117 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
   end
 
   defp load_performance_metrics(tenant_id, time_range_minutes) do
-    try do
-      # Calculate the from_time based on time range
-      from_time = DateTime.add(DateTime.utc_now(), -time_range_minutes, :minute)
+    # Calculate the from_time based on time range
+    from_time = DateTime.add(DateTime.utc_now(), -time_range_minutes, :minute)
 
-      # Load tenant-specific metrics (combines DB + in-memory)
-      aggregated =
-        if tenant_id do
-          PerformanceMetrics.get_metrics_for_tenant(tenant_id, from: from_time)
-        else
-          PerformanceMetrics.get_global_metrics(from: from_time)
-        end
-
-      if aggregated.total_requests == 0 do
-        empty_perf_metrics()
+    # Load tenant-specific metrics (combines DB + in-memory)
+    aggregated =
+      if tenant_id do
+        PerformanceMetrics.get_metrics_for_tenant(tenant_id, from: from_time)
       else
-        %{
-          # Request counts
-          total_requests: aggregated.total_requests,
-          http1_requests: aggregated.http1_requests,
-          http2_requests: aggregated.http2_requests,
-          # Latency stats (already calculated in aggregated)
-          latency: %{
-            avg: round(aggregated.latency_avg),
-            p50: 0,
-            p95: round(aggregated.latency_p95),
-            p99: 0,
-            max: round(aggregated.latency_max),
-            count: aggregated.latency_samples
-          },
-          checkout_latency: %{
-            avg: round(aggregated.checkout_latency_avg),
-            p50: 0,
-            p95: round(aggregated.checkout_latency_p95),
-            p99: 0,
-            max: round(aggregated.checkout_latency_max),
-            count: aggregated.checkout_latency_samples
-          },
-          ssl_handshake: %{
-            avg: round(aggregated.ssl_handshake_avg),
-            p50: 0,
-            p95: round(aggregated.ssl_handshake_p95),
-            p99: 0,
-            max: round(aggregated.ssl_handshake_max),
-            count: aggregated.ssl_handshake_samples
-          },
-          # Connection health
-          idle_timeouts: aggregated.idle_timeouts,
-          connections_closed: aggregated.connections_closed,
-          # HTTP/2 specific
-          http2_connections_created: aggregated.http2_connections_created,
-          http2_connections_exhausted: aggregated.http2_connections_exhausted,
-          http2_stream_contention: aggregated.http2_stream_contention,
-          http2_queue_waits: aggregated.http2_queue_waits,
-          http2_queue_timeouts: aggregated.http2_queue_timeouts,
-          http2_fallbacks: aggregated.http2_fallbacks,
-          http2_streams_refused: aggregated.http2_streams_refused,
-          http2_goaway: aggregated.http2_goaway,
-          # Database
-          db_queue_time: %{
-            avg: round(aggregated.db_queue_time_avg),
-            p50: 0,
-            p95: round(aggregated.db_queue_time_p95),
-            p99: 0,
-            max: round(aggregated.db_queue_time_max),
-            count: aggregated.db_queue_time_samples
-          },
-          # Proxy overhead metrics
-          overhead: %{
-            authentication: %{
-              avg: round(aggregated.overhead_auth_avg),
-              p95: round(aggregated.overhead_auth_p95)
-            },
-            test_matching: %{
-              avg: round(aggregated.overhead_test_matching_avg),
-              p95: round(aggregated.overhead_test_matching_p95)
-            },
-            routing_rules: %{
-              avg: round(aggregated.overhead_routing_avg),
-              p95: round(aggregated.overhead_routing_p95)
-            },
-            request_prep: %{
-              avg: round(aggregated.overhead_request_prep_avg),
-              p95: round(aggregated.overhead_request_prep_p95)
-            },
-            connect_setup: %{
-              avg: round(aggregated.overhead_connect_setup_avg),
-              p95: round(aggregated.overhead_connect_setup_p95)
-            },
-            broadcast_total: %{
-              avg: round(aggregated.overhead_broadcast_avg),
-              p95: round(aggregated.overhead_broadcast_p95)
-            },
-            resp_proc_total: %{
-              avg: round(aggregated.overhead_resp_proc_avg),
-              p95: round(aggregated.overhead_resp_proc_p95)
-            },
-            response_send: %{
-              avg: round(aggregated.overhead_response_send_avg),
-              p95: round(aggregated.overhead_response_send_p95)
-            }
-          },
-          # Calculated total overhead
-          total_overhead: %{
-            avg: round(aggregated.total_overhead_avg),
-            p95: round(aggregated.total_overhead_p95)
-          }
-        }
+        PerformanceMetrics.get_global_metrics(from: from_time)
       end
-    rescue
-      e ->
-        Logger.debug("Failed to load performance metrics: #{inspect(e)}")
-        empty_perf_metrics()
+
+    if aggregated.total_requests == 0 do
+      empty_perf_metrics()
+    else
+      %{
+        # Request counts
+        total_requests: aggregated.total_requests,
+        http1_requests: aggregated.http1_requests,
+        http2_requests: aggregated.http2_requests,
+        # Latency stats (already calculated in aggregated)
+        latency: %{
+          avg: round(aggregated.latency_avg),
+          p50: 0,
+          p95: round(aggregated.latency_p95),
+          p99: 0,
+          max: round(aggregated.latency_max),
+          count: aggregated.latency_samples
+        },
+        checkout_latency: %{
+          avg: round(aggregated.checkout_latency_avg),
+          p50: 0,
+          p95: round(aggregated.checkout_latency_p95),
+          p99: 0,
+          max: round(aggregated.checkout_latency_max),
+          count: aggregated.checkout_latency_samples
+        },
+        ssl_handshake: %{
+          avg: round(aggregated.ssl_handshake_avg),
+          p50: 0,
+          p95: round(aggregated.ssl_handshake_p95),
+          p99: 0,
+          max: round(aggregated.ssl_handshake_max),
+          count: aggregated.ssl_handshake_samples
+        },
+        # Connection health
+        idle_timeouts: aggregated.idle_timeouts,
+        connections_closed: aggregated.connections_closed,
+        # HTTP/2 specific
+        http2_connections_created: aggregated.http2_connections_created,
+        http2_connections_exhausted: aggregated.http2_connections_exhausted,
+        http2_stream_contention: aggregated.http2_stream_contention,
+        http2_queue_waits: aggregated.http2_queue_waits,
+        http2_queue_timeouts: aggregated.http2_queue_timeouts,
+        http2_fallbacks: aggregated.http2_fallbacks,
+        http2_streams_refused: aggregated.http2_streams_refused,
+        http2_goaway: aggregated.http2_goaway,
+        # Database
+        db_queue_time: %{
+          avg: round(aggregated.db_queue_time_avg),
+          p50: 0,
+          p95: round(aggregated.db_queue_time_p95),
+          p99: 0,
+          max: round(aggregated.db_queue_time_max),
+          count: aggregated.db_queue_time_samples
+        },
+        # Proxy overhead metrics
+        overhead: %{
+          authentication: %{
+            avg: round(aggregated.overhead_auth_avg),
+            p95: round(aggregated.overhead_auth_p95)
+          },
+          test_matching: %{
+            avg: round(aggregated.overhead_test_matching_avg),
+            p95: round(aggregated.overhead_test_matching_p95)
+          },
+          routing_rules: %{
+            avg: round(aggregated.overhead_routing_avg),
+            p95: round(aggregated.overhead_routing_p95)
+          },
+          request_prep: %{
+            avg: round(aggregated.overhead_request_prep_avg),
+            p95: round(aggregated.overhead_request_prep_p95)
+          },
+          connect_setup: %{
+            avg: round(aggregated.overhead_connect_setup_avg),
+            p95: round(aggregated.overhead_connect_setup_p95)
+          },
+          broadcast_total: %{
+            avg: round(aggregated.overhead_broadcast_avg),
+            p95: round(aggregated.overhead_broadcast_p95)
+          },
+          resp_proc_total: %{
+            avg: round(aggregated.overhead_resp_proc_avg),
+            p95: round(aggregated.overhead_resp_proc_p95)
+          },
+          response_send: %{
+            avg: round(aggregated.overhead_response_send_avg),
+            p95: round(aggregated.overhead_response_send_p95)
+          }
+        },
+        # Calculated total overhead
+        total_overhead: %{
+          avg: round(aggregated.total_overhead_avg),
+          p95: round(aggregated.total_overhead_p95)
+        }
+      }
     end
+  rescue
+    e ->
+      Logger.debug("Failed to load performance metrics: #{inspect(e)}")
+      empty_perf_metrics()
   end
 
   # Format raw perf_metrics from broadcast into the structure expected by the template
@@ -743,12 +741,12 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
         minutes = div(diff_seconds, 60)
         if minutes == 1, do: "1 minute ago", else: "#{minutes} minutes ago"
 
-      diff_seconds < 86400 ->
+      diff_seconds < 86_400 ->
         hours = div(diff_seconds, 3600)
         if hours == 1, do: "1 hour ago", else: "#{hours} hours ago"
 
       true ->
-        days = div(diff_seconds, 86400)
+        days = div(diff_seconds, 86_400)
         if days == 1, do: "1 day ago", else: "#{days} days ago"
     end
   end
@@ -805,7 +803,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
             total_count: total_count
           })
           |> assign(:timeline_loading, false)
-          |> assign(:timeline_has_data, length(buckets) > 0)
+          |> assign(:timeline_has_data, buckets != [])
           |> assign(:timeline_resolution, :minutes)
           |> assign(:timeline_bucket_duration, 60)
           |> assign(:timeline_total_count, total_count)
@@ -829,17 +827,15 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
   end
 
   defp load_metric_snapshots(tenant_id, from, to) do
-    try do
-      snapshots =
-        PerformanceMetricSnapshot.for_tenant_in_range!(
-          %{tenant_id: tenant_id, from_time: from, to_time: to},
-          actor: ReactiveProxy.SystemActor.new()
-        )
+    snapshots =
+      PerformanceMetricSnapshot.for_tenant_in_range!(
+        %{tenant_id: tenant_id, from_time: from, to_time: to},
+        actor: ReactiveProxy.SystemActor.new()
+      )
 
-      {:ok, snapshots}
-    rescue
-      e -> {:error, e}
-    end
+    {:ok, snapshots}
+  rescue
+    e -> {:error, e}
   end
 
   defp format_snapshots_as_buckets("total_overhead", snapshots) do

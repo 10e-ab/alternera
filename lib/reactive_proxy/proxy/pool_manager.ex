@@ -12,6 +12,8 @@ defmodule ReactiveProxy.Proxy.PoolManager do
   use GenServer
   require Logger
 
+  alias ReactiveProxy.Proxy.MintPoolHttpClient
+
   @ets_table :pool_recreation_state
   @default_drain_timeout_ms 30_000
   @default_poll_interval_ms 100
@@ -170,7 +172,7 @@ defmodule ReactiveProxy.Proxy.PoolManager do
         :ets.insert(@ets_table, {{:recreating, tenant_id}, updated_state})
 
         # Force remove old pools
-        ReactiveProxy.Proxy.MintPoolHttpClient.remove_pools(tenant_id)
+        MintPoolHttpClient.remove_pools(tenant_id)
 
         # Clean up the state after a short delay
         Process.send_after(self(), {:cleanup_state, tenant_id}, 5_000)
