@@ -137,7 +137,7 @@ defmodule ReactiveProxyWeb.Layouts do
           navigate={"/monitor" <> @monitor_query}
           active={String.starts_with?(@current_path, "/monitor")}
           icon="hero-eye"
-          label="Monitor"
+          label="Live"
           shortcut="l"
         />
         <.nav_link

@@ -105,7 +105,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
     socket =
       socket
-      |> assign(:page_title, "Proxy Monitor")
+      |> assign(:page_title, "Live Monitor")
       |> assign(:current_scope, socket.assigns.current_user)
       |> assign(:current_tenant_id, tenant_id)
       |> assign(:recording_mode, recording_mode)
