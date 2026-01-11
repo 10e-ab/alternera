@@ -930,6 +930,15 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
       wait_increment = tenant_config.http2_retry_wait_increment_ms
       fallback_enabled = tenant_config.http2_fallback_to_http1
 
+      retry_opts = %{
+        pool_count: pool_count,
+        busy_threshold: busy_threshold,
+        max_retries: max_retries,
+        wait_increment_ms: wait_increment,
+        fallback_enabled: fallback_enabled,
+        retries_left: max_retries
+      }
+
       retry_http2_after_queue_wait(
         pool_name,
         tenant_id,
@@ -941,12 +950,7 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
         headers,
         body,
         opts,
-        pool_count,
-        busy_threshold,
-        max_retries,
-        wait_increment,
-        fallback_enabled,
-        max_retries
+        retry_opts
       )
     else
       # Queuing disabled - check if fallback is enabled
@@ -970,10 +974,8 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
 
   # Retry HTTP/2 request after queue wait with multiple attempts
   # Tries different pools on each retry to handle race conditions
-  # max_retries: total number of retries (for calculating wait time)
-  # wait_increment_ms: progressive backoff increment (1s, 2s, 3s with 1000ms)
-  # fallback_enabled: whether to fallback to HTTP/1.1 when retries exhausted
-  # retries_left: remaining retries
+  # retry_opts map contains: pool_count, busy_threshold, max_retries, wait_increment_ms,
+  #                          fallback_enabled, retries_left
   defp retry_http2_after_queue_wait(
          pool_name,
          tenant_id,
@@ -985,13 +987,17 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
          headers,
          body,
          opts,
-         pool_count,
-         busy_threshold,
-         max_retries,
-         wait_increment_ms,
-         fallback_enabled,
-         retries_left
+         retry_opts
        ) do
+    %{
+      pool_count: pool_count,
+      busy_threshold: busy_threshold,
+      max_retries: max_retries,
+      wait_increment_ms: wait_increment_ms,
+      fallback_enabled: fallback_enabled,
+      retries_left: retries_left
+    } = retry_opts
+
     case do_http2_pool_request(pool_name, scheme, host, port, path, method, headers, body, opts) do
       {:ok, response} ->
         # Track if this was a retry (less than max retries remaining)
@@ -1034,12 +1040,7 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
           headers,
           body,
           opts,
-          pool_count,
-          busy_threshold,
-          max_retries,
-          wait_increment_ms,
-          fallback_enabled,
-          retries_left - 1
+          %{retry_opts | retries_left: retries_left - 1}
         )
 
       {:error, _reason} ->

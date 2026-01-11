@@ -8,12 +8,6 @@
   - Renamed the label only
 
 ### High Priority
-- [ ] Create a test solution for verifying the authentication and authorization flows
-   - Proxy authentication
-   - UI authentication
-   - API key authentication
-   - MCP authentication
-
 ### Search & Monitoring
 
 ### Components & Code Quality
@@ -21,6 +15,12 @@
 - [ ] Clean up README 
 - [ ] Verify installation steps in README
 - [ ] Create a new system test suite for e2e tests
+- [ ] Create a test solution for verifying the authentication and authorization flows
+   - Proxy authentication
+   - UI authentication
+   - API key authentication
+   - MCP authentication
+
 
 ### Settings & Configuration
 
@@ -30,15 +30,12 @@
 
 
 ## Proxy/Backend
-- [ ] Investigate table partitioning for traffic data tables (exchanges, websocket messages)
 - [-] Implement HTTP/2 CONNECT method support (RFC 7540 Section 8.3) - see docs/HTTP2_CONNECT_IMPLEMENTATION_PLAN.md
   - In progress on branch `feature/http2-connect`
   - Authentication, intercept/passthrough modes, and traffic recording implemented
 - [ ] Add support for "sampling" during high load - e.g. only record 1 in N requests when load is high
 - [ ] Should we add "same as inbound" option for http2 outbound support?
 - [ ] Should we add "http/2" only for inbound Protocol?
-- [ ] Add force/apply now to Tenant pool config changes
-- [ ] Add auto shrink/grow of pool based on max number of "ports" per tenant. 
 - [ ] Add auth info to each exchange and save it in the database. The idea is that we should see the auth and then "connection" path. Did we originate from CONNECT or CONNECT h/2
 - [ ] Large messages in websockets should be save to different folder then http messages
 
@@ -54,6 +51,8 @@
 
 Ideas and features that might be worth exploring but aren't committed yet:
 
+- [ ] Add auto shrink/grow of pool based on max number of "ports" per tenant. 
+- [ ] Add per host(per tenant) pool settings
 - [ ] Should we listen to multiple ports that only allow http, https or https/2?
   - 8888 All protocols
   - 8887 https only
@@ -91,6 +90,8 @@ Ideas and features that might be worth exploring but aren't committed yet:
   - All code now uses fallback chain: env var -> proxy_defaults -> hardcoded default
 
 # Completed Items
+- [x] Add force/apply now to Tenant pool config changes
+- [x] Investigate table partitioning for traffic data tables (exchanges, websocket messages)
 - [x] Investigate if HTTP/2 pool needs idle timeout (MintHttp2Pool uses gen_statem, has :last_used_at but no cleanup)
   - Added 60-second idle timeout for connections with no active requests
   - Added `connected_read_only` state for graceful GOAWAY handling (like Finch)

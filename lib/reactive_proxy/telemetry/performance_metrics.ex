@@ -1590,6 +1590,17 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     IO.puts("\n  TIMING METRICS (microseconds)")
     IO.puts("  " <> String.duplicate("-", 40))
 
+    report_base_timing_metrics(metrics)
+    report_broadcast_metrics(metrics)
+    report_response_processing_metrics(metrics)
+    report_connection_lifecycle_counters(metrics)
+    report_inbound_http2_stream_limiting(metrics)
+    report_http2_connection_management(metrics)
+    report_http2_streaming_metrics(metrics)
+    report_exchange_buffer_metrics(metrics)
+  end
+
+  defp report_base_timing_metrics(metrics) do
     timing_metrics = [
       {"Inbound: CONNECT Setup", metrics.connect_setup},
       {"Inbound: Authentication", metrics.authentication},
@@ -1613,8 +1624,9 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     Enum.each(timing_metrics, fn {name, samples} ->
       report_timing_metric(name, samples)
     end)
+  end
 
-    # Report broadcast_request breakdown if we have samples
+  defp report_broadcast_metrics(metrics) do
     if metrics.broadcast_total != [] do
       IO.puts("\n  BROADCAST REQUEST BREAKDOWN (microseconds)")
       IO.puts("  " <> String.duplicate("-", 40))
@@ -1631,8 +1643,9 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
         report_timing_metric(name, samples)
       end)
     end
+  end
 
-    # Report response processing breakdown if we have samples
+  defp report_response_processing_metrics(metrics) do
     if metrics.resp_proc_total != [] do
       IO.puts("\n  RESPONSE PROCESSING BREAKDOWN (microseconds)")
       IO.puts("  " <> String.duplicate("-", 40))
@@ -1648,23 +1661,26 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
         report_timing_metric(name, samples)
       end)
     end
+  end
 
-    # Report outbound connection lifecycle counters
+  defp report_connection_lifecycle_counters(metrics) do
     if metrics.idle_timeout_count > 0 or metrics.connection_closed_count > 0 or
          Map.get(metrics, :http2_goaway_count, 0) > 0 do
       IO.puts("  Outbound: Idle Timeouts: #{metrics.idle_timeout_count}")
       IO.puts("  Outbound: Closed (remote/error): #{metrics.connection_closed_count}")
       IO.puts("  Outbound: HTTP/2 GOAWAY: #{Map.get(metrics, :http2_goaway_count, 0)}")
     end
+  end
 
-    # Report inbound HTTP/2 max_concurrent_streams enforcement
+  defp report_inbound_http2_stream_limiting(metrics) do
     if metrics.inbound_http2_streams_refused > 0 do
       IO.puts("\n  INBOUND HTTP/2 STREAM LIMITING")
       IO.puts("  " <> String.duplicate("-", 40))
       IO.puts("  Streams refused (REFUSED_STREAM): #{metrics.inbound_http2_streams_refused}")
     end
+  end
 
-    # Report HTTP/2 connection management events
+  defp report_http2_connection_management(metrics) do
     has_h2_mgmt_data =
       metrics.http2_connections_created > 0 or
         metrics.http2_connections_exhausted > 0 or
@@ -1675,136 +1691,159 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       IO.puts("\n  HTTP/2 OUTBOUND CONNECTION MANAGEMENT")
       IO.puts("  " <> String.duplicate("-", 40))
 
-      if metrics.http2_connections_created > 0 do
-        IO.puts("  Connections created (on demand): #{metrics.http2_connections_created}")
-      end
-
-      if metrics.http2_connections_exhausted > 0 do
-        IO.puts("  Connections exhausted (backpressure): #{metrics.http2_connections_exhausted}")
-      end
-
-      # Report stream contention (race conditions)
-      if metrics.http2_stream_contention_count > 0 do
-        IO.puts("  Stream contention (race conditions): #{metrics.http2_stream_contention_count}")
-
-        if metrics.http2_immediate_retry_success > 0 do
-          IO.puts("    Immediate retry success: #{metrics.http2_immediate_retry_success}")
-
-          if map_size(metrics.http2_immediate_retry_reasons) > 0 do
-            metrics.http2_immediate_retry_reasons
-            |> Enum.sort_by(fn {_reason, count} -> -count end)
-            |> Enum.each(fn {reason, count} ->
-              IO.puts("      - #{reason}: #{count}")
-            end)
-          end
-        end
-      end
-
-      # Report queue waiting stats (actual waits > 0ms)
-      if metrics.http2_queue_wait_count > 0 do
-        IO.puts("  Queue waiting (actual waits):")
-        IO.puts("    Requests that waited: #{metrics.http2_queue_wait_count}")
-        IO.puts("    Successful (got capacity): #{metrics.http2_queue_wait_success}")
-        IO.puts("    Timeouts (fell back): #{metrics.http2_queue_wait_timeout}")
-
-        if metrics.http2_post_queue_retry_success > 0 do
-          IO.puts("    Post-queue retry success: #{metrics.http2_post_queue_retry_success}")
-        end
-
-        wait_times = extract_values(metrics.http2_queue_wait_times)
-
-        if wait_times != [] do
-          sorted = Enum.sort(wait_times)
-          count = length(sorted)
-          avg = Enum.sum(sorted) / count
-          max = List.last(sorted)
-          p95 = Enum.at(sorted, round(count * 0.95) - 1) || max
-          IO.puts("    Wait times: avg=#{Float.round(avg, 1)}ms, p95=#{p95}ms, max=#{max}ms")
-        end
-      end
-
-      # Report fallback reasons
-      if map_size(metrics.http2_fallback_reasons) > 0 do
-        total_fallbacks = Enum.sum(Map.values(metrics.http2_fallback_reasons))
-        IO.puts("  HTTP/1.1 fallbacks: #{total_fallbacks}")
-
-        metrics.http2_fallback_reasons
-        |> Enum.sort_by(fn {_reason, count} -> -count end)
-        |> Enum.each(fn {reason, count} ->
-          IO.puts("    - #{reason}: #{count}")
-        end)
-      end
-
-      # Show per-host connection stats
+      report_http2_connection_counts(metrics)
+      report_http2_stream_contention(metrics)
+      report_http2_queue_waiting(metrics)
+      report_http2_fallback_reasons(metrics)
       report_http2_per_host_stats()
     end
+  end
 
-    # Report HTTP/2 streaming response metrics
+  defp report_http2_connection_counts(metrics) do
+    if metrics.http2_connections_created > 0 do
+      IO.puts("  Connections created (on demand): #{metrics.http2_connections_created}")
+    end
+
+    if metrics.http2_connections_exhausted > 0 do
+      IO.puts("  Connections exhausted (backpressure): #{metrics.http2_connections_exhausted}")
+    end
+  end
+
+  defp report_http2_stream_contention(metrics) do
+    if metrics.http2_stream_contention_count > 0 do
+      IO.puts("  Stream contention (race conditions): #{metrics.http2_stream_contention_count}")
+
+      if metrics.http2_immediate_retry_success > 0 do
+        IO.puts("    Immediate retry success: #{metrics.http2_immediate_retry_success}")
+        report_sorted_reason_counts(metrics.http2_immediate_retry_reasons, "      - ")
+      end
+    end
+  end
+
+  defp report_http2_queue_waiting(metrics) do
+    if metrics.http2_queue_wait_count > 0 do
+      IO.puts("  Queue waiting (actual waits):")
+      IO.puts("    Requests that waited: #{metrics.http2_queue_wait_count}")
+      IO.puts("    Successful (got capacity): #{metrics.http2_queue_wait_success}")
+      IO.puts("    Timeouts (fell back): #{metrics.http2_queue_wait_timeout}")
+
+      if metrics.http2_post_queue_retry_success > 0 do
+        IO.puts("    Post-queue retry success: #{metrics.http2_post_queue_retry_success}")
+      end
+
+      report_wait_time_stats(metrics.http2_queue_wait_times)
+    end
+  end
+
+  defp report_wait_time_stats(wait_times_data) do
+    wait_times = extract_values(wait_times_data)
+
+    if wait_times != [] do
+      sorted = Enum.sort(wait_times)
+      count = length(sorted)
+      avg = Enum.sum(sorted) / count
+      max = List.last(sorted)
+      p95 = Enum.at(sorted, round(count * 0.95) - 1) || max
+      IO.puts("    Wait times: avg=#{Float.round(avg, 1)}ms, p95=#{p95}ms, max=#{max}ms")
+    end
+  end
+
+  defp report_http2_fallback_reasons(metrics) do
+    if map_size(metrics.http2_fallback_reasons) > 0 do
+      total_fallbacks = Enum.sum(Map.values(metrics.http2_fallback_reasons))
+      IO.puts("  HTTP/1.1 fallbacks: #{total_fallbacks}")
+      report_sorted_reason_counts(metrics.http2_fallback_reasons, "    - ")
+    end
+  end
+
+  defp report_sorted_reason_counts(reasons_map, prefix) do
+    if map_size(reasons_map) > 0 do
+      reasons_map
+      |> Enum.sort_by(fn {_reason, count} -> -count end)
+      |> Enum.each(fn {reason, count} ->
+        IO.puts("#{prefix}#{reason}: #{count}")
+      end)
+    end
+  end
+
+  defp report_http2_streaming_metrics(metrics) do
     if metrics.streaming_headers_total != [] do
       IO.puts("\n  HTTP/2 STREAMING RESPONSE METRICS (microseconds)")
       IO.puts("  " <> String.duplicate("-", 40))
 
-      if metrics.h2_task_schedule_delay != [] do
-        IO.puts("  Task Schedule Delay (headers recv → task start):")
-        report_timing_metric("    Delay", metrics.h2_task_schedule_delay)
+      report_h2_task_delays(metrics)
+      report_h2_stream_queue_delays(metrics)
+      report_h2_headers_send(metrics)
+      report_h2_data_send(metrics)
+      report_h2_stream_complete(metrics)
+    end
+  end
+
+  defp report_h2_task_delays(metrics) do
+    if metrics.h2_task_schedule_delay != [] do
+      IO.puts("  Task Schedule Delay (headers recv → task start):")
+      report_timing_metric("    Delay", metrics.h2_task_schedule_delay)
+    end
+
+    if metrics.h2_message_queue_delay != [] do
+      IO.puts("  Message Queue Delay (task send → handler recv):")
+      report_timing_metric("    Delay", metrics.h2_message_queue_delay)
+    end
+  end
+
+  defp report_h2_stream_queue_delays(metrics) do
+    has_stream_queue_data =
+      metrics.h2_stream_queue_status != [] or
+        metrics.h2_stream_queue_headers != [] or
+        metrics.h2_stream_queue_data != []
+
+    if has_stream_queue_data do
+      IO.puts("  Streaming Message Queue Delays:")
+
+      if metrics.h2_stream_queue_status != [] do
+        report_timing_metric("    Status msgs", metrics.h2_stream_queue_status)
       end
 
-      if metrics.h2_message_queue_delay != [] do
-        IO.puts("  Message Queue Delay (task send → handler recv):")
-        report_timing_metric("    Delay", metrics.h2_message_queue_delay)
+      if metrics.h2_stream_queue_headers != [] do
+        report_timing_metric("    Headers msgs", metrics.h2_stream_queue_headers)
       end
 
-      # Streaming message queue delays (per message type)
-      has_stream_queue_data =
-        metrics.h2_stream_queue_status != [] or
-          metrics.h2_stream_queue_headers != [] or
-          metrics.h2_stream_queue_data != []
-
-      if has_stream_queue_data do
-        IO.puts("  Streaming Message Queue Delays:")
-
-        if metrics.h2_stream_queue_status != [] do
-          report_timing_metric("    Status msgs", metrics.h2_stream_queue_status)
-        end
-
-        if metrics.h2_stream_queue_headers != [] do
-          report_timing_metric("    Headers msgs", metrics.h2_stream_queue_headers)
-        end
-
-        if metrics.h2_stream_queue_data != [] do
-          report_timing_metric(
-            "    Data msgs (#{Enum.count(metrics.h2_stream_queue_data)} chunks)",
-            metrics.h2_stream_queue_data
-          )
-        end
-      end
-
-      IO.puts("  Headers Send:")
-      report_timing_metric("    Total", metrics.streaming_headers_total)
-      report_timing_metric("    HPACK Encode", metrics.streaming_headers_encode)
-      report_timing_metric("    Socket Send", metrics.streaming_headers_send)
-
-      if metrics.streaming_data_duration != [] do
-        IO.puts("  Data Send:")
-        report_timing_metric("    Per-chunk duration", metrics.streaming_data_duration)
-        IO.puts("    Total chunks: #{metrics.streaming_data_chunks}")
-        IO.puts("    Total bytes: #{format_bytes(sum_values(metrics.streaming_data_bytes))}")
-      end
-
-      if metrics.streaming_complete_total != [] do
-        IO.puts("  Stream Complete:")
-        report_timing_metric("    Total", metrics.streaming_complete_total)
-        report_timing_metric("    Final frame send", metrics.streaming_complete_send)
-        report_timing_metric("    Record async call", metrics.streaming_complete_record)
-
-        IO.puts(
-          "    Total bytes sent: #{format_bytes(sum_values(metrics.streaming_complete_bytes))}"
+      if metrics.h2_stream_queue_data != [] do
+        report_timing_metric(
+          "    Data msgs (#{Enum.count(metrics.h2_stream_queue_data)} chunks)",
+          metrics.h2_stream_queue_data
         )
       end
     end
+  end
 
-    # Report ExchangeBuffer adaptive bulk insert metrics
-    report_exchange_buffer_metrics(metrics)
+  defp report_h2_headers_send(metrics) do
+    IO.puts("  Headers Send:")
+    report_timing_metric("    Total", metrics.streaming_headers_total)
+    report_timing_metric("    HPACK Encode", metrics.streaming_headers_encode)
+    report_timing_metric("    Socket Send", metrics.streaming_headers_send)
+  end
+
+  defp report_h2_data_send(metrics) do
+    if metrics.streaming_data_duration != [] do
+      IO.puts("  Data Send:")
+      report_timing_metric("    Per-chunk duration", metrics.streaming_data_duration)
+      IO.puts("    Total chunks: #{metrics.streaming_data_chunks}")
+      IO.puts("    Total bytes: #{format_bytes(sum_values(metrics.streaming_data_bytes))}")
+    end
+  end
+
+  defp report_h2_stream_complete(metrics) do
+    if metrics.streaming_complete_total != [] do
+      IO.puts("  Stream Complete:")
+      report_timing_metric("    Total", metrics.streaming_complete_total)
+      report_timing_metric("    Final frame send", metrics.streaming_complete_send)
+      report_timing_metric("    Record async call", metrics.streaming_complete_record)
+
+      IO.puts(
+        "    Total bytes sent: #{format_bytes(sum_values(metrics.streaming_complete_bytes))}"
+      )
+    end
   end
 
   defp report_exchange_buffer_metrics(metrics) do
@@ -1815,95 +1854,111 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       IO.puts("\n  EXCHANGE BUFFER (Adaptive Bulk Insert)")
       IO.puts("  " <> String.duplicate("-", 40))
 
-      # Check if buffer is enabled
-      buffer_enabled = Application.get_env(:reactive_proxy, :exchange_buffer_enabled, false)
-      IO.puts("  Status: #{if buffer_enabled, do: "ENABLED", else: "DISABLED"}")
-
-      # Live stats from ExchangeBuffer if available
-      try do
-        buffer_stats = ExchangeBuffer.stats()
-        IO.puts("  Current mode: #{if buffer_stats.buffering, do: "BUFFERING", else: "DIRECT"}")
-        IO.puts("  Current rate: #{Float.round(buffer_stats.current_rate, 1)}/sec")
-        IO.puts("  Buffer size: #{buffer_stats.buffer_size} pending")
-        IO.puts("  Threshold: #{buffer_stats.threshold}/sec")
-      catch
-        :exit, _ -> :ok
-      end
-
-      # Insert counts
-      if total_inserts > 0 do
-        IO.puts("\n  Insert Statistics:")
-        IO.puts("    Direct inserts: #{metrics.exchange_buffer_direct_inserts}")
-        IO.puts("    Bulk inserts: #{metrics.exchange_buffer_bulk_inserts}")
-
-        direct_pct =
-          Float.round(metrics.exchange_buffer_direct_inserts / total_inserts * 100, 1)
-
-        bulk_pct = Float.round(metrics.exchange_buffer_bulk_inserts / total_inserts * 100, 1)
-        IO.puts("    Ratio: #{direct_pct}% direct, #{bulk_pct}% bulk")
-      end
-
-      # Direct insert timing
-      if metrics.exchange_buffer_direct_duration != [] do
-        IO.puts("\n  Direct Insert Timing:")
-        report_timing_metric("    Duration", metrics.exchange_buffer_direct_duration)
-      end
-
-      # Bulk insert timing
-      if metrics.exchange_buffer_bulk_duration != [] do
-        IO.puts("\n  Bulk Insert Timing:")
-        report_timing_metric("    Duration", metrics.exchange_buffer_bulk_duration)
-      end
-
-      # Flush statistics
-      if metrics.exchange_buffer_flush_count > 0 do
-        IO.puts("\n  Flush Statistics:")
-        IO.puts("    Flush count: #{metrics.exchange_buffer_flush_count}")
-
-        sizes = extract_values(metrics.exchange_buffer_flush_sizes)
-
-        if sizes != [] do
-          avg_size = Enum.sum(sizes) / Enum.count(sizes)
-          max_size = Enum.max(sizes)
-          IO.puts("    Batch sizes: avg=#{Float.round(avg_size, 1)}, max=#{max_size}")
-        end
-
-        latencies = extract_values(metrics.exchange_buffer_flush_latencies)
-
-        if latencies != [] do
-          avg_latency = Enum.sum(latencies) / Enum.count(latencies)
-          max_latency = Enum.max(latencies)
-
-          IO.puts(
-            "    Buffer latency: avg=#{Float.round(avg_latency, 1)}ms, max=#{Float.round(max_latency, 1)}ms"
-          )
-        end
-      end
-
-      # Mode changes
-      if metrics.exchange_buffer_mode_changes != [] do
-        IO.puts("\n  Mode Changes:")
-        IO.puts("    Total switches: #{Enum.count(metrics.exchange_buffer_mode_changes)}")
-
-        # Show last 5 mode changes
-        metrics.exchange_buffer_mode_changes
-        |> Enum.take(5)
-        |> Enum.reverse()
-        |> Enum.each(fn {mode, rate} ->
-          IO.puts("    → #{mode} at #{Float.round(rate, 1)}/sec")
-        end)
-      end
-
-      # Errors
-      if map_size(metrics.exchange_buffer_errors) > 0 do
-        IO.puts("\n  Errors:")
-
-        Enum.each(metrics.exchange_buffer_errors, fn {error_type, count} ->
-          IO.puts("    #{error_type}: #{count}")
-        end)
-      end
+      report_buffer_status()
+      report_buffer_live_stats()
+      report_buffer_insert_stats(metrics, total_inserts)
+      report_buffer_timing(metrics)
+      report_buffer_flush_stats(metrics)
+      report_buffer_mode_changes(metrics)
+      report_buffer_errors(metrics)
     end
   end
+
+  defp report_buffer_status do
+    buffer_enabled = Application.get_env(:reactive_proxy, :exchange_buffer_enabled, false)
+    IO.puts("  Status: #{if buffer_enabled, do: "ENABLED", else: "DISABLED"}")
+  end
+
+  defp report_buffer_live_stats do
+    buffer_stats = ExchangeBuffer.stats()
+    IO.puts("  Current mode: #{if buffer_stats.buffering, do: "BUFFERING", else: "DIRECT"}")
+    IO.puts("  Current rate: #{Float.round(buffer_stats.current_rate, 1)}/sec")
+    IO.puts("  Buffer size: #{buffer_stats.buffer_size} pending")
+    IO.puts("  Threshold: #{buffer_stats.threshold}/sec")
+  catch
+    :exit, _ -> :ok
+  end
+
+  defp report_buffer_insert_stats(metrics, total_inserts) when total_inserts > 0 do
+    IO.puts("\n  Insert Statistics:")
+    IO.puts("    Direct inserts: #{metrics.exchange_buffer_direct_inserts}")
+    IO.puts("    Bulk inserts: #{metrics.exchange_buffer_bulk_inserts}")
+
+    direct_pct = Float.round(metrics.exchange_buffer_direct_inserts / total_inserts * 100, 1)
+    bulk_pct = Float.round(metrics.exchange_buffer_bulk_inserts / total_inserts * 100, 1)
+    IO.puts("    Ratio: #{direct_pct}% direct, #{bulk_pct}% bulk")
+  end
+
+  defp report_buffer_insert_stats(_metrics, _total_inserts), do: :ok
+
+  defp report_buffer_timing(metrics) do
+    if metrics.exchange_buffer_direct_duration != [] do
+      IO.puts("\n  Direct Insert Timing:")
+      report_timing_metric("    Duration", metrics.exchange_buffer_direct_duration)
+    end
+
+    if metrics.exchange_buffer_bulk_duration != [] do
+      IO.puts("\n  Bulk Insert Timing:")
+      report_timing_metric("    Duration", metrics.exchange_buffer_bulk_duration)
+    end
+  end
+
+  defp report_buffer_flush_stats(metrics) when metrics.exchange_buffer_flush_count > 0 do
+    IO.puts("\n  Flush Statistics:")
+    IO.puts("    Flush count: #{metrics.exchange_buffer_flush_count}")
+
+    report_flush_sizes(metrics.exchange_buffer_flush_sizes)
+    report_flush_latencies(metrics.exchange_buffer_flush_latencies)
+  end
+
+  defp report_buffer_flush_stats(_metrics), do: :ok
+
+  defp report_flush_sizes(flush_sizes_data) do
+    sizes = extract_values(flush_sizes_data)
+
+    if sizes != [] do
+      avg_size = Enum.sum(sizes) / Enum.count(sizes)
+      max_size = Enum.max(sizes)
+      IO.puts("    Batch sizes: avg=#{Float.round(avg_size, 1)}, max=#{max_size}")
+    end
+  end
+
+  defp report_flush_latencies(flush_latencies_data) do
+    latencies = extract_values(flush_latencies_data)
+
+    if latencies != [] do
+      avg_latency = Enum.sum(latencies) / Enum.count(latencies)
+      max_latency = Enum.max(latencies)
+
+      IO.puts(
+        "    Buffer latency: avg=#{Float.round(avg_latency, 1)}ms, max=#{Float.round(max_latency, 1)}ms"
+      )
+    end
+  end
+
+  defp report_buffer_mode_changes(metrics) when metrics.exchange_buffer_mode_changes != [] do
+    IO.puts("\n  Mode Changes:")
+    IO.puts("    Total switches: #{Enum.count(metrics.exchange_buffer_mode_changes)}")
+
+    metrics.exchange_buffer_mode_changes
+    |> Enum.take(5)
+    |> Enum.reverse()
+    |> Enum.each(fn {mode, rate} ->
+      IO.puts("    → #{mode} at #{Float.round(rate, 1)}/sec")
+    end)
+  end
+
+  defp report_buffer_mode_changes(_metrics), do: :ok
+
+  defp report_buffer_errors(metrics) when map_size(metrics.exchange_buffer_errors) > 0 do
+    IO.puts("\n  Errors:")
+
+    Enum.each(metrics.exchange_buffer_errors, fn {error_type, count} ->
+      IO.puts("    #{error_type}: #{count}")
+    end)
+  end
+
+  defp report_buffer_errors(_metrics), do: :ok
 
   defp report_proxy_overhead([_ | _] = total_samples, [_ | _] = outbound_samples) do
     avg_total = Enum.sum(total_samples) / length(total_samples)

@@ -1751,200 +1751,209 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     connection_id = state.connection_id
     socket = state.socket
     socket_type = state.socket_type
-
-    # Connection-level auth (from CONNECT or initial h2c auth)
-    # No per-stream re-authentication - connection is already authenticated
     user_id = state.user_id
     auth_info = state.auth_info
-
-    # Check if HPAXWriterAgent is available for direct HEADERS writes
     use_direct_headers = HPAXWriterAgent.exists?(connection_id)
-
-    # Extract tenant_id for telemetry (available in auth_info)
     tenant_id = Map.get(auth_info, :tenant_id)
 
+    callback_ctx = %{
+      parent_pid: parent_pid,
+      connection_id: connection_id,
+      stream_id: stream.id,
+      socket: socket,
+      socket_type: socket_type,
+      process_start_time: stream.process_start_time
+    }
+
     Task.start(fn ->
-      # Initial state for the task - stored in ETS to share with callback
-      # (callback runs in MintHttp2Pool process, not Task process)
-      task_state = %{
-        status: nil,
-        headers_written: false,
-        prepared_request: nil,
-        request_start_time: nil,
-        response_collector: nil,
-        bytes_sent: 0,
-        direct_write_error: nil,
-        tenant_id: tenant_id
-      }
+      task_state = build_initial_task_state(tenant_id)
 
-      # Create streaming callback
-      # With direct writes: HEADERS/DATA/END_STREAM bypass GenServer
-      # Fallback: original GenServer message path
       {stream_callback, task_state_ref} =
-        if use_direct_headers do
-          # Initialize task state in ETS (accessible from callback in pool process)
-          H2DirectWriter.init_task_state(connection_id, stream.id, task_state)
+        build_stream_callback(use_direct_headers, callback_ctx, task_state)
 
-          callback = fn
-            {:status, status} ->
-              # Store status in ETS for use when headers arrive
-              H2DirectWriter.update_task_state(connection_id, stream.id, %{status: status})
-
-            {:headers, headers} ->
-              current = H2DirectWriter.get_task_state(connection_id, stream.id) || %{status: 200}
-              status = current.status || 200
-
-              # Write HEADERS directly via HPAXWriterAgent
-              case H2DirectWriter.write_headers_direct(
-                     connection_id,
-                     stream.id,
-                     status,
-                     headers,
-                     socket,
-                     socket_type
-                   ) do
-                {:ok, :written} ->
-                  H2DirectWriter.update_task_state(connection_id, stream.id, %{
-                    headers_written: true
-                  })
-
-                {:error, reason} ->
-                  Logger.error(
-                    "[HTTP/2] Direct headers write failed for stream #{stream.id}: #{inspect(reason)}"
-                  )
-
-                  H2DirectWriter.update_task_state(connection_id, stream.id, %{
-                    direct_write_error: reason
-                  })
-              end
-
-            {:data, chunk} ->
-              current = H2DirectWriter.get_task_state(connection_id, stream.id) || %{}
-
-              if current[:headers_written] do
-                # Direct DATA write (existing path)
-                case H2DirectWriter.try_direct_write(connection_id, stream.id, chunk) do
-                  {:ok, :direct} ->
-                    bytes_sent = (current[:bytes_sent] || 0) + byte_size(chunk)
-
-                    H2DirectWriter.update_task_state(connection_id, stream.id, %{
-                      bytes_sent: bytes_sent
-                    })
-
-                  {:ok, :queued} ->
-                    # Shouldn't happen if headers_written is true, but handle gracefully
-                    send_time = System.monotonic_time(:microsecond)
-                    send(parent_pid, {:stream_data, stream.id, chunk, send_time})
-
-                  {:error, reason} ->
-                    Logger.error(
-                      "[HTTP/2] Direct data write failed for stream #{stream.id}: #{inspect(reason)}"
-                    )
-
-                    H2DirectWriter.update_task_state(connection_id, stream.id, %{
-                      direct_write_error: reason
-                    })
-                end
-              else
-                # Headers not written yet - queue for GenServer (fallback)
-                send_time = System.monotonic_time(:microsecond)
-                send(parent_pid, {:stream_data, stream.id, chunk, send_time})
-              end
-
-            {:recording_info, prepared_request, request_start_time} ->
-              # Store in ETS for completion message
-              H2DirectWriter.update_task_state(connection_id, stream.id, %{
-                prepared_request: prepared_request,
-                request_start_time: request_start_time
-              })
-          end
-
-          {callback, :ets}
-        else
-          # Fallback to original GenServer message path
-          callback = fn
-            {:status, status} ->
-              send_time = System.monotonic_time(:microsecond)
-              send(parent_pid, {:stream_status, stream.id, status, send_time})
-
-            {:headers, headers} ->
-              send_time = System.monotonic_time(:microsecond)
-              send(parent_pid, {:stream_headers, stream.id, headers, send_time})
-
-            {:data, chunk} ->
-              case H2DirectWriter.try_direct_write(connection_id, stream.id, chunk) do
-                {:ok, :direct} ->
-                  send(parent_pid, {:stream_body_chunk, stream.id, chunk})
-
-                {:ok, :queued} ->
-                  send_time = System.monotonic_time(:microsecond)
-                  send(parent_pid, {:stream_data, stream.id, chunk, send_time})
-
-                {:error, reason} ->
-                  Logger.error(
-                    "[HTTP/2] Direct write failed for stream #{stream.id}: #{inspect(reason)}"
-                  )
-              end
-
-            {:recording_info, prepared_request, request_start_time} ->
-              send(
-                parent_pid,
-                {:stream_recording_info, stream.id, prepared_request, request_start_time,
-                 stream.process_start_time}
-              )
-          end
-
-          {callback, :genserver}
-        end
-
-      # Execute the request (using connection-level auth, no per-stream re-auth)
       result = process_http2_request_sync(client_ip, stream, stream_callback, user_id, auth_info)
-
-      # Record timestamp when task is about to send completion message
       task_complete_time = System.monotonic_time(:microsecond)
 
-      # Handle completion based on write mode
-      if task_state_ref == :ets do
-        final_state = H2DirectWriter.get_task_state(connection_id, stream.id) || %{}
-
-        # Write END_STREAM directly if headers were written
-        if final_state[:headers_written] and is_nil(final_state[:direct_write_error]) do
-          case H2DirectWriter.write_end_stream(connection_id, stream.id) do
-            :ok ->
-              :ok
-
-            {:error, reason} ->
-              Logger.error(
-                "[HTTP/2] Direct END_STREAM write failed for stream #{stream.id}: #{inspect(reason)}"
-              )
-          end
-        end
-
-        # Clean up ETS task state
-        H2DirectWriter.delete_task_state(connection_id, stream.id)
-
-        # Send single completion message with all recording info
-        send(
-          parent_pid,
-          {:stream_complete_direct, stream.id, result, task_complete_time,
-           %{
-             prepared_request: final_state[:prepared_request],
-             request_start_time: final_state[:request_start_time],
-             process_start_time: stream.process_start_time,
-             bytes_sent: final_state[:bytes_sent] || 0,
-             headers_written: final_state[:headers_written] || false,
-             direct_write_error: final_state[:direct_write_error],
-             tenant_id: final_state[:tenant_id]
-           }}
-        )
-      else
-        # Original path - send completion via GenServer
-        send(parent_pid, {:stream_complete, stream.id, result, task_complete_time})
-      end
+      handle_task_completion(task_state_ref, callback_ctx, result, task_complete_time, stream)
     end)
 
-    # Return state immediately - response will be sent when we receive the message
     state
+  end
+
+  defp build_initial_task_state(tenant_id) do
+    %{
+      status: nil,
+      headers_written: false,
+      prepared_request: nil,
+      request_start_time: nil,
+      response_collector: nil,
+      bytes_sent: 0,
+      direct_write_error: nil,
+      tenant_id: tenant_id
+    }
+  end
+
+  defp build_stream_callback(true, ctx, task_state) do
+    H2DirectWriter.init_task_state(ctx.connection_id, ctx.stream_id, task_state)
+    callback = build_direct_write_callback(ctx)
+    {callback, :ets}
+  end
+
+  defp build_stream_callback(false, ctx, _task_state) do
+    callback = build_genserver_callback(ctx)
+    {callback, :genserver}
+  end
+
+  defp build_direct_write_callback(ctx) do
+    fn
+      {:status, status} ->
+        H2DirectWriter.update_task_state(ctx.connection_id, ctx.stream_id, %{status: status})
+
+      {:headers, headers} ->
+        handle_direct_headers_write(ctx, headers)
+
+      {:data, chunk} ->
+        handle_direct_data_write(ctx, chunk)
+
+      {:recording_info, prepared_request, request_start_time} ->
+        H2DirectWriter.update_task_state(ctx.connection_id, ctx.stream_id, %{
+          prepared_request: prepared_request,
+          request_start_time: request_start_time
+        })
+    end
+  end
+
+  defp handle_direct_headers_write(ctx, headers) do
+    current = H2DirectWriter.get_task_state(ctx.connection_id, ctx.stream_id) || %{status: 200}
+    status = current.status || 200
+
+    case H2DirectWriter.write_headers_direct(
+           ctx.connection_id,
+           ctx.stream_id,
+           status,
+           headers,
+           ctx.socket,
+           ctx.socket_type
+         ) do
+      {:ok, :written} ->
+        H2DirectWriter.update_task_state(ctx.connection_id, ctx.stream_id, %{
+          headers_written: true
+        })
+
+      {:error, reason} ->
+        Logger.error(
+          "[HTTP/2] Direct headers write failed for stream #{ctx.stream_id}: #{inspect(reason)}"
+        )
+
+        H2DirectWriter.update_task_state(ctx.connection_id, ctx.stream_id, %{
+          direct_write_error: reason
+        })
+    end
+  end
+
+  defp handle_direct_data_write(ctx, chunk) do
+    current = H2DirectWriter.get_task_state(ctx.connection_id, ctx.stream_id) || %{}
+
+    if current[:headers_written] do
+      case H2DirectWriter.try_direct_write(ctx.connection_id, ctx.stream_id, chunk) do
+        {:ok, :direct} ->
+          bytes_sent = (current[:bytes_sent] || 0) + byte_size(chunk)
+
+          H2DirectWriter.update_task_state(ctx.connection_id, ctx.stream_id, %{
+            bytes_sent: bytes_sent
+          })
+
+        {:ok, :queued} ->
+          send_time = System.monotonic_time(:microsecond)
+          send(ctx.parent_pid, {:stream_data, ctx.stream_id, chunk, send_time})
+
+        {:error, reason} ->
+          Logger.error(
+            "[HTTP/2] Direct data write failed for stream #{ctx.stream_id}: #{inspect(reason)}"
+          )
+
+          H2DirectWriter.update_task_state(ctx.connection_id, ctx.stream_id, %{
+            direct_write_error: reason
+          })
+      end
+    else
+      send_time = System.monotonic_time(:microsecond)
+      send(ctx.parent_pid, {:stream_data, ctx.stream_id, chunk, send_time})
+    end
+  end
+
+  defp build_genserver_callback(ctx) do
+    fn
+      {:status, status} ->
+        send_time = System.monotonic_time(:microsecond)
+        send(ctx.parent_pid, {:stream_status, ctx.stream_id, status, send_time})
+
+      {:headers, headers} ->
+        send_time = System.monotonic_time(:microsecond)
+        send(ctx.parent_pid, {:stream_headers, ctx.stream_id, headers, send_time})
+
+      {:data, chunk} ->
+        handle_genserver_data_write(ctx, chunk)
+
+      {:recording_info, prepared_request, request_start_time} ->
+        send(
+          ctx.parent_pid,
+          {:stream_recording_info, ctx.stream_id, prepared_request, request_start_time,
+           ctx.process_start_time}
+        )
+    end
+  end
+
+  defp handle_genserver_data_write(ctx, chunk) do
+    case H2DirectWriter.try_direct_write(ctx.connection_id, ctx.stream_id, chunk) do
+      {:ok, :direct} ->
+        send(ctx.parent_pid, {:stream_body_chunk, ctx.stream_id, chunk})
+
+      {:ok, :queued} ->
+        send_time = System.monotonic_time(:microsecond)
+        send(ctx.parent_pid, {:stream_data, ctx.stream_id, chunk, send_time})
+
+      {:error, reason} ->
+        Logger.error(
+          "[HTTP/2] Direct write failed for stream #{ctx.stream_id}: #{inspect(reason)}"
+        )
+    end
+  end
+
+  defp handle_task_completion(:ets, ctx, result, task_complete_time, stream) do
+    final_state = H2DirectWriter.get_task_state(ctx.connection_id, ctx.stream_id) || %{}
+
+    if final_state[:headers_written] and is_nil(final_state[:direct_write_error]) do
+      case H2DirectWriter.write_end_stream(ctx.connection_id, ctx.stream_id) do
+        :ok ->
+          :ok
+
+        {:error, reason} ->
+          Logger.error(
+            "[HTTP/2] Direct END_STREAM write failed for stream #{ctx.stream_id}: #{inspect(reason)}"
+          )
+      end
+    end
+
+    H2DirectWriter.delete_task_state(ctx.connection_id, ctx.stream_id)
+
+    send(
+      ctx.parent_pid,
+      {:stream_complete_direct, ctx.stream_id, result, task_complete_time,
+       %{
+         prepared_request: final_state[:prepared_request],
+         request_start_time: final_state[:request_start_time],
+         process_start_time: stream.process_start_time,
+         bytes_sent: final_state[:bytes_sent] || 0,
+         headers_written: final_state[:headers_written] || false,
+         direct_write_error: final_state[:direct_write_error],
+         tenant_id: final_state[:tenant_id]
+       }}
+    )
+  end
+
+  defp handle_task_completion(:genserver, ctx, result, task_complete_time, _stream) do
+    send(ctx.parent_pid, {:stream_complete, ctx.stream_id, result, task_complete_time})
   end
 
   # Helper functions for process_http2_request_sync complexity reduction
