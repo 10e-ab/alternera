@@ -499,7 +499,10 @@
           </div>
           <div class="flex items-center justify-between p-3 bg-gray-50 dark:bg-gray-700 rounded-lg">
             <div class="flex items-center">
-              <.icon name="hero-arrow-right-start-on-rectangle" class="h-5 w-5 text-gray-400 mr-2" />
+              <.icon
+                name="hero-arrow-right-start-on-rectangle"
+                class="h-5 w-5 text-gray-400 mr-2"
+              />
               <span class="text-sm text-gray-700 dark:text-gray-300">HTTP/2 GOAWAY Received</span>
             </div>
             <span class={[
@@ -690,6 +693,24 @@
               <dt class="text-sm text-gray-500 dark:text-gray-400">Queue Timeout</dt>
               <dd class="text-sm font-medium text-gray-900 dark:text-white">
                 {@pool_config.http2_queue_timeout_ms} ms
+              </dd>
+            </div>
+            <div class="flex justify-between">
+              <dt class="text-sm text-gray-500 dark:text-gray-400">Retry Attempts</dt>
+              <dd class="text-sm font-medium text-gray-900 dark:text-white">
+                {@pool_config.http2_retry_max_attempts}
+              </dd>
+            </div>
+            <div class="flex justify-between">
+              <dt class="text-sm text-gray-500 dark:text-gray-400">Retry Increment</dt>
+              <dd class="text-sm font-medium text-gray-900 dark:text-white">
+                {@pool_config.http2_retry_wait_increment_ms} ms
+              </dd>
+            </div>
+            <div class="flex justify-between">
+              <dt class="text-sm text-gray-500 dark:text-gray-400">Idle Timeout</dt>
+              <dd class="text-sm font-medium text-gray-900 dark:text-white">
+                {@pool_config.http2_idle_timeout_ms} ms
               </dd>
             </div>
           </dl>
