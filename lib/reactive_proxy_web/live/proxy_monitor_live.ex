@@ -87,6 +87,9 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     # Parse paused state from URL
     paused = parse_pause_param(Map.get(params, "paused"))
 
+    # Read metric_timeline_graph from URL params, default to "total_overhead"
+    metric_timeline_graph = Map.get(params, "metric_timeline_graph", "total_overhead")
+
     # Store all URL params for building current_uri
     url_params =
       build_url_params(
@@ -141,6 +144,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       |> assign(:stats_collapsed, stats_collapsed)
       |> assign(:filters_collapsed, filters_collapsed)
       |> assign(:time_range, time_range)
+      |> assign(:metric_timeline_graph, metric_timeline_graph)
       |> assign(:rules_filters, FilterHelpers.default_rules_filters())
       |> assign(:ws_session_filters, FilterHelpers.default_ws_session_filters())
       |> assign(:ws_message_filters, FilterHelpers.default_ws_message_filters())
@@ -200,6 +204,9 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
     # Check if filters actually changed to avoid infinite loops
     filters_changed = filters != socket.assigns.filters
+
+    # Check for metric_timeline_graph parameter change
+    new_metric_timeline_graph = Map.get(params, "metric_timeline_graph", "total_overhead")
 
     # Update URL params with current params
     time_range_str = if new_time_range == :custom, do: "custom", else: to_string(new_time_range)
@@ -279,6 +286,9 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
     # Check for passthrough filter parameter changes
     socket = apply_passthrough_filters_update(socket, params)
+
+    # Always keep metric_timeline_graph in sync with URL params
+    socket = assign(socket, :metric_timeline_graph, new_metric_timeline_graph)
 
     {:noreply, socket}
   end
@@ -418,7 +428,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
   # Consolidated simple URL params handlers - just merge and push_patch
   def handle_info({tab, {:url_params_changed, params}}, socket)
-      when tab in [:ssl_errors_tab, :passthrough_tab, :applied_rules_tab] do
+      when tab in [:ssl_errors_tab, :passthrough_tab, :applied_rules_tab, :metrics_tab] do
     url_params = Map.merge(socket.assigns.url_params, params)
     {:noreply, push_patch(socket, to: build_current_uri(url_params))}
   end

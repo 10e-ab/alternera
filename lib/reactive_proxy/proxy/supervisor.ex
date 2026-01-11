@@ -112,7 +112,11 @@ defmodule ReactiveProxy.Proxy.Supervisor do
         Keyword.get(proxy_config, :port, Keyword.get(proxy_defaults, :port, 8888))
 
       accept_workers =
-        Keyword.get(proxy_config, :accept_workers, Keyword.get(proxy_defaults, :accept_workers, 10))
+        Keyword.get(
+          proxy_config,
+          :accept_workers,
+          Keyword.get(proxy_defaults, :accept_workers, 10)
+        )
 
       [{ReactiveProxy.Proxy.HttpProxyServer, [port: proxy_port, accept_workers: accept_workers]}]
     else

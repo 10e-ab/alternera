@@ -79,7 +79,9 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
       socket
       |> assign(:tenant_pools, stats.pools)
       |> assign(:pool_config, stats.pool_config)
-      |> assign(:pool_stats, %{pool_count: stats.summary.total_http1_pools + stats.summary.total_http2_pools})
+      |> assign(:pool_stats, %{
+        pool_count: stats.summary.total_http1_pools + stats.summary.total_http2_pools
+      })
       |> assign(:last_refresh, System.system_time(:second))
       |> assign(:time_now, DateTime.utc_now())
 
@@ -161,17 +163,31 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
       |> assign(:timezone, assigns[:timezone] || "UTC")
       |> assign(:stats_collapsed, assigns[:stats_collapsed] || false)
       |> assign(:filters_collapsed, assigns[:filters_collapsed] || false)
-      |> maybe_initialize()
+      |> maybe_initialize(assigns)
 
     {:ok, socket}
   end
 
-  defp maybe_initialize(socket) do
+  defp maybe_initialize(socket, assigns) do
     if socket.assigns.initialized do
       socket
     else
+      # Use initial values from URL params (passed from parent)
+      # Note: MetricsTab doesn't support custom date ranges, so default to 60 if :custom
+      initial_time_range =
+        case assigns[:initial_time_range] do
+          :custom -> 60
+          nil -> 60
+          value when is_integer(value) -> value
+          _ -> 60
+        end
+
+      initial_timeline_graph = assigns[:initial_timeline_graph] || "total_overhead"
+
       socket
       |> assign(:initialized, true)
+      |> assign(:time_range_minutes, initial_time_range)
+      |> assign(:timeline_graph, initial_timeline_graph)
       |> load_pool_data()
       |> load_timeline_data()
     end
@@ -301,8 +317,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
      |> assign(:sort_direction, String.to_existing_atom(direction))}
   end
 
-  def handle_event("change_time_range", %{"time_range" => minutes}, socket) do
-    minutes = String.to_integer(minutes)
+  def handle_event("change_time_range", %{"time_range" => minutes_str}, socket) do
+    minutes = String.to_integer(minutes_str)
 
     socket =
       socket
@@ -310,6 +326,9 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
       |> assign(:timeline_cache, %{})
       |> load_pool_data()
       |> load_timeline_data()
+
+    # Notify parent to update URL params
+    notify_parent({:url_params_changed, %{"time_range" => minutes_str}})
 
     {:noreply, socket}
   end
@@ -324,28 +343,28 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
     # Check cache first
     cache = socket.assigns.timeline_cache
 
-    if Map.has_key?(cache, graph_type) do
-      # Use cached data
-      cached = cache[graph_type]
+    socket =
+      if Map.has_key?(cache, graph_type) do
+        # Use cached data
+        cached = cache[graph_type]
 
-      socket =
         socket
         |> assign(:timeline_graph, graph_type)
         |> assign(:timeline_resolution, cached.resolution)
         |> assign(:timeline_bucket_duration, cached.bucket_duration_seconds)
         |> assign(:timeline_total_count, cached.total_count)
         |> push_cached_timeline_data(graph_type, cached)
-
-      {:noreply, socket}
-    else
-      # Load new data
-      socket =
+      else
+        # Load new data
         socket
         |> assign(:timeline_graph, graph_type)
         |> load_timeline_data()
+      end
 
-      {:noreply, socket}
-    end
+    # Notify parent to update URL params
+    notify_parent({:url_params_changed, %{"metric_timeline_graph" => graph_type}})
+
+    {:noreply, socket}
   end
 
   def handle_event("timeline_zoom", %{"from" => from_iso, "to" => to_iso}, socket) do
@@ -714,14 +733,20 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
     diff_seconds = DateTime.diff(now, dt, :second)
 
     cond do
-      diff_seconds < 5 -> "just now"
-      diff_seconds < 60 -> "#{diff_seconds} seconds ago"
+      diff_seconds < 5 ->
+        "just now"
+
+      diff_seconds < 60 ->
+        "#{diff_seconds} seconds ago"
+
       diff_seconds < 3600 ->
         minutes = div(diff_seconds, 60)
         if minutes == 1, do: "1 minute ago", else: "#{minutes} minutes ago"
+
       diff_seconds < 86400 ->
         hours = div(diff_seconds, 3600)
         if hours == 1, do: "1 hour ago", else: "#{hours} hours ago"
+
       true ->
         days = div(diff_seconds, 86400)
         if days == 1, do: "1 day ago", else: "#{days} days ago"
@@ -930,4 +955,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
       total_count: cached.total_count
     })
   end
+
+  defp notify_parent(msg), do: send(self(), {:metrics_tab, msg})
 end
