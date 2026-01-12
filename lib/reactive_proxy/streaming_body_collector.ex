@@ -287,9 +287,11 @@ defmodule ReactiveProxy.StreamingBodyCollector do
       end
 
     # Check if body was truncated due to size limit or expected size mismatch
+    # CRITICAL: Compare original_size (wire bytes) with expected_size (Content-Length)
+    # NOT current_size, which is decompressed bytes when was_decompressed=true
     is_truncated =
       collector.current_size >= @max_body_size or
-        (is_integer(collector.expected_size) and collector.expected_size > collector.current_size)
+        (is_integer(collector.expected_size) and collector.expected_size > collector.original_size)
 
     # CRITICAL: For size reporting, use original_size (compressed/wire bytes).
     # If body was truncated and we have expected_size from Content-Length, use that
@@ -332,10 +334,12 @@ defmodule ReactiveProxy.StreamingBodyCollector do
       content_type = collector.content_type || "application/octet-stream"
 
       # Check if body was truncated due to size limit or expected size mismatch
+      # CRITICAL: Compare original_size (wire bytes) with expected_size (Content-Length)
+      # NOT current_size, which is decompressed bytes when was_decompressed=true
       is_truncated =
         collector.current_size >= @max_body_size or
           (is_integer(collector.expected_size) and
-             collector.expected_size > collector.current_size)
+             collector.expected_size > collector.original_size)
 
       # CRITICAL: Use original_size (wire bytes before decompression) for reporting.
       # If truncated and we have expected_size, use that as it's the full wire size.
