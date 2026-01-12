@@ -57,8 +57,12 @@ defmodule ReactiveProxyWeb.Components.WebSocketMessageComponents do
                   <div class="hidden md:block w-20 flex-shrink-0 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
                     Size
                   </div>
-                  <%!-- Seq: show on lg+ --%>
-                  <div class="hidden lg:block w-16 flex-shrink-0 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
+                  <%!-- Session: show on lg+ --%>
+                  <div class="hidden lg:block w-24 flex-shrink-0 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
+                    Session
+                  </div>
+                  <%!-- Seq: show on xl+ --%>
+                  <div class="hidden xl:block w-16 flex-shrink-0 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
                     Seq
                   </div>
                   <%!-- Payload Preview: always visible, flexible --%>
@@ -112,8 +116,14 @@ defmodule ReactiveProxyWeb.Components.WebSocketMessageComponents do
                   <div class="hidden md:block w-20 flex-shrink-0 px-6 py-4 whitespace-nowrap text-sm text-gray-600 dark:text-gray-300">
                     {format_bytes(message.payload_size)}
                   </div>
-                  <%!-- Seq: show on lg+ --%>
-                  <div class="hidden lg:block w-16 flex-shrink-0 px-6 py-4 whitespace-nowrap text-sm text-gray-600 dark:text-gray-300">
+                  <%!-- Session: show on lg+ --%>
+                  <div class="hidden lg:block w-24 flex-shrink-0 px-6 py-4 whitespace-nowrap text-sm text-gray-600 dark:text-gray-300 font-mono">
+                    <span class="cursor-help" title={message.session_id}>
+                      {short_session_id(message.session_id)}
+                    </span>
+                  </div>
+                  <%!-- Seq: show on xl+ --%>
+                  <div class="hidden xl:block w-16 flex-shrink-0 px-6 py-4 whitespace-nowrap text-sm text-gray-600 dark:text-gray-300">
                     #{message.sequence_number}
                   </div>
                   <%!-- Payload Preview: always visible, flexible --%>
@@ -471,6 +481,9 @@ defmodule ReactiveProxyWeb.Components.WebSocketMessageComponents do
       _ -> "N/A"
     end
   end
+
+  defp short_session_id(nil), do: "-"
+  defp short_session_id(session_id) when is_binary(session_id), do: String.slice(session_id, 0, 8)
 
   defp strip_query_params(url) when is_binary(url) do
     case String.split(url, "?", parts: 2) do

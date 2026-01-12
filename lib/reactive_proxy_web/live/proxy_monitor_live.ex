@@ -760,7 +760,8 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   @row_expansion_tabs %{
     "recorded" => {ReactiveProxyWeb.ProxyMonitor.RecordedTab, "recorded-tab"},
     "websocket" => {ReactiveProxyWeb.ProxyMonitor.WebSocketTab, "websocket-tab"},
-    "ws_messages" => {ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab, "ws-messages-tab"},
+    "websocket_messages" =>
+      {ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab, "websocket-messages-tab"},
     "ssl_errors" => {ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab, "ssl-errors-tab"},
     "applied_rules" => {ReactiveProxyWeb.ProxyMonitor.AppliedRulesTab, "applied-rules-tab"}
   }
@@ -769,7 +770,8 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   @all_tabs %{
     "recorded" => {ReactiveProxyWeb.ProxyMonitor.RecordedTab, "recorded-tab"},
     "websocket" => {ReactiveProxyWeb.ProxyMonitor.WebSocketTab, "websocket-tab"},
-    "ws_messages" => {ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab, "ws-messages-tab"},
+    "websocket_messages" =>
+      {ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab, "websocket-messages-tab"},
     "ssl_errors" => {ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab, "ssl-errors-tab"},
     "applied_rules" => {ReactiveProxyWeb.ProxyMonitor.AppliedRulesTab, "applied-rules-tab"},
     "passthrough" => {ReactiveProxyWeb.ProxyMonitor.PassthroughTab, "passthrough-tab"},
@@ -924,6 +926,13 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
         for stream_type <- tenant_streams do
           ReactiveProxy.StreamBuffer.update_pause_state(self(), stream_type, false)
         end
+
+        # Also update active streams to ensure current tab's streams are removed from paused_streams
+        # This handles the case where update_active_streams was called while hidden
+        active_streams =
+          SubscriptionHelpers.streams_for_tab(socket.assigns.active_tab, tenant_id)
+
+        ReactiveProxy.StreamBuffer.update_active_streams(self(), active_streams)
       end
     end
 
