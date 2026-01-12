@@ -66,8 +66,8 @@ defmodule ReactiveProxyWeb.TestsLive do
       "name" => ""
     }
 
-    # Note: Test list state (expanded_rows, expanded_sections, test_executions,
-    # diff_modal state, sort, etc.) is managed by TestsListTab component to avoid duplication
+    # Note: Test list state (expanded_rows, expanded_sections, test_executions)
+    # is initialized here but also managed by TestsListTab component
     socket =
       socket
       |> assign(:page_title, "Test Management")
@@ -89,6 +89,10 @@ defmodule ReactiveProxyWeb.TestsLive do
       |> assign(:tabs, @tabs)
       |> assign(:url_params, %{})
       |> assign(:current_uri, "/tests")
+      # Test list state - needed by handle_event/handle_info handlers
+      |> assign(:expanded_rows, MapSet.new())
+      |> assign(:expanded_sections, %{})
+      |> assign(:test_executions, %{})
       # Compilation state - used by compilation controls in parent template
       |> assign(:compilation_status, nil)
       |> assign(:compiling, false)
