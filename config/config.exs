@@ -387,8 +387,8 @@ config :reactive_proxy, Oban,
      crontab: [
        # Run data cleanup every hour (websocket, rule executions, etc. - NOT http_exchanges)
        {"0 * * * *", ReactiveProxy.Workers.DataCleanupWorker},
-       # Run partition maintenance daily at 2 AM (creates future partitions, moves misrouted rows)
-       {"0 2 * * *", ReactiveProxy.Workers.PartitionMaintenanceWorker},
+       # Run partition maintenance every 3 hours (creates future partitions, moves misrouted rows)
+       {"0 */3 * * *", ReactiveProxy.Workers.PartitionMaintenanceWorker},
        # Run partition cleanup every 3 hours (drops expired partitions based on http_exchanges_retention_weeks)
        {"0 */3 * * *", ReactiveProxy.Workers.PartitionCleanupWorker},
        # Run test staleness check 4 times per day (at 03:00, 09:00, 15:00, 21:00 UTC)
