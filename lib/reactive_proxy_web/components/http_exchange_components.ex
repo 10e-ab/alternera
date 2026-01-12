@@ -420,12 +420,12 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                   <div class="hidden xl:block w-52 flex-shrink-0 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
                     Size
                   </div>
-                  <%!-- Rules: show on xl+ --%>
-                  <div class="hidden xl:block w-32 flex-shrink-0 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
+                  <%!-- Rules: show on xl+, flexible width --%>
+                  <div class="hidden xl:flex w-16 flex-shrink-0 px-3 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
                     Rules
                   </div>
                   <%!-- Test: show on xl+ --%>
-                  <div class="hidden xl:block w-32 flex-shrink-0 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
+                  <div class="hidden xl:flex w-24 flex-shrink-0 px-3 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
                     Test
                   </div>
                 </div>
@@ -517,8 +517,8 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                   <div class="hidden xl:block w-52 flex-shrink-0 px-6 py-4 whitespace-nowrap text-sm text-gray-900 dark:text-white">
                     {body_sizes_display(exchange)}
                   </div>
-                  <%!-- Rules: show on xl+ --%>
-                  <div class="hidden xl:block w-32 flex-shrink-0 px-6 py-4 whitespace-nowrap">
+                  <%!-- Rules: show on xl+, flexible width --%>
+                  <div class="hidden xl:flex w-16 flex-shrink-0 px-3 py-4 whitespace-nowrap">
                     <.rules_applied_badge
                       rules_applied={Map.get(exchange, :rules_applied, false)}
                       rule_mode={Map.get(exchange, :rule_evaluation_mode)}
@@ -527,7 +527,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                     />
                   </div>
                   <%!-- Test: show on xl+ --%>
-                  <div class="hidden xl:block w-32 flex-shrink-0 px-6 py-4 whitespace-nowrap">
+                  <div class="hidden xl:flex w-24 flex-shrink-0 px-3 py-4 whitespace-nowrap">
                     <.test_executed_badge
                       test_executed={Map.get(exchange, :test_executed, false)}
                       test_id={Map.get(exchange, :executed_test_id)}
@@ -2260,39 +2260,34 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   def rules_applied_badge(assigns) do
     ~H"""
     <%= if @rules_applied do %>
-      <div class="flex flex-col gap-1 text-xs">
-        <div class="flex items-center gap-1">
-          <span class={[
-            "inline-flex items-center px-2 py-0.5 rounded-full font-medium",
+      <div class="flex items-center gap-1 text-xs">
+        <span
+          class={[
+            "inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full font-medium",
             @rule_mode == :compiled &&
               "bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200",
             @rule_mode == :interpreted &&
               "bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200",
             @rule_mode == nil && "bg-gray-100 text-gray-800 dark:bg-gray-900 dark:text-gray-200"
-          ]}>
-            <.icon name="hero-cog-8-tooth" class="w-3 h-3 mr-1" />
-            <%= if @rule_mode do %>
-              {if is_atom(@rule_mode),
-                do: @rule_mode |> to_string() |> String.capitalize(),
-                else: "Rules"}
-            <% else %>
-              Rules
-            <% end %>
-          </span>
-        </div>
-        <%= if @rule_time || @rule_version do %>
-          <div class="text-gray-500 dark:text-gray-400 pl-1">
-            <%= if @rule_time do %>
-              <span>{format_evaluation_time(@rule_time)}</span>
-            <% end %>
-            <%= if @rule_version do %>
-              <span class="ml-1">v{@rule_version}</span>
-            <% end %>
-          </div>
-        <% end %>
+          ]}
+          title={rule_mode_title(@rule_mode, @rule_version)}
+        >
+          <.icon name="hero-cog-8-tooth" class="w-3 h-3" />
+          <span :if={@rule_time}>{format_evaluation_time(@rule_time)}</span>
+        </span>
       </div>
     <% end %>
     """
+  end
+
+  defp rule_mode_title(mode, version) do
+    parts = []
+
+    parts =
+      if mode, do: ["Mode: #{mode |> to_string() |> String.capitalize()}" | parts], else: parts
+
+    parts = if version, do: ["Version: v#{version}" | parts], else: parts
+    Enum.join(parts, ", ")
   end
 
   @doc """
