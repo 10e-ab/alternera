@@ -54,6 +54,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   require Logger
 
   alias ReactiveProxy.Proxy.AcceptWorkerSupervisor
+  alias ReactiveProxy.Proxy.ConnectionTracker
   alias ReactiveProxy.Proxy.ExchangeBuffer
   alias ReactiveProxy.Proxy.MintPoolHttpClient
   alias ReactiveProxy.Settings.Defaults, as: SettingsDefaults
@@ -651,11 +652,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       |> Enum.map(& &1.message_queue_len)
       |> Enum.sum()
 
-    active_connections =
-      case :ets.info(:proxy_connections, :size) do
-        :undefined -> 0
-        count -> count
-      end
+    active_connections = ConnectionTracker.count()
 
     %{
       worker_count: length(workers),

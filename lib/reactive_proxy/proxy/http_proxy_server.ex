@@ -9,6 +9,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.Proxy.CertificateError
   alias ReactiveProxy.Proxy.ConnectionProtocolDetector
+  alias ReactiveProxy.Proxy.ConnectionTracker
   alias ReactiveProxy.Proxy.Http2Handler
   alias ReactiveProxy.Proxy.HttpClientAdapter
   alias ReactiveProxy.Proxy.HttpExchange
@@ -109,7 +110,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         )
 
         # Initialize connection tracking
-        :ets.new(:proxy_connections, [:named_table, :public, :set, {:write_concurrency, true}])
+        ConnectionTracker.init_table()
 
         state = %{
           port: port,
@@ -157,17 +158,11 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
   @impl true
   def handle_call(:status, _from, %{port: port} = state) do
-    connection_count =
-      case :ets.info(:proxy_connections, :size) do
-        :undefined -> 0
-        count -> count
-      end
-
     {:reply,
      %{
        port: port,
        status: :running,
-       active_connections: connection_count,
+       active_connections: ConnectionTracker.count(),
        max_connections: Map.get(state, :max_connections, @default_max_connections)
      }, state}
   end
@@ -182,7 +177,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   @impl true
   def handle_info({:DOWN, _ref, :process, pid, _reason}, state) do
     # Clean up any connections associated with dead processes
-    :ets.match_delete(:proxy_connections, {:_, pid, :_})
+    ConnectionTracker.cleanup_by_pid(pid)
     {:noreply, state}
   end
 
@@ -209,40 +204,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   end
 
   defp cleanup_stale_connections do
-    # Check if table exists
-    case :ets.info(:proxy_connections, :size) do
-      :undefined ->
-        Logger.debug("Connection tracking table not initialized")
-
-      _ ->
-        now = :os.system_time(:second)
-        # 5 minutes
-        stale_threshold = now - 300
-
-        # Fixed match specification - return as tuple correctly
-        stale =
-          :ets.select(:proxy_connections, [
-            {
-              {:"$1", :"$2", :"$3"},
-              [{:<, :"$3", stale_threshold}],
-              # Return as tuple
-              [{{:"$1", :"$2"}}]
-            }
-          ])
-
-        Enum.each(stale, fn {conn_id, pid} ->
-          if Process.alive?(pid) do
-            Logger.warning("Killing stale connection #{conn_id}")
-            Process.exit(pid, :timeout)
-          end
-
-          :ets.delete(:proxy_connections, conn_id)
-        end)
-
-        if stale != [] do
-          Logger.info("Cleaned up #{length(stale)} stale connections")
-        end
-    end
+    ConnectionTracker.cleanup_stale()
   end
 
   @doc """
@@ -310,6 +272,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
   defp handle_http2_connection(socket, initial_data, connection_id, client_ip) do
     Logger.info("HTTP/2 cleartext connection detected")
+    ConnectionTracker.set_type(connection_id, :http2)
 
     # Validate the HTTP/2 preface
     case ConnectionProtocolDetector.validate_http2_preface(
@@ -341,6 +304,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   defp handle_http1_connection(socket, initial_data, connection_id, real_client_ip) do
     # Continue with existing HTTP/1.1 logic
     # We need to handle the initial_data that was already read
+    ConnectionTracker.set_type(connection_id, :http)
 
     # First, set to http_bin for HTTP parsing
     # Increase packet size limit for long URIs (WebSocket requests with many query params)
@@ -1650,6 +1614,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           "[CONNECT] SSL handshake succeeded for #{host} in #{div(handshake_duration, 1000)}ms"
         )
 
+        # Update connection type to HTTPS after successful SSL handshake
+        update_connection_type(:https)
+
         :ssl.setopts(ssl_socket, [{:packet, :http_bin}, {:active, false}])
         handle_ssl_requests(ssl_socket, host, port, request_data.client_ip, user_id, auth_info)
 
@@ -1918,6 +1885,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   # Perform the actual SSL server handshake with multiple approaches
 
   defp handle_ssl_requests(ssl_socket, host, port, client_ip, user_id, auth_info) do
+    # Update last activity timestamp for this connection
+    touch_connection_activity()
+
     negotiated_protocol = :ssl.negotiated_protocol(ssl_socket)
     Logger.debug("[SSL] ALPN negotiated: #{inspect(negotiated_protocol)} for #{host}")
 
@@ -3665,6 +3635,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   # Handle HTTP/1.1 keep-alive connections by reading and processing the next request
   # Uses cached auth from the first request on the connection (no per-request re-authentication)
   defp handle_http_connection_loop(socket, request_data) do
+    # Update last activity timestamp after completing a request
+    touch_connection_activity()
+
     client_ip = get_client_ip(socket)
 
     # Extract cached auth from previous request on this connection
@@ -3954,6 +3927,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           {:ok, ws_session} ->
             Logger.info("✅ WebSocket upgrade successful for session #{session.session_id}")
 
+            # Update connection type to WebSocket
+            update_connection_type(:websocket)
+
             # Send 101 Switching Protocols response to client
             response_headers = Map.get(ws_session, :response_headers, [])
             send_websocket_upgrade_response(socket, response_headers)
@@ -4222,6 +4198,8 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
     case Mint.WebSocket.decode(ws_session.websocket, data) do
       {:ok, websocket, frames} ->
+        # Update last activity on WebSocket message
+        touch_connection_activity()
         record_ws_frames(frames, session_id, :client_to_server, ws_session, client_socket)
         actual_upstream = Mint.HTTP.get_socket(ws_session.upstream_conn)
         send_to_socket(actual_upstream, data)
@@ -4240,6 +4218,8 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
     case Mint.WebSocket.decode(ws_session.websocket, data) do
       {:ok, websocket, frames} ->
+        # Update last activity on WebSocket message
+        touch_connection_activity()
         record_ws_frames(frames, session_id, :server_to_client, ws_session, client_socket)
         send_to_socket(client_socket, data)
         updated_session = %{ws_session | websocket: websocket}
@@ -4337,6 +4317,22 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
   defp close_socket(socket) when is_tuple(socket) and elem(socket, 0) == :sslsocket do
     :ssl.close(socket)
+  end
+
+  # Update connection type using connection_id from Logger metadata
+  defp update_connection_type(conn_type) do
+    case Logger.metadata()[:con_id] do
+      nil -> :ok
+      conn_id -> ConnectionTracker.set_type(conn_id, conn_type)
+    end
+  end
+
+  # Touch connection activity using connection_id from Logger metadata
+  defp touch_connection_activity do
+    case Logger.metadata()[:con_id] do
+      nil -> :ok
+      conn_id -> ConnectionTracker.touch(conn_id)
+    end
   end
 
   # Get peername from either TCP or SSL socket

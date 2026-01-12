@@ -10,6 +10,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   use GenServer
   require Logger
   import Bitwise
+  alias ReactiveProxy.Proxy.ConnectionTracker
   alias ReactiveProxy.Proxy.H2DirectWriter
   alias ReactiveProxy.Proxy.HPAXWriterAgent
   alias ReactiveProxy.Proxy.HttpClientAdapter
@@ -345,6 +346,9 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     # Got data from SSL socket - append to buffer
     new_state = %{state | buffer: state.buffer <> data}
 
+    # Update last activity for this connection
+    ConnectionTracker.touch(state.connection_id)
+
     # Process all complete frames in buffer
     updated_state = process_buffered_frames(new_state)
 
@@ -358,6 +362,9 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   def handle_info({:tcp, socket, data}, %{socket: socket, socket_type: :gen_tcp} = state) do
     # Got data from TCP socket - append to buffer
     new_state = %{state | buffer: state.buffer <> data}
+
+    # Update last activity for this connection
+    ConnectionTracker.touch(state.connection_id)
 
     # Process all complete frames in buffer
     updated_state = process_buffered_frames(new_state)

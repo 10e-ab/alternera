@@ -11,6 +11,7 @@ defmodule ReactiveProxy.Proxy.AcceptWorker do
 
   use GenServer, restart: :permanent
   require Logger
+  alias ReactiveProxy.Proxy.ConnectionTracker
   alias ReactiveProxy.Proxy.HttpProxyServer
 
   @doc """
@@ -145,8 +146,8 @@ defmodule ReactiveProxy.Proxy.AcceptWorker do
         # Set Logger metadata for this connection
         Logger.metadata(con_id: connection_id)
 
-        # Register this connection
-        :ets.insert(:proxy_connections, {connection_id, self(), :os.system_time(:second)})
+        # Register this connection with :pending type (will be updated after protocol detection)
+        ConnectionTracker.register(connection_id, self())
 
         Logger.debug("[AcceptWorker #{worker_id}] Handler process started")
 
@@ -159,7 +160,7 @@ defmodule ReactiveProxy.Proxy.AcceptWorker do
             reraise e, __STACKTRACE__
         after
           # Always cleanup on exit
-          :ets.delete(:proxy_connections, connection_id)
+          ConnectionTracker.unregister(connection_id)
           safe_close_socket(client_socket)
         end
       end)
@@ -181,17 +182,14 @@ defmodule ReactiveProxy.Proxy.AcceptWorker do
         )
 
         safe_close_socket(client_socket)
-        :ets.delete(:proxy_connections, connection_id)
+        ConnectionTracker.unregister(connection_id)
     end
 
     %{state | connections_accepted: state.connections_accepted + 1}
   end
 
   defp get_connection_count do
-    case :ets.info(:proxy_connections, :size) do
-      :undefined -> 0
-      count -> count
-    end
+    ConnectionTracker.count()
   end
 
   defp safe_close_socket(socket) do
