@@ -981,12 +981,13 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
     # Check if response has private data with protocol info
     private = Map.get(response, :private, %{})
 
+    # Use || to handle both missing keys AND nil values
     %{
-      protocol_version: Map.get(private, :protocol_version, "HTTP/1.1"),
-      protocol_negotiated: Map.get(private, :protocol_negotiated, false),
+      protocol_version: Map.get(private, :protocol_version) || "HTTP/1.1",
+      protocol_negotiated: Map.get(private, :protocol_negotiated) || false,
       alpn_protocol: Map.get(private, :alpn_protocol),
       http2_stream_id: Map.get(private, :http2_stream_id),
-      http2_multiplexed: Map.get(private, :http2_multiplexed, false)
+      http2_multiplexed: Map.get(private, :http2_multiplexed) || false
     }
   end
 
