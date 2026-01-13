@@ -1116,11 +1116,8 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   end
 
   # Helper to check if socket is SSL
-  # SSL socket tuple can have different formats:
-  # - 3 elements: {:sslsocket, gen_tcp_info, pids}
-  # - 8 elements: {:sslsocket, port, pid, pid, atom, atom, ref, list}
-  defp ssl_socket?({:sslsocket, _, _}), do: true
-  defp ssl_socket?({:sslsocket, _, _, _, _, _, _, _}), do: true
+  # SSL socket tuple structure varies by OTP version, so check first element
+  defp ssl_socket?(socket) when is_tuple(socket), do: elem(socket, 0) == :sslsocket
   defp ssl_socket?(_), do: false
 
   # Helper to set packet mode for both TCP and SSL sockets
@@ -4146,8 +4143,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     Logger.debug("[WS #{session.session_id}] Got upstream socket: #{inspect(upstream_socket)}")
 
     # Set upstream socket to active mode (handle both TCP and SSL)
+    # Note: SSL socket tuple structure varies by OTP version, so check first element
     case upstream_socket do
-      {:sslsocket, _, _} ->
+      socket when is_tuple(socket) and elem(socket, 0) == :sslsocket ->
         :ssl.setopts(upstream_socket, [{:active, true}, {:packet, :raw}])
 
       port when is_port(port) ->
@@ -4156,7 +4154,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
     # Set client socket to active mode (handle both TCP and SSL)
     case client_socket do
-      {:sslsocket, _, _} ->
+      socket when is_tuple(socket) and elem(socket, 0) == :sslsocket ->
         :ssl.setopts(client_socket, [{:packet, :raw}, {:active, true}])
 
       port when is_port(port) ->
