@@ -1365,13 +1365,28 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     # Get stream info for authority (for telemetry)
     stream = Map.get(state.streams, stream_id)
 
+    # Finalize the response body collector if present
+    body_capture_result =
+      case task_metadata[:response_collector] do
+        nil ->
+          nil
+
+        collector ->
+          case ReactiveProxy.StreamingBodyCollector.finalize(collector) do
+            {:ok, storage_result} -> storage_result
+            {:error, _reason} -> nil
+          end
+      end
+
     # Build stream_data from task_metadata (since we didn't track it in GenServer)
     stream_data = %{
       prepared_request: task_metadata.prepared_request,
       request_start_time: task_metadata.request_start_time,
       process_start_time: task_metadata.process_start_time,
       bytes_sent: task_metadata.bytes_sent,
-      authority: if(stream, do: stream.authority, else: "unknown")
+      authority: if(stream, do: stream.authority, else: "unknown"),
+      body_capture_result: body_capture_result,
+      response_headers: task_metadata[:response_headers]
     }
 
     # Clean up stream state (ETS entry already cleaned by H2DirectWriter.write_end_stream)
@@ -1394,7 +1409,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
           "[HTTP/2] Stream #{stream_id} completed (direct), #{task_metadata.bytes_sent} bytes sent"
         )
 
-        # Record exchange (async) - no body collector for direct writes currently
+        # Record exchange (async) with body capture result
         record_start = System.monotonic_time(:microsecond)
         maybe_record_direct_exchange(stream_data, response, stream_id)
         record_duration = System.monotonic_time(:microsecond) - record_start
@@ -1488,7 +1503,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     end
   end
 
-  # Record exchange for direct-write path (simplified - no body collector)
+  # Record exchange for direct-write path with body capture support
   defp maybe_record_direct_exchange(
          %{prepared_request: prepared_request} = stream_data,
          response,
@@ -1497,10 +1512,19 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
        when not is_nil(prepared_request) do
     response_time = calculate_stream_response_time(stream_data)
 
-    # For direct writes, we don't have body collector, so body is from response
+    # Add body capture result to response if available
+    response_with_body =
+      case stream_data[:body_capture_result] do
+        nil ->
+          response
+
+        body_capture_result ->
+          Map.put(response, :body_capture_result, body_capture_result)
+      end
+
     HttpExchangeRecorder.record_exchange_async(
       prepared_request,
-      response,
+      response_with_body,
       response_time,
       0
     )
@@ -1833,6 +1857,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   defp handle_direct_headers_write(ctx, headers) do
     current = H2DirectWriter.get_task_state(ctx.connection_id, ctx.stream_id) || %{status: 200}
     status = current.status || 200
+    tenant_id = current[:tenant_id] || "unknown"
 
     case H2DirectWriter.write_headers_direct(
            ctx.connection_id,
@@ -1843,8 +1868,27 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
            ctx.socket_type
          ) do
       {:ok, :written} ->
+        # Initialize response body collector for capture
+        record_id = Ecto.UUID.generate()
+        content_type = extract_header_value(headers, "content-type")
+        content_encoding = extract_header_value(headers, "content-encoding")
+
+        # Get tenant's decompression setting
+        decompression_enabled =
+          ReactiveProxy.Settings.get_enable_response_decompression(tenant_id)
+
+        collector =
+          ReactiveProxy.StreamingBodyCollector.start_collection(record_id,
+            content_type: content_type,
+            content_encoding: content_encoding,
+            tenant_id: tenant_id,
+            decompression_enabled: decompression_enabled
+          )
+
         H2DirectWriter.update_task_state(ctx.connection_id, ctx.stream_id, %{
-          headers_written: true
+          headers_written: true,
+          response_collector: collector,
+          response_headers: headers
         })
 
       {:error, reason} ->
@@ -1858,8 +1902,38 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     end
   end
 
+  # Helper to extract header value from response headers list
+  defp extract_header_value(headers, key) do
+    lower_key = String.downcase(key)
+
+    Enum.find_value(headers, fn
+      {k, v} when is_binary(k) and is_binary(v) ->
+        if String.downcase(k) == lower_key, do: v
+
+      {k, [v | _]} when is_binary(k) and is_binary(v) ->
+        if String.downcase(k) == lower_key, do: v
+
+      _ ->
+        nil
+    end)
+  end
+
   defp handle_direct_data_write(ctx, chunk) do
     current = H2DirectWriter.get_task_state(ctx.connection_id, ctx.stream_id) || %{}
+
+    # Add chunk to response collector for body capture
+    updated_collector =
+      case current[:response_collector] do
+        nil ->
+          nil
+
+        collector ->
+          case ReactiveProxy.StreamingBodyCollector.add_chunk(collector, chunk) do
+            {:ok, updated} -> updated
+            {:stop_collecting, _reason, partial} -> partial
+            {:error, _reason} -> collector
+          end
+      end
 
     if current[:headers_written] do
       case H2DirectWriter.try_direct_write(ctx.connection_id, ctx.stream_id, chunk) do
@@ -1867,12 +1941,20 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
           bytes_sent = (current[:bytes_sent] || 0) + byte_size(chunk)
 
           H2DirectWriter.update_task_state(ctx.connection_id, ctx.stream_id, %{
-            bytes_sent: bytes_sent
+            bytes_sent: bytes_sent,
+            response_collector: updated_collector
           })
 
         {:ok, :queued} ->
           send_time = System.monotonic_time(:microsecond)
           send(ctx.parent_pid, {:stream_data, ctx.stream_id, chunk, send_time})
+
+          # Still update collector even when queued
+          if updated_collector do
+            H2DirectWriter.update_task_state(ctx.connection_id, ctx.stream_id, %{
+              response_collector: updated_collector
+            })
+          end
 
         {:error, reason} ->
           Logger.error(
@@ -1880,12 +1962,20 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
           )
 
           H2DirectWriter.update_task_state(ctx.connection_id, ctx.stream_id, %{
-            direct_write_error: reason
+            direct_write_error: reason,
+            response_collector: updated_collector
           })
       end
     else
       send_time = System.monotonic_time(:microsecond)
       send(ctx.parent_pid, {:stream_data, ctx.stream_id, chunk, send_time})
+
+      # Still update collector even when headers not yet written
+      if updated_collector do
+        H2DirectWriter.update_task_state(ctx.connection_id, ctx.stream_id, %{
+          response_collector: updated_collector
+        })
+      end
     end
   end
 
@@ -1954,7 +2044,9 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
          bytes_sent: final_state[:bytes_sent] || 0,
          headers_written: final_state[:headers_written] || false,
          direct_write_error: final_state[:direct_write_error],
-         tenant_id: final_state[:tenant_id]
+         tenant_id: final_state[:tenant_id],
+         response_collector: final_state[:response_collector],
+         response_headers: final_state[:response_headers]
        }}
     )
   end
