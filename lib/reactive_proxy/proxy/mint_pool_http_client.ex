@@ -19,8 +19,10 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
 
   @pool_registry :mint_tenant_pool_registry
   @pool_supervisor ReactiveProxy.MintTenantPoolSupervisor
-  @max_pool_lock_retries 10
+  @max_pool_lock_retries 15
   @base_backoff_ms 10
+  # Lock TTL in milliseconds - locks older than this are considered stale
+  @lock_ttl_ms 5_000
 
   # Outbound pool configuration - read from application config
   # Precedence: :outbound (env var overrides) -> :proxy_defaults (config.exs)
@@ -44,7 +46,7 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
         Keyword.get(proxy_defaults, :outbound_http2_retry_max_attempts, 3),
       http2_retry_wait_increment_ms:
         Keyword.get(proxy_defaults, :outbound_http2_retry_wait_increment_ms, 1_000),
-      response_timeout_ms: Keyword.get(proxy_defaults, :outbound_response_timeout_ms, 30_000)
+      response_timeout_ms: Keyword.get(proxy_defaults, :outbound_response_timeout_ms, 60_000)
     ]
 
     # Merge: env var overrides (outbound) take precedence over defaults
@@ -89,7 +91,7 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
 
   # Shared outbound settings
   defp default_outbound_response_timeout do
-    Keyword.get(outbound_config(), :response_timeout_ms, 30_000)
+    Keyword.get(outbound_config(), :response_timeout_ms, 60_000)
   end
 
   # Get per-tenant pool configuration with fallback to global defaults
@@ -1442,8 +1444,32 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
     # Use a lock to prevent race conditions
     lock_key = {:lock, pool_key}
     lock_ref = make_ref()
+    now = System.monotonic_time(:millisecond)
 
-    if :ets.insert_new(@pool_registry, {lock_key, lock_ref}) do
+    # Check for and clean up stale locks before attempting insert
+    # Stale locks can occur if a process crashes before releasing the lock
+    case :ets.lookup(@pool_registry, lock_key) do
+      [{^lock_key, {_old_ref, lock_time}}] when is_integer(lock_time) ->
+        age = now - lock_time
+
+        if age > @lock_ttl_ms do
+          Logger.warning(
+            "[HTTP/1.1] Cleaning up stale lock for #{host}:#{port} (age: #{age}ms)"
+          )
+
+          :ets.delete(@pool_registry, lock_key)
+        end
+
+      [{^lock_key, _other}] ->
+        # Unknown lock format - delete it to recover
+        Logger.warning("[HTTP/1.1] Cleaning up malformed lock for #{host}:#{port}")
+        :ets.delete(@pool_registry, lock_key)
+
+      [] ->
+        :ok
+    end
+
+    if :ets.insert_new(@pool_registry, {lock_key, {lock_ref, now}}) do
       try do
         # Double-check after acquiring lock
         case :ets.lookup(@pool_registry, pool_key) do
@@ -1510,8 +1536,32 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
     # Use a lock to prevent race conditions
     lock_key = {:lock, pool_key}
     lock_ref = make_ref()
+    now = System.monotonic_time(:millisecond)
 
-    if :ets.insert_new(@pool_registry, {lock_key, lock_ref}) do
+    # Check for and clean up stale locks before attempting insert
+    # Stale locks can occur if a process crashes before releasing the lock
+    case :ets.lookup(@pool_registry, lock_key) do
+      [{^lock_key, {_old_ref, lock_time}}] when is_integer(lock_time) ->
+        age = now - lock_time
+
+        if age > @lock_ttl_ms do
+          Logger.warning(
+            "[HTTP/2] Cleaning up stale lock for #{host}:#{port} pool #{pool_index} (age: #{age}ms)"
+          )
+
+          :ets.delete(@pool_registry, lock_key)
+        end
+
+      [{^lock_key, _other}] ->
+        # Unknown lock format - delete it to recover
+        Logger.warning("[HTTP/2] Cleaning up malformed lock for #{host}:#{port} pool #{pool_index}")
+        :ets.delete(@pool_registry, lock_key)
+
+      [] ->
+        :ok
+    end
+
+    if :ets.insert_new(@pool_registry, {lock_key, {lock_ref, now}}) do
       try do
         # Double-check after acquiring lock
         case :ets.lookup(@pool_registry, pool_key) do

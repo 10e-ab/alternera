@@ -134,8 +134,8 @@ config :reactive_proxy,
     # Longer than HTTP/1.1 (10s) since HTTP/2 connections are more expensive to establish
     outbound_http2_idle_timeout_ms: 120_000,
 
-    # Shared outbound
-    outbound_response_timeout_ms: 30_000
+    # Shared outbound (60s aligns with NGINX/Apache defaults)
+    outbound_response_timeout_ms: 60_000
   ],
   # TLS configuration
   tls: [

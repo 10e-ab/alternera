@@ -63,7 +63,7 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
   """
   def request(pool, scheme, host, port, path, method, headers, body, opts) do
     pool_timeout = Keyword.get(opts, :pool_timeout, 5_000)
-    receive_timeout = Keyword.get(opts, :timeout, 30_000)
+    receive_timeout = Keyword.get(opts, :timeout, 60_000)
     conn_max_idle_time = Keyword.get(opts, :conn_max_idle_time, 10_000)
     tenant_id = Keyword.get(opts, :tenant_id, "default")
     response_callback = Keyword.get(opts, :response_callback)
