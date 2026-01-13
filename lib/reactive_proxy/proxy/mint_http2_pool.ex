@@ -26,7 +26,6 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
     :buffer,
     :protocol,
     :last_used_at,
-    :timeout,
     :max_concurrent_streams_fallback,
     # Cached max_streams from server settings (for ETS capacity tracking)
     :max_streams,
@@ -36,8 +35,6 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
 
   # ETS table for capacity caching (shared with MintPoolHttpClient)
   @capacity_ets :mint_tenant_pool_registry
-
-  @default_timeout 30_000
 
   # Default idle timeout for connections with no active requests (2 minutes)
   # Read from config, with fallback to this value
@@ -79,7 +76,6 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
 
   ## Options
 
-  - `:timeout` - Request timeout in milliseconds (default: 30000)
   - `:tenant_id` - Tenant ID for certificate verification
   - `:response_callback` - Callback function for streaming responses. When provided,
     the function will be called with `{:status, status}`, `{:headers, headers}`, and
@@ -168,7 +164,6 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
       buffer: [],
       protocol: nil,
       last_used_at: nil,
-      timeout: @default_timeout,
       max_concurrent_streams_fallback: Keyword.get(opts, :max_concurrent_streams_fallback, 100),
       idle_timeout_ms: Keyword.get(opts, :idle_timeout_ms, default_idle_timeout_ms())
     }
