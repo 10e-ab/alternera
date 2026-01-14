@@ -15,16 +15,23 @@ defmodule ReactiveProxy.Testing.TestExecutor do
     RequestQueryAssertion
   }
 
-  alias ReactiveProxy.Testing.{Test, TestExecution, TestMatcher, VariableSubstitutor}
+  alias ReactiveProxy.Testing.{Test, TestExecutionRecorder, TestMatcher, VariableSubstitutor}
 
   # Broadcast test execution result to LiveView
+  # Handles both Ash structs and plain maps
   defp broadcast_execution_result(execution, tenant_id) do
+    test_id = get_field(execution, :test_id)
+    execution_result = get_field(execution, :execution_result)
+
     Phoenix.PubSub.broadcast(
       ReactiveProxy.PubSub,
       "tenant:#{tenant_id}:tests",
-      {:test_execution, execution.test_id, execution.execution_result}
+      {:test_execution, test_id, execution_result}
     )
   end
+
+  defp get_field(struct, key) when is_struct(struct), do: Map.get(struct, key)
+  defp get_field(map, key) when is_map(map), do: Map.get(map, key)
 
   @doc """
   Main entry point for test execution.
@@ -418,21 +425,18 @@ defmodule ReactiveProxy.Testing.TestExecutor do
         response_snapshot: response_snapshot
       }
 
-      try do
-        execution =
-          TestExecution.create!(execution_data,
-            actor: ReactiveProxy.SystemActor.new(),
-            tenant: tenant_id
+      case TestExecutionRecorder.create(execution_data) do
+        {:ok, execution_id} ->
+          execution_map = TestExecutionRecorder.build_execution_map(execution_data, execution_id)
+
+          Logger.debug(
+            "[TestExecutor] Created assertion execution: #{execution_id} with result: #{execution_data.execution_result}, exchange_id: #{exchange_id || "nil"}"
           )
 
-        Logger.debug(
-          "[TestExecutor] Created assertion execution: #{execution.id} with result: #{execution.execution_result}, exchange_id: #{exchange_id || "nil"}"
-        )
+          broadcast_execution_result(execution_map, tenant_id)
+          execution_id
 
-        broadcast_execution_result(execution, tenant_id)
-        execution.id
-      rescue
-        error ->
+        {:error, error} ->
           Logger.error("[TestExecutor] Failed to create assertion execution: #{inspect(error)}")
           nil
       end
@@ -665,17 +669,13 @@ defmodule ReactiveProxy.Testing.TestExecutor do
             execution_data
         end
 
-      try do
-        execution =
-          TestExecution.create!(execution_data,
-            actor: ReactiveProxy.SystemActor.new(),
-            tenant: tenant_id
-          )
+      case TestExecutionRecorder.create(execution_data) do
+        {:ok, execution_id} ->
+          execution_map = TestExecutionRecorder.build_execution_map(execution_data, execution_id)
+          Logger.debug("[TestExecutor] Recorded test execution: #{execution_id}")
+          broadcast_execution_result(execution_map, tenant_id)
 
-        Logger.debug("[TestExecutor] Recorded test execution: #{execution.id}")
-        broadcast_execution_result(execution, tenant_id)
-      rescue
-        error ->
+        {:error, error} ->
           Logger.error("[TestExecutor] Failed to record execution: #{inspect(error)}")
       end
     end
@@ -709,14 +709,14 @@ defmodule ReactiveProxy.Testing.TestExecutor do
          status,
          response_snapshot
        ) do
-    # Convert status atom to string
+    # Convert status atom to execution_result atom
     execution_result =
       case status do
-        :success -> "success"
-        :failed -> "failure"
-        :failure -> "failure"
-        :error -> "error"
-        _ -> "error"
+        :success -> :success
+        :failed -> :failure
+        :failure -> :failure
+        :error -> :error
+        _ -> :error
       end
 
     # Extract scenario_execution_id from headers if present (when triggered by scenario)
@@ -739,22 +739,21 @@ defmodule ReactiveProxy.Testing.TestExecutor do
       response_snapshot: response_snapshot
     }
 
-    execution =
-      TestExecution.create!(execution_data,
-        actor: ReactiveProxy.SystemActor.new(),
-        tenant: tenant_id
-      )
+    case TestExecutionRecorder.create(execution_data) do
+      {:ok, execution_id} ->
+        execution_map = TestExecutionRecorder.build_execution_map(execution_data, execution_id)
 
-    Logger.debug(
-      "[TestExecutor] Created mock test execution: #{execution.id} with #{length(assertion_results)} assertion results"
-    )
+        Logger.debug(
+          "[TestExecutor] Created mock test execution: #{execution_id} with #{length(assertion_results)} assertion results"
+        )
 
-    broadcast_execution_result(execution, tenant_id)
-    execution.id
-  rescue
-    error ->
-      Logger.error("[TestExecutor] Failed to create mock test execution: #{inspect(error)}")
-      nil
+        broadcast_execution_result(execution_map, tenant_id)
+        execution_id
+
+      {:error, error} ->
+        Logger.error("[TestExecutor] Failed to create mock test execution: #{inspect(error)}")
+        nil
+    end
   end
 
   # Format assertion results for storage

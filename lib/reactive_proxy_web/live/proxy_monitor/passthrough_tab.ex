@@ -366,8 +366,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTab do
          )}
 
       {:error, :not_in_list} ->
-        {:noreply,
-         notify_with_event(socket, :info, "Host #{host} is not in the ignored list")}
+        {:noreply, notify_with_event(socket, :info, "Host #{host} is not in the ignored list")}
 
       {:error, _reason} ->
         {:noreply,
@@ -404,8 +403,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTab do
          )}
 
       {:error, :not_in_list} ->
-        {:noreply,
-         notify_with_event(socket, :info, "Domain is not in the ignored list")}
+        {:noreply, notify_with_event(socket, :info, "Domain is not in the ignored list")}
 
       {:error, _reason} ->
         {:noreply,

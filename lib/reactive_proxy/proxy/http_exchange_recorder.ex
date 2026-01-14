@@ -1045,7 +1045,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
 
   # Create test execution for spy tests after exchange is created
   defp create_test_execution_for_assertion(spy_test_info, exchange_id, tenant_id, headers) do
-    alias ReactiveProxy.Testing.TestExecution
+    alias ReactiveProxy.Testing.TestExecutionRecorder
 
     # Only create if we have assertion results (evaluation was done)
     has_results = Map.has_key?(spy_test_info, :assertion_status)
@@ -1084,27 +1084,22 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
           response_snapshot: spy_test_info[:response_snapshot] || %{}
         }
 
-        try do
-          execution =
-            TestExecution.create!(execution_data,
-              actor: ReactiveProxy.SystemActor.new(),
-              tenant: tenant_id
+        case TestExecutionRecorder.create(execution_data) do
+          {:ok, execution_id} ->
+            Logger.debug(
+              "[HttpExchangeRecorder] Created test execution #{execution_id} for exchange #{exchange_id}"
             )
 
-          Logger.debug(
-            "[HttpExchangeRecorder] Created test execution #{execution.id} for exchange #{exchange_id}"
-          )
+            # Broadcast execution result to LiveView
+            Phoenix.PubSub.broadcast(
+              ReactiveProxy.PubSub,
+              "tenant:#{tenant_id}:tests",
+              {:test_execution, test_id, execution_data.execution_result}
+            )
 
-          # Broadcast execution result to LiveView
-          Phoenix.PubSub.broadcast(
-            ReactiveProxy.PubSub,
-            "tenant:#{tenant_id}:tests",
-            {:test_execution, execution.test_id, execution.execution_result}
-          )
+            execution_id
 
-          execution.id
-        rescue
-          error ->
+          {:error, error} ->
             Logger.error(
               "[HttpExchangeRecorder] Failed to create test execution: #{inspect(error)}"
             )

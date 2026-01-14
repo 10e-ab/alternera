@@ -8,6 +8,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   alias ReactiveProxy.Proxy.AcceptWorkerSupervisor
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.Proxy.CertificateError
+  alias ReactiveProxy.Proxy.CertificateErrorRecorder
   alias ReactiveProxy.Proxy.ConnectionProtocolDetector
   alias ReactiveProxy.Proxy.ConnectionTracker
   alias ReactiveProxy.Proxy.Http2Handler
@@ -6345,13 +6346,14 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       occurred_at: DateTime.utc_now()
     }
 
-    case CertificateError.create(attrs, actor: ReactiveProxy.SystemActor.new(), tenant: tenant_id) do
-      {:ok, error_record} ->
+    case CertificateErrorRecorder.create(attrs) do
+      {:ok, error_id} ->
         Logger.info(
           "[SSL Error] Recorded upstream certificate error for #{host}:#{port} - #{error_type}"
         )
 
-        broadcast_certificate_error(tenant_id, error_record)
+        error_map = CertificateErrorRecorder.build_error_map(attrs, error_id)
+        broadcast_certificate_error(tenant_id, error_map)
         :ok
 
       {:error, error} ->
@@ -7131,19 +7133,20 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       occurred_at: DateTime.utc_now()
     }
 
-    case CertificateError.create(attrs, actor: ReactiveProxy.SystemActor.new(), tenant: tenant_id) do
-      {:ok, error_record} ->
+    case CertificateErrorRecorder.create(attrs) do
+      {:ok, error_id} ->
         Logger.info(
           "[SSL Error] Recorded client handshake error for #{host}:#{port} - #{error_type}"
         )
 
         # Broadcast to LiveView subscribers via StreamBuffer
+        error_map = CertificateErrorRecorder.build_error_map(attrs, error_id)
         tenant_id_str = ReactiveProxy.StreamTypes.normalize_tenant_id(tenant_id)
         stream_type = ReactiveProxy.StreamTypes.certificate_errors(tenant_id_str)
 
         ReactiveProxy.StreamBuffer.add_message(
           stream_type,
-          {:certificate_error_created, error_record},
+          {:certificate_error_created, error_map},
           %{tenant_id: tenant_id_str}
         )
 
