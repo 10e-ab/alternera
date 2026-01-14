@@ -257,6 +257,34 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           </button>
         </div>
 
+        <div :if={@show_ignore_buttons && @recording_mode == :record_selected} class="py-1">
+          <button
+            type="button"
+            phx-click={
+              push_event_with_target("stop_recording_host", %{url: @exchange.url}, @target)
+              |> JS.hide(to: "#actions_menu_#{@id_prefix}_#{@exchange.id}")
+            }
+            class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
+            data-confirm="Are you sure you want to stop recording this host? Future requests will be passed through without recording."
+          >
+            <.icon name="hero-stop" class="w-4 h-4 mr-2 text-red-600 dark:text-red-400" />
+            <span>Stop Recording Host</span>
+          </button>
+
+          <button
+            type="button"
+            phx-click={
+              push_event_with_target("stop_recording_domain", %{url: @exchange.url}, @target)
+              |> JS.hide(to: "#actions_menu_#{@id_prefix}_#{@exchange.id}")
+            }
+            class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
+            data-confirm="Are you sure you want to stop recording this domain? All subdomains will be passed through without recording."
+          >
+            <.icon name="hero-stop-circle" class="w-4 h-4 mr-2 text-red-600 dark:text-red-400" />
+            <span>Stop Recording Domain</span>
+          </button>
+        </div>
+
         <div :if={@show_ssl_skip_buttons} class="py-1">
           <button
             type="button"

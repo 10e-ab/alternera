@@ -504,6 +504,142 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
     end
   end
 
+  def handle_event("stop_recording_host", %{"url" => url}, socket) do
+    current_user = socket.assigns[:current_user]
+
+    if current_user && current_user.current_tenant_id do
+      case Settings.remove_host_from_recorded_list(
+             current_user.current_tenant_id,
+             url,
+             current_user
+           ) do
+        {:ok, _tenant, removed_entry} ->
+          socket =
+            socket
+            |> notify_success("Stopped recording #{removed_entry}")
+            |> push_event("notification", %{
+              type: "success",
+              message:
+                "Successfully stopped recording #{removed_entry}. Future requests will be passed through without recording."
+            })
+
+          {:noreply, socket}
+
+        {:error, :not_recorded} ->
+          socket =
+            socket
+            |> notify_info("Host is not in the recorded list")
+            |> push_event("notification", %{
+              type: "info",
+              message: "Host is not in the recorded list"
+            })
+
+          {:noreply, socket}
+
+        {:error, :invalid_host} ->
+          socket =
+            socket
+            |> notify_error("Could not extract host from URL")
+            |> push_event("notification", %{
+              type: "error",
+              message: "Could not extract host from URL"
+            })
+
+          {:noreply, socket}
+
+        {:error, _reason} ->
+          socket =
+            socket
+            |> notify_error("Failed to update recorded list")
+            |> push_event("notification", %{
+              type: "error",
+              message: "Failed to update recorded list. Please try again."
+            })
+
+          {:noreply, socket}
+      end
+    else
+      socket =
+        socket
+        |> notify_error("No tenant assigned")
+        |> push_event("notification", %{
+          type: "error",
+          message:
+            "You must be assigned to a tenant to use this feature. Please contact your administrator."
+        })
+
+      {:noreply, socket}
+    end
+  end
+
+  def handle_event("stop_recording_domain", %{"url" => url}, socket) do
+    current_user = socket.assigns[:current_user]
+
+    if current_user && current_user.current_tenant_id do
+      case Settings.remove_domain_from_recorded_list(
+             current_user.current_tenant_id,
+             url,
+             current_user
+           ) do
+        {:ok, _tenant, removed_entry} ->
+          socket =
+            socket
+            |> notify_success("Stopped recording domain #{removed_entry}")
+            |> push_event("notification", %{
+              type: "success",
+              message:
+                "Successfully stopped recording #{removed_entry}. All subdomains will be passed through without recording."
+            })
+
+          {:noreply, socket}
+
+        {:error, :not_recorded} ->
+          socket =
+            socket
+            |> notify_info("Domain is not in the recorded list")
+            |> push_event("notification", %{
+              type: "info",
+              message: "Domain is not in the recorded list"
+            })
+
+          {:noreply, socket}
+
+        {:error, :invalid_domain} ->
+          socket =
+            socket
+            |> notify_error("Could not extract domain from URL")
+            |> push_event("notification", %{
+              type: "error",
+              message: "Could not extract domain from URL"
+            })
+
+          {:noreply, socket}
+
+        {:error, _reason} ->
+          socket =
+            socket
+            |> notify_error("Failed to update recorded list")
+            |> push_event("notification", %{
+              type: "error",
+              message: "Failed to update recorded list. Please try again."
+            })
+
+          {:noreply, socket}
+      end
+    else
+      socket =
+        socket
+        |> notify_error("No tenant assigned")
+        |> push_event("notification", %{
+          type: "error",
+          message:
+            "You must be assigned to a tenant to use this feature. Please contact your administrator."
+        })
+
+      {:noreply, socket}
+    end
+  end
+
   def handle_event("skip_ssl_verification_host", %{"url" => url}, socket) do
     current_user = socket.assigns[:current_user]
 

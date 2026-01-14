@@ -10,6 +10,7 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
   attr :host, :string, required: true
   attr :recording_mode, :atom, default: :record_all
   attr :id_prefix, :string, default: "passthrough"
+  attr :target, :any, default: nil
 
   defp passthrough_actions_dropdown(assigns) do
     ~H"""
@@ -31,14 +32,15 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
 
       <div
         id={"passthrough_menu_#{@id_prefix}"}
-        class="hidden absolute right-0 mt-2 w-56 rounded-md shadow-lg bg-white dark:bg-gray-800 ring-1 ring-black ring-opacity-5 divide-y divide-gray-100 dark:divide-gray-700"
+        class="hidden fixed right-4 w-56 rounded-md shadow-lg bg-white dark:bg-gray-800 ring-1 ring-black ring-opacity-5 divide-y divide-gray-100 dark:divide-gray-700"
         style="z-index: 9999;"
       >
+        <%!-- Actions for record_selected mode: add to recorded_hosts --%>
         <div :if={@recording_mode == :record_selected} class="py-1">
           <button
             type="button"
             phx-click={
-              JS.push("record_passthrough_host", value: %{host: @host})
+              JS.push("record_passthrough_host", value: %{host: @host}, target: @target)
               |> JS.hide(to: "#passthrough_menu_#{@id_prefix}")
             }
             class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
@@ -51,7 +53,7 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
           <button
             type="button"
             phx-click={
-              JS.push("record_passthrough_domain", value: %{host: @host})
+              JS.push("record_passthrough_domain", value: %{host: @host}, target: @target)
               |> JS.hide(to: "#passthrough_menu_#{@id_prefix}")
             }
             class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
@@ -59,6 +61,34 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
           >
             <.icon name="hero-globe-alt" class="w-4 h-4 mr-2 text-indigo-600 dark:text-indigo-400" />
             <span>Record Domain</span>
+          </button>
+        </div>
+        <%!-- Actions for record_all mode: remove from ignored_hosts --%>
+        <div :if={@recording_mode == :record_all} class="py-1">
+          <button
+            type="button"
+            phx-click={
+              JS.push("stop_ignoring_host", value: %{host: @host}, target: @target)
+              |> JS.hide(to: "#passthrough_menu_#{@id_prefix}")
+            }
+            class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
+            title="Remove exact host from ignored list to start recording"
+          >
+            <.icon name="hero-eye" class="w-4 h-4 mr-2 text-green-600 dark:text-green-400" />
+            <span>Stop Ignoring Host</span>
+          </button>
+
+          <button
+            type="button"
+            phx-click={
+              JS.push("stop_ignoring_domain", value: %{host: @host}, target: @target)
+              |> JS.hide(to: "#passthrough_menu_#{@id_prefix}")
+            }
+            class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
+            title="Remove domain from ignored list (stops ignoring all subdomains)"
+          >
+            <.icon name="hero-globe-alt" class="w-4 h-4 mr-2 text-green-600 dark:text-green-400" />
+            <span>Stop Ignoring Domain</span>
           </button>
         </div>
       </div>
@@ -326,9 +356,9 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
       </form>
     </div>
 
-    <div class="bg-white dark:bg-gray-800 shadow-sm rounded-lg overflow-hidden">
+    <div class="bg-white dark:bg-gray-800 shadow-sm rounded-lg">
       <%!-- Table --%>
-      <div class="overflow-x-auto">
+      <div class="overflow-x-auto overflow-y-visible rounded-lg">
         <table class="w-full table-fixed divide-y divide-gray-200 dark:divide-gray-700">
           <thead class="bg-gray-100 dark:bg-gray-700/90 border-b-2 border-gray-300 dark:border-gray-500">
             <tr>
@@ -377,11 +407,8 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
                   <div class="hidden lg:block w-32 flex-shrink-0 px-6 py-3 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
                     Fallbacks
                   </div>
-                  <%!-- Actions: show on xl+ when in record_selected mode --%>
-                  <div
-                    :if={@recording_mode == :record_selected}
-                    class="hidden xl:block w-32 flex-shrink-0 px-6 py-3 text-right text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider"
-                  >
+                  <%!-- Actions: show on xl+ --%>
+                  <div class="hidden xl:block w-32 flex-shrink-0 px-6 py-3 text-right text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
                     Actions
                   </div>
                 </div>
@@ -475,15 +502,13 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
                       -
                     </div>
                   </div>
-                  <%!-- Actions: show on xl+ when in record_selected mode --%>
-                  <div
-                    :if={@recording_mode == :record_selected}
-                    class="hidden xl:block w-32 flex-shrink-0 px-6 py-4 whitespace-nowrap text-right"
-                  >
+                  <%!-- Actions: show on xl+ --%>
+                  <div class="hidden xl:block w-32 flex-shrink-0 px-6 py-4 whitespace-nowrap text-right">
                     <.passthrough_actions_dropdown
                       host={host.host}
                       recording_mode={@recording_mode}
                       id_prefix={"passthrough_#{host.host |> String.replace(".", "_")}"}
+                      target={@target}
                     />
                   </div>
                 </div>
@@ -496,7 +521,7 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
       <%!-- Pagination Controls --%>
       <div
         :if={@hosts_data && @hosts_data.total_count > 0}
-        class="px-6 py-4 border-t border-gray-200 dark:border-gray-700 flex items-center justify-between"
+        class="px-6 py-4 border-t border-gray-200 dark:border-gray-700 flex items-center justify-between relative z-10"
       >
         <div class="hidden sm:flex sm:flex-1 sm:items-center sm:justify-between">
           <div>

@@ -472,4 +472,88 @@ defmodule ReactiveProxy.Settings do
         {:error, :tenant_not_found}
     end
   end
+
+  @doc """
+  Remove a specific host from a tenant's recorded hosts list.
+
+  ## Returns
+
+    - `{:ok, tenant}` - Host was removed successfully
+    - `{:error, :not_recorded}` - Host is not in the recorded list
+    - `{:error, :tenant_not_found}` - Tenant could not be loaded
+    - `{:error, reason}` - Update failed
+  """
+  def remove_host_from_recorded_list(tenant_id, url_or_host, actor) do
+    host = extract_host_from_input(url_or_host)
+
+    if host do
+      remove_from_recorded_list(tenant_id, host, actor)
+    else
+      {:error, :invalid_host}
+    end
+  end
+
+  @doc """
+  Remove a domain (top-level) from a tenant's recorded hosts list.
+
+  Extracts the top-level domain from a URL or host. For example,
+  "api.example.com" becomes "example.com".
+
+  ## Returns
+
+    - `{:ok, tenant}` - Domain was removed successfully
+    - `{:error, :not_recorded}` - Domain is not in the recorded list
+    - `{:error, :invalid_domain}` - Could not extract domain from input
+    - `{:error, :tenant_not_found}` - Tenant could not be loaded
+    - `{:error, reason}` - Update failed
+  """
+  def remove_domain_from_recorded_list(tenant_id, url_or_host, actor) do
+    host = extract_host_from_input(url_or_host)
+    domain = if host, do: extract_top_domain(host), else: nil
+
+    if domain do
+      remove_from_recorded_list(tenant_id, domain, actor)
+    else
+      {:error, :invalid_domain}
+    end
+  end
+
+  defp remove_from_recorded_list(tenant_id, host_or_domain, actor) do
+    case Tenant.get_by_id(%{id: tenant_id}, actor: actor) do
+      {:ok, tenant} ->
+        current_hosts = tenant.recorded_hosts || []
+
+        # Find exact match or matching entry (for domains matching subdomains)
+        matching_entry =
+          Enum.find(current_hosts, fn recorded ->
+            recorded == host_or_domain ||
+              String.ends_with?(host_or_domain, recorded) ||
+              String.ends_with?(host_or_domain, "." <> recorded)
+          end)
+
+        if matching_entry do
+          updated_hosts = Enum.reject(current_hosts, &(&1 == matching_entry))
+
+          case Tenant.update(
+                 tenant,
+                 %{recorded_hosts: updated_hosts},
+                 actor: actor
+               ) do
+            {:ok, updated_tenant} ->
+              update_tenant_settings(tenant_id, updated_tenant)
+              {:ok, updated_tenant, matching_entry}
+
+            {:error, error} ->
+              Logger.error("Failed to update recorded list: #{inspect(error)}")
+              {:error, error}
+          end
+        else
+          {:error, :not_recorded}
+        end
+
+      {:error, error} ->
+        Logger.error("Failed to load tenant #{tenant_id}: #{inspect(error)}")
+        {:error, :tenant_not_found}
+    end
+  end
 end

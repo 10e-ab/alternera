@@ -342,6 +342,82 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTab do
     end
   end
 
+  def handle_event("stop_ignoring_host", %{"host" => host}, socket) do
+    current_user = socket.assigns[:current_user]
+
+    with {:ok, host} <- validate_host(host),
+         {:ok, tenant_id} <- get_current_tenant_id(current_user),
+         {:ok, tenant} <- Tenant.get_by_id(%{id: tenant_id}, actor: current_user),
+         {:ok, matching_entry} <- find_matching_ignored_entry(host, tenant),
+         {:ok, updated_tenant} <- remove_from_ignored_hosts(tenant, matching_entry, current_user) do
+      Settings.update_tenant_settings(tenant.id, updated_tenant)
+      {:noreply, notify_stopped_ignoring(socket, matching_entry)}
+    else
+      {:error, :invalid_host} ->
+        {:noreply, notify_with_event(socket, :error, "Invalid host")}
+
+      {:error, :no_tenant} ->
+        {:noreply,
+         notify_with_event(
+           socket,
+           :error,
+           "No tenant found",
+           "No tenant found. Please contact support."
+         )}
+
+      {:error, :not_in_list} ->
+        {:noreply,
+         notify_with_event(socket, :info, "Host #{host} is not in the ignored list")}
+
+      {:error, _reason} ->
+        {:noreply,
+         notify_with_event(
+           socket,
+           :error,
+           "Failed to update ignored hosts",
+           "Failed to update ignored hosts. Please try again."
+         )}
+    end
+  end
+
+  def handle_event("stop_ignoring_domain", %{"host" => host}, socket) do
+    current_user = socket.assigns[:current_user]
+
+    with {:ok, domain} <- extract_domain_from_host(host),
+         {:ok, tenant_id} <- get_current_tenant_id(current_user),
+         {:ok, tenant} <- Tenant.get_by_id(%{id: tenant_id}, actor: current_user),
+         {:ok, matching_entry} <- find_matching_ignored_domain_entry(domain, tenant),
+         {:ok, updated_tenant} <- remove_from_ignored_hosts(tenant, matching_entry, current_user) do
+      Settings.update_tenant_settings(tenant.id, updated_tenant)
+      {:noreply, notify_stopped_ignoring(socket, matching_entry)}
+    else
+      {:error, :no_domain} ->
+        {:noreply, notify_with_event(socket, :error, "Could not extract domain from host")}
+
+      {:error, :no_tenant} ->
+        {:noreply,
+         notify_with_event(
+           socket,
+           :error,
+           "No tenant found",
+           "No tenant found. Please contact support."
+         )}
+
+      {:error, :not_in_list} ->
+        {:noreply,
+         notify_with_event(socket, :info, "Domain is not in the ignored list")}
+
+      {:error, _reason} ->
+        {:noreply,
+         notify_with_event(
+           socket,
+           :error,
+           "Failed to update ignored hosts",
+           "Failed to update ignored hosts. Please try again."
+         )}
+    end
+  end
+
   # Private functions
 
   defp default_stats do
@@ -744,5 +820,68 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTab do
     socket
     |> notify_info(flash_msg)
     |> push_event("notification", %{type: "info", message: event_msg})
+  end
+
+  # Stop ignoring helper functions
+
+  defp find_matching_ignored_entry(host, tenant) do
+    ignored_hosts = tenant.ignored_hosts || []
+
+    # First try exact match
+    if host in ignored_hosts do
+      {:ok, host}
+    else
+      # Try to find a domain pattern that matches
+      matching =
+        Enum.find(ignored_hosts, fn ignored ->
+          # Check if the host ends with the ignored pattern (domain matching)
+          String.ends_with?(host, ignored) or
+            String.ends_with?(host, "." <> ignored)
+        end)
+
+      if matching do
+        {:ok, matching}
+      else
+        {:error, :not_in_list}
+      end
+    end
+  end
+
+  defp find_matching_ignored_domain_entry(domain, tenant) do
+    ignored_hosts = tenant.ignored_hosts || []
+
+    # First try exact match
+    if domain in ignored_hosts do
+      {:ok, domain}
+    else
+      # Try to find a pattern that matches the domain
+      matching =
+        Enum.find(ignored_hosts, fn ignored ->
+          String.ends_with?(domain, ignored) or
+            String.ends_with?(domain, "." <> ignored) or
+            ignored == domain
+        end)
+
+      if matching do
+        {:ok, matching}
+      else
+        {:error, :not_in_list}
+      end
+    end
+  end
+
+  defp remove_from_ignored_hosts(tenant, entry, current_user) do
+    current_hosts = tenant.ignored_hosts || []
+    updated_hosts = Enum.reject(current_hosts, &(&1 == entry))
+    Tenant.update(tenant, %{ignored_hosts: updated_hosts}, actor: current_user)
+  end
+
+  defp notify_stopped_ignoring(socket, entry) do
+    socket
+    |> notify_success("Removed #{entry} from ignored list")
+    |> push_event("notification", %{
+      type: "success",
+      message: "Successfully removed #{entry} from ignored list. This host will now be recorded."
+    })
   end
 end
