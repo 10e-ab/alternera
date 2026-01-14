@@ -133,12 +133,8 @@ defmodule ReactiveProxy.Telemetry.StreamBufferMetrics do
     update_counter({:messages_dropped, stream_type, reason}, measurements.count)
     update_counter(:total_messages_dropped, measurements.count)
 
-    # Log warnings for buffer_full drops (indicates potential performance issues)
-    if reason == :buffer_full do
-      Logger.warning(
-        "[StreamBuffer] Buffer full for #{stream_type}, dropped #{measurements.count} message(s)"
-      )
-    end
+    # Note: Logging is handled in StreamBuffer.maybe_log_buffer_full (every 100 drops)
+    # to avoid spamming logs during high load
   end
 
   def handle_batch_sent(_event_name, measurements, metadata, _config) do
