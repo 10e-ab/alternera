@@ -478,16 +478,22 @@ defmodule ReactiveProxy.DataMasker do
     end
   end
 
+  # "probe" is an alias for "request" body type (used in UI components)
   defp body_type_field("request", :storage_type), do: :request_storage_type
+  defp body_type_field("probe", :storage_type), do: :request_storage_type
   defp body_type_field(_, :storage_type), do: :response_storage_type
   defp body_type_field("request", :text_body), do: :request_text_body
+  defp body_type_field("probe", :text_body), do: :request_text_body
   defp body_type_field(_, :text_body), do: :response_text_body
   defp body_type_field("request", :binary_body), do: :request_binary_body
+  defp body_type_field("probe", :binary_body), do: :request_binary_body
   defp body_type_field(_, :binary_body), do: :response_binary_body
   defp body_type_field("request", :content_type), do: :request_content_type
+  defp body_type_field("probe", :content_type), do: :request_content_type
   defp body_type_field("response", :content_type), do: :response_content_type
   defp body_type_field(_, :content_type), do: :content_type
   defp body_type_field("request", :file_path), do: :request_body_file_path
+  defp body_type_field("probe", :file_path), do: :request_body_file_path
   defp body_type_field("response", :file_path), do: :response_body_file_path
   defp body_type_field(_, :file_path), do: :body_file_path
 
