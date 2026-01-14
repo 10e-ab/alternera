@@ -113,14 +113,17 @@ config :reactive_proxy, dev_routes: true, token_signing_secret: "vcq3Jj0JV0F6TbP
 
 # Configure logger
 # File handlers with rotation are configured in application.ex using Erlang's :logger_std_h
+# Primary level must be :debug so debug messages reach the debug_file handler
+# Each handler filters to its own level (debug, info, error)
 config :logger,
-  level: :info
+  level: :debug
 
 # Disable debug.log file handler for performance testing
 config :reactive_proxy, :log_rotation, debug: [enabled: true]
 
-# Console configuration
+# Console configuration - filter to info level to avoid debug noise
 config :logger, :console,
+  level: :info,
   format: "$metadata[$level] $message\n",
   metadata: [:request_id, :con_id, :ten_id]
 
