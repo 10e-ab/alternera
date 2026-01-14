@@ -44,9 +44,16 @@ defmodule ReactiveProxyWeb.LiveUserAuth do
   end
 
   defp load_user_with_tenant(user) do
-    case Ash.load(user, [:current_tenant], actor: ReactiveProxy.SystemActor.new()) do
-      {:ok, loaded_user} -> loaded_user
-      _ -> user
+    # Only load if current_tenant relationship is not already loaded
+    case user.current_tenant do
+      %Ash.NotLoaded{} ->
+        case Ash.load(user, [:current_tenant], actor: ReactiveProxy.SystemActor.new()) do
+          {:ok, loaded_user} -> loaded_user
+          _ -> user
+        end
+
+      _ ->
+        user
     end
   end
 
