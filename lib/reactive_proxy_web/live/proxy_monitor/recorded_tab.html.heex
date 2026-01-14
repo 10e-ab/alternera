@@ -74,10 +74,10 @@
     </:stat>
     <:stat>
       <.reactive_stat_card
-        label="Dropped"
+        label="Skipped"
         value={@dropped_messages}
-        unit="from buffer"
-        color={if @dropped_messages > 0, do: "red", else: "default"}
+        unit="from display"
+        color={if @dropped_messages > 0, do: "amber", else: "default"}
       />
     </:stat>
     <:stat>
@@ -150,7 +150,7 @@
         icon="hero-information-circle"
         border
       >
-        {@dropped_messages} messages were dropped (high load)
+        {@dropped_messages} messages not shown in UI (high load) - data is still recorded
       </.reactive_alert_box>
     </:alerts>
   </.statistics_panel>
