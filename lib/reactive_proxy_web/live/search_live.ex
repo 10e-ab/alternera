@@ -1412,6 +1412,19 @@ defmodule ReactiveProxyWeb.SearchLive do
   def handle_info({:load_timeline_batch, request, continuation, is_first}, socket) do
     graph_type = Map.get(request, :graph_type, "requests")
 
+    # Ignore stale async loads if user has switched to a different graph type
+    if graph_type != socket.assigns.timeline_graph do
+      Logger.debug(
+        "[Timeline] Ignoring stale batch for #{graph_type}, current graph is #{socket.assigns.timeline_graph}"
+      )
+
+      {:noreply, socket}
+    else
+      handle_timeline_batch(socket, request, continuation, is_first, graph_type)
+    end
+  end
+
+  defp handle_timeline_batch(socket, request, continuation, is_first, graph_type) do
     # Route to appropriate data loader based on graph type
     result = load_timeline_batch_for_graph(graph_type, request, continuation)
 
