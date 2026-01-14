@@ -20,16 +20,16 @@ defmodule ReactiveProxy.Integration.DataCleanupTest do
   describe "perform/1 with tenant_id" do
     setup do
       # Create a test tenant with retention policies
-      # Note: http_exchanges uses http_exchanges_retention_weeks (partition-based cleanup)
+      # Note: all retention settings now use *_retention_weeks format
       tenant =
         Tenant
         |> Ash.Changeset.for_create(:create, %{
           name: "Test Tenant",
           http_exchanges_retention_weeks: 4,
-          retention_websocket_sessions_days: 30,
-          retention_rule_executions_days: 30,
-          retention_passthrough_stats_days: 30,
-          retention_certificate_errors_days: 30
+          websocket_sessions_retention_weeks: 4,
+          rule_executions_retention_weeks: 4,
+          passthrough_stats_retention_weeks: 4,
+          certificate_errors_retention_weeks: 4
         })
         |> Ash.create!(authorize?: false)
 
@@ -66,24 +66,15 @@ defmodule ReactiveProxy.Integration.DataCleanupTest do
       assert cleanup_stat.duration_seconds >= 0
     end
 
-    test "handles tenant with no retention policies (cleanup disabled)", %{tenant: tenant} do
-      # Update tenant to disable all cleanup
-      # Note: http_exchanges_retention_weeks cannot be nil, only the *_days fields can be nil
-      tenant =
-        tenant
-        |> Ash.Changeset.for_update(:update, %{
-          retention_websocket_sessions_days: nil,
-          retention_rule_executions_days: nil,
-          retention_passthrough_stats_days: nil,
-          retention_certificate_errors_days: nil
-        })
-        |> Ash.update!(authorize?: false)
+    test "handles tenant with no old data to clean up", %{tenant: tenant} do
+      # Note: With partition-based cleanup, retention cannot be disabled (min 1 week).
+      # This test verifies cleanup runs successfully when there's no old data to delete.
 
-      # Run cleanup
+      # Run cleanup on a newly created tenant with no old data
       assert {:ok, stats} =
                DataCleanupWorker.perform(%Oban.Job{args: %{"tenant_id" => tenant.id}})
 
-      # Verify stats show zero deletions
+      # Verify stats show zero deletions since tenant has no old data
       # Note: http_exchanges cleanup is now handled by PartitionCleanupWorker
       assert stats.websocket_sessions_deleted == 0
       assert stats.rule_executions_deleted == 0

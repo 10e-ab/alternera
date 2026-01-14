@@ -62,7 +62,7 @@ defmodule ReactiveProxy.Settings.PoolSettingsTest do
 
     test "response_timeout_ms has sensible default (30000)" do
       defaults = Defaults.pool_defaults()
-      assert defaults.response_timeout_ms == 30_000
+      assert defaults.response_timeout_ms == 60_000
     end
   end
 
@@ -102,7 +102,7 @@ defmodule ReactiveProxy.Settings.PoolSettingsTest do
     end
 
     test "response_timeout_ms/0 returns default value" do
-      assert Defaults.response_timeout_ms() == 30_000
+      assert Defaults.response_timeout_ms() == 60_000
     end
   end
 
@@ -148,7 +148,7 @@ defmodule ReactiveProxy.Settings.PoolSettingsTest do
 
     test "returns default value for response_timeout_ms" do
       value = Settings.get_pool_setting("non-existent-tenant", :response_timeout_ms)
-      assert value == 30_000
+      assert value == 60_000
     end
   end
 

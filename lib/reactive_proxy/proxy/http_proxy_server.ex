@@ -4884,6 +4884,10 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     result =
       receive do
         {:tunnel_closed, _direction, _reason} ->
+          # Kill both tunnel processes first to prevent ETS race condition
+          Process.exit(pid1, :kill)
+          Process.exit(pid2, :kill)
+
           # Get final byte counts before cleanup
           [{:bytes_sent, bytes_sent}] = :ets.lookup(stats_table, :bytes_sent)
           [{:bytes_received, bytes_received}] = :ets.lookup(stats_table, :bytes_received)
@@ -4924,9 +4928,17 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
     case :gen_tcp.recv(from_socket, 0, tunnel_timeout) do
       {:ok, data} ->
-        # Track bytes
+        # Track bytes - wrapped in try/catch to handle race condition where
+        # ETS table is deleted while we're still processing
         byte_size = byte_size(data)
-        :ets.update_counter(stats_table, stats_key, byte_size)
+
+        try do
+          :ets.update_counter(stats_table, stats_key, byte_size)
+        catch
+          :error, :badarg ->
+            # ETS table was deleted, tunnel is being torn down
+            :ok
+        end
 
         case :gen_tcp.send(to_socket, data) do
           :ok ->

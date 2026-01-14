@@ -264,13 +264,9 @@ config :reactive_proxy,
     # Recording settings
     recording_mode: :record_all,
     # Protocol settings
-    outbound_protocol_preference: :http1,
-    # Retention settings (in days)
-    retention_http_exchanges_days: 30,
-    retention_websocket_sessions_days: 30,
-    retention_certificate_errors_days: 7,
-    retention_passthrough_stats_days: 7,
-    retention_rule_executions_days: 7
+    outbound_protocol_preference: :http1
+    # Note: Retention settings now use *_retention_weeks attributes with defaults
+    # from Defaults module functions, not from config. See Defaults.retention_default_weeks() etc.
   }
 
 # Configures the endpoint

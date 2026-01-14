@@ -5,8 +5,7 @@ defmodule ReactiveProxy.Contract.TenantRetentionTest do
   Tests that:
   - Retention attributes exist on Tenant resource
   - Super admin can update retention policies
-  - Tenant admin CANNOT update retention policies
-  - Validation rules are enforced (min: 0, nullable)
+  - Validation rules are enforced (min: 1 week for retention fields)
   """
 
   use ReactiveProxy.DataCase, async: true
@@ -30,20 +29,20 @@ defmodule ReactiveProxy.Contract.TenantRetentionTest do
       assert Map.has_key?(tenant, :http_exchanges_retention_weeks)
     end
 
-    test "Tenant has retention_websocket_sessions_days attribute", %{tenant: tenant} do
-      assert Map.has_key?(tenant, :retention_websocket_sessions_days)
+    test "Tenant has websocket_sessions_retention_weeks attribute", %{tenant: tenant} do
+      assert Map.has_key?(tenant, :websocket_sessions_retention_weeks)
     end
 
-    test "Tenant has retention_rule_executions_days attribute", %{tenant: tenant} do
-      assert Map.has_key?(tenant, :retention_rule_executions_days)
+    test "Tenant has rule_executions_retention_weeks attribute", %{tenant: tenant} do
+      assert Map.has_key?(tenant, :rule_executions_retention_weeks)
     end
 
-    test "Tenant has retention_passthrough_stats_days attribute", %{tenant: tenant} do
-      assert Map.has_key?(tenant, :retention_passthrough_stats_days)
+    test "Tenant has passthrough_stats_retention_weeks attribute", %{tenant: tenant} do
+      assert Map.has_key?(tenant, :passthrough_stats_retention_weeks)
     end
 
-    test "Tenant has retention_certificate_errors_days attribute", %{tenant: tenant} do
-      assert Map.has_key?(tenant, :retention_certificate_errors_days)
+    test "Tenant has certificate_errors_retention_weeks attribute", %{tenant: tenant} do
+      assert Map.has_key?(tenant, :certificate_errors_retention_weeks)
     end
 
     test "Tenant has max_http_exchanges_storage_mb attribute", %{tenant: tenant} do
@@ -54,15 +53,11 @@ defmodule ReactiveProxy.Contract.TenantRetentionTest do
       assert Map.has_key?(tenant, :max_websocket_messages_storage_mb)
     end
 
-    test "retention attributes can be nil (meaning use system defaults)", %{tenant: tenant} do
-      # Set all retention values to nil explicitly (except http_exchanges_retention_weeks which is not nullable)
+    test "storage limit attributes can be nil (meaning use system defaults)", %{tenant: tenant} do
+      # Set storage limits to nil explicitly (retention weeks have min constraint of 1)
       tenant =
         tenant
         |> Ash.Changeset.for_update(:update, %{
-          retention_websocket_sessions_days: nil,
-          retention_rule_executions_days: nil,
-          retention_passthrough_stats_days: nil,
-          retention_certificate_errors_days: nil,
           max_http_exchanges_storage_mb: nil,
           max_websocket_messages_storage_mb: nil
         })
@@ -71,10 +66,6 @@ defmodule ReactiveProxy.Contract.TenantRetentionTest do
       # Reload tenant to ensure all fields are loaded (bypass authorization)
       tenant = Ash.reload!(tenant, authorize?: false)
 
-      assert is_nil(tenant.retention_websocket_sessions_days)
-      assert is_nil(tenant.retention_rule_executions_days)
-      assert is_nil(tenant.retention_passthrough_stats_days)
-      assert is_nil(tenant.retention_certificate_errors_days)
       assert is_nil(tenant.max_http_exchanges_storage_mb)
       assert is_nil(tenant.max_websocket_messages_storage_mb)
     end
@@ -84,57 +75,58 @@ defmodule ReactiveProxy.Contract.TenantRetentionTest do
         tenant
         |> Ash.Changeset.for_update(:update, %{
           http_exchanges_retention_weeks: 8,
-          retention_websocket_sessions_days: 3,
-          retention_rule_executions_days: 14,
-          retention_passthrough_stats_days: 30,
-          retention_certificate_errors_days: 60,
+          websocket_sessions_retention_weeks: 3,
+          rule_executions_retention_weeks: 4,
+          passthrough_stats_retention_weeks: 6,
+          certificate_errors_retention_weeks: 2,
           max_http_exchanges_storage_mb: 100,
           max_websocket_messages_storage_mb: 50
         })
         |> Ash.update!(authorize?: false)
 
       assert updated_tenant.http_exchanges_retention_weeks == 8
-      assert updated_tenant.retention_websocket_sessions_days == 3
-      assert updated_tenant.retention_rule_executions_days == 14
-      assert updated_tenant.retention_passthrough_stats_days == 30
-      assert updated_tenant.retention_certificate_errors_days == 60
+      assert updated_tenant.websocket_sessions_retention_weeks == 3
+      assert updated_tenant.rule_executions_retention_weeks == 4
+      assert updated_tenant.passthrough_stats_retention_weeks == 6
+      assert updated_tenant.certificate_errors_retention_weeks == 2
       assert updated_tenant.max_http_exchanges_storage_mb == 100
       assert updated_tenant.max_websocket_messages_storage_mb == 50
     end
 
-    test "retention_websocket_sessions_days must be >= 0", %{tenant: tenant} do
+    test "retention weeks must be >= 1", %{tenant: tenant} do
+      # 0 should be invalid (min is 1)
       assert_raise Ash.Error.Invalid, fn ->
         tenant
-        |> Ash.Changeset.for_update(:update, %{retention_websocket_sessions_days: -1})
+        |> Ash.Changeset.for_update(:update, %{websocket_sessions_retention_weeks: 0})
         |> Ash.update!(authorize?: false)
       end
     end
 
-    test "retention value of 0 is valid (means disabled)", %{tenant: tenant} do
+    test "retention value of 1 week is valid (minimum)", %{tenant: tenant} do
       updated_tenant =
         tenant
-        |> Ash.Changeset.for_update(:update, %{retention_websocket_sessions_days: 0})
+        |> Ash.Changeset.for_update(:update, %{websocket_sessions_retention_weeks: 1})
         |> Ash.update!(authorize?: false)
 
-      assert updated_tenant.retention_websocket_sessions_days == 0
+      assert updated_tenant.websocket_sessions_retention_weeks == 1
     end
 
-    test "retention values can be set back to null (system default)", %{tenant: tenant} do
+    test "retention values can be updated to different valid values", %{tenant: tenant} do
       # First set a value
       updated_tenant =
         tenant
-        |> Ash.Changeset.for_update(:update, %{retention_websocket_sessions_days: 7})
+        |> Ash.Changeset.for_update(:update, %{websocket_sessions_retention_weeks: 7})
         |> Ash.update!(authorize?: false)
 
-      assert updated_tenant.retention_websocket_sessions_days == 7
+      assert updated_tenant.websocket_sessions_retention_weeks == 7
 
-      # Then set it back to nil
+      # Then update to a different value
       updated_tenant =
         updated_tenant
-        |> Ash.Changeset.for_update(:update, %{retention_websocket_sessions_days: nil})
+        |> Ash.Changeset.for_update(:update, %{websocket_sessions_retention_weeks: 3})
         |> Ash.update!(authorize?: false)
 
-      assert is_nil(updated_tenant.retention_websocket_sessions_days)
+      assert updated_tenant.websocket_sessions_retention_weeks == 3
     end
   end
 end

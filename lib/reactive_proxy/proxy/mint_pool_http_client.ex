@@ -1276,9 +1276,12 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
                 end
 
               :not_found ->
-                # Pool exists but no capacity cached yet - likely connecting
-                # Skip it - only return pools with confirmed capacity
-                pools
+                # Pool process exists but no capacity in ETS cache yet.
+                # This happens briefly while a new pool is connecting (race condition
+                # between pool creation and first capacity update).
+                # Include with high load value so fully-connected pools are preferred,
+                # but this pool can still be selected as a last resort.
+                [{pool_name, 999_999} | pools]
             end
         end
       end)
@@ -1453,9 +1456,7 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
         age = now - lock_time
 
         if age > @lock_ttl_ms do
-          Logger.warning(
-            "[HTTP/1.1] Cleaning up stale lock for #{host}:#{port} (age: #{age}ms)"
-          )
+          Logger.warning("[HTTP/1.1] Cleaning up stale lock for #{host}:#{port} (age: #{age}ms)")
 
           :ets.delete(@pool_registry, lock_key)
         end
@@ -1554,7 +1555,10 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
 
       [{^lock_key, _other}] ->
         # Unknown lock format - delete it to recover
-        Logger.warning("[HTTP/2] Cleaning up malformed lock for #{host}:#{port} pool #{pool_index}")
+        Logger.warning(
+          "[HTTP/2] Cleaning up malformed lock for #{host}:#{port} pool #{pool_index}"
+        )
+
         :ets.delete(@pool_registry, lock_key)
 
       [] ->
@@ -1581,7 +1585,9 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
                   :max_concurrent_streams_fallback,
                   default_outbound_http2_max_concurrent_streams_fallback()
                 ),
-              idle_timeout_ms: tenant_config.http2_idle_timeout_ms
+              idle_timeout_ms: tenant_config.http2_idle_timeout_ms,
+              # Pass registry key so pool can clean up on termination
+              registry_key: pool_key
             ]
 
             child_spec = MintHttp2Pool.child_spec(pool_opts)

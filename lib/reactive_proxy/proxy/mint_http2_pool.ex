@@ -30,7 +30,9 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
     # Cached max_streams from server settings (for ETS capacity tracking)
     :max_streams,
     # Idle timeout for connections with no active requests
-    :idle_timeout_ms
+    :idle_timeout_ms,
+    # Registry key for cleanup on termination (optional, for pools managed by MintPoolHttpClient)
+    :registry_key
   ]
 
   # ETS table for capacity caching (shared with MintPoolHttpClient)
@@ -165,10 +167,28 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
       protocol: nil,
       last_used_at: nil,
       max_concurrent_streams_fallback: Keyword.get(opts, :max_concurrent_streams_fallback, 100),
-      idle_timeout_ms: Keyword.get(opts, :idle_timeout_ms, default_idle_timeout_ms())
+      idle_timeout_ms: Keyword.get(opts, :idle_timeout_ms, default_idle_timeout_ms()),
+      registry_key: Keyword.get(opts, :registry_key)
     }
 
     {:ok, :disconnected, state}
+  end
+
+  @impl true
+  def terminate(_reason, _state_name, state) do
+    # Clean up ETS entries on termination
+    remove_ets_capacity(state)
+
+    # Clean up registry entry if we have a registry key
+    if state.registry_key do
+      :ets.delete(@capacity_ets, state.registry_key)
+
+      Logger.debug(
+        "[HTTP/2] Pool terminated and cleaned up registry for #{state.host}:#{state.port}"
+      )
+    end
+
+    :ok
   end
 
   # State: disconnected - no connection established
