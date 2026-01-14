@@ -125,7 +125,7 @@ const TimelineChart = {
           return `${val} ${codes[seriesIndex]} responses`;
         };
       case "response_time":
-        return (val) => `${Math.round(val)} μs`;
+        return (val) => this.formatMicroseconds(val);
       case "total_overhead":
         return (val) => this.formatMicroseconds(val);
       case "body_size":
@@ -327,7 +327,7 @@ const TimelineChart = {
     this.config = config;
     const graphType = config.graph_type || "requests";
 
-    // Check if graph type changed - need to recreate chart
+    // Recreate chart if graph type changed to ensure correct formatters
     if (this.chart && this.graphType !== graphType) {
       this.chart.destroy();
       this.chart = null;
@@ -337,11 +337,10 @@ const TimelineChart = {
     if (!this.chart) {
       this.initChart(graphType);
     } else {
-      // Calculate xaxis range from config
+      // Same graph type - just update x-axis range
       const minTime = new Date(config.from).getTime();
       const maxTime = new Date(config.to).getTime();
 
-      // Update x-axis formatter and range based on new config
       this.chart.updateOptions({
         xaxis: {
           min: minTime,
@@ -389,9 +388,9 @@ const TimelineChart = {
         break;
       case "response_time":
         this.appendMultiSeries([
-          { x: timestamp, y: bucket.avg },
-          { x: timestamp, y: bucket.p95 },
-          { x: timestamp, y: bucket.max }
+          { x: timestamp, y: bucket.avg || 0 },
+          { x: timestamp, y: bucket.p95 || 0 },
+          { x: timestamp, y: bucket.max || 0 }
         ]);
         break;
       case "total_overhead":
@@ -563,6 +562,7 @@ const TimelineChart = {
     const p95Data = [];
     const maxData = [];
 
+    // Server sends response times in microseconds (search_live converts ms→μs, monitor already μs)
     buckets.forEach((bucket) => {
       const time = new Date(bucket.t).getTime();
       avgData.push({ x: time, y: bucket.avg || 0 });

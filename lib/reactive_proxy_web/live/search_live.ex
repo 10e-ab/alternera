@@ -1681,12 +1681,13 @@ defmodule ReactiveProxyWeb.SearchLive do
   end
 
   defp format_timeline_buckets("response_time", buckets) do
+    # Convert from milliseconds (DB) to microseconds (JS formatMicroseconds expects μs)
     Enum.map(buckets, fn b ->
       %{
         t: DateTime.to_iso8601(b.bucket_start),
-        avg: Map.get(b, :avg_response_time, 0),
-        p95: Map.get(b, :p95_response_time, 0),
-        max: Map.get(b, :max_response_time, 0)
+        avg: Map.get(b, :avg_response_time, 0) * 1000,
+        p95: Map.get(b, :p95_response_time, 0) * 1000,
+        max: Map.get(b, :max_response_time, 0) * 1000
       }
     end)
   end
