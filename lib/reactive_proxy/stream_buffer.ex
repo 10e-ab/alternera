@@ -63,7 +63,7 @@ defmodule ReactiveProxy.StreamBuffer do
             http_exchanges: %{
               enabled: true,
               batch_interval: 100,
-              max_buffer_size: 500
+              max_buffer_size: 100
             }
           }
         }
@@ -1019,7 +1019,7 @@ defmodule ReactiveProxy.StreamBuffer do
       dropped: 0,
       enabled: global_enabled && Map.get(stream_config, :enabled, true),
       batch_interval: Map.get(stream_config, :batch_interval, 100),
-      max_buffer_size: Map.get(stream_config, :max_buffer_size, 500),
+      max_buffer_size: Map.get(stream_config, :max_buffer_size, 100),
       max_message_age: Map.get(stream_config, :max_message_age, 5)
     }
 

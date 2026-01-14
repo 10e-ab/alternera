@@ -156,14 +156,14 @@ config :reactive_proxy,
       http_exchanges: %{
         enabled: true,
         batch_interval: 100,
-        max_buffer_size: 200,
+        max_buffer_size: 100,
         max_message_age: 5
       },
       # WebSocket messages - high volume stream
       websocket_messages: %{
         enabled: true,
         batch_interval: 100,
-        max_buffer_size: 200,
+        max_buffer_size: 100,
         max_message_age: 5
       },
       # SSL certificate errors - low volume stream
