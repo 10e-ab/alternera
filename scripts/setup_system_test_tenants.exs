@@ -1,0 +1,237 @@
+# Setup script for system test tenants
+#
+# Run with: mix run scripts/setup_system_test_tenants.exs
+#
+# This creates the pre-configured tenants used by system tests.
+# System tests must NEVER create tenants dynamically!
+#
+# Created resources:
+#   - User: system-test@example.com (password: changeme123)
+#   - "System Test" tenant (127.0.0.3) - Primary system test tenant
+#   - "System Test 2" tenant (127.0.0.5) - Secondary tenant for multitenancy tests
+
+require Ash.Query
+alias ReactiveProxy.Accounts.{Tenant, ProxyUser, ProxyIpAddress, User}
+
+# Fixed UUIDs for reproducibility (system tests reference these IDs)
+system_test_user_id = "d4734fc2-6ea1-43ae-9b3d-14b47e4b9285"
+system_test_tenant_id = "b2512db0-3bef-42ec-a13f-02925c297063"
+system_test_proxy_user_id = "f2ffa6b7-4d2a-451c-861b-5e8c7f30c10e"
+system_test_2_tenant_id = "c3623ec1-4cf0-53fd-b24a-13a36d3a8174"
+system_test_2_proxy_user_id = "a3aab7c8-5e3b-562d-972c-6f9d8a41d21f"
+
+IO.puts("Setting up system test tenants...")
+IO.puts("=" |> String.duplicate(50))
+
+# Helper to create or update a tenant
+defmodule SetupHelper do
+  def get_or_create_tenant(id, name, opts \\ []) do
+    websocket_enabled = Keyword.get(opts, :websocket_enabled, false)
+    inbound_protocol_preference = Keyword.get(opts, :inbound_protocol_preference, :auto)
+
+    case Tenant
+         |> Ash.Query.filter(id == ^id)
+         |> Ash.read_one(authorize?: false) do
+      {:ok, tenant} when not is_nil(tenant) ->
+        # Update settings if needed
+        updates = %{}
+        updates = if tenant.name != name, do: Map.put(updates, :name, name), else: updates
+        updates = if tenant.websocket_enabled != websocket_enabled, do: Map.put(updates, :websocket_enabled, websocket_enabled), else: updates
+        updates = if tenant.inbound_protocol_preference != inbound_protocol_preference, do: Map.put(updates, :inbound_protocol_preference, inbound_protocol_preference), else: updates
+
+        if map_size(updates) > 0 do
+          IO.puts("  Updating tenant '#{name}' with: #{inspect(updates)}")
+          Ash.update!(tenant, updates, authorize?: false)
+        else
+          IO.puts("  Tenant '#{name}' already exists with correct settings")
+          tenant
+        end
+
+      _ ->
+        IO.puts("  Creating tenant '#{name}' (websocket_enabled: #{websocket_enabled})")
+        Ash.Seed.seed!(Tenant, %{
+          id: id,
+          name: name,
+          ignored_hosts: [],
+          mask_headers: [],
+          mask_query_params: [],
+          mask_body_patterns: [],
+          allow_filter_on_masked_data: false,
+          redaction_enabled: false,
+          redact_headers: [],
+          redact_query_params: [],
+          redact_body_patterns: [],
+          save_large_payload_to_file_domains: [],
+          websocket_enabled: websocket_enabled,
+          inbound_protocol_preference: inbound_protocol_preference
+        })
+    end
+  end
+
+  def get_or_create_proxy_user(id, tenant_id, display_name) do
+    case ProxyUser
+         |> Ash.Query.filter(id == ^id)
+         |> Ash.read_one(authorize?: false) do
+      {:ok, user} when not is_nil(user) ->
+        IO.puts("  Proxy user '#{display_name}' already exists")
+        user
+
+      _ ->
+        IO.puts("  Creating proxy user '#{display_name}'")
+        random_hex = :crypto.strong_rand_bytes(8) |> Base.encode16(case: :lower)
+        username = "proxy_user_#{random_hex}"
+
+        Ash.Seed.seed!(ProxyUser, %{
+          id: id,
+          username: username,
+          display_name: display_name,
+          auth_mode: :ip,
+          password_hash: "not_used",
+          active: true,
+          tenant_id: tenant_id
+        })
+    end
+  end
+
+  def ensure_single_ip(proxy_user_id, tenant_id, ip_address, description) do
+    # Get existing IPs for this proxy user
+    existing_ips =
+      ProxyIpAddress
+      |> Ash.Query.filter(proxy_user_id == ^proxy_user_id)
+      |> Ash.read!(authorize?: false)
+
+    # Check if the desired IP exists
+    has_correct_ip = Enum.any?(existing_ips, &(&1.ip_address == ip_address))
+
+    # Remove any IPs that aren't the one we want
+    extra_ips = Enum.filter(existing_ips, &(&1.ip_address != ip_address))
+    if length(extra_ips) > 0 do
+      IO.puts("  Removing #{length(extra_ips)} extra IP(s): #{Enum.map(extra_ips, & &1.ip_address) |> Enum.join(", ")}")
+      Enum.each(extra_ips, fn ip ->
+        Ash.destroy!(ip, authorize?: false)
+      end)
+    end
+
+    # Create the IP if it doesn't exist
+    unless has_correct_ip do
+      IO.puts("  Adding IP #{ip_address}")
+      Ash.Seed.seed!(ProxyIpAddress, %{
+        ip_address: ip_address,
+        proxy_user_id: proxy_user_id,
+        tenant_id: tenant_id,
+        active: true,
+        description: description
+      })
+    else
+      IO.puts("  IP #{ip_address} already configured")
+    end
+  end
+
+  def get_or_create_user(id, email, password, tenant_id) do
+    case User
+         |> Ash.Query.filter(id == ^id)
+         |> Ash.read_one(authorize?: false) do
+      {:ok, user} when not is_nil(user) ->
+        IO.puts("  User '#{email}' already exists")
+        user
+
+      _ ->
+        IO.puts("  Creating user '#{email}'")
+        {:ok, hashed_password} = AshAuthentication.BcryptProvider.hash(password)
+
+        Ash.Seed.seed!(User, %{
+          id: id,
+          email: email,
+          hashed_password: hashed_password,
+          confirmed_at: DateTime.utc_now(),
+          is_super_admin: false,
+          current_tenant_id: tenant_id
+        })
+    end
+  end
+end
+
+# Setup "System Test" tenant (primary)
+# Enable WebSocket and HTTP/2 for system tests
+IO.puts("\n1. Setting up 'System Test' tenant...")
+tenant1 = SetupHelper.get_or_create_tenant(
+  system_test_tenant_id,
+  "System Test",
+  websocket_enabled: true,
+  inbound_protocol_preference: :auto
+)
+
+proxy_user1 = SetupHelper.get_or_create_proxy_user(
+  system_test_proxy_user_id,
+  tenant1.id,
+  "System Test User"
+)
+
+SetupHelper.ensure_single_ip(
+  proxy_user1.id,
+  tenant1.id,
+  "127.0.0.3",
+  "System test loopback IP"
+)
+
+# Setup "System Test 2" tenant (for multitenancy tests)
+IO.puts("\n2. Setting up 'System Test 2' tenant...")
+tenant2 = SetupHelper.get_or_create_tenant(
+  system_test_2_tenant_id,
+  "System Test 2"
+)
+
+proxy_user2 = SetupHelper.get_or_create_proxy_user(
+  system_test_2_proxy_user_id,
+  tenant2.id,
+  "System Test 2 User"
+)
+
+SetupHelper.ensure_single_ip(
+  proxy_user2.id,
+  tenant2.id,
+  "127.0.0.5",
+  "System test 2 loopback IP"
+)
+
+# Setup system test user (for UI/API access)
+IO.puts("\n3. Setting up system test user...")
+system_test_email = "system-test@example.com"
+system_test_password = "changeme123"
+_user = SetupHelper.get_or_create_user(
+  system_test_user_id,
+  system_test_email,
+  system_test_password,
+  tenant1.id
+)
+
+IO.puts("\n" <> String.duplicate("=", 50))
+IO.puts("""
+System test infrastructure configured!
+
+User:
+  - Email: #{system_test_email}
+  - Password: #{system_test_password}
+
+Tenant 1: System Test
+  - ID: #{system_test_tenant_id}
+  - IP: 127.0.0.3
+  - Proxy User: System Test User
+
+Tenant 2: System Test 2
+  - ID: #{system_test_2_tenant_id}
+  - IP: 127.0.0.5
+  - Proxy User: System Test 2 User
+
+Next steps:
+1. Set up loopback aliases:
+   sudo ifconfig lo0 alias 127.0.0.3 up
+   sudo ifconfig lo0 alias 127.0.0.5 up
+
+2. Refresh the auth cache if the proxy is running
+
+3. Create API keys for the tenants via the UI:
+   - Log in as #{system_test_email}
+   - Create API key for "System Test" tenant
+   - Save to .system_test_api_key
+""")

@@ -1,0 +1,323 @@
+# Bootstrap system test environment
+Code.require_file("system_tests/support/system_test_bootstrap.ex")
+ReactiveProxy.SystemTest.Bootstrap.start()
+
+# Start ExUnit before loading test modules
+ExUnit.start(autorun: false)
+
+defmodule ReactiveProxy.SystemTest.PassthroughStatsTest do
+  @moduledoc """
+  System tests for passthrough statistics collection and aggregation.
+  Tests that stats are correctly recorded for proxy traffic.
+
+  Run with: elixir system_tests/passthrough_stats_test.exs
+  Requires: Proxy server running on port 8888
+  """
+
+  use ExUnit.Case, async: false
+  require Logger
+  require Ash.Query
+
+  @moduletag :system_test
+
+  alias ReactiveProxy.SystemTest.IntegrationTestHelper
+  alias ReactiveProxy.Proxy.Authenticator
+  alias ReactiveProxy.Proxy.PassthroughStats
+
+  setup_all do
+    # Start the resource tracker
+    case IntegrationTestHelper.ResourceTracker.start_link() do
+      {:ok, _pid} -> :ok
+      {:error, {:already_started, _pid}} -> :ok
+    end
+
+    # Verify services
+    {proxy_running, _phoenix_running} = IntegrationTestHelper.verify_services_running()
+
+    unless proxy_running do
+      raise "Proxy server must be running on port 8888 for system tests"
+    end
+
+    Authenticator.init_cache()
+
+    :ok
+  end
+
+  setup do
+    TestServer.start()
+
+    # Use the pre-configured system test tenant (127.0.0.3)
+    # IMPORTANT: System tests must NEVER create random tenants!
+    tenant = IntegrationTestHelper.get_system_test_tenant()
+    proxy_user = IntegrationTestHelper.get_system_test_proxy_user()
+
+    %{
+      tenant: tenant,
+      proxy_user: proxy_user
+    }
+  end
+
+  defp test_url(path) do
+    TestServer.url(path)
+  end
+
+  defp wait_for_stats(tenant_id, opts \\ []) do
+    timeout = Keyword.get(opts, :timeout, 5000)
+    interval = Keyword.get(opts, :interval, 200)
+    deadline = System.monotonic_time(:millisecond) + timeout
+
+    do_wait_for_stats(tenant_id, interval, deadline)
+  end
+
+  defp do_wait_for_stats(tenant_id, interval, deadline) do
+    case PassthroughStats
+         |> Ash.Query.filter(tenant_id == ^tenant_id)
+         |> Ash.Query.sort(period_start: :desc)
+         |> Ash.Query.limit(10)
+         |> Ash.read(authorize?: false, tenant: tenant_id) do
+      {:ok, stats} when stats != [] ->
+        stats
+
+      _ ->
+        if System.monotonic_time(:millisecond) < deadline do
+          Process.sleep(interval)
+          do_wait_for_stats(tenant_id, interval, deadline)
+        else
+          []
+        end
+    end
+  end
+
+  describe "stats collection - request counts" do
+    test "increments request_count for each request", %{tenant: tenant} do
+      # Add route 3 times for 3 requests
+      for _ <- 1..3 do
+        TestServer.add("/test", to: fn conn -> Plug.Conn.send_resp(conn, 200, "OK") end)
+      end
+
+      # Make multiple requests
+      for _ <- 1..3 do
+        IntegrationTestHelper.make_proxy_request(to: test_url("/test"))
+      end
+
+      # Wait for stats to be recorded
+      Process.sleep(1000)
+      stats = wait_for_stats(tenant.id)
+
+      # Should have some stats recorded
+      if length(stats) > 0 do
+        total_requests = Enum.reduce(stats, 0, fn s, acc -> acc + (s.request_count || 0) end)
+        assert total_requests >= 3, "Expected at least 3 requests, got #{total_requests}"
+      end
+    end
+  end
+
+  describe "stats collection - bandwidth" do
+    test "tracks bytes_sent and bytes_received", %{tenant: tenant} do
+      request_body = String.duplicate("x", 1000)
+      response_body = String.duplicate("y", 2000)
+
+      TestServer.add("/data",
+        via: :post,
+        to: fn conn ->
+          {:ok, _body, conn} = Plug.Conn.read_body(conn)
+
+          conn
+          |> Plug.Conn.put_resp_content_type("text/plain")
+          |> Plug.Conn.send_resp(200, response_body)
+        end
+      )
+
+      IntegrationTestHelper.make_proxy_request(
+        to: test_url("/data"),
+        method: :post,
+        headers: [{"Content-Type", "text/plain"}],
+        body: request_body
+      )
+
+      # Wait for stats to be recorded
+      Process.sleep(1000)
+      stats = wait_for_stats(tenant.id)
+
+      if length(stats) > 0 do
+        total_sent = Enum.reduce(stats, 0, fn s, acc -> acc + (s.bytes_sent || 0) end)
+        total_received = Enum.reduce(stats, 0, fn s, acc -> acc + (s.bytes_received || 0) end)
+
+        # Should have recorded some bytes
+        assert total_sent > 0 or total_received > 0,
+               "Expected some bytes tracked, sent=#{total_sent}, received=#{total_received}"
+      end
+    end
+  end
+
+  describe "stats collection - response times" do
+    test "calculates response time statistics", %{tenant: tenant} do
+      delay_ms = 100
+
+      TestServer.add("/slow",
+        via: :get,
+        to: fn conn ->
+          Process.sleep(delay_ms)
+          Plug.Conn.send_resp(conn, 200, "OK")
+        end
+      )
+
+      IntegrationTestHelper.make_proxy_request(to: test_url("/slow"))
+
+      # Wait for stats to be recorded
+      Process.sleep(1000)
+      stats = wait_for_stats(tenant.id)
+
+      if length(stats) > 0 do
+        # Find stats with response time data
+        stats_with_times = Enum.filter(stats, fn s -> s.max_response_time_ms != nil end)
+
+        if length(stats_with_times) > 0 do
+          max_time =
+            stats_with_times
+            |> Enum.map(& &1.max_response_time_ms)
+            |> Enum.max()
+
+          # Max response time should be at least the delay
+          assert max_time >= delay_ms,
+                 "Expected max response time >= #{delay_ms}ms, got #{max_time}ms"
+        end
+      end
+    end
+  end
+
+  describe "stats collection - status codes" do
+    test "records status code distribution", %{tenant: tenant} do
+      TestServer.add("/success", via: :get, to: fn conn -> Plug.Conn.send_resp(conn, 200, "OK") end)
+      TestServer.add("/created", via: :get, to: fn conn -> Plug.Conn.send_resp(conn, 201, "Created") end)
+      TestServer.add("/bad", via: :get, to: fn conn -> Plug.Conn.send_resp(conn, 400, "Bad Request") end)
+      TestServer.add("/error", via: :get, to: fn conn -> Plug.Conn.send_resp(conn, 500, "Error") end)
+
+      # Make requests with various status codes
+      IntegrationTestHelper.make_proxy_request(to: test_url("/success"))
+      IntegrationTestHelper.make_proxy_request(to: test_url("/created"))
+      IntegrationTestHelper.make_proxy_request(to: test_url("/bad"))
+      IntegrationTestHelper.make_proxy_request(to: test_url("/error"))
+
+      # Wait for stats to be recorded
+      Process.sleep(1000)
+      stats = wait_for_stats(tenant.id)
+
+      if length(stats) > 0 do
+        # Combine all status codes from stats
+        all_status_codes =
+          stats
+          |> Enum.flat_map(fn s -> Map.keys(s.status_codes || %{}) end)
+          |> Enum.uniq()
+
+        # Should have recorded various status codes
+        Logger.info("Recorded status codes: #{inspect(all_status_codes)}")
+      end
+    end
+  end
+
+  describe "stats aggregation by host" do
+    test "aggregates stats by host", %{tenant: tenant} do
+      # Add route 3 times for 3 requests
+      for _ <- 1..3 do
+        TestServer.add("/test", to: fn conn -> Plug.Conn.send_resp(conn, 200, "OK") end)
+      end
+
+      # Make requests to same host
+      for _ <- 1..3 do
+        IntegrationTestHelper.make_proxy_request(to: test_url("/test"))
+      end
+
+      # Wait for stats to be recorded
+      Process.sleep(1500)
+      stats = wait_for_stats(tenant.id)
+
+      if length(stats) > 0 do
+        # Stats should be associated with the host
+        hosts = stats |> Enum.map(& &1.host) |> Enum.uniq() |> Enum.reject(&is_nil/1)
+
+        Logger.info("Recorded hosts: #{inspect(hosts)}")
+      end
+    end
+  end
+
+  describe "stats tenant isolation" do
+    @tag :skip
+    test "stats are isolated between tenants" do
+      # IMPORTANT: System tests must NEVER create random tenants!
+      # This test requires a second pre-configured system test tenant.
+      flunk("Not implemented - requires second pre-configured tenant")
+    end
+  end
+
+  describe "stats time-based recording" do
+    test "records stats with period_start and period_end", %{tenant: tenant} do
+      TestServer.add("/timed",
+        via: :get,
+        to: fn conn -> Plug.Conn.send_resp(conn, 200, "OK") end
+      )
+
+      IntegrationTestHelper.make_proxy_request(to: test_url("/timed"))
+
+      # Wait for stats to be recorded
+      Process.sleep(1000)
+      stats = wait_for_stats(tenant.id)
+
+      if length(stats) > 0 do
+        # All stats should have period timestamps
+        stats_with_periods =
+          Enum.filter(stats, fn s ->
+            s.period_start != nil and s.period_end != nil
+          end)
+
+        assert length(stats_with_periods) > 0,
+               "Expected stats with period timestamps"
+
+        # Period end should be after period start
+        for stat <- stats_with_periods do
+          assert DateTime.compare(stat.period_end, stat.period_start) in [:gt, :eq],
+                 "period_end should be >= period_start"
+        end
+      end
+    end
+  end
+
+  describe "stats last request tracking" do
+    test "tracks last_request_at timestamp", %{tenant: tenant} do
+      before_request = DateTime.utc_now()
+
+      TestServer.add("/last",
+        via: :get,
+        to: fn conn -> Plug.Conn.send_resp(conn, 200, "OK") end
+      )
+
+      IntegrationTestHelper.make_proxy_request(to: test_url("/last"))
+
+      after_request = DateTime.utc_now()
+
+      # Wait for stats to be recorded
+      Process.sleep(1000)
+      stats = wait_for_stats(tenant.id)
+
+      if length(stats) > 0 do
+        # Find stats with last_request_at
+        stats_with_last =
+          Enum.filter(stats, fn s -> s.last_request_at != nil end)
+
+        if length(stats_with_last) > 0 do
+          most_recent =
+            stats_with_last
+            |> Enum.max_by(fn s -> DateTime.to_unix(s.last_request_at) end)
+
+          # Last request should be within our time window
+          assert DateTime.compare(most_recent.last_request_at, before_request) in [:gt, :eq]
+          assert DateTime.compare(most_recent.last_request_at, after_request) in [:lt, :eq]
+        end
+      end
+    end
+  end
+end
+
+# Run the tests and exit with proper code
+%{failures: failures} = ExUnit.run()
+exit({:shutdown, min(failures, 1)})

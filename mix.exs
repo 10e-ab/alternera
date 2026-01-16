@@ -122,7 +122,7 @@ defmodule ReactiveProxy.MixProject do
       # Test dependencies
       {:ex_machina, "~> 2.7", only: :test},
       {:mox, "~> 1.0", only: :test},
-      {:bypass, "~> 2.1", only: :test},
+      {:test_server, "~> 0.1", only: [:test, :dev]},
       {:floki, "~> 0.35", only: :test},
       {:excoveralls, "~> 0.17", only: :test},
       {:stream_data, "~> 1.0"},
@@ -153,8 +153,8 @@ defmodule ReactiveProxy.MixProject do
         "phx.digest"
       ],
       precommit: ["compile --warning-as-errors", "deps.unlock --unused", "format", "test"],
-      "test.integration": [
-        "cmd bash integration_tests/support/setup_test_network.sh",
+      "test.system": [
+        "cmd bash system_tests/support/setup_test_network.sh",
         "cmd elixir scripts/run_integration_tests.exs"
       ]
     ]

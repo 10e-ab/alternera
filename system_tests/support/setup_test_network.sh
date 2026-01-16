@@ -12,9 +12,10 @@ YELLOW='\033[1;33m'
 NC='\033[0m' # No Color
 
 # Test IP addresses to use (different from 127.0.0.1)
-TEST_IP_AUTH="127.0.0.2"     # For testing with authentication required
-TEST_IP_BLOCKED="127.0.0.3"  # For testing blocked/unauthorized access
-TEST_IPS=("$TEST_IP_AUTH" "$TEST_IP_BLOCKED")
+TEST_IP_LEGACY="127.0.0.2"      # Legacy integration tests
+TEST_IP_SYSTEM_1="127.0.0.3"    # System Test tenant 1 (primary)
+TEST_IP_SYSTEM_2="127.0.0.5"    # System Test tenant 2 (multitenancy tests)
+TEST_IPS=("$TEST_IP_LEGACY" "$TEST_IP_SYSTEM_1" "$TEST_IP_SYSTEM_2")
 
 echo -e "${GREEN}ReactiveProxy Integration Test Network Setup${NC}"
 echo "=========================================="
@@ -152,13 +153,13 @@ main() {
     echo -e "${GREEN}Setup complete!${NC}"
     echo ""
     echo "Loopback aliases configured:"
-    echo "  • 127.0.0.1 - Default (usually has IP auth in dev)"
-    echo "  • 127.0.0.2 - Test client requiring authentication"
-    echo "  • 127.0.0.3 - Test client for blocked/unauthorized access"
+    echo "  • 127.0.0.1 - Default (production/development)"
+    echo "  • 127.0.0.2 - Legacy integration tests"
+    echo "  • 127.0.0.3 - System Test tenant 1 (primary)"
+    echo "  • 127.0.0.5 - System Test tenant 2 (multitenancy tests)"
     echo ""
-    echo "You can now run integration tests with:"
-    echo "  elixir scripts/run_integration_tests.exs           # Uses 127.0.0.2"
-    echo "  TEST_CLIENT_IP=127.0.0.3 elixir scripts/run_integration_tests.exs"
+    echo "You can now run system tests with:"
+    echo "  ./scripts/run_system_tests.sh"
     echo ""
     echo "To remove all aliases later, run:"
     echo "  $0 remove"

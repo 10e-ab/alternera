@@ -1,5 +1,6 @@
 # TODO List
 - [ ] Not happy with the Metrics implementation, we need to rethink it
+- [ ]  What happens/shows in exchange details when we delete associated Rules or Tests
 
 ## UI/Frontend
 - [ ] Show in the scenario view that the verify steps is async(We also need to change back to use async verify steps)

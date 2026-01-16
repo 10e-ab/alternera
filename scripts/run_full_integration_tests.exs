@@ -172,7 +172,7 @@ defmodule IntegrationTestRunner do
       Code.require_file("test/support/integration_test_helper.ex")
       
       # Clean up abandoned test data
-      ReactiveProxy.Test.IntegrationTestHelper.cleanup_abandoned_test_data()
+      ReactiveProxy.SystemTest.IntegrationTestHelper.cleanup_abandoned_test_data()
       IO.puts("  Cleanup complete")
     rescue
       error ->

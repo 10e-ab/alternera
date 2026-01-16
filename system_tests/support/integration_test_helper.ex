@@ -1,0 +1,1258 @@
+defmodule ReactiveProxy.SystemTest.IntegrationTestHelper do
+  @moduledoc """
+  Helper functions for integration tests. Provides utilities for creating
+  test data (tenants, users, proxy users) and cleaning up after tests.
+  All test data is created with specific prefixes to ensure easy identification
+  and cleanup without affecting production data.
+  """
+
+  require Logger
+  require Ash.Query
+  alias ReactiveProxy.Accounts
+  alias ReactiveProxy.Accounts.{ProxyIpAddress, ProxyUser, Tenant, User}
+  alias ReactiveProxy.Proxy.HttpExchange
+  alias ReactiveProxy.Proxy.Settings, as: ProxySettings
+  alias ReactiveProxy.Test.EchoServer
+
+  @test_prefix "test_"
+  # @proxy_base_url "http://127.0.0.1:8888" # Unused - kept for reference
+  @echo_base_url "http://localhost:9999"
+
+  # Resource tracking for cleanup
+  defmodule ResourceTracker do
+    @moduledoc false
+    use Agent
+
+    def start_link(_opts \\ []) do
+      Agent.start_link(fn -> %{tenants: [], proxy_users: [], api_keys: []} end,
+        name: __MODULE__
+      )
+    end
+
+    def track_tenant(tenant_id) do
+      Agent.update(__MODULE__, fn state ->
+        Map.update(state, :tenants, [tenant_id], &[tenant_id | &1])
+      end)
+    end
+
+    def track_proxy_user(proxy_user_id) do
+      Agent.update(__MODULE__, fn state ->
+        Map.update(state, :proxy_users, [proxy_user_id], &[proxy_user_id | &1])
+      end)
+    end
+
+    def track_api_key(api_key_id) do
+      Agent.update(__MODULE__, fn state ->
+        Map.update(state, :api_keys, [api_key_id], &[api_key_id | &1])
+      end)
+    end
+
+    def get_all do
+      Agent.get(__MODULE__, & &1)
+    end
+
+    def clear do
+      Agent.update(__MODULE__, fn _ ->
+        %{tenants: [], proxy_users: [], api_keys: []}
+      end)
+    end
+  end
+
+  # Pre-configured system test tenants (persistent, not created per-test)
+  # Run `mix run scripts/setup_system_test_tenants.exs` to create these
+  @system_test_tenant_id "b2512db0-3bef-42ec-a13f-02925c297063"
+  @system_test_proxy_user_id "f2ffa6b7-4d2a-451c-861b-5e8c7f30c10e"
+  @system_test_2_tenant_id "c3623ec1-4cf0-53fd-b24a-13a36d3a8174"
+  @system_test_2_proxy_user_id "a3aab7c8-5e3b-562d-972c-6f9d8a41d21f"
+
+  @doc """
+  Get the pre-configured system test tenant ("System Test").
+  This tenant is persistent and has IP auth configured for 127.0.0.3.
+  Use this instead of create_test_tenant for system tests.
+  """
+  def get_system_test_tenant do
+    case Tenant
+         |> Ash.Query.filter(id == ^@system_test_tenant_id)
+         |> Ash.read_one(authorize?: false) do
+      {:ok, tenant} when not is_nil(tenant) ->
+        Logger.debug("Using existing system test tenant: #{tenant.name}")
+        tenant
+
+      _ ->
+        raise "System test tenant not found! Run: mix run scripts/setup_system_test_tenants.exs"
+    end
+  end
+
+  @doc """
+  Get the pre-configured second system test tenant ("System Test 2").
+  This tenant is persistent and has IP auth configured for 127.0.0.5.
+  Use for multitenancy isolation tests.
+  """
+  def get_system_test_tenant_2 do
+    case Tenant
+         |> Ash.Query.filter(id == ^@system_test_2_tenant_id)
+         |> Ash.read_one(authorize?: false) do
+      {:ok, tenant} when not is_nil(tenant) ->
+        Logger.debug("Using existing system test tenant 2: #{tenant.name}")
+        tenant
+
+      _ ->
+        raise "System test tenant 2 not found! Run: mix run scripts/setup_system_test_tenants.exs"
+    end
+  end
+
+  @doc """
+  Get the pre-configured system test proxy user.
+  """
+  def get_system_test_proxy_user do
+    case ProxyUser
+         |> Ash.Query.filter(id == ^@system_test_proxy_user_id)
+         |> Ash.read_one(authorize?: false) do
+      {:ok, proxy_user} when not is_nil(proxy_user) ->
+        Logger.debug("Using existing system test proxy user: #{proxy_user.display_name}")
+        proxy_user
+
+      _ ->
+        raise "System test proxy user not found! Run: mix run scripts/setup_system_test_tenants.exs"
+    end
+  end
+
+  @doc """
+  Get the pre-configured second system test proxy user.
+  """
+  def get_system_test_proxy_user_2 do
+    case ProxyUser
+         |> Ash.Query.filter(id == ^@system_test_2_proxy_user_id)
+         |> Ash.read_one(authorize?: false) do
+      {:ok, proxy_user} when not is_nil(proxy_user) ->
+        Logger.debug("Using existing system test proxy user 2: #{proxy_user.display_name}")
+        proxy_user
+
+      _ ->
+        raise "System test proxy user 2 not found! Run: mix run scripts/setup_system_test_tenants.exs"
+    end
+  end
+
+  # File path for persisting API key (not tracked by git)
+  # Use a function to get the path at runtime (cwd can change)
+  defp api_key_file do
+    Path.join(File.cwd!(), ".system_test_api_key")
+  end
+
+  @doc """
+  Get the API key for the system test tenant.
+  Returns the raw API key string that can be used in Bearer authentication.
+
+  The API key must be created through the UI and saved to the file
+  .system_test_api_key in the project root. The file is not tracked by git.
+
+  If no API key file exists, raises an error with instructions.
+  """
+  def get_system_test_api_key do
+    # Check if we have a cached API key in the process dictionary
+    case Process.get(:system_test_api_key) do
+      nil ->
+        api_key = load_api_key_from_file()
+        Process.put(:system_test_api_key, api_key)
+        api_key
+
+      api_key ->
+        api_key
+    end
+  end
+
+  defp load_api_key_from_file do
+    case File.read(api_key_file()) do
+      {:ok, content} ->
+        api_key = String.trim(content)
+
+        if String.length(api_key) > 0 do
+          Logger.debug("Loaded API key from file")
+          api_key
+        else
+          raise_api_key_missing_error()
+        end
+
+      {:error, :enoent} ->
+        raise_api_key_missing_error()
+
+      {:error, reason} ->
+        raise "Failed to read API key file #{api_key_file()}: #{inspect(reason)}"
+    end
+  end
+
+  defp raise_api_key_missing_error do
+    raise """
+    System test API key not found!
+
+    Please create an API key through the UI for the system test tenant:
+    1. Log in to the application
+    2. Go to the system_test_tenant settings
+    3. Create a new API key
+    4. Save the API key (e.g., apikey_xxx...) to the file: .system_test_api_key
+
+    The file should contain only the API key token, nothing else.
+    """
+  end
+
+  # Test data creation functions
+
+  @doc """
+  Create a test tenant with a unique name.
+  """
+  def create_test_tenant(name_suffix \\ "") do
+    unique_id = generate_test_id()
+    tenant_name = "#{@test_prefix}#{unique_id}_#{name_suffix}"
+
+    {:ok, tenant} =
+      Tenant.create(
+        %{
+          name: tenant_name,
+          disabled: false
+        },
+        authorize?: false
+      )
+
+    ResourceTracker.track_tenant(tenant.id)
+    Logger.info("Created test tenant: #{tenant_name} (#{tenant.id})")
+
+    tenant
+  end
+
+  @doc """
+  Create a test user with admin access to a tenant.
+  """
+  def create_test_user(tenant, opts \\ []) do
+    unique_id = generate_test_id()
+    email = Keyword.get(opts, :email, "#{@test_prefix}user_#{unique_id}@test.com")
+    role = Keyword.get(opts, :role, :tenant_admin)
+
+    {:ok, user} =
+      User
+      |> Ash.Changeset.for_create(
+        :register_with_password,
+        %{
+          email: email,
+          password: "TestPassword123!",
+          password_confirmation: "TestPassword123!",
+          name: "Test User #{unique_id}"
+        }
+      )
+      |> Ash.create!(authorize?: false)
+
+    # Add user to tenant
+    {:ok, _membership} =
+      Accounts.UserTenantMembership.create(
+        %{
+          user_id: user.id,
+          tenant_id: tenant.id,
+          role: role
+        },
+        authorize?: false
+      )
+
+    Logger.info("Created test user: #{email} with role #{role} in tenant #{tenant.id}")
+
+    user
+  end
+
+  @doc """
+  Create a test proxy user for authentication testing.
+  """
+  def create_test_proxy_user(tenant, opts \\ []) do
+    auth_mode = Keyword.get(opts, :auth_mode, :basic)
+    display_name = Keyword.get(opts, :display_name, "Test Proxy User")
+
+    {:ok, proxy_user} =
+      ProxyUser.create(
+        %{
+          tenant_id: tenant.id,
+          display_name: display_name,
+          auth_mode: auth_mode,
+          active: true
+        },
+        authorize?: false,
+        tenant: tenant.id
+      )
+
+    ResourceTracker.track_proxy_user(proxy_user.id)
+
+    # Extract plaintext password from metadata if available
+    password = proxy_user.__metadata__[:plaintext_password]
+
+    Logger.info("Created test proxy user: #{proxy_user.username} (auth_mode: #{auth_mode})")
+
+    %{
+      proxy_user: proxy_user,
+      username: proxy_user.username,
+      password: password,
+      credentials: build_basic_auth_header(proxy_user.username, password)
+    }
+  end
+
+  @doc """
+  Add an IP address to a proxy user for IP-based authentication.
+  If the IP is already in use, delete it first and recreate.
+  """
+  # NOTE: 127.0.0.1 is OFF LIMITS - used by ACME tenant
+  def add_test_ip_address(proxy_user, ip_address \\ "127.0.0.3") do
+    # First, try to delete any existing IP address with this value
+    # This handles the case where previous test cleanup failed
+    case ProxyIpAddress
+         |> Ash.Query.filter(ip_address == ^ip_address)
+         |> Ash.read(authorize?: false) do
+      {:ok, existing_ips} ->
+        for ip <- existing_ips do
+          ProxyIpAddress.destroy(ip, authorize?: false, tenant: ip.tenant_id)
+        end
+
+      _ ->
+        :ok
+    end
+
+    {:ok, ip} =
+      ProxyIpAddress.create(
+        %{
+          proxy_user_id: proxy_user.id,
+          tenant_id: proxy_user.tenant_id,
+          ip_address: ip_address,
+          description: "Test IP",
+          active: true
+        },
+        authorize?: false,
+        tenant: proxy_user.tenant_id
+      )
+
+    # Force clear the IP auth cache and insert the new IP directly
+    # This ensures the new IP is immediately recognized without waiting for cache refresh
+    force_clear_ip_cache(ip_address, proxy_user.id, proxy_user.tenant_id)
+
+    Logger.info("Added IP address #{ip_address} to proxy user #{proxy_user.id}")
+
+    ip
+  end
+
+  @doc """
+  Force clear the IP authentication cache and insert the new IP directly.
+  This is needed after adding/removing IP addresses to ensure immediate recognition.
+
+  Since system tests run in a separate process from the proxy server, we use RPC
+  to modify the proxy server's ETS cache directly.
+  """
+  def force_clear_ip_cache do
+    force_clear_ip_cache(nil, nil, nil)
+  end
+
+  @doc """
+  Force clear the IP authentication cache and insert the specified IP entry directly.
+  Uses RPC to communicate with the running proxy server.
+  """
+  def force_clear_ip_cache(ip_address, proxy_user_id, tenant_id) do
+    cache_name = :proxy_ip_cache
+    proxy_node = :"reactive_proxy@127.0.0.1"
+
+    # Try local ETS first (for same-VM tests), then RPC to proxy server
+    cond do
+      # Local ETS table exists (same VM)
+      :ets.whereis(cache_name) != :undefined ->
+        clear_local_cache(cache_name, ip_address, proxy_user_id, tenant_id)
+
+      # Try RPC to proxy server
+      Node.ping(proxy_node) == :pong ->
+        clear_remote_cache(proxy_node, cache_name, ip_address, proxy_user_id, tenant_id)
+
+      # Neither available - just log and continue (cache will refresh eventually)
+      true ->
+        Logger.warning(
+          "Cannot clear IP cache - no local ETS and proxy server not reachable via RPC"
+        )
+    end
+  end
+
+  defp clear_local_cache(cache_name, ip_address, proxy_user_id, tenant_id) do
+    :ets.delete(cache_name, :refresh_lock)
+    :ets.delete(cache_name, :last_refresh)
+    :ets.match_delete(cache_name, {:_, :_, :_, :_, :_, :_})
+
+    if ip_address && proxy_user_id && tenant_id do
+      expiry = System.monotonic_time(:millisecond) + 300_000
+
+      :ets.insert(
+        cache_name,
+        {ip_address, proxy_user_id, :ip, tenant_id, "Test Proxy User", expiry}
+      )
+
+      Logger.debug(
+        "Cleared local IP cache and inserted #{ip_address} -> tenant #{String.slice(tenant_id, 0, 8)}"
+      )
+    else
+      Logger.debug("Cleared local IP authentication cache")
+    end
+  end
+
+  defp clear_remote_cache(proxy_node, cache_name, ip_address, proxy_user_id, tenant_id) do
+    # Clear the cache entries via RPC
+    :rpc.call(proxy_node, :ets, :delete, [cache_name, :refresh_lock])
+    :rpc.call(proxy_node, :ets, :delete, [cache_name, :last_refresh])
+    :rpc.call(proxy_node, :ets, :match_delete, [cache_name, {:_, :_, :_, :_, :_, :_}])
+
+    if ip_address && proxy_user_id && tenant_id do
+      # Get monotonic time from the remote node for correct expiry
+      remote_time = :rpc.call(proxy_node, System, :monotonic_time, [:millisecond])
+      expiry = remote_time + 300_000
+
+      :rpc.call(proxy_node, :ets, :insert, [
+        cache_name,
+        {ip_address, proxy_user_id, :ip, tenant_id, "Test Proxy User", expiry}
+      ])
+
+      Logger.debug(
+        "Cleared remote IP cache and inserted #{ip_address} -> tenant #{String.slice(tenant_id, 0, 8)}"
+      )
+    else
+      Logger.debug("Cleared remote IP authentication cache")
+    end
+  end
+
+  @doc """
+  Update tenant settings for testing masking and redaction.
+  """
+  def update_test_tenant_settings(tenant, settings) do
+    # Get existing settings or create new ones
+    case ProxySettings
+         |> Ash.Query.filter(tenant_id == ^tenant.id)
+         |> Ash.read(authorize?: false, tenant: tenant.id) do
+      {:ok, [existing_settings]} ->
+        {:ok, updated} =
+          ProxySettings.update(
+            existing_settings,
+            settings,
+            authorize?: false,
+            tenant: tenant.id
+          )
+
+        # Clear settings cache to ensure changes take effect
+        ReactiveProxy.SettingsCache.refresh()
+
+        Logger.info("Updated settings for tenant #{tenant.id}")
+        updated
+
+      _ ->
+        # Create new settings
+        settings_with_tenant = Map.put(settings, :tenant_id, tenant.id)
+
+        {:ok, created} =
+          ProxySettings.create(
+            settings_with_tenant,
+            authorize?: false,
+            tenant: tenant.id
+          )
+
+        # Clear settings cache to ensure changes take effect
+        ReactiveProxy.SettingsCache.refresh()
+
+        Logger.info("Created settings for tenant #{tenant.id}")
+        created
+    end
+  end
+
+  @doc """
+  Update tenant's inbound protocol preference.
+
+  ## Options
+    - `:auto` - Allow HTTP/2 and HTTP/1.1 (ALPN negotiation)
+    - `:http1_only` - Force HTTP/1.1 only
+
+  Returns the updated tenant.
+  """
+  def update_tenant_inbound_protocol(tenant, preference)
+      when preference in [:auto, :http1_only] do
+    # Use HTTP API to update tenant settings on the running server
+    case update_tenant_via_api(tenant.id, %{inbound_protocol_preference: preference}) do
+      {:ok, _response} ->
+        # Fetch the updated tenant from the database
+        alias ReactiveProxy.Accounts.Tenant
+        {:ok, updated_tenant} = Tenant.get_by_id(%{id: tenant.id}, authorize?: false)
+
+        Logger.info(
+          "Updated inbound_protocol_preference to #{preference} for tenant #{tenant.id}"
+        )
+
+        {:ok, updated_tenant}
+
+      {:error, error} ->
+        Logger.error("Failed to update inbound_protocol_preference: #{inspect(error)}")
+        {:error, error}
+    end
+  end
+
+  @doc """
+  Update tenant's outbound protocol preference.
+
+  ## Options
+    - `:auto` - Allow HTTP/2 and HTTP/1.1 (ALPN negotiation)
+    - `:http1` - Force HTTP/1.1 only
+
+  Returns the updated tenant.
+  """
+  def update_tenant_outbound_protocol(tenant, preference) when preference in [:auto, :http1] do
+    # Use HTTP API to update tenant settings on the running server
+    case update_tenant_via_api(tenant.id, %{outbound_protocol_preference: preference}) do
+      {:ok, _response} ->
+        # Fetch the updated tenant from the database
+        alias ReactiveProxy.Accounts.Tenant
+        {:ok, updated_tenant} = Tenant.get_by_id(%{id: tenant.id}, authorize?: false)
+
+        Logger.info(
+          "Updated outbound_protocol_preference to #{preference} for tenant #{tenant.id}"
+        )
+
+        {:ok, updated_tenant}
+
+      {:error, error} ->
+        Logger.error("Failed to update outbound_protocol_preference: #{inspect(error)}")
+        {:error, error}
+    end
+  end
+
+  @doc """
+  Update tenant's SSL skip verification hostnames.
+
+  Add hostnames to the list of hosts that should skip SSL verification.
+  Useful for testing with self-signed certificates (e.g., TestServer).
+
+  ## Example
+
+      {:ok, _updated} = update_tenant_ssl_skip_hosts(tenant, ["localhost"])
+
+  Returns the updated tenant.
+  """
+  def update_tenant_ssl_skip_hosts(tenant, hostnames) when is_list(hostnames) do
+    # Use HTTP API to update tenant settings on the running server
+    case update_tenant_via_api(tenant.id, %{ssl_skip_verification_hostnames: hostnames}) do
+      {:ok, _response} ->
+        # Fetch the updated tenant from the database
+        alias ReactiveProxy.Accounts.Tenant
+        {:ok, updated_tenant} = Tenant.get_by_id(%{id: tenant.id}, authorize?: false)
+
+        Logger.info(
+          "Updated ssl_skip_verification_hostnames to #{inspect(hostnames)} for tenant #{tenant.id}"
+        )
+
+        {:ok, updated_tenant}
+
+      {:error, error} ->
+        Logger.error("Failed to update ssl_skip_verification_hostnames: #{inspect(error)}")
+        {:error, error}
+    end
+  end
+
+  @doc """
+  Update tenant's WebSocket enabled setting.
+
+  Returns the updated tenant.
+  """
+  def update_tenant_websocket_enabled(tenant, enabled) when is_boolean(enabled) do
+    # Use HTTP API to update tenant settings on the running server
+    case update_tenant_via_api(tenant.id, %{websocket_enabled: enabled}) do
+      {:ok, _response} ->
+        # Fetch the updated tenant from the database
+        alias ReactiveProxy.Accounts.Tenant
+        {:ok, updated_tenant} = Tenant.get_by_id(%{id: tenant.id}, authorize?: false)
+        Logger.info("Updated websocket_enabled to #{enabled} for tenant #{tenant.id}")
+        {:ok, updated_tenant}
+
+      {:error, error} ->
+        Logger.error("Failed to update websocket_enabled: #{inspect(error)}")
+        {:error, error}
+    end
+  end
+
+  @doc """
+  Update tenant's masking settings.
+
+  ## Options
+    - `:mask_headers` - List of header names to mask in UI
+    - `:mask_query_params` - List of query param names to mask in UI
+    - `:mask_body_patterns` - List of regex patterns for body masking
+    - `:allow_filter_on_masked_data` - Boolean to allow filtering on masked data
+
+  Returns the updated tenant.
+  """
+  def update_tenant_masking_settings(tenant, settings) when is_map(settings) do
+    case update_tenant_via_api(tenant.id, settings) do
+      {:ok, _response} ->
+        alias ReactiveProxy.Accounts.Tenant
+        {:ok, updated_tenant} = Tenant.get_by_id(%{id: tenant.id}, authorize?: false)
+        Logger.info("Updated masking settings for tenant #{tenant.id}")
+        {:ok, updated_tenant}
+
+      {:error, error} ->
+        Logger.error("Failed to update masking settings: #{inspect(error)}")
+        {:error, error}
+    end
+  end
+
+  @doc """
+  Update tenant's redaction settings.
+
+  ## Options
+    - `:redaction_enabled` - Boolean to enable/disable redaction
+    - `:redact_headers` - List of header names to permanently redact
+    - `:redact_query_params` - List of query param names to permanently redact
+    - `:redact_body_patterns` - List of regex patterns for body redaction
+
+  Returns the updated tenant.
+  """
+  def update_tenant_redaction_settings(tenant, settings) when is_map(settings) do
+    case update_tenant_via_api(tenant.id, settings) do
+      {:ok, _response} ->
+        alias ReactiveProxy.Accounts.Tenant
+        {:ok, updated_tenant} = Tenant.get_by_id(%{id: tenant.id}, authorize?: false)
+        Logger.info("Updated redaction settings for tenant #{tenant.id}")
+        {:ok, updated_tenant}
+
+      {:error, error} ->
+        Logger.error("Failed to update redaction settings: #{inspect(error)}")
+        {:error, error}
+    end
+  end
+
+  @doc """
+  Get current tenant settings from the database.
+  """
+  def get_tenant_settings(tenant_id) do
+    alias ReactiveProxy.Accounts.Tenant
+
+    case Tenant.get_by_id(%{id: tenant_id}, authorize?: false) do
+      {:ok, tenant} ->
+        %{
+          redaction_enabled: tenant.redaction_enabled,
+          redact_headers: tenant.redact_headers,
+          redact_query_params: tenant.redact_query_params,
+          redact_body_patterns: tenant.redact_body_patterns,
+          mask_headers: tenant.mask_headers,
+          mask_query_params: tenant.mask_query_params,
+          mask_body_patterns: tenant.mask_body_patterns,
+          allow_filter_on_masked_data: tenant.allow_filter_on_masked_data
+        }
+
+      {:error, _} ->
+        nil
+    end
+  end
+
+  @doc """
+  Update tenant settings via the HTTP API.
+  This calls the running server's API endpoint to update tenant settings,
+  which also triggers cache refresh on that server.
+
+  ## Parameters
+    - `tenant_id` - The tenant's UUID
+    - `params` - Map of settings to update (e.g., `%{inbound_protocol_preference: :auto}`)
+
+  Returns `{:ok, response_body}` or `{:error, reason}`.
+  """
+  def update_tenant_via_api(tenant_id, params) do
+    api_key = get_system_test_api_key()
+
+    # Convert atom values to strings for JSON encoding
+    json_params =
+      params
+      |> Enum.map(fn {k, v} ->
+        {to_string(k), if(is_atom(v), do: to_string(v), else: v)}
+      end)
+      |> Enum.into(%{})
+
+    body = Jason.encode!(json_params)
+
+    case Req.patch("http://127.0.0.1:4000/api/system/tenants/#{tenant_id}",
+           body: body,
+           headers: [
+             {"authorization", "Bearer #{api_key}"},
+             {"content-type", "application/json"}
+           ]
+         ) do
+      {:ok, %{status: 200, body: response_body}} ->
+        Logger.debug("Successfully updated tenant #{tenant_id} via API")
+        {:ok, response_body}
+
+      {:ok, %{status: status, body: body}} ->
+        Logger.error("Failed to update tenant via API: status=#{status}, body=#{inspect(body)}")
+        {:error, {:api_error, status, body}}
+
+      {:error, error} ->
+        Logger.error("HTTP request failed: #{inspect(error)}")
+        {:error, {:request_failed, error}}
+    end
+  end
+
+  @doc """
+  Refresh the settings cache on the running proxy server via HTTP API.
+  Used for system tests where the test process and proxy server are separate VMs.
+  """
+  def refresh_remote_settings_cache do
+    api_key = get_system_test_api_key()
+
+    case Req.post("http://127.0.0.1:4000/api/system/refresh-settings",
+           headers: [
+             {"authorization", "Bearer #{api_key}"},
+             {"content-type", "application/json"}
+           ]
+         ) do
+      {:ok, %{status: 200}} ->
+        Logger.debug("Refreshed settings cache on proxy server via HTTP API")
+        :ok
+
+      {:ok, %{status: status, body: body}} ->
+        Logger.warning(
+          "Failed to refresh settings cache: status=#{status}, body=#{inspect(body)}"
+        )
+
+        :ok
+
+      {:error, error} ->
+        Logger.warning("HTTP request failed for settings refresh: #{inspect(error)}")
+        :ok
+    end
+  end
+
+  # Default IP for system tests - uses 127.0.0.3 to avoid conflict with
+  # existing IP auth on 127.0.0.1 (ACME), 127.0.0.2 (integration_test), 127.0.0.4 (Load Test)
+  # Requires loopback alias setup: sudo ifconfig lo0 alias 127.0.0.3 up
+  @system_test_ip {127, 0, 0, 3}
+  @proxy_port 8888
+
+  @test_request_id_header "x-test-request-id"
+
+  @doc """
+  Make a request through the proxy.
+
+  Returns `{response, test_id}` where:
+  - `response` is a map with `:status`, `:headers`, `:body`
+  - `test_id` is the unique identifier for this request (use with `wait_for_exchange_by_test_id/2`)
+
+  Options:
+  - `:to` - Target URL (required)
+  - `:method` - HTTP method (default: :get)
+  - `:headers` - Additional headers
+  - `:body` - Request body
+  - `:auth` - Proxy-Authorization header value
+  - `:from_ip` - Source IP to bind to (default: 127.0.0.3)
+  - `:test_id` - Custom test ID (auto-generated if not provided)
+  """
+  def make_proxy_request(opts) do
+    url = Keyword.get(opts, :to, "#{@echo_base_url}/echo")
+    method = Keyword.get(opts, :method, :get) |> to_string() |> String.upcase()
+    auth = Keyword.get(opts, :auth)
+    headers = Keyword.get(opts, :headers, [])
+    # Generate unique test ID for this request
+    test_id = Keyword.get(opts, :test_id, generate_test_request_id())
+    # Normalize body - convert empty strings to nil so Mint knows there's no body
+    body =
+      case Keyword.get(opts, :body) do
+        nil -> nil
+        "" -> nil
+        b -> b
+      end
+
+    from_ip = Keyword.get(opts, :from_ip, @system_test_ip)
+
+    # Parse URL
+    uri = URI.parse(url)
+    host = uri.host
+    port = uri.port || if(uri.scheme == "https", do: 443, else: 80)
+    path = (uri.path || "/") <> if(uri.query, do: "?#{uri.query}", else: "")
+
+    # Build headers list - include test ID header for tracking
+    all_headers = [
+      {"host", "#{host}:#{port}"},
+      {@test_request_id_header, test_id}
+      | headers
+    ]
+
+    all_headers =
+      if auth do
+        [{"proxy-authorization", auth} | all_headers]
+      else
+        all_headers
+      end
+
+    # Add Content-Length header for requests with bodies
+    all_headers =
+      if body && byte_size(body) > 0 do
+        [{"content-length", to_string(byte_size(body))} | all_headers]
+      else
+        all_headers
+      end
+
+    # Connect through proxy with specific source IP (like load tests)
+    local_ip = if is_tuple(from_ip), do: from_ip, else: parse_ip(from_ip)
+
+    # Determine scheme based on URL - HTTPS requires CONNECT tunnel with TLS upgrade
+    scheme = if uri.scheme == "https", do: :https, else: :http
+
+    # Proxy transport_opts are for TCP connection to proxy (local IP binding)
+    proxy_transport_opts = [ip: local_ip]
+
+    # For HTTPS, we need to skip certificate verification for test servers with self-signed certs
+    # These transport_opts are for the TLS connection to the upstream server
+    connect_opts =
+      if scheme == :https do
+        [
+          mode: :passive,
+          proxy: {:http, "127.0.0.1", @proxy_port, [transport_opts: proxy_transport_opts]},
+          transport_opts: [verify: :verify_none]
+        ]
+      else
+        [
+          mode: :passive,
+          proxy: {:http, "127.0.0.1", @proxy_port, [transport_opts: proxy_transport_opts]}
+        ]
+      end
+
+    case Mint.HTTP.connect(scheme, host, port, connect_opts) do
+      {:ok, conn} ->
+        response = do_mint_request(conn, method, path, all_headers, body)
+        {response, test_id}
+
+      {:error, reason} ->
+        raise "Failed to connect through proxy: #{inspect(reason)}"
+    end
+  end
+
+  defp generate_test_request_id do
+    "test_#{:crypto.strong_rand_bytes(8) |> Base.hex_encode32(case: :lower, padding: false)}"
+  end
+
+  defp do_mint_request(conn, method, path, headers, body) do
+    case Mint.HTTP.request(conn, method, path, headers, body) do
+      {:ok, conn, ref} ->
+        result = receive_mint_response(conn, ref, %{status: nil, headers: [], body: []})
+
+        # Close connection
+        if Mint.HTTP.open?(conn), do: Mint.HTTP.close(conn)
+
+        # Build response struct similar to Req
+        %{
+          status: result.status,
+          headers: result.headers,
+          body: IO.iodata_to_binary(Enum.reverse(result.body))
+        }
+
+      {:error, conn, reason} ->
+        if Mint.HTTP.open?(conn), do: Mint.HTTP.close(conn)
+        raise "Request failed: #{inspect(reason)}"
+    end
+  end
+
+  defp receive_mint_response(conn, ref, result, retries \\ 0)
+
+  defp receive_mint_response(_conn, _ref, _result, retries) when retries > 100 do
+    raise "Timeout waiting for response"
+  end
+
+  defp receive_mint_response(conn, ref, result, retries) do
+    case Mint.HTTP.recv(conn, 0, 10_000) do
+      {:ok, conn, []} ->
+        receive_mint_response(conn, ref, result, retries + 1)
+
+      {:ok, conn, responses} ->
+        {result, done?} =
+          Enum.reduce(responses, {result, false}, fn
+            {:status, ^ref, status}, {r, _} -> {%{r | status: status}, false}
+            {:headers, ^ref, hdrs}, {r, _} -> {%{r | headers: r.headers ++ hdrs}, false}
+            {:data, ^ref, data}, {r, _} -> {%{r | body: [data | r.body]}, false}
+            {:done, ^ref}, {r, _} -> {r, true}
+            _, acc -> acc
+          end)
+
+        if done? do
+          result
+        else
+          receive_mint_response(conn, ref, result, 0)
+        end
+
+      {:error, _conn, reason, _responses} ->
+        raise "Error receiving response: #{inspect(reason)}"
+    end
+  end
+
+  @doc """
+  Make a request through the proxy from a specific IP address.
+
+  This is useful for testing IP-based authentication with different
+  loopback aliases (e.g., 127.0.0.2, 127.0.0.3).
+
+  ## Examples
+
+      # Request from 127.0.0.2 (requires loopback alias setup)
+      response = make_proxy_request_from_ip("127.0.0.2", to: url, auth: auth)
+      # Or with tuple
+      response = make_proxy_request_from_ip({127, 0, 0, 3}, to: url, auth: auth)
+  """
+  def make_proxy_request_from_ip(ip, opts) do
+    opts
+    |> Keyword.put(:from_ip, ip)
+    |> make_proxy_request()
+  end
+
+  defp parse_ip(ip_string) when is_binary(ip_string) do
+    {:ok, ip} = :inet.parse_address(String.to_charlist(ip_string))
+    ip
+  end
+
+  defp parse_ip(ip_tuple) when is_tuple(ip_tuple), do: ip_tuple
+
+  @doc """
+  Get the latest HTTP exchange for a tenant.
+  """
+  def get_latest_exchange(tenant_id) do
+    case HttpExchange
+         |> Ash.Query.filter(tenant_id == ^tenant_id)
+         |> Ash.Query.sort(requested_at: :desc)
+         |> Ash.Query.limit(1)
+         |> Ash.read(authorize?: false, tenant: tenant_id) do
+      {:ok, [exchange]} -> exchange
+      _ -> nil
+    end
+  end
+
+  @doc """
+  Wait for an HTTP exchange to be recorded in the database.
+
+  Polls the database until an exchange matching the filter is found or timeout.
+
+  ## Options
+    - `:timeout` - Maximum time to wait in ms (default: 2000)
+    - `:interval` - Polling interval in ms (default: 100)
+
+  ## Examples
+
+      # Wait for any exchange for tenant
+      exchange = wait_for_exchange(tenant_id)
+
+      # Wait for exchange matching filter
+      exchange = wait_for_exchange(tenant_id, fn ex -> ex.method == "POST" end)
+
+      # Wait with custom timeout
+      exchange = wait_for_exchange(tenant_id, fn _ -> true end, timeout: 5000)
+  """
+  def wait_for_exchange(tenant_id, filter_fn \\ fn _ -> true end, opts \\ []) do
+    timeout = Keyword.get(opts, :timeout, 2000)
+    interval = Keyword.get(opts, :interval, 100)
+    deadline = System.monotonic_time(:millisecond) + timeout
+
+    do_wait_for_exchange(tenant_id, filter_fn, interval, deadline)
+  end
+
+  defp do_wait_for_exchange(tenant_id, filter_fn, interval, deadline) do
+    exchanges =
+      case HttpExchange
+           |> Ash.Query.filter(tenant_id == ^tenant_id)
+           |> Ash.Query.sort(requested_at: :desc)
+           |> Ash.Query.limit(10)
+           |> Ash.read(authorize?: false, tenant: tenant_id) do
+        {:ok, exs} -> exs
+        _ -> []
+      end
+
+    case Enum.find(exchanges, filter_fn) do
+      nil ->
+        if System.monotonic_time(:millisecond) < deadline do
+          Process.sleep(interval)
+          do_wait_for_exchange(tenant_id, filter_fn, interval, deadline)
+        else
+          nil
+        end
+
+      exchange ->
+        exchange
+    end
+  end
+
+  @doc """
+  Wait for an exchange with a specific test request ID.
+
+  This is the preferred method for finding exchanges in system tests.
+  The test ID is automatically added by `make_proxy_request/1` as the
+  `X-Test-Request-Id` header.
+
+  ## Options
+    - `:timeout` - Maximum time to wait in ms (default: 2000)
+    - `:interval` - Polling interval in ms (default: 100)
+
+  ## Example
+
+      {response, test_id} = make_proxy_request(to: url)
+      exchange = wait_for_exchange_by_test_id(tenant_id, test_id)
+      assert exchange.status_code == 200
+  """
+  def wait_for_exchange_by_test_id(tenant_id, test_id, opts \\ []) do
+    timeout = Keyword.get(opts, :timeout, 2000)
+    interval = Keyword.get(opts, :interval, 100)
+    deadline = System.monotonic_time(:millisecond) + timeout
+
+    do_wait_for_exchange_by_test_id(tenant_id, test_id, interval, deadline)
+  end
+
+  defp do_wait_for_exchange_by_test_id(tenant_id, test_id, interval, deadline) do
+    # Search for exchange with the test ID in request headers
+    # The header is stored as a map in the request_headers field
+    exchange =
+      case HttpExchange
+           |> Ash.Query.filter(tenant_id == ^tenant_id)
+           |> Ash.Query.sort(requested_at: :desc)
+           |> Ash.Query.limit(50)
+           |> Ash.read(authorize?: false, tenant: tenant_id) do
+        {:ok, exchanges} ->
+          Enum.find(exchanges, fn ex ->
+            headers = ex.request_headers || %{}
+            # Headers are stored lowercase
+            Map.get(headers, "x-test-request-id") == test_id
+          end)
+
+        _ ->
+          nil
+      end
+
+    case exchange do
+      nil ->
+        if System.monotonic_time(:millisecond) < deadline do
+          Process.sleep(interval)
+          do_wait_for_exchange_by_test_id(tenant_id, test_id, interval, deadline)
+        else
+          nil
+        end
+
+      exchange ->
+        exchange
+    end
+  end
+
+  @doc """
+  Get all exchanges for a tenant.
+  """
+  def get_tenant_exchanges(tenant_id) do
+    case HttpExchange
+         |> Ash.Query.filter(tenant_id == ^tenant_id)
+         |> Ash.Query.sort(requested_at: :desc)
+         |> Ash.read(authorize?: false, tenant: tenant_id) do
+      {:ok, exchanges} -> exchanges
+      _ -> []
+    end
+  end
+
+  @doc """
+  Clean up HTTP exchanges for a tenant without deleting the tenant itself.
+  Useful for system tests that reuse a persistent tenant.
+  """
+  def cleanup_tenant_exchanges(tenant_id) do
+    Logger.debug("Cleaning up exchanges for tenant #{tenant_id}")
+
+    result =
+      HttpExchange
+      |> Ash.Query.filter(tenant_id == ^tenant_id)
+      |> Ash.bulk_destroy(:destroy, %{},
+        authorize?: false,
+        tenant: tenant_id,
+        return_errors?: false
+      )
+
+    Logger.debug("Cleanup result for tenant #{tenant_id}: #{inspect(result.status)}")
+    :ok
+  end
+
+  @doc """
+  Clean up a specific test tenant and all its associated data.
+  """
+  def cleanup_test_tenant(tenant) do
+    tenant_id = tenant.id
+
+    Logger.info("Cleaning up test tenant #{tenant_id}")
+
+    # Delete HTTP exchanges
+    {:ok, _} =
+      HttpExchange
+      |> Ash.Query.filter(tenant_id == ^tenant_id)
+      |> Ash.bulk_destroy(:destroy, %{},
+        authorize?: false,
+        tenant: tenant_id,
+        return_errors?: false
+      )
+
+    # Delete mocks
+    {:ok, _} =
+      Mock
+      |> Ash.Query.filter(tenant_id == ^tenant_id)
+      |> Ash.bulk_destroy(:destroy, %{},
+        authorize?: false,
+        tenant: tenant_id,
+        return_errors?: false
+      )
+
+    # Delete proxy IP addresses
+    {:ok, _} =
+      ProxyIpAddress
+      |> Ash.Query.filter(tenant_id == ^tenant_id)
+      |> Ash.bulk_destroy(:destroy, %{},
+        authorize?: false,
+        tenant: tenant_id,
+        return_errors?: false
+      )
+
+    # Delete proxy users
+    {:ok, _} =
+      ProxyUser
+      |> Ash.Query.filter(tenant_id == ^tenant_id)
+      |> Ash.bulk_destroy(:destroy, %{},
+        authorize?: false,
+        tenant: tenant_id,
+        return_errors?: false
+      )
+
+    # Delete settings
+    {:ok, _} =
+      ProxySettings
+      |> Ash.Query.filter(tenant_id == ^tenant_id)
+      |> Ash.bulk_destroy(:destroy, %{},
+        authorize?: false,
+        tenant: tenant_id,
+        return_errors?: false
+      )
+
+    # Delete tenant itself
+    {:ok, _} = Tenant.destroy(tenant, authorize?: false)
+
+    Logger.info("Cleaned up test tenant #{tenant_id}")
+  end
+
+  @doc """
+  Clean up all tracked test resources.
+  """
+  def cleanup_all_tracked_resources do
+    resources = ResourceTracker.get_all()
+
+    Logger.info("Cleaning up all tracked test resources...")
+
+    # Clean up in reverse order of dependencies
+    for proxy_user_id <- resources.proxy_users do
+      try do
+        case ProxyUser |> Ash.get(proxy_user_id, authorize?: false) do
+          {:ok, proxy_user} -> ProxyUser.destroy(proxy_user, authorize?: false)
+          _ -> :ok
+        end
+      rescue
+        _ -> :ok
+      end
+    end
+
+    for tenant_id <- resources.tenants do
+      try do
+        case Tenant |> Ash.get(tenant_id, authorize?: false) do
+          {:ok, tenant} -> cleanup_test_tenant(tenant)
+          _ -> :ok
+        end
+      rescue
+        _ -> :ok
+      end
+    end
+
+    ResourceTracker.clear()
+
+    Logger.info("Cleaned up all tracked resources")
+  end
+
+  @doc """
+  Find and clean up any abandoned test data (emergency cleanup).
+  """
+  def cleanup_abandoned_test_data do
+    Logger.info("Looking for abandoned test data...")
+
+    # Find all test tenants (with test_ prefix)
+    case Tenant
+         |> Ash.Query.filter(like(name, "#{@test_prefix}%"))
+         |> Ash.read(authorize?: false) do
+      {:ok, test_tenants} ->
+        Logger.info("Found #{length(test_tenants)} test tenants to clean up")
+
+        for tenant <- test_tenants do
+          cleanup_test_tenant(tenant)
+        end
+
+        Logger.info("Abandoned test data cleanup complete")
+
+      _ ->
+        Logger.info("No abandoned test tenants found")
+    end
+  end
+
+  # Utility functions
+
+  defp generate_test_id do
+    :crypto.strong_rand_bytes(4) |> Base.encode16(case: :lower)
+  end
+
+  defp build_basic_auth_header(username, password) do
+    credentials = Base.encode64("#{username}:#{password}")
+    "Basic #{credentials}"
+  end
+
+  @doc """
+  Start the echo server for testing.
+  """
+  def start_echo_server(port \\ 9999) do
+    case EchoServer.start_link(port: port) do
+      {:ok, pid} ->
+        Logger.info("Echo server started on port #{port}")
+        {:ok, pid}
+
+      {:error, {:already_started, pid}} ->
+        Logger.info("Echo server already running")
+        {:ok, pid}
+
+      error ->
+        Logger.error("Failed to start echo server: #{inspect(error)}")
+        error
+    end
+  end
+
+  @doc """
+  Verify that required services are running.
+  """
+  def verify_services_running do
+    # Check proxy on port 8888
+    proxy_running =
+      case :gen_tcp.connect(~c"127.0.0.1", 8888, [:binary, active: false], 1000) do
+        {:ok, socket} ->
+          :gen_tcp.close(socket)
+          true
+
+        _ ->
+          false
+      end
+
+    # Check Phoenix on port 4000
+    phoenix_running =
+      case :gen_tcp.connect(~c"127.0.0.1", 4000, [:binary, active: false], 1000) do
+        {:ok, socket} ->
+          :gen_tcp.close(socket)
+          true
+
+        _ ->
+          false
+      end
+
+    if not proxy_running do
+      Logger.error("Proxy server not running on port 8888!")
+      Logger.error("Please start it with: mix phx.server")
+    end
+
+    if not phoenix_running do
+      Logger.error("Phoenix server not running on port 4000!")
+      Logger.error("Please start it with: mix phx.server")
+    end
+
+    {proxy_running, phoenix_running}
+  end
+end
