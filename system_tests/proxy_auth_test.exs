@@ -200,7 +200,6 @@ defmodule ReactiveProxy.SystemTest.ProxyAuthTest do
       assert exchange.tenant_id == tenant.id
     end
 
-    @tag :skip
     @tag :requires_loopback_alias_127_0_0_99
     test "rejects requests from unauthorized IP addresses without Basic auth" do
       # Request from 127.0.0.99 (not authorized for any tenant)
@@ -288,7 +287,6 @@ defmodule ReactiveProxy.SystemTest.ProxyAuthTest do
   end
 
   describe "Basic authentication" do
-    @describetag :skip
     @describetag :requires_loopback_alias_127_0_0_99
 
     test "rejects requests with invalid Basic auth credentials" do
@@ -320,7 +318,6 @@ defmodule ReactiveProxy.SystemTest.ProxyAuthTest do
   end
 
   describe "Edge cases and error handling" do
-    @describetag :skip
     @describetag :requires_loopback_alias_127_0_0_99
 
     test "handles malformed Basic auth header gracefully" do
