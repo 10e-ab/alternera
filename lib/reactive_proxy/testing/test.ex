@@ -119,6 +119,30 @@ defmodule ReactiveProxy.Testing.Test do
       primary? true
       accept [:tenant_id | @test_fields]
 
+      # Automatically set response_storage_type based on which body field is provided
+      change fn changeset, _context ->
+        cond do
+          # If storage_type is already set, don't override
+          Ash.Changeset.get_attribute(changeset, :response_storage_type) ->
+            changeset
+
+          # If response_text_body is provided, set storage_type to :inline_text
+          Ash.Changeset.get_attribute(changeset, :response_text_body) ->
+            Ash.Changeset.change_attribute(changeset, :response_storage_type, :inline_text)
+
+          # If response_binary_body is provided, set storage_type to :inline_binary
+          Ash.Changeset.get_attribute(changeset, :response_binary_body) ->
+            Ash.Changeset.change_attribute(changeset, :response_storage_type, :inline_binary)
+
+          # If response_body_file_path is provided, set storage_type to :file
+          Ash.Changeset.get_attribute(changeset, :response_body_file_path) ->
+            Ash.Changeset.change_attribute(changeset, :response_storage_type, :file)
+
+          true ->
+            changeset
+        end
+      end
+
       # Invalidate test matcher cache after creation
       change after_action(fn _changeset, record, _context ->
                TestMatcher.invalidate_host_no_match_cache(record.tenant_id)
@@ -130,6 +154,30 @@ defmodule ReactiveProxy.Testing.Test do
       primary? true
       require_atomic? false
       accept @test_fields
+
+      # Automatically set response_storage_type based on which body field is being changed
+      change fn changeset, _context ->
+        cond do
+          # If storage_type is being explicitly set, don't override
+          Ash.Changeset.changing_attribute?(changeset, :response_storage_type) ->
+            changeset
+
+          # If response_text_body is being changed, set storage_type to :inline_text
+          Ash.Changeset.changing_attribute?(changeset, :response_text_body) ->
+            Ash.Changeset.change_attribute(changeset, :response_storage_type, :inline_text)
+
+          # If response_binary_body is being changed, set storage_type to :inline_binary
+          Ash.Changeset.changing_attribute?(changeset, :response_binary_body) ->
+            Ash.Changeset.change_attribute(changeset, :response_storage_type, :inline_binary)
+
+          # If response_body_file_path is being changed, set storage_type to :file
+          Ash.Changeset.changing_attribute?(changeset, :response_body_file_path) ->
+            Ash.Changeset.change_attribute(changeset, :response_storage_type, :file)
+
+          true ->
+            changeset
+        end
+      end
 
       # Invalidate test matcher cache after update
       change after_action(fn _changeset, record, _context ->
