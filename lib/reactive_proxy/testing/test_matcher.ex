@@ -663,7 +663,8 @@ defmodule ReactiveProxy.Testing.TestMatcher do
   defp evaluate_condition(%{"type" => "path"} = condition, request) do
     pattern = Map.get(condition, "pattern", "")
     operator = Map.get(condition, "operator", "equals")
-    request_path = request[:path] || "/"
+    # Use extract_path_from_request to handle both :path and :uri fields
+    request_path = extract_path_from_request(request)
 
     if match_pattern?(request_path, pattern, operator) do
       {:match, %{path: %{pattern: pattern, actual: request_path, operator: operator}}}
@@ -905,13 +906,48 @@ defmodule ReactiveProxy.Testing.TestMatcher do
   defp build_request_url(request) do
     scheme = request[:scheme] || "http"
     host = request[:host] || HttpUtils.get_host_from_request(request)
-    path = request[:path] || "/"
+    # For HTTP requests, path might be in :uri field, not :path
+    path = extract_path_from_request(request)
     query_string = request[:query_string] || ""
     port = request[:port]
 
     base_url = build_url_with_port(scheme, host, port, path)
     if query_string != "", do: "#{base_url}?#{query_string}", else: base_url
   end
+
+  # Extract path from request, handling both :path and :uri fields
+  defp extract_path_from_request(request) do
+    cond do
+      # Prefer explicit :path field
+      path = request[:path] ->
+        path
+
+      # Fall back to :uri field (used by HTTP/1.1 requests)
+      uri = request[:uri] ->
+        extract_path_from_uri(uri)
+
+      true ->
+        "/"
+    end
+  end
+
+  # Extract path from various URI formats
+  defp extract_path_from_uri({:abs_path, path}), do: path
+  defp extract_path_from_uri({:absoluteURI, _scheme, _host, _port, path}), do: path
+
+  defp extract_path_from_uri(uri) when is_binary(uri) do
+    # Check if it's a full URL or just a path
+    if String.starts_with?(uri, "/") do
+      uri
+    else
+      case URI.parse(uri) do
+        %URI{path: path} when is_binary(path) -> path
+        _ -> "/"
+      end
+    end
+  end
+
+  defp extract_path_from_uri(_), do: "/"
 
   defp build_url_with_port(scheme, host, port, path) when port in [nil, 80] and scheme == "http",
     do: "#{scheme}://#{host}#{path}"
