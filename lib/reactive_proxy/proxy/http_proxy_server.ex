@@ -403,10 +403,12 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       case parse_http_request_from_binary(initial_data) do
         {:ok, method, uri, version, remaining} ->
           # Now read headers from socket (they might be in remaining data)
-          with {:ok, headers, body_buffer} <- read_headers_with_buffer(socket, remaining, connection_id),
+          with {:ok, headers, body_buffer} <-
+                 read_headers_with_buffer(socket, remaining, connection_id),
                # NOTE: tenant_id and request_host are nil at this parsing stage
                # Domain filtering will only work for HTTPS requests with full context
-               {:ok, body} <- read_body_with_buffer(socket, headers, method, nil, nil, body_buffer) do
+               {:ok, body} <-
+                 read_body_with_buffer(socket, headers, method, nil, nil, body_buffer) do
             request_data = %{
               method: method,
               uri: uri,
@@ -607,10 +609,18 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     transfer_encoding = get_transfer_encoding(headers)
     content_length = get_content_length(headers)
 
-    read_body_content_with_buffer(socket, headers, method, tenant_id, request_host, body_buffer, %{
-      transfer_encoding: transfer_encoding,
-      content_length: content_length
-    })
+    read_body_content_with_buffer(
+      socket,
+      headers,
+      method,
+      tenant_id,
+      request_host,
+      body_buffer,
+      %{
+        transfer_encoding: transfer_encoding,
+        content_length: content_length
+      }
+    )
   end
 
   defp handle_100_continue(socket, headers) do
@@ -642,7 +652,15 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   @no_body_methods ["GET", "HEAD", "DELETE", "OPTIONS"]
 
   # Read body content with pre-read buffer support
-  defp read_body_content_with_buffer(socket, headers, method, tenant_id, request_host, buffer, opts) do
+  defp read_body_content_with_buffer(
+         socket,
+         headers,
+         method,
+         tenant_id,
+         request_host,
+         buffer,
+         opts
+       ) do
     method_upper = String.upcase(to_string(method))
 
     cond do
@@ -657,7 +675,14 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
       # Has content-length
       is_integer(opts[:content_length]) and opts[:content_length] > 0 ->
-        read_body_with_content_length(socket, headers, tenant_id, request_host, buffer, opts[:content_length])
+        read_body_with_content_length(
+          socket,
+          headers,
+          tenant_id,
+          request_host,
+          buffer,
+          opts[:content_length]
+        )
 
       # No body
       true ->
@@ -665,7 +690,14 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     end
   end
 
-  defp read_body_with_content_length(socket, headers, tenant_id, request_host, buffer, content_length) do
+  defp read_body_with_content_length(
+         socket,
+         headers,
+         tenant_id,
+         request_host,
+         buffer,
+         content_length
+       ) do
     buffer_size = byte_size(buffer)
 
     cond do
@@ -678,6 +710,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         Logger.info(
           "Large request body detected (#{content_length} bytes), using streaming with capture"
         )
+
         start_streaming_with_collector(socket, content_length, headers, tenant_id, request_host)
 
       # Small body, partial in buffer - read the rest from socket
@@ -685,6 +718,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         remaining = content_length - buffer_size
         :inet.setopts(socket, [{:packet, :raw}])
         body_timeout = get_inbound_timeout(:body_timeout_ms, 60_000)
+
         case :gen_tcp.recv(socket, remaining, body_timeout) do
           {:ok, rest} -> {:ok, buffer <> rest}
           error -> error
