@@ -12,6 +12,16 @@ defmodule ReactiveProxyWeb.Router do
       required?: true
   end
 
+  # Tenant API key authentication for system/admin operations
+  pipeline :tenant_api do
+    plug :accepts, ["json"]
+
+    plug AshAuthentication.Strategy.ApiKey.Plug,
+      resource: ReactiveProxy.Accounts.Tenant,
+      strategy: :api_key,
+      required?: true
+  end
+
   pipeline :graphql do
     plug :load_from_bearer
     plug :set_actor, :user
@@ -169,6 +179,17 @@ defmodule ReactiveProxyWeb.Router do
     pipe_through [:api]
 
     post "/scenarios/:token", WebhookController, :trigger_scenario
+  end
+
+  # System API routes (tenant API key authentication)
+  # Used by system tests and maintenance scripts
+  # NOTE: Must come BEFORE the catch-all AshJsonApiRouter
+  scope "/api/system", ReactiveProxyWeb do
+    pipe_through [:tenant_api]
+
+    post "/refresh-settings", SystemController, :refresh_settings
+    get "/health", SystemController, :health
+    patch "/tenants/:id", SystemController, :update_tenant
   end
 
   scope "/api" do
