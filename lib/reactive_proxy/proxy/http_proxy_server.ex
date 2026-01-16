@@ -403,10 +403,10 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       case parse_http_request_from_binary(initial_data) do
         {:ok, method, uri, version, remaining} ->
           # Now read headers from socket (they might be in remaining data)
-          with {:ok, headers} <- read_headers_with_buffer(socket, remaining, connection_id),
+          with {:ok, headers, body_buffer} <- read_headers_with_buffer(socket, remaining, connection_id),
                # NOTE: tenant_id and request_host are nil at this parsing stage
                # Domain filtering will only work for HTTPS requests with full context
-               {:ok, body} <- read_body(socket, headers, method, nil, nil) do
+               {:ok, body} <- read_body_with_buffer(socket, headers, method, nil, nil, body_buffer) do
             request_data = %{
               method: method,
               uri: uri,
@@ -497,17 +497,20 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   end
 
   # Read headers with a buffer of already-read data
+  # Returns {:ok, headers, body_buffer} where body_buffer contains any body data already read
   defp read_headers_with_buffer(socket, buffer, connection_id) do
     # Try to parse headers from buffer first
     case parse_headers_from_buffer(buffer) do
-      {:ok, headers, _remaining_buffer} ->
-        # Put remaining data back somehow or handle it
-        # For now, we'll assume headers end in buffer
-        {:ok, headers}
+      {:ok, headers, remaining_buffer} ->
+        # Return the remaining buffer (likely contains body data)
+        {:ok, headers, remaining_buffer}
 
       {:need_more_data, _partial_headers} ->
         # Need to read more from socket
-        read_remaining_headers(socket, connection_id)
+        case read_remaining_headers(socket, connection_id) do
+          {:ok, headers} -> {:ok, headers, ""}
+          error -> error
+        end
     end
   end
 
@@ -594,12 +597,17 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   end
 
   defp read_body(socket, headers, method, tenant_id, request_host) do
+    read_body_with_buffer(socket, headers, method, tenant_id, request_host, "")
+  end
+
+  # Read body with pre-read buffer data (from initial protocol detection read)
+  defp read_body_with_buffer(socket, headers, method, tenant_id, request_host, body_buffer) do
     handle_100_continue(socket, headers)
 
     transfer_encoding = get_transfer_encoding(headers)
     content_length = get_content_length(headers)
 
-    read_body_content(socket, headers, method, tenant_id, request_host, %{
+    read_body_content_with_buffer(socket, headers, method, tenant_id, request_host, body_buffer, %{
       transfer_encoding: transfer_encoding,
       content_length: content_length
     })
@@ -633,39 +641,61 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
   @no_body_methods ["GET", "HEAD", "DELETE", "OPTIONS"]
 
-  defp read_body_content(socket, headers, method, tenant_id, request_host, %{
-         transfer_encoding: "chunked"
-       }) do
+  # Read body content with pre-read buffer support
+  defp read_body_content_with_buffer(socket, headers, method, tenant_id, request_host, buffer, opts) do
     method_upper = String.upcase(to_string(method))
 
-    if method_upper in @no_body_methods do
-      Logger.info("Ignoring Transfer-Encoding: chunked for #{method} request")
-      {:ok, ""}
-    else
-      Logger.info("Client using chunked transfer encoding, enabling streaming with capture")
-      start_streaming_with_collector(socket, :chunked, headers, tenant_id, request_host)
+    cond do
+      # No-body methods - ignore buffer and return empty
+      method_upper in @no_body_methods ->
+        {:ok, ""}
+
+      # Chunked encoding - delegate to streaming (can't easily use buffer)
+      opts[:transfer_encoding] == "chunked" ->
+        Logger.info("Client using chunked transfer encoding, enabling streaming with capture")
+        start_streaming_with_collector(socket, :chunked, headers, tenant_id, request_host)
+
+      # Has content-length
+      is_integer(opts[:content_length]) and opts[:content_length] > 0 ->
+        read_body_with_content_length(socket, headers, tenant_id, request_host, buffer, opts[:content_length])
+
+      # No body
+      true ->
+        {:ok, ""}
     end
   end
 
-  defp read_body_content(socket, headers, _method, tenant_id, request_host, %{
-         content_length: content_length
-       })
-       when is_integer(content_length) and content_length > 0 do
-    if content_length >= @streaming_threshold do
-      Logger.info(
-        "Large request body detected (#{content_length} bytes), using streaming with capture"
-      )
+  defp read_body_with_content_length(socket, headers, tenant_id, request_host, buffer, content_length) do
+    buffer_size = byte_size(buffer)
 
-      start_streaming_with_collector(socket, content_length, headers, tenant_id, request_host)
-    else
-      :inet.setopts(socket, [{:packet, :raw}])
-      body_timeout = get_inbound_timeout(:body_timeout_ms, 60_000)
-      :gen_tcp.recv(socket, content_length, body_timeout)
+    cond do
+      # Buffer already contains the full body
+      buffer_size >= content_length ->
+        {:ok, binary_part(buffer, 0, content_length)}
+
+      # Large body - use streaming (buffer will be handled by streaming)
+      content_length >= @streaming_threshold ->
+        Logger.info(
+          "Large request body detected (#{content_length} bytes), using streaming with capture"
+        )
+        start_streaming_with_collector(socket, content_length, headers, tenant_id, request_host)
+
+      # Small body, partial in buffer - read the rest from socket
+      buffer_size > 0 ->
+        remaining = content_length - buffer_size
+        :inet.setopts(socket, [{:packet, :raw}])
+        body_timeout = get_inbound_timeout(:body_timeout_ms, 60_000)
+        case :gen_tcp.recv(socket, remaining, body_timeout) do
+          {:ok, rest} -> {:ok, buffer <> rest}
+          error -> error
+        end
+
+      # Buffer is empty - read full body from socket
+      true ->
+        :inet.setopts(socket, [{:packet, :raw}])
+        body_timeout = get_inbound_timeout(:body_timeout_ms, 60_000)
+        :gen_tcp.recv(socket, content_length, body_timeout)
     end
-  end
-
-  defp read_body_content(_socket, _headers, _method, _tenant_id, _request_host, _opts) do
-    {:ok, ""}
   end
 
   # Start streaming with StreamingBodyCollector for body capture
