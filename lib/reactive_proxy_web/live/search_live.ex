@@ -1424,91 +1424,6 @@ defmodule ReactiveProxyWeb.SearchLive do
     end
   end
 
-  defp handle_timeline_batch(socket, request, continuation, is_first, graph_type) do
-    # Route to appropriate data loader based on graph type
-    result = load_timeline_batch_for_graph(graph_type, request, continuation)
-
-    case result do
-      {:ok, buckets, next_continuation} ->
-        resolution =
-          request.resolution || Timeline.calculate_resolution(request.from, request.to)
-
-        bucket_duration_seconds = Timeline.bucket_duration_seconds(resolution)
-
-        # Send init event on first batch
-        socket =
-          if is_first do
-            socket
-            |> push_event("timeline:init", %{
-              graph_type: graph_type,
-              resolution: to_string(resolution),
-              bucket_duration_seconds: bucket_duration_seconds,
-              from: DateTime.to_iso8601(request.from),
-              to: DateTime.to_iso8601(request.to),
-              theme: "dark"
-            })
-          else
-            socket
-          end
-
-        # Format buckets for JS based on graph type
-        formatted_buckets = format_timeline_buckets(graph_type, buckets)
-
-        # Send data batch to JS
-        socket =
-          socket
-          |> push_event("timeline:data", %{
-            graph_type: graph_type,
-            buckets: formatted_buckets,
-            mode: if(is_first, do: "replace", else: "append"),
-            has_more: next_continuation != nil,
-            total_count: length(buckets)
-          })
-          |> assign(:timeline_has_data, socket.assigns.timeline_has_data || buckets != [])
-
-        # Load next batch if there's more data
-        if next_continuation do
-          send(self(), {:load_timeline_batch, request, next_continuation, false})
-          {:noreply, socket}
-        else
-          # Done loading - cache the result
-          total_count = count_timeline_total(graph_type, buckets)
-
-          cache_entry = %{
-            buckets: formatted_buckets,
-            resolution: resolution,
-            bucket_duration_seconds: bucket_duration_seconds,
-            from: request.from,
-            to: request.to,
-            total_count: total_count
-          }
-
-          updated_cache = Map.put(socket.assigns.timeline_cache, graph_type, cache_entry)
-
-          {:noreply,
-           socket
-           |> assign(:timeline_loading, false)
-           |> assign(:timeline_resolution, resolution)
-           |> assign(:timeline_bucket_duration, bucket_duration_seconds)
-           |> assign(:timeline_total_count, total_count)
-           |> assign(:timeline_cache, updated_cache)}
-        end
-
-      {:error, error} ->
-        Logger.error("[Timeline] Failed to load timeline batch: #{inspect(error)}")
-
-        {:noreply,
-         socket
-         |> assign(:timeline_loading, false)
-         |> assign(:timeline_has_data, false)
-         |> push_event("timeline:error", %{
-           graph_type: graph_type,
-           message: "Failed to load timeline",
-           code: "query_error"
-         })}
-    end
-  end
-
   # Messages from SimpleSearchTab component
   def handle_info(:simple_search, socket) do
     handle_event("search", %{}, socket)
@@ -1647,6 +1562,91 @@ defmodule ReactiveProxyWeb.SearchLive do
     )
 
     {:noreply, socket}
+  end
+
+  defp handle_timeline_batch(socket, request, continuation, is_first, graph_type) do
+    # Route to appropriate data loader based on graph type
+    result = load_timeline_batch_for_graph(graph_type, request, continuation)
+
+    case result do
+      {:ok, buckets, next_continuation} ->
+        resolution =
+          request.resolution || Timeline.calculate_resolution(request.from, request.to)
+
+        bucket_duration_seconds = Timeline.bucket_duration_seconds(resolution)
+
+        # Send init event on first batch
+        socket =
+          if is_first do
+            socket
+            |> push_event("timeline:init", %{
+              graph_type: graph_type,
+              resolution: to_string(resolution),
+              bucket_duration_seconds: bucket_duration_seconds,
+              from: DateTime.to_iso8601(request.from),
+              to: DateTime.to_iso8601(request.to),
+              theme: "dark"
+            })
+          else
+            socket
+          end
+
+        # Format buckets for JS based on graph type
+        formatted_buckets = format_timeline_buckets(graph_type, buckets)
+
+        # Send data batch to JS
+        socket =
+          socket
+          |> push_event("timeline:data", %{
+            graph_type: graph_type,
+            buckets: formatted_buckets,
+            mode: if(is_first, do: "replace", else: "append"),
+            has_more: next_continuation != nil,
+            total_count: length(buckets)
+          })
+          |> assign(:timeline_has_data, socket.assigns.timeline_has_data || buckets != [])
+
+        # Load next batch if there's more data
+        if next_continuation do
+          send(self(), {:load_timeline_batch, request, next_continuation, false})
+          {:noreply, socket}
+        else
+          # Done loading - cache the result
+          total_count = count_timeline_total(graph_type, buckets)
+
+          cache_entry = %{
+            buckets: formatted_buckets,
+            resolution: resolution,
+            bucket_duration_seconds: bucket_duration_seconds,
+            from: request.from,
+            to: request.to,
+            total_count: total_count
+          }
+
+          updated_cache = Map.put(socket.assigns.timeline_cache, graph_type, cache_entry)
+
+          {:noreply,
+           socket
+           |> assign(:timeline_loading, false)
+           |> assign(:timeline_resolution, resolution)
+           |> assign(:timeline_bucket_duration, bucket_duration_seconds)
+           |> assign(:timeline_total_count, total_count)
+           |> assign(:timeline_cache, updated_cache)}
+        end
+
+      {:error, error} ->
+        Logger.error("[Timeline] Failed to load timeline batch: #{inspect(error)}")
+
+        {:noreply,
+         socket
+         |> assign(:timeline_loading, false)
+         |> assign(:timeline_has_data, false)
+         |> push_event("timeline:error", %{
+           graph_type: graph_type,
+           message: "Failed to load timeline",
+           code: "query_error"
+         })}
+    end
   end
 
   # Load batch for specific graph type

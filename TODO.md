@@ -1,11 +1,12 @@
 # TODO List
+- [ ] Not happy with the Metrics implementation, we need to rethink it
 
 ## UI/Frontend
 - [ ] Show in the scenario view that the verify steps is async(We also need to change back to use async verify steps)
 - [ ] Manually test body transformers
-- [ ] Add action to remove host from ignore list in passthrough table 
 - [-] Rename "Monitoring" to "Live" or "Live Monitor"
   - Renamed the label only
+- [ ] "Organization Settings" tab in show tenant view should be renamed, maybe "Proxy Settings" or just "Settings"
 
 ### High Priority
 ### Search & Monitoring
@@ -30,14 +31,6 @@
 
 
 ## Proxy/Backend
-- [-] Implement HTTP/2 CONNECT method support (RFC 7540 Section 8.3) - see docs/HTTP2_CONNECT_IMPLEMENTATION_PLAN.md
-  - In progress on branch `feature/http2-connect`
-  - Authentication, intercept/passthrough modes, and traffic recording implemented
-- [ ] Add support for "sampling" during high load - e.g. only record 1 in N requests when load is high
-- [ ] Should we add "same as inbound" option for http2 outbound support?
-- [ ] Should we add "http/2" only for inbound Protocol?
-- [ ] Add auth info to each exchange and save it in the database. The idea is that we should see the auth and then "connection" path. Did we originate from CONNECT or CONNECT h/2
-- [ ] Large messages in websockets should be save to different folder then http messages
 
 ### Performance & Scalability
 
@@ -51,6 +44,15 @@
 
 Ideas and features that might be worth exploring but aren't committed yet:
 
+- [-] Implement HTTP/2 CONNECT method support (RFC 7540 Section 8.3) - see docs/HTTP2_CONNECT_IMPLEMENTATION_PLAN.md
+  - In progress on branch `feature/http2-connect`
+  - Authentication, intercept/passthrough modes, and traffic recording implemented
+- [ ] Add support for "sampling" during high load - e.g. only record 1 in N requests when load is high
+- [ ] Should we add "same as inbound" option for http2 outbound support?
+- [ ] Should we add "http/2" only for inbound Protocol?
+
+- [ ] Add auth info to each exchange and save it in the database. The idea is that we should see the auth and then "connection" path. Did we originate from CONNECT or CONNECT h/2
+- [ ] When scaling to more pools we should create new pools asycnhronously so that we dont block the main process, -- Not sure about this
 - [ ] Add auto shrink/grow of pool based on max number of "ports" per tenant. 
 - [ ] Add per host(per tenant) pool settings
 - [ ] Should we listen to multiple ports that only allow http, https or https/2?
@@ -79,6 +81,7 @@ Ideas and features that might be worth exploring but aren't committed yet:
 - [ ] Support for large file uploads/downloads in Probes and Tests (streaming, multipart/form-data)
 
 ## Known Issues
+- [ ] We dont support different Tenants per Browser tab
 - [ ] Integration test "Different HTTP methods" fails - PUT/PATCH requests fail with "socket closed" after successful POST in rapid succession using Req's connection pooling. Individual requests work fine. Likely an edge case with Req's connection reuse behavior (10/11 tests passing - 91%)
 - [ ] Foreign key violation when saving rule executions - `save_rule_executions` runs in an async `Task.start` which can execute before the http_exchange is committed to the database. Error: `foreign_key_violation on rule_executions_exchange_id_fkey - Key (exchange_id) is not present in table http_exchanges_legacy`. Need to either defer rule execution creation, make exchange_id nullable, or save in same transaction.
 - [ ] zlib :data_error in test script - Test script reports `Erlang error: :data_error` for localhost:9999 endpoints. Pre-existing issue unrelated to recent pool fixes. Likely incorrect decompression being triggered for uncompressed responses.
@@ -90,6 +93,9 @@ Ideas and features that might be worth exploring but aren't committed yet:
   - All code now uses fallback chain: env var -> proxy_defaults -> hardcoded default
 
 # Completed Items
+- [x] Add action to remove host from ignore list in passthrough table 
+- [x] Debug.log does not work correctly
+- [x] Large messages in websockets should be save to different folder then http messages
 - [x] Add force/apply now to Tenant pool config changes
 - [x] Investigate table partitioning for traffic data tables (exchanges, websocket messages)
 - [x] Investigate if HTTP/2 pool needs idle timeout (MintHttp2Pool uses gen_statem, has :last_used_at but no cleanup)
