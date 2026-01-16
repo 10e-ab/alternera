@@ -54,3 +54,6 @@ priv/mock_server_certs/
 
 # System test API key (created once, reused)
 .system_test_api_key
+
+# macOS
+.DS_Store
