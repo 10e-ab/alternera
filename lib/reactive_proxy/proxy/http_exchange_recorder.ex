@@ -1019,7 +1019,9 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
         false
 
       assert_info when is_map(assert_info) ->
-        case Map.get(assert_info, :test_execution_id) do
+        # A spy matched if we have spy_test_info with a test_id
+        # Don't require test_execution_id as it's created after exchange recording
+        case Map.get(assert_info, :test_id) do
           nil -> false
           _ -> true
         end
