@@ -35,9 +35,11 @@ defmodule ReactiveProxy.Proxy.HttpUtils do
   def get_host_from_request(request) do
     host_with_port =
       cond do
-        host = request[:headers]["Host"] -> host
-        host = request[:headers]["host"] -> host
+        # Try explicit :host field first
         host = request[:host] -> host
+        # Try headers - handle both map and list formats
+        host = get_host_header(request[:headers]) -> host
+        # Try extracting from URL
         url = request[:url] -> extract_host_from_url(url)
         true -> "unknown"
       end
@@ -48,6 +50,23 @@ defmodule ReactiveProxy.Proxy.HttpUtils do
       _ -> host_with_port
     end
   end
+
+  # Extract Host header from headers, handling both map and list formats
+  defp get_host_header(headers) when is_map(headers) do
+    headers["Host"] || headers["host"]
+  end
+
+  defp get_host_header(headers) when is_list(headers) do
+    Enum.find_value(headers, fn
+      {key, value} when is_binary(key) ->
+        if String.downcase(key) == "host", do: value
+
+      _ ->
+        nil
+    end)
+  end
+
+  defp get_host_header(_), do: nil
 
   @doc """
   Extracts host from URL string, handling ports appropriately.
