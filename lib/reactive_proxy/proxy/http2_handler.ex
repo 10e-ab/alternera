@@ -2083,15 +2083,47 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
 
   # Convert HTTP/2 headers to map, merging cookies and adding Host
   defp build_headers_map(stream) do
-    stream.headers
-    |> Enum.reduce(%{}, fn {key, value}, acc ->
-      if String.downcase(key) == "cookie" do
-        Map.update(acc, key, value, fn existing -> "#{existing}; #{value}" end)
-      else
-        Map.put(acc, key, value)
+    headers_map =
+      stream.headers
+      |> Enum.reduce(%{}, fn {key, value}, acc ->
+        lower_key = String.downcase(key)
+
+        cond do
+          lower_key == "cookie" ->
+            Map.update(acc, key, value, fn existing -> "#{existing}; #{value}" end)
+
+          lower_key == "host" ->
+            # Skip host header - we'll add it below with correct value
+            acc
+
+          true ->
+            Map.put(acc, key, value)
+        end
+      end)
+
+    # For h2c forward proxy, the :authority is the proxy address, not the target
+    # Extract the actual host from the URL if path is a full URL
+    host = extract_host_from_path_or_authority(stream.path, stream.authority)
+    Map.put(headers_map, "Host", host)
+  end
+
+  # Extract host from URL path (for forward proxy) or fall back to authority
+  defp extract_host_from_path_or_authority(path, authority) do
+    if String.starts_with?(path, "http://") || String.starts_with?(path, "https://") do
+      case URI.parse(path) do
+        %URI{host: host, port: port} when is_binary(host) ->
+          if port && port not in [80, 443] do
+            "#{host}:#{port}"
+          else
+            host
+          end
+
+        _ ->
+          authority
       end
-    end)
-    |> Map.put("Host", stream.authority)
+    else
+      authority
+    end
   end
 
   # Check if HTTP/2 is allowed for tenant (inbound connections)
@@ -2319,7 +2351,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   end
 
   # Synchronous version for processing within a task
-  # Uses connection-level auth passed from handler state (no per-stream re-authentication)
+  # Uses connection-level auth if available, otherwise authenticates per-stream (for h2c)
   defp process_http2_request_sync(client_ip, stream, stream_callback, user_id, auth_info) do
     # Calculate delay from headers received to task processing start
     task_start_time = System.monotonic_time(:microsecond)
@@ -2345,7 +2377,14 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
       client_protocol: "HTTP/2"
     }
 
-    Logger.debug("[HTTP/2] Processing stream #{stream.id} with connection-level auth")
+    # For h2c (HTTP/2 cleartext with prior knowledge), auth_info may be empty
+    # In this case, authenticate per-stream based on client_ip and headers
+    {user_id, auth_info} =
+      ensure_authenticated(user_id, auth_info, headers_with_host, client_ip, stream.id)
+
+    Logger.debug(
+      "[HTTP/2] Processing stream #{stream.id} - method: #{stream.method}, url: #{url}, tenant: #{Map.get(auth_info, :tenant_id)}"
+    )
 
     tenant_id = Map.get(auth_info, :tenant_id)
 
@@ -2361,6 +2400,33 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     else
       reject_http2_not_allowed(request_data, url, user_id, auth_info, stream)
     end
+  end
+
+  # Ensure we have authentication info; if not, authenticate per-stream (for h2c connections)
+  defp ensure_authenticated(user_id, auth_info, headers, client_ip, stream_id)
+       when is_nil(user_id) and auth_info == %{} do
+    Logger.debug(
+      "[HTTP/2] Stream #{stream_id} - No connection-level auth, authenticating per-stream"
+    )
+
+    case ReactiveProxy.Proxy.Authenticator.authenticate(headers, client_ip) do
+      {:ok, authenticated_user_id, authenticated_auth_info} ->
+        Logger.debug(
+          "[HTTP/2] Stream #{stream_id} authenticated via #{Map.get(authenticated_auth_info, :method)} " <>
+            "for tenant #{Map.get(authenticated_auth_info, :tenant_id)}"
+        )
+
+        {authenticated_user_id, authenticated_auth_info}
+
+      {:error, reason} ->
+        Logger.warning("[HTTP/2] Stream #{stream_id} authentication failed: #{inspect(reason)}")
+        {nil, %{}}
+    end
+  end
+
+  defp ensure_authenticated(user_id, auth_info, _headers, _client_ip, _stream_id) do
+    # Already have connection-level auth
+    {user_id, auth_info}
   end
 
   # Unused function - kept for potential future use
