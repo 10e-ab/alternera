@@ -4508,9 +4508,12 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   defp build_upstream_request_opts(request_data, tenant_id) do
     rule_overrides = Map.get(request_data, :rule_overrides, %{})
 
+    # Get per-tenant timeout from settings cache (not global config)
+    tenant_timeout = ReactiveProxy.Settings.get_pool_config(tenant_id).response_timeout_ms
+
     [
       tenant_id: tenant_id || "default",
-      timeout: rule_overrides[:timeout_ms] || get_outbound_timeout(:response_timeout_ms, 600_000),
+      timeout: rule_overrides[:timeout_ms] || tenant_timeout,
       follow_redirects: false,
       decode_body: false
     ]
@@ -7009,7 +7012,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       scheme: scheme,
       client_ip: request_data.client_ip,
       request_id: request_data[:request_id] || HttpUtils.generate_request_id(),
-      tenant_id: tenant_id
+      tenant_id: tenant_id,
+      # Include body for body transformations (only for non-streaming bodies)
+      body: get_transformable_body(request_data)
     }
 
     # Add port with proper default based on scheme
@@ -7040,6 +7045,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           # Pass through the record_execution flag
           record_execution: transformed[:record_execution]
         })
+        |> maybe_update_body(transformed, request_data)
         |> update_uri_from_transformed(transformed)
 
       {:error, reason} ->
@@ -7080,6 +7086,34 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
       true ->
         request_data
+    end
+  end
+
+  # Extract body from request_data for transformations
+  # Only non-streaming bodies can be transformed
+  defp get_transformable_body(request_data) do
+    body = Map.get(request_data, :body)
+
+    case body do
+      # Streaming body - can't transform
+      {:stream, _} -> nil
+      # Binary body - can transform
+      binary when is_binary(binary) -> binary
+      # Nil or other - no body
+      _ -> nil
+    end
+  end
+
+  # Update body in request_data if it was transformed
+  defp maybe_update_body(merged_data, transformed, original_request_data) do
+    original_body = get_transformable_body(original_request_data)
+    transformed_body = transformed[:body]
+
+    # Only update if body was actually transformed
+    if transformed_body != nil and transformed_body != original_body do
+      Map.put(merged_data, :body, transformed_body)
+    else
+      merged_data
     end
   end
 
