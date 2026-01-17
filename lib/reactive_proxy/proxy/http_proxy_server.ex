@@ -2315,6 +2315,15 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     # Extract host from headers (request_data doesn't have :host key for HTTP requests)
     host = get_header_value(request_data.headers, "Host") || ""
 
+    # Add host and path to request_data for TestMatcher (it expects these fields)
+    path = extract_path_from_uri(request_data.uri)
+
+    request_data_for_test_matching =
+      request_data
+      |> Map.put(:host, host)
+      |> Map.put(:path, path)
+      |> Map.put(:scheme, "http")
+
     # Try condition-based test matching first (skip for bypassed hosts)
     start_time = System.monotonic_time(:millisecond)
 
@@ -2322,7 +2331,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       if should_ignore_host?(host, tenant_id) do
         {:error, :bypassed}
       else
-        TestExecutor.execute(request_data, tenant_id)
+        TestExecutor.execute(request_data_for_test_matching, tenant_id)
       end
 
     case test_result do
@@ -2490,11 +2499,21 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   defp extract_transformed_host_port(_request_data, default_host, default_port),
     do: {default_host, default_port}
 
-  defp determine_should_record(true = _is_ignored, _request_data, _tenant_id), do: false
+  defp determine_should_record(true = _is_ignored, _request_data, tenant_id) do
+    Logger.info("[determine_should_record] host is ignored for tenant=#{tenant_id}")
+    false
+  end
 
   defp determine_should_record(false, request_data_with_rules, tenant_id) do
-    should_record_exchange(request_data_with_rules, tenant_id) &&
-      should_record_based_on_rate_limit(tenant_id)
+    result1 = should_record_exchange(request_data_with_rules, tenant_id)
+    result2 = should_record_based_on_rate_limit(tenant_id)
+    result = result1 && result2
+
+    Logger.info(
+      "[determine_should_record] tenant=#{tenant_id} should_record_exchange=#{result1} rate_limit=#{result2} final=#{result}"
+    )
+
+    result
   end
 
   defp log_passthrough_if_ignored(false, _tenant_id, _host), do: :ok
@@ -3157,9 +3176,13 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   end
 
   defp do_handle_regular_http_request(socket, request_data, url, auth_info, tenant_id) do
-    should_record =
-      should_record_exchange(request_data, tenant_id) &&
-        should_record_based_on_rate_limit(tenant_id)
+    result1 = should_record_exchange(request_data, tenant_id)
+    result2 = should_record_based_on_rate_limit(tenant_id)
+    should_record = result1 && result2
+
+    Logger.info(
+      "[do_handle_regular_http_request] tenant=#{tenant_id} should_record_exchange=#{result1} rate_limit=#{result2} final=#{should_record}"
+    )
 
     request_start_time = System.monotonic_time(:millisecond)
     user_id = Map.get(request_data, :user_id)
@@ -3956,6 +3979,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
   defp handle_websocket_upgrade(socket, request_data) do
     Logger.info("🔌 WebSocket upgrade request detected")
+    upgrade_start = System.monotonic_time(:microsecond)
 
     is_ssl = ssl_socket?(socket)
     auth_info = Map.get(request_data, :auth_info, %{})
@@ -3969,61 +3993,110 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     websocket_enabled = Map.get(settings, :websocket_enabled, false)
 
     if websocket_enabled do
-      process_websocket_upgrade(socket, request_data, is_ssl, tenant_id, user_id, auth_info)
+      process_websocket_upgrade(
+        socket,
+        request_data,
+        is_ssl,
+        tenant_id,
+        user_id,
+        auth_info,
+        upgrade_start
+      )
     else
+      :telemetry.execute(
+        [:reactive_proxy, :websocket, :rejected],
+        %{count: 1},
+        %{tenant_id: tenant_id, reason: :disabled}
+      )
+
       reject_websocket_upgrade(socket, request_data, tenant_id, user_id, auth_info)
     end
   end
 
-  defp process_websocket_upgrade(socket, request_data, is_ssl, tenant_id, user_id, auth_info) do
+  defp process_websocket_upgrade(
+         socket,
+         request_data,
+         is_ssl,
+         tenant_id,
+         user_id,
+         auth_info,
+         upgrade_start
+       ) do
     url = build_websocket_url(request_data, is_ssl)
     Logger.info("WebSocket upgrade to: #{url}")
 
     session_attrs =
       build_websocket_session_attrs(socket, request_data, url, tenant_id, user_id, auth_info)
 
-    case WebSocketRecorder.record_session(session_attrs) do
-      {:ok, session} ->
-        # Attempt WebSocket upgrade
-        case WebSocketHandler.upgrade_connection(socket, url, request_data.headers) do
-          {:ok, ws_session} ->
-            Logger.info("✅ WebSocket upgrade successful for session #{session.session_id}")
+    session_id = session_attrs.session_id
 
-            # Update connection type to WebSocket
-            update_connection_type(:websocket)
+    # Track upstream connection time - connect FIRST, before DB write
+    connect_start = System.monotonic_time(:microsecond)
 
-            # Send 101 Switching Protocols response to client
-            response_headers = Map.get(ws_session, :response_headers, [])
-            send_websocket_upgrade_response(socket, response_headers)
+    # Attempt WebSocket upgrade BEFORE DB write (DB was causing 412ms blocking!)
+    case WebSocketHandler.upgrade_connection(socket, url, request_data.headers) do
+      {:ok, ws_session} ->
+        connect_duration = System.monotonic_time(:microsecond) - connect_start
 
-            # Update session status to connected
-            # Convert headers list to map for Ash
-            headers_map = Map.new(request_data.headers)
+        # Record session via buffer (non-blocking, handles batching under load)
+        WebSocketRecorder.record_session_buffered(session_attrs)
 
-            WebSocketRecorder.record_connection(
-              session.session_id,
-              headers_map
-            )
+        upgrade_duration = System.monotonic_time(:microsecond) - upgrade_start
 
-            # Handle the WebSocket connection in the current process
-            # (avoids socket ownership transfer issues)
-            handle_websocket_connection(socket, ws_session, session)
+        :telemetry.execute(
+          [:reactive_proxy, :websocket, :upgrade],
+          %{
+            duration: upgrade_duration,
+            db_duration: 0,
+            connect_duration: connect_duration
+          },
+          %{tenant_id: tenant_id, url: url, session_id: session_id}
+        )
 
-          {:error, reason} ->
-            Logger.error("❌ WebSocket upgrade failed: #{inspect(reason)}")
+        :telemetry.execute(
+          [:reactive_proxy, :websocket, :connection],
+          %{count: 1},
+          %{tenant_id: tenant_id, status: :connected}
+        )
 
-            send_error_response(
-              socket,
-              500,
-              "WebSocket Upgrade Failed",
-              request_data.headers,
-              reason
-            )
-        end
+        Logger.info("✅ WebSocket upgrade successful for session #{session_id}")
+
+        # Update connection type to WebSocket
+        update_connection_type(:websocket)
+
+        # Send 101 Switching Protocols response to client
+        response_headers = Map.get(ws_session, :response_headers, [])
+        send_websocket_upgrade_response(socket, response_headers)
+
+        # Record connection async (don't block)
+        headers_map = Map.new(request_data.headers)
+
+        Task.start(fn ->
+          WebSocketRecorder.record_connection(session_id, headers_map)
+        end)
+
+        # Create minimal session struct for handler (only needs session_id)
+        session = %{session_id: session_id}
+
+        # Handle the WebSocket connection in the current process
+        handle_websocket_connection(socket, ws_session, session, tenant_id)
 
       {:error, reason} ->
-        Logger.error("Failed to record WebSocket session: #{inspect(reason)}")
-        send_error_response(socket, 500, "Internal Server Error", request_data.headers, reason)
+        :telemetry.execute(
+          [:reactive_proxy, :websocket, :upgrade_failed],
+          %{count: 1},
+          %{tenant_id: tenant_id, reason: inspect(reason)}
+        )
+
+        Logger.error("❌ WebSocket upgrade failed: #{inspect(reason)}")
+
+        send_error_response(
+          socket,
+          500,
+          "WebSocket Upgrade Failed",
+          request_data.headers,
+          reason
+        )
     end
   end
 
@@ -4200,7 +4273,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     end
   end
 
-  defp handle_websocket_connection(client_socket, ws_session, session) do
+  defp handle_websocket_connection(client_socket, ws_session, session, tenant_id) do
     Logger.info("Managing WebSocket connection for session #{session.session_id}")
 
     # Get the upstream socket from Mint connection
@@ -4231,43 +4304,79 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     )
 
     # Main WebSocket loop - parse frames and record traffic
-    websocket_loop(client_socket, upstream_socket, ws_session, session.session_id)
+    websocket_loop(client_socket, upstream_socket, ws_session, session.session_id, tenant_id)
   end
 
-  defp websocket_loop(client_socket, upstream_socket, ws_session, session_id) do
+  defp websocket_loop(client_socket, upstream_socket, ws_session, session_id, tenant_id) do
     Logger.debug("[WS #{session_id}] Loop waiting for messages...")
 
     receive do
       {tag, ^client_socket, data} when tag in [:tcp, :ssl] ->
-        handle_ws_client_data(client_socket, upstream_socket, ws_session, session_id, data)
+        handle_ws_client_data(
+          client_socket,
+          upstream_socket,
+          ws_session,
+          session_id,
+          data,
+          tenant_id
+        )
 
       {tag, ^upstream_socket, data} when tag in [:tcp, :ssl] ->
-        handle_ws_upstream_data(client_socket, upstream_socket, ws_session, session_id, data)
+        handle_ws_upstream_data(
+          client_socket,
+          upstream_socket,
+          ws_session,
+          session_id,
+          data,
+          tenant_id
+        )
 
       {tag, socket} when tag in [:tcp_closed, :ssl_closed] ->
-        handle_ws_socket_closed(ws_session, client_socket, socket, session_id)
+        handle_ws_socket_closed(ws_session, client_socket, socket, session_id, tenant_id)
 
       {tag, socket, reason} when tag in [:tcp_error, :ssl_error] ->
-        handle_ws_socket_error(ws_session, client_socket, socket, reason, session_id)
+        handle_ws_socket_error(ws_session, client_socket, socket, reason, session_id, tenant_id)
 
       msg ->
         Logger.warning("[WS #{session_id}] Unexpected message in WebSocket loop: #{inspect(msg)}")
-        websocket_loop(client_socket, upstream_socket, ws_session, session_id)
+        websocket_loop(client_socket, upstream_socket, ws_session, session_id, tenant_id)
     end
   end
 
-  defp handle_ws_client_data(client_socket, _upstream_socket, ws_session, session_id, data) do
+  defp handle_ws_client_data(
+         client_socket,
+         _upstream_socket,
+         ws_session,
+         session_id,
+         data,
+         tenant_id
+       ) do
+    receive_time = System.monotonic_time(:microsecond)
     Logger.debug("[WS #{session_id}] Client -> Upstream: #{byte_size(data)} bytes")
 
     case Mint.WebSocket.decode(ws_session.websocket, data) do
       {:ok, websocket, frames} ->
         # Update last activity on WebSocket message
         touch_connection_activity()
+
         record_ws_frames(frames, session_id, :client_to_server, ws_session, client_socket)
         actual_upstream = Mint.HTTP.get_socket(ws_session.upstream_conn)
         send_to_socket(actual_upstream, data)
+
+        # Emit telemetry after forwarding to capture processing latency
+        forward_time = System.monotonic_time(:microsecond)
+
+        emit_ws_frame_telemetry(
+          frames,
+          :client_to_server,
+          byte_size(data),
+          tenant_id,
+          receive_time,
+          forward_time
+        )
+
         updated_session = %{ws_session | websocket: websocket}
-        websocket_loop(client_socket, actual_upstream, updated_session, session_id)
+        websocket_loop(client_socket, actual_upstream, updated_session, session_id, tenant_id)
 
       {:error, _websocket, reason} ->
         Logger.error("[WS #{session_id}] Error decoding client data: #{inspect(reason)}")
@@ -4276,22 +4385,59 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     end
   end
 
-  defp handle_ws_upstream_data(client_socket, upstream_socket, ws_session, session_id, data) do
+  defp handle_ws_upstream_data(
+         client_socket,
+         upstream_socket,
+         ws_session,
+         session_id,
+         data,
+         tenant_id
+       ) do
+    receive_time = System.monotonic_time(:microsecond)
     Logger.debug("[WS #{session_id}] Upstream -> Client: #{byte_size(data)} bytes")
 
     case Mint.WebSocket.decode(ws_session.websocket, data) do
       {:ok, websocket, frames} ->
         # Update last activity on WebSocket message
         touch_connection_activity()
+
         record_ws_frames(frames, session_id, :server_to_client, ws_session, client_socket)
         send_to_socket(client_socket, data)
+
+        # Emit telemetry after forwarding to capture processing latency
+        forward_time = System.monotonic_time(:microsecond)
+
+        emit_ws_frame_telemetry(
+          frames,
+          :server_to_client,
+          byte_size(data),
+          tenant_id,
+          receive_time,
+          forward_time
+        )
+
         updated_session = %{ws_session | websocket: websocket}
-        websocket_loop(client_socket, upstream_socket, updated_session, session_id)
+        websocket_loop(client_socket, upstream_socket, updated_session, session_id, tenant_id)
 
       {:error, _websocket, reason} ->
         Logger.error("[WS #{session_id}] Error decoding upstream data: #{inspect(reason)}")
         WebSocketHandler.close_connection(ws_session, 1002, "Protocol Error")
         close_socket(client_socket)
+    end
+  end
+
+  defp emit_ws_frame_telemetry(frames, direction, bytes, tenant_id, receive_time, forward_time) do
+    frame_count = length(frames)
+
+    if frame_count > 0 do
+      # Calculate proxy processing latency (time from receive to forward)
+      forward_latency = forward_time - receive_time
+
+      :telemetry.execute(
+        [:reactive_proxy, :websocket, :message],
+        %{count: frame_count, bytes: bytes, forward_latency: forward_latency},
+        %{tenant_id: tenant_id, direction: direction}
+      )
     end
   end
 
@@ -4325,16 +4471,30 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
   defp record_ws_frame(_frame, _session_id, _direction, _ws_session, _client_socket), do: :ok
 
-  defp handle_ws_socket_closed(ws_session, client_socket, socket, session_id) do
+  defp handle_ws_socket_closed(ws_session, client_socket, socket, session_id, tenant_id) do
     side = if socket == client_socket, do: "client", else: "upstream"
     Logger.info("[WS #{session_id}] WebSocket connection closed by #{side}")
+
+    :telemetry.execute(
+      [:reactive_proxy, :websocket, :closed],
+      %{count: 1},
+      %{tenant_id: tenant_id, side: String.to_atom(side), reason: :normal}
+    )
+
     WebSocketHandler.close_connection(ws_session, 1001, "Connection Closed")
     close_socket(client_socket)
   end
 
-  defp handle_ws_socket_error(ws_session, client_socket, socket, reason, session_id) do
+  defp handle_ws_socket_error(ws_session, client_socket, socket, reason, session_id, tenant_id) do
     side = if socket == client_socket, do: "client", else: "upstream"
     Logger.error("[WS #{session_id}] WebSocket error on #{side}: #{inspect(reason)}")
+
+    :telemetry.execute(
+      [:reactive_proxy, :websocket, :closed],
+      %{count: 1},
+      %{tenant_id: tenant_id, side: String.to_atom(side), reason: :error}
+    )
+
     WebSocketHandler.close_connection(ws_session, 1002, "Connection Error")
     close_socket(client_socket)
   end
@@ -6956,10 +7116,21 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         case get_compiler_options_for_version(tenant_id, version) do
           {:ok, options} ->
             # Check if record_exchanges is enabled (handle both string and atom keys)
-            Map.get(options, "record_exchanges", false) ||
-              Map.get(options, :record_exchanges, false)
+            result =
+              Map.get(options, "record_exchanges", false) ||
+                Map.get(options, :record_exchanges, false)
 
-          _ ->
+            Logger.debug(
+              "[should_record_exchange] compiled mode: tenant=#{tenant_id} version=#{version} options=#{inspect(options)} result=#{result}"
+            )
+
+            result
+
+          error ->
+            Logger.warning(
+              "[should_record_exchange] failed to get options: tenant=#{tenant_id} version=#{version} error=#{inspect(error)}"
+            )
+
             # Default to recording if we can't get options
             true
         end
@@ -6985,14 +7156,28 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
     case Storage.get_module(tenant_id, version) do
       {:ok, module_data} when is_map(module_data.metadata) ->
+        Logger.debug(
+          "[get_compiler_options] metadata=#{inspect(module_data.metadata)} metadata_keys=#{inspect(Map.keys(module_data.metadata))}"
+        )
+
         # Handle both string and atom keys
         options =
           Map.get(module_data.metadata, "compiler_options") ||
             Map.get(module_data.metadata, :compiler_options, %{})
 
+        Logger.debug("[get_compiler_options] resolved options=#{inspect(options)}")
+
         {:ok, options}
 
-      _ ->
+      {:ok, module_data} ->
+        Logger.warning(
+          "[get_compiler_options] metadata not a map: #{inspect(module_data.metadata)}"
+        )
+
+        {:error, :invalid_metadata}
+
+      error ->
+        Logger.warning("[get_compiler_options] Storage.get_module error: #{inspect(error)}")
         {:error, :not_found}
     end
   end
@@ -7021,37 +7206,32 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     request = Map.put(base_request, :port, HttpUtils.extract_port_from_request(base_request))
 
     # Apply routing rules through the engine
-    case RoutingRuleEngine.apply_rules(request, tenant_id) do
-      {:ok, transformed, matching_rules} ->
-        # Extract configuration overrides from first matching rule
-        rule_overrides = extract_rule_overrides(matching_rules)
+    {:ok, transformed, matching_rules} = RoutingRuleEngine.apply_rules(request, tenant_id)
 
-        # Update request_data with transformations
-        request_data
-        |> Map.merge(%{
-          headers: transformed.headers,
-          path: transformed.path,
-          transformed_url: transformed.url,
-          original_url: url,
-          routing_rules_applied: matching_rules != [],
-          matching_rules: matching_rules,
-          request_id: request.request_id,
-          # Configuration overrides from rule metadata
-          rule_overrides: rule_overrides,
-          # Pass through compiled rules tracking fields
-          compiled_rules_version: transformed[:compiled_rules_version],
-          rule_evaluation_time_us: transformed[:rule_evaluation_time_us],
-          rule_evaluation_mode: transformed[:rule_evaluation_mode],
-          # Pass through the record_execution flag
-          record_execution: transformed[:record_execution]
-        })
-        |> maybe_update_body(transformed, request_data)
-        |> update_uri_from_transformed(transformed)
+    # Extract configuration overrides from first matching rule
+    rule_overrides = extract_rule_overrides(matching_rules)
 
-      {:error, reason} ->
-        Logger.warning("Failed to apply routing rules: #{inspect(reason)}")
-        request_data
-    end
+    # Update request_data with transformations
+    request_data
+    |> Map.merge(%{
+      headers: transformed.headers,
+      path: transformed.path,
+      transformed_url: transformed.url,
+      original_url: url,
+      routing_rules_applied: matching_rules != [],
+      matching_rules: matching_rules,
+      request_id: request.request_id,
+      # Configuration overrides from rule metadata
+      rule_overrides: rule_overrides,
+      # Pass through compiled rules tracking fields
+      compiled_rules_version: transformed[:compiled_rules_version],
+      rule_evaluation_time_us: transformed[:rule_evaluation_time_us],
+      rule_evaluation_mode: transformed[:rule_evaluation_mode],
+      # Pass through the record_execution flag
+      record_execution: transformed[:record_execution]
+    })
+    |> maybe_update_body(transformed, request_data)
+    |> update_uri_from_transformed(transformed)
   rescue
     error ->
       Logger.error("Error applying routing rules: #{inspect(error)}")
