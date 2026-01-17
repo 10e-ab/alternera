@@ -77,6 +77,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     [:reactive_proxy, :hot_path, :authentication],
     [:reactive_proxy, :hot_path, :test_matching],
     [:reactive_proxy, :hot_path, :request_prep],
+    [:reactive_proxy, :hot_path, :request_prep_breakdown],
     [:reactive_proxy, :hot_path, :broadcast_request],
     [:reactive_proxy, :hot_path, :total_request],
     [:reactive_proxy, :hot_path, :response_processing],
@@ -92,6 +93,9 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     [:reactive_proxy, :hot_path, :h2_stream_queue_delay],
     # Routing rules events (already exist in RoutingRuleEngine)
     [:reactive_proxy, :routing_rules, :apply, :stop],
+    # Detailed routing rules evaluation events
+    [:reactive_proxy, :routing_rules, :evaluate, :compiled],
+    [:reactive_proxy, :routing_rules, :evaluate, :interpreted],
     # HTTP/2 connection management events
     [:reactive_proxy, :outbound, :http2, :connection_created],
     [:reactive_proxy, :outbound, :http2, :connections_exhausted],
@@ -110,7 +114,11 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     [:reactive_proxy, :exchange_buffer, :mode_change],
     [:reactive_proxy, :exchange_buffer, :error],
     # Inbound HTTP/2 max_concurrent_streams enforcement
-    [:reactive_proxy, :inbound, :http2, :stream_refused]
+    [:reactive_proxy, :inbound, :http2, :stream_refused],
+    # HTTP/1.1 pool connection reuse tracking
+    [:reactive_proxy, :pool, :connection_decision],
+    # HTTP/1.1 pool checkin tracking
+    [:reactive_proxy, :pool, :checkin_event]
   ]
 
   # DB Connection telemetry events
@@ -279,6 +287,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
 
     report_configuration()
     report_pool_stats(pool_stats)
+    report_pool_connection_decisions(metrics)
     report_timing_metrics(metrics)
     report_db_queue_metrics(metrics)
 
@@ -768,6 +777,10 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       authentication: [],
       test_matching: [],
       request_prep: [],
+      # Request prep breakdown (HTTP/2 specific detailed timing)
+      request_prep_routing_rules: [],
+      request_prep_should_record: [],
+      request_prep_broadcast: [],
       # Broadcast request breakdown
       broadcast_url_parse: [],
       broadcast_header_redact: [],
@@ -784,6 +797,20 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       request_complete: [],
       connect_setup: [],
       routing_rules: [],
+      # Detailed routing rules evaluation breakdown
+      routing_rules_compiled: [],
+      routing_rules_compiled_module_eval: [],
+      routing_rules_compiled_transform: [],
+      routing_rules_interpreted: [],
+      routing_rules_interpreted_fetch: [],
+      routing_rules_interpreted_match: [],
+      routing_rules_interpreted_transform: [],
+      # Detailed test matching breakdown
+      test_matching_lookup: [],
+      test_matching_match: [],
+      test_matching_execute: [],
+      test_matching_matched_count: 0,
+      test_matching_not_matched_count: 0,
       # DB metrics per repo (microseconds, converted from Ecto native units)
       db_main_queue_time: [],
       db_main_query_time: [],
@@ -793,6 +820,20 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       idle_timeout_count: 0,
       connection_closed_count: 0,
       http2_goaway_count: 0,
+      # HTTP/1.1 pool connection decision counters
+      pool_conn_fresh_worker: 0,
+      pool_conn_scheme_mismatch: 0,
+      pool_conn_host_mismatch: 0,
+      pool_conn_port_mismatch: 0,
+      pool_conn_mint_nil: 0,
+      pool_conn_closed: 0,
+      pool_conn_reused: 0,
+      # HTTP/1.1 pool checkin counters
+      pool_checkin_attempt: 0,
+      pool_checkin_success: 0,
+      pool_checkin_transfer_failed: 0,
+      pool_checkin_invalid: 0,
+      pool_checkin_closed: 0,
       # HTTP/2 streaming response metrics
       streaming_headers_total: [],
       streaming_headers_encode: [],
@@ -910,6 +951,32 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     update_in(metrics, [:http2_goaway_count], &(&1 + c))
   end
 
+  # HTTP/1.1 pool connection decision tracking
+  defp record_metric(metrics, [:reactive_proxy, :pool, :connection_decision], %{count: 1}, meta) do
+    case meta[:reason] do
+      :fresh_worker -> update_in(metrics, [:pool_conn_fresh_worker], &(&1 + 1))
+      :scheme_mismatch -> update_in(metrics, [:pool_conn_scheme_mismatch], &(&1 + 1))
+      :host_mismatch -> update_in(metrics, [:pool_conn_host_mismatch], &(&1 + 1))
+      :port_mismatch -> update_in(metrics, [:pool_conn_port_mismatch], &(&1 + 1))
+      :mint_nil -> update_in(metrics, [:pool_conn_mint_nil], &(&1 + 1))
+      :connection_closed -> update_in(metrics, [:pool_conn_closed], &(&1 + 1))
+      :reused -> update_in(metrics, [:pool_conn_reused], &(&1 + 1))
+      _ -> metrics
+    end
+  end
+
+  # HTTP/1.1 pool checkin tracking
+  defp record_metric(metrics, [:reactive_proxy, :pool, :checkin_event], %{count: 1}, meta) do
+    case meta[:reason] do
+      :checkin_attempt -> update_in(metrics, [:pool_checkin_attempt], &(&1 + 1))
+      :checkin_success -> update_in(metrics, [:pool_checkin_success], &(&1 + 1))
+      :checkin_transfer_failed -> update_in(metrics, [:pool_checkin_transfer_failed], &(&1 + 1))
+      :checkin_invalid -> update_in(metrics, [:pool_checkin_invalid], &(&1 + 1))
+      :checkin_closed -> update_in(metrics, [:pool_checkin_closed], &(&1 + 1))
+      _ -> metrics
+    end
+  end
+
   defp record_metric(metrics, [:reactive_proxy, :ssl, :client_handshake], %{duration: d}, meta) do
     tenant_id = meta[:tenant_id]
     update_in(metrics, [:client_handshake], &[{tenant_id, d} | &1])
@@ -989,6 +1056,46 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     end)
   end
 
+  # Special handler for test_matching with detailed metrics
+  defp record_metric(
+         metrics,
+         [:reactive_proxy, :hot_path, :test_matching],
+         measurements,
+         meta
+       ) do
+    tenant_id = meta[:tenant_id]
+    matched = meta[:matched] || false
+
+    metrics
+    |> update_in([:test_matching], &[{tenant_id, measurements.duration} | &1])
+    |> update_in([:test_matching_lookup], &[{tenant_id, measurements[:lookup_us] || 0} | &1])
+    |> update_in([:test_matching_match], &[{tenant_id, measurements[:match_us] || 0} | &1])
+    |> update_in([:test_matching_execute], &[{tenant_id, measurements[:execute_us] || 0} | &1])
+    |> then(fn m ->
+      if matched do
+        update_in(m, [:test_matching_matched_count], &(&1 + 1))
+      else
+        update_in(m, [:test_matching_not_matched_count], &(&1 + 1))
+      end
+    end)
+  end
+
+  # Request prep detailed breakdown (HTTP/2 specific) - MUST be before generic hot_path handler
+  defp record_metric(
+         metrics,
+         [:reactive_proxy, :hot_path, :request_prep_breakdown],
+         measurements,
+         meta
+       ) do
+    tenant_id = meta[:tenant_id]
+
+    metrics
+    |> update_in([:request_prep_routing_rules], &[{tenant_id, measurements.routing_rules} | &1])
+    |> update_in([:request_prep_should_record], &[{tenant_id, measurements.should_record} | &1])
+    |> update_in([:request_prep_broadcast], &[{tenant_id, measurements.broadcast} | &1])
+  end
+
+  # Generic hot_path handler for phases with duration
   defp record_metric(metrics, [:reactive_proxy, :hot_path, phase], %{duration: d}, meta) do
     key = phase
     tenant_id = meta[:tenant_id]
@@ -1008,6 +1115,52 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
        ) do
     tenant_id = meta[:tenant_id]
     update_in(metrics, [:routing_rules], &[{tenant_id, d} | &1])
+  end
+
+  # Detailed routing rules evaluation - compiled mode
+  defp record_metric(
+         metrics,
+         [:reactive_proxy, :routing_rules, :evaluate, :compiled],
+         measurements,
+         meta
+       ) do
+    tenant_id = meta[:tenant_id]
+
+    metrics
+    |> update_in([:routing_rules_compiled], &[{tenant_id, measurements.duration} | &1])
+    |> update_in(
+      [:routing_rules_compiled_module_eval],
+      &[{tenant_id, measurements[:module_eval_us] || 0} | &1]
+    )
+    |> update_in(
+      [:routing_rules_compiled_transform],
+      &[{tenant_id, measurements[:transform_us] || 0} | &1]
+    )
+  end
+
+  # Detailed routing rules evaluation - interpreted mode
+  defp record_metric(
+         metrics,
+         [:reactive_proxy, :routing_rules, :evaluate, :interpreted],
+         measurements,
+         meta
+       ) do
+    tenant_id = meta[:tenant_id]
+
+    metrics
+    |> update_in([:routing_rules_interpreted], &[{tenant_id, measurements.duration} | &1])
+    |> update_in(
+      [:routing_rules_interpreted_fetch],
+      &[{tenant_id, measurements[:rules_fetch_us] || 0} | &1]
+    )
+    |> update_in(
+      [:routing_rules_interpreted_match],
+      &[{tenant_id, measurements[:match_us] || 0} | &1]
+    )
+    |> update_in(
+      [:routing_rules_interpreted_transform],
+      &[{tenant_id, measurements[:transform_us] || 0} | &1]
+    )
   end
 
   defp record_metric(metrics, [:reactive_proxy, :repo, :query], measurements, _meta) do
@@ -1434,6 +1587,80 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     end
   end
 
+  defp report_pool_connection_decisions(metrics) do
+    total_new =
+      metrics.pool_conn_fresh_worker + metrics.pool_conn_scheme_mismatch +
+        metrics.pool_conn_host_mismatch + metrics.pool_conn_port_mismatch +
+        metrics.pool_conn_mint_nil + metrics.pool_conn_closed
+
+    total = total_new + metrics.pool_conn_reused
+
+    if total > 0 do
+      IO.puts("\n  HTTP/1.1 POOL CONNECTION DECISIONS")
+      IO.puts("  " <> String.duplicate("-", 40))
+
+      reuse_rate =
+        if total > 0,
+          do: Float.round(metrics.pool_conn_reused / total * 100, 1),
+          else: 0.0
+
+      IO.puts("  Reused: #{metrics.pool_conn_reused} (#{reuse_rate}%)")
+      IO.puts("  New connections: #{total_new}")
+
+      if total_new > 0 do
+        IO.puts("    - Fresh worker: #{metrics.pool_conn_fresh_worker}")
+        IO.puts("    - Connection closed: #{metrics.pool_conn_closed}")
+        IO.puts("    - Mint nil: #{metrics.pool_conn_mint_nil}")
+
+        if metrics.pool_conn_scheme_mismatch > 0 do
+          IO.puts("    - Scheme mismatch: #{metrics.pool_conn_scheme_mismatch}")
+        end
+
+        if metrics.pool_conn_host_mismatch > 0 do
+          IO.puts("    - Host mismatch: #{metrics.pool_conn_host_mismatch}")
+        end
+
+        if metrics.pool_conn_port_mismatch > 0 do
+          IO.puts("    - Port mismatch: #{metrics.pool_conn_port_mismatch}")
+        end
+      end
+
+      # Report checkin stats if any
+      checkin_total = metrics.pool_checkin_attempt
+
+      if checkin_total > 0 do
+        IO.puts("\n  HTTP/1.1 POOL CHECKIN RESULTS")
+        IO.puts("  " <> String.duplicate("-", 40))
+
+        success_rate =
+          Float.round(metrics.pool_checkin_success / checkin_total * 100, 1)
+
+        IO.puts("  Total checkin attempts: #{checkin_total}")
+        IO.puts("  Successful checkins: #{metrics.pool_checkin_success} (#{success_rate}%)")
+
+        failed =
+          metrics.pool_checkin_transfer_failed + metrics.pool_checkin_invalid +
+            metrics.pool_checkin_closed
+
+        if failed > 0 do
+          IO.puts("  Failed checkins: #{failed}")
+
+          if metrics.pool_checkin_transfer_failed > 0 do
+            IO.puts("    - Transfer failed: #{metrics.pool_checkin_transfer_failed}")
+          end
+
+          if metrics.pool_checkin_invalid > 0 do
+            IO.puts("    - Invalid connection: #{metrics.pool_checkin_invalid}")
+          end
+
+          if metrics.pool_checkin_closed > 0 do
+            IO.puts("    - Closed status: #{metrics.pool_checkin_closed}")
+          end
+        end
+      end
+    end
+  end
+
   defp report_configuration do
     # Precedence: :proxy/:inbound (env var overrides) -> :proxy_defaults (config.exs)
     proxy_config = Application.get_env(:reactive_proxy, :proxy, [])
@@ -1625,8 +1852,11 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     IO.puts("  " <> String.duplicate("-", 40))
 
     report_base_timing_metrics(metrics)
+    report_request_prep_breakdown(metrics)
     report_broadcast_metrics(metrics)
     report_response_processing_metrics(metrics)
+    report_routing_rules_detailed(metrics)
+    report_test_matching_detailed(metrics)
     report_connection_lifecycle_counters(metrics)
     report_inbound_http2_stream_limiting(metrics)
     report_http2_connection_management(metrics)
@@ -1658,6 +1888,23 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     Enum.each(timing_metrics, fn {name, samples} ->
       report_timing_metric(name, samples)
     end)
+  end
+
+  defp report_request_prep_breakdown(metrics) do
+    if metrics.request_prep_routing_rules != [] do
+      IO.puts("\n  REQUEST PREP BREAKDOWN (microseconds)")
+      IO.puts("  " <> String.duplicate("-", 40))
+
+      prep_metrics = [
+        {"  Routing Rules", metrics.request_prep_routing_rules},
+        {"  Should Record Check", metrics.request_prep_should_record},
+        {"  Broadcast Request", metrics.request_prep_broadcast}
+      ]
+
+      Enum.each(prep_metrics, fn {name, samples} ->
+        report_timing_metric(name, samples)
+      end)
+    end
   end
 
   defp report_broadcast_metrics(metrics) do
@@ -1694,6 +1941,79 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       Enum.each(resp_proc_metrics, fn {name, samples} ->
         report_timing_metric(name, samples)
       end)
+    end
+  end
+
+  defp report_routing_rules_detailed(metrics) do
+    has_compiled = metrics.routing_rules_compiled != []
+    has_interpreted = metrics.routing_rules_interpreted != []
+
+    if has_compiled or has_interpreted do
+      IO.puts("\n  ROUTING RULES EVALUATION BREAKDOWN (microseconds)")
+      IO.puts("  " <> String.duplicate("-", 40))
+
+      if has_compiled do
+        IO.puts("  Compiled Mode:")
+
+        compiled_metrics = [
+          {"    Module Evaluation", metrics.routing_rules_compiled_module_eval},
+          {"    Transformation", metrics.routing_rules_compiled_transform},
+          {"    Total", metrics.routing_rules_compiled}
+        ]
+
+        Enum.each(compiled_metrics, fn {name, samples} ->
+          report_timing_metric(name, samples)
+        end)
+      end
+
+      if has_interpreted do
+        IO.puts("  Interpreted Mode:")
+
+        interpreted_metrics = [
+          {"    Rules Fetch", metrics.routing_rules_interpreted_fetch},
+          {"    Condition Matching", metrics.routing_rules_interpreted_match},
+          {"    Transformation", metrics.routing_rules_interpreted_transform},
+          {"    Total", metrics.routing_rules_interpreted}
+        ]
+
+        Enum.each(interpreted_metrics, fn {name, samples} ->
+          report_timing_metric(name, samples)
+        end)
+      end
+    end
+  end
+
+  defp report_test_matching_detailed(metrics) do
+    has_test_matching = metrics.test_matching != []
+
+    if has_test_matching do
+      total_checks = metrics.test_matching_matched_count + metrics.test_matching_not_matched_count
+
+      IO.puts("\n  TEST MATCHING BREAKDOWN (microseconds)")
+      IO.puts("  " <> String.duplicate("-", 40))
+
+      test_metrics = [
+        {"  Test Lookup", metrics.test_matching_lookup},
+        {"  Condition Matching", metrics.test_matching_match},
+        {"  Test Execution", metrics.test_matching_execute},
+        {"  Total", metrics.test_matching}
+      ]
+
+      Enum.each(test_metrics, fn {name, samples} ->
+        report_timing_metric(name, samples)
+      end)
+
+      if total_checks > 0 do
+        IO.puts("")
+        IO.puts("  Match Statistics:")
+        IO.puts("    Matched: #{metrics.test_matching_matched_count}")
+        IO.puts("    Not Matched: #{metrics.test_matching_not_matched_count}")
+
+        match_rate =
+          Float.round(metrics.test_matching_matched_count / total_checks * 100, 1)
+
+        IO.puts("    Match Rate: #{match_rate}%")
+      end
     end
   end
 

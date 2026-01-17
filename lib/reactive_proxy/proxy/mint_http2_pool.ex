@@ -737,6 +737,16 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
             _ -> "HTTP/1.1"
           end
 
+        # For HTTP/2 in active mode, drain any pending messages (SETTINGS, etc.)
+        # that arrived during connection setup. This ensures Mint's state is
+        # synchronized with the server before we make requests.
+        conn =
+          if protocol == "HTTP/2" do
+            drain_pending_messages(conn)
+          else
+            conn
+          end
+
         # Log server's max_concurrent_streams for HTTP/2 connections
         server_max_streams =
           if protocol == "HTTP/2" do
@@ -839,6 +849,51 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
     "te"
   ]
 
+  # HTTP/2 max frame size - use as chunk size for streaming
+  @http2_max_frame_size 16_384
+  # Threshold above which we use streaming mode (use slightly under initial window to be safe)
+  @http2_streaming_threshold 60_000
+
+  defp make_request(conn, path, method, headers, body) when is_function(body, 0) do
+    # Handle streaming body function - collect all chunks first
+    # HTTP/2 in Mint requires iodata, not streaming functions
+    Logger.debug("[HTTP/2 Pool] Collecting streaming body for HTTP/2 request")
+
+    case collect_streaming_body(body, []) do
+      {:ok, collected_body} ->
+        collected_binary = IO.iodata_to_binary(collected_body)
+        Logger.debug("[HTTP/2 Pool] Collected #{byte_size(collected_binary)} bytes from stream")
+        make_request(conn, path, method, headers, collected_binary)
+
+      {:error, reason} ->
+        Logger.error("[HTTP/2 Pool] Failed to collect streaming body: #{inspect(reason)}")
+        {:error, conn, {:stream_collection_failed, reason}}
+    end
+  end
+
+  defp make_request(conn, path, method, headers, body) when is_binary(body) do
+    method = normalize_method(method)
+    filtered_headers = filter_http2_headers(headers)
+
+    # For large bodies, use streaming mode to handle HTTP/2 flow control
+    if byte_size(body) > @http2_streaming_threshold do
+      Logger.debug("[HTTP/2 Pool] Large body (#{byte_size(body)} bytes), using streaming mode")
+
+      make_streaming_request(conn, path, method, filtered_headers, body)
+    else
+      Logger.debug("[HTTP/2 Pool] Making request: method=#{method}, path=#{path}")
+      Logger.debug("[HTTP/2 Pool] Headers being sent to Mint: #{inspect(filtered_headers)}")
+
+      case Mint.HTTP.request(conn, method, path, filtered_headers, body) do
+        {:ok, conn, ref} ->
+          {:ok, conn, ref}
+
+        {:error, conn, reason} ->
+          {:error, conn, reason}
+      end
+    end
+  end
+
   defp make_request(conn, path, method, headers, body) do
     method = normalize_method(method)
 
@@ -854,6 +909,192 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
 
       {:error, conn, reason} ->
         {:error, conn, reason}
+    end
+  end
+
+  # Streaming request for large bodies with HTTP/2 flow control handling
+  defp make_streaming_request(conn, path, method, headers, body) do
+    # Open request in streaming mode
+    case Mint.HTTP.request(conn, method, path, headers, :stream) do
+      {:ok, conn, ref} ->
+        # Stream body in chunks with flow control
+        case stream_body_with_flow_control(conn, ref, body) do
+          {:ok, conn} ->
+            {:ok, conn, ref}
+
+          {:error, conn, reason} ->
+            {:error, conn, reason}
+        end
+
+      {:error, conn, reason} ->
+        {:error, conn, reason}
+    end
+  end
+
+  # Stream body data in chunks, handling flow control
+  defp stream_body_with_flow_control(conn, ref, <<>>) do
+    # All body data sent, signal end of stream
+    case Mint.HTTP.stream_request_body(conn, ref, :eof) do
+      {:ok, conn} -> {:ok, conn}
+      {:error, conn, reason} -> {:error, conn, reason}
+    end
+  end
+
+  defp stream_body_with_flow_control(conn, ref, body) do
+    # Use deadline-based approach for flow control handling
+    # Allow up to 30 seconds total for streaming large bodies
+    deadline = System.monotonic_time(:millisecond) + 30_000
+    stream_body_with_deadline(conn, ref, body, deadline)
+  end
+
+  defp stream_body_with_deadline(conn, ref, <<>>, _deadline) do
+    # All body data sent, signal end of stream
+    case Mint.HTTP.stream_request_body(conn, ref, :eof) do
+      {:ok, conn} -> {:ok, conn}
+      {:error, conn, reason} -> {:error, conn, reason}
+    end
+  end
+
+  defp stream_body_with_deadline(conn, ref, body, deadline) do
+    remaining = deadline - System.monotonic_time(:millisecond)
+
+    if remaining <= 0 do
+      {:error, conn, {:flow_control_timeout, "deadline exceeded streaming body"}}
+    else
+      # Send in small chunks to work with flow control
+      chunk_size = min(@http2_max_frame_size, byte_size(body))
+      <<chunk::binary-size(chunk_size), rest::binary>> = body
+
+      case send_chunk_with_flow_control(conn, ref, chunk, deadline) do
+        {:ok, conn} ->
+          stream_body_with_deadline(conn, ref, rest, deadline)
+
+        {:error, conn, reason} ->
+          {:error, conn, reason}
+      end
+    end
+  end
+
+  # Send a single chunk, handling flow control by waiting for WINDOW_UPDATE if needed
+  defp send_chunk_with_flow_control(conn, ref, chunk, deadline) do
+    case Mint.HTTP.stream_request_body(conn, ref, chunk) do
+      {:ok, conn} ->
+        {:ok, conn}
+
+      {:error, conn, %Mint.HTTPError{reason: {:exceeds_window_size, what, size}}} ->
+        # Flow control window exhausted, wait for WINDOW_UPDATE from server
+        remaining = deadline - System.monotonic_time(:millisecond)
+
+        if remaining <= 0 do
+          {:error, conn, {:flow_control_timeout, "deadline exceeded waiting for WINDOW_UPDATE"}}
+        else
+          Logger.debug(
+            "HTTP/2 flow control: #{what} window exhausted (#{size} bytes), waiting for WINDOW_UPDATE"
+          )
+
+          # Wait up to 2 seconds for WINDOW_UPDATE, or remaining time if less
+          wait_timeout = min(2000, remaining)
+
+          case wait_for_window_update(conn, ref, wait_timeout) do
+            {:ok, conn} ->
+              # Retry sending the chunk
+              send_chunk_with_flow_control(conn, ref, chunk, deadline)
+
+            {:error, conn, reason} ->
+              {:error, conn, reason}
+          end
+        end
+
+      {:error, conn, reason} ->
+        {:error, conn, reason}
+    end
+  end
+
+  # Wait for WINDOW_UPDATE frames from the server
+  # Mint automatically updates window sizes when processing messages via stream/2
+  # We also check for stream errors (RST_STREAM) which would invalidate the ref
+  defp wait_for_window_update(conn, _ref, timeout_ms) when timeout_ms <= 0 do
+    {:error, conn, {:flow_control_timeout, "timeout waiting for WINDOW_UPDATE"}}
+  end
+
+  defp wait_for_window_update(conn, ref, timeout_ms) do
+    start = System.monotonic_time(:millisecond)
+
+    receive do
+      message ->
+        case Mint.HTTP.stream(conn, message) do
+          {:ok, conn, responses} ->
+            # Check if any response indicates a stream error for our ref
+            case check_for_stream_error(responses, ref) do
+              {:error, reason} ->
+                Logger.warning("HTTP/2 stream error during flow control wait: #{inspect(reason)}")
+                {:error, conn, {:stream_error, reason}}
+
+              :ok ->
+                # Successfully processed frames - Mint handles WINDOW_UPDATE internally
+                {:ok, conn}
+            end
+
+          {:error, conn, reason, _responses} ->
+            {:error, conn, reason}
+
+          :unknown ->
+            # Not a Mint message, keep waiting with remaining time
+            elapsed = System.monotonic_time(:millisecond) - start
+            wait_for_window_update(conn, ref, timeout_ms - elapsed)
+        end
+    after
+      timeout_ms ->
+        {:error, conn,
+         {:flow_control_timeout, "no WINDOW_UPDATE received within #{timeout_ms}ms"}}
+    end
+  end
+
+  # Check responses for stream-level errors (RST_STREAM, etc.)
+  defp check_for_stream_error(responses, ref) do
+    Enum.find_value(responses, :ok, fn
+      {:error, ^ref, reason} -> {:error, reason}
+      _ -> nil
+    end)
+  end
+
+  # Drain any pending messages from the mailbox after connection setup
+  # This is important for HTTP/2 in active mode to process SETTINGS frames
+  defp drain_pending_messages(conn) do
+    receive do
+      message ->
+        case Mint.HTTP.stream(conn, message) do
+          {:ok, conn, _responses} ->
+            # Process more messages if available
+            drain_pending_messages(conn)
+
+          {:error, conn, _reason, _responses} ->
+            # Connection error, return current state
+            conn
+
+          :unknown ->
+            # Not a Mint message, continue draining
+            drain_pending_messages(conn)
+        end
+    after
+      0 ->
+        # No more messages, return the connection
+        conn
+    end
+  end
+
+  # Collect all chunks from a streaming body function
+  defp collect_streaming_body(stream_fn, acc) do
+    case stream_fn.() do
+      {:ok, chunk, next_fn} when is_binary(chunk) ->
+        collect_streaming_body(next_fn, [chunk | acc])
+
+      :eof ->
+        # Reverse to maintain order and return
+        {:ok, Enum.reverse(acc)}
+
+      {:error, reason} ->
+        {:error, reason}
     end
   end
 

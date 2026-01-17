@@ -93,8 +93,14 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
     NimblePool.checkout!(
       pool,
       :checkout,
-      fn {pid, _ref}, {_state_type, conn, _idle_time} ->
+      fn {pool_pid, _ref}, {_state_type, conn, _idle_time} ->
         checkout_duration = System.monotonic_time(:microsecond) - checkout_start
+        caller_pid = self()
+
+        Logger.debug(
+          "[Pool Checkout CB] pool_pid=#{inspect(pool_pid)}, caller_pid=#{inspect(caller_pid)}, " <>
+            "conn_host=#{conn && conn.host}:#{conn && conn.port}"
+        )
 
         :telemetry.execute(
           [:reactive_proxy, :pool, :checkout],
@@ -102,13 +108,14 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
           %{host: host, port: port, tenant_id: tenant_id}
         )
 
-        execute_pooled_request(conn, pid, request_context)
+        # Pass both caller_pid and pool_pid so we can transfer ownership correctly
+        execute_pooled_request(conn, caller_pid, pool_pid, request_context)
       end,
       pool_timeout
     )
   end
 
-  defp execute_pooled_request(conn, pid, ctx) do
+  defp execute_pooled_request(conn, caller_pid, pool_pid, ctx) do
     start_time = System.monotonic_time(:millisecond)
 
     {conn, connect_error} =
@@ -125,8 +132,8 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
     if conn == nil do
       handle_connection_failure(ctx.scheme, ctx.host, ctx.port, connect_error)
     else
-      conn = transfer_to_caller(conn, pid, ctx)
-      execute_and_handle_result(conn, ctx, start_time)
+      conn = transfer_to_caller(conn, caller_pid, ctx)
+      execute_and_handle_result(conn, pool_pid, ctx, start_time)
     end
   end
 
@@ -166,7 +173,7 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
     end
   end
 
-  defp execute_and_handle_result(conn, ctx, start_time) do
+  defp execute_and_handle_result(conn, pool_pid, ctx, start_time) do
     case make_request(
            conn,
            ctx.path,
@@ -177,14 +184,14 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
            ctx.response_callback
          ) do
       {:ok, response, conn} ->
-        handle_successful_request(response, conn, ctx.host, ctx.tenant_id, start_time)
+        handle_successful_request(response, conn, pool_pid, ctx.host, ctx.tenant_id, start_time)
 
       {:error, reason, conn} ->
-        handle_failed_request(reason, conn, ctx.tenant_id, start_time)
+        handle_failed_request(reason, conn, pool_pid, ctx.tenant_id, start_time)
     end
   end
 
-  defp handle_successful_request(response, conn, host, tenant_id, start_time) do
+  defp handle_successful_request(response, conn, pool_pid, host, tenant_id, start_time) do
     duration_ms = System.monotonic_time(:millisecond) - start_time
     Logger.debug("HTTP/1.1 request completed in #{duration_ms}ms")
 
@@ -197,16 +204,27 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
 
     protocol = detect_protocol(conn)
     response = add_protocol_metadata(response, protocol, host)
-    conn = transfer_to_pool(conn)
+    conn_after_transfer = transfer_to_pool(conn, pool_pid)
 
-    if conn && Mint.HTTP1.open?(conn.mint) do
-      {{:ok, response}, {:ok, conn}}
-    else
-      {{:ok, response}, :closed}
+    cond do
+      conn_after_transfer == nil ->
+        Logger.debug("[Pool] Connection nil after transfer for #{host}:#{conn.port}")
+        {{:ok, response}, :closed}
+
+      conn_after_transfer.mint == nil ->
+        Logger.debug("[Pool] Connection mint nil after transfer for #{host}:#{conn.port}")
+        {{:ok, response}, :closed}
+
+      not Mint.HTTP1.open?(conn_after_transfer.mint) ->
+        Logger.debug("[Pool] Connection not open after request for #{host}:#{conn.port}")
+        {{:ok, response}, :closed}
+
+      true ->
+        {{:ok, response}, {:ok, conn_after_transfer}}
     end
   end
 
-  defp handle_failed_request(reason, conn, tenant_id, start_time) do
+  defp handle_failed_request(reason, conn, pool_pid, tenant_id, start_time) do
     duration = System.monotonic_time(:millisecond) - start_time
     Logger.warning("HTTP/1.1 request failed after #{duration}ms: #{inspect(reason)}")
 
@@ -217,7 +235,7 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
       %{host: conn.host, port: conn.port, status: 0, error: true, tenant_id: tenant_id}
     )
 
-    conn = transfer_to_pool(conn)
+    conn = transfer_to_pool(conn, pool_pid)
 
     if conn && conn.mint && Mint.HTTP1.open?(conn.mint) do
       {{:error, reason}, {:ok, conn}}
@@ -226,21 +244,42 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
     end
   end
 
-  defp transfer_to_pool(conn) do
+  defp transfer_to_pool(conn, pool_pid) do
     if conn && conn.mint do
-      parent = self()
+      # Check if connection is still open before transfer attempt
+      is_open = Mint.HTTP1.open?(conn.mint)
 
-      case Mint.HTTP1.controlling_process(conn.mint, parent) do
-        {:ok, mint} ->
-          %{conn | mint: mint}
+      Logger.debug(
+        "[Pool transfer_to_pool] Transferring #{conn.host}:#{conn.port} to pool " <>
+          "#{inspect(pool_pid)}, open?=#{is_open}"
+      )
 
-        {:error, reason} ->
-          # IMPORTANT: Close the connection to prevent socket leak!
-          Logger.debug("Failed to transfer connection to pool: #{inspect(reason)}, closing")
-          Mint.HTTP1.close(conn.mint)
-          nil
+      if not is_open do
+        Logger.warning("[Pool transfer_to_pool] Connection already closed before transfer!")
+        Mint.HTTP1.close(conn.mint)
+        nil
+      else
+        # Transfer socket ownership from caller (self()) to pool process
+        case Mint.HTTP1.controlling_process(conn.mint, pool_pid) do
+          {:ok, mint} ->
+            Logger.debug("[Pool transfer_to_pool] Transfer SUCCESS for #{conn.host}:#{conn.port}")
+            %{conn | mint: mint}
+
+          {:error, reason} ->
+            # IMPORTANT: Close the connection to prevent socket leak!
+            Logger.warning(
+              "[Pool transfer_to_pool] Transfer FAILED for #{conn.host}:#{conn.port}: #{inspect(reason)}"
+            )
+
+            Mint.HTTP1.close(conn.mint)
+            nil
+        end
       end
     else
+      Logger.debug(
+        "[Pool transfer_to_pool] No connection to transfer: conn=#{conn != nil}, mint=#{conn && conn.mint != nil}"
+      )
+
       conn
     end
   end
@@ -334,33 +373,58 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
 
   @impl NimblePool
   def handle_checkin({:ok, conn}, _from, _old_conn, pool_state) do
+    emit_checkin_event(:checkin_attempt, conn)
+
     # Validate connection before returning to pool
     if conn && conn.mint && Mint.HTTP1.open?(conn.mint) do
       # Update last checkin time
       conn = %{conn | last_checkin: System.monotonic_time()}
 
-      # Transfer back to pool process and set to active mode
-      parent = self()
+      # The socket was already transferred to pool in transfer_to_pool/2
+      # Just set to active mode for idle monitoring
+      case Mint.HTTP1.set_mode(conn.mint, :active) do
+        {:ok, mint} ->
+          Logger.debug("[Pool] Connection checked in for #{conn.host}:#{conn.port}")
+          emit_checkin_event(:checkin_success, conn)
+          {:ok, %{conn | mint: mint}, pool_state}
 
-      with {:ok, mint} <- Mint.HTTP1.controlling_process(conn.mint, parent),
-           {:ok, mint} <- Mint.HTTP1.set_mode(mint, :active) do
-        {:ok, %{conn | mint: mint}, pool_state}
-      else
         {:error, reason} ->
-          Logger.debug("Failed to checkin connection: #{inspect(reason)}, removing")
+          Logger.warning(
+            "[Pool] Checkin set_mode failed for #{conn.host}:#{conn.port}: #{inspect(reason)}"
+          )
+
+          emit_checkin_event(:checkin_transfer_failed, conn)
           if conn.mint, do: Mint.HTTP1.close(conn.mint)
           {:remove, :closed, pool_state}
       end
     else
       # Connection is not valid, remove it
-      Logger.debug("Connection not valid on checkin, removing")
+      Logger.debug(
+        "[Pool] Connection invalid on checkin for #{conn && conn.host}:#{conn && conn.port}"
+      )
+
+      emit_checkin_event(:checkin_invalid, conn)
       if conn && conn.mint, do: Mint.HTTP1.close(conn.mint)
       {:remove, :closed, pool_state}
     end
   end
 
   def handle_checkin(:closed, _from, _old_conn, pool_state) do
+    Logger.debug("[Pool] Received :closed status on checkin")
+    emit_checkin_event(:checkin_closed, nil)
     {:remove, :closed, pool_state}
+  end
+
+  defp emit_checkin_event(reason, conn) do
+    :telemetry.execute(
+      [:reactive_proxy, :pool, :checkin_event],
+      %{count: 1},
+      %{
+        reason: reason,
+        host: conn && conn.host,
+        port: conn && conn.port
+      }
+    )
   end
 
   @impl NimblePool
@@ -420,19 +484,50 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
   # Private functions
 
   defp ensure_connected(nil, scheme, host, port, max_idle_time, tenant_id, opts) do
+    emit_pool_event(:fresh_worker, host, port, tenant_id)
     connect(scheme, host, port, max_idle_time, tenant_id, opts)
   end
 
   defp ensure_connected(conn, scheme, host, port, max_idle_time, tenant_id, opts) do
     # Check if connection matches and is open
-    if conn.scheme == scheme and conn.host == host and conn.port == port and
-         conn.mint != nil and Mint.HTTP1.open?(conn.mint) do
-      {conn, nil}
-    else
-      # Need a new connection
-      if conn.mint, do: Mint.HTTP1.close(conn.mint)
-      connect(scheme, host, port, max_idle_time, tenant_id, opts)
+    cond do
+      conn.scheme != scheme ->
+        emit_pool_event(:scheme_mismatch, host, port, tenant_id)
+        if conn.mint, do: Mint.HTTP1.close(conn.mint)
+        connect(scheme, host, port, max_idle_time, tenant_id, opts)
+
+      conn.host != host ->
+        emit_pool_event(:host_mismatch, host, port, tenant_id)
+        if conn.mint, do: Mint.HTTP1.close(conn.mint)
+        connect(scheme, host, port, max_idle_time, tenant_id, opts)
+
+      conn.port != port ->
+        emit_pool_event(:port_mismatch, host, port, tenant_id)
+        if conn.mint, do: Mint.HTTP1.close(conn.mint)
+        connect(scheme, host, port, max_idle_time, tenant_id, opts)
+
+      conn.mint == nil ->
+        emit_pool_event(:mint_nil, host, port, tenant_id)
+        connect(scheme, host, port, max_idle_time, tenant_id, opts)
+
+      not Mint.HTTP1.open?(conn.mint) ->
+        emit_pool_event(:connection_closed, host, port, tenant_id)
+        Mint.HTTP1.close(conn.mint)
+        connect(scheme, host, port, max_idle_time, tenant_id, opts)
+
+      true ->
+        # Connection is valid and can be reused
+        emit_pool_event(:reused, host, port, tenant_id)
+        {conn, nil}
     end
+  end
+
+  defp emit_pool_event(reason, host, port, tenant_id) do
+    :telemetry.execute(
+      [:reactive_proxy, :pool, :connection_decision],
+      %{count: 1},
+      %{reason: reason, host: host, port: port, tenant_id: tenant_id}
+    )
   end
 
   defp connect(scheme, host, port, max_idle_time, tenant_id, _opts) do

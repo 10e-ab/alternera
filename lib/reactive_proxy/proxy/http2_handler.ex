@@ -954,7 +954,16 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   end
 
   defp handle_data_frame(%{stream_id: stream_id, payload: data, flags: flags} = _frame, state) do
-    Logger.debug("[HTTP/2] Received DATA frame on stream #{stream_id}, size: #{byte_size(data)}")
+    data_size = byte_size(data)
+    Logger.debug("[HTTP/2] Received DATA frame on stream #{stream_id}, size: #{data_size}")
+
+    # Send WINDOW_UPDATE to replenish flow control window
+    # This allows the client to continue sending more data
+    # RFC 7540 Section 6.9: WINDOW_UPDATE must be sent for both connection (stream 0) and stream
+    if data_size > 0 do
+      send_window_update(state, 0, data_size)
+      send_window_update(state, stream_id, data_size)
+    end
 
     case Map.get(state.streams, stream_id) do
       nil ->
@@ -1683,6 +1692,22 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     Logger.debug("[HTTP/2] Sent RST_STREAM for stream #{stream_id}, error: #{error_code}")
   end
 
+  # Send WINDOW_UPDATE frame to replenish flow control window
+  # RFC 7540 Section 6.9: The payload is 4 bytes containing the window size increment
+  defp send_window_update(state, stream_id, window_increment) when window_increment > 0 do
+    payload = <<window_increment::32>>
+    frame = build_frame(@frame_type_window_update, 0x00, stream_id, payload)
+    socket_send(state, frame)
+
+    if stream_id == 0 do
+      Logger.debug("[HTTP/2] Sent connection WINDOW_UPDATE: +#{window_increment} bytes")
+    else
+      Logger.debug("[HTTP/2] Sent stream #{stream_id} WINDOW_UPDATE: +#{window_increment} bytes")
+    end
+  end
+
+  defp send_window_update(_state, _stream_id, _window_increment), do: :ok
+
   defp send_goaway(state, error_code, debug_data) when is_binary(debug_data) do
     # We haven't processed any streams successfully yet
     last_stream_id = 0
@@ -2202,11 +2227,15 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     tenant_id = Map.get(auth_info, :tenant_id)
     Logger.debug("[HTTP/2] Stream #{stream.id} tenant allows HTTP/2")
 
+    t1 = System.monotonic_time(:microsecond)
     request_data_with_rules = apply_routing_rules_to_request(request_data, stream, tenant_id)
+    t2 = System.monotonic_time(:microsecond)
     final_url = request_data_with_rules[:transformed_url] || url
 
+    t3 = System.monotonic_time(:microsecond)
     should_record =
       should_record_http2_exchange?(stream.authority, request_data_with_rules, tenant_id)
+    t4 = System.monotonic_time(:microsecond)
 
     prepared_request =
       if should_record do
@@ -2219,6 +2248,19 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
       else
         %{request_data: request_data_with_rules, url: final_url, user_id: user_id}
       end
+    t5 = System.monotonic_time(:microsecond)
+
+    # Emit detailed prep breakdown telemetry
+    :telemetry.execute(
+      [:reactive_proxy, :hot_path, :request_prep_breakdown],
+      %{
+        routing_rules: t2 - t1,
+        should_record: t4 - t3,
+        broadcast: t5 - t4,
+        total: t5 - prep_start
+      },
+      %{tenant_id: tenant_id, protocol: :http2, recording: should_record}
+    )
 
     # Emit request_prep telemetry (routing rules, recording prep, etc.)
     prep_duration = System.monotonic_time(:microsecond) - prep_start
