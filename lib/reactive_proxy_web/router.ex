@@ -189,6 +189,7 @@ defmodule ReactiveProxyWeb.Router do
 
     post "/refresh-settings", SystemController, :refresh_settings
     get "/health", SystemController, :health
+    get "/pool-stats", SystemController, :pool_stats
     patch "/tenants/:id", SystemController, :update_tenant
   end
 

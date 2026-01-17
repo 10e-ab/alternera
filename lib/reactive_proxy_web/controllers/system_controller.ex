@@ -37,6 +37,30 @@ defmodule ReactiveProxyWeb.SystemController do
   end
 
   @doc """
+  Get connection pool statistics.
+
+  GET /api/system/pool-stats
+
+  Returns information about the current state of connection pools,
+  including per-tenant pool counts and HTTP/2 connection statistics.
+  """
+  def pool_stats(conn, _params) do
+    alias ReactiveProxy.Proxy.MintPoolHttpClient
+
+    # Get basic pool stats
+    pool_stats = MintPoolHttpClient.get_stats()
+
+    # Get detailed HTTP/2 connection stats
+    http2_stats = MintPoolHttpClient.get_http2_connection_stats()
+
+    json(conn, %{
+      pool_count: pool_stats.pool_count,
+      pools: pool_stats.pools,
+      http2: http2_stats
+    })
+  end
+
+  @doc """
   Update tenant settings via API.
 
   PATCH /api/system/tenants/:id
@@ -54,8 +78,9 @@ defmodule ReactiveProxyWeb.SystemController do
       {:ok, tenant} ->
         case Tenant.update(tenant, update_params, authorize?: false) do
           {:ok, updated_tenant} ->
-            # Refresh caches after update
-            ReactiveProxy.SettingsCache.refresh()
+            # Synchronously update the settings cache for this tenant
+            # Using sync version ensures cache is updated before we return
+            ReactiveProxy.SettingsCache.update_tenant_settings_sync(tenant_id, updated_tenant)
             ReactiveProxy.Proxy.Authenticator.init_cache()
 
             Logger.info(
@@ -127,7 +152,8 @@ defmodule ReactiveProxyWeb.SystemController do
       "redact_query_params",
       "redact_body_patterns",
       "ignored_hosts",
-      "recorded_hosts"
+      "recorded_hosts",
+      "save_large_payload_to_file_domains"
     ]
 
     params
