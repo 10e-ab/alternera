@@ -40,9 +40,10 @@ show_usage() {
     echo "Usage: $0 <protocol> [options]"
     echo ""
     echo "Protocols:"
-    echo "  http   - Test HTTP/1.1 plain text"
-    echo "  https  - Test HTTPS with SSL termination"
-    echo "  http2  - Test HTTP/2 with multiplexing"
+    echo "  http      - Test HTTP/1.1 plain text"
+    echo "  https     - Test HTTPS with SSL termination"
+    echo "  http2     - Test HTTP/2 with multiplexing"
+    echo "  websocket - Test WebSocket connections (ws://)"
     echo ""
     echo "Options:"
     echo "  -s, --scenario <filter>   Run specific scenario(s): 1-5, name, or comma-separated"
@@ -73,8 +74,12 @@ show_usage() {
 # Parse command line arguments
 while [[ $# -gt 0 ]]; do
     case $1 in
-        http|https|http2)
+        http|https|http2|websocket|ws)
             PROTOCOL="$1"
+            # Normalize 'ws' to 'websocket'
+            if [[ "$PROTOCOL" == "ws" ]]; then
+                PROTOCOL="websocket"
+            fi
             shift
             ;;
         -s|--scenario)
@@ -144,6 +149,9 @@ case "$PROTOCOL" in
         ;;
     http2)
         DISPLAY_NAME="HTTP/2"
+        ;;
+    websocket)
+        DISPLAY_NAME="WebSocket"
         ;;
 esac
 

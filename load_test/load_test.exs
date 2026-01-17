@@ -37,7 +37,7 @@ if opts[:help] do
     elixir load_test/load_test.exs --protocol <protocol> [options]
 
   Options:
-    -p, --protocol     Protocol to test: http, https, or http2 (required)
+    -p, --protocol     Protocol to test: http, https, http2, or websocket (required)
     -s, --scenario     Run specific scenario(s): 1-5, "light", "medium", "heavy",
                        "peak", "overload", or comma-separated like "1,3,5"
     -m, --multiplier   Multiply request count (e.g., 2.0 doubles requests)
@@ -59,6 +59,7 @@ if opts[:help] do
     elixir load_test/load_test.exs -p http -s overload        # Run overload test only
     elixir load_test/load_test.exs -p https -m 2.0            # Double all request counts
     elixir load_test/load_test.exs -p http2 -s 5 -m 3.0       # Overload with 3x requests
+    elixir load_test/load_test.exs -p websocket -s 1          # WebSocket light load
   """)
 
   System.halt(0)
@@ -74,6 +75,8 @@ protocol =
     "http" -> :http
     "https" -> :https
     "http2" -> :http2
+    "websocket" -> :websocket
+    "ws" -> :websocket
     nil ->
       if opts[:list] do
         # Allow --list without protocol to show generic info
@@ -83,7 +86,7 @@ protocol =
         System.halt(1)
       end
     other ->
-      IO.puts("Error: Invalid protocol '#{other}'. Must be http, https, or http2.")
+      IO.puts("Error: Invalid protocol '#{other}'. Must be http, https, http2, or websocket.")
       System.halt(1)
   end
 
@@ -96,7 +99,8 @@ Mix.install([
   {:telemetry, "~> 1.0"},
   {:bandit, "~> 1.0"},
   {:plug, "~> 1.15"},
-  {:x509, "~> 0.8"}
+  {:x509, "~> 0.8"},
+  {:websock_adapter, "~> 0.5"}
 ])
 
 # Load shared modules
@@ -104,9 +108,11 @@ script_dir = Path.dirname(__ENV__.file)
 Code.require_file("support/setup.exs", script_dir)
 Code.require_file("support/common.exs", script_dir)
 Code.require_file("support/mock_server.exs", script_dir)
+Code.require_file("support/websocket_mock_server.exs", script_dir)
 Code.require_file("support/connection_tracker.exs", script_dir)
 Code.require_file("support/http1_client.exs", script_dir)
 Code.require_file("support/http2_client.exs", script_dir)
+Code.require_file("support/websocket_client.exs", script_dir)
 
 # Check if load test IP interface is configured (can we bind to 127.0.0.4?)
 load_test_ip = LoadTest.Setup.load_test_ip()
@@ -173,11 +179,24 @@ defmodule LoadTest.Scenarios do
     # Multiplex ratio = requests / connections
     [
       # 10 workers, 10 ports = 10 connections, 100 requests = 10x multiplex
-      {"Light load", 10, 100, 10},
-      {"Medium load", 20, 500, 10},
-      {"Heavy load", 50, 5000, 10},
-      {"Peak load", 50, 10000, 10},
+      {"Light load", 5, 100, 10},
+      {"Medium load", 10, 500, 10},
+      {"Heavy load", 30, 5000, 10},
+      {"Peak load", 30, 5000, 10},
       {"Overload", 100, 10000, 20}
+    ]
+  end
+
+  def for_protocol(:websocket) do
+    # WebSocket scenarios: {name, concurrency, messages_per_conn, num_ports}
+    # Each worker establishes one WebSocket connection and sends multiple messages
+    # This tests connection establishment + sustained message throughput
+    [
+      {"Light load", 10, 1000, 10},
+      {"Medium load", 10, 4000, 10},
+      {"Heavy load", 50, 10000, 50},
+      {"Peak load", 50, 1000, 30},
+      {"Overload", 500, 1000, 100}
     ]
   end
 
@@ -277,10 +296,13 @@ end
 defmodule LoadTest.Runner do
   alias LoadTest.Common
   alias LoadTest.MockServer
+  alias LoadTest.WebSocketMockServer
   alias LoadTest.ConnectionTracker.Http1, as: Http1Tracker
   alias LoadTest.ConnectionTracker.Http2, as: Http2Tracker
+  alias LoadTest.ConnectionTracker.WebSocket, as: WebSocketTracker
   alias LoadTest.Http1Client
   alias LoadTest.Http2Client
+  alias LoadTest.WebSocketClient
   alias LoadTest.Scenarios
 
   def run(protocol, opts \\ []) do
@@ -297,8 +319,19 @@ defmodule LoadTest.Runner do
     end
 
     # Start mock servers
-    {:ok, ports} = MockServer.start(protocol)
-    base_port = MockServer.default_base_port(protocol)
+    {:ok, ports} =
+      if protocol == :websocket do
+        WebSocketMockServer.start()
+      else
+        MockServer.start(protocol)
+      end
+
+    base_port =
+      if protocol == :websocket do
+        WebSocketMockServer.default_base_port()
+      else
+        MockServer.default_base_port(protocol)
+      end
 
     IO.puts("Target: localhost ports #{base_port}-#{base_port + length(ports) - 1}")
 
@@ -395,7 +428,12 @@ defmodule LoadTest.Runner do
         )
 
         # Run direct test
-        direct_label = if protocol == :http2, do: "Direct HTTP/2", else: "Direct #{title}"
+        direct_label =
+          case protocol do
+            :http2 -> "Direct HTTP/2"
+            :websocket -> "Direct WebSocket"
+            _ -> "Direct #{title}"
+          end
         IO.puts("   └─ #{direct_label} connection...")
         direct_results = run_scenario(protocol, concurrency, total, num_ports, iterations, :direct, ports)
 
@@ -407,6 +445,7 @@ defmodule LoadTest.Runner do
                 :http -> "Through proxy..."
                 :https -> "Through proxy (CONNECT tunnel)..."
                 :http2 -> "HTTP/2 through proxy to mock servers..."
+                :websocket -> "WebSocket through proxy (CONNECT tunnel)..."
               end
 
             IO.puts("   └─ #{proxy_label}")
@@ -437,6 +476,7 @@ defmodule LoadTest.Runner do
   defp protocol_title(:http), do: "HTTP"
   defp protocol_title(:https), do: "HTTPS"
   defp protocol_title(:http2), do: "HTTP/2 Inbound"
+  defp protocol_title(:websocket), do: "WebSocket"
 
   defp start_tracker(:http) do
     Http1Tracker.start_link()
@@ -453,9 +493,15 @@ defmodule LoadTest.Runner do
     Http2Tracker.attach_telemetry()
   end
 
+  defp start_tracker(:websocket) do
+    WebSocketTracker.start_link()
+    WebSocketTracker.attach_telemetry()
+  end
+
   defp reset_tracker(:http), do: Http1Tracker.reset()
   defp reset_tracker(:https), do: Http1Tracker.reset()
   defp reset_tracker(:http2), do: Http2Tracker.reset()
+  defp reset_tracker(:websocket), do: WebSocketTracker.reset()
 
   defp reset_server_metrics do
     # Reset PerformanceMetrics on the Phoenix server via RPC
@@ -492,6 +538,10 @@ defmodule LoadTest.Runner do
     Http2Client.run_scenario(concurrency, total, iterations, mode, active_ports)
   end
 
+  defp run_scenario(:websocket, concurrency, total, num_ports, iterations, mode, ports) do
+    WebSocketClient.run_scenario(concurrency, total, num_ports, iterations, mode, ports)
+  end
+
   defp display_results(protocol, results, proxy_available, base_port, num_ports) do
     Common.display_header(protocol)
 
@@ -513,6 +563,7 @@ defmodule LoadTest.Runner do
           :http -> "Direct HTTP"
           :https -> "Direct HTTPS"
           :http2 -> "Direct HTTP/2"
+          :websocket -> "Direct WebSocket"
         end
 
       Common.display_errors(direct_label, direct)
@@ -541,6 +592,10 @@ defmodule LoadTest.Runner do
     Http2Client.display_h2_stats(direct, proxy)
   end
 
+  defp display_protocol_specific_stats(:websocket, direct, proxy) do
+    WebSocketClient.display_websocket_stats(direct, proxy)
+  end
+
   defp display_no_proxy_protocol_stats(:http, direct) do
     Http1Client.display_no_proxy_connection_stats(direct)
   end
@@ -553,6 +608,10 @@ defmodule LoadTest.Runner do
     Http2Client.display_no_proxy_h2_stats(direct)
   end
 
+  defp display_no_proxy_protocol_stats(:websocket, direct) do
+    WebSocketClient.display_no_proxy_websocket_stats(direct)
+  end
+
   defp display_summary(:http, _base_port, _num_ports) do
     Http1Client.display_summary(:http)
   end
@@ -563,6 +622,10 @@ defmodule LoadTest.Runner do
 
   defp display_summary(:http2, base_port, num_ports) do
     Http2Client.display_summary(base_port, num_ports)
+  end
+
+  defp display_summary(:websocket, base_port, num_ports) do
+    WebSocketClient.display_summary(base_port, num_ports)
   end
 end
 

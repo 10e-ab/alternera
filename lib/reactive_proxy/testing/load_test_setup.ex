@@ -53,17 +53,21 @@ defmodule ReactiveProxy.Testing.LoadTestSetup do
 
   @doc """
   Configures the load test tenant for a specific protocol.
-  - :http  → outbound: :http1, inbound: :http1_only
-  - :https → outbound: :http1, inbound: :http1_only
-  - :http2 → outbound: :http1, inbound: :auto (allows HTTP/2 inbound)
+  - :http      → outbound: :http1, inbound: :http1_only
+  - :https     → outbound: :http1, inbound: :http1_only
+  - :http2     → outbound: :auto, inbound: :auto (allows HTTP/2)
+  - :websocket → outbound: :http1, inbound: :http1_only (WebSocket uses CONNECT tunnels)
   """
-  def configure_for_protocol(protocol) when protocol in [:http, :https, :http2] do
+  def configure_for_protocol(protocol) when protocol in [:http, :https, :http2, :websocket] do
     case get_tenant() do
       {:ok, tenant} when not is_nil(tenant) ->
         {outbound, inbound} = protocol_settings(protocol)
 
+        # Enable WebSocket support if testing WebSocket protocol
+        websocket_enabled = protocol == :websocket
+
         Logger.info(
-          "Configuring Load Test tenant for #{protocol}: outbound=#{outbound}, inbound=#{inbound}"
+          "Configuring Load Test tenant for #{protocol}: outbound=#{outbound}, inbound=#{inbound}, websocket=#{websocket_enabled}"
         )
 
         result =
@@ -71,7 +75,8 @@ defmodule ReactiveProxy.Testing.LoadTestSetup do
             tenant,
             %{
               outbound_protocol_preference: outbound,
-              inbound_protocol_preference: inbound
+              inbound_protocol_preference: inbound,
+              websocket_enabled: websocket_enabled
             },
             authorize?: false
           )
@@ -103,6 +108,9 @@ defmodule ReactiveProxy.Testing.LoadTestSetup do
 
   # HTTP/2: auto for both inbound (accept HTTP/2 from clients) and outbound (connect to servers with HTTP/2)
   defp protocol_settings(:http2), do: {:auto, :auto}
+
+  # WebSocket: uses HTTP/1.1 CONNECT tunnels
+  defp protocol_settings(:websocket), do: {:http1, :http1_only}
 
   @doc """
   Cleans up load test data (HTTP exchanges) but keeps tenant/user.

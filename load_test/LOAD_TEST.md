@@ -25,6 +25,7 @@ The ReactiveProxy load test suite is a comprehensive performance testing framewo
 | HTTP | Plain text HTTP/1.1 | Bandit (Elixir) | Forward proxy |
 | HTTPS | HTTP/1.1 over TLS | Bandit with self-signed certs | CONNECT tunnel |
 | HTTP/2 | Multiplexed HTTP/2 over TLS | Bandit with ALPN | CONNECT tunnel + HTTP/2 |
+| WebSocket | WebSocket over TCP | Bandit with WebSock | CONNECT tunnel + WS upgrade |
 
 ### Test Scenarios
 
@@ -44,7 +45,9 @@ Each protocol has 5 load scenarios with increasing intensity:
 - **Latency**: Response time distribution
 - **Connection stats**: Connections opened/reused
 - **Error rates**: Success/failure counts
-- **Protocol-specific**: HTTP/2 multiplexing ratios, stream counts
+- **Protocol-specific**:
+  - HTTP/2: Multiplexing ratios, stream counts
+  - WebSocket: Connect time, round-trip time (RTT), messages/sec
 
 ## How to Run
 
@@ -55,9 +58,10 @@ Each protocol has 5 load scenarios with increasing intensity:
 ./scripts/start_server.sh
 
 # 2. In a separate terminal, run load tests
-./load_test/run_load_test.sh http    # HTTP/1.1 tests
-./load_test/run_load_test.sh https   # HTTPS tests
-./load_test/run_load_test.sh http2   # HTTP/2 tests
+./load_test/run_load_test.sh http      # HTTP/1.1 tests
+./load_test/run_load_test.sh https     # HTTPS tests
+./load_test/run_load_test.sh http2     # HTTP/2 tests
+./load_test/run_load_test.sh websocket # WebSocket tests
 ```
 
 ### Command Line Options
@@ -234,9 +238,11 @@ load_test/
     ├── setup.exs             # IP/tenant configuration helpers
     ├── common.exs            # Shared utilities and display functions
     ├── mock_server.exs       # Bandit-based mock HTTP servers
+    ├── websocket_mock_server.exs # Bandit-based WebSocket echo servers
     ├── connection_tracker.exs # Connection/stream tracking
     ├── http1_client.exs      # HTTP/1.1 client (Mint-based)
-    └── http2_client.exs      # HTTP/2 client (Mint-based)
+    ├── http2_client.exs      # HTTP/2 client (Mint-based)
+    └── websocket_client.exs  # WebSocket client (raw TCP with frame encoding)
 ```
 
 ### Flow
@@ -274,6 +280,7 @@ load_test/
 | HTTP | 9999 | 100 ports (9999-10098) |
 | HTTPS | 9443 | 100 ports (9443-9542) |
 | HTTP/2 | 9443 | 100 ports (9443-9542) |
+| WebSocket | 9800 | 100 ports (9800-9899) |
 
 ## Troubleshooting
 

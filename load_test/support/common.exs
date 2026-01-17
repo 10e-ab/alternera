@@ -75,12 +75,19 @@ defmodule LoadTest.Common do
         []
       end
 
+    success_rate =
+      if total_requests > 0 do
+        Float.round(success_count / total_requests * 100.0, 1)
+      else
+        0.0
+      end
+
     base_stats = %{
       duration: duration,
-      success_rate: Float.round(success_count / total_requests * 100, 1),
-      requests_per_sec: Float.round(requests_per_sec, 1),
+      success_rate: success_rate,
+      requests_per_sec: Float.round(requests_per_sec / 1, 1),
       min_response: min_response,
-      avg_response: Float.round(avg_response, 1),
+      avg_response: Float.round(avg_response / 1, 1),
       median_response: median_response,
       p95_response: p95_response,
       max_response: max_response,
@@ -195,6 +202,7 @@ defmodule LoadTest.Common do
         :http -> "HTTP PERFORMANCE COMPARISON RESULTS"
         :https -> "HTTPS PERFORMANCE COMPARISON RESULTS"
         :http2 -> "HTTP/2 INBOUND PERFORMANCE COMPARISON RESULTS"
+        :websocket -> "WEBSOCKET PERFORMANCE COMPARISON RESULTS"
       end
 
     IO.puts("\n")
@@ -214,6 +222,7 @@ defmodule LoadTest.Common do
         :http -> "Direct HTTP"
         :https -> "Direct HTTPS"
         :http2 -> "Direct HTTP/2"
+        :websocket -> "Direct WS"
       end
 
     IO.puts(format_row(["Metric", direct_label, "Via Proxy", "Overhead"]))

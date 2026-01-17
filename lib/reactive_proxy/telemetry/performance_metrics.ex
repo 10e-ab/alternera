@@ -118,7 +118,14 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     # HTTP/1.1 pool connection reuse tracking
     [:reactive_proxy, :pool, :connection_decision],
     # HTTP/1.1 pool checkin tracking
-    [:reactive_proxy, :pool, :checkin_event]
+    [:reactive_proxy, :pool, :checkin_event],
+    # WebSocket events
+    [:reactive_proxy, :websocket, :upgrade],
+    [:reactive_proxy, :websocket, :upgrade_failed],
+    [:reactive_proxy, :websocket, :connection],
+    [:reactive_proxy, :websocket, :message],
+    [:reactive_proxy, :websocket, :closed],
+    [:reactive_proxy, :websocket, :rejected]
   ]
 
   # DB Connection telemetry events
@@ -881,7 +888,22 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       inbound_http2_streams_refused: 0,
       # Per-second request counts for peak RPS calculation
       # Map of {tenant_id, unix_second} => count
-      rps_buckets: %{}
+      rps_buckets: %{},
+      # WebSocket metrics
+      ws_upgrade_times: [],
+      ws_upgrade_db_times: [],
+      ws_upgrade_connect_times: [],
+      ws_connections_opened: 0,
+      ws_connections_closed: 0,
+      ws_upgrade_failed: 0,
+      ws_rejected: 0,
+      ws_messages_client_to_server: 0,
+      ws_messages_server_to_client: 0,
+      ws_bytes_client_to_server: 0,
+      ws_bytes_server_to_client: 0,
+      # WebSocket forward latency (proxy processing overhead per message)
+      ws_forward_latency_client_to_server: [],
+      ws_forward_latency_server_to_client: []
     }
   end
 
@@ -1467,6 +1489,116 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     update_in(metrics, [:inbound_http2_streams_refused], &(&1 + count))
   end
 
+  # WebSocket upgrade (with detailed timing breakdown)
+  defp record_metric(
+         metrics,
+         [:reactive_proxy, :websocket, :upgrade],
+         %{duration: duration, db_duration: db_duration, connect_duration: connect_duration},
+         _meta
+       ) do
+    metrics
+    |> update_in([:ws_upgrade_times], &[duration | &1])
+    |> update_in([:ws_upgrade_db_times], &[db_duration | &1])
+    |> update_in([:ws_upgrade_connect_times], &[connect_duration | &1])
+  end
+
+  # WebSocket upgrade (legacy - without breakdown)
+  defp record_metric(
+         metrics,
+         [:reactive_proxy, :websocket, :upgrade],
+         %{duration: duration},
+         _meta
+       ) do
+    update_in(metrics, [:ws_upgrade_times], &[duration | &1])
+  end
+
+  # WebSocket upgrade failed
+  defp record_metric(
+         metrics,
+         [:reactive_proxy, :websocket, :upgrade_failed],
+         %{count: count},
+         _meta
+       ) do
+    update_in(metrics, [:ws_upgrade_failed], &(&1 + count))
+  end
+
+  # WebSocket connection opened
+  defp record_metric(
+         metrics,
+         [:reactive_proxy, :websocket, :connection],
+         %{count: count},
+         %{status: :connected}
+       ) do
+    update_in(metrics, [:ws_connections_opened], &(&1 + count))
+  end
+
+  # WebSocket connection (other status - ignore)
+  defp record_metric(metrics, [:reactive_proxy, :websocket, :connection], _measurements, _meta) do
+    metrics
+  end
+
+  # WebSocket message (with forward latency)
+  defp record_metric(
+         metrics,
+         [:reactive_proxy, :websocket, :message],
+         %{count: count, bytes: bytes, forward_latency: latency},
+         %{direction: direction}
+       ) do
+    case direction do
+      :client_to_server ->
+        metrics
+        |> update_in([:ws_messages_client_to_server], &(&1 + count))
+        |> update_in([:ws_bytes_client_to_server], &(&1 + bytes))
+        |> update_in([:ws_forward_latency_client_to_server], &[latency | &1])
+
+      :server_to_client ->
+        metrics
+        |> update_in([:ws_messages_server_to_client], &(&1 + count))
+        |> update_in([:ws_bytes_server_to_client], &(&1 + bytes))
+        |> update_in([:ws_forward_latency_server_to_client], &[latency | &1])
+    end
+  end
+
+  # WebSocket message (legacy - without forward latency)
+  defp record_metric(
+         metrics,
+         [:reactive_proxy, :websocket, :message],
+         %{count: count, bytes: bytes},
+         %{direction: direction}
+       ) do
+    case direction do
+      :client_to_server ->
+        metrics
+        |> update_in([:ws_messages_client_to_server], &(&1 + count))
+        |> update_in([:ws_bytes_client_to_server], &(&1 + bytes))
+
+      :server_to_client ->
+        metrics
+        |> update_in([:ws_messages_server_to_client], &(&1 + count))
+        |> update_in([:ws_bytes_server_to_client], &(&1 + bytes))
+    end
+  end
+
+  # WebSocket closed
+  defp record_metric(
+         metrics,
+         [:reactive_proxy, :websocket, :closed],
+         %{count: count},
+         _meta
+       ) do
+    update_in(metrics, [:ws_connections_closed], &(&1 + count))
+  end
+
+  # WebSocket rejected (disabled for tenant)
+  defp record_metric(
+         metrics,
+         [:reactive_proxy, :websocket, :rejected],
+         %{count: count},
+         _meta
+       ) do
+    update_in(metrics, [:ws_rejected], &(&1 + count))
+  end
+
   defp record_metric(metrics, _event, _measurements, _meta), do: metrics
 
   defp record_db_metric(metrics, measurements, repo) do
@@ -1862,6 +1994,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     report_http2_connection_management(metrics)
     report_http2_streaming_metrics(metrics)
     report_exchange_buffer_metrics(metrics)
+    report_websocket_metrics(metrics)
   end
 
   defp report_base_timing_metrics(metrics) do
@@ -2313,6 +2446,83 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   end
 
   defp report_buffer_errors(_metrics), do: :ok
+
+  defp report_websocket_metrics(metrics) do
+    total_connections = metrics.ws_connections_opened + metrics.ws_connections_closed
+    total_messages = metrics.ws_messages_client_to_server + metrics.ws_messages_server_to_client
+    has_data = total_connections > 0 or total_messages > 0 or metrics.ws_rejected > 0
+
+    if has_data do
+      IO.puts("\n  WEBSOCKET METRICS")
+      IO.puts("  " <> String.duplicate("-", 40))
+
+      IO.puts("  Connections:")
+      IO.puts("    Opened: #{metrics.ws_connections_opened}")
+      IO.puts("    Closed: #{metrics.ws_connections_closed}")
+
+      if metrics.ws_upgrade_failed > 0 do
+        IO.puts("    Upgrade failed: #{metrics.ws_upgrade_failed}")
+      end
+
+      if metrics.ws_rejected > 0 do
+        IO.puts("    Rejected (disabled): #{metrics.ws_rejected}")
+      end
+
+      if metrics.ws_upgrade_times != [] do
+        IO.puts("\n  Upgrade Timing:")
+        report_timing_metric("    Total duration", metrics.ws_upgrade_times)
+
+        # Show breakdown if available
+        if metrics.ws_upgrade_db_times != [] do
+          report_timing_metric("    DB record_session", metrics.ws_upgrade_db_times)
+        end
+
+        if metrics.ws_upgrade_connect_times != [] do
+          report_timing_metric("    Upstream connect", metrics.ws_upgrade_connect_times)
+        end
+      end
+
+      if total_messages > 0 do
+        IO.puts("\n  Messages:")
+
+        IO.puts(
+          "    Client → Server: #{metrics.ws_messages_client_to_server} (#{format_bytes(metrics.ws_bytes_client_to_server)})"
+        )
+
+        IO.puts(
+          "    Server → Client: #{metrics.ws_messages_server_to_client} (#{format_bytes(metrics.ws_bytes_server_to_client)})"
+        )
+
+        IO.puts("    Total: #{total_messages}")
+      end
+
+      # Report forward latency (proxy processing overhead per message)
+      report_websocket_overhead(metrics)
+    end
+  end
+
+  defp report_websocket_overhead(metrics) do
+    c2s_latencies = metrics.ws_forward_latency_client_to_server
+    s2c_latencies = metrics.ws_forward_latency_server_to_client
+    all_latencies = c2s_latencies ++ s2c_latencies
+
+    if all_latencies != [] do
+      IO.puts("\n  WEBSOCKET PROXY OVERHEAD (forward latency per message)")
+      IO.puts("  " <> String.duplicate("-", 40))
+
+      if c2s_latencies != [] do
+        report_timing_metric("    Client → Server", c2s_latencies)
+      end
+
+      if s2c_latencies != [] do
+        report_timing_metric("    Server → Client", s2c_latencies)
+      end
+
+      if c2s_latencies != [] and s2c_latencies != [] do
+        report_timing_metric("    Combined", all_latencies)
+      end
+    end
+  end
 
   defp report_proxy_overhead([_ | _] = total_samples, [_ | _] = outbound_samples) do
     avg_total = Enum.sum(total_samples) / length(total_samples)
