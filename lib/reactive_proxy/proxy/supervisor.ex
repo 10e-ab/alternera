@@ -10,7 +10,9 @@ defmodule ReactiveProxy.Proxy.Supervisor do
 
   Child startup order:
   1. StreamBuffer - batches high-frequency updates
-  1b. ExchangeBuffer - adaptive bulk insert buffering (optional, if enabled)
+  1b. ExchangeBuffer - adaptive bulk insert buffering for HTTP exchanges (optional)
+  1c. WebSocketSessionBuffer - adaptive bulk insert buffering for WebSocket sessions
+  1d. WebSocketMessageBuffer - adaptive bulk insert buffering for WebSocket messages
   2. ProtocolCache - caches HTTP/2 protocol detection results
   3. MintPoolHttpClient - HTTP client with connection pooling
   4. SocketMonitor - monitors for socket leaks
@@ -47,6 +49,8 @@ defmodule ReactiveProxy.Proxy.Supervisor do
         ReactiveProxy.Telemetry.StreamBufferMetrics
       ] ++
         exchange_buffer_child() ++
+        websocket_session_buffer_child() ++
+        websocket_message_buffer_child() ++
         [
           # Protocol detection and caching
           ReactiveProxy.Proxy.ProtocolCache,
@@ -98,6 +102,18 @@ defmodule ReactiveProxy.Proxy.Supervisor do
     else
       []
     end
+  end
+
+  defp websocket_session_buffer_child do
+    # WebSocketSessionBuffer is always enabled - handles batching under load
+    buffer_config = Application.get_env(:reactive_proxy, :websocket_session_buffer, [])
+    [{ReactiveProxy.Proxy.WebSocketSessionBuffer, buffer_config}]
+  end
+
+  defp websocket_message_buffer_child do
+    # WebSocketMessageBuffer is always enabled - handles batching under load
+    buffer_config = Application.get_env(:reactive_proxy, :websocket_message_buffer, [])
+    [{ReactiveProxy.Proxy.WebSocketMessageBuffer, buffer_config}]
   end
 
   defp proxy_server_child do

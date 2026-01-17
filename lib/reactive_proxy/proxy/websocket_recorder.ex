@@ -15,7 +15,9 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
   require Logger
 
   alias ReactiveProxy.BodyStorage
+  alias ReactiveProxy.Proxy.WebSocketMessageBuffer
   alias ReactiveProxy.Proxy.WebSocketSession
+  alias ReactiveProxy.Proxy.WebSocketSessionBuffer
   alias ReactiveProxy.RateLimiting.RateLimitChecker
   alias ReactiveProxy.Settings
   alias ReactiveProxy.TrafficRepo
@@ -43,6 +45,61 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
   """
   def record_session(attrs) do
     GenServer.call(__MODULE__, {:record_session, attrs})
+  end
+
+  @doc """
+  Record a new WebSocket session via the buffer (non-blocking).
+  This is the preferred method for high-volume scenarios like load testing.
+  The buffer handles batching under high load to reduce DB pressure.
+  """
+  def record_session_buffered(attrs) do
+    # Generate ID and build db_record for raw insert
+    id = Ecto.UUID.generate()
+    now = DateTime.utc_now()
+
+    # Build session attrs with generated ID
+    session_attrs = Map.merge(attrs, %{id: id, connected_at: now})
+
+    # Build raw DB record
+    db_record = build_db_record(session_attrs, now)
+
+    # Send to buffer (async, non-blocking)
+    WebSocketSessionBuffer.record_session_async(db_record, session_attrs)
+
+    # Also register in GenServer for in-memory tracking (cast, non-blocking)
+    GenServer.cast(__MODULE__, {:register_session, session_attrs})
+
+    # Return immediately with the session ID
+    {:ok, %{id: id, session_id: attrs.session_id}}
+  end
+
+  # Build raw database record for direct insert
+  defp build_db_record(attrs, now) do
+    %{
+      id: Ecto.UUID.dump!(attrs.id),
+      session_id: attrs.session_id,
+      tenant_id: Ecto.UUID.dump!(attrs.tenant_id),
+      client_ip: attrs.client_ip,
+      client_port: attrs.client_port,
+      upstream_url: attrs.upstream_url,
+      query_params: attrs[:query_params] || %{},
+      upstream_host: attrs.upstream_host,
+      upstream_port: attrs.upstream_port,
+      protocol: attrs[:protocol] || "ws",
+      status: "connecting",
+      headers: attrs[:headers] || %{},
+      metadata: attrs[:metadata] || %{},
+      connected_at: now,
+      disconnected_at: nil,
+      bytes_sent: 0,
+      bytes_received: 0,
+      messages_sent: 0,
+      messages_received: 0,
+      close_code: nil,
+      close_reason: nil,
+      inserted_at: now,
+      updated_at: now
+    }
   end
 
   @doc """
@@ -186,6 +243,46 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
   @impl true
   def handle_call(:in_memory_session_count, _from, state) do
     {:reply, map_size(state.sessions), state}
+  end
+
+  @impl true
+  def handle_cast({:register_session, session_attrs}, state) do
+    # Register session in memory for tracking (used by record_session_buffered)
+    # Check if we're at the memory limit
+    current_count = map_size(state.sessions)
+
+    if current_count >= @max_in_memory_sessions do
+      Logger.warning(
+        "[WebSocketRecorder] In-memory session limit reached (#{@max_in_memory_sessions}), " <>
+          "session will not be tracked in memory"
+      )
+
+      {:noreply, state}
+    else
+      session_id = session_attrs.session_id
+
+      # Build a minimal session struct for in-memory tracking
+      session = %{
+        id: session_attrs.id,
+        session_id: session_id,
+        tenant_id: session_attrs.tenant_id,
+        upstream_url: session_attrs.upstream_url,
+        connected_at: session_attrs.connected_at
+      }
+
+      new_state = put_in(state, [:sessions, session_id], session)
+      new_state = put_in(new_state, [:message_counters, session_id], 0)
+
+      new_state =
+        put_in(new_state, [:stats, session_id], %{
+          bytes_sent: 0,
+          bytes_received: 0,
+          messages_sent: 0,
+          messages_received: 0
+        })
+
+      {:noreply, new_state}
+    end
   end
 
   @impl true
@@ -334,29 +431,66 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
   defp update_direction_stats(stats, _direction, _payload_size, _count_messages?), do: stats
 
   defp record_message_async(session, direction, message_type, payload, payload_size, sequence) do
-    Task.start(fn ->
-      # Generate a unique message ID for file storage (before we create the DB record)
-      message_id = Ecto.UUID.generate()
+    # Generate a unique message ID for file storage (before we create the DB record)
+    message_id = Ecto.UUID.generate()
 
-      {payload_attrs, is_truncated} =
-        store_payload(payload, session.tenant_id, session.upstream_url, message_id)
+    {payload_attrs, is_truncated} =
+      store_payload(payload, session.tenant_id, session.upstream_url, message_id)
 
-      create_message(
-        Map.merge(
-          %{
-            session_id: session.id,
-            direction: to_string(direction),
-            _message_type: to_string(message_type),
-            payload_size: payload_size,
-            payload_preview: generate_preview(payload),
-            sequence_number: sequence,
-            is_truncated: is_truncated
-          },
-          payload_attrs
-        ),
-        session.tenant_id
+    now = DateTime.utc_now()
+    msg_type_string = to_string(message_type)
+    opcode = opcode_for_message_type(msg_type_string)
+
+    # Build message attributes for buffer
+    message_attrs =
+      Map.merge(
+        %{
+          id: message_id,
+          session_id: session.id,
+          tenant_id: session.tenant_id,
+          direction: to_string(direction),
+          message_type: msg_type_string,
+          payload_size: payload_size,
+          payload_preview: generate_preview(payload),
+          sequence_number: sequence,
+          is_truncated: is_truncated,
+          timestamp: now,
+          opcode: opcode
+        },
+        payload_attrs
       )
-    end)
+
+    # Build database record
+    db_record = build_message_db_record(message_attrs, now)
+
+    # Use the buffer for batched inserts (async, non-blocking)
+    WebSocketMessageBuffer.record_message_async(db_record, message_attrs)
+  end
+
+  # Build raw database record for message
+  defp build_message_db_record(attrs, now) do
+    %{
+      id: Ecto.UUID.dump!(attrs.id),
+      session_id: dump_uuid(attrs.session_id),
+      tenant_id: Ecto.UUID.dump!(attrs.tenant_id),
+      direction: attrs.direction,
+      message_type: attrs.message_type,
+      opcode: attrs.opcode,
+      payload_size: attrs.payload_size,
+      payload_preview: attrs.payload_preview,
+      payload_text: Map.get(attrs, :payload_text),
+      payload_binary: Map.get(attrs, :payload_binary),
+      payload_file_path: Map.get(attrs, :payload_file_path),
+      payload_storage_type: Map.get(attrs, :payload_storage_type, "inline_text"),
+      sequence_number: attrs.sequence_number,
+      timestamp: now,
+      is_truncated: attrs.is_truncated,
+      is_masked: Map.get(attrs, :is_masked, false),
+      is_compressed: Map.get(attrs, :is_compressed, false),
+      is_fragmented: Map.get(attrs, :is_fragmented, false),
+      inserted_at: now,
+      updated_at: now
+    }
   end
 
   defp maybe_update_session_stats(session, updated_stats, counter) when rem(counter, 10) == 0 do
@@ -392,29 +526,115 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
   end
 
   defp update_session_connected(session, headers) do
-    changeset = Ash.Changeset.for_update(session, :connect, %{headers: headers})
+    # Check if this is an Ash struct or a plain map (from buffered path)
+    if is_ash_struct?(session) do
+      # Traditional path: use Ash changeset
+      changeset = Ash.Changeset.for_update(session, :connect, %{headers: headers})
 
-    case Ash.update(changeset, tenant: session.tenant_id, actor: ReactiveProxy.SystemActor.new()) do
-      {:ok, session} ->
-        # Broadcast session update to LiveView subscribers
-        broadcast_session_updated(session)
-        {:ok, session}
+      case Ash.update(changeset,
+             tenant: session.tenant_id,
+             actor: ReactiveProxy.SystemActor.new()
+           ) do
+        {:ok, session} ->
+          # Broadcast session update to LiveView subscribers
+          broadcast_session_updated(session)
+          {:ok, session}
+
+        {:error, error} ->
+          Logger.error("Failed to update session connection: #{inspect(error)}")
+          {:error, error}
+      end
+    else
+      # Buffered path: use raw SQL update
+      update_session_connected_raw(session, headers)
+    end
+  end
+
+  # Check if the value is an Ash struct (has __meta__ field)
+  defp is_ash_struct?(%{__meta__: _}), do: true
+  defp is_ash_struct?(_), do: false
+
+  # Raw SQL update for sessions created via buffer
+  defp update_session_connected_raw(session, headers) do
+    now = DateTime.utc_now()
+
+    case TrafficRepo.query(
+           """
+           UPDATE websocket_sessions
+           SET status = 'connected',
+               connected_at = $1,
+               headers = $2,
+               updated_at = $1
+           WHERE id = $3
+           """,
+           [now, headers, Ecto.UUID.dump!(session.id)]
+         ) do
+      {:ok, _} ->
+        # Build updated session map for broadcast
+        updated_session =
+          Map.merge(session, %{
+            status: "connected",
+            connected_at: now,
+            headers: headers
+          })
+
+        broadcast_session_updated(updated_session)
+        {:ok, updated_session}
 
       {:error, error} ->
-        Logger.error("Failed to update session connection: #{inspect(error)}")
+        Logger.error("Failed to update session connection (raw): #{inspect(error)}")
         {:error, error}
     end
   end
 
   defp update_session_stats(session, stats) do
-    changeset = Ash.Changeset.for_update(session, :update_stats, stats)
+    if is_ash_struct?(session) do
+      changeset = Ash.Changeset.for_update(session, :update_stats, stats)
 
-    case Ash.update(changeset, tenant: session.tenant_id, actor: ReactiveProxy.SystemActor.new()) do
-      {:ok, session} ->
+      case Ash.update(changeset,
+             tenant: session.tenant_id,
+             actor: ReactiveProxy.SystemActor.new()
+           ) do
+        {:ok, session} ->
+          {:ok, session}
+
+        {:error, error} ->
+          Logger.error("Failed to update session stats: #{inspect(error)}")
+          {:error, error}
+      end
+    else
+      # Buffered path: use raw SQL update
+      update_session_stats_raw(session, stats)
+    end
+  end
+
+  defp update_session_stats_raw(session, stats) do
+    now = DateTime.utc_now()
+
+    case TrafficRepo.query(
+           """
+           UPDATE websocket_sessions
+           SET bytes_sent = COALESCE($1, bytes_sent),
+               bytes_received = COALESCE($2, bytes_received),
+               messages_sent = COALESCE($3, messages_sent),
+               messages_received = COALESCE($4, messages_received),
+               updated_at = $5
+           WHERE id = $6
+           """,
+           [
+             stats[:bytes_sent],
+             stats[:bytes_received],
+             stats[:messages_sent],
+             stats[:messages_received],
+             now,
+             Ecto.UUID.dump!(session.id)
+           ]
+         ) do
+      {:ok, _} ->
         {:ok, session}
 
       {:error, error} ->
-        Logger.error("Failed to update session stats: #{inspect(error)}")
+        Logger.error("Failed to update session stats (raw): #{inspect(error)}")
         {:error, error}
     end
   end
@@ -426,67 +646,73 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
         close_reason: to_string(reason)
       })
 
-    changeset = Ash.Changeset.for_update(session, :close_session, attrs)
+    if is_ash_struct?(session) do
+      changeset = Ash.Changeset.for_update(session, :close_session, attrs)
 
-    case Ash.update(changeset, tenant: session.tenant_id, actor: ReactiveProxy.SystemActor.new()) do
-      {:ok, session} ->
-        # Broadcast session update to LiveView subscribers
-        broadcast_session_updated(session)
-        {:ok, session}
+      case Ash.update(changeset,
+             tenant: session.tenant_id,
+             actor: ReactiveProxy.SystemActor.new()
+           ) do
+        {:ok, session} ->
+          # Broadcast session update to LiveView subscribers
+          broadcast_session_updated(session)
+          {:ok, session}
 
-      {:error, error} ->
-        Logger.error("Failed to close session: #{inspect(error)}")
-        {:error, error}
+        {:error, error} ->
+          Logger.error("Failed to close session: #{inspect(error)}")
+          {:error, error}
+      end
+    else
+      # Buffered path: use raw SQL update
+      close_session_raw(session, attrs)
     end
   end
 
-  defp create_message(attrs, tenant_id) do
-    # Determine the message type from attrs
-    message_type = Map.get(attrs, :_message_type, "text")
-    opcode = opcode_for_message_type(message_type)
-
-    # Remove _message_type from attrs as it's not a database field
-    attrs = Map.delete(attrs, :_message_type)
-
-    # Generate ID and timestamp
-    message_id = Ecto.UUID.generate()
+  defp close_session_raw(session, attrs) do
     now = DateTime.utc_now()
 
-    # Build database record with proper UUID encoding
-    db_record =
-      attrs
-      |> Map.put(:id, Ecto.UUID.dump!(message_id))
-      |> Map.put(:tenant_id, Ecto.UUID.dump!(tenant_id))
-      |> Map.put(:timestamp, now)
-      |> Map.put(:inserted_at, now)
-      |> Map.put(:updated_at, now)
-      |> Map.put(:message_type, message_type)
-      |> Map.put(:opcode, opcode)
-      |> Map.update(:session_id, nil, &dump_uuid/1)
+    case TrafficRepo.query(
+           """
+           UPDATE websocket_sessions
+           SET status = 'closed',
+               disconnected_at = $1,
+               close_code = $2,
+               close_reason = $3,
+               bytes_sent = COALESCE($4, bytes_sent),
+               bytes_received = COALESCE($5, bytes_received),
+               messages_sent = COALESCE($6, messages_sent),
+               messages_received = COALESCE($7, messages_received),
+               updated_at = $1
+           WHERE id = $8
+           """,
+           [
+             now,
+             attrs[:close_code],
+             attrs[:close_reason],
+             attrs[:bytes_sent],
+             attrs[:bytes_received],
+             attrs[:messages_sent],
+             attrs[:messages_received],
+             Ecto.UUID.dump!(session.id)
+           ]
+         ) do
+      {:ok, _} ->
+        # Build updated session map for broadcast
+        updated_session =
+          Map.merge(session, %{
+            status: "closed",
+            disconnected_at: now,
+            close_code: attrs[:close_code],
+            close_reason: attrs[:close_reason]
+          })
 
-    case TrafficRepo.insert_all("websocket_messages", [db_record]) do
-      {1, _} ->
-        # Build message map for broadcast
-        # Include all fields the LiveView component expects with defaults
-        message =
-          attrs
-          |> Map.put(:id, message_id)
-          |> Map.put(:tenant_id, tenant_id)
-          |> Map.put(:timestamp, now)
-          |> Map.put(:message_type, message_type)
-          |> Map.put(:opcode, opcode)
-          |> Map.put_new(:is_masked, false)
-          |> Map.put_new(:is_compressed, false)
-          |> Map.put_new(:is_fragmented, false)
+        broadcast_session_updated(updated_session)
+        {:ok, updated_session}
 
-        # Broadcast message creation to LiveView subscribers
-        broadcast_message_created(message, tenant_id)
-        message
+      {:error, error} ->
+        Logger.error("Failed to close session (raw): #{inspect(error)}")
+        {:error, error}
     end
-  rescue
-    error ->
-      Logger.error("Failed to record WebSocket message: #{inspect(error)}")
-      nil
   end
 
   defp opcode_for_message_type("text"), do: 1
@@ -681,17 +907,6 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
     ReactiveProxy.StreamBuffer.add_message(
       stream_type,
       {:websocket_session_updated, session},
-      %{tenant_id: tenant_id_str}
-    )
-  end
-
-  defp broadcast_message_created(message, tenant_id) do
-    tenant_id_str = ReactiveProxy.StreamTypes.normalize_tenant_id(tenant_id)
-    stream_type = ReactiveProxy.StreamTypes.websocket_messages(tenant_id_str)
-
-    ReactiveProxy.StreamBuffer.add_message(
-      stream_type,
-      {:websocket_message_created, message},
       %{tenant_id: tenant_id_str}
     )
   end

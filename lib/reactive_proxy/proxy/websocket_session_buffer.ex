@@ -1,0 +1,549 @@
+defmodule ReactiveProxy.Proxy.WebSocketSessionBuffer do
+  @moduledoc """
+  Adaptive buffer for WebSocket session inserts.
+
+  Under normal load: Single inserts for immediate visibility.
+  Under high load: Buffers records and bulk inserts to reduce DB pool pressure.
+
+  Similar to ExchangeBuffer but optimized for WebSocket sessions which have
+  lower volume but can spike during load testing.
+
+  ## How it works
+
+  1. Tracks insert rate using a sliding window counter
+  2. When rate exceeds threshold, switches to buffering mode
+  3. In buffering mode, records accumulate in ETS and flush periodically
+  4. When rate drops below threshold, switches back to single inserts
+  5. Broadcasts happen AFTER successful DB insert
+
+  ## Configuration
+
+  - `buffer_threshold`: Inserts/sec to trigger buffering (default: 100)
+  - `flush_interval`: Ms between flushes when buffering (default: 50)
+  - `flush_batch_size`: Max records per flush (default: 50)
+  - `rate_window`: Seconds for rate calculation (default: 5)
+  """
+
+  use GenServer
+  require Logger
+
+  alias ReactiveProxy.StreamBuffer
+  alias ReactiveProxy.TrafficRepo
+
+  # Configuration defaults - lower than ExchangeBuffer since WS sessions are less frequent
+  @default_buffer_threshold 100
+  @default_flush_interval 50
+  @default_flush_batch_size 50
+  @default_rate_window 5
+  @default_cooldown_threshold 50
+
+  # ETS tables
+  @buffer_table :websocket_session_buffer
+  @rate_table :websocket_session_rate_counter
+
+  # Client API
+
+  def start_link(opts \\ []) do
+    GenServer.start_link(__MODULE__, opts, name: __MODULE__)
+  end
+
+  @doc """
+  Records a WebSocket session, either directly or via buffer depending on load.
+
+  Returns:
+  - `{:ok, :inserted}` - Single insert completed
+  - `{:ok, :buffered}` - Added to buffer for later flush
+  - `{:error, reason}` - Insert failed
+  """
+  def record_session(db_record, session_attrs) do
+    GenServer.call(__MODULE__, {:record, db_record, session_attrs})
+  end
+
+  @doc """
+  Async version - doesn't wait for result.
+  """
+  def record_session_async(db_record, session_attrs) do
+    GenServer.cast(__MODULE__, {:record, db_record, session_attrs})
+  end
+
+  @doc """
+  Returns current buffer statistics.
+  """
+  def stats do
+    GenServer.call(__MODULE__, :stats)
+  end
+
+  @doc """
+  Forces an immediate flush of the buffer.
+  """
+  def flush do
+    GenServer.call(__MODULE__, :flush, 30_000)
+  end
+
+  @doc """
+  Returns whether buffering is currently active.
+  """
+  def buffering_active? do
+    GenServer.call(__MODULE__, :buffering_active?)
+  end
+
+  # Server Implementation
+
+  @impl true
+  def init(opts) do
+    # Create ETS tables
+    create_ets_tables()
+
+    # Configuration
+    config = %{
+      buffer_threshold: Keyword.get(opts, :buffer_threshold, @default_buffer_threshold),
+      cooldown_threshold: Keyword.get(opts, :cooldown_threshold, @default_cooldown_threshold),
+      flush_interval: Keyword.get(opts, :flush_interval, @default_flush_interval),
+      flush_batch_size: Keyword.get(opts, :flush_batch_size, @default_flush_batch_size),
+      rate_window: Keyword.get(opts, :rate_window, @default_rate_window)
+    }
+
+    state = %{
+      config: config,
+      buffering: false,
+      flush_timer: nil,
+      stats: %{
+        total_inserts: 0,
+        buffered_inserts: 0,
+        direct_inserts: 0,
+        flushes: 0,
+        mode_switches: 0
+      }
+    }
+
+    # Schedule rate cleanup
+    schedule_rate_cleanup(config.rate_window * 1000)
+
+    Logger.info(
+      "[WebSocketSessionBuffer] Started with threshold=#{config.buffer_threshold}/sec, " <>
+        "flush_interval=#{config.flush_interval}ms, batch_size=#{config.flush_batch_size}"
+    )
+
+    {:ok, state}
+  end
+
+  @impl true
+  def handle_call({:record, db_record, session_attrs}, _from, state) do
+    # Increment rate counter
+    increment_rate_counter()
+
+    # Check current rate and decide mode
+    current_rate = calculate_current_rate(state.config.rate_window)
+    state = maybe_switch_mode(state, current_rate)
+
+    {result, state} =
+      if state.buffering do
+        # Buffer the record
+        buffer_record(db_record, session_attrs)
+        {{:ok, :buffered}, update_stats(state, :buffered)}
+      else
+        # Direct insert
+        case do_single_insert(db_record, session_attrs) do
+          :ok -> {{:ok, :inserted}, update_stats(state, :direct)}
+          {:error, reason} -> {{:error, reason}, state}
+        end
+      end
+
+    {:reply, result, state}
+  end
+
+  @impl true
+  def handle_call(:stats, _from, state) do
+    current_rate = calculate_current_rate(state.config.rate_window)
+    buffer_size = :ets.info(@buffer_table, :size)
+
+    stats =
+      Map.merge(state.stats, %{
+        buffering: state.buffering,
+        current_rate: current_rate,
+        buffer_size: buffer_size,
+        threshold: state.config.buffer_threshold
+      })
+
+    {:reply, stats, state}
+  end
+
+  @impl true
+  def handle_call(:flush, _from, state) do
+    {flushed, state} = do_flush(state)
+    {:reply, {:ok, flushed}, state}
+  end
+
+  @impl true
+  def handle_call(:buffering_active?, _from, state) do
+    {:reply, state.buffering, state}
+  end
+
+  @impl true
+  def handle_cast({:record, db_record, session_attrs}, state) do
+    # Increment rate counter
+    increment_rate_counter()
+
+    # Check current rate and decide mode
+    current_rate = calculate_current_rate(state.config.rate_window)
+    state = maybe_switch_mode(state, current_rate)
+
+    state =
+      if state.buffering do
+        buffer_record(db_record, session_attrs)
+        update_stats(state, :buffered)
+      else
+        case do_single_insert(db_record, session_attrs) do
+          :ok -> update_stats(state, :direct)
+          {:error, _reason} -> state
+        end
+      end
+
+    {:noreply, state}
+  end
+
+  @impl true
+  def handle_info(:flush_timer, state) do
+    {_flushed, state} = do_flush(state)
+
+    # Reschedule if still buffering
+    state =
+      if state.buffering do
+        %{state | flush_timer: schedule_flush(state.config.flush_interval)}
+      else
+        %{state | flush_timer: nil}
+      end
+
+    {:noreply, state}
+  end
+
+  @impl true
+  def handle_info(:rate_cleanup, state) do
+    cleanup_old_rate_entries(state.config.rate_window)
+    schedule_rate_cleanup(state.config.rate_window * 1000)
+    {:noreply, state}
+  end
+
+  @impl true
+  def terminate(_reason, state) do
+    # Flush remaining records on shutdown
+    {flushed, _state} = do_flush(state)
+
+    if flushed > 0 do
+      Logger.info("[WebSocketSessionBuffer] Flushed #{flushed} records on shutdown")
+    end
+
+    :ok
+  end
+
+  # Private Functions
+
+  defp create_ets_tables do
+    # Buffer table: stores {id, {db_record, session_attrs, timestamp}}
+    if :ets.whereis(@buffer_table) == :undefined do
+      :ets.new(@buffer_table, [
+        :named_table,
+        :public,
+        :set,
+        {:write_concurrency, true},
+        {:read_concurrency, true}
+      ])
+    end
+
+    # Rate counter: stores {second_timestamp, count}
+    if :ets.whereis(@rate_table) == :undefined do
+      :ets.new(@rate_table, [
+        :named_table,
+        :public,
+        :set,
+        {:write_concurrency, true}
+      ])
+    end
+  end
+
+  defp increment_rate_counter do
+    second = System.system_time(:second)
+    :ets.update_counter(@rate_table, second, {2, 1}, {second, 0})
+  end
+
+  defp calculate_current_rate(window_seconds) do
+    now = System.system_time(:second)
+    start_time = now - window_seconds
+
+    # Sum all counts in the window
+    :ets.foldl(
+      fn {second, count}, acc ->
+        if second >= start_time, do: acc + count, else: acc
+      end,
+      0,
+      @rate_table
+    ) / window_seconds
+  end
+
+  defp cleanup_old_rate_entries(window_seconds) do
+    cutoff = System.system_time(:second) - window_seconds - 1
+
+    :ets.foldl(
+      fn {second, _count}, acc ->
+        if second < cutoff do
+          :ets.delete(@rate_table, second)
+        end
+
+        acc
+      end,
+      nil,
+      @rate_table
+    )
+  end
+
+  defp maybe_switch_mode(state, current_rate) do
+    cond do
+      # Switch to buffering if rate exceeds threshold
+      not state.buffering and current_rate >= state.config.buffer_threshold ->
+        Logger.info(
+          "[WebSocketSessionBuffer] Switching to BUFFERING mode (rate=#{Float.round(current_rate, 1)}/sec)"
+        )
+
+        emit_mode_change(:buffering, current_rate)
+
+        %{
+          state
+          | buffering: true,
+            flush_timer: schedule_flush(state.config.flush_interval),
+            stats: Map.update!(state.stats, :mode_switches, &(&1 + 1))
+        }
+
+      # Switch back to direct if rate drops below cooldown threshold
+      state.buffering and current_rate < state.config.cooldown_threshold ->
+        Logger.info(
+          "[WebSocketSessionBuffer] Switching to DIRECT mode (rate=#{Float.round(current_rate, 1)}/sec)"
+        )
+
+        emit_mode_change(:direct, current_rate)
+
+        # Cancel flush timer
+        if state.flush_timer, do: Process.cancel_timer(state.flush_timer)
+
+        # Final flush before switching
+        {_flushed, state} = do_flush(state)
+
+        %{
+          state
+          | buffering: false,
+            flush_timer: nil,
+            stats: Map.update!(state.stats, :mode_switches, &(&1 + 1))
+        }
+
+      true ->
+        state
+    end
+  end
+
+  defp buffer_record(db_record, session_attrs) do
+    id = db_record.id
+    timestamp = System.monotonic_time(:millisecond)
+    :ets.insert(@buffer_table, {id, {db_record, session_attrs, timestamp}})
+
+    # Emit buffer size telemetry periodically (every 50 inserts)
+    buffer_size = :ets.info(@buffer_table, :size)
+
+    if rem(buffer_size, 50) == 0 do
+      emit_buffer_telemetry()
+    end
+  end
+
+  defp do_single_insert(db_record, session_attrs) do
+    start_time = System.monotonic_time(:microsecond)
+
+    result =
+      case TrafficRepo.insert_all("websocket_sessions", [db_record]) do
+        {1, _} ->
+          duration = System.monotonic_time(:microsecond) - start_time
+          emit_insert_telemetry(:direct, 1, duration)
+
+          # Broadcast session created
+          broadcast_session_created(session_attrs)
+          :ok
+
+        {0, _} ->
+          Logger.error("[WebSocketSessionBuffer] Single insert returned 0 rows")
+          emit_error_telemetry(:no_rows_inserted)
+          {:error, :no_rows_inserted}
+
+        error ->
+          Logger.error("[WebSocketSessionBuffer] Single insert failed: #{inspect(error)}")
+          emit_error_telemetry(:insert_failed)
+          {:error, error}
+      end
+
+    result
+  end
+
+  defp do_flush(state) do
+    # Get all buffered records
+    records = :ets.tab2list(@buffer_table)
+
+    if Enum.empty?(records) do
+      {0, state}
+    else
+      # Process in batches
+      records
+      |> Enum.chunk_every(state.config.flush_batch_size)
+      |> Enum.reduce({0, state}, fn batch, {total_flushed, acc_state} ->
+        {flushed, acc_state} = flush_batch(batch, acc_state)
+        {total_flushed + flushed, acc_state}
+      end)
+    end
+  end
+
+  defp flush_batch(batch, state) do
+    start_time = System.monotonic_time(:microsecond)
+    batch_size = length(batch)
+
+    # Extract db_records for bulk insert
+    db_records = Enum.map(batch, fn {_id, {db_record, _session_attrs, _ts}} -> db_record end)
+
+    # Calculate buffer latency (time records spent in buffer)
+    buffer_latencies =
+      Enum.map(batch, fn {_id, {_db_record, _session_attrs, ts}} ->
+        System.monotonic_time(:millisecond) - ts
+      end)
+
+    avg_buffer_latency = Enum.sum(buffer_latencies) / max(batch_size, 1)
+    max_buffer_latency = Enum.max(buffer_latencies, fn -> 0 end)
+
+    # Bulk insert
+    case TrafficRepo.insert_all("websocket_sessions", db_records) do
+      {inserted, _} when inserted > 0 ->
+        duration = System.monotonic_time(:microsecond) - start_time
+
+        # Remove from buffer and broadcast each session
+        Enum.each(batch, fn {id, {_db_record, session_attrs, _ts}} ->
+          :ets.delete(@buffer_table, id)
+          broadcast_session_created(session_attrs)
+        end)
+
+        emit_insert_telemetry(:bulk, inserted, duration)
+        emit_flush_telemetry(inserted, avg_buffer_latency, max_buffer_latency)
+
+        state = %{state | stats: Map.update!(state.stats, :flushes, &(&1 + 1))}
+        {inserted, state}
+
+      error ->
+        Logger.error("[WebSocketSessionBuffer] Bulk insert failed: #{inspect(error)}")
+        emit_error_telemetry(:bulk_insert_failed)
+        {0, state}
+    end
+  end
+
+  defp broadcast_session_created(session_attrs) do
+    tenant_id = session_attrs.tenant_id
+    tenant_id_str = ReactiveProxy.StreamTypes.normalize_tenant_id(tenant_id)
+    stream_type = ReactiveProxy.StreamTypes.websocket_sessions(tenant_id_str)
+
+    # Build session struct for broadcast
+    session = %{
+      id: session_attrs.id,
+      session_id: session_attrs.session_id,
+      tenant_id: tenant_id,
+      client_ip: session_attrs.client_ip,
+      client_port: session_attrs.client_port,
+      upstream_url: session_attrs.upstream_url,
+      upstream_host: session_attrs.upstream_host,
+      upstream_port: session_attrs.upstream_port,
+      protocol: session_attrs.protocol,
+      status: "connecting",
+      headers: session_attrs.headers,
+      query_params: session_attrs.query_params,
+      connected_at: session_attrs.connected_at,
+      bytes_sent: 0,
+      bytes_received: 0,
+      messages_sent: 0,
+      messages_received: 0
+    }
+
+    StreamBuffer.add_message(
+      stream_type,
+      {:websocket_session_created, session},
+      %{tenant_id: tenant_id_str}
+    )
+  end
+
+  defp schedule_flush(interval) do
+    Process.send_after(self(), :flush_timer, interval)
+  end
+
+  defp schedule_rate_cleanup(interval) do
+    Process.send_after(self(), :rate_cleanup, interval)
+  end
+
+  defp update_stats(state, :buffered) do
+    %{
+      state
+      | stats:
+          state.stats
+          |> Map.update!(:total_inserts, &(&1 + 1))
+          |> Map.update!(:buffered_inserts, &(&1 + 1))
+    }
+  end
+
+  defp update_stats(state, :direct) do
+    %{
+      state
+      | stats:
+          state.stats
+          |> Map.update!(:total_inserts, &(&1 + 1))
+          |> Map.update!(:direct_inserts, &(&1 + 1))
+    }
+  end
+
+  defp emit_mode_change(mode, rate) do
+    :telemetry.execute(
+      [:reactive_proxy, :websocket_session_buffer, :mode_change],
+      %{rate: rate},
+      %{mode: mode}
+    )
+  end
+
+  defp emit_insert_telemetry(mode, count, duration_us) do
+    :telemetry.execute(
+      [:reactive_proxy, :websocket_session_buffer, :insert],
+      %{
+        count: count,
+        duration_us: duration_us,
+        per_record_us: div(duration_us, max(count, 1))
+      },
+      %{mode: mode}
+    )
+  end
+
+  defp emit_flush_telemetry(count, avg_buffer_latency_ms, max_buffer_latency_ms) do
+    :telemetry.execute(
+      [:reactive_proxy, :websocket_session_buffer, :flush],
+      %{
+        count: count,
+        avg_buffer_latency_ms: avg_buffer_latency_ms,
+        max_buffer_latency_ms: max_buffer_latency_ms
+      },
+      %{}
+    )
+  end
+
+  defp emit_error_telemetry(error_type) do
+    :telemetry.execute(
+      [:reactive_proxy, :websocket_session_buffer, :error],
+      %{count: 1},
+      %{error_type: error_type}
+    )
+  end
+
+  defp emit_buffer_telemetry do
+    buffer_size = :ets.info(@buffer_table, :size)
+
+    :telemetry.execute(
+      [:reactive_proxy, :websocket_session_buffer, :buffer_size],
+      %{size: buffer_size},
+      %{}
+    )
+  end
+end
