@@ -38,7 +38,9 @@ defmodule ReactiveProxy.StreamingBodyCollector do
     :was_decompressed,
     # Timestamp for week-aligned storage path
     :requested_at,
-    decompression_enabled: true
+    decompression_enabled: true,
+    # Flag to track when collection was stopped at inline threshold
+    truncated_at_inline_threshold: false
   ]
 
   @type t :: %__MODULE__{
@@ -59,7 +61,8 @@ defmodule ReactiveProxy.StreamingBodyCollector do
           z_stream: reference() | nil,
           was_decompressed: boolean(),
           requested_at: DateTime.t() | nil,
-          decompression_enabled: boolean()
+          decompression_enabled: boolean(),
+          truncated_at_inline_threshold: boolean()
         }
 
   @doc """
@@ -286,11 +289,15 @@ defmodule ReactiveProxy.StreamingBodyCollector do
           :inline_binary
       end
 
-    # Check if body was truncated due to size limit or expected size mismatch
+    # Check if body was truncated due to:
+    # 1. Max body size limit reached
+    # 2. Expected size mismatch (didn't receive all expected bytes)
+    # 3. Collection stopped at inline threshold (large payload not stored to file)
     # CRITICAL: Compare original_size (wire bytes) with expected_size (Content-Length)
     # NOT current_size, which is decompressed bytes when was_decompressed=true
     is_truncated =
-      collector.current_size >= @max_body_size or
+      collector.truncated_at_inline_threshold or
+        collector.current_size >= @max_body_size or
         (is_integer(collector.expected_size) and collector.expected_size > collector.original_size)
 
     # CRITICAL: For size reporting, use original_size (compressed/wire bytes).
@@ -421,8 +428,8 @@ defmodule ReactiveProxy.StreamingBodyCollector do
         true
 
       {_host, []} ->
-        # No domains configured, allow file storage
-        true
+        # No domains configured, disallow file storage (truncate large payloads)
+        false
 
       {host, domains} ->
         # Strip port from host if present (e.g., "httpbin.dev:443" -> "httpbin.dev")
@@ -473,7 +480,12 @@ defmodule ReactiveProxy.StreamingBodyCollector do
                 "captured #{actual_size} bytes (up to inline threshold), stopping collection"
             )
 
-            %{collector | buffer: new_buffer, current_size: actual_size}
+            %{
+              collector
+              | buffer: new_buffer,
+                current_size: actual_size,
+                truncated_at_inline_threshold: true
+            }
           else
             # Already at threshold from previous chunks
             Logger.info(
@@ -481,7 +493,7 @@ defmodule ReactiveProxy.StreamingBodyCollector do
                 "already at #{collector.current_size} bytes (inline threshold), stopping collection"
             )
 
-            collector
+            %{collector | truncated_at_inline_threshold: true}
           end
 
         {:stop_collecting, :inline_threshold_reached, updated_collector}
