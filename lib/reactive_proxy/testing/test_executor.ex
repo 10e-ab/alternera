@@ -40,34 +40,56 @@ defmodule ReactiveProxy.Testing.TestExecutor do
   def execute(request, tenant_id) do
     telemetry_start = System.monotonic_time(:microsecond)
 
-    result = do_execute(request, tenant_id)
+    {result, timing_details} = do_execute_with_timing(request, tenant_id)
 
     duration = System.monotonic_time(:microsecond) - telemetry_start
 
-    matched =
+    {matched, test_type} =
       case result do
-        {:ok, _} -> true
-        {:spy_and_continue, _} -> true
-        _ -> false
+        {:ok, _} -> {true, :mock}
+        {:spy_and_continue, _} -> {true, :spy}
+        _ -> {false, nil}
       end
+
+    # Emit detailed telemetry
+    measurements = %{
+      duration: duration,
+      lookup_us: Map.get(timing_details, :lookup_us, 0),
+      match_us: Map.get(timing_details, :match_us, 0),
+      execute_us: Map.get(timing_details, :execute_us, 0),
+      tests_checked: Map.get(timing_details, :tests_checked, 0)
+    }
+
+    metadata = %{
+      tenant_id: tenant_id,
+      matched: matched,
+      test_type: test_type
+    }
 
     :telemetry.execute(
       [:reactive_proxy, :hot_path, :test_matching],
-      %{duration: duration},
-      %{tenant_id: tenant_id, matched: matched}
+      measurements,
+      metadata
     )
 
     result
   end
 
-  defp do_execute(request, tenant_id) do
-    start_time = System.monotonic_time(:millisecond)
+  defp do_execute_with_timing(request, tenant_id) do
+    start_time = System.monotonic_time(:microsecond)
 
-    case TestMatcher.find_matching_test(request, tenant_id) do
+    # Find matching test with timing
+    lookup_start = System.monotonic_time(:microsecond)
+    match_result = TestMatcher.find_matching_test(request, tenant_id)
+    lookup_time = System.monotonic_time(:microsecond) - lookup_start
+
+    case match_result do
       {:ok, test, match_info} ->
-        matching_duration = System.monotonic_time(:millisecond) - start_time
+        match_time = System.monotonic_time(:microsecond) - start_time
 
-        # Execute based on test type
+        # Execute based on test type with timing
+        execute_start = System.monotonic_time(:microsecond)
+
         result =
           case test.type do
             :mock ->
@@ -80,7 +102,14 @@ defmodule ReactiveProxy.Testing.TestExecutor do
               {:error, :unknown_test_type}
           end
 
-        execution_duration = System.monotonic_time(:millisecond) - start_time - matching_duration
+        execute_time = System.monotonic_time(:microsecond) - execute_start
+
+        timing_details = %{
+          lookup_us: lookup_time,
+          match_us: match_time,
+          execute_us: execute_time,
+          tests_checked: Map.get(match_info, :tests_checked, 1)
+        }
 
         # Record execution asynchronously, but skip if execution will be created elsewhere:
         # - execute_mock creates an execution when there are request assertions
@@ -100,22 +129,34 @@ defmodule ReactiveProxy.Testing.TestExecutor do
               false
           end
 
+        # Convert microseconds to milliseconds for record_execution
+        matching_duration_ms = div(match_time, 1000)
+        execution_duration_ms = div(execute_time, 1000)
+
         unless already_recorded do
           record_execution(
             test,
             request,
             match_info,
             result,
-            matching_duration,
-            execution_duration,
+            matching_duration_ms,
+            execution_duration_ms,
             tenant_id
           )
         end
 
-        result
+        {result, timing_details}
 
       error ->
-        error
+        # No test matched - return timing for the lookup only
+        timing_details = %{
+          lookup_us: lookup_time,
+          match_us: 0,
+          execute_us: 0,
+          tests_checked: 0
+        }
+
+        {error, timing_details}
     end
   end
 

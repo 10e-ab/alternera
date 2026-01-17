@@ -95,11 +95,16 @@ defmodule ReactiveProxy.RoutingRules.RulesCompiler do
       Optimized compiled routing rules using pattern matching.
       Generated at: #{DateTime.utc_now() |> DateTime.to_iso8601()}
       Rules count: #{length(rules)}
+
+      Note: This module returns matched rules WITHOUT applying transformations.
+      The caller (RuleEvaluator) is responsible for applying transformations
+      using RoutingRuleTransformer for full feature parity with interpreted mode.
       \"\"\"
 
       require Logger
 
       @rules_metadata #{inspect(extract_rules_metadata(rules), limit: :infinity)}
+      @sorted_rules_for_cascade #{inspect(sorted_rules |> Enum.map(&extract_rule_for_cascade/1), limit: :infinity)}
 
       def rules_metadata, do: @rules_metadata
 
@@ -114,6 +119,20 @@ defmodule ReactiveProxy.RoutingRules.RulesCompiler do
       #{generate_helper_functions()}
     end
     """
+  end
+
+  # Extract minimal rule data needed for cascade evaluation
+  defp extract_rule_for_cascade(rule) do
+    %{
+      "id" => rule["id"],
+      "name" => rule["name"],
+      "priority" => rule["priority"] || 100,
+      "continue" => rule["continue"] == true,
+      "host_pattern" => rule["host_pattern"],
+      "conditions" => rule["conditions"] || [],
+      "request_transformations" => rule["request_transformations"] || [],
+      "response_transformations" => rule["response_transformations"] || []
+    }
   end
 
   defp group_rules_by_host(rules) do
@@ -184,13 +203,14 @@ defmodule ReactiveProxy.RoutingRules.RulesCompiler do
   defp generate_path_pattern_clauses(host_pattern, {:starts_with, prefix}, rules) do
     # Generate optimized clauses for path prefix matching
     Enum.map(rules, fn rule ->
-      {patterns, guards} = build_patterns_and_guards(rule, host_pattern)
+      {patterns, guards, host_check} = build_patterns_and_guards(rule, host_pattern)
       body = generate_rule_return(rule)
+      wrapped_body = wrap_body_with_host_check(body, host_check)
 
       # Use binary pattern matching for prefix - very fast!
       """
       def match_rule(#{patterns.method}, <<#{inspect(prefix)}::binary, _rest::binary>> = _path, #{patterns.host}, _headers, #{patterns.scheme})#{guards} do
-        #{body}
+        #{wrapped_body}
       end
       """
     end)
@@ -199,12 +219,13 @@ defmodule ReactiveProxy.RoutingRules.RulesCompiler do
   defp generate_path_pattern_clauses(host_pattern, {:equals, exact_path}, rules) do
     # Generate clauses for exact path matching
     Enum.map(rules, fn rule ->
-      {patterns, guards} = build_patterns_and_guards(rule, host_pattern)
+      {patterns, guards, host_check} = build_patterns_and_guards(rule, host_pattern)
       body = generate_rule_return(rule)
+      wrapped_body = wrap_body_with_host_check(body, host_check)
 
       """
       def match_rule(#{patterns.method}, #{inspect(exact_path)} = _path, #{patterns.host}, _headers, #{patterns.scheme})#{guards} do
-        #{body}
+        #{wrapped_body}
       end
       """
     end)
@@ -213,28 +234,45 @@ defmodule ReactiveProxy.RoutingRules.RulesCompiler do
   defp generate_path_pattern_clauses(host_pattern, {:any, _}, rules) do
     # Generate clauses for rules without specific path patterns
     Enum.map(rules, fn rule ->
-      {patterns, guards} = build_patterns_and_guards(rule, host_pattern)
+      {patterns, guards, host_check} = build_patterns_and_guards(rule, host_pattern)
       body = generate_rule_return(rule)
+      wrapped_body = wrap_body_with_host_check(body, host_check)
 
       """
       def match_rule(#{patterns.method}, _path, #{patterns.host}, _headers, #{patterns.scheme})#{guards} do
-        #{body}
+        #{wrapped_body}
       end
       """
     end)
   end
 
+  # Wrap the rule return body with a host pattern check if needed
+  defp wrap_body_with_host_check(body, nil), do: body
+
+  defp wrap_body_with_host_check(body, host_regex) do
+    """
+    if host_pattern_matches?(host, #{inspect(host_regex)}) do
+          #{body}
+        else
+          nil
+        end
+    """
+  end
+
   defp build_patterns_and_guards(rule, host_pattern) do
     conditions = rule["conditions"] || []
 
+    {host_var, host_regex} = extract_host_pattern(host_pattern)
+
     patterns = %{
       method: extract_method_pattern(conditions),
-      host: extract_host_pattern(host_pattern),
+      host: host_var,
       scheme: extract_scheme_pattern(conditions)
     }
 
+    # Build guards only from conditions (not host regex - that goes in body)
     guard_string = build_guard_string(conditions)
-    {patterns, guard_string}
+    {patterns, guard_string, host_regex}
   end
 
   defp extract_method_pattern(conditions) do
@@ -244,9 +282,21 @@ defmodule ReactiveProxy.RoutingRules.RulesCompiler do
     end
   end
 
-  defp extract_host_pattern("*"), do: "_host"
-  defp extract_host_pattern(".*"), do: "_host"
-  defp extract_host_pattern(pattern) when is_binary(pattern), do: inspect(pattern)
+  defp extract_host_pattern("*"), do: {"_host", nil}
+  defp extract_host_pattern(".*"), do: {"_host", nil}
+  defp extract_host_pattern("^.*$"), do: {"_host", nil}
+
+  defp extract_host_pattern(pattern) when is_binary(pattern) do
+    cond do
+      # Regex pattern - use variable and add guard
+      String.starts_with?(pattern, "^") or String.contains?(pattern, "*") ->
+        {"host", pattern}
+
+      # Exact match - use literal pattern, no guard needed
+      true ->
+        {inspect(pattern), nil}
+    end
+  end
 
   defp extract_scheme_pattern(conditions) do
     case Enum.find(conditions, &(&1["type"] == "protocol")) do
@@ -341,7 +391,13 @@ defmodule ReactiveProxy.RoutingRules.RulesCompiler do
     ~S'''
     @doc """
     Evaluates a request against compiled routing rules.
-    Returns the matching rule ID and transformed request.
+    Returns a list of matching rules (without applying transformations).
+    The caller is responsible for applying transformations.
+
+    Returns:
+    - nil if no rules match
+    - [rule1] for single match
+    - [rule1, rule2, ...] for cascade (multiple matches with continue=true)
     """
     def evaluate(request) do
       method = request[:method] || "GET"
@@ -358,11 +414,10 @@ defmodule ReactiveProxy.RoutingRules.RulesCompiler do
         host
       end
 
-      case match_rule(method, path, host_with_port, headers, scheme) do
-        nil -> nil
-        rule ->
-          transformed_request = apply_transformations(request, rule)
-          {rule.rule_id, transformed_request}
+      # Use cascade matching to collect all applicable rules
+      case collect_matching_rules(method, path, host_with_port, headers, scheme) do
+        [] -> nil
+        rules -> rules
       end
     end
     '''
@@ -436,6 +491,15 @@ defmodule ReactiveProxy.RoutingRules.RulesCompiler do
   defp generate_helper_functions do
     """
     # Helper functions for guards and conditions
+
+    defp host_pattern_matches?(host, pattern) when is_binary(host) and is_binary(pattern) do
+      case Regex.compile(pattern, "i") do
+        {:ok, regex} -> Regex.match?(regex, host)
+        {:error, _} -> false
+      end
+    end
+
+    defp host_pattern_matches?(_, _), do: false
 
     defp header_exists?(headers, name) do
       get_header(headers, name) != nil

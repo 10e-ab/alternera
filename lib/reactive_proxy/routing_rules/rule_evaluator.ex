@@ -102,20 +102,32 @@ defmodule ReactiveProxy.RoutingRules.RuleEvaluator do
 
   # Evaluate using compiled module
   defp evaluate_compiled(request, tenant_id, module_name, version, rules, start_time) do
-    # Get compiler options for this version
+    # Get compiler options for this version (measure time)
+    options_start = System.monotonic_time(:microsecond)
     compiler_options = get_compiler_options(tenant_id, version)
+    options_time = System.monotonic_time(:microsecond) - options_start
 
     record_execution =
       Map.get(compiler_options, "record_execution", false) ||
         Map.get(compiler_options, :record_execution, false)
 
     try do
-      # Call the compiled module's evaluate function
-      case module_name.evaluate(request) do
+      # Call the compiled module's evaluate function (measure time)
+      module_eval_start = System.monotonic_time(:microsecond)
+      eval_result = module_name.evaluate(request)
+      module_eval_time = System.monotonic_time(:microsecond) - module_eval_start
+
+      case eval_result do
         nil ->
           # No rule matched
           evaluation_time = System.monotonic_time(:microsecond) - start_time
-          log_evaluation(:compiled, tenant_id, start_time, 0)
+
+          log_evaluation_detailed(:compiled, tenant_id, start_time, 0, %{
+            options_lookup_us: options_time,
+            module_eval_us: module_eval_time,
+            transform_us: 0,
+            version: version
+          })
 
           # Always add tracking data for exchanges
           tracked_request =
@@ -128,11 +140,18 @@ defmodule ReactiveProxy.RoutingRules.RuleEvaluator do
 
           {:ok, tracked_request, []}
 
-        {rule_id, transformed_request} ->
-          # Rule matched and transformation applied
+        {rule_map, transformed_request} when is_map(rule_map) ->
+          # Rule matched - compiled module returns full rule map with transformations already applied
           evaluation_time = System.monotonic_time(:microsecond) - start_time
-          applied_rule = get_rule_by_id(rule_id, rules, tenant_id)
-          log_evaluation(:compiled, tenant_id, start_time, 1)
+          # Normalize the rule map to match expected format
+          applied_rule = normalize_compiled_rule(rule_map)
+
+          log_evaluation_detailed(:compiled, tenant_id, start_time, 1, %{
+            options_lookup_us: options_time,
+            module_eval_us: module_eval_time,
+            transform_us: 0,
+            version: version
+          })
 
           # Always add tracking data for exchanges
           tracked_request =
@@ -145,12 +164,21 @@ defmodule ReactiveProxy.RoutingRules.RuleEvaluator do
 
           {:ok, tracked_request, [applied_rule]}
 
-        rule_ids when is_list(rule_ids) ->
-          # Multiple rules matched
-          evaluation_time = System.monotonic_time(:microsecond) - start_time
-          applied_rules = Enum.map(rule_ids, &get_rule_by_id(&1, rules, tenant_id))
+        rule_maps when is_list(rule_maps) ->
+          # Multiple rules matched - list of rule maps
+          transform_start = System.monotonic_time(:microsecond)
+          applied_rules = Enum.map(rule_maps, &normalize_compiled_rule/1)
           transformed_request = apply_transformations(request, applied_rules)
-          log_evaluation(:compiled, tenant_id, start_time, length(rule_ids))
+          transform_time = System.monotonic_time(:microsecond) - transform_start
+
+          evaluation_time = System.monotonic_time(:microsecond) - start_time
+
+          log_evaluation_detailed(:compiled, tenant_id, start_time, length(rule_maps), %{
+            options_lookup_us: options_time,
+            module_eval_us: module_eval_time,
+            transform_us: transform_time,
+            version: version
+          })
 
           # Always add tracking data for exchanges
           tracked_request =
@@ -177,14 +205,28 @@ defmodule ReactiveProxy.RoutingRules.RuleEvaluator do
   # By the time we get here, we know there ARE rules that could match this host.
   defp evaluate_interpreted(request, tenant_id, rules, start_time) do
     # For interpreted mode, we always record metrics (no compiled options to check)
-    # Get rules if not provided
+    # Get rules if not provided (measure time)
+    rules_fetch_start = System.monotonic_time(:microsecond)
     rules = rules || get_tenant_rules(tenant_id)
+    rules_fetch_time = System.monotonic_time(:microsecond) - rules_fetch_start
 
-    # Evaluate rules (we know there are rules for this host)
-    {transformed_request, applied_rules} = apply_rules_with_cascade(request, rules)
+    # Evaluate rules with detailed timing
+    match_start = System.monotonic_time(:microsecond)
+
+    {transformed_request, applied_rules, match_time, transform_time} =
+      apply_rules_with_cascade_timed(request, rules)
+
+    total_match_time = System.monotonic_time(:microsecond) - match_start
 
     evaluation_time = System.monotonic_time(:microsecond) - start_time
-    log_evaluation(:interpreted, tenant_id, start_time, length(applied_rules))
+
+    log_evaluation_detailed(:interpreted, tenant_id, start_time, length(applied_rules), %{
+      rules_fetch_us: rules_fetch_time,
+      rules_count: length(rules),
+      match_us: match_time,
+      transform_us: transform_time,
+      total_match_us: total_match_time
+    })
 
     # Add tracking data to transformed request
     tracked_request =
@@ -199,31 +241,47 @@ defmodule ReactiveProxy.RoutingRules.RuleEvaluator do
     {:ok, tracked_request, applied_rules}
   end
 
-  # Apply rules with cascade support (continue parameter)
-  defp apply_rules_with_cascade(request, rules) do
+  # Apply rules with cascade support and timing information
+  defp apply_rules_with_cascade_timed(request, rules) do
     # Sort rules by priority
     sorted_rules = Enum.sort_by(rules, & &1.priority)
 
-    # Apply rules one by one, respecting continue parameter
-    Enum.reduce_while(sorted_rules, {request, []}, fn rule, {acc_request, acc_rules} ->
-      if RoutingRuleMatcher.matches?(rule, acc_request) do
-        # Apply transformations from this rule
-        transformed = RoutingRuleTransformer.apply_request_transformations(acc_request, [rule])
-        applied_rules = acc_rules ++ [rule]
+    # Apply rules one by one, respecting continue parameter, tracking timing
+    {result, match_time, transform_time} =
+      Enum.reduce_while(sorted_rules, {{request, []}, 0, 0}, fn rule,
+                                                                {{acc_request, acc_rules},
+                                                                 acc_match, acc_transform} ->
+        # Measure match time
+        match_start = System.monotonic_time(:microsecond)
+        matches = RoutingRuleMatcher.matches?(rule, acc_request)
+        match_duration = System.monotonic_time(:microsecond) - match_start
 
-        # Check if we should continue or stop
-        if rule.continue == false do
-          # Stop processing - this is a terminal rule
-          {:halt, {transformed, applied_rules}}
+        if matches do
+          # Measure transformation time
+          transform_start = System.monotonic_time(:microsecond)
+          transformed = RoutingRuleTransformer.apply_request_transformations(acc_request, [rule])
+          transform_duration = System.monotonic_time(:microsecond) - transform_start
+
+          applied_rules = acc_rules ++ [rule]
+          new_match_time = acc_match + match_duration
+          new_transform_time = acc_transform + transform_duration
+
+          # Check if we should continue or stop
+          if rule.continue == false do
+            # Stop processing - this is a terminal rule
+            {:halt, {{transformed, applied_rules}, new_match_time, new_transform_time}}
+          else
+            # Continue to next rule with transformed request
+            {:cont, {{transformed, applied_rules}, new_match_time, new_transform_time}}
+          end
         else
-          # Continue to next rule with transformed request
-          {:cont, {transformed, applied_rules}}
+          # Rule doesn't match, continue to next
+          {:cont, {{acc_request, acc_rules}, acc_match + match_duration, acc_transform}}
         end
-      else
-        # Rule doesn't match, continue to next
-        {:cont, {acc_request, acc_rules}}
-      end
-    end)
+      end)
+
+    {transformed, applied} = result
+    {transformed, applied, match_time, transform_time}
   end
 
   # Apply transformations from multiple rules
@@ -232,19 +290,25 @@ defmodule ReactiveProxy.RoutingRules.RuleEvaluator do
     RoutingRuleTransformer.apply_request_transformations(request, rules)
   end
 
-  # Get a rule by ID from cache or database
-  defp get_rule_by_id(rule_id, cached_rules, _tenant_id) do
-    # First check cached rules
-    if cached_rules do
-      Enum.find(cached_rules, &(&1.id == rule_id))
-    else
-      # Load from database if not cached
-      case RoutingRules.get_rule(rule_id, actor: ReactiveProxy.SystemActor.new()) do
-        {:ok, rule} -> rule
-        _ -> nil
-      end
-    end
+  # Normalize a compiled rule map to match the expected format for downstream processing
+  # The compiled module returns maps like:
+  # %{rule_id: "...", rule_name: "...", priority: 100, continue: false,
+  #   request_transformations: [...], response_transformations: [...], metadata: %{}}
+  defp normalize_compiled_rule(rule_map) when is_map(rule_map) do
+    %{
+      id: rule_map[:rule_id] || rule_map["rule_id"],
+      name: rule_map[:rule_name] || rule_map["rule_name"],
+      priority: rule_map[:priority] || rule_map["priority"] || 100,
+      continue: rule_map[:continue] || rule_map["continue"] || false,
+      request_transformations:
+        rule_map[:request_transformations] || rule_map["request_transformations"] || [],
+      response_transformations:
+        rule_map[:response_transformations] || rule_map["response_transformations"] || [],
+      metadata: rule_map[:metadata] || rule_map["metadata"] || %{}
+    }
   end
+
+  defp normalize_compiled_rule(nil), do: nil
 
   # Get tenant rules from database
   defp get_tenant_rules(tenant_id) do
@@ -257,17 +321,41 @@ defmodule ReactiveProxy.RoutingRules.RuleEvaluator do
     end
   end
 
-  # Log evaluation metrics
-  defp log_evaluation(mode, tenant_id, start_time, rules_matched) do
+  # Log evaluation metrics with detailed breakdown
+  defp log_evaluation_detailed(mode, tenant_id, start_time, rules_matched, details) do
     duration = System.monotonic_time(:microsecond) - start_time
+
+    # Base measurements
+    measurements = %{
+      duration: duration,
+      rules_matched: rules_matched
+    }
+
+    # Add mode-specific detailed measurements
+    measurements =
+      case mode do
+        :compiled ->
+          measurements
+          |> Map.put(:options_lookup_us, Map.get(details, :options_lookup_us, 0))
+          |> Map.put(:module_eval_us, Map.get(details, :module_eval_us, 0))
+          |> Map.put(:transform_us, Map.get(details, :transform_us, 0))
+
+        :interpreted ->
+          measurements
+          |> Map.put(:rules_fetch_us, Map.get(details, :rules_fetch_us, 0))
+          |> Map.put(:rules_count, Map.get(details, :rules_count, 0))
+          |> Map.put(:match_us, Map.get(details, :match_us, 0))
+          |> Map.put(:transform_us, Map.get(details, :transform_us, 0))
+      end
+
+    # Metadata
+    metadata = %{tenant_id: tenant_id, mode: mode}
+    metadata = if v = details[:version], do: Map.put(metadata, :version, v), else: metadata
 
     :telemetry.execute(
       [:reactive_proxy, :routing_rules, :evaluate, mode],
-      %{
-        duration: duration,
-        rules_matched: rules_matched
-      },
-      %{tenant_id: tenant_id}
+      measurements,
+      metadata
     )
 
     Logger.debug(
