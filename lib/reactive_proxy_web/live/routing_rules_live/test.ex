@@ -163,32 +163,23 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Test do
     Logger.info("Test request: #{inspect(request)}")
 
     # Apply rules through the engine
-    case RoutingRuleEngine.apply_rules(request, tenant_id) do
-      {:ok, transformed, rules} ->
-        matched = request != transformed
-        Logger.info("Rule match result: matched=#{matched}, rules_applied=#{length(rules)}")
-        Logger.info("Request equals transformed: #{request == transformed}")
-        Logger.info("Original URL: #{request.url}")
-        Logger.info("Transformed URL: #{transformed.url}")
-        Logger.info("Original headers: #{inspect(request.headers)}")
-        Logger.info("Transformed headers: #{inspect(transformed.headers)}")
+    {:ok, transformed, rules} = RoutingRuleEngine.apply_rules(request, tenant_id)
 
-        %{
-          success: true,
-          original: request,
-          transformed: transformed,
-          matched: matched,
-          transformations_applied: extract_transformations(request, transformed)
-        }
+    matched = request != transformed
+    Logger.info("Rule match result: matched=#{matched}, rules_applied=#{length(rules)}")
+    Logger.info("Request equals transformed: #{request == transformed}")
+    Logger.info("Original URL: #{request.url}")
+    Logger.info("Transformed URL: #{transformed.url}")
+    Logger.info("Original headers: #{inspect(request.headers)}")
+    Logger.info("Transformed headers: #{inspect(transformed.headers)}")
 
-      {:error, reason} ->
-        Logger.error("Rule test error: #{inspect(reason)}")
-
-        %{
-          success: false,
-          error: inspect(reason)
-        }
-    end
+    %{
+      success: true,
+      original: request,
+      transformed: transformed,
+      matched: matched,
+      transformations_applied: extract_transformations(request, transformed)
+    }
   rescue
     error ->
       Logger.error("Rule test exception: #{inspect(error)}")
