@@ -1,6 +1,6 @@
 # Setup script for system test tenants
 #
-# Run with: mix run scripts/setup_system_test_tenants.exs
+# Run with: mix run system_tests/setup_tenants.exs
 #
 # This creates the pre-configured tenants used by system tests.
 # System tests must NEVER create tenants dynamically!
@@ -11,7 +11,7 @@
 #   - "System Test 2" tenant (127.0.0.5) - Secondary tenant for multitenancy tests
 
 require Ash.Query
-alias ReactiveProxy.Accounts.{Tenant, ProxyUser, ProxyIpAddress, User}
+alias ReactiveProxy.Accounts.{Tenant, ProxyUser, ProxyIpAddress, User, UserTenantMembership}
 
 # Fixed UUIDs for reproducibility (system tests reference these IDs)
 system_test_user_id = "d4734fc2-6ea1-43ae-9b3d-14b47e4b9285"
@@ -149,6 +149,30 @@ defmodule SetupHelper do
         })
     end
   end
+
+  def ensure_tenant_membership(user_id, tenant_id, role) do
+    case UserTenantMembership
+         |> Ash.Query.filter(user_id == ^user_id and tenant_id == ^tenant_id)
+         |> Ash.read_one(authorize?: false) do
+      {:ok, membership} when not is_nil(membership) ->
+        if membership.role != role do
+          IO.puts("  Updating membership role to #{role}")
+          Ash.update!(membership, %{role: role}, authorize?: false)
+        else
+          IO.puts("  User already has #{role} membership for tenant")
+          membership
+        end
+
+      _ ->
+        IO.puts("  Creating #{role} membership for user in tenant")
+        Ash.Seed.seed!(UserTenantMembership, %{
+          user_id: user_id,
+          tenant_id: tenant_id,
+          role: role,
+          disabled: false
+        })
+    end
+  end
 end
 
 # Setup "System Test" tenant (primary)
@@ -198,12 +222,17 @@ SetupHelper.ensure_single_ip(
 IO.puts("\n3. Setting up system test user...")
 system_test_email = "system-test@example.com"
 system_test_password = "changeme123"
-_user = SetupHelper.get_or_create_user(
+user = SetupHelper.get_or_create_user(
   system_test_user_id,
   system_test_email,
   system_test_password,
   tenant1.id
 )
+
+# Ensure user has tenant_admin access to both test tenants
+IO.puts("\n4. Setting up tenant memberships...")
+SetupHelper.ensure_tenant_membership(user.id, tenant1.id, :tenant_admin)
+SetupHelper.ensure_tenant_membership(user.id, tenant2.id, :tenant_admin)
 
 IO.puts("\n" <> String.duplicate("=", 50))
 IO.puts("""

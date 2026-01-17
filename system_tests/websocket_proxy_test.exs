@@ -48,7 +48,7 @@ defmodule ReactiveProxy.SystemTest.WebSocketProxyTest do
     Authenticator.init_cache()
 
     # Note: WebSocket is pre-configured to be enabled for the system test tenant
-    # via scripts/setup_system_test_tenants.exs. The proxy server must be
+    # via system_tests/setup_tenants.exs. The proxy server must be
     # restarted after running the setup script for changes to take effect.
     tenant = SystemTestHelper.get_system_test_tenant()
     Logger.info("Using system test tenant #{tenant.id} (websocket should be enabled)")

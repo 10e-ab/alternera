@@ -21,7 +21,7 @@ defmodule ReactiveProxy.SystemTest.ProxyAuthTest do
 
   Prerequisites:
   - Proxy server running on port 8888
-  - System test tenants configured (run scripts/setup_system_test_tenants.exs)
+  - System test tenants configured (run system_tests/setup_tenants.exs)
   - Loopback aliases: sudo ifconfig lo0 alias 127.0.0.3 up && sudo ifconfig lo0 alias 127.0.0.5 up
 
   Run with: elixir system_tests/proxy_auth_test.exs
