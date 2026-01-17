@@ -38,10 +38,13 @@ defmodule ReactiveProxy.Proxy.ProtocolDetector do
 
   @doc """
   Checks if request has h2c upgrade headers.
+  Handles both lowercase and original-case header keys.
   """
   def has_h2c_upgrade?(headers) when is_map(headers) do
-    upgrade = Map.get(headers, "upgrade", "")
-    connection = Map.get(headers, "connection", "")
+    # Normalize to lowercase map for consistent lookup
+    normalized = normalize_headers_map(headers)
+    upgrade = Map.get(normalized, "upgrade", "")
+    connection = Map.get(normalized, "connection", "")
 
     String.downcase(upgrade) == "h2c" &&
       String.contains?(String.downcase(connection), "upgrade")
@@ -53,11 +56,20 @@ defmodule ReactiveProxy.Proxy.ProtocolDetector do
     |> has_h2c_upgrade?()
   end
 
+  # Normalize map keys to lowercase for case-insensitive lookup
+  defp normalize_headers_map(headers) when is_map(headers) do
+    Enum.reduce(headers, %{}, fn {key, value}, acc ->
+      Map.put(acc, String.downcase(to_string(key)), value)
+    end)
+  end
+
   @doc """
   Extracts HTTP2-Settings header if present.
+  Handles both lowercase and original-case header keys.
   """
   def get_http2_settings(headers) when is_map(headers) do
-    Map.get(headers, "http2-settings")
+    normalized = normalize_headers_map(headers)
+    Map.get(normalized, "http2-settings")
   end
 
   def get_http2_settings(headers) when is_list(headers) do
