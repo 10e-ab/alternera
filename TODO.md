@@ -3,6 +3,7 @@
 - [ ]  What happens/shows in exchange details when we delete associated Rules or Tests
 - [ ] Add load test for passthrough mode, both http and https
 - [ ] Add all http methods to our load tests
+- [ ] Periodic clean up of old partitions in the database does not run
 
 ## UI/Frontend
 - [ ] Show in the scenario view that the verify steps is async(We also need to change back to use async verify steps)

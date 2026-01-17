@@ -10,6 +10,11 @@ defmodule ReactiveProxyWeb.SystemController do
 
   require Logger
 
+  alias ReactiveProxy.Accounts.Tenant
+  alias ReactiveProxy.Proxy.Authenticator
+  alias ReactiveProxy.Proxy.MintPoolHttpClient
+  alias ReactiveProxy.SettingsCache
+
   @doc """
   Refresh the settings cache and authenticator cache.
 
@@ -17,10 +22,10 @@ defmodule ReactiveProxyWeb.SystemController do
   """
   def refresh_settings(conn, _params) do
     # Refresh the settings cache
-    ReactiveProxy.SettingsCache.refresh()
+    SettingsCache.refresh()
 
     # Reinitialize the authenticator cache
-    ReactiveProxy.Proxy.Authenticator.init_cache()
+    Authenticator.init_cache()
 
     Logger.info("[SystemController] Settings cache refreshed via API")
 
@@ -45,8 +50,6 @@ defmodule ReactiveProxyWeb.SystemController do
   including per-tenant pool counts and HTTP/2 connection statistics.
   """
   def pool_stats(conn, _params) do
-    alias ReactiveProxy.Proxy.MintPoolHttpClient
-
     # Get basic pool stats
     pool_stats = MintPoolHttpClient.get_stats()
 
@@ -66,8 +69,6 @@ defmodule ReactiveProxyWeb.SystemController do
   PATCH /api/system/tenants/:id
   """
   def update_tenant(conn, %{"id" => tenant_id} = params) do
-    alias ReactiveProxy.Accounts.Tenant
-
     # Build update params from the request
     update_params =
       params
@@ -80,8 +81,8 @@ defmodule ReactiveProxyWeb.SystemController do
           {:ok, updated_tenant} ->
             # Synchronously update the settings cache for this tenant
             # Using sync version ensures cache is updated before we return
-            ReactiveProxy.SettingsCache.update_tenant_settings_sync(tenant_id, updated_tenant)
-            ReactiveProxy.Proxy.Authenticator.init_cache()
+            SettingsCache.update_tenant_settings_sync(tenant_id, updated_tenant)
+            Authenticator.init_cache()
 
             Logger.info(
               "[SystemController] Updated tenant #{tenant_id} via API: #{inspect(Map.keys(update_params))}"

@@ -527,7 +527,7 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
 
   defp update_session_connected(session, headers) do
     # Check if this is an Ash struct or a plain map (from buffered path)
-    if is_ash_struct?(session) do
+    if ash_struct?(session) do
       # Traditional path: use Ash changeset
       changeset = Ash.Changeset.for_update(session, :connect, %{headers: headers})
 
@@ -551,8 +551,8 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
   end
 
   # Check if the value is an Ash struct (has __meta__ field)
-  defp is_ash_struct?(%{__meta__: _}), do: true
-  defp is_ash_struct?(_), do: false
+  defp ash_struct?(%{__meta__: _}), do: true
+  defp ash_struct?(_), do: false
 
   # Raw SQL update for sessions created via buffer
   defp update_session_connected_raw(session, headers) do
@@ -588,7 +588,7 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
   end
 
   defp update_session_stats(session, stats) do
-    if is_ash_struct?(session) do
+    if ash_struct?(session) do
       changeset = Ash.Changeset.for_update(session, :update_stats, stats)
 
       case Ash.update(changeset,
@@ -646,7 +646,7 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
         close_reason: to_string(reason)
       })
 
-    if is_ash_struct?(session) do
+    if ash_struct?(session) do
       changeset = Ash.Changeset.for_update(session, :close_session, attrs)
 
       case Ash.update(changeset,

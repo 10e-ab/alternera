@@ -287,14 +287,12 @@ defmodule ReactiveProxy.RoutingRules.RulesCompiler do
   defp extract_host_pattern("^.*$"), do: {"_host", nil}
 
   defp extract_host_pattern(pattern) when is_binary(pattern) do
-    cond do
+    if String.starts_with?(pattern, "^") or String.contains?(pattern, "*") do
       # Regex pattern - use variable and add guard
-      String.starts_with?(pattern, "^") or String.contains?(pattern, "*") ->
-        {"host", pattern}
-
+      {"host", pattern}
+    else
       # Exact match - use literal pattern, no guard needed
-      true ->
-        {inspect(pattern), nil}
+      {inspect(pattern), nil}
     end
   end
 

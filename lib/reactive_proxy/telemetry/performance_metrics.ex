@@ -1720,78 +1720,78 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   end
 
   defp report_pool_connection_decisions(metrics) do
-    total_new =
-      metrics.pool_conn_fresh_worker + metrics.pool_conn_scheme_mismatch +
-        metrics.pool_conn_host_mismatch + metrics.pool_conn_port_mismatch +
-        metrics.pool_conn_mint_nil + metrics.pool_conn_closed
-
+    total_new = calculate_new_connections_total(metrics)
     total = total_new + metrics.pool_conn_reused
 
     if total > 0 do
-      IO.puts("\n  HTTP/1.1 POOL CONNECTION DECISIONS")
-      IO.puts("  " <> String.duplicate("-", 40))
-
-      reuse_rate =
-        if total > 0,
-          do: Float.round(metrics.pool_conn_reused / total * 100, 1),
-          else: 0.0
-
-      IO.puts("  Reused: #{metrics.pool_conn_reused} (#{reuse_rate}%)")
-      IO.puts("  New connections: #{total_new}")
-
-      if total_new > 0 do
-        IO.puts("    - Fresh worker: #{metrics.pool_conn_fresh_worker}")
-        IO.puts("    - Connection closed: #{metrics.pool_conn_closed}")
-        IO.puts("    - Mint nil: #{metrics.pool_conn_mint_nil}")
-
-        if metrics.pool_conn_scheme_mismatch > 0 do
-          IO.puts("    - Scheme mismatch: #{metrics.pool_conn_scheme_mismatch}")
-        end
-
-        if metrics.pool_conn_host_mismatch > 0 do
-          IO.puts("    - Host mismatch: #{metrics.pool_conn_host_mismatch}")
-        end
-
-        if metrics.pool_conn_port_mismatch > 0 do
-          IO.puts("    - Port mismatch: #{metrics.pool_conn_port_mismatch}")
-        end
-      end
-
-      # Report checkin stats if any
-      checkin_total = metrics.pool_checkin_attempt
-
-      if checkin_total > 0 do
-        IO.puts("\n  HTTP/1.1 POOL CHECKIN RESULTS")
-        IO.puts("  " <> String.duplicate("-", 40))
-
-        success_rate =
-          Float.round(metrics.pool_checkin_success / checkin_total * 100, 1)
-
-        IO.puts("  Total checkin attempts: #{checkin_total}")
-        IO.puts("  Successful checkins: #{metrics.pool_checkin_success} (#{success_rate}%)")
-
-        failed =
-          metrics.pool_checkin_transfer_failed + metrics.pool_checkin_invalid +
-            metrics.pool_checkin_closed
-
-        if failed > 0 do
-          IO.puts("  Failed checkins: #{failed}")
-
-          if metrics.pool_checkin_transfer_failed > 0 do
-            IO.puts("    - Transfer failed: #{metrics.pool_checkin_transfer_failed}")
-          end
-
-          if metrics.pool_checkin_invalid > 0 do
-            IO.puts("    - Invalid connection: #{metrics.pool_checkin_invalid}")
-          end
-
-          if metrics.pool_checkin_closed > 0 do
-            IO.puts("    - Closed status: #{metrics.pool_checkin_closed}")
-          end
-        end
-      end
+      report_connection_reuse_header()
+      report_connection_reuse_stats(metrics, total_new, total)
+      report_new_connection_reasons(metrics, total_new)
+      report_checkin_stats(metrics)
     end
   end
+
+  defp calculate_new_connections_total(metrics) do
+    metrics.pool_conn_fresh_worker + metrics.pool_conn_scheme_mismatch +
+      metrics.pool_conn_host_mismatch + metrics.pool_conn_port_mismatch +
+      metrics.pool_conn_mint_nil + metrics.pool_conn_closed
+  end
+
+  defp report_connection_reuse_header do
+    IO.puts("\n  HTTP/1.1 POOL CONNECTION DECISIONS")
+    IO.puts("  " <> String.duplicate("-", 40))
+  end
+
+  defp report_connection_reuse_stats(metrics, total_new, total) do
+    reuse_rate = Float.round(metrics.pool_conn_reused / total * 100, 1)
+    IO.puts("  Reused: #{metrics.pool_conn_reused} (#{reuse_rate}%)")
+    IO.puts("  New connections: #{total_new}")
+  end
+
+  defp report_new_connection_reasons(metrics, total_new) when total_new > 0 do
+    IO.puts("    - Fresh worker: #{metrics.pool_conn_fresh_worker}")
+    IO.puts("    - Connection closed: #{metrics.pool_conn_closed}")
+    IO.puts("    - Mint nil: #{metrics.pool_conn_mint_nil}")
+    maybe_report_mismatch("Scheme", metrics.pool_conn_scheme_mismatch)
+    maybe_report_mismatch("Host", metrics.pool_conn_host_mismatch)
+    maybe_report_mismatch("Port", metrics.pool_conn_port_mismatch)
+  end
+
+  defp report_new_connection_reasons(_metrics, _total_new), do: :ok
+
+  defp maybe_report_mismatch(_label, 0), do: :ok
+  defp maybe_report_mismatch(label, count), do: IO.puts("    - #{label} mismatch: #{count}")
+
+  defp report_checkin_stats(metrics) do
+    checkin_total = metrics.pool_checkin_attempt
+
+    if checkin_total > 0 do
+      IO.puts("\n  HTTP/1.1 POOL CHECKIN RESULTS")
+      IO.puts("  " <> String.duplicate("-", 40))
+
+      success_rate = Float.round(metrics.pool_checkin_success / checkin_total * 100, 1)
+      IO.puts("  Total checkin attempts: #{checkin_total}")
+      IO.puts("  Successful checkins: #{metrics.pool_checkin_success} (#{success_rate}%)")
+
+      report_checkin_failures(metrics)
+    end
+  end
+
+  defp report_checkin_failures(metrics) do
+    failed =
+      metrics.pool_checkin_transfer_failed + metrics.pool_checkin_invalid +
+        metrics.pool_checkin_closed
+
+    if failed > 0 do
+      IO.puts("  Failed checkins: #{failed}")
+      maybe_report_failure("Transfer failed", metrics.pool_checkin_transfer_failed)
+      maybe_report_failure("Invalid connection", metrics.pool_checkin_invalid)
+      maybe_report_failure("Closed status", metrics.pool_checkin_closed)
+    end
+  end
+
+  defp maybe_report_failure(_label, 0), do: :ok
+  defp maybe_report_failure(label, count), do: IO.puts("    - #{label}: #{count}")
 
   defp report_configuration do
     # Precedence: :proxy/:inbound (env var overrides) -> :proxy_defaults (config.exs)

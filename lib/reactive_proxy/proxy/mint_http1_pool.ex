@@ -254,11 +254,7 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
           "#{inspect(pool_pid)}, open?=#{is_open}"
       )
 
-      if not is_open do
-        Logger.warning("[Pool transfer_to_pool] Connection already closed before transfer!")
-        Mint.HTTP1.close(conn.mint)
-        nil
-      else
+      if is_open do
         # Transfer socket ownership from caller (self()) to pool process
         case Mint.HTTP1.controlling_process(conn.mint, pool_pid) do
           {:ok, mint} ->
@@ -274,6 +270,10 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
             Mint.HTTP1.close(conn.mint)
             nil
         end
+      else
+        Logger.warning("[Pool transfer_to_pool] Connection already closed before transfer!")
+        Mint.HTTP1.close(conn.mint)
+        nil
       end
     else
       Logger.debug(
@@ -375,43 +375,47 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
   def handle_checkin({:ok, conn}, _from, _old_conn, pool_state) do
     emit_checkin_event(:checkin_attempt, conn)
 
-    # Validate connection before returning to pool
-    if conn && conn.mint && Mint.HTTP1.open?(conn.mint) do
-      # Update last checkin time
+    if valid_connection?(conn) do
       conn = %{conn | last_checkin: System.monotonic_time()}
-
-      # The socket was already transferred to pool in transfer_to_pool/2
-      # Just set to active mode for idle monitoring
-      case Mint.HTTP1.set_mode(conn.mint, :active) do
-        {:ok, mint} ->
-          Logger.debug("[Pool] Connection checked in for #{conn.host}:#{conn.port}")
-          emit_checkin_event(:checkin_success, conn)
-          {:ok, %{conn | mint: mint}, pool_state}
-
-        {:error, reason} ->
-          Logger.warning(
-            "[Pool] Checkin set_mode failed for #{conn.host}:#{conn.port}: #{inspect(reason)}"
-          )
-
-          emit_checkin_event(:checkin_transfer_failed, conn)
-          if conn.mint, do: Mint.HTTP1.close(conn.mint)
-          {:remove, :closed, pool_state}
-      end
+      set_connection_active_mode(conn, pool_state)
     else
-      # Connection is not valid, remove it
-      Logger.debug(
-        "[Pool] Connection invalid on checkin for #{conn && conn.host}:#{conn && conn.port}"
-      )
-
-      emit_checkin_event(:checkin_invalid, conn)
-      if conn && conn.mint, do: Mint.HTTP1.close(conn.mint)
-      {:remove, :closed, pool_state}
+      remove_invalid_connection(conn, :checkin_invalid, pool_state)
     end
   end
 
   def handle_checkin(:closed, _from, _old_conn, pool_state) do
     Logger.debug("[Pool] Received :closed status on checkin")
     emit_checkin_event(:checkin_closed, nil)
+    {:remove, :closed, pool_state}
+  end
+
+  defp valid_connection?(conn), do: conn && conn.mint && Mint.HTTP1.open?(conn.mint)
+
+  defp set_connection_active_mode(conn, pool_state) do
+    case Mint.HTTP1.set_mode(conn.mint, :active) do
+      {:ok, mint} ->
+        Logger.debug("[Pool] Connection checked in for #{conn.host}:#{conn.port}")
+        emit_checkin_event(:checkin_success, conn)
+        {:ok, %{conn | mint: mint}, pool_state}
+
+      {:error, reason} ->
+        Logger.warning(
+          "[Pool] Checkin set_mode failed for #{conn.host}:#{conn.port}: #{inspect(reason)}"
+        )
+
+        emit_checkin_event(:checkin_transfer_failed, conn)
+        if conn.mint, do: Mint.HTTP1.close(conn.mint)
+        {:remove, :closed, pool_state}
+    end
+  end
+
+  defp remove_invalid_connection(conn, event, pool_state) do
+    Logger.debug(
+      "[Pool] Connection invalid on checkin for #{conn && conn.host}:#{conn && conn.port}"
+    )
+
+    emit_checkin_event(event, conn)
+    if conn && conn.mint, do: Mint.HTTP1.close(conn.mint)
     {:remove, :closed, pool_state}
   end
 

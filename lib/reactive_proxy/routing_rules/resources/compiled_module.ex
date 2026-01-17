@@ -44,10 +44,9 @@ defmodule ReactiveProxy.RoutingRules.CompiledModule do
 
       change fn changeset, context ->
         # Use Map.get for safe access since SystemActor doesn't have current_tenant_id
-        if tenant_id = context.actor && Map.get(context.actor, :current_tenant_id) do
-          Ash.Changeset.change_attribute(changeset, :tenant_id, tenant_id)
-        else
-          changeset
+        case context.actor && Map.get(context.actor, :current_tenant_id) do
+          nil -> changeset
+          tenant_id -> Ash.Changeset.change_attribute(changeset, :tenant_id, tenant_id)
         end
       end
 

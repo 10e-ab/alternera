@@ -135,10 +135,7 @@ defmodule ReactiveProxy.Proxy.ConnectionTracker do
   """
   @spec cleanup_stale() :: :ok
   def cleanup_stale do
-    unless table_exists?() do
-      Logger.debug("Connection tracking table not initialized")
-      :ok
-    else
+    if table_exists?() do
       now = :os.system_time(:second)
       stale_threshold = now - @idle_timeout_seconds
 
@@ -170,6 +167,9 @@ defmodule ReactiveProxy.Proxy.ConnectionTracker do
         Logger.info("Cleaned up #{length(stale)} stale connections")
       end
 
+      :ok
+    else
+      Logger.debug("Connection tracking table not initialized")
       :ok
     end
   end

@@ -273,19 +273,22 @@ defmodule ReactiveProxy.RoutingRules.RuleEvaluator do
   #   request_transformations: [...], response_transformations: [...], metadata: %{}}
   defp normalize_compiled_rule(rule_map) when is_map(rule_map) do
     %{
-      id: rule_map[:rule_id] || rule_map["rule_id"],
-      name: rule_map[:rule_name] || rule_map["rule_name"],
-      priority: rule_map[:priority] || rule_map["priority"] || 100,
-      continue: rule_map[:continue] || rule_map["continue"] || false,
-      request_transformations:
-        rule_map[:request_transformations] || rule_map["request_transformations"] || [],
-      response_transformations:
-        rule_map[:response_transformations] || rule_map["response_transformations"] || [],
-      metadata: rule_map[:metadata] || rule_map["metadata"] || %{}
+      id: get_rule_field(rule_map, :rule_id),
+      name: get_rule_field(rule_map, :rule_name),
+      priority: get_rule_field(rule_map, :priority, 100),
+      continue: get_rule_field(rule_map, :continue, false),
+      request_transformations: get_rule_field(rule_map, :request_transformations, []),
+      response_transformations: get_rule_field(rule_map, :response_transformations, []),
+      metadata: get_rule_field(rule_map, :metadata, %{})
     }
   end
 
   defp normalize_compiled_rule(nil), do: nil
+
+  # Helper to get field from map supporting both atom and string keys
+  defp get_rule_field(map, atom_key, default \\ nil) do
+    map[atom_key] || map[Atom.to_string(atom_key)] || default
+  end
 
   # Get tenant rules from database
   defp get_tenant_rules(tenant_id) do

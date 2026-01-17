@@ -1430,6 +1430,97 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
     :"ReactiveProxy.MintPool.#{tenant_id}.#{host}.#{port}.HTTP2.#{index}"
   end
 
+  # Helper to clean up stale locks before attempting to acquire a new one
+  defp cleanup_stale_lock(lock_key, now, context) do
+    case :ets.lookup(@pool_registry, lock_key) do
+      [{^lock_key, {_old_ref, lock_time}}] when is_integer(lock_time) ->
+        age = now - lock_time
+
+        if age > @lock_ttl_ms do
+          Logger.warning("[#{context}] Cleaning up stale lock (age: #{age}ms)")
+          :ets.delete(@pool_registry, lock_key)
+        end
+
+      [{^lock_key, _other}] ->
+        Logger.warning("[#{context}] Cleaning up malformed lock")
+        :ets.delete(@pool_registry, lock_key)
+
+      [] ->
+        :ok
+    end
+  end
+
+  # Helper to start an HTTP/1.1 pool under the supervisor
+  defp start_http1_pool_child(tenant_id, pool_key, pool_name, opts) do
+    tenant_config = get_tenant_pool_config(tenant_id)
+
+    pool_opts = [
+      name: pool_name,
+      pool_size: Keyword.get(opts, :pool_size, tenant_config.http1_pool_size),
+      conn_max_idle_time:
+        Keyword.get(opts, :conn_max_idle_time, tenant_config.http1_idle_timeout_ms)
+    ]
+
+    child_spec = MintHttp1Pool.child_spec(pool_opts)
+
+    case DynamicSupervisor.start_child(@pool_supervisor, child_spec) do
+      {:ok, _pid} ->
+        :ets.insert(@pool_registry, {pool_key, pool_name})
+        Logger.info("Created HTTP/1.1 pool for tenant #{tenant_id}")
+        pool_name
+
+      {:error, {:already_started, _pid}} ->
+        :ets.insert(@pool_registry, {pool_key, pool_name})
+        pool_name
+
+      {:error, reason} ->
+        Logger.error("Failed to create HTTP/1.1 pool for tenant #{tenant_id}: #{inspect(reason)}")
+        raise "Failed to create HTTP/1.1 pool: #{inspect(reason)}"
+    end
+  end
+
+  # Helper to start an HTTP/2 pool under the supervisor
+  defp start_http2_pool_child(tenant_id, host, port, pool_index, pool_key, pool_name, opts) do
+    tenant_config = get_tenant_pool_config(tenant_id)
+
+    pool_opts = [
+      name: pool_name,
+      max_concurrent_streams_fallback:
+        Keyword.get(
+          opts,
+          :max_concurrent_streams_fallback,
+          default_outbound_http2_max_concurrent_streams_fallback()
+        ),
+      idle_timeout_ms: tenant_config.http2_idle_timeout_ms,
+      registry_key: pool_key
+    ]
+
+    child_spec = MintHttp2Pool.child_spec(pool_opts)
+
+    case DynamicSupervisor.start_child(@pool_supervisor, child_spec) do
+      {:ok, _pid} ->
+        :ets.insert(@pool_registry, {pool_key, pool_name})
+
+        Logger.debug(
+          "[HTTP/2] Created pool #{pool_index} for tenant #{tenant_id} host #{host}:#{port}"
+        )
+
+        wait_for_pool_capacity(pool_name, 200)
+        {pool_name, :created}
+
+      {:error, {:already_started, _pid}} ->
+        :ets.insert(@pool_registry, {pool_key, pool_name})
+        {pool_name, :existing}
+
+      {:error, reason} ->
+        Logger.error(
+          "Failed to create HTTP/2 pool #{pool_index} for tenant #{tenant_id}: #{inspect(reason)}"
+        )
+
+        raise "Failed to create HTTP/2 pool: #{inspect(reason)}"
+    end
+  end
+
   defp create_http1_pool(tenant_id, host, port, _opts, attempt)
        when attempt >= @max_pool_lock_retries do
     Logger.error(
@@ -1441,78 +1532,23 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
 
   defp create_http1_pool(tenant_id, host, port, opts, attempt) do
     pool_key = {tenant_id, host, port, :http1}
-    # Create unique pool name including host and port
     pool_name = :"ReactiveProxy.MintPool.#{tenant_id}.#{host}.#{port}.HTTP1"
-
-    # Use a lock to prevent race conditions
     lock_key = {:lock, pool_key}
     lock_ref = make_ref()
     now = System.monotonic_time(:millisecond)
 
-    # Check for and clean up stale locks before attempting insert
-    # Stale locks can occur if a process crashes before releasing the lock
-    case :ets.lookup(@pool_registry, lock_key) do
-      [{^lock_key, {_old_ref, lock_time}}] when is_integer(lock_time) ->
-        age = now - lock_time
-
-        if age > @lock_ttl_ms do
-          Logger.warning("[HTTP/1.1] Cleaning up stale lock for #{host}:#{port} (age: #{age}ms)")
-
-          :ets.delete(@pool_registry, lock_key)
-        end
-
-      [{^lock_key, _other}] ->
-        # Unknown lock format - delete it to recover
-        Logger.warning("[HTTP/1.1] Cleaning up malformed lock for #{host}:#{port}")
-        :ets.delete(@pool_registry, lock_key)
-
-      [] ->
-        :ok
-    end
+    cleanup_stale_lock(lock_key, now, "HTTP/1.1 #{host}:#{port}")
 
     if :ets.insert_new(@pool_registry, {lock_key, {lock_ref, now}}) do
       try do
-        # Double-check after acquiring lock
         case :ets.lookup(@pool_registry, pool_key) do
-          [{^pool_key, name}] ->
-            name
-
-          [] ->
-            # Create the HTTP/1.1 pool with per-tenant settings
-            tenant_config = get_tenant_pool_config(tenant_id)
-
-            pool_opts = [
-              name: pool_name,
-              pool_size: Keyword.get(opts, :pool_size, tenant_config.http1_pool_size),
-              conn_max_idle_time:
-                Keyword.get(opts, :conn_max_idle_time, tenant_config.http1_idle_timeout_ms)
-            ]
-
-            child_spec = MintHttp1Pool.child_spec(pool_opts)
-
-            case DynamicSupervisor.start_child(@pool_supervisor, child_spec) do
-              {:ok, _pid} ->
-                :ets.insert(@pool_registry, {pool_key, pool_name})
-                Logger.info("Created HTTP/1.1 pool for tenant #{tenant_id}")
-                pool_name
-
-              {:error, {:already_started, _pid}} ->
-                :ets.insert(@pool_registry, {pool_key, pool_name})
-                pool_name
-
-              {:error, reason} ->
-                Logger.error(
-                  "Failed to create HTTP/1.1 pool for tenant #{tenant_id}: #{inspect(reason)}"
-                )
-
-                raise "Failed to create HTTP/1.1 pool: #{inspect(reason)}"
-            end
+          [{^pool_key, name}] -> name
+          [] -> start_http1_pool_child(tenant_id, pool_key, pool_name, opts)
         end
       after
         :ets.delete(@pool_registry, lock_key)
       end
     else
-      # Someone else has the lock, wait with exponential backoff and retry
       backoff_ms = min(@base_backoff_ms * :math.pow(2, attempt), 500) |> round()
       Process.sleep(backoff_ms)
       create_http1_pool(tenant_id, host, port, opts, attempt + 1)
@@ -1531,98 +1567,26 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
   # Returns {pool_name, :created | :existing} to allow callers to emit telemetry only for new pools
   defp create_http2_pool_at_index(tenant_id, host, port, pool_index, opts, attempt) do
     pool_key = {tenant_id, host, port, :http2, pool_index}
-    # Create unique pool name including host, port, and index
     pool_name = get_http2_pool_name(tenant_id, host, port, pool_index)
-
-    # Use a lock to prevent race conditions
     lock_key = {:lock, pool_key}
     lock_ref = make_ref()
     now = System.monotonic_time(:millisecond)
 
-    # Check for and clean up stale locks before attempting insert
-    # Stale locks can occur if a process crashes before releasing the lock
-    case :ets.lookup(@pool_registry, lock_key) do
-      [{^lock_key, {_old_ref, lock_time}}] when is_integer(lock_time) ->
-        age = now - lock_time
-
-        if age > @lock_ttl_ms do
-          Logger.warning(
-            "[HTTP/2] Cleaning up stale lock for #{host}:#{port} pool #{pool_index} (age: #{age}ms)"
-          )
-
-          :ets.delete(@pool_registry, lock_key)
-        end
-
-      [{^lock_key, _other}] ->
-        # Unknown lock format - delete it to recover
-        Logger.warning(
-          "[HTTP/2] Cleaning up malformed lock for #{host}:#{port} pool #{pool_index}"
-        )
-
-        :ets.delete(@pool_registry, lock_key)
-
-      [] ->
-        :ok
-    end
+    cleanup_stale_lock(lock_key, now, "HTTP/2 #{host}:#{port} pool #{pool_index}")
 
     if :ets.insert_new(@pool_registry, {lock_key, {lock_ref, now}}) do
       try do
-        # Double-check after acquiring lock
         case :ets.lookup(@pool_registry, pool_key) do
           [{^pool_key, name}] ->
             {name, :existing}
 
           [] ->
-            # Get tenant-specific pool configuration
-            tenant_config = get_tenant_pool_config(tenant_id)
-
-            # Create the HTTP/2 pool
-            pool_opts = [
-              name: pool_name,
-              max_concurrent_streams_fallback:
-                Keyword.get(
-                  opts,
-                  :max_concurrent_streams_fallback,
-                  default_outbound_http2_max_concurrent_streams_fallback()
-                ),
-              idle_timeout_ms: tenant_config.http2_idle_timeout_ms,
-              # Pass registry key so pool can clean up on termination
-              registry_key: pool_key
-            ]
-
-            child_spec = MintHttp2Pool.child_spec(pool_opts)
-
-            case DynamicSupervisor.start_child(@pool_supervisor, child_spec) do
-              {:ok, _pid} ->
-                :ets.insert(@pool_registry, {pool_key, pool_name})
-
-                Logger.debug(
-                  "[HTTP/2] Created pool #{pool_index} for tenant #{tenant_id} host #{host}:#{port}"
-                )
-
-                # Wait briefly for pool to connect and cache capacity
-                # This prevents the cold-start problem where new pools trigger queue wait
-                wait_for_pool_capacity(pool_name, 200)
-
-                {pool_name, :created}
-
-              {:error, {:already_started, _pid}} ->
-                :ets.insert(@pool_registry, {pool_key, pool_name})
-                {pool_name, :existing}
-
-              {:error, reason} ->
-                Logger.error(
-                  "Failed to create HTTP/2 pool #{pool_index} for tenant #{tenant_id}: #{inspect(reason)}"
-                )
-
-                raise "Failed to create HTTP/2 pool: #{inspect(reason)}"
-            end
+            start_http2_pool_child(tenant_id, host, port, pool_index, pool_key, pool_name, opts)
         end
       after
         :ets.delete(@pool_registry, lock_key)
       end
     else
-      # Someone else has the lock, wait with exponential backoff and retry
       backoff_ms = min(@base_backoff_ms * :math.pow(2, attempt), 500) |> round()
       Process.sleep(backoff_ms)
       create_http2_pool_at_index(tenant_id, host, port, pool_index, opts, attempt + 1)

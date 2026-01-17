@@ -10,6 +10,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   use GenServer
   require Logger
   import Bitwise
+  alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.Proxy.ConnectionTracker
   alias ReactiveProxy.Proxy.H2DirectWriter
   alias ReactiveProxy.Proxy.HPAXWriterAgent
@@ -1945,63 +1946,63 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
 
   defp handle_direct_data_write(ctx, chunk) do
     current = H2DirectWriter.get_task_state(ctx.connection_id, ctx.stream_id) || %{}
-
-    # Add chunk to response collector for body capture
-    updated_collector =
-      case current[:response_collector] do
-        nil ->
-          nil
-
-        collector ->
-          case ReactiveProxy.StreamingBodyCollector.add_chunk(collector, chunk) do
-            {:ok, updated} -> updated
-            {:stop_collecting, _reason, partial} -> partial
-            {:error, _reason} -> collector
-          end
-      end
+    updated_collector = update_response_collector(current[:response_collector], chunk)
 
     if current[:headers_written] do
-      case H2DirectWriter.try_direct_write(ctx.connection_id, ctx.stream_id, chunk) do
-        {:ok, :direct} ->
-          bytes_sent = (current[:bytes_sent] || 0) + byte_size(chunk)
-
-          H2DirectWriter.update_task_state(ctx.connection_id, ctx.stream_id, %{
-            bytes_sent: bytes_sent,
-            response_collector: updated_collector
-          })
-
-        {:ok, :queued} ->
-          send_time = System.monotonic_time(:microsecond)
-          send(ctx.parent_pid, {:stream_data, ctx.stream_id, chunk, send_time})
-
-          # Still update collector even when queued
-          if updated_collector do
-            H2DirectWriter.update_task_state(ctx.connection_id, ctx.stream_id, %{
-              response_collector: updated_collector
-            })
-          end
-
-        {:error, reason} ->
-          Logger.error(
-            "[HTTP/2] Direct data write failed for stream #{ctx.stream_id}: #{inspect(reason)}"
-          )
-
-          H2DirectWriter.update_task_state(ctx.connection_id, ctx.stream_id, %{
-            direct_write_error: reason,
-            response_collector: updated_collector
-          })
-      end
+      handle_headers_written_data(ctx, chunk, current, updated_collector)
     else
-      send_time = System.monotonic_time(:microsecond)
-      send(ctx.parent_pid, {:stream_data, ctx.stream_id, chunk, send_time})
+      send_queued_data(ctx, chunk)
+      maybe_update_collector(ctx, updated_collector)
+    end
+  end
 
-      # Still update collector even when headers not yet written
-      if updated_collector do
+  defp update_response_collector(nil, _chunk), do: nil
+
+  defp update_response_collector(collector, chunk) do
+    case ReactiveProxy.StreamingBodyCollector.add_chunk(collector, chunk) do
+      {:ok, updated} -> updated
+      {:stop_collecting, _reason, partial} -> partial
+      {:error, _reason} -> collector
+    end
+  end
+
+  defp handle_headers_written_data(ctx, chunk, current, updated_collector) do
+    case H2DirectWriter.try_direct_write(ctx.connection_id, ctx.stream_id, chunk) do
+      {:ok, :direct} ->
+        bytes_sent = (current[:bytes_sent] || 0) + byte_size(chunk)
+
         H2DirectWriter.update_task_state(ctx.connection_id, ctx.stream_id, %{
+          bytes_sent: bytes_sent,
           response_collector: updated_collector
         })
-      end
+
+      {:ok, :queued} ->
+        send_queued_data(ctx, chunk)
+        maybe_update_collector(ctx, updated_collector)
+
+      {:error, reason} ->
+        Logger.error(
+          "[HTTP/2] Direct data write failed for stream #{ctx.stream_id}: #{inspect(reason)}"
+        )
+
+        H2DirectWriter.update_task_state(ctx.connection_id, ctx.stream_id, %{
+          direct_write_error: reason,
+          response_collector: updated_collector
+        })
     end
+  end
+
+  defp send_queued_data(ctx, chunk) do
+    send_time = System.monotonic_time(:microsecond)
+    send(ctx.parent_pid, {:stream_data, ctx.stream_id, chunk, send_time})
+  end
+
+  defp maybe_update_collector(_ctx, nil), do: :ok
+
+  defp maybe_update_collector(ctx, collector) do
+    H2DirectWriter.update_task_state(ctx.connection_id, ctx.stream_id, %{
+      response_collector: collector
+    })
   end
 
   defp build_genserver_callback(ctx) do
@@ -2450,7 +2451,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
       "[HTTP/2] Stream #{stream_id} - No connection-level auth, authenticating per-stream"
     )
 
-    case ReactiveProxy.Proxy.Authenticator.authenticate(headers, client_ip) do
+    case Authenticator.authenticate(headers, client_ip) do
       {:ok, authenticated_user_id, authenticated_auth_info} ->
         Logger.debug(
           "[HTTP/2] Stream #{stream_id} authenticated via #{Map.get(authenticated_auth_info, :method)} " <>
