@@ -139,7 +139,9 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     # Timer for periodic queue sampling
     :queue_sample_timer,
     # Track tenants that have been active (for broadcasting zeros when idle)
-    :active_tenants
+    :active_tenants,
+    # When true, periodic flush skips reset so metrics accumulate (for load testing)
+    hold_metrics: false
     # Note: flush_timer is NOT stored in state - we use fire-and-forget scheduling
     # like other robust schedulers in this codebase (see temp_file_cleanup.ex)
   ]
@@ -169,6 +171,24 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   """
   def reset do
     GenServer.call(@name, :reset, 30_000)
+  end
+
+  @doc """
+  Hold metrics across periodic flushes (for load testing).
+  When enabled, periodic flushes save to DB but don't reset in-memory metrics.
+  This allows metrics to accumulate across multiple flush intervals.
+  Call release_metrics/0 to return to normal behavior.
+  """
+  def hold_metrics do
+    ensure_started()
+    GenServer.call(@name, :hold_metrics)
+  end
+
+  @doc """
+  Release held metrics and return to normal periodic reset behavior.
+  """
+  def release_metrics do
+    GenServer.call(@name, :release_metrics)
   end
 
   @doc """
@@ -367,6 +387,8 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
 
   @impl true
   def handle_call(:enable, _from, state) do
+    # Detach first to prevent duplicate handlers
+    detach_handlers()
     attach_handlers()
 
     # Start queue sampling
@@ -442,6 +464,16 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     }
 
     {:reply, :ok, new_state}
+  end
+
+  def handle_call(:hold_metrics, _from, state) do
+    Logger.info("PerformanceMetrics: holding metrics (periodic flush will not reset)")
+    {:reply, :ok, %{state | hold_metrics: true}}
+  end
+
+  def handle_call(:release_metrics, _from, state) do
+    Logger.info("PerformanceMetrics: releasing metrics (periodic flush will reset)")
+    {:reply, :ok, %{state | hold_metrics: false}}
   end
 
   def handle_call(:flush_to_db, _from, state) do
@@ -541,7 +573,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   end
 
   def handle_info(:flush_to_db_periodic, state) do
-    # Flush metrics to database and reset counters
+    # Flush metrics to database and optionally reset counters
     # Use try/rescue to ensure we ALWAYS reschedule, even if flush fails
     new_state =
       try do
@@ -557,13 +589,18 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
           broadcast_metrics_snapshot(snapshots)
         end
 
-        # Reset metrics and start time for next interval
-        %{
-          state
-          | metrics: reset_metrics(),
-            start_time: System.monotonic_time(:millisecond),
-            active_tenants: updated_active_tenants
-        }
+        # When hold_metrics is true (for load testing), skip reset to accumulate data
+        if state.hold_metrics do
+          %{state | active_tenants: updated_active_tenants}
+        else
+          # Reset metrics and start time for next interval
+          %{
+            state
+            | metrics: reset_metrics(),
+              start_time: System.monotonic_time(:millisecond),
+              active_tenants: updated_active_tenants
+          }
+        end
       rescue
         error ->
           Logger.error("PerformanceMetrics periodic flush failed: #{inspect(error)}")
