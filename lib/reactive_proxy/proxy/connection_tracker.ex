@@ -35,7 +35,11 @@ defmodule ReactiveProxy.Proxy.ConnectionTracker do
   """
   @spec register(term(), pid()) :: true
   def register(conn_id, pid) do
-    :ets.insert(@table, {conn_id, pid, :os.system_time(:second), :pending})
+    if table_exists?() do
+      :ets.insert(@table, {conn_id, pid, :os.system_time(:second), :pending})
+    else
+      true
+    end
   end
 
   @doc """
@@ -44,15 +48,19 @@ defmodule ReactiveProxy.Proxy.ConnectionTracker do
   """
   @spec set_type(term(), conn_type()) :: true
   def set_type(conn_id, conn_type) do
-    now = :os.system_time(:second)
+    if table_exists?() do
+      now = :os.system_time(:second)
 
-    case :ets.lookup(@table, conn_id) do
-      [{^conn_id, pid, _last_activity, _old_type}] ->
-        :ets.insert(@table, {conn_id, pid, now, conn_type})
+      case :ets.lookup(@table, conn_id) do
+        [{^conn_id, pid, _last_activity, _old_type}] ->
+          :ets.insert(@table, {conn_id, pid, now, conn_type})
 
-      [] ->
-        # Connection already cleaned up, ignore
-        true
+        [] ->
+          # Connection already cleaned up, ignore
+          true
+      end
+    else
+      true
     end
   end
 
@@ -62,15 +70,19 @@ defmodule ReactiveProxy.Proxy.ConnectionTracker do
   """
   @spec touch(term()) :: true
   def touch(conn_id) do
-    now = :os.system_time(:second)
+    if table_exists?() do
+      now = :os.system_time(:second)
 
-    case :ets.lookup(@table, conn_id) do
-      [{^conn_id, pid, _last_activity, conn_type}] ->
-        :ets.insert(@table, {conn_id, pid, now, conn_type})
+      case :ets.lookup(@table, conn_id) do
+        [{^conn_id, pid, _last_activity, conn_type}] ->
+          :ets.insert(@table, {conn_id, pid, now, conn_type})
 
-      [] ->
-        # Connection already cleaned up, ignore
-        true
+        [] ->
+          # Connection already cleaned up, ignore
+          true
+      end
+    else
+      true
     end
   end
 
@@ -79,7 +91,11 @@ defmodule ReactiveProxy.Proxy.ConnectionTracker do
   """
   @spec unregister(term()) :: true
   def unregister(conn_id) do
-    :ets.delete(@table, conn_id)
+    if table_exists?() do
+      :ets.delete(@table, conn_id)
+    else
+      true
+    end
   end
 
   @doc """
@@ -87,7 +103,11 @@ defmodule ReactiveProxy.Proxy.ConnectionTracker do
   """
   @spec cleanup_by_pid(pid()) :: true
   def cleanup_by_pid(pid) do
-    :ets.match_delete(@table, {:_, pid, :_, :_})
+    if table_exists?() do
+      :ets.match_delete(@table, {:_, pid, :_, :_})
+    else
+      true
+    end
   end
 
   @doc """

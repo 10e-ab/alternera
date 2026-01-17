@@ -35,12 +35,23 @@ defmodule ReactiveProxy.SettingsCache do
   def get_settings(nil), do: %{}
 
   def get_settings(tenant_id) do
-    normalized_id = normalize_tenant_id(tenant_id)
+    if table_exists?() do
+      normalized_id = normalize_tenant_id(tenant_id)
 
-    case :ets.lookup(@settings_table, {:settings, normalized_id}) do
-      [{_, settings}] -> settings
-      [] -> %{}
+      case :ets.lookup(@settings_table, {:settings, normalized_id}) do
+        [{_, settings}] -> settings
+        [] -> %{}
+      end
+    else
+      %{}
     end
+  end
+
+  @doc """
+  Check if the ETS table exists. Used for defensive checks during restarts.
+  """
+  def table_exists? do
+    :ets.info(@settings_table, :size) != :undefined
   end
 
   @doc """
