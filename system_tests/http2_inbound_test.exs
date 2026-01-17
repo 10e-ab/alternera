@@ -19,18 +19,18 @@ defmodule ReactiveProxy.SystemTest.HTTP2InboundTest do
 
   @moduletag :system_test
 
-  alias ReactiveProxy.SystemTest.IntegrationTestHelper
+  alias ReactiveProxy.SystemTest.SystemTestHelper
   alias ReactiveProxy.Proxy.Authenticator
 
   setup_all do
     # Start the resource tracker
-    case IntegrationTestHelper.ResourceTracker.start_link() do
+    case SystemTestHelper.ResourceTracker.start_link() do
       {:ok, _pid} -> :ok
       {:error, {:already_started, _pid}} -> :ok
     end
 
     # Verify services
-    {proxy_running, _phoenix_running} = IntegrationTestHelper.verify_services_running()
+    {proxy_running, _phoenix_running} = SystemTestHelper.verify_services_running()
 
     unless proxy_running do
       raise "Proxy server must be running on port 8888 for system tests"
@@ -39,16 +39,22 @@ defmodule ReactiveProxy.SystemTest.HTTP2InboundTest do
     Authenticator.init_cache()
 
     # Enable inbound HTTP/2 for the system test tenant
-    tenant = IntegrationTestHelper.get_system_test_tenant()
-    {:ok, _updated} = IntegrationTestHelper.update_tenant_inbound_protocol(tenant, :auto)
-    Logger.info("Enabled inbound HTTP/2 (inbound_protocol_preference: auto) for tenant #{tenant.id}")
+    tenant = SystemTestHelper.get_system_test_tenant()
+    {:ok, _updated} = SystemTestHelper.update_tenant_inbound_protocol(tenant, :auto)
+
+    Logger.info(
+      "Enabled inbound HTTP/2 (inbound_protocol_preference: auto) for tenant #{tenant.id}"
+    )
 
     on_exit(fn ->
       # Restore HTTP/1.1 only mode and clear SSL skip hosts
-      tenant = IntegrationTestHelper.get_system_test_tenant()
-      IntegrationTestHelper.update_tenant_inbound_protocol(tenant, :http1_only)
-      IntegrationTestHelper.update_tenant_ssl_skip_hosts(tenant, [])
-      Logger.info("Restored HTTP/1.1 only mode and cleared SSL skip hosts for tenant #{tenant.id}")
+      tenant = SystemTestHelper.get_system_test_tenant()
+      SystemTestHelper.update_tenant_inbound_protocol(tenant, :http1_only)
+      SystemTestHelper.update_tenant_ssl_skip_hosts(tenant, [])
+
+      Logger.info(
+        "Restored HTTP/1.1 only mode and cleared SSL skip hosts for tenant #{tenant.id}"
+      )
     end)
 
     :ok
@@ -56,7 +62,7 @@ defmodule ReactiveProxy.SystemTest.HTTP2InboundTest do
 
   setup do
     # Use the pre-configured system test tenant (127.0.0.3)
-    tenant = IntegrationTestHelper.get_system_test_tenant()
+    tenant = SystemTestHelper.get_system_test_tenant()
 
     %{
       tenant: tenant
@@ -68,7 +74,7 @@ defmodule ReactiveProxy.SystemTest.HTTP2InboundTest do
       tenant: tenant
     } do
       # Add localhost to SSL skip hosts so proxy can connect to TestServer
-      {:ok, _} = IntegrationTestHelper.update_tenant_ssl_skip_hosts(tenant, ["localhost"])
+      {:ok, _} = SystemTestHelper.update_tenant_ssl_skip_hosts(tenant, ["localhost"])
       Process.sleep(500)
 
       # Start TestServer for HTTPS/HTTP2 upstream
@@ -90,15 +96,16 @@ defmodule ReactiveProxy.SystemTest.HTTP2InboundTest do
       # Connect through proxy using HTTPS with HTTP/2 ALPN (like load tests)
       proxy = {:http, "127.0.0.1", 8888, [transport_opts: [ip: {127, 0, 0, 3}]]}
 
-      {:ok, conn} = Mint.HTTP.connect(:https, uri.host, uri.port,
-        proxy: proxy,
-        protocols: [:http2, :http1],
-        transport_opts: [
-          verify: :verify_none,
-          verify_fun: {fn _, _, state -> {:valid, state} end, []},
-          alpn_advertised_protocols: ["h2", "http/1.1"]
-        ]
-      )
+      {:ok, conn} =
+        Mint.HTTP.connect(:https, uri.host, uri.port,
+          proxy: proxy,
+          protocols: [:http2, :http1],
+          transport_opts: [
+            verify: :verify_none,
+            verify_fun: {fn _, _, state -> {:valid, state} end, []},
+            alpn_advertised_protocols: ["h2", "http/1.1"]
+          ]
+        )
 
       # Check if we got HTTP/2
       protocol = if conn.__struct__ == Mint.HTTP2, do: :http2, else: :http1
@@ -118,7 +125,7 @@ defmodule ReactiveProxy.SystemTest.HTTP2InboundTest do
 
       # For HTTPS CONNECT tunnels, the client_protocol recorded is for the
       # initial CONNECT request (HTTP/1.1), not the tunneled protocol
-      exchange = IntegrationTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
 
       # HTTPS tunnels record as HTTP/1.1 (the CONNECT request protocol)
       # The actual HTTP/2 happens inside the tunnel to upstream
@@ -201,12 +208,13 @@ defmodule ReactiveProxy.SystemTest.HTTP2InboundTest do
       uri = URI.parse(target_url)
       test_id = "h2c-post-#{System.unique_integer([:positive])}"
 
-      {:ok, conn} = Mint.HTTP2.connect(:http, "127.0.0.1", 8888,
-        transport_opts: [ip: {127, 0, 0, 3}]
-      )
+      {:ok, conn} =
+        Mint.HTTP2.connect(:http, "127.0.0.1", 8888, transport_opts: [ip: {127, 0, 0, 3}])
+
       Logger.info("HTTP/2 POST connection established to proxy")
 
       path = "http://#{uri.host}:#{uri.port}#{uri.path}"
+
       headers = [
         {"host", "#{uri.host}:#{uri.port}"},
         {"x-test-request-id", test_id},
@@ -222,7 +230,7 @@ defmodule ReactiveProxy.SystemTest.HTTP2InboundTest do
       assert response.status == 200
       assert response.body == test_body
 
-      exchange = IntegrationTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange != nil
       assert exchange.client_protocol == "HTTP/2"
       assert exchange.method == "POST"

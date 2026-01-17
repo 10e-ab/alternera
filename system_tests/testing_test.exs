@@ -22,20 +22,20 @@ defmodule ReactiveProxy.SystemTest.TestingTest do
 
   @moduletag :system_test
 
-  alias ReactiveProxy.SystemTest.IntegrationTestHelper
+  alias ReactiveProxy.SystemTest.SystemTestHelper
   alias ReactiveProxy.Proxy.Authenticator
 
   @phoenix_base_url "http://localhost:4000/api"
 
   setup_all do
     # Start the resource tracker
-    case IntegrationTestHelper.ResourceTracker.start_link() do
+    case SystemTestHelper.ResourceTracker.start_link() do
       {:ok, _pid} -> :ok
       {:error, {:already_started, _pid}} -> :ok
     end
 
     # Verify services
-    {proxy_running, phoenix_running} = IntegrationTestHelper.verify_services_running()
+    {proxy_running, phoenix_running} = SystemTestHelper.verify_services_running()
 
     unless proxy_running do
       raise "Proxy server must be running on port 8888 for system tests"
@@ -49,8 +49,8 @@ defmodule ReactiveProxy.SystemTest.TestingTest do
 
     # Clean up ALL tests at start to ensure clean state
     # (in case of leftover tests from previous failed runs)
-    tenant = IntegrationTestHelper.get_system_test_tenant()
-    api_key = IntegrationTestHelper.get_system_test_api_key()
+    tenant = SystemTestHelper.get_system_test_tenant()
+    api_key = SystemTestHelper.get_system_test_api_key()
     cleanup_all_tests_aggressive(tenant.id, api_key)
 
     :ok
@@ -61,9 +61,9 @@ defmodule ReactiveProxy.SystemTest.TestingTest do
 
     # Use the pre-configured system test tenant (127.0.0.3)
     # IMPORTANT: System tests must NEVER create random tenants!
-    tenant = IntegrationTestHelper.get_system_test_tenant()
-    _proxy_user = IntegrationTestHelper.get_system_test_proxy_user()
-    api_key = IntegrationTestHelper.get_system_test_api_key()
+    tenant = SystemTestHelper.get_system_test_tenant()
+    _proxy_user = SystemTestHelper.get_system_test_proxy_user()
+    api_key = SystemTestHelper.get_system_test_api_key()
 
     # Clean up any existing test mocks/spies before each test
     cleanup_all_tests(tenant.id, api_key)
@@ -88,7 +88,6 @@ defmodule ReactiveProxy.SystemTest.TestingTest do
       {"content-type", "application/vnd.api+json"}
     ]
   end
-
 
   # Helper to create a mock via Phoenix JSON API
   # Conditions should be a map with keys like "path", "method", etc.
@@ -187,7 +186,10 @@ defmodule ReactiveProxy.SystemTest.TestingTest do
         :ok
 
       {:ok, %{status: status, body: body}} ->
-        Logger.warning("Failed to delete test #{test_id}: status=#{status}, body=#{inspect(body)}")
+        Logger.warning(
+          "Failed to delete test #{test_id}: status=#{status}, body=#{inspect(body)}"
+        )
+
         {:error, body}
 
       {:error, error} ->
@@ -265,19 +267,21 @@ defmodule ReactiveProxy.SystemTest.TestingTest do
   describe "mock responses - status code" do
     test "returns configured status code", %{tenant: tenant, api_key: api_key} do
       {:ok, mock} =
-        create_mock(tenant.id, %{
-          name: "Test: 404 Mock",
-          conditions: %{
-            "url" => %{"type" => "url", "operator" => "contains", "pattern" => "/not-found"}
+        create_mock(
+          tenant.id,
+          %{
+            name: "Test: 404 Mock",
+            conditions: %{
+              "url" => %{"type" => "url", "operator" => "contains", "pattern" => "/not-found"}
+            },
+            status_code: 404,
+            response_text_body: "Not Found"
           },
-          status_code: 404,
-          response_text_body: "Not Found"
-        }, api_key)
+          api_key
+        )
 
       {response, _test_id} =
-        IntegrationTestHelper.make_proxy_request(
-          to: TestServer.url("/not-found")
-        )
+        SystemTestHelper.make_proxy_request(to: TestServer.url("/not-found"))
 
       assert response.status == 404
       assert response.body =~ "Not Found"
@@ -290,19 +294,25 @@ defmodule ReactiveProxy.SystemTest.TestingTest do
 
       for status <- status_codes do
         {:ok, mock} =
-          create_mock(tenant.id, %{
-            name: "Test: Status #{status} Mock",
-            conditions: %{
-              "url" => %{"type" => "url", "operator" => "contains", "pattern" => "/status/#{status}"}
+          create_mock(
+            tenant.id,
+            %{
+              name: "Test: Status #{status} Mock",
+              conditions: %{
+                "url" => %{
+                  "type" => "url",
+                  "operator" => "contains",
+                  "pattern" => "/status/#{status}"
+                }
+              },
+              status_code: status,
+              response_text_body: if(status == 204, do: "", else: "Response for #{status}")
             },
-            status_code: status,
-            response_text_body: if(status == 204, do: "", else: "Response for #{status}")
-          }, api_key)
+            api_key
+          )
 
         {response, _test_id} =
-          IntegrationTestHelper.make_proxy_request(
-            to: TestServer.url("/status/#{status}")
-          )
+          SystemTestHelper.make_proxy_request(to: TestServer.url("/status/#{status}"))
 
         assert response.status == status,
                "Expected status #{status}, got #{response.status}"
@@ -315,23 +325,25 @@ defmodule ReactiveProxy.SystemTest.TestingTest do
   describe "mock responses - headers" do
     test "returns configured response headers", %{tenant: tenant, api_key: api_key} do
       {:ok, mock} =
-        create_mock(tenant.id, %{
-          name: "Test: Headers Mock",
-          conditions: %{
-            "url" => %{"type" => "url", "operator" => "contains", "pattern" => "/headers"}
+        create_mock(
+          tenant.id,
+          %{
+            name: "Test: Headers Mock",
+            conditions: %{
+              "url" => %{"type" => "url", "operator" => "contains", "pattern" => "/headers"}
+            },
+            status_code: 200,
+            response_headers: %{
+              "X-Custom-Header" => "custom-value",
+              "X-Another-Header" => "another-value"
+            },
+            response_text_body: "OK"
           },
-          status_code: 200,
-          response_headers: %{
-            "X-Custom-Header" => "custom-value",
-            "X-Another-Header" => "another-value"
-          },
-          response_text_body: "OK"
-        }, api_key)
+          api_key
+        )
 
       {response, _test_id} =
-        IntegrationTestHelper.make_proxy_request(
-          to: TestServer.url("/headers")
-        )
+        SystemTestHelper.make_proxy_request(to: TestServer.url("/headers"))
 
       assert response.status == 200
       # Headers are returned as a list of tuples from Mint
@@ -347,19 +359,21 @@ defmodule ReactiveProxy.SystemTest.TestingTest do
   describe "mock responses - body" do
     test "returns configured text body", %{tenant: tenant, api_key: api_key} do
       {:ok, mock} =
-        create_mock(tenant.id, %{
-          name: "Test: Text Body Mock",
-          conditions: %{
-            "url" => %{"type" => "url", "operator" => "contains", "pattern" => "/text"}
+        create_mock(
+          tenant.id,
+          %{
+            name: "Test: Text Body Mock",
+            conditions: %{
+              "url" => %{"type" => "url", "operator" => "contains", "pattern" => "/text"}
+            },
+            status_code: 200,
+            response_text_body: "This is the mocked response body"
           },
-          status_code: 200,
-          response_text_body: "This is the mocked response body"
-        }, api_key)
+          api_key
+        )
 
       {response, _test_id} =
-        IntegrationTestHelper.make_proxy_request(
-          to: TestServer.url("/text")
-        )
+        SystemTestHelper.make_proxy_request(to: TestServer.url("/text"))
 
       assert response.status == 200
       assert response.body == "This is the mocked response body"
@@ -371,20 +385,22 @@ defmodule ReactiveProxy.SystemTest.TestingTest do
       json_body = Jason.encode!(%{id: 1, name: "Test", status: "mocked"})
 
       {:ok, mock} =
-        create_mock(tenant.id, %{
-          name: "Test: JSON Mock",
-          conditions: %{
-            "url" => %{"type" => "url", "operator" => "contains", "pattern" => "/api/data"}
+        create_mock(
+          tenant.id,
+          %{
+            name: "Test: JSON Mock",
+            conditions: %{
+              "url" => %{"type" => "url", "operator" => "contains", "pattern" => "/api/data"}
+            },
+            status_code: 200,
+            response_headers: %{"content-type" => "application/json"},
+            response_text_body: json_body
           },
-          status_code: 200,
-          response_headers: %{"content-type" => "application/json"},
-          response_text_body: json_body
-        }, api_key)
+          api_key
+        )
 
       {response, _test_id} =
-        IntegrationTestHelper.make_proxy_request(
-          to: TestServer.url("/api/data")
-        )
+        SystemTestHelper.make_proxy_request(to: TestServer.url("/api/data"))
 
       assert response.status == 200
       # Body is a raw JSON string, need to parse it
@@ -402,22 +418,24 @@ defmodule ReactiveProxy.SystemTest.TestingTest do
       delay_ms = 200
 
       {:ok, mock} =
-        create_mock(tenant.id, %{
-          name: "Test: Delayed Mock",
-          conditions: %{
-            "url" => %{"type" => "url", "operator" => "contains", "pattern" => "/slow"}
+        create_mock(
+          tenant.id,
+          %{
+            name: "Test: Delayed Mock",
+            conditions: %{
+              "url" => %{"type" => "url", "operator" => "contains", "pattern" => "/slow"}
+            },
+            status_code: 200,
+            response_delay_ms: delay_ms,
+            response_text_body: "Delayed response"
           },
-          status_code: 200,
-          response_delay_ms: delay_ms,
-          response_text_body: "Delayed response"
-        }, api_key)
+          api_key
+        )
 
       start_time = System.monotonic_time(:millisecond)
 
       {response, _test_id} =
-        IntegrationTestHelper.make_proxy_request(
-          to: TestServer.url("/slow")
-        )
+        SystemTestHelper.make_proxy_request(to: TestServer.url("/slow"))
 
       elapsed = System.monotonic_time(:millisecond) - start_time
 
@@ -433,14 +451,18 @@ defmodule ReactiveProxy.SystemTest.TestingTest do
   describe "mock matching - URL patterns" do
     test "matches by URL path equals", %{tenant: tenant, api_key: api_key} do
       {:ok, mock} =
-        create_mock(tenant.id, %{
-          name: "Test: Exact Path Mock",
-          conditions: %{
-            "url" => %{"type" => "url", "operator" => "contains", "pattern" => "/exact/path"}
+        create_mock(
+          tenant.id,
+          %{
+            name: "Test: Exact Path Mock",
+            conditions: %{
+              "url" => %{"type" => "url", "operator" => "contains", "pattern" => "/exact/path"}
+            },
+            status_code: 299,
+            response_text_body: "Matched exact path"
           },
-          status_code: 299,
-          response_text_body: "Matched exact path"
-        }, api_key)
+          api_key
+        )
 
       # Note: /exact/path route not added to TestServer because mock intercepts it
 
@@ -450,16 +472,12 @@ defmodule ReactiveProxy.SystemTest.TestingTest do
       )
 
       {response1, _test_id} =
-        IntegrationTestHelper.make_proxy_request(
-          to: TestServer.url("/exact/path")
-        )
+        SystemTestHelper.make_proxy_request(to: TestServer.url("/exact/path"))
 
       assert response1.status == 299
 
       {response2, _test_id} =
-        IntegrationTestHelper.make_proxy_request(
-          to: TestServer.url("/different/path")
-        )
+        SystemTestHelper.make_proxy_request(to: TestServer.url("/different/path"))
 
       assert response2.status == 200
 
@@ -468,14 +486,18 @@ defmodule ReactiveProxy.SystemTest.TestingTest do
 
     test "matches by URL path contains", %{tenant: tenant, api_key: api_key} do
       {:ok, mock} =
-        create_mock(tenant.id, %{
-          name: "Test: Contains Path Mock",
-          conditions: %{
-            "url" => %{"type" => "url", "operator" => "contains", "pattern" => "/api/"}
+        create_mock(
+          tenant.id,
+          %{
+            name: "Test: Contains Path Mock",
+            conditions: %{
+              "url" => %{"type" => "url", "operator" => "contains", "pattern" => "/api/"}
+            },
+            status_code: 299,
+            response_text_body: "Matched API path"
           },
-          status_code: 299,
-          response_text_body: "Matched API path"
-        }, api_key)
+          api_key
+        )
 
       # Note: /api/users and /v1/api/data routes not added to TestServer because mock intercepts them
 
@@ -485,23 +507,17 @@ defmodule ReactiveProxy.SystemTest.TestingTest do
       )
 
       {response1, _test_id} =
-        IntegrationTestHelper.make_proxy_request(
-          to: TestServer.url("/api/users")
-        )
+        SystemTestHelper.make_proxy_request(to: TestServer.url("/api/users"))
 
       assert response1.status == 299
 
       {response2, _test_id} =
-        IntegrationTestHelper.make_proxy_request(
-          to: TestServer.url("/v1/api/data")
-        )
+        SystemTestHelper.make_proxy_request(to: TestServer.url("/v1/api/data"))
 
       assert response2.status == 299
 
       {response3, _test_id} =
-        IntegrationTestHelper.make_proxy_request(
-          to: TestServer.url("/public/assets")
-        )
+        SystemTestHelper.make_proxy_request(to: TestServer.url("/public/assets"))
 
       assert response3.status == 200
 
@@ -510,15 +526,19 @@ defmodule ReactiveProxy.SystemTest.TestingTest do
 
     test "matches by URL path regex", %{tenant: tenant, api_key: api_key} do
       {:ok, mock} =
-        create_mock(tenant.id, %{
-          name: "Test: Regex Path Mock",
-          conditions: %{
-            # Use "type" => "path" for path-only matching (not full URL)
-            "path" => %{"type" => "path", "operator" => "regex", "pattern" => "^/users/\\d+$"}
+        create_mock(
+          tenant.id,
+          %{
+            name: "Test: Regex Path Mock",
+            conditions: %{
+              # Use "type" => "path" for path-only matching (not full URL)
+              "path" => %{"type" => "path", "operator" => "regex", "pattern" => "^/users/\\d+$"}
+            },
+            status_code: 299,
+            response_text_body: "Matched user path"
           },
-          status_code: 299,
-          response_text_body: "Matched user path"
-        }, api_key)
+          api_key
+        )
 
       # Note: /users/123 route not added to TestServer because mock intercepts it
 
@@ -528,16 +548,12 @@ defmodule ReactiveProxy.SystemTest.TestingTest do
       )
 
       {response1, _test_id} =
-        IntegrationTestHelper.make_proxy_request(
-          to: TestServer.url("/users/123")
-        )
+        SystemTestHelper.make_proxy_request(to: TestServer.url("/users/123"))
 
       assert response1.status == 299
 
       {response2, _test_id} =
-        IntegrationTestHelper.make_proxy_request(
-          to: TestServer.url("/users")
-        )
+        SystemTestHelper.make_proxy_request(to: TestServer.url("/users"))
 
       assert response2.status == 200
 
@@ -548,14 +564,18 @@ defmodule ReactiveProxy.SystemTest.TestingTest do
   describe "mock matching - method" do
     test "matches by HTTP method", %{tenant: tenant, api_key: api_key} do
       {:ok, mock} =
-        create_mock(tenant.id, %{
-          name: "Test: POST Only Mock",
-          conditions: %{
-            "method" => %{"type" => "method", "value" => "POST"}
+        create_mock(
+          tenant.id,
+          %{
+            name: "Test: POST Only Mock",
+            conditions: %{
+              "method" => %{"type" => "method", "value" => "POST"}
+            },
+            status_code: 201,
+            response_text_body: "Created"
           },
-          status_code: 201,
-          response_text_body: "Created"
-        }, api_key)
+          api_key
+        )
 
       # Note: POST /test route not added to TestServer because mock intercepts it
 
@@ -565,7 +585,7 @@ defmodule ReactiveProxy.SystemTest.TestingTest do
       )
 
       {response1, _test_id} =
-        IntegrationTestHelper.make_proxy_request(
+        SystemTestHelper.make_proxy_request(
           to: TestServer.url("/test"),
           method: :post,
           body: "test"
@@ -574,7 +594,7 @@ defmodule ReactiveProxy.SystemTest.TestingTest do
       assert response1.status == 201
 
       {response2, _test_id} =
-        IntegrationTestHelper.make_proxy_request(
+        SystemTestHelper.make_proxy_request(
           to: TestServer.url("/test"),
           method: :get
         )
@@ -588,19 +608,23 @@ defmodule ReactiveProxy.SystemTest.TestingTest do
   describe "mock matching - headers" do
     test "matches by request header", %{tenant: tenant, api_key: api_key} do
       {:ok, mock} =
-        create_mock(tenant.id, %{
-          name: "Test: Header Match Mock",
-          conditions: %{
-            "header" => %{
-              "type" => "header",
-              "name" => "x-mock-trigger",
-              "operator" => "equals",
-              "value" => "true"
-            }
+        create_mock(
+          tenant.id,
+          %{
+            name: "Test: Header Match Mock",
+            conditions: %{
+              "header" => %{
+                "type" => "header",
+                "name" => "x-mock-trigger",
+                "operator" => "equals",
+                "value" => "true"
+              }
+            },
+            status_code: 299,
+            response_text_body: "Mocked by header"
           },
-          status_code: 299,
-          response_text_body: "Mocked by header"
-        }, api_key)
+          api_key
+        )
 
       TestServer.add("/test",
         via: :get,
@@ -608,7 +632,7 @@ defmodule ReactiveProxy.SystemTest.TestingTest do
       )
 
       {response1, _test_id} =
-        IntegrationTestHelper.make_proxy_request(
+        SystemTestHelper.make_proxy_request(
           to: TestServer.url("/test"),
           headers: [{"X-Mock-Trigger", "true"}]
         )
@@ -616,9 +640,7 @@ defmodule ReactiveProxy.SystemTest.TestingTest do
       assert response1.status == 299
 
       {response2, _test_id} =
-        IntegrationTestHelper.make_proxy_request(
-          to: TestServer.url("/test")
-        )
+        SystemTestHelper.make_proxy_request(to: TestServer.url("/test"))
 
       assert response2.status == 200
 
@@ -630,32 +652,38 @@ defmodule ReactiveProxy.SystemTest.TestingTest do
     test "lower priority number takes precedence", %{tenant: tenant, api_key: api_key} do
       # Create low priority mock (100)
       {:ok, mock_low} =
-        create_mock(tenant.id, %{
-          name: "Test: Low Priority Mock",
-          priority: 100,
-          conditions: %{
-            "url" => %{"type" => "url", "operator" => "contains", "pattern" => "/priority"}
+        create_mock(
+          tenant.id,
+          %{
+            name: "Test: Low Priority Mock",
+            priority: 100,
+            conditions: %{
+              "url" => %{"type" => "url", "operator" => "contains", "pattern" => "/priority"}
+            },
+            status_code: 200,
+            response_text_body: "Low priority"
           },
-          status_code: 200,
-          response_text_body: "Low priority"
-        }, api_key)
+          api_key
+        )
 
       # Create high priority mock (10)
       {:ok, mock_high} =
-        create_mock(tenant.id, %{
-          name: "Test: High Priority Mock",
-          priority: 10,
-          conditions: %{
-            "url" => %{"type" => "url", "operator" => "contains", "pattern" => "/priority"}
+        create_mock(
+          tenant.id,
+          %{
+            name: "Test: High Priority Mock",
+            priority: 10,
+            conditions: %{
+              "url" => %{"type" => "url", "operator" => "contains", "pattern" => "/priority"}
+            },
+            status_code: 201,
+            response_text_body: "High priority"
           },
-          status_code: 201,
-          response_text_body: "High priority"
-        }, api_key)
+          api_key
+        )
 
       {response, _test_id} =
-        IntegrationTestHelper.make_proxy_request(
-          to: TestServer.url("/priority")
-        )
+        SystemTestHelper.make_proxy_request(to: TestServer.url("/priority"))
 
       # High priority (lower number) should win
       assert response.status == 201
@@ -669,21 +697,23 @@ defmodule ReactiveProxy.SystemTest.TestingTest do
   describe "mock execution recording" do
     test "records test_executed=true when mock matches", %{tenant: tenant, api_key: api_key} do
       {:ok, mock} =
-        create_mock(tenant.id, %{
-          name: "Test: Recording Test Mock",
-          conditions: %{
-            "url" => %{"type" => "url", "operator" => "contains", "pattern" => "/mocked"}
+        create_mock(
+          tenant.id,
+          %{
+            name: "Test: Recording Test Mock",
+            conditions: %{
+              "url" => %{"type" => "url", "operator" => "contains", "pattern" => "/mocked"}
+            },
+            status_code: 200,
+            response_text_body: "Mocked"
           },
-          status_code: 200,
-          response_text_body: "Mocked"
-        }, api_key)
-
-      {_response, test_id} =
-        IntegrationTestHelper.make_proxy_request(
-          to: TestServer.url("/mocked")
+          api_key
         )
 
-      exchange = IntegrationTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      {_response, test_id} =
+        SystemTestHelper.make_proxy_request(to: TestServer.url("/mocked"))
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
 
       assert exchange.test_executed == true
       assert exchange.executed_test_id == mock.id
@@ -694,14 +724,22 @@ defmodule ReactiveProxy.SystemTest.TestingTest do
     test "records test_executed=false when no mock matches", %{tenant: tenant, api_key: api_key} do
       # Create mock that won't match
       {:ok, mock} =
-        create_mock(tenant.id, %{
-          name: "Test: Non-matching Mock",
-          conditions: %{
-            "url" => %{"type" => "url", "operator" => "contains", "pattern" => "/will-not-match"}
+        create_mock(
+          tenant.id,
+          %{
+            name: "Test: Non-matching Mock",
+            conditions: %{
+              "url" => %{
+                "type" => "url",
+                "operator" => "contains",
+                "pattern" => "/will-not-match"
+              }
+            },
+            status_code: 299,
+            response_text_body: "Mocked"
           },
-          status_code: 299,
-          response_text_body: "Mocked"
-        }, api_key)
+          api_key
+        )
 
       TestServer.add("/different",
         via: :get,
@@ -709,11 +747,9 @@ defmodule ReactiveProxy.SystemTest.TestingTest do
       )
 
       {_response, test_id} =
-        IntegrationTestHelper.make_proxy_request(
-          to: TestServer.url("/different")
-        )
+        SystemTestHelper.make_proxy_request(to: TestServer.url("/different"))
 
-      exchange = IntegrationTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
 
       assert exchange.test_executed == false
       assert exchange.executed_test_id == nil
@@ -725,15 +761,19 @@ defmodule ReactiveProxy.SystemTest.TestingTest do
   describe "disabled mocks" do
     test "disabled mocks are not applied", %{tenant: tenant, api_key: api_key} do
       {:ok, mock} =
-        create_mock(tenant.id, %{
-          name: "Test: Disabled Mock",
-          enabled: false,
-          conditions: %{
-            "url" => %{"type" => "url", "operator" => "contains", "pattern" => "/test"}
+        create_mock(
+          tenant.id,
+          %{
+            name: "Test: Disabled Mock",
+            enabled: false,
+            conditions: %{
+              "url" => %{"type" => "url", "operator" => "contains", "pattern" => "/test"}
+            },
+            status_code: 299,
+            response_text_body: "Should not see this"
           },
-          status_code: 299,
-          response_text_body: "Should not see this"
-        }, api_key)
+          api_key
+        )
 
       TestServer.add("/test",
         via: :get,
@@ -741,9 +781,7 @@ defmodule ReactiveProxy.SystemTest.TestingTest do
       )
 
       {response, _test_id} =
-        IntegrationTestHelper.make_proxy_request(
-          to: TestServer.url("/test")
-        )
+        SystemTestHelper.make_proxy_request(to: TestServer.url("/test"))
 
       # Should get real response since mock is disabled
       assert response.status == 200
@@ -754,14 +792,21 @@ defmodule ReactiveProxy.SystemTest.TestingTest do
   end
 
   describe "spy functionality" do
-    test "spy does not intercept request but records execution", %{tenant: tenant, api_key: api_key} do
+    test "spy does not intercept request but records execution", %{
+      tenant: tenant,
+      api_key: api_key
+    } do
       {:ok, spy} =
-        create_spy(tenant.id, %{
-          name: "Test: Request Spy",
-          conditions: %{
-            "url" => %{"type" => "url", "operator" => "contains", "pattern" => "/api"}
-          }
-        }, api_key)
+        create_spy(
+          tenant.id,
+          %{
+            name: "Test: Request Spy",
+            conditions: %{
+              "url" => %{"type" => "url", "operator" => "contains", "pattern" => "/api"}
+            }
+          },
+          api_key
+        )
 
       TestServer.add("/api/data",
         via: :get,
@@ -769,16 +814,14 @@ defmodule ReactiveProxy.SystemTest.TestingTest do
       )
 
       {response, test_id} =
-        IntegrationTestHelper.make_proxy_request(
-          to: TestServer.url("/api/data")
-        )
+        SystemTestHelper.make_proxy_request(to: TestServer.url("/api/data"))
 
       # Request should pass through to real upstream
       assert response.status == 200
       assert response.body =~ "Real API response"
 
       # But spy execution should be recorded
-      exchange = IntegrationTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange.test_executed == true
       assert exchange.executed_test_id == spy.id
 
@@ -789,15 +832,19 @@ defmodule ReactiveProxy.SystemTest.TestingTest do
   describe "mock with multiple conditions" do
     test "matches when all conditions are met", %{tenant: tenant, api_key: api_key} do
       {:ok, mock} =
-        create_mock(tenant.id, %{
-          name: "Test: Multi-condition Mock",
-          conditions: %{
-            "url" => %{"type" => "url", "operator" => "contains", "pattern" => "/api"},
-            "method" => %{"type" => "method", "value" => "POST"}
+        create_mock(
+          tenant.id,
+          %{
+            name: "Test: Multi-condition Mock",
+            conditions: %{
+              "url" => %{"type" => "url", "operator" => "contains", "pattern" => "/api"},
+              "method" => %{"type" => "method", "value" => "POST"}
+            },
+            status_code: 201,
+            response_text_body: "Created"
           },
-          status_code: 201,
-          response_text_body: "Created"
-        }, api_key)
+          api_key
+        )
 
       # Note: POST /api/data route not added to TestServer because mock intercepts it
 
@@ -812,7 +859,7 @@ defmodule ReactiveProxy.SystemTest.TestingTest do
       )
 
       {response1, _test_id} =
-        IntegrationTestHelper.make_proxy_request(
+        SystemTestHelper.make_proxy_request(
           to: TestServer.url("/api/data"),
           method: :post,
           body: "{}"
@@ -821,7 +868,7 @@ defmodule ReactiveProxy.SystemTest.TestingTest do
       assert response1.status == 201
 
       {response2, _test_id} =
-        IntegrationTestHelper.make_proxy_request(
+        SystemTestHelper.make_proxy_request(
           to: TestServer.url("/api/data"),
           method: :get
         )
@@ -829,7 +876,7 @@ defmodule ReactiveProxy.SystemTest.TestingTest do
       assert response2.status == 200
 
       {response3, _test_id} =
-        IntegrationTestHelper.make_proxy_request(
+        SystemTestHelper.make_proxy_request(
           to: TestServer.url("/other"),
           method: :post,
           body: "{}"

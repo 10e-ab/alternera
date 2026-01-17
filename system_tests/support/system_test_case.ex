@@ -32,7 +32,7 @@ defmodule ReactiveProxy.SystemTest.Case do
 
   use ExUnit.CaseTemplate
 
-  alias ReactiveProxy.SystemTest.IntegrationTestHelper
+  alias ReactiveProxy.SystemTest.SystemTestHelper
   alias ReactiveProxy.SystemTest.DbVerifier
 
   using do
@@ -41,7 +41,7 @@ defmodule ReactiveProxy.SystemTest.Case do
       import ReactiveProxy.SystemTest.DbVerifier
       import ReactiveProxy.SystemTest.MockUpstream
 
-      alias ReactiveProxy.SystemTest.IntegrationTestHelper
+      alias ReactiveProxy.SystemTest.SystemTestHelper
     end
   end
 
@@ -51,8 +51,8 @@ defmodule ReactiveProxy.SystemTest.Case do
 
     # Use the pre-configured system test tenant (127.0.0.3)
     # IMPORTANT: System tests must NEVER create random tenants!
-    tenant = IntegrationTestHelper.get_system_test_tenant()
-    proxy_user = IntegrationTestHelper.get_system_test_proxy_user()
+    tenant = SystemTestHelper.get_system_test_tenant()
+    proxy_user = SystemTestHelper.get_system_test_proxy_user()
 
     %{
       tenant: tenant,
@@ -74,7 +74,7 @@ defmodule ReactiveProxy.SystemTest.Case do
   to find the exchange in the database.
   """
   def make_proxy_request(opts) do
-    IntegrationTestHelper.make_proxy_request(opts)
+    SystemTestHelper.make_proxy_request(opts)
   end
 
   @doc """
@@ -90,7 +90,7 @@ defmodule ReactiveProxy.SystemTest.Case do
       exchange = wait_for_exchange_by_test_id(tenant.id, test_id)
   """
   def wait_for_exchange_by_test_id(tenant_id, test_id, opts \\ []) do
-    IntegrationTestHelper.wait_for_exchange_by_test_id(tenant_id, test_id, opts)
+    SystemTestHelper.wait_for_exchange_by_test_id(tenant_id, test_id, opts)
   end
 
   @doc """

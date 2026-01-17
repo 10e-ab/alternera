@@ -25,19 +25,19 @@ defmodule ReactiveProxy.SystemTest.SSLCertificateTest do
 
   @moduletag :system_test
 
-  alias ReactiveProxy.SystemTest.IntegrationTestHelper
+  alias ReactiveProxy.SystemTest.SystemTestHelper
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.Proxy.CertificateError
 
   setup_all do
     # Start the resource tracker
-    case IntegrationTestHelper.ResourceTracker.start_link() do
+    case SystemTestHelper.ResourceTracker.start_link() do
       {:ok, _pid} -> :ok
       {:error, {:already_started, _pid}} -> :ok
     end
 
     # Verify services
-    {proxy_running, _phoenix_running} = IntegrationTestHelper.verify_services_running()
+    {proxy_running, _phoenix_running} = SystemTestHelper.verify_services_running()
 
     unless proxy_running do
       raise "Proxy server must be running on port 8888 for system tests"
@@ -46,8 +46,8 @@ defmodule ReactiveProxy.SystemTest.SSLCertificateTest do
     Authenticator.init_cache()
 
     # Ensure SSL skip hosts is empty for tenant 1 so we get verification errors
-    tenant = IntegrationTestHelper.get_system_test_tenant()
-    {:ok, _} = IntegrationTestHelper.update_tenant_ssl_skip_hosts(tenant, [])
+    tenant = SystemTestHelper.get_system_test_tenant()
+    {:ok, _} = SystemTestHelper.update_tenant_ssl_skip_hosts(tenant, [])
     Logger.info("Cleared SSL skip verification hosts for tenant #{tenant.id}")
 
     :ok
@@ -56,8 +56,8 @@ defmodule ReactiveProxy.SystemTest.SSLCertificateTest do
   setup do
     # Use the pre-configured system test tenant (127.0.0.3)
     # IMPORTANT: System tests must NEVER create random tenants!
-    tenant = IntegrationTestHelper.get_system_test_tenant()
-    proxy_user = IntegrationTestHelper.get_system_test_proxy_user()
+    tenant = SystemTestHelper.get_system_test_tenant()
+    proxy_user = SystemTestHelper.get_system_test_proxy_user()
 
     # Record initial cert error count for this tenant
     initial_errors = get_tenant_cert_errors(tenant.id)
@@ -192,8 +192,8 @@ defmodule ReactiveProxy.SystemTest.SSLCertificateTest do
       TestServer.start(scheme: :https)
 
       # Ensure SSL skip hosts is clear so verification fails
-      tenant = IntegrationTestHelper.get_system_test_tenant()
-      {:ok, _} = IntegrationTestHelper.update_tenant_ssl_skip_hosts(tenant, [])
+      tenant = SystemTestHelper.get_system_test_tenant()
+      {:ok, _} = SystemTestHelper.update_tenant_ssl_skip_hosts(tenant, [])
 
       :ok
     end
@@ -210,7 +210,7 @@ defmodule ReactiveProxy.SystemTest.SSLCertificateTest do
       # Use the standard helper which will trigger proxy SSL verification
       # This will fail because SSL verification fails before reaching TestServer
       try do
-        IntegrationTestHelper.make_proxy_request(to: url)
+        SystemTestHelper.make_proxy_request(to: url)
       rescue
         _ -> :expected_failure
       catch
@@ -227,7 +227,10 @@ defmodule ReactiveProxy.SystemTest.SSLCertificateTest do
         [newest_error | _] = new_errors
         assert newest_error.error_direction == :upstream
         assert newest_error.host == "localhost"
-        Logger.info("Recorded SSL error: #{newest_error.error_type} - #{newest_error.error_message}")
+
+        Logger.info(
+          "Recorded SSL error: #{newest_error.error_type} - #{newest_error.error_message}"
+        )
       else
         # If no error was recorded, the proxy might be configured to skip verification
         # or the error path differs - log for debugging
@@ -247,7 +250,7 @@ defmodule ReactiveProxy.SystemTest.SSLCertificateTest do
 
       # Trigger SSL verification failure
       try do
-        IntegrationTestHelper.make_proxy_request(to: url)
+        SystemTestHelper.make_proxy_request(to: url)
       rescue
         _ -> :expected
       catch
@@ -277,7 +280,7 @@ defmodule ReactiveProxy.SystemTest.SSLCertificateTest do
       url = TestServer.url("/error-message-test")
 
       try do
-        IntegrationTestHelper.make_proxy_request(to: url)
+        SystemTestHelper.make_proxy_request(to: url)
       rescue
         _ -> :expected
       catch
@@ -307,8 +310,8 @@ defmodule ReactiveProxy.SystemTest.SSLCertificateTest do
       TestServer.start(scheme: :https)
 
       # Ensure SSL skip hosts is clear for both tenants
-      tenant1 = IntegrationTestHelper.get_system_test_tenant()
-      {:ok, _} = IntegrationTestHelper.update_tenant_ssl_skip_hosts(tenant1, [])
+      tenant1 = SystemTestHelper.get_system_test_tenant()
+      {:ok, _} = SystemTestHelper.update_tenant_ssl_skip_hosts(tenant1, [])
 
       :ok
     end
@@ -318,18 +321,18 @@ defmodule ReactiveProxy.SystemTest.SSLCertificateTest do
       initial_error_count: initial_count_t1
     } do
       # Get tenant 2
-      tenant2 = IntegrationTestHelper.get_system_test_tenant_2()
+      tenant2 = SystemTestHelper.get_system_test_tenant_2()
       initial_count_t2 = length(get_tenant_cert_errors(tenant2.id))
 
       # Clear SSL skip hosts for tenant 2 as well
-      {:ok, _} = IntegrationTestHelper.update_tenant_ssl_skip_hosts(tenant2, [])
+      {:ok, _} = SystemTestHelper.update_tenant_ssl_skip_hosts(tenant2, [])
 
       # Get URL - no route needed because SSL verification will fail first
       url = TestServer.url("/isolation-test")
 
       # Make request from tenant 1 (127.0.0.3)
       try do
-        IntegrationTestHelper.make_proxy_request(to: url)
+        SystemTestHelper.make_proxy_request(to: url)
       rescue
         _ -> :expected
       catch
@@ -352,7 +355,9 @@ defmodule ReactiveProxy.SystemTest.SSLCertificateTest do
         assert t2_new_count == 0,
                "Tenant 2 should not have certificate errors from tenant 1's request"
 
-        Logger.info("Tenant isolation verified: T1 has #{length(t1_new_errors)} new errors, T2 has #{t2_new_count}")
+        Logger.info(
+          "Tenant isolation verified: T1 has #{length(t1_new_errors)} new errors, T2 has #{t2_new_count}"
+        )
       else
         Logger.warning("No certificate error recorded - skipping isolation check")
         assert true
@@ -396,8 +401,8 @@ defmodule ReactiveProxy.SystemTest.SSLCertificateTest do
 
       on_exit(fn ->
         # Clean up - remove localhost from skip list
-        tenant = IntegrationTestHelper.get_system_test_tenant()
-        IntegrationTestHelper.update_tenant_ssl_skip_hosts(tenant, [])
+        tenant = SystemTestHelper.get_system_test_tenant()
+        SystemTestHelper.update_tenant_ssl_skip_hosts(tenant, [])
       end)
 
       :ok
@@ -405,7 +410,7 @@ defmodule ReactiveProxy.SystemTest.SSLCertificateTest do
 
     test "requests succeed when host is in skip list", %{tenant: tenant} do
       # Add localhost to skip list
-      {:ok, _} = IntegrationTestHelper.update_tenant_ssl_skip_hosts(tenant, ["localhost"])
+      {:ok, _} = SystemTestHelper.update_tenant_ssl_skip_hosts(tenant, ["localhost"])
 
       # Wait for cache to update
       Process.sleep(500)
@@ -418,7 +423,7 @@ defmodule ReactiveProxy.SystemTest.SSLCertificateTest do
       url = TestServer.url("/skip-list-test")
 
       # This should succeed now that localhost is in skip list
-      {response, _test_id} = IntegrationTestHelper.make_proxy_request(to: url)
+      {response, _test_id} = SystemTestHelper.make_proxy_request(to: url)
 
       assert response.status == 200
       assert response.body == "SUCCESS"
@@ -429,7 +434,7 @@ defmodule ReactiveProxy.SystemTest.SSLCertificateTest do
       initial_error_count: initial_count
     } do
       # Add localhost to skip list
-      {:ok, _} = IntegrationTestHelper.update_tenant_ssl_skip_hosts(tenant, ["localhost"])
+      {:ok, _} = SystemTestHelper.update_tenant_ssl_skip_hosts(tenant, ["localhost"])
 
       Process.sleep(500)
 
@@ -440,7 +445,7 @@ defmodule ReactiveProxy.SystemTest.SSLCertificateTest do
 
       url = TestServer.url("/no-error-test")
 
-      {response, _test_id} = IntegrationTestHelper.make_proxy_request(to: url)
+      {response, _test_id} = SystemTestHelper.make_proxy_request(to: url)
 
       assert response.status == 200
 
@@ -448,6 +453,7 @@ defmodule ReactiveProxy.SystemTest.SSLCertificateTest do
       Process.sleep(500)
 
       current_errors = get_tenant_cert_errors(tenant.id)
+
       assert length(current_errors) == initial_count,
              "No new errors should be recorded when host is in skip list"
     end

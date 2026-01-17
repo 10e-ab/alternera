@@ -22,20 +22,20 @@ defmodule ReactiveProxy.SystemTest.RoutingRulesTest do
 
   @moduletag :system_test
 
-  alias ReactiveProxy.SystemTest.IntegrationTestHelper
+  alias ReactiveProxy.SystemTest.SystemTestHelper
   alias ReactiveProxy.Proxy.Authenticator
 
   @phoenix_base_url "http://localhost:4000/api"
 
   setup_all do
     # Start the resource tracker
-    case IntegrationTestHelper.ResourceTracker.start_link() do
+    case SystemTestHelper.ResourceTracker.start_link() do
       {:ok, _pid} -> :ok
       {:error, {:already_started, _pid}} -> :ok
     end
 
     # Verify services
-    {proxy_running, phoenix_running} = IntegrationTestHelper.verify_services_running()
+    {proxy_running, phoenix_running} = SystemTestHelper.verify_services_running()
 
     unless proxy_running do
       raise "Proxy server must be running on port 8888 for system tests"
@@ -49,8 +49,8 @@ defmodule ReactiveProxy.SystemTest.RoutingRulesTest do
 
     # Clean up ALL rules at start to ensure clean state
     # (in case of leftover rules from previous failed runs)
-    tenant = IntegrationTestHelper.get_system_test_tenant()
-    api_key = IntegrationTestHelper.get_system_test_api_key()
+    tenant = SystemTestHelper.get_system_test_tenant()
+    api_key = SystemTestHelper.get_system_test_api_key()
     cleanup_all_rules(tenant.id, api_key)
 
     :ok
@@ -60,9 +60,9 @@ defmodule ReactiveProxy.SystemTest.RoutingRulesTest do
     {:ok, _pid} = TestServer.start()
 
     # Use the pre-configured system test tenant (127.0.0.3)
-    tenant = IntegrationTestHelper.get_system_test_tenant()
-    _proxy_user = IntegrationTestHelper.get_system_test_proxy_user()
-    api_key = IntegrationTestHelper.get_system_test_api_key()
+    tenant = SystemTestHelper.get_system_test_tenant()
+    _proxy_user = SystemTestHelper.get_system_test_proxy_user()
+    api_key = SystemTestHelper.get_system_test_api_key()
 
     # Clean up any existing test rules before each test
     cleanup_all_test_rules(tenant.id, api_key)
@@ -129,7 +129,10 @@ defmodule ReactiveProxy.SystemTest.RoutingRulesTest do
         :ok
 
       {:ok, %{status: status, body: body}} ->
-        Logger.warning("Failed to delete rule #{rule_id}: status=#{status}, body=#{inspect(body)}")
+        Logger.warning(
+          "Failed to delete rule #{rule_id}: status=#{status}, body=#{inspect(body)}"
+        )
+
         {:error, body}
 
       {:error, error} ->
@@ -198,15 +201,19 @@ defmodule ReactiveProxy.SystemTest.RoutingRulesTest do
   describe "rule matching by host pattern" do
     test "matches requests by host pattern regex", %{tenant: tenant, api_key: api_key} do
       {:ok, rule} =
-        create_rule(tenant.id, %{
-          name: "Test: Match localhost",
-          enabled: true,
-          host_pattern: "^localhost.*$",
-          priority: 1,
-          request_transformations: [
-            %{"type" => "headers", "add" => %{"X-Matched-Host" => "true"}}
-          ]
-        }, api_key)
+        create_rule(
+          tenant.id,
+          %{
+            name: "Test: Match localhost",
+            enabled: true,
+            host_pattern: "^localhost.*$",
+            priority: 1,
+            request_transformations: [
+              %{"type" => "headers", "add" => %{"X-Matched-Host" => "true"}}
+            ]
+          },
+          api_key
+        )
 
       wait_for_rule_propagation()
 
@@ -222,7 +229,7 @@ defmodule ReactiveProxy.SystemTest.RoutingRulesTest do
       )
 
       {response, _test_id} =
-        IntegrationTestHelper.make_proxy_request(to: test_server_url("/test"))
+        SystemTestHelper.make_proxy_request(to: test_server_url("/test"))
 
       assert response.status == 200
       body = Jason.decode!(response.body)
@@ -233,15 +240,19 @@ defmodule ReactiveProxy.SystemTest.RoutingRulesTest do
 
     test "does not match when host pattern doesn't match", %{tenant: tenant, api_key: api_key} do
       {:ok, rule} =
-        create_rule(tenant.id, %{
-          name: "Test: Match example.com only",
-          enabled: true,
-          host_pattern: "^example\\.com$",
-          priority: 1,
-          request_transformations: [
-            %{"type" => "headers", "add" => %{"X-Matched" => "true"}}
-          ]
-        }, api_key)
+        create_rule(
+          tenant.id,
+          %{
+            name: "Test: Match example.com only",
+            enabled: true,
+            host_pattern: "^example\\.com$",
+            priority: 1,
+            request_transformations: [
+              %{"type" => "headers", "add" => %{"X-Matched" => "true"}}
+            ]
+          },
+          api_key
+        )
 
       wait_for_rule_propagation()
 
@@ -257,7 +268,7 @@ defmodule ReactiveProxy.SystemTest.RoutingRulesTest do
       )
 
       {response, _test_id} =
-        IntegrationTestHelper.make_proxy_request(to: test_server_url("/test"))
+        SystemTestHelper.make_proxy_request(to: test_server_url("/test"))
 
       assert response.status == 200
       body = Jason.decode!(response.body)
@@ -270,18 +281,22 @@ defmodule ReactiveProxy.SystemTest.RoutingRulesTest do
   describe "rule matching by path condition" do
     test "matches by path equals condition", %{tenant: tenant, api_key: api_key} do
       {:ok, rule} =
-        create_rule(tenant.id, %{
-          name: "Test: Match exact path",
-          enabled: true,
-          host_pattern: "^.*$",
-          priority: 1,
-          conditions: [
-            %{"type" => "path", "operator" => "equals", "pattern" => "/api/users"}
-          ],
-          request_transformations: [
-            %{"type" => "headers", "add" => %{"X-Path-Matched" => "exact"}}
-          ]
-        }, api_key)
+        create_rule(
+          tenant.id,
+          %{
+            name: "Test: Match exact path",
+            enabled: true,
+            host_pattern: "^.*$",
+            priority: 1,
+            conditions: [
+              %{"type" => "path", "operator" => "equals", "pattern" => "/api/users"}
+            ],
+            request_transformations: [
+              %{"type" => "headers", "add" => %{"X-Path-Matched" => "exact"}}
+            ]
+          },
+          api_key
+        )
 
       wait_for_rule_propagation()
 
@@ -308,13 +323,13 @@ defmodule ReactiveProxy.SystemTest.RoutingRulesTest do
       )
 
       {response1, _} =
-        IntegrationTestHelper.make_proxy_request(to: test_server_url("/api/users"))
+        SystemTestHelper.make_proxy_request(to: test_server_url("/api/users"))
 
       body1 = Jason.decode!(response1.body)
       assert body1["matched"] == "exact"
 
       {response2, _} =
-        IntegrationTestHelper.make_proxy_request(to: test_server_url("/api/posts"))
+        SystemTestHelper.make_proxy_request(to: test_server_url("/api/posts"))
 
       body2 = Jason.decode!(response2.body)
       assert body2["matched"] == nil
@@ -326,18 +341,22 @@ defmodule ReactiveProxy.SystemTest.RoutingRulesTest do
   describe "rule matching by method condition" do
     test "matches by HTTP method", %{tenant: tenant, api_key: api_key} do
       {:ok, rule} =
-        create_rule(tenant.id, %{
-          name: "Test: Match POST only",
-          enabled: true,
-          host_pattern: "^.*$",
-          priority: 1,
-          conditions: [
-            %{"type" => "method", "operator" => "equals", "value" => "POST"}
-          ],
-          request_transformations: [
-            %{"type" => "headers", "add" => %{"X-Is-Post" => "true"}}
-          ]
-        }, api_key)
+        create_rule(
+          tenant.id,
+          %{
+            name: "Test: Match POST only",
+            enabled: true,
+            host_pattern: "^.*$",
+            priority: 1,
+            conditions: [
+              %{"type" => "method", "operator" => "equals", "value" => "POST"}
+            ],
+            request_transformations: [
+              %{"type" => "headers", "add" => %{"X-Is-Post" => "true"}}
+            ]
+          },
+          api_key
+        )
 
       wait_for_rule_propagation()
 
@@ -364,7 +383,7 @@ defmodule ReactiveProxy.SystemTest.RoutingRulesTest do
       )
 
       {response1, _} =
-        IntegrationTestHelper.make_proxy_request(
+        SystemTestHelper.make_proxy_request(
           to: test_server_url("/test"),
           method: :post,
           body: "test"
@@ -374,7 +393,7 @@ defmodule ReactiveProxy.SystemTest.RoutingRulesTest do
       assert body1["is_post"] == "true"
 
       {response2, _} =
-        IntegrationTestHelper.make_proxy_request(
+        SystemTestHelper.make_proxy_request(
           to: test_server_url("/test"),
           method: :get
         )
@@ -389,21 +408,25 @@ defmodule ReactiveProxy.SystemTest.RoutingRulesTest do
   describe "request transformations - headers" do
     test "adds headers to request", %{tenant: tenant, api_key: api_key} do
       {:ok, rule} =
-        create_rule(tenant.id, %{
-          name: "Test: Add headers",
-          enabled: true,
-          host_pattern: "^.*$",
-          priority: 1,
-          request_transformations: [
-            %{
-              "type" => "headers",
-              "add" => %{
-                "X-Custom-Header" => "custom-value",
-                "X-Another" => "another-value"
+        create_rule(
+          tenant.id,
+          %{
+            name: "Test: Add headers",
+            enabled: true,
+            host_pattern: "^.*$",
+            priority: 1,
+            request_transformations: [
+              %{
+                "type" => "headers",
+                "add" => %{
+                  "X-Custom-Header" => "custom-value",
+                  "X-Another" => "another-value"
+                }
               }
-            }
-          ]
-        }, api_key)
+            ]
+          },
+          api_key
+        )
 
       wait_for_rule_propagation()
 
@@ -426,7 +449,7 @@ defmodule ReactiveProxy.SystemTest.RoutingRulesTest do
       )
 
       {response, _} =
-        IntegrationTestHelper.make_proxy_request(to: test_server_url("/test"))
+        SystemTestHelper.make_proxy_request(to: test_server_url("/test"))
 
       body = Jason.decode!(response.body)
       assert body["custom"] == "custom-value"
@@ -437,18 +460,22 @@ defmodule ReactiveProxy.SystemTest.RoutingRulesTest do
 
     test "removes headers from request", %{tenant: tenant, api_key: api_key} do
       {:ok, rule} =
-        create_rule(tenant.id, %{
-          name: "Test: Remove headers",
-          enabled: true,
-          host_pattern: "^.*$",
-          priority: 1,
-          request_transformations: [
-            %{
-              "type" => "headers",
-              "remove" => ["x-remove-me", "x-also-remove"]
-            }
-          ]
-        }, api_key)
+        create_rule(
+          tenant.id,
+          %{
+            name: "Test: Remove headers",
+            enabled: true,
+            host_pattern: "^.*$",
+            priority: 1,
+            request_transformations: [
+              %{
+                "type" => "headers",
+                "remove" => ["x-remove-me", "x-also-remove"]
+              }
+            ]
+          },
+          api_key
+        )
 
       wait_for_rule_propagation()
 
@@ -473,7 +500,7 @@ defmodule ReactiveProxy.SystemTest.RoutingRulesTest do
       )
 
       {response, _} =
-        IntegrationTestHelper.make_proxy_request(
+        SystemTestHelper.make_proxy_request(
           to: test_server_url("/test"),
           headers: [
             {"X-Remove-Me", "should-be-gone"},
@@ -494,18 +521,22 @@ defmodule ReactiveProxy.SystemTest.RoutingRulesTest do
   describe "response transformations - headers" do
     test "adds headers to response", %{tenant: tenant, api_key: api_key} do
       {:ok, rule} =
-        create_rule(tenant.id, %{
-          name: "Test: Add response headers",
-          enabled: true,
-          host_pattern: "^.*$",
-          priority: 1,
-          response_transformations: [
-            %{
-              "type" => "headers",
-              "add" => %{"X-Response-Custom" => "response-value"}
-            }
-          ]
-        }, api_key)
+        create_rule(
+          tenant.id,
+          %{
+            name: "Test: Add response headers",
+            enabled: true,
+            host_pattern: "^.*$",
+            priority: 1,
+            response_transformations: [
+              %{
+                "type" => "headers",
+                "add" => %{"X-Response-Custom" => "response-value"}
+              }
+            ]
+          },
+          api_key
+        )
 
       wait_for_rule_propagation()
 
@@ -517,7 +548,7 @@ defmodule ReactiveProxy.SystemTest.RoutingRulesTest do
       )
 
       {response, _} =
-        IntegrationTestHelper.make_proxy_request(to: test_server_url("/test"))
+        SystemTestHelper.make_proxy_request(to: test_server_url("/test"))
 
       assert response.status == 200
 
@@ -535,18 +566,22 @@ defmodule ReactiveProxy.SystemTest.RoutingRulesTest do
 
     test "removes headers from response", %{tenant: tenant, api_key: api_key} do
       {:ok, rule} =
-        create_rule(tenant.id, %{
-          name: "Test: Remove response headers",
-          enabled: true,
-          host_pattern: "^.*$",
-          priority: 1,
-          response_transformations: [
-            %{
-              "type" => "headers",
-              "remove" => ["x-server-internal"]
-            }
-          ]
-        }, api_key)
+        create_rule(
+          tenant.id,
+          %{
+            name: "Test: Remove response headers",
+            enabled: true,
+            host_pattern: "^.*$",
+            priority: 1,
+            response_transformations: [
+              %{
+                "type" => "headers",
+                "remove" => ["x-server-internal"]
+              }
+            ]
+          },
+          api_key
+        )
 
       wait_for_rule_propagation()
 
@@ -561,7 +596,7 @@ defmodule ReactiveProxy.SystemTest.RoutingRulesTest do
       )
 
       {response, _} =
-        IntegrationTestHelper.make_proxy_request(to: test_server_url("/test"))
+        SystemTestHelper.make_proxy_request(to: test_server_url("/test"))
 
       assert response.status == 200
 
@@ -586,15 +621,19 @@ defmodule ReactiveProxy.SystemTest.RoutingRulesTest do
   describe "disabled rules" do
     test "disabled rules are not applied", %{tenant: tenant, api_key: api_key} do
       {:ok, rule} =
-        create_rule(tenant.id, %{
-          name: "Test: Disabled rule",
-          enabled: false,
-          host_pattern: "^.*$",
-          priority: 1,
-          request_transformations: [
-            %{"type" => "headers", "add" => %{"X-Should-Not-Apply" => "true"}}
-          ]
-        }, api_key)
+        create_rule(
+          tenant.id,
+          %{
+            name: "Test: Disabled rule",
+            enabled: false,
+            host_pattern: "^.*$",
+            priority: 1,
+            request_transformations: [
+              %{"type" => "headers", "add" => %{"X-Should-Not-Apply" => "true"}}
+            ]
+          },
+          api_key
+        )
 
       wait_for_rule_propagation()
 
@@ -610,7 +649,7 @@ defmodule ReactiveProxy.SystemTest.RoutingRulesTest do
       )
 
       {response, _} =
-        IntegrationTestHelper.make_proxy_request(to: test_server_url("/test"))
+        SystemTestHelper.make_proxy_request(to: test_server_url("/test"))
 
       body = Jason.decode!(response.body)
       assert body["applied"] == nil
@@ -622,26 +661,34 @@ defmodule ReactiveProxy.SystemTest.RoutingRulesTest do
   describe "rule priority ordering" do
     test "lower priority number takes precedence", %{tenant: tenant, api_key: api_key} do
       {:ok, rule_low} =
-        create_rule(tenant.id, %{
-          name: "Test: Low priority",
-          enabled: true,
-          host_pattern: "^.*$",
-          priority: 2,
-          request_transformations: [
-            %{"type" => "headers", "add" => %{"X-Rule" => "low"}}
-          ]
-        }, api_key)
+        create_rule(
+          tenant.id,
+          %{
+            name: "Test: Low priority",
+            enabled: true,
+            host_pattern: "^.*$",
+            priority: 2,
+            request_transformations: [
+              %{"type" => "headers", "add" => %{"X-Rule" => "low"}}
+            ]
+          },
+          api_key
+        )
 
       {:ok, rule_high} =
-        create_rule(tenant.id, %{
-          name: "Test: High priority",
-          enabled: true,
-          host_pattern: "^.*$",
-          priority: 1,
-          request_transformations: [
-            %{"type" => "headers", "add" => %{"X-Rule" => "high"}}
-          ]
-        }, api_key)
+        create_rule(
+          tenant.id,
+          %{
+            name: "Test: High priority",
+            enabled: true,
+            host_pattern: "^.*$",
+            priority: 1,
+            request_transformations: [
+              %{"type" => "headers", "add" => %{"X-Rule" => "high"}}
+            ]
+          },
+          api_key
+        )
 
       wait_for_rule_propagation()
 
@@ -657,7 +704,7 @@ defmodule ReactiveProxy.SystemTest.RoutingRulesTest do
       )
 
       {response, _} =
-        IntegrationTestHelper.make_proxy_request(to: test_server_url("/test"))
+        SystemTestHelper.make_proxy_request(to: test_server_url("/test"))
 
       body = Jason.decode!(response.body)
       assert body["rule"] == "high"
@@ -670,27 +717,35 @@ defmodule ReactiveProxy.SystemTest.RoutingRulesTest do
   describe "continue flag behavior" do
     test "continue flag allows multiple rules to apply", %{tenant: tenant, api_key: api_key} do
       {:ok, rule1} =
-        create_rule(tenant.id, %{
-          name: "Test: First rule",
-          enabled: true,
-          host_pattern: "^.*$",
-          priority: 1,
-          continue: true,
-          request_transformations: [
-            %{"type" => "headers", "add" => %{"X-First" => "applied"}}
-          ]
-        }, api_key)
+        create_rule(
+          tenant.id,
+          %{
+            name: "Test: First rule",
+            enabled: true,
+            host_pattern: "^.*$",
+            priority: 1,
+            continue: true,
+            request_transformations: [
+              %{"type" => "headers", "add" => %{"X-First" => "applied"}}
+            ]
+          },
+          api_key
+        )
 
       {:ok, rule2} =
-        create_rule(tenant.id, %{
-          name: "Test: Second rule",
-          enabled: true,
-          host_pattern: "^.*$",
-          priority: 2,
-          request_transformations: [
-            %{"type" => "headers", "add" => %{"X-Second" => "applied"}}
-          ]
-        }, api_key)
+        create_rule(
+          tenant.id,
+          %{
+            name: "Test: Second rule",
+            enabled: true,
+            host_pattern: "^.*$",
+            priority: 2,
+            request_transformations: [
+              %{"type" => "headers", "add" => %{"X-Second" => "applied"}}
+            ]
+          },
+          api_key
+        )
 
       wait_for_rule_propagation()
 
@@ -713,7 +768,7 @@ defmodule ReactiveProxy.SystemTest.RoutingRulesTest do
       )
 
       {response, _} =
-        IntegrationTestHelper.make_proxy_request(to: test_server_url("/test"))
+        SystemTestHelper.make_proxy_request(to: test_server_url("/test"))
 
       body = Jason.decode!(response.body)
       assert body["first"] == "applied"

@@ -1,0 +1,694 @@
+# Bootstrap system test environment
+Code.require_file("system_tests/support/system_test_bootstrap.ex")
+ReactiveProxy.SystemTest.Bootstrap.start()
+
+# Start ExUnit before loading test modules
+ExUnit.start(autorun: false)
+
+defmodule ReactiveProxy.SystemTest.SettingsConfigTest do
+  @moduledoc """
+  System tests for tenant settings and configuration.
+
+  Tests verify that tenant settings:
+  - Are correctly persisted via the API
+  - Take effect on the running proxy server
+  - Are properly validated
+  - Affect proxy behavior as expected
+
+  Run with: elixir system_tests/settings_config_test.exs
+  Requires: Proxy server running on port 8888
+  """
+
+  use ExUnit.Case, async: false
+  require Logger
+
+  @moduletag :system_test
+
+  alias ReactiveProxy.SystemTest.SystemTestHelper
+  alias ReactiveProxy.Proxy.Authenticator
+
+  setup_all do
+    # Start the resource tracker
+    case SystemTestHelper.ResourceTracker.start_link() do
+      {:ok, _pid} -> :ok
+      {:error, {:already_started, _pid}} -> :ok
+    end
+
+    # Verify services
+    {proxy_running, _phoenix_running} = SystemTestHelper.verify_services_running()
+
+    unless proxy_running do
+      raise "Proxy server must be running on port 8888 for system tests"
+    end
+
+    # Initialize authenticator cache
+    Authenticator.init_cache()
+
+    :ok
+  end
+
+  setup do
+    # Start TestServer for HTTP upstream
+    TestServer.start(scheme: :http)
+
+    # Get the pre-configured system test tenant (127.0.0.3)
+    tenant = SystemTestHelper.get_system_test_tenant()
+
+    # Clean up any existing exchanges for this tenant
+    SystemTestHelper.cleanup_tenant_exchanges(tenant.id)
+
+    # Store original settings to restore later
+    original_settings = get_all_settings(tenant.id)
+
+    on_exit(fn ->
+      # Restore original settings
+      restore_settings(tenant.id, original_settings)
+
+      # Clean up exchanges
+      SystemTestHelper.cleanup_tenant_exchanges(tenant.id)
+    end)
+
+    %{
+      tenant: tenant,
+      original_settings: original_settings
+    }
+  end
+
+  describe "recording mode settings" do
+    test "can switch from record_all to record_selected mode", %{tenant: tenant} do
+      # Set to record_selected mode with specific hosts
+      {:ok, _} =
+        SystemTestHelper.update_tenant_via_api(tenant.id, %{
+          recording_mode: "record_selected",
+          recorded_hosts: ["localhost", "example.com"]
+        })
+
+      Process.sleep(200)
+
+      # Verify settings were saved
+      settings = get_all_settings(tenant.id)
+      assert settings.recording_mode == :record_selected
+      assert "localhost" in settings.recorded_hosts
+      assert "example.com" in settings.recorded_hosts
+    end
+
+    test "record_selected mode only records matching hosts", %{tenant: tenant} do
+      # TestServer uses 127.0.0.1, so use that in recorded_hosts
+      {:ok, _} =
+        SystemTestHelper.update_tenant_via_api(tenant.id, %{
+          recording_mode: "record_selected",
+          recorded_hosts: ["127.0.0.1", "localhost"]
+        })
+
+      Process.sleep(300)
+
+      # Add route for test
+      TestServer.add("/record-selected-test",
+        via: :get,
+        to: fn conn ->
+          Plug.Conn.send_resp(conn, 200, "OK")
+        end
+      )
+
+      # Make request (should be recorded because 127.0.0.1 is in recorded_hosts)
+      test_id = "record-selected-#{System.unique_integer([:positive])}"
+
+      {response, _} =
+        SystemTestHelper.make_proxy_request(
+          to: TestServer.url("/record-selected-test"),
+          headers: [{"x-test-request-id", test_id}]
+        )
+
+      assert response.status == 200
+
+      # Verify it was recorded
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil, "Request should be recorded when host is in recorded_hosts"
+    end
+
+    test "record_all mode with ignored_hosts skips specified hosts", %{tenant: tenant} do
+      # Set to record_all mode with ignored hosts
+      {:ok, _} =
+        SystemTestHelper.update_tenant_via_api(tenant.id, %{
+          recording_mode: "record_all",
+          ignored_hosts: ["ignored.example.com"]
+        })
+
+      Process.sleep(200)
+
+      # Verify settings were saved
+      settings = get_all_settings(tenant.id)
+      assert settings.recording_mode == :record_all
+      assert "ignored.example.com" in settings.ignored_hosts
+    end
+
+    test "can clear recorded_hosts and ignored_hosts", %{tenant: tenant} do
+      # First set some hosts
+      {:ok, _} =
+        SystemTestHelper.update_tenant_via_api(tenant.id, %{
+          recording_mode: "record_all",
+          recorded_hosts: ["test.com"],
+          ignored_hosts: ["ignore.com"]
+        })
+
+      Process.sleep(100)
+
+      # Then clear them
+      {:ok, _} =
+        SystemTestHelper.update_tenant_via_api(tenant.id, %{
+          recorded_hosts: [],
+          ignored_hosts: []
+        })
+
+      Process.sleep(100)
+
+      # Verify cleared
+      settings = get_all_settings(tenant.id)
+      assert settings.recorded_hosts == []
+      assert settings.ignored_hosts == []
+    end
+  end
+
+  describe "protocol preference settings" do
+    test "can set inbound protocol preference to http1_only", %{tenant: tenant} do
+      {:ok, _} =
+        SystemTestHelper.update_tenant_via_api(tenant.id, %{
+          inbound_protocol_preference: "http1_only"
+        })
+
+      Process.sleep(200)
+
+      settings = get_all_settings(tenant.id)
+      assert settings.inbound_protocol_preference == :http1_only
+    end
+
+    test "can set inbound protocol preference to auto", %{tenant: tenant} do
+      {:ok, _} =
+        SystemTestHelper.update_tenant_via_api(tenant.id, %{
+          inbound_protocol_preference: "auto"
+        })
+
+      Process.sleep(200)
+
+      settings = get_all_settings(tenant.id)
+      assert settings.inbound_protocol_preference == :auto
+    end
+
+    test "can set outbound protocol preference", %{tenant: tenant} do
+      # Set to HTTP/1.1 only
+      {:ok, _} =
+        SystemTestHelper.update_tenant_via_api(tenant.id, %{
+          outbound_protocol_preference: "http1"
+        })
+
+      Process.sleep(200)
+
+      settings = get_all_settings(tenant.id)
+      assert settings.outbound_protocol_preference == :http1
+
+      # Set back to auto
+      {:ok, _} =
+        SystemTestHelper.update_tenant_via_api(tenant.id, %{
+          outbound_protocol_preference: "auto"
+        })
+
+      Process.sleep(200)
+
+      settings = get_all_settings(tenant.id)
+      assert settings.outbound_protocol_preference == :auto
+    end
+  end
+
+  describe "websocket settings" do
+    test "can enable and disable websocket support", %{tenant: tenant} do
+      # Disable WebSocket
+      {:ok, _} =
+        SystemTestHelper.update_tenant_via_api(tenant.id, %{
+          websocket_enabled: false
+        })
+
+      Process.sleep(200)
+
+      settings = get_all_settings(tenant.id)
+      assert settings.websocket_enabled == false
+
+      # Re-enable WebSocket
+      {:ok, _} =
+        SystemTestHelper.update_tenant_via_api(tenant.id, %{
+          websocket_enabled: true
+        })
+
+      Process.sleep(200)
+
+      settings = get_all_settings(tenant.id)
+      assert settings.websocket_enabled == true
+    end
+  end
+
+  describe "response timeout settings" do
+    test "can set custom response timeout", %{tenant: tenant} do
+      # Set a custom timeout (30 seconds)
+      {:ok, _} =
+        SystemTestHelper.update_tenant_via_api(tenant.id, %{
+          response_timeout_ms: 30000
+        })
+
+      Process.sleep(200)
+
+      settings = get_all_settings(tenant.id)
+      assert settings.response_timeout_ms == 30000
+    end
+
+    test "can reset response timeout to default", %{tenant: tenant} do
+      # Set a custom timeout first
+      {:ok, _} =
+        SystemTestHelper.update_tenant_via_api(tenant.id, %{
+          response_timeout_ms: 45000
+        })
+
+      Process.sleep(100)
+
+      # Reset to default (nil)
+      {:ok, _} =
+        SystemTestHelper.update_tenant_via_api(tenant.id, %{
+          response_timeout_ms: nil
+        })
+
+      Process.sleep(100)
+
+      settings = get_all_settings(tenant.id)
+      assert settings.response_timeout_ms == nil
+    end
+
+    test "response timeout affects slow requests", %{tenant: tenant} do
+      # Set a very short timeout (2 seconds)
+      {:ok, _} =
+        SystemTestHelper.update_tenant_via_api(tenant.id, %{
+          response_timeout_ms: 2000
+        })
+
+      Process.sleep(300)
+
+      # Add a slow route (delays 3 seconds - longer than timeout)
+      TestServer.add("/slow-response",
+        via: :get,
+        to: fn conn ->
+          Process.sleep(3000)
+          Plug.Conn.send_resp(conn, 200, "Should timeout")
+        end
+      )
+
+      # Make request - should timeout
+      test_id = "timeout-test-#{System.unique_integer([:positive])}"
+
+      {response, _} =
+        SystemTestHelper.make_proxy_request(
+          to: TestServer.url("/slow-response"),
+          headers: [{"x-test-request-id", test_id}]
+        )
+
+      # Should get an error response (504 Gateway Timeout or similar)
+      assert response.status in [502, 504], "Expected timeout error, got #{response.status}"
+    end
+  end
+
+  describe "SSL verification settings" do
+    test "can configure ssl skip verification hostnames", %{tenant: tenant} do
+      {:ok, _} =
+        SystemTestHelper.update_tenant_via_api(tenant.id, %{
+          ssl_skip_verification_hostnames: ["localhost", "*.local", "test.example.com"]
+        })
+
+      Process.sleep(200)
+
+      settings = get_all_settings(tenant.id)
+      assert "localhost" in settings.ssl_skip_verification_hostnames
+      assert "*.local" in settings.ssl_skip_verification_hostnames
+      assert "test.example.com" in settings.ssl_skip_verification_hostnames
+    end
+
+    test "can clear ssl skip verification hostnames", %{tenant: tenant} do
+      # First set some hostnames
+      {:ok, _} =
+        SystemTestHelper.update_tenant_via_api(tenant.id, %{
+          ssl_skip_verification_hostnames: ["test.com"]
+        })
+
+      Process.sleep(100)
+
+      # Then clear them
+      {:ok, _} =
+        SystemTestHelper.update_tenant_via_api(tenant.id, %{
+          ssl_skip_verification_hostnames: []
+        })
+
+      Process.sleep(100)
+
+      settings = get_all_settings(tenant.id)
+      assert settings.ssl_skip_verification_hostnames == []
+    end
+
+    test "can set ssl verification mode", %{tenant: tenant} do
+      {:ok, _} =
+        SystemTestHelper.update_tenant_via_api(tenant.id, %{
+          ssl_verification_mode: "verify_none"
+        })
+
+      Process.sleep(200)
+
+      settings = get_all_settings(tenant.id)
+      assert settings.ssl_verification_mode == :verify_none
+
+      # Set back to verify_peer
+      {:ok, _} =
+        SystemTestHelper.update_tenant_via_api(tenant.id, %{
+          ssl_verification_mode: "verify_peer"
+        })
+
+      Process.sleep(200)
+
+      settings = get_all_settings(tenant.id)
+      assert settings.ssl_verification_mode == :verify_peer
+    end
+  end
+
+  describe "retention settings" do
+    test "can configure retention periods", %{tenant: tenant} do
+      {:ok, _} =
+        SystemTestHelper.update_tenant_via_api(tenant.id, %{
+          http_exchanges_retention_weeks: 4,
+          websocket_sessions_retention_weeks: 2,
+          rule_executions_retention_weeks: 1
+        })
+
+      Process.sleep(200)
+
+      settings = get_all_settings(tenant.id)
+      assert settings.http_exchanges_retention_weeks == 4
+      assert settings.websocket_sessions_retention_weeks == 2
+      assert settings.rule_executions_retention_weeks == 1
+    end
+
+    test "can configure storage limits", %{tenant: tenant} do
+      {:ok, _} =
+        SystemTestHelper.update_tenant_via_api(tenant.id, %{
+          max_http_exchanges_storage_mb: 1000,
+          max_websocket_messages_storage_mb: 500
+        })
+
+      Process.sleep(200)
+
+      settings = get_all_settings(tenant.id)
+      assert settings.max_http_exchanges_storage_mb == 1000
+      assert settings.max_websocket_messages_storage_mb == 500
+    end
+  end
+
+  describe "connection pool settings" do
+    test "can configure HTTP/1.1 pool settings", %{tenant: tenant} do
+      {:ok, _} =
+        SystemTestHelper.update_tenant_via_api(tenant.id, %{
+          http1_pool_size: 20,
+          http1_pool_timeout_ms: 10000,
+          http1_idle_timeout_ms: 60000
+        })
+
+      Process.sleep(200)
+
+      settings = get_all_settings(tenant.id)
+      assert settings.http1_pool_size == 20
+      assert settings.http1_pool_timeout_ms == 10000
+      assert settings.http1_idle_timeout_ms == 60000
+    end
+
+    test "can configure HTTP/2 pool settings", %{tenant: tenant} do
+      {:ok, _} =
+        SystemTestHelper.update_tenant_via_api(tenant.id, %{
+          http2_max_connections_per_host: 5,
+          http2_busy_threshold: 0.8,
+          http2_fallback_to_http1: false
+        })
+
+      Process.sleep(200)
+
+      settings = get_all_settings(tenant.id)
+      assert settings.http2_max_connections_per_host == 5
+      assert settings.http2_busy_threshold == 0.8
+      assert settings.http2_fallback_to_http1 == false
+    end
+
+    test "can reset pool settings to defaults", %{tenant: tenant} do
+      # Set custom values
+      {:ok, _} =
+        SystemTestHelper.update_tenant_via_api(tenant.id, %{
+          http1_pool_size: 50,
+          http2_max_connections_per_host: 10
+        })
+
+      Process.sleep(100)
+
+      # Reset to defaults (nil)
+      {:ok, _} =
+        SystemTestHelper.update_tenant_via_api(tenant.id, %{
+          http1_pool_size: nil,
+          http2_max_connections_per_host: nil
+        })
+
+      Process.sleep(100)
+
+      settings = get_all_settings(tenant.id)
+      assert settings.http1_pool_size == nil
+      assert settings.http2_max_connections_per_host == nil
+    end
+  end
+
+  describe "response decompression settings" do
+    test "can enable and disable response decompression", %{tenant: tenant} do
+      # Disable decompression
+      {:ok, _} =
+        SystemTestHelper.update_tenant_via_api(tenant.id, %{
+          enable_response_decompression: false
+        })
+
+      Process.sleep(200)
+
+      settings = get_all_settings(tenant.id)
+      assert settings.enable_response_decompression == false
+
+      # Re-enable decompression
+      {:ok, _} =
+        SystemTestHelper.update_tenant_via_api(tenant.id, %{
+          enable_response_decompression: true
+        })
+
+      Process.sleep(200)
+
+      settings = get_all_settings(tenant.id)
+      assert settings.enable_response_decompression == true
+    end
+  end
+
+  describe "retry policy settings" do
+    test "can configure retry policy", %{tenant: tenant} do
+      # Set to safe methods only
+      {:ok, _} =
+        SystemTestHelper.update_tenant_via_api(tenant.id, %{
+          retry_policy: "safe"
+        })
+
+      Process.sleep(200)
+
+      settings = get_all_settings(tenant.id)
+      assert settings.retry_policy == :safe
+
+      # Set to idempotent methods
+      {:ok, _} =
+        SystemTestHelper.update_tenant_via_api(tenant.id, %{
+          retry_policy: "idempotent"
+        })
+
+      Process.sleep(200)
+
+      settings = get_all_settings(tenant.id)
+      assert settings.retry_policy == :idempotent
+
+      # Disable retries
+      {:ok, _} =
+        SystemTestHelper.update_tenant_via_api(tenant.id, %{
+          retry_policy: "disabled"
+        })
+
+      Process.sleep(200)
+
+      settings = get_all_settings(tenant.id)
+      assert settings.retry_policy == :disabled
+    end
+  end
+
+  describe "payload storage settings" do
+    test "can configure large payload file storage domains", %{tenant: tenant} do
+      {:ok, _} =
+        SystemTestHelper.update_tenant_via_api(tenant.id, %{
+          save_large_payload_to_file_domains: ["localhost", "*.example.com", "api.test.com"]
+        })
+
+      Process.sleep(200)
+
+      settings = get_all_settings(tenant.id)
+      assert "localhost" in settings.save_large_payload_to_file_domains
+      assert "*.example.com" in settings.save_large_payload_to_file_domains
+      assert "api.test.com" in settings.save_large_payload_to_file_domains
+    end
+  end
+
+  describe "settings cache synchronization" do
+    test "settings changes are persisted and retrievable", %{tenant: tenant} do
+      # Set initial settings
+      {:ok, _} =
+        SystemTestHelper.update_tenant_via_api(tenant.id, %{
+          recording_mode: "record_all",
+          websocket_enabled: true
+        })
+
+      Process.sleep(200)
+
+      # Verify initial settings
+      settings1 = get_all_settings(tenant.id)
+      assert settings1.recording_mode == :record_all
+      assert settings1.websocket_enabled == true
+
+      # Change settings
+      {:ok, _} =
+        SystemTestHelper.update_tenant_via_api(tenant.id, %{
+          recording_mode: "record_selected",
+          recorded_hosts: ["example.com"],
+          websocket_enabled: false
+        })
+
+      Process.sleep(200)
+
+      # Verify changes were persisted
+      settings2 = get_all_settings(tenant.id)
+      assert settings2.recording_mode == :record_selected
+      assert "example.com" in settings2.recorded_hosts
+      assert settings2.websocket_enabled == false
+
+      # Change back
+      {:ok, _} =
+        SystemTestHelper.update_tenant_via_api(tenant.id, %{
+          recording_mode: "record_all",
+          websocket_enabled: true
+        })
+
+      Process.sleep(200)
+
+      # Verify reverted
+      settings3 = get_all_settings(tenant.id)
+      assert settings3.recording_mode == :record_all
+      assert settings3.websocket_enabled == true
+    end
+  end
+
+  describe "multiple settings update" do
+    test "can update multiple settings at once", %{tenant: tenant} do
+      {:ok, _} =
+        SystemTestHelper.update_tenant_via_api(tenant.id, %{
+          recording_mode: "record_all",
+          websocket_enabled: true,
+          response_timeout_ms: 60000,
+          retry_policy: "safe",
+          enable_response_decompression: true
+        })
+
+      Process.sleep(200)
+
+      settings = get_all_settings(tenant.id)
+      assert settings.recording_mode == :record_all
+      assert settings.websocket_enabled == true
+      assert settings.response_timeout_ms == 60000
+      assert settings.retry_policy == :safe
+      assert settings.enable_response_decompression == true
+    end
+  end
+
+  # Helper functions
+
+  defp get_all_settings(tenant_id) do
+    alias ReactiveProxy.Accounts.Tenant
+
+    case Tenant.get_by_id(%{id: tenant_id}, authorize?: false) do
+      {:ok, tenant} ->
+        %{
+          # Recording settings
+          recording_mode: tenant.recording_mode,
+          recorded_hosts: tenant.recorded_hosts || [],
+          ignored_hosts: tenant.ignored_hosts || [],
+
+          # Protocol settings
+          inbound_protocol_preference: tenant.inbound_protocol_preference,
+          outbound_protocol_preference: tenant.outbound_protocol_preference,
+          websocket_enabled: tenant.websocket_enabled,
+          retry_policy: tenant.retry_policy,
+          enable_response_decompression: tenant.enable_response_decompression,
+
+          # SSL settings
+          ssl_verification_mode: tenant.ssl_verification_mode,
+          ssl_skip_verification_hostnames: tenant.ssl_skip_verification_hostnames || [],
+
+          # Timeout settings
+          response_timeout_ms: tenant.response_timeout_ms,
+
+          # Retention settings
+          http_exchanges_retention_weeks: tenant.http_exchanges_retention_weeks,
+          websocket_sessions_retention_weeks: tenant.websocket_sessions_retention_weeks,
+          rule_executions_retention_weeks: tenant.rule_executions_retention_weeks,
+          max_http_exchanges_storage_mb: tenant.max_http_exchanges_storage_mb,
+          max_websocket_messages_storage_mb: tenant.max_websocket_messages_storage_mb,
+
+          # Pool settings
+          http1_pool_size: tenant.http1_pool_size,
+          http1_pool_timeout_ms: tenant.http1_pool_timeout_ms,
+          http1_idle_timeout_ms: tenant.http1_idle_timeout_ms,
+          http2_max_connections_per_host: tenant.http2_max_connections_per_host,
+          http2_busy_threshold: tenant.http2_busy_threshold,
+          http2_fallback_to_http1: tenant.http2_fallback_to_http1,
+
+          # Payload storage
+          save_large_payload_to_file_domains: tenant.save_large_payload_to_file_domains || []
+        }
+
+      {:error, _} ->
+        %{}
+    end
+  end
+
+  defp restore_settings(tenant_id, settings) do
+    # Convert atom values back to strings for API
+    api_settings = %{
+      recording_mode: to_string(settings[:recording_mode] || :record_all),
+      recorded_hosts: settings[:recorded_hosts] || [],
+      ignored_hosts: settings[:ignored_hosts] || [],
+      inbound_protocol_preference: to_string(settings[:inbound_protocol_preference] || :auto),
+      outbound_protocol_preference: to_string(settings[:outbound_protocol_preference] || :auto),
+      websocket_enabled: settings[:websocket_enabled],
+      retry_policy: to_string(settings[:retry_policy] || :disabled),
+      enable_response_decompression: settings[:enable_response_decompression],
+      ssl_verification_mode: to_string(settings[:ssl_verification_mode] || :verify_peer),
+      ssl_skip_verification_hostnames: settings[:ssl_skip_verification_hostnames] || [],
+      response_timeout_ms: settings[:response_timeout_ms],
+      http1_pool_size: settings[:http1_pool_size],
+      http2_max_connections_per_host: settings[:http2_max_connections_per_host],
+      http2_busy_threshold: settings[:http2_busy_threshold],
+      http2_fallback_to_http1: settings[:http2_fallback_to_http1],
+      save_large_payload_to_file_domains: settings[:save_large_payload_to_file_domains] || []
+    }
+
+    SystemTestHelper.update_tenant_via_api(tenant_id, api_settings)
+  rescue
+    _ -> :ok
+  end
+end
+
+# Run the tests and exit with proper code
+%{failures: failures} = ExUnit.run()
+exit({:shutdown, min(failures, 1)})

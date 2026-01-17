@@ -19,20 +19,23 @@ defmodule ReactiveProxy.SystemTest.PassthroughStatsTest do
   require Ash.Query
 
   @moduletag :system_test
+  @proxy_node :"reactive_proxy@127.0.0.1"
 
-  alias ReactiveProxy.SystemTest.IntegrationTestHelper
+  alias ReactiveProxy.SystemTest.SystemTestHelper
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.Proxy.PassthroughStats
 
   setup_all do
+    # Start distributed mode for RPC calls to the proxy
+    ReactiveProxy.SystemTest.Bootstrap.start_distributed()
     # Start the resource tracker
-    case IntegrationTestHelper.ResourceTracker.start_link() do
+    case SystemTestHelper.ResourceTracker.start_link() do
       {:ok, _pid} -> :ok
       {:error, {:already_started, _pid}} -> :ok
     end
 
     # Verify services
-    {proxy_running, _phoenix_running} = IntegrationTestHelper.verify_services_running()
+    {proxy_running, _phoenix_running} = SystemTestHelper.verify_services_running()
 
     unless proxy_running do
       raise "Proxy server must be running on port 8888 for system tests"
@@ -48,8 +51,8 @@ defmodule ReactiveProxy.SystemTest.PassthroughStatsTest do
 
     # Use the pre-configured system test tenant (127.0.0.3)
     # IMPORTANT: System tests must NEVER create random tenants!
-    tenant = IntegrationTestHelper.get_system_test_tenant()
-    proxy_user = IntegrationTestHelper.get_system_test_proxy_user()
+    tenant = SystemTestHelper.get_system_test_tenant()
+    proxy_user = SystemTestHelper.get_system_test_proxy_user()
 
     %{
       tenant: tenant,
@@ -59,6 +62,11 @@ defmodule ReactiveProxy.SystemTest.PassthroughStatsTest do
 
   defp test_url(path) do
     TestServer.url(path)
+  end
+
+  # Force flush stats on the proxy server to ensure they're written to the database
+  defp flush_stats do
+    :rpc.call(@proxy_node, ReactiveProxy.Proxy.PassthroughStatsCollector, :flush_to_database, [])
   end
 
   defp wait_for_stats(tenant_id, opts \\ []) do
@@ -97,7 +105,7 @@ defmodule ReactiveProxy.SystemTest.PassthroughStatsTest do
 
       # Make multiple requests
       for _ <- 1..3 do
-        IntegrationTestHelper.make_proxy_request(to: test_url("/test"))
+        SystemTestHelper.make_proxy_request(to: test_url("/test"))
       end
 
       # Wait for stats to be recorded
@@ -128,20 +136,36 @@ defmodule ReactiveProxy.SystemTest.PassthroughStatsTest do
         end
       )
 
-      IntegrationTestHelper.make_proxy_request(
+      before_request = DateTime.utc_now()
+
+      SystemTestHelper.make_proxy_request(
         to: test_url("/data"),
         method: :post,
         headers: [{"Content-Type", "text/plain"}],
         body: request_body
       )
 
-      # Wait for stats to be recorded
-      Process.sleep(1000)
+      # Force flush stats to database
+      flush_stats()
+
+      # Wait briefly for database write
+      Process.sleep(200)
       stats = wait_for_stats(tenant.id)
 
-      if length(stats) > 0 do
-        total_sent = Enum.reduce(stats, 0, fn s, acc -> acc + (s.bytes_sent || 0) end)
-        total_received = Enum.reduce(stats, 0, fn s, acc -> acc + (s.bytes_received || 0) end)
+      # Filter to only stats from this test (period_start >= before_request - 1 minute)
+      # Use unix timestamps to avoid Tzdata issues
+      cutoff_unix = DateTime.to_unix(before_request) - 60
+
+      recent_stats =
+        Enum.filter(stats, fn s ->
+          DateTime.to_unix(s.period_start) >= cutoff_unix
+        end)
+
+      if length(recent_stats) > 0 do
+        total_sent = Enum.reduce(recent_stats, 0, fn s, acc -> acc + (s.bytes_sent || 0) end)
+
+        total_received =
+          Enum.reduce(recent_stats, 0, fn s, acc -> acc + (s.bytes_received || 0) end)
 
         # Should have recorded some bytes
         assert total_sent > 0 or total_received > 0,
@@ -162,7 +186,7 @@ defmodule ReactiveProxy.SystemTest.PassthroughStatsTest do
         end
       )
 
-      IntegrationTestHelper.make_proxy_request(to: test_url("/slow"))
+      SystemTestHelper.make_proxy_request(to: test_url("/slow"))
 
       # Wait for stats to be recorded
       Process.sleep(1000)
@@ -188,16 +212,31 @@ defmodule ReactiveProxy.SystemTest.PassthroughStatsTest do
 
   describe "stats collection - status codes" do
     test "records status code distribution", %{tenant: tenant} do
-      TestServer.add("/success", via: :get, to: fn conn -> Plug.Conn.send_resp(conn, 200, "OK") end)
-      TestServer.add("/created", via: :get, to: fn conn -> Plug.Conn.send_resp(conn, 201, "Created") end)
-      TestServer.add("/bad", via: :get, to: fn conn -> Plug.Conn.send_resp(conn, 400, "Bad Request") end)
-      TestServer.add("/error", via: :get, to: fn conn -> Plug.Conn.send_resp(conn, 500, "Error") end)
+      TestServer.add("/success",
+        via: :get,
+        to: fn conn -> Plug.Conn.send_resp(conn, 200, "OK") end
+      )
+
+      TestServer.add("/created",
+        via: :get,
+        to: fn conn -> Plug.Conn.send_resp(conn, 201, "Created") end
+      )
+
+      TestServer.add("/bad",
+        via: :get,
+        to: fn conn -> Plug.Conn.send_resp(conn, 400, "Bad Request") end
+      )
+
+      TestServer.add("/error",
+        via: :get,
+        to: fn conn -> Plug.Conn.send_resp(conn, 500, "Error") end
+      )
 
       # Make requests with various status codes
-      IntegrationTestHelper.make_proxy_request(to: test_url("/success"))
-      IntegrationTestHelper.make_proxy_request(to: test_url("/created"))
-      IntegrationTestHelper.make_proxy_request(to: test_url("/bad"))
-      IntegrationTestHelper.make_proxy_request(to: test_url("/error"))
+      SystemTestHelper.make_proxy_request(to: test_url("/success"))
+      SystemTestHelper.make_proxy_request(to: test_url("/created"))
+      SystemTestHelper.make_proxy_request(to: test_url("/bad"))
+      SystemTestHelper.make_proxy_request(to: test_url("/error"))
 
       # Wait for stats to be recorded
       Process.sleep(1000)
@@ -225,7 +264,7 @@ defmodule ReactiveProxy.SystemTest.PassthroughStatsTest do
 
       # Make requests to same host
       for _ <- 1..3 do
-        IntegrationTestHelper.make_proxy_request(to: test_url("/test"))
+        SystemTestHelper.make_proxy_request(to: test_url("/test"))
       end
 
       # Wait for stats to be recorded
@@ -257,7 +296,7 @@ defmodule ReactiveProxy.SystemTest.PassthroughStatsTest do
         to: fn conn -> Plug.Conn.send_resp(conn, 200, "OK") end
       )
 
-      IntegrationTestHelper.make_proxy_request(to: test_url("/timed"))
+      SystemTestHelper.make_proxy_request(to: test_url("/timed"))
 
       # Wait for stats to be recorded
       Process.sleep(1000)
@@ -291,27 +330,47 @@ defmodule ReactiveProxy.SystemTest.PassthroughStatsTest do
         to: fn conn -> Plug.Conn.send_resp(conn, 200, "OK") end
       )
 
-      IntegrationTestHelper.make_proxy_request(to: test_url("/last"))
+      SystemTestHelper.make_proxy_request(to: test_url("/last"))
 
       after_request = DateTime.utc_now()
 
-      # Wait for stats to be recorded
-      Process.sleep(1000)
+      # Force flush stats to database
+      flush_stats()
+
+      # Wait briefly for database write
+      Process.sleep(200)
       stats = wait_for_stats(tenant.id)
 
-      if length(stats) > 0 do
+      # Filter to only stats from this test period
+      # Use unix timestamps to avoid Tzdata issues
+      cutoff_unix = DateTime.to_unix(before_request) - 60
+      before_unix = DateTime.to_unix(before_request)
+      # 2 second buffer
+      after_unix = DateTime.to_unix(after_request) + 2
+
+      recent_stats =
+        Enum.filter(stats, fn s ->
+          DateTime.to_unix(s.period_start) >= cutoff_unix
+        end)
+
+      if length(recent_stats) > 0 do
         # Find stats with last_request_at
         stats_with_last =
-          Enum.filter(stats, fn s -> s.last_request_at != nil end)
+          Enum.filter(recent_stats, fn s -> s.last_request_at != nil end)
 
         if length(stats_with_last) > 0 do
           most_recent =
             stats_with_last
             |> Enum.max_by(fn s -> DateTime.to_unix(s.last_request_at) end)
 
-          # Last request should be within our time window
-          assert DateTime.compare(most_recent.last_request_at, before_request) in [:gt, :eq]
-          assert DateTime.compare(most_recent.last_request_at, after_request) in [:lt, :eq]
+          last_request_unix = DateTime.to_unix(most_recent.last_request_at)
+
+          # Last request should be within our time window (allowing small clock skew)
+          assert last_request_unix >= before_unix,
+                 "last_request_at (#{most_recent.last_request_at}) should be >= before_request (#{before_request})"
+
+          assert last_request_unix <= after_unix,
+                 "last_request_at (#{most_recent.last_request_at}) should be <= after_request + 2s buffer"
         end
       end
     end

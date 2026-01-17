@@ -25,7 +25,7 @@ defmodule ReactiveProxy.SystemTest.DataProtectionTest do
 
   @moduletag :system_test
 
-  alias ReactiveProxy.SystemTest.IntegrationTestHelper
+  alias ReactiveProxy.SystemTest.SystemTestHelper
   alias ReactiveProxy.Proxy.Authenticator
 
   # Store original settings for cleanup
@@ -33,13 +33,13 @@ defmodule ReactiveProxy.SystemTest.DataProtectionTest do
 
   setup_all do
     # Start the resource tracker (handle already started)
-    case IntegrationTestHelper.ResourceTracker.start_link() do
+    case SystemTestHelper.ResourceTracker.start_link() do
       {:ok, _pid} -> :ok
       {:error, {:already_started, _pid}} -> :ok
     end
 
     # Verify services
-    {proxy_running, phoenix_running} = IntegrationTestHelper.verify_services_running()
+    {proxy_running, phoenix_running} = SystemTestHelper.verify_services_running()
 
     unless proxy_running do
       raise "Proxy server must be running on port 8888 for system tests"
@@ -53,8 +53,8 @@ defmodule ReactiveProxy.SystemTest.DataProtectionTest do
     Authenticator.init_cache()
 
     # Get tenant and save original settings
-    tenant = IntegrationTestHelper.get_system_test_tenant()
-    original_settings = IntegrationTestHelper.get_tenant_settings(tenant.id)
+    tenant = SystemTestHelper.get_system_test_tenant()
+    original_settings = SystemTestHelper.get_tenant_settings(tenant.id)
     Process.put(@original_settings_key, original_settings)
 
     on_exit(fn ->
@@ -62,7 +62,7 @@ defmodule ReactiveProxy.SystemTest.DataProtectionTest do
       original = Process.get(@original_settings_key)
 
       if original do
-        IntegrationTestHelper.update_tenant_redaction_settings(tenant, %{
+        SystemTestHelper.update_tenant_redaction_settings(tenant, %{
           redaction_enabled: original.redaction_enabled || false,
           redact_headers: original.redact_headers || [],
           redact_query_params: original.redact_query_params || [],
@@ -78,12 +78,12 @@ defmodule ReactiveProxy.SystemTest.DataProtectionTest do
     {:ok, url} = TestServer.start()
 
     # Use the pre-configured system test tenant (127.0.0.3)
-    tenant = IntegrationTestHelper.get_system_test_tenant()
-    _proxy_user = IntegrationTestHelper.get_system_test_proxy_user()
+    tenant = SystemTestHelper.get_system_test_tenant()
+    _proxy_user = SystemTestHelper.get_system_test_proxy_user()
 
     # Reset redaction settings before each test
     {:ok, _} =
-      IntegrationTestHelper.update_tenant_redaction_settings(tenant, %{
+      SystemTestHelper.update_tenant_redaction_settings(tenant, %{
         redaction_enabled: false,
         redact_headers: [],
         redact_query_params: [],
@@ -105,23 +105,26 @@ defmodule ReactiveProxy.SystemTest.DataProtectionTest do
   end
 
   describe "Header redaction" do
-    test "redacts sensitive headers in stored exchanges", %{test_server_url: url, tenant: tenant} do
+    test "redacts sensitive headers in stored exchanges", %{test_server_url: _url, tenant: tenant} do
       # Enable redaction for authorization header
       {:ok, _} =
-        IntegrationTestHelper.update_tenant_redaction_settings(tenant, %{
+        SystemTestHelper.update_tenant_redaction_settings(tenant, %{
           redaction_enabled: true,
           redact_headers: ["authorization", "x-api-key"]
         })
 
       wait_for_settings_propagation()
 
-      TestServer.add("/test", via: :get, to: fn conn ->
-        Plug.Conn.send_resp(conn, 200, "OK")
-      end)
+      TestServer.add("/test",
+        via: :get,
+        to: fn conn ->
+          Plug.Conn.send_resp(conn, 200, "OK")
+        end
+      )
 
       # Make request with sensitive headers
       {response, test_id} =
-        IntegrationTestHelper.make_proxy_request(
+        SystemTestHelper.make_proxy_request(
           to: TestServer.url("/test"),
           headers: [
             {"Authorization", "Bearer secret-token-12345"},
@@ -133,7 +136,7 @@ defmodule ReactiveProxy.SystemTest.DataProtectionTest do
       assert response.status == 200
 
       # Wait for exchange to be recorded
-      exchange = IntegrationTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange != nil
 
       # Verify headers were redacted
@@ -144,23 +147,26 @@ defmodule ReactiveProxy.SystemTest.DataProtectionTest do
       assert headers["x-safe-header"] == "visible-value"
     end
 
-    test "handles case-insensitive header redaction", %{test_server_url: url, tenant: tenant} do
+    test "handles case-insensitive header redaction", %{test_server_url: _url, tenant: tenant} do
       # Enable redaction with lowercase header names
       {:ok, _} =
-        IntegrationTestHelper.update_tenant_redaction_settings(tenant, %{
+        SystemTestHelper.update_tenant_redaction_settings(tenant, %{
           redaction_enabled: true,
           redact_headers: ["x-secret"]
         })
 
       wait_for_settings_propagation()
 
-      TestServer.add("/test", via: :get, to: fn conn ->
-        Plug.Conn.send_resp(conn, 200, "OK")
-      end)
+      TestServer.add("/test",
+        via: :get,
+        to: fn conn ->
+          Plug.Conn.send_resp(conn, 200, "OK")
+        end
+      )
 
       # Send header with mixed case
       {response, test_id} =
-        IntegrationTestHelper.make_proxy_request(
+        SystemTestHelper.make_proxy_request(
           to: TestServer.url("/test"),
           headers: [
             {"X-SECRET", "my-secret-value"},
@@ -170,7 +176,7 @@ defmodule ReactiveProxy.SystemTest.DataProtectionTest do
 
       assert response.status == 200
 
-      exchange = IntegrationTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange != nil
 
       headers = exchange.request_headers
@@ -181,27 +187,30 @@ defmodule ReactiveProxy.SystemTest.DataProtectionTest do
   end
 
   describe "Query parameter redaction" do
-    test "redacts sensitive query parameters", %{test_server_url: url, tenant: tenant} do
+    test "redacts sensitive query parameters", %{test_server_url: _url, tenant: tenant} do
       {:ok, _} =
-        IntegrationTestHelper.update_tenant_redaction_settings(tenant, %{
+        SystemTestHelper.update_tenant_redaction_settings(tenant, %{
           redaction_enabled: true,
           redact_query_params: ["token", "secret"]
         })
 
       wait_for_settings_propagation()
 
-      TestServer.add("/api/data", via: :get, to: fn conn ->
-        Plug.Conn.send_resp(conn, 200, "OK")
-      end)
+      TestServer.add("/api/data",
+        via: :get,
+        to: fn conn ->
+          Plug.Conn.send_resp(conn, 200, "OK")
+        end
+      )
 
       {response, test_id} =
-        IntegrationTestHelper.make_proxy_request(
+        SystemTestHelper.make_proxy_request(
           to: TestServer.url("/api/data?token=abc123&secret=xyz789&page=1")
         )
 
       assert response.status == 200
 
-      exchange = IntegrationTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange != nil
 
       query_params = exchange.query_params
@@ -214,26 +223,30 @@ defmodule ReactiveProxy.SystemTest.DataProtectionTest do
 
   describe "Body content redaction" do
     test "redacts sensitive patterns in URL-encoded request body", %{
-      test_server_url: url,
+      test_server_url: _url,
       tenant: tenant
     } do
       # Pattern to match client_secret=<value> in URL-encoded form data
       {:ok, _} =
-        IntegrationTestHelper.update_tenant_redaction_settings(tenant, %{
+        SystemTestHelper.update_tenant_redaction_settings(tenant, %{
           redaction_enabled: true,
           redact_body_patterns: ["client_secret=[^&]+"]
         })
 
       wait_for_settings_propagation()
 
-      TestServer.add("/oauth/token", via: :post, to: fn conn ->
-        Plug.Conn.send_resp(conn, 200, ~s({"access_token":"test"}))
-      end)
+      TestServer.add("/oauth/token",
+        via: :post,
+        to: fn conn ->
+          Plug.Conn.send_resp(conn, 200, ~s({"access_token":"test"}))
+        end
+      )
 
-      body = "grant_type=client_credentials&client_id=myapp&client_secret=super-secret-key&scope=read"
+      body =
+        "grant_type=client_credentials&client_id=myapp&client_secret=super-secret-key&scope=read"
 
       {response, test_id} =
-        IntegrationTestHelper.make_proxy_request(
+        SystemTestHelper.make_proxy_request(
           to: TestServer.url("/oauth/token"),
           method: :post,
           headers: [{"content-type", "application/x-www-form-urlencoded"}],
@@ -242,7 +255,7 @@ defmodule ReactiveProxy.SystemTest.DataProtectionTest do
 
       assert response.status == 200
 
-      exchange = IntegrationTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange != nil
 
       # The body should have client_secret redacted
@@ -262,24 +275,30 @@ defmodule ReactiveProxy.SystemTest.DataProtectionTest do
       end
     end
 
-    test "redacts sensitive patterns in JSON request body", %{test_server_url: url, tenant: tenant} do
+    test "redacts sensitive patterns in JSON request body", %{
+      test_server_url: _url,
+      tenant: tenant
+    } do
       # Pattern to match "password": "<value>" in JSON
       {:ok, _} =
-        IntegrationTestHelper.update_tenant_redaction_settings(tenant, %{
+        SystemTestHelper.update_tenant_redaction_settings(tenant, %{
           redaction_enabled: true,
           redact_body_patterns: ["\"password\":\\s*\"[^\"]+\""]
         })
 
       wait_for_settings_propagation()
 
-      TestServer.add("/api/login", via: :post, to: fn conn ->
-        Plug.Conn.send_resp(conn, 200, ~s({"success":true}))
-      end)
+      TestServer.add("/api/login",
+        via: :post,
+        to: fn conn ->
+          Plug.Conn.send_resp(conn, 200, ~s({"success":true}))
+        end
+      )
 
       body = ~s({"username":"testuser","password":"secret123","remember":true})
 
       {response, test_id} =
-        IntegrationTestHelper.make_proxy_request(
+        SystemTestHelper.make_proxy_request(
           to: TestServer.url("/api/login"),
           method: :post,
           headers: [{"content-type", "application/json"}],
@@ -288,7 +307,7 @@ defmodule ReactiveProxy.SystemTest.DataProtectionTest do
 
       assert response.status == 200
 
-      exchange = IntegrationTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange != nil
 
       request_body =
@@ -307,29 +326,32 @@ defmodule ReactiveProxy.SystemTest.DataProtectionTest do
   end
 
   describe "Data redaction disabled by default" do
-    test "does not redact when redaction is disabled", %{test_server_url: url, tenant: tenant} do
+    test "does not redact when redaction is disabled", %{test_server_url: _url, tenant: tenant} do
       # Ensure redaction is disabled
       {:ok, _} =
-        IntegrationTestHelper.update_tenant_redaction_settings(tenant, %{
+        SystemTestHelper.update_tenant_redaction_settings(tenant, %{
           redaction_enabled: false,
           redact_headers: ["authorization"]
         })
 
       wait_for_settings_propagation()
 
-      TestServer.add("/test", via: :get, to: fn conn ->
-        Plug.Conn.send_resp(conn, 200, "OK")
-      end)
+      TestServer.add("/test",
+        via: :get,
+        to: fn conn ->
+          Plug.Conn.send_resp(conn, 200, "OK")
+        end
+      )
 
       {response, test_id} =
-        IntegrationTestHelper.make_proxy_request(
+        SystemTestHelper.make_proxy_request(
           to: TestServer.url("/test"),
           headers: [{"Authorization", "Bearer visible-token"}]
         )
 
       assert response.status == 200
 
-      exchange = IntegrationTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange != nil
 
       # Header should NOT be redacted since redaction is disabled
@@ -339,29 +361,32 @@ defmodule ReactiveProxy.SystemTest.DataProtectionTest do
   end
 
   describe "Response data protection" do
-    test "redacts sensitive headers in response", %{test_server_url: url, tenant: tenant} do
+    test "redacts sensitive headers in response", %{test_server_url: _url, tenant: tenant} do
       {:ok, _} =
-        IntegrationTestHelper.update_tenant_redaction_settings(tenant, %{
+        SystemTestHelper.update_tenant_redaction_settings(tenant, %{
           redaction_enabled: true,
           redact_headers: ["set-cookie", "x-auth-token"]
         })
 
       wait_for_settings_propagation()
 
-      TestServer.add("/api/session", via: :get, to: fn conn ->
-        conn
-        |> Plug.Conn.put_resp_header("set-cookie", "session=abc123; Path=/; HttpOnly")
-        |> Plug.Conn.put_resp_header("x-auth-token", "refresh-token-xyz")
-        |> Plug.Conn.put_resp_header("x-request-id", "req-12345")
-        |> Plug.Conn.send_resp(200, "OK")
-      end)
+      TestServer.add("/api/session",
+        via: :get,
+        to: fn conn ->
+          conn
+          |> Plug.Conn.put_resp_header("set-cookie", "session=abc123; Path=/; HttpOnly")
+          |> Plug.Conn.put_resp_header("x-auth-token", "refresh-token-xyz")
+          |> Plug.Conn.put_resp_header("x-request-id", "req-12345")
+          |> Plug.Conn.send_resp(200, "OK")
+        end
+      )
 
       {response, test_id} =
-        IntegrationTestHelper.make_proxy_request(to: TestServer.url("/api/session"))
+        SystemTestHelper.make_proxy_request(to: TestServer.url("/api/session"))
 
       assert response.status == 200
 
-      exchange = IntegrationTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange != nil
 
       response_headers = exchange.response_headers
@@ -374,9 +399,9 @@ defmodule ReactiveProxy.SystemTest.DataProtectionTest do
       assert response_headers["x-request-id"] == "req-12345"
     end
 
-    test "redacts sensitive patterns in response body", %{test_server_url: url, tenant: tenant} do
+    test "redacts sensitive patterns in response body", %{test_server_url: _url, tenant: tenant} do
       {:ok, _} =
-        IntegrationTestHelper.update_tenant_redaction_settings(tenant, %{
+        SystemTestHelper.update_tenant_redaction_settings(tenant, %{
           redaction_enabled: true,
           redact_body_patterns: ["\"api_key\":\\s*\"[^\"]+\""]
         })
@@ -385,18 +410,21 @@ defmodule ReactiveProxy.SystemTest.DataProtectionTest do
 
       response_body = ~s({"user":"test","api_key":"secret-api-key-123","status":"active"})
 
-      TestServer.add("/api/user", via: :get, to: fn conn ->
-        conn
-        |> Plug.Conn.put_resp_content_type("application/json")
-        |> Plug.Conn.send_resp(200, response_body)
-      end)
+      TestServer.add("/api/user",
+        via: :get,
+        to: fn conn ->
+          conn
+          |> Plug.Conn.put_resp_content_type("application/json")
+          |> Plug.Conn.send_resp(200, response_body)
+        end
+      )
 
       {response, test_id} =
-        IntegrationTestHelper.make_proxy_request(to: TestServer.url("/api/user"))
+        SystemTestHelper.make_proxy_request(to: TestServer.url("/api/user"))
 
       assert response.status == 200
 
-      exchange = IntegrationTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange != nil
 
       stored_response_body =
@@ -416,9 +444,9 @@ defmodule ReactiveProxy.SystemTest.DataProtectionTest do
   end
 
   describe "Multiple redaction patterns" do
-    test "applies multiple body patterns", %{test_server_url: url, tenant: tenant} do
+    test "applies multiple body patterns", %{test_server_url: _url, tenant: tenant} do
       {:ok, _} =
-        IntegrationTestHelper.update_tenant_redaction_settings(tenant, %{
+        SystemTestHelper.update_tenant_redaction_settings(tenant, %{
           redaction_enabled: true,
           redact_body_patterns: [
             "password=[^&]+",
@@ -428,14 +456,17 @@ defmodule ReactiveProxy.SystemTest.DataProtectionTest do
 
       wait_for_settings_propagation()
 
-      TestServer.add("/submit", via: :post, to: fn conn ->
-        Plug.Conn.send_resp(conn, 200, "OK")
-      end)
+      TestServer.add("/submit",
+        via: :post,
+        to: fn conn ->
+          Plug.Conn.send_resp(conn, 200, "OK")
+        end
+      )
 
       body = "username=test&password=secret123&token=abc789&action=login"
 
       {response, test_id} =
-        IntegrationTestHelper.make_proxy_request(
+        SystemTestHelper.make_proxy_request(
           to: TestServer.url("/submit"),
           method: :post,
           headers: [{"content-type", "application/x-www-form-urlencoded"}],
@@ -444,7 +475,7 @@ defmodule ReactiveProxy.SystemTest.DataProtectionTest do
 
       assert response.status == 200
 
-      exchange = IntegrationTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange != nil
 
       request_body = exchange.request_text_body

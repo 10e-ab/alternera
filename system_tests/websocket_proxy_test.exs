@@ -25,7 +25,7 @@ defmodule ReactiveProxy.SystemTest.WebSocketProxyTest do
 
   @moduletag :system_test
 
-  alias ReactiveProxy.SystemTest.IntegrationTestHelper
+  alias ReactiveProxy.SystemTest.SystemTestHelper
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.Proxy.WebSocketSession
   alias ReactiveProxy.Proxy.WebSocketMessage
@@ -33,13 +33,13 @@ defmodule ReactiveProxy.SystemTest.WebSocketProxyTest do
 
   setup_all do
     # Start the resource tracker
-    case IntegrationTestHelper.ResourceTracker.start_link() do
+    case SystemTestHelper.ResourceTracker.start_link() do
       {:ok, _pid} -> :ok
       {:error, {:already_started, _pid}} -> :ok
     end
 
     # Verify services
-    {proxy_running, _phoenix_running} = IntegrationTestHelper.verify_services_running()
+    {proxy_running, _phoenix_running} = SystemTestHelper.verify_services_running()
 
     unless proxy_running do
       raise "Proxy server must be running on port 8888 for system tests"
@@ -50,7 +50,7 @@ defmodule ReactiveProxy.SystemTest.WebSocketProxyTest do
     # Note: WebSocket is pre-configured to be enabled for the system test tenant
     # via scripts/setup_system_test_tenants.exs. The proxy server must be
     # restarted after running the setup script for changes to take effect.
-    tenant = IntegrationTestHelper.get_system_test_tenant()
+    tenant = SystemTestHelper.get_system_test_tenant()
     Logger.info("Using system test tenant #{tenant.id} (websocket should be enabled)")
 
     :ok
@@ -59,8 +59,8 @@ defmodule ReactiveProxy.SystemTest.WebSocketProxyTest do
   setup context do
     # Use the pre-configured system test tenant (127.0.0.3)
     # IMPORTANT: System tests must NEVER create random tenants!
-    tenant = IntegrationTestHelper.get_system_test_tenant()
-    proxy_user = IntegrationTestHelper.get_system_test_proxy_user()
+    tenant = SystemTestHelper.get_system_test_tenant()
+    proxy_user = SystemTestHelper.get_system_test_proxy_user()
 
     assigns = %{
       tenant: tenant,
@@ -370,7 +370,7 @@ defmodule ReactiveProxy.SystemTest.WebSocketProxyTest do
     @tag :needs_test_server
     @tag :requires_loopback_aliases
     test "sessions are isolated between tenants", %{ws_port: ws_port, tenant: tenant1} do
-      tenant2 = IntegrationTestHelper.get_system_test_tenant_2()
+      tenant2 = SystemTestHelper.get_system_test_tenant_2()
 
       initial_count_t1 = length(get_tenant_sessions(tenant1.id))
       initial_count_t2 = length(get_tenant_sessions(tenant2.id))
@@ -441,7 +441,7 @@ defmodule ReactiveProxy.SystemTest.WebSocketProxyTest do
     @tag :needs_test_server
     @tag :requires_loopback_aliases
     test "messages are isolated between tenants", %{ws_port: ws_port, tenant: tenant1} do
-      tenant2 = IntegrationTestHelper.get_system_test_tenant_2()
+      tenant2 = SystemTestHelper.get_system_test_tenant_2()
 
       initial_count_t1 = length(get_tenant_sessions(tenant1.id))
 

@@ -137,14 +137,150 @@ defmodule ReactiveProxy.SystemTest.Http2Client do
     end
   end
 
+  # HTTP/2 initial flow control window size
+  @http2_initial_window_size 65_535
+
   # Make a single request on a connection
+  # For HTTP/2 with large bodies, use streaming to handle flow control
+  defp make_request(conn, method, path, headers, body, timeout) when is_binary(body) do
+    # Check if this is HTTP/2 with a body that might exceed window size
+    is_http2 = conn.__struct__ == Mint.HTTP2
+    body_size = byte_size(body)
+
+    # Only use streaming for bodies larger than the initial window size
+    if is_http2 and body_size > @http2_initial_window_size do
+      # Use streaming mode for HTTP/2 to handle flow control
+      make_streaming_request(conn, method, path, headers, body, timeout)
+    else
+      # For HTTP/1.1, small bodies, or empty bodies, use regular request
+      case Mint.HTTP.request(conn, method, path, headers, body) do
+        {:ok, conn, ref} ->
+          collect_response(conn, ref, timeout)
+
+        {:error, _conn, reason} ->
+          {:error, reason}
+      end
+    end
+  end
+
   defp make_request(conn, method, path, headers, body, timeout) do
+    # Non-binary body (nil or other) - use regular request
     case Mint.HTTP.request(conn, method, path, headers, body) do
       {:ok, conn, ref} ->
         collect_response(conn, ref, timeout)
 
       {:error, _conn, reason} ->
         {:error, reason}
+    end
+  end
+
+  # HTTP/2 streaming request with flow control handling
+  # Uses small chunks to avoid exceeding flow control window
+  # HTTP/2 max frame size
+  @max_chunk_size 16_384
+
+  defp make_streaming_request(conn, method, path, headers, body, timeout) do
+    # Open the request in streaming mode
+    case Mint.HTTP.request(conn, method, path, headers, :stream) do
+      {:ok, conn, ref} ->
+        deadline = System.monotonic_time(:millisecond) + timeout
+
+        # Stream the body in small chunks with flow control
+        case stream_body_chunks(conn, ref, body, deadline) do
+          {:ok, conn} ->
+            collect_response(conn, ref, timeout)
+
+          {:error, reason} ->
+            {:error, reason}
+        end
+
+      {:error, _conn, reason} ->
+        {:error, reason}
+    end
+  end
+
+  # Stream body in small chunks, handling flow control with retries
+  defp stream_body_chunks(conn, ref, <<>>, _deadline) do
+    # All body data sent, signal end of stream
+    case Mint.HTTP.stream_request_body(conn, ref, :eof) do
+      {:ok, conn} -> {:ok, conn}
+      {:error, _conn, reason} -> {:error, reason}
+    end
+  end
+
+  defp stream_body_chunks(conn, ref, body, deadline) do
+    remaining_time = deadline - System.monotonic_time(:millisecond)
+
+    if remaining_time <= 0 do
+      {:error, :timeout}
+    else
+      # Send in small chunks to avoid flow control issues
+      chunk_size = min(@max_chunk_size, byte_size(body))
+      <<chunk::binary-size(chunk_size), rest::binary>> = body
+
+      case send_chunk_with_flow_control(conn, ref, chunk, deadline) do
+        {:ok, conn} ->
+          stream_body_chunks(conn, ref, rest, deadline)
+
+        {:error, reason} ->
+          {:error, reason}
+      end
+    end
+  end
+
+  # Send a single chunk, handling flow control by waiting for WINDOW_UPDATE if needed
+  defp send_chunk_with_flow_control(conn, ref, chunk, deadline) do
+    case Mint.HTTP.stream_request_body(conn, ref, chunk) do
+      {:ok, conn} ->
+        {:ok, conn}
+
+      {:error, conn, %Mint.HTTPError{reason: {:exceeds_window_size, _what, _size}}} ->
+        # Flow control window exhausted, wait for WINDOW_UPDATE and retry
+        remaining_time = deadline - System.monotonic_time(:millisecond)
+
+        if remaining_time <= 0 do
+          {:error, :timeout}
+        else
+          case wait_for_window_update(conn, min(remaining_time, 5000)) do
+            {:ok, conn} ->
+              # Retry sending the chunk
+              send_chunk_with_flow_control(conn, ref, chunk, deadline)
+
+            {:error, reason} ->
+              {:error, reason}
+          end
+        end
+
+      {:error, _conn, reason} ->
+        {:error, reason}
+    end
+  end
+
+  # Wait for WINDOW_UPDATE frames from the server
+  defp wait_for_window_update(_conn, timeout) when timeout <= 0 do
+    {:error, :timeout_waiting_for_window_update}
+  end
+
+  defp wait_for_window_update(conn, timeout) do
+    start = System.monotonic_time(:millisecond)
+
+    receive do
+      message ->
+        case Mint.HTTP.stream(conn, message) do
+          {:ok, conn, _responses} ->
+            # Processed some frames (possibly WINDOW_UPDATE)
+            {:ok, conn}
+
+          {:error, _conn, reason, _responses} ->
+            {:error, reason}
+
+          :unknown ->
+            # Not a Mint message, keep waiting with remaining time
+            elapsed = System.monotonic_time(:millisecond) - start
+            wait_for_window_update(conn, timeout - elapsed)
+        end
+    after
+      timeout -> {:error, :timeout_waiting_for_window_update}
     end
   end
 

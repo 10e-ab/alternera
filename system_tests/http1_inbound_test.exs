@@ -19,18 +19,18 @@ defmodule ReactiveProxy.SystemTest.HTTP1InboundTest do
 
   @moduletag :system_test
 
-  alias ReactiveProxy.SystemTest.IntegrationTestHelper
+  alias ReactiveProxy.SystemTest.SystemTestHelper
   alias ReactiveProxy.Proxy.Authenticator
 
   setup_all do
     # Start the resource tracker
-    case IntegrationTestHelper.ResourceTracker.start_link() do
+    case SystemTestHelper.ResourceTracker.start_link() do
       {:ok, _pid} -> :ok
       {:error, {:already_started, _pid}} -> :ok
     end
 
     # Verify services
-    {proxy_running, _phoenix_running} = IntegrationTestHelper.verify_services_running()
+    {proxy_running, _phoenix_running} = SystemTestHelper.verify_services_running()
 
     unless proxy_running do
       raise "Proxy server must be running on port 8888 for system tests"
@@ -39,8 +39,8 @@ defmodule ReactiveProxy.SystemTest.HTTP1InboundTest do
     Authenticator.init_cache()
 
     # Ensure HTTP/1.1 only mode for inbound
-    tenant = IntegrationTestHelper.get_system_test_tenant()
-    {:ok, _updated} = IntegrationTestHelper.update_tenant_inbound_protocol(tenant, :http1_only)
+    tenant = SystemTestHelper.get_system_test_tenant()
+    {:ok, _updated} = SystemTestHelper.update_tenant_inbound_protocol(tenant, :http1_only)
     Logger.info("Set inbound HTTP/1.1 only mode for tenant #{tenant.id}")
 
     :ok
@@ -51,7 +51,7 @@ defmodule ReactiveProxy.SystemTest.HTTP1InboundTest do
     TestServer.start(scheme: :http)
 
     # Use the pre-configured system test tenant (127.0.0.3)
-    tenant = IntegrationTestHelper.get_system_test_tenant()
+    tenant = SystemTestHelper.get_system_test_tenant()
 
     %{tenant: tenant}
   end
@@ -66,13 +66,11 @@ defmodule ReactiveProxy.SystemTest.HTTP1InboundTest do
       )
 
       {response, test_id} =
-        IntegrationTestHelper.make_proxy_request(
-          to: TestServer.url("/test")
-        )
+        SystemTestHelper.make_proxy_request(to: TestServer.url("/test"))
 
       assert response.status == 200
 
-      exchange = IntegrationTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange.client_protocol == "HTTP/1.1"
     end
 
@@ -85,7 +83,7 @@ defmodule ReactiveProxy.SystemTest.HTTP1InboundTest do
       )
 
       {response, test_id} =
-        IntegrationTestHelper.make_proxy_request(
+        SystemTestHelper.make_proxy_request(
           to: TestServer.url("/get-test"),
           method: :get
         )
@@ -93,7 +91,7 @@ defmodule ReactiveProxy.SystemTest.HTTP1InboundTest do
       assert response.status == 200
       assert response.body == "GET OK"
 
-      exchange = IntegrationTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange.method == "GET"
     end
 
@@ -109,7 +107,7 @@ defmodule ReactiveProxy.SystemTest.HTTP1InboundTest do
       body = "test body content"
 
       {response, test_id} =
-        IntegrationTestHelper.make_proxy_request(
+        SystemTestHelper.make_proxy_request(
           to: TestServer.url("/post-test"),
           method: :post,
           body: body,
@@ -119,7 +117,7 @@ defmodule ReactiveProxy.SystemTest.HTTP1InboundTest do
       assert response.status == 200
       assert response.body == body
 
-      exchange = IntegrationTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange.method == "POST"
     end
 
@@ -135,7 +133,7 @@ defmodule ReactiveProxy.SystemTest.HTTP1InboundTest do
       body = Jason.encode!(%{key: "value"})
 
       {response, test_id} =
-        IntegrationTestHelper.make_proxy_request(
+        SystemTestHelper.make_proxy_request(
           to: TestServer.url("/put-test"),
           method: :put,
           body: body,
@@ -144,7 +142,7 @@ defmodule ReactiveProxy.SystemTest.HTTP1InboundTest do
 
       assert response.status == 200
 
-      exchange = IntegrationTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange.method == "PUT"
     end
 
@@ -157,14 +155,14 @@ defmodule ReactiveProxy.SystemTest.HTTP1InboundTest do
       )
 
       {response, test_id} =
-        IntegrationTestHelper.make_proxy_request(
+        SystemTestHelper.make_proxy_request(
           to: TestServer.url("/delete-test"),
           method: :delete
         )
 
       assert response.status == 204
 
-      exchange = IntegrationTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange.method == "DELETE"
     end
 
@@ -178,7 +176,7 @@ defmodule ReactiveProxy.SystemTest.HTTP1InboundTest do
       )
 
       {response, test_id} =
-        IntegrationTestHelper.make_proxy_request(
+        SystemTestHelper.make_proxy_request(
           to: TestServer.url("/headers-test"),
           headers: [{"x-custom-header", "test-value"}]
         )
@@ -186,7 +184,7 @@ defmodule ReactiveProxy.SystemTest.HTTP1InboundTest do
       assert response.status == 200
       assert response.body == "test-value"
 
-      exchange = IntegrationTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange != nil
     end
 
@@ -199,15 +197,13 @@ defmodule ReactiveProxy.SystemTest.HTTP1InboundTest do
       )
 
       {response, test_id} =
-        IntegrationTestHelper.make_proxy_request(
-          to: TestServer.url("/query-test?foo=bar&baz=qux")
-        )
+        SystemTestHelper.make_proxy_request(to: TestServer.url("/query-test?foo=bar&baz=qux"))
 
       assert response.status == 200
       assert response.body =~ "foo=bar"
       assert response.body =~ "baz=qux"
 
-      exchange = IntegrationTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange != nil
     end
   end

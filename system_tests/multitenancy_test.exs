@@ -33,20 +33,20 @@ defmodule ReactiveProxy.SystemTest.MultitenancyTest do
   @moduletag :system_test
   @moduletag :requires_loopback_aliases
 
-  alias ReactiveProxy.SystemTest.IntegrationTestHelper
+  alias ReactiveProxy.SystemTest.SystemTestHelper
   alias ReactiveProxy.Proxy.{Authenticator, HttpExchange}
 
   @phoenix_base_url "http://localhost:4000/api"
 
   setup_all do
     # Start the resource tracker (handle already started)
-    case IntegrationTestHelper.ResourceTracker.start_link() do
+    case SystemTestHelper.ResourceTracker.start_link() do
       {:ok, _pid} -> :ok
       {:error, {:already_started, _pid}} -> :ok
     end
 
     # Verify services
-    {proxy_running, phoenix_running} = IntegrationTestHelper.verify_services_running()
+    {proxy_running, phoenix_running} = SystemTestHelper.verify_services_running()
 
     unless proxy_running do
       raise "Proxy server must be running on port 8888 for system tests"
@@ -60,11 +60,11 @@ defmodule ReactiveProxy.SystemTest.MultitenancyTest do
     Authenticator.init_cache()
 
     # Get API key for tenant 1 (used for rule/mock creation)
-    api_key = IntegrationTestHelper.get_system_test_api_key()
+    api_key = SystemTestHelper.get_system_test_api_key()
 
     # Clean up any existing test rules/mocks
-    tenant1 = IntegrationTestHelper.get_system_test_tenant()
-    tenant2 = IntegrationTestHelper.get_system_test_tenant_2()
+    tenant1 = SystemTestHelper.get_system_test_tenant()
+    _tenant2 = SystemTestHelper.get_system_test_tenant_2()
 
     cleanup_test_rules(tenant1.id, api_key)
     cleanup_test_mocks(tenant1.id, api_key)
@@ -81,10 +81,10 @@ defmodule ReactiveProxy.SystemTest.MultitenancyTest do
     {:ok, _pid} = TestServer.start()
 
     # Use both pre-configured system test tenants
-    tenant1 = IntegrationTestHelper.get_system_test_tenant()
-    tenant2 = IntegrationTestHelper.get_system_test_tenant_2()
-    proxy_user1 = IntegrationTestHelper.get_system_test_proxy_user()
-    proxy_user2 = IntegrationTestHelper.get_system_test_proxy_user_2()
+    tenant1 = SystemTestHelper.get_system_test_tenant()
+    tenant2 = SystemTestHelper.get_system_test_tenant_2()
+    proxy_user1 = SystemTestHelper.get_system_test_proxy_user()
+    proxy_user2 = SystemTestHelper.get_system_test_proxy_user_2()
 
     api_key = context[:api_key]
 
@@ -257,17 +257,19 @@ defmodule ReactiveProxy.SystemTest.MultitenancyTest do
     } do
       TestServer.add("/tenant1-request",
         to: fn conn ->
-        Plug.Conn.send_resp(conn, 200, "OK")
-      end)
+          Plug.Conn.send_resp(conn, 200, "OK")
+        end
+      )
 
       TestServer.add("/tenant2-request",
         to: fn conn ->
-        Plug.Conn.send_resp(conn, 200, "OK")
-      end)
+          Plug.Conn.send_resp(conn, 200, "OK")
+        end
+      )
 
       # Make request from tenant 1's IP
       {response1, test_id1} =
-        IntegrationTestHelper.make_proxy_request(
+        SystemTestHelper.make_proxy_request(
           to: TestServer.url("/tenant1-request"),
           from_ip: {127, 0, 0, 3}
         )
@@ -276,7 +278,7 @@ defmodule ReactiveProxy.SystemTest.MultitenancyTest do
 
       # Make request from tenant 2's IP
       {response2, test_id2} =
-        IntegrationTestHelper.make_proxy_request(
+        SystemTestHelper.make_proxy_request(
           to: TestServer.url("/tenant2-request"),
           from_ip: {127, 0, 0, 5}
         )
@@ -284,8 +286,8 @@ defmodule ReactiveProxy.SystemTest.MultitenancyTest do
       assert response2.status == 200
 
       # Wait for exchanges to be recorded
-      exchange1 = IntegrationTestHelper.wait_for_exchange_by_test_id(tenant1.id, test_id1)
-      exchange2 = IntegrationTestHelper.wait_for_exchange_by_test_id(tenant2.id, test_id2)
+      exchange1 = SystemTestHelper.wait_for_exchange_by_test_id(tenant1.id, test_id1)
+      exchange2 = SystemTestHelper.wait_for_exchange_by_test_id(tenant2.id, test_id2)
 
       # Verify exchanges are isolated
       assert exchange1 != nil
@@ -295,7 +297,7 @@ defmodule ReactiveProxy.SystemTest.MultitenancyTest do
       assert exchange1.tenant_id != exchange2.tenant_id
 
       # Verify tenant 1 can't see tenant 2's exchange
-      tenant1_exchanges = IntegrationTestHelper.get_tenant_exchanges(tenant1.id)
+      tenant1_exchanges = SystemTestHelper.get_tenant_exchanges(tenant1.id)
 
       tenant1_test_ids =
         Enum.map(tenant1_exchanges, fn ex ->
@@ -305,7 +307,7 @@ defmodule ReactiveProxy.SystemTest.MultitenancyTest do
       refute test_id2 in tenant1_test_ids
 
       # Verify tenant 2 can't see tenant 1's exchange
-      tenant2_exchanges = IntegrationTestHelper.get_tenant_exchanges(tenant2.id)
+      tenant2_exchanges = SystemTestHelper.get_tenant_exchanges(tenant2.id)
 
       tenant2_test_ids =
         Enum.map(tenant2_exchanges, fn ex ->
@@ -323,27 +325,29 @@ defmodule ReactiveProxy.SystemTest.MultitenancyTest do
     } do
       # Add route twice for two requests
       for _ <- 1..2 do
-        TestServer.add("/test", to: fn conn ->
-          Plug.Conn.send_resp(conn, 200, "OK")
-        end)
+        TestServer.add("/test",
+          to: fn conn ->
+            Plug.Conn.send_resp(conn, 200, "OK")
+          end
+        )
       end
 
       # Request from tenant 1
       {_, test_id1} =
-        IntegrationTestHelper.make_proxy_request(
+        SystemTestHelper.make_proxy_request(
           to: TestServer.url("/test"),
           from_ip: {127, 0, 0, 3}
         )
 
       # Request from tenant 2
       {_, test_id2} =
-        IntegrationTestHelper.make_proxy_request(
+        SystemTestHelper.make_proxy_request(
           to: TestServer.url("/test"),
           from_ip: {127, 0, 0, 5}
         )
 
-      exchange1 = IntegrationTestHelper.wait_for_exchange_by_test_id(tenant1.id, test_id1)
-      exchange2 = IntegrationTestHelper.wait_for_exchange_by_test_id(tenant2.id, test_id2)
+      exchange1 = SystemTestHelper.wait_for_exchange_by_test_id(tenant1.id, test_id1)
+      exchange2 = SystemTestHelper.wait_for_exchange_by_test_id(tenant2.id, test_id2)
 
       # Verify proxy users are correct
       assert exchange1.proxy_user_id == proxy_user1.id
@@ -356,7 +360,7 @@ defmodule ReactiveProxy.SystemTest.MultitenancyTest do
   describe "Routing rules isolation" do
     test "routing rules only apply to their tenant", %{
       tenant1: tenant1,
-      tenant2: tenant2,
+      tenant2: _tenant2,
       api_key: api_key
     } do
       # Create a rule that only applies to tenant 1
@@ -379,18 +383,23 @@ defmodule ReactiveProxy.SystemTest.MultitenancyTest do
 
       # Add route twice for two requests
       for _ <- 1..2 do
-        TestServer.add("/test", to: fn conn ->
-          tenant1_header = Plug.Conn.get_req_header(conn, "x-tenant1-rule")
+        TestServer.add("/test",
+          to: fn conn ->
+            tenant1_header = Plug.Conn.get_req_header(conn, "x-tenant1-rule")
 
-          conn
-          |> Plug.Conn.put_resp_content_type("application/json")
-          |> Plug.Conn.send_resp(200, Jason.encode!(%{"rule_applied" => List.first(tenant1_header)}))
-        end)
+            conn
+            |> Plug.Conn.put_resp_content_type("application/json")
+            |> Plug.Conn.send_resp(
+              200,
+              Jason.encode!(%{"rule_applied" => List.first(tenant1_header)})
+            )
+          end
+        )
       end
 
       # Request from tenant 1 - rule should apply
       {response1, _} =
-        IntegrationTestHelper.make_proxy_request(
+        SystemTestHelper.make_proxy_request(
           to: TestServer.url("/test"),
           from_ip: {127, 0, 0, 3}
         )
@@ -400,7 +409,7 @@ defmodule ReactiveProxy.SystemTest.MultitenancyTest do
 
       # Request from tenant 2 - rule should NOT apply
       {response2, _} =
-        IntegrationTestHelper.make_proxy_request(
+        SystemTestHelper.make_proxy_request(
           to: TestServer.url("/test"),
           from_ip: {127, 0, 0, 5}
         )
@@ -416,7 +425,7 @@ defmodule ReactiveProxy.SystemTest.MultitenancyTest do
   describe "Mock/test isolation" do
     test "mocks only apply to their tenant", %{
       tenant1: tenant1,
-      tenant2: tenant2,
+      tenant2: _tenant2,
       api_key: api_key
     } do
       # Create a mock that only applies to tenant 1
@@ -439,13 +448,15 @@ defmodule ReactiveProxy.SystemTest.MultitenancyTest do
       wait_for_propagation()
 
       # Add route once - mock intercepts tenant1's request, only tenant2 hits TestServer
-      TestServer.add("/mock-test", to: fn conn ->
-        Plug.Conn.send_resp(conn, 200, "Real server response")
-      end)
+      TestServer.add("/mock-test",
+        to: fn conn ->
+          Plug.Conn.send_resp(conn, 200, "Real server response")
+        end
+      )
 
       # Request from tenant 1 to a mocked path - should get mocked response
       {response1, _} =
-        IntegrationTestHelper.make_proxy_request(
+        SystemTestHelper.make_proxy_request(
           to: TestServer.url("/mock-test"),
           from_ip: {127, 0, 0, 3}
         )
@@ -456,7 +467,7 @@ defmodule ReactiveProxy.SystemTest.MultitenancyTest do
 
       # Request from tenant 2 to the same path - should get real response
       {response2, _} =
-        IntegrationTestHelper.make_proxy_request(
+        SystemTestHelper.make_proxy_request(
           to: TestServer.url("/mock-test"),
           from_ip: {127, 0, 0, 5}
         )
@@ -477,10 +488,12 @@ defmodule ReactiveProxy.SystemTest.MultitenancyTest do
     } do
       # Add route 10 times for 10 concurrent requests (5 from each tenant)
       for _ <- 1..10 do
-        TestServer.add("/concurrent", to: fn conn ->
-          Process.sleep(5)
-          Plug.Conn.send_resp(conn, 200, "OK")
-        end)
+        TestServer.add("/concurrent",
+          to: fn conn ->
+            Process.sleep(5)
+            Plug.Conn.send_resp(conn, 200, "OK")
+          end
+        )
       end
 
       # Capture URL before spawning tasks (TestServer instance is process-local)
@@ -492,7 +505,7 @@ defmodule ReactiveProxy.SystemTest.MultitenancyTest do
           [
             Task.async(fn ->
               {response, test_id} =
-                IntegrationTestHelper.make_proxy_request(
+                SystemTestHelper.make_proxy_request(
                   to: test_url,
                   from_ip: {127, 0, 0, 3}
                 )
@@ -501,7 +514,7 @@ defmodule ReactiveProxy.SystemTest.MultitenancyTest do
             end),
             Task.async(fn ->
               {response, test_id} =
-                IntegrationTestHelper.make_proxy_request(
+                SystemTestHelper.make_proxy_request(
                   to: test_url,
                   from_ip: {127, 0, 0, 5}
                 )
@@ -527,13 +540,13 @@ defmodule ReactiveProxy.SystemTest.MultitenancyTest do
       tenant2_results = Enum.filter(results, fn {t, _, _} -> t == :tenant2 end)
 
       for {:tenant1, _, test_id} <- tenant1_results do
-        exchange = IntegrationTestHelper.wait_for_exchange_by_test_id(tenant1.id, test_id)
+        exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant1.id, test_id)
         assert exchange != nil
         assert exchange.tenant_id == tenant1.id
       end
 
       for {:tenant2, _, test_id} <- tenant2_results do
-        exchange = IntegrationTestHelper.wait_for_exchange_by_test_id(tenant2.id, test_id)
+        exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant2.id, test_id)
         assert exchange != nil
         assert exchange.tenant_id == tenant2.id
       end
@@ -547,14 +560,14 @@ defmodule ReactiveProxy.SystemTest.MultitenancyTest do
     } do
       # Enable redaction for tenant 1 only
       {:ok, _} =
-        IntegrationTestHelper.update_tenant_redaction_settings(tenant1, %{
+        SystemTestHelper.update_tenant_redaction_settings(tenant1, %{
           redaction_enabled: true,
           redact_headers: ["x-secret-header"]
         })
 
       # Ensure tenant 2 has redaction disabled
       {:ok, _} =
-        IntegrationTestHelper.update_tenant_redaction_settings(tenant2, %{
+        SystemTestHelper.update_tenant_redaction_settings(tenant2, %{
           redaction_enabled: false,
           redact_headers: []
         })
@@ -563,14 +576,16 @@ defmodule ReactiveProxy.SystemTest.MultitenancyTest do
 
       # Add route twice for two requests
       for _ <- 1..2 do
-        TestServer.add("/test", to: fn conn ->
-          Plug.Conn.send_resp(conn, 200, "OK")
-        end)
+        TestServer.add("/test",
+          to: fn conn ->
+            Plug.Conn.send_resp(conn, 200, "OK")
+          end
+        )
       end
 
       # Request from tenant 1 with secret header - should be redacted
       {_, test_id1} =
-        IntegrationTestHelper.make_proxy_request(
+        SystemTestHelper.make_proxy_request(
           to: TestServer.url("/test"),
           from_ip: {127, 0, 0, 3},
           headers: [{"X-Secret-Header", "secret-value-1"}]
@@ -578,14 +593,14 @@ defmodule ReactiveProxy.SystemTest.MultitenancyTest do
 
       # Request from tenant 2 with same header - should NOT be redacted
       {_, test_id2} =
-        IntegrationTestHelper.make_proxy_request(
+        SystemTestHelper.make_proxy_request(
           to: TestServer.url("/test"),
           from_ip: {127, 0, 0, 5},
           headers: [{"X-Secret-Header", "secret-value-2"}]
         )
 
-      exchange1 = IntegrationTestHelper.wait_for_exchange_by_test_id(tenant1.id, test_id1)
-      exchange2 = IntegrationTestHelper.wait_for_exchange_by_test_id(tenant2.id, test_id2)
+      exchange1 = SystemTestHelper.wait_for_exchange_by_test_id(tenant1.id, test_id1)
+      exchange2 = SystemTestHelper.wait_for_exchange_by_test_id(tenant2.id, test_id2)
 
       # Tenant 1's header should be redacted
       assert exchange1.request_headers["x-secret-header"] == "[REDACTED]"
@@ -595,7 +610,7 @@ defmodule ReactiveProxy.SystemTest.MultitenancyTest do
 
       # Cleanup - restore default settings
       {:ok, _} =
-        IntegrationTestHelper.update_tenant_redaction_settings(tenant1, %{
+        SystemTestHelper.update_tenant_redaction_settings(tenant1, %{
           redaction_enabled: false,
           redact_headers: []
         })
@@ -609,21 +624,27 @@ defmodule ReactiveProxy.SystemTest.MultitenancyTest do
     } do
       # Add each route twice (once per tenant)
       for _ <- 1..2 do
-        TestServer.add("/tenant-id-test-1", to: fn conn ->
-          Plug.Conn.send_resp(conn, 200, "OK")
-        end)
+        TestServer.add("/tenant-id-test-1",
+          to: fn conn ->
+            Plug.Conn.send_resp(conn, 200, "OK")
+          end
+        )
       end
 
       for _ <- 1..2 do
-        TestServer.add("/tenant-id-test-2", to: fn conn ->
-          Plug.Conn.send_resp(conn, 200, "OK")
-        end)
+        TestServer.add("/tenant-id-test-2",
+          to: fn conn ->
+            Plug.Conn.send_resp(conn, 200, "OK")
+          end
+        )
       end
 
       for _ <- 1..2 do
-        TestServer.add("/tenant-id-test-3", to: fn conn ->
-          Plug.Conn.send_resp(conn, 200, "OK")
-        end)
+        TestServer.add("/tenant-id-test-3",
+          to: fn conn ->
+            Plug.Conn.send_resp(conn, 200, "OK")
+          end
+        )
       end
 
       # Multiple requests from different tenants
@@ -631,7 +652,7 @@ defmodule ReactiveProxy.SystemTest.MultitenancyTest do
         for {ip, tenant} <- [{{127, 0, 0, 3}, tenant1}, {{127, 0, 0, 5}, tenant2}],
             i <- 1..3 do
           {response, test_id} =
-            IntegrationTestHelper.make_proxy_request(
+            SystemTestHelper.make_proxy_request(
               to: TestServer.url("/tenant-id-test-#{i}"),
               from_ip: ip
             )
@@ -647,7 +668,7 @@ defmodule ReactiveProxy.SystemTest.MultitenancyTest do
         assert status == 200
 
         exchange =
-          IntegrationTestHelper.wait_for_exchange_by_test_id(expected_tenant.id, test_id)
+          SystemTestHelper.wait_for_exchange_by_test_id(expected_tenant.id, test_id)
 
         assert exchange != nil
         assert exchange.tenant_id == expected_tenant.id

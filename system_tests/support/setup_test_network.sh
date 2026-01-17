@@ -161,7 +161,7 @@ main() {
     echo "  • 127.0.0.99 - Unauthorized IP (auth rejection tests)"
     echo ""
     echo "You can now run system tests with:"
-    echo "  ./scripts/run_system_tests.sh"
+    echo "  ./system_tests/run_system_tests.sh"
     echo ""
     echo "To remove all aliases later, run:"
     echo "  $0 remove"

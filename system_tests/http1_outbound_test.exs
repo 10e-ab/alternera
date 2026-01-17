@@ -23,18 +23,18 @@ defmodule ReactiveProxy.SystemTest.HTTP1OutboundTest do
 
   @moduletag :system_test
 
-  alias ReactiveProxy.SystemTest.IntegrationTestHelper
+  alias ReactiveProxy.SystemTest.SystemTestHelper
   alias ReactiveProxy.Proxy.Authenticator
 
   setup_all do
     # Start the resource tracker
-    case IntegrationTestHelper.ResourceTracker.start_link() do
+    case SystemTestHelper.ResourceTracker.start_link() do
       {:ok, _pid} -> :ok
       {:error, {:already_started, _pid}} -> :ok
     end
 
     # Verify services
-    {proxy_running, _phoenix_running} = IntegrationTestHelper.verify_services_running()
+    {proxy_running, _phoenix_running} = SystemTestHelper.verify_services_running()
 
     unless proxy_running do
       raise "Proxy server must be running on port 8888 for system tests"
@@ -43,18 +43,18 @@ defmodule ReactiveProxy.SystemTest.HTTP1OutboundTest do
     Authenticator.init_cache()
 
     # Ensure HTTP/1.1 only mode for outbound
-    tenant = IntegrationTestHelper.get_system_test_tenant()
-    {:ok, _updated} = IntegrationTestHelper.update_tenant_outbound_protocol(tenant, :http1)
+    tenant = SystemTestHelper.get_system_test_tenant()
+    {:ok, _updated} = SystemTestHelper.update_tenant_outbound_protocol(tenant, :http1)
     Logger.info("Set outbound HTTP/1.1 only mode for tenant #{tenant.id}")
 
     # Add localhost to SSL skip verification list for TestServer HTTPS tests
-    {:ok, _updated} = IntegrationTestHelper.update_tenant_ssl_skip_hosts(tenant, ["localhost"])
+    {:ok, _updated} = SystemTestHelper.update_tenant_ssl_skip_hosts(tenant, ["localhost"])
     Logger.info("Added localhost to SSL skip verification hosts for tenant #{tenant.id}")
 
     on_exit(fn ->
       # Clean up: restore empty skip hosts list
-      tenant = IntegrationTestHelper.get_system_test_tenant()
-      IntegrationTestHelper.update_tenant_ssl_skip_hosts(tenant, [])
+      tenant = SystemTestHelper.get_system_test_tenant()
+      SystemTestHelper.update_tenant_ssl_skip_hosts(tenant, [])
       Logger.info("Restored empty SSL skip verification hosts for tenant #{tenant.id}")
     end)
 
@@ -65,7 +65,7 @@ defmodule ReactiveProxy.SystemTest.HTTP1OutboundTest do
     setup do
       # Start TestServer for HTTP upstream
       TestServer.start(scheme: :http)
-      tenant = IntegrationTestHelper.get_system_test_tenant()
+      tenant = SystemTestHelper.get_system_test_tenant()
       %{tenant: tenant}
     end
 
@@ -78,13 +78,11 @@ defmodule ReactiveProxy.SystemTest.HTTP1OutboundTest do
       )
 
       {response, test_id} =
-        IntegrationTestHelper.make_proxy_request(
-          to: TestServer.url("/test")
-        )
+        SystemTestHelper.make_proxy_request(to: TestServer.url("/test"))
 
       assert response.status == 200
 
-      exchange = IntegrationTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange != nil
       # Verify outbound protocol is HTTP/1.1
       assert exchange.protocol_version == "HTTP/1.1"
@@ -103,7 +101,7 @@ defmodule ReactiveProxy.SystemTest.HTTP1OutboundTest do
       )
 
       {response, test_id} =
-        IntegrationTestHelper.make_proxy_request(
+        SystemTestHelper.make_proxy_request(
           to: TestServer.url("/echo"),
           method: :post,
           body: test_body,
@@ -113,7 +111,7 @@ defmodule ReactiveProxy.SystemTest.HTTP1OutboundTest do
       assert response.status == 200
       assert response.body == test_body
 
-      exchange = IntegrationTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange.method == "POST"
       assert exchange.protocol_version == "HTTP/1.1"
     end
@@ -125,17 +123,18 @@ defmodule ReactiveProxy.SystemTest.HTTP1OutboundTest do
           auth = Plug.Conn.get_req_header(conn, "authorization")
           custom = Plug.Conn.get_req_header(conn, "x-custom")
 
-          response = Jason.encode!(%{
-            authorization: List.first(auth),
-            custom: List.first(custom)
-          })
+          response =
+            Jason.encode!(%{
+              authorization: List.first(auth),
+              custom: List.first(custom)
+            })
 
           Plug.Conn.send_resp(conn, 200, response)
         end
       )
 
       {response, test_id} =
-        IntegrationTestHelper.make_proxy_request(
+        SystemTestHelper.make_proxy_request(
           to: TestServer.url("/headers"),
           headers: [
             {"authorization", "Bearer test-token"},
@@ -149,7 +148,7 @@ defmodule ReactiveProxy.SystemTest.HTTP1OutboundTest do
       assert body["authorization"] == "Bearer test-token"
       assert body["custom"] == "custom-value"
 
-      exchange = IntegrationTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange != nil
       assert exchange.protocol_version == "HTTP/1.1"
     end
@@ -163,13 +162,11 @@ defmodule ReactiveProxy.SystemTest.HTTP1OutboundTest do
       )
 
       {response, test_id} =
-        IntegrationTestHelper.make_proxy_request(
-          to: TestServer.url("/error")
-        )
+        SystemTestHelper.make_proxy_request(to: TestServer.url("/error"))
 
       assert response.status == 500
 
-      exchange = IntegrationTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange.status_code == 500
       assert exchange.protocol_version == "HTTP/1.1"
     end
@@ -183,13 +180,11 @@ defmodule ReactiveProxy.SystemTest.HTTP1OutboundTest do
       )
 
       {response, test_id} =
-        IntegrationTestHelper.make_proxy_request(
-          to: TestServer.url("/not-found")
-        )
+        SystemTestHelper.make_proxy_request(to: TestServer.url("/not-found"))
 
       assert response.status == 404
 
-      exchange = IntegrationTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange.status_code == 404
       assert exchange.protocol_version == "HTTP/1.1"
     end
@@ -206,14 +201,12 @@ defmodule ReactiveProxy.SystemTest.HTTP1OutboundTest do
       )
 
       {response, test_id} =
-        IntegrationTestHelper.make_proxy_request(
-          to: TestServer.url("/large")
-        )
+        SystemTestHelper.make_proxy_request(to: TestServer.url("/large"))
 
       assert response.status == 200
       assert byte_size(response.body) == 100_000
 
-      exchange = IntegrationTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange != nil
       assert exchange.protocol_version == "HTTP/1.1"
     end
@@ -231,14 +224,12 @@ defmodule ReactiveProxy.SystemTest.HTTP1OutboundTest do
       )
 
       {response, test_id} =
-        IntegrationTestHelper.make_proxy_request(
-          to: TestServer.url("/chunked")
-        )
+        SystemTestHelper.make_proxy_request(to: TestServer.url("/chunked"))
 
       assert response.status == 200
       assert response.body == "chunk1chunk2chunk3"
 
-      exchange = IntegrationTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange != nil
       assert exchange.protocol_version == "HTTP/1.1"
     end
@@ -249,7 +240,7 @@ defmodule ReactiveProxy.SystemTest.HTTP1OutboundTest do
       # Start TestServer for HTTPS upstream (uses self-signed certs)
       # Using Cowboy for HTTP/1.1 only (no ALPN/HTTP2)
       TestServer.start(scheme: :https)
-      tenant = IntegrationTestHelper.get_system_test_tenant()
+      tenant = SystemTestHelper.get_system_test_tenant()
       %{tenant: tenant}
     end
 
@@ -263,16 +254,14 @@ defmodule ReactiveProxy.SystemTest.HTTP1OutboundTest do
       )
 
       {response, test_id} =
-        IntegrationTestHelper.make_proxy_request(
-          to: TestServer.url("/secure-test")
-        )
+        SystemTestHelper.make_proxy_request(to: TestServer.url("/secure-test"))
 
       assert response.status == 200
       assert response.body =~ "Secure OK"
       # TestServer with Cowboy uses HTTP/1.1
       assert response.body =~ "HTTP/1.1"
 
-      exchange = IntegrationTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange != nil
       # HTTPS CONNECT tunnel records the protocol of the tunneled request
       assert exchange.protocol_version == "HTTP/1.1"
@@ -290,7 +279,7 @@ defmodule ReactiveProxy.SystemTest.HTTP1OutboundTest do
       )
 
       {response, test_id} =
-        IntegrationTestHelper.make_proxy_request(
+        SystemTestHelper.make_proxy_request(
           to: TestServer.url("/secure-echo"),
           method: :post,
           body: test_body,
@@ -300,7 +289,7 @@ defmodule ReactiveProxy.SystemTest.HTTP1OutboundTest do
       assert response.status == 200
       assert response.body == test_body
 
-      exchange = IntegrationTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange.method == "POST"
     end
 
@@ -311,17 +300,18 @@ defmodule ReactiveProxy.SystemTest.HTTP1OutboundTest do
           auth = Plug.Conn.get_req_header(conn, "authorization")
           custom = Plug.Conn.get_req_header(conn, "x-secure-header")
 
-          response = Jason.encode!(%{
-            authorization: List.first(auth),
-            secure_header: List.first(custom)
-          })
+          response =
+            Jason.encode!(%{
+              authorization: List.first(auth),
+              secure_header: List.first(custom)
+            })
 
           Plug.Conn.send_resp(conn, 200, response)
         end
       )
 
       {response, test_id} =
-        IntegrationTestHelper.make_proxy_request(
+        SystemTestHelper.make_proxy_request(
           to: TestServer.url("/secure-headers"),
           headers: [
             {"authorization", "Bearer secure-token"},
@@ -335,7 +325,7 @@ defmodule ReactiveProxy.SystemTest.HTTP1OutboundTest do
       assert body["authorization"] == "Bearer secure-token"
       assert body["secure_header"] == "secure-value"
 
-      exchange = IntegrationTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange != nil
     end
 
@@ -348,13 +338,11 @@ defmodule ReactiveProxy.SystemTest.HTTP1OutboundTest do
       )
 
       {response, test_id} =
-        IntegrationTestHelper.make_proxy_request(
-          to: TestServer.url("/secure-error")
-        )
+        SystemTestHelper.make_proxy_request(to: TestServer.url("/secure-error"))
 
       assert response.status == 503
 
-      exchange = IntegrationTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange.status_code == 503
     end
 
@@ -370,14 +358,12 @@ defmodule ReactiveProxy.SystemTest.HTTP1OutboundTest do
       )
 
       {response, test_id} =
-        IntegrationTestHelper.make_proxy_request(
-          to: TestServer.url("/secure-large")
-        )
+        SystemTestHelper.make_proxy_request(to: TestServer.url("/secure-large"))
 
       assert response.status == 200
       assert byte_size(response.body) == 50_000
 
-      exchange = IntegrationTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange != nil
     end
 
@@ -390,13 +376,11 @@ defmodule ReactiveProxy.SystemTest.HTTP1OutboundTest do
       )
 
       {response, test_id} =
-        IntegrationTestHelper.make_proxy_request(
-          to: TestServer.url("/secure-record")
-        )
+        SystemTestHelper.make_proxy_request(to: TestServer.url("/secure-record"))
 
       assert response.status == 200
 
-      exchange = IntegrationTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange != nil
       assert exchange.method == "GET"
       assert exchange.status_code == 200

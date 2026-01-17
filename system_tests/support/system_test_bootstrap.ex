@@ -37,10 +37,6 @@ defmodule ReactiveProxy.SystemTest.Bootstrap do
       :req,
       :plug,
       :plug_crypto,
-      :ranch,
-      :cowlib,
-      :cowboy,
-      :plug_cowboy,
       :x509,
       :test_server,
       :ecto,
@@ -63,10 +59,18 @@ defmodule ReactiveProxy.SystemTest.Bootstrap do
     end
 
     # Load test support files
-    Code.require_file("system_tests/support/integration_test_helper.ex")
+    Code.require_file("system_tests/support/system_test_helper.ex")
 
     Logger.info("[SystemTest] Bootstrap complete - connected to database")
     :ok
+  end
+
+  @doc """
+  Start distributed mode for RPC calls to the running proxy.
+  Call this before tests that need to use RPC.
+  """
+  def start_distributed do
+    start_distributed_node()
   end
 
   defp start_applications(apps) do
@@ -76,6 +80,48 @@ defmodule ReactiveProxy.SystemTest.Bootstrap do
         {:error, {:already_started, ^app}} -> :ok
         {:error, reason} -> Logger.warning("Could not start #{app}: #{inspect(reason)}")
       end
+    end
+  end
+
+  defp start_distributed_node do
+    case Node.alive?() do
+      true ->
+        Logger.info("[SystemTest] Node already running as #{Node.self()}")
+        :ok
+
+      false ->
+        # Generate a unique node name for this test run
+        node_name = :"system_test_#{:rand.uniform(100_000)}@127.0.0.1"
+        cookie = :reactive_proxy_secret
+
+        case Node.start(node_name, :longnames) do
+          {:ok, _pid} ->
+            Node.set_cookie(cookie)
+            Logger.info("[SystemTest] Started distributed node as #{Node.self()}")
+
+            # Connect to the proxy node
+            proxy_node = :"reactive_proxy@127.0.0.1"
+
+            case Node.connect(proxy_node) do
+              true ->
+                Logger.info("[SystemTest] Connected to proxy node #{proxy_node}")
+                :ok
+
+              false ->
+                Logger.warning(
+                  "[SystemTest] Could not connect to proxy node #{proxy_node} - RPC calls may fail"
+                )
+
+                :ok
+            end
+
+          {:error, reason} ->
+            Logger.warning(
+              "[SystemTest] Could not start distributed node: #{inspect(reason)} - RPC calls may fail"
+            )
+
+            :ok
+        end
     end
   end
 end

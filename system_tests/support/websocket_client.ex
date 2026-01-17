@@ -71,12 +71,41 @@ defmodule ReactiveProxy.SystemTest.WebSocketClient do
   @doc """
   Receive a message from the WebSocket connection.
   Returns {:ok, frames, conn} where frames is a list of {type, data} tuples.
+
+  This function handles WebSocket fragmentation by accumulating fragments
+  until a complete message is received (FIN=1).
   """
   def receive_message(conn, timeout \\ 5000) do
+    # Get any existing fragment buffer from the connection
+    fragment = Map.get(conn, :fragment, nil)
+    buffer = Map.get(conn, :buffer, <<>>)
+
+    receive_message_loop(conn, fragment, buffer, [], timeout)
+  end
+
+  # Loop to receive and accumulate fragments until we have complete messages
+  defp receive_message_loop(conn, fragment, buffer, complete_frames, timeout) do
     case :gen_tcp.recv(conn.socket, 0, timeout) do
       {:ok, data} ->
-        frames = decode_frames(data)
-        {:ok, frames, conn}
+        combined = buffer <> data
+        {frames, fragment, remaining} = decode_frames_with_fragmentation(combined, fragment, [])
+
+        # Add any complete frames to our accumulator
+        new_complete = complete_frames ++ frames
+
+        # If we have complete frames, return them
+        if new_complete != [] do
+          # Update connection with fragment state for next call
+          updated_conn =
+            conn
+            |> Map.put(:fragment, fragment)
+            |> Map.put(:buffer, remaining)
+
+          {:ok, new_complete, updated_conn}
+        else
+          # No complete frames yet, keep receiving
+          receive_message_loop(conn, fragment, remaining, [], timeout)
+        end
 
       {:error, reason} ->
         {:error, reason}
@@ -84,11 +113,35 @@ defmodule ReactiveProxy.SystemTest.WebSocketClient do
   end
 
   @doc """
-  Close the WebSocket connection.
+  Send a ping frame over the WebSocket connection.
   """
-  def close(conn) do
+  def send_ping(conn, data \\ <<>>) do
+    frame = encode_ping_frame(data)
+
+    case :gen_tcp.send(conn.socket, frame) do
+      :ok -> {:ok, conn}
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  @doc """
+  Send a pong frame over the WebSocket connection.
+  """
+  def send_pong(conn, data \\ <<>>) do
+    frame = encode_pong_frame(data)
+
+    case :gen_tcp.send(conn.socket, frame) do
+      :ok -> {:ok, conn}
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  @doc """
+  Close the WebSocket connection with optional close code and reason.
+  """
+  def close(conn, code \\ nil, reason \\ nil) do
     # Send close frame
-    close_frame = encode_close_frame()
+    close_frame = encode_close_frame(code, reason)
     :gen_tcp.send(conn.socket, close_frame)
     :gen_tcp.close(conn.socket)
     :ok
@@ -182,7 +235,27 @@ defmodule ReactiveProxy.SystemTest.WebSocketClient do
     encode_frame(0x82, data)
   end
 
-  defp encode_close_frame do
+  defp encode_ping_frame(data) do
+    encode_frame(0x89, data)
+  end
+
+  defp encode_pong_frame(data) do
+    encode_frame(0x8A, data)
+  end
+
+  defp encode_close_frame(nil, nil) do
+    encode_frame(0x88, <<>>)
+  end
+
+  defp encode_close_frame(code, nil) when is_integer(code) do
+    encode_frame(0x88, <<code::16>>)
+  end
+
+  defp encode_close_frame(code, reason) when is_integer(code) and is_binary(reason) do
+    encode_frame(0x88, <<code::16, reason::binary>>)
+  end
+
+  defp encode_close_frame(_, _) do
     encode_frame(0x88, <<>>)
   end
 
@@ -220,35 +293,101 @@ defmodule ReactiveProxy.SystemTest.WebSocketClient do
     mask_data(rest, mask, i + 1, [masked | acc])
   end
 
-  # WebSocket frame decoding (server frames are not masked)
-  defp decode_frames(data) do
-    decode_frames(data, [])
+  # WebSocket frame decoding with fragmentation support
+  # Returns {complete_frames, fragment_state, remaining_data}
+  # - complete_frames: List of complete {type, data} tuples
+  # - fragment_state: Current fragment being assembled, or nil
+  # - remaining_data: Incomplete frame data to buffer for next recv
+
+  defp decode_frames_with_fragmentation(<<>>, fragment, acc) do
+    {Enum.reverse(acc), fragment, <<>>}
   end
 
-  defp decode_frames(<<>>, acc), do: Enum.reverse(acc)
-
-  defp decode_frames(<<_fin::1, _rsv::3, opcode::4, 0::1, len::7, rest::binary>>, acc)
-       when len < 126 do
+  # Small payload (< 126 bytes)
+  defp decode_frames_with_fragmentation(
+         <<fin::1, _rsv::3, opcode::4, 0::1, len::7, rest::binary>>,
+         fragment,
+         acc
+       )
+       when len < 126 and byte_size(rest) >= len do
     <<payload::binary-size(len), remaining::binary>> = rest
-    frame = decode_opcode(opcode, payload)
-    decode_frames(remaining, [frame | acc])
+    {new_acc, new_fragment} = process_frame(fin, opcode, payload, fragment, acc)
+    decode_frames_with_fragmentation(remaining, new_fragment, new_acc)
   end
 
-  defp decode_frames(<<_fin::1, _rsv::3, opcode::4, 0::1, 126::7, len::16, rest::binary>>, acc) do
+  # Medium payload (126-65535 bytes)
+  defp decode_frames_with_fragmentation(
+         <<fin::1, _rsv::3, opcode::4, 0::1, 126::7, len::16, rest::binary>>,
+         fragment,
+         acc
+       )
+       when byte_size(rest) >= len do
     <<payload::binary-size(len), remaining::binary>> = rest
-    frame = decode_opcode(opcode, payload)
-    decode_frames(remaining, [frame | acc])
+    {new_acc, new_fragment} = process_frame(fin, opcode, payload, fragment, acc)
+    decode_frames_with_fragmentation(remaining, new_fragment, new_acc)
   end
 
-  defp decode_frames(<<_fin::1, _rsv::3, opcode::4, 0::1, 127::7, len::64, rest::binary>>, acc) do
+  # Large payload (> 65535 bytes)
+  defp decode_frames_with_fragmentation(
+         <<fin::1, _rsv::3, opcode::4, 0::1, 127::7, len::64, rest::binary>>,
+         fragment,
+         acc
+       )
+       when byte_size(rest) >= len do
     <<payload::binary-size(len), remaining::binary>> = rest
-    frame = decode_opcode(opcode, payload)
-    decode_frames(remaining, [frame | acc])
+    {new_acc, new_fragment} = process_frame(fin, opcode, payload, fragment, acc)
+    decode_frames_with_fragmentation(remaining, new_fragment, new_acc)
   end
 
-  defp decode_frames(_data, acc) do
-    # Incomplete frame or parse error, return what we have
-    Enum.reverse(acc)
+  # Incomplete frame - not enough data yet, return remaining for buffering
+  defp decode_frames_with_fragmentation(data, fragment, acc) do
+    {Enum.reverse(acc), fragment, data}
+  end
+
+  # Process a decoded frame, handling fragmentation
+  # fin=1 means this is the final frame of a message
+  # opcode=0 means this is a continuation frame
+
+  # Final frame, no ongoing fragment - complete message
+  defp process_frame(1, opcode, payload, nil, acc) when opcode != 0 do
+    frame = decode_opcode(opcode, payload)
+    {[frame | acc], nil}
+  end
+
+  # Final frame, has ongoing fragment - complete the fragmented message
+  defp process_frame(1, 0, payload, {type, data}, acc) do
+    complete_payload = data <> payload
+    frame = {type, complete_payload}
+    {[frame | acc], nil}
+  end
+
+  # Non-final frame, no ongoing fragment - start new fragment
+  defp process_frame(0, opcode, payload, nil, acc) when opcode != 0 do
+    type =
+      case opcode do
+        0x1 -> :text
+        0x2 -> :binary
+        _ -> :unknown
+      end
+
+    {acc, {type, payload}}
+  end
+
+  # Non-final frame, has ongoing fragment - append to fragment (continuation)
+  defp process_frame(0, 0, payload, {type, data}, acc) do
+    {acc, {type, data <> payload}}
+  end
+
+  # Control frames (ping, pong, close) are never fragmented
+  # They can appear between data frame fragments
+  defp process_frame(1, opcode, payload, fragment, acc) when opcode >= 8 do
+    frame = decode_opcode(opcode, payload)
+    {[frame | acc], fragment}
+  end
+
+  # Fallback - unexpected state
+  defp process_frame(_fin, _opcode, _payload, fragment, acc) do
+    {acc, fragment}
   end
 
   defp decode_opcode(0x1, data), do: {:text, data}

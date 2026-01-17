@@ -24,19 +24,19 @@ defmodule ReactiveProxy.SystemTest.HTTP2OutboundTest do
 
   @moduletag :system_test
 
-  alias ReactiveProxy.SystemTest.IntegrationTestHelper
+  alias ReactiveProxy.SystemTest.SystemTestHelper
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.SystemTest.Http2Client
 
   setup_all do
     # Start the resource tracker
-    case IntegrationTestHelper.ResourceTracker.start_link() do
+    case SystemTestHelper.ResourceTracker.start_link() do
       {:ok, _pid} -> :ok
       {:error, {:already_started, _pid}} -> :ok
     end
 
     # Verify services
-    {proxy_running, _phoenix_running} = IntegrationTestHelper.verify_services_running()
+    {proxy_running, _phoenix_running} = SystemTestHelper.verify_services_running()
 
     unless proxy_running do
       raise "Proxy server must be running on port 8888 for system tests"
@@ -47,21 +47,21 @@ defmodule ReactiveProxy.SystemTest.HTTP2OutboundTest do
     # Enable both inbound and outbound HTTP/2 for the system test tenant
     # - Inbound HTTP/2 allows client to negotiate HTTP/2 with proxy via ALPN
     # - Outbound HTTP/2 allows proxy to use HTTP/2 when connecting to upstream servers
-    tenant = IntegrationTestHelper.get_system_test_tenant()
-    {:ok, _updated} = IntegrationTestHelper.update_tenant_inbound_protocol(tenant, :auto)
-    {:ok, _updated} = IntegrationTestHelper.update_tenant_outbound_protocol(tenant, :auto)
+    tenant = SystemTestHelper.get_system_test_tenant()
+    {:ok, _updated} = SystemTestHelper.update_tenant_inbound_protocol(tenant, :auto)
+    {:ok, _updated} = SystemTestHelper.update_tenant_outbound_protocol(tenant, :auto)
     Logger.info("Enabled HTTP/2 (inbound: auto, outbound: auto) for tenant #{tenant.id}")
 
     # Add localhost to SSL skip verification list for TestServer HTTPS tests
-    {:ok, _updated} = IntegrationTestHelper.update_tenant_ssl_skip_hosts(tenant, ["localhost"])
+    {:ok, _updated} = SystemTestHelper.update_tenant_ssl_skip_hosts(tenant, ["localhost"])
     Logger.info("Added localhost to SSL skip verification hosts for tenant #{tenant.id}")
 
     on_exit(fn ->
       # Restore HTTP/1.1 only mode and clear SSL skip hosts
-      tenant = IntegrationTestHelper.get_system_test_tenant()
-      IntegrationTestHelper.update_tenant_inbound_protocol(tenant, :http1_only)
-      IntegrationTestHelper.update_tenant_outbound_protocol(tenant, :http1)
-      IntegrationTestHelper.update_tenant_ssl_skip_hosts(tenant, [])
+      tenant = SystemTestHelper.get_system_test_tenant()
+      SystemTestHelper.update_tenant_inbound_protocol(tenant, :http1_only)
+      SystemTestHelper.update_tenant_outbound_protocol(tenant, :http1)
+      SystemTestHelper.update_tenant_ssl_skip_hosts(tenant, [])
       Logger.info("Restored HTTP/1.1 only mode for tenant #{tenant.id}")
     end)
 
@@ -75,10 +75,11 @@ defmodule ReactiveProxy.SystemTest.HTTP2OutboundTest do
       scheme: :https,
       http_server: {TestServer.HTTPServer.Bandit, []}
     )
+
     uri = URI.parse(TestServer.url())
 
     # Use the pre-configured system test tenant (127.0.0.3)
-    tenant = IntegrationTestHelper.get_system_test_tenant()
+    tenant = SystemTestHelper.get_system_test_tenant()
 
     %{
       h2_port: uri.port,
@@ -96,7 +97,12 @@ defmodule ReactiveProxy.SystemTest.HTTP2OutboundTest do
         via: :get,
         to: fn conn ->
           protocol = Plug.Conn.get_http_protocol(conn)
-          Plug.Conn.send_resp(conn, 200, Jason.encode!(%{path: "/test", status: "ok", protocol: protocol}))
+
+          Plug.Conn.send_resp(
+            conn,
+            200,
+            Jason.encode!(%{path: "/test", status: "ok", protocol: protocol})
+          )
         end
       )
 
@@ -246,7 +252,7 @@ defmodule ReactiveProxy.SystemTest.HTTP2OutboundTest do
 
           # Verify each exchange was recorded
           Enum.each(test_ids, fn test_id ->
-            exchange = IntegrationTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+            exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
             assert exchange != nil, "Exchange for #{test_id} should be recorded"
             assert exchange.client_protocol == "HTTP/2"
           end)

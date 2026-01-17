@@ -21,18 +21,18 @@ defmodule ReactiveProxy.SystemTest.HttpExchangeRecordingTest do
 
   @moduletag :system_test
 
-  alias ReactiveProxy.SystemTest.IntegrationTestHelper
+  alias ReactiveProxy.SystemTest.SystemTestHelper
   alias ReactiveProxy.Proxy.Authenticator
 
   setup_all do
     # Start the resource tracker
-    case IntegrationTestHelper.ResourceTracker.start_link() do
+    case SystemTestHelper.ResourceTracker.start_link() do
       {:ok, _pid} -> :ok
       {:error, {:already_started, _pid}} -> :ok
     end
 
     # Verify proxy is running
-    {proxy_running, _phoenix_running} = IntegrationTestHelper.verify_services_running()
+    {proxy_running, _phoenix_running} = SystemTestHelper.verify_services_running()
 
     unless proxy_running do
       raise "Proxy server must be running on port 8888 for system tests"
@@ -47,8 +47,8 @@ defmodule ReactiveProxy.SystemTest.HttpExchangeRecordingTest do
   setup do
     {:ok, _pid} = TestServer.start()
 
-    tenant = IntegrationTestHelper.get_system_test_tenant()
-    proxy_user = IntegrationTestHelper.get_system_test_proxy_user()
+    tenant = SystemTestHelper.get_system_test_tenant()
+    proxy_user = SystemTestHelper.get_system_test_proxy_user()
 
     %{
       tenant: tenant,
@@ -68,7 +68,7 @@ defmodule ReactiveProxy.SystemTest.HttpExchangeRecordingTest do
           )
 
           {_response, test_id} =
-            IntegrationTestHelper.make_proxy_request(
+            SystemTestHelper.make_proxy_request(
               to: TestServer.url("/test-#{method}"),
               method: method,
               body: if(method in [:post, :put, :patch], do: "body", else: "")
@@ -78,7 +78,7 @@ defmodule ReactiveProxy.SystemTest.HttpExchangeRecordingTest do
         end
 
       for {method, test_id} <- test_ids do
-        exchange = IntegrationTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+        exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
         assert exchange != nil, "Exchange not found for #{method}"
         assert exchange.method == String.upcase(to_string(method))
       end
@@ -94,11 +94,11 @@ defmodule ReactiveProxy.SystemTest.HttpExchangeRecordingTest do
       )
 
       {_response, test_id} =
-        IntegrationTestHelper.make_proxy_request(
+        SystemTestHelper.make_proxy_request(
           to: TestServer.url("/api/users?page=2&limit=50&filter=active")
         )
 
-      exchange = IntegrationTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
 
       assert exchange.url =~ "/api/users"
       assert exchange.query_params["page"] == "2"
@@ -120,12 +120,12 @@ defmodule ReactiveProxy.SystemTest.HttpExchangeRecordingTest do
       ]
 
       {_response, test_id} =
-        IntegrationTestHelper.make_proxy_request(
+        SystemTestHelper.make_proxy_request(
           to: TestServer.url("/headers-test"),
           headers: custom_headers
         )
 
-      exchange = IntegrationTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
 
       assert exchange.request_headers["x-custom-header"] == "custom-value"
       assert exchange.request_headers["x-request-id"] == "req-123"
@@ -140,11 +140,9 @@ defmodule ReactiveProxy.SystemTest.HttpExchangeRecordingTest do
       )
 
       {_response, test_id} =
-        IntegrationTestHelper.make_proxy_request(
-          to: TestServer.url("/params?foo=bar&count=42&empty=")
-        )
+        SystemTestHelper.make_proxy_request(to: TestServer.url("/params?foo=bar&count=42&empty="))
 
-      exchange = IntegrationTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
 
       assert exchange.query_params["foo"] == "bar"
       assert exchange.query_params["count"] == "42"
@@ -164,14 +162,14 @@ defmodule ReactiveProxy.SystemTest.HttpExchangeRecordingTest do
       )
 
       {_response, test_id} =
-        IntegrationTestHelper.make_proxy_request(
+        SystemTestHelper.make_proxy_request(
           to: TestServer.url("/users"),
           method: :post,
           headers: [{"Content-Type", "application/json"}],
           body: request_body
         )
 
-      exchange = IntegrationTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
 
       assert exchange.request_text_body =~ "Test User"
       assert exchange.request_text_body =~ "test@example.com"
@@ -187,11 +185,9 @@ defmodule ReactiveProxy.SystemTest.HttpExchangeRecordingTest do
       )
 
       {_response, test_id} =
-        IntegrationTestHelper.make_proxy_request(
-          to: TestServer.url("/ip-test")
-        )
+        SystemTestHelper.make_proxy_request(to: TestServer.url("/ip-test"))
 
-      exchange = IntegrationTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
 
       assert exchange.client_ip == "127.0.0.3"
     end
@@ -203,11 +199,9 @@ defmodule ReactiveProxy.SystemTest.HttpExchangeRecordingTest do
       )
 
       {_response, test_id} =
-        IntegrationTestHelper.make_proxy_request(
-          to: TestServer.url("/auth-test")
-        )
+        SystemTestHelper.make_proxy_request(to: TestServer.url("/auth-test"))
 
-      exchange = IntegrationTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
 
       assert exchange.auth_method == "ip"
       assert exchange.proxy_user_id == proxy_user.id
@@ -222,13 +216,11 @@ defmodule ReactiveProxy.SystemTest.HttpExchangeRecordingTest do
       )
 
       {_response, test_id} =
-        IntegrationTestHelper.make_proxy_request(
-          to: TestServer.url("/timestamp-test")
-        )
+        SystemTestHelper.make_proxy_request(to: TestServer.url("/timestamp-test"))
 
       after_request = DateTime.utc_now()
 
-      exchange = IntegrationTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
 
       assert DateTime.compare(exchange.requested_at, before_request) in [:gt, :eq]
       assert DateTime.compare(exchange.requested_at, after_request) in [:lt, :eq]
@@ -249,15 +241,13 @@ defmodule ReactiveProxy.SystemTest.HttpExchangeRecordingTest do
           )
 
           {_response, test_id} =
-            IntegrationTestHelper.make_proxy_request(
-              to: TestServer.url("/status/#{status}")
-            )
+            SystemTestHelper.make_proxy_request(to: TestServer.url("/status/#{status}"))
 
           {status, test_id}
         end
 
       for {status, test_id} <- test_ids do
-        exchange = IntegrationTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+        exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
         assert exchange != nil, "Exchange not found for status #{status}"
         assert exchange.status_code == status
       end
@@ -275,11 +265,9 @@ defmodule ReactiveProxy.SystemTest.HttpExchangeRecordingTest do
       )
 
       {_response, test_id} =
-        IntegrationTestHelper.make_proxy_request(
-          to: TestServer.url("/response-headers")
-        )
+        SystemTestHelper.make_proxy_request(to: TestServer.url("/response-headers"))
 
-      exchange = IntegrationTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
 
       assert exchange.response_headers["x-custom-response"] == "response-value"
       assert exchange.response_headers["x-server-id"] == "server-123"
@@ -298,11 +286,9 @@ defmodule ReactiveProxy.SystemTest.HttpExchangeRecordingTest do
       )
 
       {_response, test_id} =
-        IntegrationTestHelper.make_proxy_request(
-          to: TestServer.url("/response-body")
-        )
+        SystemTestHelper.make_proxy_request(to: TestServer.url("/response-body"))
 
-      exchange = IntegrationTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
 
       assert exchange.response_text_body =~ "Test"
       assert exchange.response_text_body =~ "active"
@@ -323,11 +309,9 @@ defmodule ReactiveProxy.SystemTest.HttpExchangeRecordingTest do
       )
 
       {_response, test_id} =
-        IntegrationTestHelper.make_proxy_request(
-          to: TestServer.url("/slow")
-        )
+        SystemTestHelper.make_proxy_request(to: TestServer.url("/slow"))
 
-      exchange = IntegrationTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
 
       assert exchange.response_time_ms >= delay_ms
       assert exchange.response_time_ms < delay_ms + 500
@@ -340,11 +324,9 @@ defmodule ReactiveProxy.SystemTest.HttpExchangeRecordingTest do
       )
 
       {_response, test_id} =
-        IntegrationTestHelper.make_proxy_request(
-          to: TestServer.url("/response-timestamp")
-        )
+        SystemTestHelper.make_proxy_request(to: TestServer.url("/response-timestamp"))
 
-      exchange = IntegrationTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
 
       assert exchange.responded_at != nil
       assert DateTime.compare(exchange.responded_at, exchange.requested_at) in [:gt, :eq]
@@ -364,14 +346,14 @@ defmodule ReactiveProxy.SystemTest.HttpExchangeRecordingTest do
       )
 
       {_response, test_id} =
-        IntegrationTestHelper.make_proxy_request(
+        SystemTestHelper.make_proxy_request(
           to: TestServer.url("/small-body"),
           method: :post,
           headers: [{"Content-Type", "text/plain"}],
           body: small_body
         )
 
-      exchange = IntegrationTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
 
       assert exchange.request_storage_type == :inline_text
       assert exchange.request_text_body == small_body
@@ -395,11 +377,9 @@ defmodule ReactiveProxy.SystemTest.HttpExchangeRecordingTest do
       )
 
       {_response, test_id} =
-        IntegrationTestHelper.make_proxy_request(
-          to: TestServer.url("/binary")
-        )
+        SystemTestHelper.make_proxy_request(to: TestServer.url("/binary"))
 
-      exchange = IntegrationTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
 
       assert exchange.response_content_type =~ "application/octet-stream"
       assert exchange.response_body_size == 100
@@ -414,11 +394,9 @@ defmodule ReactiveProxy.SystemTest.HttpExchangeRecordingTest do
       )
 
       {_response, test_id} =
-        IntegrationTestHelper.make_proxy_request(
-          to: TestServer.url("/tenant-test")
-        )
+        SystemTestHelper.make_proxy_request(to: TestServer.url("/tenant-test"))
 
-      exchange = IntegrationTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
 
       assert exchange.tenant_id == tenant.id
     end
@@ -437,11 +415,9 @@ defmodule ReactiveProxy.SystemTest.HttpExchangeRecordingTest do
       )
 
       {_response, test_id} =
-        IntegrationTestHelper.make_proxy_request(
-          to: TestServer.url("/protocol-test")
-        )
+        SystemTestHelper.make_proxy_request(to: TestServer.url("/protocol-test"))
 
-      exchange = IntegrationTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
 
       assert exchange.client_protocol in ["HTTP/1.1", "HTTP/2"]
     end
@@ -455,11 +431,9 @@ defmodule ReactiveProxy.SystemTest.HttpExchangeRecordingTest do
       )
 
       {_response, test_id} =
-        IntegrationTestHelper.make_proxy_request(
-          to: TestServer.url("/no-rules")
-        )
+        SystemTestHelper.make_proxy_request(to: TestServer.url("/no-rules"))
 
-      exchange = IntegrationTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
 
       assert exchange.rules_applied == false
       assert exchange.applied_rule_ids == [] || exchange.applied_rule_ids == nil
@@ -472,11 +446,9 @@ defmodule ReactiveProxy.SystemTest.HttpExchangeRecordingTest do
       )
 
       {_response, test_id} =
-        IntegrationTestHelper.make_proxy_request(
-          to: TestServer.url("/no-mock")
-        )
+        SystemTestHelper.make_proxy_request(to: TestServer.url("/no-mock"))
 
-      exchange = IntegrationTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
 
       assert exchange.test_executed == false
       assert exchange.executed_test_id == nil

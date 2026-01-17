@@ -1,6 +1,6 @@
-defmodule ReactiveProxy.SystemTest.IntegrationTestHelper do
+defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   @moduledoc """
-  Helper functions for integration tests. Provides utilities for creating
+  Helper functions for system tests. Provides utilities for creating
   test data (tenants, users, proxy users) and cleaning up after tests.
   All test data is created with specific prefixes to ensure easy identification
   and cleanup without affecting production data.
@@ -12,7 +12,6 @@ defmodule ReactiveProxy.SystemTest.IntegrationTestHelper do
   alias ReactiveProxy.Accounts.{ProxyIpAddress, ProxyUser, Tenant, User}
   alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.Proxy.Settings, as: ProxySettings
-  alias ReactiveProxy.Test.EchoServer
 
   @test_prefix "test_"
   # @proxy_base_url "http://127.0.0.1:8888" # Unused - kept for reference
@@ -548,6 +547,36 @@ defmodule ReactiveProxy.SystemTest.IntegrationTestHelper do
   end
 
   @doc """
+  Update save_large_payload_to_file_domains for a tenant via the HTTP API.
+
+  This controls which domains have their large payloads (>64KB) stored to file
+  instead of being truncated.
+
+  ## Parameters
+    - `tenant` - The tenant struct
+    - `domains` - List of domain patterns (e.g., ["localhost", "*.example.com"])
+
+  Returns `{:ok, updated_tenant}` or `{:error, reason}`.
+  """
+  def update_tenant_file_storage_domains(tenant, domains) when is_list(domains) do
+    case update_tenant_via_api(tenant.id, %{save_large_payload_to_file_domains: domains}) do
+      {:ok, _response} ->
+        alias ReactiveProxy.Accounts.Tenant
+        {:ok, updated_tenant} = Tenant.get_by_id(%{id: tenant.id}, authorize?: false)
+
+        Logger.info(
+          "Updated save_large_payload_to_file_domains to #{inspect(domains)} for tenant #{tenant.id}"
+        )
+
+        {:ok, updated_tenant}
+
+      {:error, error} ->
+        Logger.error("Failed to update save_large_payload_to_file_domains: #{inspect(error)}")
+        {:error, error}
+    end
+  end
+
+  @doc """
   Update tenant's WebSocket enabled setting.
 
   Returns the updated tenant.
@@ -634,11 +663,91 @@ defmodule ReactiveProxy.SystemTest.IntegrationTestHelper do
           mask_headers: tenant.mask_headers,
           mask_query_params: tenant.mask_query_params,
           mask_body_patterns: tenant.mask_body_patterns,
-          allow_filter_on_masked_data: tenant.allow_filter_on_masked_data
+          allow_filter_on_masked_data: tenant.allow_filter_on_masked_data,
+          recording_mode: tenant.recording_mode,
+          recorded_hosts: tenant.recorded_hosts,
+          ignored_hosts: tenant.ignored_hosts
         }
 
       {:error, _} ->
         nil
+    end
+  end
+
+  @doc """
+  Update tenant's recording mode settings via the HTTP API.
+
+  ## Recording Modes
+    - `:record_all` (default) - Record everything except hosts in `ignored_hosts`
+    - `:record_selected` - Only record hosts in `recorded_hosts`
+
+  ## Parameters
+    - `tenant` - The tenant struct
+    - `settings` - Map with any of:
+      - `:recording_mode` - `:record_all` or `:record_selected`
+      - `:recorded_hosts` - List of host patterns to record (for record_selected mode)
+      - `:ignored_hosts` - List of host patterns to ignore (for record_all mode)
+
+  Returns `{:ok, updated_tenant}` or `{:error, reason}`.
+  """
+  def update_tenant_recording_settings(tenant, settings) when is_map(settings) do
+    case update_tenant_via_api(tenant.id, settings) do
+      {:ok, _response} ->
+        alias ReactiveProxy.Accounts.Tenant
+        {:ok, updated_tenant} = Tenant.get_by_id(%{id: tenant.id}, authorize?: false)
+        Logger.info("Updated recording settings for tenant #{tenant.id}: #{inspect(settings)}")
+        {:ok, updated_tenant}
+
+      {:error, error} ->
+        Logger.error("Failed to update recording settings: #{inspect(error)}")
+        {:error, error}
+    end
+  end
+
+  @doc """
+  Update tenant's response timeout setting.
+
+  The minimum allowed value is 1000ms (1 second) and max is 600000ms (10 minutes).
+  This setting controls how long the proxy waits for upstream responses.
+
+  ## Parameters
+    - `tenant` - The tenant struct
+    - `timeout_ms` - Timeout in milliseconds (1000-600000)
+
+  Returns `{:ok, updated_tenant}` or `{:error, reason}`.
+  """
+  def update_tenant_response_timeout(tenant, timeout_ms)
+      when is_integer(timeout_ms) and timeout_ms >= 1000 and timeout_ms <= 600_000 do
+    case update_tenant_via_api(tenant.id, %{response_timeout_ms: timeout_ms}) do
+      {:ok, _response} ->
+        alias ReactiveProxy.Accounts.Tenant
+        {:ok, updated_tenant} = Tenant.get_by_id(%{id: tenant.id}, authorize?: false)
+        Logger.info("Updated response_timeout_ms to #{timeout_ms} for tenant #{tenant.id}")
+        {:ok, updated_tenant}
+
+      {:error, error} ->
+        Logger.error("Failed to update response_timeout_ms: #{inspect(error)}")
+        {:error, error}
+    end
+  end
+
+  @doc """
+  Reset tenant's response timeout to default (nil = use global default).
+
+  Returns `{:ok, updated_tenant}` or `{:error, reason}`.
+  """
+  def reset_tenant_response_timeout(tenant) do
+    # Set to nil to use global default
+    case update_tenant_via_api(tenant.id, %{response_timeout_ms: nil}) do
+      {:ok, _response} ->
+        alias ReactiveProxy.Accounts.Tenant
+        {:ok, updated_tenant} = Tenant.get_by_id(%{id: tenant.id}, authorize?: false)
+        Logger.info("Reset response_timeout_ms to default for tenant #{tenant.id}")
+        {:ok, updated_tenant}
+
+      {:error, error} ->
+        Logger.error("Failed to reset response_timeout_ms: #{inspect(error)}")
+        {:error, error}
     end
   end
 
@@ -853,7 +962,8 @@ defmodule ReactiveProxy.SystemTest.IntegrationTestHelper do
   end
 
   defp receive_mint_response(conn, ref, result, retries) do
-    case Mint.HTTP.recv(conn, 0, 10_000) do
+    # 30 second timeout for large payloads
+    case Mint.HTTP.recv(conn, 0, 30_000) do
       {:ok, conn, []} ->
         receive_mint_response(conn, ref, result, retries + 1)
 
@@ -1196,25 +1306,6 @@ defmodule ReactiveProxy.SystemTest.IntegrationTestHelper do
   defp build_basic_auth_header(username, password) do
     credentials = Base.encode64("#{username}:#{password}")
     "Basic #{credentials}"
-  end
-
-  @doc """
-  Start the echo server for testing.
-  """
-  def start_echo_server(port \\ 9999) do
-    case EchoServer.start_link(port: port) do
-      {:ok, pid} ->
-        Logger.info("Echo server started on port #{port}")
-        {:ok, pid}
-
-      {:error, {:already_started, pid}} ->
-        Logger.info("Echo server already running")
-        {:ok, pid}
-
-      error ->
-        Logger.error("Failed to start echo server: #{inspect(error)}")
-        error
-    end
   end
 
   @doc """

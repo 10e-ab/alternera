@@ -20,18 +20,18 @@ defmodule ReactiveProxy.SystemTest.ProxyFlowTest do
 
   @moduletag :system_test
 
-  alias ReactiveProxy.SystemTest.IntegrationTestHelper
+  alias ReactiveProxy.SystemTest.SystemTestHelper
   alias ReactiveProxy.Proxy.Authenticator
 
   setup_all do
     # Start the resource tracker (handle already started)
-    case IntegrationTestHelper.ResourceTracker.start_link() do
+    case SystemTestHelper.ResourceTracker.start_link() do
       {:ok, _pid} -> :ok
       {:error, {:already_started, _pid}} -> :ok
     end
 
     # Verify services
-    {proxy_running, _phoenix_running} = IntegrationTestHelper.verify_services_running()
+    {proxy_running, _phoenix_running} = SystemTestHelper.verify_services_running()
 
     unless proxy_running do
       raise "Proxy server must be running on port 8888 for system tests"
@@ -49,8 +49,8 @@ defmodule ReactiveProxy.SystemTest.ProxyFlowTest do
 
     # Use the pre-configured system test tenant (127.0.0.3)
     # IMPORTANT: System tests must NEVER create random tenants!
-    tenant = IntegrationTestHelper.get_system_test_tenant()
-    proxy_user = IntegrationTestHelper.get_system_test_proxy_user()
+    tenant = SystemTestHelper.get_system_test_tenant()
+    proxy_user = SystemTestHelper.get_system_test_proxy_user()
 
     %{
       tenant: tenant,
@@ -72,14 +72,14 @@ defmodule ReactiveProxy.SystemTest.ProxyFlowTest do
       )
 
       {response, test_id} =
-        IntegrationTestHelper.make_proxy_request(
+        SystemTestHelper.make_proxy_request(
           to: test_url("/echo"),
           method: :get
         )
 
       assert response.status == 200
 
-      exchange = IntegrationTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange.method == "GET"
     end
 
@@ -96,7 +96,7 @@ defmodule ReactiveProxy.SystemTest.ProxyFlowTest do
       )
 
       {response, test_id} =
-        IntegrationTestHelper.make_proxy_request(
+        SystemTestHelper.make_proxy_request(
           to: test_url("/echo"),
           method: :post,
           headers: [{"Content-Type", "application/json"}],
@@ -105,7 +105,7 @@ defmodule ReactiveProxy.SystemTest.ProxyFlowTest do
 
       assert response.status == 200
 
-      exchange = IntegrationTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange.method == "POST"
       assert exchange.request_text_body =~ "Test User"
     end
@@ -122,7 +122,7 @@ defmodule ReactiveProxy.SystemTest.ProxyFlowTest do
       )
 
       {response, test_id} =
-        IntegrationTestHelper.make_proxy_request(
+        SystemTestHelper.make_proxy_request(
           to: test_url("/resource/123"),
           method: :put,
           headers: [{"Content-Type", "application/json"}],
@@ -131,7 +131,7 @@ defmodule ReactiveProxy.SystemTest.ProxyFlowTest do
 
       assert response.status == 200
 
-      exchange = IntegrationTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange.method == "PUT"
     end
 
@@ -147,7 +147,7 @@ defmodule ReactiveProxy.SystemTest.ProxyFlowTest do
       )
 
       {response, test_id} =
-        IntegrationTestHelper.make_proxy_request(
+        SystemTestHelper.make_proxy_request(
           to: test_url("/resource/456"),
           method: :patch,
           headers: [{"Content-Type", "application/json"}],
@@ -156,7 +156,7 @@ defmodule ReactiveProxy.SystemTest.ProxyFlowTest do
 
       assert response.status == 200
 
-      exchange = IntegrationTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange.method == "PATCH"
     end
 
@@ -169,14 +169,14 @@ defmodule ReactiveProxy.SystemTest.ProxyFlowTest do
       )
 
       {response, test_id} =
-        IntegrationTestHelper.make_proxy_request(
+        SystemTestHelper.make_proxy_request(
           to: test_url("/resource/789"),
           method: :delete
         )
 
       assert response.status == 200
 
-      exchange = IntegrationTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange.method == "DELETE"
     end
   end
@@ -197,14 +197,14 @@ defmodule ReactiveProxy.SystemTest.ProxyFlowTest do
       ]
 
       {response, test_id} =
-        IntegrationTestHelper.make_proxy_request(
+        SystemTestHelper.make_proxy_request(
           to: test_url("/echo"),
           headers: custom_headers
         )
 
       assert response.status == 200
 
-      exchange = IntegrationTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange.request_headers["x-custom-header"] == "custom-value"
       assert exchange.request_headers["x-request-id"] == "abc-123-def"
     end
@@ -221,13 +221,11 @@ defmodule ReactiveProxy.SystemTest.ProxyFlowTest do
       )
 
       {response, test_id} =
-        IntegrationTestHelper.make_proxy_request(
-          to: test_url("/search?q=elixir&page=2&limit=50")
-        )
+        SystemTestHelper.make_proxy_request(to: test_url("/search?q=elixir&page=2&limit=50"))
 
       assert response.status == 200
 
-      exchange = IntegrationTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange.query_params["q"] == "elixir"
       assert exchange.query_params["page"] == "2"
     end
@@ -246,7 +244,7 @@ defmodule ReactiveProxy.SystemTest.ProxyFlowTest do
       )
 
       {response, test_id} =
-        IntegrationTestHelper.make_proxy_request(
+        SystemTestHelper.make_proxy_request(
           to: test_url("/echo?param=value"),
           method: :post,
           headers: [
@@ -258,7 +256,7 @@ defmodule ReactiveProxy.SystemTest.ProxyFlowTest do
 
       assert response.status == 201
 
-      exchange = IntegrationTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange != nil
 
       # Verify recorded details

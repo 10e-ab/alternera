@@ -32,7 +32,7 @@ defmodule ReactiveProxy.SystemTest.ProxyAuthTest do
 
   @moduletag :system_test
 
-  alias ReactiveProxy.SystemTest.IntegrationTestHelper
+  alias ReactiveProxy.SystemTest.SystemTestHelper
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.Accounts.{ProxyUser, ProxyIpAddress}
 
@@ -40,13 +40,13 @@ defmodule ReactiveProxy.SystemTest.ProxyAuthTest do
 
   setup_all do
     # Start the resource tracker (handle already started)
-    case IntegrationTestHelper.ResourceTracker.start_link() do
+    case SystemTestHelper.ResourceTracker.start_link() do
       {:ok, _pid} -> :ok
       {:error, {:already_started, _pid}} -> :ok
     end
 
     # Verify services
-    {proxy_running, phoenix_running} = IntegrationTestHelper.verify_services_running()
+    {proxy_running, phoenix_running} = SystemTestHelper.verify_services_running()
 
     unless proxy_running do
       raise "Proxy server must be running on port 8888 for system tests"
@@ -66,8 +66,8 @@ defmodule ReactiveProxy.SystemTest.ProxyAuthTest do
     TestServer.start()
 
     # Use the pre-configured system test tenant (127.0.0.3)
-    tenant = IntegrationTestHelper.get_system_test_tenant()
-    proxy_user = IntegrationTestHelper.get_system_test_proxy_user()
+    tenant = SystemTestHelper.get_system_test_tenant()
+    proxy_user = SystemTestHelper.get_system_test_proxy_user()
 
     %{
       tenant: tenant,
@@ -88,7 +88,7 @@ defmodule ReactiveProxy.SystemTest.ProxyAuthTest do
     uri = URI.parse(url)
     host = uri.host
     port = uri.port || 80
-    path = (uri.path || "/") <> if(uri.query, do: "?#{uri.query}", else: "")
+    _path = (uri.path || "/") <> if(uri.query, do: "?#{uri.query}", else: "")
 
     # Build request string
     request_line = "#{method} #{url} HTTP/1.1\r\n"
@@ -149,7 +149,7 @@ defmodule ReactiveProxy.SystemTest.ProxyAuthTest do
   defp parse_http_response(response) do
     case String.split(response, "\r\n\r\n", parts: 2) do
       [header_section, body] ->
-        [status_line | header_lines] = String.split(header_section, "\r\n")
+        [status_line | _header_lines] = String.split(header_section, "\r\n")
         [_, status_code, _status_text] = String.split(status_line, " ", parts: 3)
         {String.to_integer(status_code), body}
 
@@ -187,7 +187,7 @@ defmodule ReactiveProxy.SystemTest.ProxyAuthTest do
 
       # Request from 127.0.0.3 (authorized for system test tenant)
       {response, test_id} =
-        IntegrationTestHelper.make_proxy_request(
+        SystemTestHelper.make_proxy_request(
           to: TestServer.url("/test"),
           from_ip: {127, 0, 0, 3}
         )
@@ -195,7 +195,7 @@ defmodule ReactiveProxy.SystemTest.ProxyAuthTest do
       assert response.status == 200
 
       # Verify exchange was recorded with correct tenant
-      exchange = IntegrationTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange != nil
       assert exchange.tenant_id == tenant.id
     end
@@ -227,10 +227,10 @@ defmodule ReactiveProxy.SystemTest.ProxyAuthTest do
       )
 
       # Request from 127.0.0.5 (authorized for system test 2 tenant)
-      tenant2 = IntegrationTestHelper.get_system_test_tenant_2()
+      tenant2 = SystemTestHelper.get_system_test_tenant_2()
 
       {response, test_id} =
-        IntegrationTestHelper.make_proxy_request(
+        SystemTestHelper.make_proxy_request(
           to: TestServer.url("/test"),
           from_ip: {127, 0, 0, 5}
         )
@@ -238,7 +238,7 @@ defmodule ReactiveProxy.SystemTest.ProxyAuthTest do
       assert response.status == 200
 
       # Verify exchange was recorded with correct tenant (tenant 2)
-      exchange = IntegrationTestHelper.wait_for_exchange_by_test_id(tenant2.id, test_id)
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant2.id, test_id)
       assert exchange != nil
       assert exchange.tenant_id == tenant2.id
     end
@@ -258,25 +258,25 @@ defmodule ReactiveProxy.SystemTest.ProxyAuthTest do
         end
       )
 
-      tenant2 = IntegrationTestHelper.get_system_test_tenant_2()
+      tenant2 = SystemTestHelper.get_system_test_tenant_2()
 
       # Make request from tenant 1's IP
       {_response1, test_id1} =
-        IntegrationTestHelper.make_proxy_request(
+        SystemTestHelper.make_proxy_request(
           to: TestServer.url("/test1"),
           from_ip: {127, 0, 0, 3}
         )
 
       # Make request from tenant 2's IP
       {_response2, test_id2} =
-        IntegrationTestHelper.make_proxy_request(
+        SystemTestHelper.make_proxy_request(
           to: TestServer.url("/test2"),
           from_ip: {127, 0, 0, 5}
         )
 
       # Verify requests were recorded to different tenants
-      exchange1 = IntegrationTestHelper.wait_for_exchange_by_test_id(tenant1.id, test_id1)
-      exchange2 = IntegrationTestHelper.wait_for_exchange_by_test_id(tenant2.id, test_id2)
+      exchange1 = SystemTestHelper.wait_for_exchange_by_test_id(tenant1.id, test_id1)
+      exchange2 = SystemTestHelper.wait_for_exchange_by_test_id(tenant2.id, test_id2)
 
       assert exchange1 != nil
       assert exchange2 != nil
@@ -390,7 +390,7 @@ defmodule ReactiveProxy.SystemTest.ProxyAuthTest do
         )
       end
 
-      tenant2 = IntegrationTestHelper.get_system_test_tenant_2()
+      tenant2 = SystemTestHelper.get_system_test_tenant_2()
 
       # Get URL before spawning tasks (TestServer uses process-local storage)
       url = TestServer.url("/concurrent")
@@ -401,7 +401,7 @@ defmodule ReactiveProxy.SystemTest.ProxyAuthTest do
             _ <- 1..3 do
           Task.async(fn ->
             {response, test_id} =
-              IntegrationTestHelper.make_proxy_request(
+              SystemTestHelper.make_proxy_request(
                 to: url,
                 from_ip: ip
               )
@@ -421,7 +421,7 @@ defmodule ReactiveProxy.SystemTest.ProxyAuthTest do
       Process.sleep(500)
 
       for {_status, test_id, expected_tenant_id} <- results do
-        exchange = IntegrationTestHelper.wait_for_exchange_by_test_id(expected_tenant_id, test_id)
+        exchange = SystemTestHelper.wait_for_exchange_by_test_id(expected_tenant_id, test_id)
         assert exchange != nil
         assert exchange.tenant_id == expected_tenant_id
       end
@@ -429,7 +429,7 @@ defmodule ReactiveProxy.SystemTest.ProxyAuthTest do
   end
 
   describe "Authentication caching" do
-    test "caches valid IP authentication for performance", %{tenant: tenant} do
+    test "caches valid IP authentication for performance", %{tenant: _tenant} do
       # Add 5 routes for 5 requests (TestServer consumes routes after use)
       for _ <- 1..5 do
         TestServer.add("/cached",
@@ -442,7 +442,7 @@ defmodule ReactiveProxy.SystemTest.ProxyAuthTest do
       # Make multiple requests - should all succeed and use cached auth
       for _ <- 1..5 do
         {response, _test_id} =
-          IntegrationTestHelper.make_proxy_request(
+          SystemTestHelper.make_proxy_request(
             to: TestServer.url("/cached"),
             from_ip: {127, 0, 0, 3}
           )
@@ -455,7 +455,7 @@ defmodule ReactiveProxy.SystemTest.ProxyAuthTest do
   describe "Proxy user state" do
     test "active proxy user can authenticate", %{tenant: tenant} do
       # The pre-configured proxy user should be active
-      proxy_user = IntegrationTestHelper.get_system_test_proxy_user()
+      proxy_user = SystemTestHelper.get_system_test_proxy_user()
       assert proxy_user.active == true
 
       TestServer.add("/test",
@@ -466,14 +466,14 @@ defmodule ReactiveProxy.SystemTest.ProxyAuthTest do
       )
 
       {response, test_id} =
-        IntegrationTestHelper.make_proxy_request(
+        SystemTestHelper.make_proxy_request(
           to: TestServer.url("/test"),
           from_ip: {127, 0, 0, 3}
         )
 
       assert response.status == 200
 
-      exchange = IntegrationTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange != nil
       assert exchange.proxy_user_id == proxy_user.id
     end
@@ -492,7 +492,7 @@ defmodule ReactiveProxy.SystemTest.ProxyAuthTest do
       )
 
       {response, _test_id} =
-        IntegrationTestHelper.make_proxy_request(
+        SystemTestHelper.make_proxy_request(
           to: TestServer.url("/test"),
           from_ip: {127, 0, 0, 3}
         )
@@ -503,7 +503,7 @@ defmodule ReactiveProxy.SystemTest.ProxyAuthTest do
 
   describe "Proxy user associated with exchange" do
     test "exchanges record the authenticated proxy user", %{tenant: tenant} do
-      proxy_user = IntegrationTestHelper.get_system_test_proxy_user()
+      proxy_user = SystemTestHelper.get_system_test_proxy_user()
 
       TestServer.add("/test",
         via: :get,
@@ -513,14 +513,14 @@ defmodule ReactiveProxy.SystemTest.ProxyAuthTest do
       )
 
       {response, test_id} =
-        IntegrationTestHelper.make_proxy_request(
+        SystemTestHelper.make_proxy_request(
           to: TestServer.url("/test"),
           from_ip: {127, 0, 0, 3}
         )
 
       assert response.status == 200
 
-      exchange = IntegrationTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange != nil
       assert exchange.proxy_user_id == proxy_user.id
     end

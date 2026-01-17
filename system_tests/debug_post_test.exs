@@ -68,6 +68,7 @@ defmodule DebugPostTest do
     end
 
     IO.puts("\n2. Testing POST directly to TestServer (no proxy)...")
+
     case Mint.HTTP.connect(:http, host, port, mode: :passive) do
       {:ok, conn} ->
         IO.puts("   Connected directly!")
@@ -114,20 +115,25 @@ defmodule DebugPostTest do
 
       {:ok, _conn, responses} ->
         IO.puts("   Got responses: #{length(responses)} items")
+
         {result, done?} =
           Enum.reduce(responses, {result, false}, fn
             {:status, ^ref, status}, {r, _} ->
               IO.puts("   Status: #{status}")
               {%{r | status: status}, false}
+
             {:headers, ^ref, hdrs}, {r, _} ->
               IO.puts("   Headers: #{length(hdrs)} items")
               {%{r | headers: r.headers ++ hdrs}, false}
+
             {:data, ^ref, data}, {r, _} ->
               IO.puts("   Data: #{byte_size(data)} bytes")
               {%{r | body: [data | r.body]}, false}
+
             {:done, ^ref}, {r, _} ->
               IO.puts("   Done!")
               {r, true}
+
             other, acc ->
               IO.puts("   Other: #{inspect(other)}")
               acc
