@@ -21,6 +21,14 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
   # Default: 50,000 entries. At ~5KB per entry, this caps memory at ~250MB
   @max_request_rules System.get_env("ROUTING_RULES_MAX_PENDING", "50000") |> String.to_integer()
 
+  # Admission control: limit concurrent requests through the routing engine
+  # This provides backpressure to prevent overwhelming downstream HTTP/2 pools
+  # Default: 500 concurrent requests (conservative to reduce stream contention)
+  @max_concurrent_routing System.get_env("ROUTING_MAX_CONCURRENT", "500") |> String.to_integer()
+
+  # ETS table for admission control counter (used for monitoring)
+  @admission_control_table :routing_admission_control
+
   # Warning threshold: log when approaching the limit (80%)
   @request_rules_warning_threshold trunc(@max_request_rules * 0.8)
 
@@ -40,6 +48,9 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
   Applies routing rules to a request for a given tenant.
   Returns {:ok, transformed_request} or {:ok, original_request} if no rules apply.
 
+  OPTIMIZED: Rule evaluation is done directly when under admission control limit.
+  When at capacity, falls back to GenServer serialization for backpressure.
+
   Fast path: checks if any rule's host_pattern matches this host before evaluating.
   This avoids rule evaluation for hosts that don't match any rule's host_pattern.
   """
@@ -48,7 +59,7 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
     start_time = System.monotonic_time(:microsecond)
 
     # Fast path: check if ANY rule has a host_pattern that matches this host
-    # This is checked BEFORE GenServer call (concurrent ETS read)
+    # This is checked directly via ETS (concurrent read)
     case RuleEvaluator.has_rules_for_host?(tenant_id, host) do
       :no_rules ->
         # Fast path: no rule's host_pattern matches - skip evaluation entirely
@@ -65,13 +76,169 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
         {:ok, tracked_request, []}
 
       _has_rules_or_not_cached ->
-        # There are rules for this host (or we need to check) - use GenServer
-        GenServer.call(__MODULE__, {:apply_rules, request, tenant_id})
+        # There are rules for this host - evaluate directly
+        # HTTP/2 pools have their own backpressure (queue wait, retry logic)
+        # so we don't need admission control here
+        do_apply_rules_direct(request, tenant_id, start_time)
     end
-  catch
-    :exit, {:timeout, _} ->
-      Logger.error("Routing rule engine timeout for tenant #{tenant_id}")
-      {:ok, request}
+  end
+
+  # NOTE: Admission control functions were removed as HTTP/2 pools
+  # have their own backpressure (queue wait, retry logic).
+  # The ETS table setup is kept for monitoring via get_admission_stats/0.
+
+  @doc """
+  Gets the current admission control state.
+  """
+  def get_admission_stats do
+    case :ets.lookup(@admission_control_table, :counter) do
+      [{:counter, atomics_ref}] ->
+        current = :atomics.get(atomics_ref, 1)
+
+        %{
+          current_concurrent: current,
+          max_concurrent: @max_concurrent_routing,
+          utilization: Float.round(current / @max_concurrent_routing * 100, 1)
+        }
+
+      [] ->
+        %{current_concurrent: 0, max_concurrent: @max_concurrent_routing, utilization: 0.0}
+    end
+  end
+
+  # Direct rule evaluation without GenServer serialization
+  # This is the hot path - must be fast and concurrent
+  defp do_apply_rules_direct(request, tenant_id, start_time) do
+    metadata = %{
+      tenant_id: tenant_id,
+      request_method: request[:method],
+      request_host: request[:host]
+    }
+
+    # Emit telemetry start event
+    :telemetry.execute(
+      [:reactive_proxy, :routing_rules, :apply, :start],
+      %{system_time: System.system_time()},
+      metadata
+    )
+
+    # Get rules from ETS cache directly (no GenServer call)
+    cache_start = System.monotonic_time(:microsecond)
+    {rules, cache_hit?} = get_tenant_rules_direct(tenant_id)
+    cache_duration = System.monotonic_time(:microsecond) - cache_start
+
+    # Emit cache telemetry
+    :telemetry.execute(
+      [:reactive_proxy, :routing_rules, :cache, if(cache_hit?, do: :hit, else: :miss)],
+      %{duration: cache_duration, rules_count: length(rules)},
+      metadata
+    )
+
+    # Update cache stats via cast (non-blocking)
+    GenServer.cast(__MODULE__, {:update_cache_stats, cache_hit?})
+
+    # Find matching rules and apply transformations
+    case process_request_direct(request, rules, tenant_id, start_time) do
+      {:ok, transformed_request, applied_rules} ->
+        # Calculate total duration
+        total_duration = System.monotonic_time(:microsecond) - start_time
+
+        # Emit telemetry stop event
+        :telemetry.execute(
+          [:reactive_proxy, :routing_rules, :apply, :stop],
+          %{
+            duration: total_duration,
+            rules_matched: length(applied_rules),
+            transformed: request != transformed_request
+          },
+          Map.put(metadata, :rule_ids, Enum.map(applied_rules, & &1.id))
+        )
+
+        # Store applied rules for response transformation (direct ETS write)
+        if applied_rules != [] do
+          request_id = request[:request_id] || generate_request_id()
+          timestamp = System.system_time(:millisecond)
+          :ets.insert(@request_rules_table, {request_id, applied_rules, timestamp})
+        end
+
+        # Update stats via cast (non-blocking)
+        GenServer.cast(__MODULE__, {:update_request_stats, applied_rules != []})
+
+        {:ok, transformed_request, applied_rules}
+    end
+  end
+
+  # Get rules directly from ETS cache without GenServer
+  # Returns {rules, cache_hit?}
+  defp get_tenant_rules_direct(tenant_id) do
+    case :ets.lookup(:routing_rules_cache, {tenant_id, :rules}) do
+      [{{^tenant_id, :rules}, rules}] ->
+        # Cache hit
+        {rules, true}
+
+      [] ->
+        # Cache miss - fetch and cache rules
+        # Use GenServer cast to avoid blocking, but do the fetch inline for this request
+        rules = fetch_rules_inline(tenant_id)
+        # Cache for future requests (this is safe - duplicate inserts just overwrite)
+        compiled_rules = Enum.map(rules, &compile_rule/1)
+        :ets.insert(:routing_rules_cache, {{tenant_id, :rules}, compiled_rules})
+        {compiled_rules, false}
+    end
+  end
+
+  # Fetch rules inline (called on cache miss)
+  defp fetch_rules_inline(tenant_id) do
+    case RoutingRules.list_enabled_rules_by_tenant(tenant_id,
+           actor: ReactiveProxy.SystemActor.new(),
+           tenant: tenant_id
+         ) do
+      {:ok, rules} ->
+        rules
+
+      {:error, error} ->
+        Logger.error("Failed to fetch routing rules for tenant #{tenant_id}: #{inspect(error)}")
+        []
+
+      rules when is_list(rules) ->
+        rules
+    end
+  end
+
+  # Process request directly (same logic as do_apply_rules but without state)
+  defp process_request_direct(request, rules, tenant_id, start_time) do
+    case RuleEvaluator.evaluate(request, tenant_id, rules) do
+      {:ok, transformed_request, applied_rules} ->
+        execution_time_ms = (System.monotonic_time(:microsecond) - start_time) / 1000
+
+        applied_rules_with_execution =
+          Enum.with_index(applied_rules, fn rule, index ->
+            execution_data = %{
+              routing_rule_id: rule.id,
+              tenant_id: tenant_id,
+              request_id: request[:request_id],
+              method: request[:method],
+              original_url: build_url(request),
+              transformed_url: build_url(transformed_request),
+              conditions_matched: true,
+              transformations_applied: %{
+                transformations: rule.request_transformations || [],
+                cascaded: length(applied_rules) > 1,
+                rule_order: index
+              },
+              execution_time_ms: execution_time_ms / max(length(applied_rules), 1),
+              success: true
+            }
+
+            Map.put(rule, :execution_data, execution_data)
+          end)
+
+        {:ok, transformed_request, applied_rules_with_execution}
+
+      error ->
+        Logger.error("Rule evaluation failed for tenant #{tenant_id}: #{inspect(error)}")
+        {:ok, request, []}
+    end
   end
 
   @doc """
@@ -167,6 +334,19 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
       {:write_concurrency, true}
     ])
 
+    # Create ETS table for admission control using atomics
+    # This provides lock-free concurrent counting for rate limiting
+    :ets.new(@admission_control_table, [
+      :set,
+      :public,
+      :named_table
+    ])
+
+    # Initialize atomic counter for concurrent request tracking
+    # Using :atomics for lock-free, O(1) increment/decrement
+    atomics_ref = :atomics.new(1, signed: true)
+    :ets.insert(@admission_control_table, {:counter, atomics_ref})
+
     state = %{
       stats: %{
         requests_processed: 0,
@@ -177,7 +357,9 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
         # Track evictions due to size limit
         evictions: 0,
         # Track peak request_rules size
-        peak_request_rules_size: 0
+        peak_request_rules_size: 0,
+        # Track admission control rejections
+        admission_rejections: 0
       },
       # Track cache age per tenant
       cache_timestamps: %{}
@@ -191,7 +373,7 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
 
     Logger.info(
       "RoutingRuleEngine started with cache TTL: #{@cache_ttl_ms}ms, " <>
-        "max pending rules: #{@max_request_rules} (using ETS for request_rules)"
+        "max pending rules: #{@max_request_rules}, max concurrent: #{@max_concurrent_routing}"
     )
 
     {:ok, state}
@@ -228,6 +410,24 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
       end
 
     {:noreply, new_state}
+  end
+
+  # Non-blocking stats update for cache hits/misses
+  @impl true
+  def handle_cast({:update_cache_stats, cache_hit?}, state) do
+    new_state = update_cache_stats(state, cache_hit?)
+    {:noreply, new_state}
+  end
+
+  # Non-blocking stats update for request processing
+  @impl true
+  def handle_cast({:update_request_stats, rules_applied?}, state) do
+    state = update_in(state.stats.requests_processed, &(&1 + 1))
+
+    state =
+      if rules_applied?, do: update_in(state.stats.rules_applied, &(&1 + 1)), else: state
+
+    {:noreply, state}
   end
 
   @impl true

@@ -114,7 +114,7 @@ defmodule ReactiveProxy.RoutingRules.RulesCompiler do
 
       #{generate_evaluate_function()}
 
-      #{generate_transformation_functions()}
+      #{generate_cascade_functions()}
 
       #{generate_helper_functions()}
     end
@@ -423,69 +423,132 @@ defmodule ReactiveProxy.RoutingRules.RulesCompiler do
     '''
   end
 
-  defp generate_transformation_functions do
+  defp generate_cascade_functions do
+    ~S'''
+    @doc """
+    Collects all matching rules, respecting the continue flag.
+    Rules are evaluated in priority order (lower priority = higher precedence).
+    When a rule with continue=false matches, cascade stops.
     """
-    defp apply_transformations(request, rule) do
-      Enum.reduce(rule.request_transformations, request, fn transformation, acc ->
-        apply_single_transformation(acc, transformation)
+    defp collect_matching_rules(method, path, host, headers, scheme) do
+      Enum.reduce_while(@sorted_rules_for_cascade, [], fn rule, acc ->
+        if rule_matches?(rule, method, path, host, headers, scheme) do
+          matched_rule = %{
+            rule_id: rule["id"],
+            rule_name: rule["name"] || "",
+            priority: rule["priority"] || 100,
+            continue: rule["continue"] == true,
+            request_transformations: rule["request_transformations"] || [],
+            response_transformations: rule["response_transformations"] || [],
+            metadata: %{}
+          }
+
+          new_acc = acc ++ [matched_rule]
+
+          if rule["continue"] == true do
+            {:cont, new_acc}
+          else
+            {:halt, new_acc}
+          end
+        else
+          {:cont, acc}
+        end
       end)
     end
 
-    defp apply_single_transformation(request, %{"type" => "rewrite_host", "target_host" => target_host}) do
-      updated_request = case String.split(target_host, ":", parts: 2) do
-        [host, port_str] ->
-          port = String.to_integer(port_str)
-          request
-          |> Map.put(:host, host)
-          |> Map.put(:port, port)
-        [host] ->
-          Map.put(request, :host, host)
+    defp rule_matches?(rule, method, path, host, headers, scheme) do
+      host_pattern = rule["host_pattern"] || "*"
+      host_matches = case host_pattern do
+        "*" -> true
+        ".*" -> true
+        "^.*$" -> true
+        pattern -> host_pattern_matches?(host, pattern)
       end
 
-      scheme = updated_request[:scheme] || "http"
-      host = updated_request[:host]
-      port = updated_request[:port]
-      path = updated_request[:path] || "/"
-      query = updated_request[:query_string]
-
-      final_scheme = if host in ["localhost", "127.0.0.1"] or String.ends_with?(host, ".local") do
-        "http"
+      if host_matches do
+        conditions = rule["conditions"] || []
+        Enum.all?(conditions, fn condition ->
+          evaluate_condition(condition, method, path, host, headers, scheme)
+        end)
       else
-        scheme
+        false
       end
-
-      url = if port && port not in [80, 443] do
-        "\#{final_scheme}://\#{host}:\#{port}\#{path}"
-      else
-        "\#{final_scheme}://\#{host}\#{path}"
-      end
-
-      final_url = if query && query != "" do
-        "\#{url}?\#{query}"
-      else
-        url
-      end
-
-      Map.put(updated_request, :url, final_url)
     end
 
-    defp apply_single_transformation(request, %{"type" => "headers"} = transformation) do
-      headers = request[:headers] || %{}
-
-      headers = headers
-        |> Map.merge(transformation["add"] || %{})
-        |> Map.merge(transformation["modify"] || %{})
-        |> Map.drop(transformation["remove"] || [])
-
-      Map.put(request, :headers, headers)
+    defp evaluate_condition(%{"type" => "method", "value" => expected}, method, _path, _host, _headers, _scheme) do
+      String.upcase(method) == String.upcase(expected)
     end
 
-    defp apply_single_transformation(request, %{"type" => "protocol", "target_protocol" => protocol}) do
-      Map.put(request, :scheme, protocol)
+    defp evaluate_condition(%{"type" => "path", "operator" => op, "pattern" => pattern}, _method, path, _host, _headers, _scheme) do
+      case op do
+        "equals" -> path == pattern
+        "starts_with" -> String.starts_with?(path, pattern)
+        "ends_with" -> String.ends_with?(path, pattern)
+        "contains" -> String.contains?(path, pattern)
+        "regex" -> regex_matches?(path, pattern)
+        "matches" -> regex_matches?(path, pattern)
+        _ -> true
+      end
     end
 
-    defp apply_single_transformation(request, _), do: request
-    """
+    defp evaluate_condition(%{"type" => "protocol", "value" => expected}, _method, _path, _host, _headers, scheme) do
+      scheme == expected
+    end
+
+    defp evaluate_condition(%{"type" => "header_exists", "value" => header_name}, _method, _path, _host, headers, _scheme) do
+      header_exists?(headers, header_name)
+    end
+
+    defp evaluate_condition(%{"type" => "header_equals", "name" => name, "value" => value}, _method, _path, _host, headers, _scheme) do
+      get_header(headers, name) == value
+    end
+
+    defp evaluate_condition(%{"type" => "header", "field" => field, "operator" => op, "value" => value}, _method, _path, _host, headers, _scheme) do
+      header_value = get_header(headers, field)
+      case op do
+        "exists" -> header_value != nil
+        "equals" -> header_value == value
+        "contains" -> header_value != nil and String.contains?(header_value, value)
+        "starts_with" -> header_value != nil and String.starts_with?(header_value, value)
+        "ends_with" -> header_value != nil and String.ends_with?(header_value, value)
+        "regex" -> header_value != nil and regex_matches?(header_value, value)
+        _ -> true
+      end
+    end
+
+    defp evaluate_condition(%{"type" => "query_param_exists", "value" => param_name}, _method, path, _host, _headers, _scheme) do
+      query_param_exists?(path, param_name)
+    end
+
+    defp evaluate_condition(%{"type" => "query", "field" => field, "operator" => op} = condition, _method, path, _host, _headers, _scheme) do
+      value = condition["value"] || condition["pattern"]
+      query_params = parse_query_params(path)
+      param_value = Map.get(query_params, field)
+
+      case op do
+        "exists" -> param_value != nil
+        "equals" -> param_value == value
+        "contains" -> param_value != nil and String.contains?(param_value, value)
+        _ -> true
+      end
+    end
+
+    defp evaluate_condition(_condition, _method, _path, _host, _headers, _scheme), do: true
+
+    defp regex_matches?(string, pattern) do
+      case Regex.compile(pattern, "i") do
+        {:ok, regex} -> Regex.match?(regex, string)
+        {:error, _} -> false
+      end
+    end
+
+    defp parse_query_params(path) do
+      case URI.parse(path) do
+        %URI{query: nil} -> %{}
+        %URI{query: query} -> URI.decode_query(query)
+      end
+    end
+    '''
   end
 
   defp generate_helper_functions do

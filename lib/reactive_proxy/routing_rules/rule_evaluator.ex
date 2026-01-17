@@ -140,32 +140,9 @@ defmodule ReactiveProxy.RoutingRules.RuleEvaluator do
 
           {:ok, tracked_request, []}
 
-        {rule_map, transformed_request} when is_map(rule_map) ->
-          # Rule matched - compiled module returns full rule map with transformations already applied
-          evaluation_time = System.monotonic_time(:microsecond) - start_time
-          # Normalize the rule map to match expected format
-          applied_rule = normalize_compiled_rule(rule_map)
-
-          log_evaluation_detailed(:compiled, tenant_id, start_time, 1, %{
-            options_lookup_us: options_time,
-            module_eval_us: module_eval_time,
-            transform_us: 0,
-            version: version
-          })
-
-          # Always add tracking data for exchanges
-          tracked_request =
-            Map.merge(transformed_request, %{
-              compiled_rules_version: version,
-              rule_evaluation_time_us: evaluation_time,
-              rule_evaluation_mode: :compiled,
-              record_execution: record_execution
-            })
-
-          {:ok, tracked_request, [applied_rule]}
-
         rule_maps when is_list(rule_maps) ->
-          # Multiple rules matched - list of rule maps
+          # One or more rules matched - compiled module returns list of matched rules
+          # Apply transformations using RoutingRuleTransformer for full feature parity
           transform_start = System.monotonic_time(:microsecond)
           applied_rules = Enum.map(rule_maps, &normalize_compiled_rule/1)
           transformed_request = apply_transformations(request, applied_rules)
