@@ -157,8 +157,10 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorker do
     default_table = Naming.default_partition(table_type)
     timestamp_col = timestamp_column_for(table_type)
 
+    # Cast tenant_id to text to get proper UUID string format
+    # Without this, PostgreSQL returns raw 16-byte binary which corrupts SQL when interpolated
     sql = """
-    SELECT DISTINCT tenant_id,
+    SELECT DISTINCT tenant_id::text,
            DATE_PART('isoyear', #{timestamp_col})::integer AS year,
            DATE_PART('week', #{timestamp_col})::integer AS week
     FROM #{default_table}
