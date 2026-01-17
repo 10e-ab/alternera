@@ -2160,23 +2160,19 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   # Apply routing rules to request data
   defp apply_routing_rules_to_request(request_data, stream, tenant_id) do
     if tenant_id do
-      case RoutingRuleEngine.apply_rules(
-             Map.put(request_data, :host, stream.authority),
-             tenant_id
-           ) do
-        {:ok, transformed, matching_rules} ->
-          rule_overrides = extract_rule_overrides(matching_rules)
+      {:ok, transformed, matching_rules} =
+        RoutingRuleEngine.apply_rules(
+          Map.put(request_data, :host, stream.authority),
+          tenant_id
+        )
 
-          request_data
-          |> Map.merge(transformed)
-          |> Map.put(:routing_rules_applied, matching_rules != [])
-          |> Map.put(:matching_rules, matching_rules)
-          |> Map.merge(rule_overrides)
+      rule_overrides = extract_rule_overrides(matching_rules)
 
-        {:error, reason} ->
-          Logger.error("[HTTP/2] Failed to apply routing rules: #{inspect(reason)}")
-          request_data
-      end
+      request_data
+      |> Map.merge(transformed)
+      |> Map.put(:routing_rules_applied, matching_rules != [])
+      |> Map.put(:matching_rules, matching_rules)
+      |> Map.merge(rule_overrides)
     else
       request_data
     end
@@ -2233,8 +2229,10 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     final_url = request_data_with_rules[:transformed_url] || url
 
     t3 = System.monotonic_time(:microsecond)
+
     should_record =
       should_record_http2_exchange?(stream.authority, request_data_with_rules, tenant_id)
+
     t4 = System.monotonic_time(:microsecond)
 
     prepared_request =
@@ -2248,6 +2246,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
       else
         %{request_data: request_data_with_rules, url: final_url, user_id: user_id}
       end
+
     t5 = System.monotonic_time(:microsecond)
 
     # Emit detailed prep breakdown telemetry
