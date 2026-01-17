@@ -386,6 +386,10 @@ defmodule ReactiveProxy.RoutingRules.CompilationSupervisor do
     # Add compiler options to metadata
     metadata_with_options = Map.put(compiled.metadata, :compiler_options, compiler_options)
 
+    Logger.debug(
+      "[store_compiled_module] tenant=#{tenant_id} version=#{version} compiler_options=#{inspect(compiler_options)} metadata_with_options=#{inspect(metadata_with_options)}"
+    )
+
     with :ok <-
            Storage.store_bytecode(
              tenant_id,

@@ -216,6 +216,8 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
       },
       http: %{
         requests: 0,
+        bytes_sent: 0,
+        bytes_received: 0,
         total_response_time: 0,
         min_response_time: nil,
         max_response_time: nil,
@@ -262,6 +264,8 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
 
     updated_http = %{
       requests: http.requests + Map.get(metrics, :request_count, 1),
+      bytes_sent: http.bytes_sent + Map.get(metrics, :bytes_sent, 0),
+      bytes_received: http.bytes_received + Map.get(metrics, :bytes_received, 0),
       total_response_time: http.total_response_time + response_time,
       min_response_time: min_value(http.min_response_time, response_time),
       max_response_time: max_value(http.max_response_time, response_time),
@@ -749,6 +753,10 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
       host_total_time = round(data.total_response_time * proportion)
       host_avg = if count > 0, do: div(host_total_time, count), else: 0
 
+      # Calculate proportional bytes for this host
+      host_bytes_sent = round(data.bytes_sent * proportion)
+      host_bytes_received = round(data.bytes_received * proportion)
+
       create_stats_record(%{
         tenant_id: tenant_id,
         host: host,
@@ -757,6 +765,8 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
         stats_type: :http_passthrough,
         aggregation_level: :minute,
         request_count: count,
+        bytes_sent: host_bytes_sent,
+        bytes_received: host_bytes_received,
         total_response_time_ms: host_total_time,
         # Use global min/max for now
         min_response_time_ms: data.min_response_time,
