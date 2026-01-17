@@ -73,14 +73,27 @@ defmodule LoadTest.ConnectionTracker.Http1 do
     }
   end
 
+  # Telemetry handler functions (must be public for module capture)
+  def handle_new_conn(_event, _measurements, _metadata, _config) do
+    increment_new()
+  end
+
+  def handle_reused_conn(_event, _measurements, _metadata, _config) do
+    increment_reused()
+  end
+
+  def handle_queue_stop(_event, measurements, _metadata, _config) do
+    if duration = measurements[:duration] do
+      add_queue_time(duration)
+    end
+  end
+
   def attach_telemetry do
     # Track new connections - fires ONLY when opening a new connection
     :telemetry.attach(
       "load-test-new-conn",
       [:finch, :connect, :start],
-      fn _event, _measurements, _metadata, _config ->
-        increment_new()
-      end,
+      &__MODULE__.handle_new_conn/4,
       nil
     )
 
@@ -88,9 +101,7 @@ defmodule LoadTest.ConnectionTracker.Http1 do
     :telemetry.attach(
       "load-test-reused-conn",
       [:finch, :reused_connection],
-      fn _event, _measurements, _metadata, _config ->
-        increment_reused()
-      end,
+      &__MODULE__.handle_reused_conn/4,
       nil
     )
 
@@ -98,11 +109,7 @@ defmodule LoadTest.ConnectionTracker.Http1 do
     :telemetry.attach(
       "load-test-queue-stop",
       [:finch, :queue, :stop],
-      fn _event, measurements, _metadata, _config ->
-        if duration = measurements[:duration] do
-          add_queue_time(duration)
-        end
-      end,
+      &__MODULE__.handle_queue_stop/4,
       nil
     )
   end
@@ -217,18 +224,41 @@ defmodule LoadTest.ConnectionTracker.Http2 do
     }
   end
 
+  # Telemetry handler functions (must be public for module capture)
+  def handle_connect_stop(_event, measurements, _metadata, _config) do
+    increment_connections()
+
+    if duration = measurements[:duration] do
+      add_connect_time(duration)
+    end
+  end
+
+  def handle_request_stop(_event, measurements, _metadata, _config) do
+    increment_requests()
+
+    if duration = measurements[:duration] do
+      add_request_time(duration)
+    end
+  end
+
+  def handle_send_stop(_event, measurements, _metadata, _config) do
+    if bytes = measurements[:body_byte_size] do
+      add_send_bytes(bytes)
+    end
+  end
+
+  def handle_recv_stop(_event, measurements, _metadata, _config) do
+    if bytes = measurements[:body_byte_size] do
+      add_recv_bytes(bytes)
+    end
+  end
+
   def attach_telemetry do
     # Track new connections
     :telemetry.attach(
       "h2-load-test-connect-stop",
       [:finch, :connect, :stop],
-      fn _event, measurements, _metadata, _config ->
-        increment_connections()
-
-        if duration = measurements[:duration] do
-          add_connect_time(duration)
-        end
-      end,
+      &__MODULE__.handle_connect_stop/4,
       nil
     )
 
@@ -236,13 +266,7 @@ defmodule LoadTest.ConnectionTracker.Http2 do
     :telemetry.attach(
       "h2-load-test-request-stop",
       [:finch, :request, :stop],
-      fn _event, measurements, _metadata, _config ->
-        increment_requests()
-
-        if duration = measurements[:duration] do
-          add_request_time(duration)
-        end
-      end,
+      &__MODULE__.handle_request_stop/4,
       nil
     )
 
@@ -250,11 +274,7 @@ defmodule LoadTest.ConnectionTracker.Http2 do
     :telemetry.attach(
       "h2-load-test-send-stop",
       [:finch, :send, :stop],
-      fn _event, measurements, _metadata, _config ->
-        if bytes = measurements[:body_byte_size] do
-          add_send_bytes(bytes)
-        end
-      end,
+      &__MODULE__.handle_send_stop/4,
       nil
     )
 
@@ -262,11 +282,7 @@ defmodule LoadTest.ConnectionTracker.Http2 do
     :telemetry.attach(
       "h2-load-test-recv-stop",
       [:finch, :recv, :stop],
-      fn _event, measurements, _metadata, _config ->
-        if bytes = measurements[:body_byte_size] do
-          add_recv_bytes(bytes)
-        end
-      end,
+      &__MODULE__.handle_recv_stop/4,
       nil
     )
   end

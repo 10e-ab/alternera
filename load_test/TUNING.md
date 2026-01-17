@@ -1,6 +1,6 @@
-# Performance Guide
+# Performance Tuning Guide
 
-This document covers performance tuning, configuration parameters, and how to run performance tests.
+This document covers performance tuning, configuration parameters, and monitoring. For running load tests, see [LOAD_TEST.md](LOAD_TEST.md).
 
 ## System Requirements
 
@@ -86,126 +86,15 @@ All parameters can be set via environment variables or in `config/runtime.exs`.
 | `POOL_SIZE` | 10 | Main database pool size |
 | `TRAFFIC_POOL_SIZE` | 5 | Traffic recording pool (async commits) |
 
-## Running Performance Tests
+## Running Load Tests
 
-### Quick Start
+See [LOAD_TEST.md](LOAD_TEST.md) for complete instructions on running performance tests.
 
-1. **Set up the load test environment (first time only):**
-   ```bash
-   ./scripts/setup_load_test.sh
-   ```
-   This creates:
-   - Loopback alias 127.0.0.4 for client IP isolation
-   - Dedicated "Load Test" tenant for traffic isolation
-
-2. **Start the server with high file descriptor limit:**
-   ```bash
-   ./scripts/start_server.sh
-   ```
-
-3. **Run the load test:**
-   ```bash
-   # HTTP load test (all scenarios)
-   ./scripts/run_load_test.sh http
-
-   # HTTPS load test (all scenarios)
-   ./scripts/run_load_test.sh https
-
-   # HTTP/2 load test (all scenarios)
-   ./scripts/run_load_test.sh http2
-   ```
-
-### Unified Load Test Script
-
-The load test uses a modular structure with embedded mock servers that start automatically:
-
-```
-scripts/
-├── load_test.exs              # Main entry point
-├── run_load_test.sh           # Shell wrapper with metrics integration
-├── setup_load_test.sh         # One-time setup (loopback + tenant)
-└── load_test/
-    ├── common.exs             # Shared utilities and display functions
-    ├── connection_tracker.exs # Connection statistics tracking
-    ├── http1_client.exs       # HTTP/1.1 client using Mint
-    ├── http2_client.exs       # HTTP/2 client using Mint
-    ├── mock_server.exs        # Embedded mock servers (auto-start)
-    └── setup.exs              # Configuration constants
-```
-
-### Command Line Options
-
+**Quick start:**
 ```bash
-./scripts/run_load_test.sh <protocol> [options]
-
-Options:
-  -s, --scenario <filter>   Run specific scenario(s)
-  -m, --multiplier <float>  Multiply request count
-  -l, --list                List available scenarios
-  -h, --help                Show help message
-```
-
-### Scenarios
-
-Each protocol has 5 load scenarios with increasing intensity:
-
-| # | Name | Description |
-|---|------|-------------|
-| 1 | Light load | Low concurrency baseline |
-| 2 | Medium load | Moderate traffic |
-| 3 | Heavy load | High concurrency |
-| 4 | Very heavy load | Stress testing |
-| 5 | Ultra extreme | Maximum load |
-
-**Scenario Selection Examples:**
-
-```bash
-# Run specific scenario by number
-./scripts/run_load_test.sh https -s 3
-
-# Run multiple scenarios
-./scripts/run_load_test.sh http -s 1,2,3
-./scripts/run_load_test.sh http2 -s 1-3
-
-# Run by name
-./scripts/run_load_test.sh http -s heavy
-./scripts/run_load_test.sh https -s "very heavy"
-./scripts/run_load_test.sh http2 -s ultra
-```
-
-### Request Multiplier
-
-Scale request counts up or down:
-
-```bash
-# Double all request counts
-./scripts/run_load_test.sh https -m 2.0
-
-# Triple requests for ultra scenario
-./scripts/run_load_test.sh http2 -s 5 -m 3.0
-
-# Half the requests (quick test)
-./scripts/run_load_test.sh http -m 0.5
-```
-
-### List Available Scenarios
-
-```bash
-./scripts/run_load_test.sh http -l
-./scripts/run_load_test.sh https --list
-./scripts/run_load_test.sh http2 -l
-```
-
-### Running Directly with Elixir
-
-You can also run the load test script directly:
-
-```bash
-# All scenarios
-elixir scripts/load_test.exs --protocol http
-
-# Specific scenarios with multiplier
-elixir scripts/load_test.exs -p https -s 4,5 -m 2.0
+./load_test/setup_load_test.sh   # One-time setup
+./scripts/start_server.sh         # Start with high FD limits
+./load_test/run_load_test.sh http # Run tests
 ```
 
 ### Other Test Scripts
@@ -217,16 +106,22 @@ elixir scripts/load_test.exs -p https -s 4,5 -m 2.0
 | `scripts/test_liveview_load.exs` | LiveView concurrent connections |
 | `scripts/test_large_upload.sh` | Large file upload handling |
 
-### Standalone Mock Servers
+## Benchmark Results
 
-For manual testing, you can start mock servers separately:
+### Partition Cleanup (100K rows)
+- INSERT: 2.97s (33,635 rows/sec via TrafficRepo.insert_all)
+- Partition DROP: 13.48 ms
+- File cleanup: 274.97 ms (1,000 files)
 
-| Script | Ports | Description |
-|--------|-------|-------------|
-| `scripts/mock_server_http.exs` | 9000-9099 | HTTP mock servers |
-| `scripts/mock_server_https.exs` | 9400-9499 | HTTPS mock servers |
+### Proxy Throughput (with Bandit mock server)
+- Direct to mock: ~379 req/sec
+- Through HTTP proxy: ~125 req/sec (~33% of direct)
 
-**Note:** The load test script starts its own embedded mock servers automatically.
+The proxy overhead is expected due to:
+- Request/response recording to database
+- SSL certificate handling
+- Header parsing and modification
+- Real-time LiveView updates via PubSub
 
 ## Performance Tuning
 

@@ -142,6 +142,7 @@ defmodule LoadTest.MockServer do
           port: port,
           plug: LoadTest.MockServer.Router,
           scheme: :http,
+          startup_log: false,
           thousand_island_options: [num_acceptors: 100]
         ]
 
@@ -174,6 +175,7 @@ defmodule LoadTest.MockServer do
               scheme: :https,
               certfile: cert_path,
               keyfile: key_path,
+              startup_log: false,
               thousand_island_options: [num_acceptors: 100]
             ]
 

@@ -34,8 +34,10 @@ defmodule LoadTest.Common do
     error_count = Enum.count(all_results, &(&1.status == :error))
     errors = Enum.filter(all_results, &(&1.status == :error))
 
+    # Only use successful response times for metrics (failed requests have 0ms times)
     response_times =
       all_results
+      |> Enum.filter(&(&1.status == :success))
       |> Enum.map(&Map.get(&1, :response_time))
       |> Enum.sort()
 
@@ -51,7 +53,9 @@ defmodule LoadTest.Common do
     min_response = List.first(response_times) || 0
     max_response = List.last(response_times) || 0
 
-    requests_per_sec = total_requests / (duration / 1000)
+    # Use actual duration for req/s, but ensure minimum of 100ms to avoid division issues
+    effective_duration = max(duration, 100)
+    requests_per_sec = success_count / (effective_duration / 1000)
 
     error_breakdown =
       if error_count > 0 do
@@ -217,12 +221,30 @@ defmodule LoadTest.Common do
   end
 
   def display_basic_metrics(direct, proxy) do
+    # Helper to format req/s - show "N/A" when 0% success rate
+    format_rps = fn rate, success_rate ->
+      if success_rate == 0.0, do: "N/A", else: format_number(rate)
+    end
+
+    # Helper to format response time - show "N/A" when no successful requests
+    format_time = fn time, success_rate ->
+      if success_rate == 0.0, do: "N/A", else: "#{time}ms"
+    end
+
+    # Calculate overhead only if both have meaningful data
+    rps_overhead =
+      if direct.success_rate > 0 and proxy.success_rate > 0 do
+        format_rps_overhead(direct.requests_per_sec, proxy.requests_per_sec)
+      else
+        "-"
+      end
+
     IO.puts(
       format_row([
-        "Requests/sec",
-        format_number(direct.requests_per_sec),
-        format_number(proxy.requests_per_sec),
-        format_rps_overhead(direct.requests_per_sec, proxy.requests_per_sec)
+        "Successful req/s",
+        format_rps.(direct.requests_per_sec, direct.success_rate),
+        format_rps.(proxy.requests_per_sec, proxy.success_rate),
+        rps_overhead
       ])
     )
 
@@ -235,56 +257,89 @@ defmodule LoadTest.Common do
       ])
     )
 
+    # Only show response time metrics if there are successful requests
     if proxy.min_response > 0 and direct.min_response > 0 do
       IO.puts(
         format_row([
           "Min response",
-          "#{direct.min_response}ms",
-          "#{proxy.min_response}ms",
+          format_time.(direct.min_response, direct.success_rate),
+          format_time.(proxy.min_response, proxy.success_rate),
           format_overhead(direct.min_response, proxy.min_response)
         ])
       )
     end
 
-    if direct.median_response > 0 do
+    if direct.median_response > 0 or proxy.median_response > 0 do
+      overhead =
+        if direct.success_rate > 0 and proxy.success_rate > 0 do
+          format_overhead(direct.median_response, proxy.median_response)
+        else
+          "-"
+        end
+
       IO.puts(
         format_row([
           "Median response",
-          "#{direct.median_response}ms",
-          "#{proxy.median_response}ms",
-          format_overhead(direct.median_response, proxy.median_response)
+          format_time.(direct.median_response, direct.success_rate),
+          format_time.(proxy.median_response, proxy.success_rate),
+          overhead
         ])
       )
     end
 
-    IO.puts(
-      format_row([
-        "Avg response",
-        "#{direct.avg_response}ms",
-        "#{proxy.avg_response}ms",
-        format_overhead(direct.avg_response, proxy.avg_response)
-      ])
-    )
+    if direct.avg_response > 0 or proxy.avg_response > 0 do
+      overhead =
+        if direct.success_rate > 0 and proxy.success_rate > 0 do
+          format_overhead(direct.avg_response, proxy.avg_response)
+        else
+          "-"
+        end
 
-    if direct.p95_response > 0 do
+      IO.puts(
+        format_row([
+          "Avg response",
+          format_time.(direct.avg_response, direct.success_rate),
+          format_time.(proxy.avg_response, proxy.success_rate),
+          overhead
+        ])
+      )
+    end
+
+    if direct.p95_response > 0 or proxy.p95_response > 0 do
+      overhead =
+        if direct.success_rate > 0 and proxy.success_rate > 0 do
+          format_overhead(direct.p95_response, proxy.p95_response)
+        else
+          "-"
+        end
+
       IO.puts(
         format_row([
           "95th percentile",
-          "#{direct.p95_response}ms",
-          "#{proxy.p95_response}ms",
-          format_overhead(direct.p95_response, proxy.p95_response)
+          format_time.(direct.p95_response, direct.success_rate),
+          format_time.(proxy.p95_response, proxy.success_rate),
+          overhead
         ])
       )
     end
 
-    IO.puts(
-      format_row([
-        "Max response",
-        "#{direct.max_response}ms",
-        "#{proxy.max_response}ms",
-        format_overhead(direct.max_response, proxy.max_response)
-      ])
-    )
+    if direct.max_response > 0 or proxy.max_response > 0 do
+      overhead =
+        if direct.success_rate > 0 and proxy.success_rate > 0 do
+          format_overhead(direct.max_response, proxy.max_response)
+        else
+          "-"
+        end
+
+      IO.puts(
+        format_row([
+          "Max response",
+          format_time.(direct.max_response, direct.success_rate),
+          format_time.(proxy.max_response, proxy.success_rate),
+          overhead
+        ])
+      )
+    end
 
     IO.puts(
       format_row([
@@ -294,6 +349,26 @@ defmodule LoadTest.Common do
         format_duration_overhead(direct.duration, proxy.duration)
       ])
     )
+
+    # Warn if success rates differ significantly - comparison may be misleading
+    rate_diff = abs(direct.success_rate - proxy.success_rate)
+
+    if rate_diff > 20 do
+      IO.puts("")
+      IO.puts("  ⚠️  Success rates differ by #{Float.round(rate_diff, 1)}% - comparison may be misleading")
+
+      cond do
+        direct.success_rate < proxy.success_rate ->
+          IO.puts("     Direct connections hitting resource limits (port exhaustion)")
+          IO.puts("     Proxy provides connection pooling advantage at high concurrency")
+
+        proxy.success_rate < direct.success_rate ->
+          IO.puts("     Proxy may be overloaded or hitting connection limits")
+
+        true ->
+          :ok
+      end
+    end
   end
 
   def display_errors(label, results) do
@@ -307,8 +382,11 @@ defmodule LoadTest.Common do
   end
 
   def display_no_proxy_metrics(direct) do
-    IO.puts(format_row(["Requests/sec", "#{direct.requests_per_sec}", "N/A", "N/A"]))
+    rps = if direct.success_rate == 0.0, do: "N/A", else: format_number(direct.requests_per_sec)
+    avg = if direct.success_rate == 0.0, do: "N/A", else: "#{direct.avg_response}ms"
+
+    IO.puts(format_row(["Successful req/s", rps, "N/A", "N/A"]))
     IO.puts(format_row(["Success rate", "#{direct.success_rate}%", "N/A", "N/A"]))
-    IO.puts(format_row(["Avg response", "#{direct.avg_response}ms", "N/A", "N/A"]))
+    IO.puts(format_row(["Avg response", avg, "N/A", "N/A"]))
   end
 end

@@ -8,10 +8,10 @@
 # 2. Creates the "Load Test" tenant and proxy user via RPC
 #
 # Usage:
-#   ./scripts/setup_load_test.sh          # Full setup
-#   ./scripts/setup_load_test.sh network  # Network setup only
-#   ./scripts/setup_load_test.sh tenant   # Tenant setup only (requires running server)
-#   ./scripts/setup_load_test.sh remove   # Remove loopback alias
+#   ./load_test/setup_load_test.sh          # Full setup
+#   ./load_test/setup_load_test.sh network  # Network setup only
+#   ./load_test/setup_load_test.sh tenant   # Tenant setup only (requires running server)
+#   ./load_test/setup_load_test.sh remove   # Remove loopback alias
 # =============================================================================
 
 set -e
@@ -141,7 +141,7 @@ setup_tenant() {
         exit 1
     fi
 
-    elixir --name loadtest_setup@127.0.0.1 --cookie reactive_proxy_secret -e '
+    elixir --name "loadtest_setup_$$@127.0.0.1" --cookie reactive_proxy_secret -e '
       case Node.connect(:"reactive_proxy@127.0.0.1") do
         true ->
           IO.puts("Connected to Phoenix server")
@@ -193,8 +193,8 @@ case "${1:-}" in
         echo "  http://localhost:4000/admin/tenants"
         echo ""
         echo "You can now run load tests with:"
-        echo "  ./scripts/run_load_test.sh http"
-        echo "  ./scripts/run_load_test.sh https"
-        echo "  ./scripts/run_load_test.sh http2"
+        echo "  ./load_test/run_load_test.sh http"
+        echo "  ./load_test/run_load_test.sh https"
+        echo "  ./load_test/run_load_test.sh http2"
         ;;
 esac

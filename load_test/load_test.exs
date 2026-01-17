@@ -5,14 +5,14 @@
 # =============================================================================
 #
 # Usage:
-#   elixir scripts/load_test.exs --protocol http
-#   elixir scripts/load_test.exs --protocol https
-#   elixir scripts/load_test.exs --protocol http2
+#   elixir load_test/load_test.exs --protocol http
+#   elixir load_test/load_test.exs --protocol https
+#   elixir load_test/load_test.exs --protocol http2
 #
 # Or via the shell wrapper:
-#   ./scripts/run_load_test.sh http
-#   ./scripts/run_load_test.sh https
-#   ./scripts/run_load_test.sh http2
+#   ./load_test/run_load_test.sh http
+#   ./load_test/run_load_test.sh https
+#   ./load_test/run_load_test.sh http2
 # =============================================================================
 
 # Parse command line arguments
@@ -22,10 +22,11 @@
       protocol: :string,
       scenario: :string,
       multiplier: :float,
+      warmup: :integer,
       list: :boolean,
       help: :boolean
     ],
-    aliases: [p: :protocol, s: :scenario, m: :multiplier, l: :list, h: :help]
+    aliases: [p: :protocol, s: :scenario, m: :multiplier, w: :warmup, l: :list, h: :help]
   )
 
 if opts[:help] do
@@ -33,13 +34,14 @@ if opts[:help] do
   Load Test Script - Compare direct vs proxy performance
 
   Usage:
-    elixir scripts/load_test.exs --protocol <protocol> [options]
+    elixir load_test/load_test.exs --protocol <protocol> [options]
 
   Options:
     -p, --protocol     Protocol to test: http, https, or http2 (required)
     -s, --scenario     Run specific scenario(s): 1-5, "light", "medium", "heavy",
-                       "very heavy", "ultra", or comma-separated like "1,3,5"
+                       "peak", "overload", or comma-separated like "1,3,5"
     -m, --multiplier   Multiply request count (e.g., 2.0 doubles requests)
+    -w, --warmup <n>   Run n warmup rounds before recording metrics (default: 0)
     -l, --list         List available scenarios and exit
     -h, --help         Show this help message
 
@@ -47,16 +49,16 @@ if opts[:help] do
     1. Light load       - Low concurrency baseline
     2. Medium load      - Moderate traffic
     3. Heavy load       - High concurrency
-    4. Very heavy load  - Stress testing
-    5. Ultra extreme    - Maximum load
+    4. Peak load        - At capacity limit
+    5. Overload         - Beyond normal capacity
 
   Examples:
-    elixir scripts/load_test.exs -p http                    # Run all scenarios
-    elixir scripts/load_test.exs -p https -s 3              # Run only heavy load
-    elixir scripts/load_test.exs -p http2 -s 1,2,3          # Run first 3 scenarios
-    elixir scripts/load_test.exs -p http -s ultra           # Run ultra extreme only
-    elixir scripts/load_test.exs -p https -m 2.0            # Double all request counts
-    elixir scripts/load_test.exs -p http2 -s 5 -m 3.0       # Ultra with 3x requests
+    elixir load_test/load_test.exs -p http                    # Run all scenarios
+    elixir load_test/load_test.exs -p https -s 3              # Run only heavy load
+    elixir load_test/load_test.exs -p http2 -s 1,2,3          # Run first 3 scenarios
+    elixir load_test/load_test.exs -p http -s overload        # Run overload test only
+    elixir load_test/load_test.exs -p https -m 2.0            # Double all request counts
+    elixir load_test/load_test.exs -p http2 -s 5 -m 3.0       # Overload with 3x requests
   """)
 
   System.halt(0)
@@ -65,6 +67,7 @@ end
 # Store options for later use
 scenario_filter = opts[:scenario]
 request_multiplier = opts[:multiplier] || 1.0
+warmup_rounds = opts[:warmup] || 0
 
 protocol =
   case opts[:protocol] do
@@ -98,12 +101,12 @@ Mix.install([
 
 # Load shared modules
 script_dir = Path.dirname(__ENV__.file)
-Code.require_file("load_test/setup.exs", script_dir)
-Code.require_file("load_test/common.exs", script_dir)
-Code.require_file("load_test/mock_server.exs", script_dir)
-Code.require_file("load_test/connection_tracker.exs", script_dir)
-Code.require_file("load_test/http1_client.exs", script_dir)
-Code.require_file("load_test/http2_client.exs", script_dir)
+Code.require_file("support/setup.exs", script_dir)
+Code.require_file("support/common.exs", script_dir)
+Code.require_file("support/mock_server.exs", script_dir)
+Code.require_file("support/connection_tracker.exs", script_dir)
+Code.require_file("support/http1_client.exs", script_dir)
+Code.require_file("support/http2_client.exs", script_dir)
 
 # Check if load test IP interface is configured (can we bind to 127.0.0.4?)
 load_test_ip = LoadTest.Setup.load_test_ip()
@@ -145,21 +148,21 @@ defmodule LoadTest.Scenarios do
 
   def for_protocol(:http) do
     [
-      {"Light load", 10, 50, 10},
-      {"Medium load", 25, 100, 25},
-      {"Heavy load", 50, 200, 50},
-      {"Very heavy load", 100, 1200, 100},
-      {"Ultra extreme load", 1000, 1000, 100}
+      {"Light load", 10, 100, 10},
+      {"Medium load", 25, 500, 10},
+      {"Heavy load", 100, 5000, 50},
+      {"Peak load", 300, 10000, 100},
+      {"Overload", 1000, 10000, 100}
     ]
   end
 
   def for_protocol(:https) do
     [
-      {"Light load", 10, 50, 10},
-      {"Medium load", 25, 100, 10},
-      {"Heavy load", 50, 200, 10},
-      {"Very heavy load", 100, 1200, 50},
-      {"Ultra extreme load", 1000, 10000, 100}
+      {"Light load", 10, 100, 10},
+      {"Medium load", 25, 500, 10},
+      {"Heavy load", 100, 5000, 50},
+      {"Peak load", 600, 10000, 100},
+      {"Overload", 1000, 10000, 100}
     ]
   end
 
@@ -171,14 +174,10 @@ defmodule LoadTest.Scenarios do
     [
       # 10 workers, 10 ports = 10 connections, 100 requests = 10x multiplex
       {"Light load", 10, 100, 10},
-      # 20 workers, 10 ports = 20 connections, 500 requests = 25x multiplex
       {"Medium load", 20, 500, 10},
-      # 30 workers, 10 ports = 30 connections, 1000 requests = 33x multiplex
-      {"Heavy load", 30, 1000, 10},
-      # 50 workers, 10 ports = 50 connections, 2000 requests = 40x multiplex
-      {"Very heavy load", 50, 2000, 10},
-      # 100 workers, 10 ports = 100 connections, 5000 requests = 50x multiplex
-      {"Ultra extreme load", 100, 5000, 10}
+      {"Heavy load", 50, 5000, 10},
+      {"Peak load", 50, 10000, 10},
+      {"Overload", 100, 10000, 20}
     ]
   end
 
@@ -198,7 +197,7 @@ defmodule LoadTest.Scenarios do
 
     IO.puts(String.duplicate("-", 60))
     IO.puts("\nUse -s <number> or -s <name> to run specific scenarios")
-    IO.puts("Examples: -s 1  |  -s 3,4,5  |  -s heavy  |  -s \"very heavy\"")
+    IO.puts("Examples: -s 1  |  -s 3,4,5  |  -s heavy  |  -s peak")
   end
 
   @doc "Filter scenarios based on user input"
@@ -240,8 +239,8 @@ defmodule LoadTest.Scenarios do
       String.contains?(trimmed, "light") -> [1]
       String.contains?(trimmed, "medium") -> [2]
       trimmed == "heavy" -> [3]
-      String.contains?(trimmed, "very") -> [4]
-      String.contains?(trimmed, "ultra") or String.contains?(trimmed, "extreme") -> [5]
+      String.contains?(trimmed, "peak") -> [4]
+      String.contains?(trimmed, "overload") -> [5]
 
       true ->
         IO.puts("Warning: Unknown scenario filter '#{filter}', ignoring")
@@ -287,6 +286,7 @@ defmodule LoadTest.Runner do
   def run(protocol, opts \\ []) do
     scenario_filter = Keyword.get(opts, :scenario_filter)
     request_multiplier = Keyword.get(opts, :request_multiplier, 1.0)
+    warmup_rounds = Keyword.get(opts, :warmup_rounds, 0)
 
     title = protocol_title(protocol)
     IO.puts("\n🚀 ReactiveProxy #{title} Load Test")
@@ -338,6 +338,54 @@ defmodule LoadTest.Runner do
     end
     IO.puts(String.duplicate("-", 60))
 
+    # Run warmup phase if requested
+    if warmup_rounds > 0 do
+      # Get warmup scenario settings:
+      # - If user specified a scenario, use the highest from their selection
+      # - Otherwise, use Peak scenario (at capacity, not overload)
+      all_scenarios = Scenarios.for_protocol(protocol)
+      warmup_scenario =
+        if scenario_filter do
+          # Use the last (highest) scenario from filtered selection
+          Scenarios.filter(all_scenarios, scenario_filter) |> List.last()
+        else
+          # Use Peak scenario (second to last) - enough to warm up without exhausting resources
+          Enum.at(all_scenarios, -2) || List.last(all_scenarios)
+        end
+
+      {warmup_name, warmup_concurrency, warmup_total, warmup_num_ports} = warmup_scenario
+      total_warmup_requests = warmup_total * warmup_rounds
+
+      IO.puts("\n🔥 Warming up: #{warmup_rounds} round(s) using #{warmup_name} settings")
+      IO.puts("   #{total_warmup_requests} requests (#{warmup_total}/round), concurrency: #{warmup_concurrency}, ports: #{warmup_num_ports}")
+
+      # Warmup proxy connections
+      if proxy_available do
+        IO.puts("   └─ Warming up proxy...")
+        run_scenario(protocol, warmup_concurrency, warmup_total, warmup_num_ports, warmup_rounds, :proxy, ports)
+      else
+        IO.puts("   └─ Skipping warmup (proxy not available)")
+      end
+
+      # Reset trackers after warmup so metrics are clean
+      reset_tracker(protocol)
+
+      # Reset server-side PerformanceMetrics if available
+      reset_server_metrics()
+
+      # Force garbage collection to release socket resources
+      :erlang.garbage_collect()
+
+      # Wait for sockets to be released (TIME_WAIT cleanup)
+      # High concurrency warmup needs more time for port cleanup
+      cleanup_delay = if warmup_concurrency >= 500, do: 3000, else: 1000
+      IO.puts("   └─ Waiting #{cleanup_delay}ms for socket cleanup...")
+      Process.sleep(cleanup_delay)
+
+      IO.puts("   ✓ Warmup complete, starting measured tests...")
+      IO.puts(String.duplicate("-", 60))
+    end
+
     results =
       Enum.map(scenarios, fn {name, concurrency, total, num_ports, iterations} ->
         effective_total = total * iterations
@@ -367,9 +415,15 @@ defmodule LoadTest.Runner do
             nil
           end
 
-        # Cleanup between scenarios to prevent file descriptor exhaustion
+        # Cleanup between scenarios to prevent resource exhaustion
         :erlang.garbage_collect()
-        Process.sleep(500)
+        # Scale delay based on concurrency - higher concurrency needs more cleanup time
+        # Scale cleanup time with concurrency - need enough time for TIME_WAIT sockets
+        # macOS TIME_WAIT is ~60s, but we don't need full cleanup between scenarios
+        # Just enough to free up ephemeral ports for next scenario
+        cleanup_ms = max(2000, concurrency * 10)
+        IO.puts("      Waiting #{div(cleanup_ms, 1000)}s for socket cleanup...")
+        Process.sleep(cleanup_ms)
 
         {name, concurrency, effective_total, num_ports, direct_results, proxy_results}
       end)
@@ -397,6 +451,32 @@ defmodule LoadTest.Runner do
   defp start_tracker(:http2) do
     Http2Tracker.start_link()
     Http2Tracker.attach_telemetry()
+  end
+
+  defp reset_tracker(:http), do: Http1Tracker.reset()
+  defp reset_tracker(:https), do: Http1Tracker.reset()
+  defp reset_tracker(:http2), do: Http2Tracker.reset()
+
+  defp reset_server_metrics do
+    # Reset PerformanceMetrics on the Phoenix server via RPC
+    # Distribution should already be started by the shell script
+    if Node.alive?() do
+      server_node = :"reactive_proxy@127.0.0.1"
+
+      case Node.connect(server_node) do
+        true ->
+          :rpc.call(server_node, ReactiveProxy.Telemetry.PerformanceMetrics, :disable, [])
+          :rpc.call(server_node, ReactiveProxy.Telemetry.PerformanceMetrics, :enable, [])
+          # Hold metrics to accumulate across periodic flushes (load tests can take > 60s)
+          :rpc.call(server_node, ReactiveProxy.Telemetry.PerformanceMetrics, :hold_metrics, [])
+          IO.puts("   └─ Server metrics reset (holding across flushes)")
+
+        _ ->
+          :ok
+      end
+    end
+  rescue
+    _ -> :ok
   end
 
   defp run_scenario(:http, concurrency, total, num_ports, iterations, mode, ports) do
@@ -489,5 +569,41 @@ end
 # Run the test with the specified protocol and options
 LoadTest.Runner.run(protocol,
   scenario_filter: scenario_filter,
-  request_multiplier: request_multiplier
+  request_multiplier: request_multiplier,
+  warmup_rounds: warmup_rounds
 )
+
+# Print server-side performance report
+defmodule LoadTest.ServerReport do
+  def print do
+    IO.puts("\n" <> String.duplicate("=", 42))
+    IO.puts("  Performance Report")
+    IO.puts(String.duplicate("=", 42))
+
+    if Node.alive?() do
+      server_node = :"reactive_proxy@127.0.0.1"
+
+      case Node.connect(server_node) do
+        true ->
+          # Release held metrics and call report on the server
+          :rpc.call(server_node, ReactiveProxy.Telemetry.PerformanceMetrics, :release_metrics, [])
+          :rpc.call(server_node, ReactiveProxy.Telemetry.PerformanceMetrics, :report, [])
+
+        _ ->
+          IO.puts("Could not connect to server")
+          IO.puts("Run manually: ReactiveProxy.Telemetry.PerformanceMetrics.report()")
+      end
+    else
+      IO.puts("Distribution not started - run with --name flag")
+      IO.puts("Run manually: ReactiveProxy.Telemetry.PerformanceMetrics.report()")
+    end
+  rescue
+    e ->
+      IO.puts("Error getting report: #{inspect(e)}")
+  end
+end
+
+# Check if we should print server metrics (passed from shell script via env var)
+if System.get_env("LOAD_TEST_METRICS") != "false" do
+  LoadTest.ServerReport.print()
+end

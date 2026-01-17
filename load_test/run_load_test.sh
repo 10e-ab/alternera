@@ -4,9 +4,9 @@
 # =============================================================================
 #
 # Usage:
-#   ./scripts/run_load_test.sh http
-#   ./scripts/run_load_test.sh https -s 1,2,3
-#   ./scripts/run_load_test.sh http2 -s ultra -m 2.0
+#   ./load_test/run_load_test.sh http
+#   ./load_test/run_load_test.sh https -s 1,2,3
+#   ./load_test/run_load_test.sh http2 -s overload -m 2.0
 #
 # IMPORTANT: This script needs the Phoenix server to be running with sufficient
 # file descriptor limits. macOS defaults to only 256, which is too low.
@@ -31,7 +31,9 @@ PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
 PROTOCOL=""
 SCENARIO=""
 MULTIPLIER=""
+WARMUP=""
 LIST_ONLY=false
+SKIP_METRICS=false
 EXTRA_ARGS=""
 
 show_usage() {
@@ -45,6 +47,8 @@ show_usage() {
     echo "Options:"
     echo "  -s, --scenario <filter>   Run specific scenario(s): 1-5, name, or comma-separated"
     echo "  -m, --multiplier <float>  Multiply request count (e.g., 2.0 doubles requests)"
+    echo "  -w, --warmup <rounds>     Run warmup rounds before measuring (uses highest scenario)"
+    echo "  -n, --no-metrics          Skip PerformanceMetrics collection and reporting"
     echo "  -l, --list                List available scenarios and exit"
     echo "  -h, --help                Show this help message"
     echo ""
@@ -52,16 +56,17 @@ show_usage() {
     echo "  1. Light load       - Low concurrency baseline"
     echo "  2. Medium load      - Moderate traffic"
     echo "  3. Heavy load       - High concurrency"
-    echo "  4. Very heavy load  - Stress testing"
-    echo "  5. Ultra extreme    - Maximum load"
+    echo "  4. Peak load        - At capacity limit"
+    echo "  5. Overload         - Beyond normal capacity"
     echo ""
     echo "Examples:"
     echo "  $0 http                     # Run all scenarios"
     echo "  $0 https -s 3               # Run only heavy load"
     echo "  $0 http2 -s 1,2,3           # Run first 3 scenarios"
-    echo "  $0 http -s ultra            # Run ultra extreme only"
+    echo "  $0 http -s overload         # Run overload test only"
     echo "  $0 https -m 2.0             # Double all request counts"
-    echo "  $0 http2 -s 5 -m 3.0        # Ultra with 3x requests"
+    echo "  $0 http2 -s 5 -m 3.0        # Overload with 3x requests"
+    echo "  $0 http -w 1                # Run 1 warmup round first"
     echo "  $0 http -l                  # List scenarios"
 }
 
@@ -80,8 +85,16 @@ while [[ $# -gt 0 ]]; do
             MULTIPLIER="$2"
             shift 2
             ;;
+        -w|--warmup)
+            WARMUP="$2"
+            shift 2
+            ;;
         -l|--list)
             LIST_ONLY=true
+            shift
+            ;;
+        -n|--no-metrics)
+            SKIP_METRICS=true
             shift
             ;;
         -h|--help)
@@ -113,6 +126,10 @@ if [ -n "$MULTIPLIER" ]; then
     EXTRA_ARGS="$EXTRA_ARGS --multiplier $MULTIPLIER"
 fi
 
+if [ -n "$WARMUP" ]; then
+    EXTRA_ARGS="$EXTRA_ARGS --warmup $WARMUP"
+fi
+
 if [ "$LIST_ONLY" = true ]; then
     EXTRA_ARGS="$EXTRA_ARGS --list"
 fi
@@ -133,7 +150,7 @@ esac
 # If just listing, run directly and exit
 if [ "$LIST_ONLY" = true ]; then
     cd "$PROJECT_DIR"
-    elixir scripts/load_test.exs --protocol "$PROTOCOL" $EXTRA_ARGS
+    elixir load_test/load_test.exs --protocol "$PROTOCOL" $EXTRA_ARGS
     exit 0
 fi
 
@@ -145,46 +162,49 @@ echo "Note: Ensure Phoenix server was started with:"
 echo "  ./scripts/start_server.sh"
 echo ""
 
-# Reset and enable PerformanceMetrics on the running Phoenix server
-echo "Enabling PerformanceMetrics..."
-elixir --name loadtest@127.0.0.1 --cookie reactive_proxy_secret -e '
-  case Node.connect(:"reactive_proxy@127.0.0.1") do
-    true ->
-      IO.puts("Connected to Phoenix server")
+# Reset and enable PerformanceMetrics on the running Phoenix server (unless --no-metrics)
+if [ "$SKIP_METRICS" = false ]; then
+    echo "Enabling PerformanceMetrics..."
+    elixir --name "loadtest_$$@127.0.0.1" --cookie reactive_proxy_secret -e '
+      case Node.connect(:"reactive_proxy@127.0.0.1") do
+        true ->
+          IO.puts("Connected to Phoenix server")
 
-      # Reset first to clear any old metrics
-      disable_result = :rpc.call(:"reactive_proxy@127.0.0.1", ReactiveProxy.Telemetry.PerformanceMetrics, :disable, [])
-      IO.puts("Disable result: #{inspect(disable_result)}")
-      Process.sleep(100)
+          # Reset first to clear any old metrics
+          disable_result = :rpc.call(:"reactive_proxy@127.0.0.1", ReactiveProxy.Telemetry.PerformanceMetrics, :disable, [])
+          IO.puts("Disable result: #{inspect(disable_result)}")
+          Process.sleep(100)
 
-      enable_result = :rpc.call(:"reactive_proxy@127.0.0.1", ReactiveProxy.Telemetry.PerformanceMetrics, :enable, [])
-      IO.puts("Enable result: #{inspect(enable_result)}")
+          enable_result = :rpc.call(:"reactive_proxy@127.0.0.1", ReactiveProxy.Telemetry.PerformanceMetrics, :enable, [])
+          IO.puts("Enable result: #{inspect(enable_result)}")
 
-      # Verify the GenServer is running and handlers are attached
-      pid = :rpc.call(:"reactive_proxy@127.0.0.1", Process, :whereis, [ReactiveProxy.Telemetry.PerformanceMetrics])
-      IO.puts("PerformanceMetrics PID: #{inspect(pid)}")
+          # Verify the GenServer is running and handlers are attached
+          pid = :rpc.call(:"reactive_proxy@127.0.0.1", Process, :whereis, [ReactiveProxy.Telemetry.PerformanceMetrics])
+          IO.puts("PerformanceMetrics PID: #{inspect(pid)}")
 
-      # Check if telemetry handlers are attached
-      handlers = :rpc.call(:"reactive_proxy@127.0.0.1", :telemetry, :list_handlers, [[]])
-      perf_handlers = Enum.filter(handlers, fn h ->
-        case h.id do
-          id when is_binary(id) -> String.starts_with?(id, "perf-metrics")
-          _ -> false
-        end
-      end)
-      IO.puts("Attached perf-metrics handlers: #{length(perf_handlers)}")
-      Enum.each(perf_handlers, fn h -> IO.puts("  - #{h.id}") end)
+          # Verify telemetry handlers are attached
+          handlers = :rpc.call(:"reactive_proxy@127.0.0.1", :telemetry, :list_handlers, [[]])
+          perf_handlers = Enum.filter(handlers, fn h ->
+            case h.id do
+              id when is_binary(id) -> String.starts_with?(id, "perf-metrics")
+              _ -> false
+            end
+          end)
+          IO.puts("Attached perf-metrics handlers: #{length(perf_handlers)}")
 
-    false ->
-      IO.puts("ERROR: Could not connect to reactive_proxy@127.0.0.1")
-      System.halt(1)
-  end
-' || { echo "Note: Could not connect to Phoenix server for metrics (is it running with --name reactive_proxy@127.0.0.1?)"; exit 1; }
+        false ->
+          IO.puts("ERROR: Could not connect to reactive_proxy@127.0.0.1")
+          System.halt(1)
+      end
+    ' || { echo "Note: Could not connect to Phoenix server for metrics (is it running with --name reactive_proxy@127.0.0.1?)"; exit 1; }
+else
+    echo "Skipping PerformanceMetrics (--no-metrics)"
+fi
 
 # Configure Load Test tenant for the protocol
 echo ""
 echo "Configuring Load Test tenant for ${DISPLAY_NAME}..."
-elixir --name loadtest_config@127.0.0.1 --cookie reactive_proxy_secret -e "
+elixir --name "loadtest_config_$$@127.0.0.1" --cookie reactive_proxy_secret -e "
   true = Node.connect(:\"reactive_proxy@127.0.0.1\")
   protocol = String.to_atom(\"$PROTOCOL\")
   case :rpc.call(:\"reactive_proxy@127.0.0.1\", ReactiveProxy.Testing.LoadTestSetup, :configure_for_protocol, [protocol]) do
@@ -204,36 +224,25 @@ fi
 if [ -n "$MULTIPLIER" ]; then
     echo "  Request multiplier: ${MULTIPLIER}x"
 fi
+if [ -n "$WARMUP" ]; then
+    echo "  Warmup rounds: $WARMUP"
+fi
 echo "=========================================="
 
 # Run the load test (mock servers are embedded and auto-cleanup on exit)
+# The load test script will print the performance report at the end
 cd "$PROJECT_DIR"
 ulimit -n 65536 2>/dev/null || true
-elixir scripts/load_test.exs --protocol "$PROTOCOL" $EXTRA_ARGS
 
-echo ""
-echo "=========================================="
-echo "  Performance Report"
-echo "=========================================="
-
-
-# Print PerformanceMetrics report (redirect remote IO to local stdout)
-elixir --name loadtest_report@127.0.0.1 --cookie reactive_proxy_secret -e '
-  true = Node.connect(:"reactive_proxy@127.0.0.1")
-  gl = :erlang.group_leader()
-  parent = self()
-  ref = make_ref()
-  Node.spawn(:"reactive_proxy@127.0.0.1", fn ->
-    :erlang.group_leader(gl, self())
-    ReactiveProxy.Telemetry.PerformanceMetrics.report()
-    send(parent, {:done, ref})
-  end)
-  receive do
-    {:done, ^ref} -> :ok
-  after
-    10_000 -> IO.puts("Timeout waiting for report")
-  end
-' 2>/dev/null || echo "Note: Could not retrieve performance report"
+# Set env var to control metrics printing in the Elixir script
+if [ "$SKIP_METRICS" = true ]; then
+    export LOAD_TEST_METRICS=false
+    elixir load_test/load_test.exs --protocol "$PROTOCOL" $EXTRA_ARGS
+else
+    # Start with distribution enabled so we can connect to Phoenix for report
+    elixir --name "loadtest_${$}@127.0.0.1" --cookie reactive_proxy_secret \
+        load_test/load_test.exs --protocol "$PROTOCOL" $EXTRA_ARGS
+fi
 
 echo ""
 echo "Test complete"

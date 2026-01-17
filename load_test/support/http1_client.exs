@@ -144,8 +144,12 @@ defmodule LoadTest.Http1Client do
   end
 
   defp connect(:http, port, :direct) do
+    local_ip = LoadTest.Setup.load_test_ip_tuple()
     Tracker.increment_new()
-    Mint.HTTP.connect(:http, "localhost", port, mode: :passive)
+    Mint.HTTP.connect(:http, "localhost", port,
+      mode: :passive,
+      transport_opts: [ip: local_ip]
+    )
   end
 
   defp connect(:http, port, :proxy) do
@@ -159,13 +163,14 @@ defmodule LoadTest.Http1Client do
   end
 
   defp connect(:https, port, :direct) do
+    local_ip = LoadTest.Setup.load_test_ip_tuple()
     Tracker.increment_new()
 
     # Force HTTP/1.1 to avoid HTTP/2 negotiation (we have a separate HTTP/2 client)
     Mint.HTTP.connect(:https, "localhost", port,
       mode: :passive,
       protocols: [:http1],
-      transport_opts: [verify: :verify_none]
+      transport_opts: [ip: local_ip, verify: :verify_none]
     )
   end
 
@@ -200,7 +205,7 @@ defmodule LoadTest.Http1Client do
 
   defp receive_response(conn, ref, status, retries \\ 0)
 
-  defp receive_response(conn, ref, status, retries) when retries > 100 do
+  defp receive_response(conn, _ref, _status, retries) when retries > 100 do
     {:error, conn, :timeout}
   end
 

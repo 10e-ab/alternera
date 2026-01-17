@@ -266,8 +266,9 @@ defmodule LoadTest.Http2Client do
   end
 
   defp connect(:direct, port) do
+    local_ip = LoadTest.Setup.load_test_ip_tuple()
     Mint.HTTP.connect(:https, "localhost", port,
-      transport_opts: [verify: :verify_none],
+      transport_opts: [ip: local_ip, verify: :verify_none],
       timeout: 5_000
     )
   end
