@@ -150,36 +150,36 @@ defmodule ReactiveProxy.SystemTest.RoutingTransformationsAdvancedTest do
     end
   end
 
-  defp get_rule_as_map(tenant_id, rule_id, api_key) do
-    url = "#{@phoenix_base_url}/tenants/#{tenant_id}/routing-rules/#{rule_id}"
-
-    case Req.get(url, headers: auth_headers(api_key)) do
-      {:ok, %{status: 200, body: body}} ->
-        rule_data = get_in(body, ["data"])
-        attrs = get_in(rule_data, ["attributes"]) || %{}
-
-        rule_map = %{
-          "id" => rule_data["id"],
-          "name" => attrs["name"],
-          "enabled" => attrs["enabled"],
-          "host_pattern" => attrs["host_pattern"],
-          "priority" => attrs["priority"],
-          "continue" => attrs["continue"],
-          "conditions" => attrs["conditions"],
-          "request_transformations" => attrs["request_transformations"],
-          "response_transformations" => attrs["response_transformations"],
-          "metadata" => attrs["metadata"]
-        }
-
-        {:ok, rule_map}
-
-      {:ok, %{status: status, body: body}} ->
-        {:error, "Failed to get rule: status=#{status}, body=#{inspect(body)}"}
-
-      {:error, error} ->
-        {:error, error}
-    end
-  end
+  # defp get_rule_as_map(tenant_id, rule_id, api_key) do
+  #   url = "#{@phoenix_base_url}/tenants/#{tenant_id}/routing-rules/#{rule_id}"
+  #
+  #   case Req.get(url, headers: auth_headers(api_key)) do
+  #     {:ok, %{status: 200, body: body}} ->
+  #       rule_data = get_in(body, ["data"])
+  #       attrs = get_in(rule_data, ["attributes"]) || %{}
+  #
+  #       rule_map = %{
+  #         "id" => rule_data["id"],
+  #         "name" => attrs["name"],
+  #         "enabled" => attrs["enabled"],
+  #         "host_pattern" => attrs["host_pattern"],
+  #         "priority" => attrs["priority"],
+  #         "continue" => attrs["continue"],
+  #         "conditions" => attrs["conditions"],
+  #         "request_transformations" => attrs["request_transformations"],
+  #         "response_transformations" => attrs["response_transformations"],
+  #         "metadata" => attrs["metadata"]
+  #       }
+  #
+  #       {:ok, rule_map}
+  #
+  #     {:ok, %{status: status, body: body}} ->
+  #       {:error, "Failed to get rule: status=#{status}, body=#{inspect(body)}"}
+  #
+  #     {:error, error} ->
+  #       {:error, error}
+  #   end
+  # end
 
   defp cleanup_all_rules(tenant_id, api_key) do
     case list_rules(tenant_id, api_key) do
@@ -212,7 +212,7 @@ defmodule ReactiveProxy.SystemTest.RoutingTransformationsAdvancedTest do
 
   defp wait_for_rule_propagation, do: Process.sleep(200)
 
-  defp test_server_url(path \\ "/") do
+  defp test_server_url(path) do
     TestServer.url(path)
   end
 

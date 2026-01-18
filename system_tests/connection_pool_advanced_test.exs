@@ -119,7 +119,7 @@ defmodule ReactiveProxy.SystemTest.ConnectionPoolAdvancedTest do
       Logger.info("High load test: #{successes}/50 succeeded, #{success_count} recorded")
     end
 
-    test "handles very high concurrency (100 requests)", %{tenant: tenant} do
+    test "handles very high concurrency (100 requests)", %{tenant: _tenant} do
       # Add routes for extreme concurrency
       for i <- 1..100 do
         TestServer.add("/extreme-#{i}",
@@ -404,7 +404,7 @@ defmodule ReactiveProxy.SystemTest.ConnectionPoolAdvancedTest do
       Logger.info("Slow upstream handling: fast=#{fast_duration}ms")
     end
 
-    test "multiple slow requests are handled concurrently", %{tenant: tenant} do
+    test "multiple slow requests are handled concurrently", %{tenant: _tenant} do
       # Add multiple slow endpoints
       for i <- 1..5 do
         TestServer.add("/slow-#{i}",
@@ -585,7 +585,7 @@ defmodule ReactiveProxy.SystemTest.ConnectionPoolAdvancedTest do
 
     test "HTTP/2 multiplexing is faster than sequential", %{
       https_instance: https_instance,
-      tenant: tenant
+      tenant: _tenant
     } do
       # Add routes for multiplexing test
       for i <- 1..5 do

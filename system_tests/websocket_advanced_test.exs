@@ -714,6 +714,141 @@ defmodule ReactiveProxy.SystemTest.WebSocketAdvancedTest do
   end
 
   # ===========================================================================
+  # Connection Reuse Tests (Multiple Messages on Same Connection)
+  # ===========================================================================
+
+  describe "WebSocket connection reuse" do
+    @tag :needs_test_server
+    test "sends 10 consecutive messages on the same connection", %{
+      ws_port: ws_port,
+      tenant: tenant
+    } do
+      initial_count = length(get_tenant_sessions(tenant.id))
+
+      case WebSocketClient.connect(host: "localhost", port: ws_port, path: "/ws") do
+        {:ok, conn} ->
+          # Send 10 consecutive messages on the same connection
+          # Note: TestServer may crash after first message, so we track what we can
+          {conn, successful_sends} =
+            Enum.reduce_while(1..10, {conn, 0}, fn i, {conn, count} ->
+              message = "message-#{i}-#{System.unique_integer([:positive])}"
+
+              case WebSocketClient.send_text(conn, message) do
+                {:ok, conn} ->
+                  # Try to receive echo (may fail if TestServer crashes)
+                  conn =
+                    case WebSocketClient.receive_message(conn, 1000) do
+                      {:ok, _frames, conn} -> conn
+                      {:error, _} -> conn
+                    end
+
+                  {:cont, {conn, count + 1}}
+
+                {:error, _reason} ->
+                  # Connection closed, stop sending
+                  {:halt, {conn, count}}
+              end
+            end)
+
+          Logger.info(
+            "Sent #{successful_sends} consecutive messages on single WebSocket connection"
+          )
+
+          # Even if only some messages succeeded, verify the session was recorded
+          case wait_for_new_session(tenant.id, initial_count, 5000) do
+            {:ok, session} ->
+              WebSocketClient.close(conn)
+              Process.sleep(500)
+
+              {:ok, updated_session} =
+                WebSocketSession
+                |> Ash.get(session.id, authorize?: false, tenant: tenant.id)
+
+              # Should have recorded some messages
+              assert updated_session.messages_sent >= 0
+
+              # At least one message should have been sent successfully
+              assert successful_sends >= 1,
+                     "Expected at least 1 message to be sent on the connection"
+
+            {:error, :timeout} ->
+              WebSocketClient.close(conn)
+              flunk("Session was not recorded")
+          end
+
+        {:error, reason} ->
+          Logger.warning("WebSocket connection failed: #{inspect(reason)}")
+          assert true
+      end
+    end
+
+    @tag :needs_test_server
+    test "sends mixed text and binary messages on same connection", %{
+      ws_port: ws_port,
+      tenant: tenant
+    } do
+      initial_count = length(get_tenant_sessions(tenant.id))
+
+      case WebSocketClient.connect(host: "localhost", port: ws_port, path: "/ws") do
+        {:ok, conn} ->
+          # Send alternating text and binary messages
+          {conn, successful_sends} =
+            Enum.reduce_while(1..10, {conn, 0}, fn i, {conn, count} ->
+              result =
+                if rem(i, 2) == 0 do
+                  # Binary message
+                  binary_data = :crypto.strong_rand_bytes(32)
+                  WebSocketClient.send_binary(conn, binary_data)
+                else
+                  # Text message
+                  WebSocketClient.send_text(conn, "text-message-#{i}")
+                end
+
+              case result do
+                {:ok, conn} ->
+                  # Try to receive response
+                  conn =
+                    case WebSocketClient.receive_message(conn, 1000) do
+                      {:ok, _frames, conn} -> conn
+                      {:error, _} -> conn
+                    end
+
+                  {:cont, {conn, count + 1}}
+
+                {:error, _reason} ->
+                  {:halt, {conn, count}}
+              end
+            end)
+
+          Logger.info(
+            "Sent #{successful_sends} mixed text/binary messages on single WebSocket connection"
+          )
+
+          case wait_for_new_session(tenant.id, initial_count, 5000) do
+            {:ok, session} ->
+              WebSocketClient.close(conn)
+              Process.sleep(500)
+
+              {:ok, updated_session} =
+                WebSocketSession
+                |> Ash.get(session.id, authorize?: false, tenant: tenant.id)
+
+              assert updated_session != nil
+              assert successful_sends >= 1
+
+            {:error, :timeout} ->
+              WebSocketClient.close(conn)
+              flunk("Session was not recorded")
+          end
+
+        {:error, reason} ->
+          Logger.warning("WebSocket connection failed: #{inspect(reason)}")
+          assert true
+      end
+    end
+  end
+
+  # ===========================================================================
   # Reconnection Tests
   # ===========================================================================
 

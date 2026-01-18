@@ -388,6 +388,278 @@ defmodule ReactiveProxy.SystemTest.HTTP1OutboundTest do
       assert exchange.url =~ "https://"
     end
   end
+
+  describe "HTTPS connection reuse through CONNECT tunnel" do
+    setup do
+      # Start TestServer for HTTPS upstream
+      TestServer.start(scheme: :https)
+      tenant = SystemTestHelper.get_system_test_tenant()
+      %{tenant: tenant}
+    end
+
+    test "makes 10 consecutive HTTPS requests through same tunnel", %{tenant: tenant} do
+      # Add 10 routes for sequential requests
+      for i <- 1..10 do
+        TestServer.add("/https-seq-#{i}",
+          via: :get,
+          to: fn conn ->
+            Plug.Conn.send_resp(conn, 200, Jason.encode!(%{request: i, path: "/https-seq-#{i}"}))
+          end
+        )
+      end
+
+      uri = URI.parse(TestServer.url())
+
+      # Establish CONNECT tunnel to proxy
+      {:ok, tcp_socket} =
+        :gen_tcp.connect(
+          ~c"127.0.0.1",
+          8888,
+          [:binary, active: false, ip: {127, 0, 0, 3}],
+          10_000
+        )
+
+      # Send CONNECT request
+      connect_req =
+        "CONNECT #{uri.host}:#{uri.port} HTTP/1.1\r\nHost: #{uri.host}:#{uri.port}\r\n\r\n"
+
+      :ok = :gen_tcp.send(tcp_socket, connect_req)
+
+      # Read CONNECT response
+      {:ok, connect_response} = :gen_tcp.recv(tcp_socket, 0, 10_000)
+      assert connect_response =~ "200"
+
+      # Upgrade to TLS (HTTP/1.1 only, no ALPN)
+      {:ok, tls_socket} =
+        :ssl.connect(tcp_socket,
+          verify: :verify_none,
+          server_name_indication: String.to_charlist(uri.host)
+        )
+
+      try do
+        test_ids =
+          for i <- 1..10 do
+            test_id = "https-seq-#{System.unique_integer([:positive])}-#{i}"
+
+            # Build HTTP/1.1 request
+            request =
+              "GET /https-seq-#{i} HTTP/1.1\r\n" <>
+                "Host: #{uri.host}:#{uri.port}\r\n" <>
+                "X-Test-Request-Id: #{test_id}\r\n" <>
+                "Connection: keep-alive\r\n" <>
+                "\r\n"
+
+            :ok = :ssl.send(tls_socket, request)
+
+            # Read response
+            {:ok, response_data} = receive_https_response(tls_socket)
+            {status, _headers, body} = parse_http_response(response_data)
+
+            assert status == 200, "Request #{i} should succeed, got status #{status}"
+
+            response_body = Jason.decode!(body)
+            assert response_body["request"] == i
+            assert response_body["path"] == "/https-seq-#{i}"
+
+            test_id
+          end
+
+        Logger.info("Completed 10 sequential HTTPS requests through single CONNECT tunnel")
+
+        # Wait for exchanges to be recorded
+        Process.sleep(500)
+
+        # Verify exchanges were recorded
+        first_exchange =
+          SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, Enum.at(test_ids, 0))
+
+        assert first_exchange != nil, "First exchange should be recorded"
+
+        last_exchange =
+          SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, Enum.at(test_ids, 9))
+
+        assert last_exchange != nil, "Last exchange should be recorded"
+      after
+        :ssl.close(tls_socket)
+      end
+    end
+
+    test "HTTPS connection reuse with mixed GET and POST requests", %{tenant: _tenant} do
+      # Add routes for mixed request types
+      for i <- 1..10 do
+        if rem(i, 2) == 0 do
+          TestServer.add("/https-mixed-#{i}",
+            via: :post,
+            to: fn conn ->
+              {:ok, body, conn} = Plug.Conn.read_body(conn)
+
+              Plug.Conn.send_resp(
+                conn,
+                201,
+                Jason.encode!(%{request: i, method: "POST", received: body})
+              )
+            end
+          )
+        else
+          TestServer.add("/https-mixed-#{i}",
+            via: :get,
+            to: fn conn ->
+              Plug.Conn.send_resp(conn, 200, Jason.encode!(%{request: i, method: "GET"}))
+            end
+          )
+        end
+      end
+
+      uri = URI.parse(TestServer.url())
+
+      # Establish CONNECT tunnel
+      {:ok, tcp_socket} =
+        :gen_tcp.connect(
+          ~c"127.0.0.1",
+          8888,
+          [:binary, active: false, ip: {127, 0, 0, 3}],
+          10_000
+        )
+
+      connect_req =
+        "CONNECT #{uri.host}:#{uri.port} HTTP/1.1\r\nHost: #{uri.host}:#{uri.port}\r\n\r\n"
+
+      :ok = :gen_tcp.send(tcp_socket, connect_req)
+      {:ok, connect_response} = :gen_tcp.recv(tcp_socket, 0, 10_000)
+      assert connect_response =~ "200"
+
+      # Upgrade to TLS
+      {:ok, tls_socket} =
+        :ssl.connect(tcp_socket,
+          verify: :verify_none,
+          server_name_indication: String.to_charlist(uri.host)
+        )
+
+      try do
+        for i <- 1..10 do
+          test_id = "https-mixed-#{System.unique_integer([:positive])}-#{i}"
+
+          request =
+            if rem(i, 2) == 0 do
+              post_body = Jason.encode!(%{data: "request-#{i}"})
+
+              "POST /https-mixed-#{i} HTTP/1.1\r\n" <>
+                "Host: #{uri.host}:#{uri.port}\r\n" <>
+                "X-Test-Request-Id: #{test_id}\r\n" <>
+                "Content-Type: application/json\r\n" <>
+                "Content-Length: #{byte_size(post_body)}\r\n" <>
+                "Connection: keep-alive\r\n" <>
+                "\r\n" <>
+                post_body
+            else
+              "GET /https-mixed-#{i} HTTP/1.1\r\n" <>
+                "Host: #{uri.host}:#{uri.port}\r\n" <>
+                "X-Test-Request-Id: #{test_id}\r\n" <>
+                "Connection: keep-alive\r\n" <>
+                "\r\n"
+            end
+
+          :ok = :ssl.send(tls_socket, request)
+
+          {:ok, response_data} = receive_https_response(tls_socket)
+          {status, _headers, body} = parse_http_response(response_data)
+
+          response_body = Jason.decode!(body)
+
+          if rem(i, 2) == 0 do
+            assert status == 201, "POST request #{i} should return 201"
+            assert response_body["method"] == "POST"
+          else
+            assert status == 200, "GET request #{i} should return 200"
+            assert response_body["method"] == "GET"
+          end
+        end
+
+        Logger.info("Completed 10 mixed HTTPS requests through single CONNECT tunnel")
+      after
+        :ssl.close(tls_socket)
+      end
+    end
+  end
+
+  # Helper functions for HTTPS connection reuse tests
+
+  defp receive_https_response(socket, timeout \\ 10_000) do
+    receive_https_response_loop(socket, <<>>, timeout)
+  end
+
+  defp receive_https_response_loop(socket, acc, timeout) do
+    case :ssl.recv(socket, 0, timeout) do
+      {:ok, data} ->
+        combined = acc <> data
+
+        case check_response_complete(combined) do
+          :complete -> {:ok, combined}
+          :need_more -> receive_https_response_loop(socket, combined, timeout)
+        end
+
+      {:error, :timeout} when byte_size(acc) > 0 ->
+        {:ok, acc}
+
+      {:error, reason} ->
+        {:error, reason}
+    end
+  end
+
+  defp check_response_complete(data) do
+    case :binary.split(data, "\r\n\r\n") do
+      [_headers_only] ->
+        :need_more
+
+      [headers, body] ->
+        cond do
+          String.contains?(String.downcase(headers), "transfer-encoding: chunked") ->
+            if String.ends_with?(body, "0\r\n\r\n") or String.contains?(body, "\r\n0\r\n\r\n") do
+              :complete
+            else
+              :need_more
+            end
+
+          content_length = extract_content_length(headers) ->
+            if byte_size(body) >= content_length, do: :complete, else: :need_more
+
+          true ->
+            if byte_size(body) > 0, do: :complete, else: :need_more
+        end
+    end
+  end
+
+  defp extract_content_length(headers) do
+    case Regex.run(~r/content-length:\s*(\d+)/i, headers) do
+      [_, length] -> String.to_integer(length)
+      _ -> nil
+    end
+  end
+
+  defp parse_http_response(response) do
+    [headers_part, body] =
+      case :binary.split(response, "\r\n\r\n") do
+        [h, b] -> [h, b]
+        [h] -> [h, ""]
+      end
+
+    [status_line | _header_lines] = String.split(headers_part, "\r\n")
+    [_proto, status_str | _] = String.split(status_line, " ", parts: 3)
+    status = String.to_integer(status_str)
+
+    headers =
+      headers_part
+      |> String.split("\r\n")
+      |> Enum.drop(1)
+      |> Enum.reduce(%{}, fn line, acc ->
+        case String.split(line, ": ", parts: 2) do
+          [key, value] -> Map.put(acc, String.downcase(key), value)
+          _ -> acc
+        end
+      end)
+
+    {status, headers, body}
+  end
 end
 
 # Run the tests and exit with proper code

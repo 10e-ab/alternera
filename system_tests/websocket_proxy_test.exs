@@ -106,7 +106,7 @@ defmodule ReactiveProxy.SystemTest.WebSocketProxyTest do
     end
   end
 
-  defp wait_for_new_session(tenant_id, initial_count, timeout \\ 5000) do
+  defp wait_for_new_session(tenant_id, initial_count, timeout) do
     deadline = System.monotonic_time(:millisecond) + timeout
 
     wait_for_new_session_loop(tenant_id, initial_count, deadline)
@@ -127,7 +127,7 @@ defmodule ReactiveProxy.SystemTest.WebSocketProxyTest do
     end
   end
 
-  defp wait_for_session_messages(session_id, tenant_id, min_count, timeout \\ 5000) do
+  defp wait_for_session_messages(session_id, tenant_id, min_count, timeout) do
     deadline = System.monotonic_time(:millisecond) + timeout
 
     wait_for_session_messages_loop(session_id, tenant_id, min_count, deadline)

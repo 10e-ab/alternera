@@ -36,8 +36,16 @@ defmodule SetupHelper do
         # Update settings if needed
         updates = %{}
         updates = if tenant.name != name, do: Map.put(updates, :name, name), else: updates
-        updates = if tenant.websocket_enabled != websocket_enabled, do: Map.put(updates, :websocket_enabled, websocket_enabled), else: updates
-        updates = if tenant.inbound_protocol_preference != inbound_protocol_preference, do: Map.put(updates, :inbound_protocol_preference, inbound_protocol_preference), else: updates
+
+        updates =
+          if tenant.websocket_enabled != websocket_enabled,
+            do: Map.put(updates, :websocket_enabled, websocket_enabled),
+            else: updates
+
+        updates =
+          if tenant.inbound_protocol_preference != inbound_protocol_preference,
+            do: Map.put(updates, :inbound_protocol_preference, inbound_protocol_preference),
+            else: updates
 
         if map_size(updates) > 0 do
           IO.puts("  Updating tenant '#{name}' with: #{inspect(updates)}")
@@ -49,6 +57,7 @@ defmodule SetupHelper do
 
       _ ->
         IO.puts("  Creating tenant '#{name}' (websocket_enabled: #{websocket_enabled})")
+
         Ash.Seed.seed!(Tenant, %{
           id: id,
           name: name,
@@ -105,8 +114,12 @@ defmodule SetupHelper do
 
     # Remove any IPs that aren't the one we want
     extra_ips = Enum.filter(existing_ips, &(&1.ip_address != ip_address))
+
     if length(extra_ips) > 0 do
-      IO.puts("  Removing #{length(extra_ips)} extra IP(s): #{Enum.map(extra_ips, & &1.ip_address) |> Enum.join(", ")}")
+      IO.puts(
+        "  Removing #{length(extra_ips)} extra IP(s): #{Enum.map(extra_ips, & &1.ip_address) |> Enum.join(", ")}"
+      )
+
       Enum.each(extra_ips, fn ip ->
         Ash.destroy!(ip, authorize?: false)
       end)
@@ -115,6 +128,7 @@ defmodule SetupHelper do
     # Create the IP if it doesn't exist
     unless has_correct_ip do
       IO.puts("  Adding IP #{ip_address}")
+
       Ash.Seed.seed!(ProxyIpAddress, %{
         ip_address: ip_address,
         proxy_user_id: proxy_user_id,
@@ -165,6 +179,7 @@ defmodule SetupHelper do
 
       _ ->
         IO.puts("  Creating #{role} membership for user in tenant")
+
         Ash.Seed.seed!(UserTenantMembership, %{
           user_id: user_id,
           tenant_id: tenant_id,
@@ -178,18 +193,21 @@ end
 # Setup "System Test" tenant (primary)
 # Enable WebSocket and HTTP/2 for system tests
 IO.puts("\n1. Setting up 'System Test' tenant...")
-tenant1 = SetupHelper.get_or_create_tenant(
-  system_test_tenant_id,
-  "System Test",
-  websocket_enabled: true,
-  inbound_protocol_preference: :auto
-)
 
-proxy_user1 = SetupHelper.get_or_create_proxy_user(
-  system_test_proxy_user_id,
-  tenant1.id,
-  "System Test User"
-)
+tenant1 =
+  SetupHelper.get_or_create_tenant(
+    system_test_tenant_id,
+    "System Test",
+    websocket_enabled: true,
+    inbound_protocol_preference: :auto
+  )
+
+proxy_user1 =
+  SetupHelper.get_or_create_proxy_user(
+    system_test_proxy_user_id,
+    tenant1.id,
+    "System Test User"
+  )
 
 SetupHelper.ensure_single_ip(
   proxy_user1.id,
@@ -200,16 +218,19 @@ SetupHelper.ensure_single_ip(
 
 # Setup "System Test 2" tenant (for multitenancy tests)
 IO.puts("\n2. Setting up 'System Test 2' tenant...")
-tenant2 = SetupHelper.get_or_create_tenant(
-  system_test_2_tenant_id,
-  "System Test 2"
-)
 
-proxy_user2 = SetupHelper.get_or_create_proxy_user(
-  system_test_2_proxy_user_id,
-  tenant2.id,
-  "System Test 2 User"
-)
+tenant2 =
+  SetupHelper.get_or_create_tenant(
+    system_test_2_tenant_id,
+    "System Test 2"
+  )
+
+proxy_user2 =
+  SetupHelper.get_or_create_proxy_user(
+    system_test_2_proxy_user_id,
+    tenant2.id,
+    "System Test 2 User"
+  )
 
 SetupHelper.ensure_single_ip(
   proxy_user2.id,
@@ -222,12 +243,14 @@ SetupHelper.ensure_single_ip(
 IO.puts("\n3. Setting up system test user...")
 system_test_email = "system-test@example.com"
 system_test_password = "changeme123"
-user = SetupHelper.get_or_create_user(
-  system_test_user_id,
-  system_test_email,
-  system_test_password,
-  tenant1.id
-)
+
+user =
+  SetupHelper.get_or_create_user(
+    system_test_user_id,
+    system_test_email,
+    system_test_password,
+    tenant1.id
+  )
 
 # Ensure user has tenant_admin access to both test tenants
 IO.puts("\n4. Setting up tenant memberships...")
@@ -235,6 +258,7 @@ SetupHelper.ensure_tenant_membership(user.id, tenant1.id, :tenant_admin)
 SetupHelper.ensure_tenant_membership(user.id, tenant2.id, :tenant_admin)
 
 IO.puts("\n" <> String.duplicate("=", 50))
+
 IO.puts("""
 System test infrastructure configured!
 

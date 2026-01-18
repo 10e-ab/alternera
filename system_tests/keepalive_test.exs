@@ -581,6 +581,154 @@ defmodule ReactiveProxy.SystemTest.KeepaliveTest do
     end
   end
 
+  describe "HTTP/1.1 connection reuse" do
+    test "makes 10 consecutive requests on the same connection", %{tenant: tenant} do
+      # Add 10 routes for 10 sequential requests
+      for i <- 1..10 do
+        TestServer.add("/seq-#{i}",
+          via: :get,
+          to: fn conn ->
+            Plug.Conn.send_resp(conn, 200, Jason.encode!(%{request: i, path: "/seq-#{i}"}))
+          end
+        )
+      end
+
+      uri = URI.parse(TestServer.url("/seq-1"))
+
+      {:ok, socket} =
+        :gen_tcp.connect(
+          @proxy_host,
+          @proxy_port,
+          [
+            :binary,
+            active: false,
+            ip: @client_ip,
+            packet: :raw
+          ],
+          @default_timeout
+        )
+
+      try do
+        test_ids =
+          for i <- 1..10 do
+            test_id = "seq-conn-#{System.unique_integer([:positive])}-#{i}"
+
+            {status, headers, body} =
+              send_http_request(socket, uri.host, uri.port, "/seq-#{i}", test_id)
+
+            assert status == 200, "Request #{i} should succeed, got status #{status}"
+            assert has_keepalive_header?(headers), "Request #{i} missing keep-alive header"
+
+            response_body = Jason.decode!(body)
+            assert response_body["request"] == i
+            assert response_body["path"] == "/seq-#{i}"
+
+            test_id
+          end
+
+        Logger.info("Completed 10 sequential requests on single HTTP/1.1 connection")
+
+        # Wait for exchanges to be recorded
+        Process.sleep(500)
+
+        # Verify exchanges were recorded (spot check first and last)
+        first_exchange =
+          SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, Enum.at(test_ids, 0))
+
+        assert first_exchange != nil, "First exchange should be recorded"
+
+        last_exchange =
+          SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, Enum.at(test_ids, 9))
+
+        assert last_exchange != nil, "Last exchange should be recorded"
+      after
+        :gen_tcp.close(socket)
+      end
+    end
+
+    test "connection reuse with mixed GET and POST requests", %{tenant: _tenant} do
+      # Add routes for mixed request types
+      for i <- 1..10 do
+        if rem(i, 2) == 0 do
+          TestServer.add("/mixed-#{i}",
+            via: :post,
+            to: fn conn ->
+              {:ok, body, conn} = Plug.Conn.read_body(conn)
+
+              Plug.Conn.send_resp(
+                conn,
+                201,
+                Jason.encode!(%{request: i, method: "POST", received: body})
+              )
+            end
+          )
+        else
+          TestServer.add("/mixed-#{i}",
+            via: :get,
+            to: fn conn ->
+              Plug.Conn.send_resp(conn, 200, Jason.encode!(%{request: i, method: "GET"}))
+            end
+          )
+        end
+      end
+
+      uri = URI.parse(TestServer.url("/mixed-1"))
+
+      {:ok, socket} =
+        :gen_tcp.connect(
+          @proxy_host,
+          @proxy_port,
+          [
+            :binary,
+            active: false,
+            ip: @client_ip,
+            packet: :raw
+          ],
+          @default_timeout
+        )
+
+      try do
+        for i <- 1..10 do
+          test_id = "mixed-conn-#{System.unique_integer([:positive])}-#{i}"
+
+          {status, headers, body} =
+            if rem(i, 2) == 0 do
+              post_body = Jason.encode!(%{data: "request-#{i}"})
+
+              send_http_request(
+                socket,
+                uri.host,
+                uri.port,
+                "/mixed-#{i}",
+                test_id,
+                method: "POST",
+                body: post_body,
+                extra_headers: "Content-Type: application/json\r\n"
+              )
+            else
+              send_http_request(socket, uri.host, uri.port, "/mixed-#{i}", test_id)
+            end
+
+          assert has_keepalive_header?(headers), "Request #{i} missing keep-alive header"
+
+          response_body = Jason.decode!(body)
+
+          if rem(i, 2) == 0 do
+            assert status == 201, "POST request #{i} should return 201"
+            assert response_body["method"] == "POST"
+          else
+            assert status == 200, "GET request #{i} should return 200"
+            assert response_body["method"] == "GET"
+          end
+        end
+
+        Logger.info("Completed 10 mixed requests on single HTTP/1.1 connection")
+      after
+        :gen_tcp.close(socket)
+      end
+    end
+  end
+
   describe "keep-alive stress tests" do
     test "handles many requests on single connection", %{tenant: tenant} do
       # Add routes for stress test

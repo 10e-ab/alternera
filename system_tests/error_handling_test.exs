@@ -79,7 +79,7 @@ defmodule ReactiveProxy.SystemTest.ErrorHandlingTest do
     TestServer.url(path)
   end
 
-  defp wait_for_exchange_by_test_id(tenant_id, test_id, opts \\ []) do
+  defp wait_for_exchange_by_test_id(tenant_id, test_id, opts) do
     timeout = Keyword.get(opts, :timeout, 5000)
     interval = Keyword.get(opts, :interval, 200)
     deadline = System.monotonic_time(:millisecond) + timeout
@@ -131,7 +131,7 @@ defmodule ReactiveProxy.SystemTest.ErrorHandlingTest do
                exchange.response_text_body =~ "Bad Gateway"
     end
 
-    test "records 502 for malformed hostname", %{tenant: tenant} do
+    test "records 502 for malformed hostname", %{tenant: _tenant} do
       test_id = "dns-malformed-#{System.unique_integer([:positive])}"
 
       {response, _} =

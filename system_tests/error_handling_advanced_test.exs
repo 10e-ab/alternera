@@ -32,8 +32,8 @@ defmodule ReactiveProxy.SystemTest.ErrorHandlingAdvancedTest do
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.Proxy.HttpExchange
 
-  @proxy_port 8888
-  @system_test_ip {127, 0, 0, 3}
+  # @proxy_port 8888
+  # @system_test_ip {127, 0, 0, 3}
 
   setup_all do
     # Start the resource tracker
@@ -119,7 +119,7 @@ defmodule ReactiveProxy.SystemTest.ErrorHandlingAdvancedTest do
           conn = Plug.Conn.send_chunked(conn, 200)
 
           for char <- String.graphemes("Hello World") do
-            {:ok, conn} = Plug.Conn.chunk(conn, char)
+            {:ok, _conn} = Plug.Conn.chunk(conn, char)
             Process.sleep(50)
           end
 
@@ -236,7 +236,7 @@ defmodule ReactiveProxy.SystemTest.ErrorHandlingAdvancedTest do
       Logger.info("Malformed response test: got expected 502")
     end
 
-    test "handles server returning incomplete headers", %{tenant: tenant} do
+    test "handles server returning incomplete headers", %{tenant: _tenant} do
       {:ok, listen_socket} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
       {:ok, port} = :inet.port(listen_socket)
 
@@ -660,7 +660,7 @@ defmodule ReactiveProxy.SystemTest.ErrorHandlingAdvancedTest do
 
   # Helper functions
 
-  defp wait_for_exchange_by_test_id(tenant_id, test_id, opts \\ []) do
+  defp wait_for_exchange_by_test_id(tenant_id, test_id, opts) do
     timeout = Keyword.get(opts, :timeout, 5000)
     interval = Keyword.get(opts, :interval, 200)
     deadline = System.monotonic_time(:millisecond) + timeout

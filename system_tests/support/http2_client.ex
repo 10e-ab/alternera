@@ -286,11 +286,19 @@ defmodule ReactiveProxy.SystemTest.Http2Client do
 
   # Collect response for a single request
   defp collect_response(conn, ref, timeout) do
-    deadline = System.monotonic_time(:millisecond) + timeout
-    do_collect_response(conn, ref, deadline, %{status: nil, headers: [], body: []})
+    case collect_response_with_conn(conn, ref, timeout) do
+      {:ok, _conn, response} -> {:ok, response}
+      {:error, reason} -> {:error, reason}
+    end
   end
 
-  defp do_collect_response(conn, ref, deadline, response) do
+  # Collect response and return updated connection (needed for sequential requests)
+  defp collect_response_with_conn(conn, ref, timeout) do
+    deadline = System.monotonic_time(:millisecond) + timeout
+    do_collect_response_with_conn(conn, ref, deadline, %{status: nil, headers: [], body: []})
+  end
+
+  defp do_collect_response_with_conn(conn, ref, deadline, response) do
     remaining = max(deadline - System.monotonic_time(:millisecond), 0)
 
     if remaining <= 0 do
@@ -303,16 +311,16 @@ defmodule ReactiveProxy.SystemTest.Http2Client do
               {done, response} = process_responses(responses, ref, response)
 
               if done do
-                {:ok, finalize_response(response)}
+                {:ok, conn, finalize_response(response)}
               else
-                do_collect_response(conn, ref, deadline, response)
+                do_collect_response_with_conn(conn, ref, deadline, response)
               end
 
             {:error, _conn, reason, _responses} ->
               {:error, reason}
 
             :unknown ->
-              do_collect_response(conn, ref, deadline, response)
+              do_collect_response_with_conn(conn, ref, deadline, response)
           end
       after
         remaining -> {:error, :timeout}
@@ -464,5 +472,91 @@ defmodule ReactiveProxy.SystemTest.Http2Client do
         {r, stream_id, resp}
       end
     end)
+  end
+
+  @doc """
+  Make multiple sequential HTTP/2 requests through the proxy on a single connection.
+  Each request waits for its response before the next is sent.
+
+  ## Options
+    - `:host` - Target host (required)
+    - `:port` - Target port (required)
+    - `:requests` - List of request specs: `[%{path: "/a", method: "GET"}, ...]`
+    - `:timeout` - Per-request timeout in ms (default: 10000)
+    - `:client_ip` - Source IP for proxy auth (default: {127, 0, 0, 3})
+
+  ## Returns
+    - `{:ok, [%{status: integer, headers: list, body: binary, protocol: atom}], conn_info}`
+    - `{:error, reason}`
+  """
+  def sequential_requests(opts) do
+    host = Keyword.fetch!(opts, :host)
+    port = Keyword.fetch!(opts, :port)
+    requests = Keyword.fetch!(opts, :requests)
+    timeout = Keyword.get(opts, :timeout, @default_timeout)
+    client_ip = Keyword.get(opts, :client_ip, {127, 0, 0, 3})
+
+    proxy = {:http, @proxy_host, @proxy_port, [transport_opts: [ip: client_ip]]}
+
+    connect_opts = [
+      proxy: proxy,
+      protocols: [:http2, :http1],
+      transport_opts: [
+        verify: :verify_none,
+        verify_fun: {fn _, _, state -> {:valid, state} end, []},
+        alpn_advertised_protocols: ["h2", "http/1.1"]
+      ],
+      timeout: timeout
+    ]
+
+    case Mint.HTTP.connect(:https, host, port, connect_opts) do
+      {:ok, conn} ->
+        protocol = if conn.__struct__ == Mint.HTTP2, do: :http2, else: :http1
+
+        result = send_sequential_requests(conn, requests, timeout, protocol, [])
+
+        case result do
+          {:ok, conn, responses} ->
+            Mint.HTTP.close(conn)
+            {:ok, responses, %{protocol: protocol, request_count: length(responses)}}
+
+          {:error, conn, reason} ->
+            if Mint.HTTP.open?(conn), do: Mint.HTTP.close(conn)
+            {:error, reason}
+        end
+
+      {:error, reason} ->
+        {:error, {:connect_failed, reason}}
+    end
+  end
+
+  defp send_sequential_requests(conn, [], _timeout, _protocol, responses) do
+    {:ok, conn, Enum.reverse(responses)}
+  end
+
+  defp send_sequential_requests(conn, [req | rest], timeout, protocol, responses) do
+    method = Map.get(req, :method, "GET")
+    path = Map.get(req, :path, "/")
+    headers = Map.get(req, :headers, [])
+    body = Map.get(req, :body, nil)
+
+    case Mint.HTTP.request(conn, method, path, headers, body) do
+      {:ok, conn, ref} ->
+        # Use collect_response_with_conn to get the updated connection
+        case collect_response_with_conn(conn, ref, timeout) do
+          {:ok, conn, response} ->
+            response_with_protocol = Map.put(response, :protocol, protocol)
+
+            send_sequential_requests(conn, rest, timeout, protocol, [
+              response_with_protocol | responses
+            ])
+
+          {:error, reason} ->
+            {:error, conn, reason}
+        end
+
+      {:error, conn, reason} ->
+        {:error, conn, reason}
+    end
   end
 end

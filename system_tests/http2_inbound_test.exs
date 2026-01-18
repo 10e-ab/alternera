@@ -141,7 +141,7 @@ defmodule ReactiveProxy.SystemTest.HTTP2InboundTest do
     receive_loop(conn, ref, acc, deadline)
   end
 
-  defp receive_loop(_conn, _ref, acc, deadline) when acc.done do
+  defp receive_loop(_conn, _ref, acc, _deadline) when acc.done do
     %{status: acc.status, headers: acc.headers, body: IO.iodata_to_binary(Enum.reverse(acc.body))}
   end
 

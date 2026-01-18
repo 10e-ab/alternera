@@ -171,6 +171,145 @@ defmodule ReactiveProxy.SystemTest.HTTP2OutboundTest do
     end
   end
 
+  describe "HTTP/2 connection reuse" do
+    test "makes 10 consecutive requests on the same connection", %{
+      h2_port: h2_port,
+      tenant: tenant
+    } do
+      # Add 10 routes for 10 sequential requests (TestServer consumes routes)
+      for i <- 1..10 do
+        TestServer.add("/seq-#{i}",
+          via: :get,
+          to: fn conn ->
+            Plug.Conn.send_resp(conn, 200, Jason.encode!(%{request: i, path: "/seq-#{i}"}))
+          end
+        )
+      end
+
+      # Build 10 request specs
+      requests =
+        for i <- 1..10 do
+          test_id = "seq-conn-#{System.unique_integer([:positive])}-#{i}"
+          %{path: "/seq-#{i}", method: "GET", headers: [{"x-test-request-id", test_id}]}
+        end
+
+      {:ok, responses, conn_info} =
+        Http2Client.sequential_requests(
+          host: "localhost",
+          port: h2_port,
+          requests: requests
+        )
+
+      # Verify we got all 10 responses
+      assert length(responses) == 10
+
+      # All requests succeeded
+      Enum.with_index(responses, 1)
+      |> Enum.each(fn {resp, i} ->
+        assert resp.status == 200, "Request #{i} should succeed, got status #{resp.status}"
+
+        body = Jason.decode!(resp.body)
+        assert body["request"] == i
+        assert body["path"] == "/seq-#{i}"
+      end)
+
+      # Log connection info
+      Logger.info(
+        "Completed #{conn_info.request_count} sequential requests on single #{conn_info.protocol} connection"
+      )
+
+      # Wait for exchanges to be recorded
+      Process.sleep(500)
+
+      # Verify exchanges were recorded (spot check first and last)
+      first_test_id =
+        get_in(Enum.at(requests, 0), [:headers])
+        |> List.keyfind("x-test-request-id", 0)
+        |> elem(1)
+
+      last_test_id =
+        get_in(Enum.at(requests, 9), [:headers])
+        |> List.keyfind("x-test-request-id", 0)
+        |> elem(1)
+
+      first_exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, first_test_id)
+      assert first_exchange != nil, "First exchange should be recorded"
+
+      last_exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, last_test_id)
+      assert last_exchange != nil, "Last exchange should be recorded"
+    end
+
+    test "connection reuse with mixed GET and POST requests", %{h2_port: h2_port} do
+      # Add routes for mixed request types
+      for i <- 1..10 do
+        if rem(i, 2) == 0 do
+          TestServer.add("/mixed-#{i}",
+            via: :post,
+            to: fn conn ->
+              {:ok, body, conn} = Plug.Conn.read_body(conn)
+
+              Plug.Conn.send_resp(
+                conn,
+                201,
+                Jason.encode!(%{request: i, method: "POST", received: body})
+              )
+            end
+          )
+        else
+          TestServer.add("/mixed-#{i}",
+            via: :get,
+            to: fn conn ->
+              Plug.Conn.send_resp(conn, 200, Jason.encode!(%{request: i, method: "GET"}))
+            end
+          )
+        end
+      end
+
+      # Build mixed request specs
+      requests =
+        for i <- 1..10 do
+          if rem(i, 2) == 0 do
+            %{
+              path: "/mixed-#{i}",
+              method: "POST",
+              headers: [{"content-type", "application/json"}],
+              body: Jason.encode!(%{data: "request-#{i}"})
+            }
+          else
+            %{path: "/mixed-#{i}", method: "GET"}
+          end
+        end
+
+      {:ok, responses, conn_info} =
+        Http2Client.sequential_requests(
+          host: "localhost",
+          port: h2_port,
+          requests: requests
+        )
+
+      assert length(responses) == 10
+
+      # Verify responses match request types
+      Enum.with_index(responses, 1)
+      |> Enum.each(fn {resp, i} ->
+        body = Jason.decode!(resp.body)
+
+        if rem(i, 2) == 0 do
+          assert resp.status == 201, "POST request #{i} should return 201"
+          assert body["method"] == "POST"
+          assert body["received"] == Jason.encode!(%{data: "request-#{i}"})
+        else
+          assert resp.status == 200, "GET request #{i} should return 200"
+          assert body["method"] == "GET"
+        end
+      end)
+
+      Logger.info(
+        "Completed #{conn_info.request_count} mixed requests on #{conn_info.protocol} connection"
+      )
+    end
+  end
+
   describe "HTTP/2 multiplexing" do
     # Note: True HTTP/2 multiplexing through proxy requires HTTP/2 ALPN negotiation.
     # These tests verify multiplexing works on a single connection.

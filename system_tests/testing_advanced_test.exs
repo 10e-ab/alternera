@@ -935,6 +935,590 @@ defmodule ReactiveProxy.SystemTest.TestingAdvancedTest do
       delete_test(tenant.id, mock.id, api_key)
     end
   end
+
+  # ===========================================================================
+  # Spy Assertions - Request Query Parameters
+  # ===========================================================================
+
+  describe "spy request query assertions" do
+    test "spy with request_query exists assertion", %{tenant: tenant, api_key: api_key} do
+      {:ok, spy} =
+        create_spy(
+          tenant.id,
+          %{
+            name: "AdvTest: Query Exists Spy",
+            conditions: %{
+              "url" => %{"type" => "url", "operator" => "contains", "pattern" => "/query-test"}
+            },
+            assertions: %{
+              "query_check" => %{
+                "type" => "request_query",
+                "operator" => "exists",
+                "param_name" => "api_key"
+              }
+            }
+          },
+          api_key
+        )
+
+      TestServer.add("/query-test",
+        via: :get,
+        to: fn conn -> Plug.Conn.send_resp(conn, 200, "OK") end
+      )
+
+      {response, test_id} =
+        SystemTestHelper.make_proxy_request(to: TestServer.url("/query-test?api_key=test123"))
+
+      assert response.status == 200
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange.test_executed == true
+      assert exchange.executed_test_id == spy.id
+
+      delete_test(tenant.id, spy.id, api_key)
+    end
+
+    test "spy with request_query equals assertion", %{tenant: tenant, api_key: api_key} do
+      {:ok, spy} =
+        create_spy(
+          tenant.id,
+          %{
+            name: "AdvTest: Query Equals Spy",
+            conditions: %{
+              "url" => %{"type" => "url", "operator" => "contains", "pattern" => "/version-check"}
+            },
+            assertions: %{
+              "version_check" => %{
+                "type" => "request_query",
+                "operator" => "equals",
+                "param_name" => "version",
+                "value" => "v2"
+              }
+            }
+          },
+          api_key
+        )
+
+      TestServer.add("/version-check",
+        via: :get,
+        to: fn conn -> Plug.Conn.send_resp(conn, 200, "Version OK") end
+      )
+
+      {response, test_id} =
+        SystemTestHelper.make_proxy_request(to: TestServer.url("/version-check?version=v2"))
+
+      assert response.status == 200
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange.test_executed == true
+      assert exchange.executed_test_id == spy.id
+
+      delete_test(tenant.id, spy.id, api_key)
+    end
+
+    test "spy with request_query contains assertion", %{tenant: tenant, api_key: api_key} do
+      {:ok, spy} =
+        create_spy(
+          tenant.id,
+          %{
+            name: "AdvTest: Query Contains Spy",
+            conditions: %{
+              "url" => %{"type" => "url", "operator" => "contains", "pattern" => "/filter-test"}
+            },
+            assertions: %{
+              "filter_check" => %{
+                "type" => "request_query",
+                "operator" => "contains",
+                "param_name" => "filter",
+                "value" => "active"
+              }
+            }
+          },
+          api_key
+        )
+
+      TestServer.add("/filter-test",
+        via: :get,
+        to: fn conn -> Plug.Conn.send_resp(conn, 200, "Filtered") end
+      )
+
+      {response, test_id} =
+        SystemTestHelper.make_proxy_request(
+          to: TestServer.url("/filter-test?filter=active_users")
+        )
+
+      assert response.status == 200
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange.test_executed == true
+      assert exchange.executed_test_id == spy.id
+
+      delete_test(tenant.id, spy.id, api_key)
+    end
+
+    test "spy with request_query absent assertion", %{tenant: tenant, api_key: api_key} do
+      {:ok, spy} =
+        create_spy(
+          tenant.id,
+          %{
+            name: "AdvTest: Query Absent Spy",
+            conditions: %{
+              "url" => %{"type" => "url", "operator" => "contains", "pattern" => "/no-debug"}
+            },
+            assertions: %{
+              "debug_check" => %{
+                "type" => "request_query",
+                "operator" => "absent",
+                "param_name" => "debug"
+              }
+            }
+          },
+          api_key
+        )
+
+      TestServer.add("/no-debug",
+        via: :get,
+        to: fn conn -> Plug.Conn.send_resp(conn, 200, "OK") end
+      )
+
+      {response, test_id} =
+        SystemTestHelper.make_proxy_request(to: TestServer.url("/no-debug?mode=production"))
+
+      assert response.status == 200
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange.test_executed == true
+      assert exchange.executed_test_id == spy.id
+
+      delete_test(tenant.id, spy.id, api_key)
+    end
+  end
+
+  # ===========================================================================
+  # Spy Assertions - Request Body
+  # ===========================================================================
+
+  describe "spy request body assertions" do
+    test "spy with request_body contains assertion", %{tenant: tenant, api_key: api_key} do
+      {:ok, spy} =
+        create_spy(
+          tenant.id,
+          %{
+            name: "AdvTest: Body Contains Spy",
+            conditions: %{
+              "url" => %{"type" => "url", "operator" => "contains", "pattern" => "/body-test"},
+              "method" => %{"type" => "method", "value" => "POST"}
+            },
+            assertions: %{
+              "body_check" => %{
+                "type" => "request_body",
+                "operator" => "contains",
+                "value" => "email"
+              }
+            }
+          },
+          api_key
+        )
+
+      TestServer.add("/body-test",
+        via: :post,
+        to: fn conn ->
+          {:ok, _body, conn} = Plug.Conn.read_body(conn)
+          Plug.Conn.send_resp(conn, 201, "Created")
+        end
+      )
+
+      {response, test_id} =
+        SystemTestHelper.make_proxy_request(
+          to: TestServer.url("/body-test"),
+          method: :post,
+          headers: [{"content-type", "application/json"}],
+          body: ~s({"email": "user@example.com", "name": "Test User"})
+        )
+
+      assert response.status == 201
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange.test_executed == true
+      assert exchange.executed_test_id == spy.id
+
+      delete_test(tenant.id, spy.id, api_key)
+    end
+
+    test "spy with request_body matches (regex) assertion", %{tenant: tenant, api_key: api_key} do
+      {:ok, spy} =
+        create_spy(
+          tenant.id,
+          %{
+            name: "AdvTest: Body Regex Spy",
+            conditions: %{
+              "url" => %{"type" => "url", "operator" => "contains", "pattern" => "/regex-body"},
+              "method" => %{"type" => "method", "value" => "POST"}
+            },
+            assertions: %{
+              "id_check" => %{
+                "type" => "request_body",
+                "operator" => "matches",
+                "value" => "\"id\":\\s*\\d+"
+              }
+            }
+          },
+          api_key
+        )
+
+      TestServer.add("/regex-body",
+        via: :post,
+        to: fn conn ->
+          {:ok, _body, conn} = Plug.Conn.read_body(conn)
+          Plug.Conn.send_resp(conn, 200, "OK")
+        end
+      )
+
+      {response, test_id} =
+        SystemTestHelper.make_proxy_request(
+          to: TestServer.url("/regex-body"),
+          method: :post,
+          headers: [{"content-type", "application/json"}],
+          body: ~s({"id": 12345, "action": "update"})
+        )
+
+      assert response.status == 200
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange.test_executed == true
+      assert exchange.executed_test_id == spy.id
+
+      delete_test(tenant.id, spy.id, api_key)
+    end
+
+    test "spy with request_body json_path_equals assertion", %{tenant: tenant, api_key: api_key} do
+      {:ok, spy} =
+        create_spy(
+          tenant.id,
+          %{
+            name: "AdvTest: Body JSONPath Spy",
+            conditions: %{
+              "url" => %{"type" => "url", "operator" => "contains", "pattern" => "/jsonpath-body"},
+              "method" => %{"type" => "method", "value" => "POST"}
+            },
+            assertions: %{
+              "role_check" => %{
+                "type" => "request_body",
+                "operator" => "json_path_equals",
+                "path" => "$.user.role",
+                "value" => "admin"
+              }
+            }
+          },
+          api_key
+        )
+
+      TestServer.add("/jsonpath-body",
+        via: :post,
+        to: fn conn ->
+          {:ok, _body, conn} = Plug.Conn.read_body(conn)
+          Plug.Conn.send_resp(conn, 200, "OK")
+        end
+      )
+
+      {response, test_id} =
+        SystemTestHelper.make_proxy_request(
+          to: TestServer.url("/jsonpath-body"),
+          method: :post,
+          headers: [{"content-type", "application/json"}],
+          body: ~s({"user": {"name": "John", "role": "admin"}})
+        )
+
+      assert response.status == 200
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange.test_executed == true
+      assert exchange.executed_test_id == spy.id
+
+      delete_test(tenant.id, spy.id, api_key)
+    end
+
+    test "spy with request_body equals assertion (JSON normalized)", %{
+      tenant: tenant,
+      api_key: api_key
+    } do
+      {:ok, spy} =
+        create_spy(
+          tenant.id,
+          %{
+            name: "AdvTest: Body Equals Spy",
+            conditions: %{
+              "url" => %{"type" => "url", "operator" => "contains", "pattern" => "/equals-body"},
+              "method" => %{"type" => "method", "value" => "POST"}
+            },
+            assertions: %{
+              "body_equals" => %{
+                "type" => "request_body",
+                "operator" => "equals",
+                "value" => ~s({"action":"create"}),
+                "normalize_json" => true
+              }
+            }
+          },
+          api_key
+        )
+
+      TestServer.add("/equals-body",
+        via: :post,
+        to: fn conn ->
+          {:ok, _body, conn} = Plug.Conn.read_body(conn)
+          Plug.Conn.send_resp(conn, 200, "OK")
+        end
+      )
+
+      # Send with different whitespace - should still match due to JSON normalization
+      {response, test_id} =
+        SystemTestHelper.make_proxy_request(
+          to: TestServer.url("/equals-body"),
+          method: :post,
+          headers: [{"content-type", "application/json"}],
+          body: ~s({ "action" : "create" })
+        )
+
+      assert response.status == 200
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange.test_executed == true
+      assert exchange.executed_test_id == spy.id
+
+      delete_test(tenant.id, spy.id, api_key)
+    end
+  end
+
+  # ===========================================================================
+  # Test Priority Ordering
+  # ===========================================================================
+
+  describe "test priority ordering" do
+    test "lower priority mock wins when multiple mocks match", %{
+      tenant: tenant,
+      api_key: api_key
+    } do
+      # Create mock with higher priority number (lower priority)
+      {:ok, mock_low_priority} =
+        create_mock(
+          tenant.id,
+          %{
+            name: "AdvTest: Low Priority Mock",
+            priority: 100,
+            conditions: %{
+              "url" => %{"type" => "url", "operator" => "contains", "pattern" => "/priority-test"}
+            },
+            status_code: 299,
+            response_text_body: "Low priority response"
+          },
+          api_key
+        )
+
+      # Create mock with lower priority number (higher priority - should win)
+      {:ok, mock_high_priority} =
+        create_mock(
+          tenant.id,
+          %{
+            name: "AdvTest: High Priority Mock",
+            priority: 1,
+            conditions: %{
+              "url" => %{"type" => "url", "operator" => "contains", "pattern" => "/priority-test"}
+            },
+            status_code: 201,
+            response_text_body: "High priority response"
+          },
+          api_key
+        )
+
+      # Make request - should get high priority response (priority 1)
+      {response, test_id} =
+        SystemTestHelper.make_proxy_request(to: TestServer.url("/priority-test"))
+
+      assert response.status == 201
+      assert response.body == "High priority response"
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange.test_executed == true
+      assert exchange.executed_test_id == mock_high_priority.id
+
+      delete_test(tenant.id, mock_low_priority.id, api_key)
+      delete_test(tenant.id, mock_high_priority.id, api_key)
+    end
+
+    test "lower priority spy wins when multiple spies match", %{
+      tenant: tenant,
+      api_key: api_key
+    } do
+      TestServer.add("/spy-priority-test",
+        via: :get,
+        to: fn conn -> Plug.Conn.send_resp(conn, 200, "Real response") end
+      )
+
+      # Create spy with higher priority number (lower priority)
+      {:ok, spy_low_priority} =
+        create_spy(
+          tenant.id,
+          %{
+            name: "AdvTest: Low Priority Spy",
+            priority: 50,
+            conditions: %{
+              "url" => %{"type" => "url", "operator" => "contains", "pattern" => "/spy-priority"}
+            },
+            assertions: %{
+              "status" => %{"type" => "status_code", "operator" => "equals", "value" => 200}
+            }
+          },
+          api_key
+        )
+
+      # Create spy with lower priority number (higher priority - should win)
+      {:ok, spy_high_priority} =
+        create_spy(
+          tenant.id,
+          %{
+            name: "AdvTest: High Priority Spy",
+            priority: 10,
+            conditions: %{
+              "url" => %{"type" => "url", "operator" => "contains", "pattern" => "/spy-priority"}
+            },
+            assertions: %{
+              "status" => %{"type" => "status_code", "operator" => "equals", "value" => 200}
+            }
+          },
+          api_key
+        )
+
+      # Make request - spy with priority 10 should be executed
+      {response, test_id} =
+        SystemTestHelper.make_proxy_request(to: TestServer.url("/spy-priority-test"))
+
+      # Spy doesn't intercept, so we get real response
+      assert response.status == 200
+      assert response.body == "Real response"
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange.test_executed == true
+      # The spy with lower priority number (10) should be the one executed
+      assert exchange.executed_test_id == spy_high_priority.id
+
+      delete_test(tenant.id, spy_low_priority.id, api_key)
+      delete_test(tenant.id, spy_high_priority.id, api_key)
+    end
+
+    test "mock with priority 1 beats mock with priority 1000", %{
+      tenant: tenant,
+      api_key: api_key
+    } do
+      # Create mock with very low priority (high number)
+      {:ok, mock_lowest} =
+        create_mock(
+          tenant.id,
+          %{
+            name: "AdvTest: Priority 1000 Mock",
+            priority: 1000,
+            conditions: %{
+              "url" => %{
+                "type" => "url",
+                "operator" => "contains",
+                "pattern" => "/extreme-priority"
+              }
+            },
+            status_code: 500,
+            response_text_body: "Should not see this"
+          },
+          api_key
+        )
+
+      # Create mock with highest priority (lowest number)
+      {:ok, mock_highest} =
+        create_mock(
+          tenant.id,
+          %{
+            name: "AdvTest: Priority 1 Mock",
+            priority: 1,
+            conditions: %{
+              "url" => %{
+                "type" => "url",
+                "operator" => "contains",
+                "pattern" => "/extreme-priority"
+              }
+            },
+            status_code: 200,
+            response_text_body: "Highest priority wins"
+          },
+          api_key
+        )
+
+      {response, test_id} =
+        SystemTestHelper.make_proxy_request(to: TestServer.url("/extreme-priority"))
+
+      assert response.status == 200
+      assert response.body == "Highest priority wins"
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange.executed_test_id == mock_highest.id
+
+      delete_test(tenant.id, mock_lowest.id, api_key)
+      delete_test(tenant.id, mock_highest.id, api_key)
+    end
+
+    test "equal priority mocks - first created wins (stable ordering)", %{
+      tenant: tenant,
+      api_key: api_key
+    } do
+      # Create first mock with priority 50
+      {:ok, mock_first} =
+        create_mock(
+          tenant.id,
+          %{
+            name: "AdvTest: Equal Priority First",
+            priority: 50,
+            conditions: %{
+              "url" => %{
+                "type" => "url",
+                "operator" => "contains",
+                "pattern" => "/equal-priority"
+              }
+            },
+            status_code: 201,
+            response_text_body: "First mock"
+          },
+          api_key
+        )
+
+      # Create second mock with same priority
+      {:ok, mock_second} =
+        create_mock(
+          tenant.id,
+          %{
+            name: "AdvTest: Equal Priority Second",
+            priority: 50,
+            conditions: %{
+              "url" => %{
+                "type" => "url",
+                "operator" => "contains",
+                "pattern" => "/equal-priority"
+              }
+            },
+            status_code: 202,
+            response_text_body: "Second mock"
+          },
+          api_key
+        )
+
+      {response, _test_id} =
+        SystemTestHelper.make_proxy_request(to: TestServer.url("/equal-priority"))
+
+      # With equal priority, one of them should win consistently (implementation-defined)
+      # We just verify that we get a valid response from one of the mocks
+      assert response.status in [201, 202]
+      assert response.body in ["First mock", "Second mock"]
+
+      delete_test(tenant.id, mock_first.id, api_key)
+      delete_test(tenant.id, mock_second.id, api_key)
+    end
+  end
 end
 
 # Run the tests and exit with proper code

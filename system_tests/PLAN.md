@@ -30,7 +30,7 @@ Tests should NOT delete HTTP exchanges or other traffic data. Instead:
 
 Run the setup script to create system test tenants:
 ```bash
-mix run scripts/setup_system_test_tenants.exs
+mix run system_tests/setup_tenants.exs
 ```
 
 **System Test Tenants:**
@@ -76,9 +76,9 @@ mix run scripts/setup_system_test_tenants.exs
 |-----------|-------|----------|---------|--------|
 | data_protection_test.exs | 9 | 0 | 0 | ✅ Passing |
 | http1_inbound_test.exs | 7 | 0 | 0 | ✅ Passing |
-| http1_outbound_test.exs | 13 | 0 | 0 | ✅ Passing |
+| http1_outbound_test.exs | 15 | 0 | 0 | ✅ Passing |
 | http2_inbound_test.exs | 3 | 0 | 0 | ✅ Passing |
-| http2_outbound_test.exs | 5 | 0 | 0 | ✅ Passing |
+| http2_outbound_test.exs | 7 | 0 | 0 | ✅ Passing |
 | http2_advanced_test.exs | 25 | 0 | 8 | ✅ Passing |
 | http_exchange_recording_test.exs | 20 | 0 | 1 | ✅ Passing |
 | multitenancy_test.exs | 7 | 0 | 0 | ✅ Passing |
@@ -93,10 +93,10 @@ mix run scripts/setup_system_test_tenants.exs
 | ssl_certificates_advanced_test.exs | 24 | 0 | 0 | ✅ Passing |
 | testing_test.exs | 17 | 0 | 0 | ✅ Passing |
 | testing_advanced_test.exs | 15 | 0 | 0 | ✅ Passing |
-| keepalive_test.exs | 11 | 0 | 0 | ✅ Passing |
+| keepalive_test.exs | 13 | 0 | 0 | ✅ Passing |
 | body_handling_test.exs | 19 | 0 | 1 | ✅ Passing |
 | websocket_proxy_test.exs | 12 | 0 | 0 | ✅ Passing |
-| websocket_advanced_test.exs | 23 | 0 | 3 | ✅ Passing |
+| websocket_advanced_test.exs | 25 | 0 | 3 | ✅ Passing |
 | large_payload_test.exs | 14 | 0 | 0 | ✅ Passing |
 | passthrough_mode_test.exs | 14 | 0 | 1 | ✅ Passing |
 | error_handling_test.exs | 17 | 0 | 3 | ✅ Passing |
@@ -277,9 +277,9 @@ Implemented tests for:
 ### Step 14: HTTP/2 Protocol Tests ✅
 **Files:**
 - `system_tests/http2_inbound_test.exs` - 3 tests for HTTP/2 client connections to proxy
-- `system_tests/http2_outbound_test.exs` - 5 tests for HTTP/2 upstream connections
+- `system_tests/http2_outbound_test.exs` - 7 tests for HTTP/2 upstream connections
 
-All tests passing. Tests HTTP/2 protocol negotiation, POST requests over HTTP/2, and protocol field recording.
+All tests passing. Tests HTTP/2 protocol negotiation, POST requests over HTTP/2, protocol field recording, and HTTP/2 connection reuse (10 sequential requests on single connection, mixed GET/POST requests on same connection).
 
 ### Step 15: Large Payload Tests ✅
 **File: `system_tests/large_payload_test.exs`**
@@ -346,9 +346,9 @@ system_tests/
 │
 ├── data_protection_test.exs          ✅ 9 tests, 0 failures
 ├── http1_inbound_test.exs            ✅ 7 tests, 0 failures (protocol tests)
-├── http1_outbound_test.exs           ✅ 13 tests, 0 failures (HTTP+HTTPS upstream)
+├── http1_outbound_test.exs           ✅ 15 tests, 0 failures (HTTP+HTTPS upstream, connection reuse)
 ├── http2_inbound_test.exs            ✅ 3 tests, 0 failures (HTTP/2 client to proxy)
-├── http2_outbound_test.exs           ✅ 5 tests, 0 failures (HTTP/2 upstream)
+├── http2_outbound_test.exs           ✅ 7 tests, 0 failures (HTTP/2 upstream, connection reuse)
 ├── http2_advanced_test.exs           ✅ 21 tests (5 skipped), 0 failures (h2c, SETTINGS, PING, GOAWAY, multiplexing)
 ├── http_exchange_recording_test.exs  ✅ 20 tests (1 skipped)
 ├── multitenancy_test.exs             ✅ 7 tests, 0 failures
@@ -363,10 +363,10 @@ system_tests/
 ├── ssl_certificates_advanced_test.exs ✅ 24 tests, 0 failures (validation, TLS config, per-tenant CA, serial handling)
 ├── testing_test.exs                  ✅ 17 tests, 0 failures
 ├── testing_advanced_test.exs         ✅ 15 tests, 0 failures (spy assertions, response delay, create from exchange)
-├── keepalive_test.exs                ✅ 11 tests, 0 failures (multi-request TCP, Connection: close, HTTP methods, chunked)
+├── keepalive_test.exs                ✅ 13 tests, 0 failures (multi-request TCP, Connection: close, HTTP methods, chunked, connection reuse)
 ├── body_handling_test.exs            ✅ 19 tests (1 skipped), 0 failures (gzip, deflate, chunked, binary, UTF-8, 100-Continue)
 ├── websocket_proxy_test.exs          ✅ 12 tests, 0 failures
-├── websocket_advanced_test.exs       ✅ 23 tests (3 skipped), 0 failures (binary, ping/pong, close frames, bytes tracking, reconnection, cleanup)
+├── websocket_advanced_test.exs       ✅ 25 tests (3 skipped), 0 failures (binary, ping/pong, close frames, bytes tracking, reconnection, cleanup, connection reuse)
 ├── large_payload_test.exs            ✅ 14 tests, 0 failures (file storage, truncation, redaction, HTTP/2 flow control)
 ├── passthrough_mode_test.exs         ✅ 14 tests (1 skipped), 0 failures (recording modes, passthrough stats)
 ├── error_handling_test.exs           ✅ 17 tests (3 skipped), 0 failures (DNS, connection, timeout errors)
@@ -396,6 +396,19 @@ iex -S mix phx.server
 ./system_tests/run_system_tests.sh --setup-network --cleanup-network
 ```
 
+### Test Reports
+
+Test output is automatically saved to timestamped report files:
+
+```
+system_tests/reports/
+├── system_tests_20260118_092741.log
+├── system_tests_20260118_093005.log
+└── ...
+```
+
+Each report includes full test output, pass/fail status for each test file, and a summary.
+
 ---
 
 ## Remaining Work
@@ -411,7 +424,7 @@ iex -S mix phx.server
    - ✅ SSL test server - All 17 SSL certificate tests implemented
 
 ### Low Priority
-1. Clean up test warnings (trailing commas, unused variables)
+1. ✅ Clean up test warnings (trailing commas, unused variables) - COMPLETED
 
 ---
 
@@ -534,22 +547,22 @@ WebSocket advanced tests (`websocket_advanced_test.exs`) now cover many features
 #### Routing Rules Transformation Gaps
 **Files:** `routing_rule_transformer.ex`, `transformation.ex`, `transformer.ex`
 
-Current tests cover header add/remove. Missing transformations:
+Current tests cover many transformation types. See `routing_transformations_test.exs` and `routing_transformations_advanced_test.exs`.
 
-- [ ] **Header regex_replace** - Pattern-based header modification
-- [ ] **Header append** - Append to existing header value
-- [ ] **Header prepend** - Prepend to existing header value
-- [ ] **Query parameter add** - Add new query params
-- [ ] **Query parameter remove** - Remove query params
-- [ ] **Query parameter replace** - Replace query param values
-- [ ] **Path transformation** - Rewrite request paths
-- [ ] **Host transformation** - Redirect to different host
-- [ ] **Scheme transformation** - HTTP to HTTPS upgrade
-- [ ] **Port transformation** - Redirect to different port
-- [ ] **Method transformation** - Change HTTP method
-- [ ] **Body transformation** - Request/response body modification
-- [ ] **Multiple transformations chaining** - Apply several transforms
-- [ ] **Transformation with variables** - Dynamic values
+- [ ] **Header regex_replace** - Pattern-based header modification (not implemented)
+- [ ] **Header append** - Append to existing header value (not implemented)
+- [ ] **Header prepend** - Prepend to existing header value (not implemented)
+- [x] **Query parameter add** - Add new query params ✅ Covered in `routing_transformations_test.exs`
+- [x] **Query parameter remove** - Remove query params ✅ Covered in `routing_transformations_test.exs`
+- [x] **Query parameter modify** - Replace query param values ✅ Covered in `routing_transformations_test.exs`
+- [x] **Path transformation** - Rewrite request paths ✅ Covered in `routing_transformations_test.exs` (prefix, strip, rewrite)
+- [x] **Host transformation** - Redirect to different host ✅ Covered in `routing_transformations_advanced_test.exs`
+- [ ] **Scheme transformation** - HTTP to HTTPS upgrade (not implemented)
+- [ ] **Port transformation** - Redirect to different port (not implemented)
+- [ ] **Method transformation** - Change HTTP method (not implemented)
+- [x] **Body transformation** - Request/response body modification ✅ Covered in `routing_transformations_test.exs` (replace, regex_replace)
+- [x] **Multiple transformations chaining** - Apply several transforms ✅ Covered in `routing_transformations_test.exs` and `routing_transformations_advanced_test.exs`
+- [ ] **Transformation with variables** - Dynamic values (not implemented)
 
 #### Routing Rules Condition Gaps
 **Files:** `condition.ex`, `rule_evaluator.ex`, `routing_rule_matcher.ex`
@@ -668,7 +681,7 @@ Without this option, exchanges will NOT be recorded when using compiled rules.
 - [ ] **Test update suggestions** - Auto-suggested updates
 - [ ] **Test compilation** - Compiled test matching
 - [x] **Create test from exchange** - One-click test creation ✅ Covered in `testing_advanced_test.exs`
-- [ ] **Test priority ordering** - Lower priority wins
+- [x] **Test priority ordering** - Lower priority wins ✅ Covered in `testing_advanced_test.exs` (4 tests)
 
 Assertion types tested:
 - [x] **Status code assertion** - Validate response status code ✅ Covered in `testing_advanced_test.exs`
@@ -678,10 +691,10 @@ Assertion types tested:
 - [x] **Multiple assertions per spy** - Combined validations ✅ Covered in `testing_advanced_test.exs`
 
 Missing assertion types:
-- [ ] **Request query assertion** - Validate query parameters
-- [ ] **Request body assertion** - Validate request body content
-- [ ] **Response body JSON path assertion** - JSONPath validation
-- [ ] **Request body JSON path assertion**
+- [x] **Request query assertion** - Validate query parameters ✅ Covered in `testing_advanced_test.exs` (exists, equals, contains, absent)
+- [x] **Request body assertion** - Validate request body content ✅ Covered in `testing_advanced_test.exs` (contains, matches, json_path_equals, equals)
+- [x] **Response body JSON path assertion** - JSONPath validation ✅ Covered in `testing_advanced_test.exs`
+- [x] **Request body JSON path assertion** ✅ Covered in `testing_advanced_test.exs`
 
 ---
 
@@ -1222,7 +1235,7 @@ Some gaps require new test infrastructure:
 
 1. **Setup system test tenants** (one-time):
    ```bash
-   mix run scripts/setup_system_test_tenants.exs
+   mix run system_tests/setup_tenants.exs
    ```
    This creates:
    - User: `system-test@example.com` (password: `changeme123`)
