@@ -44,11 +44,16 @@ defmodule ReactiveProxy.Testing.Assertions.Evaluator do
 
   # Map assertion types to their evaluator modules
   @evaluators %{
+    # Response assertions
     "response_time" => Assertions.ResponseTimeAssertion,
     "status_code" => Assertions.StatusCodeAssertion,
     "response_header" => Assertions.ResponseHeaderAssertion,
-    "response_body" => Assertions.ResponseBodyAssertion
-    # More assertion types will be added here
+    "response_body" => Assertions.ResponseBodyAssertion,
+    # Request assertions
+    "request_query" => Assertions.RequestQueryAssertion,
+    "request_body" => Assertions.RequestBodyAssertion,
+    "request_header" => Assertions.RequestHeaderAssertion,
+    "request_method" => Assertions.RequestMethodAssertion
   }
 
   @doc """
