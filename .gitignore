@@ -57,3 +57,11 @@ priv/mock_server_certs/
 
 # macOS
 .DS_Store
+
+# Load test reports
+load_test/reports/*
+!load_test/reports/.gitkeep
+
+# System test reports
+system_tests/reports/*
+!system_tests/reports/.gitkeep

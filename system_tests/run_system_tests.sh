@@ -22,6 +22,10 @@ set -e
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+REPORTS_DIR="$SCRIPT_DIR/reports"
+
+# Ensure reports directory exists
+mkdir -p "$REPORTS_DIR"
 
 SETUP_NETWORK=false
 CLEANUP_NETWORK=false
@@ -123,9 +127,22 @@ if [ "$RUN_ALL" = true ] || [ ${#TEST_FILES[@]} -eq 0 ]; then
   )
 fi
 
+# Generate report filename with timestamp
+TIMESTAMP=$(date +"%Y%m%d_%H%M%S")
+REPORT_FILE="$REPORTS_DIR/system_tests_${TIMESTAMP}.log"
+
 echo ""
 echo "Running system tests..."
+echo "Report will be saved to: $REPORT_FILE"
 echo "======================="
+
+# Redirect all output to both console and report file
+exec > >(tee -a "$REPORT_FILE") 2>&1
+
+# Log header to report
+echo "System Tests Report - $(date)"
+echo "=============================="
+echo ""
 
 FAILED_TESTS=()
 PASSED_TESTS=()
@@ -191,9 +208,13 @@ if [ ${#FAILED_TESTS[@]} -gt 0 ]; then
   for test in "${FAILED_TESTS[@]}"; do
     echo "  - $test"
   done
+  echo ""
+  echo "Report saved to: $REPORT_FILE"
   exit 1
 fi
 
 echo ""
 echo "All tests passed!"
+echo ""
+echo "Report saved to: $REPORT_FILE"
 exit 0

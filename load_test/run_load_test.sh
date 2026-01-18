@@ -26,6 +26,10 @@ ulimit -n 65536 2>/dev/null || true
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
+REPORTS_DIR="$SCRIPT_DIR/reports"
+
+# Ensure reports directory exists
+mkdir -p "$REPORTS_DIR"
 
 # Parse arguments
 PROTOCOL=""
@@ -242,15 +246,27 @@ echo "=========================================="
 cd "$PROJECT_DIR"
 ulimit -n 65536 2>/dev/null || true
 
+# Generate report filename with timestamp
+TIMESTAMP=$(date +"%Y%m%d_%H%M%S")
+SCENARIO_SUFFIX=""
+if [ -n "$SCENARIO" ]; then
+    SCENARIO_SUFFIX="_s${SCENARIO}"
+fi
+REPORT_FILE="$REPORTS_DIR/${PROTOCOL}${SCENARIO_SUFFIX}_${TIMESTAMP}.log"
+
+echo "Report will be saved to: $REPORT_FILE"
+echo ""
+
 # Set env var to control metrics printing in the Elixir script
 if [ "$SKIP_METRICS" = true ]; then
     export LOAD_TEST_METRICS=false
-    elixir load_test/load_test.exs --protocol "$PROTOCOL" $EXTRA_ARGS
+    elixir load_test/load_test.exs --protocol "$PROTOCOL" $EXTRA_ARGS 2>&1 | tee "$REPORT_FILE"
 else
     # Start with distribution enabled so we can connect to Phoenix for report
     elixir --name "loadtest_${$}@127.0.0.1" --cookie reactive_proxy_secret \
-        load_test/load_test.exs --protocol "$PROTOCOL" $EXTRA_ARGS
+        load_test/load_test.exs --protocol "$PROTOCOL" $EXTRA_ARGS 2>&1 | tee "$REPORT_FILE"
 fi
 
 echo ""
 echo "Test complete"
+echo "Report saved to: $REPORT_FILE"
