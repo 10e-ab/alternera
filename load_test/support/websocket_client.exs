@@ -15,7 +15,15 @@ defmodule LoadTest.WebSocketClient do
   @proxy_port 8888
   @default_timeout 10_000
 
-  def run_scenario(concurrency, messages_per_conn, num_ports, iterations, mode, ports) do
+  def run_scenario(
+        concurrency,
+        messages_per_conn,
+        num_ports,
+        iterations,
+        mode,
+        ports,
+        delay_ms \\ 0
+      ) do
     # Reset telemetry counters before this scenario
     Tracker.reset()
 
@@ -29,29 +37,30 @@ defmodule LoadTest.WebSocketClient do
     actual_total = concurrency * messages_per_task * iterations
 
     IO.puts("      Running #{iterations} iteration(s) of #{messages_per_task} messages/worker...")
+    IO.puts("      Connection reuse: each worker maintains connection across all iterations")
 
-    # Run iterations to achieve total messages while maintaining same load pattern
-    all_results =
-      Enum.flat_map(1..iterations, fn iteration ->
-        if iterations > 1 and rem(iteration, 5) == 0 do
-          IO.puts("        Iteration #{iteration}/#{iterations}...")
-        end
+    # Create long-lived worker tasks that handle ALL iterations
+    # This allows connection reuse across iterations (sockets are process-owned)
+    tasks =
+      for i <- 1..concurrency do
+        # Assign worker to a specific port (round-robin)
+        assigned_port = Enum.at(active_ports, rem(i - 1, length(active_ports)))
 
-        # Create tasks for concurrent connections
-        # Each worker is assigned to a specific port for connection reuse
-        tasks =
-          for i <- 1..concurrency do
-            # Assign worker to a specific port (round-robin)
-            assigned_port = Enum.at(active_ports, rem(i - 1, length(active_ports)))
+        Task.async(fn ->
+          # Each worker establishes connection ONCE and reuses across all iterations
+          run_worker_with_connection_reuse(
+            messages_per_task,
+            iterations,
+            i,
+            assigned_port,
+            mode,
+            delay_ms
+          )
+        end)
+      end
 
-            Task.async(fn ->
-              run_connection(messages_per_task, i, assigned_port, mode)
-            end)
-          end
-
-        # Wait for all tasks in this iteration
-        Enum.flat_map(tasks, &Task.await(&1, 120_000))
-      end)
+    # Wait for all workers to complete all iterations
+    all_results = Enum.flat_map(tasks, &Task.await(&1, 120_000 * iterations))
 
     end_time = System.monotonic_time(:millisecond)
     duration = end_time - start_time
@@ -59,13 +68,22 @@ defmodule LoadTest.WebSocketClient do
     # Get WebSocket connection statistics
     ws_stats = Tracker.get_stats()
 
-    IO.puts("      Completed #{length(all_results)} message round-trips in #{iterations} iteration(s)")
+    IO.puts(
+      "      Completed #{length(all_results)} message round-trips in #{iterations} iteration(s)"
+    )
 
     Common.analyze_results([all_results], duration, actual_total, ws_stats)
   end
 
-  # Run a WebSocket connection with multiple messages
-  defp run_connection(message_count, worker_id, port, mode) do
+  # Worker that maintains WebSocket connection across all iterations
+  defp run_worker_with_connection_reuse(
+         messages_per_iteration,
+         iterations,
+         worker_id,
+         port,
+         mode,
+         delay_ms
+       ) do
     conn_start = System.monotonic_time(:millisecond)
 
     case connect(port, mode) do
@@ -75,19 +93,33 @@ defmodule LoadTest.WebSocketClient do
         Tracker.add_connect_time(conn_time * 1_000_000)
         Tracker.increment_connections()
 
-        # Send and receive messages
-        {results, _conn} = send_receive_messages(conn, message_count, worker_id, port, mode)
+        # Run all iterations on this single connection
+        {results, final_conn} =
+          Enum.reduce(1..iterations, {[], conn}, fn iteration, {acc_results, conn} ->
+            # Log progress for long-running workers
+            if iterations > 1 and worker_id == 1 and rem(iteration, 5) == 0 do
+              IO.puts("        Worker 1: iteration #{iteration}/#{iterations}...")
+            end
 
-        # Close connection
-        close_connection(conn)
+            # Send and receive messages for this iteration
+            {iter_results, conn} =
+              send_receive_messages(conn, messages_per_iteration, worker_id, port, mode, delay_ms)
+
+            {acc_results ++ iter_results, conn}
+          end)
+
+        # Close connection only after ALL iterations complete
+        close_connection(final_conn)
 
         results
 
       {:error, reason} ->
         Tracker.increment_failed()
 
-        # Return error results for all messages
-        for i <- 1..message_count do
+        # Return error results for all messages across all iterations
+        total_messages = messages_per_iteration * iterations
+
+        for i <- 1..total_messages do
           %{
             status: :error,
             response_time: 0,
@@ -102,8 +134,11 @@ defmodule LoadTest.WebSocketClient do
     end
   end
 
-  defp send_receive_messages(conn, count, worker_id, port, mode) do
+  defp send_receive_messages(conn, count, worker_id, port, mode, delay_ms) do
     Enum.reduce(1..count, {[], conn}, fn i, {results, conn} ->
+      # Apply pacing delay between messages (except the first)
+      if delay_ms > 0 and i > 1, do: Process.sleep(delay_ms)
+
       message = "ping-#{worker_id}-#{i}"
       start_time = System.monotonic_time(:millisecond)
 
@@ -163,7 +198,8 @@ defmodule LoadTest.WebSocketClient do
     local_ip = LoadTest.Setup.load_test_ip_tuple()
     tcp_opts = [:binary, active: false, ip: local_ip]
 
-    with {:ok, socket} <- :gen_tcp.connect(~c"#{@proxy_host}", @proxy_port, tcp_opts, @default_timeout),
+    with {:ok, socket} <-
+           :gen_tcp.connect(~c"#{@proxy_host}", @proxy_port, tcp_opts, @default_timeout),
          :ok <- send_connect_request(socket, "localhost", port),
          {:ok, _response} <- receive_connect_response(socket),
          {:ok, conn} <- upgrade_to_websocket(socket, "localhost", port, "/") do

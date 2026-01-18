@@ -36,6 +36,7 @@ PROTOCOL=""
 SCENARIO=""
 MULTIPLIER=""
 WARMUP=""
+DELAY=""
 LIST_ONLY=false
 SKIP_METRICS=false
 EXTRA_ARGS=""
@@ -46,13 +47,15 @@ show_usage() {
     echo "Protocols:"
     echo "  http      - Test HTTP/1.1 plain text"
     echo "  https     - Test HTTPS with SSL termination"
-    echo "  http2     - Test HTTP/2 with multiplexing"
+    echo "  http2     - Test HTTP/2 with multiplexing (client → proxy)"
+    echo "  https1_https2     - Test HTTPS/1 inbound → HTTP/2 outbound (proxy → upstream)"
     echo "  websocket - Test WebSocket connections (ws://)"
     echo ""
     echo "Options:"
     echo "  -s, --scenario <filter>   Run specific scenario(s): 1-5, name, or comma-separated"
     echo "  -m, --multiplier <float>  Multiply request count (e.g., 2.0 doubles requests)"
     echo "  -w, --warmup <rounds>     Run warmup rounds before measuring (uses highest scenario)"
+    echo "  -d, --delay <ms>          Add delay between requests in ms (default: 0 = stress test)"
     echo "  -n, --no-metrics          Skip PerformanceMetrics collection and reporting"
     echo "  -l, --list                List available scenarios and exit"
     echo "  -h, --help                Show this help message"
@@ -65,20 +68,21 @@ show_usage() {
     echo "  5. Overload         - Beyond normal capacity"
     echo ""
     echo "Examples:"
-    echo "  $0 http                     # Run all scenarios"
+    echo "  $0 http                     # Run all scenarios (stress test)"
     echo "  $0 https -s 3               # Run only heavy load"
     echo "  $0 http2 -s 1,2,3           # Run first 3 scenarios"
     echo "  $0 http -s overload         # Run overload test only"
     echo "  $0 https -m 2.0             # Double all request counts"
     echo "  $0 http2 -s 5 -m 3.0        # Overload with 3x requests"
     echo "  $0 http -w 1                # Run 1 warmup round first"
+    echo "  $0 http -d 5                # Realistic load with 5ms delay"
     echo "  $0 http -l                  # List scenarios"
 }
 
 # Parse command line arguments
 while [[ $# -gt 0 ]]; do
     case $1 in
-        http|https|http2|websocket|ws)
+        http|https|http2|https1_https2|websocket|ws)
             PROTOCOL="$1"
             # Normalize 'ws' to 'websocket'
             if [[ "$PROTOCOL" == "ws" ]]; then
@@ -96,6 +100,10 @@ while [[ $# -gt 0 ]]; do
             ;;
         -w|--warmup)
             WARMUP="$2"
+            shift 2
+            ;;
+        -d|--delay)
+            DELAY="$2"
             shift 2
             ;;
         -l|--list)
@@ -139,6 +147,10 @@ if [ -n "$WARMUP" ]; then
     EXTRA_ARGS="$EXTRA_ARGS --warmup $WARMUP"
 fi
 
+if [ -n "$DELAY" ]; then
+    EXTRA_ARGS="$EXTRA_ARGS --delay $DELAY"
+fi
+
 if [ "$LIST_ONLY" = true ]; then
     EXTRA_ARGS="$EXTRA_ARGS --list"
 fi
@@ -153,6 +165,9 @@ case "$PROTOCOL" in
         ;;
     http2)
         DISPLAY_NAME="HTTP/2"
+        ;;
+    https1_https2)
+        DISPLAY_NAME="HTTPS/1 → HTTP/2 Outbound"
         ;;
     websocket)
         DISPLAY_NAME="WebSocket"
@@ -238,6 +253,9 @@ if [ -n "$MULTIPLIER" ]; then
 fi
 if [ -n "$WARMUP" ]; then
     echo "  Warmup rounds: $WARMUP"
+fi
+if [ -n "$DELAY" ]; then
+    echo "  Delay between requests: ${DELAY}ms"
 fi
 echo "=========================================="
 

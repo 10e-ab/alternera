@@ -60,12 +60,20 @@ defmodule LoadTest.Common do
     error_breakdown =
       if error_count > 0 do
         errors
-        |> Enum.group_by(fn e -> {e[:error_type], e[:error]} end)
+        |> Enum.group_by(fn e ->
+          type = e[:error_type] || :unknown
+          msg = e[:error] || e[:reason] || "unspecified"
+          {type, msg}
+        end)
         |> Enum.map(fn {{type, msg}, instances} ->
+          # Get sample ports/endpoints for debugging
+          sample_ports = instances |> Enum.map(&Map.get(&1, :port)) |> Enum.uniq() |> Enum.take(3)
+
           %{
             type: type,
             message: msg,
             count: length(instances),
+            ports: sample_ports,
             endpoints:
               instances |> Enum.map(&Map.get(&1, :endpoint)) |> Enum.uniq() |> Enum.take(3)
           }
@@ -364,7 +372,10 @@ defmodule LoadTest.Common do
 
     if rate_diff > 20 do
       IO.puts("")
-      IO.puts("  ⚠️  Success rates differ by #{Float.round(rate_diff, 1)}% - comparison may be misleading")
+
+      IO.puts(
+        "  ⚠️  Success rates differ by #{Float.round(rate_diff, 1)}% - comparison may be misleading"
+      )
 
       cond do
         direct.success_rate < proxy.success_rate ->
@@ -384,9 +395,26 @@ defmodule LoadTest.Common do
     if results.error_count > 0 do
       IO.puts("\n  ⚠️  #{label} errors (#{results.error_count} total):")
 
-      Enum.each(results.error_breakdown, fn error ->
-        IO.puts("      - #{error.type}: #{error.message} (#{error.count}x)")
-      end)
+      if results.error_breakdown == [] do
+        IO.puts("      (error details not captured)")
+      else
+        Enum.each(results.error_breakdown, fn error ->
+          type = error.type || "unknown"
+          # Truncate long error messages for readability
+          msg = error.message |> to_string() |> String.slice(0, 100)
+          IO.puts("      - #{type}: #{msg} (#{error.count}x)")
+
+          # Show affected ports if available
+          ports = error[:ports] || []
+
+          if ports != [] and ports != [nil] do
+            port_str =
+              ports |> Enum.reject(&is_nil/1) |> Enum.map(&to_string/1) |> Enum.join(", ")
+
+            if port_str != "", do: IO.puts("        → affected ports: #{port_str}")
+          end
+        end)
+      end
     end
   end
 

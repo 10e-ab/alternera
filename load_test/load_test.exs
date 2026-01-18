@@ -23,10 +23,19 @@
       scenario: :string,
       multiplier: :float,
       warmup: :integer,
+      delay: :integer,
       list: :boolean,
       help: :boolean
     ],
-    aliases: [p: :protocol, s: :scenario, m: :multiplier, w: :warmup, l: :list, h: :help]
+    aliases: [
+      p: :protocol,
+      s: :scenario,
+      m: :multiplier,
+      w: :warmup,
+      d: :delay,
+      l: :list,
+      h: :help
+    ]
   )
 
 if opts[:help] do
@@ -37,13 +46,22 @@ if opts[:help] do
     elixir load_test/load_test.exs --protocol <protocol> [options]
 
   Options:
-    -p, --protocol     Protocol to test: http, https, http2, or websocket (required)
+    -p, --protocol     Protocol to test: http, https, http2, https1_https2, or websocket (required)
     -s, --scenario     Run specific scenario(s): 1-5, "light", "medium", "heavy",
                        "peak", "overload", or comma-separated like "1,3,5"
     -m, --multiplier   Multiply request count (e.g., 2.0 doubles requests)
     -w, --warmup <n>   Run n warmup rounds before recording metrics (default: 0)
+    -d, --delay <ms>   Add delay between requests in milliseconds (default: 0 = stress test)
+                       Use -d 1 or higher for realistic load simulation
     -l, --list         List available scenarios and exit
     -h, --help         Show this help message
+
+  Protocols:
+    http      - HTTP/1.1 cleartext
+    https     - HTTPS with HTTP/1.1
+    http2     - HTTP/2 inbound (client uses HTTP/2 to proxy)
+    https1_https2     - HTTPS/1 inbound → HTTP/2 outbound (proxy uses HTTP/2 to upstream)
+    websocket - WebSocket over CONNECT tunnels
 
   Scenarios (1-5):
     1. Light load       - Low concurrency baseline
@@ -53,13 +71,16 @@ if opts[:help] do
     5. Overload         - Beyond normal capacity
 
   Examples:
-    elixir load_test/load_test.exs -p http                    # Run all scenarios
+    elixir load_test/load_test.exs -p http                    # Run all scenarios (stress test)
     elixir load_test/load_test.exs -p https -s 3              # Run only heavy load
     elixir load_test/load_test.exs -p http2 -s 1,2,3          # Run first 3 scenarios
+    elixir load_test/load_test.exs -p https1_https2 -s 2      # Test HTTP/2 outbound
     elixir load_test/load_test.exs -p http -s overload        # Run overload test only
     elixir load_test/load_test.exs -p https -m 2.0            # Double all request counts
     elixir load_test/load_test.exs -p http2 -s 5 -m 3.0       # Overload with 3x requests
     elixir load_test/load_test.exs -p websocket -s 1          # WebSocket light load
+    elixir load_test/load_test.exs -p http -d 5               # Realistic load with 5ms delay
+    elixir load_test/load_test.exs -p websocket --delay 1     # WebSocket with 1ms between messages
   """)
 
   System.halt(0)
@@ -69,14 +90,28 @@ end
 scenario_filter = opts[:scenario]
 request_multiplier = opts[:multiplier] || 1.0
 warmup_rounds = opts[:warmup] || 0
+delay_ms = opts[:delay] || 0
 
 protocol =
   case opts[:protocol] do
-    "http" -> :http
-    "https" -> :https
-    "http2" -> :http2
-    "websocket" -> :websocket
-    "ws" -> :websocket
+    "http" ->
+      :http
+
+    "https" ->
+      :https
+
+    "http2" ->
+      :http2
+
+    "https1_https2" ->
+      :https1_https2
+
+    "websocket" ->
+      :websocket
+
+    "ws" ->
+      :websocket
+
     nil ->
       if opts[:list] do
         # Allow --list without protocol to show generic info
@@ -85,8 +120,12 @@ protocol =
         IO.puts("Error: --protocol is required. Use --help for usage.")
         System.halt(1)
       end
+
     other ->
-      IO.puts("Error: Invalid protocol '#{other}'. Must be http, https, http2, or websocket.")
+      IO.puts(
+        "Error: Invalid protocol '#{other}'. Must be http, https, http2, https1_https2, or websocket."
+      )
+
       System.halt(1)
   end
 
@@ -118,7 +157,7 @@ Code.require_file("support/websocket_client.exs", script_dir)
 load_test_ip = LoadTest.Setup.load_test_ip()
 load_test_ip_tuple = LoadTest.Setup.load_test_ip_tuple()
 
-case :gen_tcp.listen(0, [ip: load_test_ip_tuple]) do
+case :gen_tcp.listen(0, ip: load_test_ip_tuple) do
   {:ok, socket} ->
     :gen_tcp.close(socket)
 
@@ -132,6 +171,7 @@ case :gen_tcp.listen(0, [ip: load_test_ip_tuple]) do
 
     This creates the loopback alias and load test tenant.
     """)
+
     System.halt(1)
 
   {:error, reason} ->
@@ -139,6 +179,7 @@ case :gen_tcp.listen(0, [ip: load_test_ip_tuple]) do
 
     #{IO.ANSI.yellow()}Warning: Could not verify load test IP #{load_test_ip}: #{inspect(reason)}#{IO.ANSI.reset()}
     """)
+
     :ok
 end
 
@@ -172,6 +213,18 @@ defmodule LoadTest.Scenarios do
     ]
   end
 
+  # HTTPS1_HTTPS2: HTTPS/1 inbound → HTTP/2 outbound
+  # Uses same scenarios as HTTPS since client-side is HTTP/1.1
+  def for_protocol(:https1_https2) do
+    [
+      {"Light load", 10, 100, 10},
+      {"Medium load", 25, 500, 10},
+      {"Heavy load", 100, 5000, 50},
+      {"Peak load", 600, 10000, 100},
+      {"Overload", 1000, 10000, 100}
+    ]
+  end
+
   def for_protocol(:http2) do
     # HTTP/2 scenarios: workers are assigned to specific ports
     # Each worker creates ONE connection to their assigned port
@@ -181,7 +234,7 @@ defmodule LoadTest.Scenarios do
       # 10 workers, 10 ports = 10 connections, 100 requests = 10x multiplex
       {"Light load", 5, 100, 10},
       {"Medium load", 10, 500, 10},
-      {"Heavy load", 30, 5000, 10},
+      {"Heavy load", 20, 5000, 10},
       {"Peak load", 30, 5000, 10},
       {"Overload", 100, 10000, 20}
     ]
@@ -192,11 +245,11 @@ defmodule LoadTest.Scenarios do
     # Each worker establishes one WebSocket connection and sends multiple messages
     # This tests connection establishment + sustained message throughput
     [
-      {"Light load", 10, 1000, 10},
+      {"Light load", 5, 1000, 5},
       {"Medium load", 10, 4000, 10},
-      {"Heavy load", 50, 10000, 50},
-      {"Peak load", 50, 1000, 30},
-      {"Overload", 500, 1000, 100}
+      {"Heavy load", 15, 10000, 15},
+      {"Peak load", 20, 10000, 20},
+      {"Overload", 100, 1000, 100}
     ]
   end
 
@@ -255,11 +308,20 @@ defmodule LoadTest.Scenarios do
         Enum.to_list(max(1, start_idx)..min(max_index, end_idx))
 
       # Name matching
-      String.contains?(trimmed, "light") -> [1]
-      String.contains?(trimmed, "medium") -> [2]
-      trimmed == "heavy" -> [3]
-      String.contains?(trimmed, "peak") -> [4]
-      String.contains?(trimmed, "overload") -> [5]
+      String.contains?(trimmed, "light") ->
+        [1]
+
+      String.contains?(trimmed, "medium") ->
+        [2]
+
+      trimmed == "heavy" ->
+        [3]
+
+      String.contains?(trimmed, "peak") ->
+        [4]
+
+      String.contains?(trimmed, "overload") ->
+        [5]
 
       true ->
         IO.puts("Warning: Unknown scenario filter '#{filter}', ignoring")
@@ -277,6 +339,7 @@ defmodule LoadTest.Scenarios do
 
   def apply_multiplier(scenarios, multiplier) do
     iterations = round(multiplier)
+
     Enum.map(scenarios, fn {name, concurrency, total, ports} ->
       {name, concurrency, total, ports, iterations}
     end)
@@ -309,21 +372,30 @@ defmodule LoadTest.Runner do
     scenario_filter = Keyword.get(opts, :scenario_filter)
     request_multiplier = Keyword.get(opts, :request_multiplier, 1.0)
     warmup_rounds = Keyword.get(opts, :warmup_rounds, 0)
+    delay_ms = Keyword.get(opts, :delay_ms, 0)
 
     title = protocol_title(protocol)
     IO.puts("\n🚀 ReactiveProxy #{title} Load Test")
     IO.puts(String.duplicate("=", 60))
+
+    if delay_ms > 0 do
+      IO.puts("Delay: #{delay_ms}ms between requests (realistic load simulation)")
+    else
+      IO.puts("Delay: disabled (stress test mode)")
+    end
 
     if protocol == :http2 do
       IO.puts("Testing HTTP/2 client → proxy connections using Mint")
     end
 
     # Start mock servers
-    {:ok, ports} =
+    {ports, mock_servers} =
       if protocol == :websocket do
-        WebSocketMockServer.start()
+        {:ok, ports} = WebSocketMockServer.start()
+        {ports, nil}
       else
-        MockServer.start(protocol)
+        {:ok, ports, servers} = MockServer.start(protocol)
+        {ports, servers}
       end
 
     base_port =
@@ -356,19 +428,30 @@ defmodule LoadTest.Runner do
       |> Scenarios.apply_multiplier(request_multiplier)
 
     if scenarios == [] do
-      IO.puts("\n#{IO.ANSI.red()}Error: No scenarios matched the filter '#{scenario_filter}'#{IO.ANSI.reset()}")
+      IO.puts(
+        "\n#{IO.ANSI.red()}Error: No scenarios matched the filter '#{scenario_filter}'#{IO.ANSI.reset()}"
+      )
+
       IO.puts("Use --list to see available scenarios")
       System.halt(1)
     end
 
     # Show what we're running
     scenario_count = length(scenarios)
-    total_requests = Enum.reduce(scenarios, 0, fn {_, _, total, _, iterations}, acc -> acc + (total * iterations) end)
+
+    total_requests =
+      Enum.reduce(scenarios, 0, fn {_, _, total, _, iterations}, acc ->
+        acc + total * iterations
+      end)
 
     IO.puts("\n📊 Running #{scenario_count} scenario(s), #{total_requests} total requests...")
+
     if request_multiplier != 1.0 do
-      IO.puts("   (Multiplier: #{request_multiplier}x = #{round(request_multiplier)} iterations per scenario)")
+      IO.puts(
+        "   (Multiplier: #{request_multiplier}x = #{round(request_multiplier)} iterations per scenario)"
+      )
     end
+
     IO.puts(String.duplicate("-", 60))
 
     # Run warmup phase if requested
@@ -377,6 +460,7 @@ defmodule LoadTest.Runner do
       # - If user specified a scenario, use the highest from their selection
       # - Otherwise, use Peak scenario (at capacity, not overload)
       all_scenarios = Scenarios.for_protocol(protocol)
+
       warmup_scenario =
         if scenario_filter do
           # Use the last (highest) scenario from filtered selection
@@ -390,12 +474,25 @@ defmodule LoadTest.Runner do
       total_warmup_requests = warmup_total * warmup_rounds
 
       IO.puts("\n🔥 Warming up: #{warmup_rounds} round(s) using #{warmup_name} settings")
-      IO.puts("   #{total_warmup_requests} requests (#{warmup_total}/round), concurrency: #{warmup_concurrency}, ports: #{warmup_num_ports}")
 
-      # Warmup proxy connections
+      IO.puts(
+        "   #{total_warmup_requests} requests (#{warmup_total}/round), concurrency: #{warmup_concurrency}, ports: #{warmup_num_ports}"
+      )
+
+      # Warmup proxy connections (no pacing during warmup for faster warm-up)
       if proxy_available do
         IO.puts("   └─ Warming up proxy...")
-        run_scenario(protocol, warmup_concurrency, warmup_total, warmup_num_ports, warmup_rounds, :proxy, ports)
+
+        run_scenario(
+          protocol,
+          warmup_concurrency,
+          warmup_total,
+          warmup_num_ports,
+          warmup_rounds,
+          :proxy,
+          ports,
+          0
+        )
       else
         IO.puts("   └─ Skipping warmup (proxy not available)")
       end
@@ -423,6 +520,7 @@ defmodule LoadTest.Runner do
       Enum.map(scenarios, fn {name, concurrency, total, num_ports, iterations} ->
         effective_total = total * iterations
         iter_info = if iterations > 1, do: " x#{iterations} iterations", else: ""
+
         IO.puts(
           "\n🔄 Testing: #{name} (#{concurrency} concurrent, #{total} req/iter#{iter_info} = #{effective_total} total, #{num_ports} ports)"
         )
@@ -434,8 +532,20 @@ defmodule LoadTest.Runner do
             :websocket -> "Direct WebSocket"
             _ -> "Direct #{title}"
           end
+
         IO.puts("   └─ #{direct_label} connection...")
-        direct_results = run_scenario(protocol, concurrency, total, num_ports, iterations, :direct, ports)
+
+        direct_results =
+          run_scenario(
+            protocol,
+            concurrency,
+            total,
+            num_ports,
+            iterations,
+            :direct,
+            ports,
+            delay_ms
+          )
 
         # Run proxy test if available
         proxy_results =
@@ -444,15 +554,44 @@ defmodule LoadTest.Runner do
               case protocol do
                 :http -> "Through proxy..."
                 :https -> "Through proxy (CONNECT tunnel)..."
+                :https1_https2 -> "Through proxy (HTTPS/1 → HTTP/2 outbound)..."
                 :http2 -> "HTTP/2 through proxy to mock servers..."
                 :websocket -> "WebSocket through proxy (CONNECT tunnel)..."
               end
 
             IO.puts("   └─ #{proxy_label}")
-            run_scenario(protocol, concurrency, total, num_ports, iterations, :proxy, ports)
+
+            run_scenario(
+              protocol,
+              concurrency,
+              total,
+              num_ports,
+              iterations,
+              :proxy,
+              ports,
+              delay_ms
+            )
           else
             nil
           end
+
+        # Show immediate error summary if any failures
+        show_error_summary = fn label, results ->
+          if results && results.error_count > 0 do
+            IO.puts(
+              "      ⚠️  #{label}: #{results.error_count} errors (#{results.success_rate}% success)"
+            )
+
+            Enum.take(results.error_breakdown, 3)
+            |> Enum.each(fn e ->
+              msg = e.message |> to_string() |> String.slice(0, 60)
+              IO.puts("         - #{e.type}: #{msg} (#{e.count}x)")
+            end)
+          end
+        end
+
+        show_error_summary.("Direct", direct_results)
+        show_error_summary.("Proxy", proxy_results)
 
         # Cleanup between scenarios to prevent resource exhaustion
         :erlang.garbage_collect()
@@ -470,12 +609,18 @@ defmodule LoadTest.Runner do
     # Display results
     display_results(protocol, results, proxy_available, base_port, length(ports))
 
+    # Gracefully stop mock servers to close HTTP/2 connections
+    if mock_servers do
+      MockServer.stop(mock_servers)
+    end
+
     IO.puts("\n✅ #{title} Load test completed")
   end
 
   defp protocol_title(:http), do: "HTTP"
   defp protocol_title(:https), do: "HTTPS"
   defp protocol_title(:http2), do: "HTTP/2 Inbound"
+  defp protocol_title(:https1_https2), do: "HTTPS/1 → HTTP/2 Outbound"
   defp protocol_title(:websocket), do: "WebSocket"
 
   defp start_tracker(:http) do
@@ -484,6 +629,11 @@ defmodule LoadTest.Runner do
   end
 
   defp start_tracker(:https) do
+    Http1Tracker.start_link()
+    Http1Tracker.attach_telemetry()
+  end
+
+  defp start_tracker(:https1_https2) do
     Http1Tracker.start_link()
     Http1Tracker.attach_telemetry()
   end
@@ -500,6 +650,7 @@ defmodule LoadTest.Runner do
 
   defp reset_tracker(:http), do: Http1Tracker.reset()
   defp reset_tracker(:https), do: Http1Tracker.reset()
+  defp reset_tracker(:https1_https2), do: Http1Tracker.reset()
   defp reset_tracker(:http2), do: Http2Tracker.reset()
   defp reset_tracker(:websocket), do: WebSocketTracker.reset()
 
@@ -525,21 +676,62 @@ defmodule LoadTest.Runner do
     _ -> :ok
   end
 
-  defp run_scenario(:http, concurrency, total, num_ports, iterations, mode, ports) do
-    Http1Client.run_scenario(:http, concurrency, total, num_ports, iterations, mode, ports)
+  defp run_scenario(:http, concurrency, total, num_ports, iterations, mode, ports, delay_ms) do
+    Http1Client.run_scenario(
+      :http,
+      concurrency,
+      total,
+      num_ports,
+      iterations,
+      mode,
+      ports,
+      delay_ms
+    )
   end
 
-  defp run_scenario(:https, concurrency, total, num_ports, iterations, mode, ports) do
-    Http1Client.run_scenario(:https, concurrency, total, num_ports, iterations, mode, ports)
+  defp run_scenario(:https, concurrency, total, num_ports, iterations, mode, ports, delay_ms) do
+    Http1Client.run_scenario(
+      :https,
+      concurrency,
+      total,
+      num_ports,
+      iterations,
+      mode,
+      ports,
+      delay_ms
+    )
   end
 
-  defp run_scenario(:http2, concurrency, total, num_ports, iterations, mode, ports) do
+  # HTTPS1_HTTPS2 uses HTTPS client (HTTP/1.1) but proxy uses HTTP/2 outbound
+  defp run_scenario(
+         :https1_https2,
+         concurrency,
+         total,
+         num_ports,
+         iterations,
+         mode,
+         ports,
+         delay_ms
+       ) do
+    Http1Client.run_scenario(
+      :https,
+      concurrency,
+      total,
+      num_ports,
+      iterations,
+      mode,
+      ports,
+      delay_ms
+    )
+  end
+
+  defp run_scenario(:http2, concurrency, total, num_ports, iterations, mode, ports, delay_ms) do
     active_ports = Enum.take(ports, num_ports)
-    Http2Client.run_scenario(concurrency, total, iterations, mode, active_ports)
+    Http2Client.run_scenario(concurrency, total, iterations, mode, active_ports, delay_ms)
   end
 
-  defp run_scenario(:websocket, concurrency, total, num_ports, iterations, mode, ports) do
-    WebSocketClient.run_scenario(concurrency, total, num_ports, iterations, mode, ports)
+  defp run_scenario(:websocket, concurrency, total, num_ports, iterations, mode, ports, delay_ms) do
+    WebSocketClient.run_scenario(concurrency, total, num_ports, iterations, mode, ports, delay_ms)
   end
 
   defp display_results(protocol, results, proxy_available, base_port, num_ports) do
@@ -562,6 +754,7 @@ defmodule LoadTest.Runner do
         case protocol do
           :http -> "Direct HTTP"
           :https -> "Direct HTTPS"
+          :https1_https2 -> "Direct HTTPS"
           :http2 -> "Direct HTTP/2"
           :websocket -> "Direct WebSocket"
         end
@@ -588,6 +781,10 @@ defmodule LoadTest.Runner do
     Http1Client.display_connection_stats(direct, proxy)
   end
 
+  defp display_protocol_specific_stats(:https1_https2, direct, proxy) do
+    Http1Client.display_connection_stats(direct, proxy)
+  end
+
   defp display_protocol_specific_stats(:http2, direct, proxy) do
     Http2Client.display_h2_stats(direct, proxy)
   end
@@ -601,6 +798,10 @@ defmodule LoadTest.Runner do
   end
 
   defp display_no_proxy_protocol_stats(:https, direct) do
+    Http1Client.display_no_proxy_connection_stats(direct)
+  end
+
+  defp display_no_proxy_protocol_stats(:https1_https2, direct) do
     Http1Client.display_no_proxy_connection_stats(direct)
   end
 
@@ -620,6 +821,10 @@ defmodule LoadTest.Runner do
     Http1Client.display_summary(:https)
   end
 
+  defp display_summary(:https1_https2, _base_port, _num_ports) do
+    Http1Client.display_summary(:https)
+  end
+
   defp display_summary(:http2, base_port, num_ports) do
     Http2Client.display_summary(base_port, num_ports)
   end
@@ -633,7 +838,8 @@ end
 LoadTest.Runner.run(protocol,
   scenario_filter: scenario_filter,
   request_multiplier: request_multiplier,
-  warmup_rounds: warmup_rounds
+  warmup_rounds: warmup_rounds,
+  delay_ms: delay_ms
 )
 
 # Print server-side performance report

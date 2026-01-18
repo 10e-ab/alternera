@@ -110,6 +110,37 @@ defmodule LoadTest.MockServer do
 
   @default_num_ports 100
 
+  @doc """
+  Gracefully stops all mock servers, giving connections time to close.
+  Takes a list of {port, pid} tuples from start().
+  """
+  def stop(servers) when is_list(servers) do
+    IO.puts("🛑 Stopping #{length(servers)} mock servers...")
+
+    # Stop each server gracefully - Bandit will drain connections
+    Enum.each(servers, fn
+      {port, pid} when is_pid(pid) ->
+        if Process.alive?(pid) do
+          # Use Supervisor.stop which gives processes time to cleanup
+          try do
+            Supervisor.stop(pid, :normal, 5000)
+          catch
+            :exit, _ -> :ok
+          end
+        end
+
+      _ ->
+        :ok
+    end)
+
+    # Give a moment for connection close notifications to propagate
+    Process.sleep(100)
+    IO.puts("✅ Mock servers stopped")
+    :ok
+  end
+
+  def stop(_), do: :ok
+
   def start(protocol, opts \\ []) do
     base_port = opts[:base_port] || default_base_port(protocol)
     num_ports = opts[:num_ports] || @default_num_ports
@@ -124,12 +155,17 @@ defmodule LoadTest.MockServer do
       :http2 ->
         # HTTP/2 uses HTTPS servers (ALPN negotiates h2)
         start_https_servers(base_port, num_ports)
+
+      :https1_https2 ->
+        # HTTPS1_HTTPS2 uses HTTPS servers for HTTP/2 outbound from proxy
+        start_https_servers(base_port, num_ports)
     end
   end
 
   def default_base_port(:http), do: 9999
   def default_base_port(:https), do: 9443
   def default_base_port(:http2), do: 9443
+  def default_base_port(:https1_https2), do: 9443
 
   def default_num_ports, do: @default_num_ports
 
@@ -153,13 +189,14 @@ defmodule LoadTest.MockServer do
       end)
 
     successes = Enum.filter(results, &match?({:ok, _}, &1))
-    ports = Enum.map(successes, fn {:ok, {port, _}} -> port end)
+    servers = Enum.map(successes, fn {:ok, server} -> server end)
+    ports = Enum.map(servers, fn {port, _pid} -> port end)
 
     IO.puts(
       "✅ Started #{length(successes)} HTTP mock servers (ports #{base_port}-#{base_port + num_ports - 1})"
     )
 
-    {:ok, ports}
+    {:ok, ports, servers}
   end
 
   defp start_https_servers(base_port, num_ports) do
@@ -186,13 +223,14 @@ defmodule LoadTest.MockServer do
           end)
 
         successes = Enum.filter(results, &match?({:ok, _}, &1))
-        ports = Enum.map(successes, fn {:ok, {port, _}} -> port end)
+        servers = Enum.map(successes, fn {:ok, server} -> server end)
+        ports = Enum.map(servers, fn {port, _pid} -> port end)
 
         IO.puts(
           "✅ Started #{length(successes)} HTTPS mock servers (ports #{base_port}-#{base_port + num_ports - 1})"
         )
 
-        {:ok, ports}
+        {:ok, ports, servers}
 
       {:error, reason} ->
         {:error, reason}

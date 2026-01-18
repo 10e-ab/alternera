@@ -5,7 +5,7 @@
 > These load tests are configured with **default proxy settings** and represent baseline performance. Your production workload may have different characteristics that require tuning.
 >
 > Key factors that affect performance:
-> - **Routing Rules**: Enabled rules with wildcard patterns (`^.*$`) cause GenServer serialization. Disable unused rules or use specific host patterns.
+> - **Routing Rules**: Rules are evaluated per-request using ETS-cached data. Compiled mode offers better performance for complex rule sets.
 > - **Recording Settings**: Exchange recording, body capture, and rate limits add overhead.
 > - **Connection Pools**: HTTP/1.1 pool size and HTTP/2 max connections per host affect throughput.
 > - **Mocks/Spies**: Active test configurations add matching overhead per request.
@@ -224,6 +224,25 @@ Alternatively, create the tenant manually:
 3. Create a proxy user named "Load Test User" with IP auth mode
 4. Add IP address 127.0.0.4 to the proxy user
 
+## Test Reports
+
+Test output is automatically saved to timestamped report files in `load_test/reports/`:
+
+```
+load_test/reports/
+├── http_s1_20260118_092531.log      # HTTP scenario 1
+├── http2_s2_20260118_092531.log     # HTTP/2 scenario 2
+├── websocket_s3_20260118_093000.log # WebSocket scenario 3
+└── ...
+```
+
+Report filenames include:
+- Protocol (http, https, http2, websocket)
+- Scenario number (s1, s2, etc.)
+- Timestamp (YYYYMMDD_HHMMSS)
+
+Reports include full test output, metrics, comparison tables, and any errors encountered.
+
 ## Architecture
 
 ### Components
@@ -234,6 +253,8 @@ load_test/
 ├── setup_load_test.sh        # One-time setup script
 ├── load_test.exs             # Main Elixir test runner
 ├── LOAD_TEST.md              # This documentation
+├── TUNING.md                 # Performance tuning guide
+├── reports/                  # Test output reports (timestamped)
 └── support/
     ├── setup.exs             # IP/tenant configuration helpers
     ├── common.exs            # Shared utilities and display functions

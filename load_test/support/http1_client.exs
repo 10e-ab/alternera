@@ -13,7 +13,16 @@ defmodule LoadTest.Http1Client do
 
   @proxy_port 8888
 
-  def run_scenario(protocol, concurrency, requests_per_iteration, num_ports, iterations, mode, ports) do
+  def run_scenario(
+        protocol,
+        concurrency,
+        requests_per_iteration,
+        num_ports,
+        iterations,
+        mode,
+        ports,
+        delay_ms \\ 0
+      ) do
     # Reset telemetry counters before this scenario
     Tracker.reset()
 
@@ -43,7 +52,7 @@ defmodule LoadTest.Http1Client do
             assigned_port = Enum.at(active_ports, rem(i - 1, length(active_ports)))
 
             Task.async(fn ->
-              run_requests(protocol, requests_per_task, i, assigned_port, mode)
+              run_requests(protocol, requests_per_task, i, assigned_port, mode, delay_ms)
             end)
           end
 
@@ -62,11 +71,13 @@ defmodule LoadTest.Http1Client do
     Common.analyze_results([all_results], duration, actual_total, conn_stats)
   end
 
-  defp run_requests(protocol, count, worker_id, assigned_port, mode) do
+  defp run_requests(protocol, count, worker_id, assigned_port, mode, delay_ms) do
     # Establish connection once and reuse for all requests
     case connect(protocol, assigned_port, mode) do
       {:ok, conn} ->
-        {results, conn} = run_requests_on_conn(conn, protocol, count, worker_id, assigned_port, mode)
+        {results, conn} =
+          run_requests_on_conn(conn, protocol, count, worker_id, assigned_port, mode, delay_ms)
+
         # Close connection when done
         if conn && Mint.HTTP.open?(conn), do: Mint.HTTP.close(conn)
         results
@@ -88,8 +99,11 @@ defmodule LoadTest.Http1Client do
     end
   end
 
-  defp run_requests_on_conn(conn, protocol, count, worker_id, assigned_port, mode) do
+  defp run_requests_on_conn(conn, protocol, count, worker_id, assigned_port, mode, delay_ms) do
     Enum.reduce(1..count, {[], conn}, fn i, {results, conn} ->
+      # Apply pacing delay before each request (except the first)
+      if delay_ms > 0 and i > 1, do: Process.sleep(delay_ms)
+
       path = pick_path(i)
       start_time = System.monotonic_time(:millisecond)
 
@@ -132,6 +146,7 @@ defmodule LoadTest.Http1Client do
                 {:ok, new_conn} ->
                   Tracker.increment_new()
                   new_conn
+
                 {:error, _} ->
                   nil
               end
@@ -146,6 +161,7 @@ defmodule LoadTest.Http1Client do
   defp connect(:http, port, :direct) do
     local_ip = LoadTest.Setup.load_test_ip_tuple()
     Tracker.increment_new()
+
     Mint.HTTP.connect(:http, "localhost", port,
       mode: :passive,
       transport_opts: [ip: local_ip]

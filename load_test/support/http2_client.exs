@@ -13,7 +13,7 @@ defmodule LoadTest.Http2Client do
 
   @proxy_port 8888
 
-  def run_scenario(concurrency, requests_per_iteration, iterations, mode, ports) do
+  def run_scenario(concurrency, requests_per_iteration, iterations, mode, ports, delay_ms \\ 0) do
     # Reset telemetry counters before this scenario
     Tracker.reset()
 
@@ -26,26 +26,27 @@ defmodule LoadTest.Http2Client do
     actual_total = concurrency * requests_per_task * iterations
 
     IO.puts("      Running #{iterations} iteration(s) of #{requests_per_task} requests/worker...")
+    IO.puts("      Connection reuse: each worker maintains ONE connection across all iterations")
 
-    # Run iterations to achieve total requests while maintaining same load pattern
-    all_results =
-      Enum.flat_map(1..iterations, fn iteration ->
-        if iterations > 1 and rem(iteration, 5) == 0 do
-          IO.puts("        Iteration #{iteration}/#{iterations}...")
-        end
+    # Create long-lived worker tasks that handle ALL iterations
+    # This allows connection reuse across iterations (Mint connections are process-owned)
+    tasks =
+      for i <- 1..concurrency do
+        Task.async(fn ->
+          # Each worker establishes connection ONCE and reuses across all iterations
+          run_worker_with_connection_reuse(
+            requests_per_task,
+            iterations,
+            i,
+            mode,
+            ports,
+            delay_ms
+          )
+        end)
+      end
 
-        # Create tasks for concurrent requests
-        tasks =
-          for i <- 1..concurrency do
-            Task.async(fn ->
-              # Each worker establishes its own connections and reuses them
-              run_requests_with_pool(requests_per_task, i, mode, ports)
-            end)
-          end
-
-        # Wait for all tasks in this iteration
-        Enum.flat_map(tasks, &Task.await(&1, 120_000))
-      end)
+    # Wait for all workers to complete all iterations
+    all_results = Enum.flat_map(tasks, &Task.await(&1, 120_000 * iterations))
 
     end_time = System.monotonic_time(:millisecond)
     duration = end_time - start_time
@@ -58,77 +59,109 @@ defmodule LoadTest.Http2Client do
     Common.analyze_results([all_results], duration, actual_total, h2_stats)
   end
 
-  # Run requests with TRUE HTTP/2 multiplexing
-  # Each worker is assigned to ONE port based on worker_id
-  # All requests from this worker go to that single port = one connection, many streams
-  defp run_requests_with_pool(count, worker_id, mode, ports) do
+  # Worker that maintains ONE connection across all iterations
+  defp run_worker_with_connection_reuse(
+         requests_per_iteration,
+         iterations,
+         worker_id,
+         mode,
+         ports,
+         delay_ms
+       ) do
     # Assign this worker to a specific port (round-robin by worker_id)
     assigned_port = Enum.at(ports, rem(worker_id - 1, length(ports)))
 
-    # All requests go to the assigned port
-    requests =
-      1..count
-      |> Enum.map(fn i ->
-        request_index = worker_id * count + i
-        path = pick_path(request_index)
-        {assigned_port, path, i}
-      end)
+    # Establish connection ONCE at the start
+    case connect(mode, assigned_port) do
+      {:ok, conn} ->
+        Tracker.increment_connections()
 
-    # Single port = single connection with all requests multiplexed
-    {results, connections} =
-      run_multiplexed_with_reuse(assigned_port, requests, mode, worker_id, %{})
+        # Run all iterations on this single connection
+        {results, final_conn} =
+          Enum.reduce(1..iterations, {[], conn}, fn iteration, {acc_results, conn} ->
+            # Log progress for long-running workers
+            if iterations > 1 and worker_id == 1 and rem(iteration, 5) == 0 do
+              IO.puts("        Worker 1: iteration #{iteration}/#{iterations}...")
+            end
 
-    # Close the connection
-    Enum.each(connections, fn {_port, conn} ->
-      if conn && Mint.HTTP.open?(conn), do: Mint.HTTP.close(conn)
-    end)
+            # Build requests for this iteration
+            requests =
+              1..requests_per_iteration
+              |> Enum.map(fn i ->
+                request_index = worker_id * requests_per_iteration + i
+                path = pick_path(request_index)
+                {assigned_port, path, i}
+              end)
 
-    results
+            # Run requests on the existing connection
+            {iter_results, conn} =
+              run_multiplexed_on_connection(
+                conn,
+                requests,
+                worker_id,
+                assigned_port,
+                mode,
+                delay_ms
+              )
+
+            {acc_results ++ iter_results, conn}
+          end)
+
+        # Close connection only after ALL iterations complete
+        if final_conn && Mint.HTTP.open?(final_conn) do
+          Mint.HTTP.close(final_conn)
+        end
+
+        results
+
+      {:error, reason} ->
+        # Return errors for all requests across all iterations
+        error_str = inspect(reason)
+        total_requests = requests_per_iteration * iterations
+
+        for i <- 1..total_requests do
+          %{
+            status: :error,
+            response_time: 0,
+            error: error_str,
+            error_type: :connect_failed,
+            port: assigned_port,
+            path: "/",
+            worker_id: worker_id,
+            request_id: i,
+            mode: mode
+          }
+        end
+    end
   end
 
-  # Run multiple requests on a single connection using HTTP/2 multiplexing
-  defp run_multiplexed_with_reuse(port, requests, mode, worker_id, connections) do
-    start_time = System.monotonic_time(:millisecond)
+  # Run multiple requests on an existing connection using HTTP/2 multiplexing
+  # Returns {results, updated_conn} for connection reuse
+  defp run_multiplexed_on_connection(conn, requests, worker_id, port, mode, delay_ms) do
+    # Check if connection is still open, reconnect if needed
+    conn =
+      if Mint.HTTP.open?(conn) do
+        conn
+      else
+        # Connection was closed (server-side or error), try to reconnect
+        case connect(mode, port) do
+          {:ok, new_conn} ->
+            Tracker.increment_connections()
+            new_conn
 
-    # Get or create connection for this port
-    {conn, connections, error_reason} =
-      case Map.get(connections, port) do
-        nil ->
-          case connect(mode, port) do
-            {:ok, conn} ->
-              Tracker.increment_connections()
-              {conn, Map.put(connections, port, conn), nil}
-
-            {:error, reason} ->
-              {nil, connections, reason}
-          end
-
-        existing_conn ->
-          if Mint.HTTP.open?(existing_conn) do
-            {existing_conn, connections, nil}
-          else
-            # Reconnect if closed
-            case connect(mode, port) do
-              {:ok, conn} ->
-                Tracker.increment_connections()
-                {conn, Map.put(connections, port, conn), nil}
-
-              {:error, reason} ->
-                {nil, Map.delete(connections, port), reason}
-            end
-          end
+          {:error, _reason} ->
+            nil
+        end
       end
 
     if conn == nil do
-      # Return errors for all requests on this port
-      error_str = if error_reason, do: inspect(error_reason), else: "connect_failed"
-
+      # Return errors for all requests
       results =
         Enum.map(requests, fn {_port, path, i} ->
           %{
             status: :error,
-            response_time: System.monotonic_time(:millisecond) - start_time,
-            error: error_str,
+            response_time: 0,
+            error: "connection_lost",
             error_type: :mint_error,
             port: port,
             path: path,
@@ -138,11 +171,15 @@ defmodule LoadTest.Http2Client do
           }
         end)
 
-      {results, connections}
+      {results, nil}
     else
-      # Send ALL requests first (non-blocking), collecting refs
+      # Send requests with optional pacing (non-blocking), collecting refs
       {conn, pending_requests} =
-        Enum.reduce(requests, {conn, []}, fn {_port, path, i}, {conn, pending} ->
+        Enum.with_index(requests)
+        |> Enum.reduce({conn, []}, fn {{_port, path, i}, idx}, {conn, pending} ->
+          # Apply pacing delay between requests (except the first)
+          if delay_ms > 0 and idx > 0, do: Process.sleep(delay_ms)
+
           case Mint.HTTP.request(conn, "GET", path, [], nil) do
             {:ok, conn, ref} ->
               req_start = System.monotonic_time(:millisecond)
@@ -154,13 +191,10 @@ defmodule LoadTest.Http2Client do
           end
         end)
 
-      # Now collect ALL responses
+      # Collect ALL responses
       {conn, results} = collect_all_responses(conn, pending_requests, worker_id, port, mode)
 
-      # Update connection in map for reuse
-      connections = Map.put(connections, port, conn)
-
-      {results, connections}
+      {results, conn}
     end
   end
 
@@ -267,6 +301,7 @@ defmodule LoadTest.Http2Client do
 
   defp connect(:direct, port) do
     local_ip = LoadTest.Setup.load_test_ip_tuple()
+
     Mint.HTTP.connect(:https, "localhost", port,
       transport_opts: [ip: local_ip, verify: :verify_none],
       timeout: 5_000

@@ -97,6 +97,8 @@ See [LOAD_TEST.md](LOAD_TEST.md) for complete instructions on running performanc
 ./load_test/run_load_test.sh http # Run tests
 ```
 
+**Test reports** are saved to `load_test/reports/` with timestamped filenames (e.g., `http_s1_20260118_092531.log`).
+
 ### Other Test Scripts
 
 | Script | Description |
