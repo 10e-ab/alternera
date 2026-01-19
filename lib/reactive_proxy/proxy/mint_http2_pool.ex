@@ -86,19 +86,72 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
     on success or `{:error, caller_ref, reason}` on failure.
   - `:caller_ref` - Optional reference for correlation (defaults to make_ref())
   """
+  # Maximum mailbox depth before we reject requests for backpressure.
+  # With HTTP/2 multiplexing (500 concurrent streams), we can queue more requests
+  # since they're all sent on the same connection. The pool processes casts
+  # sequentially but each just sends a frame - actual waiting is on socket.
+  # Set to 500 to match max_concurrent_streams - if HTTP/2 can handle 500 streams,
+  # we should queue 500 requests without falling back to HTTP/1.1.
+  @max_mailbox_depth 500
+
   def request(pool, scheme, host, port, path, method, headers, body, opts) do
     caller_ref = Keyword.get(opts, :caller_ref, make_ref())
     tenant_id = Keyword.get(opts, :tenant_id, "default")
     response_callback = Keyword.get(opts, :response_callback)
     completion_callback = Keyword.fetch!(opts, :completion_callback)
 
-    :gen_statem.cast(
-      pool,
-      {:request, scheme, host, port, path, method, headers, body, tenant_id, response_callback,
-       completion_callback, caller_ref}
-    )
+    # Check if pool process exists before casting
+    case Process.whereis(pool) do
+      nil ->
+        Logger.warning("[HTTP/2 Pool] Cast to dead pool #{pool} for #{host}:#{port}")
+        {:error, :noproc}
 
-    {:ok, caller_ref}
+      pid ->
+        # Check mailbox size for backpressure - reject if too deep
+        {:message_queue_len, queue_len} = Process.info(pid, :message_queue_len)
+
+        # Emit telemetry for mailbox depth on every request attempt
+        :telemetry.execute(
+          [:reactive_proxy, :outbound, :http2, :pool_mailbox],
+          %{depth: queue_len, threshold: @max_mailbox_depth},
+          %{
+            host: host,
+            port: port,
+            tenant_id: tenant_id,
+            pool_name: pool,
+            accepted: queue_len <= @max_mailbox_depth
+          }
+        )
+
+        if queue_len > @max_mailbox_depth do
+          Logger.warning(
+            "[HTTP/2 Pool] Mailbox full (#{queue_len}) for #{pool} (#{host}:#{port}), rejecting request"
+          )
+
+          # Emit telemetry for mailbox full rejection
+          :telemetry.execute(
+            [:reactive_proxy, :outbound, :http2, :mailbox_full],
+            %{depth: queue_len, threshold: @max_mailbox_depth},
+            %{host: host, port: port, tenant_id: tenant_id, pool_name: pool}
+          )
+
+          {:error, :mailbox_full}
+        else
+          if queue_len > 100 do
+            Logger.debug(
+              "[HTTP/2 Pool] High mailbox queue #{queue_len} for #{pool} (#{host}:#{port})"
+            )
+          end
+
+          :gen_statem.cast(
+            pool,
+            {:request, scheme, host, port, path, method, headers, body, tenant_id, response_callback,
+             completion_callback, caller_ref}
+          )
+
+          {:ok, caller_ref}
+        end
+    end
   end
 
   @doc """
@@ -140,11 +193,21 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
 
   # Signal completion to caller via callback
   defp signal_completion(callback, caller_ref, result) when is_function(callback, 1) do
+    # Log errors for debugging
+    case result do
+      {:error, reason} ->
+        Logger.debug("[HTTP/2 Pool] Signaling completion with error: #{inspect(reason)}")
+
+      _ ->
+        :ok
+    end
+
     callback.({result, caller_ref})
   end
 
   defp signal_completion(nil, _caller_ref, _result) do
     # No callback provided, ignore
+    Logger.warning("[HTTP/2 Pool] signal_completion called with nil callback")
     :ok
   end
 
@@ -170,6 +233,10 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
       idle_timeout_ms: Keyword.get(opts, :idle_timeout_ms, default_idle_timeout_ms()),
       registry_key: Keyword.get(opts, :registry_key)
     }
+
+    # Initialize ETS capacity immediately so pool is discoverable for selection
+    # before any requests are made. Shows as {0 open, max_fallback} initially.
+    update_ets_capacity(state)
 
     {:ok, :disconnected, state}
   end
@@ -204,7 +271,7 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
         state
       ) do
     # Need to establish connection
-    Logger.debug("HTTP/2 pool connecting to #{scheme}://#{host}:#{port}")
+    Logger.debug("[HTTP/2 Pool] DISCONNECTED CAST: #{host}:#{port}#{path} - will connect first")
 
     case establish_connection(scheme, host, port, tenant_id) do
       {:ok, conn, "HTTP/1.1"} ->
@@ -304,18 +371,48 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
          completion_callback, caller_ref},
         state
       ) do
+    pending_count = map_size(state.requests)
+    {:message_queue_len, queue_len} = Process.info(self(), :message_queue_len)
+    cast_received_at = System.monotonic_time(:millisecond)
+
+    Logger.info(
+      "[HTTP/2 Pool] CAST: #{host}:#{port}#{path} pending=#{pending_count} queue=#{queue_len} time=#{cast_received_at}"
+    )
+
+    if pending_count > 20 do
+      Logger.warning(
+        "[HTTP/2 Pool] High pending requests #{pending_count} for #{host}:#{port}, path=#{path}"
+      )
+    end
+
     request_params =
       {scheme, host, port, path, method, headers, body, tenant_id, response_callback,
        completion_callback, caller_ref}
 
+    # Before making a request, drain any pending messages to detect server-initiated closes.
+    # This is critical for detecting dead connections from previous load test runs.
+    state = validate_connection_state(state)
+
     cond do
       not host_matches?(state, scheme, host, port) ->
+        Logger.warning(
+          "[HTTP/2 Pool] Request rejected: host mismatch for #{host}:#{port}"
+        )
+
         handle_host_mismatch(request_params, state)
 
       not connection_open?(state) ->
+        Logger.warning(
+          "[HTTP/2 Pool] Request rejected: connection not open for #{host}:#{port}"
+        )
+
         handle_closed_connection(request_params, state)
 
       state.protocol == "HTTP/1.1" ->
+        Logger.warning(
+          "[HTTP/2 Pool] Request rejected: HTTP/1.1 fallback for #{host}:#{port}"
+        )
+
         handle_http1_fallback(completion_callback, caller_ref, state)
 
       true ->
@@ -324,7 +421,10 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
   end
 
   def connected({:call, from}, :get_capacity, state) do
-    if state.conn do
+    # Validate connection state before reporting capacity
+    state = validate_connection_state(state)
+
+    if state.conn && Mint.HTTP.open?(state.conn) do
       open_streams = Mint.HTTP2.open_request_count(state.conn)
 
       # Use server-advertised value, falling back to configured default
@@ -332,14 +432,23 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
         Mint.HTTP2.get_server_setting(state.conn, :max_concurrent_streams) ||
           state.max_concurrent_streams_fallback
 
-      {:keep_state_and_data,
+      {:keep_state, state,
        [{:reply, from, {:ok, %{open_streams: open_streams, max_streams: max_streams}}}]}
     else
-      {:keep_state_and_data, [{:reply, from, {:error, :not_connected}}]}
+      # Connection was closed - transition to disconnected and report error
+      {:next_state, :disconnected, %{state | conn: nil, requests: %{}},
+       [{:reply, from, {:error, :not_connected}}]}
     end
   end
 
   def connected(:info, message, state) do
+    info_received_at = System.monotonic_time(:millisecond)
+    {:message_queue_len, queue_len} = Process.info(self(), :message_queue_len)
+
+    Logger.info(
+      "[HTTP/2 Pool] INFO: #{state.host}:#{state.port} pending=#{map_size(state.requests)} queue=#{queue_len} time=#{info_received_at}"
+    )
+
     case Mint.HTTP.stream(state.conn, message) do
       {:ok, conn, responses} ->
         new_state = %{state | conn: conn}
@@ -510,6 +619,104 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
 
   defp connection_open?(state) do
     state.conn && Mint.HTTP.open?(state.conn)
+  end
+
+  # Process any pending socket messages to detect server-initiated closes.
+  # This is critical for reused connections - the server may have closed
+  # the connection (e.g., mock server shutdown between load test runs)
+  # but we won't know until we process the pending TCP FIN/RST messages.
+  defp validate_connection_state(%{conn: nil} = state), do: state
+
+  defp validate_connection_state(state) do
+    # IMPORTANT: Only match socket messages (SSL/TCP), NOT gen_statem cast messages!
+    # Previously this matched any message, which caused cast messages to be consumed
+    # and discarded when Mint.HTTP.stream returned :unknown.
+    receive do
+      {:ssl, _socket, _data} = message ->
+        process_socket_message_for_validation(state, message)
+
+      {:tcp, _socket, _data} = message ->
+        process_socket_message_for_validation(state, message)
+
+      {:ssl_closed, _socket} = message ->
+        process_socket_message_for_validation(state, message)
+
+      {:tcp_closed, _socket} = message ->
+        process_socket_message_for_validation(state, message)
+
+      {:ssl_error, _socket, _reason} = message ->
+        process_socket_message_for_validation(state, message)
+
+      {:tcp_error, _socket, _reason} = message ->
+        process_socket_message_for_validation(state, message)
+    after
+      0 ->
+        # No pending socket messages, connection state is current
+        state
+    end
+  end
+
+  defp process_socket_message_for_validation(state, message) do
+    case Mint.HTTP.stream(state.conn, message) do
+      {:ok, conn, responses} ->
+        new_state = %{state | conn: conn}
+        new_state = handle_responses_state(new_state, responses)
+
+        # Check if connection is still open after processing
+        if Mint.HTTP.open?(conn) do
+          # Recursively process more pending messages
+          validate_connection_state(new_state)
+        else
+          # Connection was closed by server
+          Logger.warning(
+            "[HTTP/2 Pool] Connection CLOSED by server during validation for #{state.host}:#{state.port}"
+          )
+
+          :telemetry.execute(
+            [:reactive_proxy, :pool, :connection_closed],
+            %{count: 1},
+            %{
+              host: state.host,
+              port: state.port,
+              reason: :server_closed_detected,
+              protocol: :http2
+            }
+          )
+
+          Mint.HTTP.close(conn)
+          remove_ets_capacity(new_state)
+          %{new_state | conn: nil}
+        end
+
+      {:error, conn, reason, responses} ->
+        new_state = %{state | conn: conn}
+        new_state = handle_responses_state(new_state, responses)
+
+        Logger.debug(
+          "[HTTP/2] Connection error detected during validation: #{inspect(reason)}"
+        )
+
+        :telemetry.execute(
+          [:reactive_proxy, :pool, :connection_closed],
+          %{count: 1},
+          %{
+            host: state.host,
+            port: state.port,
+            reason: :error_detected,
+            error: reason,
+            protocol: :http2
+          }
+        )
+
+        Mint.HTTP.close(conn)
+        remove_ets_capacity(new_state)
+        %{new_state | conn: nil, requests: %{}}
+
+      :unknown ->
+        # Should not happen since we only match socket messages, but handle it just in case
+        Logger.warning("[HTTP/2 Pool] Unexpected :unknown from Mint for message type")
+        state
+    end
   end
 
   defp handle_http1_fallback(completion_callback, caller_ref, state) do
@@ -849,11 +1056,6 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
     "te"
   ]
 
-  # HTTP/2 max frame size - use as chunk size for streaming
-  @http2_max_frame_size 16_384
-  # Threshold above which we use streaming mode (use slightly under initial window to be safe)
-  @http2_streaming_threshold 60_000
-
   defp make_request(conn, path, method, headers, body) when is_function(body, 0) do
     # Handle streaming body function - collect all chunks first
     # HTTP/2 in Mint requires iodata, not streaming functions
@@ -875,22 +1077,22 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
     method = normalize_method(method)
     filtered_headers = filter_http2_headers(headers)
 
-    # For large bodies, use streaming mode to handle HTTP/2 flow control
-    if byte_size(body) > @http2_streaming_threshold do
-      Logger.debug("[HTTP/2 Pool] Large body (#{byte_size(body)} bytes), using streaming mode")
+    # NOTE: Previously used streaming mode for large bodies (>60KB) with flow control handling.
+    # This was removed because the blocking receive in wait_for_window_update blocked the
+    # entire gen_statem, causing all requests on that connection to timeout.
+    # Mint handles flow control internally - just send the body directly.
+    Logger.debug(
+      "[HTTP/2 Pool] Making request: method=#{method}, path=#{path}, body_size=#{byte_size(body)}"
+    )
 
-      make_streaming_request(conn, path, method, filtered_headers, body)
-    else
-      Logger.debug("[HTTP/2 Pool] Making request: method=#{method}, path=#{path}")
-      Logger.debug("[HTTP/2 Pool] Headers being sent to Mint: #{inspect(filtered_headers)}")
+    case Mint.HTTP.request(conn, method, path, filtered_headers, body) do
+      {:ok, conn, ref} ->
+        Logger.info("[HTTP/2 Pool] Sent request: ref=#{inspect(ref)}, path=#{path}")
+        {:ok, conn, ref}
 
-      case Mint.HTTP.request(conn, method, path, filtered_headers, body) do
-        {:ok, conn, ref} ->
-          {:ok, conn, ref}
-
-        {:error, conn, reason} ->
-          {:error, conn, reason}
-      end
+      {:error, conn, reason} ->
+        Logger.error("[HTTP/2 Pool] Failed to send request: path=#{path}, error=#{inspect(reason)}")
+        {:error, conn, reason}
     end
   end
 
@@ -905,180 +1107,57 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
 
     case Mint.HTTP.request(conn, method, path, filtered_headers, body) do
       {:ok, conn, ref} ->
+        Logger.info("[HTTP/2 Pool] Sent request: ref=#{inspect(ref)}, path=#{path}")
         {:ok, conn, ref}
 
       {:error, conn, reason} ->
+        Logger.error("[HTTP/2 Pool] Failed to send request: path=#{path}, error=#{inspect(reason)}")
         {:error, conn, reason}
     end
   end
 
-  # Streaming request for large bodies with HTTP/2 flow control handling
-  defp make_streaming_request(conn, path, method, headers, body) do
-    # Open request in streaming mode
-    case Mint.HTTP.request(conn, method, path, headers, :stream) do
-      {:ok, conn, ref} ->
-        # Stream body in chunks with flow control
-        case stream_body_with_flow_control(conn, ref, body) do
-          {:ok, conn} ->
-            {:ok, conn, ref}
-
-          {:error, conn, reason} ->
-            {:error, conn, reason}
-        end
-
-      {:error, conn, reason} ->
-        {:error, conn, reason}
-    end
-  end
-
-  # Stream body data in chunks, handling flow control
-  defp stream_body_with_flow_control(conn, ref, <<>>) do
-    # All body data sent, signal end of stream
-    case Mint.HTTP.stream_request_body(conn, ref, :eof) do
-      {:ok, conn} -> {:ok, conn}
-      {:error, conn, reason} -> {:error, conn, reason}
-    end
-  end
-
-  defp stream_body_with_flow_control(conn, ref, body) do
-    # Use deadline-based approach for flow control handling
-    # Allow up to 30 seconds total for streaming large bodies
-    deadline = System.monotonic_time(:millisecond) + 30_000
-    stream_body_with_deadline(conn, ref, body, deadline)
-  end
-
-  defp stream_body_with_deadline(conn, ref, <<>>, _deadline) do
-    # All body data sent, signal end of stream
-    case Mint.HTTP.stream_request_body(conn, ref, :eof) do
-      {:ok, conn} -> {:ok, conn}
-      {:error, conn, reason} -> {:error, conn, reason}
-    end
-  end
-
-  defp stream_body_with_deadline(conn, ref, body, deadline) do
-    remaining = deadline - System.monotonic_time(:millisecond)
-
-    if remaining <= 0 do
-      {:error, conn, {:flow_control_timeout, "deadline exceeded streaming body"}}
-    else
-      # Send in small chunks to work with flow control
-      chunk_size = min(@http2_max_frame_size, byte_size(body))
-      <<chunk::binary-size(chunk_size), rest::binary>> = body
-
-      case send_chunk_with_flow_control(conn, ref, chunk, deadline) do
-        {:ok, conn} ->
-          stream_body_with_deadline(conn, ref, rest, deadline)
-
-        {:error, conn, reason} ->
-          {:error, conn, reason}
-      end
-    end
-  end
-
-  # Send a single chunk, handling flow control by waiting for WINDOW_UPDATE if needed
-  defp send_chunk_with_flow_control(conn, ref, chunk, deadline) do
-    case Mint.HTTP.stream_request_body(conn, ref, chunk) do
-      {:ok, conn} ->
-        {:ok, conn}
-
-      {:error, conn, %Mint.HTTPError{reason: {:exceeds_window_size, what, size}}} ->
-        # Flow control window exhausted, wait for WINDOW_UPDATE from server
-        remaining = deadline - System.monotonic_time(:millisecond)
-
-        if remaining <= 0 do
-          {:error, conn, {:flow_control_timeout, "deadline exceeded waiting for WINDOW_UPDATE"}}
-        else
-          Logger.debug(
-            "HTTP/2 flow control: #{what} window exhausted (#{size} bytes), waiting for WINDOW_UPDATE"
-          )
-
-          # Wait up to 2 seconds for WINDOW_UPDATE, or remaining time if less
-          wait_timeout = min(2000, remaining)
-
-          case wait_for_window_update(conn, ref, wait_timeout) do
-            {:ok, conn} ->
-              # Retry sending the chunk
-              send_chunk_with_flow_control(conn, ref, chunk, deadline)
-
-            {:error, conn, reason} ->
-              {:error, conn, reason}
-          end
-        end
-
-      {:error, conn, reason} ->
-        {:error, conn, reason}
-    end
-  end
-
-  # Wait for WINDOW_UPDATE frames from the server
-  # Mint automatically updates window sizes when processing messages via stream/2
-  # We also check for stream errors (RST_STREAM) which would invalidate the ref
-  defp wait_for_window_update(conn, _ref, timeout_ms) when timeout_ms <= 0 do
-    {:error, conn, {:flow_control_timeout, "timeout waiting for WINDOW_UPDATE"}}
-  end
-
-  defp wait_for_window_update(conn, ref, timeout_ms) do
-    start = System.monotonic_time(:millisecond)
-
-    receive do
-      message ->
-        case Mint.HTTP.stream(conn, message) do
-          {:ok, conn, responses} ->
-            # Check if any response indicates a stream error for our ref
-            case check_for_stream_error(responses, ref) do
-              {:error, reason} ->
-                Logger.warning("HTTP/2 stream error during flow control wait: #{inspect(reason)}")
-                {:error, conn, {:stream_error, reason}}
-
-              :ok ->
-                # Successfully processed frames - Mint handles WINDOW_UPDATE internally
-                {:ok, conn}
-            end
-
-          {:error, conn, reason, _responses} ->
-            {:error, conn, reason}
-
-          :unknown ->
-            # Not a Mint message, keep waiting with remaining time
-            elapsed = System.monotonic_time(:millisecond) - start
-            wait_for_window_update(conn, ref, timeout_ms - elapsed)
-        end
-    after
-      timeout_ms ->
-        {:error, conn,
-         {:flow_control_timeout, "no WINDOW_UPDATE received within #{timeout_ms}ms"}}
-    end
-  end
-
-  # Check responses for stream-level errors (RST_STREAM, etc.)
-  defp check_for_stream_error(responses, ref) do
-    Enum.find_value(responses, :ok, fn
-      {:error, ^ref, reason} -> {:error, reason}
-      _ -> nil
-    end)
-  end
-
-  # Drain any pending messages from the mailbox after connection setup
+  # Drain any pending socket messages from the mailbox after connection setup
   # This is important for HTTP/2 in active mode to process SETTINGS frames
+  # IMPORTANT: Only match socket messages, NOT gen_statem cast messages!
   defp drain_pending_messages(conn) do
     receive do
-      message ->
-        case Mint.HTTP.stream(conn, message) do
-          {:ok, conn, _responses} ->
-            # Process more messages if available
-            drain_pending_messages(conn)
+      {:ssl, _socket, _data} = message ->
+        process_drain_message(conn, message)
 
-          {:error, conn, _reason, _responses} ->
-            # Connection error, return current state
-            conn
+      {:tcp, _socket, _data} = message ->
+        process_drain_message(conn, message)
 
-          :unknown ->
-            # Not a Mint message, continue draining
-            drain_pending_messages(conn)
-        end
+      {:ssl_closed, _socket} = message ->
+        process_drain_message(conn, message)
+
+      {:tcp_closed, _socket} = message ->
+        process_drain_message(conn, message)
+
+      {:ssl_error, _socket, _reason} = message ->
+        process_drain_message(conn, message)
+
+      {:tcp_error, _socket, _reason} = message ->
+        process_drain_message(conn, message)
     after
       0 ->
-        # No more messages, return the connection
+        # No more socket messages, return the connection
+        conn
+    end
+  end
+
+  defp process_drain_message(conn, message) do
+    case Mint.HTTP.stream(conn, message) do
+      {:ok, conn, _responses} ->
+        # Process more messages if available
+        drain_pending_messages(conn)
+
+      {:error, conn, _reason, _responses} ->
+        # Connection error, return current state
+        conn
+
+      :unknown ->
+        # Should not happen since we only match socket messages
+        Logger.warning("[HTTP/2 Pool] Unexpected :unknown during drain for socket message")
         conn
     end
   end
@@ -1194,9 +1273,20 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
   end
 
   defp handle_responses_state(state, responses) do
+    # Log response count for debugging
+    if length(responses) > 0 do
+      Logger.info(
+        "[HTTP/2 Pool] Processing #{length(responses)} responses for #{state.host}:#{state.port}"
+      )
+    end
+
     Enum.reduce(responses, state, fn response, acc_state ->
       case response do
         {:status, ref, status} ->
+          Logger.info(
+            "[HTTP/2 Pool] Received status=#{status} for ref=#{inspect(ref)} host=#{state.host}:#{state.port}"
+          )
+
           update_request(acc_state, ref, fn request_state ->
             # Call callback if present
             if request_state.callback do
@@ -1241,6 +1331,10 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
           end)
 
         {:done, ref} ->
+          Logger.info(
+            "[HTTP/2 Pool] Received DONE for ref=#{inspect(ref)} host=#{state.host}:#{state.port}"
+          )
+
           update_request(acc_state, ref, fn request_state ->
             %{request_state | responses: request_state.responses ++ [{:done, ref}]}
           end)
