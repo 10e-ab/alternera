@@ -230,13 +230,19 @@ defmodule LoadTest.Scenarios do
     # Each worker creates ONE connection to their assigned port
     # Total connections = concurrency (since each worker → one port)
     # Multiplex ratio = requests / connections
+    # NOTE: Max 500 concurrent streams per connection, so concurrency should scale
+    # with request count to avoid too_many_concurrent_requests errors
     [
-      # 10 workers, 10 ports = 10 connections, 100 requests = 10x multiplex
-      {"Light load", 5, 100, 10},
-      {"Medium load", 10, 500, 10},
-      {"Heavy load", 20, 5000, 10},
-      {"Peak load", 30, 5000, 10},
-      {"Overload", 100, 10000, 20}
+      # 10 workers, 10 ports = 1 conn/port, 100 requests = 10 req/conn
+      {"Light load", 10, 100, 10},
+      # 20 workers, 10 ports = 2 conn/port, 500 requests = 25 req/conn
+      {"Medium load", 20, 500, 10},
+      # 20 workers, 10 ports = 2 conn/port, 5000 requests = 250 req/conn
+      {"Heavy load", 100, 5000, 100},
+      # 40 workers, 10 ports = 4 conn/port, 10000 requests = 250 req/conn
+      {"Peak load", 500, 10000, 100},
+      # 200 workers, 20 ports = 10 conn/port, 20000 requests = 100 req/conn
+      {"Overload", 200, 20000, 20}
     ]
   end
 
@@ -500,8 +506,8 @@ defmodule LoadTest.Runner do
       # Reset trackers after warmup so metrics are clean
       reset_tracker(protocol)
 
-      # Reset server-side PerformanceMetrics if available
-      reset_server_metrics()
+      # Reset server-side PerformanceMetrics and configure protocol if available
+      reset_server_metrics(protocol)
 
       # Force garbage collection to release socket resources
       :erlang.garbage_collect()
@@ -654,7 +660,7 @@ defmodule LoadTest.Runner do
   defp reset_tracker(:http2), do: Http2Tracker.reset()
   defp reset_tracker(:websocket), do: WebSocketTracker.reset()
 
-  defp reset_server_metrics do
+  defp reset_server_metrics(protocol) do
     # Reset PerformanceMetrics on the Phoenix server via RPC
     # Distribution should already be started by the shell script
     if Node.alive?() do
@@ -662,6 +668,14 @@ defmodule LoadTest.Runner do
 
       case Node.connect(server_node) do
         true ->
+          # Configure protocol settings (including HTTP/2 max_concurrent_streams)
+          :rpc.call(
+            server_node,
+            ReactiveProxy.Testing.LoadTestSetup,
+            :configure_for_protocol,
+            [protocol]
+          )
+
           :rpc.call(server_node, ReactiveProxy.Telemetry.PerformanceMetrics, :disable, [])
           :rpc.call(server_node, ReactiveProxy.Telemetry.PerformanceMetrics, :enable, [])
           # Hold metrics to accumulate across periodic flushes (load tests can take > 60s)

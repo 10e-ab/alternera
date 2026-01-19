@@ -412,9 +412,22 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
       {:ok, response} ->
         {:ok, response}
 
+      {:error, %Mint.HTTPError{reason: :too_many_concurrent_requests}} ->
+        # Stream capacity hit - try to create more connections or wait
+        handle_too_many_streams(
+          tenant_id,
+          scheme,
+          host,
+          port,
+          path,
+          method,
+          headers,
+          body,
+          opts
+        )
+
       {:error, reason} ->
         # HTTP/2 request failed - try fallback to HTTP/1.1
-        # Note: Mint.HTTPError protocol errors are already handled in make_http2_request
         Logger.warning("[HTTP/2] request_error fallback for #{host}:#{port}: #{inspect(reason)}")
 
         emit_http1_fallback_telemetry(host, port, tenant_id, :request_error, reason)
@@ -571,105 +584,88 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
         {:http1_fallback_final,
          make_http1_request(tenant_id, scheme, host, port, path, method, headers, body, opts)}
 
-      {:error, :mailbox_full} ->
-        # Pool mailbox is full - try other pools with actual capacity checks
-        Logger.debug("[HTTP/2] Pool #{pool_name} mailbox full, trying other pools")
+      {:error, :too_many_concurrent_requests} ->
+        # Pool is at stream capacity - handled by the caller (handle_http2_result)
+        # This triggers normal too_many_streams handling
+        {:error, %Mint.HTTPError{reason: :too_many_concurrent_requests, module: Mint.HTTP2}}
+
+      {:error, %Mint.HTTPError{reason: :too_many_concurrent_requests}} = error ->
+        # Stream capacity hit - return to caller for normal handling
+        error
+
+      {:error, :not_connected} ->
+        # Pool is not connected - try another pool or create new one
+        Logger.debug("[HTTP/2] Pool #{pool_name} not connected, trying other pools")
 
         count_key = {:http2_count, tenant_id, host, port}
         pool_count = get_pool_count(count_key)
         tenant_config = get_tenant_pool_config(tenant_id)
+        max_connections = tenant_config.http2_max_connections_per_host
 
-        # Try to find another pool that actually has mailbox capacity
-        case find_pool_with_capacity(tenant_id, host, port, pool_count, pool_name) do
-          {:ok, alt_pool_name} ->
-            # Found a pool with capacity - retry on it
-            Logger.debug("[HTTP/2] Found pool with capacity: #{alt_pool_name}")
+        if pool_count < max_connections do
+          case try_create_new_http2_connection(
+                 tenant_id,
+                 host,
+                 port,
+                 count_key,
+                 max_connections,
+                 opts
+               ) do
+            {:ok, new_pool_name} ->
+              Logger.debug("[HTTP/2] Created new pool #{new_pool_name} after disconnect")
 
-            # Emit telemetry for successful pool fallback
-            :telemetry.execute(
-              [:reactive_proxy, :outbound, :http2, :pool_fallback],
-              %{count: 1},
-              %{
-                host: host,
-                port: port,
-                tenant_id: tenant_id,
-                original_pool: pool_name,
-                fallback_pool: alt_pool_name,
-                outcome: :found_alternative
-              }
-            )
+              do_async_http2_request(
+                new_pool_name,
+                pool_key,
+                tenant_id,
+                scheme,
+                host,
+                port,
+                path,
+                method,
+                headers,
+                body,
+                opts
+              )
 
-            do_async_http2_request(
-              alt_pool_name,
-              pool_key,
-              tenant_id,
-              scheme,
-              host,
-              port,
-              path,
-              method,
-              headers,
-              body,
-              opts
-            )
+            :at_max_connections ->
+              Logger.info(
+                "[HTTP/2] At max connections, falling back to HTTP/1.1 for #{host}:#{port}"
+              )
 
-          :all_full ->
-            # All existing pools are full - try to create a new one
-            max_connections = tenant_config.http2_max_connections_per_host
-
-            # Emit telemetry for all pools full
-            :telemetry.execute(
-              [:reactive_proxy, :outbound, :http2, :pool_fallback],
-              %{count: 1},
-              %{
-                host: host,
-                port: port,
-                tenant_id: tenant_id,
-                original_pool: pool_name,
-                fallback_pool: nil,
-                outcome: :all_pools_full,
-                pool_count: pool_count,
-                max_connections: max_connections
-              }
-            )
-
-            if pool_count < max_connections do
-              # Room to create new pool - try that
-              case try_create_new_http2_connection(tenant_id, host, port, count_key, max_connections, opts) do
-                {:ok, new_pool_name} ->
-                  Logger.debug("[HTTP/2] Created new pool #{new_pool_name} due to mailbox pressure")
-
-                  do_async_http2_request(
-                    new_pool_name,
-                    pool_key,
-                    tenant_id,
-                    scheme,
-                    host,
-                    port,
-                    path,
-                    method,
-                    headers,
-                    body,
-                    opts
-                  )
-
-                :at_max_connections ->
-                  # Truly at max - fallback to HTTP/1.1
-                  Logger.info("[HTTP/2] All #{pool_count} pools mailbox full and at max connections, falling back to HTTP/1.1 for #{host}:#{port}")
-                  emit_http1_fallback_telemetry(host, port, tenant_id, :all_pools_mailbox_full, nil)
-
-                  {:http1_fallback_final,
-                   make_http1_request(tenant_id, scheme, host, port, path, method, headers, body, opts)}
-              end
-            else
-              # Already at max connections, fallback to HTTP/1.1
-              Logger.info("[HTTP/2] All #{pool_count} pools mailbox full (max #{max_connections}), falling back to HTTP/1.1 for #{host}:#{port}")
-              emit_http1_fallback_telemetry(host, port, tenant_id, :all_pools_mailbox_full, nil)
+              emit_http1_fallback_telemetry(host, port, tenant_id, :not_connected_at_max, nil)
 
               {:http1_fallback_final,
-               make_http1_request(tenant_id, scheme, host, port, path, method, headers, body, opts)}
-            end
+               make_http1_request(
+                 tenant_id,
+                 scheme,
+                 host,
+                 port,
+                 path,
+                 method,
+                 headers,
+                 body,
+                 opts
+               )}
+          end
+        else
+          Logger.info(
+            "[HTTP/2] Pool not connected and at max, falling back to HTTP/1.1 for #{host}:#{port}"
+          )
+
+          emit_http1_fallback_telemetry(host, port, tenant_id, :not_connected_at_max, nil)
+
+          {:http1_fallback_final,
+           make_http1_request(tenant_id, scheme, host, port, path, method, headers, body, opts)}
         end
+
+      {:error, :timeout} ->
+        # Call timeout - pool is too slow to respond
+        Logger.warning("[HTTP/2] Pool #{pool_name} call timeout, falling back to HTTP/1.1")
+        emit_http1_fallback_telemetry(host, port, tenant_id, :call_timeout, nil)
+
+        {:http1_fallback_final,
+         make_http1_request(tenant_id, scheme, host, port, path, method, headers, body, opts)}
 
       {:ok, _other_ref} ->
         # Unexpected ref - should not happen
@@ -795,7 +791,7 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
       |> Keyword.put(:completion_callback, completion_callback)
       |> Keyword.put(:caller_ref, caller_ref)
 
-    # Send async request (returns immediately)
+    # Send request (call-based - blocks until accepted/rejected)
     case MintHttp2Pool.request(
            pool_name,
            scheme,
@@ -817,13 +813,25 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
             {:error, :timeout}
         end
 
-      {:error, :mailbox_full} ->
-        # Pool is overloaded, return error to let caller handle
-        {:error, :mailbox_full}
+      {:error, :too_many_concurrent_requests} ->
+        # Pool is at stream capacity - convert to HTTPError for consistent handling
+        {:error, %Mint.HTTPError{reason: :too_many_concurrent_requests, module: Mint.HTTP2}}
+
+      {:error, %Mint.HTTPError{}} = error ->
+        # Pass through Mint errors directly
+        error
 
       {:error, :noproc} ->
         # Pool doesn't exist
         {:error, :noproc}
+
+      {:error, :not_connected} ->
+        # Pool is not connected
+        {:error, :not_connected}
+
+      {:error, :timeout} ->
+        # Call timeout
+        {:error, :timeout}
 
       {:ok, _other_ref} ->
         # Unexpected ref - should not happen
@@ -1419,40 +1427,6 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
     result
   end
 
-  # Max mailbox depth for HTTP/2 pools (must match @max_mailbox_depth in MintHttp2Pool)
-  @http2_max_mailbox_depth 500
-
-  # Find a pool with available mailbox capacity, trying all pools in sequence
-  # Used when initial pool returns mailbox_full to find an alternative
-  defp find_pool_with_capacity(tenant_id, host, port, count, exclude_pool) do
-    Enum.reduce_while(0..(count - 1), :all_full, fn index, _acc ->
-      pool_name = get_http2_pool_name(tenant_id, host, port, index)
-
-      # Skip the pool that we already tried and failed
-      if pool_name == exclude_pool do
-        {:cont, :all_full}
-      else
-        case Process.whereis(pool_name) do
-          nil ->
-            # Pool is dead, skip
-            {:cont, :all_full}
-
-          pid ->
-            # Check mailbox depth before selecting
-            {:message_queue_len, queue_len} = Process.info(pid, :message_queue_len)
-
-            if queue_len <= @http2_max_mailbox_depth do
-              # Found a pool with capacity
-              {:halt, {:ok, pool_name}}
-            else
-              # Pool is full, try next
-              {:cont, :all_full}
-            end
-        end
-      end
-    end)
-  end
-
   # Wait for HTTP/2 capacity with polling
   # Returns pool_name if capacity found, otherwise returns first pool to trigger fallback
   @http2_queue_poll_interval_ms 20
@@ -1749,31 +1723,6 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
   defp convert_error(:timeout), do: %TransportError{reason: :timeout}
   defp convert_error(reason) when is_atom(reason), do: %TransportError{reason: reason}
   defp convert_error(reason), do: %TransportError{reason: reason}
-
-  # Wait for a newly created pool to connect and cache its capacity
-  # Polls ETS for cached capacity with 10ms intervals
-  # Returns :ok when capacity is cached, or :timeout if max_wait_ms exceeded
-  defp wait_for_pool_capacity(pool_name, max_wait_ms) do
-    deadline = System.monotonic_time(:millisecond) + max_wait_ms
-    do_wait_for_pool_capacity(pool_name, deadline)
-  end
-
-  defp do_wait_for_pool_capacity(pool_name, deadline) do
-    case MintHttp2Pool.get_capacity_cached(pool_name) do
-      {:ok, _open, _max} ->
-        :ok
-
-      :not_found ->
-        now = System.monotonic_time(:millisecond)
-
-        if now < deadline do
-          Process.sleep(10)
-          do_wait_for_pool_capacity(pool_name, deadline)
-        else
-          :timeout
-        end
-    end
-  end
 
   # Clean up a dead HTTP/2 pool entry from the registry
   # Called when we detect a pool process has died (e.g., from idle timeout)

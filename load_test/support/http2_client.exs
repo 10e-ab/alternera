@@ -174,9 +174,9 @@ defmodule LoadTest.Http2Client do
       {results, nil}
     else
       # Send requests with optional pacing (non-blocking), collecting refs
-      {conn, pending_requests} =
+      {conn, pending_requests, send_errors} =
         Enum.with_index(requests)
-        |> Enum.reduce({conn, []}, fn {{_port, path, i}, idx}, {conn, pending} ->
+        |> Enum.reduce({conn, [], []}, fn {{_port, path, i}, idx}, {conn, pending, errors} ->
           # Apply pacing delay between requests (except the first)
           if delay_ms > 0 and idx > 0, do: Process.sleep(delay_ms)
 
@@ -184,17 +184,30 @@ defmodule LoadTest.Http2Client do
             {:ok, conn, ref} ->
               req_start = System.monotonic_time(:millisecond)
               Tracker.increment_requests()
-              {conn, [{ref, path, i, req_start} | pending]}
+              {conn, [{ref, path, i, req_start} | pending], errors}
 
-            {:error, conn, _reason} ->
-              {conn, pending}
+            {:error, conn, reason} ->
+              # Track failed sends as errors instead of silently dropping
+              error_result = %{
+                status: :error,
+                response_time: 0,
+                error: inspect(reason),
+                error_type: :send_failed,
+                port: port,
+                path: path,
+                worker_id: worker_id,
+                request_id: i,
+                mode: mode
+              }
+              {conn, pending, [error_result | errors]}
           end
         end)
 
       # Collect ALL responses
       {conn, results} = collect_all_responses(conn, pending_requests, worker_id, port, mode)
 
-      {results, conn}
+      # Include send errors in results
+      {results ++ send_errors, conn}
     end
   end
 
@@ -206,8 +219,8 @@ defmodule LoadTest.Http2Client do
         {ref, %{path: path, request_id: i, start_time: start, status: nil, done: false}}
       end)
 
-    # Set overall timeout - 15 seconds to handle high load scenarios
-    deadline = System.monotonic_time(:millisecond) + 15_000
+    # Set overall timeout - 30 seconds to handle high load scenarios
+    deadline = System.monotonic_time(:millisecond) + 30_000
 
     {final_conn, final_pending} = receive_responses_loop(conn, pending_map, deadline)
 
@@ -302,10 +315,13 @@ defmodule LoadTest.Http2Client do
   defp connect(:direct, port) do
     local_ip = LoadTest.Setup.load_test_ip_tuple()
 
-    Mint.HTTP.connect(:https, "localhost", port,
-      transport_opts: [ip: local_ip, verify: :verify_none],
-      timeout: 5_000
-    )
+    case Mint.HTTP.connect(:https, "localhost", port,
+           transport_opts: [ip: local_ip, verify: :verify_none],
+           timeout: 5_000
+         ) do
+      {:ok, conn} -> process_initial_settings(conn)
+      error -> error
+    end
   end
 
   defp connect(:proxy, port) do
@@ -324,7 +340,7 @@ defmodule LoadTest.Http2Client do
          ) do
       {:ok, conn} ->
         if conn.__struct__ == Mint.HTTP2 do
-          {:ok, conn}
+          process_initial_settings(conn)
         else
           Mint.HTTP.close(conn)
           {:error, :not_http2}
@@ -332,6 +348,21 @@ defmodule LoadTest.Http2Client do
 
       error ->
         error
+    end
+  end
+
+  # Process any pending messages after connection to receive SETTINGS frame
+  # This ensures we know the server's max_concurrent_streams before sending requests
+  defp process_initial_settings(conn) do
+    receive do
+      message ->
+        case Mint.HTTP.stream(conn, message) do
+          {:ok, conn, _responses} -> process_initial_settings(conn)
+          {:error, conn, _reason, _responses} -> {:ok, conn}
+          :unknown -> process_initial_settings(conn)
+        end
+    after
+      100 -> {:ok, conn}
     end
   end
 

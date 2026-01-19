@@ -213,7 +213,11 @@ defmodule LoadTest.MockServer do
               certfile: cert_path,
               keyfile: key_path,
               startup_log: false,
-              thousand_island_options: [num_acceptors: 100]
+              thousand_island_options: [num_acceptors: 100],
+              # Allow more concurrent HTTP/2 streams for load testing
+              http_2_options: [
+                default_local_settings: [max_concurrent_streams: 500]
+              ]
             ]
 
             case Bandit.start_link(opts) do
