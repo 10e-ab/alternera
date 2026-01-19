@@ -345,6 +345,10 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   @impl GenServer
   def handle_info({:ssl, socket, data}, %{socket: socket, socket_type: :ssl} = state) do
     # Got data from SSL socket - append to buffer
+    Logger.debug(
+      "[HTTP/2 Inbound] SSL data received: #{byte_size(data)} bytes, buffer was #{byte_size(state.buffer)} bytes"
+    )
+
     new_state = %{state | buffer: state.buffer <> data}
 
     # Update last activity for this connection
@@ -795,7 +799,9 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
          %{stream_id: stream_id, payload: payload, flags: flags} = _frame,
          state
        ) do
-    Logger.debug("[HTTP/2] Received HEADERS frame on stream #{stream_id}, flags: #{flags}")
+    Logger.debug(
+      "[HTTP/2 Inbound] HEADERS stream=#{stream_id} flags=#{flags} active_streams=#{map_size(state.streams)}"
+    )
 
     # Enforce max_concurrent_streams limit (RFC 7540 Section 5.1.2)
     # Count active streams (not closed) and reject if at or over limit
@@ -1823,6 +1829,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     }
 
     Task.start(fn ->
+      Logger.debug("[HTTP/2 Task] Started task for stream #{stream.id} to #{stream.authority}")
       task_state = build_initial_task_state(tenant_id)
 
       {stream_callback, task_state_ref} =
@@ -1830,6 +1837,10 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
 
       result = process_http2_request_sync(client_ip, stream, stream_callback, user_id, auth_info)
       task_complete_time = System.monotonic_time(:microsecond)
+
+      Logger.debug(
+        "[HTTP/2 Task] Completed task for stream #{stream.id}, result: #{elem(result, 0)}"
+      )
 
       handle_task_completion(task_state_ref, callback_ctx, result, task_complete_time, stream)
     end)
@@ -1915,6 +1926,16 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
           headers_written: true,
           response_collector: collector,
           response_headers: headers
+        })
+
+      {:error, :agent_not_found} ->
+        # Client connection was closed - this is expected when clients disconnect
+        Logger.debug(
+          "[HTTP/2] Direct headers write skipped for stream #{ctx.stream_id}: client disconnected"
+        )
+
+        H2DirectWriter.update_task_state(ctx.connection_id, ctx.stream_id, %{
+          direct_write_error: :client_disconnected
         })
 
       {:error, reason} ->
