@@ -56,9 +56,11 @@ defmodule ReactiveProxy.Testing.LoadTestSetup do
   - :http      → outbound: :http1, inbound: :http1_only
   - :https     → outbound: :http1, inbound: :http1_only
   - :http2     → outbound: :auto, inbound: :auto (allows HTTP/2)
+  - :https1_https2 → outbound: :auto, inbound: :http1_only (HTTPS/1 inbound → HTTPS/2 outbound)
   - :websocket → outbound: :http1, inbound: :http1_only (WebSocket uses CONNECT tunnels)
   """
-  def configure_for_protocol(protocol) when protocol in [:http, :https, :http2, :websocket] do
+  def configure_for_protocol(protocol)
+      when protocol in [:http, :https, :http2, :https1_https2, :websocket] do
     case get_tenant() do
       {:ok, tenant} when not is_nil(tenant) ->
         {outbound, inbound} = protocol_settings(protocol)
@@ -69,6 +71,11 @@ defmodule ReactiveProxy.Testing.LoadTestSetup do
         Logger.info(
           "Configuring Load Test tenant for #{protocol}: outbound=#{outbound}, inbound=#{inbound}, websocket=#{websocket_enabled}"
         )
+
+        # For HTTP/2 load testing, increase max_concurrent_streams
+        if protocol == :http2 do
+          configure_http2_max_streams(500)
+        end
 
         result =
           Tenant.update(
@@ -103,11 +110,28 @@ defmodule ReactiveProxy.Testing.LoadTestSetup do
     end
   end
 
+  @doc """
+  Configures the proxy's inbound HTTP/2 max_concurrent_streams setting.
+  This affects all new HTTP/2 connections (existing connections keep their settings).
+  """
+  def configure_http2_max_streams(max_streams) when is_integer(max_streams) and max_streams > 0 do
+    Logger.info("Setting inbound HTTP/2 max_concurrent_streams to #{max_streams}")
+
+    inbound_config = Application.get_env(:reactive_proxy, :inbound, [])
+    updated_config = Keyword.put(inbound_config, :http2_max_concurrent_streams, max_streams)
+    Application.put_env(:reactive_proxy, :inbound, updated_config)
+
+    :ok
+  end
+
   defp protocol_settings(:http), do: {:http1, :http1_only}
   defp protocol_settings(:https), do: {:http1, :http1_only}
 
   # HTTP/2: auto for both inbound (accept HTTP/2 from clients) and outbound (connect to servers with HTTP/2)
   defp protocol_settings(:http2), do: {:auto, :auto}
+
+  # HTTPS1_HTTPS2: HTTP/1.1 inbound, HTTP/2 outbound (tests proxy's HTTP/2 upstream capability)
+  defp protocol_settings(:https1_https2), do: {:auto, :http1_only}
 
   # WebSocket: uses HTTP/1.1 CONNECT tunnels
   defp protocol_settings(:websocket), do: {:http1, :http1_only}

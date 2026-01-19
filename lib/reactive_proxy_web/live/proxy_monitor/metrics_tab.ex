@@ -443,6 +443,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
       http2_fallbacks: 0,
       http2_streams_refused: 0,
       http2_goaway: 0,
+      # HTTP/2 pool mailbox metrics
+      http2_mailbox_depth: %{avg: 0, p95: 0, max: 0},
+      http2_mailbox_full_count: 0,
+      http2_pool_fallback_found: 0,
+      http2_pool_fallback_all_full: 0,
       # Database
       db_queue_time: empty_stats,
       # Proxy overhead metrics
@@ -518,6 +523,15 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
         http2_fallbacks: aggregated.http2_fallbacks,
         http2_streams_refused: aggregated.http2_streams_refused,
         http2_goaway: aggregated.http2_goaway,
+        # HTTP/2 pool mailbox metrics
+        http2_mailbox_depth: %{
+          avg: aggregated.http2_mailbox_depth_avg,
+          p95: aggregated.http2_mailbox_depth_p95,
+          max: aggregated.http2_mailbox_depth_max
+        },
+        http2_mailbox_full_count: aggregated.http2_mailbox_full_count,
+        http2_pool_fallback_found: aggregated.http2_pool_fallback_found,
+        http2_pool_fallback_all_full: aggregated.http2_pool_fallback_all_full,
         # Database
         db_queue_time: %{
           avg: round(aggregated.db_queue_time_avg),
@@ -622,6 +636,15 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
         http2_fallbacks: aggregated.http2_fallbacks,
         http2_streams_refused: aggregated.http2_streams_refused,
         http2_goaway: aggregated.http2_goaway,
+        # HTTP/2 pool mailbox metrics
+        http2_mailbox_depth: %{
+          avg: aggregated.http2_mailbox_depth_avg,
+          p95: aggregated.http2_mailbox_depth_p95,
+          max: aggregated.http2_mailbox_depth_max
+        },
+        http2_mailbox_full_count: aggregated.http2_mailbox_full_count,
+        http2_pool_fallback_found: aggregated.http2_pool_fallback_found,
+        http2_pool_fallback_all_full: aggregated.http2_pool_fallback_all_full,
         # Database
         db_queue_time: %{
           avg: round(aggregated.db_queue_time_avg),

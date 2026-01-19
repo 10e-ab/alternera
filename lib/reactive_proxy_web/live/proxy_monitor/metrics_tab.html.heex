@@ -585,6 +585,123 @@
     </div>
   </div>
 
+  <%!-- HTTP/2 Pool Mailbox Metrics --%>
+  <div class="bg-white dark:bg-gray-800 shadow rounded-lg">
+    <div class="px-4 py-5 sm:p-6">
+      <div class="flex items-center justify-between mb-4">
+        <div>
+          <h3 class="text-lg font-medium text-gray-900 dark:text-white">
+            HTTP/2 Pool Mailbox
+          </h3>
+          <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
+            Mailbox depth indicates backpressure in HTTP/2 connection pools
+          </p>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+        <%!-- Mailbox Depth Stats --%>
+        <div>
+          <h4 class="text-sm font-semibold text-gray-700 dark:text-gray-300 mb-2">
+            Mailbox Depth
+          </h4>
+          <div class="bg-gray-50 dark:bg-gray-700 rounded-lg p-3 space-y-2">
+            <div class="flex justify-between text-sm">
+              <span class="text-gray-500 dark:text-gray-400">Average</span>
+              <span class={[
+                "font-mono",
+                if(@perf_metrics.http2_mailbox_depth.avg > 100,
+                  do: "text-yellow-600 dark:text-yellow-400",
+                  else: "text-gray-900 dark:text-white"
+                )
+              ]}>
+                {Float.round(@perf_metrics.http2_mailbox_depth.avg * 1.0, 1)}
+              </span>
+            </div>
+            <div class="flex justify-between text-sm">
+              <span class="text-gray-500 dark:text-gray-400">P95</span>
+              <span class={[
+                "font-mono",
+                if(@perf_metrics.http2_mailbox_depth.p95 > 200,
+                  do: "text-orange-600 dark:text-orange-400",
+                  else: "text-gray-900 dark:text-white"
+                )
+              ]}>
+                {@perf_metrics.http2_mailbox_depth.p95}
+              </span>
+            </div>
+            <div class="flex justify-between text-sm">
+              <span class="text-gray-500 dark:text-gray-400">Max</span>
+              <span class={[
+                "font-mono",
+                if(@perf_metrics.http2_mailbox_depth.max > 500,
+                  do: "text-red-600 dark:text-red-400",
+                  else: "text-gray-900 dark:text-white"
+                )
+              ]}>
+                {@perf_metrics.http2_mailbox_depth.max}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <%!-- Mailbox Rejections & Fallbacks --%>
+        <div>
+          <h4 class="text-sm font-semibold text-gray-700 dark:text-gray-300 mb-2">
+            Backpressure Events
+          </h4>
+          <div class="space-y-2">
+            <div class="flex items-center justify-between p-2 bg-gray-50 dark:bg-gray-700 rounded-lg">
+              <div class="flex items-center">
+                <.icon name="hero-no-symbol" class="h-4 w-4 text-red-500 mr-2" />
+                <span class="text-sm text-gray-700 dark:text-gray-300">Mailbox Full</span>
+              </div>
+              <span class={[
+                "text-sm font-semibold",
+                if(@perf_metrics.http2_mailbox_full_count > 0,
+                  do: "text-red-600 dark:text-red-400",
+                  else: "text-gray-500 dark:text-gray-400"
+                )
+              ]}>
+                {@perf_metrics.http2_mailbox_full_count}
+              </span>
+            </div>
+            <div class="flex items-center justify-between p-2 bg-gray-50 dark:bg-gray-700 rounded-lg">
+              <div class="flex items-center">
+                <.icon name="hero-arrow-path-rounded-square" class="h-4 w-4 text-blue-500 mr-2" />
+                <span class="text-sm text-gray-700 dark:text-gray-300">Fallback Found</span>
+              </div>
+              <span class={[
+                "text-sm font-semibold",
+                if(@perf_metrics.http2_pool_fallback_found > 0,
+                  do: "text-blue-600 dark:text-blue-400",
+                  else: "text-gray-500 dark:text-gray-400"
+                )
+              ]}>
+                {@perf_metrics.http2_pool_fallback_found}
+              </span>
+            </div>
+            <div class="flex items-center justify-between p-2 bg-gray-50 dark:bg-gray-700 rounded-lg">
+              <div class="flex items-center">
+                <.icon name="hero-exclamation-circle" class="h-4 w-4 text-orange-500 mr-2" />
+                <span class="text-sm text-gray-700 dark:text-gray-300">All Pools Full</span>
+              </div>
+              <span class={[
+                "text-sm font-semibold",
+                if(@perf_metrics.http2_pool_fallback_all_full > 0,
+                  do: "text-orange-600 dark:text-orange-400",
+                  else: "text-gray-500 dark:text-gray-400"
+                )
+              ]}>
+                {@perf_metrics.http2_pool_fallback_all_full}
+              </span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <%!-- Pool Statistics Overview --%>
   <div class="bg-white dark:bg-gray-800 shadow rounded-lg">
     <div class="px-4 py-5 sm:p-6">

@@ -108,6 +108,10 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     [:reactive_proxy, :outbound, :http2, :stream_contention],
     [:reactive_proxy, :outbound, :http2, :immediate_retry_success],
     [:reactive_proxy, :outbound, :http2, :post_queue_retry_success],
+    # HTTP/2 pool mailbox depth tracking
+    [:reactive_proxy, :outbound, :http2, :pool_mailbox],
+    [:reactive_proxy, :outbound, :http2, :mailbox_full],
+    [:reactive_proxy, :outbound, :http2, :pool_fallback],
     # ExchangeBuffer adaptive bulk insert events
     [:reactive_proxy, :exchange_buffer, :insert],
     [:reactive_proxy, :exchange_buffer, :flush],
@@ -874,6 +878,11 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       http2_immediate_retry_success: 0,
       http2_immediate_retry_reasons: %{},
       http2_post_queue_retry_success: 0,
+      # HTTP/2 pool mailbox depth tracking
+      http2_pool_mailbox_depths: [],
+      http2_mailbox_full_count: 0,
+      http2_pool_fallback_found: 0,
+      http2_pool_fallback_all_full: 0,
       # ExchangeBuffer adaptive bulk insert metrics
       exchange_buffer_direct_inserts: 0,
       exchange_buffer_bulk_inserts: 0,
@@ -1413,6 +1422,48 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
          _meta
        ) do
     update_in(metrics, [:http2_post_queue_retry_success], &(&1 + 1))
+  end
+
+  # HTTP/2 pool mailbox depth tracking (emitted on every request attempt)
+  defp record_metric(
+         metrics,
+         [:reactive_proxy, :outbound, :http2, :pool_mailbox],
+         %{depth: depth},
+         _meta
+       ) do
+    # Sample mailbox depths (keep last 1000 for percentile calculation)
+    update_in(metrics, [:http2_pool_mailbox_depths], fn depths ->
+      [depth | Enum.take(depths, 999)]
+    end)
+  end
+
+  # HTTP/2 mailbox full rejection
+  defp record_metric(
+         metrics,
+         [:reactive_proxy, :outbound, :http2, :mailbox_full],
+         _measurements,
+         _meta
+       ) do
+    update_in(metrics, [:http2_mailbox_full_count], &(&1 + 1))
+  end
+
+  # HTTP/2 pool fallback (when initial pool is full)
+  defp record_metric(
+         metrics,
+         [:reactive_proxy, :outbound, :http2, :pool_fallback],
+         _measurements,
+         %{outcome: :found_alternative}
+       ) do
+    update_in(metrics, [:http2_pool_fallback_found], &(&1 + 1))
+  end
+
+  defp record_metric(
+         metrics,
+         [:reactive_proxy, :outbound, :http2, :pool_fallback],
+         _measurements,
+         %{outcome: :all_pools_full}
+       ) do
+    update_in(metrics, [:http2_pool_fallback_all_full], &(&1 + 1))
   end
 
   # ExchangeBuffer insert events (direct or bulk)
@@ -2172,13 +2223,15 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       metrics.http2_connections_created > 0 or
         metrics.http2_connections_exhausted > 0 or
         map_size(metrics.http2_fallback_reasons) > 0 or
-        metrics.http2_queue_wait_count > 0
+        metrics.http2_queue_wait_count > 0 or
+        length(metrics.http2_pool_mailbox_depths) > 0
 
     if has_h2_mgmt_data do
       IO.puts("\n  HTTP/2 OUTBOUND CONNECTION MANAGEMENT")
       IO.puts("  " <> String.duplicate("-", 40))
 
       report_http2_connection_counts(metrics)
+      report_http2_pool_mailbox(metrics)
       report_http2_stream_contention(metrics)
       report_http2_queue_waiting(metrics)
       report_http2_fallback_reasons(metrics)
@@ -2193,6 +2246,33 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
 
     if metrics.http2_connections_exhausted > 0 do
       IO.puts("  Connections exhausted (backpressure): #{metrics.http2_connections_exhausted}")
+    end
+  end
+
+  defp report_http2_pool_mailbox(metrics) do
+    depths = metrics.http2_pool_mailbox_depths
+
+    if length(depths) > 0 do
+      sorted = Enum.sort(depths)
+      count = length(sorted)
+      avg = Enum.sum(sorted) / count
+      max = List.last(sorted)
+      p50 = Enum.at(sorted, div(count, 2)) || 0
+      p95 = Enum.at(sorted, round(count * 0.95) - 1) || max
+      p99 = Enum.at(sorted, round(count * 0.99) - 1) || max
+
+      IO.puts("  Pool mailbox depth: samples=#{count}")
+      IO.puts("    avg=#{Float.round(avg, 1)}, p50=#{p50}, p95=#{p95}, p99=#{p99}, max=#{max}")
+
+      if metrics.http2_mailbox_full_count > 0 do
+        IO.puts("    Rejections (mailbox full): #{metrics.http2_mailbox_full_count}")
+      end
+
+      if metrics.http2_pool_fallback_found > 0 or metrics.http2_pool_fallback_all_full > 0 do
+        IO.puts("    Pool fallback attempts:")
+        IO.puts("      Found alternative: #{metrics.http2_pool_fallback_found}")
+        IO.puts("      All pools full: #{metrics.http2_pool_fallback_all_full}")
+      end
     end
   end
 
@@ -3198,6 +3278,16 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       http2_fallbacks: Enum.sum(Map.values(metrics.http2_fallback_reasons || %{})),
       http2_streams_refused: metrics.inbound_http2_streams_refused,
       http2_goaway: Map.get(metrics, :http2_goaway_count, 0),
+      # HTTP/2 pool mailbox metrics
+      http2_mailbox_depth_avg:
+        calculate_mailbox_avg(Map.get(metrics, :http2_pool_mailbox_depths, [])),
+      http2_mailbox_depth_p95:
+        calculate_mailbox_p95(Map.get(metrics, :http2_pool_mailbox_depths, [])),
+      http2_mailbox_depth_max:
+        calculate_mailbox_max(Map.get(metrics, :http2_pool_mailbox_depths, [])),
+      http2_mailbox_full_count: Map.get(metrics, :http2_mailbox_full_count, 0),
+      http2_pool_fallback_found: Map.get(metrics, :http2_pool_fallback_found, 0),
+      http2_pool_fallback_all_full: Map.get(metrics, :http2_pool_fallback_all_full, 0),
       db_queue_time_avg: db_queue_stats.avg,
       db_queue_time_p95: db_queue_stats.p95,
       db_queue_time_max: db_queue_stats.max,
@@ -3253,7 +3343,12 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       http2_fallback_reasons: metrics.http2_fallback_reasons,
       inbound_http2_streams_refused: metrics.inbound_http2_streams_refused,
       db_main_queue_time: metrics.db_main_queue_time,
-      db_traffic_queue_time: metrics.db_traffic_queue_time
+      db_traffic_queue_time: metrics.db_traffic_queue_time,
+      # HTTP/2 pool mailbox metrics
+      http2_pool_mailbox_depths: metrics.http2_pool_mailbox_depths,
+      http2_mailbox_full_count: metrics.http2_mailbox_full_count,
+      http2_pool_fallback_found: metrics.http2_pool_fallback_found,
+      http2_pool_fallback_all_full: metrics.http2_pool_fallback_all_full
     })
   end
 
@@ -3320,6 +3415,16 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
         http2_streams_refused:
           db_metrics.http2_streams_refused + current_metrics.http2_streams_refused,
         http2_goaway: db_metrics.http2_goaway + current_metrics.http2_goaway,
+        # HTTP/2 pool mailbox metrics - use current values (real-time only)
+        http2_mailbox_depth_avg: current_metrics.http2_mailbox_depth_avg,
+        http2_mailbox_depth_p95: current_metrics.http2_mailbox_depth_p95,
+        http2_mailbox_depth_max: current_metrics.http2_mailbox_depth_max,
+        http2_mailbox_full_count:
+          db_metrics.http2_mailbox_full_count + current_metrics.http2_mailbox_full_count,
+        http2_pool_fallback_found:
+          db_metrics.http2_pool_fallback_found + current_metrics.http2_pool_fallback_found,
+        http2_pool_fallback_all_full:
+          db_metrics.http2_pool_fallback_all_full + current_metrics.http2_pool_fallback_all_full,
         # DB queue time
         db_queue_time_avg:
           weighted_merge_avg(
@@ -3417,6 +3522,13 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       http2_fallbacks: 0,
       http2_streams_refused: 0,
       http2_goaway: 0,
+      # HTTP/2 pool mailbox metrics
+      http2_mailbox_depth_avg: 0.0,
+      http2_mailbox_depth_p95: 0,
+      http2_mailbox_depth_max: 0,
+      http2_mailbox_full_count: 0,
+      http2_pool_fallback_found: 0,
+      http2_pool_fallback_all_full: 0,
       db_queue_time_avg: 0.0,
       db_queue_time_p95: 0.0,
       db_queue_time_max: 0.0,
@@ -3479,6 +3591,25 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     |> Enum.map(&Map.get(&1, field, 0.0))
     |> Enum.max(fn -> 0.0 end)
   end
+
+  # HTTP/2 mailbox depth calculation helpers
+  defp calculate_mailbox_avg([]), do: 0.0
+
+  defp calculate_mailbox_avg(depths) do
+    Float.round(Enum.sum(depths) / length(depths), 1)
+  end
+
+  defp calculate_mailbox_p95([]), do: 0
+
+  defp calculate_mailbox_p95(depths) do
+    sorted = Enum.sort(depths)
+    count = length(sorted)
+    index = round(count * 0.95) - 1
+    Enum.at(sorted, max(0, index)) || 0
+  end
+
+  defp calculate_mailbox_max([]), do: 0
+  defp calculate_mailbox_max(depths), do: Enum.max(depths)
 
   defp weighted_merge_avg(avg1, samples1, avg2, samples2) do
     total_samples = samples1 + samples2
