@@ -175,13 +175,18 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
 
   @doc "Enable metrics collection"
   def enable do
-    ensure_started()
-    GenServer.call(@name, :enable)
+    case ensure_started() do
+      :disabled -> :disabled
+      :ok -> GenServer.call(@name, :enable)
+    end
   end
 
   @doc "Disable metrics collection and clear data"
   def disable do
-    GenServer.call(@name, :disable)
+    case ensure_started() do
+      :disabled -> :disabled
+      :ok -> GenServer.call(@name, :disable)
+    end
   end
 
   @doc """
@@ -189,7 +194,10 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   Flushes current metrics to the database before resetting.
   """
   def reset do
-    GenServer.call(@name, :reset, 30_000)
+    case ensure_started() do
+      :disabled -> :disabled
+      :ok -> GenServer.call(@name, :reset, 30_000)
+    end
   end
 
   @doc """
@@ -199,15 +207,20 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   Call release_metrics/0 to return to normal behavior.
   """
   def hold_metrics do
-    ensure_started()
-    GenServer.call(@name, :hold_metrics)
+    case ensure_started() do
+      :disabled -> :disabled
+      :ok -> GenServer.call(@name, :hold_metrics)
+    end
   end
 
   @doc """
   Release held metrics and return to normal periodic reset behavior.
   """
   def release_metrics do
-    GenServer.call(@name, :release_metrics)
+    case ensure_started() do
+      :disabled -> :disabled
+      :ok -> GenServer.call(@name, :release_metrics)
+    end
   end
 
   @doc """
@@ -216,14 +229,18 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   Returns {:ok, count} where count is the number of snapshots created.
   """
   def flush_to_db do
-    ensure_started()
-    GenServer.call(@name, :flush_to_db, 30_000)
+    case ensure_started() do
+      :disabled -> {:ok, 0}
+      :ok -> GenServer.call(@name, :flush_to_db, 30_000)
+    end
   end
 
   @doc "Get current metrics data"
   def get_metrics do
-    ensure_started()
-    GenServer.call(@name, :get_metrics)
+    case ensure_started() do
+      :disabled -> reset_metrics()
+      :ok -> GenServer.call(@name, :get_metrics)
+    end
   end
 
   @doc """
@@ -237,24 +254,29 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   Returns a map with aggregated statistics for the time range.
   """
   def get_metrics_for_tenant(tenant_id, opts \\ []) do
-    ensure_started()
-    from_time = Keyword.fetch!(opts, :from)
-    to_time = Keyword.get(opts, :to)
-    include_current = Keyword.get(opts, :include_current, true)
-
-    # Get historical snapshots from DB
-    db_snapshots = load_db_snapshots(tenant_id, from_time, to_time)
-
-    # Get current in-memory metrics if requested
-    current_metrics =
-      if include_current do
-        GenServer.call(@name, {:get_tenant_metrics, tenant_id})
-      else
+    case ensure_started() do
+      :disabled ->
         nil
-      end
 
-    # Combine and aggregate
-    aggregate_metrics(db_snapshots, current_metrics)
+      :ok ->
+        from_time = Keyword.fetch!(opts, :from)
+        to_time = Keyword.get(opts, :to)
+        include_current = Keyword.get(opts, :include_current, true)
+
+        # Get historical snapshots from DB
+        db_snapshots = load_db_snapshots(tenant_id, from_time, to_time)
+
+        # Get current in-memory metrics if requested
+        current_metrics =
+          if include_current do
+            GenServer.call(@name, {:get_tenant_metrics, tenant_id})
+          else
+            nil
+          end
+
+        # Combine and aggregate
+        aggregate_metrics(db_snapshots, current_metrics)
+    end
   end
 
   @doc """
@@ -266,80 +288,102 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   - `:to` - End time (DateTime), optional
   """
   def get_global_metrics(opts \\ []) do
-    ensure_started()
-    from_time = Keyword.fetch!(opts, :from)
-    to_time = Keyword.get(opts, :to)
-    include_current = Keyword.get(opts, :include_current, true)
-
-    # Get all tenants with metrics in the time range
-    db_snapshots = load_all_db_snapshots(from_time, to_time)
-
-    # Get current in-memory metrics
-    current_metrics =
-      if include_current do
-        GenServer.call(@name, :get_metrics)
-      else
+    case ensure_started() do
+      :disabled ->
         nil
-      end
 
-    # Aggregate globally
-    aggregate_global_metrics(db_snapshots, current_metrics)
+      :ok ->
+        from_time = Keyword.fetch!(opts, :from)
+        to_time = Keyword.get(opts, :to)
+        include_current = Keyword.get(opts, :include_current, true)
+
+        # Get all tenants with metrics in the time range
+        db_snapshots = load_all_db_snapshots(from_time, to_time)
+
+        # Get current in-memory metrics
+        current_metrics =
+          if include_current do
+            GenServer.call(@name, :get_metrics)
+          else
+            nil
+          end
+
+        # Aggregate globally
+        aggregate_global_metrics(db_snapshots, current_metrics)
+    end
   end
 
   @doc "Print a comprehensive performance report"
   def report do
-    pool_stats = pool_stats()
-    metrics = get_metrics()
-    queue_history = get_queue_history()
+    if not enabled?() do
+      IO.puts("\n" <> String.duplicate("=", 70))
+      IO.puts("  PERFORMANCE METRICS DISABLED")
+      IO.puts("  Set config :reactive_proxy, :performance_metrics_enabled, true")
+      IO.puts(String.duplicate("=", 70) <> "\n")
+      :disabled
+    else
+      pool_stats = pool_stats()
+      metrics = get_metrics()
+      queue_history = get_queue_history()
 
-    IO.puts("\n" <> String.duplicate("=", 70))
-    IO.puts("  PERFORMANCE METRICS REPORT")
-    IO.puts(String.duplicate("=", 70))
+      IO.puts("\n" <> String.duplicate("=", 70))
+      IO.puts("  PERFORMANCE METRICS REPORT")
+      IO.puts(String.duplicate("=", 70))
 
-    report_configuration()
-    report_pool_stats(pool_stats)
-    report_pool_connection_decisions(metrics)
-    report_timing_metrics(metrics)
-    report_db_queue_metrics(metrics)
+      report_configuration()
+      report_pool_stats(pool_stats)
+      report_pool_connection_decisions(metrics)
+      report_timing_metrics(metrics)
+      report_db_queue_metrics(metrics)
 
-    # Include queue pressure analysis if samples are available
-    if queue_history.samples != [] do
-      IO.puts("\n  QUEUE PRESSURE SUMMARY")
-      IO.puts("  " <> String.duplicate("-", 40))
-      report_queue_pressure_inline(queue_history.analysis)
+      # Include queue pressure analysis if samples are available
+      if queue_history.samples != [] do
+        IO.puts("\n  QUEUE PRESSURE SUMMARY")
+        IO.puts("  " <> String.duplicate("-", 40))
+        report_queue_pressure_inline(queue_history.analysis)
+      end
+
+      # Calculate and report proxy overhead at the very end
+      # (combine HTTP/1.1 and HTTP/2 request samples)
+      # Extract values from tuples for global reporting
+      outbound_samples = extract_values(metrics.request_http1 ++ metrics.request_http2)
+      total_samples = extract_values(metrics.total_request)
+      report_proxy_overhead(total_samples, outbound_samples)
+
+      IO.puts(String.duplicate("=", 70) <> "\n")
+      :ok
     end
-
-    # Calculate and report proxy overhead at the very end
-    # (combine HTTP/1.1 and HTTP/2 request samples)
-    # Extract values from tuples for global reporting
-    outbound_samples = extract_values(metrics.request_http1 ++ metrics.request_http2)
-    total_samples = extract_values(metrics.total_request)
-    report_proxy_overhead(total_samples, outbound_samples)
-
-    IO.puts(String.duplicate("=", 70) <> "\n")
-    :ok
   end
 
   @doc "Get real-time pool statistics (useful during load testing)"
   def pool_stats do
-    ensure_started()
+    case ensure_started() do
+      :disabled ->
+        %{database: %{}, inbound: %{}, outbound: %{}}
 
-    %{
-      database: get_database_pool_stats(),
-      inbound: get_inbound_pool_stats(),
-      outbound: get_outbound_pool_stats()
-    }
+      :ok ->
+        %{
+          database: get_database_pool_stats(),
+          inbound: get_inbound_pool_stats(),
+          outbound: get_outbound_pool_stats()
+        }
+    end
   end
 
   @doc "Start periodic reporting at the given interval (ms)"
   def start_periodic(interval_ms \\ 5000) do
-    ensure_started()
-    GenServer.call(@name, {:start_periodic, interval_ms})
+    case ensure_started() do
+      :disabled -> :disabled
+      :ok -> GenServer.call(@name, {:start_periodic, interval_ms})
+    end
   end
 
   @doc "Stop periodic reporting"
   def stop_periodic do
-    GenServer.call(@name, :stop_periodic)
+    case ensure_started() do
+      :disabled -> :disabled
+      :ok -> GenServer.call(@name, :stop_periodic)
+    end
   end
 
   @doc """
@@ -351,8 +395,10 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   - :analysis - computed statistics (min, max, avg, p95, etc.)
   """
   def get_queue_history(window_ms \\ 60_000) do
-    ensure_started()
-    GenServer.call(@name, {:get_queue_history, window_ms})
+    case ensure_started() do
+      :disabled -> %{samples: [], analysis: %{}}
+      :ok -> GenServer.call(@name, {:get_queue_history, window_ms})
+    end
   end
 
   @doc """
@@ -362,7 +408,14 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   def queue_pressure_summary do
     case get_queue_history() do
       %{samples: []} ->
-        IO.puts("No queue samples available. Call enable() first.")
+        if enabled?() do
+          IO.puts("No queue samples available. Call enable() first.")
+        else
+          IO.puts(
+            "PerformanceMetrics disabled. Set config :reactive_proxy, :performance_metrics_enabled, true"
+          )
+        end
+
         :no_data
 
       %{samples: samples, analysis: analysis} ->
@@ -2845,8 +2898,9 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     |> Enum.filter(&(&1.status == :running))
     |> Enum.map(& &1.message_queue_len)
     |> Enum.sum()
-  rescue
-    _ -> 0
+  catch
+    # Handle exit from GenServer.call when AcceptWorkerSupervisor isn't started yet
+    :exit, _ -> 0
   end
 
   defp get_outbound_queues_by_protocol do
@@ -4075,19 +4129,28 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     end)
   end
 
-  defp ensure_started do
-    case Process.whereis(@name) do
-      nil ->
-        # Start unlinked so the GenServer survives even if the caller exits
-        # (e.g., when called via RPC from the load test script)
-        case GenServer.start(__MODULE__, [], name: @name) do
-          {:ok, _pid} -> :ok
-          {:error, {:already_started, _pid}} -> :ok
-          error -> error
-        end
+  defp enabled? do
+    Application.get_env(:reactive_proxy, :performance_metrics_enabled, true)
+  end
 
-      _pid ->
-        :ok
+  defp ensure_started do
+    # Return :disabled if the feature flag is off
+    if not enabled?() do
+      :disabled
+    else
+      case Process.whereis(@name) do
+        nil ->
+          # Start unlinked so the GenServer survives even if the caller exits
+          # (e.g., when called via RPC from the load test script)
+          case GenServer.start(__MODULE__, [], name: @name) do
+            {:ok, _pid} -> :ok
+            {:error, {:already_started, _pid}} -> :ok
+            error -> error
+          end
+
+        _pid ->
+          :ok
+      end
     end
   end
 

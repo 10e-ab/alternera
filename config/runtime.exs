@@ -65,6 +65,13 @@ config :reactive_proxy, storage_paths: storage_paths
 config :reactive_proxy,
   proxy_protocol_enabled: System.get_env("PROXY_PROTOCOL_ENABLED") == "true"
 
+# Performance metrics collection (pool stats, timing, queue pressure)
+# Set PERFORMANCE_METRICS_ENABLED=false to disable and reduce CPU usage
+# Default: true (enabled for backward compatibility)
+if env = System.get_env("PERFORMANCE_METRICS_ENABLED") do
+  config :reactive_proxy, performance_metrics_enabled: env != "false"
+end
+
 # Proxy server configuration (client -> proxy)
 # Only set when environment variables are explicitly provided.
 # Defaults are in config.exs under :proxy_defaults.

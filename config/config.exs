@@ -72,6 +72,9 @@ config :spark,
 config :reactive_proxy,
   ecto_repos: [ReactiveProxy.Repo],
   generators: [timestamp_type: :utc_datetime],
+  # Enable/disable PerformanceMetrics collection (pool stats, timing, queue pressure)
+  # Set to false to reduce CPU usage when not needed
+  performance_metrics_enabled: true,
   ash_domains: [
     ReactiveProxy.Accounts,
     ReactiveProxy.Proxy,

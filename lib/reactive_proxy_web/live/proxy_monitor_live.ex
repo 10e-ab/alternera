@@ -112,6 +112,10 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       |> assign(:current_scope, socket.assigns.current_user)
       |> assign(:current_tenant_id, tenant_id)
       |> assign(:recording_mode, recording_mode)
+      |> assign(
+        :performance_metrics_enabled,
+        Application.get_env(:reactive_proxy, :performance_metrics_enabled, true)
+      )
       |> assign(:rate_limit_stats, rate_limit_stats)
       |> assign(:current_uri, current_uri)
       |> assign(:url_params, url_params)

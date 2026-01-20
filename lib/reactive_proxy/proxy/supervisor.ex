@@ -48,6 +48,7 @@ defmodule ReactiveProxy.Proxy.Supervisor do
         # StreamBuffer telemetry metrics
         ReactiveProxy.Telemetry.StreamBufferMetrics
       ] ++
+        performance_metrics_child() ++
         exchange_buffer_child() ++
         websocket_session_buffer_child() ++
         websocket_message_buffer_child() ++
@@ -92,6 +93,15 @@ defmodule ReactiveProxy.Proxy.Supervisor do
     # HttpProxyServer will also restart to ensure it doesn't operate
     # with stale cached data or missing dependencies.
     Supervisor.init(children, strategy: :rest_for_one)
+  end
+
+  defp performance_metrics_child do
+    # Only start PerformanceMetrics when enabled (default: true for backward compatibility)
+    if Application.get_env(:reactive_proxy, :performance_metrics_enabled, true) do
+      [ReactiveProxy.Telemetry.PerformanceMetrics]
+    else
+      []
+    end
   end
 
   defp exchange_buffer_child do

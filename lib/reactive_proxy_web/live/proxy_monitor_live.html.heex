@@ -40,7 +40,7 @@
       >
         <:tab id="recorded" label="Recorded Traffic" />
         <:tab id="passthrough" label="Passthrough" />
-        <:tab id="metrics" label="Metrics" />
+        <:tab :if={@performance_metrics_enabled} id="metrics" label="Metrics" />
         <:tab id="applied_rules" label="Applied Rules" />
         <:tab id="websocket" label="WebSocket Sessions" />
         <:tab id="websocket_messages" label="WebSocket Messages" />
@@ -93,9 +93,9 @@
       pending_updates={@pending_updates}
     />
 
-    <%!-- Metrics Tab --%>
+    <%!-- Metrics Tab (only shown when performance_metrics_enabled) --%>
     <.live_component
-      :if={@active_tab == "metrics"}
+      :if={@active_tab == "metrics" and @performance_metrics_enabled}
       module={ReactiveProxyWeb.ProxyMonitor.MetricsTab}
       id="metrics-tab"
       tenant_id={@current_tenant_id}
