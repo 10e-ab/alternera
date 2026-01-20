@@ -1,5 +1,5 @@
 # Bootstrap system test environment
-Code.require_file("system_tests/support/system_test_bootstrap.ex")
+Code.require_file("system_test/support/system_test_bootstrap.ex")
 ReactiveProxy.SystemTest.Bootstrap.start()
 
 # Start ExUnit before loading test modules
@@ -16,7 +16,7 @@ defmodule ReactiveProxy.SystemTest.DataProtectionTest do
   - Redaction is permanent (data not recoverable from database)
   - Redaction only applies when enabled
 
-  Run with: elixir system_tests/data_protection_test.exs
+  Run with: elixir system_test/data_protection_test.exs
   Requires: Proxy server running on port 8888
   """
 

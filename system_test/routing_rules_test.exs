@@ -1,5 +1,5 @@
 # Bootstrap system test environment
-Code.require_file("system_tests/support/system_test_bootstrap.ex")
+Code.require_file("system_test/support/system_test_bootstrap.ex")
 ReactiveProxy.SystemTest.Bootstrap.start()
 
 # Start ExUnit before loading test modules
@@ -13,7 +13,7 @@ defmodule ReactiveProxy.SystemTest.RoutingRulesTest do
   These tests create rules via the Phoenix JSON API, which ensures the proxy server's
   cache is properly invalidated when rules are created/deleted.
 
-  Run with: elixir system_tests/routing_rules_test.exs
+  Run with: elixir system_test/routing_rules_test.exs
   Requires: Proxy server running on port 8888, Phoenix server on port 4000
   """
 

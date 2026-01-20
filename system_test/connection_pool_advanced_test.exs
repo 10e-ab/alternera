@@ -1,5 +1,5 @@
 # Bootstrap system test environment
-Code.require_file("system_tests/support/system_test_bootstrap.ex")
+Code.require_file("system_test/support/system_test_bootstrap.ex")
 ReactiveProxy.SystemTest.Bootstrap.start()
 
 # Start ExUnit before loading test modules
@@ -18,7 +18,7 @@ defmodule ReactiveProxy.SystemTest.ConnectionPoolAdvancedTest do
   6. Multi-host pool isolation
   7. HTTP/2 multiplexing efficiency
 
-  Run with: elixir system_tests/connection_pool_advanced_test.exs
+  Run with: elixir system_test/connection_pool_advanced_test.exs
   Requires: Proxy server running on port 8888
 
   Note: Tests that require direct ETS/GenServer access (get_stats, remove_pools,

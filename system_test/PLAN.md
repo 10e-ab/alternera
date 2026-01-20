@@ -1,7 +1,7 @@
 # System Tests Expansion Plan
 
 ## Overview
-Rename `integration_tests/` to `system_tests/` and expand test coverage to comprehensively test all proxy functionality against a running system.
+Rename `integration_tests/` to `system_test/` and expand test coverage to comprehensively test all proxy functionality against a running system.
 
 ## Test Philosophy
 - **Flow**: Make request → Verify response → Check DB recording → Verify every field
@@ -30,7 +30,7 @@ Tests should NOT delete HTTP exchanges or other traffic data. Instead:
 
 Run the setup script to create system test tenants:
 ```bash
-mix run system_tests/setup_tenants.exs
+mix run system_test/setup_tenants.exs
 ```
 
 **System Test Tenants:**
@@ -145,7 +145,7 @@ mix run system_tests/setup_tenants.exs
 
 ### Step 1: Rename Folder ✅
 ```bash
-mv integration_tests system_tests
+mv integration_tests system_test
 ```
 
 ### Step 2: Add Bypass Dependency ✅
@@ -156,16 +156,16 @@ Added to `mix.exs`:
 
 ### Step 3: Create Enhanced Test Helpers ✅
 
-**File: `system_tests/support/system_test_case.ex`** ✅
+**File: `system_test/support/system_test_case.ex`** ✅
 - ExUnit case template for system tests
 
-**File: `system_tests/support/system_test_bootstrap.ex`** ✅
+**File: `system_test/support/system_test_bootstrap.ex`** ✅
 - Bootstrap module for connecting to running app
 
-**File: `system_tests/support/db_verifier.ex`** ✅
+**File: `system_test/support/db_verifier.ex`** ✅
 - Database verification helpers
 
-**File: `system_tests/support/mock_upstream.ex`** ✅
+**File: `system_test/support/mock_upstream.ex`** ✅
 - Bypass-based mock server helpers
 
 ### Step 4: Update IntegrationTestHelper ✅
@@ -181,7 +181,7 @@ Added to `test/support/integration_test_helper.ex`:
 ## Phase 2: Core Test Modules (Steps 5-8) ✅ COMPLETE
 
 ### Step 5: HTTP Exchange Recording Tests ✅
-**File: `system_tests/http_exchange_recording_test.exs`**
+**File: `system_test/http_exchange_recording_test.exs`**
 
 Implemented tests for:
 - ✅ Request field recording (method, URL, headers, query params, body)
@@ -192,7 +192,7 @@ Implemented tests for:
 - ✅ Metadata field recording (rules_applied, test_executed)
 
 ### Step 6: Data Protection Tests ✅
-**File: `system_tests/data_protection_test.exs`**
+**File: `system_test/data_protection_test.exs`**
 
 Implemented tests for:
 - ✅ Header redaction (case-insensitive)
@@ -203,7 +203,7 @@ Implemented tests for:
 - ✅ Multiple redaction patterns
 
 ### Step 7: Authentication Tests ✅
-**File: `system_tests/proxy_auth_test.exs`**
+**File: `system_test/proxy_auth_test.exs`**
 
 Implemented tests for:
 - ✅ IP-based authentication from authorized IPs
@@ -216,7 +216,7 @@ Implemented tests for:
 - ✅ Proxy user association with exchanges
 
 ### Step 8: Multitenancy Tests ✅
-**File: `system_tests/multitenancy_test.exs`**
+**File: `system_test/multitenancy_test.exs`**
 
 Implemented tests for:
 - ✅ HTTP exchange isolation between tenants
@@ -232,7 +232,7 @@ Implemented tests for:
 ## Phase 3: Feature Tests (Steps 9-14) ✅ COMPLETE
 
 ### Step 9: Routing Rules Tests ✅
-**File: `system_tests/routing_rules_test.exs`**
+**File: `system_test/routing_rules_test.exs`**
 
 Comprehensive tests implemented for:
 - ✅ Rule matching by host pattern
@@ -247,22 +247,22 @@ Comprehensive tests implemented for:
 - ✅ Disabled rules
 
 ### Step 10: Mock/Test System Tests ✅
-**File: `system_tests/testing_test.exs`**
+**File: `system_test/testing_test.exs`**
 
 All 17 tests passing. Tests mock responses, spy functionality, URL/path/method/header matching, priority ordering, and test execution recording.
 
 ### Step 11: Passthrough Statistics Tests ✅
-**File: `system_tests/passthrough_stats_test.exs`**
+**File: `system_test/passthrough_stats_test.exs`**
 
 All 8 tests passing.
 
 ### Step 12: WebSocket Proxy Tests ✅
-**File: `system_tests/websocket_proxy_test.exs`**
+**File: `system_test/websocket_proxy_test.exs`**
 
 All 12 tests passing. Tests WebSocket connection through proxy, session recording, message recording, tenant isolation, and session lifecycle.
 
 ### Step 13: SSL/Certificate Tests ✅
-**File: `system_tests/ssl_certificate_test.exs`**
+**File: `system_test/ssl_certificate_test.exs`**
 
 Implemented tests for:
 - ✅ CertificateError schema verification (required fields)
@@ -276,13 +276,13 @@ Implemented tests for:
 
 ### Step 14: HTTP/2 Protocol Tests ✅
 **Files:**
-- `system_tests/http2_inbound_test.exs` - 3 tests for HTTP/2 client connections to proxy
-- `system_tests/http2_outbound_test.exs` - 7 tests for HTTP/2 upstream connections
+- `system_test/http2_inbound_test.exs` - 3 tests for HTTP/2 client connections to proxy
+- `system_test/http2_outbound_test.exs` - 7 tests for HTTP/2 upstream connections
 
 All tests passing. Tests HTTP/2 protocol negotiation, POST requests over HTTP/2, protocol field recording, and HTTP/2 connection reuse (10 sequential requests on single connection, mixed GET/POST requests on same connection).
 
 ### Step 15: Large Payload Tests ✅
-**File: `system_tests/large_payload_test.exs`**
+**File: `system_test/large_payload_test.exs`**
 
 All 11 tests passing. Tests large payload handling (>64KB threshold):
 
@@ -319,7 +319,7 @@ All 11 tests passing. Tests large payload handling (>64KB threshold):
 ## Phase 4: Test Runner (Step 15) ✅ COMPLETE
 
 ### Step 15: Create Test Runner Script ✅
-**File: `system_tests/run_system_tests.sh`**
+**File: `system_test/run_system_test.sh`**
 
 Features:
 - ✅ Checks proxy server is running
@@ -334,7 +334,7 @@ Features:
 ## Directory Structure (Actual)
 
 ```
-system_tests/
+system_test/
 ├── support/
 │   ├── setup_test_network.sh      ✅ Loopback setup
 │   ├── system_test_case.ex        ✅ ExUnit case template
@@ -387,13 +387,13 @@ system_tests/
 iex -S mix phx.server
 
 # Run all system tests
-./system_tests/run_system_tests.sh
+./system_test/run_system_test.sh
 
 # Run specific test
-./system_tests/run_system_tests.sh system_tests/http_exchange_recording_test.exs
+./system_test/run_system_test.sh system_test/http_exchange_recording_test.exs
 
 # Run with network setup (for IP-based tests)
-./system_tests/run_system_tests.sh --setup-network --cleanup-network
+./system_test/run_system_test.sh --setup-network --cleanup-network
 ```
 
 ### Test Reports
@@ -401,9 +401,9 @@ iex -S mix phx.server
 Test output is automatically saved to timestamped report files:
 
 ```
-system_tests/reports/
-├── system_tests_20260118_092741.log
-├── system_tests_20260118_093005.log
+system_test/reports/
+├── system_test_20260118_092741.log
+├── system_test_20260118_093005.log
 └── ...
 ```
 
@@ -1214,8 +1214,8 @@ Some gaps require new test infrastructure:
   - `make_proxy_request/1` properly handles HTTPS URLs with CONNECT tunnels
   - Tests configure "localhost" in skip list for self-signed TestServer certificates
 - ✅ **HTTP/2 test infrastructure added:**
-  - Created `system_tests/support/http2_mock_server.ex` - HTTPS server using Bandit with HTTP/2 ALPN support
-  - Created `system_tests/support/http2_client.ex` - Mint-based HTTP/2 client with proxy CONNECT tunnel support
+  - Created `system_test/support/http2_mock_server.ex` - HTTPS server using Bandit with HTTP/2 ALPN support
+  - Created `system_test/support/http2_client.ex` - Mint-based HTTP/2 client with proxy CONNECT tunnel support
   - Tests automatically enable HTTP/2 via `update_tenant_inbound_protocol/2` helper
   - Tests restore HTTP/1.1 only mode on cleanup
   - 5 active tests, 0 skipped
@@ -1235,7 +1235,7 @@ Some gaps require new test infrastructure:
 
 1. **Setup system test tenants** (one-time):
    ```bash
-   mix run system_tests/setup_tenants.exs
+   mix run system_test/setup_tenants.exs
    ```
    This creates:
    - User: `system-test@example.com` (password: `changeme123`)
@@ -1248,7 +1248,7 @@ Some gaps require new test infrastructure:
    sudo ifconfig lo0 alias 127.0.0.5 up
    sudo ifconfig lo0 alias 127.0.0.99 up
    ```
-   Or run: `sudo system_tests/support/setup_test_network.sh`
+   Or run: `sudo system_test/support/setup_test_network.sh`
 
 3. **Auth cache**: After setup, refresh proxy server cache:
    ```bash

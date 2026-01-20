@@ -1,5 +1,5 @@
 # Bootstrap system test environment
-Code.require_file("system_tests/support/system_test_bootstrap.ex")
+Code.require_file("system_test/support/system_test_bootstrap.ex")
 ReactiveProxy.SystemTest.Bootstrap.start()
 
 # Start ExUnit before loading test modules
@@ -21,10 +21,10 @@ defmodule ReactiveProxy.SystemTest.ProxyAuthTest do
 
   Prerequisites:
   - Proxy server running on port 8888
-  - System test tenants configured (run system_tests/setup_tenants.exs)
+  - System test tenants configured (run system_test/setup_tenants.exs)
   - Loopback aliases: sudo ifconfig lo0 alias 127.0.0.3 up && sudo ifconfig lo0 alias 127.0.0.5 up
 
-  Run with: elixir system_tests/proxy_auth_test.exs
+  Run with: elixir system_test/proxy_auth_test.exs
   """
 
   use ExUnit.Case, async: false

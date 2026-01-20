@@ -7,7 +7,7 @@ defmodule ReactiveProxy.SystemTest.Bootstrap do
 
   Usage at the top of each test file:
 
-      Code.require_file("system_tests/support/system_test_bootstrap.ex")
+      Code.require_file("system_test/support/system_test_bootstrap.ex")
       ReactiveProxy.SystemTest.Bootstrap.start()
   """
 
@@ -59,7 +59,7 @@ defmodule ReactiveProxy.SystemTest.Bootstrap do
     end
 
     # Load test support files
-    Code.require_file("system_tests/support/system_test_helper.ex")
+    Code.require_file("system_test/support/system_test_helper.ex")
 
     Logger.info("[SystemTest] Bootstrap complete - connected to database")
     :ok

@@ -1,5 +1,5 @@
 # Super simple test to verify basic proxy flow
-Code.require_file("system_tests/support/system_test_bootstrap.ex")
+Code.require_file("system_test/support/system_test_bootstrap.ex")
 ReactiveProxy.SystemTest.Bootstrap.start()
 
 require Logger

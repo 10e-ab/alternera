@@ -1,5 +1,5 @@
 # Bootstrap system test environment
-Code.require_file("system_tests/support/system_test_bootstrap.ex")
+Code.require_file("system_test/support/system_test_bootstrap.ex")
 ReactiveProxy.SystemTest.Bootstrap.start()
 
 # Start ExUnit before loading test modules
@@ -17,7 +17,7 @@ defmodule ReactiveProxy.SystemTest.BodyHandlingTest do
   - Empty bodies are handled
   - 100-Continue is supported
 
-  Run with: elixir system_tests/body_handling_test.exs
+  Run with: elixir system_test/body_handling_test.exs
   Requires: Proxy server running on port 8888
   """
 

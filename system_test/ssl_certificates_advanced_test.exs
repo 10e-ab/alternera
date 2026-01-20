@@ -1,5 +1,5 @@
 # Bootstrap system test environment
-Code.require_file("system_tests/support/system_test_bootstrap.ex")
+Code.require_file("system_test/support/system_test_bootstrap.ex")
 ReactiveProxy.SystemTest.Bootstrap.start()
 
 # Start ExUnit before loading test modules
@@ -19,7 +19,7 @@ defmodule ReactiveProxy.SystemTest.SSLCertificatesAdvancedTest do
   7. TLS configuration options
   8. Hostname pattern matching
 
-  Run with: elixir system_tests/ssl_certificates_advanced_test.exs
+  Run with: elixir system_test/ssl_certificates_advanced_test.exs
   Requires: Proxy server running on port 8888
 
   Note: Tests that require direct ETS access (cache_stats, clear_cache) are

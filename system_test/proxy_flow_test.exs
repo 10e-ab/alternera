@@ -1,5 +1,5 @@
 # Bootstrap system test environment
-Code.require_file("system_tests/support/system_test_bootstrap.ex")
+Code.require_file("system_test/support/system_test_bootstrap.ex")
 ReactiveProxy.SystemTest.Bootstrap.start()
 
 # Start ExUnit before loading test modules
@@ -11,7 +11,7 @@ defmodule ReactiveProxy.SystemTest.ProxyFlowTest do
   Tests various HTTP methods, headers, cookies, query parameters,
   error handling, timeouts, and payload handling.
 
-  Run with: elixir system_tests/proxy_flow_test.exs
+  Run with: elixir system_test/proxy_flow_test.exs
   Requires: Proxy server running on port 8888
   """
 

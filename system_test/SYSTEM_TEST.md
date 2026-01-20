@@ -1,6 +1,6 @@
 # System Tests
 
-> **Note:** This folder was renamed from `integration_tests/` to `system_tests/` to better reflect the nature of these tests - they test the complete system end-to-end against a running proxy server.
+> **Note:** This folder was renamed from `integration_tests/` to `system_test/` to better reflect the nature of these tests - they test the complete system end-to-end against a running proxy server.
 
 System tests verify ReactiveProxy functionality against a running proxy server. Unlike unit tests, these make real HTTP requests through the proxy and verify end-to-end behavior including database recording.
 
@@ -25,16 +25,16 @@ System tests complement unit tests by validating:
 
 ```bash
 # 1. One-time setup (creates test tenants)
-mix run system_tests/setup_tenants.exs
+mix run system_test/setup_tenants.exs
 
 # 2. Setup loopback aliases (required each boot)
-sudo system_tests/support/setup_test_network.sh
+sudo system_test/support/setup_test_network.sh
 
 # 3. Start the proxy server
 iex -S mix phx.server
 
 # 4. Run all system tests (in another terminal)
-./system_tests/run_system_tests.sh
+./system_test/run_system_test.sh
 ```
 
 ## Setup Requirements
@@ -44,7 +44,7 @@ iex -S mix phx.server
 Run the setup script to create dedicated test tenants:
 
 ```bash
-mix run system_tests/setup_tenants.exs
+mix run system_test/setup_tenants.exs
 ```
 
 This creates:
@@ -65,7 +65,7 @@ sudo ifconfig lo0 alias 127.0.0.5 up
 sudo ifconfig lo0 alias 127.0.0.99 up
 
 # Or use the script
-sudo system_tests/support/setup_test_network.sh
+sudo system_test/support/setup_test_network.sh
 ```
 
 ### 3. Running Proxy Server
@@ -81,19 +81,19 @@ iex -S mix phx.server
 ### Run All Tests
 
 ```bash
-./system_tests/run_system_tests.sh
+./system_test/run_system_test.sh
 ```
 
 ### Run Specific Test File
 
 ```bash
-./system_tests/run_system_tests.sh system_tests/proxy_auth_test.exs
+./system_test/run_system_test.sh system_test/proxy_auth_test.exs
 ```
 
 ### Run With Network Setup
 
 ```bash
-./system_tests/run_system_tests.sh --setup-network
+./system_test/run_system_test.sh --setup-network
 ```
 
 ### Command Line Options
@@ -110,9 +110,9 @@ iex -S mix phx.server
 Test output is automatically saved to timestamped files:
 
 ```
-system_tests/reports/
-├── system_tests_20260118_092741.log
-├── system_tests_20260118_093005.log
+system_test/reports/
+├── system_test_20260118_092741.log
+├── system_test_20260118_093005.log
 └── ...
 ```
 
@@ -195,7 +195,7 @@ iex -S mix phx.server
 
 2. Verify test tenants exist:
    ```bash
-   mix run system_tests/setup_tenants.exs
+   mix run system_test/setup_tenants.exs
    ```
 
 3. Refresh auth cache (if server was already running):

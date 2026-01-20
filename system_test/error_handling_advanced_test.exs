@@ -1,5 +1,5 @@
 # Bootstrap system test environment
-Code.require_file("system_tests/support/system_test_bootstrap.ex")
+Code.require_file("system_test/support/system_test_bootstrap.ex")
 ReactiveProxy.SystemTest.Bootstrap.start()
 
 # Start ExUnit before loading test modules
@@ -18,7 +18,7 @@ defmodule ReactiveProxy.SystemTest.ErrorHandlingAdvancedTest do
   6. Error recovery patterns
   7. Timeout boundary conditions
 
-  Run with: elixir system_tests/error_handling_advanced_test.exs
+  Run with: elixir system_test/error_handling_advanced_test.exs
   Requires: Proxy server running on port 8888
   """
 

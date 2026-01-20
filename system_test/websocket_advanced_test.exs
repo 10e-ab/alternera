@@ -1,9 +1,9 @@
 # Bootstrap system test environment
-Code.require_file("system_tests/support/system_test_bootstrap.ex")
+Code.require_file("system_test/support/system_test_bootstrap.ex")
 ReactiveProxy.SystemTest.Bootstrap.start()
 
 # Load WebSocket client helper
-Code.require_file("system_tests/support/websocket_client.ex")
+Code.require_file("system_test/support/websocket_client.ex")
 
 # Start ExUnit before loading test modules
 ExUnit.start(autorun: false)
@@ -20,7 +20,7 @@ defmodule ReactiveProxy.SystemTest.WebSocketAdvancedTest do
   - Message type recording
   - Bytes tracking accuracy
 
-  Run with: elixir system_tests/websocket_advanced_test.exs
+  Run with: elixir system_test/websocket_advanced_test.exs
   Requires: Proxy server running on port 8888
   """
 

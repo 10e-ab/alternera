@@ -1,5 +1,5 @@
 # Bootstrap system test environment
-Code.require_file("system_tests/support/system_test_bootstrap.ex")
+Code.require_file("system_test/support/system_test_bootstrap.ex")
 ReactiveProxy.SystemTest.Bootstrap.start()
 
 # Start ExUnit before loading test modules
@@ -19,7 +19,7 @@ defmodule ReactiveProxy.SystemTest.TestingAdvancedTest do
   Note: Uses MCP tools to check test executions since JSON API
   doesn't expose test_id filtering for executions.
 
-  Run with: elixir system_tests/testing_advanced_test.exs
+  Run with: elixir system_test/testing_advanced_test.exs
   Requires: Proxy server running on port 8888, Phoenix server on port 4000
   """
 

@@ -1,5 +1,5 @@
 # Bootstrap system test environment
-Code.require_file("system_tests/support/system_test_bootstrap.ex")
+Code.require_file("system_test/support/system_test_bootstrap.ex")
 ReactiveProxy.SystemTest.Bootstrap.start()
 
 # Start ExUnit before loading test modules
@@ -13,7 +13,7 @@ defmodule ReactiveProxy.SystemTest.PassthroughModeTest do
   - record_all (default): Records everything except hosts in ignored_hosts
   - record_selected: Only records hosts in recorded_hosts
 
-  Run with: elixir system_tests/passthrough_mode_test.exs
+  Run with: elixir system_test/passthrough_mode_test.exs
   Requires: Proxy server running on port 8888
   """
 

@@ -1,6 +1,6 @@
 # Setup script for system test tenants
 #
-# Run with: mix run system_tests/setup_tenants.exs
+# Run with: mix run system_test/setup_tenants.exs
 #
 # This creates the pre-configured tenants used by system tests.
 # System tests must NEVER create tenants dynamically!

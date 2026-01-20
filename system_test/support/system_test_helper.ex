@@ -58,7 +58,7 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   end
 
   # Pre-configured system test tenants (persistent, not created per-test)
-  # Run `mix run system_tests/setup_tenants.exs` to create these
+  # Run `mix run system_test/setup_tenants.exs` to create these
   @system_test_tenant_id "b2512db0-3bef-42ec-a13f-02925c297063"
   @system_test_proxy_user_id "f2ffa6b7-4d2a-451c-861b-5e8c7f30c10e"
   @system_test_2_tenant_id "c3623ec1-4cf0-53fd-b24a-13a36d3a8174"
@@ -78,7 +78,7 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
         tenant
 
       _ ->
-        raise "System test tenant not found! Run: mix run system_tests/setup_tenants.exs"
+        raise "System test tenant not found! Run: mix run system_test/setup_tenants.exs"
     end
   end
 
@@ -96,7 +96,7 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
         tenant
 
       _ ->
-        raise "System test tenant 2 not found! Run: mix run system_tests/setup_tenants.exs"
+        raise "System test tenant 2 not found! Run: mix run system_test/setup_tenants.exs"
     end
   end
 
@@ -112,7 +112,7 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
         proxy_user
 
       _ ->
-        raise "System test proxy user not found! Run: mix run system_tests/setup_tenants.exs"
+        raise "System test proxy user not found! Run: mix run system_test/setup_tenants.exs"
     end
   end
 
@@ -128,7 +128,7 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
         proxy_user
 
       _ ->
-        raise "System test proxy user 2 not found! Run: mix run system_tests/setup_tenants.exs"
+        raise "System test proxy user 2 not found! Run: mix run system_test/setup_tenants.exs"
     end
   end
 

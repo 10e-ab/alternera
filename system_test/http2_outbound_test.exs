@@ -1,9 +1,9 @@
 # Bootstrap system test environment
-Code.require_file("system_tests/support/system_test_bootstrap.ex")
+Code.require_file("system_test/support/system_test_bootstrap.ex")
 ReactiveProxy.SystemTest.Bootstrap.start()
 
 # Load HTTP/2 client helper (for making requests through proxy)
-Code.require_file("system_tests/support/http2_client.ex")
+Code.require_file("system_test/support/http2_client.ex")
 
 # Start ExUnit before loading test modules
 ExUnit.start(autorun: false)
@@ -13,7 +13,7 @@ defmodule ReactiveProxy.SystemTest.HTTP2OutboundTest do
   System tests for outbound HTTP/2 protocol support.
   Tests HTTP/2 connections from proxy to upstream servers (proxy -> upstream).
 
-  Run with: elixir system_tests/http2_outbound_test.exs
+  Run with: elixir system_test/http2_outbound_test.exs
   Requires: Proxy server running on port 8888
 
   Uses TestServer for HTTPS/HTTP2 mock server and custom HTTP/2 client (Mint) for proxy tunnel.

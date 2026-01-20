@@ -1,9 +1,9 @@
 # Bootstrap system test environment
-Code.require_file("system_tests/support/system_test_bootstrap.ex")
+Code.require_file("system_test/support/system_test_bootstrap.ex")
 ReactiveProxy.SystemTest.Bootstrap.start()
 
 # Load WebSocket client helper
-Code.require_file("system_tests/support/websocket_client.ex")
+Code.require_file("system_test/support/websocket_client.ex")
 
 # Start ExUnit before loading test modules
 ExUnit.start(autorun: false)
@@ -13,7 +13,7 @@ defmodule ReactiveProxy.SystemTest.WebSocketProxyTest do
   System tests for WebSocket proxy functionality.
   Tests WebSocket session creation, message recording, and session lifecycle.
 
-  Run with: elixir system_tests/websocket_proxy_test.exs
+  Run with: elixir system_test/websocket_proxy_test.exs
   Requires: Proxy server running on port 8888
 
   Uses TestServer for WebSocket mock server.
@@ -48,7 +48,7 @@ defmodule ReactiveProxy.SystemTest.WebSocketProxyTest do
     Authenticator.init_cache()
 
     # Note: WebSocket is pre-configured to be enabled for the system test tenant
-    # via system_tests/setup_tenants.exs. The proxy server must be
+    # via system_test/setup_tenants.exs. The proxy server must be
     # restarted after running the setup script for changes to take effect.
     tenant = SystemTestHelper.get_system_test_tenant()
     Logger.info("Using system test tenant #{tenant.id} (websocket should be enabled)")

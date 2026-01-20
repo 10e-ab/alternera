@@ -1,5 +1,5 @@
 # Bootstrap system test environment
-Code.require_file("system_tests/support/system_test_bootstrap.ex")
+Code.require_file("system_test/support/system_test_bootstrap.ex")
 ReactiveProxy.SystemTest.Bootstrap.start()
 
 # Start ExUnit before loading test modules
@@ -10,7 +10,7 @@ defmodule ReactiveProxy.SystemTest.SSLCertificateTest do
   System tests for SSL/TLS certificate handling and error recording.
   Tests certificate verification, error classification, and error recording.
 
-  Run with: elixir system_tests/ssl_certificate_test.exs
+  Run with: elixir system_test/ssl_certificate_test.exs
   Requires: Proxy server running on port 8888
 
   These tests verify:

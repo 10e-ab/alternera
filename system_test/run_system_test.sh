@@ -3,7 +3,7 @@
 # Run system tests for ReactiveProxy
 #
 # Usage:
-#   ./system_tests/run_system_tests.sh [options] [test_files...]
+#   ./system_test/run_system_test.sh [options] [test_files...]
 #
 # Options:
 #   --setup-network    Setup loopback aliases before running tests
@@ -13,9 +13,9 @@
 #   --help             Show this help message
 #
 # Examples:
-#   ./system_tests/run_system_tests.sh                              # Run all tests
-#   ./system_tests/run_system_tests.sh --setup-network              # Setup network and run tests
-#   ./system_tests/run_system_tests.sh system_tests/proxy_auth_test.exs  # Run specific test file
+#   ./system_test/run_system_test.sh                              # Run all tests
+#   ./system_test/run_system_test.sh --setup-network              # Setup network and run tests
+#   ./system_test/run_system_test.sh system_test/proxy_auth_test.exs  # Run specific test file
 #
 
 set -e
@@ -88,11 +88,11 @@ fi
 if [ "$SETUP_NETWORK" = true ]; then
   echo ""
   echo "Setting up loopback aliases..."
-  if [ -f "system_tests/support/setup_test_network.sh" ]; then
-    sudo bash system_tests/support/setup_test_network.sh
+  if [ -f "system_test/support/setup_test_network.sh" ]; then
+    sudo bash system_test/support/setup_test_network.sh
     echo "✓ Loopback aliases configured"
   else
-    echo "⚠ Network setup script not found at system_tests/support/setup_test_network.sh"
+    echo "⚠ Network setup script not found at system_test/support/setup_test_network.sh"
   fi
 fi
 
@@ -100,36 +100,36 @@ fi
 if [ "$RUN_ALL" = true ] || [ ${#TEST_FILES[@]} -eq 0 ]; then
   # Default: run all test files
   TEST_FILES=(
-    "system_tests/http_exchange_recording_test.exs"
-    "system_tests/data_protection_test.exs"
-    "system_tests/proxy_auth_test.exs"
-    "system_tests/multitenancy_test.exs"
-    "system_tests/routing_rules_test.exs"
-    "system_tests/routing_transformations_test.exs"
-    "system_tests/routing_engine_test.exs"
-    "system_tests/testing_test.exs"
-    "system_tests/passthrough_stats_test.exs"
-    "system_tests/websocket_proxy_test.exs"
-    "system_tests/ssl_certificate_test.exs"
-    "system_tests/ssl_mitm_test.exs"
-    "system_tests/http1_inbound_test.exs"
-    "system_tests/http1_outbound_test.exs"
-    "system_tests/http2_inbound_test.exs"
-    "system_tests/http2_outbound_test.exs"
-    "system_tests/large_payload_test.exs"
-    "system_tests/passthrough_mode_test.exs"
-    "system_tests/error_handling_test.exs"
-    "system_tests/error_handling_advanced_test.exs"
-    "system_tests/connection_pool_test.exs"
-    "system_tests/connection_pool_advanced_test.exs"
-    "system_tests/routing_transformations_advanced_test.exs"
-    "system_tests/connection_handling_advanced_test.exs"
+    "system_test/http_exchange_recording_test.exs"
+    "system_test/data_protection_test.exs"
+    "system_test/proxy_auth_test.exs"
+    "system_test/multitenancy_test.exs"
+    "system_test/routing_rules_test.exs"
+    "system_test/routing_transformations_test.exs"
+    "system_test/routing_engine_test.exs"
+    "system_test/testing_test.exs"
+    "system_test/passthrough_stats_test.exs"
+    "system_test/websocket_proxy_test.exs"
+    "system_test/ssl_certificate_test.exs"
+    "system_test/ssl_mitm_test.exs"
+    "system_test/http1_inbound_test.exs"
+    "system_test/http1_outbound_test.exs"
+    "system_test/http2_inbound_test.exs"
+    "system_test/http2_outbound_test.exs"
+    "system_test/large_payload_test.exs"
+    "system_test/passthrough_mode_test.exs"
+    "system_test/error_handling_test.exs"
+    "system_test/error_handling_advanced_test.exs"
+    "system_test/connection_pool_test.exs"
+    "system_test/connection_pool_advanced_test.exs"
+    "system_test/routing_transformations_advanced_test.exs"
+    "system_test/connection_handling_advanced_test.exs"
   )
 fi
 
 # Generate report filename with timestamp
 TIMESTAMP=$(date +"%Y%m%d_%H%M%S")
-REPORT_FILE="$REPORTS_DIR/system_tests_${TIMESTAMP}.log"
+REPORT_FILE="$REPORTS_DIR/system_test_${TIMESTAMP}.log"
 
 echo ""
 echo "Running system tests..."
@@ -188,8 +188,8 @@ set -e
 if [ "$CLEANUP_NETWORK" = true ]; then
   echo ""
   echo "Cleaning up loopback aliases..."
-  if [ -f "system_tests/support/setup_test_network.sh" ]; then
-    sudo bash system_tests/support/setup_test_network.sh remove
+  if [ -f "system_test/support/setup_test_network.sh" ]; then
+    sudo bash system_test/support/setup_test_network.sh remove
     echo "✓ Loopback aliases removed"
   fi
 fi

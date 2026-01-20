@@ -1,5 +1,5 @@
 # Bootstrap system test environment
-Code.require_file("system_tests/support/system_test_bootstrap.ex")
+Code.require_file("system_test/support/system_test_bootstrap.ex")
 ReactiveProxy.SystemTest.Bootstrap.start()
 
 # Start ExUnit before loading test modules
@@ -24,7 +24,7 @@ defmodule ReactiveProxy.SystemTest.MultitenancyTest do
     - 127.0.0.5 - System Test 2 (secondary)
   - Loopback aliases: sudo ifconfig lo0 alias 127.0.0.3 up && sudo ifconfig lo0 alias 127.0.0.5 up
 
-  Run with: elixir system_tests/multitenancy_test.exs
+  Run with: elixir system_test/multitenancy_test.exs
   """
 
   use ExUnit.Case, async: false

@@ -1,5 +1,5 @@
 # Bootstrap system test environment
-Code.require_file("system_tests/support/system_test_bootstrap.ex")
+Code.require_file("system_test/support/system_test_bootstrap.ex")
 ReactiveProxy.SystemTest.Bootstrap.start()
 
 # Start ExUnit before loading test modules
@@ -14,7 +14,7 @@ defmodule ReactiveProxy.SystemTest.HTTP1OutboundTest do
   - HTTP upstream: Direct HTTP/1.1 forwarding
   - HTTPS upstream: SSL termination with HTTP/1.1 to upstream
 
-  Run with: elixir system_tests/http1_outbound_test.exs
+  Run with: elixir system_test/http1_outbound_test.exs
   Requires: Proxy server running on port 8888
   """
 

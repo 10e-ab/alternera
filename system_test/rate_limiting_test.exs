@@ -1,5 +1,5 @@
 # Bootstrap system test environment
-Code.require_file("system_tests/support/system_test_bootstrap.ex")
+Code.require_file("system_test/support/system_test_bootstrap.ex")
 ReactiveProxy.SystemTest.Bootstrap.start()
 
 # Start ExUnit before loading test modules
@@ -17,7 +17,7 @@ defmodule ReactiveProxy.SystemTest.RateLimitingTest do
   - Handles HTTP and WebSocket limits separately
   - Does not record exchanges when rate limited
 
-  Run with: elixir system_tests/rate_limiting_test.exs
+  Run with: elixir system_test/rate_limiting_test.exs
   Requires: Proxy server running on port 8888
   """
 

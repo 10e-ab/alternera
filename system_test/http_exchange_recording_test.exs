@@ -1,5 +1,5 @@
 # Bootstrap system test environment
-Code.require_file("system_tests/support/system_test_bootstrap.ex")
+Code.require_file("system_test/support/system_test_bootstrap.ex")
 ReactiveProxy.SystemTest.Bootstrap.start()
 
 # Start ExUnit before loading test modules
@@ -12,7 +12,7 @@ defmodule ReactiveProxy.SystemTest.HttpExchangeRecordingTest do
   Tests that all fields in the HttpExchange schema are correctly recorded
   when requests pass through the proxy.
 
-  Run with: elixir system_tests/http_exchange_recording_test.exs
+  Run with: elixir system_test/http_exchange_recording_test.exs
   Requires: Proxy server running on port 8888
   """
 

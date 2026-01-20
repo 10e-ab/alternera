@@ -63,5 +63,5 @@ load_test/reports/*
 !load_test/reports/.gitkeep
 
 # System test reports
-system_tests/reports/*
-!system_tests/reports/.gitkeep
+system_test/reports/*
+!system_test/reports/.gitkeep

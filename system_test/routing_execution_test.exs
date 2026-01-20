@@ -1,5 +1,5 @@
 # Bootstrap system test environment
-Code.require_file("system_tests/support/system_test_bootstrap.ex")
+Code.require_file("system_test/support/system_test_bootstrap.ex")
 ReactiveProxy.SystemTest.Bootstrap.start()
 
 # Start ExUnit before loading test modules
@@ -18,7 +18,7 @@ defmodule ReactiveProxy.SystemTest.RoutingExecutionTest do
   - Version tracking in compiled mode
   - Performance tracking (execution time)
 
-  Run with: MIX_ENV=dev mix run --no-start system_tests/routing_execution_test.exs
+  Run with: MIX_ENV=dev mix run --no-start system_test/routing_execution_test.exs
   Requires: Proxy server running on port 8888, Phoenix server on port 4000
   """
 
