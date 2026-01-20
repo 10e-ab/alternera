@@ -187,6 +187,12 @@ defmodule ReactiveProxy.StreamBuffer do
     :pool_stats
   ]
 
+  # Idle buffer cleanup configuration
+  # Buffers without subscribers for this duration will be removed
+  @idle_buffer_timeout_ms :timer.minutes(5)
+  # How often to check for idle buffers
+  @idle_cleanup_interval_ms :timer.minutes(1)
+
   # Client API
 
   @doc """
@@ -381,6 +387,9 @@ defmodule ReactiveProxy.StreamBuffer do
       # pid => %{active_streams: MapSet, paused_streams: MapSet, monitor_ref: ref}
       config: config
     }
+
+    # Schedule periodic cleanup of idle buffers
+    Process.send_after(self(), :cleanup_idle_buffers, @idle_cleanup_interval_ms)
 
     Logger.info("[StreamBuffer] Started with dynamic per-tenant buffer support")
 
@@ -602,6 +611,33 @@ defmodule ReactiveProxy.StreamBuffer do
     }
 
     new_subscribers = Map.put(state.subscribers, pid, subscriber_config)
+    new_state = %{state | subscribers: new_subscribers}
+
+    # Restart timers for existing buffers that had their timers stopped
+    # (only for non-paused streams that the subscriber is active for)
+    active_non_paused = MapSet.difference(active_streams, paused_streams)
+
+    new_buffers =
+      Enum.reduce(active_non_paused, new_state.buffers, fn stream_type, buffers ->
+        case Map.get(buffers, stream_type) do
+          nil ->
+            # Buffer doesn't exist yet, will be created on first message
+            buffers
+
+          buffer when buffer.enabled and not buffer.timer_scheduled ->
+            # Buffer exists but timer was stopped - restart it
+            Logger.debug("[StreamBuffer] Restarting timer for #{stream_type} (new subscriber)")
+
+            Process.send_after(self(), {:process_batch, stream_type}, buffer.batch_interval)
+            Map.put(buffers, stream_type, %{buffer | timer_scheduled: true})
+
+          _buffer ->
+            # Timer already scheduled or buffer disabled
+            buffers
+        end
+      end)
+
+    new_state = %{new_state | buffers: new_buffers}
 
     # Emit telemetry for each stream type
     Enum.each(stream_types, fn stream_type ->
@@ -613,7 +649,7 @@ defmodule ReactiveProxy.StreamBuffer do
         "paused: #{paused}, total subscribers: #{map_size(new_subscribers)}"
     )
 
-    {:reply, :ok, %{state | subscribers: new_subscribers}}
+    {:reply, :ok, new_state}
   end
 
   @impl true
@@ -666,9 +702,20 @@ defmodule ReactiveProxy.StreamBuffer do
     check_slow_consumer(buffer, stream_type, active_subscribers)
 
     new_buffer = process_buffer_messages(buffer, stream_type, active_subscribers)
-    new_buffers = Map.put(state.buffers, stream_type, new_buffer)
 
-    reschedule_batch_if_enabled(buffer, stream_type)
+    # Update last_activity_at if there were subscribers or messages
+    now = System.monotonic_time(:millisecond)
+
+    new_buffer =
+      if active_subscribers != [] || buffer.count > 0 do
+        %{new_buffer | last_activity_at: now}
+      else
+        new_buffer
+      end
+
+    # Reschedule only if there are active subscribers (returns updated buffer)
+    new_buffer = reschedule_batch_if_enabled(state, new_buffer, stream_type)
+    new_buffers = Map.put(state.buffers, stream_type, new_buffer)
 
     {:noreply, %{state | buffers: new_buffers}}
   end
@@ -837,15 +884,29 @@ defmodule ReactiveProxy.StreamBuffer do
     end
   end
 
-  defp reschedule_batch_if_enabled(buffer, stream_type) do
-    if buffer.enabled do
+  # Only reschedule if enabled AND there are active subscribers
+  # This prevents idle CPU usage when no one is watching
+  defp reschedule_batch_if_enabled(state, buffer, stream_type) do
+    has_subscribers = has_active_subscribers?(state, stream_type)
+
+    if buffer.enabled && has_subscribers do
       Process.send_after(self(), {:process_batch, stream_type}, buffer.batch_interval)
 
-      if buffer.count > 0,
-        do:
-          Logger.debug(
-            "[StreamBuffer] Rescheduled batch timer for #{stream_type} (interval: #{buffer.batch_interval}ms)"
-          )
+      if buffer.count > 0 do
+        Logger.debug(
+          "[StreamBuffer] Rescheduled batch timer for #{stream_type} (interval: #{buffer.batch_interval}ms)"
+        )
+      end
+
+      # Return updated buffer with timer_scheduled = true
+      %{buffer | timer_scheduled: true}
+    else
+      # No subscribers - don't reschedule, mark timer as not scheduled
+      if buffer.timer_scheduled do
+        Logger.debug("[StreamBuffer] Stopping timer for #{stream_type} (no active subscribers)")
+      end
+
+      %{buffer | timer_scheduled: false}
     end
   end
 
@@ -862,6 +923,40 @@ defmodule ReactiveProxy.StreamBuffer do
     else
       process_batch_for_stream(state, stream_type, buffer)
     end
+  end
+
+  @impl true
+  def handle_info(:cleanup_idle_buffers, state) do
+    now = System.monotonic_time(:millisecond)
+
+    # Find buffers that have been idle (no subscribers, no messages) for too long
+    {buffers_to_remove, buffers_to_keep} =
+      state.buffers
+      |> Enum.split_with(fn {stream_type, buffer} ->
+        has_subs = has_active_subscribers?(state, stream_type)
+        idle_duration = now - buffer.last_activity_at
+        # Remove if: no subscribers, empty buffer, and idle for longer than timeout
+        !has_subs && buffer.count == 0 && idle_duration > @idle_buffer_timeout_ms
+      end)
+
+    if buffers_to_remove != [] do
+      removed_streams = Enum.map(buffers_to_remove, fn {stream_type, _} -> stream_type end)
+
+      Logger.info(
+        "[StreamBuffer] Cleaned up #{length(buffers_to_remove)} idle buffers: #{inspect(removed_streams)}"
+      )
+
+      emit_telemetry(:buffers_cleaned, %{count: length(buffers_to_remove)}, %{
+        streams: removed_streams
+      })
+    end
+
+    new_buffers = Map.new(buffers_to_keep)
+
+    # Schedule next cleanup
+    Process.send_after(self(), :cleanup_idle_buffers, @idle_cleanup_interval_ms)
+
+    {:noreply, %{state | buffers: new_buffers}}
   end
 
   @impl true
@@ -1013,6 +1108,8 @@ defmodule ReactiveProxy.StreamBuffer do
     stream_configs = Map.get(state.config, :streams, %{})
     stream_config = Map.get(stream_configs, base_type, %{})
 
+    now = System.monotonic_time(:millisecond)
+
     buffer_state = %{
       messages: :queue.new(),
       count: 0,
@@ -1020,17 +1117,24 @@ defmodule ReactiveProxy.StreamBuffer do
       enabled: global_enabled && Map.get(stream_config, :enabled, true),
       batch_interval: Map.get(stream_config, :batch_interval, 100),
       max_buffer_size: Map.get(stream_config, :max_buffer_size, 100),
-      max_message_age: Map.get(stream_config, :max_message_age, 5)
+      max_message_age: Map.get(stream_config, :max_message_age, 5),
+      # Track when buffer was last active (had subscribers or messages)
+      last_activity_at: now,
+      # Track if timer is currently scheduled (to avoid duplicate timers)
+      timer_scheduled: false
     }
+
+    # Schedule batch timer if enabled and mark as scheduled
+    buffer_state =
+      if buffer_state.enabled do
+        Process.send_after(self(), {:process_batch, stream_type}, buffer_state.batch_interval)
+        %{buffer_state | timer_scheduled: true}
+      else
+        buffer_state
+      end
 
     # Add buffer to state
     new_buffers = Map.put(state.buffers, stream_type, buffer_state)
-
-    # Schedule batch timer if enabled (Phoenix pattern: no timer ref storage)
-    if buffer_state.enabled do
-      Process.send_after(self(), {:process_batch, stream_type}, buffer_state.batch_interval)
-    end
-
     updated_state = %{state | buffers: new_buffers}
 
     tenant_id = Map.get(metadata, :tenant_id, "unknown")
