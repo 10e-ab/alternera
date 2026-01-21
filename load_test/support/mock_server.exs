@@ -90,6 +90,84 @@ defmodule LoadTest.MockServer.Router do
     conn |> put_resp_content_type("application/json") |> send_resp(200, Jason.encode!(data))
   end
 
+  # Large payload endpoints for throughput testing
+  # These generate binary data of specified sizes
+  get "/payload/:size_mb" do
+    size_mb = String.to_integer(size_mb)
+    # Cap at 100MB for safety
+    size_mb = min(size_mb, 100)
+    size_bytes = size_mb * 1024 * 1024
+
+    # Generate payload in chunks to avoid memory issues
+    # Use a repeating pattern that's easy to verify
+    chunk_size = 64 * 1024  # 64KB chunks
+    chunk = :binary.copy(<<0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15>>, div(chunk_size, 16))
+
+    conn = conn
+    |> put_resp_content_type("application/octet-stream")
+    |> put_resp_header("content-length", Integer.to_string(size_bytes))
+    |> put_resp_header("x-payload-size-mb", Integer.to_string(size_mb))
+    |> send_chunked(200)
+
+    # Stream chunks
+    num_chunks = div(size_bytes, chunk_size)
+    remaining = rem(size_bytes, chunk_size)
+
+    conn = Enum.reduce(1..num_chunks, conn, fn _, conn ->
+      case Plug.Conn.chunk(conn, chunk) do
+        {:ok, conn} -> conn
+        {:error, :closed} -> conn
+      end
+    end)
+
+    # Send remaining bytes if any
+    if remaining > 0 do
+      case Plug.Conn.chunk(conn, binary_part(chunk, 0, remaining)) do
+        {:ok, conn} -> conn
+        {:error, :closed} -> conn
+      end
+    else
+      conn
+    end
+  end
+
+  # Streaming payload with configurable chunk delay (simulates slow network)
+  get "/payload/:size_mb/slow" do
+    size_mb = String.to_integer(size_mb)
+    size_mb = min(size_mb, 100)
+    size_bytes = size_mb * 1024 * 1024
+
+    chunk_size = 64 * 1024
+    chunk = :binary.copy(<<0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15>>, div(chunk_size, 16))
+
+    conn = conn
+    |> put_resp_content_type("application/octet-stream")
+    |> put_resp_header("content-length", Integer.to_string(size_bytes))
+    |> put_resp_header("x-payload-size-mb", Integer.to_string(size_mb))
+    |> send_chunked(200)
+
+    num_chunks = div(size_bytes, chunk_size)
+    remaining = rem(size_bytes, chunk_size)
+
+    # Add 1ms delay between chunks to simulate network latency
+    conn = Enum.reduce(1..num_chunks, conn, fn _, conn ->
+      Process.sleep(1)
+      case Plug.Conn.chunk(conn, chunk) do
+        {:ok, conn} -> conn
+        {:error, :closed} -> conn
+      end
+    end)
+
+    if remaining > 0 do
+      case Plug.Conn.chunk(conn, binary_part(chunk, 0, remaining)) do
+        {:ok, conn} -> conn
+        {:error, :closed} -> conn
+      end
+    else
+      conn
+    end
+  end
+
   get "/health" do
     conn
     |> put_resp_content_type("application/json")
@@ -119,7 +197,7 @@ defmodule LoadTest.MockServer do
 
     # Stop each server gracefully - Bandit will drain connections
     Enum.each(servers, fn
-      {port, pid} when is_pid(pid) ->
+      {_port, pid} when is_pid(pid) ->
         if Process.alive?(pid) do
           # Use Supervisor.stop which gives processes time to cleanup
           try do

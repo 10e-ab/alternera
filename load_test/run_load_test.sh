@@ -37,6 +37,7 @@ SCENARIO=""
 MULTIPLIER=""
 WARMUP=""
 DELAY=""
+PAYLOAD=""
 LIST_ONLY=false
 SKIP_METRICS=false
 EXTRA_ARGS=""
@@ -56,6 +57,7 @@ show_usage() {
     echo "  -m, --multiplier <float>  Multiply request count (e.g., 2.0 doubles requests)"
     echo "  -w, --warmup <rounds>     Run warmup rounds before measuring (uses highest scenario)"
     echo "  -d, --delay <ms>          Add delay between requests in ms (default: 0 = stress test)"
+    echo "  -P, --payload <mode>      Payload mode: 'small' (default) or 'large' (MB/s throughput)"
     echo "  -n, --no-metrics          Skip PerformanceMetrics collection and reporting"
     echo "  -l, --list                List available scenarios and exit"
     echo "  -h, --help                Show this help message"
@@ -77,6 +79,8 @@ show_usage() {
     echo "  $0 http -w 1                # Run 1 warmup round first"
     echo "  $0 http -d 5                # Realistic load with 5ms delay"
     echo "  $0 http -l                  # List scenarios"
+    echo "  $0 https -P large           # Large file throughput test (MB/s)"
+    echo "  $0 http -P large -s 1       # Test 1MB file downloads"
 }
 
 # Parse command line arguments
@@ -104,6 +108,10 @@ while [[ $# -gt 0 ]]; do
             ;;
         -d|--delay)
             DELAY="$2"
+            shift 2
+            ;;
+        -P|--payload)
+            PAYLOAD="$2"
             shift 2
             ;;
         -l|--list)
@@ -149,6 +157,10 @@ fi
 
 if [ -n "$DELAY" ]; then
     EXTRA_ARGS="$EXTRA_ARGS --delay $DELAY"
+fi
+
+if [ -n "$PAYLOAD" ]; then
+    EXTRA_ARGS="$EXTRA_ARGS --payload $PAYLOAD"
 fi
 
 if [ "$LIST_ONLY" = true ]; then
@@ -256,6 +268,9 @@ if [ -n "$WARMUP" ]; then
 fi
 if [ -n "$DELAY" ]; then
     echo "  Delay between requests: ${DELAY}ms"
+fi
+if [ -n "$PAYLOAD" ]; then
+    echo "  Payload mode: $PAYLOAD"
 fi
 echo "=========================================="
 
