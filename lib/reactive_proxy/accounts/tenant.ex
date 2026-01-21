@@ -92,7 +92,7 @@ defmodule ReactiveProxy.Accounts.Tenant do
     :http2_retry_wait_increment_ms,
     :http2_fallback_to_http1,
     :http2_idle_timeout_ms,
-    :response_timeout_ms
+    :read_timeout_ms
   ]
 
   # Combined fields for backwards-compatible create/update actions
@@ -708,8 +708,8 @@ defmodule ReactiveProxy.Accounts.Tenant do
       constraints min: 10_000, max: 900_000
     end
 
-    attribute :response_timeout_ms, :integer do
-      description "Response timeout in milliseconds for all protocols (nil = global default)"
+    attribute :read_timeout_ms, :integer do
+      description "Read timeout in milliseconds - timeout between receiving data chunks (nil = global default)"
       allow_nil? true
       public? true
       constraints min: 1_000, max: 600_000

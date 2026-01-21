@@ -23,7 +23,7 @@ defmodule ReactiveProxy.Settings.PoolSettingsTest do
       assert Map.has_key?(defaults, :http2_retry_wait_increment_ms)
       assert Map.has_key?(defaults, :http2_idle_timeout_ms)
       assert Map.has_key?(defaults, :http2_fallback_to_http1)
-      assert Map.has_key?(defaults, :response_timeout_ms)
+      assert Map.has_key?(defaults, :read_timeout_ms)
       assert map_size(defaults) == 11
     end
 
@@ -60,9 +60,9 @@ defmodule ReactiveProxy.Settings.PoolSettingsTest do
       assert defaults.http2_queue_timeout_ms == 5_000
     end
 
-    test "response_timeout_ms has sensible default (30000)" do
+    test "read_timeout_ms has sensible default (30000)" do
       defaults = Defaults.pool_defaults()
-      assert defaults.response_timeout_ms == 60_000
+      assert defaults.read_timeout_ms == 60_000
     end
   end
 
@@ -101,8 +101,8 @@ defmodule ReactiveProxy.Settings.PoolSettingsTest do
       assert Defaults.http2_queue_timeout_ms() == 5_000
     end
 
-    test "response_timeout_ms/0 returns default value" do
-      assert Defaults.response_timeout_ms() == 60_000
+    test "read_timeout_ms/0 returns default value" do
+      assert Defaults.read_timeout_ms() == 60_000
     end
   end
 
@@ -122,7 +122,7 @@ defmodule ReactiveProxy.Settings.PoolSettingsTest do
       assert Map.has_key?(config, :http2_retry_wait_increment_ms)
       assert Map.has_key?(config, :http2_idle_timeout_ms)
       assert Map.has_key?(config, :http2_fallback_to_http1)
-      assert Map.has_key?(config, :response_timeout_ms)
+      assert Map.has_key?(config, :read_timeout_ms)
       assert map_size(config) == 11
     end
 
@@ -146,8 +146,8 @@ defmodule ReactiveProxy.Settings.PoolSettingsTest do
       assert value == 0.8
     end
 
-    test "returns default value for response_timeout_ms" do
-      value = Settings.get_pool_setting("non-existent-tenant", :response_timeout_ms)
+    test "returns default value for read_timeout_ms" do
+      value = Settings.get_pool_setting("non-existent-tenant", :read_timeout_ms)
       assert value == 60_000
     end
   end
@@ -175,7 +175,7 @@ defmodule ReactiveProxy.Settings.PoolSettingsTest do
       assert :http2_retry_wait_increment_ms in keys
       assert :http2_idle_timeout_ms in keys
       assert :http2_fallback_to_http1 in keys
-      assert :response_timeout_ms in keys
+      assert :read_timeout_ms in keys
     end
   end
 end

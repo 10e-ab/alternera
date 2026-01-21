@@ -166,8 +166,12 @@ outbound_overrides =
     if(env = System.get_env("REACTIVE_PROXY_OUTBOUND_HTTP2_RETRY_WAIT_INCREMENT_MS"),
       do: {:http2_retry_wait_increment_ms, String.to_integer(env)}
     ),
-    if(env = System.get_env("REACTIVE_PROXY_OUTBOUND_RESPONSE_TIMEOUT_MS"),
-      do: {:response_timeout_ms, String.to_integer(env)}
+    # Support both old and new env var names for backward compatibility
+    if(
+      env =
+        System.get_env("REACTIVE_PROXY_OUTBOUND_READ_TIMEOUT_MS") ||
+          System.get_env("REACTIVE_PROXY_OUTBOUND_RESPONSE_TIMEOUT_MS"),
+      do: {:read_timeout_ms, String.to_integer(env)}
     )
   ]
   |> Enum.reject(&is_nil/1)

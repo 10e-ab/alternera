@@ -251,7 +251,7 @@ defmodule ReactiveProxy.Settings do
     :http2_retry_wait_increment_ms,
     :http2_fallback_to_http1,
     :http2_idle_timeout_ms,
-    :response_timeout_ms
+    :read_timeout_ms
   ]
 
   @doc """

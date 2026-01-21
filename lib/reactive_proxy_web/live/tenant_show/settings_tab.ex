@@ -43,7 +43,7 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
     :http2_retry_wait_increment_ms,
     :http2_fallback_to_http1,
     :http2_idle_timeout_ms,
-    :response_timeout_ms
+    :read_timeout_ms
   ]
 
   @impl true
@@ -329,7 +329,7 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
       http2_retry_wait_increment_ms: parse_integer_field(params["http2_retry_wait_increment_ms"]),
       http2_fallback_to_http1: parse_boolean_field(params["http2_fallback_to_http1"]),
       http2_idle_timeout_ms: parse_integer_field(params["http2_idle_timeout_ms"]),
-      response_timeout_ms: parse_integer_field(params["response_timeout_ms"])
+      read_timeout_ms: parse_integer_field(params["read_timeout_ms"])
     }
   end
 

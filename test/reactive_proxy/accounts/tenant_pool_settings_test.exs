@@ -26,7 +26,7 @@ defmodule ReactiveProxy.Accounts.TenantPoolSettingsTest do
       assert Map.has_key?(tenant, :http2_max_connections_per_host)
       assert Map.has_key?(tenant, :http2_busy_threshold)
       assert Map.has_key?(tenant, :http2_queue_timeout_ms)
-      assert Map.has_key?(tenant, :response_timeout_ms)
+      assert Map.has_key?(tenant, :read_timeout_ms)
 
       # Default values should be nil (use global default)
       assert tenant.http1_pool_size == nil
@@ -35,7 +35,7 @@ defmodule ReactiveProxy.Accounts.TenantPoolSettingsTest do
       assert tenant.http2_max_connections_per_host == nil
       assert tenant.http2_busy_threshold == nil
       assert tenant.http2_queue_timeout_ms == nil
-      assert tenant.response_timeout_ms == nil
+      assert tenant.read_timeout_ms == nil
     end
   end
 
@@ -103,13 +103,13 @@ defmodule ReactiveProxy.Accounts.TenantPoolSettingsTest do
       assert updated.http2_queue_timeout_ms == 10_000
     end
 
-    test "updates response_timeout_ms", %{tenant: tenant} do
+    test "updates read_timeout_ms", %{tenant: tenant} do
       {:ok, updated} =
         tenant
-        |> Ash.Changeset.for_update(:update_pool_settings, %{response_timeout_ms: 60_000})
+        |> Ash.Changeset.for_update(:update_pool_settings, %{read_timeout_ms: 60_000})
         |> Ash.update(authorize?: false)
 
-      assert updated.response_timeout_ms == 60_000
+      assert updated.read_timeout_ms == 60_000
     end
 
     test "updates multiple settings at once", %{tenant: tenant} do
@@ -118,13 +118,13 @@ defmodule ReactiveProxy.Accounts.TenantPoolSettingsTest do
         |> Ash.Changeset.for_update(:update_pool_settings, %{
           http1_pool_size: 25,
           http2_max_connections_per_host: 10,
-          response_timeout_ms: 45_000
+          read_timeout_ms: 45_000
         })
         |> Ash.update(authorize?: false)
 
       assert updated.http1_pool_size == 25
       assert updated.http2_max_connections_per_host == 10
-      assert updated.response_timeout_ms == 45_000
+      assert updated.read_timeout_ms == 45_000
     end
 
     test "can reset setting to nil (use global default)", %{tenant: tenant} do

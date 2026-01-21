@@ -320,11 +320,11 @@ defmodule ReactiveProxy.Settings.Defaults do
           :http2_idle_timeout_ms,
           Keyword.get(proxy_defaults, :outbound_http2_idle_timeout_ms, 120_000)
         ),
-      response_timeout_ms:
+      read_timeout_ms:
         Keyword.get(
           outbound_config,
-          :response_timeout_ms,
-          Keyword.get(proxy_defaults, :outbound_response_timeout_ms, 30_000)
+          :read_timeout_ms,
+          Keyword.get(proxy_defaults, :outbound_read_timeout_ms, 30_000)
         )
     }
   end
@@ -356,6 +356,6 @@ defmodule ReactiveProxy.Settings.Defaults do
   @doc "Get default HTTP/2 fallback to HTTP/1.1 setting"
   def http2_fallback_to_http1, do: pool_defaults().http2_fallback_to_http1
 
-  @doc "Get default response timeout in ms"
-  def response_timeout_ms, do: pool_defaults().response_timeout_ms
+  @doc "Get default read timeout in ms"
+  def read_timeout_ms, do: pool_defaults().read_timeout_ms
 end

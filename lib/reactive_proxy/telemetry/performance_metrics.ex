@@ -1985,9 +1985,9 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
 
         IO.puts("    Shared:")
 
-        response_timeout = pool_config.response_timeout_ms
-        response_indicator = if settings[:response_timeout_ms], do: "", else: " (default)"
-        IO.puts("      response_timeout: #{response_timeout}ms#{response_indicator}")
+        read_timeout = pool_config.read_timeout_ms
+        read_indicator = if settings[:read_timeout_ms], do: "", else: " (default)"
+        IO.puts("      read_timeout: #{read_timeout}ms#{read_indicator}")
 
         # Also show protocol and rate limit settings
         protocol_pref = Map.get(settings, :outbound_protocol_preference, :auto)
@@ -2022,7 +2022,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       IO.puts("    max_connections_per_host: #{global_defaults.http2_max_connections_per_host}")
       IO.puts("    busy_threshold: #{global_defaults.http2_busy_threshold}")
       IO.puts("  Shared:")
-      IO.puts("    response_timeout: #{global_defaults.response_timeout_ms}ms")
+      IO.puts("    read_timeout: #{global_defaults.read_timeout_ms}ms")
     end
   rescue
     _ ->

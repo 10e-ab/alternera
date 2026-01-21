@@ -1571,18 +1571,18 @@
               <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
                 <div>
                   <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                    Response Timeout (ms)
+                    Read Timeout (ms)
                   </label>
                   <input
                     type="number"
-                    name="form[response_timeout_ms]"
-                    value={@form_data["response_timeout_ms"]}
-                    placeholder={"#{@defaults.response_timeout_ms} (default)"}
+                    name="form[read_timeout_ms]"
+                    value={@form_data["read_timeout_ms"]}
+                    placeholder={"#{@defaults.read_timeout_ms} (default)"}
                     min="1000"
                     class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                   />
                   <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
-                    Max wait time for response
+                    Timeout between receiving data chunks
                   </p>
                 </div>
               </div>
@@ -1704,12 +1704,12 @@
               </span>
             <% end %>
           </:item>
-          <:item label="Response Timeout">
-            <%= if @tenant.response_timeout_ms do %>
-              {@tenant.response_timeout_ms} ms
+          <:item label="Read Timeout">
+            <%= if @tenant.read_timeout_ms do %>
+              {@tenant.read_timeout_ms} ms
             <% else %>
               <span class="text-gray-400 dark:text-gray-500 italic">
-                {@defaults.response_timeout_ms} ms (global default)
+                {@defaults.read_timeout_ms} ms (global default)
               </span>
             <% end %>
           </:item>
