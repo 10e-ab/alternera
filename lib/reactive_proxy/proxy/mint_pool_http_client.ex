@@ -46,7 +46,7 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
         Keyword.get(proxy_defaults, :outbound_http2_retry_max_attempts, 3),
       http2_retry_wait_increment_ms:
         Keyword.get(proxy_defaults, :outbound_http2_retry_wait_increment_ms, 1_000),
-      response_timeout_ms: Keyword.get(proxy_defaults, :outbound_response_timeout_ms, 60_000)
+      read_timeout_ms: Keyword.get(proxy_defaults, :outbound_read_timeout_ms, 60_000)
     ]
 
     # Merge: env var overrides (outbound) take precedence over defaults
@@ -90,8 +90,8 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
   end
 
   # Shared outbound settings
-  defp default_outbound_response_timeout do
-    Keyword.get(outbound_config(), :response_timeout_ms, 60_000)
+  defp default_outbound_read_timeout do
+    Keyword.get(outbound_config(), :read_timeout_ms, 60_000)
   end
 
   # Get per-tenant pool configuration with fallback to global defaults
@@ -113,7 +113,7 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
       http2_max_connections_per_host: default_outbound_http2_max_connections_per_host(),
       http2_busy_threshold: default_outbound_http2_busy_threshold(),
       http2_queue_timeout_ms: default_outbound_http2_queue_timeout(),
-      response_timeout_ms: default_outbound_response_timeout()
+      read_timeout_ms: default_outbound_read_timeout()
     }
   end
 
@@ -283,7 +283,7 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
     opts =
       opts
       |> Keyword.put_new(:pool_timeout, tenant_config.http1_pool_timeout_ms)
-      |> Keyword.put_new(:timeout, tenant_config.response_timeout_ms)
+      |> Keyword.put_new(:timeout, tenant_config.read_timeout_ms)
 
     try do
       case MintHttp1Pool.request(
@@ -513,11 +513,16 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
     caller = self()
     caller_ref = make_ref()
     tenant_config = get_tenant_pool_config(tenant_id)
-    timeout = Keyword.get(opts, :timeout, tenant_config.response_timeout_ms)
+    timeout = Keyword.get(opts, :timeout, tenant_config.read_timeout_ms)
 
-    # Completion callback sends result to caller
-    completion_callback = fn {result, ref} ->
-      send(caller, {:http2_completion, ref, result})
+    # Completion callback sends result and activity notifications to caller
+    # Activity notifications allow the timeout to reset when data is being received
+    completion_callback = fn
+      {:activity, ref, _bytes} ->
+        send(caller, {:http2_activity, ref})
+
+      {result, ref} ->
+        send(caller, {:http2_completion, ref, result})
     end
 
     # Add completion callback and caller_ref to opts
@@ -541,40 +546,23 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
            opts
          ) do
       {:ok, ^caller_ref} ->
-        # Wait for completion
-        receive do
-          {:http2_completion, ^caller_ref, result} ->
-            elapsed = System.monotonic_time(:millisecond) - request_start
-
-            if elapsed > 5000 do
-              Logger.warning(
-                "[HTTP/2] Slow request completed after #{elapsed}ms for #{host}:#{port} path=#{path}"
-              )
-            end
-
-            handle_http2_result(
-              result,
-              tenant_id,
-              scheme,
-              host,
-              port,
-              path,
-              method,
-              headers,
-              body,
-              opts
-            )
-        after
-          timeout ->
-            Logger.error(
-              "[HTTP/2] Request timeout after #{timeout}ms for #{host}:#{port} path=#{path} pool=#{pool_name}"
-            )
-
-            emit_http1_fallback_telemetry(host, port, tenant_id, :timeout, nil)
-
-            {:http1_fallback_final,
-             make_http1_request(tenant_id, scheme, host, port, path, method, headers, body, opts)}
-        end
+        # Wait for completion using activity-based timeout loop
+        # Timeout resets each time data is received, so large streaming responses don't timeout
+        wait_for_http2_completion(
+          caller_ref,
+          timeout,
+          request_start,
+          host,
+          port,
+          path,
+          pool_name,
+          tenant_id,
+          scheme,
+          method,
+          headers,
+          body,
+          opts
+        )
 
       {:error, :noproc} ->
         # Pool process doesn't exist - detected by our new check
@@ -712,6 +700,79 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
        make_http1_request(tenant_id, scheme, host, port, path, method, headers, body, opts)}
   end
 
+  # Wait for HTTP/2 completion with activity-based timeout
+  # The timeout resets each time data is received, so large streaming responses don't timeout
+  # as long as data keeps flowing
+  defp wait_for_http2_completion(
+         caller_ref,
+         timeout,
+         request_start,
+         host,
+         port,
+         path,
+         pool_name,
+         tenant_id,
+         scheme,
+         method,
+         headers,
+         body,
+         opts
+       ) do
+    receive do
+      {:http2_completion, ^caller_ref, result} ->
+        elapsed = System.monotonic_time(:millisecond) - request_start
+
+        if elapsed > 5000 do
+          Logger.warning(
+            "[HTTP/2] Slow request completed after #{elapsed}ms for #{host}:#{port} path=#{path}"
+          )
+        end
+
+        handle_http2_result(
+          result,
+          tenant_id,
+          scheme,
+          host,
+          port,
+          path,
+          method,
+          headers,
+          body,
+          opts
+        )
+
+      {:http2_activity, ^caller_ref} ->
+        # Data received - reset timeout and continue waiting
+        wait_for_http2_completion(
+          caller_ref,
+          timeout,
+          request_start,
+          host,
+          port,
+          path,
+          pool_name,
+          tenant_id,
+          scheme,
+          method,
+          headers,
+          body,
+          opts
+        )
+    after
+      timeout ->
+        elapsed = System.monotonic_time(:millisecond) - request_start
+
+        Logger.error(
+          "[HTTP/2] Request timeout after #{elapsed}ms (idle for #{timeout}ms) for #{host}:#{port} path=#{path} pool=#{pool_name}"
+        )
+
+        emit_http1_fallback_telemetry(host, port, tenant_id, :timeout, nil)
+
+        {:http1_fallback_final,
+         make_http1_request(tenant_id, scheme, host, port, path, method, headers, body, opts)}
+    end
+  end
+
   # Handle result from async HTTP/2 request
   defp handle_http2_result(
          result,
@@ -778,7 +839,7 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
     caller_ref = make_ref()
     tenant_id = Keyword.get(opts, :tenant_id, "default")
     tenant_config = get_tenant_pool_config(tenant_id)
-    timeout = Keyword.get(opts, :timeout, tenant_config.response_timeout_ms)
+    timeout = Keyword.get(opts, :timeout, tenant_config.read_timeout_ms)
 
     # Completion callback sends result to caller
     completion_callback = fn {result, ref} ->

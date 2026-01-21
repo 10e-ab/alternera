@@ -754,6 +754,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     # Get tenant's decompression setting
     decompression_enabled = ReactiveProxy.Settings.get_enable_response_decompression(tenant_id)
 
+    # Get tenant's read timeout for per-chunk streaming (activity-based timeout)
+    read_timeout_ms = ReactiveProxy.Settings.get_pool_config(tenant_id).read_timeout_ms
+
     # Start collector with domain filtering configuration
     collector_opts = [
       content_type: content_type,
@@ -779,10 +782,10 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     {:ok, result_pid} = Agent.start_link(fn -> nil end)
     Logger.debug("[STREAMING] Result Agent started")
 
-    # Return streaming marker with collector and result holder
+    # Return streaming marker with collector, result holder, and read timeout
     # The generator function will be created later by create_body_stream_function()
     # when the body is actually needed for the upstream request
-    {:ok, {:stream, size_or_chunked, socket, collector, result_pid}}
+    {:ok, {:stream, size_or_chunked, socket, collector, result_pid, read_timeout_ms}}
   end
 
   defp get_content_type(headers) do
@@ -820,10 +823,12 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   end
 
   # Convert streaming body marker to storage result for recording
-  # Format: {:stream, size, socket, collector, result_pid} - streaming with capture
+  # Format: {:stream, size, socket, collector, result_pid, read_timeout_ms} - streaming with capture
   # Returns {body_or_storage_result, original_size} tuple
   # PUBLIC: Called from HttpExchangeRecorder after streaming completes
-  def prepare_body_for_recording({:stream, size_or_chunked, _socket, _collector, result_pid}) do
+  def prepare_body_for_recording(
+        {:stream, size_or_chunked, _socket, _collector, result_pid, _read_timeout_ms}
+      ) do
     Logger.warning(
       "🟢 [BODY CAPTURE] Retrieving body capture result from Agent - size: #{inspect(size_or_chunked)}"
     )
@@ -868,26 +873,41 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
   # Create a streaming function for reading body from socket with body capture
   # Returns a generator function that Mint can call repeatedly to get chunks
-  # Format: {:stream, size, socket, collector, result_pid} - with capture
-  defp create_body_stream_function(socket, size_or_chunked, collector, result_pid) do
+  # Format: {:stream, size, socket, collector, result_pid, read_timeout_ms} - with capture
+  defp create_body_stream_function(
+         socket,
+         size_or_chunked,
+         collector,
+         result_pid,
+         read_timeout_ms
+       ) do
     # Tee streaming with body capture
     case size_or_chunked do
       :chunked ->
-        create_tee_chunked_stream(socket, collector, result_pid)
+        create_tee_chunked_stream(socket, collector, result_pid, read_timeout_ms)
 
       content_length when is_integer(content_length) ->
         chunk_size = 64 * 1024
-        create_tee_fixed_stream(socket, content_length, 0, chunk_size, collector, result_pid)
+
+        create_tee_fixed_stream(
+          socket,
+          content_length,
+          0,
+          chunk_size,
+          collector,
+          result_pid,
+          read_timeout_ms
+        )
     end
   end
 
   # Create streaming function for chunked transfer encoding
-  defp create_chunked_stream_function(socket) do
+  defp create_chunked_stream_function(socket, read_timeout_ms) do
     fn ->
       is_ssl = ssl_socket?(socket)
       set_packet_mode(socket, :line, is_ssl)
 
-      case socket_recv(socket, 0, 30_000, is_ssl) do
+      case socket_recv(socket, 0, read_timeout_ms, is_ssl) do
         {:ok, size_line} ->
           # Parse chunk size (hex number)
           size_str = String.trim(size_line)
@@ -902,14 +922,14 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
               # Read chunk data
               set_packet_mode(socket, :raw, is_ssl)
 
-              case socket_recv(socket, size, 30_000, is_ssl) do
+              case socket_recv(socket, size, read_timeout_ms, is_ssl) do
                 {:ok, chunk} ->
                   # Read trailing CRLF
                   socket_recv(socket, 2, 1000, is_ssl)
                   # Switch back to line mode for next chunk
                   set_packet_mode(socket, :line, is_ssl)
                   # Return chunk and next function
-                  {:ok, chunk, create_chunked_stream_function(socket)}
+                  {:ok, chunk, create_chunked_stream_function(socket, read_timeout_ms)}
 
                 {:error, reason} ->
                   {:error, reason}
@@ -926,7 +946,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   end
 
   # Create streaming function for fixed content-length
-  defp create_fixed_size_stream_function(socket, remaining, chunk_size) do
+  defp create_fixed_size_stream_function(socket, remaining, chunk_size, read_timeout_ms) do
     fn ->
       if remaining <= 0 do
         :eof
@@ -937,10 +957,12 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         # Read up to chunk_size or remaining bytes, whichever is smaller
         to_read = min(remaining, chunk_size)
 
-        case socket_recv(socket, to_read, 30_000, is_ssl) do
+        case socket_recv(socket, to_read, read_timeout_ms, is_ssl) do
           {:ok, chunk} ->
             new_remaining = remaining - byte_size(chunk)
-            {:ok, chunk, create_fixed_size_stream_function(socket, new_remaining, chunk_size)}
+
+            {:ok, chunk,
+             create_fixed_size_stream_function(socket, new_remaining, chunk_size, read_timeout_ms)}
 
           {:error, reason} ->
             {:error, reason}
@@ -1004,14 +1026,21 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   # ==============================================================================
 
   # Tee stream for chunked encoding - reads chunks and writes to both collector and upstream
-  defp create_tee_chunked_stream(socket, collector, result_pid) do
+  defp create_tee_chunked_stream(socket, collector, result_pid, read_timeout_ms) do
     fn ->
       is_ssl = ssl_socket?(socket)
       set_packet_mode(socket, :line, is_ssl)
 
-      case socket_recv(socket, 0, 30_000, is_ssl) do
+      case socket_recv(socket, 0, read_timeout_ms, is_ssl) do
         {:ok, size_line} ->
-          process_tee_chunk_size(socket, size_line, collector, result_pid, is_ssl)
+          process_tee_chunk_size(
+            socket,
+            size_line,
+            collector,
+            result_pid,
+            is_ssl,
+            read_timeout_ms
+          )
 
         {:error, reason} ->
           cleanup_streaming_resources(collector, result_pid)
@@ -1020,7 +1049,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     end
   end
 
-  defp process_tee_chunk_size(socket, size_line, collector, result_pid, is_ssl) do
+  defp process_tee_chunk_size(socket, size_line, collector, result_pid, is_ssl, read_timeout_ms) do
     size_str = String.trim(size_line)
 
     case Integer.parse(size_str, 16) do
@@ -1030,7 +1059,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         :eof
 
       {size, _} when size > 0 ->
-        read_and_tee_chunk(socket, size, collector, result_pid, is_ssl)
+        read_and_tee_chunk(socket, size, collector, result_pid, is_ssl, read_timeout_ms)
 
       _ ->
         cleanup_streaming_resources(collector, result_pid)
@@ -1038,13 +1067,13 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     end
   end
 
-  defp read_and_tee_chunk(socket, size, collector, result_pid, is_ssl) do
+  defp read_and_tee_chunk(socket, size, collector, result_pid, is_ssl, read_timeout_ms) do
     set_packet_mode(socket, :raw, is_ssl)
 
-    case socket_recv(socket, size, 30_000, is_ssl) do
+    case socket_recv(socket, size, read_timeout_ms, is_ssl) do
       {:ok, chunk} ->
         socket_recv(socket, 2, 1000, is_ssl)
-        handle_tee_chunk_result(socket, chunk, collector, result_pid)
+        handle_tee_chunk_result(socket, chunk, collector, result_pid, read_timeout_ms)
 
       {:error, reason} ->
         cleanup_streaming_resources(collector, result_pid)
@@ -1052,10 +1081,12 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     end
   end
 
-  defp handle_tee_chunk_result(socket, chunk, collector, result_pid) do
+  defp handle_tee_chunk_result(socket, chunk, collector, result_pid, read_timeout_ms) do
     case tee_to_collector(collector, chunk) do
       {:ok, updated_collector} ->
-        next_fn = create_tee_chunked_stream(socket, updated_collector, result_pid)
+        next_fn =
+          create_tee_chunked_stream(socket, updated_collector, result_pid, read_timeout_ms)
+
         {:ok, chunk, next_fn}
 
       {:stop_collecting, reason, updated_collector} ->
@@ -1065,13 +1096,21 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         )
 
         finalize_and_store_partial(updated_collector, result_pid)
-        next_fn = create_chunked_stream_function(socket)
+        next_fn = create_chunked_stream_function(socket, read_timeout_ms)
         {:ok, chunk, next_fn}
     end
   end
 
   # Tee stream for fixed content-length - reads in chunks and writes to both collector and upstream
-  defp create_tee_fixed_stream(socket, total_size, bytes_read, chunk_size, collector, result_pid) do
+  defp create_tee_fixed_stream(
+         socket,
+         total_size,
+         bytes_read,
+         chunk_size,
+         collector,
+         result_pid,
+         read_timeout_ms
+       ) do
     fn ->
       Logger.debug("[TEE] Generator called - bytes_read: #{bytes_read}/#{total_size}")
 
@@ -1091,7 +1130,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           "[TEE] Reading #{to_read} bytes from client socket (#{bytes_read}/#{total_size})"
         )
 
-        case socket_recv(socket, to_read, 30_000, is_ssl) do
+        case socket_recv(socket, to_read, read_timeout_ms, is_ssl) do
           {:ok, chunk} ->
             chunk_size_actual = byte_size(chunk)
             new_bytes_read = bytes_read + chunk_size_actual
@@ -1112,7 +1151,8 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
                     new_bytes_read,
                     chunk_size,
                     updated_collector,
-                    result_pid
+                    result_pid,
+                    read_timeout_ms
                   )
 
                 {:ok, chunk, next_fn}
@@ -1129,7 +1169,8 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
                   create_fixed_size_stream_function(
                     socket,
                     total_size - new_bytes_read,
-                    chunk_size
+                    chunk_size,
+                    read_timeout_ms
                   )
 
                 {:ok, chunk, next_fn}
@@ -2547,8 +2588,11 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     )
   end
 
-  defp extract_streaming_body_size({:stream, size_or_chunked, _socket, _collector, _result_pid})
-       when is_integer(size_or_chunked), do: size_or_chunked
+  defp extract_streaming_body_size(
+         {:stream, size_or_chunked, _socket, _collector, _result_pid, _read_timeout_ms}
+       )
+       when is_integer(size_or_chunked),
+       do: size_or_chunked
 
   defp extract_streaming_body_size(_body), do: nil
 
@@ -4658,9 +4702,11 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     [{"content-length", Integer.to_string(byte_size(body))} | headers]
   end
 
-  defp prepare_request_body({:stream, size_or_chunked, socket, collector, result_pid}) do
+  defp prepare_request_body(
+         {:stream, size_or_chunked, socket, collector, result_pid, read_timeout_ms}
+       ) do
     Logger.debug("Converting streaming marker to generator (size: #{inspect(size_or_chunked)})")
-    create_body_stream_function(socket, size_or_chunked, collector, result_pid)
+    create_body_stream_function(socket, size_or_chunked, collector, result_pid, read_timeout_ms)
   end
 
   defp prepare_request_body(regular_body), do: regular_body
@@ -4668,8 +4714,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   defp build_upstream_request_opts(request_data, tenant_id) do
     rule_overrides = Map.get(request_data, :rule_overrides, %{})
 
-    # Get per-tenant timeout from settings cache (not global config)
-    tenant_timeout = ReactiveProxy.Settings.get_pool_config(tenant_id).response_timeout_ms
+    # Get per-tenant read timeout from settings cache (not global config)
+    # This is the timeout between receiving data chunks, not total request time
+    tenant_timeout = ReactiveProxy.Settings.get_pool_config(tenant_id).read_timeout_ms
 
     [
       tenant_id: tenant_id || "default",
@@ -4700,8 +4747,13 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     {:ok, result_pid} = Agent.start_link(fn -> nil end)
     target_pid = self()
 
+    # Generate a unique streaming_request_id to tag messages
+    # This prevents messages from failed retry/fallback attempts from being processed
+    # when HTTP/2 falls back to HTTP/1.1 or HTTP/1.1 retries on :closed errors
+    streaming_request_id = make_ref()
+
     callback = fn message ->
-      send(target_pid, {:streaming_response, message})
+      send(target_pid, {:streaming_response, streaming_request_id, message})
       :ok
     end
 
@@ -4712,7 +4764,8 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       status: nil,
       response_headers: [],
       collector: collector,
-      result_pid: result_pid
+      result_pid: result_pid,
+      streaming_request_id: streaming_request_id
     }
 
     {Keyword.put(opts, :response_callback, callback), streaming_state}
@@ -4762,8 +4815,11 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   end
 
   defp process_streaming_loop(state, response, chunks_count) do
+    # Get the streaming_request_id to filter messages from stale retry/fallback attempts
+    current_request_id = state.streaming_request_id
+
     receive do
-      {:streaming_response, {:headers, headers}} ->
+      {:streaming_response, ^current_request_id, {:headers, headers}} ->
         Logger.debug("Received response headers via streaming callback")
 
         # Extract content-type, content-length, and content-encoding from headers for collector
@@ -4799,7 +4855,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
         process_streaming_loop(new_state, response, chunks_count)
 
-      {:streaming_response, {:data, chunk}} ->
+      {:streaming_response, ^current_request_id, {:data, chunk}} ->
         # Add chunk to collector for body capture
         updated_collector =
           case ReactiveProxy.StreamingBodyCollector.add_chunk(state.collector, chunk) do
@@ -4841,6 +4897,12 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           end
 
         process_streaming_loop(new_state, response, chunks_count + 1)
+
+      {:streaming_response, _stale_request_id, _message} ->
+        # Discard messages from stale retry/fallback attempts
+        # This prevents the body size doubling bug when HTTP/2 falls back to HTTP/1.1
+        # or when HTTP/1.1 retries on :closed errors
+        process_streaming_loop(state, response, chunks_count)
     after
       0 ->
         # No more messages in mailbox, streaming complete
@@ -6273,7 +6335,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   # Timeout errors
   defp determine_error_status(%ReactiveProxy.Proxy.TransportError{reason: :timeout}) do
     {504,
-     "Gateway Timeout - Upstream server did not respond within #{get_outbound_timeout(:response_timeout_ms, 600_000)}ms"}
+     "Gateway Timeout - Upstream server did not respond within #{get_outbound_timeout(:read_timeout_ms, 600_000)}ms"}
   end
 
   defp determine_error_status(:timeout), do: {504, "Gateway Timeout"}
@@ -6371,7 +6433,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     do: "Connection refused - The upstream server is not accepting connections"
 
   defp format_error_reason(%ReactiveProxy.Proxy.TransportError{reason: :timeout}) do
-    timeout_ms = get_outbound_timeout(:response_timeout_ms, 600_000)
+    timeout_ms = get_outbound_timeout(:read_timeout_ms, 600_000)
     timeout_seconds = div(timeout_ms, 1000)
 
     """

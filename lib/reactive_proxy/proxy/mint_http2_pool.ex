@@ -216,6 +216,14 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
     :ok
   end
 
+  # Signal data activity to caller so it can reset timeout
+  # This enables activity-based timeout: timeout only triggers when no data received
+  defp signal_activity(callback, caller_ref, bytes) when is_function(callback, 1) do
+    callback.({:activity, caller_ref, bytes})
+  end
+
+  defp signal_activity(nil, _caller_ref, _bytes), do: :ok
+
   # gen_statem callbacks
 
   @impl true
@@ -334,6 +342,33 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
 
             {:next_state, :connected, new_state}
 
+          {:ok_streaming, conn, ref, stream_fn} ->
+            # Streaming body - track request and spawn body streamer
+            request_state = %{
+              caller_ref: caller_ref,
+              completion_callback: completion_callback,
+              meta: %{},
+              responses: [],
+              callback: response_callback,
+              bytes_received: 0,
+              start_time: System.monotonic_time(:microsecond),
+              streaming_body: true
+            }
+
+            new_state = %{
+              new_state
+              | conn: conn,
+                requests: Map.put(new_state.requests, ref, request_state)
+            }
+
+            update_ets_capacity(new_state)
+
+            # Spawn body streamer process
+            pool = self()
+            spawn_body_streamer(pool, ref, stream_fn)
+
+            {:next_state, :connected, new_state}
+
           {:error, conn, reason} ->
             # Request failed
             Logger.error("Failed to make request: #{inspect(reason)}")
@@ -417,6 +452,34 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
 
             {:next_state, :connected, new_state, [{:reply, from, {:ok, caller_ref}}]}
 
+          {:ok_streaming, conn, ref, stream_fn} ->
+            # Streaming body - track request and spawn body streamer
+            request_state = %{
+              caller_ref: caller_ref,
+              completion_callback: completion_callback,
+              meta: %{},
+              responses: [],
+              callback: response_callback,
+              bytes_received: 0,
+              start_time: System.monotonic_time(:microsecond),
+              tenant_id: tenant_id,
+              streaming_body: true
+            }
+
+            new_state = %{
+              new_state
+              | conn: conn,
+                requests: Map.put(new_state.requests, ref, request_state)
+            }
+
+            update_ets_capacity(new_state)
+
+            # Spawn body streamer process
+            pool = self()
+            spawn_body_streamer(pool, ref, stream_fn)
+
+            {:next_state, :connected, new_state, [{:reply, from, {:ok, caller_ref}}]}
+
           {:error, conn, reason} ->
             # Request failed
             Logger.error("Failed to make request: #{inspect(reason)}")
@@ -453,7 +516,6 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
          completion_callback, caller_ref},
         state
       ) do
-
     request_params =
       {scheme, host, port, path, method, headers, body, tenant_id, response_callback,
        completion_callback, caller_ref}
@@ -522,7 +584,6 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
         max_streams = state.max_streams || state.max_concurrent_streams_fallback
 
         if pending_count >= max_streams do
-
           {:keep_state, state,
            [
              {:reply, from,
@@ -579,6 +640,85 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
       # Connection was closed - transition to disconnected and report error
       {:next_state, :disconnected, %{state | conn: nil, requests: %{}},
        [{:reply, from, {:error, :not_connected}}]}
+    end
+  end
+
+  # Handle streaming body chunk from body streamer process
+  def connected(:cast, {:stream_body_chunk, request_ref, chunk}, state) do
+    case Map.get(state.requests, request_ref) do
+      nil ->
+        # Request already completed or errored - ignore chunk
+        Logger.debug("[HTTP/2 Pool] Ignoring body chunk for unknown request")
+        :keep_state_and_data
+
+      _request_state ->
+        # Stream the chunk to the upstream server
+        case Mint.HTTP.stream_request_body(state.conn, request_ref, chunk) do
+          {:ok, conn} ->
+            {:keep_state, %{state | conn: conn}}
+
+          {:error, conn, reason} ->
+            Logger.error("[HTTP/2 Pool] Failed to stream body chunk: #{inspect(reason)}")
+            # The request will eventually fail - update connection state
+            {:keep_state, %{state | conn: conn}}
+        end
+    end
+  end
+
+  # Handle end of streaming body
+  def connected(:cast, {:stream_body_eof, request_ref}, state) do
+    case Map.get(state.requests, request_ref) do
+      nil ->
+        # Request already completed or errored - ignore
+        Logger.debug("[HTTP/2 Pool] Ignoring body EOF for unknown request")
+        :keep_state_and_data
+
+      _request_state ->
+        # Send end-of-body signal to upstream
+        case Mint.HTTP.stream_request_body(state.conn, request_ref, :eof) do
+          {:ok, conn} ->
+            Logger.debug("[HTTP/2 Pool] Body streaming complete for request")
+            {:keep_state, %{state | conn: conn}}
+
+          {:error, conn, reason} ->
+            Logger.error("[HTTP/2 Pool] Failed to send body EOF: #{inspect(reason)}")
+            {:keep_state, %{state | conn: conn}}
+        end
+    end
+  end
+
+  # Handle streaming body error
+  def connected(:cast, {:stream_body_error, request_ref, reason}, state) do
+    case Map.get(state.requests, request_ref) do
+      nil ->
+        # Request already completed - ignore
+        :keep_state_and_data
+
+      request_state ->
+        # Signal error to caller and clean up request
+        Logger.error("[HTTP/2 Pool] Body streaming failed: #{inspect(reason)}")
+
+        signal_completion(
+          request_state.completion_callback,
+          request_state.caller_ref,
+          {:error, {:body_stream_error, reason}}
+        )
+
+        # Cancel the request stream if possible
+        new_conn =
+          case Mint.HTTP2.cancel_request(state.conn, request_ref) do
+            {:ok, conn} -> conn
+            {:error, conn, _} -> conn
+          end
+
+        new_state = %{
+          state
+          | conn: new_conn,
+            requests: Map.delete(state.requests, request_ref)
+        }
+
+        update_ets_capacity(new_state)
+        {:keep_state, new_state}
     end
   end
 
@@ -953,6 +1093,27 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
 
         {:keep_state, new_state}
 
+      {:ok_streaming, conn, ref, stream_fn} ->
+        # Streaming body - track request and spawn body streamer process
+        new_state =
+          track_request(
+            state,
+            conn,
+            ref,
+            caller_ref,
+            completion_callback,
+            response_callback,
+            tenant_id,
+            %{streaming_body: true}
+          )
+
+        # Spawn a process to stream body chunks
+        # This process reads from the client socket and sends chunks via cast
+        pool = self()
+        spawn_body_streamer(pool, ref, stream_fn)
+
+        {:keep_state, new_state}
+
       {:error, conn, %Mint.HTTPError{reason: :too_many_concurrent_requests} = reason} ->
         # Connection is at stream capacity but still healthy - don't close it
         # Just signal the error and let the caller try another connection
@@ -988,18 +1149,21 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
          caller_ref,
          completion_callback,
          response_callback,
-         tenant_id
+         tenant_id,
+         extra \\ %{}
        ) do
-    request_state = %{
-      caller_ref: caller_ref,
-      completion_callback: completion_callback,
-      meta: %{},
-      responses: [],
-      callback: response_callback,
-      bytes_received: 0,
-      start_time: System.monotonic_time(:microsecond),
-      tenant_id: tenant_id
-    }
+    request_state =
+      %{
+        caller_ref: caller_ref,
+        completion_callback: completion_callback,
+        meta: %{},
+        responses: [],
+        callback: response_callback,
+        bytes_received: 0,
+        start_time: System.monotonic_time(:microsecond),
+        tenant_id: tenant_id
+      }
+      |> Map.merge(extra)
 
     new_state = %{
       state
@@ -1049,6 +1213,33 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
                 requests: %{ref => request_state},
                 last_used_at: System.monotonic_time()
             }
+
+            {:keep_state, new_state}
+
+          {:ok_streaming, conn, ref, stream_fn} ->
+            # Streaming body - track request and spawn body streamer
+            request_state = %{
+              caller_ref: caller_ref,
+              completion_callback: completion_callback,
+              meta: %{},
+              responses: [],
+              callback: response_callback,
+              bytes_received: 0,
+              start_time: System.monotonic_time(:microsecond),
+              streaming_body: true
+            }
+
+            new_state = %{
+              state
+              | conn: conn,
+                protocol: protocol,
+                requests: %{ref => request_state},
+                last_used_at: System.monotonic_time()
+            }
+
+            # Spawn body streamer process
+            pool = self()
+            spawn_body_streamer(pool, ref, stream_fn)
 
             {:keep_state, new_state}
 
@@ -1201,19 +1392,21 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
   ]
 
   defp make_request(conn, path, method, headers, body) when is_function(body, 0) do
-    # Handle streaming body function - collect all chunks first
-    # HTTP/2 in Mint requires iodata, not streaming functions
-    Logger.debug("[HTTP/2 Pool] Collecting streaming body for HTTP/2 request")
+    # Handle streaming body function - open request with :stream body
+    # Then return the stream function so caller can spawn a process to stream chunks
+    # This avoids buffering entire upload in memory
+    Logger.debug("[HTTP/2 Pool] Opening streaming request for HTTP/2")
 
-    case collect_streaming_body(body, []) do
-      {:ok, collected_body} ->
-        collected_binary = IO.iodata_to_binary(collected_body)
-        Logger.debug("[HTTP/2 Pool] Collected #{byte_size(collected_binary)} bytes from stream")
-        make_request(conn, path, method, headers, collected_binary)
+    method = normalize_method(method)
+    filtered_headers = filter_http2_headers(headers)
 
-      {:error, reason} ->
-        Logger.error("[HTTP/2 Pool] Failed to collect streaming body: #{inspect(reason)}")
-        {:error, conn, {:stream_collection_failed, reason}}
+    case Mint.HTTP.request(conn, method, path, filtered_headers, :stream) do
+      {:ok, conn, ref} ->
+        # Return special tuple indicating streaming is needed
+        {:ok_streaming, conn, ref, body}
+
+      {:error, conn, reason} ->
+        {:error, conn, reason}
     end
   end
 
@@ -1283,18 +1476,31 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
     end
   end
 
-  # Collect all chunks from a streaming body function
-  defp collect_streaming_body(stream_fn, acc) do
+  # Spawn a process to stream body chunks from the client socket to the HTTP/2 connection
+  # This process reads chunks from the body function and sends them via cast to the gen_statem
+  # which then forwards them to the upstream server via Mint.HTTP.stream_request_body/3
+  defp spawn_body_streamer(pool, request_ref, stream_fn) do
+    spawn(fn ->
+      stream_body_chunks_to_pool(pool, request_ref, stream_fn)
+    end)
+  end
+
+  defp stream_body_chunks_to_pool(pool, request_ref, stream_fn) do
     case stream_fn.() do
       {:ok, chunk, next_fn} when is_binary(chunk) ->
-        collect_streaming_body(next_fn, [chunk | acc])
+        # Send chunk to pool via cast (non-blocking)
+        :gen_statem.cast(pool, {:stream_body_chunk, request_ref, chunk})
+        # Continue with next chunk
+        stream_body_chunks_to_pool(pool, request_ref, next_fn)
 
       :eof ->
-        # Reverse to maintain order and return
-        {:ok, Enum.reverse(acc)}
+        # Signal end of body
+        :gen_statem.cast(pool, {:stream_body_eof, request_ref})
 
       {:error, reason} ->
-        {:error, reason}
+        # Signal error
+        Logger.error("[HTTP/2 Pool] Body stream error: #{inspect(reason)}")
+        :gen_statem.cast(pool, {:stream_body_error, request_ref, reason})
     end
   end
 
@@ -1428,10 +1634,18 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
 
         {:data, ref, data} ->
           update_request(acc_state, ref, fn request_state ->
-            # Call callback if present
+            # Call callback if present for streaming
             if request_state.callback do
               request_state.callback.({:data, data})
             end
+
+            # Send activity notification to caller so it can reset timeout
+            # This prevents timeout during active data transfer
+            signal_activity(
+              request_state.completion_callback,
+              request_state.caller_ref,
+              byte_size(data)
+            )
 
             %{
               request_state

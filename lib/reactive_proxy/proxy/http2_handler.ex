@@ -1967,13 +1967,22 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
 
   defp handle_direct_data_write(ctx, chunk) do
     current = H2DirectWriter.get_task_state(ctx.connection_id, ctx.stream_id) || %{}
-    updated_collector = update_response_collector(current[:response_collector], chunk)
 
-    if current[:headers_written] do
-      handle_headers_written_data(ctx, chunk, current, updated_collector)
-    else
-      send_queued_data(ctx, chunk)
+    # Skip writing if we already know the connection is closed/errored
+    # This prevents log spam from repeated write attempts to a closed connection
+    if current[:direct_write_error] do
+      # Still update the collector to track body size even if we can't write
+      updated_collector = update_response_collector(current[:response_collector], chunk)
       maybe_update_collector(ctx, updated_collector)
+    else
+      updated_collector = update_response_collector(current[:response_collector], chunk)
+
+      if current[:headers_written] do
+        handle_headers_written_data(ctx, chunk, current, updated_collector)
+      else
+        send_queued_data(ctx, chunk)
+        maybe_update_collector(ctx, updated_collector)
+      end
     end
   end
 
@@ -2049,18 +2058,30 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   end
 
   defp handle_genserver_data_write(ctx, chunk) do
-    case H2DirectWriter.try_direct_write(ctx.connection_id, ctx.stream_id, chunk) do
-      {:ok, :direct} ->
-        send(ctx.parent_pid, {:stream_body_chunk, ctx.stream_id, chunk})
+    current = H2DirectWriter.get_task_state(ctx.connection_id, ctx.stream_id) || %{}
 
-      {:ok, :queued} ->
-        send_time = System.monotonic_time(:microsecond)
-        send(ctx.parent_pid, {:stream_data, ctx.stream_id, chunk, send_time})
+    # Skip writing if we already know the connection is closed/errored
+    if current[:direct_write_error] do
+      :ok
+    else
+      case H2DirectWriter.try_direct_write(ctx.connection_id, ctx.stream_id, chunk) do
+        {:ok, :direct} ->
+          send(ctx.parent_pid, {:stream_body_chunk, ctx.stream_id, chunk})
 
-      {:error, reason} ->
-        Logger.error(
-          "[HTTP/2] Direct write failed for stream #{ctx.stream_id}: #{inspect(reason)}"
-        )
+        {:ok, :queued} ->
+          send_time = System.monotonic_time(:microsecond)
+          send(ctx.parent_pid, {:stream_data, ctx.stream_id, chunk, send_time})
+
+        {:error, reason} ->
+          Logger.error(
+            "[HTTP/2] Direct write failed for stream #{ctx.stream_id}: #{inspect(reason)}"
+          )
+
+          # Store the error to prevent future write attempts from logging
+          H2DirectWriter.update_task_state(ctx.connection_id, ctx.stream_id, %{
+            direct_write_error: reason
+          })
+      end
     end
   end
 
@@ -2527,9 +2548,14 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     method = String.downcase(request_data.method)
 
     # Build options - add response_callback if provided for streaming
+    # The timeout is now activity-based: it resets when data is received
+    # So the configured timeout means "timeout if no data received for X ms", not total request time
+    effective_tenant_id = tenant_id || "default"
+    tenant_timeout = ReactiveProxy.Settings.get_pool_config(effective_tenant_id).read_timeout_ms
+
     opts = [
-      tenant_id: tenant_id || "default",
-      timeout: 60_000,
+      tenant_id: effective_tenant_id,
+      timeout: tenant_timeout,
       follow_redirects: false,
       decode_body: false
     ]
