@@ -1093,6 +1093,7 @@ defmodule LoadTest.Runner do
       if proxy_available and proxy do
         LargeFileClient.display_throughput_metrics(direct, proxy)
         LargeFileClient.display_ttfb_metrics(direct, proxy)
+        LargeFileClient.display_integrity_metrics(direct, proxy)
       else
         LargeFileClient.display_no_proxy_throughput_metrics(direct)
       end

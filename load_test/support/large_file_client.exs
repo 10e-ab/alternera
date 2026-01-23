@@ -7,7 +7,13 @@ defmodule LoadTest.LargeFileClient do
   HTTP client optimized for large file download testing.
   Tracks bytes transferred and calculates MB/s throughput.
   Works with HTTP, HTTPS, and HTTP/2 protocols.
+
+  Includes payload integrity verification using SHA256 streaming hash
+  to detect data corruption without storing the entire payload in memory.
   """
+
+  # The mock server generates this repeating 16-byte pattern
+  @payload_pattern <<0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15>>
 
   alias LoadTest.Common
   alias LoadTest.ConnectionTracker.Http1, as: Http1Tracker
@@ -18,6 +24,9 @@ defmodule LoadTest.LargeFileClient do
   @doc """
   Run a large file download scenario.
   Returns results with bytes_transferred and mb_per_sec metrics.
+
+  Options:
+  - verify_integrity: boolean (default: true) - compute SHA256 hash to verify payload integrity
   """
   def run_scenario(
         protocol,
@@ -28,8 +37,10 @@ defmodule LoadTest.LargeFileClient do
         iterations,
         mode,
         ports,
-        delay_ms \\ 0
+        delay_ms \\ 0,
+        opts \\ []
       ) do
+    verify_integrity = Keyword.get(opts, :verify_integrity, true)
     # Reset telemetry counters before this scenario
     reset_tracker(protocol)
 
@@ -68,7 +79,8 @@ defmodule LoadTest.LargeFileClient do
                 i,
                 assigned_port,
                 mode,
-                delay_ms
+                delay_ms,
+                verify_integrity
               )
             end)
           end
@@ -90,6 +102,11 @@ defmodule LoadTest.LargeFileClient do
 
     success_count = Enum.count(all_results, &(&1.status == :success))
     error_count = Enum.count(all_results, &(&1.status == :error))
+
+    # Integrity verification stats
+    verified_results = Enum.filter(all_results, & &1[:integrity_verified])
+    integrity_valid_count = Enum.count(verified_results, & &1[:hash_valid])
+    integrity_invalid_count = Enum.count(verified_results, &(&1[:hash_valid] == false))
 
     # Calculate MB/s throughput
     duration_sec = max(duration / 1000, 0.001)
@@ -161,11 +178,15 @@ defmodule LoadTest.LargeFileClient do
       # Connection stats
       conn_reuse_rate: conn_stats.conn_reuse_rate,
       conn_reused: conn_stats.conn_reused,
-      conn_new: conn_stats.conn_new
+      conn_new: conn_stats.conn_new,
+      # Integrity verification stats
+      integrity_verified: verify_integrity,
+      integrity_valid_count: integrity_valid_count,
+      integrity_invalid_count: integrity_invalid_count
     }
   end
 
-  defp run_downloads(protocol, file_size_mb, count, worker_id, assigned_port, mode, delay_ms) do
+  defp run_downloads(protocol, file_size_mb, count, worker_id, assigned_port, mode, delay_ms, verify_integrity) do
     # Establish connection once and reuse for all downloads
     case connect(protocol, assigned_port, mode) do
       {:ok, conn} ->
@@ -178,7 +199,8 @@ defmodule LoadTest.LargeFileClient do
             worker_id,
             assigned_port,
             mode,
-            delay_ms
+            delay_ms,
+            verify_integrity
           )
 
         # Close connection when done
@@ -197,7 +219,9 @@ defmodule LoadTest.LargeFileClient do
             endpoint: "#{protocol}://localhost:#{assigned_port}",
             worker_id: worker_id,
             request_id: i,
-            mode: mode
+            mode: mode,
+            hash_valid: false,
+            integrity_verified: false
           }
         end
     end
@@ -211,8 +235,12 @@ defmodule LoadTest.LargeFileClient do
          worker_id,
          assigned_port,
          mode,
-         delay_ms
+         delay_ms,
+         verify_integrity
        ) do
+    # Pre-compute expected hash for this file size (only if verifying)
+    expected_hash = if verify_integrity, do: get_expected_hash(file_size_mb), else: nil
+
     Enum.reduce(1..count, {[], conn}, fn i, {results, conn} ->
       # Apply pacing delay before each request (except the first)
       if delay_ms > 0 and i > 1, do: Process.sleep(delay_ms)
@@ -220,10 +248,18 @@ defmodule LoadTest.LargeFileClient do
       path = "/payload/#{file_size_mb}"
       start_time = System.monotonic_time(:millisecond)
 
-      case download_file(conn, path, start_time) do
-        {:ok, conn, bytes_received, ttfb} ->
+      case download_file(conn, path, start_time, verify_integrity) do
+        {:ok, conn, bytes_received, ttfb, actual_hash} ->
           end_time = System.monotonic_time(:millisecond)
           increment_reused(protocol)
+
+          # Verify payload integrity (only if enabled)
+          {hash_valid, integrity_verified} =
+            if verify_integrity do
+              {actual_hash == expected_hash, true}
+            else
+              {nil, false}
+            end
 
           result = %{
             status: :success,
@@ -232,12 +268,15 @@ defmodule LoadTest.LargeFileClient do
             total_time: end_time - start_time,
             endpoint: "#{protocol}://localhost:#{assigned_port}#{path}",
             worker_id: worker_id,
-            request_id: i
+            request_id: i,
+            # Integrity verification
+            hash_valid: hash_valid,
+            integrity_verified: integrity_verified
           }
 
           {[result | results], conn}
 
-        {:error, conn, reason} ->
+        {:error, conn, reason, _hash} ->
           end_time = System.monotonic_time(:millisecond)
 
           result = %{
@@ -251,7 +290,9 @@ defmodule LoadTest.LargeFileClient do
             worker_id: worker_id,
             request_id: i,
             port: assigned_port,
-            mode: mode
+            mode: mode,
+            hash_valid: false,
+            integrity_verified: false
           }
 
           # Try to reconnect if connection closed
@@ -348,9 +389,9 @@ defmodule LoadTest.LargeFileClient do
     )
   end
 
-  defp download_file(nil, _path, _start_time), do: {:error, nil, :no_connection}
+  defp download_file(nil, _path, _start_time, _verify), do: {:error, nil, :no_connection, nil}
 
-  defp download_file(conn, path, start_time) do
+  defp download_file(conn, path, start_time, verify_integrity) do
     # Only include connection header for HTTP/1.x - it's forbidden in HTTP/2
     headers =
       case Mint.HTTP.protocol(conn) do
@@ -360,60 +401,66 @@ defmodule LoadTest.LargeFileClient do
 
     case Mint.HTTP.request(conn, "GET", path, headers, nil) do
       {:ok, conn, ref} ->
-        receive_download(conn, ref, start_time, 0, nil)
+        # Initialize streaming hash for integrity verification (only if enabled)
+        hash_state = if verify_integrity, do: :crypto.hash_init(:sha256), else: nil
+        receive_download(conn, ref, start_time, 0, nil, hash_state)
 
       {:error, conn, reason} ->
-        {:error, conn, reason}
+        {:error, conn, reason, nil}
     end
   end
 
-  defp receive_download(conn, ref, start_time, bytes_received, ttfb, retries \\ 0)
+  defp receive_download(conn, ref, start_time, bytes_received, ttfb, hash_state, retries \\ 0)
 
-  defp receive_download(conn, _ref, _start_time, _bytes_received, _ttfb, retries)
+  defp receive_download(conn, _ref, _start_time, _bytes_received, _ttfb, _hash_state, retries)
        when retries > 1000 do
-    {:error, conn, :timeout}
+    {:error, conn, :timeout, nil}
   end
 
-  defp receive_download(conn, ref, start_time, bytes_received, ttfb, retries) do
+  defp receive_download(conn, ref, start_time, bytes_received, ttfb, hash_state, retries) do
     # Use longer timeout for large files (60 seconds)
     case Mint.HTTP.recv(conn, 0, 60_000) do
       {:ok, conn, []} ->
         # No data yet, retry
-        receive_download(conn, ref, start_time, bytes_received, ttfb, retries + 1)
+        receive_download(conn, ref, start_time, bytes_received, ttfb, hash_state, retries + 1)
 
       {:ok, conn, responses} ->
-        {conn, bytes_received, ttfb, done?} =
-          Enum.reduce(responses, {conn, bytes_received, ttfb, false}, fn
-            {:status, ^ref, _status}, {conn, bytes, ttfb, done?} ->
+        {conn, bytes_received, ttfb, hash_state, done?} =
+          Enum.reduce(responses, {conn, bytes_received, ttfb, hash_state, false}, fn
+            {:status, ^ref, _status}, {conn, bytes, ttfb, hash, done?} ->
               # Record time to first byte on status
               new_ttfb = ttfb || System.monotonic_time(:millisecond) - start_time
-              {conn, bytes, new_ttfb, done?}
+              {conn, bytes, new_ttfb, hash, done?}
 
-            {:headers, ^ref, _headers}, {conn, bytes, ttfb, done?} ->
+            {:headers, ^ref, _headers}, {conn, bytes, ttfb, hash, done?} ->
               # Record time to first byte on headers if not already set
               new_ttfb = ttfb || System.monotonic_time(:millisecond) - start_time
-              {conn, bytes, new_ttfb, done?}
+              {conn, bytes, new_ttfb, hash, done?}
 
-            {:data, ^ref, data}, {conn, bytes, ttfb, done?} ->
+            {:data, ^ref, data}, {conn, bytes, ttfb, hash, done?} ->
               # Record time to first byte on first data if not already set
               new_ttfb = ttfb || System.monotonic_time(:millisecond) - start_time
-              {conn, bytes + byte_size(data), new_ttfb, done?}
+              # Update streaming hash with this chunk (only if enabled)
+              new_hash = if hash, do: :crypto.hash_update(hash, data), else: nil
+              {conn, bytes + byte_size(data), new_ttfb, new_hash, done?}
 
-            {:done, ^ref}, {conn, bytes, ttfb, _} ->
-              {conn, bytes, ttfb, true}
+            {:done, ^ref}, {conn, bytes, ttfb, hash, _} ->
+              {conn, bytes, ttfb, hash, true}
 
             _, acc ->
               acc
           end)
 
         if done? do
-          {:ok, conn, bytes_received, ttfb || 0}
+          # Finalize the hash (only if enabled)
+          final_hash = if hash_state, do: :crypto.hash_final(hash_state), else: nil
+          {:ok, conn, bytes_received, ttfb || 0, final_hash}
         else
-          receive_download(conn, ref, start_time, bytes_received, ttfb, 0)
+          receive_download(conn, ref, start_time, bytes_received, ttfb, hash_state, 0)
         end
 
       {:error, conn, reason, _responses} ->
-        {:error, conn, reason}
+        {:error, conn, reason, nil}
     end
   end
 
@@ -468,6 +515,37 @@ defmodule LoadTest.LargeFileClient do
         Common.format_duration_overhead(direct.duration, proxy.duration)
       ])
     )
+  end
+
+  def display_integrity_metrics(direct, proxy) do
+    if direct[:integrity_verified] or proxy[:integrity_verified] do
+      IO.puts(String.duplicate("-", 80))
+      IO.puts("Payload Integrity Verification (SHA256):")
+
+      direct_status =
+        if direct[:integrity_verified] do
+          if direct.integrity_invalid_count == 0 do
+            "✅ #{direct.integrity_valid_count}/#{direct.integrity_valid_count} valid"
+          else
+            "❌ #{direct.integrity_invalid_count} CORRUPTED"
+          end
+        else
+          "Not verified"
+        end
+
+      proxy_status =
+        if proxy[:integrity_verified] do
+          if proxy.integrity_invalid_count == 0 do
+            "✅ #{proxy.integrity_valid_count}/#{proxy.integrity_valid_count} valid"
+          else
+            "❌ #{proxy.integrity_invalid_count} CORRUPTED"
+          end
+        else
+          "Not verified"
+        end
+
+      IO.puts(Common.format_row(["Integrity check", direct_status, proxy_status, "-"]))
+    end
   end
 
   def display_ttfb_metrics(direct, proxy) do
@@ -558,6 +636,52 @@ defmodule LoadTest.LargeFileClient do
     IO.puts("   - TTFB shows streaming latency (when data starts flowing)")
     IO.puts("   - MB/s shows sustained throughput")
     IO.puts("   - Large overhead indicates store-and-forward vs true streaming")
+  end
+
+  # =============================================================================
+  # Payload integrity verification
+  # =============================================================================
+
+  @doc """
+  Computes the expected SHA256 hash for a payload of given size.
+  The payload is a repeating 16-byte pattern: <<0, 1, 2, ..., 15>>.
+  Uses streaming hash to avoid memory issues with large payloads.
+  """
+  def compute_expected_hash(size_bytes) do
+    chunk_size = 64 * 1024
+    pattern_chunk = :binary.copy(@payload_pattern, div(chunk_size, 16))
+
+    num_full_chunks = div(size_bytes, chunk_size)
+    remaining = rem(size_bytes, chunk_size)
+
+    # Compute hash in chunks
+    hash_state = :crypto.hash_init(:sha256)
+
+    hash_state =
+      Enum.reduce(1..num_full_chunks, hash_state, fn _, state ->
+        :crypto.hash_update(state, pattern_chunk)
+      end)
+
+    hash_state =
+      if remaining > 0 do
+        :crypto.hash_update(hash_state, binary_part(pattern_chunk, 0, remaining))
+      else
+        hash_state
+      end
+
+    :crypto.hash_final(hash_state)
+  end
+
+  # Cache expected hashes for common sizes to avoid recomputation
+  @expected_hashes %{}
+
+  defp get_expected_hash(size_mb) do
+    size_bytes = size_mb * 1024 * 1024
+
+    case Map.get(@expected_hashes, size_mb) do
+      nil -> compute_expected_hash(size_bytes)
+      hash -> hash
+    end
   end
 
   # =============================================================================
