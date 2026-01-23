@@ -41,6 +41,7 @@
 
 ## Proxy/Backend
 - [ ] There is GenServer bottleneck in the interpreted rules engine
+- [ ] Remove Req dependency from the proxy and dont use Req structs in the proxy
 
 ### Performance & Scalability
 
