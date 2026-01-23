@@ -2541,7 +2541,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     do: {default_host, default_port}
 
   defp determine_should_record(true = _is_ignored, _request_data, tenant_id) do
-    Logger.info("[determine_should_record] host is ignored for tenant=#{tenant_id}")
+    Logger.debug("[determine_should_record] host is ignored for tenant=#{tenant_id}")
     false
   end
 
@@ -2550,7 +2550,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     result2 = should_record_based_on_rate_limit(tenant_id)
     result = result1 && result2
 
-    Logger.info(
+    Logger.debug(
       "[determine_should_record] tenant=#{tenant_id} should_record_exchange=#{result1} rate_limit=#{result2} final=#{result}"
     )
 
@@ -4752,54 +4752,728 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     # when HTTP/2 falls back to HTTP/1.1 or HTTP/1.1 retries on :closed errors
     streaming_request_id = make_ref()
 
-    callback = fn message ->
-      send(target_pid, {:streaming_response, streaming_request_id, message})
-      :ok
-    end
+    # Create atomics for coordination between callback and http_proxy_server
+    # Index 1: streaming_enabled (0 = no, 1 = yes)
+    # This allows the callback to know when it's safe to write directly to client socket
+    streaming_atomics = :atomics.new(1, signed: false)
+
+    # Determine socket type for direct writes
+    socket_type = get_socket_type(client_socket)
+
+    # Create callback with direct write capability for backpressure
+    # When streaming is enabled (atomics flag = 1), the callback writes directly
+    # to the client socket, providing natural backpressure via blocking ssl.send
+    #
+    # For HTTP/1.1 INLINE MODE: The callback runs in the same process as http_proxy_server
+    # (because NimblePool transfers connection ownership). In this case, we detect
+    # inline mode via `self() == target_pid` and write directly to the socket
+    # instead of sending messages to the mailbox (which would pile up while blocked).
+    callback =
+      create_streaming_callback(
+        target_pid,
+        streaming_request_id,
+        client_socket,
+        socket_type,
+        streaming_atomics,
+        collector
+      )
 
     streaming_state = %{
       socket: client_socket,
+      socket_type: socket_type,
       headers_sent: false,
       bytes_received: 0,
       status: nil,
       response_headers: [],
       collector: collector,
       result_pid: result_pid,
-      streaming_request_id: streaming_request_id
+      streaming_request_id: streaming_request_id,
+      streaming_atomics: streaming_atomics
     }
 
     {Keyword.put(opts, :response_callback, callback), streaming_state}
   end
 
+  # Determine socket type for direct writes
+  defp get_socket_type(socket) when is_port(socket), do: :gen_tcp
+
+  defp get_socket_type(socket) when is_tuple(socket) and elem(socket, 0) == :sslsocket,
+    do: :ssl
+
+  defp get_socket_type(_socket), do: :ssl
+
+  # Create streaming callback with async write support
+  # When streaming is enabled, chunks are sent to a per-stream writer task
+  # This prevents blocking the MintHttp2Pool when ssl.send blocks
+  #
+  # For HTTP/1.1, the callback runs in http_proxy_server's own process (inline mode).
+  # In this case, we write directly to the socket instead of using message passing,
+  # providing natural backpressure and immediate TTFB.
+  defp create_streaming_callback(
+         target_pid,
+         streaming_request_id,
+         client_socket,
+         socket_type,
+         streaming_atomics,
+         collector
+       ) do
+    # Alias StreamWriter for use in the closure
+    alias ReactiveProxy.Proxy.StreamWriter
+
+    # Store initial collector in process dictionary for inline mode
+    # This will be used if callback runs in http_proxy_server's process (HTTP/1.1)
+    Process.put({:inline_collector, streaming_request_id}, collector)
+
+    fn message ->
+      # Detect inline mode: if callback runs in target process, we're HTTP/1.1
+      # and can write directly to socket instead of piling up messages
+      inline_mode = self() == target_pid
+
+      case message do
+        {:status, status} ->
+          if inline_mode do
+            # Store status in process dictionary for inline mode
+            Process.put({:inline_status, streaming_request_id}, status)
+          else
+            send(target_pid, {:streaming_response, streaming_request_id, {:status, status}})
+          end
+
+          :ok
+
+        {:headers, headers} ->
+          if inline_mode do
+            handle_inline_headers(
+              streaming_request_id,
+              client_socket,
+              socket_type,
+              headers
+            )
+          else
+            send(target_pid, {:streaming_response, streaming_request_id, {:headers, headers}})
+          end
+
+          :ok
+
+        {:data, chunk} ->
+          if inline_mode do
+            # HTTP/1.1 INLINE MODE - write directly to client socket
+            handle_inline_data(streaming_request_id, client_socket, socket_type, chunk)
+          else
+            # HTTP/2 mode - check streaming flag
+            streaming_enabled = :atomics.get(streaming_atomics, 1) == 1
+
+            if streaming_enabled do
+              # Async write path - send chunk to dedicated writer task
+              # This is NON-BLOCKING, allowing the callback to return immediately
+              # The writer task handles the blocking ssl.send in its own process
+
+              # 1. Send recording message (non-blocking)
+              send(target_pid, {:streaming_chunk, streaming_request_id, chunk})
+
+              # 2. Send chunk to writer task (non-blocking)
+              # The writer task does the blocking ssl.send, isolating slow clients
+              StreamWriter.write_chunk(streaming_request_id, chunk)
+
+              :ok
+            else
+              # Buffering mode - use existing message passing
+              send(target_pid, {:streaming_response, streaming_request_id, {:data, chunk}})
+              :ok
+            end
+          end
+      end
+    end
+  end
+
+  # Handle headers in HTTP/1.1 inline mode
+  defp handle_inline_headers(streaming_request_id, socket, socket_type, headers) do
+    # Get current inline state
+    collector = Process.get({:inline_collector, streaming_request_id})
+    status = Process.get({:inline_status, streaming_request_id}, 200)
+
+    # Extract content info for collector
+    content_type = get_content_type(headers)
+    content_length = get_content_length(headers)
+    content_encoding = get_content_encoding(headers)
+
+    # Update collector with content info
+    updated_collector =
+      collector
+      |> Map.put(:content_type, content_type)
+      |> Map.put(:expected_size, content_length)
+      |> ReactiveProxy.StreamingBodyCollector.set_content_encoding(content_encoding)
+
+    # Decide whether to stream to client immediately
+    if should_stream_response?(headers) do
+      Logger.info(
+        "[HTTP/1.1 Inline] Streaming response (chunked or large), sending headers immediately"
+      )
+
+      # Send headers to client NOW - this is the key for low TTFB
+      send_streaming_response_headers(socket, status, headers)
+
+      # Store inline state
+      Process.put({:inline_state, streaming_request_id}, %{
+        socket: socket,
+        socket_type: socket_type,
+        headers_sent: true,
+        bytes_written: 0,
+        collector: updated_collector,
+        response_headers: headers
+      })
+    else
+      # Buffer mode - store state but don't send headers yet
+      Process.put({:inline_state, streaming_request_id}, %{
+        socket: socket,
+        socket_type: socket_type,
+        headers_sent: false,
+        bytes_written: 0,
+        buffer: [],
+        collector: updated_collector,
+        response_headers: headers
+      })
+    end
+
+    :ok
+  end
+
+  # Handle data chunks in HTTP/1.1 inline mode
+  defp handle_inline_data(streaming_request_id, socket, socket_type, chunk) do
+    state = Process.get({:inline_state, streaming_request_id})
+
+    if state == nil do
+      # Headers haven't arrived yet - shouldn't happen, but buffer just in case
+      buffer = Process.get({:inline_buffer, streaming_request_id}, [])
+      Process.put({:inline_buffer, streaming_request_id}, [chunk | buffer])
+      :ok
+    else
+      if state.headers_sent do
+        # STREAMING MODE: Write directly to client socket (BLOCKING = backpressure!)
+        case send_chunked_data_inline(socket, socket_type, chunk) do
+          :ok ->
+            # Update collector for recording
+            {updated_collector, _stopped} = update_inline_collector(state.collector, chunk)
+
+            Process.put({:inline_state, streaming_request_id}, %{
+              state
+              | bytes_written: state.bytes_written + byte_size(chunk),
+                collector: updated_collector
+            })
+
+            :ok
+
+          {:error, reason} ->
+            Logger.error("[HTTP/1.1 Inline] Write failed: #{inspect(reason)}")
+            {:error, reason}
+        end
+      else
+        # BUFFER MODE: Accumulate chunks until response complete
+        buffer = Map.get(state, :buffer, [])
+
+        # Update collector for recording
+        {updated_collector, _stopped} = update_inline_collector(state.collector, chunk)
+
+        Process.put({:inline_state, streaming_request_id}, %{
+          state
+          | buffer: [chunk | buffer],
+            collector: updated_collector
+        })
+
+        :ok
+      end
+    end
+  end
+
+  # Update collector in inline mode, handling stop conditions
+  defp update_inline_collector(collector, chunk) do
+    case ReactiveProxy.StreamingBodyCollector.add_chunk(collector, chunk) do
+      {:ok, updated} ->
+        {updated, false}
+
+      {:stop_collecting, _reason, partial} ->
+        {partial, true}
+
+      {:error, _reason} ->
+        {collector, false}
+    end
+  end
+
+  # Send chunked data directly (for inline mode)
+  defp send_chunked_data_inline(socket, socket_type, data) do
+    chunk_size = byte_size(data)
+    # Format: <size in hex>\r\n<data>\r\n
+    chunk = [Integer.to_string(chunk_size, 16), "\r\n", data, "\r\n"]
+
+    case socket_type do
+      :ssl -> :ssl.send(socket, chunk)
+      :gen_tcp -> :gen_tcp.send(socket, chunk)
+    end
+  end
+
   defp execute_upstream_request(method, url, headers, body, opts, streaming_state) do
     method_atom = MintPoolHttpClient.method_to_atom(method)
 
+    # Try async HTTP/2 path first for true streaming (better TTFB)
+    case streaming_state do
+      nil ->
+        # No streaming state, use sync path
+        execute_upstream_request_sync(method_atom, url, headers, body, opts, streaming_state)
+
+      %{socket: socket} when socket != nil ->
+        # Has streaming state with socket - try async first
+        case HttpClientAdapter.request_async(method_atom, url, headers, body, opts) do
+          {:ok, caller_ref, :http2} ->
+            # Async HTTP/2 - use real-time streaming loop
+            Logger.debug("[Async Streaming] Using real-time streaming for #{url}")
+            execute_realtime_streaming_loop(streaming_state, caller_ref, opts)
+
+          {:fallback_to_sync, reason} ->
+            # Fall back to sync path (HTTP/1.1 or HTTP/2 issues)
+            Logger.debug("[Async Streaming] Fallback to sync: #{inspect(reason)}")
+            execute_upstream_request_sync(method_atom, url, headers, body, opts, streaming_state)
+        end
+
+      _ ->
+        # Other streaming state without socket
+        execute_upstream_request_sync(method_atom, url, headers, body, opts, streaming_state)
+    end
+  end
+
+  # Sync request path - blocks until response is complete, then drains messages
+  defp execute_upstream_request_sync(method_atom, url, headers, body, opts, streaming_state) do
     case HttpClientAdapter.request(method_atom, url, headers, body, opts) do
       {:ok, %Req.Response{} = response} ->
         final_response = finalize_streaming_response(response, streaming_state)
         retry_count = get_in(final_response.private, [:retry_count]) || 0
         {:ok, {final_response, retry_count}}
 
+      # HTTP/2 to HTTP/1.1 fallback - unwrap the response
+      {:http1_fallback_final, {:ok, %Req.Response{} = response}} ->
+        final_response = finalize_streaming_response(response, streaming_state)
+        retry_count = get_in(final_response.private, [:retry_count]) || 0
+        {:ok, {final_response, retry_count}}
+
+      {:http1_fallback_final, {:error, reason}} ->
+        if streaming_state, do: cleanup_inline_state(streaming_state.streaming_request_id)
+        {:error, reason}
+
       {:error, reason} ->
+        if streaming_state, do: cleanup_inline_state(streaming_state.streaming_request_id)
         {:error, reason}
     end
+  end
+
+  # Real-time streaming loop for async HTTP/2 requests
+  # Processes messages as they arrive instead of buffering them
+  defp execute_realtime_streaming_loop(streaming_state, caller_ref, opts) do
+    tenant_id = Keyword.get(opts, :tenant_id, "default")
+    timeout = ReactiveProxy.Settings.get_pool_config(tenant_id).read_timeout_ms
+
+    # Initialize loop state
+    loop_state = %{
+      streaming_state: streaming_state,
+      status: nil,
+      response_headers: [],
+      chunks_count: 0,
+      error: nil,
+      # Track when collector stops to skip add_chunk overhead for large files
+      collector_stopped: false
+    }
+
+    do_realtime_streaming_loop(loop_state, caller_ref, timeout)
+  end
+
+  # Main real-time streaming receive loop
+  defp do_realtime_streaming_loop(loop_state, caller_ref, timeout) do
+    %{streaming_state: state} = loop_state
+    current_request_id = state.streaming_request_id
+
+    receive do
+      {:streaming_response, ^current_request_id, {:status, status}} ->
+        # Store status for later use in headers
+        new_loop_state = %{loop_state | status: status}
+        do_realtime_streaming_loop(new_loop_state, caller_ref, timeout)
+
+      {:streaming_response, ^current_request_id, {:headers, headers}} ->
+        # Process headers and decide whether to stream
+        new_loop_state = handle_realtime_headers(loop_state, headers)
+        do_realtime_streaming_loop(new_loop_state, caller_ref, timeout)
+
+      {:streaming_response, ^current_request_id, {:data, chunk}} ->
+        # Process data chunk in real-time (buffering mode - streaming not enabled yet)
+        case handle_realtime_chunk(loop_state, chunk) do
+          {:ok, new_loop_state} ->
+            do_realtime_streaming_loop(new_loop_state, caller_ref, timeout)
+
+          {:error, :client_disconnected} ->
+            cleanup_realtime_streaming(loop_state)
+            {:error, :client_disconnected}
+        end
+
+      {:streaming_chunk, ^current_request_id, chunk} ->
+        # Recording-only message from direct write path
+        # The chunk was already sent to client by the callback, just record it
+        new_loop_state = handle_streaming_chunk_for_recording(loop_state, chunk)
+        do_realtime_streaming_loop(new_loop_state, caller_ref, timeout)
+
+      {:streaming_response, _stale_request_id, _message} ->
+        # Discard messages from stale retry/fallback attempts
+        do_realtime_streaming_loop(loop_state, caller_ref, timeout)
+
+      {:http2_completion, ^caller_ref, {:ok, response}} ->
+        # Request complete - finalize and return
+        finalize_realtime_streaming(loop_state, response)
+
+      {:http2_completion, ^caller_ref, {:error, reason}} ->
+        # Request failed - cleanup and return error
+        Logger.error("[Async Streaming] HTTP/2 request failed: #{inspect(reason)}")
+        cleanup_realtime_streaming(loop_state)
+        {:error, reason}
+
+      {:http2_activity, ^caller_ref} ->
+        # Activity notification - reset timeout and continue
+        do_realtime_streaming_loop(loop_state, caller_ref, timeout)
+    after
+      timeout ->
+        Logger.error("[Async Streaming] Timeout waiting for response (#{timeout}ms)")
+        cleanup_realtime_streaming(loop_state)
+        {:error, :timeout}
+    end
+  end
+
+  # Handle headers in real-time streaming mode
+  defp handle_realtime_headers(loop_state, headers) do
+    %{streaming_state: state, status: status} = loop_state
+
+    Logger.debug("[Async Streaming] Received headers")
+
+    # Extract content info for collector
+    content_type = get_content_type(headers)
+    content_length = get_content_length(headers)
+    content_encoding = get_content_encoding(headers)
+
+    # Update collector with content info
+    updated_collector =
+      state.collector
+      |> Map.put(:content_type, content_type)
+      |> Map.put(:expected_size, content_length)
+      |> ReactiveProxy.StreamingBodyCollector.set_content_encoding(content_encoding)
+
+    # Use actual status if available, default to 200
+    response_status = status || 200
+
+    # Decide whether to stream to client immediately
+    new_state =
+      if should_stream_response?(headers) do
+        Logger.info(
+          "[Async Streaming] Streaming response (chunked or large), spawning writer task"
+        )
+
+        # Send headers to client NOW - this is the key for low TTFB
+        send_streaming_response_headers(state.socket, response_status, headers)
+
+        # Start a per-stream writer task for async socket writes
+        # This prevents blocking the MintHttp2Pool when ssl.send blocks
+        alias ReactiveProxy.Proxy.StreamWriter
+
+        {:ok, _writer_pid} =
+          StreamWriter.start_writer(
+            state.streaming_request_id,
+            state.socket,
+            state.socket_type
+          )
+
+        # Enable async writes by setting atomics flag
+        # This tells the callback to send chunks to the writer task instead of blocking
+        :atomics.put(state.streaming_atomics, 1, 1)
+
+        %{
+          state
+          | headers_sent: true,
+            response_headers: headers,
+            collector: updated_collector
+        }
+      else
+        %{state | response_headers: headers, collector: updated_collector}
+      end
+
+    %{loop_state | streaming_state: new_state, response_headers: headers}
+  end
+
+  # Handle recording-only chunk from direct write path
+  # The callback has already sent the chunk to the client, this is just for recording
+  defp handle_streaming_chunk_for_recording(loop_state, chunk) do
+    %{
+      streaming_state: state,
+      chunks_count: chunks_count,
+      collector_stopped: collector_stopped
+    } = loop_state
+
+    chunk_size = byte_size(chunk)
+
+    # Only add chunk to collector if it hasn't stopped yet
+    {updated_collector, now_stopped} =
+      if collector_stopped do
+        # Already stopped - skip collector entirely
+        {state.collector, true}
+      else
+        case ReactiveProxy.StreamingBodyCollector.add_chunk(state.collector, chunk) do
+          {:ok, collector} ->
+            {collector, false}
+
+          {:stop_collecting, _reason, partial_collector} ->
+            # Collector has stopped - mark it so we skip future chunks
+            {partial_collector, true}
+
+          {:error, _reason} ->
+            {state.collector, false}
+        end
+      end
+
+    # Update state - no client send needed, that was done by the callback
+    new_state = %{
+      state
+      | bytes_received: state.bytes_received + chunk_size,
+        collector: updated_collector
+    }
+
+    %{
+      loop_state
+      | streaming_state: new_state,
+        chunks_count: chunks_count + 1,
+        collector_stopped: now_stopped
+    }
+  end
+
+  # Handle data chunk in real-time streaming mode
+  defp handle_realtime_chunk(loop_state, chunk) do
+    %{
+      streaming_state: state,
+      chunks_count: chunks_count,
+      collector_stopped: collector_stopped
+    } = loop_state
+
+    chunk_size = byte_size(chunk)
+
+    # Only add chunk to collector if it hasn't stopped yet
+    # This saves significant overhead for large files (6400+ chunks for 100MB)
+    {updated_collector, now_stopped} =
+      if collector_stopped do
+        # Already stopped - skip collector entirely
+        {state.collector, true}
+      else
+        case ReactiveProxy.StreamingBodyCollector.add_chunk(state.collector, chunk) do
+          {:ok, collector} ->
+            {collector, false}
+
+          {:stop_collecting, _reason, partial_collector} ->
+            # Collector has stopped - mark it so we skip future chunks
+            {partial_collector, true}
+
+          {:error, _reason} ->
+            {state.collector, false}
+        end
+      end
+
+    # Send chunk to client immediately if headers were sent
+    if state.headers_sent do
+      case send_chunked_data_safe(state.socket, chunk) do
+        :ok ->
+          new_state = %{
+            state
+            | bytes_received: state.bytes_received + chunk_size,
+              collector: updated_collector
+          }
+
+          {:ok,
+           %{
+             loop_state
+             | streaming_state: new_state,
+               chunks_count: chunks_count + 1,
+               collector_stopped: now_stopped
+           }}
+
+        {:error, _reason} ->
+          {:error, :client_disconnected}
+      end
+    else
+      # Buffering mode - chunks will be in response.body
+      new_state = %{
+        state
+        | bytes_received: state.bytes_received + chunk_size,
+          collector: updated_collector
+      }
+
+      {:ok,
+       %{
+         loop_state
+         | streaming_state: new_state,
+           chunks_count: chunks_count + 1,
+           collector_stopped: now_stopped
+       }}
+    end
+  end
+
+  # Send chunked data with error handling for client disconnect
+  defp send_chunked_data_safe(socket, data) do
+    send_chunked_data(socket, data)
+    :ok
+  catch
+    :error, _ -> {:error, :socket_error}
+    :exit, _ -> {:error, :socket_error}
+  end
+
+  # Finalize real-time streaming and return response
+  defp finalize_realtime_streaming(loop_state, response) do
+    %{streaming_state: state, chunks_count: chunks_count} = loop_state
+    alias ReactiveProxy.Proxy.StreamWriter
+
+    Logger.debug(
+      "[Async Streaming] Complete: #{state.bytes_received} bytes in #{chunks_count} chunks"
+    )
+
+    # Tell writer to write terminator and stop
+    # The writer will process any remaining chunks first (FIFO ordering)
+    if state.headers_sent do
+      case StreamWriter.write_final_and_stop(state.streaming_request_id) do
+        :ok ->
+          # Wait briefly for writer to finish (with timeout)
+          receive do
+            {:stream_writer_done, _, _bytes_written} -> :ok
+          after
+            1000 -> Logger.warning("[Async Streaming] Writer did not confirm completion")
+          end
+
+        {:error, :no_writer} ->
+          # Writer already stopped or never started, send terminator directly
+          send_chunked_terminator(state.socket)
+      end
+    end
+
+    # Update collector's expected_size with total bytes received
+    updated_collector = %{state.collector | expected_size: state.bytes_received}
+
+    # Finalize collector and store result
+    finalize_and_store_response_body(updated_collector, state.result_pid)
+
+    # Build final response
+    final_response =
+      response
+      |> Map.put(:streamed_bytes, state.bytes_received)
+      |> Map.put(:body_capture_result_pid, state.result_pid)
+      |> Map.put(:headers_sent, state.headers_sent)
+
+    retry_count = get_in(final_response.private, [:retry_count]) || 0
+    {:ok, {final_response, retry_count}}
+  end
+
+  # Cleanup after streaming error
+  defp cleanup_realtime_streaming(loop_state) do
+    %{streaming_state: state} = loop_state
+    alias ReactiveProxy.Proxy.StreamWriter
+
+    # Stop the writer task if it exists
+    if state.headers_sent do
+      case StreamWriter.write_final_and_stop(state.streaming_request_id) do
+        :ok ->
+          # Wait briefly for writer to finish
+          receive do
+            {:stream_writer_done, _, _} -> :ok
+            {:stream_writer_error, _, _} -> :ok
+            {:stream_writer_stopped, _, _} -> :ok
+          after
+            500 -> :ok
+          end
+
+        {:error, :no_writer} ->
+          # Writer already stopped, try to send terminator directly
+          try do
+            send_chunked_terminator(state.socket)
+          rescue
+            _ -> :ok
+          catch
+            _, _ -> :ok
+          end
+      end
+    end
+
+    # Finalize collector to clean up resources
+    case ReactiveProxy.StreamingBodyCollector.finalize(state.collector) do
+      {:ok, _storage_result} -> :ok
+      {:error, _reason} -> :ok
+    end
+
+    # Store nil in result agent to indicate error
+    Agent.update(state.result_pid, fn _ -> nil end)
   end
 
   defp finalize_streaming_response(response, nil), do: response
 
   defp finalize_streaming_response(response, streaming_state) do
-    {final_state, chunks_count} = process_streaming_messages(streaming_state, response)
+    # Check if HTTP/1.1 inline mode was used
+    inline_state = Process.get({:inline_state, streaming_state.streaming_request_id})
+
+    if inline_state != nil do
+      # HTTP/1.1 INLINE MODE - data was written directly to socket
+      finalize_inline_streaming(response, streaming_state, inline_state)
+    else
+      # HTTP/2 or buffered mode - process messages from mailbox
+      {final_state, chunks_count} = process_streaming_messages(streaming_state, response)
+
+      Logger.debug(
+        "Response streaming complete: #{final_state.bytes_received} bytes in #{chunks_count} chunks"
+      )
+
+      response_with_body = reconstruct_response_body(response, final_state)
+
+      response_with_body
+      |> Map.put(:streamed_bytes, final_state.bytes_received)
+      |> Map.put(:body_capture_result_pid, final_state.result_pid)
+      |> Map.put(:headers_sent, final_state.headers_sent)
+    end
+  end
+
+  # Finalize HTTP/1.1 inline streaming
+  defp finalize_inline_streaming(response, streaming_state, inline_state) do
+    # Send chunked terminator if headers were sent (streaming mode)
+    if inline_state.headers_sent do
+      send_chunked_terminator(inline_state.socket)
+    end
+
+    # Calculate total bytes
+    total_bytes =
+      if inline_state.headers_sent do
+        inline_state.bytes_written
+      else
+        # Buffer mode - sum up buffered chunks
+        buffer = Map.get(inline_state, :buffer, [])
+        Enum.reduce(buffer, 0, fn chunk, acc -> acc + byte_size(chunk) end)
+      end
 
     Logger.debug(
-      "Response streaming complete: #{final_state.bytes_received} bytes in #{chunks_count} chunks"
+      "[HTTP/1.1 Inline] Streaming complete: #{total_bytes} bytes, headers_sent=#{inline_state.headers_sent}"
     )
 
-    response_with_body = reconstruct_response_body(response, final_state)
+    # Update collector with total size and finalize
+    updated_collector = %{inline_state.collector | expected_size: total_bytes}
+    finalize_and_store_response_body(updated_collector, streaming_state.result_pid)
 
-    response_with_body
-    |> Map.put(:streamed_bytes, final_state.bytes_received)
-    |> Map.put(:body_capture_result_pid, final_state.result_pid)
-    |> Map.put(:headers_sent, final_state.headers_sent)
+    # Cleanup process dictionary
+    cleanup_inline_state(streaming_state.streaming_request_id)
+
+    # Build final response
+    response
+    |> Map.put(:streamed_bytes, total_bytes)
+    |> Map.put(:body_capture_result_pid, streaming_state.result_pid)
+    |> Map.put(:headers_sent, inline_state.headers_sent)
+  end
+
+  # Cleanup inline state from process dictionary
+  defp cleanup_inline_state(streaming_request_id) do
+    Process.delete({:inline_state, streaming_request_id})
+    Process.delete({:inline_status, streaming_request_id})
+    Process.delete({:inline_collector, streaming_request_id})
+    Process.delete({:inline_buffer, streaming_request_id})
   end
 
   defp reconstruct_response_body(response, %{headers_sent: true}), do: response

@@ -53,6 +53,10 @@ defmodule ReactiveProxy.Application do
     # Initialize HTTP/2 direct writer ETS table for bypassing GenServer mailbox
     H2DirectWriter.init()
 
+    # Initialize per-stream writer ETS table for async socket writes
+    alias ReactiveProxy.Proxy.StreamWriter
+    StreamWriter.init()
+
     # Initialize HPAX writer registry for per-connection HPACK encoding agents
     HPAXWriterAgent.start_registry()
 
