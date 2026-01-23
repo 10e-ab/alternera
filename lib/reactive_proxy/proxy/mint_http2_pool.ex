@@ -87,7 +87,7 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
   - `:caller_ref` - Optional reference for correlation (defaults to make_ref())
   """
   # Call timeout for request acceptance - short since we pre-check capacity
-  @call_timeout 2000
+  @call_timeout 5000
 
   def request(pool, scheme, host, port, path, method, headers, body, opts) do
     caller_ref = Keyword.get(opts, :caller_ref, make_ref())
@@ -1647,11 +1647,22 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
               byte_size(data)
             )
 
-            %{
-              request_state
-              | responses: request_state.responses ++ [{:data, data}],
-                bytes_received: request_state.bytes_received + byte_size(data)
-            }
+            # Only accumulate data in responses if there's no callback
+            # When callback is present, build_streaming_response_summary is used
+            # which only needs bytes_received, not the actual data
+            # This avoids O(n²) memory growth and list append for large responses
+            if request_state.callback do
+              %{
+                request_state
+                | bytes_received: request_state.bytes_received + byte_size(data)
+              }
+            else
+              %{
+                request_state
+                | responses: request_state.responses ++ [{:data, data}],
+                  bytes_received: request_state.bytes_received + byte_size(data)
+              }
+            end
           end)
 
         {:done, ref} ->

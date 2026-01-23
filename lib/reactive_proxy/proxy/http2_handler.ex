@@ -13,6 +13,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.Proxy.ConnectionTracker
   alias ReactiveProxy.Proxy.H2DirectWriter
+  alias ReactiveProxy.Proxy.H2StreamWriter
   alias ReactiveProxy.Proxy.HPAXWriterAgent
   alias ReactiveProxy.Proxy.HttpClientAdapter
   alias ReactiveProxy.Proxy.HttpExchangeRecorder
@@ -567,6 +568,63 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
       handle_stream_complete_direct(state, stream_id, result, task_metadata)
 
     {:noreply, updated_state}
+  end
+
+  # Handler for H2StreamWriter completion (new ETS-free path)
+  # Result format matches :stream_complete_direct for compatibility
+  @impl GenServer
+  def handle_info(
+        {:stream_writer_complete, stream_id, result, task_complete_time, writer_result},
+        state
+      ) do
+    # Calculate message queue delay
+    handler_receive_time = System.monotonic_time(:microsecond)
+    queue_delay = handler_receive_time - task_complete_time
+
+    :telemetry.execute(
+      [:reactive_proxy, :hot_path, :h2_message_queue_delay],
+      %{delay: queue_delay},
+      %{stream_id: stream_id, message_type: :stream_writer_complete, protocol: :http2}
+    )
+
+    Logger.debug(
+      "[HTTP/2] Stream #{stream_id} complete (stream writer): #{inspect(elem(result, 0))}, " <>
+        "bytes_sent: #{writer_result.bytes_sent}"
+    )
+
+    # Reuse the same completion handler - result format is compatible
+    updated_state =
+      handle_stream_complete_direct(state, stream_id, result, writer_result)
+
+    {:noreply, updated_state}
+  end
+
+  # H2DirectWriter async writer messages
+  @impl GenServer
+  def handle_info({:h2_writer_done, connection_id, stream_id, bytes_written}, state) do
+    Logger.debug(
+      "[HTTP/2] Async writer done for stream #{connection_id}:#{stream_id}, bytes: #{bytes_written}"
+    )
+
+    {:noreply, state}
+  end
+
+  @impl GenServer
+  def handle_info({:h2_writer_error, connection_id, stream_id, reason}, state) do
+    Logger.error(
+      "[HTTP/2] Async writer error for stream #{connection_id}:#{stream_id}: #{inspect(reason)}"
+    )
+
+    {:noreply, state}
+  end
+
+  @impl GenServer
+  def handle_info({:h2_writer_stopped, connection_id, stream_id, bytes_written}, state) do
+    Logger.debug(
+      "[HTTP/2] Async writer stopped for stream #{connection_id}:#{stream_id}, bytes: #{bytes_written}"
+    )
+
+    {:noreply, state}
   end
 
   @impl GenServer
@@ -1481,6 +1539,8 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
           Logger.warning(
             "[HTTP/2] Stream #{stream_id} failed after headers sent: #{status_code} - #{message}"
           )
+
+          state_with_deleted_stream
         else
           # Headers not sent - can still send error response via GenServer
           handle_failed_stream_complete(
@@ -1804,10 +1864,9 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   # Spawn an async task to process the HTTP/2 request
   # This allows multiple streams to be processed concurrently
   #
-  # OPTIMIZATION: Per-stream direct writes
-  # Instead of sending 5+ messages through GenServer mailbox (causing 12-131ms queue delay),
-  # the task now writes HEADERS, DATA, and END_STREAM directly to the socket.
-  # Only a single :stream_complete_direct message goes to GenServer for cleanup/recording.
+  # Uses H2StreamWriter for direct socket writes - no ETS, simple message passing.
+  # The writer handles the complete response lifecycle: HEADERS, DATA frames, END_STREAM.
+  # Only a single :stream_writer_complete message goes to GenServer for cleanup/recording.
   defp process_http2_request_async(state, stream) do
     parent_pid = self()
     client_ip = state.client_ip
@@ -1816,25 +1875,113 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     socket_type = state.socket_type
     user_id = state.user_id
     auth_info = state.auth_info
-    use_direct_headers = HPAXWriterAgent.exists?(connection_id)
+    use_stream_writer = HPAXWriterAgent.exists?(connection_id)
     tenant_id = Map.get(auth_info, :tenant_id)
 
+    if use_stream_writer do
+      process_http2_request_with_writer(
+        parent_pid,
+        client_ip,
+        connection_id,
+        socket,
+        socket_type,
+        user_id,
+        auth_info,
+        tenant_id,
+        stream
+      )
+    else
+      # Fallback to GenServer path (when HPAXWriterAgent not available)
+      process_http2_request_with_genserver(
+        parent_pid,
+        client_ip,
+        connection_id,
+        socket,
+        socket_type,
+        user_id,
+        auth_info,
+        stream
+      )
+    end
+
+    state
+  end
+
+  # Writer handles all socket writes; Task just forwards messages
+  defp process_http2_request_with_writer(
+         parent_pid,
+         client_ip,
+         connection_id,
+         socket,
+         socket_type,
+         user_id,
+         auth_info,
+         tenant_id,
+         stream
+       ) do
+    # Get tenant's decompression setting
+    decompression_enabled =
+      ReactiveProxy.Settings.get_enable_response_decompression(tenant_id)
+
+    Task.start(fn ->
+      Logger.debug(
+        "[HTTP/2 Task] Started task for stream #{stream.id} to #{stream.authority} (stream writer)"
+      )
+
+      # Start writer BEFORE making upstream request
+      {:ok, writer_pid} =
+        H2StreamWriter.start_link(
+          parent_pid: parent_pid,
+          connection_id: connection_id,
+          stream_id: stream.id,
+          socket: socket,
+          socket_type: socket_type,
+          tenant_id: tenant_id,
+          decompression_enabled: decompression_enabled,
+          process_start_time: stream.process_start_time
+        )
+
+      # Simple callback - just forward to writer
+      stream_callback = H2StreamWriter.build_callback(writer_pid)
+
+      # Make upstream request - callback handles all writes for HTTP/2 streaming
+      result = process_http2_request_sync(client_ip, stream, stream_callback, user_id, auth_info)
+
+      Logger.debug(
+        "[HTTP/2 Task] Completed task for stream #{stream.id}, result: #{elem(result, 0)}"
+      )
+
+      # Signal writer to finish - writer handles both streaming (callback sent data)
+      # and non-streaming (HTTP/1.1 fallback where response is in result) cases
+      send(writer_pid, {:upstream, {:done, result}})
+    end)
+  end
+
+  # Fallback GenServer path (when HPAXWriterAgent not available)
+  # This path is rarely used - mainly for edge cases during connection init
+  defp process_http2_request_with_genserver(
+         parent_pid,
+         client_ip,
+         connection_id,
+         _socket,
+         _socket_type,
+         user_id,
+         auth_info,
+         stream
+       ) do
     callback_ctx = %{
       parent_pid: parent_pid,
       connection_id: connection_id,
       stream_id: stream.id,
-      socket: socket,
-      socket_type: socket_type,
       process_start_time: stream.process_start_time
     }
 
     Task.start(fn ->
-      Logger.debug("[HTTP/2 Task] Started task for stream #{stream.id} to #{stream.authority}")
-      task_state = build_initial_task_state(tenant_id)
+      Logger.debug(
+        "[HTTP/2 Task] Started task for stream #{stream.id} to #{stream.authority} (genserver)"
+      )
 
-      {stream_callback, task_state_ref} =
-        build_stream_callback(use_direct_headers, callback_ctx, task_state)
-
+      stream_callback = build_genserver_callback(callback_ctx)
       result = process_http2_request_sync(client_ip, stream, stream_callback, user_id, auth_info)
       task_complete_time = System.monotonic_time(:microsecond)
 
@@ -1842,199 +1989,11 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
         "[HTTP/2 Task] Completed task for stream #{stream.id}, result: #{elem(result, 0)}"
       )
 
-      handle_task_completion(task_state_ref, callback_ctx, result, task_complete_time, stream)
-    end)
-
-    state
-  end
-
-  defp build_initial_task_state(tenant_id) do
-    %{
-      status: nil,
-      headers_written: false,
-      prepared_request: nil,
-      request_start_time: nil,
-      response_collector: nil,
-      bytes_sent: 0,
-      direct_write_error: nil,
-      tenant_id: tenant_id
-    }
-  end
-
-  defp build_stream_callback(true, ctx, task_state) do
-    H2DirectWriter.init_task_state(ctx.connection_id, ctx.stream_id, task_state)
-    callback = build_direct_write_callback(ctx)
-    {callback, :ets}
-  end
-
-  defp build_stream_callback(false, ctx, _task_state) do
-    callback = build_genserver_callback(ctx)
-    {callback, :genserver}
-  end
-
-  defp build_direct_write_callback(ctx) do
-    fn
-      {:status, status} ->
-        H2DirectWriter.update_task_state(ctx.connection_id, ctx.stream_id, %{status: status})
-
-      {:headers, headers} ->
-        handle_direct_headers_write(ctx, headers)
-
-      {:data, chunk} ->
-        handle_direct_data_write(ctx, chunk)
-
-      {:recording_info, prepared_request, request_start_time} ->
-        H2DirectWriter.update_task_state(ctx.connection_id, ctx.stream_id, %{
-          prepared_request: prepared_request,
-          request_start_time: request_start_time
-        })
-    end
-  end
-
-  defp handle_direct_headers_write(ctx, headers) do
-    current = H2DirectWriter.get_task_state(ctx.connection_id, ctx.stream_id) || %{status: 200}
-    status = current.status || 200
-    tenant_id = current[:tenant_id] || "unknown"
-
-    case H2DirectWriter.write_headers_direct(
-           ctx.connection_id,
-           ctx.stream_id,
-           status,
-           headers,
-           ctx.socket,
-           ctx.socket_type
-         ) do
-      {:ok, :written} ->
-        # Initialize response body collector for capture
-        record_id = Ecto.UUID.generate()
-        content_type = extract_header_value(headers, "content-type")
-        content_encoding = extract_header_value(headers, "content-encoding")
-
-        # Get tenant's decompression setting
-        decompression_enabled =
-          ReactiveProxy.Settings.get_enable_response_decompression(tenant_id)
-
-        collector =
-          ReactiveProxy.StreamingBodyCollector.start_collection(record_id,
-            content_type: content_type,
-            content_encoding: content_encoding,
-            tenant_id: tenant_id,
-            decompression_enabled: decompression_enabled
-          )
-
-        H2DirectWriter.update_task_state(ctx.connection_id, ctx.stream_id, %{
-          headers_written: true,
-          response_collector: collector,
-          response_headers: headers
-        })
-
-      {:error, :agent_not_found} ->
-        # Client connection was closed - this is expected when clients disconnect
-        Logger.debug(
-          "[HTTP/2] Direct headers write skipped for stream #{ctx.stream_id}: client disconnected"
-        )
-
-        H2DirectWriter.update_task_state(ctx.connection_id, ctx.stream_id, %{
-          direct_write_error: :client_disconnected
-        })
-
-      {:error, reason} ->
-        Logger.error(
-          "[HTTP/2] Direct headers write failed for stream #{ctx.stream_id}: #{inspect(reason)}"
-        )
-
-        H2DirectWriter.update_task_state(ctx.connection_id, ctx.stream_id, %{
-          direct_write_error: reason
-        })
-    end
-  end
-
-  # Helper to extract header value from response headers list
-  defp extract_header_value(headers, key) do
-    lower_key = String.downcase(key)
-
-    Enum.find_value(headers, fn
-      {k, v} when is_binary(k) and is_binary(v) ->
-        if String.downcase(k) == lower_key, do: v
-
-      {k, [v | _]} when is_binary(k) and is_binary(v) ->
-        if String.downcase(k) == lower_key, do: v
-
-      _ ->
-        nil
+      handle_task_completion(:genserver, callback_ctx, result, task_complete_time, stream)
     end)
   end
 
-  defp handle_direct_data_write(ctx, chunk) do
-    current = H2DirectWriter.get_task_state(ctx.connection_id, ctx.stream_id) || %{}
-
-    # Skip writing if we already know the connection is closed/errored
-    # This prevents log spam from repeated write attempts to a closed connection
-    if current[:direct_write_error] do
-      # Still update the collector to track body size even if we can't write
-      updated_collector = update_response_collector(current[:response_collector], chunk)
-      maybe_update_collector(ctx, updated_collector)
-    else
-      updated_collector = update_response_collector(current[:response_collector], chunk)
-
-      if current[:headers_written] do
-        handle_headers_written_data(ctx, chunk, current, updated_collector)
-      else
-        send_queued_data(ctx, chunk)
-        maybe_update_collector(ctx, updated_collector)
-      end
-    end
-  end
-
-  defp update_response_collector(nil, _chunk), do: nil
-
-  defp update_response_collector(collector, chunk) do
-    case ReactiveProxy.StreamingBodyCollector.add_chunk(collector, chunk) do
-      {:ok, updated} -> updated
-      {:stop_collecting, _reason, partial} -> partial
-      {:error, _reason} -> collector
-    end
-  end
-
-  defp handle_headers_written_data(ctx, chunk, current, updated_collector) do
-    case H2DirectWriter.try_direct_write(ctx.connection_id, ctx.stream_id, chunk) do
-      {:ok, :direct} ->
-        bytes_sent = (current[:bytes_sent] || 0) + byte_size(chunk)
-
-        H2DirectWriter.update_task_state(ctx.connection_id, ctx.stream_id, %{
-          bytes_sent: bytes_sent,
-          response_collector: updated_collector
-        })
-
-      {:ok, :queued} ->
-        send_queued_data(ctx, chunk)
-        maybe_update_collector(ctx, updated_collector)
-
-      {:error, reason} ->
-        Logger.error(
-          "[HTTP/2] Direct data write failed for stream #{ctx.stream_id}: #{inspect(reason)}"
-        )
-
-        H2DirectWriter.update_task_state(ctx.connection_id, ctx.stream_id, %{
-          direct_write_error: reason,
-          response_collector: updated_collector
-        })
-    end
-  end
-
-  defp send_queued_data(ctx, chunk) do
-    send_time = System.monotonic_time(:microsecond)
-    send(ctx.parent_pid, {:stream_data, ctx.stream_id, chunk, send_time})
-  end
-
-  defp maybe_update_collector(_ctx, nil), do: :ok
-
-  defp maybe_update_collector(ctx, collector) do
-    H2DirectWriter.update_task_state(ctx.connection_id, ctx.stream_id, %{
-      response_collector: collector
-    })
-  end
-
+  # Fallback callback for GenServer path - sends messages through GenServer mailbox
   defp build_genserver_callback(ctx) do
     fn
       {:status, status} ->
@@ -2064,11 +2023,14 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     if current[:direct_write_error] do
       :ok
     else
-      case H2DirectWriter.try_direct_write(ctx.connection_id, ctx.stream_id, chunk) do
+      # Try direct write to socket
+      case H2DirectWriter.try_async_write(ctx.connection_id, ctx.stream_id, chunk) do
         {:ok, :direct} ->
+          # Written directly to socket
           send(ctx.parent_pid, {:stream_body_chunk, ctx.stream_id, chunk})
 
         {:ok, :queued} ->
+          # Direct streaming not enabled, send through GenServer
           send_time = System.monotonic_time(:microsecond)
           send(ctx.parent_pid, {:stream_data, ctx.stream_id, chunk, send_time})
 
@@ -2085,40 +2047,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     end
   end
 
-  defp handle_task_completion(:ets, ctx, result, task_complete_time, stream) do
-    final_state = H2DirectWriter.get_task_state(ctx.connection_id, ctx.stream_id) || %{}
-
-    if final_state[:headers_written] and is_nil(final_state[:direct_write_error]) do
-      case H2DirectWriter.write_end_stream(ctx.connection_id, ctx.stream_id) do
-        :ok ->
-          :ok
-
-        {:error, reason} ->
-          Logger.error(
-            "[HTTP/2] Direct END_STREAM write failed for stream #{ctx.stream_id}: #{inspect(reason)}"
-          )
-      end
-    end
-
-    H2DirectWriter.delete_task_state(ctx.connection_id, ctx.stream_id)
-
-    send(
-      ctx.parent_pid,
-      {:stream_complete_direct, ctx.stream_id, result, task_complete_time,
-       %{
-         prepared_request: final_state[:prepared_request],
-         request_start_time: final_state[:request_start_time],
-         process_start_time: stream.process_start_time,
-         bytes_sent: final_state[:bytes_sent] || 0,
-         headers_written: final_state[:headers_written] || false,
-         direct_write_error: final_state[:direct_write_error],
-         tenant_id: final_state[:tenant_id],
-         response_collector: final_state[:response_collector],
-         response_headers: final_state[:response_headers]
-       }}
-    )
-  end
-
+  # Only GenServer path remains - H2StreamWriter handles the direct write path
   defp handle_task_completion(:genserver, ctx, result, task_complete_time, _stream) do
     send(ctx.parent_pid, {:stream_complete, ctx.stream_id, result, task_complete_time})
   end
@@ -2581,6 +2510,13 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
          ) do
       {:ok, %Req.Response{} = response} ->
         {:ok, response}
+
+      # HTTP/2 to HTTP/1.1 fallback - unwrap the response
+      {:http1_fallback_final, {:ok, %Req.Response{} = response}} ->
+        {:ok, response}
+
+      {:http1_fallback_final, {:error, reason}} ->
+        {:error, reason}
 
       {:error, reason} ->
         {:error, reason}
