@@ -72,7 +72,7 @@ defmodule ReactiveProxy.Testing.LoadTestSetup do
           "Configuring Load Test tenant for #{protocol}: outbound=#{outbound}, inbound=#{inbound}, websocket=#{websocket_enabled}"
         )
 
-        # For HTTP/2 load testing, increase max_concurrent_streams
+        # For HTTP/2 load testing, increase inbound max_concurrent_streams
         if protocol == :http2 do
           configure_http2_max_streams(500)
         end

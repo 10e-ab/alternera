@@ -263,16 +263,11 @@ defmodule LoadTest.Scenarios do
     # NOTE: Max 500 concurrent streams per connection, so concurrency should scale
     # with request count to avoid too_many_concurrent_requests errors
     [
-      # 10 workers, 10 ports = 1 conn/port, 100 requests = 10 req/conn
       {"Light load", 10, 100, 10},
-      # 20 workers, 10 ports = 2 conn/port, 500 requests = 25 req/conn
       {"Medium load", 20, 500, 10},
-      # 20 workers, 10 ports = 2 conn/port, 5000 requests = 250 req/conn
-      {"Heavy load", 100, 5000, 100},
-      # 40 workers, 10 ports = 4 conn/port, 10000 requests = 250 req/conn
-      {"Peak load", 500, 10000, 100},
-      # 200 workers, 20 ports = 10 conn/port, 20000 requests = 100 req/conn
-      {"Overload", 200, 20000, 20}
+      {"Heavy load", 30, 5000, 15},
+      {"Peak load", 100, 10000, 50},
+      {"Overload", 1000, 20000, 100}
     ]
   end
 
