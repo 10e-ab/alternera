@@ -930,6 +930,585 @@ defmodule ReactiveProxy.SystemTest.LargePayloadTest do
       end
     end
   end
+
+  # =============================================================================
+  # Large Payload Data Integrity Tests (Hash Verification)
+  # =============================================================================
+
+  describe "Large payload data integrity (hash verification)" do
+    @describetag :data_integrity
+
+    setup do
+      {:ok, _pid} = TestServer.start()
+      :ok
+    end
+
+    @tag timeout: 120_000
+    test "stored file SHA256 matches original for large request body", %{tenant: tenant} do
+      {:ok, _} = SystemTestHelper.update_tenant_file_storage_domains(tenant, ["localhost"])
+      Process.sleep(200)
+
+      # Generate 100KB of random binary data (well over 64KB threshold)
+      large_binary = :crypto.strong_rand_bytes(70 * 1024)
+      original_sha256 = :crypto.hash(:sha256, large_binary) |> Base.encode16(case: :lower)
+
+      TestServer.add("/integrity-request",
+        via: :post,
+        to: fn conn ->
+          {:ok, _body, conn} = Plug.Conn.read_body(conn, read_timeout: 60_000)
+          Plug.Conn.send_resp(conn, 200, "OK")
+        end
+      )
+
+      {response, test_id} =
+        SystemTestHelper.make_proxy_request(
+          method: :post,
+          to: TestServer.url("/integrity-request"),
+          body: large_binary,
+          headers: [{"content-type", "application/octet-stream"}]
+        )
+
+      assert response.status == 200
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+
+      # Verify file storage
+      assert exchange.request_storage_type == :file,
+             "Expected :file storage, got #{inspect(exchange.request_storage_type)}"
+
+      assert exchange.request_body_file_path != nil
+      assert File.exists?(exchange.request_body_file_path)
+
+      # Read stored file and verify SHA256 hash matches
+      {:ok, stored_content} = File.read(exchange.request_body_file_path)
+      stored_sha256 = :crypto.hash(:sha256, stored_content) |> Base.encode16(case: :lower)
+
+      assert stored_sha256 == original_sha256,
+             "SHA256 mismatch!\nOriginal: #{original_sha256}\nStored:   #{stored_sha256}"
+
+      # Also verify exact byte match
+      assert stored_content == large_binary, "Stored content does not match original bytes"
+
+      # Verify recorded size is correct
+      assert exchange.request_body_size == byte_size(large_binary)
+    end
+
+    @tag timeout: 120_000
+    test "stored file SHA256 matches original for large response body", %{tenant: tenant} do
+      {:ok, _} = SystemTestHelper.update_tenant_file_storage_domains(tenant, ["localhost"])
+      Process.sleep(200)
+
+      # Generate 100KB of random binary data
+      large_binary = :crypto.strong_rand_bytes(70 * 1024)
+      original_sha256 = :crypto.hash(:sha256, large_binary) |> Base.encode16(case: :lower)
+
+      TestServer.add("/integrity-response",
+        via: :get,
+        to: fn conn ->
+          conn
+          |> Plug.Conn.put_resp_content_type("application/octet-stream")
+          |> Plug.Conn.send_resp(200, large_binary)
+        end
+      )
+
+      {response, test_id} =
+        SystemTestHelper.make_proxy_request(to: TestServer.url("/integrity-response"))
+
+      assert response.status == 200
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+
+      # Verify file storage
+      assert exchange.response_storage_type == :file
+      assert exchange.response_body_file_path != nil
+      assert File.exists?(exchange.response_body_file_path)
+
+      # Read stored file and verify SHA256 hash matches
+      {:ok, stored_content} = File.read(exchange.response_body_file_path)
+      stored_sha256 = :crypto.hash(:sha256, stored_content) |> Base.encode16(case: :lower)
+
+      assert stored_sha256 == original_sha256,
+             "SHA256 mismatch!\nOriginal: #{original_sha256}\nStored:   #{stored_sha256}"
+
+      # Verify exact byte match
+      assert stored_content == large_binary
+      assert exchange.response_body_size == byte_size(large_binary)
+    end
+
+    @tag timeout: 120_000
+    test "stored file MD5 matches original for large JSON payload", %{tenant: tenant} do
+      {:ok, _} = SystemTestHelper.update_tenant_file_storage_domains(tenant, ["localhost"])
+      Process.sleep(200)
+
+      # Generate large JSON (100KB+)
+      large_json = generate_large_json(70 * 1024)
+      original_md5 = :crypto.hash(:md5, large_json) |> Base.encode16(case: :lower)
+
+      TestServer.add("/integrity-json",
+        via: :get,
+        to: fn conn ->
+          conn
+          |> Plug.Conn.put_resp_content_type("application/json")
+          |> Plug.Conn.send_resp(200, large_json)
+        end
+      )
+
+      {response, test_id} =
+        SystemTestHelper.make_proxy_request(to: TestServer.url("/integrity-json"))
+
+      assert response.status == 200
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+
+      assert exchange.response_storage_type == :file
+      {:ok, stored_content} = File.read(exchange.response_body_file_path)
+      stored_md5 = :crypto.hash(:md5, stored_content) |> Base.encode16(case: :lower)
+
+      assert stored_md5 == original_md5,
+             "MD5 mismatch!\nOriginal: #{original_md5}\nStored:   #{stored_md5}"
+    end
+  end
+
+  # =============================================================================
+  # Compressed Large Payload Integrity Tests
+  # =============================================================================
+
+  describe "Compressed large payload integrity" do
+    @describetag :compression_integrity
+
+    setup do
+      {:ok, _pid} = TestServer.start()
+      :ok
+    end
+
+    @tag timeout: 120_000
+    test "gzip compressed large response is correctly decompressed for storage", %{tenant: tenant} do
+      {:ok, _} = SystemTestHelper.update_tenant_file_storage_domains(tenant, ["localhost"])
+      Process.sleep(200)
+
+      # Generate large JSON payload (100KB uncompressed)
+      original_json = generate_large_json(70 * 1024)
+      original_sha256 = :crypto.hash(:sha256, original_json) |> Base.encode16(case: :lower)
+
+      # Compress the payload
+      compressed_body = :zlib.gzip(original_json)
+
+      Logger.info(
+        "Original size: #{byte_size(original_json)}, Compressed size: #{byte_size(compressed_body)}"
+      )
+
+      TestServer.add("/compressed-gzip",
+        via: :get,
+        to: fn conn ->
+          conn
+          |> Plug.Conn.put_resp_content_type("application/json")
+          |> Plug.Conn.put_resp_header("content-encoding", "gzip")
+          |> Plug.Conn.send_resp(200, compressed_body)
+        end
+      )
+
+      {response, test_id} =
+        SystemTestHelper.make_proxy_request(to: TestServer.url("/compressed-gzip"))
+
+      assert response.status == 200
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+
+      # Verify storage
+      assert exchange.response_storage_type == :file
+      assert exchange.response_body_file_path != nil
+
+      # Read stored file - should be DECOMPRESSED
+      {:ok, stored_content} = File.read(exchange.response_body_file_path)
+
+      # Verify the stored content matches the ORIGINAL (decompressed) content
+      stored_sha256 = :crypto.hash(:sha256, stored_content) |> Base.encode16(case: :lower)
+
+      assert stored_sha256 == original_sha256,
+             """
+             SHA256 mismatch after gzip decompression!
+             Original (uncompressed): #{original_sha256}
+             Stored:                  #{stored_sha256}
+             Original size: #{byte_size(original_json)}
+             Stored size: #{byte_size(stored_content)}
+             """
+
+      # Verify exact content match
+      assert stored_content == original_json,
+             "Decompressed content does not match original"
+
+      # Verify response_body_decompressed flag is set
+      assert exchange.response_body_decompressed == true,
+             "Expected response_body_decompressed to be true"
+
+      # Log content-encoding from headers
+      Logger.info(
+        "Content-Encoding in headers: #{inspect(exchange.response_headers["content-encoding"])}"
+      )
+    end
+
+    @tag timeout: 120_000
+    test "deflate compressed large response is correctly decompressed for storage", %{
+      tenant: tenant
+    } do
+      {:ok, _} = SystemTestHelper.update_tenant_file_storage_domains(tenant, ["localhost"])
+      Process.sleep(200)
+
+      # Generate large payload
+      original_data = String.duplicate("deflate test pattern ", 5000)
+      original_sha256 = :crypto.hash(:sha256, original_data) |> Base.encode16(case: :lower)
+
+      # Compress with deflate
+      z = :zlib.open()
+      :zlib.deflateInit(z)
+      compressed_body = :zlib.deflate(z, original_data, :finish) |> IO.iodata_to_binary()
+      :zlib.deflateEnd(z)
+      :zlib.close(z)
+
+      Logger.info(
+        "Original size: #{byte_size(original_data)}, Deflate size: #{byte_size(compressed_body)}"
+      )
+
+      TestServer.add("/compressed-deflate",
+        via: :get,
+        to: fn conn ->
+          conn
+          |> Plug.Conn.put_resp_content_type("text/plain")
+          |> Plug.Conn.put_resp_header("content-encoding", "deflate")
+          |> Plug.Conn.send_resp(200, compressed_body)
+        end
+      )
+
+      {response, test_id} =
+        SystemTestHelper.make_proxy_request(to: TestServer.url("/compressed-deflate"))
+
+      assert response.status == 200
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+
+      assert exchange.response_storage_type == :file
+      {:ok, stored_content} = File.read(exchange.response_body_file_path)
+
+      stored_sha256 = :crypto.hash(:sha256, stored_content) |> Base.encode16(case: :lower)
+
+      assert stored_sha256 == original_sha256,
+             "SHA256 mismatch after deflate decompression!"
+
+      assert stored_content == original_data
+    end
+
+    @tag timeout: 120_000
+    test "brotli compressed large response is correctly decompressed for storage", %{
+      tenant: tenant
+    } do
+      # Brotli streaming decompression is now supported via brotli_decoder NIF
+      {:ok, _} = SystemTestHelper.update_tenant_file_storage_domains(tenant, ["localhost"])
+      Process.sleep(200)
+
+      # Use random binary data which doesn't compress well
+      original_binary = :crypto.strong_rand_bytes(70 * 1024)
+      original_sha256 = :crypto.hash(:sha256, original_binary) |> Base.encode16(case: :lower)
+
+      # Compress with brotli - random data won't compress much
+      {:ok, compressed_body} = :brotli.encode(original_binary)
+      compressed_body = IO.iodata_to_binary(compressed_body)
+
+      Logger.info(
+        "Original size: #{byte_size(original_binary)}, Brotli size: #{byte_size(compressed_body)}"
+      )
+
+      # Verify compressed size is still over 64KB (random data shouldn't compress much)
+      assert byte_size(compressed_body) > 64 * 1024,
+             "Compressed size should exceed 64KB for file storage test. Got: #{byte_size(compressed_body)}"
+
+      TestServer.add("/compressed-brotli",
+        via: :get,
+        to: fn conn ->
+          conn
+          |> Plug.Conn.put_resp_content_type("application/octet-stream")
+          |> Plug.Conn.put_resp_header("content-encoding", "br")
+          |> Plug.Conn.send_resp(200, compressed_body)
+        end
+      )
+
+      {response, test_id} =
+        SystemTestHelper.make_proxy_request(to: TestServer.url("/compressed-brotli"))
+
+      assert response.status == 200
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+
+      # Brotli should now be decompressed via streaming
+      assert exchange.response_body_decompressed == true,
+             "Brotli should be decompressed (streaming now supported)"
+
+      assert exchange.response_storage_type == :file,
+             "Expected file storage for large brotli payload, got: #{inspect(exchange.response_storage_type)}"
+
+      {:ok, stored_content} = File.read(exchange.response_body_file_path)
+      stored_sha256 = :crypto.hash(:sha256, stored_content) |> Base.encode16(case: :lower)
+
+      # Stored content should match the ORIGINAL (decompressed) content
+      assert stored_sha256 == original_sha256,
+             """
+             SHA256 mismatch after brotli decompression!
+             Original SHA256: #{original_sha256}
+             Stored SHA256:   #{stored_sha256}
+             Original size: #{byte_size(original_binary)}
+             Stored size: #{byte_size(stored_content)}
+             """
+
+      assert stored_content == original_binary, "Stored content should match original"
+    end
+
+    @tag timeout: 120_000
+    test "gzip compressed large request body is stored correctly", %{tenant: tenant} do
+      {:ok, _} = SystemTestHelper.update_tenant_file_storage_domains(tenant, ["localhost"])
+      Process.sleep(200)
+
+      # Generate large payload
+      original_body = generate_large_json(70 * 1024)
+      original_sha256 = :crypto.hash(:sha256, original_body) |> Base.encode16(case: :lower)
+
+      # Compress the request body
+      compressed_body = :zlib.gzip(original_body)
+
+      TestServer.add("/compressed-request",
+        via: :post,
+        to: fn conn ->
+          {:ok, body, conn} = Plug.Conn.read_body(conn, read_timeout: 60_000)
+
+          # The proxy should forward the compressed body as-is to upstream
+          # Decompress to verify (try gunzip, if it fails, body is already decompressed)
+          decompressed =
+            try do
+              :zlib.gunzip(body)
+            rescue
+              # If already decompressed by the proxy, use as-is
+              _ -> body
+            end
+
+          Plug.Conn.send_resp(conn, 200, ~s({"received_size": #{byte_size(decompressed)}}))
+        end
+      )
+
+      {response, test_id} =
+        SystemTestHelper.make_proxy_request(
+          method: :post,
+          to: TestServer.url("/compressed-request"),
+          body: compressed_body,
+          headers: [
+            {"content-type", "application/json"},
+            {"content-encoding", "gzip"}
+          ]
+        )
+
+      assert response.status == 200
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+
+      # Request body storage should be file-based for large payloads
+      assert exchange.request_storage_type == :file
+      {:ok, stored_content} = File.read(exchange.request_body_file_path)
+
+      # The stored content should be decompressed
+      stored_sha256 = :crypto.hash(:sha256, stored_content) |> Base.encode16(case: :lower)
+
+      assert stored_sha256 == original_sha256,
+             """
+             SHA256 mismatch for compressed request body!
+             Original (uncompressed): #{original_sha256}
+             Stored:                  #{stored_sha256}
+             """
+    end
+
+    @tag timeout: 120_000
+    test "deflate compressed large request body is stored correctly", %{tenant: tenant} do
+      {:ok, _} = SystemTestHelper.update_tenant_file_storage_domains(tenant, ["localhost"])
+      Process.sleep(200)
+
+      # Generate large payload
+      original_body = generate_large_json(70 * 1024)
+      original_sha256 = :crypto.hash(:sha256, original_body) |> Base.encode16(case: :lower)
+
+      # Compress with deflate
+      z = :zlib.open()
+      :zlib.deflateInit(z)
+      compressed_body = :zlib.deflate(z, original_body, :finish) |> IO.iodata_to_binary()
+      :zlib.deflateEnd(z)
+      :zlib.close(z)
+
+      TestServer.add("/compressed-request-deflate",
+        via: :post,
+        to: fn conn ->
+          {:ok, body, conn} = Plug.Conn.read_body(conn, read_timeout: 60_000)
+
+          # Try to decompress - if it fails, body is already decompressed
+          decompressed =
+            try do
+              z = :zlib.open()
+              :zlib.inflateInit(z)
+              result = :zlib.inflate(z, body) |> IO.iodata_to_binary()
+              :zlib.inflateEnd(z)
+              :zlib.close(z)
+              result
+            rescue
+              _ -> body
+            end
+
+          Plug.Conn.send_resp(conn, 200, ~s({"received_size": #{byte_size(decompressed)}}))
+        end
+      )
+
+      {response, test_id} =
+        SystemTestHelper.make_proxy_request(
+          method: :post,
+          to: TestServer.url("/compressed-request-deflate"),
+          body: compressed_body,
+          headers: [
+            {"content-type", "application/json"},
+            {"content-encoding", "deflate"}
+          ]
+        )
+
+      assert response.status == 200
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+
+      assert exchange.request_storage_type == :file
+      {:ok, stored_content} = File.read(exchange.request_body_file_path)
+
+      stored_sha256 = :crypto.hash(:sha256, stored_content) |> Base.encode16(case: :lower)
+
+      assert stored_sha256 == original_sha256,
+             """
+             SHA256 mismatch for deflate compressed request body!
+             Original (uncompressed): #{original_sha256}
+             Stored:                  #{stored_sha256}
+             """
+    end
+
+    @tag timeout: 120_000
+    test "brotli compressed large request body is stored correctly", %{tenant: tenant} do
+      {:ok, _} = SystemTestHelper.update_tenant_file_storage_domains(tenant, ["localhost"])
+      Process.sleep(200)
+
+      # Generate large payload
+      original_body = generate_large_json(70 * 1024)
+      original_sha256 = :crypto.hash(:sha256, original_body) |> Base.encode16(case: :lower)
+
+      # Compress with brotli
+      {:ok, compressed_body} = :brotli.encode(original_body)
+      compressed_body = IO.iodata_to_binary(compressed_body)
+
+      TestServer.add("/compressed-request-brotli",
+        via: :post,
+        to: fn conn ->
+          {:ok, body, conn} = Plug.Conn.read_body(conn, read_timeout: 60_000)
+
+          # Try to decompress - if it fails, body is already decompressed
+          decompressed =
+            case :brotli.decode(body) do
+              {:ok, data} -> data
+              _ -> body
+            end
+
+          Plug.Conn.send_resp(conn, 200, ~s({"received_size": #{byte_size(decompressed)}}))
+        end
+      )
+
+      {response, test_id} =
+        SystemTestHelper.make_proxy_request(
+          method: :post,
+          to: TestServer.url("/compressed-request-brotli"),
+          body: compressed_body,
+          headers: [
+            {"content-type", "application/json"},
+            {"content-encoding", "br"}
+          ]
+        )
+
+      assert response.status == 200
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+
+      assert exchange.request_storage_type == :file,
+             "Expected file storage for large brotli request, got: #{inspect(exchange.request_storage_type)}"
+
+      {:ok, stored_content} = File.read(exchange.request_body_file_path)
+
+      stored_sha256 = :crypto.hash(:sha256, stored_content) |> Base.encode16(case: :lower)
+
+      assert stored_sha256 == original_sha256,
+             """
+             SHA256 mismatch for brotli compressed request body!
+             Original (uncompressed): #{original_sha256}
+             Stored:                  #{stored_sha256}
+             """
+
+      assert exchange.request_body_decompressed == true,
+             "Expected request_body_decompressed to be true for brotli"
+    end
+
+    @tag timeout: 120_000
+    test "random binary data survives compression/decompression roundtrip", %{tenant: tenant} do
+      {:ok, _} = SystemTestHelper.update_tenant_file_storage_domains(tenant, ["localhost"])
+      Process.sleep(200)
+
+      # Generate truly random binary data (includes null bytes, non-UTF8 sequences, etc.)
+      original_binary = :crypto.strong_rand_bytes(70 * 1024)
+      original_sha256 = :crypto.hash(:sha256, original_binary) |> Base.encode16(case: :lower)
+
+      # Compress with gzip
+      compressed_body = :zlib.gzip(original_binary)
+
+      TestServer.add("/binary-compressed",
+        via: :get,
+        to: fn conn ->
+          conn
+          |> Plug.Conn.put_resp_content_type("application/octet-stream")
+          |> Plug.Conn.put_resp_header("content-encoding", "gzip")
+          |> Plug.Conn.send_resp(200, compressed_body)
+        end
+      )
+
+      {response, test_id} =
+        SystemTestHelper.make_proxy_request(to: TestServer.url("/binary-compressed"))
+
+      assert response.status == 200
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+
+      assert exchange.response_storage_type == :file
+      {:ok, stored_content} = File.read(exchange.response_body_file_path)
+
+      # Verify no data corruption
+      stored_sha256 = :crypto.hash(:sha256, stored_content) |> Base.encode16(case: :lower)
+
+      assert stored_sha256 == original_sha256,
+             """
+             Binary data corruption detected after gzip roundtrip!
+             Original SHA256: #{original_sha256}
+             Stored SHA256:   #{stored_sha256}
+             Original size: #{byte_size(original_binary)}
+             Stored size:   #{byte_size(stored_content)}
+             """
+
+      # Verify exact byte-for-byte match
+      assert stored_content == original_binary,
+             "Stored binary content does not match original (byte mismatch)"
+    end
+  end
 end
 
 # Run the tests and exit with proper code

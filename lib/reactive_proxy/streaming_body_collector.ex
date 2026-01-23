@@ -149,10 +149,9 @@ defmodule ReactiveProxy.StreamingBodyCollector do
   end
 
   defp init_decompression_stream("br") do
-    # Brotli streaming decompression is not easily supported
-    # Store as-is for brotli-compressed streaming responses
-    Logger.debug("[COLLECTOR] Brotli streaming decompression not supported, storing compressed")
-    {nil, false}
+    # Brotli streaming decompression using brotli_decoder NIF
+    decoder = :brotli_decoder.new()
+    {{:brotli, decoder}, true}
   end
 
   defp init_decompression_stream(encoding) do
@@ -201,6 +200,19 @@ defmodule ReactiveProxy.StreamingBodyCollector do
   @spec add_chunk(t(), binary()) ::
           {:ok, t()} | {:error, term()} | {:stop_collecting, term(), t()}
   def add_chunk(%__MODULE__{} = collector, chunk) when is_binary(chunk) do
+    # EARLY EXIT: If already truncated at inline threshold, skip all processing
+    # This avoids O(n) overhead for large files where collection stopped early
+    # For a 100MB file with 16KB chunks, this saves ~6300 unnecessary calls
+    if collector.truncated_at_inline_threshold do
+      # Still track original wire size for metrics
+      new_original_size = collector.original_size + byte_size(chunk)
+      {:ok, %{collector | original_size: new_original_size}}
+    else
+      add_chunk_internal(collector, chunk)
+    end
+  end
+
+  defp add_chunk_internal(collector, chunk) do
     # Track original (wire) size BEFORE decompression
     original_chunk_size = byte_size(chunk)
     new_original_size = collector.original_size + original_chunk_size
@@ -236,11 +248,38 @@ defmodule ReactiveProxy.StreamingBodyCollector do
     end
   end
 
-  # Decompress chunk using zlib stream if available
+  # Decompress chunk using zlib or brotli stream if available
   defp maybe_decompress_chunk(%{z_stream: nil} = collector, chunk) do
     {chunk, collector}
   end
 
+  # Brotli decompression
+  defp maybe_decompress_chunk(%{z_stream: {:brotli, decoder}} = collector, chunk) do
+    case :brotli_decoder.stream(decoder, chunk) do
+      {:ok, decompressed} ->
+        {IO.iodata_to_binary(decompressed), collector}
+
+      {:more, decompressed} ->
+        # More data needed, but we have partial output
+        {IO.iodata_to_binary(decompressed), collector}
+
+      {:error, reason} ->
+        Logger.warning(
+          "[COLLECTOR] Brotli decompression failed: #{inspect(reason)}, storing raw data"
+        )
+
+        {chunk, %{collector | z_stream: nil, was_decompressed: false}}
+    end
+  rescue
+    error ->
+      Logger.warning(
+        "[COLLECTOR] Brotli decompression error: #{inspect(error)}, storing raw data"
+      )
+
+      {chunk, %{collector | z_stream: nil, was_decompressed: false}}
+  end
+
+  # zlib (gzip/deflate) decompression
   defp maybe_decompress_chunk(%{z_stream: z} = collector, chunk) do
     decompressed = :zlib.inflate(z, chunk)
     {IO.iodata_to_binary(decompressed), collector}
@@ -395,9 +434,13 @@ defmodule ReactiveProxy.StreamingBodyCollector do
     :ok
   end
 
-  # Clean up zlib stream resources
+  # Clean up decompression stream resources
   defp cleanup_zlib_stream(nil), do: :ok
 
+  # Brotli decoder - no explicit cleanup needed (NIF handles it)
+  defp cleanup_zlib_stream({:brotli, _decoder}), do: :ok
+
+  # zlib stream
   defp cleanup_zlib_stream(z) do
     :zlib.inflateEnd(z)
     :zlib.close(z)
