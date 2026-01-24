@@ -210,6 +210,7 @@ defmodule LoadTest.Common do
         :http -> "HTTP PERFORMANCE COMPARISON RESULTS"
         :https -> "HTTPS PERFORMANCE COMPARISON RESULTS"
         :http2 -> "HTTP/2 INBOUND PERFORMANCE COMPARISON RESULTS"
+        :https1_https2 -> "HTTPS/1 → HTTP/2 OUTBOUND PERFORMANCE COMPARISON RESULTS"
         :websocket -> "WEBSOCKET PERFORMANCE COMPARISON RESULTS"
       end
 
@@ -230,6 +231,7 @@ defmodule LoadTest.Common do
         :http -> "Direct HTTP"
         :https -> "Direct HTTPS"
         :http2 -> "Direct HTTP/2"
+        :https1_https2 -> "Direct HTTPS/1→H2"
         :websocket -> "Direct WS"
       end
 

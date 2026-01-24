@@ -469,9 +469,9 @@ defmodule LoadTest.LargeFileClient do
   # =============================================================================
 
   def display_throughput_metrics(direct, proxy) do
-    # Format MB/s values
-    direct_mbps = "#{direct.mb_per_sec} MB/s"
-    proxy_mbps = "#{proxy.mb_per_sec} MB/s"
+    # Format MB/s values (use :erlang.float_to_binary to avoid scientific notation)
+    direct_mbps = "#{:erlang.float_to_binary(direct.mb_per_sec / 1, [decimals: 2])} MB/s"
+    proxy_mbps = "#{:erlang.float_to_binary(proxy.mb_per_sec / 1, [decimals: 2])} MB/s"
 
     # Calculate overhead percentage
     overhead =
@@ -590,7 +590,8 @@ defmodule LoadTest.LargeFileClient do
   end
 
   def display_no_proxy_throughput_metrics(direct) do
-    IO.puts(Common.format_row(["Throughput", "#{direct.mb_per_sec} MB/s", "N/A", "N/A"]))
+    formatted_mbps = :erlang.float_to_binary(direct.mb_per_sec / 1, decimals: 2)
+    IO.puts(Common.format_row(["Throughput", "#{formatted_mbps} MB/s", "N/A", "N/A"]))
 
     IO.puts(
       Common.format_row([

@@ -166,6 +166,21 @@ Mix.install([
   {:websock_adapter, "~> 0.5"}
 ])
 
+# Suppress Bandit transport errors during load testing
+# These are expected when connections close under high load
+:logger.add_primary_filter(:bandit_transport_errors, {fn
+  %{msg: msg}, _opts ->
+    msg_str = inspect(msg)
+    if String.contains?(msg_str, "Bandit.TransportError") do
+      :stop
+    else
+      :ignore
+    end
+
+  _log_event, _opts ->
+    :ignore
+end, []})
+
 # Load shared modules
 script_dir = Path.dirname(__ENV__.file)
 Code.require_file("support/setup.exs", script_dir)
