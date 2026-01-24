@@ -26,6 +26,7 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
       |> assign(:form_data, %{})
       |> assign(:error, nil)
       |> assign(:data_stats, nil)
+      |> assign(:data_stats_loading, true)
       |> assign(:storage_stats, %{})
       |> assign(:show_cleanup_confirmation, false)
       |> assign(:show_delete_exchanges_modal, false)
@@ -38,20 +39,34 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
 
   @impl true
   def update(%{tenant: tenant, current_user: current_user} = assigns, socket) do
+    # Check if we need to trigger async data loading
+    needs_data_load =
+      socket.assigns[:data_stats] == nil and
+        assigns[:data_stats] == nil and
+        Map.get(socket.assigns, :tenant_id) != tenant.id
+
+    # Trigger async load if needed (parent will handle this)
+    if needs_data_load do
+      send(self(), {:load_storage_tab_data, tenant.id})
+    end
+
+    # Use data_stats from parent if provided
+    data_stats = assigns[:data_stats] || socket.assigns[:data_stats]
+    data_stats_loading = is_nil(data_stats)
+
     socket =
       socket
       |> assign(:tenant, tenant)
+      |> assign(:tenant_id, tenant.id)
       |> assign(:current_user, current_user)
       |> assign(:is_super_admin, assigns[:is_super_admin] || false)
+      |> assign(:data_stats, data_stats)
+      |> assign(:data_stats_loading, data_stats_loading)
 
-    # Load data stats if not already loaded or if tenant changed
+    # Load storage stats (file stats - this is fast)
     socket =
-      if socket.assigns[:data_stats] == nil ||
-           Map.get(socket.assigns, :tenant_id) != tenant.id do
-        socket
-        |> assign(:tenant_id, tenant.id)
-        |> load_data_stats()
-        |> load_storage_stats()
+      if Map.get(socket.assigns, :storage_stats) == %{} do
+        load_storage_stats(socket)
       else
         socket
       end
@@ -148,8 +163,15 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
   end
 
   def handle_event("refresh_data_stats", _params, socket) do
-    socket = load_data_stats(socket)
-    notify_parent({:success, "Data statistics refreshed"})
+    # Trigger async reload from parent
+    send(self(), {:load_storage_tab_data, socket.assigns.tenant.id})
+
+    socket =
+      socket
+      |> assign(:data_stats, nil)
+      |> assign(:data_stats_loading, true)
+
+    notify_parent({:success, "Refreshing data statistics..."})
     {:noreply, socket}
   end
 
@@ -238,11 +260,15 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
         %Ash.BulkResult{status: :success} ->
           Logger.info("Successfully deleted exchanges for tenant #{tenant.id}")
 
+          # Trigger async stats refresh
+          send(self(), {:load_storage_tab_data, tenant.id})
+
           socket =
             socket
             |> assign(:show_delete_exchanges_modal, false)
             |> assign(:exchanges_count, 0)
-            |> load_data_stats()
+            |> assign(:data_stats, nil)
+            |> assign(:data_stats_loading, true)
 
           notify_parent({:success, "All HTTP exchanges have been deleted successfully"})
           {:noreply, socket}
@@ -275,7 +301,9 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
            ) do
         %Ash.BulkResult{status: :success} ->
           Logger.info("Successfully deleted WebSocket sessions for tenant #{tenant.id}")
-          socket = load_data_stats(socket)
+          # Trigger async stats refresh
+          send(self(), {:load_storage_tab_data, tenant.id})
+          socket = socket |> assign(:data_stats, nil) |> assign(:data_stats_loading, true)
           notify_parent({:success, "All WebSocket sessions have been deleted successfully"})
           {:noreply, socket}
 
@@ -307,7 +335,8 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
            ) do
         %Ash.BulkResult{status: :success} ->
           Logger.info("Successfully deleted WebSocket messages for tenant #{tenant.id}")
-          socket = load_data_stats(socket)
+          send(self(), {:load_storage_tab_data, tenant.id})
+          socket = socket |> assign(:data_stats, nil) |> assign(:data_stats_loading, true)
           notify_parent({:success, "All WebSocket messages have been deleted successfully"})
           {:noreply, socket}
 
@@ -337,7 +366,8 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
            ) do
         %Ash.BulkResult{status: :success} ->
           Logger.info("Successfully deleted rule executions for tenant #{tenant.id}")
-          socket = load_data_stats(socket)
+          send(self(), {:load_storage_tab_data, tenant.id})
+          socket = socket |> assign(:data_stats, nil) |> assign(:data_stats_loading, true)
           notify_parent({:success, "All rule executions have been deleted successfully"})
           {:noreply, socket}
 
@@ -367,7 +397,8 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
            ) do
         %Ash.BulkResult{status: :success} ->
           Logger.info("Successfully deleted passthrough stats for tenant #{tenant.id}")
-          socket = load_data_stats(socket)
+          send(self(), {:load_storage_tab_data, tenant.id})
+          socket = socket |> assign(:data_stats, nil) |> assign(:data_stats_loading, true)
           notify_parent({:success, "All passthrough statistics have been deleted successfully"})
           {:noreply, socket}
 
@@ -397,7 +428,8 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
            ) do
         %Ash.BulkResult{status: :success} ->
           Logger.info("Successfully deleted certificate errors for tenant #{tenant.id}")
-          socket = load_data_stats(socket)
+          send(self(), {:load_storage_tab_data, tenant.id})
+          socket = socket |> assign(:data_stats, nil) |> assign(:data_stats_loading, true)
           notify_parent({:success, "All certificate errors have been deleted successfully"})
           {:noreply, socket}
 
@@ -427,7 +459,8 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
            ) do
         %Ash.BulkResult{status: :success} ->
           Logger.info("Successfully deleted test executions for tenant #{tenant.id}")
-          socket = load_data_stats(socket)
+          send(self(), {:load_storage_tab_data, tenant.id})
+          socket = socket |> assign(:data_stats, nil) |> assign(:data_stats_loading, true)
           notify_parent({:success, "All test executions have been deleted successfully"})
           {:noreply, socket}
 
@@ -469,170 +502,10 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
 
   defp build_section_form_data(_section, _tenant), do: %{}
 
-  defp load_data_stats(socket) do
-    tenant = socket.assigns.tenant
-    current_user = socket.assigns.current_user
-
-    case count_data_stats(tenant, current_user) do
-      {:ok, stats} ->
-        assign(socket, :data_stats, stats)
-
-      {:error, error} ->
-        Logger.error("Failed to load data stats: #{inspect(error)}")
-        assign(socket, :data_stats, nil)
-    end
-  end
-
   defp load_storage_stats(socket) do
     tenant = socket.assigns.tenant
     {:ok, stats} = ReactiveProxy.BodyStorage.get_tenant_storage_stats(tenant.id)
     assign(socket, :storage_stats, stats)
-  end
-
-  defp count_data_stats(tenant, current_user) do
-    # Define all resources to count with their configurations
-    # HTTP exchanges, websocket sessions/messages use weeks (partition-based)
-    # Others use days (row-based cleanup)
-    http_exchanges_retention_days =
-      if tenant.http_exchanges_retention_weeks,
-        do: tenant.http_exchanges_retention_weeks * 7,
-        else: nil
-
-    websocket_retention_days =
-      if tenant.websocket_sessions_retention_weeks,
-        do: tenant.websocket_sessions_retention_weeks * 7,
-        else: nil
-
-    rule_executions_retention_days =
-      if tenant.rule_executions_retention_weeks,
-        do: tenant.rule_executions_retention_weeks * 7,
-        else: nil
-
-    passthrough_stats_retention_days =
-      if tenant.passthrough_stats_retention_weeks,
-        do: tenant.passthrough_stats_retention_weeks * 7,
-        else: nil
-
-    certificate_errors_retention_days =
-      if tenant.certificate_errors_retention_weeks,
-        do: tenant.certificate_errors_retention_weeks * 7,
-        else: nil
-
-    resources = [
-      {:http_exchanges, HttpExchange, http_exchanges_retention_days, :requested_at,
-       tenant.http_exchanges_retention_weeks},
-      {:websocket_sessions, WebSocketSession, websocket_retention_days, :connected_at,
-       tenant.websocket_sessions_retention_weeks},
-      {:websocket_messages, WebSocketMessage, websocket_retention_days, :timestamp,
-       tenant.websocket_sessions_retention_weeks},
-      {:rule_executions, RuleExecution, rule_executions_retention_days, :inserted_at,
-       tenant.rule_executions_retention_weeks},
-      {:passthrough_stats, PassthroughStats, passthrough_stats_retention_days, :period_start,
-       tenant.passthrough_stats_retention_weeks},
-      {:certificate_errors, CertificateError, certificate_errors_retention_days, :occurred_at,
-       tenant.certificate_errors_retention_weeks},
-      {:test_executions, TestExecution,
-       if(tenant.test_executions_retention_weeks,
-         do: tenant.test_executions_retention_weeks * 7,
-         else: nil
-       ), :inserted_at, tenant.test_executions_retention_weeks}
-    ]
-
-    # Run all count queries in parallel for better performance
-    stats =
-      resources
-      |> Task.async_stream(
-        fn {key, module, retention_days, timestamp_field, retention_weeks} ->
-          result =
-            count_resource_stats(module, tenant, retention_days, timestamp_field, current_user)
-
-          # For http_exchanges, use retention_weeks instead of retention_days in output
-          result =
-            if retention_weeks do
-              Map.put(result, :retention_weeks, retention_weeks)
-            else
-              result
-            end
-
-          {key, result}
-        end,
-        max_concurrency: 7,
-        timeout: 30_000,
-        on_timeout: :kill_task
-      )
-      |> Enum.reduce(%{}, fn
-        {:ok, {key, result}}, acc ->
-          Map.put(acc, key, result)
-
-        {:exit, _reason}, acc ->
-          # Task failed, skip this resource
-          acc
-      end)
-
-    {:ok, stats}
-  rescue
-    error ->
-      Logger.error("Failed to count data stats for tenant #{tenant.id}: #{inspect(error)}")
-      {:error, error}
-  end
-
-  defp count_resource_stats(
-         resource_module,
-         tenant,
-         retention_days,
-         timestamp_field,
-         current_user
-       ) do
-    is_websocket_message = resource_module == WebSocketMessage
-
-    total_query =
-      if is_websocket_message do
-        resource_module
-        |> Ash.Query.filter(expr(session.tenant_id == ^tenant.id))
-      else
-        resource_module |> Ash.Query.new()
-      end
-
-    total_count =
-      if is_websocket_message do
-        Ash.count!(total_query, actor: current_user)
-      else
-        Ash.count!(total_query, actor: current_user, tenant: tenant.id)
-      end
-
-    old_count =
-      if is_nil(retention_days) || retention_days == 0 do
-        0
-      else
-        cutoff_date =
-          Date.utc_today() |> Date.add(-retention_days) |> DateTime.new!(~T[00:00:00])
-
-        old_query =
-          if is_websocket_message do
-            resource_module
-            |> Ash.Query.filter(
-              expr(session.tenant_id == ^tenant.id and ^ref(timestamp_field) < ^cutoff_date)
-            )
-          else
-            resource_module
-            |> Ash.Query.filter(expr(^ref(timestamp_field) < ^cutoff_date))
-          end
-
-        if is_websocket_message do
-          Ash.count!(old_query, actor: current_user)
-        else
-          Ash.count!(old_query, actor: current_user, tenant: tenant.id)
-        end
-      end
-
-    %{total: total_count, old: old_count, retention_days: retention_days}
-  rescue
-    error ->
-      Logger.warning(
-        "Failed to count #{inspect(resource_module)} for tenant #{tenant.id}: #{inspect(error)}"
-      )
-
-      %{total: 0, old: 0, retention_days: retention_days}
   end
 
   defp parse_integer_field(nil), do: nil

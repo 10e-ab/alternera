@@ -93,7 +93,7 @@
       <.reactive_info_card
         icon="hero-shield-check"
         label="Proxy Users"
-        value={to_string(length(@proxy_users))}
+        value={to_string(@stats.proxy_user_count)}
       />
 
       <.reactive_info_card
@@ -186,6 +186,7 @@
           tenant={@tenant}
           current_user={@current_user}
           is_super_admin={@is_super_admin}
+          data_stats={@data_stats}
         />
       <% _ -> %>
         <div class="text-gray-500 dark:text-gray-400 text-center py-8">

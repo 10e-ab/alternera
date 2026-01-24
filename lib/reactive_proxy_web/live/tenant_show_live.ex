@@ -8,17 +8,11 @@ defmodule ReactiveProxyWeb.TenantShowLive do
   require Logger
   alias ReactiveProxy.Accounts.ApiKey
   alias ReactiveProxy.Accounts.{ProxyUser, Tenant, UserTenantMembership}
-  alias ReactiveProxy.Proxy.CertificateError
   alias ReactiveProxy.Proxy.HttpExchange
-  alias ReactiveProxy.Proxy.PassthroughStats
-  alias ReactiveProxy.Proxy.WebSocketMessage
-  alias ReactiveProxy.Proxy.WebSocketSession
-  alias ReactiveProxy.RoutingRules.RuleExecution
   alias ReactiveProxy.Settings.Defaults
   alias ReactiveProxy.SSL.{TenantCertificate, UpstreamCaCertificate}
   alias ReactiveProxy.Testing.Environment
   alias ReactiveProxy.Testing.Test
-  alias ReactiveProxy.Testing.TestExecution
   alias ReactiveProxy.Testing.Variable
 
   # Tab components
@@ -36,7 +30,6 @@ defmodule ReactiveProxyWeb.TenantShowLive do
   alias ReactiveProxyWeb.Live.Hooks.VisibilityHook
   import ReactiveProxyWeb.NotificationHelpers
   require Ash.Query
-  import Ash.Expr
 
   on_mount {ReactiveProxyWeb.LiveUserAuth, :live_user_required}
 
@@ -228,7 +221,6 @@ defmodule ReactiveProxyWeb.TenantShowLive do
   defp assign_initial_data_states(socket) do
     socket
     |> assign(:members, [])
-    |> assign(:proxy_users, [])
     |> assign(:api_keys, [])
     |> assign(:stats, %{member_count: 0, proxy_user_count: 0, exchange_count: 0, mock_count: 0})
     |> assign(:environments, [])
@@ -263,31 +255,6 @@ defmodule ReactiveProxyWeb.TenantShowLive do
 
       {:error, error} ->
         Logger.error("Failed to load tenant users: #{inspect(error)}")
-        []
-    end
-  end
-
-  defp fetch_proxy_users(tenant, current_user) do
-    query =
-      ProxyUser
-      |> Ash.Query.filter(tenant_id == ^tenant.id)
-      |> Ash.Query.select([
-        :id,
-        :tenant_id,
-        :username,
-        :display_name,
-        :active,
-        :auth_mode,
-        :inserted_at
-      ])
-      |> Ash.Query.load([:total_requests, :last_used_at, :ip_addresses])
-
-    case Ash.read(query, actor: current_user, tenant: tenant.id) do
-      {:ok, results} ->
-        results
-
-      {:error, error} ->
-        Logger.error("Failed to load proxy users: #{inspect(error)}")
         []
     end
   end
@@ -359,6 +326,163 @@ defmodule ReactiveProxyWeb.TenantShowLive do
     stats
   end
 
+  # Async data stats loading for storage tab - runs count queries in parallel
+  defp load_data_stats_async(tenant, current_user) do
+    alias ReactiveProxy.Proxy.CertificateError
+    alias ReactiveProxy.Proxy.PassthroughStats
+    alias ReactiveProxy.Proxy.WebSocketMessage
+    alias ReactiveProxy.Proxy.WebSocketSession
+    alias ReactiveProxy.RoutingRules.RuleExecution
+    alias ReactiveProxy.Testing.TestExecution
+    import Ash.Expr
+
+    # Define all resources to count with their configurations
+    http_exchanges_retention_days =
+      if tenant.http_exchanges_retention_weeks,
+        do: tenant.http_exchanges_retention_weeks * 7,
+        else: nil
+
+    websocket_retention_days =
+      if tenant.websocket_sessions_retention_weeks,
+        do: tenant.websocket_sessions_retention_weeks * 7,
+        else: nil
+
+    rule_executions_retention_days =
+      if tenant.rule_executions_retention_weeks,
+        do: tenant.rule_executions_retention_weeks * 7,
+        else: nil
+
+    passthrough_stats_retention_days =
+      if tenant.passthrough_stats_retention_weeks,
+        do: tenant.passthrough_stats_retention_weeks * 7,
+        else: nil
+
+    certificate_errors_retention_days =
+      if tenant.certificate_errors_retention_weeks,
+        do: tenant.certificate_errors_retention_weeks * 7,
+        else: nil
+
+    resources = [
+      {:http_exchanges, HttpExchange, http_exchanges_retention_days, :requested_at,
+       tenant.http_exchanges_retention_weeks},
+      {:websocket_sessions, WebSocketSession, websocket_retention_days, :connected_at,
+       tenant.websocket_sessions_retention_weeks},
+      {:websocket_messages, WebSocketMessage, websocket_retention_days, :timestamp,
+       tenant.websocket_sessions_retention_weeks},
+      {:rule_executions, RuleExecution, rule_executions_retention_days, :inserted_at,
+       tenant.rule_executions_retention_weeks},
+      {:passthrough_stats, PassthroughStats, passthrough_stats_retention_days, :period_start,
+       tenant.passthrough_stats_retention_weeks},
+      {:certificate_errors, CertificateError, certificate_errors_retention_days, :occurred_at,
+       tenant.certificate_errors_retention_weeks},
+      {:test_executions, TestExecution,
+       if(tenant.test_executions_retention_weeks,
+         do: tenant.test_executions_retention_weeks * 7,
+         else: nil
+       ), :inserted_at, tenant.test_executions_retention_weeks}
+    ]
+
+    # Run all count queries in parallel for better performance
+    resources
+    |> Task.async_stream(
+      fn {key, module, retention_days, timestamp_field, retention_weeks} ->
+        result =
+          count_resource_stats_async(
+            module,
+            tenant,
+            retention_days,
+            timestamp_field,
+            current_user
+          )
+
+        result =
+          if retention_weeks do
+            Map.put(result, :retention_weeks, retention_weeks)
+          else
+            result
+          end
+
+        {key, result}
+      end,
+      max_concurrency: 7,
+      timeout: 30_000,
+      on_timeout: :kill_task
+    )
+    |> Enum.reduce(%{}, fn
+      {:ok, {key, result}}, acc ->
+        Map.put(acc, key, result)
+
+      {:exit, _reason}, acc ->
+        acc
+    end)
+  rescue
+    error ->
+      Logger.error("Failed to load data stats async: #{inspect(error)}")
+      %{}
+  end
+
+  defp count_resource_stats_async(
+         resource_module,
+         tenant,
+         retention_days,
+         timestamp_field,
+         current_user
+       ) do
+    alias ReactiveProxy.Proxy.WebSocketMessage
+    import Ash.Expr
+
+    is_websocket_message = resource_module == WebSocketMessage
+
+    total_query =
+      if is_websocket_message do
+        resource_module
+        |> Ash.Query.filter(expr(session.tenant_id == ^tenant.id))
+      else
+        resource_module |> Ash.Query.new()
+      end
+
+    total_count =
+      if is_websocket_message do
+        Ash.count!(total_query, actor: current_user)
+      else
+        Ash.count!(total_query, actor: current_user, tenant: tenant.id)
+      end
+
+    old_count =
+      if is_nil(retention_days) || retention_days == 0 do
+        0
+      else
+        cutoff_date =
+          Date.utc_today() |> Date.add(-retention_days) |> DateTime.new!(~T[00:00:00])
+
+        old_query =
+          if is_websocket_message do
+            resource_module
+            |> Ash.Query.filter(
+              expr(session.tenant_id == ^tenant.id and ^ref(timestamp_field) < ^cutoff_date)
+            )
+          else
+            resource_module
+            |> Ash.Query.filter(expr(^ref(timestamp_field) < ^cutoff_date))
+          end
+
+        if is_websocket_message do
+          Ash.count!(old_query, actor: current_user)
+        else
+          Ash.count!(old_query, actor: current_user, tenant: tenant.id)
+        end
+      end
+
+    %{total: total_count, old: old_count, retention_days: retention_days}
+  rescue
+    error ->
+      Logger.warning(
+        "Failed to count #{inspect(resource_module)} for tenant #{tenant.id}: #{inspect(error)}"
+      )
+
+      %{total: 0, old: 0, retention_days: retention_days}
+  end
+
   defp fetch_environments_and_variables(tenant_id, current_user) do
     environments = load_environments(tenant_id, current_user)
     global_variables = load_global_variables(tenant_id, current_user)
@@ -401,9 +525,18 @@ defmodule ReactiveProxyWeb.TenantShowLive do
         _ -> 0
       end
 
+    proxy_user_count =
+      try do
+        ProxyUser
+        |> Ash.Query.filter(tenant_id == ^tenant.id)
+        |> Ash.count!(actor: current_user, tenant: tenant.id)
+      rescue
+        _ -> 0
+      end
+
     %{
       member_count: 0,
-      proxy_user_count: 0,
+      proxy_user_count: proxy_user_count,
       exchange_count: exchange_count,
       mock_count: mock_count
     }
@@ -439,29 +572,20 @@ defmodule ReactiveProxyWeb.TenantShowLive do
     end
   end
 
-  defp maybe_load_storage_stats(socket, "storage") do
-    if is_nil(socket.assigns[:data_stats]) do
-      case count_data_stats(socket.assigns.tenant, socket.assigns.current_user) do
-        {:ok, stats} -> assign(socket, :data_stats, stats)
-        {:error, _error} -> assign(socket, :data_stats, %{})
-      end
-    else
-      socket
-    end
-  end
-
+  # Storage stats are loaded by the StorageTab component itself asynchronously
+  # to avoid blocking the page load. The component uses Task.async_stream for
+  # parallel counting. Do NOT load them here synchronously.
   defp maybe_load_storage_stats(socket, _active_tab), do: socket
 
   # Async data loading handler - loads tenant data in parallel after mount
   @impl true
   def handle_info({:load_tenant_data, tenant, _active_tab}, socket) do
-    # Spawn parallel tasks for all data fetches
+    # Spawn parallel tasks for fast data fetches only
     tenant_id = tenant.id
     current_user = socket.assigns.current_user
 
     tasks = %{
       members: Task.async(fn -> fetch_tenant_users(tenant, current_user) end),
-      proxy_users: Task.async(fn -> fetch_proxy_users(tenant, current_user) end),
       api_keys: Task.async(fn -> fetch_api_keys(tenant, current_user) end),
       certificates: Task.async(fn -> fetch_certificates(tenant, current_user) end),
       ca_certificates: Task.async(fn -> fetch_ca_certificates(tenant, current_user) end),
@@ -477,16 +601,11 @@ defmodule ReactiveProxyWeb.TenantShowLive do
       end)
 
     # Update stats with loaded counts
-    stats = %{
-      results.stats_base
-      | member_count: length(results.members),
-        proxy_user_count: length(results.proxy_users)
-    }
+    stats = %{results.stats_base | member_count: length(results.members)}
 
     socket =
       socket
       |> assign(:members, results.members)
-      |> assign(:proxy_users, results.proxy_users)
       |> assign(:api_keys, results.api_keys)
       |> assign(:certificates, results.certificates)
       |> assign(:has_certificates, results.certificates != [])
@@ -533,6 +652,34 @@ defmodule ReactiveProxyWeb.TenantShowLive do
 
   def handle_info({:storage_tab_notify, msg}, socket) do
     handle_component_notification(socket, msg)
+  end
+
+  # Async storage tab data loading - runs count queries in parallel
+  def handle_info({:load_storage_tab_data, tenant_id}, socket) do
+    # Verify we're still on the same tenant
+    if socket.assigns.tenant.id == tenant_id do
+      # Capture the LiveView PID before spawning the task
+      liveview_pid = self()
+      tenant = socket.assigns.tenant
+      current_user = socket.assigns.current_user
+
+      # Spawn a task to load data stats asynchronously
+      Task.start(fn ->
+        stats = load_data_stats_async(tenant, current_user)
+        send(liveview_pid, {:storage_tab_data_loaded, tenant_id, stats})
+      end)
+    end
+
+    {:noreply, socket}
+  end
+
+  def handle_info({:storage_tab_data_loaded, tenant_id, stats}, socket) do
+    # Verify we're still on the same tenant before updating
+    if socket.assigns.tenant.id == tenant_id do
+      {:noreply, assign(socket, :data_stats, stats)}
+    else
+      {:noreply, socket}
+    end
   end
 
   # Memory monitoring - don't reschedule if tab is hidden (allows hibernation)
@@ -677,7 +824,6 @@ defmodule ReactiveProxyWeb.TenantShowLive do
           |> assign(:tenant, fresh_tenant)
           |> notify_success("Tenant #{action} successfully")
           |> load_api_keys(fresh_tenant)
-          |> load_proxy_users(fresh_tenant)
 
         {:noreply, socket}
 
@@ -763,33 +909,6 @@ defmodule ReactiveProxyWeb.TenantShowLive do
     end
   end
 
-  defp load_proxy_users(socket, tenant) do
-    current_user = socket.assigns.current_user
-
-    # Select only fields needed for display, calculations are loaded separately
-    query =
-      ProxyUser
-      |> Ash.Query.filter(tenant_id == ^tenant.id)
-      |> Ash.Query.select([
-        :id,
-        :tenant_id,
-        :username,
-        :display_name,
-        :active,
-        :auth_mode,
-        :inserted_at
-      ])
-      |> Ash.Query.load([:total_requests, :last_used_at, :ip_addresses])
-
-    proxy_users =
-      case Ash.read(query, actor: current_user, tenant: tenant.id) do
-        {:ok, results} -> results
-        _ -> []
-      end
-
-    assign(socket, :proxy_users, proxy_users)
-  end
-
   defp load_api_keys(socket, tenant) do
     current_user = socket.assigns.current_user
     Logger.info("Loading API keys for tenant: #{tenant.id}")
@@ -842,148 +961,6 @@ defmodule ReactiveProxyWeb.TenantShowLive do
     else
       "/tenants/#{tenant_id}"
     end
-  end
-
-  # Helper function to count data older than retention policy and total count
-  # Converts weeks to days for the count_resource_stats function
-  defp count_data_stats(tenant, current_user) do
-    stats = %{
-      http_exchanges:
-        count_resource_stats(
-          HttpExchange,
-          tenant,
-          weeks_to_days(tenant.http_exchanges_retention_weeks),
-          :requested_at,
-          current_user
-        ),
-      websocket_sessions:
-        count_resource_stats(
-          WebSocketSession,
-          tenant,
-          weeks_to_days(tenant.websocket_sessions_retention_weeks),
-          :connected_at,
-          current_user
-        ),
-      websocket_messages:
-        count_resource_stats(
-          WebSocketMessage,
-          tenant,
-          weeks_to_days(tenant.websocket_sessions_retention_weeks),
-          :timestamp,
-          current_user
-        ),
-      rule_executions:
-        count_resource_stats(
-          RuleExecution,
-          tenant,
-          weeks_to_days(tenant.rule_executions_retention_weeks),
-          :inserted_at,
-          current_user
-        ),
-      passthrough_stats:
-        count_resource_stats(
-          PassthroughStats,
-          tenant,
-          weeks_to_days(tenant.passthrough_stats_retention_weeks),
-          :period_start,
-          current_user
-        ),
-      certificate_errors:
-        count_resource_stats(
-          CertificateError,
-          tenant,
-          weeks_to_days(tenant.certificate_errors_retention_weeks),
-          :occurred_at,
-          current_user
-        ),
-      test_executions:
-        count_resource_stats(
-          TestExecution,
-          tenant,
-          weeks_to_days(tenant.test_executions_retention_weeks),
-          :inserted_at,
-          current_user
-        )
-    }
-
-    {:ok, stats}
-  rescue
-    error ->
-      Logger.error("Failed to count data stats for tenant #{tenant.id}: #{inspect(error)}")
-      {:error, error}
-  end
-
-  defp weeks_to_days(nil), do: nil
-  defp weeks_to_days(weeks) when is_integer(weeks), do: weeks * 7
-
-  defp count_resource_stats(
-         resource_module,
-         tenant,
-         retention_days,
-         timestamp_field,
-         current_user
-       ) do
-    # Special handling for WebSocketMessage which doesn't have tenant_id
-    # It needs to filter through the session relationship
-    is_websocket_message = resource_module == WebSocketMessage
-
-    # Count total records
-    total_query =
-      if is_websocket_message do
-        resource_module
-        |> Ash.Query.filter(expr(session.tenant_id == ^tenant.id))
-      else
-        resource_module |> Ash.Query.new()
-      end
-
-    total_count =
-      if is_websocket_message do
-        Ash.count!(total_query, actor: current_user)
-      else
-        Ash.count!(total_query, actor: current_user, tenant: tenant.id)
-      end
-
-    # Count old records if retention policy is set
-    old_count =
-      if is_nil(retention_days) || retention_days == 0 do
-        0
-      else
-        # Use midnight cutoff to match cleanup worker behavior
-        cutoff_date =
-          Date.utc_today() |> Date.add(-retention_days) |> DateTime.new!(~T[00:00:00])
-
-        old_query =
-          if is_websocket_message do
-            resource_module
-            |> Ash.Query.filter(
-              expr(session.tenant_id == ^tenant.id and ^ref(timestamp_field) < ^cutoff_date)
-            )
-          else
-            resource_module
-            |> Ash.Query.filter(expr(^ref(timestamp_field) < ^cutoff_date))
-          end
-
-        if is_websocket_message do
-          Ash.count!(old_query, actor: current_user)
-        else
-          Ash.count!(old_query, actor: current_user, tenant: tenant.id)
-        end
-      end
-
-    result = %{total: total_count, old: old_count, retention_days: retention_days}
-
-    Logger.debug(
-      "Count for #{inspect(resource_module)} using #{timestamp_field}: #{inspect(result)}"
-    )
-
-    result
-  rescue
-    error ->
-      Logger.warning(
-        "Failed to count #{inspect(resource_module)} for tenant #{tenant.id}: #{inspect(error)}"
-      )
-
-      %{total: 0, old: 0, retention_days: retention_days}
   end
 
   # Helper function to extract query string from current_uri for use in navigation links

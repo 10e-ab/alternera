@@ -1,6 +1,7 @@
 defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
   @moduledoc """
   LiveComponent for managing proxy users in tenant settings.
+  Loads data asynchronously to avoid blocking the UI.
   """
 
   use ReactiveProxyWeb, :live_component
@@ -15,6 +16,7 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
       socket
       |> stream(:proxy_users, [])
       |> assign(:proxy_users_empty?, true)
+      |> assign(:loading, true)
       |> assign(:new_proxy_user, nil)
       |> assign(:show_proxy_password, false)
       |> assign(:show_create_proxy_user_modal, false)
@@ -29,19 +31,32 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
   end
 
   @impl true
-  def update(%{tenant: tenant, current_user: current_user} = _assigns, socket) do
+  # Handle async data arriving from Task
+  def update(%{__async_proxy_users__: proxy_users}, socket) do
     socket =
       socket
+      |> stream(:proxy_users, proxy_users, reset: true)
+      |> assign(:proxy_users_empty?, proxy_users == [])
+      |> assign(:loading, false)
+
+    {:ok, socket}
+  end
+
+  # Handle initial/normal updates from parent
+  def update(%{id: id, tenant: tenant, current_user: current_user}, socket) do
+    socket =
+      socket
+      |> assign(:id, id)
       |> assign(:tenant, tenant)
       |> assign(:current_user, current_user)
 
-    # Load proxy users if not already loaded or if tenant changed
+    # Load proxy users async if tenant changed or first load
     socket =
-      if socket.assigns[:proxy_users_empty?] == true ||
-           Map.get(socket.assigns, :tenant_id) != tenant.id do
+      if Map.get(socket.assigns, :tenant_id) != tenant.id do
         socket
         |> assign(:tenant_id, tenant.id)
-        |> load_proxy_users()
+        |> assign(:loading, true)
+        |> load_proxy_users_async()
       else
         socket
       end
@@ -107,7 +122,7 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
           |> assign(:show_create_proxy_user_modal, false)
           |> assign(:new_proxy_user, new_proxy_user)
           |> assign(:show_proxy_password, false)
-          |> load_proxy_users()
+          |> load_proxy_users_async()
 
         notify_parent({:success, "Proxy user created successfully"})
         {:noreply, socket}
@@ -144,7 +159,7 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
              ) do
           {:ok, _} ->
             status_text = if new_status, do: "enabled", else: "disabled"
-            socket = load_proxy_users(socket)
+            socket = load_proxy_users_async(socket)
             notify_parent({:success, "Proxy user #{status_text} successfully"})
             {:noreply, socket}
 
@@ -166,7 +181,7 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
       {:ok, proxy_user} ->
         case ProxyUser.destroy(proxy_user, actor: current_user, tenant: socket.assigns.tenant.id) do
           :ok ->
-            socket = load_proxy_users(socket)
+            socket = load_proxy_users_async(socket)
             notify_parent({:success, "Proxy user deleted successfully"})
             {:noreply, socket}
 
@@ -211,7 +226,7 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
             socket =
               socket
               |> assign(:proxy_user_credentials, credentials)
-              |> load_proxy_users()
+              |> load_proxy_users_async()
 
             notify_parent({:success, "Password regenerated successfully"})
             {:noreply, socket}
@@ -290,7 +305,7 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
               socket.assigns.current_user
             )
 
-          socket = load_proxy_users(socket)
+          socket = load_proxy_users_async(socket)
 
           notify_parent({:success, "IP address added successfully"})
 
@@ -339,7 +354,7 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
             socket.assigns.current_user
           )
 
-        socket = load_proxy_users(socket)
+        socket = load_proxy_users_async(socket)
 
         notify_parent({:success, "IP address status updated"})
 
@@ -368,7 +383,7 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
             socket.assigns.current_user
           )
 
-        socket = load_proxy_users(socket)
+        socket = load_proxy_users_async(socket)
 
         notify_parent({:success, "IP address deleted successfully"})
 
@@ -389,34 +404,84 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
     send(self(), {:proxy_users_tab_notify, msg})
   end
 
-  defp load_proxy_users(socket) do
+  # Async loading using send_update to avoid blocking UI
+  defp load_proxy_users_async(socket) do
+    component_module = __MODULE__
+    component_id = socket.assigns.id
     tenant = socket.assigns.tenant
     current_user = socket.assigns.current_user
+    # Capture the parent LiveView PID for send_update/3
+    parent_pid = self()
 
-    # Only select fields needed for the table display
+    Task.start(fn ->
+      proxy_users = fetch_proxy_users(tenant, current_user)
+
+      # send_update/3 required when calling from outside the LiveView process
+      Phoenix.LiveView.send_update(parent_pid, component_module, %{
+        id: component_id,
+        __async_proxy_users__: proxy_users
+      })
+    end)
+
+    assign(socket, :loading, true)
+  end
+
+  # Fetch proxy users with stats using efficient GROUP BY query
+  defp fetch_proxy_users(tenant, current_user) do
     query =
       ProxyUser
       |> Ash.Query.filter(tenant_id == ^tenant.id)
       |> Ash.Query.select([:id, :display_name, :username, :active, :auth_mode])
-      |> Ash.Query.load([
-        :total_requests,
-        :last_used_at,
-        ip_addresses: Ash.Query.select(ProxyIpAddress, [:id, :ip_address])
-      ])
+      |> Ash.Query.load(ip_addresses: Ash.Query.select(ProxyIpAddress, [:id, :ip_address]))
 
-    proxy_users =
-      case Ash.read(query, actor: current_user, tenant: tenant.id) do
-        {:ok, results} -> results
-        _ -> []
-      end
+    case Ash.read(query, actor: current_user, tenant: tenant.id) do
+      {:ok, results} ->
+        # Fetch stats for all proxy users in a single efficient query
+        stats = fetch_proxy_user_stats(tenant.id)
 
-    socket
-    |> stream(:proxy_users, proxy_users, reset: true)
-    |> assign(:proxy_users_empty?, proxy_users == [])
+        # Merge stats into proxy users
+        Enum.map(results, fn user ->
+          user_stats = Map.get(stats, user.id, %{total_requests: 0, last_used_at: nil})
+
+          user
+          |> Map.put(:total_requests, user_stats.total_requests)
+          |> Map.put(:last_used_at, user_stats.last_used_at)
+        end)
+
+      {:error, error} ->
+        Logger.error("Failed to load proxy users: #{inspect(error)}")
+        []
+    end
+  end
+
+  # Efficient single query for all proxy user stats
+  defp fetch_proxy_user_stats(tenant_id) do
+    sql = """
+    SELECT proxy_user_id, COUNT(*) as total_requests, MAX(requested_at) as last_used_at
+    FROM http_exchanges
+    WHERE tenant_id = $1 AND proxy_user_id IS NOT NULL
+    GROUP BY proxy_user_id
+    """
+
+    # Convert UUID to binary format for Postgrex
+    {:ok, tenant_uuid_binary} = Ecto.UUID.dump(to_string(tenant_id))
+
+    case ReactiveProxy.Repo.query(sql, [tenant_uuid_binary]) do
+      {:ok, %{rows: rows}} ->
+        rows
+        |> Enum.into(%{}, fn [proxy_user_id_binary, total_requests, last_used_at] ->
+          # Convert binary UUID to string to match Ash model IDs
+          {:ok, proxy_user_id} = Ecto.UUID.load(proxy_user_id_binary)
+          {proxy_user_id, %{total_requests: total_requests, last_used_at: last_used_at}}
+        end)
+
+      {:error, error} ->
+        Logger.error("Failed to fetch proxy user stats: #{inspect(error)}")
+        %{}
+    end
   end
 
   defp get_proxy_user(proxy_user_id, tenant_id, current_user) do
-    # Only select fields needed for toggle, delete, regenerate, and manage_ip operations
     query =
       ProxyUser
       |> Ash.Query.filter(id == ^proxy_user_id)
@@ -434,7 +499,6 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
       ProxyIpAddress
       |> Ash.Query.filter(proxy_user_id == ^proxy_user_id)
       |> Ash.Query.select([:id, :ip_address, :description, :active, :tenant_id])
-      |> Ash.Query.load([:total_requests, :last_used_at])
 
     case Ash.read(query, actor: current_user, tenant: tenant_id) do
       {:ok, addresses} -> addresses
