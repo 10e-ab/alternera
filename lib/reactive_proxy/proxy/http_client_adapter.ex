@@ -65,6 +65,43 @@ defmodule ReactiveProxy.Proxy.HttpClientAdapter do
   end
 
   @doc """
+  Make an async HTTP/2 request that returns immediately.
+
+  Returns:
+  - `{:ok, caller_ref, :http2}` - Request started, caller will receive
+    `{:http2_completion, caller_ref, result}` when complete
+  - `{:fallback_to_sync, reason}` - Cannot use async, use sync `request/5` instead
+
+  This enables true streaming for large responses - the caller can process
+  chunks as they arrive via `{:streaming_response, ...}` messages while
+  also waiting for the `{:http2_completion, ...}` message.
+  """
+  def request_async(method, url, headers, body, opts \\ []) do
+    tenant_id = Keyword.get(opts, :tenant_id, "default")
+    settings = Settings.get_settings(tenant_id)
+
+    # Add protocol preference
+    opts =
+      if Keyword.has_key?(opts, :protocol_preference) do
+        opts
+      else
+        protocol_pref = Map.get(settings, :outbound_protocol_preference, :auto)
+        Keyword.put(opts, :protocol_preference, protocol_pref)
+      end
+
+    # Add retry policy
+    opts =
+      if Keyword.has_key?(opts, :retry_policy) do
+        opts
+      else
+        retry_policy = Map.get(settings, :retry_policy, :safe)
+        Keyword.put(opts, :retry_policy, retry_policy)
+      end
+
+    MintPoolHttpClient.request_async(method, url, headers, body, opts)
+  end
+
+  @doc """
   Get pool statistics for monitoring.
   """
   def get_pool_stats(_host, _port) do

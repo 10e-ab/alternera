@@ -5013,28 +5013,15 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   defp execute_upstream_request(method, url, headers, body, opts, streaming_state) do
     method_atom = MintPoolHttpClient.method_to_atom(method)
 
-    # Try async HTTP/2 path first for true streaming (better TTFB)
-    case streaming_state do
-      nil ->
-        # No streaming state, use sync path
-        execute_upstream_request_sync(method_atom, url, headers, body, opts, streaming_state)
+    # Try async path first for HTTP/2 (enables true streaming)
+    # Falls back to sync for HTTP/1.1 or if async setup fails
+    case HttpClientAdapter.request_async(method_atom, url, headers, body, opts) do
+      {:ok, caller_ref, :http2} ->
+        # Async HTTP/2 - process messages in real-time
+        execute_realtime_streaming_loop(streaming_state, caller_ref, opts)
 
-      %{socket: socket} when socket != nil ->
-        # Has streaming state with socket - try async first
-        case HttpClientAdapter.request_async(method_atom, url, headers, body, opts) do
-          {:ok, caller_ref, :http2} ->
-            # Async HTTP/2 - use real-time streaming loop
-            Logger.debug("[Async Streaming] Using real-time streaming for #{url}")
-            execute_realtime_streaming_loop(streaming_state, caller_ref, opts)
-
-          {:fallback_to_sync, reason} ->
-            # Fall back to sync path (HTTP/1.1 or HTTP/2 issues)
-            Logger.debug("[Async Streaming] Fallback to sync: #{inspect(reason)}")
-            execute_upstream_request_sync(method_atom, url, headers, body, opts, streaming_state)
-        end
-
-      _ ->
-        # Other streaming state without socket
+      {:fallback_to_sync, _reason} ->
+        # HTTP/1.1 or async not available - use blocking path
         execute_upstream_request_sync(method_atom, url, headers, body, opts, streaming_state)
     end
   end
@@ -5069,342 +5056,174 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     tenant_id = Keyword.get(opts, :tenant_id, "default")
     timeout = ReactiveProxy.Settings.get_pool_config(tenant_id).read_timeout_ms
 
-    # Initialize loop state
+    # Initialize loop state - track collector separately so we can update it
     loop_state = %{
       streaming_state: streaming_state,
+      collector: streaming_state.collector,
+      caller_ref: caller_ref,
       status: nil,
       response_headers: [],
+      headers_sent: false,
+      bytes_received: 0,
       chunks_count: 0,
-      error: nil,
-      # Track when collector stops to skip add_chunk overhead for large files
-      collector_stopped: false
+      error: nil
     }
 
-    do_realtime_streaming_loop(loop_state, caller_ref, timeout)
+    do_realtime_streaming_loop(loop_state, timeout)
   end
 
   # Main real-time streaming receive loop
-  defp do_realtime_streaming_loop(loop_state, caller_ref, timeout) do
-    %{streaming_state: state} = loop_state
+  defp do_realtime_streaming_loop(loop_state, timeout) do
+    %{streaming_state: state, caller_ref: caller_ref} = loop_state
     current_request_id = state.streaming_request_id
 
     receive do
       {:streaming_response, ^current_request_id, {:status, status}} ->
-        # Store status for later use in headers
+        # Store status for use when headers arrive
         new_loop_state = %{loop_state | status: status}
-        do_realtime_streaming_loop(new_loop_state, caller_ref, timeout)
+        do_realtime_streaming_loop(new_loop_state, timeout)
 
       {:streaming_response, ^current_request_id, {:headers, headers}} ->
-        # Process headers and decide whether to stream
-        new_loop_state = handle_realtime_headers(loop_state, headers)
-        do_realtime_streaming_loop(new_loop_state, caller_ref, timeout)
+        # Check if we should stream (chunked or large content-length)
+        new_loop_state =
+          if should_stream_response?(headers) and not loop_state.headers_sent do
+            Logger.info("[Async Streaming] Streaming response, sending headers immediately")
+            status = loop_state.status || 200
+            send_streaming_response_headers(state.socket, status, headers)
+            %{loop_state | headers_sent: true, response_headers: headers}
+          else
+            %{loop_state | response_headers: headers}
+          end
+
+        do_realtime_streaming_loop(new_loop_state, timeout)
 
       {:streaming_response, ^current_request_id, {:data, chunk}} ->
-        # Process data chunk in real-time (buffering mode - streaming not enabled yet)
-        case handle_realtime_chunk(loop_state, chunk) do
-          {:ok, new_loop_state} ->
-            do_realtime_streaming_loop(new_loop_state, caller_ref, timeout)
+        chunk_size = byte_size(chunk)
+        new_bytes = loop_state.bytes_received + chunk_size
+        new_chunks = loop_state.chunks_count + 1
 
-          {:error, :client_disconnected} ->
-            cleanup_realtime_streaming(loop_state)
-            {:error, :client_disconnected}
+        # Forward chunk to client if headers were sent
+        new_loop_state =
+          if loop_state.headers_sent do
+            case send_chunked_data_safe(state.socket, chunk) do
+              :ok ->
+                # Also add to collector for recording
+                updated_collector = add_chunk_to_collector(loop_state.collector, chunk)
+
+                %{
+                  loop_state
+                  | collector: updated_collector,
+                    bytes_received: new_bytes,
+                    chunks_count: new_chunks
+                }
+
+              {:error, reason} ->
+                Logger.warning("[Async Streaming] Failed to send chunk: #{inspect(reason)}")
+                %{loop_state | error: reason, bytes_received: new_bytes, chunks_count: new_chunks}
+            end
+          else
+            # Not streaming mode - add to collector for buffered response
+            updated_collector = add_chunk_to_collector(loop_state.collector, chunk)
+
+            %{
+              loop_state
+              | collector: updated_collector,
+                bytes_received: new_bytes,
+                chunks_count: new_chunks
+            }
+          end
+
+        # Continue unless we hit an error
+        if new_loop_state.error do
+          finalize_realtime_streaming(new_loop_state, {:error, new_loop_state.error})
+        else
+          do_realtime_streaming_loop(new_loop_state, timeout)
         end
-
-      {:streaming_chunk, ^current_request_id, chunk} ->
-        # Recording-only message from direct write path
-        # The chunk was already sent to client by the callback, just record it
-        new_loop_state = handle_streaming_chunk_for_recording(loop_state, chunk)
-        do_realtime_streaming_loop(new_loop_state, caller_ref, timeout)
-
-      {:streaming_response, _stale_request_id, _message} ->
-        # Discard messages from stale retry/fallback attempts
-        do_realtime_streaming_loop(loop_state, caller_ref, timeout)
 
       {:http2_completion, ^caller_ref, {:ok, response}} ->
-        # Request complete - finalize and return
-        finalize_realtime_streaming(loop_state, response)
+        # Request complete - finalize
+        finalize_realtime_streaming(loop_state, {:ok, response})
 
       {:http2_completion, ^caller_ref, {:error, reason}} ->
-        # Request failed - cleanup and return error
-        Logger.error("[Async Streaming] HTTP/2 request failed: #{inspect(reason)}")
-        cleanup_realtime_streaming(loop_state)
-        {:error, reason}
-
-      {:http2_activity, ^caller_ref} ->
-        # Activity notification - reset timeout and continue
-        do_realtime_streaming_loop(loop_state, caller_ref, timeout)
+        # Request failed
+        finalize_realtime_streaming(loop_state, {:error, reason})
     after
       timeout ->
-        Logger.error("[Async Streaming] Timeout waiting for response (#{timeout}ms)")
-        cleanup_realtime_streaming(loop_state)
-        {:error, :timeout}
+        Logger.warning("[Async Streaming] Timeout waiting for response")
+        finalize_realtime_streaming(loop_state, {:error, :timeout})
     end
   end
 
-  # Handle headers in real-time streaming mode
-  defp handle_realtime_headers(loop_state, headers) do
-    %{streaming_state: state, status: status} = loop_state
+  # Helper to add chunk to collector, handling stop conditions
+  defp add_chunk_to_collector(collector, chunk) do
+    case ReactiveProxy.StreamingBodyCollector.add_chunk(collector, chunk) do
+      {:ok, updated} -> updated
+      {:stop_collecting, _reason, partial} -> partial
+    end
+  end
 
-    Logger.debug("[Async Streaming] Received headers")
+  # Safely send chunked data, returning :ok or {:error, reason}
+  defp send_chunked_data_safe(socket, data) do
+    try do
+      send_chunked_data(socket, data)
+      :ok
+    rescue
+      e -> {:error, e}
+    catch
+      :exit, reason -> {:error, {:exit, reason}}
+    end
+  end
 
-    # Extract content info for collector
-    content_type = get_content_type(headers)
-    content_length = get_content_length(headers)
-    content_encoding = get_content_encoding(headers)
+  # Finalize real-time streaming
+  defp finalize_realtime_streaming(loop_state, result) do
+    %{streaming_state: state, collector: collector} = loop_state
 
-    # Update collector with content info
-    updated_collector =
-      state.collector
-      |> Map.put(:content_type, content_type)
-      |> Map.put(:expected_size, content_length)
-      |> ReactiveProxy.StreamingBodyCollector.set_content_encoding(content_encoding)
+    case result do
+      {:ok, response} ->
+        # Send terminator if we were streaming
+        if loop_state.headers_sent do
+          send_chunked_terminator(state.socket)
+        end
 
-    # Use actual status if available, default to 200
-    response_status = status || 200
-
-    # Decide whether to stream to client immediately
-    new_state =
-      if should_stream_response?(headers) do
-        Logger.info(
-          "[Async Streaming] Streaming response (chunked or large), spawning writer task"
+        Logger.debug(
+          "[Async Streaming] Complete: #{loop_state.bytes_received} bytes in #{loop_state.chunks_count} chunks"
         )
 
-        # Send headers to client NOW - this is the key for low TTFB
-        send_streaming_response_headers(state.socket, response_status, headers)
+        # Finalize the collector and store result in Agent
+        finalize_result = ReactiveProxy.StreamingBodyCollector.finalize(collector)
+        Agent.update(state.result_pid, fn _ -> finalize_result end)
 
-        # Start a per-stream writer task for async socket writes
-        # This prevents blocking the MintHttp2Pool when ssl.send blocks
-        alias ReactiveProxy.Proxy.StreamWriter
-
-        {:ok, _writer_pid} =
-          StreamWriter.start_writer(
-            state.streaming_request_id,
-            state.socket,
-            state.socket_type
-          )
-
-        # Enable async writes by setting atomics flag
-        # This tells the callback to send chunks to the writer task instead of blocking
-        :atomics.put(state.streaming_atomics, 1, 1)
-
-        %{
-          state
-          | headers_sent: true,
-            response_headers: headers,
-            collector: updated_collector
-        }
-      else
-        %{state | response_headers: headers, collector: updated_collector}
-      end
-
-    %{loop_state | streaming_state: new_state, response_headers: headers}
-  end
-
-  # Handle recording-only chunk from direct write path
-  # The callback has already sent the chunk to the client, this is just for recording
-  defp handle_streaming_chunk_for_recording(loop_state, chunk) do
-    %{
-      streaming_state: state,
-      chunks_count: chunks_count,
-      collector_stopped: collector_stopped
-    } = loop_state
-
-    chunk_size = byte_size(chunk)
-
-    # Only add chunk to collector if it hasn't stopped yet
-    {updated_collector, now_stopped} =
-      if collector_stopped do
-        # Already stopped - skip collector entirely
-        {state.collector, true}
-      else
-        case ReactiveProxy.StreamingBodyCollector.add_chunk(state.collector, chunk) do
-          {:ok, collector} ->
-            {collector, false}
-
-          {:stop_collecting, _reason, partial_collector} ->
-            # Collector has stopped - mark it so we skip future chunks
-            {partial_collector, true}
-
-          {:error, _reason} ->
-            {state.collector, false}
-        end
-      end
-
-    # Update state - no client send needed, that was done by the callback
-    new_state = %{
-      state
-      | bytes_received: state.bytes_received + chunk_size,
-        collector: updated_collector
-    }
-
-    %{
-      loop_state
-      | streaming_state: new_state,
-        chunks_count: chunks_count + 1,
-        collector_stopped: now_stopped
-    }
-  end
-
-  # Handle data chunk in real-time streaming mode
-  defp handle_realtime_chunk(loop_state, chunk) do
-    %{
-      streaming_state: state,
-      chunks_count: chunks_count,
-      collector_stopped: collector_stopped
-    } = loop_state
-
-    chunk_size = byte_size(chunk)
-
-    # Only add chunk to collector if it hasn't stopped yet
-    # This saves significant overhead for large files (6400+ chunks for 100MB)
-    {updated_collector, now_stopped} =
-      if collector_stopped do
-        # Already stopped - skip collector entirely
-        {state.collector, true}
-      else
-        case ReactiveProxy.StreamingBodyCollector.add_chunk(state.collector, chunk) do
-          {:ok, collector} ->
-            {collector, false}
-
-          {:stop_collecting, _reason, partial_collector} ->
-            # Collector has stopped - mark it so we skip future chunks
-            {partial_collector, true}
-
-          {:error, _reason} ->
-            {state.collector, false}
-        end
-      end
-
-    # Send chunk to client immediately if headers were sent
-    if state.headers_sent do
-      case send_chunked_data_safe(state.socket, chunk) do
-        :ok ->
-          new_state = %{
-            state
-            | bytes_received: state.bytes_received + chunk_size,
-              collector: updated_collector
-          }
-
-          {:ok,
-           %{
-             loop_state
-             | streaming_state: new_state,
-               chunks_count: chunks_count + 1,
-               collector_stopped: now_stopped
-           }}
-
-        {:error, _reason} ->
-          {:error, :client_disconnected}
-      end
-    else
-      # Buffering mode - chunks will be in response.body
-      new_state = %{
-        state
-        | bytes_received: state.bytes_received + chunk_size,
-          collector: updated_collector
-      }
-
-      {:ok,
-       %{
-         loop_state
-         | streaming_state: new_state,
-           chunks_count: chunks_count + 1,
-           collector_stopped: now_stopped
-       }}
-    end
-  end
-
-  # Send chunked data with error handling for client disconnect
-  defp send_chunked_data_safe(socket, data) do
-    send_chunked_data(socket, data)
-    :ok
-  catch
-    :error, _ -> {:error, :socket_error}
-    :exit, _ -> {:error, :socket_error}
-  end
-
-  # Finalize real-time streaming and return response
-  defp finalize_realtime_streaming(loop_state, response) do
-    %{streaming_state: state, chunks_count: chunks_count} = loop_state
-    alias ReactiveProxy.Proxy.StreamWriter
-
-    Logger.debug(
-      "[Async Streaming] Complete: #{state.bytes_received} bytes in #{chunks_count} chunks"
-    )
-
-    # Tell writer to write terminator and stop
-    # The writer will process any remaining chunks first (FIFO ordering)
-    if state.headers_sent do
-      case StreamWriter.write_final_and_stop(state.streaming_request_id) do
-        :ok ->
-          # Wait briefly for writer to finish (with timeout)
-          receive do
-            {:stream_writer_done, _, _bytes_written} -> :ok
-          after
-            1000 -> Logger.warning("[Async Streaming] Writer did not confirm completion")
+        # Build final response
+        final_response =
+          if loop_state.headers_sent do
+            # Streaming mode - body already sent to client
+            response
+            |> Map.put(:streamed_bytes, loop_state.bytes_received)
+            |> Map.put(:body_capture_result_pid, state.result_pid)
+            |> Map.put(:headers_sent, true)
+          else
+            # Buffered mode - leave body as nil so retrieve_body_from_capture handles it
+            response
+            |> Map.put(:streamed_bytes, loop_state.bytes_received)
+            |> Map.put(:body_capture_result_pid, state.result_pid)
+            |> Map.put(:headers_sent, false)
           end
 
-        {:error, :no_writer} ->
-          # Writer already stopped or never started, send terminator directly
+        retry_count = get_in(response.private, [:retry_count]) || 0
+        {:ok, {final_response, retry_count}}
+
+      {:error, reason} ->
+        # Clean up on error
+        if loop_state.headers_sent do
+          # Try to send terminator even on error
           send_chunked_terminator(state.socket)
-      end
+        end
+
+        # Finalize collector on error too
+        finalize_result = ReactiveProxy.StreamingBodyCollector.finalize(collector)
+        Agent.update(state.result_pid, fn _ -> finalize_result end)
+        {:error, reason}
     end
-
-    # Update collector's expected_size with total bytes received
-    updated_collector = %{state.collector | expected_size: state.bytes_received}
-
-    # Finalize collector and store result
-    finalize_and_store_response_body(updated_collector, state.result_pid)
-
-    # Build final response
-    final_response =
-      response
-      |> Map.put(:streamed_bytes, state.bytes_received)
-      |> Map.put(:body_capture_result_pid, state.result_pid)
-      |> Map.put(:headers_sent, state.headers_sent)
-
-    retry_count = get_in(final_response.private, [:retry_count]) || 0
-    {:ok, {final_response, retry_count}}
-  end
-
-  # Cleanup after streaming error
-  defp cleanup_realtime_streaming(loop_state) do
-    %{streaming_state: state} = loop_state
-    alias ReactiveProxy.Proxy.StreamWriter
-
-    # Stop the writer task if it exists
-    if state.headers_sent do
-      case StreamWriter.write_final_and_stop(state.streaming_request_id) do
-        :ok ->
-          # Wait briefly for writer to finish
-          receive do
-            {:stream_writer_done, _, _} -> :ok
-            {:stream_writer_error, _, _} -> :ok
-            {:stream_writer_stopped, _, _} -> :ok
-          after
-            500 -> :ok
-          end
-
-        {:error, :no_writer} ->
-          # Writer already stopped, try to send terminator directly
-          try do
-            send_chunked_terminator(state.socket)
-          rescue
-            _ -> :ok
-          catch
-            _, _ -> :ok
-          end
-      end
-    end
-
-    # Finalize collector to clean up resources
-    case ReactiveProxy.StreamingBodyCollector.finalize(state.collector) do
-      {:ok, _storage_result} -> :ok
-      {:error, _reason} -> :ok
-    end
-
-    # Store nil in result agent to indicate error
-    Agent.update(state.result_pid, fn _ -> nil end)
   end
 
   defp finalize_streaming_response(response, nil), do: response

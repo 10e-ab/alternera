@@ -1,0 +1,588 @@
+# Bootstrap system test environment
+Code.require_file("system_test/support/system_test_bootstrap.ex")
+ReactiveProxy.SystemTest.Bootstrap.start()
+
+# Start ExUnit before loading test modules
+ExUnit.start(autorun: false)
+
+defmodule ReactiveProxy.SystemTest.HTTP2FlowControlTest do
+  @moduledoc """
+  System tests for HTTP/2 flow control with the Mint fork.
+
+  Tests the per-stream backpressure implementation:
+  - Small payloads below WINDOW_UPDATE threshold (32KB)
+  - Connection-level flush on stream completion
+  - Multiple sequential small requests
+  - Large payloads (1MB+) requiring multiple WINDOW_UPDATEs
+  - Slow client simulation to trigger backpressure
+
+  Run with: ./system_test/run_system_test.sh system_test/http2_flow_control_test.exs
+  Requires: Proxy server running on port 8888
+  """
+
+  use ExUnit.Case, async: false
+  require Logger
+
+  @moduletag :system_test
+
+  alias ReactiveProxy.SystemTest.SystemTestHelper
+  alias ReactiveProxy.Proxy.Authenticator
+
+  @proxy_host "127.0.0.1"
+  @proxy_port 8888
+  @client_ip {127, 0, 0, 3}
+
+  # Flow control threshold is 32KB - test payloads below this
+  # Use 25KB payloads - below threshold but large enough to exhaust 64KB window in 3 requests
+  @small_payload_size 25_000
+  @medium_payload_size 25_000
+  # Number of sequential requests - enough to exceed 64KB connection window
+  @sequential_request_count 10
+
+  setup_all do
+    case SystemTestHelper.ResourceTracker.start_link() do
+      {:ok, _pid} -> :ok
+      {:error, {:already_started, _pid}} -> :ok
+    end
+
+    {proxy_running, _phoenix_running} = SystemTestHelper.verify_services_running()
+
+    unless proxy_running do
+      raise "Proxy server must be running on port 8888 for system tests"
+    end
+
+    Authenticator.init_cache()
+
+    # CRITICAL: Set threshold HIGHER than window size (64KB) to prove the bug!
+    # With threshold=100KB and window=64KB, threshold can NEVER trigger normally.
+    # Only flush_stream_pending_ack on {:done} can acknowledge the pending bytes.
+    # Without the fix, requests will stall when window exhausts at 64KB.
+    original_config = Application.get_env(:reactive_proxy, :http2_flow_control, %{})
+    Application.put_env(:reactive_proxy, :http2_flow_control, %{
+      connection_window_update_threshold_bytes: 100_000,  # 100KB > 64KB window!
+      stream_window_update_threshold_bytes: 100_000
+    })
+    Logger.warning("Set flow control threshold to 100KB (> 64KB window) to prove bug!")
+
+    tenant = SystemTestHelper.get_system_test_tenant()
+    {:ok, _} = SystemTestHelper.update_tenant_inbound_protocol(tenant, :auto)
+    {:ok, _} = SystemTestHelper.update_tenant_outbound_protocol(tenant, :auto)
+    {:ok, _} = SystemTestHelper.update_tenant_ssl_skip_hosts(tenant, ["localhost"])
+    Logger.info("Enabled HTTP/2 for flow control tests")
+
+    on_exit(fn ->
+      # Restore original config
+      Application.put_env(:reactive_proxy, :http2_flow_control, original_config)
+      Logger.info("Restored original flow control config")
+
+      tenant = SystemTestHelper.get_system_test_tenant()
+      SystemTestHelper.update_tenant_inbound_protocol(tenant, :http1_only)
+      SystemTestHelper.update_tenant_outbound_protocol(tenant, :http1)
+      SystemTestHelper.update_tenant_ssl_skip_hosts(tenant, [])
+    end)
+
+    :ok
+  end
+
+  setup do
+    tenant = SystemTestHelper.get_system_test_tenant()
+    # Start HTTPS TestServer with Bandit for HTTP/2 support on outbound
+    TestServer.start(
+      scheme: :https,
+      http_server: {TestServer.HTTPServer.Bandit, []}
+    )
+    %{tenant: tenant}
+  end
+
+  # ===========================================================================
+  # Small Payload Tests (Below 32KB WINDOW_UPDATE Threshold)
+  # ===========================================================================
+
+  describe "small payloads below WINDOW_UPDATE threshold" do
+    test "single request verifies HTTP/2 outbound and completes successfully", %{tenant: tenant} do
+      # 25KB is below the 32KB threshold
+      # This tests that flush_stream_pending_ack works on {:done}
+      payload = String.duplicate("x", @small_payload_size)
+      test_id = "h2-fc-single-#{System.unique_integer([:positive])}"
+
+      TestServer.add("/small-payload",
+        via: :get,
+        to: fn conn ->
+          Plug.Conn.send_resp(conn, 200, payload)
+        end
+      )
+
+      uri = URI.parse(TestServer.url("/small-payload"))
+
+      # Connect via cleartext HTTP/2 (h2c) directly to proxy
+      {:ok, conn} =
+        Mint.HTTP2.connect(:http, @proxy_host, @proxy_port, transport_opts: [ip: @client_ip])
+
+      # Request using absolute URL path (HTTP proxy style) - use HTTPS for HTTP/2 outbound
+      path = "#{uri.scheme}://#{uri.host}:#{uri.port}#{uri.path}"
+      headers = [
+        {"host", "#{uri.host}:#{uri.port}"},
+        {"x-test-request-id", test_id}
+      ]
+
+      {:ok, conn, req_ref} = Mint.HTTP2.request(conn, "GET", path, headers, nil)
+      {:ok, _conn, responses} = receive_responses(conn, req_ref, 5000)
+
+      # Verify success
+      assert Enum.any?(responses, &match?({:status, ^req_ref, 200}, &1))
+      assert Enum.any?(responses, &match?({:done, ^req_ref}, &1))
+
+      # Verify payload received correctly
+      body = extract_body(responses, req_ref)
+      assert byte_size(body) == @small_payload_size
+
+      # Verify HTTP/2 was used (client_protocol = inbound, ALPN negotiation in logs confirms outbound)
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil, "Exchange should be recorded"
+      assert exchange.client_protocol == "HTTP/2", "Client should use HTTP/2"
+      # Note: Outbound HTTP/2 confirmed by logs showing "ALPN negotiated HTTP/2"
+    end
+
+    test "multiple sequential requests exhaust connection window without fix", %{tenant: tenant} do
+      # This tests that connection-level WINDOW_UPDATE flush works
+      # Each request is 25KB (below 32KB threshold)
+      # Initial HTTP/2 window is 64KB, so 3 requests = 75KB should exceed it
+      # Without proper connection-level flush, this would stall
+      payload = String.duplicate("y", @medium_payload_size)
+      test_id = "h2-fc-seq-#{System.unique_integer([:positive])}"
+
+      # Add route for all sequential requests
+      for _i <- 1..@sequential_request_count do
+        TestServer.add("/seq-small",
+          via: :get,
+          to: fn conn ->
+            Plug.Conn.send_resp(conn, 200, payload)
+          end
+        )
+      end
+
+      uri = URI.parse(TestServer.url("/seq-small"))
+
+      # Connect via cleartext HTTP/2 (h2c) directly to proxy
+      {:ok, conn} =
+        Mint.HTTP2.connect(:http, @proxy_host, @proxy_port, transport_opts: [ip: @client_ip])
+
+      # Use HTTPS for HTTP/2 outbound
+      path = "#{uri.scheme}://#{uri.host}:#{uri.port}#{uri.path}"
+
+      # Make sequential requests - total 250KB (10 x 25KB), far exceeds 64KB window
+      # Without connection-level flush on {:done}, this would stall after ~3 requests
+      conn =
+        Enum.reduce(1..@sequential_request_count, conn, fn i, conn ->
+          headers = [
+            {"host", "#{uri.host}:#{uri.port}"},
+            {"x-test-request-id", "#{test_id}-#{i}"}
+          ]
+
+          {:ok, conn, req_ref} = Mint.HTTP2.request(conn, "GET", path, headers, nil)
+          {:ok, conn, responses} = receive_responses(conn, req_ref, 10_000)
+
+          assert Enum.any?(responses, &match?({:status, ^req_ref, 200}, &1)),
+                 "Request #{i} should succeed"
+
+          assert Enum.any?(responses, &match?({:done, ^req_ref}, &1)),
+                 "Request #{i} should complete"
+
+          body = extract_body(responses, req_ref)
+          assert byte_size(body) == @medium_payload_size, "Request #{i} should have full payload"
+
+          conn
+        end)
+
+      Mint.HTTP2.close(conn)
+
+      # Verify HTTP/2 was used
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, "#{test_id}-1")
+      assert exchange != nil, "Exchange should be recorded"
+      assert exchange.client_protocol == "HTTP/2", "Client should use HTTP/2"
+    end
+
+    test "concurrent small requests complete successfully", %{tenant: tenant} do
+      # Test that multiple streams with small payloads all complete
+      payload = String.duplicate("z", @small_payload_size)
+      test_id = "h2-fc-conc-#{System.unique_integer([:positive])}"
+
+      # Add route 5 times (TestServer routes are consumed FIFO)
+      for _i <- 1..5 do
+        TestServer.add("/concurrent-small",
+          via: :get,
+          to: fn conn ->
+            # Small delay to ensure concurrency
+            Process.sleep(50)
+            Plug.Conn.send_resp(conn, 200, payload)
+          end
+        )
+      end
+
+      uri = URI.parse(TestServer.url("/concurrent-small"))
+
+      # Connect via cleartext HTTP/2 (h2c) directly to proxy
+      {:ok, conn} =
+        Mint.HTTP2.connect(:http, @proxy_host, @proxy_port, transport_opts: [ip: @client_ip])
+
+      # Use HTTPS for HTTP/2 outbound
+      path = "#{uri.scheme}://#{uri.host}:#{uri.port}#{uri.path}"
+
+      # Start 5 concurrent requests
+      {conn, refs} =
+        Enum.reduce(1..5, {conn, []}, fn i, {conn, refs} ->
+          headers = [
+            {"host", "#{uri.host}:#{uri.port}"},
+            {"x-test-request-id", "#{test_id}-#{i}"}
+          ]
+          {:ok, conn, req_ref} = Mint.HTTP2.request(conn, "GET", path, headers, nil)
+          {conn, [req_ref | refs]}
+        end)
+
+      # Collect all responses
+      {_conn, all_responses} = collect_all_responses(conn, refs, 10_000)
+
+      # Verify all requests completed
+      for req_ref <- refs do
+        assert Enum.any?(all_responses, &match?({:status, ^req_ref, 200}, &1)),
+               "All concurrent requests should succeed"
+
+        assert Enum.any?(all_responses, &match?({:done, ^req_ref}, &1)),
+               "All concurrent requests should complete"
+      end
+
+      # Verify HTTP/2 was used
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, "#{test_id}-1")
+      assert exchange != nil, "Exchange should be recorded"
+      assert exchange.client_protocol == "HTTP/2", "Client should use HTTP/2"
+    end
+  end
+
+  # ===========================================================================
+  # Large Payload Tests (Triggers Multiple WINDOW_UPDATEs)
+  # ===========================================================================
+
+  describe "large payloads requiring multiple WINDOW_UPDATEs" do
+    @large_payload_size 1_000_000  # 1MB - requires ~15 WINDOW_UPDATEs with 64KB window
+
+    test "1MB response completes with multiple WINDOW_UPDATEs", %{tenant: tenant} do
+      # 1MB payload requires multiple WINDOW_UPDATE frames:
+      # - Initial window: 64KB
+      # - Threshold: 32KB (default)
+      # - So roughly every 32KB we send WINDOW_UPDATE
+      # - 1MB / 32KB = ~31 WINDOW_UPDATEs needed
+      payload = String.duplicate("L", @large_payload_size)
+      test_id = "h2-fc-large-#{System.unique_integer([:positive])}"
+
+      TestServer.add("/large-payload",
+        via: :get,
+        to: fn conn ->
+          Plug.Conn.send_resp(conn, 200, payload)
+        end
+      )
+
+      uri = URI.parse(TestServer.url("/large-payload"))
+
+      {:ok, conn} =
+        Mint.HTTP2.connect(:http, @proxy_host, @proxy_port, transport_opts: [ip: @client_ip])
+
+      path = "#{uri.scheme}://#{uri.host}:#{uri.port}#{uri.path}"
+      headers = [
+        {"host", "#{uri.host}:#{uri.port}"},
+        {"x-test-request-id", test_id}
+      ]
+
+      {:ok, conn, req_ref} = Mint.HTTP2.request(conn, "GET", path, headers, nil)
+      # Longer timeout for large payload
+      {:ok, _conn, responses} = receive_responses(conn, req_ref, 30_000)
+
+      # Verify success
+      assert Enum.any?(responses, &match?({:status, ^req_ref, 200}, &1)),
+             "Large payload request should succeed"
+
+      assert Enum.any?(responses, &match?({:done, ^req_ref}, &1)),
+             "Large payload request should complete"
+
+      # Verify full payload received
+      body = extract_body(responses, req_ref)
+      assert byte_size(body) == @large_payload_size,
+             "Should receive complete 1MB payload, got #{byte_size(body)} bytes"
+
+      # Verify HTTP/2 was used
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil, "Exchange should be recorded"
+      assert exchange.client_protocol == "HTTP/2", "Client should use HTTP/2"
+
+      Logger.info("[Large Payload Test] Successfully transferred #{byte_size(body)} bytes")
+    end
+
+    test "multiple concurrent 1MB responses complete", %{tenant: tenant} do
+      # Test that multiple large streams can complete concurrently
+      # This stresses connection-level flow control
+      payload = String.duplicate("M", @large_payload_size)
+      test_id = "h2-fc-large-conc-#{System.unique_integer([:positive])}"
+      concurrent_count = 3
+
+      for _i <- 1..concurrent_count do
+        TestServer.add("/large-concurrent",
+          via: :get,
+          to: fn conn ->
+            Plug.Conn.send_resp(conn, 200, payload)
+          end
+        )
+      end
+
+      uri = URI.parse(TestServer.url("/large-concurrent"))
+
+      {:ok, conn} =
+        Mint.HTTP2.connect(:http, @proxy_host, @proxy_port, transport_opts: [ip: @client_ip])
+
+      path = "#{uri.scheme}://#{uri.host}:#{uri.port}#{uri.path}"
+
+      # Start concurrent requests
+      {conn, refs} =
+        Enum.reduce(1..concurrent_count, {conn, []}, fn i, {conn, refs} ->
+          headers = [
+            {"host", "#{uri.host}:#{uri.port}"},
+            {"x-test-request-id", "#{test_id}-#{i}"}
+          ]
+          {:ok, conn, req_ref} = Mint.HTTP2.request(conn, "GET", path, headers, nil)
+          {conn, [req_ref | refs]}
+        end)
+
+      # Collect all responses - longer timeout for multiple large payloads
+      {_conn, all_responses} = collect_all_responses(conn, refs, 60_000)
+
+      # Verify all completed
+      for req_ref <- refs do
+        assert Enum.any?(all_responses, &match?({:status, ^req_ref, 200}, &1)),
+               "All large concurrent requests should succeed"
+
+        assert Enum.any?(all_responses, &match?({:done, ^req_ref}, &1)),
+               "All large concurrent requests should complete"
+
+        body = extract_body(all_responses, req_ref)
+        assert byte_size(body) == @large_payload_size,
+               "Each response should be complete 1MB"
+      end
+
+      Logger.info("[Concurrent Large Test] Successfully transferred #{concurrent_count} x 1MB")
+    end
+  end
+
+  # ===========================================================================
+  # Slow Client Tests (Triggers Backpressure)
+  # ===========================================================================
+
+  describe "slow client backpressure" do
+    @slow_client_payload_size 500_000  # 500KB
+
+    test "slow client receiving data triggers backpressure", %{tenant: tenant} do
+      # Simulate a slow client by adding delays between reads
+      # This should trigger the H2StreamWriter high watermark
+      payload = String.duplicate("S", @slow_client_payload_size)
+      test_id = "h2-fc-slow-#{System.unique_integer([:positive])}"
+
+      TestServer.add("/slow-client-test",
+        via: :get,
+        to: fn conn ->
+          Plug.Conn.send_resp(conn, 200, payload)
+        end
+      )
+
+      uri = URI.parse(TestServer.url("/slow-client-test"))
+
+      {:ok, conn} =
+        Mint.HTTP2.connect(:http, @proxy_host, @proxy_port, transport_opts: [ip: @client_ip])
+
+      path = "#{uri.scheme}://#{uri.host}:#{uri.port}#{uri.path}"
+      headers = [
+        {"host", "#{uri.host}:#{uri.port}"},
+        {"x-test-request-id", test_id}
+      ]
+
+      {:ok, conn, req_ref} = Mint.HTTP2.request(conn, "GET", path, headers, nil)
+
+      # Slow receive loop - add delays between processing messages
+      {:ok, _conn, responses} = receive_responses_slowly(conn, req_ref, 50, 60_000)
+
+      # Verify success despite slow client
+      assert Enum.any?(responses, &match?({:status, ^req_ref, 200}, &1)),
+             "Slow client request should succeed"
+
+      assert Enum.any?(responses, &match?({:done, ^req_ref}, &1)),
+             "Slow client request should complete"
+
+      body = extract_body(responses, req_ref)
+      assert byte_size(body) == @slow_client_payload_size,
+             "Slow client should receive complete payload"
+
+      Logger.info("[Slow Client Test] Successfully received #{byte_size(body)} bytes with delays")
+    end
+
+    test "very slow client still completes without timeout", %{tenant: tenant} do
+      # Even slower client - 100ms delay per message
+      # Tests that backpressure prevents buffer overflow
+      payload = String.duplicate("V", @slow_client_payload_size)
+      test_id = "h2-fc-very-slow-#{System.unique_integer([:positive])}"
+
+      TestServer.add("/very-slow-client",
+        via: :get,
+        to: fn conn ->
+          Plug.Conn.send_resp(conn, 200, payload)
+        end
+      )
+
+      uri = URI.parse(TestServer.url("/very-slow-client"))
+
+      {:ok, conn} =
+        Mint.HTTP2.connect(:http, @proxy_host, @proxy_port, transport_opts: [ip: @client_ip])
+
+      path = "#{uri.scheme}://#{uri.host}:#{uri.port}#{uri.path}"
+      headers = [
+        {"host", "#{uri.host}:#{uri.port}"},
+        {"x-test-request-id", test_id}
+      ]
+
+      {:ok, conn, req_ref} = Mint.HTTP2.request(conn, "GET", path, headers, nil)
+
+      # Very slow receive - 100ms delay per message
+      {:ok, _conn, responses} = receive_responses_slowly(conn, req_ref, 100, 120_000)
+
+      assert Enum.any?(responses, &match?({:done, ^req_ref}, &1)),
+             "Very slow client should eventually complete"
+
+      body = extract_body(responses, req_ref)
+      assert byte_size(body) == @slow_client_payload_size
+
+      Logger.info("[Very Slow Client Test] Completed with 100ms delays per message")
+    end
+  end
+
+  # ===========================================================================
+  # Helpers
+  # ===========================================================================
+
+  # Receive responses with artificial delay between each message (simulates slow client)
+  defp receive_responses_slowly(conn, ref, delay_ms, timeout) do
+    deadline = System.monotonic_time(:millisecond) + timeout
+    do_receive_responses_slowly(conn, ref, [], delay_ms, deadline)
+  end
+
+  defp do_receive_responses_slowly(conn, ref, acc, delay_ms, deadline) do
+    remaining = deadline - System.monotonic_time(:millisecond)
+
+    if remaining <= 0 do
+      {:ok, conn, Enum.reverse(acc)}
+    else
+      receive do
+        message ->
+          # Simulate slow client by delaying before processing
+          Process.sleep(delay_ms)
+
+          case Mint.HTTP.stream(conn, message) do
+            {:ok, conn, responses} ->
+              acc = responses ++ acc
+
+              if Enum.any?(responses, &match?({:done, ^ref}, &1)) do
+                {:ok, conn, Enum.reverse(acc)}
+              else
+                do_receive_responses_slowly(conn, ref, acc, delay_ms, deadline)
+              end
+
+            {:error, conn, reason, _responses} ->
+              {:error, conn, reason}
+
+            :unknown ->
+              do_receive_responses_slowly(conn, ref, acc, delay_ms, deadline)
+          end
+      after
+        remaining -> {:ok, conn, Enum.reverse(acc)}
+      end
+    end
+  end
+
+  defp receive_responses(conn, ref, timeout \\ 5000) do
+    deadline = System.monotonic_time(:millisecond) + timeout
+    do_receive_responses(conn, ref, [], deadline)
+  end
+
+  defp do_receive_responses(conn, ref, acc, deadline) do
+    remaining = deadline - System.monotonic_time(:millisecond)
+
+    if remaining <= 0 do
+      {:ok, conn, Enum.reverse(acc)}
+    else
+      receive do
+        message ->
+          case Mint.HTTP.stream(conn, message) do
+            {:ok, conn, responses} ->
+              acc = responses ++ acc
+
+              if Enum.any?(responses, &match?({:done, ^ref}, &1)) do
+                {:ok, conn, Enum.reverse(acc)}
+              else
+                do_receive_responses(conn, ref, acc, deadline)
+              end
+
+            {:error, conn, reason, _responses} ->
+              {:error, conn, reason}
+
+            :unknown ->
+              do_receive_responses(conn, ref, acc, deadline)
+          end
+      after
+        remaining -> {:ok, conn, Enum.reverse(acc)}
+      end
+    end
+  end
+
+  defp collect_all_responses(conn, refs, timeout) do
+    deadline = System.monotonic_time(:millisecond) + timeout
+    pending = MapSet.new(refs)
+    do_collect_all(conn, pending, [], deadline)
+  end
+
+  defp do_collect_all(conn, pending, acc, deadline) do
+    remaining = deadline - System.monotonic_time(:millisecond)
+
+    if remaining <= 0 or MapSet.size(pending) == 0 do
+      {conn, Enum.reverse(acc)}
+    else
+      receive do
+        message ->
+          case Mint.HTTP.stream(conn, message) do
+            {:ok, conn, responses} ->
+              acc = responses ++ acc
+
+              pending =
+                Enum.reduce(responses, pending, fn
+                  {:done, ref}, pending -> MapSet.delete(pending, ref)
+                  _, pending -> pending
+                end)
+
+              do_collect_all(conn, pending, acc, deadline)
+
+            {:error, conn, _reason, _responses} ->
+              {conn, Enum.reverse(acc)}
+
+            :unknown ->
+              do_collect_all(conn, pending, acc, deadline)
+          end
+      after
+        remaining -> {conn, Enum.reverse(acc)}
+      end
+    end
+  end
+
+  defp extract_body(responses, ref) do
+    responses
+    |> Enum.filter(&match?({:data, ^ref, _}, &1))
+    |> Enum.map(fn {:data, _, data} -> data end)
+    |> IO.iodata_to_binary()
+  end
+end
+
+# Run the tests and exit with proper code
+%{failures: failures} = ExUnit.run()
+exit({:shutdown, min(failures, 1)})

@@ -23,17 +23,24 @@ defmodule ReactiveProxy.Proxy.H2StreamWriter do
   - Natural cleanup when process exits
   - Easy to understand and maintain
 
-  ## Backpressure
+  ## Backpressure (Watermark-based Flow Control)
 
-  The callback uses synchronous calls (blocking) for data chunks. This provides
-  natural backpressure: if the client is slow, ssl.send() blocks, which blocks
-  the callback, which blocks MintHttp2Pool briefly. This prevents unbounded
-  mailbox growth while only blocking for the duration of one chunk write.
+  Instead of blocking the callback (which blocks MintHttp2Pool), we use
+  watermark-based flow control:
+
+  1. Callback always sends async (never blocks)
+  2. Writer checks mailbox size before each receive
+  3. When mailbox >= HIGH_WATERMARK, signal pool to pause (passive mode)
+  4. When mailbox <= LOW_WATERMARK, signal pool to resume (active mode)
+
+  This provides bounded memory (max mailbox = HIGH_WATERMARK * chunk_size)
+  without blocking the callback or causing head-of-line blocking.
   """
 
   require Logger
 
   alias ReactiveProxy.Proxy.HPAXWriterAgent
+  alias ReactiveProxy.Proxy.FlowControl.Config, as: FlowControlConfig
   alias ReactiveProxy.StreamingBodyCollector
 
   @frame_type_data 0x00
@@ -48,6 +55,9 @@ defmodule ReactiveProxy.Proxy.H2StreamWriter do
     :max_frame_size,
     :decompression_enabled,
     :process_start_time,
+    # Pool info - received via callback from MintHttp2Pool
+    pool_pid: nil,
+    upstream_ref: nil,
     status: nil,
     headers: nil,
     headers_written: false,
@@ -55,7 +65,17 @@ defmodule ReactiveProxy.Proxy.H2StreamWriter do
     bytes_sent: 0,
     write_error: nil,
     prepared_request: nil,
-    request_start_time: nil
+    request_start_time: nil,
+    backpressure_sent: false,
+    # Byte-based flow control (replaces message-count watermarks)
+    buffer_bytes: 0,
+    # Write batching - accumulate frames before flushing to reduce syscalls
+    write_buffer: [],
+    write_buffer_size: 0,
+    # Cached config values (avoid Application.get_env on every chunk)
+    high_watermark_bytes: 524_288,
+    low_watermark_bytes: 65_536,
+    batch_threshold_bytes: 65_536
   ]
 
   @doc """
@@ -65,6 +85,21 @@ defmodule ReactiveProxy.Proxy.H2StreamWriter do
 
   The writer should be started BEFORE making the upstream request,
   so the callback can immediately forward messages to it.
+
+  ## Options
+
+    * `:parent_pid` - Required. PID to notify on completion
+    * `:connection_id` - Required. Connection identifier
+    * `:stream_id` - Required. Stream identifier
+    * `:socket` - Required. Client socket for writing
+    * `:socket_type` - Required. :ssl or :gen_tcp
+    * `:tenant_id` - Optional. Tenant identifier
+    * `:max_frame_size` - Optional. Max HTTP/2 frame size (default 16384)
+    * `:decompression_enabled` - Optional. Enable response decompression (default true)
+    * `:process_start_time` - Optional. Request start time for telemetry
+
+  Note: pool_pid and upstream_ref are received via the callback from MintHttp2Pool
+  (as `{:pool_info, pool_pid, upstream_ref}`) and are used for backpressure signaling.
   """
   def start_link(opts) do
     parent_pid = Keyword.fetch!(opts, :parent_pid)
@@ -77,6 +112,9 @@ defmodule ReactiveProxy.Proxy.H2StreamWriter do
     decompression_enabled = Keyword.get(opts, :decompression_enabled, true)
     process_start_time = Keyword.get(opts, :process_start_time)
 
+    # Cache config values at startup to avoid Application.get_env on every chunk
+    flow_config = FlowControlConfig.config()
+
     state = %__MODULE__{
       socket: socket,
       socket_type: socket_type,
@@ -86,7 +124,10 @@ defmodule ReactiveProxy.Proxy.H2StreamWriter do
       tenant_id: tenant_id,
       max_frame_size: max_frame_size,
       decompression_enabled: decompression_enabled,
-      process_start_time: process_start_time
+      process_start_time: process_start_time,
+      high_watermark_bytes: Map.get(flow_config, :writer_high_watermark_bytes, 524_288),
+      low_watermark_bytes: Map.get(flow_config, :writer_low_watermark_bytes, 65_536),
+      batch_threshold_bytes: Map.get(flow_config, :write_batch_threshold_bytes, 65_536)
     }
 
     pid = spawn_link(fn -> loop(state) end)
@@ -94,51 +135,51 @@ defmodule ReactiveProxy.Proxy.H2StreamWriter do
   end
 
   @doc """
-  Build a callback that forwards messages to the writer with backpressure.
+  Build a callback that forwards messages to the writer.
 
-  For data chunks, uses synchronous calls to block until the chunk is written.
-  This provides backpressure: if the client is slow, the callback blocks,
-  which briefly blocks MintHttp2Pool, preventing unbounded mailbox growth.
+  All messages are sent asynchronously (non-blocking). Backpressure is handled
+  via watermark-based flow control: when the writer's mailbox gets too full,
+  it signals the pool to switch to passive mode (stop reading from upstream).
 
-  Status and headers use async sends since they're small and infrequent.
+  This approach:
+  - Never blocks the callback (no head-of-line blocking in MintHttp2Pool)
+  - Provides bounded memory (mailbox size limited by watermarks)
+  - Propagates backpressure to upstream via TCP flow control
   """
   def build_callback(writer_pid) do
     fn msg ->
-      case msg do
-        {:data, _chunk} ->
-          # Synchronous call for data - blocks until chunk is written to socket
-          # This provides backpressure to upstream
-          sync_call(writer_pid, {:upstream, msg})
-
-        _ ->
-          # Async for status/headers/recording_info/done - small, infrequent
-          send(writer_pid, {:upstream, msg})
-      end
-
+      # Always async - watermarks handle backpressure
+      send(writer_pid, {:upstream, msg})
       :ok
     end
   end
 
-  # Simple synchronous call with infinity timeout (blocked by ssl.send)
-  defp sync_call(pid, msg) do
-    ref = make_ref()
-    send(pid, {:sync, {self(), ref}, msg})
-
-    receive do
-      {:reply, ^ref, result} -> result
-    end
-  end
-
   # Main loop - receives messages and processes them
+  # Checks watermarks before each receive to signal backpressure if needed
   defp loop(state) do
+    # Check byte-based watermarks and signal backpressure if needed
+    state = check_watermarks(state)
+
+    # Flush write buffer on empty mailbox (reduces latency for small responses)
+    state =
+      case Process.info(self(), :message_queue_len) do
+        {:message_queue_len, 0} when state.write_buffer_size > 0 ->
+          flush_write_buffer(state)
+
+        _ ->
+          state
+      end
+
     receive do
-      # Synchronous call for data chunks (provides backpressure)
-      {:sync, {caller, ref}, {:upstream, {:data, chunk}}} ->
+      # Pool info - received first from MintHttp2Pool for backpressure signaling
+      {:upstream, {:pool_info, pool_pid, upstream_ref}} ->
+        loop(%{state | pool_pid: pool_pid, upstream_ref: upstream_ref})
+
+      # Data chunks (async - backpressure via watermarks)
+      {:upstream, {:data, chunk}} ->
         state = handle_data(state, chunk)
-        send(caller, {:reply, ref, :ok})
         loop(state)
 
-      # Async messages for everything else
       {:upstream, {:status, status}} ->
         loop(%{state | status: status})
 
@@ -154,14 +195,68 @@ defmodule ReactiveProxy.Proxy.H2StreamWriter do
         })
 
       {:upstream, {:done, upstream_result}} ->
+        # Signal resume before exiting to ensure pool is in active mode
+        if state.backpressure_sent and state.pool_pid do
+          send(
+            state.pool_pid,
+            {:stream_backpressure, state.connection_id, state.upstream_ref, :resume}
+          )
+        end
+
         handle_done(state, upstream_result)
 
       {:stop, reason} ->
+        # Signal resume before exiting
+        if state.backpressure_sent and state.pool_pid do
+          send(
+            state.pool_pid,
+            {:stream_backpressure, state.connection_id, state.upstream_ref, :resume}
+          )
+        end
+
         handle_stop(state, reason)
 
       {:get_state, from} ->
         send(from, {:writer_state, state})
         loop(state)
+    end
+  end
+
+  # Check byte-based watermarks and signal backpressure
+  # Only signals if pool_pid is set (received via :pool_info message)
+  # Uses cached config values to avoid Application.get_env overhead
+  defp check_watermarks(%{pool_pid: nil} = state), do: state
+
+  defp check_watermarks(state) do
+    cond do
+      # High watermark: signal pool to pause reading upstream
+      state.buffer_bytes >= state.high_watermark_bytes and not state.backpressure_sent ->
+        Logger.debug(
+          "[H2StreamWriter] High watermark reached (#{state.buffer_bytes} >= #{state.high_watermark_bytes} bytes) for stream #{state.stream_id}, signaling pause"
+        )
+
+        send(
+          state.pool_pid,
+          {:stream_backpressure, state.connection_id, state.upstream_ref, :pause}
+        )
+
+        %{state | backpressure_sent: true}
+
+      # Low watermark: signal pool to resume reading upstream
+      state.buffer_bytes <= state.low_watermark_bytes and state.backpressure_sent ->
+        Logger.debug(
+          "[H2StreamWriter] Low watermark reached (#{state.buffer_bytes} <= #{state.low_watermark_bytes} bytes) for stream #{state.stream_id}, signaling resume"
+        )
+
+        send(
+          state.pool_pid,
+          {:stream_backpressure, state.connection_id, state.upstream_ref, :resume}
+        )
+
+        %{state | backpressure_sent: false}
+
+      true ->
+        state
     end
   end
 
@@ -207,26 +302,71 @@ defmodule ReactiveProxy.Proxy.H2StreamWriter do
   end
 
   defp handle_data(state, chunk) do
+    chunk_size = byte_size(chunk)
+
     # Update collector (for recording)
     collector = update_collector(state.collector, chunk)
 
-    # Write DATA frame(s) to client
-    case write_data_frames(state, chunk) do
+    # Accumulate in write buffer for batching (reduces syscalls)
+    state = %{
+      state
+      | collector: collector,
+        write_buffer: [chunk | state.write_buffer],
+        write_buffer_size: state.write_buffer_size + chunk_size,
+        buffer_bytes: state.buffer_bytes + chunk_size
+    }
+
+    # Flush if batch threshold exceeded (uses cached config)
+    if state.write_buffer_size >= state.batch_threshold_bytes do
+      flush_write_buffer(state)
+    else
+      state
+    end
+  end
+
+  # Flush accumulated write buffer to socket
+  defp flush_write_buffer(%{write_buffer_size: 0} = state), do: state
+
+  defp flush_write_buffer(state) do
+    # Build single binary from accumulated chunks (reverse to correct order)
+    data = state.write_buffer |> Enum.reverse() |> IO.iodata_to_binary()
+    bytes_to_send = state.write_buffer_size
+
+    case write_data_frames(state, data) do
       :ok ->
-        %{state | collector: collector, bytes_sent: state.bytes_sent + byte_size(chunk)}
+        # Signal pool that data was sent - allows buffer tracking for backpressure
+        if state.pool_pid && state.upstream_ref do
+          send(state.pool_pid, {:data_sent, state.connection_id, state.upstream_ref, bytes_to_send})
+        end
+
+        %{
+          state
+          | write_buffer: [],
+            write_buffer_size: 0,
+            buffer_bytes: max(0, state.buffer_bytes - bytes_to_send),
+            bytes_sent: state.bytes_sent + bytes_to_send
+        }
 
       {:error, reason} ->
         Logger.error(
           "[H2StreamWriter] Data write failed for #{state.stream_id}: #{inspect(reason)}"
         )
 
-        %{state | collector: collector, write_error: reason}
+        %{
+          state
+          | write_buffer: [],
+            write_buffer_size: 0,
+            write_error: reason
+        }
     end
   end
 
   # Handle completion - write END_STREAM, notify parent
   # If headers weren't sent via callback (HTTP/1.1 fallback), write the full response
   defp handle_done(state, upstream_result) do
+    # Flush any remaining buffered data before completion
+    state = flush_write_buffer(state)
+
     state =
       case {state.headers_written, upstream_result} do
         {false, {:ok, %Req.Response{} = response}} ->

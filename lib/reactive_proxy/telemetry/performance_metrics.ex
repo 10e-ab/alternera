@@ -129,7 +129,12 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     [:reactive_proxy, :websocket, :connection],
     [:reactive_proxy, :websocket, :message],
     [:reactive_proxy, :websocket, :closed],
-    [:reactive_proxy, :websocket, :rejected]
+    [:reactive_proxy, :websocket, :rejected],
+    # HTTP/2 flow control events
+    [:reactive_proxy, :flow_control, :window_update],
+    [:reactive_proxy, :flow_control, :window_update_failed],
+    [:reactive_proxy, :flow_control, :buffer_alarm],
+    [:reactive_proxy, :flow_control, :backpressure]
   ]
 
   # DB Connection telemetry events
@@ -335,6 +340,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       report_pool_connection_decisions(metrics)
       report_timing_metrics(metrics)
       report_db_queue_metrics(metrics)
+      report_flow_control_metrics(metrics)
 
       # Include queue pressure analysis if samples are available
       if queue_history.samples != [] do
@@ -965,7 +971,24 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       ws_bytes_server_to_client: 0,
       # WebSocket forward latency (proxy processing overhead per message)
       ws_forward_latency_client_to_server: [],
-      ws_forward_latency_server_to_client: []
+      ws_forward_latency_server_to_client: [],
+      # HTTP/2 flow control metrics (per-stream backpressure design)
+      flow_control_window_updates: 0,
+      flow_control_window_update_bytes: 0,
+      flow_control_connection_only_updates: 0,
+      # Per-stream design metrics
+      flow_control_connection_immediate_updates: 0,
+      flow_control_connection_immediate_bytes: 0,
+      flow_control_stream_only_updates: 0,
+      flow_control_stream_only_bytes: 0,
+      flow_control_update_failures: 0,
+      flow_control_buffer_alarms_triggered: 0,
+      flow_control_buffer_alarms_cleared: 0,
+      flow_control_backpressure_pause: 0,
+      flow_control_backpressure_resume: 0,
+      # Legacy metrics (for backwards compatibility)
+      flow_control_mint_pending_bytes: 0,
+      flow_control_actual_sent_bytes: 0
     }
   end
 
@@ -1701,6 +1724,79 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
          _meta
        ) do
     update_in(metrics, [:ws_rejected], &(&1 + count))
+  end
+
+  # HTTP/2 flow control - WINDOW_UPDATE sent
+  defp record_metric(
+         metrics,
+         [:reactive_proxy, :flow_control, :window_update],
+         measurements,
+         %{level: level}
+       ) do
+    bytes = Map.get(measurements, :bytes, 0)
+    mint_pending = Map.get(measurements, :mint_pending, 0)
+    actual_sent = Map.get(measurements, :actual_sent, 0)
+
+    metrics
+    |> update_in([:flow_control_window_updates], &(&1 + 1))
+    |> update_in([:flow_control_window_update_bytes], &(&1 + bytes))
+    |> update_in([:flow_control_mint_pending_bytes], &(&1 + mint_pending))
+    |> update_in([:flow_control_actual_sent_bytes], &(&1 + actual_sent))
+    |> then(fn m ->
+      case level do
+        :connection_only ->
+          update_in(m, [:flow_control_connection_only_updates], &(&1 + 1))
+
+        :connection_immediate ->
+          m
+          |> update_in([:flow_control_connection_immediate_updates], &(&1 + 1))
+          |> update_in([:flow_control_connection_immediate_bytes], &(&1 + bytes))
+
+        :stream_only ->
+          m
+          |> update_in([:flow_control_stream_only_updates], &(&1 + 1))
+          |> update_in([:flow_control_stream_only_bytes], &(&1 + bytes))
+
+        _ ->
+          m
+      end
+    end)
+  end
+
+  # HTTP/2 flow control - WINDOW_UPDATE failed
+  defp record_metric(
+         metrics,
+         [:reactive_proxy, :flow_control, :window_update_failed],
+         _measurements,
+         _meta
+       ) do
+    update_in(metrics, [:flow_control_update_failures], &(&1 + 1))
+  end
+
+  # HTTP/2 flow control - buffer alarm
+  defp record_metric(
+         metrics,
+         [:reactive_proxy, :flow_control, :buffer_alarm],
+         _measurements,
+         %{status: status}
+       ) do
+    case status do
+      :triggered -> update_in(metrics, [:flow_control_buffer_alarms_triggered], &(&1 + 1))
+      :cleared -> update_in(metrics, [:flow_control_buffer_alarms_cleared], &(&1 + 1))
+    end
+  end
+
+  # HTTP/2 flow control - backpressure signal
+  defp record_metric(
+         metrics,
+         [:reactive_proxy, :flow_control, :backpressure],
+         _measurements,
+         %{signal: signal}
+       ) do
+    case signal do
+      :pause -> update_in(metrics, [:flow_control_backpressure_pause], &(&1 + 1))
+      :resume -> update_in(metrics, [:flow_control_backpressure_resume], &(&1 + 1))
+    end
   end
 
   defp record_metric(metrics, _event, _measurements, _meta), do: metrics
@@ -2771,6 +2867,75 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     IO.puts("    Queue: avg=#{format_us(avg_queue)}, max=#{format_us(max_queue)}")
     IO.puts("    Query: avg=#{format_us(avg_query)}, max=#{format_us(max_query)}")
   end
+
+  defp report_flow_control_metrics(metrics) do
+    total_updates = metrics.flow_control_window_updates
+    total_bytes = metrics.flow_control_window_update_bytes
+    conn_only = metrics.flow_control_connection_only_updates
+    # Per-stream design metrics
+    conn_immediate = metrics.flow_control_connection_immediate_updates
+    conn_immediate_bytes = metrics.flow_control_connection_immediate_bytes
+    stream_only = metrics.flow_control_stream_only_updates
+    stream_only_bytes = metrics.flow_control_stream_only_bytes
+    failures = metrics.flow_control_update_failures
+    alarms_triggered = metrics.flow_control_buffer_alarms_triggered
+    alarms_cleared = metrics.flow_control_buffer_alarms_cleared
+    pause_count = metrics.flow_control_backpressure_pause
+    resume_count = metrics.flow_control_backpressure_resume
+
+    if total_updates > 0 or alarms_triggered > 0 or pause_count > 0 do
+      IO.puts("\n  HTTP/2 FLOW CONTROL")
+      IO.puts("  " <> String.duplicate("-", 40))
+
+      IO.puts("  WINDOW_UPDATE sent: #{total_updates}")
+      IO.puts("    Total bytes acknowledged: #{format_bytes(total_bytes)}")
+
+      # Check if per-stream design is active
+      if conn_immediate > 0 or stream_only > 0 do
+        IO.puts("  Flow control mode:")
+        IO.puts("    ✓ PER-STREAM BACKPRESSURE (auto_window_update: false)")
+        IO.puts("    Connection window: #{conn_immediate} updates, #{format_bytes(conn_immediate_bytes)} (immediate)")
+        IO.puts("    Stream windows: #{stream_only} updates, #{format_bytes(stream_only_bytes)} (threshold-based)")
+
+        if conn_only > 0 do
+          IO.puts("    Fallback (stream closed): #{conn_only}")
+        end
+      else
+        # Legacy mode detection
+        mint_pending = metrics.flow_control_mint_pending_bytes
+
+        IO.puts("  Flow control mode:")
+
+        if mint_pending > 0 do
+          IO.puts("    ✓ MANUAL (auto_window_update: false)")
+          IO.puts("    Pending ack count: #{total_updates} calls")
+          IO.puts("    Bytes tracked: #{format_bytes(mint_pending)} (counter, not buffered)")
+          IO.puts("    Connection-only (stream closed): #{conn_only}")
+        else
+          if total_bytes > 0 do
+            IO.puts("    ✗ AUTO (auto_window_update: true)")
+            IO.puts("    Mint sent WINDOW_UPDATE automatically - our acks were no-ops")
+          end
+        end
+      end
+
+      if failures > 0 do
+        IO.puts("    Failed: #{failures}")
+      end
+
+      if alarms_triggered > 0 or alarms_cleared > 0 do
+        IO.puts("  Buffer alarms: #{alarms_triggered} triggered, #{alarms_cleared} cleared")
+      end
+
+      if pause_count > 0 or resume_count > 0 do
+        IO.puts("  Backpressure signals: #{pause_count} pause, #{resume_count} resume")
+      end
+    end
+  end
+
+  defp format_bytes(bytes) when bytes < 1024, do: "#{bytes} B"
+  defp format_bytes(bytes) when bytes < 1024 * 1024, do: "#{Float.round(bytes / 1024, 1)} KB"
+  defp format_bytes(bytes), do: "#{Float.round(bytes / (1024 * 1024), 2)} MB"
 
   defp report_queue_pressure_inline(analysis) when map_size(analysis) == 0 do
     IO.puts("  No queue samples collected")
@@ -4163,9 +4328,4 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   defp format_us(us) when us >= 1000, do: "#{Float.round(us / 1000, 2)}ms"
   defp format_us(us) when is_float(us), do: "#{Float.round(us, 1)}µs"
   defp format_us(us), do: "#{us}µs"
-
-  # Format bytes to human readable
-  defp format_bytes(bytes) when bytes >= 1_000_000, do: "#{Float.round(bytes / 1_000_000, 2)} MB"
-  defp format_bytes(bytes) when bytes >= 1_000, do: "#{Float.round(bytes / 1_000, 2)} KB"
-  defp format_bytes(bytes), do: "#{bytes} B"
 end

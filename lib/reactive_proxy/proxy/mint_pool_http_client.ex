@@ -267,6 +267,84 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
     end
   end
 
+  @doc """
+  Make an async HTTP/2 request that returns immediately.
+
+  Returns:
+  - `{:ok, caller_ref, :http2}` - Request started, caller will receive
+    `{:http2_completion, caller_ref, result}` when complete
+  - `{:fallback_to_sync, reason}` - Cannot use async (HTTP/1.1 or error),
+    caller should use sync `request/5` instead
+
+  This is used for true streaming where we need to handle response chunks
+  in real-time instead of waiting for the full response.
+  """
+  def request_async(method, url, headers, body, opts \\ []) do
+    tenant_id = Keyword.get(opts, :tenant_id, "default")
+
+    # Parse the URL
+    uri = URI.parse(url)
+    scheme = Map.get(@known_schemes, uri.scheme || "http", :http)
+    host = uri.host
+    port = uri.port || default_port(scheme)
+    path = uri.path || "/"
+    path = if uri.query, do: "#{path}?#{uri.query}", else: path
+
+    # Check protocol - async only works for HTTP/2
+    client_preference = ProtocolDetector.detect_client_preference(headers)
+    protocol_pref = Keyword.get(opts, :protocol_preference, client_preference)
+
+    if protocol_pref == :http1 do
+      {:fallback_to_sync, :http1_forced}
+    else
+      protocol = ProtocolCache.get_protocol(scheme, host, port, tenant_id)
+
+      case protocol do
+        :http1 ->
+          {:fallback_to_sync, :http1_detected}
+
+        :http2 ->
+          do_http2_request_async(tenant_id, scheme, host, port, path, method, headers, body, opts)
+      end
+    end
+  end
+
+  # Async HTTP/2 request - returns immediately with caller_ref
+  defp do_http2_request_async(tenant_id, scheme, host, port, path, method, headers, body, opts) do
+    pool_name = ensure_http2_pool_exists(tenant_id, host, port, opts)
+
+    caller = self()
+    caller_ref = make_ref()
+    tenant_config = get_tenant_pool_config(tenant_id)
+
+    # Completion callback sends result to caller
+    completion_callback = fn
+      {:activity, _ref, _bytes} ->
+        :ok
+
+      {result, ref} ->
+        send(caller, {:http2_completion, ref, result})
+    end
+
+    opts =
+      opts
+      |> Keyword.put(:completion_callback, completion_callback)
+      |> Keyword.put(:caller_ref, caller_ref)
+      |> Keyword.put_new(:timeout, tenant_config.read_timeout_ms)
+
+    case MintHttp2Pool.request(pool_name, scheme, host, port, path, method, headers, body, opts) do
+      {:ok, ^caller_ref} ->
+        # Return immediately - don't wait for completion!
+        {:ok, caller_ref, :http2}
+
+      {:error, :too_many_concurrent_requests} ->
+        {:fallback_to_sync, :too_many_streams}
+
+      {:error, reason} ->
+        {:fallback_to_sync, reason}
+    end
+  end
+
   # Private functions
 
   defp default_port(:http), do: 80
@@ -842,8 +920,14 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
     timeout = Keyword.get(opts, :timeout, tenant_config.read_timeout_ms)
 
     # Completion callback sends result to caller
-    completion_callback = fn {result, ref} ->
-      send(caller, {:http2_completion, ref, result})
+    # Also handles activity notifications (ignored for this sync helper)
+    completion_callback = fn
+      {:activity, _ref, _bytes} ->
+        # Activity notification - ignored for sync path, we just wait for completion
+        :ok
+
+      {result, ref} ->
+        send(caller, {:http2_completion, ref, result})
     end
 
     # Add completion callback and caller_ref to opts

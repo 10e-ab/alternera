@@ -149,6 +149,32 @@ config :reactive_proxy,
     # Whether to log TLS alerts
     log_alert: false
   ],
+  # HTTP/2 flow control configuration (Cowboy-inspired)
+  # See ReactiveProxy.Proxy.FlowControl.Config for documentation
+  http2_flow_control: %{
+    # WINDOW_UPDATE thresholds (bytes) - only acknowledge when pending bytes exceed threshold
+    # MUST be <= initial window size (64KB) to avoid deadlock
+    # 32KB
+    connection_window_update_threshold_bytes: 32_768,
+    # 32KB
+    stream_window_update_threshold_bytes: 32_768,
+
+    # Buffer limits (bytes) - stop acknowledging when exceeded to apply upstream backpressure
+    # 16MB - total across all streams
+    max_connection_buffer_size_bytes: 16_000_000,
+    # 8MB - per stream
+    max_stream_buffer_size_bytes: 8_000_000,
+
+    # Writer byte-based watermarks (replaces message-count watermarks)
+    # 512KB - signal pool to pause
+    writer_high_watermark_bytes: 524_288,
+    # 64KB - signal pool to resume
+    writer_low_watermark_bytes: 65_536,
+
+    # Write batching (bytes) - accumulate DATA frames before flushing to reduce syscalls
+    # 64KB
+    write_batch_threshold_bytes: 65_536
+  },
   # StreamBuffer configuration for high-frequency LiveView updates
   # Batches messages to prevent LiveView mailbox overflow under load
   stream_buffer: %{

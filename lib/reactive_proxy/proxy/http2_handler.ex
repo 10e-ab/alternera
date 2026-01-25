@@ -2024,7 +2024,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
       :ok
     else
       # Try direct write to socket
-      case H2DirectWriter.try_async_write(ctx.connection_id, ctx.stream_id, chunk) do
+      case H2DirectWriter.try_direct_write(ctx.connection_id, ctx.stream_id, chunk) do
         {:ok, :direct} ->
           # Written directly to socket
           send(ctx.parent_pid, {:stream_body_chunk, ctx.stream_id, chunk})

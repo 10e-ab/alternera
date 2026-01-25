@@ -642,17 +642,27 @@ defmodule ReactiveProxy.StreamingBodyCollector do
   end
 
   defp close_file(%{file_handle: file}) when is_pid(file) do
-    # CRITICAL: With :delayed_write, we MUST sync AND handle close errors
-    # The buffer might not be flushed to disk yet, so we need to force it
-    with :ok <- file_datasync(file),
-         :ok <- File.close(file) do
+    # Check if file handle process is still alive (can die during abrupt connection closures)
+    if not Process.alive?(file) do
+      # File handle process already terminated - nothing to close
       :ok
     else
-      {:error, reason} ->
-        Logger.error("[COLLECTOR] Failed to close/sync file: #{inspect(reason)}")
-        # Try to close anyway to cleanup the handle
-        File.close(file)
-        {:error, reason}
+      # CRITICAL: With :delayed_write, we MUST sync AND handle close errors
+      # The buffer might not be flushed to disk yet, so we need to force it
+      with :ok <- file_datasync(file),
+           :ok <- File.close(file) do
+        :ok
+      else
+        {:error, :terminated} ->
+          # Expected during abrupt connection closures in load tests
+          :ok
+
+        {:error, reason} ->
+          Logger.error("[COLLECTOR] Failed to close/sync file: #{inspect(reason)}")
+          # Try to close anyway to cleanup the handle
+          File.close(file)
+          {:error, reason}
+      end
     end
   end
 
