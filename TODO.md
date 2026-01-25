@@ -2,8 +2,9 @@
 - [ ] Not happy with the Metrics implementation, we need to rethink it
 - [ ] What happens/shows in exchange details when we delete associated Rules or Tests
 - [ ] Add load test for passthrough mode, both http and https
+
 - [ ] Add all http methods to our load tests
-- [ ] Periodic clean up of old partitions in the database does not run
+- [x] Periodic clean up of old partitions in the database does not run
 - [x] Make metrics a feature flag 
 - [x] Analyze why we are using so much CPU when idle
 - [ ] When i use the proxy in maven it fails with downloading, not sure what goes wrong
@@ -42,6 +43,7 @@
 ## Proxy/Backend
 - [ ] There is GenServer bottleneck in the interpreted rules engine
 - [ ] Remove Req dependency from the proxy and dont use Req structs in the proxy
+- [ ] Port `{:error, {:shutdown, _}}` case clause fix to feature/http2-flow-control branch (mint_pool_http_client.ex lines ~658 and ~905) - handles HTTP/2 pool shutdown during request
 
 ### Performance & Scalability
 

@@ -622,6 +622,27 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
               # Reply with success - request is now in flight
               {:keep_state, new_state, [{:reply, from, {:ok, caller_ref}}]}
 
+            {:ok_streaming, conn, ref, stream_fn} ->
+              # Streaming body - track request and spawn body streamer
+              new_state =
+                track_request(
+                  state,
+                  conn,
+                  ref,
+                  caller_ref,
+                  completion_callback,
+                  response_callback,
+                  tenant_id,
+                  %{streaming_body: true}
+                )
+
+              # Spawn a process to stream body chunks
+              pool = self()
+              spawn_body_streamer(pool, ref, stream_fn)
+
+              # Reply with success - request is now in flight
+              {:keep_state, new_state, [{:reply, from, {:ok, caller_ref}}]}
+
             {:error, conn, %Mint.HTTPError{reason: :too_many_concurrent_requests} = reason} ->
               # Stream capacity race condition - reply with error
               {:keep_state, %{state | conn: conn}, [{:reply, from, {:error, reason}}]}
@@ -1950,14 +1971,18 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
         %{state | flow_control: %{fc | connection_alarmed: true}}
 
       # Clear alarm when buffer drops below 75% (hysteresis to prevent oscillation)
-      fc.connection_alarmed and fc.connection_buffer_size < FlowControlConfig.alarm_clear_threshold() ->
+      fc.connection_alarmed and
+          fc.connection_buffer_size < FlowControlConfig.alarm_clear_threshold() ->
         Logger.info(
           "[HTTP/2 Pool] Buffer alarm CLEARED: #{fc.connection_buffer_size} bytes < #{FlowControlConfig.alarm_clear_threshold()} threshold"
         )
 
         :telemetry.execute(
           [:reactive_proxy, :flow_control, :buffer_alarm],
-          %{buffer_size: fc.connection_buffer_size, threshold: FlowControlConfig.alarm_clear_threshold()},
+          %{
+            buffer_size: fc.connection_buffer_size,
+            threshold: FlowControlConfig.alarm_clear_threshold()
+          },
           %{state: :cleared, host: state.host, port: state.port}
         )
 

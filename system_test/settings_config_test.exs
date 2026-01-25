@@ -250,20 +250,20 @@ defmodule ReactiveProxy.SystemTest.SettingsConfigTest do
       # Set a custom timeout (30 seconds)
       {:ok, _} =
         SystemTestHelper.update_tenant_via_api(tenant.id, %{
-          response_timeout_ms: 30000
+          read_timeout_ms: 30000
         })
 
       Process.sleep(200)
 
       settings = get_all_settings(tenant.id)
-      assert settings.response_timeout_ms == 30000
+      assert settings.read_timeout_ms == 30000
     end
 
     test "can reset response timeout to default", %{tenant: tenant} do
       # Set a custom timeout first
       {:ok, _} =
         SystemTestHelper.update_tenant_via_api(tenant.id, %{
-          response_timeout_ms: 45000
+          read_timeout_ms: 45000
         })
 
       Process.sleep(100)
@@ -271,20 +271,20 @@ defmodule ReactiveProxy.SystemTest.SettingsConfigTest do
       # Reset to default (nil)
       {:ok, _} =
         SystemTestHelper.update_tenant_via_api(tenant.id, %{
-          response_timeout_ms: nil
+          read_timeout_ms: nil
         })
 
       Process.sleep(100)
 
       settings = get_all_settings(tenant.id)
-      assert settings.response_timeout_ms == nil
+      assert settings.read_timeout_ms == nil
     end
 
     test "response timeout affects slow requests", %{tenant: tenant} do
       # Set a very short timeout (2 seconds)
       {:ok, _} =
         SystemTestHelper.update_tenant_via_api(tenant.id, %{
-          response_timeout_ms: 2000
+          read_timeout_ms: 2000
         })
 
       Process.sleep(300)
@@ -595,7 +595,7 @@ defmodule ReactiveProxy.SystemTest.SettingsConfigTest do
         SystemTestHelper.update_tenant_via_api(tenant.id, %{
           recording_mode: "record_all",
           websocket_enabled: true,
-          response_timeout_ms: 60000,
+          read_timeout_ms: 60000,
           retry_policy: "safe",
           enable_response_decompression: true
         })
@@ -605,7 +605,7 @@ defmodule ReactiveProxy.SystemTest.SettingsConfigTest do
       settings = get_all_settings(tenant.id)
       assert settings.recording_mode == :record_all
       assert settings.websocket_enabled == true
-      assert settings.response_timeout_ms == 60000
+      assert settings.read_timeout_ms == 60000
       assert settings.retry_policy == :safe
       assert settings.enable_response_decompression == true
     end
@@ -636,7 +636,7 @@ defmodule ReactiveProxy.SystemTest.SettingsConfigTest do
           ssl_skip_verification_hostnames: tenant.ssl_skip_verification_hostnames || [],
 
           # Timeout settings
-          response_timeout_ms: tenant.response_timeout_ms,
+          read_timeout_ms: tenant.read_timeout_ms,
 
           # Retention settings
           http_exchanges_retention_weeks: tenant.http_exchanges_retention_weeks,
@@ -675,7 +675,7 @@ defmodule ReactiveProxy.SystemTest.SettingsConfigTest do
       enable_response_decompression: settings[:enable_response_decompression],
       ssl_verification_mode: to_string(settings[:ssl_verification_mode] || :verify_peer),
       ssl_skip_verification_hostnames: settings[:ssl_skip_verification_hostnames] || [],
-      response_timeout_ms: settings[:response_timeout_ms],
+      read_timeout_ms: settings[:read_timeout_ms],
       http1_pool_size: settings[:http1_pool_size],
       http2_max_connections_per_host: settings[:http2_max_connections_per_host],
       http2_busy_threshold: settings[:http2_busy_threshold],

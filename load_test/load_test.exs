@@ -25,6 +25,8 @@
       warmup: :integer,
       delay: :integer,
       payload: :string,
+      methods: :string,
+      summary: :boolean,
       list: :boolean,
       help: :boolean
     ],
@@ -35,6 +37,8 @@
       w: :warmup,
       d: :delay,
       P: :payload,
+      M: :methods,
+      S: :summary,
       l: :list,
       h: :help
     ]
@@ -57,6 +61,9 @@ if opts[:help] do
                        Use -d 1 or higher for realistic load simulation
     -P, --payload      Payload mode: "small" (default) or "large" for large file tests
                        Large mode tests throughput (MB/s) instead of requests/s
+    -M, --methods      HTTP methods to test: get, post, put, patch, delete, or "all"
+                       Comma-separated for multiple: "get,post,put" (default: get)
+    -S, --summary      Show summary/tips at end of test (default: false)
     -l, --list         List available scenarios and exit
     -h, --help         Show this help message
 
@@ -66,6 +73,14 @@ if opts[:help] do
     http2     - HTTP/2 inbound (client uses HTTP/2 to proxy)
     https1_https2     - HTTPS/1 inbound → HTTP/2 outbound (proxy uses HTTP/2 to upstream)
     websocket - WebSocket over CONNECT tunnels
+
+  HTTP Methods (use -M to select):
+    get      - /fast, /slow, /json, /large (~73KB response)
+    post     - /data (small body), /large (~73KB request body)
+    put      - /data/:id (update operations)
+    patch    - /data/:id (partial updates)
+    delete   - /data/:id (delete operations)
+    all      - All of the above
 
   Scenarios (1-5) for small payload mode:
     1. Light load       - Low concurrency baseline
@@ -97,6 +112,13 @@ if opts[:help] do
     elixir load_test/load_test.exs -p https -P large          # Test large file throughput
     elixir load_test/load_test.exs -p http2 -P large -s 3     # Test 50MB files over HTTP/2
     elixir load_test/load_test.exs -p http -P large -s 5      # Concurrent large downloads
+
+  HTTP method examples:
+    elixir load_test/load_test.exs -p http -M get             # GET only (default)
+    elixir load_test/load_test.exs -p http -M post            # POST only
+    elixir load_test/load_test.exs -p http -M get,post        # GET and POST
+    elixir load_test/load_test.exs -p http -M all             # All methods (GET, POST, PUT, PATCH, DELETE)
+    elixir load_test/load_test.exs -p https -M put,patch,delete  # Write operations only
   """)
 
   System.halt(0)
@@ -114,6 +136,34 @@ payload_mode = case opts[:payload] do
   other ->
     IO.puts("Warning: Unknown payload mode '#{other}', using 'small'")
     :small
+end
+
+# Parse HTTP methods option
+http_methods = case opts[:methods] do
+  nil -> [:get]  # Default to GET only for backwards compatibility
+  "all" -> [:get, :post, :put, :patch, :delete]
+  methods_str ->
+    methods_str
+    |> String.downcase()
+    |> String.split(",")
+    |> Enum.map(&String.trim/1)
+    |> Enum.map(fn
+      "get" -> :get
+      "post" -> :post
+      "put" -> :put
+      "patch" -> :patch
+      "delete" -> :delete
+      other ->
+        IO.puts("Warning: Unknown HTTP method '#{other}', ignoring")
+        nil
+    end)
+    |> Enum.reject(&is_nil/1)
+    |> case do
+      [] ->
+        IO.puts("Warning: No valid methods specified, using 'get'")
+        [:get]
+      methods -> methods
+    end
 end
 
 protocol =
@@ -509,11 +559,15 @@ defmodule LoadTest.Runner do
     warmup_rounds = Keyword.get(opts, :warmup_rounds, 0)
     delay_ms = Keyword.get(opts, :delay_ms, 0)
     payload_mode = Keyword.get(opts, :payload_mode, :small)
+    http_methods = Keyword.get(opts, :http_methods, [:get])
+    show_summary = Keyword.get(opts, :show_summary, false)
 
     title = protocol_title(protocol)
     mode_suffix = if payload_mode == :large, do: " (Large File)", else: ""
+    methods_str = http_methods |> Enum.map(&String.upcase(to_string(&1))) |> Enum.join(", ")
     IO.puts("\n🚀 ReactiveProxy #{title} Load Test#{mode_suffix}")
     IO.puts(String.duplicate("=", 60))
+    IO.puts("HTTP Methods: #{methods_str}")
 
     if delay_ms > 0 do
       IO.puts("Delay: #{delay_ms}ms between requests (realistic load simulation)")
@@ -629,6 +683,7 @@ defmodule LoadTest.Runner do
       )
 
       # Warmup proxy connections (no pacing during warmup for faster warm-up)
+      # Use GET only for warmup to keep it simple
       if proxy_available do
         IO.puts("   └─ Warming up proxy...")
 
@@ -640,7 +695,8 @@ defmodule LoadTest.Runner do
           warmup_rounds,
           :proxy,
           ports,
-          0
+          0,
+          [:get]
         )
       else
         IO.puts("   └─ Skipping warmup (proxy not available)")
@@ -667,16 +723,16 @@ defmodule LoadTest.Runner do
 
     results =
       if payload_mode == :large do
-        run_large_payload_scenarios(scenarios, protocol, title, proxy_available, ports, delay_ms)
+        run_large_payload_scenarios(scenarios, protocol, title, proxy_available, ports, delay_ms, http_methods)
       else
-        run_small_payload_scenarios(scenarios, protocol, title, proxy_available, ports, delay_ms)
+        run_small_payload_scenarios(scenarios, protocol, title, proxy_available, ports, delay_ms, http_methods)
       end
 
     # Display results
     if payload_mode == :large do
-      display_large_results(protocol, results, proxy_available, base_port, length(ports))
+      display_large_results(protocol, results, proxy_available, base_port, length(ports), show_summary)
     else
-      display_results(protocol, results, proxy_available, base_port, length(ports))
+      display_results(protocol, results, proxy_available, base_port, length(ports), show_summary)
     end
 
     # Gracefully stop mock servers to close HTTP/2 connections
@@ -758,7 +814,7 @@ defmodule LoadTest.Runner do
   # Scenario Runners
   # =============================================================================
 
-  defp run_small_payload_scenarios(scenarios, protocol, title, proxy_available, ports, delay_ms) do
+  defp run_small_payload_scenarios(scenarios, protocol, title, proxy_available, ports, delay_ms, http_methods) do
     Enum.map(scenarios, fn {name, concurrency, total, num_ports, iterations} ->
       effective_total = total * iterations
       iter_info = if iterations > 1, do: " x#{iterations} iterations", else: ""
@@ -786,7 +842,8 @@ defmodule LoadTest.Runner do
           iterations,
           :direct,
           ports,
-          delay_ms
+          delay_ms,
+          http_methods
         )
 
       # Run proxy test if available
@@ -811,7 +868,8 @@ defmodule LoadTest.Runner do
             iterations,
             :proxy,
             ports,
-            delay_ms
+            delay_ms,
+            http_methods
           )
         else
           nil
@@ -827,7 +885,7 @@ defmodule LoadTest.Runner do
     end)
   end
 
-  defp run_large_payload_scenarios(scenarios, protocol, title, proxy_available, ports, delay_ms) do
+  defp run_large_payload_scenarios(scenarios, protocol, title, proxy_available, ports, delay_ms, http_methods) do
     Enum.map(scenarios, fn {name, file_size_mb, concurrency, num_requests, num_ports, iterations} ->
       effective_requests = num_requests * iterations
       total_mb = file_size_mb * effective_requests
@@ -857,7 +915,8 @@ defmodule LoadTest.Runner do
           iterations,
           :direct,
           ports,
-          delay_ms
+          delay_ms,
+          http_methods
         )
 
       # Run proxy test if available
@@ -883,7 +942,8 @@ defmodule LoadTest.Runner do
             iterations,
             :proxy,
             ports,
-            delay_ms
+            delay_ms,
+            http_methods
           )
         else
           nil
@@ -936,7 +996,7 @@ defmodule LoadTest.Runner do
   # Small Payload Scenario Dispatch
   # =============================================================================
 
-  defp run_scenario(:http, concurrency, total, num_ports, iterations, mode, ports, delay_ms) do
+  defp run_scenario(:http, concurrency, total, num_ports, iterations, mode, ports, delay_ms, http_methods) do
     Http1Client.run_scenario(
       :http,
       concurrency,
@@ -945,11 +1005,12 @@ defmodule LoadTest.Runner do
       iterations,
       mode,
       ports,
-      delay_ms
+      delay_ms,
+      http_methods
     )
   end
 
-  defp run_scenario(:https, concurrency, total, num_ports, iterations, mode, ports, delay_ms) do
+  defp run_scenario(:https, concurrency, total, num_ports, iterations, mode, ports, delay_ms, http_methods) do
     Http1Client.run_scenario(
       :https,
       concurrency,
@@ -958,7 +1019,8 @@ defmodule LoadTest.Runner do
       iterations,
       mode,
       ports,
-      delay_ms
+      delay_ms,
+      http_methods
     )
   end
 
@@ -971,7 +1033,8 @@ defmodule LoadTest.Runner do
          iterations,
          mode,
          ports,
-         delay_ms
+         delay_ms,
+         http_methods
        ) do
     Http1Client.run_scenario(
       :https,
@@ -981,16 +1044,18 @@ defmodule LoadTest.Runner do
       iterations,
       mode,
       ports,
-      delay_ms
+      delay_ms,
+      http_methods
     )
   end
 
-  defp run_scenario(:http2, concurrency, total, num_ports, iterations, mode, ports, delay_ms) do
+  defp run_scenario(:http2, concurrency, total, num_ports, iterations, mode, ports, delay_ms, http_methods) do
     active_ports = Enum.take(ports, num_ports)
-    Http2Client.run_scenario(concurrency, total, iterations, mode, active_ports, delay_ms)
+    Http2Client.run_scenario(concurrency, total, iterations, mode, active_ports, delay_ms, http_methods)
   end
 
-  defp run_scenario(:websocket, concurrency, total, num_ports, iterations, mode, ports, delay_ms) do
+  defp run_scenario(:websocket, concurrency, total, num_ports, iterations, mode, ports, delay_ms, _http_methods) do
+    # WebSocket doesn't use HTTP methods in the same way
     WebSocketClient.run_scenario(concurrency, total, num_ports, iterations, mode, ports, delay_ms)
   end
 
@@ -998,11 +1063,12 @@ defmodule LoadTest.Runner do
   # Large Payload Scenario Dispatch
   # =============================================================================
 
-  defp run_large_scenario(protocol, file_size_mb, concurrency, num_requests, num_ports, iterations, mode, ports, delay_ms)
+  defp run_large_scenario(protocol, file_size_mb, concurrency, num_requests, num_ports, iterations, mode, ports, delay_ms, _http_methods)
        when protocol in [:http, :https, :http2, :https1_https2] do
     # Map :https1_https2 to :https for the client (client side is HTTP/1.1)
     client_protocol = if protocol == :https1_https2, do: :https, else: protocol
 
+    # Large file scenarios always use GET for downloads
     LargeFileClient.run_scenario(
       client_protocol,
       file_size_mb,
@@ -1016,7 +1082,7 @@ defmodule LoadTest.Runner do
     )
   end
 
-  defp run_large_scenario(:websocket, _file_size_mb, _concurrency, _num_requests, _num_ports, _iterations, _mode, _ports, _delay_ms) do
+  defp run_large_scenario(:websocket, _file_size_mb, _concurrency, _num_requests, _num_ports, _iterations, _mode, _ports, _delay_ms, _http_methods) do
     IO.puts("      ⚠️  WebSocket large payload testing not yet implemented")
     %{
       duration: 0,
@@ -1042,7 +1108,7 @@ defmodule LoadTest.Runner do
   # Small Payload Display
   # =============================================================================
 
-  defp display_results(protocol, results, proxy_available, base_port, num_ports) do
+  defp display_results(protocol, results, proxy_available, base_port, num_ports, show_summary) do
     Common.display_header(protocol)
 
     Enum.each(results, fn {name, concurrency, total, scenario_num_ports, direct, proxy} ->
@@ -1076,7 +1142,7 @@ defmodule LoadTest.Runner do
 
     IO.puts("\n" <> String.duplicate("=", 100))
 
-    if proxy_available do
+    if proxy_available and show_summary do
       display_summary(protocol, base_port, num_ports)
     end
   end
@@ -1085,7 +1151,7 @@ defmodule LoadTest.Runner do
   # Large Payload Display
   # =============================================================================
 
-  defp display_large_results(protocol, results, proxy_available, _base_port, _num_ports) do
+  defp display_large_results(protocol, results, proxy_available, _base_port, _num_ports, show_summary) do
     IO.puts("\n" <> String.duplicate("=", 100))
     title = protocol_title(protocol)
     IO.puts("  #{title} LARGE FILE TRANSFER RESULTS (#{length(results)} scenarios)")
@@ -1127,7 +1193,7 @@ defmodule LoadTest.Runner do
 
     IO.puts("\n" <> String.duplicate("=", 100))
 
-    if proxy_available do
+    if proxy_available and show_summary do
       LargeFileClient.display_summary(protocol)
     end
   end
@@ -1193,13 +1259,18 @@ defmodule LoadTest.Runner do
   end
 end
 
+# Parse summary option (default: false)
+show_summary = opts[:summary] == true
+
 # Run the test with the specified protocol and options
 LoadTest.Runner.run(protocol,
   scenario_filter: scenario_filter,
   request_multiplier: request_multiplier,
   warmup_rounds: warmup_rounds,
   delay_ms: delay_ms,
-  payload_mode: payload_mode
+  payload_mode: payload_mode,
+  http_methods: http_methods,
+  show_summary: show_summary
 )
 
 # Print server-side performance report

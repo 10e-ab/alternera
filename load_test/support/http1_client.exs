@@ -21,7 +21,8 @@ defmodule LoadTest.Http1Client do
         iterations,
         mode,
         ports,
-        delay_ms \\ 0
+        delay_ms \\ 0,
+        http_methods \\ [:get]
       ) do
     # Reset telemetry counters before this scenario
     Tracker.reset()
@@ -52,7 +53,7 @@ defmodule LoadTest.Http1Client do
             assigned_port = Enum.at(active_ports, rem(i - 1, length(active_ports)))
 
             Task.async(fn ->
-              run_requests(protocol, requests_per_task, i, assigned_port, mode, delay_ms)
+              run_requests(protocol, requests_per_task, i, assigned_port, mode, delay_ms, http_methods)
             end)
           end
 
@@ -71,12 +72,12 @@ defmodule LoadTest.Http1Client do
     Common.analyze_results([all_results], duration, actual_total, conn_stats)
   end
 
-  defp run_requests(protocol, count, worker_id, assigned_port, mode, delay_ms) do
+  defp run_requests(protocol, count, worker_id, assigned_port, mode, delay_ms, http_methods) do
     # Establish connection once and reuse for all requests
     case connect(protocol, assigned_port, mode) do
       {:ok, conn} ->
         {results, conn} =
-          run_requests_on_conn(conn, protocol, count, worker_id, assigned_port, mode, delay_ms)
+          run_requests_on_conn(conn, protocol, count, worker_id, assigned_port, mode, delay_ms, http_methods)
 
         # Close connection when done
         if conn && Mint.HTTP.open?(conn), do: Mint.HTTP.close(conn)
@@ -99,15 +100,15 @@ defmodule LoadTest.Http1Client do
     end
   end
 
-  defp run_requests_on_conn(conn, protocol, count, worker_id, assigned_port, mode, delay_ms) do
+  defp run_requests_on_conn(conn, protocol, count, worker_id, assigned_port, mode, delay_ms, http_methods) do
     Enum.reduce(1..count, {[], conn}, fn i, {results, conn} ->
       # Apply pacing delay before each request (except the first)
       if delay_ms > 0 and i > 1, do: Process.sleep(delay_ms)
 
-      path = pick_path(i)
+      {method, path, body} = pick_request(i, http_methods)
       start_time = System.monotonic_time(:millisecond)
 
-      case make_request(conn, path) do
+      case make_request(conn, path, method, body) do
         {:ok, conn, status_code} ->
           end_time = System.monotonic_time(:millisecond)
           Tracker.increment_reused()
@@ -116,7 +117,7 @@ defmodule LoadTest.Http1Client do
             status: :success,
             response_time: end_time - start_time,
             status_code: status_code,
-            endpoint: "#{protocol}://localhost:#{assigned_port}#{path}",
+            endpoint: "#{method} #{protocol}://localhost:#{assigned_port}#{path}",
             worker_id: worker_id,
             request_id: i
           }
@@ -131,7 +132,7 @@ defmodule LoadTest.Http1Client do
             response_time: end_time - start_time,
             error: inspect(reason),
             error_type: :request_failed,
-            endpoint: "#{protocol}://localhost:#{assigned_port}#{path}",
+            endpoint: "#{method} #{protocol}://localhost:#{assigned_port}#{path}",
             worker_id: worker_id,
             request_id: i,
             mode: mode
@@ -207,10 +208,19 @@ defmodule LoadTest.Http1Client do
     )
   end
 
-  defp make_request(nil, _path), do: {:error, nil, :no_connection}
+  defp make_request(nil, _path, _method, _body), do: {:error, nil, :no_connection}
 
-  defp make_request(conn, path) do
-    case Mint.HTTP.request(conn, "GET", path, [{"connection", "keep-alive"}], nil) do
+  defp make_request(conn, path, method, body) do
+    headers = [{"connection", "keep-alive"}]
+
+    headers =
+      if body do
+        [{"content-type", "application/json"} | headers]
+      else
+        headers
+      end
+
+    case Mint.HTTP.request(conn, method, path, headers, body) do
       {:ok, conn, ref} ->
         receive_response(conn, ref, nil)
 
@@ -250,10 +260,105 @@ defmodule LoadTest.Http1Client do
     end
   end
 
-  # Pick endpoint path
-  defp pick_path(request_index) do
-    endpoint_types = ["/fast", "/slow", "/json", "/large"]
-    Enum.at(endpoint_types, rem(request_index - 1, length(endpoint_types)))
+  # Pick endpoint path, method, and optional body
+  # Returns {method, path, body} tuple
+  defp pick_request(request_index, http_methods) do
+    # Build endpoint configs based on allowed methods
+    endpoint_configs = build_endpoint_configs(http_methods, request_index)
+
+    Enum.at(endpoint_configs, rem(request_index - 1, length(endpoint_configs)))
+  end
+
+  # Build endpoint configurations based on allowed HTTP methods
+  defp build_endpoint_configs(http_methods, request_index) do
+    configs = []
+
+    # GET endpoints (4 variants for variety)
+    configs = if :get in http_methods do
+      configs ++ [
+        {"GET", "/fast", nil},
+        {"GET", "/slow", nil},
+        {"GET", "/json", nil},
+        {"GET", "/large", nil}
+      ]
+    else
+      configs
+    end
+
+    # POST endpoints (3 variants: 2 small, 1 large)
+    configs = if :post in http_methods do
+      configs ++ [
+        {"POST", "/data", small_json_body()},
+        {"POST", "/data", small_json_body()},
+        {"POST", "/large", large_json_body()}
+      ]
+    else
+      configs
+    end
+
+    # PUT endpoint
+    configs = if :put in http_methods do
+      configs ++ [{"PUT", "/data/#{request_index}", update_json_body(request_index)}]
+    else
+      configs
+    end
+
+    # PATCH endpoint
+    configs = if :patch in http_methods do
+      configs ++ [{"PATCH", "/data/#{request_index}", patch_json_body()}]
+    else
+      configs
+    end
+
+    # DELETE endpoint
+    configs = if :delete in http_methods do
+      configs ++ [{"DELETE", "/data/#{request_index}", nil}]
+    else
+      configs
+    end
+
+    # Fallback to GET if no methods matched
+    if configs == [] do
+      [{"GET", "/fast", nil}]
+    else
+      configs
+    end
+  end
+
+  # Small JSON body for POST requests (~100 bytes)
+  defp small_json_body do
+    Jason.encode!(%{
+      name: "Test User",
+      email: "test@example.com",
+      timestamp: System.system_time(:millisecond)
+    })
+  end
+
+  # Large JSON body for POST requests (~73KB)
+  defp large_json_body do
+    Jason.encode!(%{
+      data: Enum.map(1..100, fn i ->
+        %{id: i, content: String.duplicate("x", 700)}
+      end)
+    })
+  end
+
+  # Update body for PUT requests
+  defp update_json_body(id) do
+    Jason.encode!(%{
+      id: id,
+      name: "Updated User #{id}",
+      email: "updated#{id}@example.com",
+      updated_at: System.system_time(:millisecond)
+    })
+  end
+
+  # Partial update body for PATCH requests
+  defp patch_json_body do
+    Jason.encode!(%{
+      status: "active",
+      modified: true
+    })
   end
 
   # =============================================================================
@@ -345,6 +450,14 @@ defmodule LoadTest.Http1Client do
         IO.puts("   - Certificate generation for intercepted domains")
     end
 
+    IO.puts("")
+    IO.puts("   📌 HTTP method endpoints:")
+    IO.puts("   - GET: /fast, /slow, /json, /large (~73KB response)")
+    IO.puts("   - POST: /data (small body), /large (~73KB request body)")
+    IO.puts("   - PUT: /data/:id (update operations)")
+    IO.puts("   - PATCH: /data/:id (partial updates)")
+    IO.puts("   - DELETE: /data/:id (delete operations)")
+    IO.puts("   Use --methods to select which methods to test (default: get)")
     IO.puts("")
     IO.puts("   📌 Connection reuse optimization:")
     IO.puts("   - Each worker is assigned to a specific port (round-robin)")

@@ -609,6 +609,10 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
       |> Keyword.put(:completion_callback, completion_callback)
       |> Keyword.put(:caller_ref, caller_ref)
 
+    # Convert large binary bodies to streaming functions to avoid HTTP/2 flow control issues
+    # The default flow control window is 64KB, so bodies larger than 60KB need streaming
+    body = wrap_large_body_for_streaming(body)
+
     # Send async request (returns immediately)
     request_start = System.monotonic_time(:millisecond)
 
@@ -1857,6 +1861,37 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
       Process.sleep(backoff_ms)
       create_http2_pool_at_index(tenant_id, host, port, pool_index, opts, attempt + 1)
     end
+  end
+
+  # HTTP/2 flow control window threshold (default window is 65535 bytes)
+  @flow_control_threshold 60_000
+  # Chunk size for streaming large bodies (16KB)
+  @streaming_chunk_size 16_384
+
+  # Wrap large binary bodies in streaming functions to handle HTTP/2 flow control
+  # MintHttp2Pool supports streaming bodies via functions - this avoids the
+  # exceeds_window_size error when sending bodies larger than 64KB
+  defp wrap_large_body_for_streaming(body)
+       when is_binary(body) and byte_size(body) > @flow_control_threshold do
+    # Return a function that streams the body in chunks
+    fn ->
+      stream_binary_in_chunks(body, 0)
+    end
+  end
+
+  defp wrap_large_body_for_streaming(body), do: body
+
+  # Generator function that yields chunks of the binary body
+  # Protocol: {:ok, chunk, next_fn} | :eof | {:error, reason}
+  defp stream_binary_in_chunks(body, offset) when offset >= byte_size(body) do
+    :eof
+  end
+
+  defp stream_binary_in_chunks(body, offset) do
+    remaining = byte_size(body) - offset
+    chunk_size = min(remaining, @streaming_chunk_size)
+    chunk = binary_part(body, offset, chunk_size)
+    {:ok, chunk, fn -> stream_binary_in_chunks(body, offset + chunk_size) end}
   end
 
   alias ReactiveProxy.Proxy.TransportError

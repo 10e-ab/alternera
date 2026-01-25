@@ -718,15 +718,15 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   """
   def update_tenant_response_timeout(tenant, timeout_ms)
       when is_integer(timeout_ms) and timeout_ms >= 1000 and timeout_ms <= 600_000 do
-    case update_tenant_via_api(tenant.id, %{response_timeout_ms: timeout_ms}) do
+    case update_tenant_via_api(tenant.id, %{read_timeout_ms: timeout_ms}) do
       {:ok, _response} ->
         alias ReactiveProxy.Accounts.Tenant
         {:ok, updated_tenant} = Tenant.get_by_id(%{id: tenant.id}, authorize?: false)
-        Logger.info("Updated response_timeout_ms to #{timeout_ms} for tenant #{tenant.id}")
+        Logger.info("Updated read_timeout_ms to #{timeout_ms} for tenant #{tenant.id}")
         {:ok, updated_tenant}
 
       {:error, error} ->
-        Logger.error("Failed to update response_timeout_ms: #{inspect(error)}")
+        Logger.error("Failed to update read_timeout_ms: #{inspect(error)}")
         {:error, error}
     end
   end
@@ -738,15 +738,15 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   """
   def reset_tenant_response_timeout(tenant) do
     # Set to nil to use global default
-    case update_tenant_via_api(tenant.id, %{response_timeout_ms: nil}) do
+    case update_tenant_via_api(tenant.id, %{read_timeout_ms: nil}) do
       {:ok, _response} ->
         alias ReactiveProxy.Accounts.Tenant
         {:ok, updated_tenant} = Tenant.get_by_id(%{id: tenant.id}, authorize?: false)
-        Logger.info("Reset response_timeout_ms to default for tenant #{tenant.id}")
+        Logger.info("Reset read_timeout_ms to default for tenant #{tenant.id}")
         {:ok, updated_tenant}
 
       {:error, error} ->
-        Logger.error("Failed to reset response_timeout_ms: #{inspect(error)}")
+        Logger.error("Failed to reset read_timeout_ms: #{inspect(error)}")
         {:error, error}
     end
   end

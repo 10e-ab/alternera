@@ -86,8 +86,98 @@ defmodule LoadTest.MockServer.Router do
 
   get "/large" do
     Process.sleep(70)
-    data = Enum.map(1..100, &%{id: &1, data: String.duplicate("x", 100)})
+    # Generate approximately 73KB of JSON data
+    # Each item is ~730 bytes, 100 items = ~73KB
+    data = Enum.map(1..100, &%{id: &1, data: String.duplicate("x", 700)})
     conn |> put_resp_content_type("application/json") |> send_resp(200, Jason.encode!(data))
+  end
+
+  # POST endpoint - accepts and echoes back request body
+  post "/data" do
+    Process.sleep(30)
+    body = conn.body_params || %{}
+
+    response = %{
+      method: "POST",
+      received: body,
+      protocol: protocol(),
+      timestamp: System.system_time(:millisecond)
+    }
+
+    conn
+    |> put_resp_content_type("application/json")
+    |> send_resp(201, Jason.encode!(response))
+  end
+
+  # PUT endpoint - simulates updating a resource
+  put "/data/:id" do
+    Process.sleep(30)
+    body = conn.body_params || %{}
+
+    response = %{
+      method: "PUT",
+      id: id,
+      updated: body,
+      protocol: protocol(),
+      timestamp: System.system_time(:millisecond)
+    }
+
+    conn
+    |> put_resp_content_type("application/json")
+    |> send_resp(200, Jason.encode!(response))
+  end
+
+  # PATCH endpoint - simulates partial update
+  patch "/data/:id" do
+    Process.sleep(20)
+    body = conn.body_params || %{}
+
+    response = %{
+      method: "PATCH",
+      id: id,
+      patched: body,
+      protocol: protocol(),
+      timestamp: System.system_time(:millisecond)
+    }
+
+    conn
+    |> put_resp_content_type("application/json")
+    |> send_resp(200, Jason.encode!(response))
+  end
+
+  # DELETE endpoint - simulates deleting a resource
+  delete "/data/:id" do
+    Process.sleep(10)
+
+    response = %{
+      method: "DELETE",
+      id: id,
+      deleted: true,
+      protocol: protocol(),
+      timestamp: System.system_time(:millisecond)
+    }
+
+    conn
+    |> put_resp_content_type("application/json")
+    |> send_resp(200, Jason.encode!(response))
+  end
+
+  # Large POST endpoint - accepts large payload and echoes size
+  post "/large" do
+    Process.sleep(50)
+    body = conn.body_params || %{}
+    body_size = byte_size(Jason.encode!(body))
+
+    response = %{
+      method: "POST",
+      received_size: body_size,
+      protocol: protocol(),
+      timestamp: System.system_time(:millisecond)
+    }
+
+    conn
+    |> put_resp_content_type("application/json")
+    |> send_resp(201, Jason.encode!(response))
   end
 
   # Large payload endpoints for throughput testing

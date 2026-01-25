@@ -38,6 +38,8 @@ MULTIPLIER=""
 WARMUP=""
 DELAY=""
 PAYLOAD=""
+METHODS=""
+SHOW_SUMMARY=false
 LIST_ONLY=false
 SKIP_METRICS=false
 EXTRA_ARGS=""
@@ -58,6 +60,9 @@ show_usage() {
     echo "  -w, --warmup <rounds>     Run warmup rounds before measuring (uses highest scenario)"
     echo "  -d, --delay <ms>          Add delay between requests in ms (default: 0 = stress test)"
     echo "  -P, --payload <mode>      Payload mode: 'small' (default) or 'large' (MB/s throughput)"
+    echo "  -M, --methods <methods>   HTTP methods: get, post, put, patch, delete, or 'all'"
+    echo "                            Comma-separated for multiple (default: get)"
+    echo "  -S, --summary             Show summary/tips at end of test (default: off)"
     echo "  -n, --no-metrics          Skip PerformanceMetrics collection and reporting"
     echo "  -l, --list                List available scenarios and exit"
     echo "  -h, --help                Show this help message"
@@ -70,7 +75,7 @@ show_usage() {
     echo "  5. Overload         - Beyond normal capacity"
     echo ""
     echo "Examples:"
-    echo "  $0 http                     # Run all scenarios (stress test)"
+    echo "  $0 http                     # Run all scenarios (GET only, stress test)"
     echo "  $0 https -s 3               # Run only heavy load"
     echo "  $0 http2 -s 1,2,3           # Run first 3 scenarios"
     echo "  $0 http -s overload         # Run overload test only"
@@ -81,6 +86,9 @@ show_usage() {
     echo "  $0 http -l                  # List scenarios"
     echo "  $0 https -P large           # Large file throughput test (MB/s)"
     echo "  $0 http -P large -s 1       # Test 1MB file downloads"
+    echo "  $0 http -M post             # POST requests only"
+    echo "  $0 http -M get,post,put     # GET, POST, and PUT requests"
+    echo "  $0 https -M all             # All HTTP methods"
 }
 
 # Parse command line arguments
@@ -113,6 +121,14 @@ while [[ $# -gt 0 ]]; do
         -P|--payload)
             PAYLOAD="$2"
             shift 2
+            ;;
+        -M|--methods)
+            METHODS="$2"
+            shift 2
+            ;;
+        -S|--summary)
+            SHOW_SUMMARY=true
+            shift
             ;;
         -l|--list)
             LIST_ONLY=true
@@ -161,6 +177,14 @@ fi
 
 if [ -n "$PAYLOAD" ]; then
     EXTRA_ARGS="$EXTRA_ARGS --payload $PAYLOAD"
+fi
+
+if [ -n "$METHODS" ]; then
+    EXTRA_ARGS="$EXTRA_ARGS --methods $METHODS"
+fi
+
+if [ "$SHOW_SUMMARY" = true ]; then
+    EXTRA_ARGS="$EXTRA_ARGS --summary"
 fi
 
 if [ "$LIST_ONLY" = true ]; then
@@ -271,6 +295,9 @@ if [ -n "$DELAY" ]; then
 fi
 if [ -n "$PAYLOAD" ]; then
     echo "  Payload mode: $PAYLOAD"
+fi
+if [ -n "$METHODS" ]; then
+    echo "  HTTP methods: $METHODS"
 fi
 echo "=========================================="
 
