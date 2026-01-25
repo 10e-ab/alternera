@@ -995,6 +995,110 @@ defmodule ReactiveProxy.SystemTest.LargePayloadTest do
     end
 
     @tag timeout: 120_000
+    test "PUT request with 73KB body is stored correctly", %{tenant: tenant} do
+      {:ok, _} = SystemTestHelper.update_tenant_file_storage_domains(tenant, ["localhost"])
+      Process.sleep(200)
+
+      # Generate 73KB of random binary data (over 64KB threshold)
+      large_binary = :crypto.strong_rand_bytes(73 * 1024)
+      original_sha256 = :crypto.hash(:sha256, large_binary) |> Base.encode16(case: :lower)
+
+      TestServer.add("/large-put",
+        via: :put,
+        to: fn conn ->
+          {:ok, _body, conn} = Plug.Conn.read_body(conn, read_timeout: 60_000)
+          Plug.Conn.send_resp(conn, 200, "OK")
+        end
+      )
+
+      {response, test_id} =
+        SystemTestHelper.make_proxy_request(
+          method: :put,
+          to: TestServer.url("/large-put"),
+          body: large_binary,
+          headers: [{"content-type", "application/octet-stream"}]
+        )
+
+      assert response.status == 200
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+      assert exchange.method == "PUT"
+
+      # Verify file storage
+      assert exchange.request_storage_type == :file,
+             "Expected :file storage, got #{inspect(exchange.request_storage_type)}"
+
+      assert exchange.request_body_file_path != nil
+      assert File.exists?(exchange.request_body_file_path)
+
+      # Read stored file and verify SHA256 hash matches
+      {:ok, stored_content} = File.read(exchange.request_body_file_path)
+      stored_sha256 = :crypto.hash(:sha256, stored_content) |> Base.encode16(case: :lower)
+
+      assert stored_sha256 == original_sha256,
+             "SHA256 mismatch!\nOriginal: #{original_sha256}\nStored:   #{stored_sha256}"
+
+      # Verify exact byte match
+      assert stored_content == large_binary, "Stored content does not match original bytes"
+
+      # Verify recorded size is correct
+      assert exchange.request_body_size == byte_size(large_binary)
+    end
+
+    @tag timeout: 120_000
+    test "PATCH request with 73KB body is stored correctly", %{tenant: tenant} do
+      {:ok, _} = SystemTestHelper.update_tenant_file_storage_domains(tenant, ["localhost"])
+      Process.sleep(200)
+
+      # Generate 73KB of random binary data (over 64KB threshold)
+      large_binary = :crypto.strong_rand_bytes(73 * 1024)
+      original_sha256 = :crypto.hash(:sha256, large_binary) |> Base.encode16(case: :lower)
+
+      TestServer.add("/large-patch",
+        via: :patch,
+        to: fn conn ->
+          {:ok, _body, conn} = Plug.Conn.read_body(conn, read_timeout: 60_000)
+          Plug.Conn.send_resp(conn, 200, "OK")
+        end
+      )
+
+      {response, test_id} =
+        SystemTestHelper.make_proxy_request(
+          method: :patch,
+          to: TestServer.url("/large-patch"),
+          body: large_binary,
+          headers: [{"content-type", "application/octet-stream"}]
+        )
+
+      assert response.status == 200
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+      assert exchange.method == "PATCH"
+
+      # Verify file storage
+      assert exchange.request_storage_type == :file,
+             "Expected :file storage, got #{inspect(exchange.request_storage_type)}"
+
+      assert exchange.request_body_file_path != nil
+      assert File.exists?(exchange.request_body_file_path)
+
+      # Read stored file and verify SHA256 hash matches
+      {:ok, stored_content} = File.read(exchange.request_body_file_path)
+      stored_sha256 = :crypto.hash(:sha256, stored_content) |> Base.encode16(case: :lower)
+
+      assert stored_sha256 == original_sha256,
+             "SHA256 mismatch!\nOriginal: #{original_sha256}\nStored:   #{stored_sha256}"
+
+      # Verify exact byte match
+      assert stored_content == large_binary, "Stored content does not match original bytes"
+
+      # Verify recorded size is correct
+      assert exchange.request_body_size == byte_size(large_binary)
+    end
+
+    @tag timeout: 120_000
     test "stored file SHA256 matches original for large response body", %{tenant: tenant} do
       {:ok, _} = SystemTestHelper.update_tenant_file_storage_domains(tenant, ["localhost"])
       Process.sleep(200)
