@@ -215,71 +215,233 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorker do
   end
 
   defp move_partition_rows(table_type, tenant_id, year, week) do
-    # Ensure partitions exist
-    with :ok <- Manager.create_tenant_partition(table_type, tenant_id),
-         :ok <- Manager.create_week_partition(table_type, tenant_id, year, week) do
-      # Move rows from default to correct partition
-      # We use INSERT ... SELECT ... ON CONFLICT DO NOTHING to handle any edge cases
-      # Then delete the moved rows
-      week_start = Naming.week_start_date(year, week)
-      week_end = Date.add(week_start, 7)
+    default_table = Naming.default_partition(table_type)
+    parent_table = Naming.parent_table(table_type)
+    timestamp_col = timestamp_column_for(table_type)
 
-      default_table = Naming.default_partition(table_type)
-      parent_table = Naming.parent_table(table_type)
-      timestamp_col = timestamp_column_for(table_type)
+    week_start_date = Naming.week_start_date(year, week)
+    week_end_date = Date.add(week_start_date, 7)
 
-      # Count rows first
-      count_sql = """
-      SELECT COUNT(*)
-      FROM #{default_table}
-      WHERE tenant_id = $1
-        AND #{timestamp_col} >= $2
-        AND #{timestamp_col} < $3
+    # Convert dates to NaiveDateTime for timestamp columns
+    week_start = NaiveDateTime.new!(week_start_date, ~T[00:00:00])
+    week_end = NaiveDateTime.new!(week_end_date, ~T[00:00:00])
+
+    # Convert string UUID to binary for Postgrex parameterized queries
+    {:ok, tenant_uuid_binary} = Ecto.UUID.dump(tenant_id)
+
+    # Check if rows exist in the default partition for this tenant/week
+    count_sql = """
+    SELECT COUNT(*)
+    FROM #{default_table}
+    WHERE tenant_id = $1
+      AND #{timestamp_col} >= $2
+      AND #{timestamp_col} < $3
+    """
+
+    case Repo.query(count_sql, [tenant_uuid_binary, week_start, week_end]) do
+      {:ok, %{rows: [[0]]}} ->
+        # No rows to move, just ensure partitions exist
+        with :ok <- Manager.create_tenant_partition(table_type, tenant_id),
+             :ok <- Manager.create_week_partition(table_type, tenant_id, year, week) do
+          {:ok, 0}
+        end
+
+      {:ok, %{rows: [[row_count]]}} ->
+        # Rows exist - must move them before creating partition
+        # PostgreSQL won't let us create a partition while conflicting rows exist in default
+        Logger.info(
+          "Moving #{row_count} rows from #{default_table} for tenant #{tenant_id} week #{year}-W#{week}"
+        )
+
+        move_rows_via_temp_table(
+          table_type,
+          tenant_id,
+          tenant_uuid_binary,
+          year,
+          week,
+          default_table,
+          parent_table,
+          timestamp_col,
+          week_start,
+          week_end
+        )
+
+      {:error, _} = error ->
+        error
+    end
+  end
+
+  @batch_size 10_000
+  # Max rows to process per maintenance run to avoid timeouts
+  @max_rows_per_run 500_000
+
+  # Moves rows by using a staging table to avoid partition constraint violations
+  # Strategy: batched move to staging -> create partitions -> insert back
+  defp move_rows_via_temp_table(
+         table_type,
+         tenant_id,
+         tenant_uuid_binary,
+         year,
+         week,
+         default_table,
+         parent_table,
+         timestamp_col,
+         week_start,
+         week_end
+       ) do
+    staging_table = "partition_staging_#{:erlang.unique_integer([:positive])}"
+
+    try do
+      # 1. Create staging table with same schema (not TEMP so we control the lifecycle)
+      create_staging_sql = """
+      CREATE TABLE #{staging_table} (LIKE #{default_table} INCLUDING ALL)
       """
 
-      case Repo.query(count_sql, [tenant_id, week_start, week_end]) do
-        {:ok, %{rows: [[0]]}} ->
-          {:ok, 0}
+      case Repo.query(create_staging_sql) do
+        {:ok, _} ->
+          Logger.debug("Created staging table #{staging_table}")
 
-        {:ok, %{rows: [[row_count]]}} ->
-          # Move rows in batches
-          move_sql = """
-          WITH moved AS (
-            DELETE FROM #{default_table}
-            WHERE id IN (
-              SELECT id FROM #{default_table}
-              WHERE tenant_id = $1
-                AND #{timestamp_col} >= $2
-                AND #{timestamp_col} < $3
-              LIMIT 1000
+          # 2. Move rows in batches from default to staging
+          total_moved =
+            move_to_staging_in_batches(
+              default_table,
+              staging_table,
+              tenant_uuid_binary,
+              timestamp_col,
+              week_start,
+              week_end,
+              0
             )
-            RETURNING *
+
+          Logger.info("Moved #{total_moved} rows to staging table for tenant #{tenant_id}")
+
+          # 3. Create partitions (now that default is cleared for this tenant/week)
+          with :ok <- Manager.create_tenant_partition(table_type, tenant_id),
+               :ok <- Manager.create_week_partition(table_type, tenant_id, year, week) do
+            # 4. Insert from staging to parent (routes to new partition)
+            insert_back_count =
+              insert_from_staging_in_batches(
+                staging_table,
+                parent_table,
+                timestamp_col,
+                0
+              )
+
+            Logger.info(
+              "Moved #{insert_back_count} rows to partition for tenant #{tenant_id} week #{year}-W#{week}"
+            )
+
+            {:ok, insert_back_count}
+          else
+            {:error, reason} ->
+              Logger.error("Failed to create partition: #{inspect(reason)}")
+              {:error, reason}
+          end
+
+        {:error, reason} ->
+          Logger.error("Failed to create staging table: #{inspect(reason)}")
+          {:error, reason}
+      end
+    after
+      # Always cleanup staging table
+      Repo.query("DROP TABLE IF EXISTS #{staging_table}")
+    end
+  end
+
+  # Move rows from default to staging in batches
+  # Stops when @max_rows_per_run is reached to avoid timeouts
+  defp move_to_staging_in_batches(
+         default_table,
+         staging_table,
+         tenant_uuid_binary,
+         timestamp_col,
+         week_start,
+         week_end,
+         total_moved
+       ) do
+    # Stop if we've reached the per-run limit
+    if total_moved >= @max_rows_per_run do
+      Logger.info("Reached max rows per run limit (#{@max_rows_per_run}), stopping batch")
+      total_moved
+    else
+      # Use CTE to atomically delete and insert in one query
+      move_sql = """
+      WITH moved AS (
+        DELETE FROM #{default_table}
+        WHERE id IN (
+          SELECT id FROM #{default_table}
+          WHERE tenant_id = $1
+            AND #{timestamp_col} >= $2
+            AND #{timestamp_col} < $3
+          LIMIT #{@batch_size}
+        )
+        RETURNING *
+      )
+      INSERT INTO #{staging_table}
+      SELECT * FROM moved
+      """
+
+      case Repo.query(move_sql, [tenant_uuid_binary, week_start, week_end], timeout: 60_000) do
+        {:ok, %{num_rows: 0}} ->
+          total_moved
+
+        {:ok, %{num_rows: moved}} ->
+          new_total = total_moved + moved
+          Logger.debug("Moved batch of #{moved} rows to staging (total: #{new_total})")
+
+          move_to_staging_in_batches(
+            default_table,
+            staging_table,
+            tenant_uuid_binary,
+            timestamp_col,
+            week_start,
+            week_end,
+            new_total
           )
-          INSERT INTO #{parent_table}
-          SELECT * FROM moved
-          ON CONFLICT (id, tenant_id, #{timestamp_col}) DO NOTHING
-          """
 
-          # Execute in batches until done
-          batch_count = move_rows_in_batches(move_sql, [tenant_id, week_start, week_end], 0)
-          {:ok, max(batch_count, row_count)}
-
-        {:error, _} = error ->
-          error
+        {:error, reason} ->
+          Logger.error("Failed to move batch to staging: #{inspect(reason)}")
+          total_moved
       end
     end
   end
 
-  defp move_rows_in_batches(sql, params, total_moved) do
-    case Repo.query(sql, params) do
+  # Insert rows from staging back to parent in batches
+  defp insert_from_staging_in_batches(staging_table, parent_table, timestamp_col, total_inserted) do
+    # Use CTE to atomically delete from staging and insert to parent
+    insert_sql = """
+    WITH batch AS (
+      DELETE FROM #{staging_table}
+      WHERE id IN (
+        SELECT id FROM #{staging_table}
+        LIMIT #{@batch_size}
+      )
+      RETURNING *
+    )
+    INSERT INTO #{parent_table}
+    SELECT * FROM batch
+    ON CONFLICT (id, tenant_id, #{timestamp_col}) DO NOTHING
+    """
+
+    case Repo.query(insert_sql, [], timeout: 60_000) do
       {:ok, %{num_rows: 0}} ->
-        total_moved
+        total_inserted
 
-      {:ok, %{num_rows: moved}} when moved > 0 ->
-        move_rows_in_batches(sql, params, total_moved + moved)
+      {:ok, %{num_rows: inserted}} ->
+        Logger.debug(
+          "Inserted batch of #{inserted} rows from staging (total: #{total_inserted + inserted})"
+        )
 
-      _ ->
-        total_moved
+        insert_from_staging_in_batches(
+          staging_table,
+          parent_table,
+          timestamp_col,
+          total_inserted + inserted
+        )
+
+      {:error, reason} ->
+        Logger.error("Failed to insert batch from staging: #{inspect(reason)}")
+        total_inserted
     end
   end
 end

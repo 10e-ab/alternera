@@ -164,6 +164,10 @@ defmodule ReactiveProxy.Accounts.Tenant do
           end
         end)
       end
+
+      # Create database partitions for the new tenant to prevent rows
+      # from landing in the default partition
+      change ReactiveProxy.Accounts.Changes.CreateTenantPartitions
     end
 
     update :update do
