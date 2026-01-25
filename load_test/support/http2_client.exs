@@ -190,12 +190,13 @@ defmodule LoadTest.Http2Client do
               []
             end
 
-          # Use streaming for large bodies that exceed HTTP/2 flow control window
-          case send_request_with_body(conn, method, path, headers, body) do
-            {:ok, conn, ref} ->
+          # Start request - for large bodies, just send headers and track body for later
+          case start_request(conn, method, path, headers, body) do
+            {:ok, conn, ref, pending_body} ->
               req_start = System.monotonic_time(:millisecond)
               Tracker.increment_requests()
-              {conn, [{ref, "#{method} #{path}", i, req_start} | pending], errors}
+              # pending_body is nil for small bodies (already sent), or {body, 0} for large bodies
+              {conn, [{ref, "#{method} #{path}", i, req_start, pending_body} | pending], errors}
 
             {:error, conn, reason} ->
               # Track failed sends as errors instead of silently dropping
@@ -214,31 +215,40 @@ defmodule LoadTest.Http2Client do
           end
         end)
 
-      # Collect ALL responses
-      {conn, results} = collect_all_responses(conn, pending_requests, worker_id, port, mode)
+      # Stream large bodies and collect responses in a unified loop
+      # This is critical - we must handle body streaming and response collection together
+      # because the server may send responses while we're still streaming bodies
+      {conn, results} = stream_and_collect(conn, pending_requests, worker_id, port, mode)
 
       # Include send errors in results
       {results ++ send_errors, conn}
     end
   end
 
-  # Collect responses for all pending requests
-  defp collect_all_responses(conn, pending_requests, worker_id, port, mode) do
-    # Build a map of ref -> request info
-    pending_map =
-      Map.new(pending_requests, fn {ref, path, i, start} ->
+  # Unified loop that streams pending bodies and collects responses
+  # This handles HTTP/2's bidirectional nature properly
+  defp stream_and_collect(conn, pending_requests, worker_id, port, mode) do
+    # Build tracking state
+    # pending_bodies: %{ref => {body, offset}} for bodies still being sent
+    # pending_responses: %{ref => info} for responses not yet complete
+    pending_bodies =
+      pending_requests
+      |> Enum.filter(fn {_ref, _path, _i, _start, pending} -> pending != nil end)
+      |> Map.new(fn {ref, _path, _i, _start, {body, offset}} -> {ref, {body, offset}} end)
+
+    pending_responses =
+      Map.new(pending_requests, fn {ref, path, i, start, _pending} ->
         {ref, %{path: path, request_id: i, start_time: start, status: nil, done: false}}
       end)
 
-    # Set overall timeout - 30 seconds to handle high load scenarios
     deadline = System.monotonic_time(:millisecond) + 30_000
 
-    {final_conn, final_pending} = receive_responses_loop(conn, pending_map, deadline)
+    {final_conn, _final_bodies, final_responses} =
+      stream_and_collect_loop(conn, pending_bodies, pending_responses, deadline)
 
-    # Convert pending map to results
+    # Convert to results
     results =
-      final_pending
-      |> Enum.map(fn {_ref, info} ->
+      Enum.map(final_responses, fn {_ref, info} ->
         end_time = System.monotonic_time(:millisecond)
 
         if info.done do
@@ -272,179 +282,217 @@ defmodule LoadTest.Http2Client do
     {final_conn, results}
   end
 
-  defp receive_responses_loop(conn, pending, deadline) do
+  defp stream_and_collect_loop(conn, pending_bodies, pending_responses, deadline) do
     now = System.monotonic_time(:millisecond)
     remaining = max(deadline - now, 0)
 
-    # Check if all done
-    all_done = Enum.all?(pending, fn {_ref, info} -> info.done end)
+    # Check if all responses are done
+    all_responses_done = Enum.all?(pending_responses, fn {_ref, info} -> info.done end)
 
-    if all_done or remaining <= 0 do
-      {conn, pending}
+    if all_responses_done or remaining <= 0 do
+      {conn, pending_bodies, pending_responses}
     else
-      receive do
-        msg ->
-          case Mint.HTTP.stream(conn, msg) do
-            {:ok, conn, responses} ->
-              # Process responses and update pending map
-              new_pending =
-                Enum.reduce(responses, pending, fn response, acc ->
-                  case response do
-                    {:status, ref, status} ->
-                      update_pending(acc, ref, fn info -> %{info | status: status} end)
+      # First, drain ALL pending socket messages to process any WINDOW_UPDATE frames
+      {conn, pending_responses} = drain_all_messages(conn, pending_responses)
 
-                    {:done, ref} ->
-                      update_pending(acc, ref, fn info -> %{info | done: true} end)
+      # Then try to send chunks for pending bodies
+      {conn, pending_bodies} = try_send_body_chunks(conn, pending_bodies, pending_responses)
 
-                    _ ->
-                      acc
-                  end
-                end)
+      # Wait for new messages (only if we still have work to do)
+      bodies_pending? = map_size(pending_bodies) > 0
+      responses_pending? = Enum.any?(pending_responses, fn {_ref, info} -> not info.done end)
 
-              receive_responses_loop(conn, new_pending, deadline)
+      if bodies_pending? or responses_pending? do
+        # Wait longer for WINDOW_UPDATE if we have pending bodies
+        wait_time = if bodies_pending?, do: min(remaining, 100), else: min(remaining, 10)
 
-            {:error, conn, _reason, _responses} ->
-              {conn, pending}
+        receive do
+          msg ->
+            case Mint.HTTP.stream(conn, msg) do
+              {:ok, conn, responses} ->
+                pending_responses = process_responses(pending_responses, responses)
+                stream_and_collect_loop(conn, pending_bodies, pending_responses, deadline)
 
-            :unknown ->
-              receive_responses_loop(conn, pending, deadline)
-          end
-      after
-        remaining ->
-          {conn, pending}
+              {:error, conn, _reason, _responses} ->
+                {conn, pending_bodies, pending_responses}
+
+              :unknown ->
+                stream_and_collect_loop(conn, pending_bodies, pending_responses, deadline)
+            end
+        after
+          wait_time ->
+            stream_and_collect_loop(conn, pending_bodies, pending_responses, deadline)
+        end
+      else
+        {conn, pending_bodies, pending_responses}
       end
     end
   end
 
-  defp update_pending(pending, ref, update_fn) do
-    case Map.get(pending, ref) do
-      nil -> pending
-      info -> Map.put(pending, ref, update_fn.(info))
-    end
+  # Try to send one chunk for each pending body (non-blocking, respects flow control)
+  # Also takes pending_responses to check if request is still active
+  defp try_send_body_chunks(conn, pending_bodies, _pending_responses) when map_size(pending_bodies) == 0 do
+    {conn, pending_bodies}
   end
 
-  # Send a request, using streaming for large bodies that exceed HTTP/2 flow control window
-  # HTTP/2 default window is 65535 bytes, so we use 60KB as threshold for safety margin
-  @flow_control_threshold 60_000
-  # Maximum chunk size for streaming (16KB is a safe size)
-  @max_chunk_size 16_384
-
-  defp send_request_with_body(conn, method, path, headers, nil) do
-    # No body - send directly
-    Mint.HTTP.request(conn, method, path, headers, nil)
-  end
-
-  defp send_request_with_body(conn, method, path, headers, body) when byte_size(body) <= @flow_control_threshold do
-    # Small body - send directly
-    Mint.HTTP.request(conn, method, path, headers, body)
-  end
-
-  defp send_request_with_body(conn, method, path, headers, body) do
-    # Large body - use streaming to handle HTTP/2 flow control
-    # Start the request with :stream to indicate we'll send body separately
-    case Mint.HTTP.request(conn, method, path, headers, :stream) do
-      {:ok, conn, ref} ->
-        # Stream the body in chunks, handling flow control window updates
-        case stream_body_with_flow_control(conn, ref, body) do
-          {:ok, conn} -> {:ok, conn, ref}
-          {:error, conn, reason} -> {:error, conn, reason}
+  defp try_send_body_chunks(conn, pending_bodies, pending_responses) do
+    Enum.reduce(pending_bodies, {conn, %{}}, fn {ref, {body, offset}}, {conn, acc} ->
+      # Check if request is still active (not done and not errored)
+      request_active? =
+        case Map.get(pending_responses, ref) do
+          %{done: true} -> false
+          nil -> false
+          _ -> true
         end
 
-      {:error, conn, reason} ->
-        {:error, conn, reason}
+      if not request_active? do
+        # Request already completed, drop this body
+        {conn, acc}
+      else
+        if offset >= byte_size(body) do
+          # Body fully sent, send EOF
+          case Mint.HTTP2.stream_request_body(conn, ref, :eof) do
+            {:ok, conn} -> {conn, acc}
+            {:error, conn, _} -> {conn, acc}
+          end
+        else
+          # Try to send a chunk
+          case try_send_one_chunk(conn, ref, body, offset) do
+            {:ok, conn, new_offset} ->
+              if new_offset >= byte_size(body) do
+                # Body fully sent, send EOF
+                case Mint.HTTP2.stream_request_body(conn, ref, :eof) do
+                  {:ok, conn} -> {conn, acc}
+                  {:error, conn, _} -> {conn, acc}
+                end
+              else
+                {conn, Map.put(acc, ref, {body, new_offset})}
+              end
+
+            {:blocked, conn} ->
+              # Keep for next round
+              {conn, Map.put(acc, ref, {body, offset})}
+
+            {:error, conn} ->
+              # Drop this body on error
+              {conn, acc}
+          end
+        end
+      end
+    end)
+  end
+
+  # Drain all pending socket messages to process WINDOW_UPDATE and responses
+  defp drain_all_messages(conn, pending_responses) do
+    receive do
+      msg ->
+        case Mint.HTTP.stream(conn, msg) do
+          {:ok, conn, responses} ->
+            pending_responses = process_responses(pending_responses, responses)
+            drain_all_messages(conn, pending_responses)
+
+          {:error, conn, _reason, _responses} ->
+            {conn, pending_responses}
+
+          :unknown ->
+            drain_all_messages(conn, pending_responses)
+        end
+    after
+      0 -> {conn, pending_responses}
     end
   end
 
-  # Stream body data, respecting HTTP/2 flow control
-  defp stream_body_with_flow_control(conn, ref, body) do
-    stream_body_chunks(conn, ref, body, 0)
+  defp process_responses(pending_responses, responses) do
+    Enum.reduce(responses, pending_responses, fn response, acc ->
+      case response do
+        {:status, ref, status} ->
+          update_pending_map(acc, ref, fn info -> %{info | status: status} end)
+
+        {:done, ref} ->
+          update_pending_map(acc, ref, fn info -> %{info | done: true} end)
+
+        _ ->
+          acc
+      end
+    end)
   end
 
-  # Recursively send body chunks, waiting for window updates when needed
-  defp stream_body_chunks(conn, ref, body, offset) when offset >= byte_size(body) do
-    # All data sent, send EOF
-    case Mint.HTTP2.stream_request_body(conn, ref, :eof) do
-      {:ok, conn} -> {:ok, conn}
+  defp update_pending_map(map, ref, update_fn) do
+    case Map.get(map, ref) do
+      nil -> map
+      info -> Map.put(map, ref, update_fn.(info))
+    end
+  end
+
+  # =============================================================================
+  # Non-blocking request initiation for proper HTTP/2 multiplexing
+  # =============================================================================
+
+  # Threshold for considering a body "large" (needs streaming)
+  # HTTP/2 default CONNECTION window is 65535 bytes
+  # We must stream anything larger than this on fresh connections
+  @flow_control_threshold 60_000
+  # Maximum chunk size for streaming (16KB)
+  @max_chunk_size 16_384
+
+  # Start a request, returning the ref and any pending body that needs to be streamed
+  # Returns {:ok, conn, ref, pending_body} where pending_body is nil or {body, offset}
+  defp start_request(conn, method, path, headers, nil) do
+    # No body - send directly
+    case Mint.HTTP.request(conn, method, path, headers, nil) do
+      {:ok, conn, ref} -> {:ok, conn, ref, nil}
       {:error, conn, reason} -> {:error, conn, reason}
     end
   end
 
-  defp stream_body_chunks(conn, ref, body, offset) do
-    # Check available window sizes (both stream and connection level)
-    stream_window = Mint.HTTP2.get_window_size(conn, {:request, ref})
-    conn_window = Mint.HTTP2.get_window_size(conn, :connection)
-
-    # Use the minimum of both windows and our max chunk size
-    available_window = min(stream_window, conn_window)
-
-    if available_window <= 0 do
-      # No window space available, need to wait for WINDOW_UPDATE
-      case wait_for_window_update(conn) do
-        {:ok, conn} -> stream_body_chunks(conn, ref, body, offset)
-        {:error, conn, reason} -> {:error, conn, reason}
-      end
-    else
-      remaining = byte_size(body) - offset
-      # Chunk size is minimum of: remaining data, available window, max chunk size
-      chunk_size = min(remaining, min(available_window, @max_chunk_size))
-      chunk = binary_part(body, offset, chunk_size)
-
-      case Mint.HTTP2.stream_request_body(conn, ref, chunk) do
-        {:ok, conn} ->
-          # Successfully sent chunk, continue with next chunk
-          stream_body_chunks(conn, ref, body, offset + chunk_size)
-
-        {:error, conn, %Mint.HTTPError{reason: {:exceeds_window_size, _window_type, _window_size}}} ->
-          # Race condition - window changed between check and send
-          # Wait for window update and retry
-          case wait_for_window_update(conn) do
-            {:ok, conn} -> stream_body_chunks(conn, ref, body, offset)
-            {:error, conn, reason} -> {:error, conn, reason}
-          end
-
-        {:error, conn, reason} ->
-          {:error, conn, reason}
-      end
+  defp start_request(conn, method, path, headers, body) when byte_size(body) <= @flow_control_threshold do
+    # Small body - send directly
+    case Mint.HTTP.request(conn, method, path, headers, body) do
+      {:ok, conn, ref} -> {:ok, conn, ref, nil}
+      {:error, conn, reason} -> {:error, conn, reason}
     end
   end
 
-  # Wait for a WINDOW_UPDATE frame from the server
-  defp wait_for_window_update(conn, timeout \\ 5_000) do
-    deadline = System.monotonic_time(:millisecond) + timeout
-    do_wait_for_window_update(conn, deadline)
+  defp start_request(conn, method, path, headers, body) do
+    # Large body - start streaming mode and return pending body info
+    case Mint.HTTP.request(conn, method, path, headers, :stream) do
+      {:ok, conn, ref} -> {:ok, conn, ref, {body, 0}}
+      {:error, conn, reason} -> {:error, conn, reason}
+    end
   end
 
-  defp do_wait_for_window_update(conn, deadline) do
-    now = System.monotonic_time(:millisecond)
-    remaining = max(deadline - now, 0)
+  # Try to send one chunk of data for a request
+  # Returns {:ok, conn, new_offset}, {:blocked, conn}, or {:error, conn}
+  defp try_send_one_chunk(conn, ref, body, offset) do
+    # Check both stream and connection windows
+    # Wrap in try/catch as the request may have been closed by the server
+    try do
+      stream_window = Mint.HTTP2.get_window_size(conn, {:request, ref})
+      conn_window = Mint.HTTP2.get_window_size(conn, :connection)
+      available = min(stream_window, conn_window)
 
-    if remaining <= 0 do
-      {:error, conn, :window_update_timeout}
-    else
-      receive do
-        msg ->
-          case Mint.HTTP.stream(conn, msg) do
-            {:ok, conn, _responses} ->
-              # Process all responses and check if we now have window space
-              # The window update might have been processed as part of stream/2
-              stream_window = Mint.HTTP2.get_window_size(conn, :connection)
-              if stream_window > 0 do
-                {:ok, conn}
-              else
-                # Keep waiting for window update
-                do_wait_for_window_update(conn, deadline)
-              end
+      if available <= 0 do
+        {:blocked, conn}
+      else
+        remaining = byte_size(body) - offset
+        chunk_size = min(remaining, min(available, @max_chunk_size))
+        chunk = binary_part(body, offset, chunk_size)
 
-            {:error, conn, reason, _responses} ->
-              {:error, conn, reason}
+        case Mint.HTTP2.stream_request_body(conn, ref, chunk) do
+          {:ok, conn} ->
+            {:ok, conn, offset + chunk_size}
 
-            :unknown ->
-              do_wait_for_window_update(conn, deadline)
-          end
-      after
-        remaining ->
-          {:error, conn, :window_update_timeout}
+          {:error, conn, %Mint.HTTPError{reason: {:exceeds_window_size, _, _}}} ->
+            {:blocked, conn}
+
+          {:error, conn, _reason} ->
+            {:error, conn}
+        end
       end
+    rescue
+      ArgumentError ->
+        # Request was already closed by the server (RST_STREAM or similar)
+        {:error, conn}
     end
   end
 
@@ -452,6 +500,7 @@ defmodule LoadTest.Http2Client do
     local_ip = LoadTest.Setup.load_test_ip_tuple()
 
     case Mint.HTTP.connect(:https, "localhost", port,
+           mode: :active,
            transport_opts: [ip: local_ip, verify: :verify_none],
            timeout: 5_000
          ) do
@@ -467,6 +516,7 @@ defmodule LoadTest.Http2Client do
     proxy = {:http, "127.0.0.1", @proxy_port, [transport_opts: [ip: local_ip]]}
 
     case Mint.HTTP.connect(:https, "localhost", port,
+           mode: :active,
            proxy: proxy,
            transport_opts: [
              verify: :verify_none,
@@ -521,7 +571,7 @@ defmodule LoadTest.Http2Client do
         {"GET", "/fast", nil},
         {"GET", "/slow", nil},
         {"GET", "/json", nil},
-        {"GET", "/large", nil}
+        {"GET", "/medium", nil}
       ]
     else
       configs
@@ -530,31 +580,37 @@ defmodule LoadTest.Http2Client do
     # POST endpoints (3 variants: 2 small, 1 large)
     configs = if :post in http_methods do
       configs ++ [
-        {"POST", "/data", small_json_body()},
-        {"POST", "/data", small_json_body()},
-        {"POST", "/large", large_json_body()}
+        {"POST", "/small", small_json_body()},
+        {"POST", "/small", small_json_body()},
+        {"POST", "/medium", medium_json_body()}
       ]
     else
       configs
     end
 
-    # PUT endpoint
+    # PUT endpoints (2 variants: 1 small, 1 large)
     configs = if :put in http_methods do
-      configs ++ [{"PUT", "/data/#{request_index}", update_json_body(request_index)}]
+      configs ++ [
+        {"PUT", "/small/#{request_index}", update_json_body(request_index)},
+        {"PUT", "/medium/#{request_index}", medium_json_body()}
+      ]
     else
       configs
     end
 
-    # PATCH endpoint
+    # PATCH endpoints (2 variants: 1 small, 1 large)
     configs = if :patch in http_methods do
-      configs ++ [{"PATCH", "/data/#{request_index}", patch_json_body()}]
+      configs ++ [
+        {"PATCH", "/small/#{request_index}", patch_json_body()},
+        {"PATCH", "/medium/#{request_index}", medium_json_body()}
+      ]
     else
       configs
     end
 
     # DELETE endpoint
     configs = if :delete in http_methods do
-      configs ++ [{"DELETE", "/data/#{request_index}", nil}]
+      configs ++ [{"DELETE", "/small/#{request_index}", nil}]
     else
       configs
     end
@@ -576,8 +632,8 @@ defmodule LoadTest.Http2Client do
     })
   end
 
-  # Large JSON body for POST requests (~73KB)
-  defp large_json_body do
+  # Medium JSON body for POST/PUT/PATCH requests (~73KB)
+  defp medium_json_body do
     Jason.encode!(%{
       data: Enum.map(1..100, fn i ->
         %{id: i, content: String.duplicate("x", 700)}
@@ -694,11 +750,11 @@ defmodule LoadTest.Http2Client do
     IO.puts("   ✅ Mock servers run on ports #{base_port}-#{base_port + num_ports - 1}")
     IO.puts("")
     IO.puts("   📌 HTTP method endpoints:")
-    IO.puts("   - GET: /fast, /slow, /json, /large (~73KB response)")
-    IO.puts("   - POST: /data (small body), /large (~73KB request body)")
-    IO.puts("   - PUT: /data/:id (update operations)")
-    IO.puts("   - PATCH: /data/:id (partial updates)")
-    IO.puts("   - DELETE: /data/:id (delete operations)")
+    IO.puts("   - GET: /fast, /slow, /json, /medium (~73KB response)")
+    IO.puts("   - POST: /small (small body), /medium (~73KB request body)")
+    IO.puts("   - PUT: /small/:id (small), /medium/:id (~73KB request body)")
+    IO.puts("   - PATCH: /small/:id (small), /medium/:id (~73KB request body)")
+    IO.puts("   - DELETE: /small/:id (delete operations)")
     IO.puts("   Use --methods to select which methods to test (default: get)")
     IO.puts("")
     IO.puts("   📌 Key HTTP/2 metrics:")

@@ -84,7 +84,7 @@ defmodule LoadTest.MockServer.Router do
     conn |> put_resp_content_type("application/json") |> send_resp(200, Jason.encode!(body))
   end
 
-  get "/large" do
+  get "/medium" do
     Process.sleep(70)
     # Generate approximately 73KB of JSON data
     # Each item is ~730 bytes, 100 items = ~73KB
@@ -93,7 +93,7 @@ defmodule LoadTest.MockServer.Router do
   end
 
   # POST endpoint - accepts and echoes back request body
-  post "/data" do
+  post "/small" do
     Process.sleep(30)
     body = conn.body_params || %{}
 
@@ -110,7 +110,7 @@ defmodule LoadTest.MockServer.Router do
   end
 
   # PUT endpoint - simulates updating a resource
-  put "/data/:id" do
+  put "/small/:id" do
     Process.sleep(30)
     body = conn.body_params || %{}
 
@@ -128,7 +128,7 @@ defmodule LoadTest.MockServer.Router do
   end
 
   # PATCH endpoint - simulates partial update
-  patch "/data/:id" do
+  patch "/small/:id" do
     Process.sleep(20)
     body = conn.body_params || %{}
 
@@ -146,7 +146,7 @@ defmodule LoadTest.MockServer.Router do
   end
 
   # DELETE endpoint - simulates deleting a resource
-  delete "/data/:id" do
+  delete "/small/:id" do
     Process.sleep(10)
 
     response = %{
@@ -162,8 +162,8 @@ defmodule LoadTest.MockServer.Router do
     |> send_resp(200, Jason.encode!(response))
   end
 
-  # Large POST endpoint - accepts large payload and echoes size
-  post "/large" do
+  # Medium POST endpoint - accepts ~73KB payload and echoes size
+  post "/medium" do
     Process.sleep(50)
     body = conn.body_params || %{}
     body_size = byte_size(Jason.encode!(body))
@@ -178,6 +178,44 @@ defmodule LoadTest.MockServer.Router do
     conn
     |> put_resp_content_type("application/json")
     |> send_resp(201, Jason.encode!(response))
+  end
+
+  # Medium PUT endpoint - accepts ~73KB payload and echoes size
+  put "/medium/:id" do
+    Process.sleep(50)
+    body = conn.body_params || %{}
+    body_size = byte_size(Jason.encode!(body))
+
+    response = %{
+      method: "PUT",
+      id: id,
+      received_size: body_size,
+      protocol: protocol(),
+      timestamp: System.system_time(:millisecond)
+    }
+
+    conn
+    |> put_resp_content_type("application/json")
+    |> send_resp(200, Jason.encode!(response))
+  end
+
+  # Medium PATCH endpoint - accepts ~73KB payload and echoes size
+  patch "/medium/:id" do
+    Process.sleep(50)
+    body = conn.body_params || %{}
+    body_size = byte_size(Jason.encode!(body))
+
+    response = %{
+      method: "PATCH",
+      id: id,
+      received_size: body_size,
+      protocol: protocol(),
+      timestamp: System.system_time(:millisecond)
+    }
+
+    conn
+    |> put_resp_content_type("application/json")
+    |> send_resp(200, Jason.encode!(response))
   end
 
   # Large payload endpoints for throughput testing
@@ -383,8 +421,12 @@ defmodule LoadTest.MockServer do
               startup_log: false,
               thousand_island_options: [num_acceptors: 100],
               # Allow more concurrent HTTP/2 streams for load testing
+              # NOTE: Don't set initial_window_size - Bandit has a bug where large values
+              # cause WINDOW_UPDATE to exceed HTTP/2 max (2^31-1) on subsequent requests
               http_2_options: [
-                default_local_settings: [max_concurrent_streams: 500]
+                default_local_settings: [
+                  max_concurrent_streams: 500
+                ]
               ]
             ]
 

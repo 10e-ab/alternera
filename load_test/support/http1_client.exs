@@ -279,40 +279,46 @@ defmodule LoadTest.Http1Client do
         {"GET", "/fast", nil},
         {"GET", "/slow", nil},
         {"GET", "/json", nil},
-        {"GET", "/large", nil}
+        {"GET", "/medium", nil}
       ]
     else
       configs
     end
 
-    # POST endpoints (3 variants: 2 small, 1 large)
+    # POST endpoints (3 variants: 2 small, 1 medium)
     configs = if :post in http_methods do
       configs ++ [
-        {"POST", "/data", small_json_body()},
-        {"POST", "/data", small_json_body()},
-        {"POST", "/large", large_json_body()}
+        {"POST", "/small", small_json_body()},
+        {"POST", "/small", small_json_body()},
+        {"POST", "/medium", medium_json_body()}
       ]
     else
       configs
     end
 
-    # PUT endpoint
+    # PUT endpoints (2 variants: 1 small, 1 medium)
     configs = if :put in http_methods do
-      configs ++ [{"PUT", "/data/#{request_index}", update_json_body(request_index)}]
+      configs ++ [
+        {"PUT", "/small/#{request_index}", update_json_body(request_index)},
+        {"PUT", "/medium/#{request_index}", medium_json_body()}
+      ]
     else
       configs
     end
 
-    # PATCH endpoint
+    # PATCH endpoints (2 variants: 1 small, 1 medium)
     configs = if :patch in http_methods do
-      configs ++ [{"PATCH", "/data/#{request_index}", patch_json_body()}]
+      configs ++ [
+        {"PATCH", "/small/#{request_index}", patch_json_body()},
+        {"PATCH", "/medium/#{request_index}", medium_json_body()}
+      ]
     else
       configs
     end
 
     # DELETE endpoint
     configs = if :delete in http_methods do
-      configs ++ [{"DELETE", "/data/#{request_index}", nil}]
+      configs ++ [{"DELETE", "/small/#{request_index}", nil}]
     else
       configs
     end
@@ -334,8 +340,8 @@ defmodule LoadTest.Http1Client do
     })
   end
 
-  # Large JSON body for POST requests (~73KB)
-  defp large_json_body do
+  # Medium JSON body for POST/PUT/PATCH requests (~73KB)
+  defp medium_json_body do
     Jason.encode!(%{
       data: Enum.map(1..100, fn i ->
         %{id: i, content: String.duplicate("x", 700)}
@@ -452,11 +458,11 @@ defmodule LoadTest.Http1Client do
 
     IO.puts("")
     IO.puts("   📌 HTTP method endpoints:")
-    IO.puts("   - GET: /fast, /slow, /json, /large (~73KB response)")
-    IO.puts("   - POST: /data (small body), /large (~73KB request body)")
-    IO.puts("   - PUT: /data/:id (update operations)")
-    IO.puts("   - PATCH: /data/:id (partial updates)")
-    IO.puts("   - DELETE: /data/:id (delete operations)")
+    IO.puts("   - GET: /fast, /slow, /json, /medium (~73KB response)")
+    IO.puts("   - POST: /small (small body), /medium (~73KB request body)")
+    IO.puts("   - PUT: /small/:id (small), /medium/:id (~73KB request body)")
+    IO.puts("   - PATCH: /small/:id (small), /medium/:id (~73KB request body)")
+    IO.puts("   - DELETE: /small/:id (delete operations)")
     IO.puts("   Use --methods to select which methods to test (default: get)")
     IO.puts("")
     IO.puts("   📌 Connection reuse optimization:")
