@@ -2311,8 +2311,15 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   defp rule_mode_title(mode, version) do
     parts = []
 
+    # Handle Ash.NotLoaded and other non-atom values gracefully
     parts =
-      if mode, do: ["Mode: #{mode |> to_string() |> String.capitalize()}" | parts], else: parts
+      case mode do
+        mode when is_atom(mode) and not is_nil(mode) ->
+          ["Mode: #{mode |> to_string() |> String.capitalize()}" | parts]
+
+        _ ->
+          parts
+      end
 
     parts = if version, do: ["Version: v#{version}" | parts], else: parts
     Enum.join(parts, ", ")
