@@ -63,6 +63,9 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   # @inadequate_security 0x0C
   # @http_1_1_required 0x0D
 
+  # Use shared flow control configuration
+  alias ReactiveProxy.Proxy.FlowControl.Config, as: FlowControlConfig
+
   defmodule State do
     @moduledoc false
     defstruct [
@@ -95,7 +98,17 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
       send_hpack_state: nil,
       recv_hpack_state: nil,
       # Track streaming responses (stream_id => %{status: ..., headers: ..., bytes_sent: ...})
-      streaming_responses: %{}
+      streaming_responses: %{},
+      # Inbound flow control (for receiving request bodies)
+      # Uses same threshold-based approach as outbound (mint_http2_pool.ex)
+      inbound_flow_control: %{
+        # Bytes received but not yet acknowledged via WINDOW_UPDATE (connection-level)
+        pending_connection_ack: 0,
+        # Total bytes buffered across all streams (for buffer alarm)
+        connection_buffer_size: 0,
+        # Emergency backpressure - stop ALL acknowledgments
+        connection_alarmed: false
+      }
     ]
   end
 
@@ -124,8 +137,24 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
       process_start_time: nil,
       response_headers: [],
       response_body: <<>>,
-      window_size: 65_535
+      window_size: 65_535,
+      # Inbound flow control for this stream (request body)
+      # Bytes received but not yet acknowledged via WINDOW_UPDATE
+      pending_ack: 0,
+      # Total bytes received on this stream (for metrics)
+      total_received: 0
     ]
+  end
+
+  defp get_max_concurrent_streams do
+    inbound_config = Application.get_env(:reactive_proxy, :inbound, [])
+    proxy_defaults = Application.get_env(:reactive_proxy, :proxy_defaults, [])
+
+    Keyword.get(
+      inbound_config,
+      :http2_max_concurrent_streams,
+      Keyword.get(proxy_defaults, :inbound_http2_max_concurrent_streams, 128)
+    )
   end
 
   @doc """
@@ -135,17 +164,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   Used by h2c upgrade to send SETTINGS immediately after 101 response.
   """
   def build_settings_frame do
-    # Read max_concurrent_streams from config
-    # Precedence: :inbound (env var overrides) -> :proxy_defaults (config.exs)
-    inbound_config = Application.get_env(:reactive_proxy, :inbound, [])
-    proxy_defaults = Application.get_env(:reactive_proxy, :proxy_defaults, [])
-
-    max_concurrent_streams =
-      Keyword.get(
-        inbound_config,
-        :http2_max_concurrent_streams,
-        Keyword.get(proxy_defaults, :inbound_http2_max_concurrent_streams, 128)
-      )
+    max_concurrent_streams = get_max_concurrent_streams()
 
     settings = %{
       max_concurrent_streams: max_concurrent_streams,
@@ -192,6 +211,35 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     Logger.debug(
       "[HTTP/2] Starting HTTP/2 handler for connection #{connection_id} (socket_type: #{socket_type}, settings_sent: #{settings_sent})"
     )
+
+    # OPTIMIZATION: Send SETTINGS immediately from calling process before starting GenServer
+    # This reduces latency for clients waiting for SETTINGS (e.g., Mint's HTTP.connect)
+    # The calling process owns the socket at this point, so we can write directly.
+    settings_sent =
+      if settings_sent do
+        true
+      else
+        settings_frame = build_settings_frame()
+
+        result =
+          case socket_type do
+            :ssl -> :ssl.send(socket, settings_frame)
+            :gen_tcp -> :gen_tcp.send(socket, settings_frame)
+          end
+
+        case result do
+          :ok ->
+            Logger.debug("[HTTP/2] Sent SETTINGS frame early for connection #{connection_id}")
+            true
+
+          {:error, reason} ->
+            Logger.warning(
+              "[HTTP/2] Failed to send early SETTINGS for #{connection_id}: #{inspect(reason)}"
+            )
+
+            false
+        end
+      end
 
     # Initialize HPACK compression/decompression tables (4096 bytes as per RFC 7540)
     initial_table_size = 4096
@@ -246,17 +294,8 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
 
   @impl GenServer
   def init(initial_state) do
-    # Read inbound HTTP/2 config
-    # Precedence: :inbound (env var overrides) -> :proxy_defaults (config.exs)
-    inbound_config = Application.get_env(:reactive_proxy, :inbound, [])
-    proxy_defaults = Application.get_env(:reactive_proxy, :proxy_defaults, [])
-
-    max_concurrent_streams =
-      Keyword.get(
-        inbound_config,
-        :http2_max_concurrent_streams,
-        Keyword.get(proxy_defaults, :inbound_http2_max_concurrent_streams, 128)
-      )
+    # Use cached config lookup (avoids Application.get_env on every connection)
+    max_concurrent_streams = get_max_concurrent_streams()
 
     # Convert initial state map to State struct with configured max_concurrent_streams
     state = struct(State, initial_state)
@@ -270,7 +309,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     # DON'T set socket to active mode yet - we don't own the socket until
     # controlling_process is called. We'll do it in handle_cast(:start_processing)
 
-    # Send SETTINGS frame unless already sent by caller
+    # Send SETTINGS frame unless already sent by caller (usually already sent from handle_connection)
     unless initial_state.settings_sent do
       send_settings(state)
     end
@@ -1022,14 +1061,6 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     data_size = byte_size(data)
     Logger.debug("[HTTP/2] Received DATA frame on stream #{stream_id}, size: #{data_size}")
 
-    # Send WINDOW_UPDATE to replenish flow control window
-    # This allows the client to continue sending more data
-    # RFC 7540 Section 6.9: WINDOW_UPDATE must be sent for both connection (stream 0) and stream
-    if data_size > 0 do
-      send_window_update(state, 0, data_size)
-      send_window_update(state, stream_id, data_size)
-    end
-
     case Map.get(state.streams, stream_id) do
       nil ->
         Logger.warning("[HTTP/2] Received DATA for unknown stream #{stream_id}")
@@ -1037,7 +1068,13 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
 
       stream ->
         # Append data to stream's request body using IOList (O(1) instead of O(n²))
-        updated_stream = %{stream | request_body: [stream.request_body, data]}
+        # Also update flow control tracking
+        updated_stream = %{
+          stream
+          | request_body: [stream.request_body, data],
+            pending_ack: stream.pending_ack + data_size,
+            total_received: stream.total_received + data_size
+        }
 
         # Add chunk to request collector if present
         updated_stream =
@@ -1057,17 +1094,28 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
         # Check if END_STREAM flag is set (0x01)
         end_stream = (flags &&& 0x01) == 0x01
 
+        # Update state with stream and flow control tracking
         new_state = %{state | streams: Map.put(state.streams, stream_id, updated_stream)}
+        new_state = update_inbound_flow_control(new_state, data_size)
+
+        # Apply threshold-based flow control (like outbound in mint_http2_pool.ex)
+        new_state = maybe_send_inbound_window_update(new_state, stream_id, updated_stream)
 
         # If we have a complete request (END_STREAM), process it
         final_state =
           if end_stream do
-            # Update stream state to half_closed_remote
-            stream_with_state = %{updated_stream | state: :half_closed_remote}
+            # Flush any remaining pending acks before processing
+            # This prevents deadlock if body was smaller than threshold
+            final_state = flush_inbound_pending_ack(new_state, stream_id)
+
+            # Get the updated stream from state
+            stream_with_state =
+              Map.get(final_state.streams, stream_id)
+              |> Map.put(:state, :half_closed_remote)
 
             state_with_stream = %{
-              new_state
-              | streams: Map.put(new_state.streams, stream_id, stream_with_state)
+              final_state
+              | streams: Map.put(final_state.streams, stream_id, stream_with_state)
             }
 
             # Process the request asynchronously
@@ -1077,6 +1125,172 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
           end
 
         {:continue, final_state}
+    end
+  end
+
+  # ============================================================================
+  # Inbound Flow Control Helpers (threshold-based WINDOW_UPDATE for request bodies)
+  # Same approach as outbound flow control in mint_http2_pool.ex
+  # ============================================================================
+
+  # Update connection-level flow control tracking after receiving data
+  defp update_inbound_flow_control(state, chunk_size) do
+    fc = state.inbound_flow_control
+
+    updated_fc = %{
+      fc
+      | pending_connection_ack: fc.pending_connection_ack + chunk_size,
+        connection_buffer_size: fc.connection_buffer_size + chunk_size
+    }
+
+    state = %{state | inbound_flow_control: updated_fc}
+
+    # Check buffer alarm - emergency protection when total buffer exceeds limit
+    check_inbound_buffer_alarm(state)
+  end
+
+  # Check if buffer alarm should be triggered or cleared
+  defp check_inbound_buffer_alarm(state) do
+    fc = state.inbound_flow_control
+    max_buffer = FlowControlConfig.get(:max_connection_buffer_size_bytes)
+
+    cond do
+      # Trigger alarm when buffer exceeds limit
+      fc.connection_buffer_size >= max_buffer and not fc.connection_alarmed ->
+        Logger.warning(
+          "[HTTP/2 Inbound] Buffer alarm TRIGGERED: #{fc.connection_buffer_size} bytes >= #{max_buffer} limit"
+        )
+
+        :telemetry.execute(
+          [:reactive_proxy, :inbound_flow_control, :buffer_alarm],
+          %{buffer_size: fc.connection_buffer_size, limit: max_buffer},
+          %{status: :triggered, connection_id: state.connection_id}
+        )
+
+        %{state | inbound_flow_control: %{fc | connection_alarmed: true}}
+
+      # Clear alarm when buffer drops below 75% (hysteresis to prevent oscillation)
+      fc.connection_alarmed and
+          fc.connection_buffer_size < FlowControlConfig.alarm_clear_threshold() ->
+        Logger.info(
+          "[HTTP/2 Inbound] Buffer alarm CLEARED: #{fc.connection_buffer_size} bytes < threshold"
+        )
+
+        :telemetry.execute(
+          [:reactive_proxy, :inbound_flow_control, :buffer_alarm],
+          %{
+            buffer_size: fc.connection_buffer_size,
+            threshold: FlowControlConfig.alarm_clear_threshold()
+          },
+          %{status: :cleared, connection_id: state.connection_id}
+        )
+
+        %{state | inbound_flow_control: %{fc | connection_alarmed: false}}
+
+      true ->
+        state
+    end
+  end
+
+  # Maybe send WINDOW_UPDATE based on thresholds
+  defp maybe_send_inbound_window_update(state, stream_id, stream) do
+    fc = state.inbound_flow_control
+
+    # If buffer alarm is active, withhold ALL acknowledgments for backpressure
+    if fc.connection_alarmed do
+      state
+    else
+      # Check connection-level threshold first
+      state = maybe_send_connection_window_update(state)
+
+      # Then check stream-level threshold
+      maybe_send_stream_window_update(state, stream_id, stream)
+    end
+  end
+
+  # Send connection-level WINDOW_UPDATE if threshold reached
+  defp maybe_send_connection_window_update(state) do
+    fc = state.inbound_flow_control
+    pending = fc.pending_connection_ack
+
+    if FlowControlConfig.should_acknowledge_connection?(pending) do
+      send_window_update(state, 0, pending)
+
+      :telemetry.execute(
+        [:reactive_proxy, :inbound_flow_control, :window_update],
+        %{bytes: pending},
+        %{level: :connection, connection_id: state.connection_id}
+      )
+
+      %{state | inbound_flow_control: %{fc | pending_connection_ack: 0}}
+    else
+      state
+    end
+  end
+
+  # Send stream-level WINDOW_UPDATE if threshold reached
+  defp maybe_send_stream_window_update(state, stream_id, stream) do
+    pending = stream.pending_ack
+
+    if FlowControlConfig.should_acknowledge_stream?(pending) do
+      send_window_update(state, stream_id, pending)
+
+      :telemetry.execute(
+        [:reactive_proxy, :inbound_flow_control, :window_update],
+        %{bytes: pending},
+        %{level: :stream, connection_id: state.connection_id, stream_id: stream_id}
+      )
+
+      # Update stream's pending_ack to 0
+      updated_stream = %{stream | pending_ack: 0}
+      %{state | streams: Map.put(state.streams, stream_id, updated_stream)}
+    else
+      state
+    end
+  end
+
+  # Flush any remaining pending acks when stream ends (prevents deadlock for small bodies)
+  defp flush_inbound_pending_ack(state, stream_id) do
+    stream = Map.get(state.streams, stream_id)
+
+    if stream && stream.pending_ack > 0 do
+      # Send stream-level WINDOW_UPDATE for remaining bytes
+      send_window_update(state, stream_id, stream.pending_ack)
+
+      :telemetry.execute(
+        [:reactive_proxy, :inbound_flow_control, :window_update],
+        %{bytes: stream.pending_ack},
+        %{level: :stream_flush, connection_id: state.connection_id, stream_id: stream_id}
+      )
+
+      updated_stream = %{stream | pending_ack: 0}
+      state = %{state | streams: Map.put(state.streams, stream_id, updated_stream)}
+
+      # Also flush connection-level if there's pending
+      fc = state.inbound_flow_control
+
+      if fc.pending_connection_ack > 0 do
+        send_window_update(state, 0, fc.pending_connection_ack)
+
+        :telemetry.execute(
+          [:reactive_proxy, :inbound_flow_control, :window_update],
+          %{bytes: fc.pending_connection_ack},
+          %{level: :connection_flush, connection_id: state.connection_id}
+        )
+
+        # Also reduce buffer size since data is about to be processed
+        updated_fc = %{
+          fc
+          | pending_connection_ack: 0,
+            connection_buffer_size: max(0, fc.connection_buffer_size - stream.total_received)
+        }
+
+        %{state | inbound_flow_control: updated_fc}
+      else
+        state
+      end
+    else
+      state
     end
   end
 

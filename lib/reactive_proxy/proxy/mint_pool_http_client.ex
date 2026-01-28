@@ -343,6 +343,16 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
       {:error, reason} ->
         {:fallback_to_sync, reason}
     end
+  catch
+    :exit, {:noproc, _} ->
+      {:fallback_to_sync, :pool_not_found}
+
+    :exit, {:shutdown, _} ->
+      {:fallback_to_sync, :pool_shutdown}
+
+    :exit, reason ->
+      Logger.warning("[HTTP/2] Async request failed with exit: #{inspect(reason)}")
+      {:fallback_to_sync, {:pool_exit, reason}}
   end
 
   # Private functions
@@ -522,7 +532,9 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
       nil ->
         # Pool process was closed (likely due to idle timeout)
         # Clean up the dead pool entry and recreate
-        Logger.debug("HTTP/2 pool #{pool_name} closed (idle timeout?), recreating")
+        Logger.warning(
+          "[HTTP/2] Pool #{pool_name} dead for #{host}:#{port}, attempting recreation"
+        )
 
         # Find and remove the dead pool entry from registry (it has index in key)
         cleanup_dead_http2_pool(tenant_id, host, port, pool_name)
@@ -533,7 +545,24 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
         case Process.whereis(new_pool_name) do
           nil ->
             # Still can't create pool, fall back to HTTP/1.1
-            Logger.debug("Failed to recreate HTTP/2 pool, falling back to HTTP/1.1")
+            # Log why: check if we're at max connections with all dead pools
+            count_key = {:http2_count, tenant_id, host, port}
+
+            current_count =
+              case :ets.lookup(@pool_registry, count_key) do
+                [{^count_key, count}] -> count
+                [] -> 0
+              end
+
+            tenant_config = get_tenant_pool_config(tenant_id)
+            max_connections = tenant_config.http2_max_connections_per_host
+
+            Logger.warning(
+              "[HTTP/2] Pool recreation failed for #{host}:#{port} - " <>
+                "registered=#{current_count}/#{max_connections}, " <>
+                "new_pool_name=#{new_pool_name}, pid=nil"
+            )
+
             emit_http1_fallback_telemetry(host, port, tenant_id, :pool_recreation_failed, nil)
 
             {:http1_fallback_final,
@@ -609,9 +638,8 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
       |> Keyword.put(:completion_callback, completion_callback)
       |> Keyword.put(:caller_ref, caller_ref)
 
-    # Convert large binary bodies to streaming functions to avoid HTTP/2 flow control issues
-    # The default flow control window is 64KB, so bodies larger than 60KB need streaming
-    body = wrap_large_body_for_streaming(body)
+    # Note: Large body streaming is handled dynamically by MintHttp2Pool.make_request
+    # based on the actual server-advertised initial_window_size setting
 
     # Send async request (returns immediately)
     request_start = System.monotonic_time(:millisecond)
@@ -740,6 +768,25 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
       {:ok, _other_ref} ->
         # Unexpected ref - should not happen
         Logger.error("HTTP/2 request returned unexpected ref")
+
+        {:http1_fallback_final,
+         make_http1_request(tenant_id, scheme, host, port, path, method, headers, body, opts)}
+
+      {:error, %Mint.TransportError{reason: reason}} ->
+        # Transport error during connection (e.g., port exhaustion, connection refused)
+        Logger.warning("[HTTP/2] Transport error #{inspect(reason)}, falling back to HTTP/1.1")
+        emit_http1_fallback_telemetry(host, port, tenant_id, :transport_error, reason)
+
+        {:http1_fallback_final,
+         make_http1_request(tenant_id, scheme, host, port, path, method, headers, body, opts)}
+
+      {:error, {:shutdown, _}} ->
+        # Pool process shutdown during call - fall back to HTTP/1.1
+        Logger.warning(
+          "[HTTP/2] Pool #{pool_name} shutdown during request, falling back to HTTP/1.1"
+        )
+
+        emit_http1_fallback_telemetry(host, port, tenant_id, :pool_shutdown, nil)
 
         {:http1_fallback_final,
          make_http1_request(tenant_id, scheme, host, port, path, method, headers, body, opts)}
@@ -986,6 +1033,26 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
         # Unexpected ref - should not happen
         {:error, :unexpected_ref}
     end
+  catch
+    :exit, {:noproc, _} ->
+      # Process died during the call
+      Logger.warning("[HTTP/2] Pool #{pool_name} died during request")
+      {:error, :noproc}
+
+    :exit, {:shutdown, _} ->
+      # Process shutting down
+      Logger.warning("[HTTP/2] Pool #{pool_name} shutting down during request")
+      {:error, :pool_shutdown}
+
+    :exit, {:timeout, _} ->
+      # Pool call timed out
+      Logger.warning("[HTTP/2] Pool #{pool_name} call timeout")
+      {:error, :timeout}
+
+    :exit, reason ->
+      # Pool crashed or other exit
+      Logger.error("[HTTP/2] Pool #{pool_name} exited: #{inspect(reason)}")
+      {:error, {:pool_exit, reason}}
   end
 
   # Handle too_many_concurrent_requests by trying to create a new connection or waiting for capacity
@@ -1557,23 +1624,33 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
   # Find any alive pool, starting from a given index
   defp find_any_alive_pool(tenant_id, host, port, count, start_index) do
     # Try each pool in order from start_index
-    result =
-      Enum.reduce_while(0..(count - 1), :all_busy, fn offset, _acc ->
+    {result, dead_count} =
+      Enum.reduce(0..(count - 1), {:all_busy, 0}, fn offset, {_status, dead} = acc ->
         index = rem(start_index + offset, count)
         pool_name = get_http2_pool_name(tenant_id, host, port, index)
 
         case Process.whereis(pool_name) do
           nil ->
             # This pool is dead, continue searching
-            {:cont, :all_busy}
+            {elem(acc, 0), dead + 1}
 
           _pid ->
-            # Found an alive pool
-            {:halt, {:ok, pool_name}}
+            # Found an alive pool - but we need to stop searching
+            # Return early using throw since reduce doesn't have halt with accumulator
+            throw({:found, {:ok, pool_name}, dead})
         end
       end)
 
+    if dead_count > 0 and result == :all_busy do
+      Logger.warning(
+        "[HTTP/2] All #{count} registered pools dead for #{host}:#{port} " <>
+          "(checked from index #{start_index})"
+      )
+    end
+
     result
+  catch
+    {:found, result, _dead_count} -> result
   end
 
   # Wait for HTTP/2 capacity with polling
@@ -1861,37 +1938,6 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
       Process.sleep(backoff_ms)
       create_http2_pool_at_index(tenant_id, host, port, pool_index, opts, attempt + 1)
     end
-  end
-
-  # HTTP/2 flow control window threshold (default window is 65535 bytes)
-  @flow_control_threshold 60_000
-  # Chunk size for streaming large bodies (16KB)
-  @streaming_chunk_size 16_384
-
-  # Wrap large binary bodies in streaming functions to handle HTTP/2 flow control
-  # MintHttp2Pool supports streaming bodies via functions - this avoids the
-  # exceeds_window_size error when sending bodies larger than 64KB
-  defp wrap_large_body_for_streaming(body)
-       when is_binary(body) and byte_size(body) > @flow_control_threshold do
-    # Return a function that streams the body in chunks
-    fn ->
-      stream_binary_in_chunks(body, 0)
-    end
-  end
-
-  defp wrap_large_body_for_streaming(body), do: body
-
-  # Generator function that yields chunks of the binary body
-  # Protocol: {:ok, chunk, next_fn} | :eof | {:error, reason}
-  defp stream_binary_in_chunks(body, offset) when offset >= byte_size(body) do
-    :eof
-  end
-
-  defp stream_binary_in_chunks(body, offset) do
-    remaining = byte_size(body) - offset
-    chunk_size = min(remaining, @streaming_chunk_size)
-    chunk = binary_part(body, offset, chunk_size)
-    {:ok, chunk, fn -> stream_binary_in_chunks(body, offset + chunk_size) end}
   end
 
   alias ReactiveProxy.Proxy.TransportError

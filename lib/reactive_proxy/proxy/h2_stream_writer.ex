@@ -130,7 +130,13 @@ defmodule ReactiveProxy.Proxy.H2StreamWriter do
       batch_threshold_bytes: Map.get(flow_config, :write_batch_threshold_bytes, 65_536)
     }
 
-    pid = spawn_link(fn -> loop(state) end)
+    pid =
+      spawn_link(fn ->
+        # Monitor the HTTP/2 handler so we can exit early if connection closes
+        Process.monitor(parent_pid)
+        loop(state)
+      end)
+
     {:ok, pid}
   end
 
@@ -219,6 +225,23 @@ defmodule ReactiveProxy.Proxy.H2StreamWriter do
       {:get_state, from} ->
         send(from, {:writer_state, state})
         loop(state)
+
+      # Parent (HTTP/2 handler) died - connection is closed, exit gracefully
+      {:DOWN, _ref, :process, parent_pid, reason} when parent_pid == state.parent_pid ->
+        Logger.debug(
+          "[H2StreamWriter] Parent died (#{inspect(reason)}), exiting for #{state.connection_id}:#{state.stream_id}"
+        )
+
+        # Signal resume before exiting if we had backpressure active
+        if state.backpressure_sent and state.pool_pid do
+          send(
+            state.pool_pid,
+            {:stream_backpressure, state.connection_id, state.upstream_ref, :resume}
+          )
+        end
+
+        # Exit normally - no need to send completion since parent is gone
+        :ok
     end
   end
 
@@ -276,6 +299,14 @@ defmodule ReactiveProxy.Proxy.H2StreamWriter do
             collector: collector,
             max_frame_size: max_frame_size
         }
+
+      {:error, :agent_not_found} ->
+        # Expected during connection teardown - log at debug level, not error
+        Logger.debug(
+          "[H2StreamWriter] Headers write skipped - connection closed for #{state.connection_id}:#{state.stream_id}"
+        )
+
+        %{state | write_error: :connection_closed}
 
       {:error, reason} ->
         Logger.error(
@@ -336,7 +367,10 @@ defmodule ReactiveProxy.Proxy.H2StreamWriter do
       :ok ->
         # Signal pool that data was sent - allows buffer tracking for backpressure
         if state.pool_pid && state.upstream_ref do
-          send(state.pool_pid, {:data_sent, state.connection_id, state.upstream_ref, bytes_to_send})
+          send(
+            state.pool_pid,
+            {:data_sent, state.connection_id, state.upstream_ref, bytes_to_send}
+          )
         end
 
         %{
@@ -441,6 +475,14 @@ defmodule ReactiveProxy.Proxy.H2StreamWriter do
             write_error: write_error,
             max_frame_size: max_frame_size
         }
+
+      {:error, :agent_not_found} ->
+        # Expected during connection teardown - log at debug level, not error
+        Logger.debug(
+          "[H2StreamWriter] Fallback response skipped - connection closed for #{state.connection_id}:#{state.stream_id}"
+        )
+
+        %{state | write_error: :connection_closed}
 
       {:error, reason} ->
         Logger.error(

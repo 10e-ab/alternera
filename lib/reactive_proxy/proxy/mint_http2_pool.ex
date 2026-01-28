@@ -47,7 +47,11 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
       connection_alarmed: false,
       # Per-stream flow control: %{ref => %{pending_ack: int, buffer_size: int, paused: bool}}
       streams: %{}
-    }
+    },
+    # Pending body chunk senders - blocked callers waiting for WINDOW_UPDATE
+    # %{request_ref => :queue.queue() of {from, chunk}}
+    # When WINDOW_UPDATE is received, we process the queue and reply to callers
+    pending_body_chunks: %{}
   ]
 
   # ETS table for capacity caching (shared with MintPoolHttpClient)
@@ -513,6 +517,20 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
     :keep_state_and_data
   end
 
+  # Handle body chunk calls when disconnected - pool may have disconnected during streaming
+  def disconnected({:call, from}, {:stream_body_chunk, _request_ref, _chunk}, _state) do
+    {:keep_state_and_data, [{:reply, from, {:error, :not_connected}}]}
+  end
+
+  # Handle body EOF/error casts when disconnected - just ignore
+  def disconnected(:cast, {:stream_body_eof, _request_ref}, _state) do
+    :keep_state_and_data
+  end
+
+  def disconnected(:cast, {:stream_body_error, _request_ref, _reason}, _state) do
+    :keep_state_and_data
+  end
+
   # State: connected - connection established and active
 
   def connected(:enter, _old_state, state) do
@@ -679,24 +697,43 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
     end
   end
 
-  # Handle streaming body chunk from body streamer process
-  def connected(:cast, {:stream_body_chunk, request_ref, chunk}, state) do
+  # Handle streaming body chunk from body streamer process (synchronous with backpressure)
+  # When window is exhausted, the caller is queued and will be replied to when WINDOW_UPDATE arrives
+  def connected({:call, from}, {:stream_body_chunk, request_ref, chunk}, state) do
     case Map.get(state.requests, request_ref) do
       nil ->
-        # Request already completed or errored - ignore chunk
-        Logger.debug("[HTTP/2 Pool] Ignoring body chunk for unknown request")
-        :keep_state_and_data
+        # Request already completed or errored
+        {:keep_state_and_data, [{:reply, from, {:error, :request_gone}}]}
 
       _request_state ->
-        # Stream the chunk to the upstream server
-        case Mint.HTTP.stream_request_body(state.conn, request_ref, chunk) do
-          {:ok, conn} ->
-            {:keep_state, %{state | conn: conn}}
+        # Check if there are pending chunks for this request - must queue to maintain order
+        case Map.get(state.pending_body_chunks, request_ref) do
+          nil ->
+            # No pending chunks, try to send directly
+            case Mint.HTTP.stream_request_body(state.conn, request_ref, chunk) do
+              {:ok, conn} ->
+                {:keep_state, %{state | conn: conn}, [{:reply, from, :ok}]}
 
-          {:error, conn, reason} ->
-            Logger.error("[HTTP/2 Pool] Failed to stream body chunk: #{inspect(reason)}")
-            # The request will eventually fail - update connection state
-            {:keep_state, %{state | conn: conn}}
+              {:error, conn, %Mint.HTTPError{reason: {:exceeds_window_size, type, size}}} ->
+                # Window exhausted - queue the caller, will reply when WINDOW_UPDATE arrives
+                Logger.debug(
+                  "[HTTP/2 Pool] Window exhausted (#{type}: #{size}), queueing body chunk"
+                )
+
+                queue = :queue.in({from, chunk}, :queue.new())
+                new_pending = Map.put(state.pending_body_chunks, request_ref, queue)
+                {:keep_state, %{state | conn: conn, pending_body_chunks: new_pending}}
+
+              {:error, conn, reason} ->
+                Logger.error("[HTTP/2 Pool] Failed to stream body chunk: #{inspect(reason)}")
+                {:keep_state, %{state | conn: conn}, [{:reply, from, {:error, reason}}]}
+            end
+
+          queue ->
+            # Already have pending chunks, must queue to maintain order
+            new_queue = :queue.in({from, chunk}, queue)
+            new_pending = Map.put(state.pending_body_chunks, request_ref, new_queue)
+            {:keep_state, %{state | pending_body_chunks: new_pending}}
         end
     end
   end
@@ -727,8 +764,9 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
   def connected(:cast, {:stream_body_error, request_ref, reason}, state) do
     case Map.get(state.requests, request_ref) do
       nil ->
-        # Request already completed - ignore
-        :keep_state_and_data
+        # Request already completed - ignore, but still clean up pending chunks
+        new_state = cleanup_pending_body_chunks(state, request_ref)
+        {:keep_state, new_state}
 
       request_state ->
         # Signal error to caller and clean up request
@@ -747,11 +785,14 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
             {:error, conn, _} -> conn
           end
 
+        # Clean up both the request and any pending body chunks
         new_state = %{
           state
           | conn: new_conn,
             requests: Map.delete(state.requests, request_ref)
         }
+
+        new_state = cleanup_pending_body_chunks(new_state, request_ref)
 
         update_ets_capacity(new_state)
         {:keep_state, new_state}
@@ -846,6 +887,36 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
         new_state = %{state | conn: conn}
         {final_state, actions} = handle_responses_with_state_check(new_state, responses)
 
+        # Filter WINDOW_UPDATE notifications from responses
+        window_updates =
+          Enum.filter(responses, fn
+            {:window_update, _, _} -> true
+            _ -> false
+          end)
+
+        # Emit telemetry for all WINDOW_UPDATE notifications (for metrics tracking)
+        Enum.each(window_updates, fn {:window_update, type, increment} ->
+          :telemetry.execute(
+            [:reactive_proxy, :flow_control, :window_update_received],
+            %{increment: increment},
+            %{
+              type: type,
+              host: final_state.host,
+              port: final_state.port,
+              pending_chunks: map_size(final_state.pending_body_chunks)
+            }
+          )
+        end)
+
+        # Only flush pending body chunks if we received WINDOW_UPDATE and have chunks waiting
+        {final_state, flush_actions} =
+          if window_updates != [] and map_size(final_state.pending_body_chunks) > 0 do
+            Logger.debug("[HTTP/2 Pool] Received WINDOW_UPDATE, flushing pending body chunks")
+            flush_pending_body_chunks(final_state)
+          else
+            {final_state, []}
+          end
+
         # Check connection status after processing responses (GOAWAY handling)
         cond do
           Mint.HTTP.open?(final_state.conn, :write) ->
@@ -858,7 +929,7 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
                 [{:state_timeout, :infinity, nil}]
               end
 
-            {:keep_state, final_state, actions ++ idle_action}
+            {:keep_state, final_state, actions ++ flush_actions ++ idle_action}
 
           Mint.HTTP.open?(final_state.conn, :read) and map_size(final_state.requests) > 0 ->
             # GOAWAY received - can only read, still have pending requests
@@ -974,6 +1045,20 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
 
   def connected_read_only({:call, from}, :get_capacity, _state) do
     {:keep_state_and_data, [{:reply, from, {:error, :read_only}}]}
+  end
+
+  # Handle body chunk calls in read-only mode - reject with error
+  def connected_read_only({:call, from}, {:stream_body_chunk, _request_ref, _chunk}, _state) do
+    {:keep_state_and_data, [{:reply, from, {:error, :read_only}}]}
+  end
+
+  # Handle body EOF/error casts in read-only mode - ignore
+  def connected_read_only(:cast, {:stream_body_eof, _request_ref}, _state) do
+    :keep_state_and_data
+  end
+
+  def connected_read_only(:cast, {:stream_body_error, _request_ref, _reason}, _state) do
+    :keep_state_and_data
   end
 
   # Handle backpressure signals in read-only mode (draining)
@@ -1434,6 +1519,9 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
       # Proven to be ~24% faster for large files and ~2x faster at high concurrency
       # We send WINDOW_UPDATE via acknowledge_data when threshold is reached (32KB)
       auto_window_update: false,
+      # Notify us when server sends WINDOW_UPDATE (for outbound flow control)
+      # This allows us to flush pending body chunks only when window actually opens
+      notify_window_update: true,
       transport_opts: transport_opts(scheme, tenant_id, host)
     ]
 
@@ -1583,12 +1671,36 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
   defp make_request(conn, path, method, headers, body) when is_binary(body) do
     method = normalize_method(method)
     filtered_headers = filter_http2_headers(headers)
+    body_size = byte_size(body)
 
-    # NOTE: Previously used streaming mode for large bodies (>60KB) with flow control handling.
-    # This was removed because the blocking receive in wait_for_window_update blocked the
-    # entire gen_statem, causing all requests on that connection to timeout.
-    # Mint handles flow control internally - just send the body directly.
-    Mint.HTTP.request(conn, method, path, filtered_headers, body)
+    # Read flow control settings from connection (server-advertised values)
+    # Falls back to HTTP/2 spec defaults if not available
+    initial_window_size = get_server_setting(conn, :initial_window_size, 65_535)
+    max_frame_size = get_server_setting(conn, :max_frame_size, 16_384)
+
+    # Use slightly under initial window to leave headroom for headers
+    max_inline_body_size = initial_window_size - 1000
+
+    if body_size > max_inline_body_size do
+      # Convert large binary body to streaming to handle flow control
+      Logger.debug(
+        "[HTTP/2 Pool] Converting #{body_size} byte body to streaming (exceeds #{max_inline_body_size})"
+      )
+
+      stream_fn = binary_to_stream_fn(body, 0, body_size, max_frame_size)
+
+      case Mint.HTTP.request(conn, method, path, filtered_headers, :stream) do
+        {:ok, conn, ref} ->
+          # Return streaming tuple like function bodies
+          {:ok_streaming, conn, ref, stream_fn}
+
+        {:error, conn, reason} ->
+          {:error, conn, reason}
+      end
+    else
+      # Small body - send inline
+      Mint.HTTP.request(conn, method, path, filtered_headers, body)
+    end
   end
 
   defp make_request(conn, path, method, headers, body) do
@@ -1598,6 +1710,35 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
     filtered_headers = filter_http2_headers(headers)
 
     Mint.HTTP.request(conn, method, path, filtered_headers, body)
+  end
+
+  # Get server setting from connection, with fallback for HTTP/1.1 or unavailable settings
+  defp get_server_setting(conn, setting, default) do
+    if Mint.HTTP.protocol(conn) == :http2 do
+      Mint.HTTP2.get_server_setting(conn, setting) || default
+    else
+      default
+    end
+  end
+
+  # Convert a binary body to a streaming function that yields chunks
+  defp binary_to_stream_fn(_body, offset, total_size, _chunk_size) when offset >= total_size do
+    fn -> :eof end
+  end
+
+  defp binary_to_stream_fn(body, offset, total_size, chunk_size) do
+    fn ->
+      remaining = total_size - offset
+      actual_chunk_size = min(chunk_size, remaining)
+      chunk = binary_part(body, offset, actual_chunk_size)
+      next_offset = offset + actual_chunk_size
+
+      if next_offset >= total_size do
+        {:ok, chunk, fn -> :eof end}
+      else
+        {:ok, chunk, binary_to_stream_fn(body, next_offset, total_size, chunk_size)}
+      end
+    end
   end
 
   # Drain any pending socket messages from the mailbox after connection setup
@@ -1647,30 +1788,142 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
   end
 
   # Spawn a process to stream body chunks from the client socket to the HTTP/2 connection
-  # This process reads chunks from the body function and sends them via cast to the gen_statem
-  # which then forwards them to the upstream server via Mint.HTTP.stream_request_body/3
+  # Uses synchronous calls to implement proper HTTP/2 flow control backpressure:
+  # - When upstream window is exhausted, the call blocks
+  # - This stops reading from client (stream_fn not called)
+  # - Client's window fills up, client stops sending
+  # - When upstream sends WINDOW_UPDATE, blocked calls complete
+  # - This propagates backpressure end-to-end
   defp spawn_body_streamer(pool, request_ref, stream_fn) do
     spawn(fn ->
       stream_body_chunks_to_pool(pool, request_ref, stream_fn)
     end)
   end
 
+  # Timeout for body chunk calls - shorter to fail fast under overload
+  @body_chunk_call_timeout 30_000
+
   defp stream_body_chunks_to_pool(pool, request_ref, stream_fn) do
     case stream_fn.() do
       {:ok, chunk, next_fn} when is_binary(chunk) ->
-        # Send chunk to pool via cast (non-blocking)
-        :gen_statem.cast(pool, {:stream_body_chunk, request_ref, chunk})
-        # Continue with next chunk
-        stream_body_chunks_to_pool(pool, request_ref, next_fn)
+        # Use synchronous call for backpressure - blocks when window exhausted
+        case :gen_statem.call(
+               pool,
+               {:stream_body_chunk, request_ref, chunk},
+               @body_chunk_call_timeout
+             ) do
+          :ok ->
+            # Chunk accepted, continue with next
+            stream_body_chunks_to_pool(pool, request_ref, next_fn)
+
+          {:error, :request_gone} ->
+            # Request was cancelled, stop streaming
+            Logger.debug("[HTTP/2 Pool] Request gone during body streaming, stopping")
+
+          {:error, reason} ->
+            # Other error, stop streaming
+            Logger.warning("[HTTP/2 Pool] Body chunk rejected: #{inspect(reason)}, stopping")
+        end
 
       :eof ->
-        # Signal end of body
+        # Signal end of body (can use cast since EOF is lightweight)
         :gen_statem.cast(pool, {:stream_body_eof, request_ref})
 
       {:error, reason} ->
         # Signal error
         Logger.error("[HTTP/2 Pool] Body stream error: #{inspect(reason)}")
         :gen_statem.cast(pool, {:stream_body_error, request_ref, reason})
+    end
+  catch
+    :exit, {:timeout, _} ->
+      Logger.error("[HTTP/2 Pool] Body streaming timeout - upstream not accepting data")
+      :gen_statem.cast(pool, {:stream_body_error, request_ref, :timeout})
+
+    :exit, reason ->
+      Logger.error("[HTTP/2 Pool] Body streaming failed: #{inspect(reason)}")
+  end
+
+  # Flush pending body chunks after WINDOW_UPDATE is processed
+  # Tries to send queued chunks, replies to callers when successful
+  # Returns {new_state, reply_actions}
+  defp flush_pending_body_chunks(state) do
+    if map_size(state.pending_body_chunks) == 0 do
+      {state, []}
+    else
+      # Check connection window size first - if it's 0, no stream can make progress
+      conn_window = Mint.HTTP2.get_window_size(state.conn, :connection)
+
+      if conn_window <= 0 do
+        # Connection window exhausted, skip flushing entirely
+        Logger.debug(
+          "[HTTP/2 Pool] Skipping flush - connection window exhausted (#{conn_window})"
+        )
+
+        {state, []}
+      else
+        # Try to flush each stream's queue
+        Enum.reduce(state.pending_body_chunks, {state, []}, fn {request_ref, queue},
+                                                               {acc_state, acc_actions} ->
+          flush_request_body_queue(acc_state, request_ref, queue, acc_actions)
+        end)
+      end
+    end
+  end
+
+  defp flush_request_body_queue(state, request_ref, queue, actions) do
+    case :queue.out(queue) do
+      {:empty, _} ->
+        # Queue empty, remove it
+        new_pending = Map.delete(state.pending_body_chunks, request_ref)
+        {%{state | pending_body_chunks: new_pending}, actions}
+
+      {{:value, {from, chunk}}, rest_queue} ->
+        # Try to send the chunk
+        case Mint.HTTP.stream_request_body(state.conn, request_ref, chunk) do
+          {:ok, conn} ->
+            # Chunk sent, reply to caller and continue flushing
+            new_actions = [{:reply, from, :ok} | actions]
+            state = %{state | conn: conn}
+
+            if :queue.is_empty(rest_queue) do
+              new_pending = Map.delete(state.pending_body_chunks, request_ref)
+              {%{state | pending_body_chunks: new_pending}, new_actions}
+            else
+              flush_request_body_queue(state, request_ref, rest_queue, new_actions)
+            end
+
+          {:error, conn, %Mint.HTTPError{reason: {:exceeds_window_size, _type, _size}}} ->
+            # Still blocked, put chunk back and stop flushing this request
+            new_queue = :queue.in_r({from, chunk}, rest_queue)
+            new_pending = Map.put(state.pending_body_chunks, request_ref, new_queue)
+            {%{state | conn: conn, pending_body_chunks: new_pending}, actions}
+
+          {:error, conn, reason} ->
+            # Other error, reply with error and continue with rest
+            Logger.error("[HTTP/2 Pool] Failed to flush body chunk: #{inspect(reason)}")
+            new_actions = [{:reply, from, {:error, reason}} | actions]
+            state = %{state | conn: conn}
+            flush_request_body_queue(state, request_ref, rest_queue, new_actions)
+        end
+    end
+  end
+
+  # Clean up pending body chunks for a specific request, replying with errors to blocked callers
+  defp cleanup_pending_body_chunks(state, request_ref) do
+    case Map.get(state.pending_body_chunks, request_ref) do
+      nil ->
+        state
+
+      queue ->
+        # Reply with error to all blocked callers in the queue
+        :queue.to_list(queue)
+        |> Enum.each(fn {from, _chunk} ->
+          :gen_statem.reply(from, {:error, :request_cancelled})
+        end)
+
+        # Remove from pending
+        new_pending = Map.delete(state.pending_body_chunks, request_ref)
+        %{state | pending_body_chunks: new_pending}
     end
   end
 
@@ -1762,10 +2015,12 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
 
     final_state = %{new_state | requests: pending}
 
-    # Clean up flow control for completed streams
+    # Clean up flow control and pending body chunks for completed streams
     final_state =
       Enum.reduce(completed, final_state, fn {ref, _}, acc_state ->
-        cleanup_stream_flow_control(acc_state, ref)
+        acc_state
+        |> cleanup_stream_flow_control(ref)
+        |> cleanup_pending_body_chunks(ref)
       end)
 
     if map_size(completed) > 0 do
@@ -1870,6 +2125,11 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
               | responses: request_state.responses ++ [{:error, error}, {:done, ref}]
             }
           end)
+
+        {:window_update, _type, _increment} ->
+          # WINDOW_UPDATE notifications are handled in connected(:info, ...) handler
+          # to trigger flush_pending_body_chunks only when window actually opens
+          acc_state
 
         _ ->
           acc_state
