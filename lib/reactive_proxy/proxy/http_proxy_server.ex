@@ -209,12 +209,15 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   end
 
   @doc """
-  Handles an accepted TCP connection.
+  Handle a new client connection. Called from AcceptWorker.
 
   This function is called by AcceptWorker processes after accepting a connection.
   It detects the protocol, authenticates the client, and routes the request.
+
+  The optional admission_token is used to track concurrent handshakes
+  and is released after protocol detection completes.
   """
-  def handle_connection(socket, connection_id) do
+  def handle_connection(socket, connection_id, admission_token \\ nil) do
     # Reset socket options after accept to ensure clean state
     # The listen socket has packet: :http_bin, but we need to reset it
     case :inet.setopts(socket, [{:packet, :raw}, {:active, false}, {:mode, :binary}]) do
@@ -240,7 +243,15 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           end
 
         # Detect the protocol being used by the client
-        case ConnectionProtocolDetector.detect_protocol(socket, connection_id) do
+        result = ConnectionProtocolDetector.detect_protocol(socket, connection_id)
+
+        # Release admission token after protocol detection (early as possible)
+        # This allows the next connection to be admitted while we continue processing
+        if admission_token do
+          ReactiveProxy.Proxy.ConnectionAdmission.release_handshake(admission_token)
+        end
+
+        case result do
           {:ok, :http2_cleartext, initial_data} ->
             handle_http2_connection(socket, initial_data, connection_id, real_client_ip)
 
@@ -248,6 +259,12 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
             # TLS connection - could be HTTPS with ALPN for HTTP/2
             # For now, we don't support direct TLS connections
             Logger.warning("Direct TLS connections not yet supported")
+
+            :telemetry.execute(
+              [:reactive_proxy, :connection, :closed],
+              %{count: 1},
+              %{reason: :direct_tls_not_supported}
+            )
 
             send_to_socket(
               socket,
@@ -261,11 +278,22 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
             handle_http1_connection(socket, initial_data, connection_id, real_client_ip)
 
           {:error, reason} ->
+            :telemetry.execute(
+              [:reactive_proxy, :connection, :closed],
+              %{count: 1},
+              %{reason: :protocol_detection_failed, error: reason}
+            )
+
             Logger.error("Protocol detection failed: #{inspect(reason)}")
             :gen_tcp.close(socket)
         end
 
       {:error, reason} ->
+        # Release admission token on error too
+        if admission_token do
+          ReactiveProxy.Proxy.ConnectionAdmission.release_handshake(admission_token)
+        end
+
         Logger.error("Failed to set socket options: #{inspect(reason)}")
         :gen_tcp.close(socket)
     end
@@ -1748,6 +1776,10 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     :inet.setopts(socket, [{:packet, :raw}, {:active, false}])
     :gen_tcp.controlling_process(socket, self())
 
+    # Wait for first byte of TLS handshake or HTTP/2 preface
+    # Note: 1 second timeout. Longer timeouts (5s) allow more connections under
+    # high load but cause resource exhaustion and worse overall performance.
+    # Under extreme concurrency (1000+), some connections will timeout here.
     case :gen_tcp.recv(socket, 1, 1000) do
       {:ok, <<first_byte>>} ->
         case :gen_tcp.unrecv(socket, <<first_byte>>) do
@@ -2768,7 +2800,13 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   defp retrieve_body_from_capture(response) do
     if Map.has_key?(response, :body_capture_result) &&
          (is_nil(response.body) || response.body == "") do
-      storage_result = response.body_capture_result
+      # Extract the storage result - may be wrapped in {:ok, ...} tuple
+      storage_result =
+        case response.body_capture_result do
+          {:ok, result} when is_map(result) -> result
+          result when is_map(result) -> result
+          other -> other
+        end
 
       body =
         case storage_result do
@@ -3602,10 +3640,18 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   end
 
   defp retrieve_body_from_capture_if_needed(
-         %{body_capture_result: storage_result, body: body} = response
+         %{body_capture_result: capture_result, body: body} = response
        )
        when is_nil(body) or body == "" do
     Logger.debug("[HTTP Response] Retrieving body from pre-resolved capture result")
+
+    # Unwrap {:ok, result} if needed
+    storage_result =
+      case capture_result do
+        {:ok, result} when is_map(result) -> result
+        result when is_map(result) -> result
+        other -> other
+      end
 
     body = extract_body_from_storage_result(storage_result)
 
@@ -4830,6 +4876,12 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       inline_mode = self() == target_pid
 
       case message do
+        # Pool info is sent by HTTP/2 pool for backpressure signaling
+        # In inline mode (HTTP/1.1), we don't need it - backpressure is via direct socket writes
+        # In HTTP/2 mode, the H2StreamWriter handles backpressure separately
+        {:pool_info, _pool_pid, _ref} ->
+          :ok
+
         {:status, status} ->
           if inline_mode do
             # Store status in process dictionary for inline mode
@@ -5289,6 +5341,20 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
   # Cleanup inline state from process dictionary
   defp cleanup_inline_state(streaming_request_id) do
+    # If headers were sent (streaming mode), we need to properly terminate chunked encoding
+    # before cleaning up, otherwise the client will receive an invalid response
+    inline_state = Process.get({:inline_state, streaming_request_id})
+
+    if inline_state && inline_state.headers_sent do
+      try do
+        send_chunked_terminator(inline_state.socket)
+      rescue
+        _ -> :ok
+      catch
+        _, _ -> :ok
+      end
+    end
+
     Process.delete({:inline_state, streaming_request_id})
     Process.delete({:inline_status, streaming_request_id})
     Process.delete({:inline_collector, streaming_request_id})

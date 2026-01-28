@@ -111,6 +111,12 @@ config :reactive_proxy,
     port: 8888,
     accept_workers: 10,
 
+    # Connection admission control (overload protection)
+    # Limits concurrent connections in handshake phase to prevent CPU exhaustion
+    max_pending_handshakes: 500,
+    # Total connection limit across all tenants
+    max_total_connections: 10_000,
+
     # Inbound timeouts (client -> proxy) in milliseconds
     inbound_initial_request_timeout_ms: 30_000,
     inbound_headers_timeout_ms: 10_000,

@@ -58,6 +58,8 @@ All parameters can be set via environment variables or in `config/runtime.exs`.
 |---------------------|---------|-------------|
 | `REACTIVE_PROXY_PORT` | 8888 | Port the proxy listens on |
 | `REACTIVE_PROXY_ACCEPT_WORKERS` | 10 | Number of concurrent accept workers |
+| `REACTIVE_PROXY_MAX_PENDING_HANDSHAKES` | 500 | Max concurrent connections in TLS handshake phase |
+| `REACTIVE_PROXY_MAX_TOTAL_CONNECTIONS` | 10000 | Max total connections across all tenants |
 
 ### Inbound Timeouts (Client → Proxy)
 
@@ -154,6 +156,24 @@ Increase accept workers for high connection rates:
 ```bash
 export REACTIVE_PROXY_ACCEPT_WORKERS=20
 ```
+
+### Connection Admission Control
+
+The proxy limits concurrent connections in the TLS handshake phase to prevent CPU exhaustion under burst traffic. These limits are **global** (not per-tenant) because tenant identity is unknown until after the TLS handshake completes.
+
+```bash
+# Max concurrent connections in TLS handshake phase (default: 500)
+# Increase for high burst traffic, decrease if CPU is saturated
+export REACTIVE_PROXY_MAX_PENDING_HANDSHAKES=500
+
+# Max total connections across all tenants (default: 10000)
+export REACTIVE_PROXY_MAX_TOTAL_CONNECTIONS=10000
+```
+
+**Load test findings:**
+- GET requests: ~500 concurrent connections stable
+- PUT/POST with 73KB body: ~300 concurrent connections stable
+- Request bodies require more handshake time due to HTTP/2 flow control
 
 ### Database Performance
 

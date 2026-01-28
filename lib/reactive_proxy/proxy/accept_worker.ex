@@ -11,6 +11,7 @@ defmodule ReactiveProxy.Proxy.AcceptWorker do
 
   use GenServer, restart: :permanent
   require Logger
+  alias ReactiveProxy.Proxy.ConnectionAdmission
   alias ReactiveProxy.Proxy.ConnectionTracker
   alias ReactiveProxy.Proxy.HttpProxyServer
 
@@ -100,17 +101,45 @@ defmodule ReactiveProxy.Proxy.AcceptWorker do
         "[AcceptWorker #{worker_id}] Connection limit reached (#{connection_count}/#{max_connections}), throttling..."
       )
 
+      :telemetry.execute(
+        [:reactive_proxy, :accept_worker, :throttled],
+        %{connection_count: connection_count},
+        %{worker_id: worker_id, max_connections: max_connections}
+      )
+
       # Backoff when at capacity - use send_after to not block GenServer
       Process.send_after(self(), :continue_accepting, 100)
       {:noreply, state}
     else
+      # Measure time spent waiting in accept()
+      accept_start = System.monotonic_time(:microsecond)
+
       case :gen_tcp.accept(listen_socket, 5000) do
         {:ok, client_socket} ->
+          accept_duration = System.monotonic_time(:microsecond) - accept_start
+          process_count = :erlang.system_info(:process_count)
+
+          :telemetry.execute(
+            [:reactive_proxy, :accept_worker, :accepted],
+            %{
+              duration: accept_duration,
+              process_count: process_count,
+              connection_count: connection_count
+            },
+            %{worker_id: worker_id}
+          )
+
           state = handle_new_connection(client_socket, state)
           {:noreply, state, {:continue, :accept}}
 
         {:error, :timeout} ->
           # Accept timed out - just try again
+          :telemetry.execute(
+            [:reactive_proxy, :accept_worker, :timeout],
+            %{duration: 5_000_000},
+            %{worker_id: worker_id}
+          )
+
           {:noreply, state, {:continue, :accept}}
 
         {:error, :closed} ->
@@ -119,11 +148,25 @@ defmodule ReactiveProxy.Proxy.AcceptWorker do
 
         {:error, :emfile} ->
           Logger.error("[AcceptWorker #{worker_id}] Too many open files, backing off...")
+
+          :telemetry.execute(
+            [:reactive_proxy, :accept_worker, :error],
+            %{},
+            %{worker_id: worker_id, reason: :emfile}
+          )
+
           Process.send_after(self(), :continue_accepting, 1000)
           {:noreply, state}
 
         {:error, reason} ->
           Logger.error("[AcceptWorker #{worker_id}] Accept error: #{inspect(reason)}")
+
+          :telemetry.execute(
+            [:reactive_proxy, :accept_worker, :error],
+            %{},
+            %{worker_id: worker_id, reason: reason}
+          )
+
           Process.send_after(self(), :continue_accepting, 100)
           {:noreply, state}
       end
@@ -131,6 +174,29 @@ defmodule ReactiveProxy.Proxy.AcceptWorker do
   end
 
   defp handle_new_connection(client_socket, state) do
+    %{worker_id: worker_id} = state
+
+    # Request admission before doing expensive work
+    case ConnectionAdmission.request_admission() do
+      {:ok, admission_token} ->
+        handle_admitted_connection(client_socket, state, admission_token)
+
+      {:error, :overloaded} ->
+        # System overloaded - close connection immediately
+        Logger.debug("[AcceptWorker #{worker_id}] Connection rejected: system overloaded")
+
+        :telemetry.execute(
+          [:reactive_proxy, :accept_worker, :rejected],
+          %{count: 1},
+          %{worker_id: worker_id, reason: :overloaded}
+        )
+
+        safe_close_socket(client_socket)
+        %{state | connections_accepted: state.connections_accepted + 1}
+    end
+  end
+
+  defp handle_admitted_connection(client_socket, state, admission_token) do
     %{worker_id: worker_id} = state
 
     # Track the connection
@@ -152,7 +218,7 @@ defmodule ReactiveProxy.Proxy.AcceptWorker do
         Logger.debug("[AcceptWorker #{worker_id}] Handler process started")
 
         try do
-          HttpProxyServer.handle_connection(client_socket, connection_id)
+          HttpProxyServer.handle_connection(client_socket, connection_id, admission_token)
         rescue
           e ->
             Logger.error("[AcceptWorker #{worker_id}] Handler crashed: #{inspect(e)}")
@@ -161,6 +227,8 @@ defmodule ReactiveProxy.Proxy.AcceptWorker do
         after
           # Always cleanup on exit
           ConnectionTracker.unregister(connection_id)
+          # Release admission token (in case handler didn't)
+          ConnectionAdmission.release_handshake(admission_token)
           safe_close_socket(client_socket)
         end
       end)
@@ -183,6 +251,7 @@ defmodule ReactiveProxy.Proxy.AcceptWorker do
 
         safe_close_socket(client_socket)
         ConnectionTracker.unregister(connection_id)
+        ConnectionAdmission.release_handshake(admission_token)
     end
 
     %{state | connections_accepted: state.connections_accepted + 1}

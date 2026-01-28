@@ -79,11 +79,19 @@ end
 # Environment variables:
 # REACTIVE_PROXY_PORT: The port the proxy listens on
 # REACTIVE_PROXY_ACCEPT_WORKERS: Number of concurrent accept workers
+# REACTIVE_PROXY_MAX_PENDING_HANDSHAKES: Max concurrent connections in handshake phase
+# REACTIVE_PROXY_MAX_TOTAL_CONNECTIONS: Max total connections across all tenants
 proxy_overrides =
   [
     if(env = System.get_env("REACTIVE_PROXY_PORT"), do: {:port, String.to_integer(env)}),
     if(env = System.get_env("REACTIVE_PROXY_ACCEPT_WORKERS"),
       do: {:accept_workers, String.to_integer(env)}
+    ),
+    if(env = System.get_env("REACTIVE_PROXY_MAX_PENDING_HANDSHAKES"),
+      do: {:max_pending_handshakes, String.to_integer(env)}
+    ),
+    if(env = System.get_env("REACTIVE_PROXY_MAX_TOTAL_CONNECTIONS"),
+      do: {:max_total_connections, String.to_integer(env)}
     )
   ]
   |> Enum.reject(&is_nil/1)

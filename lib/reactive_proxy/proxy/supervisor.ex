@@ -83,6 +83,9 @@ defmodule ReactiveProxy.Proxy.Supervisor do
           ReactiveProxy.RateLimiting.RateLimitManager,
           # Settings cache MUST come before proxy server (server depends on it)
           ReactiveProxy.SettingsCache,
+          # Connection admission controller for overload protection
+          # Limits concurrent handshakes to prevent CPU exhaustion under load
+          ReactiveProxy.Proxy.ConnectionAdmission,
           # Accept worker supervisor - manages the pool of accept workers
           # Must start before HttpProxyServer so it's ready to receive workers
           ReactiveProxy.Proxy.AcceptWorkerSupervisor
