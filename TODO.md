@@ -43,7 +43,7 @@
 ## Proxy/Backend
 - [ ] There is GenServer bottleneck in the interpreted rules engine
 - [ ] Remove Req dependency from the proxy and dont use Req structs in the proxy
-- [ ] Port `{:error, {:shutdown, _}}` case clause fix to feature/http2-flow-control branch (mint_pool_http_client.ex lines ~658 and ~905) - handles HTTP/2 pool shutdown during request
+- [x] HTTP/2 outbound flow control for large request bodies (>64KB) - buffers chunks when window exhausted, flushes on WINDOW_UPDATE
 
 ### Performance & Scalability
 
