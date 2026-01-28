@@ -14,12 +14,15 @@ defmodule ReactiveProxy.Proxy.ProtocolCache do
   alias ReactiveProxy.SSL.CertificateVerifier
 
   @protocol_cache_table :http_protocol_cache
+  @detection_lock_table :http_protocol_detection_locks
   # Normal cache: 24 hours
   @cache_ttl_ms :timer.hours(24)
   # Blacklist: 1 hour
   @blacklist_ttl_ms :timer.hours(1)
   # 5 second timeout for detection
   @detection_timeout_ms 5_000
+  # How long to wait for another process to finish detection
+  @lock_wait_timeout_ms 10_000
 
   # Client API
 
@@ -88,6 +91,14 @@ defmodule ReactiveProxy.Proxy.ProtocolCache do
       {:write_concurrency, true}
     ])
 
+    # Create the ETS table for detection locks (prevents cache stampede)
+    :ets.new(@detection_lock_table, [
+      :set,
+      :public,
+      :named_table,
+      {:write_concurrency, true}
+    ])
+
     {:ok, %{detections: 0, hits: 0, blacklists: 0}}
   end
 
@@ -150,6 +161,53 @@ defmodule ReactiveProxy.Proxy.ProtocolCache do
   end
 
   defp detect_and_cache(scheme, host, port, tenant_id) do
+    lock_key = {host, port}
+
+    # Try to acquire the detection lock
+    case :ets.insert_new(
+           @detection_lock_table,
+           {lock_key, self(), System.monotonic_time(:millisecond)}
+         ) do
+      true ->
+        # We got the lock, do the detection
+        try do
+          do_detect_and_cache(scheme, host, port, tenant_id)
+        after
+          # Release the lock
+          :ets.delete(@detection_lock_table, lock_key)
+        end
+
+      false ->
+        # Another process is detecting, wait for it
+        wait_for_detection(scheme, host, port, tenant_id, System.monotonic_time(:millisecond))
+    end
+  end
+
+  defp wait_for_detection(scheme, host, port, tenant_id, start_time) do
+    elapsed = System.monotonic_time(:millisecond) - start_time
+
+    if elapsed > @lock_wait_timeout_ms do
+      # Timeout waiting for detection, do our own
+      Logger.warning(
+        "Timeout waiting for protocol detection for #{host}:#{port}, doing own detection"
+      )
+
+      do_detect_and_cache(scheme, host, port, tenant_id)
+    else
+      # Check if result is now cached
+      case lookup_cache(host, port) do
+        {:ok, protocol, _source} ->
+          protocol
+
+        _ ->
+          # Still not cached, wait a bit and retry
+          Process.sleep(10)
+          wait_for_detection(scheme, host, port, tenant_id, start_time)
+      end
+    end
+  end
+
+  defp do_detect_and_cache(scheme, host, port, tenant_id) do
     Logger.debug("Detecting protocol for #{scheme}://#{host}:#{port}")
     GenServer.cast(__MODULE__, {:record_detection})
 

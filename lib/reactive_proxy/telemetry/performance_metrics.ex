@@ -130,11 +130,33 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     [:reactive_proxy, :websocket, :message],
     [:reactive_proxy, :websocket, :closed],
     [:reactive_proxy, :websocket, :rejected],
-    # HTTP/2 flow control events
+    # HTTP/2 outbound flow control events (proxy receiving responses from backend)
     [:reactive_proxy, :flow_control, :window_update],
     [:reactive_proxy, :flow_control, :window_update_failed],
+    [:reactive_proxy, :flow_control, :window_update_received],
     [:reactive_proxy, :flow_control, :buffer_alarm],
-    [:reactive_proxy, :flow_control, :backpressure]
+    [:reactive_proxy, :flow_control, :backpressure],
+    # HTTP/2 inbound flow control events (proxy receiving request bodies from clients)
+    [:reactive_proxy, :inbound_flow_control, :window_update],
+    [:reactive_proxy, :inbound_flow_control, :buffer_alarm],
+    # HTTP/2 outbound body streaming events (proxy sending request bodies to backend)
+    [:reactive_proxy, :outbound_body, :chunk_sent],
+    [:reactive_proxy, :outbound_body, :chunk_buffered],
+    [:reactive_proxy, :outbound_body, :chunk_error],
+    [:reactive_proxy, :outbound_body, :buffer_flush_start],
+    [:reactive_proxy, :outbound_body, :streaming_started],
+    [:reactive_proxy, :outbound_body, :streaming_complete],
+    [:reactive_proxy, :outbound_body, :streaming_timeout],
+    # Inline body sending (small bodies sent directly, not through streaming)
+    [:reactive_proxy, :outbound_body, :inline_sent],
+    # HTTP/2 time to first byte (status response received)
+    [:reactive_proxy, :outbound, :http2, :ttfb],
+    # Connection admission control events
+    [:reactive_proxy, :connection_admission, :admitted],
+    [:reactive_proxy, :connection_admission, :rejected],
+    [:reactive_proxy, :accept_worker, :rejected],
+    # Connection closed events (for debugging)
+    [:reactive_proxy, :connection, :closed]
   ]
 
   # DB Connection telemetry events
@@ -988,7 +1010,57 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       flow_control_backpressure_resume: 0,
       # Legacy metrics (for backwards compatibility)
       flow_control_mint_pending_bytes: 0,
-      flow_control_actual_sent_bytes: 0
+      flow_control_actual_sent_bytes: 0,
+      # WINDOW_UPDATE notification metrics (notify_window_update: true mode)
+      flow_control_window_update_received: 0,
+      flow_control_window_update_received_connection: 0,
+      flow_control_window_update_received_stream: 0,
+      flow_control_window_update_received_bytes: 0,
+      # Inbound HTTP/2 flow control metrics (request bodies from clients)
+      inbound_fc_window_updates: 0,
+      inbound_fc_window_update_bytes: 0,
+      inbound_fc_connection_updates: 0,
+      inbound_fc_connection_bytes: 0,
+      inbound_fc_stream_updates: 0,
+      inbound_fc_stream_bytes: 0,
+      inbound_fc_flush_updates: 0,
+      inbound_fc_flush_bytes: 0,
+      inbound_fc_buffer_alarms_triggered: 0,
+      inbound_fc_buffer_alarms_cleared: 0,
+      # Outbound HTTP/2 body streaming metrics (request bodies to backend)
+      outbound_body_chunks_sent_direct: 0,
+      outbound_body_chunks_sent_flushed: 0,
+      outbound_body_bytes_sent_direct: 0,
+      outbound_body_bytes_sent_flushed: 0,
+      outbound_body_chunks_buffered: 0,
+      outbound_body_bytes_buffered: 0,
+      outbound_body_max_queue_depth: 0,
+      outbound_body_chunk_errors: 0,
+      outbound_body_buffer_flushes: 0,
+      outbound_body_buffer_flush_bytes: 0,
+      # Body streaming lifecycle
+      outbound_body_streams_started: 0,
+      outbound_body_streams_completed: 0,
+      outbound_body_streams_errored: 0,
+      outbound_body_streams_timeout: 0,
+      outbound_body_streaming_durations: [],
+      # Inline body sending (small bodies sent directly without streaming)
+      outbound_body_inline_count: 0,
+      outbound_body_inline_bytes: 0,
+      outbound_body_inline_errors: 0,
+      outbound_body_inline_durations: [],
+      # HTTP/2 time to first byte (TTFB)
+      http2_ttfb: [],
+      # Connection admission control metrics
+      connection_admission_admitted: 0,
+      connection_admission_rejected_handshake_limit: 0,
+      connection_admission_rejected_total_limit: 0,
+      connection_admission_rejected_accept_worker: 0,
+      connection_admission_max_pending: 0,
+      # Connection close tracking (for debugging)
+      connection_closed_protocol_detection: 0,
+      connection_closed_direct_tls: 0,
+      connection_closed_other: 0
     }
   end
 
@@ -1799,6 +1871,267 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     end
   end
 
+  # HTTP/2 flow control - WINDOW_UPDATE received from upstream (notify_window_update mode)
+  defp record_metric(
+         metrics,
+         [:reactive_proxy, :flow_control, :window_update_received],
+         %{increment: increment},
+         %{type: type}
+       ) do
+    metrics
+    |> update_in([:flow_control_window_update_received], &(&1 + 1))
+    |> update_in([:flow_control_window_update_received_bytes], &(&1 + increment))
+    |> then(fn m ->
+      case type do
+        :connection ->
+          update_in(m, [:flow_control_window_update_received_connection], &(&1 + 1))
+
+        {:stream, _ref} ->
+          update_in(m, [:flow_control_window_update_received_stream], &(&1 + 1))
+
+        _ ->
+          m
+      end
+    end)
+  end
+
+  # Inbound HTTP/2 flow control - WINDOW_UPDATE sent (for request bodies)
+  defp record_metric(
+         metrics,
+         [:reactive_proxy, :inbound_flow_control, :window_update],
+         %{bytes: bytes},
+         %{level: level}
+       ) do
+    metrics
+    |> update_in([:inbound_fc_window_updates], &(&1 + 1))
+    |> update_in([:inbound_fc_window_update_bytes], &(&1 + bytes))
+    |> then(fn m ->
+      case level do
+        :connection ->
+          m
+          |> update_in([:inbound_fc_connection_updates], &(&1 + 1))
+          |> update_in([:inbound_fc_connection_bytes], &(&1 + bytes))
+
+        :stream ->
+          m
+          |> update_in([:inbound_fc_stream_updates], &(&1 + 1))
+          |> update_in([:inbound_fc_stream_bytes], &(&1 + bytes))
+
+        :stream_flush ->
+          m
+          |> update_in([:inbound_fc_flush_updates], &(&1 + 1))
+          |> update_in([:inbound_fc_flush_bytes], &(&1 + bytes))
+
+        :connection_flush ->
+          m
+          |> update_in([:inbound_fc_flush_updates], &(&1 + 1))
+          |> update_in([:inbound_fc_flush_bytes], &(&1 + bytes))
+
+        _ ->
+          m
+      end
+    end)
+  end
+
+  # Inbound HTTP/2 flow control - buffer alarm
+  defp record_metric(
+         metrics,
+         [:reactive_proxy, :inbound_flow_control, :buffer_alarm],
+         _measurements,
+         %{status: status}
+       ) do
+    case status do
+      :triggered -> update_in(metrics, [:inbound_fc_buffer_alarms_triggered], &(&1 + 1))
+      :cleared -> update_in(metrics, [:inbound_fc_buffer_alarms_cleared], &(&1 + 1))
+    end
+  end
+
+  # Outbound HTTP/2 body streaming - chunk sent (direct or flushed from buffer)
+  defp record_metric(
+         metrics,
+         [:reactive_proxy, :outbound_body, :chunk_sent],
+         %{chunk_size: chunk_size},
+         %{result: result}
+       ) do
+    case result do
+      :direct ->
+        metrics
+        |> update_in([:outbound_body_chunks_sent_direct], &(&1 + 1))
+        |> update_in([:outbound_body_bytes_sent_direct], &(&1 + chunk_size))
+
+      :flushed ->
+        metrics
+        |> update_in([:outbound_body_chunks_sent_flushed], &(&1 + 1))
+        |> update_in([:outbound_body_bytes_sent_flushed], &(&1 + chunk_size))
+    end
+  end
+
+  # Outbound HTTP/2 body streaming - chunk buffered (flow control blocked)
+  defp record_metric(
+         metrics,
+         [:reactive_proxy, :outbound_body, :chunk_buffered],
+         %{chunk_size: chunk_size, queue_depth: queue_depth},
+         _meta
+       ) do
+    metrics
+    |> update_in([:outbound_body_chunks_buffered], &(&1 + 1))
+    |> update_in([:outbound_body_bytes_buffered], &(&1 + chunk_size))
+    |> update_in([:outbound_body_max_queue_depth], &max(&1, queue_depth))
+  end
+
+  # Outbound HTTP/2 body streaming - chunk send error
+  defp record_metric(
+         metrics,
+         [:reactive_proxy, :outbound_body, :chunk_error],
+         _measurements,
+         _meta
+       ) do
+    update_in(metrics, [:outbound_body_chunk_errors], &(&1 + 1))
+  end
+
+  # Outbound HTTP/2 body streaming - buffer flush started
+  defp record_metric(
+         metrics,
+         [:reactive_proxy, :outbound_body, :buffer_flush_start],
+         %{buffer_count: _count, total_bytes: total_bytes},
+         _meta
+       ) do
+    metrics
+    |> update_in([:outbound_body_buffer_flushes], &(&1 + 1))
+    |> update_in([:outbound_body_buffer_flush_bytes], &(&1 + total_bytes))
+  end
+
+  # Outbound HTTP/2 body streaming - stream started
+  defp record_metric(
+         metrics,
+         [:reactive_proxy, :outbound_body, :streaming_started],
+         _measurements,
+         _meta
+       ) do
+    update_in(metrics, [:outbound_body_streams_started], &(&1 + 1))
+  end
+
+  # Outbound HTTP/2 body streaming - stream completed
+  defp record_metric(
+         metrics,
+         [:reactive_proxy, :outbound_body, :streaming_complete],
+         %{duration_us: duration},
+         %{result: result}
+       ) do
+    metrics
+    |> update_in([:outbound_body_streaming_durations], &[duration | &1])
+    |> then(fn m ->
+      case result do
+        :ok -> update_in(m, [:outbound_body_streams_completed], &(&1 + 1))
+        :error -> update_in(m, [:outbound_body_streams_errored], &(&1 + 1))
+        :timeout -> update_in(m, [:outbound_body_streams_timeout], &(&1 + 1))
+        _ -> update_in(m, [:outbound_body_streams_errored], &(&1 + 1))
+      end
+    end)
+  end
+
+  # Outbound HTTP/2 body streaming - timeout
+  defp record_metric(
+         metrics,
+         [:reactive_proxy, :outbound_body, :streaming_timeout],
+         _measurements,
+         _meta
+       ) do
+    update_in(metrics, [:outbound_body_streams_timeout], &(&1 + 1))
+  end
+
+  # Outbound HTTP/2 body - inline sending (small bodies sent directly)
+  defp record_metric(
+         metrics,
+         [:reactive_proxy, :outbound_body, :inline_sent],
+         %{body_size: body_size, duration_us: duration},
+         %{result: result}
+       ) do
+    metrics
+    |> update_in([:outbound_body_inline_count], &(&1 + 1))
+    |> update_in([:outbound_body_inline_bytes], &(&1 + body_size))
+    |> update_in([:outbound_body_inline_durations], &[duration | &1])
+    |> then(fn m ->
+      if result == :error do
+        update_in(m, [:outbound_body_inline_errors], &(&1 + 1))
+      else
+        m
+      end
+    end)
+  end
+
+  # HTTP/2 time to first byte
+  defp record_metric(
+         metrics,
+         [:reactive_proxy, :outbound, :http2, :ttfb],
+         %{duration_us: duration},
+         meta
+       ) do
+    tenant_id = meta[:tenant_id]
+    update_in(metrics, [:http2_ttfb], &[{tenant_id, duration} | &1])
+  end
+
+  # Connection admission - admitted
+  defp record_metric(
+         metrics,
+         [:reactive_proxy, :connection_admission, :admitted],
+         %{pending: pending},
+         %{max_pending: max_pending}
+       ) do
+    metrics
+    |> update_in([:connection_admission_admitted], &(&1 + 1))
+    |> update_in([:connection_admission_max_pending], &max(&1, pending))
+    |> Map.put(:connection_admission_limit, max_pending)
+  end
+
+  # Connection admission - rejected
+  defp record_metric(
+         metrics,
+         [:reactive_proxy, :connection_admission, :rejected],
+         _measurements,
+         %{reason: reason}
+       ) do
+    case reason do
+      :handshake_limit ->
+        update_in(metrics, [:connection_admission_rejected_handshake_limit], &(&1 + 1))
+
+      :total_limit ->
+        update_in(metrics, [:connection_admission_rejected_total_limit], &(&1 + 1))
+
+      _ ->
+        metrics
+    end
+  end
+
+  # Accept worker rejected (overloaded)
+  defp record_metric(
+         metrics,
+         [:reactive_proxy, :accept_worker, :rejected],
+         _measurements,
+         _meta
+       ) do
+    update_in(metrics, [:connection_admission_rejected_accept_worker], &(&1 + 1))
+  end
+
+  # Connection closed tracking
+  defp record_metric(
+         metrics,
+         [:reactive_proxy, :connection, :closed],
+         _measurements,
+         %{reason: reason}
+       ) do
+    case reason do
+      :protocol_detection_failed ->
+        update_in(metrics, [:connection_closed_protocol_detection], &(&1 + 1))
+
+      :direct_tls_not_supported ->
+        update_in(metrics, [:connection_closed_direct_tls], &(&1 + 1))
+
+      _ ->
+        update_in(metrics, [:connection_closed_other], &(&1 + 1))
+    end
+  end
+
   defp record_metric(metrics, _event, _measurements, _meta), do: metrics
 
   defp record_db_metric(metrics, measurements, repo) do
@@ -2386,6 +2719,100 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       report_http2_fallback_reasons(metrics)
       report_http2_per_host_stats()
     end
+
+    # Report HTTP/2 TTFB if we have data
+    report_http2_ttfb(metrics)
+
+    # Report connection admission stats if any rejections
+    report_connection_admission(metrics)
+  end
+
+  defp report_connection_admission(metrics) do
+    admitted = metrics.connection_admission_admitted
+    rejected_handshake = metrics.connection_admission_rejected_handshake_limit
+    rejected_total = metrics.connection_admission_rejected_total_limit
+    rejected_worker = metrics.connection_admission_rejected_accept_worker
+    max_pending = metrics.connection_admission_max_pending
+    limit = Map.get(metrics, :connection_admission_limit, 500)
+
+    total_rejected = rejected_handshake + rejected_total + rejected_worker
+
+    if admitted > 0 or total_rejected > 0 do
+      IO.puts("\n  CONNECTION ADMISSION CONTROL")
+      IO.puts("  " <> String.duplicate("-", 40))
+      IO.puts("  Admitted: #{admitted}")
+      IO.puts("  Max concurrent pending: #{max_pending}/#{limit}")
+
+      if total_rejected > 0 do
+        IO.puts("  Rejected: #{total_rejected}")
+        IO.puts("    Due to handshake limit: #{rejected_handshake}")
+        IO.puts("    Due to total conn limit: #{rejected_total}")
+        IO.puts("    By accept worker: #{rejected_worker}")
+
+        rejection_rate =
+          if admitted + total_rejected > 0 do
+            Float.round(total_rejected * 100 / (admitted + total_rejected), 1)
+          else
+            0.0
+          end
+
+        IO.puts("  Rejection rate: #{rejection_rate}%")
+      end
+
+      # Connection close breakdown
+      proto_detect = metrics.connection_closed_protocol_detection
+      direct_tls = metrics.connection_closed_direct_tls
+      other_close = metrics.connection_closed_other
+      total_closed = proto_detect + direct_tls + other_close
+
+      if total_closed > 0 do
+        IO.puts("  Connection close breakdown:")
+        IO.puts("    Protocol detection failed: #{proto_detect}")
+        IO.puts("    Direct TLS rejected: #{direct_tls}")
+        IO.puts("    Other: #{other_close}")
+      end
+    end
+  end
+
+  defp report_http2_ttfb(metrics) do
+    ttfb_samples = extract_values(metrics.http2_ttfb)
+
+    if length(ttfb_samples) > 0 do
+      IO.puts("\n  HTTP/2 TIME TO FIRST BYTE (Backend Latency)")
+      IO.puts("  " <> String.duplicate("-", 40))
+
+      sorted = Enum.sort(ttfb_samples)
+      count = length(sorted)
+      avg = Enum.sum(sorted) / count
+      min_v = List.first(sorted)
+      max_v = List.last(sorted)
+      p50 = Enum.at(sorted, div(count, 2)) || 0
+      p95_idx = (round(count * 0.95) - 1) |> max(0)
+      p95 = Enum.at(sorted, p95_idx) || max_v
+      p99_idx = (round(count * 0.99) - 1) |> max(0)
+      p99 = Enum.at(sorted, p99_idx) || max_v
+
+      IO.puts("  Samples: #{count}")
+
+      IO.puts(
+        "    min=#{format_duration(min_v)}, avg=#{format_duration(avg)}, " <>
+          "p50=#{format_duration(p50)}, p95=#{format_duration(p95)}, " <>
+          "p99=#{format_duration(p99)}, max=#{format_duration(max_v)}"
+      )
+
+      # Compare TTFB to total request time to show backend vs transfer time
+      request_samples = extract_values(metrics.request_http2)
+
+      if length(request_samples) > 0 do
+        req_avg = Enum.sum(request_samples) / length(request_samples)
+        transfer_avg = req_avg - avg
+
+        IO.puts("  Breakdown (avg):")
+        IO.puts("    TTFB (backend): #{format_duration(avg)}")
+        IO.puts("    Transfer time: #{format_duration(transfer_avg)}")
+        IO.puts("    Total request: #{format_duration(req_avg)}")
+      end
+    end
   end
 
   defp report_http2_connection_counts(metrics) do
@@ -2882,41 +3309,64 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     alarms_cleared = metrics.flow_control_buffer_alarms_cleared
     pause_count = metrics.flow_control_backpressure_pause
     resume_count = metrics.flow_control_backpressure_resume
+    # WINDOW_UPDATE notification metrics (notify_window_update mode)
+    wu_received = metrics.flow_control_window_update_received
+    wu_received_conn = metrics.flow_control_window_update_received_connection
+    wu_received_stream = metrics.flow_control_window_update_received_stream
+    wu_received_bytes = metrics.flow_control_window_update_received_bytes
 
-    if total_updates > 0 or alarms_triggered > 0 or pause_count > 0 do
+    if total_updates > 0 or alarms_triggered > 0 or pause_count > 0 or wu_received > 0 do
       IO.puts("\n  HTTP/2 FLOW CONTROL")
       IO.puts("  " <> String.duplicate("-", 40))
 
       IO.puts("  WINDOW_UPDATE sent: #{total_updates}")
       IO.puts("    Total bytes acknowledged: #{format_bytes(total_bytes)}")
 
-      # Check if per-stream design is active
-      if conn_immediate > 0 or stream_only > 0 do
-        IO.puts("  Flow control mode:")
-        IO.puts("    ✓ PER-STREAM BACKPRESSURE (auto_window_update: false)")
-        IO.puts("    Connection window: #{conn_immediate} updates, #{format_bytes(conn_immediate_bytes)} (immediate)")
-        IO.puts("    Stream windows: #{stream_only} updates, #{format_bytes(stream_only_bytes)} (threshold-based)")
+      # Check flow control mode using cond
+      IO.puts("  Flow control mode:")
 
-        if conn_only > 0 do
-          IO.puts("    Fallback (stream closed): #{conn_only}")
-        end
-      else
+      cond do
+        # notify_window_update mode is active (receiving WINDOW_UPDATE from upstream)
+        wu_received > 0 ->
+          IO.puts("    ✓ NOTIFY_WINDOW_UPDATE (backpressure-aware body streaming)")
+          IO.puts("    WINDOW_UPDATE received: #{wu_received}")
+          IO.puts("      Connection-level: #{wu_received_conn}")
+          IO.puts("      Stream-level: #{wu_received_stream}")
+          IO.puts("      Total window increment: #{format_bytes(wu_received_bytes)}")
+
+        # Per-stream design is active
+        conn_immediate > 0 or stream_only > 0 ->
+          IO.puts("    ✓ PER-STREAM BACKPRESSURE (auto_window_update: false)")
+
+          IO.puts(
+            "    Connection window: #{conn_immediate} updates, #{format_bytes(conn_immediate_bytes)} (immediate)"
+          )
+
+          IO.puts(
+            "    Stream windows: #{stream_only} updates, #{format_bytes(stream_only_bytes)} (threshold-based)"
+          )
+
+          if conn_only > 0 do
+            IO.puts("    Fallback (stream closed): #{conn_only}")
+          end
+
         # Legacy mode detection
-        mint_pending = metrics.flow_control_mint_pending_bytes
-
-        IO.puts("  Flow control mode:")
-
-        if mint_pending > 0 do
+        metrics.flow_control_mint_pending_bytes > 0 ->
           IO.puts("    ✓ MANUAL (auto_window_update: false)")
           IO.puts("    Pending ack count: #{total_updates} calls")
-          IO.puts("    Bytes tracked: #{format_bytes(mint_pending)} (counter, not buffered)")
+
+          IO.puts(
+            "    Bytes tracked: #{format_bytes(metrics.flow_control_mint_pending_bytes)} (counter, not buffered)"
+          )
+
           IO.puts("    Connection-only (stream closed): #{conn_only}")
-        else
-          if total_bytes > 0 do
-            IO.puts("    ✗ AUTO (auto_window_update: true)")
-            IO.puts("    Mint sent WINDOW_UPDATE automatically - our acks were no-ops")
-          end
-        end
+
+        total_bytes > 0 ->
+          IO.puts("    ✗ AUTO (auto_window_update: true)")
+          IO.puts("    Mint sent WINDOW_UPDATE automatically - our acks were no-ops")
+
+        true ->
+          IO.puts("    No activity")
       end
 
       if failures > 0 do
@@ -2931,7 +3381,176 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
         IO.puts("  Backpressure signals: #{pause_count} pause, #{resume_count} resume")
       end
     end
+
+    # Report inbound flow control (for request bodies)
+    report_inbound_flow_control_metrics(metrics)
+
+    # Report outbound body streaming (POST/PUT/PATCH bodies to backend)
+    report_outbound_body_streaming_metrics(metrics)
   end
+
+  defp report_inbound_flow_control_metrics(metrics) do
+    total_updates = metrics.inbound_fc_window_updates
+    total_bytes = metrics.inbound_fc_window_update_bytes
+    conn_updates = metrics.inbound_fc_connection_updates
+    conn_bytes = metrics.inbound_fc_connection_bytes
+    stream_updates = metrics.inbound_fc_stream_updates
+    stream_bytes = metrics.inbound_fc_stream_bytes
+    flush_updates = metrics.inbound_fc_flush_updates
+    flush_bytes = metrics.inbound_fc_flush_bytes
+    alarms_triggered = metrics.inbound_fc_buffer_alarms_triggered
+    alarms_cleared = metrics.inbound_fc_buffer_alarms_cleared
+
+    if total_updates > 0 or alarms_triggered > 0 do
+      IO.puts("\n  HTTP/2 INBOUND FLOW CONTROL (Request Bodies)")
+      IO.puts("  " <> String.duplicate("-", 40))
+
+      IO.puts("  WINDOW_UPDATE sent: #{total_updates}")
+      IO.puts("    Total bytes acknowledged: #{format_bytes(total_bytes)}")
+
+      if conn_updates > 0 or stream_updates > 0 do
+        IO.puts("  Flow control mode:")
+        IO.puts("    ✓ THRESHOLD-BASED BACKPRESSURE")
+
+        IO.puts("    Connection window: #{conn_updates} updates, #{format_bytes(conn_bytes)}")
+
+        IO.puts("    Stream windows: #{stream_updates} updates, #{format_bytes(stream_bytes)}")
+
+        if flush_updates > 0 do
+          IO.puts(
+            "    End-of-stream flush: #{flush_updates} updates, #{format_bytes(flush_bytes)}"
+          )
+        end
+      end
+
+      if alarms_triggered > 0 or alarms_cleared > 0 do
+        IO.puts("  Buffer alarms: #{alarms_triggered} triggered, #{alarms_cleared} cleared")
+      end
+    end
+  end
+
+  defp report_outbound_body_streaming_metrics(metrics) do
+    chunks_direct = metrics.outbound_body_chunks_sent_direct
+    chunks_flushed = metrics.outbound_body_chunks_sent_flushed
+    bytes_direct = metrics.outbound_body_bytes_sent_direct
+    bytes_flushed = metrics.outbound_body_bytes_sent_flushed
+    chunks_buffered = metrics.outbound_body_chunks_buffered
+    bytes_buffered = metrics.outbound_body_bytes_buffered
+    max_queue_depth = metrics.outbound_body_max_queue_depth
+    chunk_errors = metrics.outbound_body_chunk_errors
+    buffer_flushes = metrics.outbound_body_buffer_flushes
+    buffer_flush_bytes = metrics.outbound_body_buffer_flush_bytes
+
+    total_chunks = chunks_direct + chunks_flushed
+    total_bytes = bytes_direct + bytes_flushed
+
+    if total_chunks > 0 or chunks_buffered > 0 or chunk_errors > 0 do
+      IO.puts("\n  HTTP/2 OUTBOUND BODY STREAMING (Request Bodies to Backend)")
+      IO.puts("  " <> String.duplicate("-", 40))
+
+      IO.puts("  Chunks sent: #{total_chunks}")
+      IO.puts("    Total bytes: #{format_bytes(total_bytes)}")
+
+      if chunks_direct > 0 or chunks_flushed > 0 do
+        direct_pct =
+          if total_chunks > 0, do: Float.round(chunks_direct / total_chunks * 100, 1), else: 0
+
+        IO.puts("    Direct (no buffering): #{chunks_direct} (#{direct_pct}%)")
+        IO.puts("    Flushed from buffer: #{chunks_flushed}")
+      end
+
+      if chunks_buffered > 0 do
+        IO.puts("  ⚠️  Flow control buffering detected:")
+        IO.puts("    Chunks buffered: #{chunks_buffered}")
+        IO.puts("    Bytes buffered: #{format_bytes(bytes_buffered)}")
+        IO.puts("    Max queue depth: #{max_queue_depth}")
+        IO.puts("    Buffer flushes: #{buffer_flushes}")
+
+        if buffer_flush_bytes > 0 do
+          IO.puts("    Bytes flushed: #{format_bytes(buffer_flush_bytes)}")
+        end
+      end
+
+      if chunk_errors > 0 do
+        IO.puts("  ❌ Chunk send errors: #{chunk_errors}")
+      end
+
+      # Body streaming lifecycle
+      streams_started = metrics.outbound_body_streams_started
+      streams_completed = metrics.outbound_body_streams_completed
+      streams_errored = metrics.outbound_body_streams_errored
+      streams_timeout = metrics.outbound_body_streams_timeout
+      durations = metrics.outbound_body_streaming_durations
+
+      if streams_started > 0 do
+        IO.puts("  Body streaming lifecycle:")
+        IO.puts("    Started: #{streams_started}")
+        IO.puts("    Completed: #{streams_completed}")
+
+        if streams_errored > 0 do
+          IO.puts("    ⚠️  Errored: #{streams_errored}")
+        end
+
+        if streams_timeout > 0 do
+          IO.puts("    ❌ Timeouts: #{streams_timeout}")
+        end
+
+        if length(durations) > 0 do
+          sorted = Enum.sort(durations)
+          avg = Enum.sum(durations) / length(durations)
+          min_d = List.first(sorted)
+          max_d = List.last(sorted)
+          p95_idx = round(length(sorted) * 0.95) |> max(0) |> min(length(sorted) - 1)
+          p95 = Enum.at(sorted, p95_idx)
+
+          IO.puts(
+            "    Duration: avg=#{format_duration(avg)}, min=#{format_duration(min_d)}, p95=#{format_duration(p95)}, max=#{format_duration(max_d)}"
+          )
+        end
+      end
+    end
+
+    # Inline body sending (small bodies sent directly without streaming)
+    inline_count = metrics.outbound_body_inline_count
+    inline_bytes = metrics.outbound_body_inline_bytes
+    inline_errors = metrics.outbound_body_inline_errors
+    inline_durations = metrics.outbound_body_inline_durations
+
+    if inline_count > 0 do
+      IO.puts("\n  HTTP/2 OUTBOUND BODY INLINE (Small Request Bodies)")
+      IO.puts("  " <> String.duplicate("-", 40))
+
+      IO.puts("  Bodies sent: #{inline_count}")
+      IO.puts("    Total bytes: #{format_bytes(inline_bytes)}")
+
+      avg_size = if inline_count > 0, do: Float.round(inline_bytes / inline_count, 0), else: 0
+      IO.puts("    Avg body size: #{format_bytes(round(avg_size))}")
+
+      if inline_errors > 0 do
+        error_pct = Float.round(inline_errors / inline_count * 100, 1)
+        IO.puts("  ❌ Errors: #{inline_errors} (#{error_pct}%)")
+      else
+        IO.puts("  ✓ Success rate: 100%")
+      end
+
+      if length(inline_durations) > 0 do
+        sorted = Enum.sort(inline_durations)
+        avg = Enum.sum(inline_durations) / length(inline_durations)
+        min_d = List.first(sorted)
+        max_d = List.last(sorted)
+        p95_idx = round(length(sorted) * 0.95) |> max(0) |> min(length(sorted) - 1)
+        p95 = Enum.at(sorted, p95_idx)
+
+        IO.puts(
+          "  Send timing: avg=#{format_duration(avg)}, min=#{format_duration(min_d)}, p95=#{format_duration(p95)}, max=#{format_duration(max_d)}"
+        )
+      end
+    end
+  end
+
+  defp format_duration(us) when us < 1000, do: "#{round(us)}µs"
+  defp format_duration(us) when us < 1_000_000, do: "#{Float.round(us / 1000, 1)}ms"
+  defp format_duration(us), do: "#{Float.round(us / 1_000_000, 2)}s"
 
   defp format_bytes(bytes) when bytes < 1024, do: "#{bytes} B"
   defp format_bytes(bytes) when bytes < 1024 * 1024, do: "#{Float.round(bytes / 1024, 1)} KB"

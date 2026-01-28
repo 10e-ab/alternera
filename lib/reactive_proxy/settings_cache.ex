@@ -224,12 +224,28 @@ defmodule ReactiveProxy.SettingsCache do
   end
 
   # Populate ETS table with tenant settings
+  # Uses atomic insert-or-update to avoid race conditions
+  # (delete_all_objects would create a window where ETS is empty)
   defp populate_ets(tenant_settings) do
-    # Clear existing entries and insert new ones
-    :ets.delete_all_objects(@settings_table)
+    # Get current tenant IDs in ETS before update
+    current_keys =
+      :ets.match(@settings_table, {{:settings, :"$1"}, :_})
+      |> List.flatten()
+      |> MapSet.new()
 
-    Enum.each(tenant_settings, fn {tenant_id, settings} ->
-      :ets.insert(@settings_table, {{:settings, tenant_id}, settings})
+    # Insert/update all tenants from database
+    new_keys =
+      Enum.reduce(tenant_settings, MapSet.new(), fn {tenant_id, settings}, acc ->
+        :ets.insert(@settings_table, {{:settings, tenant_id}, settings})
+        MapSet.put(acc, tenant_id)
+      end)
+
+    # Remove tenants that no longer exist in database
+    # (This happens AFTER inserts, so there's no empty window)
+    stale_keys = MapSet.difference(current_keys, new_keys)
+
+    Enum.each(stale_keys, fn tenant_id ->
+      :ets.delete(@settings_table, {:settings, tenant_id})
     end)
   end
 
