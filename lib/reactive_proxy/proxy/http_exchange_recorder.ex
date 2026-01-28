@@ -501,7 +501,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
     do: create_empty_storage_result()
 
   defp do_store_request_body(
-         {:stream, _, _, _, _} = streaming_tuple,
+         {:stream, _, _, _, _, _} = streaming_tuple,
          prepared_request,
          record_id,
          tenant_id,
@@ -628,8 +628,20 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
 
   defp handle_response_body_storage(response, storage_context) do
     case Map.get(response, :body_capture_result) do
-      nil -> store_regular_response_body(response.body, storage_context)
-      storage_result -> storage_result
+      nil ->
+        store_regular_response_body(response.body, storage_context)
+
+      # Handle {:ok, result} tuple from body capture
+      {:ok, storage_result} when is_map(storage_result) ->
+        storage_result
+
+      # Handle plain map result
+      storage_result when is_map(storage_result) ->
+        storage_result
+
+      # Fallback for unexpected formats
+      _ ->
+        store_regular_response_body(response.body, storage_context)
     end
   end
 
@@ -929,10 +941,10 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
 
   defp body_preview(nil), do: nil
   # Handle streaming bodies - they're tuples, not strings
-  defp body_preview({:stream, size, _socket, _collector, _pid}),
+  defp body_preview({:stream, size, _socket, _collector, _pid, _read_timeout}),
     do: "[Streaming body: #{size} bytes]"
 
-  defp body_preview({:ok, {:stream, size, _socket, _collector, _pid}}),
+  defp body_preview({:ok, {:stream, size, _socket, _collector, _pid, _read_timeout}}),
     do: "[Streaming body: #{size} bytes]"
 
   defp body_preview(body) when is_binary(body) and byte_size(body) <= @body_preview_size, do: body

@@ -694,42 +694,6 @@ defmodule LoadTest.Http2Client do
         "-"
       ])
     )
-
-    IO.puts(
-      Common.format_row([
-        "Connect avg",
-        "#{direct.h2_connect_avg}ms",
-        "#{proxy.h2_connect_avg}ms",
-        Common.format_overhead(direct.h2_connect_avg, proxy.h2_connect_avg)
-      ])
-    )
-
-    IO.puts(
-      Common.format_row([
-        "Connect p95",
-        "#{direct.h2_connect_p95}ms",
-        "#{proxy.h2_connect_p95}ms",
-        Common.format_overhead(direct.h2_connect_p95, proxy.h2_connect_p95)
-      ])
-    )
-
-    IO.puts(
-      Common.format_row([
-        "Data sent",
-        Common.format_bytes(direct.h2_send_bytes),
-        Common.format_bytes(proxy.h2_send_bytes),
-        "-"
-      ])
-    )
-
-    IO.puts(
-      Common.format_row([
-        "Data received",
-        Common.format_bytes(direct.h2_recv_bytes),
-        Common.format_bytes(proxy.h2_recv_bytes),
-        "-"
-      ])
-    )
   end
 
   def display_no_proxy_h2_stats(direct) do
@@ -759,7 +723,6 @@ defmodule LoadTest.Http2Client do
     IO.puts("")
     IO.puts("   📌 Key HTTP/2 metrics:")
     IO.puts("   - Multiplex ratio = streams / connections (higher = better reuse)")
-    IO.puts("   - Connect time includes TLS + ALPN + HTTP/2 SETTINGS exchange")
     IO.puts("   - Request time = individual stream duration")
   end
 end

@@ -63,12 +63,12 @@ defmodule ReactiveProxyWeb.TenantShow.PoolTuningTest do
       assert html =~ "queue_timeout" or html =~ "Queue Timeout"
     end
 
-    test "shows response timeout setting", %{conn: conn, tenant: tenant} do
+    test "shows read timeout setting", %{conn: conn, tenant: tenant} do
       {:ok, view, _html} = live(conn, ~p"/tenants/#{tenant.id}")
 
       html = render(view)
 
-      assert html =~ "response_timeout" or html =~ "Response Timeout"
+      assert html =~ "read_timeout" or html =~ "Read Timeout"
     end
   end
 

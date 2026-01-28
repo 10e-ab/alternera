@@ -35,14 +35,24 @@ defmodule ReactiveProxy.Accounts.Changes.CreateTenantPartitions do
     Ash.Changeset.after_action(changeset, fn _changeset, tenant ->
       tenant_id = tenant.id
 
-      # Run partition creation asynchronously to not block tenant creation
-      # but log any errors that occur
-      Task.start(fn ->
-        create_partitions_for_tenant(tenant_id)
-      end)
+      # Skip async partition creation in test environment (sandbox mode)
+      # Tests use pre-existing tenant fixtures with partitions already created
+      # Spawned tasks don't inherit the sandbox connection, causing ownership errors
+      unless using_sandbox_pool?() do
+        # Run partition creation asynchronously to not block tenant creation
+        # but log any errors that occur
+        Task.start(fn ->
+          create_partitions_for_tenant(tenant_id)
+        end)
+      end
 
       {:ok, tenant}
     end)
+  end
+
+  defp using_sandbox_pool? do
+    repo_config = Application.get_env(:reactive_proxy, ReactiveProxy.Repo, [])
+    Keyword.get(repo_config, :pool) == Ecto.Adapters.SQL.Sandbox
   end
 
   defp create_partitions_for_tenant(tenant_id) do

@@ -400,36 +400,6 @@ defmodule LoadTest.Http1Client do
         "-"
       ])
     )
-
-    # Queue time statistics (time waiting for connection from pool)
-    IO.puts(String.duplicate("-", 80))
-
-    IO.puts(
-      Common.format_row([
-        "Queue avg",
-        "#{direct.queue_avg}ms",
-        "#{proxy.queue_avg}ms",
-        Common.format_overhead(direct.queue_avg, proxy.queue_avg)
-      ])
-    )
-
-    IO.puts(
-      Common.format_row([
-        "Queue p95",
-        "#{direct.queue_p95}ms",
-        "#{proxy.queue_p95}ms",
-        Common.format_overhead(direct.queue_p95, proxy.queue_p95)
-      ])
-    )
-
-    IO.puts(
-      Common.format_row([
-        "Queue max",
-        "#{direct.queue_max}ms",
-        "#{proxy.queue_max}ms",
-        Common.format_overhead(direct.queue_max, proxy.queue_max)
-      ])
-    )
   end
 
   def display_no_proxy_connection_stats(direct) do
