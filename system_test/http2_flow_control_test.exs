@@ -316,7 +316,7 @@ defmodule ReactiveProxy.SystemTest.HTTP2FlowControlTest do
       Logger.info("[Large Payload Test] Successfully transferred #{byte_size(body)} bytes")
     end
 
-    test "multiple concurrent 1MB responses complete", %{tenant: tenant} do
+    test "multiple concurrent 1MB responses complete", %{tenant: _tenant} do
       # Test that multiple large streams can complete concurrently
       # This stresses connection-level flow control
       payload = String.duplicate("M", @large_payload_size)
@@ -377,7 +377,7 @@ defmodule ReactiveProxy.SystemTest.HTTP2FlowControlTest do
   describe "slow client backpressure" do
     @slow_client_payload_size 500_000  # 500KB
 
-    test "slow client receiving data triggers backpressure", %{tenant: tenant} do
+    test "slow client receiving data triggers backpressure", %{tenant: _tenant} do
       # Simulate a slow client by adding delays between reads
       # This should trigger the H2StreamWriter high watermark
       payload = String.duplicate("S", @slow_client_payload_size)
@@ -420,7 +420,7 @@ defmodule ReactiveProxy.SystemTest.HTTP2FlowControlTest do
       Logger.info("[Slow Client Test] Successfully received #{byte_size(body)} bytes with delays")
     end
 
-    test "very slow client still completes without timeout", %{tenant: tenant} do
+    test "very slow client still completes without timeout", %{tenant: _tenant} do
       # Even slower client - 100ms delay per message
       # Tests that backpressure prevents buffer overflow
       payload = String.duplicate("V", @slow_client_payload_size)
@@ -460,8 +460,393 @@ defmodule ReactiveProxy.SystemTest.HTTP2FlowControlTest do
   end
 
   # ===========================================================================
+  # Inbound Flow Control Tests (Request Bodies - POST/PUT/PATCH)
+  # ===========================================================================
+
+  describe "inbound flow control for request bodies" do
+    # 73KB - same as load test, triggers multiple WINDOW_UPDATEs
+    @inbound_large_payload_size 73_000
+    # 25KB - below threshold, should use end-of-stream flush
+    @inbound_small_payload_size 25_000
+
+    test "POST with small body (below threshold) completes successfully", %{tenant: tenant} do
+      # 25KB body is below the 32KB WINDOW_UPDATE threshold
+      # Should trigger flush_inbound_pending_ack on END_STREAM
+      request_body = String.duplicate("p", @inbound_small_payload_size)
+      test_id = "h2-fc-inbound-small-#{System.unique_integer([:positive])}"
+
+      TestServer.add("/inbound-small",
+        via: :post,
+        to: fn conn ->
+          {:ok, body, conn} = Plug.Conn.read_body(conn)
+          Plug.Conn.send_resp(conn, 200, "Received #{byte_size(body)} bytes")
+        end
+      )
+
+      uri = URI.parse(TestServer.url("/inbound-small"))
+
+      {:ok, conn} =
+        Mint.HTTP2.connect(:http, @proxy_host, @proxy_port, transport_opts: [ip: @client_ip])
+
+      path = "#{uri.scheme}://#{uri.host}:#{uri.port}#{uri.path}"
+      headers = [
+        {"host", "#{uri.host}:#{uri.port}"},
+        {"content-type", "application/octet-stream"},
+        {"x-test-request-id", test_id}
+      ]
+
+      {:ok, conn, req_ref} = Mint.HTTP2.request(conn, "POST", path, headers, request_body)
+      {:ok, _conn, responses} = receive_responses(conn, req_ref, 10_000)
+
+      assert Enum.any?(responses, &match?({:status, ^req_ref, 200}, &1)),
+             "POST with small body should succeed"
+
+      assert Enum.any?(responses, &match?({:done, ^req_ref}, &1)),
+             "POST with small body should complete"
+
+      body = extract_body(responses, req_ref)
+      assert body =~ "Received #{@inbound_small_payload_size} bytes",
+             "Server should receive complete request body"
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil, "Exchange should be recorded"
+      assert exchange.client_protocol == "HTTP/2"
+
+      Logger.info("[Inbound Small] POST with #{@inbound_small_payload_size} bytes completed")
+    end
+
+    test "POST with large body (73KB) triggers threshold-based WINDOW_UPDATE", %{tenant: tenant} do
+      # 73KB body exceeds the 64KB initial window, requires streaming upload
+      # and relies on server sending WINDOW_UPDATEs to complete
+      request_body = String.duplicate("L", @inbound_large_payload_size)
+      test_id = "h2-fc-inbound-large-#{System.unique_integer([:positive])}"
+
+      TestServer.add("/inbound-large",
+        via: :post,
+        to: fn conn ->
+          {:ok, body, conn} = Plug.Conn.read_body(conn)
+          Plug.Conn.send_resp(conn, 200, "Received #{byte_size(body)} bytes")
+        end
+      )
+
+      uri = URI.parse(TestServer.url("/inbound-large"))
+
+      {:ok, conn} =
+        Mint.HTTP2.connect(:http, @proxy_host, @proxy_port, transport_opts: [ip: @client_ip])
+
+      path = "#{uri.scheme}://#{uri.host}:#{uri.port}#{uri.path}"
+      headers = [
+        {"host", "#{uri.host}:#{uri.port}"},
+        {"content-type", "application/octet-stream"},
+        {"content-length", Integer.to_string(@inbound_large_payload_size)},
+        {"x-test-request-id", test_id}
+      ]
+
+      # Use streaming body upload to handle flow control
+      {:ok, conn, req_ref} = stream_request_body(conn, "POST", path, headers, request_body)
+      {:ok, _conn, responses} = receive_responses(conn, req_ref, 15_000)
+
+      assert Enum.any?(responses, &match?({:status, ^req_ref, 200}, &1)),
+             "POST with 73KB body should succeed"
+
+      assert Enum.any?(responses, &match?({:done, ^req_ref}, &1)),
+             "POST with 73KB body should complete"
+
+      body = extract_body(responses, req_ref)
+      assert body =~ "Received #{@inbound_large_payload_size} bytes",
+             "Server should receive complete 73KB request body"
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil, "Exchange should be recorded"
+      assert exchange.client_protocol == "HTTP/2"
+
+      Logger.info("[Inbound Large] POST with #{@inbound_large_payload_size} bytes completed")
+    end
+
+    test "multiple sequential POSTs exhaust and replenish connection window", %{tenant: tenant} do
+      # Each POST is 73KB, initial window is 64KB
+      # After first request, window should be replenished via WINDOW_UPDATE
+      # Without proper inbound flow control, subsequent requests would stall
+      request_body = String.duplicate("S", @inbound_large_payload_size)
+      test_id = "h2-fc-inbound-seq-#{System.unique_integer([:positive])}"
+      request_count = 5
+
+      for _i <- 1..request_count do
+        TestServer.add("/inbound-sequential",
+          via: :post,
+          to: fn conn ->
+            {:ok, body, conn} = Plug.Conn.read_body(conn)
+            Plug.Conn.send_resp(conn, 200, "OK:#{byte_size(body)}")
+          end
+        )
+      end
+
+      uri = URI.parse(TestServer.url("/inbound-sequential"))
+
+      {:ok, conn} =
+        Mint.HTTP2.connect(:http, @proxy_host, @proxy_port, transport_opts: [ip: @client_ip])
+
+      path = "#{uri.scheme}://#{uri.host}:#{uri.port}#{uri.path}"
+
+      # Make sequential requests - total 365KB (5 x 73KB)
+      conn =
+        Enum.reduce(1..request_count, conn, fn i, conn ->
+          headers = [
+            {"host", "#{uri.host}:#{uri.port}"},
+            {"content-type", "application/octet-stream"},
+            {"content-length", Integer.to_string(@inbound_large_payload_size)},
+            {"x-test-request-id", "#{test_id}-#{i}"}
+          ]
+
+          # Use streaming body upload to handle flow control
+          {:ok, conn, req_ref} = stream_request_body(conn, "POST", path, headers, request_body)
+          {:ok, conn, responses} = receive_responses(conn, req_ref, 15_000)
+
+          assert Enum.any?(responses, &match?({:status, ^req_ref, 200}, &1)),
+                 "Sequential POST #{i} should succeed"
+
+          assert Enum.any?(responses, &match?({:done, ^req_ref}, &1)),
+                 "Sequential POST #{i} should complete"
+
+          conn
+        end)
+
+      Mint.HTTP2.close(conn)
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, "#{test_id}-1")
+      assert exchange != nil, "Exchange should be recorded"
+      assert exchange.client_protocol == "HTTP/2"
+
+      Logger.info("[Inbound Sequential] #{request_count} POSTs with #{@inbound_large_payload_size} bytes each completed")
+    end
+
+    test "concurrent POSTs with large bodies complete successfully", %{tenant: tenant} do
+      # Test that multiple streams with large request bodies all complete
+      # This stresses connection-level inbound flow control
+      request_body = String.duplicate("C", @inbound_large_payload_size)
+      test_id = "h2-fc-inbound-conc-#{System.unique_integer([:positive])}"
+      concurrent_count = 5
+
+      for _i <- 1..concurrent_count do
+        TestServer.add("/inbound-concurrent",
+          via: :post,
+          to: fn conn ->
+            {:ok, body, conn} = Plug.Conn.read_body(conn)
+            # Small delay to ensure concurrency
+            Process.sleep(50)
+            Plug.Conn.send_resp(conn, 200, "OK:#{byte_size(body)}")
+          end
+        )
+      end
+
+      uri = URI.parse(TestServer.url("/inbound-concurrent"))
+
+      {:ok, conn} =
+        Mint.HTTP2.connect(:http, @proxy_host, @proxy_port, transport_opts: [ip: @client_ip])
+
+      path = "#{uri.scheme}://#{uri.host}:#{uri.port}#{uri.path}"
+
+      # Start concurrent POST requests with streaming bodies
+      {conn, refs} =
+        Enum.reduce(1..concurrent_count, {conn, []}, fn i, {conn, refs} ->
+          headers = [
+            {"host", "#{uri.host}:#{uri.port}"},
+            {"content-type", "application/octet-stream"},
+            {"content-length", Integer.to_string(@inbound_large_payload_size)},
+            {"x-test-request-id", "#{test_id}-#{i}"}
+          ]
+          {:ok, conn, req_ref} = stream_request_body(conn, "POST", path, headers, request_body)
+          {conn, [req_ref | refs]}
+        end)
+
+      # Collect all responses
+      {_conn, all_responses} = collect_all_responses(conn, refs, 30_000)
+
+      # Verify all requests completed
+      for req_ref <- refs do
+        assert Enum.any?(all_responses, &match?({:status, ^req_ref, 200}, &1)),
+               "All concurrent POSTs should succeed"
+
+        assert Enum.any?(all_responses, &match?({:done, ^req_ref}, &1)),
+               "All concurrent POSTs should complete"
+      end
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, "#{test_id}-1")
+      assert exchange != nil, "Exchange should be recorded"
+      assert exchange.client_protocol == "HTTP/2"
+
+      Logger.info("[Inbound Concurrent] #{concurrent_count} concurrent POSTs completed")
+    end
+
+    test "PUT request with large body uses inbound flow control", %{tenant: _tenant} do
+      # Verify PUT also uses inbound flow control
+      request_body = String.duplicate("U", @inbound_large_payload_size)
+      test_id = "h2-fc-inbound-put-#{System.unique_integer([:positive])}"
+
+      TestServer.add("/inbound-put",
+        via: :put,
+        to: fn conn ->
+          {:ok, body, conn} = Plug.Conn.read_body(conn)
+          Plug.Conn.send_resp(conn, 200, "PUT received #{byte_size(body)} bytes")
+        end
+      )
+
+      uri = URI.parse(TestServer.url("/inbound-put"))
+
+      {:ok, conn} =
+        Mint.HTTP2.connect(:http, @proxy_host, @proxy_port, transport_opts: [ip: @client_ip])
+
+      path = "#{uri.scheme}://#{uri.host}:#{uri.port}#{uri.path}"
+      headers = [
+        {"host", "#{uri.host}:#{uri.port}"},
+        {"content-type", "application/octet-stream"},
+        {"content-length", Integer.to_string(@inbound_large_payload_size)},
+        {"x-test-request-id", test_id}
+      ]
+
+      # Use streaming body upload
+      {:ok, conn, req_ref} = stream_request_body(conn, "PUT", path, headers, request_body)
+      {:ok, _conn, responses} = receive_responses(conn, req_ref, 15_000)
+
+      assert Enum.any?(responses, &match?({:status, ^req_ref, 200}, &1)),
+             "PUT with large body should succeed"
+
+      body = extract_body(responses, req_ref)
+      assert body =~ "PUT received #{@inbound_large_payload_size} bytes"
+
+      Logger.info("[Inbound PUT] PUT with #{@inbound_large_payload_size} bytes completed")
+    end
+
+    test "PATCH request with large body uses inbound flow control", %{tenant: _tenant} do
+      # Verify PATCH also uses inbound flow control
+      request_body = String.duplicate("A", @inbound_large_payload_size)
+      test_id = "h2-fc-inbound-patch-#{System.unique_integer([:positive])}"
+
+      TestServer.add("/inbound-patch",
+        via: :patch,
+        to: fn conn ->
+          {:ok, body, conn} = Plug.Conn.read_body(conn)
+          Plug.Conn.send_resp(conn, 200, "PATCH received #{byte_size(body)} bytes")
+        end
+      )
+
+      uri = URI.parse(TestServer.url("/inbound-patch"))
+
+      {:ok, conn} =
+        Mint.HTTP2.connect(:http, @proxy_host, @proxy_port, transport_opts: [ip: @client_ip])
+
+      path = "#{uri.scheme}://#{uri.host}:#{uri.port}#{uri.path}"
+      headers = [
+        {"host", "#{uri.host}:#{uri.port}"},
+        {"content-type", "application/octet-stream"},
+        {"content-length", Integer.to_string(@inbound_large_payload_size)},
+        {"x-test-request-id", test_id}
+      ]
+
+      # Use streaming body upload
+      {:ok, conn, req_ref} = stream_request_body(conn, "PATCH", path, headers, request_body)
+      {:ok, _conn, responses} = receive_responses(conn, req_ref, 15_000)
+
+      assert Enum.any?(responses, &match?({:status, ^req_ref, 200}, &1)),
+             "PATCH with large body should succeed"
+
+      body = extract_body(responses, req_ref)
+      assert body =~ "PATCH received #{@inbound_large_payload_size} bytes"
+
+      Logger.info("[Inbound PATCH] PATCH with #{@inbound_large_payload_size} bytes completed")
+    end
+  end
+
+  # ===========================================================================
   # Helpers
   # ===========================================================================
+
+  # Stream request body with HTTP/2 flow control awareness
+  # This handles bodies larger than the initial 64KB window by:
+  # 1. Starting request with :stream body
+  # 2. Sending chunks up to the available window
+  # 3. Processing WINDOW_UPDATE frames to send more data
+  defp stream_request_body(conn, method, path, headers, body) do
+    chunk_size = 16_384  # 16KB chunks
+
+    # Start request with streaming body
+    {:ok, conn, req_ref} = Mint.HTTP2.request(conn, method, path, headers, :stream)
+
+    # Send body in chunks, respecting flow control
+    conn = send_body_chunks(conn, req_ref, body, chunk_size)
+
+    # End the stream
+    {:ok, conn} = Mint.HTTP2.stream_request_body(conn, req_ref, :eof)
+
+    {:ok, conn, req_ref}
+  end
+
+  defp send_body_chunks(conn, _req_ref, body, _chunk_size) when byte_size(body) == 0 do
+    conn
+  end
+
+  defp send_body_chunks(conn, req_ref, body, chunk_size) do
+    {chunk, remaining} = split_binary(body, chunk_size)
+
+    case Mint.HTTP2.stream_request_body(conn, req_ref, chunk) do
+      {:ok, conn} ->
+        # Successfully sent chunk, continue with remaining
+        send_body_chunks(conn, req_ref, remaining, chunk_size)
+
+      {:error, conn, %Mint.HTTPError{reason: {:exceeds_window_size, :request, available}}} ->
+        # Stream-level flow control blocked - need to wait for WINDOW_UPDATE
+        conn = wait_for_window_update(conn, available)
+        # Retry sending this chunk
+        send_body_chunks(conn, req_ref, body, chunk_size)
+
+      {:error, conn, %Mint.HTTPError{reason: {:exceeds_window_size, :connection, available}}} ->
+        # Connection-level flow control blocked - need to wait for WINDOW_UPDATE
+        conn = wait_for_window_update(conn, available)
+        # Retry sending this chunk
+        send_body_chunks(conn, req_ref, body, chunk_size)
+
+      {:error, _conn, error} ->
+        raise "Failed to send body chunk: #{inspect(error)}"
+    end
+  end
+
+  defp split_binary(binary, size) when byte_size(binary) <= size do
+    {binary, <<>>}
+  end
+
+  defp split_binary(binary, size) do
+    <<chunk::binary-size(size), rest::binary>> = binary
+    {chunk, rest}
+  end
+
+  defp wait_for_window_update(conn, _min_bytes) do
+    wait_for_window_update_loop(conn, 100)
+  end
+
+  defp wait_for_window_update_loop(conn, 0), do: conn
+
+  defp wait_for_window_update_loop(conn, attempts) do
+    receive do
+      message ->
+        case Mint.HTTP2.stream(conn, message) do
+          {:ok, conn, _responses} ->
+            # Processed a message - WINDOW_UPDATE may have been included
+            # Return and let caller retry the send
+            conn
+
+          {:error, conn, _reason, _responses} ->
+            conn
+
+          :unknown ->
+            # Unknown message, keep waiting
+            wait_for_window_update_loop(conn, attempts - 1)
+        end
+    after
+      50 ->
+        # Brief timeout, retry with fewer attempts
+        wait_for_window_update_loop(conn, attempts - 1)
+    end
+  end
 
   # Receive responses with artificial delay between each message (simulates slow client)
   defp receive_responses_slowly(conn, ref, delay_ms, timeout) do
@@ -502,7 +887,7 @@ defmodule ReactiveProxy.SystemTest.HTTP2FlowControlTest do
     end
   end
 
-  defp receive_responses(conn, ref, timeout \\ 5000) do
+  defp receive_responses(conn, ref, timeout) do
     deadline = System.monotonic_time(:millisecond) + timeout
     do_receive_responses(conn, ref, [], deadline)
   end
