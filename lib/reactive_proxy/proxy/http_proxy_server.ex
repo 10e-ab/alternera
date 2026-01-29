@@ -9,6 +9,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.Proxy.CertificateError
   alias ReactiveProxy.Proxy.CertificateErrorRecorder
+  alias ReactiveProxy.Proxy.ConnectionAdmission
   alias ReactiveProxy.Proxy.ConnectionProtocolDetector
   alias ReactiveProxy.Proxy.ConnectionTracker
   alias ReactiveProxy.Proxy.Http2Handler
@@ -219,84 +220,73 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   """
   def handle_connection(socket, connection_id, admission_token \\ nil) do
     # Reset socket options after accept to ensure clean state
-    # The listen socket has packet: :http_bin, but we need to reset it
     case :inet.setopts(socket, [{:packet, :raw}, {:active, false}, {:mode, :binary}]) do
       :ok ->
-        # Check if PROXY protocol is enabled via configuration
-        real_client_ip =
-          if Application.get_env(:reactive_proxy, :proxy_protocol_enabled, false) do
-            case read_proxy_protocol_header(socket) do
-              {:ok, client_ip} ->
-                Logger.info("PROXY protocol: Real client IP is #{client_ip}")
-
-                client_ip
-
-              {:error, reason} ->
-                Logger.warning("PROXY protocol error: #{inspect(reason)}, using socket IP")
-
-                # Fall back to socket IP
-                get_client_ip(socket)
-            end
-          else
-            # PROXY protocol not enabled, use socket IP directly
-            get_client_ip(socket)
-          end
-
-        # Detect the protocol being used by the client
+        real_client_ip = resolve_client_ip(socket)
         result = ConnectionProtocolDetector.detect_protocol(socket, connection_id)
-
-        # Release admission token after protocol detection (early as possible)
-        # This allows the next connection to be admitted while we continue processing
-        if admission_token do
-          ReactiveProxy.Proxy.ConnectionAdmission.release_handshake(admission_token)
-        end
-
-        case result do
-          {:ok, :http2_cleartext, initial_data} ->
-            handle_http2_connection(socket, initial_data, connection_id, real_client_ip)
-
-          {:ok, :tls, _initial_data} ->
-            # TLS connection - could be HTTPS with ALPN for HTTP/2
-            # For now, we don't support direct TLS connections
-            Logger.warning("Direct TLS connections not yet supported")
-
-            :telemetry.execute(
-              [:reactive_proxy, :connection, :closed],
-              %{count: 1},
-              %{reason: :direct_tls_not_supported}
-            )
-
-            send_to_socket(
-              socket,
-              "HTTP/1.1 400 Bad Request\r\n\r\nDirect TLS connections not supported. Use HTTP CONNECT method.\r\n"
-            )
-
-            close_socket(socket)
-
-          {:ok, :http1, initial_data} ->
-            # Regular HTTP/1.1 connection
-            handle_http1_connection(socket, initial_data, connection_id, real_client_ip)
-
-          {:error, reason} ->
-            :telemetry.execute(
-              [:reactive_proxy, :connection, :closed],
-              %{count: 1},
-              %{reason: :protocol_detection_failed, error: reason}
-            )
-
-            Logger.error("Protocol detection failed: #{inspect(reason)}")
-            :gen_tcp.close(socket)
-        end
+        release_admission_token(admission_token)
+        handle_protocol_result(result, socket, connection_id, real_client_ip)
 
       {:error, reason} ->
-        # Release admission token on error too
-        if admission_token do
-          ReactiveProxy.Proxy.ConnectionAdmission.release_handshake(admission_token)
-        end
-
+        release_admission_token(admission_token)
         Logger.error("Failed to set socket options: #{inspect(reason)}")
         :gen_tcp.close(socket)
     end
+  end
+
+  defp resolve_client_ip(socket) do
+    if Application.get_env(:reactive_proxy, :proxy_protocol_enabled, false) do
+      case read_proxy_protocol_header(socket) do
+        {:ok, client_ip} ->
+          Logger.info("PROXY protocol: Real client IP is #{client_ip}")
+          client_ip
+
+        {:error, reason} ->
+          Logger.warning("PROXY protocol error: #{inspect(reason)}, using socket IP")
+          get_client_ip(socket)
+      end
+    else
+      get_client_ip(socket)
+    end
+  end
+
+  defp release_admission_token(nil), do: :ok
+  defp release_admission_token(token), do: ConnectionAdmission.release_handshake(token)
+
+  defp handle_protocol_result({:ok, :http2_cleartext, initial_data}, socket, conn_id, client_ip) do
+    handle_http2_connection(socket, initial_data, conn_id, client_ip)
+  end
+
+  defp handle_protocol_result({:ok, :tls, _initial_data}, socket, _conn_id, _client_ip) do
+    Logger.warning("Direct TLS connections not yet supported")
+
+    :telemetry.execute(
+      [:reactive_proxy, :connection, :closed],
+      %{count: 1},
+      %{reason: :direct_tls_not_supported}
+    )
+
+    send_to_socket(
+      socket,
+      "HTTP/1.1 400 Bad Request\r\n\r\nDirect TLS connections not supported. Use HTTP CONNECT method.\r\n"
+    )
+
+    close_socket(socket)
+  end
+
+  defp handle_protocol_result({:ok, :http1, initial_data}, socket, conn_id, client_ip) do
+    handle_http1_connection(socket, initial_data, conn_id, client_ip)
+  end
+
+  defp handle_protocol_result({:error, reason}, socket, _conn_id, _client_ip) do
+    :telemetry.execute(
+      [:reactive_proxy, :connection, :closed],
+      %{count: 1},
+      %{reason: :protocol_detection_failed, error: reason}
+    )
+
+    Logger.error("Protocol detection failed: #{inspect(reason)}")
+    :gen_tcp.close(socket)
   end
 
   defp handle_http2_connection(socket, initial_data, connection_id, client_ip) do
@@ -5216,14 +5206,12 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
   # Safely send chunked data, returning :ok or {:error, reason}
   defp send_chunked_data_safe(socket, data) do
-    try do
-      send_chunked_data(socket, data)
-      :ok
-    rescue
-      e -> {:error, e}
-    catch
-      :exit, reason -> {:error, {:exit, reason}}
-    end
+    send_chunked_data(socket, data)
+    :ok
+  rescue
+    e -> {:error, e}
+  catch
+    :exit, reason -> {:error, {:exit, reason}}
   end
 
   # Finalize real-time streaming
@@ -5340,21 +5328,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   end
 
   # Cleanup inline state from process dictionary
+  # NOTE: The chunked terminator should already have been sent by the caller
+  # (e.g., finalize_inline_streaming). We only clean up process dictionary state here.
   defp cleanup_inline_state(streaming_request_id) do
-    # If headers were sent (streaming mode), we need to properly terminate chunked encoding
-    # before cleaning up, otherwise the client will receive an invalid response
-    inline_state = Process.get({:inline_state, streaming_request_id})
-
-    if inline_state && inline_state.headers_sent do
-      try do
-        send_chunked_terminator(inline_state.socket)
-      rescue
-        _ -> :ok
-      catch
-        _, _ -> :ok
-      end
-    end
-
     Process.delete({:inline_state, streaming_request_id})
     Process.delete({:inline_status, streaming_request_id})
     Process.delete({:inline_collector, streaming_request_id})
