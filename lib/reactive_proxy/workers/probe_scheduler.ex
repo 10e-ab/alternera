@@ -4,6 +4,9 @@ defmodule ReactiveProxy.Workers.ProbeScheduler do
 
   For each test with schedule_enabled=true and a matching cron_schedule,
   it enqueues an execution job.
+
+  This worker respects the :probes_enabled feature flag. When disabled,
+  no probe tests will be scheduled or executed.
   """
 
   use Oban.Worker,
@@ -15,17 +18,24 @@ defmodule ReactiveProxy.Workers.ProbeScheduler do
 
   alias Crontab.CronExpression.Parser
   alias Crontab.DateChecker
+  alias ReactiveProxy.Features
   alias ReactiveProxy.Testing.ProbeExecutor
   alias ReactiveProxy.Testing.Test
 
   @impl Oban.Worker
   def perform(%Oban.Job{args: args}) do
-    case args do
-      %{"action" => "execute", "test_id" => test_id, "tenant_id" => tenant_id} ->
-        execute_test(test_id, tenant_id)
+    # Skip execution if probes feature is disabled
+    unless Features.probes_enabled?() do
+      Logger.debug("[ProbeScheduler] Probes feature is disabled, skipping")
+      :ok
+    else
+      case args do
+        %{"action" => "execute", "test_id" => test_id, "tenant_id" => tenant_id} ->
+          execute_test(test_id, tenant_id)
 
-      _ ->
-        schedule_due_tests()
+        _ ->
+          schedule_due_tests()
+      end
     end
   end
 

@@ -75,6 +75,12 @@ config :reactive_proxy,
   # Enable/disable PerformanceMetrics collection (pool stats, timing, queue pressure)
   # Set to false to reduce CPU usage when not needed
   performance_metrics_enabled: true,
+  # Feature flags for experimental/optional features
+  # When disabled: tabs hidden, buttons hidden, schedulers don't run
+  features: %{
+    probes_enabled: false,
+    scenarios_enabled: false
+  },
   ash_domains: [
     ReactiveProxy.Accounts,
     ReactiveProxy.Proxy,

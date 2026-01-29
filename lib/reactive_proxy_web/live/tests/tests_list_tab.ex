@@ -69,6 +69,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     |> maybe_handle_staleness_check(assigns)
     |> maybe_handle_probe_complete(assigns)
     |> maybe_handle_probe_error(assigns)
+    |> maybe_handle_test_execution(assigns)
     |> maybe_update_core_assigns(assigns)
     |> maybe_initialize_or_refresh(assigns)
     |> then(&{:ok, &1})
@@ -89,6 +90,11 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
 
   defp maybe_handle_probe_error(socket, _), do: socket
 
+  defp maybe_handle_test_execution(socket, %{test_execution: data}),
+    do: handle_test_execution(socket, data)
+
+  defp maybe_handle_test_execution(socket, _), do: socket
+
   defp maybe_update_core_assigns(socket, %{tenant_id: tenant_id} = assigns) do
     socket
     |> assign(:id, assigns[:id])
@@ -97,6 +103,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     |> assign(:timezone, assigns[:timezone] || "UTC")
     |> assign(:test_type, assigns[:test_type] || :mock)
     |> assign(:url_params, assigns[:url_params] || %{})
+    |> assign(:scenarios_enabled, assigns[:scenarios_enabled] || false)
   end
 
   defp maybe_update_core_assigns(socket, _), do: socket
@@ -139,6 +146,22 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     # Parent LiveView handles the notification
     running_probes = MapSet.delete(socket.assigns.running_probes, test_id)
     assign(socket, :running_probes, running_probes)
+  end
+
+  defp handle_test_execution(socket, %{test_id: test_id, execution_result: _execution_result}) do
+    # Reload executions if the row is expanded
+    test_id_string = to_string(test_id)
+    expanded_rows = socket.assigns.expanded_rows
+
+    socket =
+      if MapSet.member?(expanded_rows, test_id_string) do
+        load_test_executions(socket, test_id_string)
+      else
+        socket
+      end
+
+    # Refresh the test in the stream to show updated last_execution_result
+    force_restream_test(socket, test_id_string)
   end
 
   # Handle row expand forwarded from parent LiveView via send_update
@@ -482,6 +505,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     liveview_pid = self()
     component_id = socket.assigns.id
 
+    # Start async staleness check
     Task.start(fn ->
       fake_job = %Oban.Job{
         args: %{"tenant_id" => tenant_id, "test_id" => test_id},
@@ -507,6 +531,9 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
           )
       end
     end)
+
+    # Send immediate feedback to user
+    send(liveview_pid, {:tests_list_tab_notify, :info, "Checking for updates..."})
 
     {:noreply, socket}
   end
@@ -1228,36 +1255,42 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   end
 
   defp force_restream_test(socket, test_id) do
-    tenant_id = socket.assigns.tenant_id
-    current_user = socket.assigns.current_user
+    # Guard against the case where the stream isn't initialized yet
+    # (e.g., component was just created via send_update after async task completed)
+    unless Map.has_key?(socket.assigns, :streams) do
+      socket
+    else
+      tenant_id = socket.assigns.tenant_id
+      current_user = socket.assigns.current_user
 
-    case Test
-         |> Ash.Query.for_read(:read, %{}, tenant: tenant_id)
-         |> Ash.Query.filter(id == ^test_id)
-         |> Ash.Query.load([:match_count, :update_candidates, :last_execution_result])
-         |> Ash.Query.select([
-           :id,
-           :name,
-           :description,
-           :type,
-           :enabled,
-           :priority,
-           :update_available,
-           :last_staleness_check_at,
-           :inserted_at,
-           :updated_at,
-           :conditions,
-           :assertions,
-           :status_code,
-           :response_delay_ms,
-           :ignored_diff_patterns
-         ])
-         |> Ash.read_one(actor: current_user, tenant: tenant_id) do
-      {:ok, test} when not is_nil(test) ->
-        stream_insert(socket, :tests, test)
+      case Test
+           |> Ash.Query.for_read(:read, %{}, tenant: tenant_id)
+           |> Ash.Query.filter(id == ^test_id)
+           |> Ash.Query.load([:match_count, :update_candidates, :last_execution_result])
+           |> Ash.Query.select([
+             :id,
+             :name,
+             :description,
+             :type,
+             :enabled,
+             :priority,
+             :update_available,
+             :last_staleness_check_at,
+             :inserted_at,
+             :updated_at,
+             :conditions,
+             :assertions,
+             :status_code,
+             :response_delay_ms,
+             :ignored_diff_patterns
+           ])
+           |> Ash.read_one(actor: current_user, tenant: tenant_id) do
+        {:ok, test} when not is_nil(test) ->
+          stream_insert(socket, :tests, test)
 
-      _ ->
-        socket
+        _ ->
+          socket
+      end
     end
   end
 

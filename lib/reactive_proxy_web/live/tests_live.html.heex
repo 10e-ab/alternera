@@ -162,8 +162,8 @@
     >
       <:tab id="mocks" label="Mocks" />
       <:tab id="spies" label="Spies" />
-      <:tab id="probes" label="Probes" />
-      <:tab id="scenarios" label="Scenarios" />
+      <:tab :if={@probes_enabled} id="probes" label="Probes" />
+      <:tab :if={@scenarios_enabled} id="scenarios" label="Scenarios" />
       <:tab id="executions" label="Executions" />
     </.reactive_tabs>
   </div>
@@ -187,6 +187,7 @@
         tenant_id={@tenant_id}
         current_user={@current_user}
         timezone={@timezone}
+        probes_enabled={@probes_enabled}
       />
     <% true -> %>
       <% test_type =
@@ -204,6 +205,7 @@
         timezone={@timezone}
         test_type={test_type}
         url_params={@url_params}
+        scenarios_enabled={@scenarios_enabled}
       />
   <% end %>
 

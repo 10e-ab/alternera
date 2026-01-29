@@ -364,58 +364,64 @@
                     </h3>
                   </div>
 
-                  <%!-- Actions Menu --%>
-                  <div
-                    class="relative actions-dropdown"
-                    phx-click-away={JS.hide(to: "#actions_menu_#{test.id}")}
-                  >
-                    <button
-                      type="button"
-                      phx-click={JS.toggle(to: "#actions_menu_#{test.id}")}
-                      class="inline-flex items-center px-3 py-1.5 text-xs font-medium text-gray-700 dark:text-gray-200 bg-white dark:bg-gray-700 border border-gray-300 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-600 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 rounded-md shadow-sm"
-                    >
-                      <.icon name="hero-ellipsis-vertical" class="w-4 h-4" />
-                      <span class="ml-1">Actions</span>
-                    </button>
-
+                  <%!-- Actions Menu - only show if there are actions available --%>
+                  <% has_actions = @scenarios_enabled or test.type == :mock %>
+                  <%= if has_actions do %>
                     <div
-                      id={"actions_menu_#{test.id}"}
-                      class="hidden absolute right-0 mt-2 w-56 rounded-md shadow-lg bg-white dark:bg-gray-800 ring-1 ring-black ring-opacity-5 divide-y divide-gray-100 dark:divide-gray-700 z-50"
+                      class="relative actions-dropdown"
+                      phx-click-away={JS.hide(to: "#actions_menu_#{test.id}")}
                     >
-                      <div class="py-1">
-                        <button
-                          type="button"
-                          phx-click="show_add_to_scenario"
-                          phx-target={@myself}
-                          phx-value-test-id={test.id}
-                          class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
-                        >
-                          <.icon
-                            name="hero-plus-circle"
-                            class="w-4 h-4 mr-2 text-purple-600 dark:text-purple-400"
-                          />
-                          <span>Add to Scenario</span>
-                        </button>
+                      <button
+                        type="button"
+                        phx-click={JS.toggle(to: "#actions_menu_#{test.id}")}
+                        class="inline-flex items-center px-3 py-1.5 text-xs font-medium text-gray-700 dark:text-gray-200 bg-white dark:bg-gray-700 border border-gray-300 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-600 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 rounded-md shadow-sm"
+                      >
+                        <.icon name="hero-ellipsis-vertical" class="w-4 h-4" />
+                        <span class="ml-1">Actions</span>
+                      </button>
 
-                        <%!-- Only show Check Staleness for mock tests --%>
-                        <%= if test.type == :mock do %>
-                          <button
-                            type="button"
-                            phx-click="check_staleness"
-                            phx-target={@myself}
-                            phx-value-test-id={test.id}
-                            class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
-                          >
-                            <.icon
-                              name="hero-arrow-path"
-                              class="w-4 h-4 mr-2 text-blue-600 dark:text-blue-400"
-                            />
-                            <span>Check Staleness</span>
-                          </button>
-                        <% end %>
+                      <div
+                        id={"actions_menu_#{test.id}"}
+                        class="hidden absolute right-0 mt-2 w-56 rounded-md shadow-lg bg-white dark:bg-gray-800 ring-1 ring-black ring-opacity-5 divide-y divide-gray-100 dark:divide-gray-700 z-50"
+                      >
+                        <div class="py-1">
+                          <%!-- Only show Add to Scenario when scenarios feature is enabled --%>
+                          <%= if @scenarios_enabled do %>
+                            <button
+                              type="button"
+                              phx-click="show_add_to_scenario"
+                              phx-target={@myself}
+                              phx-value-test-id={test.id}
+                              class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
+                            >
+                              <.icon
+                                name="hero-plus-circle"
+                                class="w-4 h-4 mr-2 text-purple-600 dark:text-purple-400"
+                              />
+                              <span>Add to Scenario</span>
+                            </button>
+                          <% end %>
+
+                          <%!-- Only show Check Staleness for mock tests --%>
+                          <%= if test.type == :mock do %>
+                            <button
+                              type="button"
+                              phx-click="check_staleness"
+                              phx-target={@myself}
+                              phx-value-test-id={test.id}
+                              class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
+                            >
+                              <.icon
+                                name="hero-arrow-path"
+                                class="w-4 h-4 mr-2 text-blue-600 dark:text-blue-400"
+                              />
+                              <span>Check Staleness</span>
+                            </button>
+                          <% end %>
+                        </div>
                       </div>
                     </div>
-                  </div>
+                  <% end %>
                 </div>
 
                 <%!-- Test ID --%>

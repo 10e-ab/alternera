@@ -7,6 +7,7 @@ defmodule ReactiveProxyWeb.TestsLive do
   require Logger
   require Ash.Query
   import ReactiveProxyWeb.NotificationHelpers
+  alias ReactiveProxy.Features
   alias ReactiveProxy.Testing.ProbeExecutor
   alias ReactiveProxy.Testing.Test
   alias ReactiveProxy.Testing.TestExecution
@@ -18,13 +19,26 @@ defmodule ReactiveProxyWeb.TestsLive do
   alias ReactiveProxyWeb.Tests.TestsListTab
 
   # Note: @page_size removed - tests loading is handled by TestsListTab component
-  @tabs [
+  # Base tabs - filtered at runtime based on feature flags
+  @all_tabs [
     %{id: "mocks", label: "Mocks", filter: :mock},
     %{id: "spies", label: "Spies", filter: :spy},
-    %{id: "probes", label: "Probes", filter: :probe},
-    %{id: "scenarios", label: "Scenarios", filter: :scenario},
+    %{id: "probes", label: "Probes", filter: :probe, feature: :probes_enabled},
+    %{id: "scenarios", label: "Scenarios", filter: :scenario, feature: :scenarios_enabled},
     %{id: "executions", label: "Executions", filter: :execution}
   ]
+
+  # Filter tabs based on feature flags
+  defp enabled_tabs do
+    Enum.filter(@all_tabs, fn tab ->
+      case Map.get(tab, :feature) do
+        nil -> true
+        :probes_enabled -> Features.probes_enabled?()
+        :scenarios_enabled -> Features.scenarios_enabled?()
+        _ -> true
+      end
+    end)
+  end
 
   on_mount {ReactiveProxyWeb.LiveUserAuth, :live_user_required}
 
@@ -86,7 +100,10 @@ defmodule ReactiveProxyWeb.TestsLive do
       |> assign(:timezone, "UTC")
       # Tab navigation state
       |> assign(:active_tab, "mocks")
-      |> assign(:tabs, @tabs)
+      |> assign(:tabs, enabled_tabs())
+      # Feature flags
+      |> assign(:probes_enabled, Features.probes_enabled?())
+      |> assign(:scenarios_enabled, Features.scenarios_enabled?())
       |> assign(:url_params, %{})
       |> assign(:current_uri, "/tests")
       # Test list state - needed by handle_event/handle_info handlers
@@ -111,7 +128,8 @@ defmodule ReactiveProxyWeb.TestsLive do
     # Get tab from query params, default to "mocks"
     # Use tests_tab prefix to avoid conflicts with other pages' tabs
     tab = Map.get(params, "tests_tab", "mocks")
-    valid_tabs = Enum.map(@tabs, & &1.id)
+    tabs = enabled_tabs()
+    valid_tabs = Enum.map(tabs, & &1.id)
     active_tab = if tab in valid_tabs, do: tab, else: "mocks"
 
     # Load filters from URL params (using tests_ prefix)
@@ -1569,105 +1587,37 @@ defmodule ReactiveProxyWeb.TestsLive do
   # Note: This handles background/automated staleness checks and real-time updates from other sources.
   # User-initiated staleness checks go through {:tests_list_staleness_check_complete, ...} which shows notifications.
   def handle_info({:staleness_check_complete, test_id, result}, socket) do
-    current_user = socket.assigns.current_user
-    tenant_id = socket.assigns.tenant_id
-
     Logger.info("[Tests] PubSub staleness check complete for test #{test_id}: #{inspect(result)}")
 
-    # Reload the test with update_candidates to get the latest state
-    # No notifications here - this is for background updates
-    socket =
-      case Test
-           |> Ash.Query.filter(id == ^test_id)
-           |> Ash.Query.load([:match_count, :update_candidates, :last_execution_result])
-           |> Ash.Query.select([
-             :id,
-             :name,
-             :description,
-             :type,
-             :enabled,
-             :priority,
-             :update_available,
-             :last_staleness_check_at,
-             :inserted_at,
-             :updated_at,
-             :conditions,
-             :assertions,
-             :status_code,
-             :response_delay_ms,
-             :ignored_diff_patterns
-           ])
-           |> Ash.read_one(actor: current_user, tenant: tenant_id) do
-        {:ok, test} when not is_nil(test) ->
-          # Update the stream with fresh test data
-          stream_insert(socket, :tests, test)
+    # Forward to TestsListTab component if we're on the mocks tab
+    # The component manages the :tests stream, not the parent LiveView
+    active_tab = socket.assigns.active_tab
 
-        {:ok, nil} ->
-          Logger.warning("[Tests] Test #{test_id} not found when reloading after staleness check")
-          socket
+    if active_tab == "mocks" do
+      component_id = "tests-list-tab-#{active_tab}"
 
-        {:error, error} ->
-          Logger.error("[Tests] Failed to reload test #{test_id}: #{inspect(error)}")
-          socket
-      end
+      send_update(TestsListTab,
+        id: component_id,
+        staleness_check_complete: %{test_id: test_id, result: result}
+      )
+    end
 
     {:noreply, socket}
   end
 
-  def handle_info({:test_execution, test_id, _execution_result}, socket) do
-    current_user = socket.assigns.current_user
-    tenant_id = socket.assigns.tenant_id
+  def handle_info({:test_execution, test_id, execution_result}, socket) do
+    # Forward to TestsListTab component if we're on a test tab
+    # The component manages the :tests stream, not the parent LiveView
+    active_tab = socket.assigns.active_tab
 
-    # Reload executions if the section is currently expanded
-    # Note: expanded_sections uses string keys (from HTML phx-value-test-id)
-    test_id_string = to_string(test_id)
+    if active_tab in ["mocks", "spies", "probes"] do
+      component_id = "tests-list-tab-#{active_tab}"
 
-    executions_expanded =
-      socket.assigns.expanded_sections
-      |> Map.get(test_id_string, %{})
-      |> Map.get("executions", false)
-
-    socket =
-      if executions_expanded do
-        load_test_executions(socket, test_id_string)
-      else
-        socket
-      end
-
-    # Reload the test to get the updated last_execution_result
-    socket =
-      case Test
-           |> Ash.Query.filter(id == ^test_id)
-           |> Ash.Query.load([:match_count, :last_execution_result])
-           |> Ash.Query.select([
-             :id,
-             :name,
-             :description,
-             :type,
-             :enabled,
-             :priority,
-             :update_available,
-             :last_staleness_check_at,
-             :inserted_at,
-             :updated_at,
-             :conditions,
-             :assertions,
-             :status_code,
-             :response_delay_ms
-           ])
-           |> Ash.read_one(actor: current_user, tenant: tenant_id) do
-        {:ok, test} when not is_nil(test) ->
-          # Update the stream with fresh test data
-          stream_insert(socket, :tests, test)
-
-        {:ok, nil} ->
-          Logger.debug("[Tests] Test #{test_id} not found when updating execution result")
-          socket
-
-        {:error, error} ->
-          Logger.error("[Tests] Failed to reload test #{test_id}: #{inspect(error)}")
-          socket
-      end
+      send_update(TestsListTab,
+        id: component_id,
+        test_execution: %{test_id: test_id, execution_result: execution_result}
+      )
+    end
 
     {:noreply, socket}
   end
@@ -2034,7 +1984,7 @@ defmodule ReactiveProxyWeb.TestsLive do
     offset = (page - 1) * per_page
 
     # Get tab filter
-    tab_config = Enum.find(@tabs, fn t -> t.id == active_tab end)
+    tab_config = Enum.find(@all_tabs, fn t -> t.id == active_tab end)
     tab_type_filter = tab_config && tab_config.filter
 
     # Build base query with filters at database level

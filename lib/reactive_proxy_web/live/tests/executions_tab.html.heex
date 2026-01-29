@@ -43,16 +43,17 @@
 
     <%!-- Type Filter --%>
     <div>
+      <% type_options =
+        [
+          {"All Types", "all"},
+          {"Mock", "mock"},
+          {"Spy", "spy"}
+        ] ++ if(@probes_enabled, do: [{"Probe", "probe"}], else: []) %>
       <.reactive_filter_select
         label="Type"
         name="type"
         value={@filters["type"] || "all"}
-        options={[
-          {"All Types", "all"},
-          {"Mock", "mock"},
-          {"Spy", "spy"},
-          {"Probe", "probe"}
-        ]}
+        options={type_options}
       />
     </div>
   </.reactive_filter_panel>

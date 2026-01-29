@@ -4,6 +4,9 @@ defmodule ReactiveProxy.Workers.ScenarioScheduler do
 
   For each scenario with schedule_enabled=true and a matching cron_schedule,
   it enqueues an execution job.
+
+  This worker respects the :scenarios_enabled feature flag. When disabled,
+  no scenarios will be scheduled or executed.
   """
 
   use Oban.Worker,
@@ -15,16 +18,23 @@ defmodule ReactiveProxy.Workers.ScenarioScheduler do
 
   alias Crontab.CronExpression.Parser
   alias Crontab.DateChecker
+  alias ReactiveProxy.Features
   alias ReactiveProxy.Testing.{Scenario, ScenarioExecutor}
 
   @impl Oban.Worker
   def perform(%Oban.Job{args: args}) do
-    case args do
-      %{"action" => "execute", "scenario_id" => scenario_id, "tenant_id" => tenant_id} ->
-        execute_scenario(scenario_id, tenant_id)
+    # Skip execution if scenarios feature is disabled
+    unless Features.scenarios_enabled?() do
+      Logger.debug("[ScenarioScheduler] Scenarios feature is disabled, skipping")
+      :ok
+    else
+      case args do
+        %{"action" => "execute", "scenario_id" => scenario_id, "tenant_id" => tenant_id} ->
+          execute_scenario(scenario_id, tenant_id)
 
-      _ ->
-        schedule_due_scenarios()
+        _ ->
+          schedule_due_scenarios()
+      end
     end
   end
 

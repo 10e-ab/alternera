@@ -48,6 +48,7 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
       |> assign(:tenant_id, assigns.tenant_id)
       |> assign(:current_user, assigns.current_user)
       |> assign(:timezone, assigns[:timezone] || "UTC")
+      |> assign(:probes_enabled, assigns[:probes_enabled] || false)
 
     socket =
       if socket.assigns.initialized do
