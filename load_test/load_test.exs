@@ -59,8 +59,10 @@ if opts[:help] do
     -w, --warmup <n>   Run n warmup rounds before recording metrics (default: 0)
     -d, --delay <ms>   Add delay between requests in milliseconds (default: 0 = stress test)
                        Use -d 1 or higher for realistic load simulation
-    -P, --payload      Payload mode: "small" (default) or "large" for large file tests
-                       Large mode tests throughput (MB/s) instead of requests/s
+    -P, --payload      Payload size: "small" (default), "medium" (~73KB), or "large" (MB files)
+                       - small: Fast endpoints with small responses (~100 bytes)
+                       - medium: Medium payloads (~73KB request/response bodies)
+                       - large: Large file transfers (1-100MB), tests throughput (MB/s)
     -M, --methods      HTTP methods to test: get, post, put, patch, delete, or "all"
                        Comma-separated for multiple: "get,post,put" (default: get)
     -S, --summary      Show summary/tips at end of test (default: false)
@@ -75,21 +77,21 @@ if opts[:help] do
     websocket - WebSocket over CONNECT tunnels
 
   HTTP Methods (use -M to select):
-    get      - /fast, /slow, /json, /large (~73KB response)
-    post     - /data (small body), /large (~73KB request body)
-    put      - /data/:id (update operations)
-    patch    - /data/:id (partial updates)
-    delete   - /data/:id (delete operations)
+    get      - /fast, /json (small ~100B), /medium (~73KB response with -P medium)
+    post     - /small (~100B body), /medium (~73KB body with -P medium)
+    put      - /small/:id, /medium/:id (with -P medium)
+    patch    - /small/:id, /medium/:id (with -P medium)
+    delete   - /small/:id (delete operations)
     all      - All of the above
 
-  Scenarios (1-5) for small payload mode:
+  Scenarios (1-5) for small/medium payload mode:
     1. Light load       - Low concurrency baseline
     2. Medium load      - Moderate traffic
     3. Heavy load       - High concurrency
     4. Peak load        - At capacity limit
     5. Overload         - Beyond normal capacity
 
-  Scenarios (1-5) for large payload mode (--payload large):
+  Scenarios (1-5) for large payload mode (-P large):
     1. 1MB files        - Small file baseline
     2. 10MB files       - Medium file transfers
     3. 50MB files       - Large file downloads
@@ -108,10 +110,11 @@ if opts[:help] do
     elixir load_test/load_test.exs -p http -d 5               # Realistic load with 5ms delay
     elixir load_test/load_test.exs -p websocket --delay 1     # WebSocket with 1ms between messages
 
-  Large file examples:
-    elixir load_test/load_test.exs -p https -P large          # Test large file throughput
+  Payload size examples:
+    elixir load_test/load_test.exs -p http -P small           # Small payloads (~100B) - default
+    elixir load_test/load_test.exs -p http -P medium          # Medium payloads (~73KB)
+    elixir load_test/load_test.exs -p https -P large          # Large file throughput (MB)
     elixir load_test/load_test.exs -p http2 -P large -s 3     # Test 50MB files over HTTP/2
-    elixir load_test/load_test.exs -p http -P large -s 5      # Concurrent large downloads
 
   HTTP method examples:
     elixir load_test/load_test.exs -p http -M get             # GET only (default)
@@ -131,6 +134,7 @@ warmup_rounds = opts[:warmup] || 0
 delay_ms = opts[:delay] || 0
 payload_mode = case opts[:payload] do
   "large" -> :large
+  "medium" -> :medium
   "small" -> :small
   nil -> :small
   other ->
@@ -409,7 +413,11 @@ defmodule LoadTest.Scenarios do
   def list(protocol, payload_mode \\ :small) do
     scenarios = get_scenarios(protocol, payload_mode)
 
-    mode_label = if payload_mode == :large, do: " (large payload)", else: ""
+    mode_label = case payload_mode do
+      :large -> " (large payload)"
+      :medium -> " (medium ~73KB payload)"
+      :small -> " (small payload)"
+    end
     IO.puts("\nAvailable scenarios for #{protocol}#{mode_label}:")
     IO.puts(String.duplicate("-", 60))
 
@@ -437,6 +445,7 @@ defmodule LoadTest.Scenarios do
 
   @doc "Get scenarios for a protocol and payload mode"
   def get_scenarios(protocol, :small), do: for_protocol(protocol)
+  def get_scenarios(protocol, :medium), do: for_protocol(protocol)
   def get_scenarios(protocol, :large), do: for_protocol_large(protocol)
 
   @doc "Filter scenarios based on user input"
@@ -499,14 +508,14 @@ defmodule LoadTest.Scenarios do
   @doc "Apply multiplier - adds iteration count to scenarios instead of inflating totals"
   def apply_multiplier(scenarios, multiplier, payload_mode \\ :small)
 
-  def apply_multiplier(scenarios, multiplier, :small) when multiplier == 1.0 do
+  def apply_multiplier(scenarios, multiplier, mode) when mode in [:small, :medium] and multiplier == 1.0 do
     # Add iterations=1 to each scenario tuple
     Enum.map(scenarios, fn {name, concurrency, total, ports} ->
       {name, concurrency, total, ports, 1}
     end)
   end
 
-  def apply_multiplier(scenarios, multiplier, :small) do
+  def apply_multiplier(scenarios, multiplier, mode) when mode in [:small, :medium] do
     iterations = round(multiplier)
 
     Enum.map(scenarios, fn {name, concurrency, total, ports} ->
@@ -563,7 +572,11 @@ defmodule LoadTest.Runner do
     show_summary = Keyword.get(opts, :show_summary, false)
 
     title = protocol_title(protocol)
-    mode_suffix = if payload_mode == :large, do: " (Large File)", else: ""
+    mode_suffix = case payload_mode do
+      :large -> " (Large File)"
+      :medium -> " (Medium ~73KB)"
+      :small -> ""
+    end
     methods_str = http_methods |> Enum.map(&String.upcase(to_string(&1))) |> Enum.join(", ")
     IO.puts("\n🚀 ReactiveProxy #{title} Load Test#{mode_suffix}")
     IO.puts(String.duplicate("=", 60))
@@ -639,7 +652,7 @@ defmodule LoadTest.Runner do
           end)
         "#{total_mb}MB to transfer"
       else
-        # Small payload: count requests
+        # Small/Medium payload: count requests
         total_requests =
           Enum.reduce(scenarios, 0, fn {_, _, total, _, iterations}, acc ->
             acc + total * iterations
@@ -725,13 +738,14 @@ defmodule LoadTest.Runner do
       if payload_mode == :large do
         run_large_payload_scenarios(scenarios, protocol, title, proxy_available, ports, delay_ms, http_methods)
       else
-        run_small_payload_scenarios(scenarios, protocol, title, proxy_available, ports, delay_ms, http_methods)
+        run_small_payload_scenarios(scenarios, protocol, title, proxy_available, ports, delay_ms, http_methods, payload_mode)
       end
 
     # Display results
     if payload_mode == :large do
       display_large_results(protocol, results, proxy_available, base_port, length(ports), show_summary)
     else
+      # Small and medium use same display format
       display_results(protocol, results, proxy_available, base_port, length(ports), show_summary)
     end
 
@@ -814,7 +828,7 @@ defmodule LoadTest.Runner do
   # Scenario Runners
   # =============================================================================
 
-  defp run_small_payload_scenarios(scenarios, protocol, title, proxy_available, ports, delay_ms, http_methods) do
+  defp run_small_payload_scenarios(scenarios, protocol, title, proxy_available, ports, delay_ms, http_methods, payload_mode \\ :small) do
     Enum.map(scenarios, fn {name, concurrency, total, num_ports, iterations} ->
       effective_total = total * iterations
       iter_info = if iterations > 1, do: " x#{iterations} iterations", else: ""
@@ -843,7 +857,8 @@ defmodule LoadTest.Runner do
           :direct,
           ports,
           delay_ms,
-          http_methods
+          http_methods,
+          payload_mode
         )
 
       # Run proxy test if available
@@ -869,7 +884,8 @@ defmodule LoadTest.Runner do
             :proxy,
             ports,
             delay_ms,
-            http_methods
+            http_methods,
+            payload_mode
           )
         else
           nil
@@ -996,7 +1012,7 @@ defmodule LoadTest.Runner do
   # Small Payload Scenario Dispatch
   # =============================================================================
 
-  defp run_scenario(:http, concurrency, total, num_ports, iterations, mode, ports, delay_ms, http_methods) do
+  defp run_scenario(:http, concurrency, total, num_ports, iterations, mode, ports, delay_ms, http_methods, payload_mode \\ :small) do
     Http1Client.run_scenario(
       :http,
       concurrency,
@@ -1006,11 +1022,12 @@ defmodule LoadTest.Runner do
       mode,
       ports,
       delay_ms,
-      http_methods
+      http_methods,
+      payload_mode
     )
   end
 
-  defp run_scenario(:https, concurrency, total, num_ports, iterations, mode, ports, delay_ms, http_methods) do
+  defp run_scenario(:https, concurrency, total, num_ports, iterations, mode, ports, delay_ms, http_methods, payload_mode) do
     Http1Client.run_scenario(
       :https,
       concurrency,
@@ -1020,7 +1037,8 @@ defmodule LoadTest.Runner do
       mode,
       ports,
       delay_ms,
-      http_methods
+      http_methods,
+      payload_mode
     )
   end
 
@@ -1034,7 +1052,8 @@ defmodule LoadTest.Runner do
          mode,
          ports,
          delay_ms,
-         http_methods
+         http_methods,
+         payload_mode
        ) do
     Http1Client.run_scenario(
       :https,
@@ -1045,16 +1064,17 @@ defmodule LoadTest.Runner do
       mode,
       ports,
       delay_ms,
-      http_methods
+      http_methods,
+      payload_mode
     )
   end
 
-  defp run_scenario(:http2, concurrency, total, num_ports, iterations, mode, ports, delay_ms, http_methods) do
+  defp run_scenario(:http2, concurrency, total, num_ports, iterations, mode, ports, delay_ms, http_methods, payload_mode) do
     active_ports = Enum.take(ports, num_ports)
-    Http2Client.run_scenario(concurrency, total, iterations, mode, active_ports, delay_ms, http_methods)
+    Http2Client.run_scenario(concurrency, total, iterations, mode, active_ports, delay_ms, http_methods, payload_mode)
   end
 
-  defp run_scenario(:websocket, concurrency, total, num_ports, iterations, mode, ports, delay_ms, _http_methods) do
+  defp run_scenario(:websocket, concurrency, total, num_ports, iterations, mode, ports, delay_ms, _http_methods, _payload_mode) do
     # WebSocket doesn't use HTTP methods in the same way
     WebSocketClient.run_scenario(concurrency, total, num_ports, iterations, mode, ports, delay_ms)
   end

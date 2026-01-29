@@ -8,6 +8,7 @@
 - [x] Make metrics a feature flag 
 - [x] Analyze why we are using so much CPU when idle
 - [ ] When i use the proxy in maven it fails with downloading, not sure what goes wrong
+- [ ] Move Applied rules to "Rules" tab?
 
 ## UI/Frontend
 - [ ] Show in the scenario view that the verify steps is async(We also need to change back to use async verify steps)

@@ -13,7 +13,7 @@ defmodule LoadTest.Http2Client do
 
   @proxy_port 8888
 
-  def run_scenario(concurrency, requests_per_iteration, iterations, mode, ports, delay_ms \\ 0, http_methods \\ [:get]) do
+  def run_scenario(concurrency, requests_per_iteration, iterations, mode, ports, delay_ms \\ 0, http_methods \\ [:get], payload_mode \\ :small) do
     # Reset telemetry counters before this scenario
     Tracker.reset()
 
@@ -41,7 +41,8 @@ defmodule LoadTest.Http2Client do
             mode,
             ports,
             delay_ms,
-            http_methods
+            http_methods,
+            payload_mode
           )
         end)
       end
@@ -68,7 +69,8 @@ defmodule LoadTest.Http2Client do
          mode,
          ports,
          delay_ms,
-         http_methods
+         http_methods,
+         payload_mode
        ) do
     # Assign this worker to a specific port (round-robin by worker_id)
     assigned_port = Enum.at(ports, rem(worker_id - 1, length(ports)))
@@ -91,7 +93,7 @@ defmodule LoadTest.Http2Client do
               1..requests_per_iteration
               |> Enum.map(fn i ->
                 request_index = worker_id * requests_per_iteration + i
-                {method, path, body} = pick_request(request_index, http_methods)
+                {method, path, body} = pick_request(request_index, http_methods, payload_mode)
                 {assigned_port, method, path, body, i}
               end)
 
@@ -554,61 +556,86 @@ defmodule LoadTest.Http2Client do
 
   # Pick endpoint path, method, and optional body
   # Returns {method, path, body} tuple
-  defp pick_request(request_index, http_methods) do
-    # Build endpoint configs based on allowed methods
-    endpoint_configs = build_endpoint_configs(http_methods, request_index)
+  defp pick_request(request_index, http_methods, payload_mode) do
+    # Build endpoint configs based on allowed methods and payload mode
+    endpoint_configs = build_endpoint_configs(http_methods, request_index, payload_mode)
 
     Enum.at(endpoint_configs, rem(request_index, length(endpoint_configs)))
   end
 
-  # Build endpoint configurations based on allowed HTTP methods
-  defp build_endpoint_configs(http_methods, request_index) do
+  # Build endpoint configurations based on allowed HTTP methods and payload mode
+  # :small = fast endpoints with small responses (~100 bytes)
+  # :medium = medium payloads (~73KB request/response bodies)
+  defp build_endpoint_configs(http_methods, request_index, payload_mode) do
     configs = []
 
-    # GET endpoints (4 variants for variety)
+    # GET endpoints - vary based on payload mode
     configs = if :get in http_methods do
-      configs ++ [
-        {"GET", "/fast", nil},
-        {"GET", "/slow", nil},
-        {"GET", "/json", nil},
-        {"GET", "/medium", nil}
-      ]
+      case payload_mode do
+        :small ->
+          # Small: fast endpoints with minimal responses
+          configs ++ [
+            {"GET", "/fast", nil},
+            {"GET", "/json", nil},
+            {"GET", "/health", nil}
+          ]
+        :medium ->
+          # Medium: ~73KB response bodies
+          configs ++ [
+            {"GET", "/medium", nil},
+            {"GET", "/medium", nil},
+            {"GET", "/json", nil}
+          ]
+      end
     else
       configs
     end
 
-    # POST endpoints (3 variants: 2 small, 1 large)
+    # POST endpoints - vary based on payload mode
     configs = if :post in http_methods do
-      configs ++ [
-        {"POST", "/small", small_json_body()},
-        {"POST", "/small", small_json_body()},
-        {"POST", "/medium", medium_json_body()}
-      ]
+      case payload_mode do
+        :small ->
+          # Small: small request bodies
+          configs ++ [
+            {"POST", "/small", small_json_body()},
+            {"POST", "/small", small_json_body()}
+          ]
+        :medium ->
+          # Medium: ~73KB request bodies
+          configs ++ [
+            {"POST", "/medium", medium_json_body()},
+            {"POST", "/medium", medium_json_body()}
+          ]
+      end
     else
       configs
     end
 
-    # PUT endpoints (2 variants: 1 small, 1 large)
+    # PUT endpoints - vary based on payload mode
     configs = if :put in http_methods do
-      configs ++ [
-        {"PUT", "/small/#{request_index}", update_json_body(request_index)},
-        {"PUT", "/medium/#{request_index}", medium_json_body()}
-      ]
+      case payload_mode do
+        :small ->
+          configs ++ [{"PUT", "/small/#{request_index}", update_json_body(request_index)}]
+        :medium ->
+          configs ++ [{"PUT", "/medium/#{request_index}", medium_json_body()}]
+      end
     else
       configs
     end
 
-    # PATCH endpoints (2 variants: 1 small, 1 large)
+    # PATCH endpoints - vary based on payload mode
     configs = if :patch in http_methods do
-      configs ++ [
-        {"PATCH", "/small/#{request_index}", patch_json_body()},
-        {"PATCH", "/medium/#{request_index}", medium_json_body()}
-      ]
+      case payload_mode do
+        :small ->
+          configs ++ [{"PATCH", "/small/#{request_index}", patch_json_body()}]
+        :medium ->
+          configs ++ [{"PATCH", "/medium/#{request_index}", medium_json_body()}]
+      end
     else
       configs
     end
 
-    # DELETE endpoint
+    # DELETE endpoint (always small - delete doesn't have a body)
     configs = if :delete in http_methods do
       configs ++ [{"DELETE", "/small/#{request_index}", nil}]
     else
@@ -713,11 +740,15 @@ defmodule LoadTest.Http2Client do
     IO.puts("   ✅ ALPN negotiates h2 after CONNECT tunnel establishment")
     IO.puts("   ✅ Mock servers run on ports #{base_port}-#{base_port + num_ports - 1}")
     IO.puts("")
+    IO.puts("   📌 Payload modes (-P option):")
+    IO.puts("   - small: /fast, /json, /health (~100B responses)")
+    IO.puts("   - medium: /medium endpoints (~73KB request/response bodies)")
+    IO.puts("   - large: /payload/:size_mb (1-100MB file transfers)")
+    IO.puts("")
     IO.puts("   📌 HTTP method endpoints:")
-    IO.puts("   - GET: /fast, /slow, /json, /medium (~73KB response)")
-    IO.puts("   - POST: /small (small body), /medium (~73KB request body)")
-    IO.puts("   - PUT: /small/:id (small), /medium/:id (~73KB request body)")
-    IO.puts("   - PATCH: /small/:id (small), /medium/:id (~73KB request body)")
+    IO.puts("   - GET: endpoints vary by payload mode")
+    IO.puts("   - POST: /small or /medium depending on -P option")
+    IO.puts("   - PUT/PATCH: /small/:id or /medium/:id depending on -P option")
     IO.puts("   - DELETE: /small/:id (delete operations)")
     IO.puts("   Use --methods to select which methods to test (default: get)")
     IO.puts("")
