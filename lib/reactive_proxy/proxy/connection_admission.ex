@@ -14,6 +14,8 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
   use GenServer
   require Logger
 
+  alias ReactiveProxy.Proxy.ConnectionTracker
+
   @default_max_pending_handshakes 500
   @default_max_total_connections 10_000
 
@@ -89,7 +91,7 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
   @impl true
   def handle_call(:request_admission, {from_pid, _}, state) do
     current_pending = MapSet.size(state.pending_handshakes)
-    total_connections = ReactiveProxy.Proxy.ConnectionTracker.count()
+    total_connections = ConnectionTracker.count()
 
     cond do
       # Check if too many handshakes in progress

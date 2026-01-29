@@ -13,8 +13,8 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
 
   require Logger
 
-  alias ReactiveProxy.SSL.CertificateVerifier
   alias ReactiveProxy.Proxy.FlowControl.Config, as: FlowControlConfig
+  alias ReactiveProxy.SSL.CertificateVerifier
 
   defstruct [
     :name,
@@ -156,26 +156,24 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
          completion_callback,
          caller_ref
        ) do
-    try do
-      :gen_statem.call(
-        pool,
-        {:request, scheme, host, port, path, method, headers, body, tenant_id, response_callback,
-         completion_callback, caller_ref},
-        @call_timeout
-      )
-    catch
-      :exit, {:noproc, _} ->
-        Logger.warning("[HTTP/2 Pool] Call to dead pool #{pool} for #{host}:#{port}")
-        {:error, :noproc}
+    :gen_statem.call(
+      pool,
+      {:request, scheme, host, port, path, method, headers, body, tenant_id, response_callback,
+       completion_callback, caller_ref},
+      @call_timeout
+    )
+  catch
+    :exit, {:noproc, _} ->
+      Logger.warning("[HTTP/2 Pool] Call to dead pool #{pool} for #{host}:#{port}")
+      {:error, :noproc}
 
-      :exit, {:timeout, _} ->
-        Logger.warning("[HTTP/2 Pool] Call timeout for #{pool} (#{host}:#{port})")
-        {:error, :timeout}
+    :exit, {:timeout, _} ->
+      Logger.warning("[HTTP/2 Pool] Call timeout for #{pool} (#{host}:#{port})")
+      {:error, :timeout}
 
-      :exit, reason ->
-        Logger.warning("[HTTP/2 Pool] Call failed for #{pool}: #{inspect(reason)}")
-        {:error, reason}
-    end
+    :exit, reason ->
+      Logger.warning("[HTTP/2 Pool] Call failed for #{pool}: #{inspect(reason)}")
+      {:error, reason}
   end
 
   @doc """
@@ -585,94 +583,18 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
          completion_callback, caller_ref},
         state
       ) do
-    # Before making a request, drain any pending messages to detect server-initiated closes.
     state = validate_connection_state(state)
 
-    cond do
-      not host_matches?(state, scheme, host, port) ->
-        Logger.warning("[HTTP/2 Pool] Request rejected: host mismatch for #{host}:#{port}")
-        {:keep_state, state, [{:reply, from, {:error, :host_mismatch}}]}
+    request_params =
+      {scheme, host, port, path, method, headers, body, tenant_id, response_callback,
+       completion_callback, caller_ref}
 
-      not connection_open?(state) ->
-        # Connection was detected as closed - transition to disconnected to trigger reconnection
-        Logger.warning(
-          "[HTTP/2 Pool] Connection closed, transitioning to disconnected for #{host}:#{port}"
-        )
+    case validate_request_preconditions(state, scheme, host, port, from) do
+      {:ok, :proceed} ->
+        handle_call_request(from, request_params, state)
 
-        {:next_state, :disconnected, state, [{:reply, from, {:error, :not_connected}}]}
-
-      state.protocol == "HTTP/1.1" ->
-        Logger.warning("[HTTP/2 Pool] Request rejected: HTTP/1.1 fallback for #{host}:#{port}")
-
-        {:keep_state, state,
-         [
-           {:reply, from,
-            {:error,
-             %Mint.HTTPError{reason: {:protocol_error, :http1_fallback}, module: Mint.HTTP2}}}
-         ]}
-
-      true ->
-        # Check stream capacity before accepting
-        pending_count = map_size(state.requests)
-        max_streams = state.max_streams || state.max_concurrent_streams_fallback
-
-        if pending_count >= max_streams do
-          {:keep_state, state,
-           [
-             {:reply, from,
-              {:error, %Mint.HTTPError{reason: :too_many_concurrent_requests, module: Mint.HTTP2}}}
-           ]}
-        else
-          # Accept the request - make it now
-          case make_request(state.conn, path, method, headers, body) do
-            {:ok, conn, ref} ->
-              new_state =
-                track_request(
-                  state,
-                  conn,
-                  ref,
-                  caller_ref,
-                  completion_callback,
-                  response_callback,
-                  tenant_id
-                )
-
-              # Reply with success - request is now in flight
-              {:keep_state, new_state, [{:reply, from, {:ok, caller_ref}}]}
-
-            {:ok_streaming, conn, ref, stream_fn} ->
-              # Streaming body - track request and spawn body streamer
-              new_state =
-                track_request(
-                  state,
-                  conn,
-                  ref,
-                  caller_ref,
-                  completion_callback,
-                  response_callback,
-                  tenant_id,
-                  %{streaming_body: true}
-                )
-
-              # Spawn a process to stream body chunks
-              pool = self()
-              spawn_body_streamer(pool, ref, stream_fn)
-
-              # Reply with success - request is now in flight
-              {:keep_state, new_state, [{:reply, from, {:ok, caller_ref}}]}
-
-            {:error, conn, %Mint.HTTPError{reason: :too_many_concurrent_requests} = reason} ->
-              # Stream capacity race condition - reply with error
-              {:keep_state, %{state | conn: conn}, [{:reply, from, {:error, reason}}]}
-
-            {:error, conn, reason} ->
-              Logger.error("Request failed: #{inspect(reason)}")
-              Mint.HTTP.close(conn)
-
-              {:next_state, :disconnected, %{state | conn: nil},
-               [{:reply, from, {:error, reason}}]}
-          end
-        end
+      result ->
+        result
     end
   end
 
@@ -884,96 +806,12 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
   def connected(:info, message, state) do
     case Mint.HTTP.stream(state.conn, message) do
       {:ok, conn, responses} ->
-        new_state = %{state | conn: conn}
-        {final_state, actions} = handle_responses_with_state_check(new_state, responses)
-
-        # Filter WINDOW_UPDATE notifications from responses
-        window_updates =
-          Enum.filter(responses, fn
-            {:window_update, _, _} -> true
-            _ -> false
-          end)
-
-        # Emit telemetry for all WINDOW_UPDATE notifications (for metrics tracking)
-        Enum.each(window_updates, fn {:window_update, type, increment} ->
-          :telemetry.execute(
-            [:reactive_proxy, :flow_control, :window_update_received],
-            %{increment: increment},
-            %{
-              type: type,
-              host: final_state.host,
-              port: final_state.port,
-              pending_chunks: map_size(final_state.pending_body_chunks)
-            }
-          )
-        end)
-
-        # Only flush pending body chunks if we received WINDOW_UPDATE and have chunks waiting
-        {final_state, flush_actions} =
-          if window_updates != [] and map_size(final_state.pending_body_chunks) > 0 do
-            Logger.debug("[HTTP/2 Pool] Received WINDOW_UPDATE, flushing pending body chunks")
-            flush_pending_body_chunks(final_state)
-          else
-            {final_state, []}
-          end
-
-        # Check connection status after processing responses (GOAWAY handling)
-        cond do
-          Mint.HTTP.open?(final_state.conn, :write) ->
-            # Connection still fully open
-            # Set idle timeout if no pending requests
-            idle_action =
-              if map_size(final_state.requests) == 0 do
-                [{:state_timeout, get_idle_timeout(final_state), :idle_check}]
-              else
-                [{:state_timeout, :infinity, nil}]
-              end
-
-            {:keep_state, final_state, actions ++ flush_actions ++ idle_action}
-
-          Mint.HTTP.open?(final_state.conn, :read) and map_size(final_state.requests) > 0 ->
-            # GOAWAY received - can only read, still have pending requests
-            {:next_state, :connected_read_only, final_state, actions}
-
-          true ->
-            # Connection fully closed
-            if final_state.conn, do: Mint.HTTP.close(final_state.conn)
-            remove_ets_capacity(final_state)
-            {:next_state, :disconnected, %{final_state | conn: nil, requests: %{}}, actions}
-        end
+        handle_successful_stream(%{state | conn: conn}, responses)
 
       {:error, conn, reason, responses} ->
-        # Handle any responses we got before the error
-        new_state = %{state | conn: conn}
-        new_state = handle_responses_state(new_state, responses)
-
-        # Emit telemetry for connection error
-        :telemetry.execute(
-          [:reactive_proxy, :pool, :connection_closed],
-          %{count: 1},
-          %{host: state.host, port: state.port, reason: :error, error: reason, protocol: :http2}
-        )
-
-        # Log error and close connection
-        Logger.error("Connection error: #{inspect(reason)}")
-        Mint.HTTP.close(conn)
-
-        # Signal error to all pending requests via callbacks
-        Enum.each(new_state.requests, fn {_ref, request_state} ->
-          signal_completion(
-            request_state.completion_callback,
-            request_state.caller_ref,
-            {:error, reason}
-          )
-        end)
-
-        # Remove from ETS capacity cache on disconnect
-        remove_ets_capacity(new_state)
-
-        {:next_state, :disconnected, %{new_state | conn: nil, requests: %{}}}
+        handle_stream_error(state, conn, reason, responses)
 
       :unknown ->
-        # Not a message for this connection
         :keep_state_and_data
     end
   end
@@ -997,6 +835,190 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
     # Stop the pool process entirely - it will be recreated on next request
     # This ensures clean registry state and avoids zombie disconnected pools
     {:stop, :normal}
+  end
+
+  defp handle_successful_stream(state, responses) do
+    {state, actions} = handle_responses_with_state_check(state, responses)
+    emit_window_update_telemetry(state, responses)
+    {state, flush_actions} = maybe_flush_pending_chunks(state, responses)
+    determine_connection_state(state, actions ++ flush_actions)
+  end
+
+  defp emit_window_update_telemetry(state, responses) do
+    responses
+    |> Enum.filter(&match?({:window_update, _, _}, &1))
+    |> Enum.each(fn {:window_update, type, increment} ->
+      :telemetry.execute(
+        [:reactive_proxy, :flow_control, :window_update_received],
+        %{increment: increment},
+        %{
+          type: type,
+          host: state.host,
+          port: state.port,
+          pending_chunks: map_size(state.pending_body_chunks)
+        }
+      )
+    end)
+  end
+
+  defp maybe_flush_pending_chunks(state, responses) do
+    has_window_updates = Enum.any?(responses, &match?({:window_update, _, _}, &1))
+
+    if has_window_updates and map_size(state.pending_body_chunks) > 0 do
+      Logger.debug("[HTTP/2 Pool] Received WINDOW_UPDATE, flushing pending body chunks")
+      flush_pending_body_chunks(state)
+    else
+      {state, []}
+    end
+  end
+
+  defp determine_connection_state(state, actions) do
+    cond do
+      Mint.HTTP.open?(state.conn, :write) ->
+        idle_action =
+          if map_size(state.requests) == 0 do
+            [{:state_timeout, get_idle_timeout(state), :idle_check}]
+          else
+            [{:state_timeout, :infinity, nil}]
+          end
+
+        {:keep_state, state, actions ++ idle_action}
+
+      Mint.HTTP.open?(state.conn, :read) and map_size(state.requests) > 0 ->
+        {:next_state, :connected_read_only, state, actions}
+
+      true ->
+        if state.conn, do: Mint.HTTP.close(state.conn)
+        remove_ets_capacity(state)
+        {:next_state, :disconnected, %{state | conn: nil, requests: %{}}, actions}
+    end
+  end
+
+  defp handle_stream_error(state, conn, reason, responses) do
+    new_state = %{state | conn: conn} |> handle_responses_state(responses)
+
+    :telemetry.execute(
+      [:reactive_proxy, :pool, :connection_closed],
+      %{count: 1},
+      %{host: state.host, port: state.port, reason: :error, error: reason, protocol: :http2}
+    )
+
+    Logger.error("Connection error: #{inspect(reason)}")
+    Mint.HTTP.close(conn)
+
+    Enum.each(new_state.requests, fn {_ref, request_state} ->
+      signal_completion(
+        request_state.completion_callback,
+        request_state.caller_ref,
+        {:error, reason}
+      )
+    end)
+
+    remove_ets_capacity(new_state)
+    {:next_state, :disconnected, %{new_state | conn: nil, requests: %{}}}
+  end
+
+  defp validate_request_preconditions(state, scheme, host, port, from) do
+    cond do
+      not host_matches?(state, scheme, host, port) ->
+        Logger.warning("[HTTP/2 Pool] Request rejected: host mismatch for #{host}:#{port}")
+        {:keep_state, state, [{:reply, from, {:error, :host_mismatch}}]}
+
+      not connection_open?(state) ->
+        Logger.warning(
+          "[HTTP/2 Pool] Connection closed, transitioning to disconnected for #{host}:#{port}"
+        )
+
+        {:next_state, :disconnected, state, [{:reply, from, {:error, :not_connected}}]}
+
+      state.protocol == "HTTP/1.1" ->
+        Logger.warning("[HTTP/2 Pool] Request rejected: HTTP/1.1 fallback for #{host}:#{port}")
+
+        {:keep_state, state,
+         [
+           {:reply, from,
+            {:error,
+             %Mint.HTTPError{reason: {:protocol_error, :http1_fallback}, module: Mint.HTTP2}}}
+         ]}
+
+      true ->
+        {:ok, :proceed}
+    end
+  end
+
+  defp handle_call_request(
+         from,
+         {_scheme, _host, _port, path, method, headers, body, tenant_id, response_callback,
+          completion_callback, caller_ref},
+         state
+       ) do
+    pending_count = map_size(state.requests)
+    max_streams = state.max_streams || state.max_concurrent_streams_fallback
+
+    if pending_count >= max_streams do
+      {:keep_state, state,
+       [
+         {:reply, from,
+          {:error, %Mint.HTTPError{reason: :too_many_concurrent_requests, module: Mint.HTTP2}}}
+       ]}
+    else
+      handle_make_request(
+        from,
+        state,
+        {path, method, headers, body, tenant_id, response_callback, completion_callback,
+         caller_ref}
+      )
+    end
+  end
+
+  defp handle_make_request(
+         from,
+         state,
+         {path, method, headers, body, tenant_id, response_callback, completion_callback,
+          caller_ref}
+       ) do
+    case make_request(state.conn, path, method, headers, body) do
+      {:ok, conn, ref} ->
+        new_state =
+          track_request(
+            state,
+            conn,
+            ref,
+            caller_ref,
+            completion_callback,
+            response_callback,
+            tenant_id
+          )
+
+        {:keep_state, new_state, [{:reply, from, {:ok, caller_ref}}]}
+
+      {:ok_streaming, conn, ref, stream_fn} ->
+        new_state =
+          track_request(
+            state,
+            conn,
+            ref,
+            caller_ref,
+            completion_callback,
+            response_callback,
+            tenant_id,
+            %{streaming_body: true}
+          )
+
+        pool = self()
+        spawn_body_streamer(pool, ref, stream_fn)
+
+        {:keep_state, new_state, [{:reply, from, {:ok, caller_ref}}]}
+
+      {:error, conn, %Mint.HTTPError{reason: :too_many_concurrent_requests} = reason} ->
+        {:keep_state, %{state | conn: conn}, [{:reply, from, {:error, reason}}]}
+
+      {:error, conn, reason} ->
+        Logger.error("Request failed: #{inspect(reason)}")
+        Mint.HTTP.close(conn)
+
+        {:next_state, :disconnected, %{state | conn: nil}, [{:reply, from, {:error, reason}}]}
+    end
   end
 
   # State: connected_read_only - GOAWAY received, draining pending requests
@@ -2031,110 +2053,81 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
   end
 
   defp handle_responses_state(state, responses) do
-    Enum.reduce(responses, state, fn response, acc_state ->
-      case response do
-        {:status, ref, status} ->
-          update_request(acc_state, ref, fn request_state ->
-            # Call callback if present
-            if request_state.callback do
-              # Send pool info first so writer knows where to send backpressure signals
-              request_state.callback.({:pool_info, self(), ref})
-              request_state.callback.({:status, status})
-            end
+    Enum.reduce(responses, state, &handle_single_response/2)
+  end
 
-            %{
-              request_state
-              | meta: Map.put(request_state.meta, :status, status),
-                responses: request_state.responses ++ [{:status, status}]
-            }
-          end)
-
-        {:headers, ref, headers} ->
-          update_request(acc_state, ref, fn request_state ->
-            # Call callback if present
-            if request_state.callback do
-              request_state.callback.({:headers, headers})
-            end
-
-            existing_headers = Map.get(request_state.meta, :headers, [])
-
-            %{
-              request_state
-              | meta: Map.put(request_state.meta, :headers, existing_headers ++ headers),
-                responses: request_state.responses ++ [{:headers, headers}]
-            }
-          end)
-
-        {:data, ref, data} ->
-          chunk_size = byte_size(data)
-
-          # Update request state
-          acc_state =
-            update_request(acc_state, ref, fn request_state ->
-              # Call callback if present for streaming
-              if request_state.callback do
-                request_state.callback.({:data, data})
-              end
-
-              # Send activity notification to caller so it can reset timeout
-              # This prevents timeout during active data transfer
-              signal_activity(
-                request_state.completion_callback,
-                request_state.caller_ref,
-                chunk_size
-              )
-
-              # Only accumulate data in responses if there's no callback
-              # When callback is present, build_streaming_response_summary is used
-              # which only needs bytes_received, not the actual data
-              # This avoids O(n²) memory growth and list append for large responses
-              if request_state.callback do
-                %{
-                  request_state
-                  | bytes_received: request_state.bytes_received + chunk_size
-                }
-              else
-                %{
-                  request_state
-                  | responses: request_state.responses ++ [{:data, data}],
-                    bytes_received: request_state.bytes_received + chunk_size
-                }
-              end
-            end)
-
-          # Update flow control tracking and maybe send WINDOW_UPDATE
-          acc_state
-          |> update_flow_control_buffers(ref, chunk_size)
-          |> maybe_acknowledge_data(ref)
-
-        {:done, ref} ->
-          # Acknowledge any remaining pending bytes BEFORE the stream closes
-          # This prevents deadlock when response completes below threshold
-          acc_state = flush_stream_pending_ack(acc_state, ref)
-
-          update_request(acc_state, ref, fn request_state ->
-            %{request_state | responses: request_state.responses ++ [{:done, ref}]}
-          end)
-
-        {:error, ref, error} ->
-          # Error response means the request is done - complete it immediately
-          update_request(acc_state, ref, fn request_state ->
-            # Add both the error and a synthetic done marker to complete the request
-            %{
-              request_state
-              | responses: request_state.responses ++ [{:error, error}, {:done, ref}]
-            }
-          end)
-
-        {:window_update, _type, _increment} ->
-          # WINDOW_UPDATE notifications are handled in connected(:info, ...) handler
-          # to trigger flush_pending_body_chunks only when window actually opens
-          acc_state
-
-        _ ->
-          acc_state
+  defp handle_single_response({:status, ref, status}, state) do
+    update_request(state, ref, fn request_state ->
+      if request_state.callback do
+        request_state.callback.({:pool_info, self(), ref})
+        request_state.callback.({:status, status})
       end
+
+      %{
+        request_state
+        | meta: Map.put(request_state.meta, :status, status),
+          responses: request_state.responses ++ [{:status, status}]
+      }
     end)
+  end
+
+  defp handle_single_response({:headers, ref, headers}, state) do
+    update_request(state, ref, fn request_state ->
+      if request_state.callback, do: request_state.callback.({:headers, headers})
+      existing_headers = Map.get(request_state.meta, :headers, [])
+
+      %{
+        request_state
+        | meta: Map.put(request_state.meta, :headers, existing_headers ++ headers),
+          responses: request_state.responses ++ [{:headers, headers}]
+      }
+    end)
+  end
+
+  defp handle_single_response({:data, ref, data}, state) do
+    chunk_size = byte_size(data)
+
+    state
+    |> update_request(ref, &handle_data_response(&1, data, chunk_size))
+    |> update_flow_control_buffers(ref, chunk_size)
+    |> maybe_acknowledge_data(ref)
+  end
+
+  defp handle_single_response({:done, ref}, state) do
+    state
+    |> flush_stream_pending_ack(ref)
+    |> update_request(ref, fn request_state ->
+      %{request_state | responses: request_state.responses ++ [{:done, ref}]}
+    end)
+  end
+
+  defp handle_single_response({:error, ref, error}, state) do
+    update_request(state, ref, fn request_state ->
+      %{request_state | responses: request_state.responses ++ [{:error, error}, {:done, ref}]}
+    end)
+  end
+
+  defp handle_single_response({:window_update, _type, _increment}, state), do: state
+  defp handle_single_response(_other, state), do: state
+
+  defp handle_data_response(request_state, data, chunk_size) do
+    if request_state.callback, do: request_state.callback.({:data, data})
+
+    signal_activity(
+      request_state.completion_callback,
+      request_state.caller_ref,
+      chunk_size
+    )
+
+    if request_state.callback do
+      %{request_state | bytes_received: request_state.bytes_received + chunk_size}
+    else
+      %{
+        request_state
+        | responses: request_state.responses ++ [{:data, data}],
+          bytes_received: request_state.bytes_received + chunk_size
+      }
+    end
   end
 
   defp update_request(state, ref, fun) do

@@ -180,24 +180,22 @@ defmodule ReactiveProxy.Telemetry.LoadTestObserver do
   end
 
   defp get_scheduler_utilization do
-    try do
-      # Get scheduler wall time if available
-      case :erlang.statistics(:scheduler_wall_time) do
-        :undefined ->
+    # Get scheduler wall time if available
+    case :erlang.statistics(:scheduler_wall_time) do
+      :undefined ->
+        "N/A"
+
+      times ->
+        total_active = Enum.reduce(times, 0, fn {_id, active, _total}, acc -> acc + active end)
+        total_time = Enum.reduce(times, 0, fn {_id, _active, total}, acc -> acc + total end)
+
+        if total_time > 0 do
+          "#{round(total_active / total_time * 100)}%"
+        else
           "N/A"
-
-        times ->
-          total_active = Enum.reduce(times, 0, fn {_id, active, _total}, acc -> acc + active end)
-          total_time = Enum.reduce(times, 0, fn {_id, _active, total}, acc -> acc + total end)
-
-          if total_time > 0 do
-            "#{round(total_active / total_time * 100)}%"
-          else
-            "N/A"
-          end
-      end
-    rescue
-      _ -> "N/A"
+        end
     end
+  rescue
+    _ -> "N/A"
   end
 end

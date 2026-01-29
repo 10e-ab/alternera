@@ -25,10 +25,10 @@ defmodule ReactiveProxy.Proxy.StreamingResponseDedupTest do
 
       # OLD format: messages without request_id
       # Both "stale" and "current" messages would be processed
-      send(self(), {:streaming_response_OLD, {:headers, [{"content-length", "1000"}]}})
-      send(self(), {:streaming_response_OLD, {:data, chunk_data}})
-      send(self(), {:streaming_response_OLD, {:headers, [{"content-length", "1000"}]}})
-      send(self(), {:streaming_response_OLD, {:data, chunk_data}})
+      send(self(), {:streaming_response_old, {:headers, [{"content-length", "1000"}]}})
+      send(self(), {:streaming_response_old, {:data, chunk_data}})
+      send(self(), {:streaming_response_old, {:headers, [{"content-length", "1000"}]}})
+      send(self(), {:streaming_response_old, {:data, chunk_data}})
 
       collector = StreamingBodyCollector.start_collection("test-old-format", tenant_id: "default")
       {:ok, result_pid} = Agent.start_link(fn -> nil end)
@@ -44,7 +44,7 @@ defmodule ReactiveProxy.Proxy.StreamingResponseDedupTest do
       }
 
       # Process with OLD logic (no request_id filtering)
-      {final_state, chunks_count} = process_streaming_messages_OLD(streaming_state)
+      {final_state, chunks_count} = process_streaming_messages_old(streaming_state)
 
       # With the OLD format, BOTH chunks are processed = 2x the data!
       assert chunks_count == 2, "Expected 2 chunks with old format"
@@ -263,14 +263,14 @@ defmodule ReactiveProxy.Proxy.StreamingResponseDedupTest do
 
   # OLD implementation WITHOUT request_id filtering
   # This shows the buggy behavior that would cause body doubling
-  defp process_streaming_messages_OLD(state) do
-    process_streaming_loop_OLD(state, %{status: 200}, 0)
+  defp process_streaming_messages_old(state) do
+    process_streaming_loop_old(state, %{status: 200}, 0)
   end
 
-  defp process_streaming_loop_OLD(state, response, chunks_count) do
+  defp process_streaming_loop_old(state, response, chunks_count) do
     # OLD format: no request_id in messages, so ALL messages are processed
     receive do
-      {:streaming_response_OLD, {:headers, headers}} ->
+      {:streaming_response_old, {:headers, headers}} ->
         content_length = get_content_length(headers)
 
         updated_collector =
@@ -278,9 +278,9 @@ defmodule ReactiveProxy.Proxy.StreamingResponseDedupTest do
           |> Map.put(:expected_size, content_length)
 
         new_state = %{state | response_headers: headers, collector: updated_collector}
-        process_streaming_loop_OLD(new_state, response, chunks_count)
+        process_streaming_loop_old(new_state, response, chunks_count)
 
-      {:streaming_response_OLD, {:data, chunk}} ->
+      {:streaming_response_old, {:data, chunk}} ->
         updated_collector =
           case StreamingBodyCollector.add_chunk(state.collector, chunk) do
             {:ok, updated_collector} -> updated_collector
@@ -294,7 +294,7 @@ defmodule ReactiveProxy.Proxy.StreamingResponseDedupTest do
             collector: updated_collector
         }
 
-        process_streaming_loop_OLD(new_state, response, chunks_count + 1)
+        process_streaming_loop_old(new_state, response, chunks_count + 1)
 
         # NO handling for stale messages - this is the bug!
     after

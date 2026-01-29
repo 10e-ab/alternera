@@ -643,10 +643,7 @@ defmodule ReactiveProxy.StreamingBodyCollector do
 
   defp close_file(%{file_handle: file}) when is_pid(file) do
     # Check if file handle process is still alive (can die during abrupt connection closures)
-    if not Process.alive?(file) do
-      # File handle process already terminated - nothing to close
-      :ok
-    else
+    if Process.alive?(file) do
       # CRITICAL: With :delayed_write, we MUST sync AND handle close errors
       # The buffer might not be flushed to disk yet, so we need to force it
       with :ok <- file_datasync(file),
@@ -663,6 +660,9 @@ defmodule ReactiveProxy.StreamingBodyCollector do
           File.close(file)
           {:error, reason}
       end
+    else
+      # File handle process already terminated - nothing to close
+      :ok
     end
   end
 

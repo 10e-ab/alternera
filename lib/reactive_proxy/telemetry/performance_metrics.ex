@@ -342,13 +342,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
 
   @doc "Print a comprehensive performance report"
   def report do
-    if not enabled?() do
-      IO.puts("\n" <> String.duplicate("=", 70))
-      IO.puts("  PERFORMANCE METRICS DISABLED")
-      IO.puts("  Set config :reactive_proxy, :performance_metrics_enabled, true")
-      IO.puts(String.duplicate("=", 70) <> "\n")
-      :disabled
-    else
+    if enabled?() do
       pool_stats = pool_stats()
       metrics = get_metrics()
       queue_history = get_queue_history()
@@ -380,6 +374,12 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
 
       IO.puts(String.duplicate("=", 70) <> "\n")
       :ok
+    else
+      IO.puts("\n" <> String.duplicate("=", 70))
+      IO.puts("  PERFORMANCE METRICS DISABLED")
+      IO.puts("  Set config :reactive_proxy, :performance_metrics_enabled, true")
+      IO.puts(String.duplicate("=", 70) <> "\n")
+      :disabled
     end
   end
 
@@ -2706,7 +2706,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
         metrics.http2_connections_exhausted > 0 or
         map_size(metrics.http2_fallback_reasons) > 0 or
         metrics.http2_queue_wait_count > 0 or
-        length(metrics.http2_pool_mailbox_depths) > 0
+        metrics.http2_pool_mailbox_depths != []
 
     if has_h2_mgmt_data do
       IO.puts("\n  HTTP/2 OUTBOUND CONNECTION MANAGEMENT")
@@ -2777,7 +2777,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   defp report_http2_ttfb(metrics) do
     ttfb_samples = extract_values(metrics.http2_ttfb)
 
-    if length(ttfb_samples) > 0 do
+    if ttfb_samples != [] do
       IO.puts("\n  HTTP/2 TIME TO FIRST BYTE (Backend Latency)")
       IO.puts("  " <> String.duplicate("-", 40))
 
@@ -2803,7 +2803,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       # Compare TTFB to total request time to show backend vs transfer time
       request_samples = extract_values(metrics.request_http2)
 
-      if length(request_samples) > 0 do
+      if request_samples != [] do
         req_avg = Enum.sum(request_samples) / length(request_samples)
         transfer_avg = req_avg - avg
 
@@ -2828,7 +2828,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   defp report_http2_pool_mailbox(metrics) do
     depths = metrics.http2_pool_mailbox_depths
 
-    if length(depths) > 0 do
+    if depths != [] do
       sorted = Enum.sort(depths)
       count = length(sorted)
       avg = Enum.sum(sorted) / count
@@ -3298,22 +3298,12 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   defp report_flow_control_metrics(metrics) do
     total_updates = metrics.flow_control_window_updates
     total_bytes = metrics.flow_control_window_update_bytes
-    conn_only = metrics.flow_control_connection_only_updates
-    # Per-stream design metrics
-    conn_immediate = metrics.flow_control_connection_immediate_updates
-    conn_immediate_bytes = metrics.flow_control_connection_immediate_bytes
-    stream_only = metrics.flow_control_stream_only_updates
-    stream_only_bytes = metrics.flow_control_stream_only_bytes
-    failures = metrics.flow_control_update_failures
     alarms_triggered = metrics.flow_control_buffer_alarms_triggered
     alarms_cleared = metrics.flow_control_buffer_alarms_cleared
     pause_count = metrics.flow_control_backpressure_pause
     resume_count = metrics.flow_control_backpressure_resume
-    # WINDOW_UPDATE notification metrics (notify_window_update mode)
     wu_received = metrics.flow_control_window_update_received
-    wu_received_conn = metrics.flow_control_window_update_received_connection
-    wu_received_stream = metrics.flow_control_window_update_received_stream
-    wu_received_bytes = metrics.flow_control_window_update_received_bytes
+    failures = metrics.flow_control_update_failures
 
     if total_updates > 0 or alarms_triggered > 0 or pause_count > 0 or wu_received > 0 do
       IO.puts("\n  HTTP/2 FLOW CONTROL")
@@ -3322,56 +3312,10 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       IO.puts("  WINDOW_UPDATE sent: #{total_updates}")
       IO.puts("    Total bytes acknowledged: #{format_bytes(total_bytes)}")
 
-      # Check flow control mode using cond
       IO.puts("  Flow control mode:")
+      report_flow_control_mode(metrics)
 
-      cond do
-        # notify_window_update mode is active (receiving WINDOW_UPDATE from upstream)
-        wu_received > 0 ->
-          IO.puts("    ✓ NOTIFY_WINDOW_UPDATE (backpressure-aware body streaming)")
-          IO.puts("    WINDOW_UPDATE received: #{wu_received}")
-          IO.puts("      Connection-level: #{wu_received_conn}")
-          IO.puts("      Stream-level: #{wu_received_stream}")
-          IO.puts("      Total window increment: #{format_bytes(wu_received_bytes)}")
-
-        # Per-stream design is active
-        conn_immediate > 0 or stream_only > 0 ->
-          IO.puts("    ✓ PER-STREAM BACKPRESSURE (auto_window_update: false)")
-
-          IO.puts(
-            "    Connection window: #{conn_immediate} updates, #{format_bytes(conn_immediate_bytes)} (immediate)"
-          )
-
-          IO.puts(
-            "    Stream windows: #{stream_only} updates, #{format_bytes(stream_only_bytes)} (threshold-based)"
-          )
-
-          if conn_only > 0 do
-            IO.puts("    Fallback (stream closed): #{conn_only}")
-          end
-
-        # Legacy mode detection
-        metrics.flow_control_mint_pending_bytes > 0 ->
-          IO.puts("    ✓ MANUAL (auto_window_update: false)")
-          IO.puts("    Pending ack count: #{total_updates} calls")
-
-          IO.puts(
-            "    Bytes tracked: #{format_bytes(metrics.flow_control_mint_pending_bytes)} (counter, not buffered)"
-          )
-
-          IO.puts("    Connection-only (stream closed): #{conn_only}")
-
-        total_bytes > 0 ->
-          IO.puts("    ✗ AUTO (auto_window_update: true)")
-          IO.puts("    Mint sent WINDOW_UPDATE automatically - our acks were no-ops")
-
-        true ->
-          IO.puts("    No activity")
-      end
-
-      if failures > 0 do
-        IO.puts("    Failed: #{failures}")
-      end
+      if failures > 0, do: IO.puts("    Failed: #{failures}")
 
       if alarms_triggered > 0 or alarms_cleared > 0 do
         IO.puts("  Buffer alarms: #{alarms_triggered} triggered, #{alarms_cleared} cleared")
@@ -3382,11 +3326,78 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       end
     end
 
-    # Report inbound flow control (for request bodies)
     report_inbound_flow_control_metrics(metrics)
-
-    # Report outbound body streaming (POST/PUT/PATCH bodies to backend)
     report_outbound_body_streaming_metrics(metrics)
+  end
+
+  defp report_flow_control_mode(metrics) do
+    wu_received = metrics.flow_control_window_update_received
+    conn_immediate = metrics.flow_control_connection_immediate_updates
+    stream_only = metrics.flow_control_stream_only_updates
+    total_bytes = metrics.flow_control_window_update_bytes
+
+    cond do
+      wu_received > 0 ->
+        report_notify_window_update_mode(metrics)
+
+      conn_immediate > 0 or stream_only > 0 ->
+        report_per_stream_backpressure_mode(metrics)
+
+      metrics.flow_control_mint_pending_bytes > 0 ->
+        report_manual_mode(metrics)
+
+      total_bytes > 0 ->
+        IO.puts("    ✗ AUTO (auto_window_update: true)")
+        IO.puts("    Mint sent WINDOW_UPDATE automatically - our acks were no-ops")
+
+      true ->
+        IO.puts("    No activity")
+    end
+  end
+
+  defp report_notify_window_update_mode(metrics) do
+    IO.puts("    ✓ NOTIFY_WINDOW_UPDATE (backpressure-aware body streaming)")
+    IO.puts("    WINDOW_UPDATE received: #{metrics.flow_control_window_update_received}")
+    IO.puts("      Connection-level: #{metrics.flow_control_window_update_received_connection}")
+    IO.puts("      Stream-level: #{metrics.flow_control_window_update_received_stream}")
+
+    IO.puts(
+      "      Total window increment: #{format_bytes(metrics.flow_control_window_update_received_bytes)}"
+    )
+  end
+
+  defp report_per_stream_backpressure_mode(metrics) do
+    conn_immediate = metrics.flow_control_connection_immediate_updates
+    conn_immediate_bytes = metrics.flow_control_connection_immediate_bytes
+    stream_only = metrics.flow_control_stream_only_updates
+    stream_only_bytes = metrics.flow_control_stream_only_bytes
+    conn_only = metrics.flow_control_connection_only_updates
+
+    IO.puts("    ✓ PER-STREAM BACKPRESSURE (auto_window_update: false)")
+
+    IO.puts(
+      "    Connection window: #{conn_immediate} updates, #{format_bytes(conn_immediate_bytes)} (immediate)"
+    )
+
+    IO.puts(
+      "    Stream windows: #{stream_only} updates, #{format_bytes(stream_only_bytes)} (threshold-based)"
+    )
+
+    if conn_only > 0, do: IO.puts("    Fallback (stream closed): #{conn_only}")
+  end
+
+  defp report_manual_mode(metrics) do
+    total_updates = metrics.flow_control_window_updates
+    conn_only = metrics.flow_control_connection_only_updates
+
+    IO.puts("    ✓ MANUAL (auto_window_update: false)")
+    IO.puts("    Pending ack count: #{total_updates} calls")
+
+    IO.puts(
+      "    Bytes tracked: #{format_bytes(metrics.flow_control_mint_pending_bytes)} (counter, not buffered)"
+    )
+
+    IO.puts("    Connection-only (stream closed): #{conn_only}")
   end
 
   defp report_inbound_flow_control_metrics(metrics) do
@@ -3430,101 +3441,93 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   end
 
   defp report_outbound_body_streaming_metrics(metrics) do
-    chunks_direct = metrics.outbound_body_chunks_sent_direct
-    chunks_flushed = metrics.outbound_body_chunks_sent_flushed
-    bytes_direct = metrics.outbound_body_bytes_sent_direct
-    bytes_flushed = metrics.outbound_body_bytes_sent_flushed
-    chunks_buffered = metrics.outbound_body_chunks_buffered
-    bytes_buffered = metrics.outbound_body_bytes_buffered
-    max_queue_depth = metrics.outbound_body_max_queue_depth
-    chunk_errors = metrics.outbound_body_chunk_errors
-    buffer_flushes = metrics.outbound_body_buffer_flushes
-    buffer_flush_bytes = metrics.outbound_body_buffer_flush_bytes
+    total_chunks =
+      metrics.outbound_body_chunks_sent_direct + metrics.outbound_body_chunks_sent_flushed
 
-    total_chunks = chunks_direct + chunks_flushed
-    total_bytes = bytes_direct + bytes_flushed
+    chunks_buffered = metrics.outbound_body_chunks_buffered
+    chunk_errors = metrics.outbound_body_chunk_errors
 
     if total_chunks > 0 or chunks_buffered > 0 or chunk_errors > 0 do
       IO.puts("\n  HTTP/2 OUTBOUND BODY STREAMING (Request Bodies to Backend)")
       IO.puts("  " <> String.duplicate("-", 40))
-
-      IO.puts("  Chunks sent: #{total_chunks}")
-      IO.puts("    Total bytes: #{format_bytes(total_bytes)}")
-
-      if chunks_direct > 0 or chunks_flushed > 0 do
-        direct_pct =
-          if total_chunks > 0, do: Float.round(chunks_direct / total_chunks * 100, 1), else: 0
-
-        IO.puts("    Direct (no buffering): #{chunks_direct} (#{direct_pct}%)")
-        IO.puts("    Flushed from buffer: #{chunks_flushed}")
-      end
-
-      if chunks_buffered > 0 do
-        IO.puts("  ⚠️  Flow control buffering detected:")
-        IO.puts("    Chunks buffered: #{chunks_buffered}")
-        IO.puts("    Bytes buffered: #{format_bytes(bytes_buffered)}")
-        IO.puts("    Max queue depth: #{max_queue_depth}")
-        IO.puts("    Buffer flushes: #{buffer_flushes}")
-
-        if buffer_flush_bytes > 0 do
-          IO.puts("    Bytes flushed: #{format_bytes(buffer_flush_bytes)}")
-        end
-      end
-
-      if chunk_errors > 0 do
-        IO.puts("  ❌ Chunk send errors: #{chunk_errors}")
-      end
-
-      # Body streaming lifecycle
-      streams_started = metrics.outbound_body_streams_started
-      streams_completed = metrics.outbound_body_streams_completed
-      streams_errored = metrics.outbound_body_streams_errored
-      streams_timeout = metrics.outbound_body_streams_timeout
-      durations = metrics.outbound_body_streaming_durations
-
-      if streams_started > 0 do
-        IO.puts("  Body streaming lifecycle:")
-        IO.puts("    Started: #{streams_started}")
-        IO.puts("    Completed: #{streams_completed}")
-
-        if streams_errored > 0 do
-          IO.puts("    ⚠️  Errored: #{streams_errored}")
-        end
-
-        if streams_timeout > 0 do
-          IO.puts("    ❌ Timeouts: #{streams_timeout}")
-        end
-
-        if length(durations) > 0 do
-          sorted = Enum.sort(durations)
-          avg = Enum.sum(durations) / length(durations)
-          min_d = List.first(sorted)
-          max_d = List.last(sorted)
-          p95_idx = round(length(sorted) * 0.95) |> max(0) |> min(length(sorted) - 1)
-          p95 = Enum.at(sorted, p95_idx)
-
-          IO.puts(
-            "    Duration: avg=#{format_duration(avg)}, min=#{format_duration(min_d)}, p95=#{format_duration(p95)}, max=#{format_duration(max_d)}"
-          )
-        end
-      end
+      report_outbound_chunk_stats(metrics, total_chunks)
+      report_outbound_buffering(metrics)
+      if chunk_errors > 0, do: IO.puts("  ❌ Chunk send errors: #{chunk_errors}")
+      report_outbound_lifecycle(metrics)
     end
 
-    # Inline body sending (small bodies sent directly without streaming)
+    report_outbound_inline_bodies(metrics)
+  end
+
+  defp report_outbound_chunk_stats(metrics, total_chunks) do
+    total_bytes =
+      metrics.outbound_body_bytes_sent_direct + metrics.outbound_body_bytes_sent_flushed
+
+    chunks_direct = metrics.outbound_body_chunks_sent_direct
+    chunks_flushed = metrics.outbound_body_chunks_sent_flushed
+
+    IO.puts("  Chunks sent: #{total_chunks}")
+    IO.puts("    Total bytes: #{format_bytes(total_bytes)}")
+
+    if chunks_direct > 0 or chunks_flushed > 0 do
+      direct_pct =
+        if total_chunks > 0, do: Float.round(chunks_direct / total_chunks * 100, 1), else: 0
+
+      IO.puts("    Direct (no buffering): #{chunks_direct} (#{direct_pct}%)")
+      IO.puts("    Flushed from buffer: #{chunks_flushed}")
+    end
+  end
+
+  defp report_outbound_buffering(metrics) do
+    chunks_buffered = metrics.outbound_body_chunks_buffered
+
+    if chunks_buffered > 0 do
+      IO.puts("  ⚠️  Flow control buffering detected:")
+      IO.puts("    Chunks buffered: #{chunks_buffered}")
+      IO.puts("    Bytes buffered: #{format_bytes(metrics.outbound_body_bytes_buffered)}")
+      IO.puts("    Max queue depth: #{metrics.outbound_body_max_queue_depth}")
+      IO.puts("    Buffer flushes: #{metrics.outbound_body_buffer_flushes}")
+
+      if metrics.outbound_body_buffer_flush_bytes > 0 do
+        IO.puts("    Bytes flushed: #{format_bytes(metrics.outbound_body_buffer_flush_bytes)}")
+      end
+    end
+  end
+
+  defp report_outbound_lifecycle(metrics) do
+    streams_started = metrics.outbound_body_streams_started
+
+    if streams_started > 0 do
+      IO.puts("  Body streaming lifecycle:")
+      IO.puts("    Started: #{streams_started}")
+      IO.puts("    Completed: #{metrics.outbound_body_streams_completed}")
+
+      if metrics.outbound_body_streams_errored > 0 do
+        IO.puts("    ⚠️  Errored: #{metrics.outbound_body_streams_errored}")
+      end
+
+      if metrics.outbound_body_streams_timeout > 0 do
+        IO.puts("    ❌ Timeouts: #{metrics.outbound_body_streams_timeout}")
+      end
+
+      report_duration_stats(metrics.outbound_body_streaming_durations, "    Duration")
+    end
+  end
+
+  defp report_outbound_inline_bodies(metrics) do
     inline_count = metrics.outbound_body_inline_count
-    inline_bytes = metrics.outbound_body_inline_bytes
-    inline_errors = metrics.outbound_body_inline_errors
-    inline_durations = metrics.outbound_body_inline_durations
 
     if inline_count > 0 do
       IO.puts("\n  HTTP/2 OUTBOUND BODY INLINE (Small Request Bodies)")
       IO.puts("  " <> String.duplicate("-", 40))
 
       IO.puts("  Bodies sent: #{inline_count}")
-      IO.puts("    Total bytes: #{format_bytes(inline_bytes)}")
+      IO.puts("    Total bytes: #{format_bytes(metrics.outbound_body_inline_bytes)}")
 
-      avg_size = if inline_count > 0, do: Float.round(inline_bytes / inline_count, 0), else: 0
+      avg_size = Float.round(metrics.outbound_body_inline_bytes / inline_count, 0)
       IO.puts("    Avg body size: #{format_bytes(round(avg_size))}")
+
+      inline_errors = metrics.outbound_body_inline_errors
 
       if inline_errors > 0 do
         error_pct = Float.round(inline_errors / inline_count * 100, 1)
@@ -3533,20 +3536,25 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
         IO.puts("  ✓ Success rate: 100%")
       end
 
-      if length(inline_durations) > 0 do
-        sorted = Enum.sort(inline_durations)
-        avg = Enum.sum(inline_durations) / length(inline_durations)
-        min_d = List.first(sorted)
-        max_d = List.last(sorted)
-        p95_idx = round(length(sorted) * 0.95) |> max(0) |> min(length(sorted) - 1)
-        p95 = Enum.at(sorted, p95_idx)
-
-        IO.puts(
-          "  Send timing: avg=#{format_duration(avg)}, min=#{format_duration(min_d)}, p95=#{format_duration(p95)}, max=#{format_duration(max_d)}"
-        )
-      end
+      report_duration_stats(metrics.outbound_body_inline_durations, "  Send timing")
     end
   end
+
+  defp report_duration_stats(durations, label) when durations != [] do
+    sorted = Enum.sort(durations)
+    count = length(sorted)
+    avg = Enum.sum(durations) / count
+    min_d = List.first(sorted)
+    max_d = List.last(sorted)
+    p95_idx = round(count * 0.95) |> max(0) |> min(count - 1)
+    p95 = Enum.at(sorted, p95_idx)
+
+    IO.puts(
+      "#{label}: avg=#{format_duration(avg)}, min=#{format_duration(min_d)}, p95=#{format_duration(p95)}, max=#{format_duration(max_d)}"
+    )
+  end
+
+  defp report_duration_stats([], _label), do: :ok
 
   defp format_duration(us) when us < 1000, do: "#{round(us)}µs"
   defp format_duration(us) when us < 1_000_000, do: "#{Float.round(us / 1000, 1)}ms"
@@ -4919,9 +4927,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
 
   defp ensure_started do
     # Return :disabled if the feature flag is off
-    if not enabled?() do
-      :disabled
-    else
+    if enabled?() do
       case Process.whereis(@name) do
         nil ->
           # Start unlinked so the GenServer survives even if the caller exits
@@ -4935,6 +4941,8 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
         _pid ->
           :ok
       end
+    else
+      :disabled
     end
   end
 

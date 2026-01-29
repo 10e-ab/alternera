@@ -24,6 +24,7 @@ defmodule ReactiveProxy.Proxy.H1StreamWriter do
 
   require Logger
 
+  alias Plug.Conn.Status
   alias ReactiveProxy.StreamingBodyCollector
 
   defstruct [
@@ -192,13 +193,14 @@ defmodule ReactiveProxy.Proxy.H1StreamWriter do
 
   # Write HTTP/1.1 response headers with chunked transfer encoding
   defp write_response_headers(state, status, headers) do
-    status_text = Plug.Conn.Status.reason_phrase(status)
+    status_text = Status.reason_phrase(status)
 
     # Filter out content-length and add transfer-encoding: chunked
     headers =
-      headers
-      |> Enum.reject(fn {k, _} -> String.downcase(to_string(k)) == "content-length" end)
-      |> Enum.reject(fn {k, _} -> String.downcase(to_string(k)) == "transfer-encoding" end)
+      Enum.reject(headers, fn {k, _} ->
+        key = String.downcase(to_string(k))
+        key == "content-length" or key == "transfer-encoding"
+      end)
 
     header_lines =
       Enum.map(headers, fn {k, v} ->
@@ -240,13 +242,14 @@ defmodule ReactiveProxy.Proxy.H1StreamWriter do
     collector =
       if byte_size(body_binary) > 0, do: update_collector(collector, body_binary), else: collector
 
-    status_text = Plug.Conn.Status.reason_phrase(status)
+    status_text = Status.reason_phrase(status)
 
     # Use content-length for non-streaming
     headers =
-      headers
-      |> Enum.reject(fn {k, _} -> String.downcase(to_string(k)) == "content-length" end)
-      |> Enum.reject(fn {k, _} -> String.downcase(to_string(k)) == "transfer-encoding" end)
+      Enum.reject(headers, fn {k, _} ->
+        key = String.downcase(to_string(k))
+        key == "content-length" or key == "transfer-encoding"
+      end)
 
     header_lines = Enum.map(headers, fn {k, v} -> "#{k}: #{v}\r\n" end)
 

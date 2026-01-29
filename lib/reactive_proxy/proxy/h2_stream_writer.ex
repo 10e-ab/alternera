@@ -39,8 +39,8 @@ defmodule ReactiveProxy.Proxy.H2StreamWriter do
 
   require Logger
 
-  alias ReactiveProxy.Proxy.HPAXWriterAgent
   alias ReactiveProxy.Proxy.FlowControl.Config, as: FlowControlConfig
+  alias ReactiveProxy.Proxy.HPAXWriterAgent
   alias ReactiveProxy.StreamingBodyCollector
 
   @frame_type_data 0x00
