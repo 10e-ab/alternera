@@ -500,6 +500,30 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
   defp do_store_request_body("", _prepared_request, _record_id, _tenant_id, _tenant),
     do: create_empty_storage_result()
 
+  # Handle new 8-element streaming tuple format
+  # {:stream, size_or_chunked, socket, collector, result_pid, read_timeout_ms, initial_bytes_read, buffer}
+  defp do_store_request_body(
+         {:stream, _, _, _, _, _, _, _} = streaming_tuple,
+         prepared_request,
+         record_id,
+         tenant_id,
+         tenant
+       ) do
+    {body_or_storage, original_body_size} =
+      HttpProxyServer.prepare_body_for_recording(streaming_tuple)
+
+    store_streaming_request_body(
+      body_or_storage,
+      original_body_size,
+      prepared_request,
+      record_id,
+      tenant_id,
+      tenant
+    )
+  end
+
+  # Handle old 6-element streaming tuple format for backwards compatibility
+  # {:stream, size_or_chunked, socket, collector, result_pid, read_timeout_ms}
   defp do_store_request_body(
          {:stream, _, _, _, _, _} = streaming_tuple,
          prepared_request,

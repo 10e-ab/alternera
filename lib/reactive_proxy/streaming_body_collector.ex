@@ -466,13 +466,15 @@ defmodule ReactiveProxy.StreamingBodyCollector do
   # Check if host matches any configured domain for large payload file storage
   defp should_allow_file_storage?(collector) do
     case {collector.request_host, collector.save_large_payload_domains} do
-      {nil, _} ->
-        # No host information, allow file storage
-        true
-
-      {_host, []} ->
+      {_, []} ->
         # No domains configured, disallow file storage (truncate large payloads)
+        # This takes precedence over request_host being nil
         false
+
+      {nil, _domains} ->
+        # No host information but domains are configured - allow file storage
+        # This provides backward compatibility for cases where host isn't available
+        true
 
       {host, domains} ->
         # Strip port from host if present (e.g., "httpbin.dev:443" -> "httpbin.dev")

@@ -5223,11 +5223,17 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         {:ok, {final_response, retry_count}}
 
       {:http1_fallback_final, {:error, reason}} ->
-        if streaming_state, do: cleanup_inline_state(streaming_state.streaming_request_id)
+        if streaming_state do
+          cleanup_inline_state_with_terminator(streaming_state.streaming_request_id)
+        end
+
         {:error, reason}
 
       {:error, reason} ->
-        if streaming_state, do: cleanup_inline_state(streaming_state.streaming_request_id)
+        if streaming_state do
+          cleanup_inline_state_with_terminator(streaming_state.streaming_request_id)
+        end
+
         {:error, reason}
     end
   end
@@ -5467,9 +5473,29 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     |> Map.put(:headers_sent, inline_state.headers_sent)
   end
 
+  # Cleanup inline state and send chunked terminator on error
+  # This ensures clients receive proper chunked encoding even when streaming fails
+  defp cleanup_inline_state_with_terminator(streaming_request_id) do
+    inline_state = Process.get({:inline_state, streaming_request_id})
+
+    # Send chunked terminator if headers were sent (we're mid-stream)
+    if inline_state && inline_state.headers_sent do
+      try do
+        send_chunked_terminator(inline_state.socket)
+      rescue
+        _ -> :ok
+      catch
+        _, _ -> :ok
+      end
+    end
+
+    cleanup_inline_state(streaming_request_id)
+  end
+
   # Cleanup inline state from process dictionary
   # NOTE: The chunked terminator should already have been sent by the caller
-  # (e.g., finalize_inline_streaming). We only clean up process dictionary state here.
+  # (e.g., finalize_inline_streaming or cleanup_inline_state_with_terminator).
+  # We only clean up process dictionary state here.
   defp cleanup_inline_state(streaming_request_id) do
     Process.delete({:inline_state, streaming_request_id})
     Process.delete({:inline_status, streaming_request_id})
