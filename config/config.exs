@@ -93,6 +93,10 @@ config :reactive_proxy,
   ],
   # Show LiveView process memory in the navbar (useful for debugging)
   show_navbar_memory: true,
+  # Delay before allowing LiveView hibernation when tab becomes hidden (milliseconds)
+  # Prevents rapid hibernate/wake cycles when user quickly switches tabs
+  # Set to 0 for immediate hibernation
+  liveview_hibernate_delay_ms: 5_000,
   # Storage paths - can be overridden in runtime.exs or environment variables
   storage_paths: [
     # Directory for storing SSL certificates

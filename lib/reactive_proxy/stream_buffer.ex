@@ -521,20 +521,55 @@ defmodule ReactiveProxy.StreamBuffer do
     end
   end
 
+  # Minimum interval between inline flushes (ms) to prevent WebSocket overload
+  @min_flush_interval_ms 100
+
   defp handle_buffer_full(state, stream_type, message, buffer) do
+    # Buffer is full - decide whether to flush or drop based on rate limiting
+    active_subscribers = get_active_subscribers_for_stream(state, stream_type)
+    now_ms = System.monotonic_time(:millisecond)
+
+    new_buffer =
+      if active_subscribers != [] do
+        # Check if enough time has passed since last flush (rate limiting)
+        time_since_flush = now_ms - (buffer[:last_flush_at] || 0)
+
+        if time_since_flush >= @min_flush_interval_ms do
+          # Enough time passed - flush to subscribers
+          flushed_buffer = send_batch_to_subscribers(buffer, stream_type, active_subscribers)
+
+          # Add the new message to the now-empty buffer
+          now = System.monotonic_time(:second)
+          new_queue = :queue.in({message, now}, flushed_buffer.messages)
+
+          # Track flush time and ensure timer is scheduled
+          buffer_with_message = %{
+            flushed_buffer
+            | messages: new_queue,
+              count: 1,
+              last_flush_at: now_ms
+          }
+
+          ensure_timer_scheduled(buffer_with_message, stream_type)
+        else
+          # Too soon since last flush - drop oldest message (rate limited)
+          drop_oldest_and_add(buffer, message, stream_type, state)
+        end
+      else
+        # No subscribers - just drop oldest and add new
+        drop_oldest_and_add(buffer, message, stream_type, state)
+      end
+
+    new_buffers = Map.put(state.buffers, stream_type, new_buffer)
+    {:noreply, %{state | buffers: new_buffers}}
+  end
+
+  defp drop_oldest_and_add(buffer, message, stream_type, state) do
     {{:value, _oldest}, queue_without_oldest} = :queue.out(buffer.messages)
     now = System.monotonic_time(:second)
     new_queue = :queue.in({message, now}, queue_without_oldest)
 
-    new_buffer = %{
-      buffer
-      | messages: new_queue,
-        count: :queue.len(new_queue),
-        dropped: buffer.dropped + 1
-    }
-
-    new_buffers = Map.put(state.buffers, stream_type, new_buffer)
-
+    new_buffer = %{buffer | dropped: buffer.dropped + 1}
     maybe_log_buffer_full(state, stream_type, buffer, new_buffer)
 
     emit_telemetry(:message_dropped, %{count: 1}, %{
@@ -542,7 +577,22 @@ defmodule ReactiveProxy.StreamBuffer do
       reason: :buffer_full
     })
 
-    {:noreply, %{state | buffers: new_buffers}}
+    %{
+      buffer
+      | messages: new_queue,
+        count: :queue.len(new_queue),
+        dropped: buffer.dropped + 1
+    }
+  end
+
+  # Ensure a batch timer is scheduled if not already
+  defp ensure_timer_scheduled(buffer, stream_type) do
+    if buffer.enabled && !buffer.timer_scheduled do
+      Process.send_after(self(), {:process_batch, stream_type}, buffer.batch_interval)
+      %{buffer | timer_scheduled: true}
+    else
+      buffer
+    end
   end
 
   defp maybe_log_buffer_full(state, stream_type, buffer, new_buffer) do
@@ -1035,7 +1085,7 @@ defmodule ReactiveProxy.StreamBuffer do
   defp filter_streams_by_tab(stream_types, active_tab) do
     # Map tabs to their relevant BASE stream types (using string keys to match LiveView)
     tab_base_streams = %{
-      "recorded" => ["http_exchanges"],
+      "recorded" => ["http_exchanges", "rate_limit_stats"],
       "websocket" => ["websocket_messages"],
       "websocket_messages" => ["websocket_messages"],
       "ssl_errors" => ["certificate_errors"],
@@ -1121,7 +1171,9 @@ defmodule ReactiveProxy.StreamBuffer do
       # Track when buffer was last active (had subscribers or messages)
       last_activity_at: now,
       # Track if timer is currently scheduled (to avoid duplicate timers)
-      timer_scheduled: false
+      timer_scheduled: false,
+      # Track last flush time for rate limiting (prevents WebSocket overload)
+      last_flush_at: 0
     }
 
     # Schedule batch timer if enabled and mark as scheduled

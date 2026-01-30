@@ -358,4 +358,20 @@ defmodule ReactiveProxy.Settings.Defaults do
 
   @doc "Get default read timeout in ms"
   def read_timeout_ms, do: pool_defaults().read_timeout_ms
+
+  # LiveView configuration
+
+  @doc """
+  Get the delay before allowing LiveView hibernation when tab becomes hidden.
+
+  This prevents rapid hibernate/wake cycles when users quickly switch tabs.
+  Returns 0 for immediate hibernation.
+
+  Configured via `:liveview_hibernate_delay_ms` in application config.
+  Default: 5000ms (5 seconds)
+  """
+  @spec liveview_hibernate_delay_ms() :: non_neg_integer()
+  def liveview_hibernate_delay_ms do
+    Application.get_env(:reactive_proxy, :liveview_hibernate_delay_ms, 5_000)
+  end
 end
