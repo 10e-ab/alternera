@@ -1,0 +1,474 @@
+defmodule ReactiveProxy.SystemTest.ProtocolRequestHelper do
+  @moduledoc """
+  Protocol-agnostic request helper for system tests.
+
+  Provides a unified interface for making HTTP requests through the proxy
+  regardless of the underlying protocol (HTTP/1.1 or HTTP/2).
+
+  ## Usage
+
+      # Make a request using specified protocol
+      {:ok, response, test_id} = make_request(
+        protocol: :http1,
+        method: :get,
+        url: "http://localhost:4001/test"
+      )
+
+      # HTTP/2 request
+      {:ok, response, test_id} = make_request(
+        protocol: :http2,
+        method: :post,
+        url: "https://localhost:4001/test",
+        body: "hello"
+      )
+
+  ## Protocol Options
+
+    - `:http1` - Force HTTP/1.1 connection
+    - `:http2` - Force HTTP/2 connection (requires HTTPS upstream or h2c support)
+    - `:h2c` - HTTP/2 over cleartext (prior knowledge mode)
+    - `:auto` - Let the client negotiate (prefers HTTP/2 for HTTPS)
+  """
+
+  require Logger
+
+  @proxy_host "127.0.0.1"
+  @proxy_port 8888
+  @system_test_ip {127, 0, 0, 3}
+  @test_request_id_header "x-test-request-id"
+
+  @doc """
+  Make a request through the proxy with the specified protocol.
+
+  ## Options
+
+    - `:protocol` - `:http1`, `:http2`, or `:auto` (required)
+    - `:method` - HTTP method as atom (default: `:get`)
+    - `:url` - Target URL (required)
+    - `:headers` - Additional headers as keyword list (default: [])
+    - `:body` - Request body (default: nil)
+    - `:timeout` - Request timeout in ms (default: 10_000)
+    - `:client_ip` - Source IP for proxy auth (default: {127, 0, 0, 3})
+
+  ## Returns
+
+    - `{:ok, response, test_id}` where response has `:status`, `:headers`, `:body`, `:protocol`
+    - `{:error, reason}`
+  """
+  def make_request(opts) do
+    protocol = Keyword.fetch!(opts, :protocol)
+    url = Keyword.fetch!(opts, :url)
+    method = Keyword.get(opts, :method, :get)
+    headers = Keyword.get(opts, :headers, [])
+    body = Keyword.get(opts, :body)
+    timeout = Keyword.get(opts, :timeout, 10_000)
+    client_ip = Keyword.get(opts, :client_ip, @system_test_ip)
+
+    # Generate test ID for tracking
+    test_id = Keyword.get(opts, :test_id, generate_test_id())
+
+    # Add test ID header
+    headers = [{@test_request_id_header, test_id} | headers]
+
+    uri = URI.parse(url)
+
+    result =
+      case protocol do
+        :http1 ->
+          make_http1_request(uri, method, headers, body, timeout, client_ip)
+
+        :http2 ->
+          make_http2_request(uri, method, headers, body, timeout, client_ip)
+
+        :h2c ->
+          # HTTP/2 over cleartext with prior knowledge
+          make_h2c_request(
+            uri.host,
+            uri.port || 80,
+            build_path(uri),
+            method |> to_string() |> String.upcase(),
+            headers,
+            body,
+            timeout,
+            client_ip
+          )
+
+        :auto ->
+          # For HTTPS, try HTTP/2 first; for HTTP, use HTTP/1.1
+          if uri.scheme == "https" do
+            make_http2_request(uri, method, headers, body, timeout, client_ip)
+          else
+            make_http1_request(uri, method, headers, body, timeout, client_ip)
+          end
+      end
+
+    case result do
+      {:ok, response} -> {:ok, response, test_id}
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  @doc """
+  Protocol configurations for parameterized tests.
+
+  Returns a list of protocol configurations suitable for use with
+  ExUnit's `parameterize` option.
+
+  ## Example
+
+      use ExUnit.Case,
+        async: false,
+        parameterize: ProtocolRequestHelper.protocol_configs()
+
+      test "handles GET requests", %{protocol: protocol, protocol_name: name} do
+        # Test runs once per protocol
+      end
+  """
+  def protocol_configs do
+    [
+      %{protocol: :http1, protocol_name: "HTTP/1.1", requires_https: false},
+      %{protocol: :http2, protocol_name: "HTTP/2", requires_https: true}
+    ]
+  end
+
+  @doc """
+  Get protocol configurations that work with HTTP (non-TLS) upstream.
+
+  HTTP/2 over cleartext (h2c) requires prior knowledge mode.
+  """
+  def http_protocol_configs do
+    [
+      %{protocol: :http1, protocol_name: "HTTP/1.1", requires_https: false},
+      %{protocol: :h2c, protocol_name: "HTTP/2 (h2c)", requires_https: false}
+    ]
+  end
+
+  @doc """
+  Get protocol configurations for HTTPS upstream testing.
+
+  These test the proxy's ability to connect to TLS-secured upstreams.
+  """
+  def https_protocol_configs do
+    [
+      %{
+        protocol: :http1_https,
+        protocol_name: "HTTP/1.1 → HTTPS",
+        inbound: :http1,
+        outbound: :https,
+        expected_client_protocol: "HTTP/1.1"
+      },
+      %{
+        protocol: :http2_https,
+        protocol_name: "HTTP/2 → HTTPS",
+        inbound: :http2,
+        outbound: :https,
+        expected_client_protocol: "HTTP/2"
+      }
+    ]
+  end
+
+  @doc """
+  Comprehensive protocol matrix for thorough testing.
+
+  Tests combinations of inbound (client→proxy) and outbound (proxy→upstream).
+
+  Note: For HTTPS upstream, we use HTTP/1.1 CONNECT tunneling. The client_protocol
+  recorded is the protocol used for the initial proxy connection (HTTP/1.1 for CONNECT).
+  """
+  def full_protocol_matrix do
+    [
+      # HTTP/1.1 inbound, HTTP upstream (cleartext end-to-end)
+      %{
+        protocol: :http1,
+        protocol_name: "HTTP/1.1 (cleartext)",
+        inbound_protocol: :http1_only,
+        upstream_scheme: :http,
+        expected_client_protocol: "HTTP/1.1"
+      },
+      # HTTP/2 inbound (h2c), HTTP upstream (cleartext end-to-end)
+      %{
+        protocol: :h2c,
+        protocol_name: "HTTP/2 h2c (cleartext)",
+        inbound_protocol: :auto,
+        upstream_scheme: :http,
+        expected_client_protocol: "HTTP/2"
+      },
+      # HTTP/1.1 CONNECT tunnel to HTTPS upstream
+      # Client protocol is HTTP/1.1 (the CONNECT request), actual request goes through TLS tunnel
+      %{
+        protocol: :http1_to_https,
+        protocol_name: "HTTP/1.1 CONNECT → HTTPS",
+        inbound_protocol: :http1_only,
+        upstream_scheme: :https,
+        expected_client_protocol: "HTTP/1.1"
+      }
+    ]
+  end
+
+  @doc """
+  Cleartext-only protocol configurations (HTTP upstream).
+
+  Use this when you don't need to test HTTPS upstream.
+  """
+  def cleartext_protocol_matrix do
+    [
+      %{
+        protocol: :http1,
+        protocol_name: "HTTP/1.1",
+        inbound_protocol: :http1_only,
+        upstream_scheme: :http,
+        expected_client_protocol: "HTTP/1.1"
+      },
+      %{
+        protocol: :h2c,
+        protocol_name: "HTTP/2 (h2c)",
+        inbound_protocol: :auto,
+        upstream_scheme: :http,
+        expected_client_protocol: "HTTP/2"
+      }
+    ]
+  end
+
+  # HTTP/1.1 request implementation
+  defp make_http1_request(uri, method, headers, body, timeout, client_ip) do
+    host = uri.host
+    port = uri.port || if(uri.scheme == "https", do: 443, else: 80)
+    path = build_path(uri)
+    method_str = method |> to_string() |> String.upcase()
+
+    # Add host header
+    headers = [{"host", "#{host}:#{port}"} | headers]
+
+    # Add content-length for bodies
+    headers =
+      if body && byte_size(body) > 0 do
+        [{"content-length", to_string(byte_size(body))} | headers]
+      else
+        headers
+      end
+
+    # Determine scheme
+    scheme = if uri.scheme == "https", do: :https, else: :http
+
+    # Build proxy options
+    proxy_opts = [transport_opts: [ip: client_ip]]
+
+    connect_opts =
+      if scheme == :https do
+        [
+          mode: :passive,
+          proxy: {:http, @proxy_host, @proxy_port, proxy_opts},
+          transport_opts: [verify: :verify_none],
+          # Force HTTP/1.1 by not advertising h2
+          protocols: [:http1]
+        ]
+      else
+        [
+          mode: :passive,
+          proxy: {:http, @proxy_host, @proxy_port, proxy_opts}
+        ]
+      end
+
+    case Mint.HTTP.connect(scheme, host, port, connect_opts) do
+      {:ok, conn} ->
+        result = do_mint_request(conn, method_str, path, headers, body, timeout)
+        Mint.HTTP.close(conn)
+
+        case result do
+          {:ok, response} ->
+            {:ok, Map.put(response, :protocol, :http1)}
+
+          error ->
+            error
+        end
+
+      {:error, reason} ->
+        {:error, {:connect_failed, reason}}
+    end
+  end
+
+  # HTTP/2 request implementation
+  defp make_http2_request(uri, method, headers, body, timeout, client_ip) do
+    host = uri.host
+    port = uri.port || if(uri.scheme == "https", do: 443, else: 80)
+    path = build_path(uri)
+    method_str = method |> to_string() |> String.upcase()
+
+    # For HTTP scheme, use h2c (HTTP/2 over cleartext with prior knowledge)
+    if uri.scheme == "http" do
+      make_h2c_request(host, port, path, method_str, headers, body, timeout, client_ip)
+    else
+      # HTTPS with ALPN negotiation - use Http2Client if available
+      # For now, fall back to h2c approach with TLS
+      make_https_h2_request(host, port, path, method_str, headers, body, timeout, client_ip)
+    end
+  end
+
+  # HTTP/2 over HTTPS with ALPN
+  defp make_https_h2_request(host, port, path, method, headers, body, timeout, client_ip) do
+    # Add host header
+    headers = [{"host", "#{host}:#{port}"} | headers]
+
+    # Add content-length for bodies
+    headers =
+      if body && is_binary(body) && byte_size(body) > 0 do
+        [{"content-length", to_string(byte_size(body))} | headers]
+      else
+        headers
+      end
+
+    # Connect through CONNECT tunnel with HTTP/2 ALPN
+    proxy = {:http, @proxy_host, @proxy_port, [transport_opts: [ip: client_ip]]}
+
+    connect_opts = [
+      proxy: proxy,
+      protocols: [:http2, :http1],
+      transport_opts: [
+        verify: :verify_none,
+        verify_fun: {fn _, _, state -> {:valid, state} end, []},
+        alpn_advertised_protocols: ["h2", "http/1.1"]
+      ],
+      mode: :passive
+    ]
+
+    case Mint.HTTP.connect(:https, host, port, connect_opts) do
+      {:ok, conn} ->
+        protocol = if conn.__struct__ == Mint.HTTP2, do: :http2, else: :http1
+
+        result = do_mint_request(conn, method, path, headers, body, timeout)
+        Mint.HTTP.close(conn)
+
+        case result do
+          {:ok, response} ->
+            {:ok, Map.put(response, :protocol, protocol)}
+
+          error ->
+            error
+        end
+
+      {:error, reason} ->
+        {:error, {:https_h2_connect_failed, reason}}
+    end
+  end
+
+  # HTTP/2 over cleartext (h2c) with prior knowledge
+  defp make_h2c_request(host, port, path, method, headers, body, timeout, client_ip) do
+    # Connect directly using HTTP/2 prior knowledge mode
+    # The path for h2c proxy requests is the full URL
+    full_path = "http://#{host}:#{port}#{path}"
+
+    # Add host header
+    headers = [{"host", "#{host}:#{port}"} | headers]
+
+    # Add content-length for bodies
+    headers =
+      if body && is_binary(body) && byte_size(body) > 0 do
+        [{"content-length", to_string(byte_size(body))} | headers]
+      else
+        headers
+      end
+
+    case Mint.HTTP2.connect(:http, @proxy_host, @proxy_port,
+           transport_opts: [ip: client_ip],
+           mode: :passive
+         ) do
+      {:ok, conn} ->
+        result = do_mint_request(conn, method, full_path, headers, body, timeout)
+        Mint.HTTP2.close(conn)
+
+        case result do
+          {:ok, response} ->
+            {:ok, Map.put(response, :protocol, :http2)}
+
+          error ->
+            error
+        end
+
+      {:error, reason} ->
+        {:error, {:h2c_connect_failed, reason}}
+    end
+  end
+
+  # Perform request using Mint
+  defp do_mint_request(conn, method, path, headers, body, timeout) do
+    # Normalize body - nil or empty string means no body
+    body =
+      case body do
+        nil -> nil
+        "" -> nil
+        b -> b
+      end
+
+    case Mint.HTTP.request(conn, method, path, headers, body) do
+      {:ok, conn, ref} ->
+        collect_response(conn, ref, timeout)
+
+      {:error, _conn, reason} ->
+        {:error, reason}
+    end
+  end
+
+  # Collect response with timeout
+  defp collect_response(conn, ref, timeout) do
+    deadline = System.monotonic_time(:millisecond) + timeout
+    do_collect_response(conn, ref, deadline, %{status: nil, headers: [], body: []})
+  end
+
+  defp do_collect_response(conn, ref, deadline, acc) do
+    remaining = max(deadline - System.monotonic_time(:millisecond), 0)
+
+    if remaining <= 0 do
+      {:error, :timeout}
+    else
+      case Mint.HTTP.recv(conn, 0, remaining) do
+        {:ok, conn, responses} ->
+          {done, acc} = process_responses(responses, ref, acc)
+
+          if done do
+            {:ok, finalize_response(acc)}
+          else
+            do_collect_response(conn, ref, deadline, acc)
+          end
+
+        {:error, _conn, reason, _responses} ->
+          {:error, reason}
+      end
+    end
+  end
+
+  defp process_responses(responses, ref, acc) do
+    Enum.reduce(responses, {false, acc}, fn
+      {:status, ^ref, status}, {done, acc} ->
+        {done, %{acc | status: status}}
+
+      {:headers, ^ref, headers}, {done, acc} ->
+        {done, %{acc | headers: acc.headers ++ headers}}
+
+      {:data, ^ref, data}, {done, acc} ->
+        {done, %{acc | body: [data | acc.body]}}
+
+      {:done, ^ref}, {_done, acc} ->
+        {true, acc}
+
+      _, {done, acc} ->
+        {done, acc}
+    end)
+  end
+
+  defp finalize_response(acc) do
+    %{
+      status: acc.status,
+      headers: acc.headers,
+      body: acc.body |> Enum.reverse() |> IO.iodata_to_binary()
+    }
+  end
+
+  defp build_path(uri) do
+    path = uri.path || "/"
+    if uri.query, do: "#{path}?#{uri.query}", else: path
+  end
+
+  defp generate_test_id do
+    "test-#{System.unique_integer([:positive])}-#{:rand.uniform(999_999)}"
+  end
+end

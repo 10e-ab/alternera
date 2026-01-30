@@ -826,6 +826,117 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
     end
   end
 
+  @doc """
+  Invalidate the routing rules cache on the running proxy server via HTTP API.
+  Used by system tests to ensure newly created rules are picked up immediately.
+
+  ## Parameters
+    - `tenant_id` - The tenant's UUID (string)
+
+  Returns `:ok` on success or `:ok` on failure (failures are logged but don't cause test failures).
+  """
+  def invalidate_routing_rules_cache(tenant_id) do
+    api_key = get_system_test_api_key()
+    body = Jason.encode!(%{tenant_id: tenant_id})
+
+    case Req.post("http://127.0.0.1:4000/api/system/invalidate-routing-rules-cache",
+           body: body,
+           headers: [
+             {"authorization", "Bearer #{api_key}"},
+             {"content-type", "application/json"}
+           ]
+         ) do
+      {:ok, %{status: 200}} ->
+        Logger.debug("Invalidated routing rules cache for tenant #{tenant_id} via HTTP API")
+        :ok
+
+      {:ok, %{status: status, body: body}} ->
+        Logger.warning(
+          "Failed to invalidate routing rules cache: status=#{status}, body=#{inspect(body)}"
+        )
+
+        :ok
+
+      {:error, error} ->
+        Logger.warning("HTTP request failed for routing rules cache invalidation: #{inspect(error)}")
+        :ok
+    end
+  end
+
+  @doc """
+  Invalidate the tests (mocks/spies) cache on the running proxy server via HTTP API.
+  Used by system tests to ensure newly created mocks/spies are picked up immediately.
+
+  ## Parameters
+    - `tenant_id` - The tenant's UUID (string)
+
+  Returns `:ok` on success or `:ok` on failure (failures are logged but don't cause test failures).
+  """
+  def invalidate_tests_cache(tenant_id) do
+    api_key = get_system_test_api_key()
+    body = Jason.encode!(%{tenant_id: tenant_id})
+
+    case Req.post("http://127.0.0.1:4000/api/system/invalidate-tests-cache",
+           body: body,
+           headers: [
+             {"authorization", "Bearer #{api_key}"},
+             {"content-type", "application/json"}
+           ]
+         ) do
+      {:ok, %{status: 200}} ->
+        Logger.debug("Invalidated tests cache for tenant #{tenant_id} via HTTP API")
+        :ok
+
+      {:ok, %{status: status, body: body}} ->
+        Logger.warning(
+          "Failed to invalidate tests cache: status=#{status}, body=#{inspect(body)}"
+        )
+
+        :ok
+
+      {:error, error} ->
+        Logger.warning("HTTP request failed for tests cache invalidation: #{inspect(error)}")
+        :ok
+    end
+  end
+
+  @doc """
+  Invalidate all caches (routing rules, tests, settings) on the running proxy server.
+  Convenience function that calls all cache invalidation endpoints.
+
+  ## Parameters
+    - `tenant_id` - The tenant's UUID (string)
+
+  Returns `:ok` on success or `:ok` on failure (failures are logged but don't cause test failures).
+  """
+  def invalidate_all_caches(tenant_id) do
+    api_key = get_system_test_api_key()
+    body = Jason.encode!(%{tenant_id: tenant_id})
+
+    case Req.post("http://127.0.0.1:4000/api/system/invalidate-all-caches",
+           body: body,
+           headers: [
+             {"authorization", "Bearer #{api_key}"},
+             {"content-type", "application/json"}
+           ]
+         ) do
+      {:ok, %{status: 200}} ->
+        Logger.debug("Invalidated all caches for tenant #{tenant_id} via HTTP API")
+        :ok
+
+      {:ok, %{status: status, body: body}} ->
+        Logger.warning(
+          "Failed to invalidate all caches: status=#{status}, body=#{inspect(body)}"
+        )
+
+        :ok
+
+      {:error, error} ->
+        Logger.warning("HTTP request failed for all caches invalidation: #{inspect(error)}")
+        :ok
+    end
+  end
+
   # Default IP for system tests - uses 127.0.0.3 to avoid conflict with
   # existing IP auth on 127.0.0.1 (ACME), 127.0.0.2 (integration_test), 127.0.0.4 (Load Test)
   # Requires loopback alias setup: sudo ifconfig lo0 alias 127.0.0.3 up

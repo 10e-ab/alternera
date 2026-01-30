@@ -147,6 +147,11 @@ echo ""
 FAILED_TESTS=()
 PASSED_TESTS=()
 
+# Counters for individual tests
+TOTAL_TESTS=0
+TOTAL_FAILURES=0
+TOTAL_SKIPPED=0
+
 # Disable exit on error for the test loop so we can track failures
 set +e
 
@@ -166,11 +171,35 @@ for test_file in "${TEST_FILES[@]}"; do
     EXCLUDE_TAGS="--exclude requires_loopback_aliases"
   fi
 
-  # Run the test file
+  # Run the test file and capture output to parse test counts
   # We use MIX_ENV=dev since system tests run against the dev database
   # Use `mix run --no-start` to load code without starting the app (proxy already running)
-  MIX_ENV=dev mix run --no-start "$test_file" $EXCLUDE_TAGS
+  TEST_OUTPUT=$(MIX_ENV=dev mix run --no-start "$test_file" $EXCLUDE_TAGS 2>&1)
   TEST_EXIT_CODE=$?
+
+  # Print the output
+  echo "$TEST_OUTPUT"
+
+  # Parse test counts from output (e.g., "20 tests, 0 failures, 1 skipped" or "20 tests, 0 failures")
+  if [[ "$TEST_OUTPUT" =~ ([0-9]+)\ tests?,\ ([0-9]+)\ failures? ]]; then
+    FILE_TESTS="${BASH_REMATCH[1]}"
+    FILE_FAILURES="${BASH_REMATCH[2]}"
+    TOTAL_TESTS=$((TOTAL_TESTS + FILE_TESTS))
+    TOTAL_FAILURES=$((TOTAL_FAILURES + FILE_FAILURES))
+
+    # Check for skipped tests
+    if [[ "$TEST_OUTPUT" =~ ([0-9]+)\ skipped ]]; then
+      FILE_SKIPPED="${BASH_REMATCH[1]}"
+      TOTAL_SKIPPED=$((TOTAL_SKIPPED + FILE_SKIPPED))
+    fi
+
+    # Check for invalid tests (setup_all failures)
+    if [[ "$TEST_OUTPUT" =~ ([0-9]+)\ invalid ]]; then
+      FILE_INVALID="${BASH_REMATCH[1]}"
+      # Count invalid tests as failures for reporting purposes
+      TOTAL_FAILURES=$((TOTAL_FAILURES + FILE_INVALID))
+    fi
+  fi
 
   if [ $TEST_EXIT_CODE -eq 0 ]; then
     PASSED_TESTS+=("$test_file")
@@ -199,12 +228,22 @@ echo ""
 echo "======================="
 echo "Test Summary"
 echo "======================="
-echo "Passed: ${#PASSED_TESTS[@]}"
-echo "Failed: ${#FAILED_TESTS[@]}"
+echo ""
+echo "Individual Tests:"
+TOTAL_PASSED=$((TOTAL_TESTS - TOTAL_FAILURES - TOTAL_SKIPPED))
+echo "  Passed:  $TOTAL_PASSED"
+echo "  Failed:  $TOTAL_FAILURES"
+echo "  Skipped: $TOTAL_SKIPPED"
+echo "  Total:   $TOTAL_TESTS"
+echo ""
+echo "Test Files:"
+echo "  Passed:  ${#PASSED_TESTS[@]}"
+echo "  Failed:  ${#FAILED_TESTS[@]}"
+echo "  Total:   $((${#PASSED_TESTS[@]} + ${#FAILED_TESTS[@]}))"
 
 if [ ${#FAILED_TESTS[@]} -gt 0 ]; then
   echo ""
-  echo "Failed tests:"
+  echo "Failed test files:"
   for test in "${FAILED_TESTS[@]}"; do
     echo "  - $test"
   done

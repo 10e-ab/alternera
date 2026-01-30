@@ -44,8 +44,11 @@ defmodule ReactiveProxy.SystemTest.Bootstrap do
       :phoenix_pubsub
     ])
 
-    # Start the Repo
-    case ReactiveProxy.Repo.start_link([]) do
+    # Start the Repo with minimal pool size for system tests
+    # The dev server already has its own pool, we just need a small one for test queries
+    repo_opts = [pool_size: 2]
+
+    case ReactiveProxy.Repo.start_link(repo_opts) do
       {:ok, _pid} -> :ok
       {:error, {:already_started, _pid}} -> :ok
       {:error, reason} -> raise "Failed to start Repo: #{inspect(reason)}"

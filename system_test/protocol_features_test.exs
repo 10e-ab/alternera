@@ -1,0 +1,773 @@
+# Bootstrap system test environment
+Code.require_file("system_test/support/system_test_bootstrap.ex")
+ReactiveProxy.SystemTest.Bootstrap.start()
+
+# Load protocol helper
+Code.require_file("system_test/support/protocol_request_helper.ex")
+
+# Start ExUnit before loading test modules
+ExUnit.start(autorun: false)
+
+defmodule ReactiveProxy.SystemTest.ProtocolFeaturesTest do
+  @moduledoc """
+  Parameterized tests for proxy features across HTTP/1.1 and HTTP/2.
+
+  This module tests that key proxy features work identically across protocols:
+  - Routing rules (conditions and transformations)
+  - Mocks (response overrides)
+  - Spies (request assertions)
+  - Header transformations
+  - Body transformations
+
+  These tests are critical because features might work on HTTP/1.1 but fail on HTTP/2
+  due to differences in header handling, pseudo-headers, framing, etc.
+
+  Run with: ./system_test/run_system_test.sh system_test/protocol_features_test.exs
+  """
+
+  use ExUnit.Case,
+    async: false,
+    parameterize: [
+      %{
+        protocol: :http1,
+        protocol_name: "HTTP/1.1",
+        inbound_protocol: :http1_only,
+        expected_client_protocol: "HTTP/1.1"
+      },
+      %{
+        protocol: :h2c,
+        protocol_name: "HTTP/2 (h2c)",
+        inbound_protocol: :auto,
+        expected_client_protocol: "HTTP/2"
+      }
+    ]
+
+  require Logger
+  require Ash.Query
+
+  alias ReactiveProxy.SystemTest.SystemTestHelper
+  alias ReactiveProxy.SystemTest.ProtocolRequestHelper
+  alias ReactiveProxy.Proxy.Authenticator
+  alias ReactiveProxy.Settings
+
+  @moduletag :system_test
+  @moduletag :protocol_features
+
+  setup_all context do
+    Logger.info("""
+    ╔══════════════════════════════════════════════════════════════════╗
+    ║  Protocol Features Test: #{String.pad_trailing(context.protocol_name, 38)}║
+    ║  Testing: Routing Rules, Mocks, Spies, Transformations          ║
+    ╚══════════════════════════════════════════════════════════════════╝
+    """)
+
+    case SystemTestHelper.ResourceTracker.start_link() do
+      {:ok, _pid} -> :ok
+      {:error, {:already_started, _pid}} -> :ok
+    end
+
+    {proxy_running, _} = SystemTestHelper.verify_services_running()
+    unless proxy_running, do: raise("Proxy server must be running")
+
+    Authenticator.init_cache()
+
+    tenant = SystemTestHelper.get_system_test_tenant()
+    {:ok, _} = SystemTestHelper.update_tenant_inbound_protocol(tenant, context.inbound_protocol)
+
+    on_exit(fn ->
+      tenant = SystemTestHelper.get_system_test_tenant()
+      SystemTestHelper.update_tenant_inbound_protocol(tenant, :http1_only)
+      # Clean up any rules/tests we created
+      cleanup_test_artifacts(tenant.id)
+    end)
+
+    :ok
+  end
+
+  setup context do
+    TestServer.start(scheme: :http)
+    tenant = SystemTestHelper.get_system_test_tenant()
+
+    # Clean up before each test
+    cleanup_test_artifacts(tenant.id)
+
+    %{
+      tenant: tenant,
+      protocol: context.protocol,
+      protocol_name: context.protocol_name,
+      expected_client_protocol: context.expected_client_protocol
+    }
+  end
+
+  # ==========================================================================
+  # ROUTING RULES - CONDITIONS
+  # ==========================================================================
+
+  describe "Routing rules - URL path conditions" do
+    test "rule matches exact path", ctx do
+      # Create a rule that matches /exact-path
+      rule = create_rule(ctx.tenant.id, %{
+        name: "exact-path-rule-#{ctx.protocol}",
+        host_pattern: "*",
+        conditions: [%{"type" => "path", "operator" => "equals", "value" => "/exact-path-match"}],
+        request_transformations: [
+          %{"type" => "headers", "add" => %{"x-rule-matched" => "exact-path"}}
+        ]
+      })
+
+      TestServer.add("/exact-path-match",
+        via: :get,
+        to: fn conn ->
+          header = Plug.Conn.get_req_header(conn, "x-rule-matched") |> List.first()
+          Plug.Conn.send_resp(conn, 200, "rule-header:#{header}")
+        end
+      )
+
+      {:ok, response, test_id} = make_request(ctx, :get, "/exact-path-match")
+
+      assert response.status == 200
+      assert response.body == "rule-header:exact-path",
+             "#{ctx.protocol_name}: Rule should have added x-rule-matched header"
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(ctx.tenant.id, test_id)
+      assert exchange != nil
+      assert exchange.rules_applied == true, "#{ctx.protocol_name}: rules_applied should be true"
+      # Verify inbound protocol (client -> proxy)
+      assert exchange.client_protocol == ctx.expected_client_protocol,
+             "#{ctx.protocol_name}: client_protocol should be #{ctx.expected_client_protocol}, got #{exchange.client_protocol}"
+      # Verify outbound protocol (proxy -> upstream) - TestServer uses HTTP/1.1
+      assert exchange.protocol_version == "HTTP/1.1",
+             "#{ctx.protocol_name}: protocol_version (upstream) should be HTTP/1.1, got #{exchange.protocol_version}"
+
+      cleanup_rule(rule)
+    end
+
+    test "rule matches path prefix", ctx do
+      rule = create_rule(ctx.tenant.id, %{
+        name: "prefix-rule-#{ctx.protocol}",
+        host_pattern: "*",
+        conditions: [%{"type" => "path", "operator" => "starts_with", "value" => "/api/v1"}],
+        request_transformations: [
+          %{"type" => "headers", "add" => %{"x-api-version" => "v1"}}
+        ]
+      })
+
+      TestServer.add("/api/v1/users",
+        via: :get,
+        to: fn conn ->
+          header = Plug.Conn.get_req_header(conn, "x-api-version") |> List.first()
+          Plug.Conn.send_resp(conn, 200, "api-version:#{header}")
+        end
+      )
+
+      {:ok, response, _} = make_request(ctx, :get, "/api/v1/users")
+
+      assert response.body == "api-version:v1",
+             "#{ctx.protocol_name}: Path prefix rule should match"
+
+      cleanup_rule(rule)
+    end
+
+    test "rule matches path regex", ctx do
+      rule = create_rule(ctx.tenant.id, %{
+        name: "regex-rule-#{ctx.protocol}",
+        host_pattern: "*",
+        conditions: [%{"type" => "path", "operator" => "matches", "value" => "^/users/[0-9]+$"}],
+        request_transformations: [
+          %{"type" => "headers", "add" => %{"x-resource-type" => "user"}}
+        ]
+      })
+
+      TestServer.add("/users/123",
+        via: :get,
+        to: fn conn ->
+          header = Plug.Conn.get_req_header(conn, "x-resource-type") |> List.first()
+          Plug.Conn.send_resp(conn, 200, "resource:#{header}")
+        end
+      )
+
+      {:ok, response, _} = make_request(ctx, :get, "/users/123")
+
+      assert response.body == "resource:user",
+             "#{ctx.protocol_name}: Path regex rule should match"
+
+      cleanup_rule(rule)
+    end
+  end
+
+  describe "Routing rules - Method conditions" do
+    test "rule matches specific HTTP method", ctx do
+      rule = create_rule(ctx.tenant.id, %{
+        name: "method-rule-#{ctx.protocol}",
+        host_pattern: "*",
+        conditions: [
+          %{"type" => "path", "operator" => "equals", "value" => "/method-test"},
+          %{"type" => "method", "operator" => "equals", "value" => "POST"}
+        ],
+        request_transformations: [
+          %{"type" => "headers", "add" => %{"x-method-matched" => "post"}}
+        ]
+      })
+
+      # POST should match
+      TestServer.add("/method-test",
+        via: :post,
+        to: fn conn ->
+          {:ok, _body, conn} = Plug.Conn.read_body(conn)
+          header = Plug.Conn.get_req_header(conn, "x-method-matched") |> List.first()
+          Plug.Conn.send_resp(conn, 200, "method-header:#{header}")
+        end
+      )
+
+      {:ok, response, _} = make_request(ctx, :post, "/method-test", body: "test")
+      assert response.body == "method-header:post",
+             "#{ctx.protocol_name}: POST should match method condition"
+
+      # GET should NOT match (no header added)
+      TestServer.add("/method-test",
+        via: :get,
+        to: fn conn ->
+          header = Plug.Conn.get_req_header(conn, "x-method-matched") |> List.first()
+          Plug.Conn.send_resp(conn, 200, "method-header:#{header || "none"}")
+        end
+      )
+
+      {:ok, response2, _} = make_request(ctx, :get, "/method-test")
+      assert response2.body == "method-header:none",
+             "#{ctx.protocol_name}: GET should not match method condition"
+
+      cleanup_rule(rule)
+    end
+  end
+
+  describe "Routing rules - Header conditions" do
+    test "rule matches request header presence", ctx do
+      rule = create_rule(ctx.tenant.id, %{
+        name: "header-presence-rule-#{ctx.protocol}",
+        host_pattern: "*",
+        conditions: [
+          %{"type" => "path", "operator" => "starts_with", "value" => "/header-test"},
+          %{"type" => "headers", "operator" => "contains_key", "value" => "x-custom-auth"}
+        ],
+        request_transformations: [
+          %{"type" => "headers", "add" => %{"x-auth-validated" => "true"}}
+        ]
+      })
+
+      # Add route twice - TestServer routes are consumed after each match
+      header_test_handler = fn conn ->
+        validated = Plug.Conn.get_req_header(conn, "x-auth-validated") |> List.first()
+        Plug.Conn.send_resp(conn, 200, "validated:#{validated || "false"}")
+      end
+
+      TestServer.add("/header-test", via: :get, to: header_test_handler)
+      TestServer.add("/header-test", via: :get, to: header_test_handler)
+
+      # With header - should match
+      {:ok, response, _} = make_request(ctx, :get, "/header-test",
+        headers: [{"x-custom-auth", "token123"}]
+      )
+      assert response.body == "validated:true",
+             "#{ctx.protocol_name}: Header presence condition should match"
+
+      # Without header - should NOT match
+      {:ok, response2, _} = make_request(ctx, :get, "/header-test")
+      assert response2.body == "validated:false",
+             "#{ctx.protocol_name}: Without header, condition should not match"
+
+      cleanup_rule(rule)
+    end
+
+    test "rule matches request header value", ctx do
+      rule = create_rule(ctx.tenant.id, %{
+        name: "header-value-rule-#{ctx.protocol}",
+        host_pattern: "*",
+        conditions: [
+          %{"type" => "path", "operator" => "starts_with", "value" => "/auth-check"},
+          %{"type" => "headers", "operator" => "equals", "key" => "authorization", "value" => "Bearer valid-token"}
+        ],
+        request_transformations: [
+          %{"type" => "headers", "add" => %{"x-token-valid" => "yes"}}
+        ]
+      })
+
+      # Add route twice - TestServer routes are consumed after each match
+      auth_check_handler = fn conn ->
+        valid = Plug.Conn.get_req_header(conn, "x-token-valid") |> List.first()
+        Plug.Conn.send_resp(conn, 200, "token-valid:#{valid || "no"}")
+      end
+
+      TestServer.add("/auth-check", via: :get, to: auth_check_handler)
+      TestServer.add("/auth-check", via: :get, to: auth_check_handler)
+
+      # With correct token
+      {:ok, response, _} = make_request(ctx, :get, "/auth-check",
+        headers: [{"authorization", "Bearer valid-token"}]
+      )
+      assert response.body == "token-valid:yes",
+             "#{ctx.protocol_name}: Correct auth header should match"
+
+      # With wrong token
+      {:ok, response2, _} = make_request(ctx, :get, "/auth-check",
+        headers: [{"authorization", "Bearer wrong-token"}]
+      )
+      assert response2.body == "token-valid:no",
+             "#{ctx.protocol_name}: Wrong auth header should not match"
+
+      cleanup_rule(rule)
+    end
+  end
+
+  # ==========================================================================
+  # ROUTING RULES - TRANSFORMATIONS
+  # ==========================================================================
+
+  describe "Routing rules - Request transformations" do
+    test "adds multiple request headers", ctx do
+      rule = create_rule(ctx.tenant.id, %{
+        name: "add-headers-rule-#{ctx.protocol}",
+        host_pattern: "*",
+        conditions: [%{"type" => "path", "operator" => "equals", "value" => "/add-headers"}],
+        request_transformations: [
+          %{"type" => "headers", "add" => %{
+            "x-header-one" => "value1",
+            "x-header-two" => "value2",
+            "x-protocol" => ctx.protocol_name
+          }}
+        ]
+      })
+
+      TestServer.add("/add-headers",
+        via: :get,
+        to: fn conn ->
+          h1 = Plug.Conn.get_req_header(conn, "x-header-one") |> List.first() || ""
+          h2 = Plug.Conn.get_req_header(conn, "x-header-two") |> List.first() || ""
+          proto = Plug.Conn.get_req_header(conn, "x-protocol") |> List.first() || ""
+          Plug.Conn.send_resp(conn, 200, "#{h1}|#{h2}|#{proto}")
+        end
+      )
+
+      {:ok, response, _} = make_request(ctx, :get, "/add-headers")
+      assert response.body == "value1|value2|#{ctx.protocol_name}",
+             "#{ctx.protocol_name}: All headers should be added"
+
+      cleanup_rule(rule)
+    end
+
+    test "removes request headers", ctx do
+      rule = create_rule(ctx.tenant.id, %{
+        name: "remove-header-rule-#{ctx.protocol}",
+        host_pattern: "*",
+        conditions: [%{"type" => "path", "operator" => "equals", "value" => "/remove-header"}],
+        request_transformations: [
+          %{"type" => "headers", "remove" => ["x-sensitive-header"]}
+        ]
+      })
+
+      TestServer.add("/remove-header",
+        via: :get,
+        to: fn conn ->
+          sensitive = Plug.Conn.get_req_header(conn, "x-sensitive-header") |> List.first()
+          Plug.Conn.send_resp(conn, 200, "sensitive:#{sensitive || "removed"}")
+        end
+      )
+
+      {:ok, response, _} = make_request(ctx, :get, "/remove-header",
+        headers: [{"x-sensitive-header", "secret-value"}]
+      )
+      assert response.body == "sensitive:removed",
+             "#{ctx.protocol_name}: Sensitive header should be removed"
+
+      cleanup_rule(rule)
+    end
+
+    test "modifies existing header", ctx do
+      rule = create_rule(ctx.tenant.id, %{
+        name: "modify-header-rule-#{ctx.protocol}",
+        host_pattern: "*",
+        conditions: [%{"type" => "path", "operator" => "equals", "value" => "/modify-header"}],
+        request_transformations: [
+          %{"type" => "headers", "set" => %{"user-agent" => "ProxyModified/1.0"}}
+        ]
+      })
+
+      TestServer.add("/modify-header",
+        via: :get,
+        to: fn conn ->
+          ua = Plug.Conn.get_req_header(conn, "user-agent") |> List.first()
+          Plug.Conn.send_resp(conn, 200, "ua:#{ua}")
+        end
+      )
+
+      {:ok, response, _} = make_request(ctx, :get, "/modify-header",
+        headers: [{"user-agent", "OriginalAgent/1.0"}]
+      )
+      assert response.body == "ua:ProxyModified/1.0",
+             "#{ctx.protocol_name}: User-Agent should be modified"
+
+      cleanup_rule(rule)
+    end
+  end
+
+  describe "Routing rules - Response transformations" do
+    test "adds response headers", ctx do
+      rule = create_rule(ctx.tenant.id, %{
+        name: "response-header-rule-#{ctx.protocol}",
+        host_pattern: "*",
+        conditions: [%{"type" => "path", "operator" => "equals", "value" => "/response-header"}],
+        response_transformations: [
+          %{"type" => "headers", "add" => %{
+            "x-proxy-added" => "yes",
+            "x-protocol-used" => ctx.protocol_name
+          }}
+        ]
+      })
+
+      TestServer.add("/response-header",
+        via: :get,
+        to: fn conn -> Plug.Conn.send_resp(conn, 200, "OK") end
+      )
+
+      {:ok, response, _} = make_request(ctx, :get, "/response-header")
+
+      proxy_added = find_header(response.headers, "x-proxy-added")
+      protocol_used = find_header(response.headers, "x-protocol-used")
+
+      assert proxy_added == "yes",
+             "#{ctx.protocol_name}: x-proxy-added response header should be added"
+      assert protocol_used == ctx.protocol_name,
+             "#{ctx.protocol_name}: x-protocol-used response header should be added"
+
+      cleanup_rule(rule)
+    end
+  end
+
+  # ==========================================================================
+  # MOCKS
+  # ==========================================================================
+
+  describe "Mocks - Response overrides" do
+    test "mock returns configured response instead of upstream", ctx do
+      mock = create_mock(ctx.tenant.id, %{
+        name: "basic-mock-#{ctx.protocol}",
+        conditions: %{
+          "1" => %{"type" => "path", "operator" => "equals", "value" => "/mocked-endpoint"}
+        },
+        status_code: 201,
+        response_headers: %{"x-mocked" => "true", "content-type" => "application/json"},
+        response_text_body: ~s({"mocked": true, "protocol": "#{ctx.protocol_name}"})
+      })
+
+      # Don't even set up TestServer - mock should intercept
+      {:ok, response, test_id} = make_request(ctx, :get, "/mocked-endpoint")
+
+      assert response.status == 201,
+             "#{ctx.protocol_name}: Mock should return 201"
+      assert response.body =~ "mocked",
+             "#{ctx.protocol_name}: Mock should return configured body"
+
+      mocked_header = find_header(response.headers, "x-mocked")
+      assert mocked_header == "true",
+             "#{ctx.protocol_name}: Mock should add response headers"
+
+      # Verify exchange was recorded with mock info
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(ctx.tenant.id, test_id)
+      assert exchange != nil
+      # Verify inbound protocol (client -> proxy)
+      assert exchange.client_protocol == ctx.expected_client_protocol,
+             "#{ctx.protocol_name}: client_protocol should be #{ctx.expected_client_protocol}, got #{exchange.client_protocol}"
+      # Note: protocol_version not checked for mocks since no upstream request is made
+
+      cleanup_mock(mock)
+    end
+
+    test "mock matches on method", ctx do
+      mock = create_mock(ctx.tenant.id, %{
+        name: "method-mock-#{ctx.protocol}",
+        conditions: %{
+          "1" => %{"type" => "path", "operator" => "equals", "value" => "/method-mock"},
+          "2" => %{"type" => "method", "value" => "POST"}
+        },
+        status_code: 200,
+        response_text_body: "mocked-post"
+      })
+
+      # POST should be mocked
+      {:ok, response, _} = make_request(ctx, :post, "/method-mock", body: "test")
+      assert response.body == "mocked-post",
+             "#{ctx.protocol_name}: POST should be mocked"
+
+      # GET should go through (we need a real endpoint)
+      TestServer.add("/method-mock",
+        via: :get,
+        to: fn conn -> Plug.Conn.send_resp(conn, 200, "real-get") end
+      )
+
+      {:ok, response2, _} = make_request(ctx, :get, "/method-mock")
+      assert response2.body == "real-get",
+             "#{ctx.protocol_name}: GET should not be mocked"
+
+      cleanup_mock(mock)
+    end
+
+    test "mock matches on request header", ctx do
+      mock = create_mock(ctx.tenant.id, %{
+        name: "header-mock-#{ctx.protocol}",
+        conditions: %{
+          "1" => %{"type" => "path", "operator" => "starts_with", "value" => "/header-mock"},
+          "2" => %{"type" => "header", "field" => "x-mock-trigger", "operator" => "equals", "value" => "activate"}
+        },
+        status_code: 200,
+        response_text_body: "header-mocked"
+      })
+
+      # With trigger header - should be mocked
+      {:ok, response, _} = make_request(ctx, :get, "/header-mock",
+        headers: [{"x-mock-trigger", "activate"}]
+      )
+      assert response.body == "header-mocked",
+             "#{ctx.protocol_name}: Request with trigger header should be mocked"
+
+      # Without trigger header - should go to upstream
+      TestServer.add("/header-mock",
+        via: :get,
+        to: fn conn -> Plug.Conn.send_resp(conn, 200, "real-response") end
+      )
+
+      {:ok, response2, _} = make_request(ctx, :get, "/header-mock")
+      assert response2.body == "real-response",
+             "#{ctx.protocol_name}: Request without trigger should not be mocked"
+
+      cleanup_mock(mock)
+    end
+
+    test "mock returns different status codes", ctx do
+      for status <- [200, 201, 400, 404, 500, 503] do
+        mock = create_mock(ctx.tenant.id, %{
+          name: "status-#{status}-mock-#{ctx.protocol}",
+          conditions: %{
+            "1" => %{"type" => "path", "operator" => "equals", "value" => "/status-#{status}-mock"}
+          },
+          status_code: status,
+          response_text_body: "status:#{status}"
+        })
+
+        {:ok, response, _} = make_request(ctx, :get, "/status-#{status}-mock")
+
+        assert response.status == status,
+               "#{ctx.protocol_name}: Mock should return status #{status}"
+
+        cleanup_mock(mock)
+      end
+    end
+  end
+
+  # ==========================================================================
+  # SPIES (Assertions)
+  # ==========================================================================
+
+  describe "Spies - Request assertions" do
+    test "spy records request and allows passthrough", ctx do
+      spy = create_spy(ctx.tenant.id, %{
+        name: "basic-spy-#{ctx.protocol}",
+        conditions: %{
+          "1" => %{"type" => "path", "operator" => "equals", "value" => "/spied-endpoint"}
+        },
+        assertions: %{
+          "status_code" => %{"operator" => "equals", "value" => 200}
+        }
+      })
+
+      TestServer.add("/spied-endpoint",
+        via: :get,
+        to: fn conn -> Plug.Conn.send_resp(conn, 200, "real-response") end
+      )
+
+      {:ok, response, test_id} = make_request(ctx, :get, "/spied-endpoint")
+
+      # Spy should allow passthrough
+      assert response.status == 200
+      assert response.body == "real-response",
+             "#{ctx.protocol_name}: Spy should allow request to reach upstream"
+
+      # Verify spy execution was recorded
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(ctx.tenant.id, test_id)
+      assert exchange != nil
+      # Verify inbound protocol (client -> proxy)
+      assert exchange.client_protocol == ctx.expected_client_protocol,
+             "#{ctx.protocol_name}: client_protocol should be #{ctx.expected_client_protocol}, got #{exchange.client_protocol}"
+      # Verify outbound protocol (proxy -> upstream) - TestServer uses HTTP/1.1
+      assert exchange.protocol_version == "HTTP/1.1",
+             "#{ctx.protocol_name}: protocol_version (upstream) should be HTTP/1.1, got #{exchange.protocol_version}"
+
+      # Check for spy result headers
+      spy_executed = find_header(response.headers, "reactive-proxy-test-executed")
+      assert spy_executed == "true",
+             "#{ctx.protocol_name}: Spy should add execution header"
+
+      cleanup_spy(spy)
+    end
+  end
+
+  # ==========================================================================
+  # HELPER FUNCTIONS
+  # ==========================================================================
+
+  defp make_request(ctx, method, path, opts \\ []) do
+    url = TestServer.url(path)
+    body = Keyword.get(opts, :body)
+    headers = Keyword.get(opts, :headers, [])
+
+    ProtocolRequestHelper.make_request(
+      protocol: ctx.protocol,
+      method: method,
+      url: url,
+      body: body,
+      headers: headers,
+      timeout: 10_000
+    )
+  end
+
+  defp find_header(headers, key) do
+    key_lower = String.downcase(key)
+    Enum.find_value(headers, fn {k, v} ->
+      if String.downcase(k) == key_lower, do: v
+    end)
+  end
+
+  defp create_rule(tenant_id, attrs) do
+    {:ok, rule} =
+      ReactiveProxy.RoutingRules.RoutingRule
+      |> Ash.Changeset.for_create(:create, Map.put(attrs, :tenant_id, tenant_id))
+      |> Ash.create(authorize?: false, tenant: tenant_id)
+
+    # Invalidate cache on the proxy server via HTTP API
+    # This is needed because system tests run in a separate BEAM process
+    SystemTestHelper.invalidate_routing_rules_cache(tenant_id)
+    Process.sleep(100)
+
+    rule
+  end
+
+  defp cleanup_rule(rule) do
+    Ash.destroy!(rule, authorize?: false, tenant: rule.tenant_id)
+    # Explicitly invalidate cache on the proxy server since destroy happens in separate process
+    SystemTestHelper.invalidate_routing_rules_cache(rule.tenant_id)
+    Process.sleep(50)
+    Settings.refresh()
+  end
+
+  defp create_mock(tenant_id, attrs) do
+    {:ok, mock} =
+      ReactiveProxy.Testing.Test
+      |> Ash.Changeset.for_create(:create, Map.merge(attrs, %{
+        tenant_id: tenant_id,
+        type: :mock,
+        enabled: true
+      }))
+      |> Ash.create(authorize?: false, tenant: tenant_id)
+
+    # Invalidate cache on the proxy server via HTTP API
+    # This is needed because system tests run in a separate BEAM process
+    SystemTestHelper.invalidate_tests_cache(tenant_id)
+    Process.sleep(100)
+
+    mock
+  end
+
+  defp cleanup_mock(mock) do
+    Ash.destroy!(mock, authorize?: false, tenant: mock.tenant_id)
+    Settings.refresh()
+  end
+
+  defp create_spy(tenant_id, attrs) do
+    {:ok, spy} =
+      ReactiveProxy.Testing.Test
+      |> Ash.Changeset.for_create(:create, Map.merge(attrs, %{
+        tenant_id: tenant_id,
+        type: :spy,
+        enabled: true,
+        # status_code is required even for spies (passthrough) - use 200 as placeholder
+        status_code: 200
+      }))
+      |> Ash.create(authorize?: false, tenant: tenant_id)
+
+    # Invalidate cache on the proxy server via HTTP API
+    # This is needed because system tests run in a separate BEAM process
+    SystemTestHelper.invalidate_tests_cache(tenant_id)
+    Process.sleep(100)
+
+    spy
+  end
+
+  defp cleanup_spy(spy) do
+    Ash.destroy!(spy, authorize?: false, tenant: spy.tenant_id)
+    Settings.refresh()
+  end
+
+  defp cleanup_test_artifacts(tenant_id) do
+    # Clean up any rules created during tests using individual deletes
+    # (bulk_destroy doesn't work well in system test context)
+    rules =
+      ReactiveProxy.RoutingRules.RoutingRule
+      |> Ash.Query.filter(tenant_id: tenant_id)
+      |> Ash.read!(authorize?: false, tenant: tenant_id)
+      |> Enum.filter(fn rule ->
+        name = rule.name || ""
+        String.contains?(name, "http1") or
+          String.contains?(name, "h2c") or
+          String.contains?(name, "-rule-") or
+          String.contains?(name, "exact-path") or
+          String.contains?(name, "prefix-") or
+          String.contains?(name, "regex-") or
+          String.contains?(name, "method-") or
+          String.contains?(name, "header-") or
+          String.contains?(name, "add-headers") or
+          String.contains?(name, "remove-header") or
+          String.contains?(name, "modify-header") or
+          String.contains?(name, "response-header")
+      end)
+
+    for rule <- rules do
+      Ash.destroy!(rule, authorize?: false, tenant: tenant_id)
+    end
+
+    # Clean up any tests (mocks/spies)
+    tests =
+      ReactiveProxy.Testing.Test
+      |> Ash.Query.filter(tenant_id: tenant_id)
+      |> Ash.read!(authorize?: false, tenant: tenant_id)
+      |> Enum.filter(fn test ->
+        name = test.name || ""
+        String.contains?(name, "http1") or
+          String.contains?(name, "h2c") or
+          String.contains?(name, "mock") or
+          String.contains?(name, "spy") or
+          String.contains?(name, "test-")
+      end)
+
+    for test <- tests do
+      Ash.destroy!(test, authorize?: false, tenant: tenant_id)
+    end
+
+    # Explicitly invalidate caches on the proxy server since we're in a separate process
+    if rules != [] do
+      SystemTestHelper.invalidate_routing_rules_cache(tenant_id)
+    end
+
+    if tests != [] do
+      SystemTestHelper.invalidate_tests_cache(tenant_id)
+    end
+
+    # Give time for cache invalidation to propagate
+    Process.sleep(100)
+  rescue
+    e ->
+      Logger.warning("Cleanup failed: #{inspect(e)}")
+      :ok
+  end
+end
+
+# Run the tests and exit with proper code
+%{failures: failures} = ExUnit.run()
+exit({:shutdown, min(failures, 1)})

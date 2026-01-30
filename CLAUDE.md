@@ -222,6 +222,83 @@ The integration tests verify:
 
 All test requests are recorded in the database and visible in the monitor at http://localhost:4000/monitor
 
+## System Testing
+System tests are **different from integration tests**. They are end-to-end tests that run against a **live, externally running proxy server** (started separately). They are located in the `system_test/` directory.
+
+**Key differences from integration tests:**
+- **Integration tests** (`test/integration/`): Run with `mix test`, use in-process test setup, faster
+- **System tests** (`system_test/`): Run via shell script against a live server, test real-world scenarios
+
+### Running System Tests
+**IMPORTANT:** System tests are run via the shell script, NOT directly with `elixir`.
+
+```bash
+# Run all system tests
+./system_test/run_system_test.sh
+
+# Run a specific test file
+./system_test/run_system_test.sh system_test/body_storage_threshold_test.exs
+
+# Run with network setup (for tests requiring loopback aliases)
+./system_test/run_system_test.sh --setup-network
+
+# See all options
+./system_test/run_system_test.sh --help
+```
+
+### Prerequisites
+1. Proxy server must be running on port 8888: `iex -S mix phx.server`
+2. Phoenix server should be running on port 4000 (for API-based tenant updates)
+3. System test tenants must be set up: `mix run system_test/setup_tenants.exs`
+4. API key must be configured in `.system_test_api_key` file
+
+### Test Reports
+Test reports are saved to `system_test/reports/` with timestamps.
+
+## Load Testing
+Load tests measure proxy performance under various traffic conditions. They are located in the `load_test/` directory.
+
+### Running Load Tests
+**IMPORTANT:** Load tests are run via the shell script, NOT directly with `elixir`.
+
+```bash
+# Start the Phoenix server with high file descriptor limits first
+./scripts/start_server.sh
+
+# Then in a separate terminal, run load tests:
+./load_test/run_load_test.sh http       # HTTP/1.1 tests
+./load_test/run_load_test.sh https      # HTTPS tests
+./load_test/run_load_test.sh http2      # HTTP/2 tests
+./load_test/run_load_test.sh websocket  # WebSocket tests
+
+# Run specific scenario
+./load_test/run_load_test.sh http -s 3  # Heavy load only
+
+# Run with multiplier
+./load_test/run_load_test.sh http -m 2.0  # Double requests
+
+# See all options
+./load_test/run_load_test.sh --help
+```
+
+### Load Test Scenarios
+| # | Scenario | Purpose |
+|---|----------|---------|
+| 1 | Light load | Baseline performance |
+| 2 | Medium load | Normal traffic |
+| 3 | Heavy load | High traffic |
+| 4 | Peak load | At capacity |
+| 5 | Overload | Beyond normal capacity |
+
+### Prerequisites
+1. Start server with high file descriptor limits: `./scripts/start_server.sh`
+2. Load Test tenant must exist (created by seeds)
+
+### Test Reports
+Test reports are saved to `load_test/reports/` with timestamps.
+
+For detailed documentation, see `load_test/LOAD_TEST.md` and `load_test/TUNING.md`.
+
 <!-- phoenix:elixir-start -->
 ## phoenix:elixir usage
 ## Elixir guidelines
