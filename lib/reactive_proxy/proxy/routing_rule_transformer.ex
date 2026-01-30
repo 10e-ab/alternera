@@ -278,6 +278,8 @@ defmodule ReactiveProxy.Proxy.RoutingRuleTransformer do
     headers =
       headers
       |> add_headers(header_transforms["add"] || header_transforms[:add], data, type)
+      # "set" is like "add" but explicitly sets the header (add also overwrites, so same behavior)
+      |> set_headers(header_transforms["set"] || header_transforms[:set], data, type)
       |> remove_headers(header_transforms["remove"] || header_transforms[:remove])
       |> modify_headers(header_transforms["modify"] || header_transforms[:modify], data, type)
 
@@ -294,6 +296,27 @@ defmodule ReactiveProxy.Proxy.RoutingRuleTransformer do
       # For Req.Response headers, wrap in list to match expected header format
       # For plain response or request headers, keep as string
       header_value = if type == :req_response, do: [resolved_value], else: resolved_value
+      Map.put(acc, name, header_value)
+    end)
+  end
+
+  # "set" unconditionally sets a header value (same as "add" but more explicit semantically)
+  # Unlike "modify" which only changes existing headers, "set" creates the header if it doesn't exist
+  defp set_headers(headers, nil, _data, _type), do: headers
+
+  defp set_headers(headers, settings, data, type) when is_map(settings) do
+    Enum.reduce(settings, headers, fn {name, value}, acc ->
+      resolved_value = HttpUtils.resolve_variables(value, data)
+      header_value = if type == :req_response, do: [resolved_value], else: resolved_value
+      # Case-insensitive: remove any existing header with this name before setting
+      normalized_name = String.downcase(to_string(name))
+
+      key_to_remove =
+        acc
+        |> Map.keys()
+        |> Enum.find(fn k -> String.downcase(to_string(k)) == normalized_name end)
+
+      acc = if key_to_remove, do: Map.delete(acc, key_to_remove), else: acc
       Map.put(acc, name, header_value)
     end)
   end

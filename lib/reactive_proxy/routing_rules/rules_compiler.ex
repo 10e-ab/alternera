@@ -477,14 +477,16 @@ defmodule ReactiveProxy.RoutingRules.RulesCompiler do
       String.upcase(method) == String.upcase(expected)
     end
 
-    defp evaluate_condition(%{"type" => "path", "operator" => op, "pattern" => pattern}, _method, path, _host, _headers, _scheme) do
+    defp evaluate_condition(%{"type" => "path", "operator" => op} = condition, _method, path, _host, _headers, _scheme) do
+      # Support both "pattern" and "value" keys for path conditions
+      pattern = condition["pattern"] || condition["value"]
       case op do
         "equals" -> path == pattern
-        "starts_with" -> String.starts_with?(path, pattern)
-        "ends_with" -> String.ends_with?(path, pattern)
-        "contains" -> String.contains?(path, pattern)
-        "regex" -> regex_matches?(path, pattern)
-        "matches" -> regex_matches?(path, pattern)
+        "starts_with" -> String.starts_with?(path, pattern || "")
+        "ends_with" -> String.ends_with?(path, pattern || "")
+        "contains" -> String.contains?(path, pattern || "")
+        "regex" -> regex_matches?(path, pattern || "")
+        "matches" -> regex_matches?(path, pattern || "")
         _ -> true
       end
     end
@@ -501,17 +503,32 @@ defmodule ReactiveProxy.RoutingRules.RulesCompiler do
       get_header(headers, name) == value
     end
 
-    defp evaluate_condition(%{"type" => "header", "field" => field, "operator" => op, "value" => value}, _method, _path, _host, headers, _scheme) do
-      header_value = get_header(headers, field)
+    # Support both "field", "name", "key" keys for header conditions (for compatibility with different formats)
+    defp evaluate_condition(%{"type" => "header", "operator" => op} = condition, _method, _path, _host, headers, _scheme) do
+      # Support multiple key formats: field, name, key, pattern (for compatibility)
+      header_name = condition["field"] || condition["name"] || condition["key"] || condition["pattern"]
+      value = condition["value"]
+      header_value = get_header(headers, header_name)
       case op do
         "exists" -> header_value != nil
+        "contains_key" -> header_value != nil  # header name is in "value" field for contains_key
         "equals" -> header_value == value
-        "contains" -> header_value != nil and String.contains?(header_value, value)
-        "starts_with" -> header_value != nil and String.starts_with?(header_value, value)
-        "ends_with" -> header_value != nil and String.ends_with?(header_value, value)
-        "regex" -> header_value != nil and regex_matches?(header_value, value)
+        "contains" -> header_value != nil and String.contains?(header_value, value || "")
+        "starts_with" -> header_value != nil and String.starts_with?(header_value, value || "")
+        "ends_with" -> header_value != nil and String.ends_with?(header_value, value || "")
+        "regex" -> header_value != nil and regex_matches?(header_value, value || "")
         _ -> true
       end
+    end
+
+    # Handle "headers" (plural) with "contains_key" operator - header name is in the "value" field
+    defp evaluate_condition(%{"type" => "headers", "operator" => "contains_key", "value" => header_name}, _method, _path, _host, headers, _scheme) do
+      get_header(headers, header_name) != nil
+    end
+
+    # Also support "headers" type (plural) which some conditions use - convert to singular
+    defp evaluate_condition(%{"type" => "headers"} = condition, method, path, host, headers, scheme) do
+      evaluate_condition(Map.put(condition, "type", "header"), method, path, host, headers, scheme)
     end
 
     defp evaluate_condition(%{"type" => "query_param_exists", "value" => param_name}, _method, path, _host, _headers, _scheme) do

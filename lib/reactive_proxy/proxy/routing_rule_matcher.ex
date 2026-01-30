@@ -151,9 +151,11 @@ defmodule ReactiveProxy.Proxy.RoutingRuleMatcher do
 
   # All evaluate_condition_object/2 clauses grouped together
   defp evaluate_condition_object(
-         %{"type" => "path", "pattern" => pattern} = condition,
+         %{"type" => "path"} = condition,
          request
        ) do
+    # Support both "pattern" and "value" keys for path conditions
+    pattern = Map.get(condition, "pattern") || Map.get(condition, "value", "")
     request_path = request[:path] || "/"
     comparison = Map.get(condition, "operator", "equals")
     evaluate_path_comparison(comparison, request_path, pattern)
@@ -181,12 +183,24 @@ defmodule ReactiveProxy.Proxy.RoutingRuleMatcher do
          %{"type" => "headers"} = condition,
          request
        ) do
-    pattern = Map.get(condition, "pattern") || Map.get(condition, "name")
-    expected_value = Map.get(condition, "value")
+    # Support multiple key formats: pattern, name, key, field (for compatibility with different UIs)
+    pattern =
+      Map.get(condition, "pattern") || Map.get(condition, "name") ||
+        Map.get(condition, "key") || Map.get(condition, "field")
+
     comparison = Map.get(condition, "operator") || Map.get(condition, "comparison", "equals")
     request_headers = normalize_headers(request[:headers] || %{})
 
-    evaluate_header_comparison(comparison, pattern, expected_value, request_headers)
+    # Handle "contains_key" - header name is in the "value" field, check existence
+    {header_name, expected_value} =
+      if comparison == "contains_key" do
+        # For contains_key, the header name is in "value", not in pattern/name/key
+        {Map.get(condition, "value"), nil}
+      else
+        {pattern, Map.get(condition, "value")}
+      end
+
+    evaluate_header_comparison(comparison, header_name, expected_value, request_headers)
   end
 
   defp evaluate_condition_object(
@@ -304,7 +318,8 @@ defmodule ReactiveProxy.Proxy.RoutingRuleMatcher do
 
   # Helper functions for path comparison
   defp evaluate_path_comparison("matches", request_path, pattern) do
-    pattern_regex = compile_wildcard_pattern(pattern)
+    # Use do_compile_pattern which handles both regex (starting with ^) and wildcard patterns
+    pattern_regex = do_compile_pattern(pattern)
     pattern_regex && Regex.match?(pattern_regex, request_path)
   end
 
@@ -373,6 +388,11 @@ defmodule ReactiveProxy.Proxy.RoutingRuleMatcher do
     header_exists?(pattern, headers)
   end
 
+  defp evaluate_header_comparison("contains_key", pattern, _expected_value, headers) do
+    # contains_key is an alias for exists - checks if header is present
+    header_exists?(pattern, headers)
+  end
+
   defp evaluate_header_comparison("equals", pattern, expected_value, headers) do
     header_matches_value?(pattern, expected_value, headers)
   end
@@ -385,7 +405,10 @@ defmodule ReactiveProxy.Proxy.RoutingRuleMatcher do
     header_matches_value?(pattern, expected_value, headers)
   end
 
-  defp header_exists?(pattern, headers) do
+  defp header_exists?(nil, _headers), do: false
+  defp header_exists?("", _headers), do: false
+
+  defp header_exists?(pattern, headers) when is_binary(pattern) do
     if String.contains?(pattern, "*") do
       prefix = pattern |> String.replace("*", "") |> String.downcase()
       Enum.any?(headers, fn {key, _value} -> String.starts_with?(key, prefix) end)
@@ -394,7 +417,10 @@ defmodule ReactiveProxy.Proxy.RoutingRuleMatcher do
     end
   end
 
-  defp header_matches_value?(pattern, expected_value, headers) do
+  defp header_matches_value?(nil, _expected_value, _headers), do: false
+  defp header_matches_value?("", _expected_value, _headers), do: false
+
+  defp header_matches_value?(pattern, expected_value, headers) when is_binary(pattern) do
     if String.contains?(pattern, "*") do
       prefix = pattern |> String.replace("*", "") |> String.downcase()
 

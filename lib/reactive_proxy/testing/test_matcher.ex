@@ -661,7 +661,8 @@ defmodule ReactiveProxy.Testing.TestMatcher do
   end
 
   defp evaluate_condition(%{"type" => "path"} = condition, request) do
-    pattern = Map.get(condition, "pattern", "")
+    # Support both "pattern" and "value" keys for path conditions
+    pattern = Map.get(condition, "pattern") || Map.get(condition, "value", "")
     operator = Map.get(condition, "operator", "equals")
     # Use extract_path_from_request to handle both :path and :uri fields
     request_path = extract_path_from_request(request)
