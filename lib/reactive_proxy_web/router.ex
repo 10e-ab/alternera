@@ -191,6 +191,11 @@ defmodule ReactiveProxyWeb.Router do
     get "/health", SystemController, :health
     get "/pool-stats", SystemController, :pool_stats
     patch "/tenants/:id", SystemController, :update_tenant
+
+    # Cache invalidation endpoints (used by system tests)
+    post "/invalidate-routing-rules-cache", SystemController, :invalidate_routing_rules_cache
+    post "/invalidate-tests-cache", SystemController, :invalidate_tests_cache
+    post "/invalidate-all-caches", SystemController, :invalidate_all_caches
   end
 
   scope "/api" do

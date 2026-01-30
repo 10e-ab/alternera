@@ -118,6 +118,170 @@ defmodule ReactiveProxyWeb.SystemController do
     end
   end
 
+  @doc """
+  Invalidate the routing rules cache for a tenant.
+
+  POST /api/system/invalidate-routing-rules-cache
+  Body: {"tenant_id": "uuid"}
+
+  This endpoint is used by system tests to force cache invalidation
+  across BEAM process boundaries.
+  """
+  def invalidate_routing_rules_cache(conn, %{"tenant_id" => tenant_id}) do
+    alias ReactiveProxy.Proxy.RoutingRuleEngine
+    alias ReactiveProxy.RoutingRules.RuleEvaluator
+    alias ReactiveProxy.RoutingRules.Runtime
+
+    # Clear all routing rules caches for this tenant
+    RoutingRuleEngine.clear_cache(tenant_id)
+
+    # Also clear the host rules cache
+    RuleEvaluator.invalidate_host_rules_cache(tenant_id)
+
+    # Unload compiled rules module to force use of interpreted rules
+    # This is critical for system tests that create rules dynamically
+    Runtime.unload_module(tenant_id)
+
+    # Clear from ETS cache directly
+    try do
+      :ets.delete(:routing_rules_cache, {tenant_id, :rules})
+      :ets.delete(:routing_rules_cache, tenant_id)
+
+      # Clear host rules cache entries for this tenant
+      match_spec = [
+        {{{:"$1", :host_has_rules, :_}, :_}, [{:==, :"$1", tenant_id}], [true]}
+      ]
+
+      :ets.select_delete(:routing_rules_cache, match_spec)
+    rescue
+      ArgumentError -> :ok
+    end
+
+    Logger.info("[SystemController] Invalidated routing rules cache for tenant #{tenant_id}")
+
+    json(conn, %{status: "ok", message: "Routing rules cache invalidated", tenant_id: tenant_id})
+  end
+
+  def invalidate_routing_rules_cache(conn, _params) do
+    conn
+    |> put_status(:bad_request)
+    |> json(%{status: "error", message: "Missing required parameter: tenant_id"})
+  end
+
+  @doc """
+  Invalidate the tests (mocks/spies) cache for a tenant.
+
+  POST /api/system/invalidate-tests-cache
+  Body: {"tenant_id": "uuid"}
+
+  This endpoint is used by system tests to force cache invalidation
+  across BEAM process boundaries.
+  """
+  def invalidate_tests_cache(conn, %{"tenant_id" => tenant_id}) do
+    alias ReactiveProxy.Testing.TestsStorage
+    alias ReactiveProxy.Testing.TestMatcher
+
+    # Invalidate the tests compilation status cache
+    TestsStorage.invalidate_cache(tenant_id)
+
+    # Clear the pattern cache used by TestMatcher
+    TestMatcher.clear_cache()
+
+    # Clear the host no-match cache - critical for newly created mocks
+    TestMatcher.invalidate_host_no_match_cache(tenant_id)
+
+    # Broadcast via PubSub to notify any subscribers
+    Phoenix.PubSub.broadcast(
+      ReactiveProxy.PubSub,
+      "tests:changes",
+      {:tests_changed, tenant_id}
+    )
+
+    Logger.info("[SystemController] Invalidated tests cache for tenant #{tenant_id}")
+
+    json(conn, %{status: "ok", message: "Tests cache invalidated", tenant_id: tenant_id})
+  end
+
+  def invalidate_tests_cache(conn, _params) do
+    conn
+    |> put_status(:bad_request)
+    |> json(%{status: "error", message: "Missing required parameter: tenant_id"})
+  end
+
+  @doc """
+  Invalidate all caches for a tenant.
+
+  POST /api/system/invalidate-all-caches
+  Body: {"tenant_id": "uuid"}
+
+  Convenience endpoint to invalidate routing rules, tests, and settings caches.
+  """
+  def invalidate_all_caches(conn, %{"tenant_id" => tenant_id}) do
+    # Invalidate routing rules cache
+    invalidate_routing_rules_cache_internal(tenant_id)
+
+    # Invalidate tests cache
+    invalidate_tests_cache_internal(tenant_id)
+
+    # Refresh settings
+    SettingsCache.refresh()
+    Authenticator.init_cache()
+
+    Logger.info("[SystemController] Invalidated all caches for tenant #{tenant_id}")
+
+    json(conn, %{status: "ok", message: "All caches invalidated", tenant_id: tenant_id})
+  end
+
+  def invalidate_all_caches(conn, _params) do
+    conn
+    |> put_status(:bad_request)
+    |> json(%{status: "error", message: "Missing required parameter: tenant_id"})
+  end
+
+  # Internal helper for routing rules cache invalidation
+  defp invalidate_routing_rules_cache_internal(tenant_id) do
+    alias ReactiveProxy.Proxy.RoutingRuleEngine
+    alias ReactiveProxy.RoutingRules.RuleEvaluator
+    alias ReactiveProxy.RoutingRules.Runtime
+
+    RoutingRuleEngine.clear_cache(tenant_id)
+    RuleEvaluator.invalidate_host_rules_cache(tenant_id)
+
+    # Unload compiled rules module to force use of interpreted rules
+    # This is critical for system tests that create rules dynamically
+    Runtime.unload_module(tenant_id)
+
+    try do
+      :ets.delete(:routing_rules_cache, {tenant_id, :rules})
+      :ets.delete(:routing_rules_cache, tenant_id)
+
+      match_spec = [
+        {{{:"$1", :host_has_rules, :_}, :_}, [{:==, :"$1", tenant_id}], [true]}
+      ]
+
+      :ets.select_delete(:routing_rules_cache, match_spec)
+    rescue
+      ArgumentError -> :ok
+    end
+  end
+
+  # Internal helper for tests cache invalidation
+  defp invalidate_tests_cache_internal(tenant_id) do
+    alias ReactiveProxy.Testing.TestsStorage
+    alias ReactiveProxy.Testing.TestMatcher
+
+    TestsStorage.invalidate_cache(tenant_id)
+    TestMatcher.clear_cache()
+    # Also clear the host no-match cache - critical for newly created mocks
+    TestMatcher.invalidate_host_no_match_cache(tenant_id)
+
+    Phoenix.PubSub.broadcast(
+      ReactiveProxy.PubSub,
+      "tests:changes",
+      {:tests_changed, tenant_id}
+    )
+  end
+
   # Convert known string params to atoms for Ash
   defp convert_atom_params(params) do
     atom_fields = [

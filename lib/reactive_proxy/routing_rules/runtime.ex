@@ -61,6 +61,21 @@ defmodule ReactiveProxy.RoutingRules.Runtime do
   end
 
   @doc """
+  Unloads the compiled module for a tenant.
+
+  This removes the tenant from active_modules, causing the system to
+  fall back to interpreted rule evaluation. The compiled bytecode is
+  not removed from storage, so the module can be reloaded later.
+
+  This is useful for system tests that need to test interpreted rules
+  or when rules have been modified and the compiled version is stale.
+  """
+  @spec unload_module(binary()) :: :ok
+  def unload_module(tenant_id) do
+    GenServer.call(__MODULE__, {:unload_module, tenant_id})
+  end
+
+  @doc """
   Executes a compiled rule match for a tenant.
 
   Falls back to interpreted execution if no compiled module is available.
@@ -136,6 +151,26 @@ defmodule ReactiveProxy.RoutingRules.Runtime do
   def handle_call({:get_active_module, tenant_id}, _from, state) do
     module_name = Map.get(state.active_modules, tenant_id)
     {:reply, module_name, state}
+  end
+
+  @impl GenServer
+  def handle_call({:unload_module, tenant_id}, _from, state) do
+    # Remove from active modules so get_active_module returns nil
+    # This forces fallback to interpreted rules
+    new_active_modules = Map.delete(state.active_modules, tenant_id)
+    new_loaded_modules = Map.delete(state.loaded_modules, tenant_id)
+
+    new_state = %{
+      state
+      | active_modules: new_active_modules,
+        loaded_modules: new_loaded_modules
+    }
+
+    Logger.info(
+      "Unloaded compiled module for tenant #{tenant_id}, falling back to interpreted rules"
+    )
+
+    {:reply, :ok, new_state}
   end
 
   # Private helper functions
