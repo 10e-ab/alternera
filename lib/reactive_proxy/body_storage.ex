@@ -457,16 +457,16 @@ defmodule ReactiveProxy.BodyStorage do
     with :ok <- ensure_storage_dir(),
          file_path <- generate_file_path(record_id, tenant_id, url, content_type),
          :ok <- File.write(file_path, body) do
-      # File-stored content is marked as truncated for UI display
-      # The UI can only show the first 64KB when reading from file
+      # File storage preserves the complete body - not truncated
+      # The UI may only display first 64KB, but the full content is available in the file
       result = %{
         storage_type: :file,
         content: nil,
         file_path: file_path,
         content_type: content_type,
         size: size,
-        # UI will show truncated content (first 64KB from file)
-        is_truncated: true,
+        # Full body is preserved in file - not truncated
+        is_truncated: false,
         was_decompressed: was_decompressed,
         content_encoding: content_encoding
       }

@@ -20,6 +20,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   alias ReactiveProxy.Proxy.HttpProxyServer
   alias ReactiveProxy.Proxy.MintPoolHttpClient
   alias ReactiveProxy.Proxy.RoutingRuleEngine
+  alias ReactiveProxy.Testing.TestExecutor
 
   # HTTP/2 Frame Types (RFC 7540)
   # Currently used frame types:
@@ -2133,9 +2134,12 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
          tenant_id,
          stream
        ) do
-    # Get tenant's decompression setting
+    # Get tenant's decompression setting and file storage domains
     decompression_enabled =
       ReactiveProxy.Settings.get_enable_response_decompression(tenant_id)
+
+    save_large_payload_domains =
+      ReactiveProxy.Settings.get_save_large_payload_to_file_domains(tenant_id)
 
     Task.start(fn ->
       Logger.debug(
@@ -2152,7 +2156,9 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
           socket_type: socket_type,
           tenant_id: tenant_id,
           decompression_enabled: decompression_enabled,
-          process_start_time: stream.process_start_time
+          process_start_time: stream.process_start_time,
+          request_host: stream.authority,
+          save_large_payload_domains: save_large_payload_domains
         )
 
       # Simple callback - just forward to writer
@@ -2346,21 +2352,70 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   # Apply routing rules to request data
   defp apply_routing_rules_to_request(request_data, stream, tenant_id) do
     if tenant_id do
+      # Build complete request for routing engine, matching HTTP/1.1's format
+      # HTTP/2 stores path in :uri, but routing rules expect :path
+      alias ReactiveProxy.Proxy.HttpUtils
+
+      path = request_data[:uri] || "/"
+      scheme = stream.scheme || "http"
+      host = stream.authority
+
+      # Build URL from stream data
+      url = build_full_url(stream)
+
+      # Build complete request for routing engine (matching HTTP/1.1's apply_routing_rules)
+      request_for_rules = %{
+        method: request_data.method,
+        url: url,
+        headers: HttpUtils.normalize_headers(request_data.headers),
+        host: host,
+        path: path,
+        query_string: extract_query_string_from_path(path),
+        scheme: scheme,
+        client_ip: request_data.client_ip,
+        request_id: request_data[:request_id] || HttpUtils.generate_request_id(),
+        tenant_id: tenant_id,
+        body: request_data.body
+      }
+
+      # Add port with proper default based on scheme
+      port = HttpUtils.extract_port_from_request(request_for_rules)
+      request_for_rules = Map.put(request_for_rules, :port, port)
+
       {:ok, transformed, matching_rules} =
-        RoutingRuleEngine.apply_rules(
-          Map.put(request_data, :host, stream.authority),
-          tenant_id
-        )
+        RoutingRuleEngine.apply_rules(request_for_rules, tenant_id)
 
       rule_overrides = extract_rule_overrides(matching_rules)
 
+      # Update request_data with transformations (matching HTTP/1.1's format)
       request_data
-      |> Map.merge(transformed)
-      |> Map.put(:routing_rules_applied, matching_rules != [])
-      |> Map.put(:matching_rules, matching_rules)
-      |> Map.merge(rule_overrides)
+      |> Map.merge(%{
+        headers: transformed.headers,
+        path: transformed.path,
+        transformed_url: transformed.url,
+        original_url: url,
+        routing_rules_applied: matching_rules != [],
+        matching_rules: matching_rules,
+        request_id: request_for_rules.request_id,
+        rule_overrides: rule_overrides,
+        compiled_rules_version: transformed[:compiled_rules_version],
+        rule_evaluation_time_us: transformed[:rule_evaluation_time_us],
+        rule_evaluation_mode: transformed[:rule_evaluation_mode],
+        record_execution: transformed[:record_execution],
+        # Also store host and scheme for test matching
+        host: host,
+        scheme: scheme
+      })
     else
       request_data
+    end
+  end
+
+  # Extract query string from path if it contains ?
+  defp extract_query_string_from_path(path) do
+    case String.split(path, "?", parts: 2) do
+      [_path, query] -> query
+      _ -> ""
     end
   end
 
@@ -2467,17 +2522,101 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     if stream_callback,
       do: stream_callback.({:recording_info, prepared_request, request_start_time})
 
-    execute_upstream_http2_request(
-      request_data_with_rules,
-      final_url,
-      tenant_id,
-      stream,
-      url,
-      should_record,
-      prepared_request,
-      request_start_time,
-      stream_callback
-    )
+    # Check for mock/test matches before making upstream request
+    # This is the HTTP/2 equivalent of the mock checking in HTTP/1.1 handler
+    is_host_ignored = HttpProxyServer.should_ignore_host?(stream.authority, tenant_id)
+
+    test_result =
+      if is_host_ignored do
+        {:error, :bypassed}
+      else
+        TestExecutor.execute(request_data_with_rules, tenant_id)
+      end
+
+    case test_result do
+      {:ok, mock_response} ->
+        # Found a matching mock - return mock response
+        response_time_ms = System.monotonic_time(:millisecond) - request_start_time
+        response = TestExecutor.create_response(mock_response)
+
+        Logger.info(
+          "[HTTP/2] ✅ Mock matched! Returning mocked response: #{response.status} for stream #{stream.id}"
+        )
+
+        # Record the mocked exchange
+        if should_record do
+          HttpExchangeRecorder.record_exchange_async(
+            prepared_request,
+            response,
+            response_time_ms,
+            0
+          )
+        end
+
+        {:ok, response}
+
+      {:spy_and_continue, assert_info} ->
+        # Found a matching spy - proceed with upstream but track assertions
+        Logger.info(
+          "[HTTP/2] 🔍 Spy test matched for stream #{stream.id}: #{assert_info.test_name}"
+        )
+
+        # Store spy info in request_data for later assertion evaluation
+        request_data_with_spy =
+          Map.put(request_data_with_rules, :spy_assert_info, assert_info)
+
+        # For spy requests, don't use streaming callback so we can modify
+        # response headers before they're sent to the client
+        # Pass nil for stream_callback to collect full response
+        execute_upstream_http2_request(
+          request_data_with_spy,
+          final_url,
+          tenant_id,
+          stream,
+          url,
+          should_record,
+          prepared_request,
+          request_start_time,
+          nil
+        )
+
+      _ ->
+        # No mock/spy match - proceed normally to upstream
+        # Check if we need to buffer response for transformations
+        # If response transformations are present, don't use streaming callback
+        effective_callback =
+          if has_response_transformations?(request_data_with_rules) do
+            Logger.debug(
+              "[HTTP/2] Response transformations present, disabling streaming for stream #{stream.id}"
+            )
+
+            nil
+          else
+            stream_callback
+          end
+
+        execute_upstream_http2_request(
+          request_data_with_rules,
+          final_url,
+          tenant_id,
+          stream,
+          url,
+          should_record,
+          prepared_request,
+          request_start_time,
+          effective_callback
+        )
+    end
+  end
+
+  # Check if any matching rules have response transformations
+  defp has_response_transformations?(request_data_with_rules) do
+    matching_rules = request_data_with_rules[:matching_rules] || []
+
+    Enum.any?(matching_rules, fn rule ->
+      transformations = Map.get(rule, :response_transformations) || []
+      is_list(transformations) && transformations != []
+    end)
   end
 
   # Execute upstream request and handle response
@@ -2520,11 +2659,38 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
           "[HTTP/2] Stream #{stream.id} got response: #{response.status} from #{url} (#{response_time}ms)"
         )
 
+        # Apply response transformations if routing rules were applied
+        transformed_response =
+          maybe_apply_h2_response_transformations(response, tenant_id, request_data_with_rules)
+
+        # Evaluate spy assertions and add result headers if this was a spy match
+        {final_response, assertion_result} =
+          maybe_evaluate_spy_assertions(
+            transformed_response,
+            request_data_with_rules,
+            prepared_request,
+            response_time,
+            tenant_id
+          )
+
         if should_record && stream_callback == nil do
-          HttpExchangeRecorder.record_exchange_async(prepared_request, response, response_time, 0)
+          prepared_request_with_assertion =
+            add_assertion_to_prepared_request_h2(
+              prepared_request,
+              assertion_result,
+              final_response,
+              response_time
+            )
+
+          HttpExchangeRecorder.record_exchange_async(
+            prepared_request_with_assertion,
+            final_response,
+            response_time,
+            0
+          )
         end
 
-        {:ok, response}
+        {:ok, final_response}
 
       {:error, reason} ->
         response_time = System.monotonic_time(:millisecond) - request_start_time
@@ -3029,6 +3195,149 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   end
 
   # Helper functions for routing rules
+
+  # Apply response transformations from routing rules (matching HTTP/1.1 behavior)
+  defp maybe_apply_h2_response_transformations(response, tenant_id, request_data_with_rules) do
+    if tenant_id && request_data_with_rules[:routing_rules_applied] do
+      request_id =
+        request_data_with_rules[:request_id] ||
+          ReactiveProxy.Proxy.HttpUtils.generate_request_id()
+
+      {:ok, transformed_response} =
+        RoutingRuleEngine.apply_response_transformations(response, request_id, tenant_id)
+
+      Logger.debug("[HTTP/2] Applied response transformations for request #{request_id}")
+      transformed_response
+    else
+      response
+    end
+  end
+
+  # Evaluate spy assertions and add result headers to response
+  defp maybe_evaluate_spy_assertions(
+         response,
+         request_data_with_rules,
+         prepared_request,
+         response_time,
+         tenant_id
+       ) do
+    case request_data_with_rules[:spy_assert_info] do
+      nil ->
+        {response, nil}
+
+      spy_assert_info ->
+        assertion_result =
+          evaluate_spy_assertions(
+            spy_assert_info,
+            prepared_request,
+            response,
+            response_time,
+            tenant_id
+          )
+
+        response_with_headers = add_spy_result_headers(response, assertion_result)
+        {response_with_headers, assertion_result}
+    end
+  end
+
+  defp evaluate_spy_assertions(
+         spy_test_info,
+         prepared_request,
+         response,
+         response_time,
+         tenant_id
+       ) do
+    alias ReactiveProxy.Testing.Test
+    alias ReactiveProxy.Testing.TestExecutor
+
+    case Ash.get(Test, spy_test_info.test_id,
+           actor: ReactiveProxy.SystemActor.new(),
+           tenant: tenant_id
+         ) do
+      {:ok, test} ->
+        {status, assertion_results, _evaluation_duration, _test, _request, _response, _tenant_id} =
+          TestExecutor.evaluate_assertions_post_response(
+            test,
+            prepared_request,
+            response,
+            response_time,
+            tenant_id
+          )
+
+        %{status: status, test_id: spy_test_info.test_id, assertion_results: assertion_results}
+
+      {:error, error} ->
+        Logger.error("[HTTP/2] Failed to load test for assertion evaluation: #{inspect(error)}")
+        nil
+    end
+  end
+
+  # Add spy test result headers to the response (matching HTTP/1.1 behavior)
+  defp add_spy_result_headers(response, nil), do: response
+
+  defp add_spy_result_headers(response, assertion_result) do
+    Logger.info(
+      "[HTTP/2] Adding spy result headers for test_id: #{assertion_result.test_id}, status: #{assertion_result.status}"
+    )
+
+    base_headers = %{
+      "reactive-proxy-test-executed" => "true",
+      "reactive-proxy-test-type" => "spy",
+      "reactive-proxy-test-id" => to_string(assertion_result.test_id),
+      "reactive-proxy-test-result" => to_string(assertion_result.status)
+    }
+
+    # Add failure reasons if there are any
+    headers_with_failures =
+      if assertion_result.status == :failure && assertion_result.assertion_results do
+        failure_reasons =
+          assertion_result.assertion_results
+          |> Map.get(:assertions, [])
+          |> Enum.filter(fn assertion -> !Map.get(assertion, :passed) end)
+          |> Enum.map(fn assertion -> Map.get(assertion, :reason) end)
+          |> Enum.reject(&is_nil/1)
+          |> Enum.join("; ")
+
+        if failure_reasons != "" do
+          Map.put(base_headers, "reactive-proxy-test-failure-reason", failure_reasons)
+        else
+          base_headers
+        end
+      else
+        base_headers
+      end
+
+    # Merge with existing response headers
+    new_headers = Map.merge(response.headers || %{}, headers_with_failures)
+    %{response | headers: new_headers}
+  end
+
+  # Add assertion info to prepared request for recording
+  defp add_assertion_to_prepared_request_h2(prepared_request, nil, _response, _response_time),
+    do: prepared_request
+
+  defp add_assertion_to_prepared_request_h2(
+         prepared_request,
+         assertion_result,
+         response,
+         response_time
+       ) do
+    response_snapshot = %{
+      status_code: response.status,
+      headers: response.headers,
+      body_size: byte_size(response.body || ""),
+      response_time_ms: response_time
+    }
+
+    spy_test_info = %{
+      test_id: assertion_result.test_id,
+      status: assertion_result.status,
+      assertion_results: assertion_result.assertion_results,
+      response_snapshot: response_snapshot
+    }
+
+    Map.put(prepared_request, :spy_test_info, spy_test_info)
+  end
 
   defp extract_rule_overrides([]), do: %{}
 

@@ -55,6 +55,8 @@ defmodule ReactiveProxy.Proxy.H2StreamWriter do
     :max_frame_size,
     :decompression_enabled,
     :process_start_time,
+    :request_host,
+    :save_large_payload_domains,
     # Pool info - received via callback from MintHttp2Pool
     pool_pid: nil,
     upstream_ref: nil,
@@ -97,6 +99,8 @@ defmodule ReactiveProxy.Proxy.H2StreamWriter do
     * `:max_frame_size` - Optional. Max HTTP/2 frame size (default 16384)
     * `:decompression_enabled` - Optional. Enable response decompression (default true)
     * `:process_start_time` - Optional. Request start time for telemetry
+    * `:request_host` - Optional. Request host for file storage domain matching
+    * `:save_large_payload_domains` - Optional. List of domains that allow file storage
 
   Note: pool_pid and upstream_ref are received via the callback from MintHttp2Pool
   (as `{:pool_info, pool_pid, upstream_ref}`) and are used for backpressure signaling.
@@ -111,6 +115,8 @@ defmodule ReactiveProxy.Proxy.H2StreamWriter do
     max_frame_size = Keyword.get(opts, :max_frame_size, 16_384)
     decompression_enabled = Keyword.get(opts, :decompression_enabled, true)
     process_start_time = Keyword.get(opts, :process_start_time)
+    request_host = Keyword.get(opts, :request_host)
+    save_large_payload_domains = Keyword.get(opts, :save_large_payload_domains, [])
 
     # Cache config values at startup to avoid Application.get_env on every chunk
     flow_config = FlowControlConfig.config()
@@ -125,6 +131,8 @@ defmodule ReactiveProxy.Proxy.H2StreamWriter do
       max_frame_size: max_frame_size,
       decompression_enabled: decompression_enabled,
       process_start_time: process_start_time,
+      request_host: request_host,
+      save_large_payload_domains: save_large_payload_domains,
       high_watermark_bytes: Map.get(flow_config, :writer_high_watermark_bytes, 524_288),
       low_watermark_bytes: Map.get(flow_config, :writer_low_watermark_bytes, 65_536),
       batch_threshold_bytes: Map.get(flow_config, :write_batch_threshold_bytes, 65_536)
@@ -538,7 +546,9 @@ defmodule ReactiveProxy.Proxy.H2StreamWriter do
       content_type: content_type,
       content_encoding: content_encoding,
       tenant_id: state.tenant_id,
-      decompression_enabled: state.decompression_enabled
+      decompression_enabled: state.decompression_enabled,
+      request_host: state.request_host,
+      save_large_payload_domains: state.save_large_payload_domains
     )
   end
 

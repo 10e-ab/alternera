@@ -35,6 +35,8 @@ defmodule ReactiveProxy.Proxy.H1StreamWriter do
     :request_id,
     :decompression_enabled,
     :process_start_time,
+    :request_host,
+    :save_large_payload_domains,
     status: nil,
     headers: nil,
     headers_written: false,
@@ -61,6 +63,8 @@ defmodule ReactiveProxy.Proxy.H1StreamWriter do
     tenant_id = Keyword.get(opts, :tenant_id)
     decompression_enabled = Keyword.get(opts, :decompression_enabled, true)
     process_start_time = Keyword.get(opts, :process_start_time)
+    request_host = Keyword.get(opts, :request_host)
+    save_large_payload_domains = Keyword.get(opts, :save_large_payload_domains, [])
 
     state = %__MODULE__{
       socket: socket,
@@ -69,7 +73,9 @@ defmodule ReactiveProxy.Proxy.H1StreamWriter do
       request_id: request_id,
       tenant_id: tenant_id,
       decompression_enabled: decompression_enabled,
-      process_start_time: process_start_time
+      process_start_time: process_start_time,
+      request_host: request_host,
+      save_large_payload_domains: save_large_payload_domains
     }
 
     pid = spawn_link(fn -> loop(state) end)
@@ -320,7 +326,9 @@ defmodule ReactiveProxy.Proxy.H1StreamWriter do
       content_type: content_type,
       content_encoding: content_encoding,
       tenant_id: state.tenant_id,
-      decompression_enabled: state.decompression_enabled
+      decompression_enabled: state.decompression_enabled,
+      request_host: state.request_host,
+      save_large_payload_domains: state.save_large_payload_domains
     )
   end
 

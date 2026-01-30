@@ -729,7 +729,14 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           "Large request body detected (#{content_length} bytes), using streaming with capture"
         )
 
-        start_streaming_with_collector(socket, content_length, headers, tenant_id, request_host)
+        start_streaming_with_collector(
+          socket,
+          content_length,
+          headers,
+          tenant_id,
+          request_host,
+          buffer
+        )
 
       # Small body, partial in buffer - read the rest from socket
       buffer_size > 0 ->
@@ -751,9 +758,17 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   end
 
   # Start streaming with StreamingBodyCollector for body capture
-  defp start_streaming_with_collector(socket, size_or_chunked, headers, tenant_id, request_host) do
+  # The buffer parameter contains any bytes already read during protocol detection
+  defp start_streaming_with_collector(
+         socket,
+         size_or_chunked,
+         headers,
+         tenant_id,
+         request_host,
+         buffer \\ ""
+       ) do
     Logger.warning(
-      "🔴 [BODY CAPTURE] Starting streaming with body capture - size: #{inspect(size_or_chunked)}"
+      "🔴 [BODY CAPTURE] Starting streaming with body capture - size: #{inspect(size_or_chunked)}, buffer: #{byte_size(buffer)} bytes"
     )
 
     Logger.info(
@@ -796,14 +811,36 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     collector = ReactiveProxy.StreamingBodyCollector.start_collection(record_id, collector_opts)
     Logger.debug("[STREAMING] Body collector started with domain filtering")
 
+    # If buffer contains pre-read data, add it to the collector now
+    # This ensures the bytes are counted in original_size for proper is_truncated calculation
+    {collector, initial_bytes_read} =
+      if byte_size(buffer) > 0 do
+        case ReactiveProxy.StreamingBodyCollector.add_chunk(collector, buffer) do
+          {:ok, updated_collector} ->
+            Logger.debug("[STREAMING] Added #{byte_size(buffer)} buffer bytes to collector")
+            {updated_collector, byte_size(buffer)}
+
+          {:stop_collecting, _reason, partial_collector} ->
+            Logger.warning("[STREAMING] Collection stopped while adding buffer")
+            {partial_collector, byte_size(buffer)}
+
+          {:error, _reason} ->
+            {collector, 0}
+        end
+      else
+        {collector, 0}
+      end
+
     # Create Agent to hold storage result after streaming completes
     {:ok, result_pid} = Agent.start_link(fn -> nil end)
     Logger.debug("[STREAMING] Result Agent started")
 
-    # Return streaming marker with collector, result holder, and read timeout
+    # Return streaming marker with collector, result holder, read timeout, and initial bytes read
     # The generator function will be created later by create_body_stream_function()
     # when the body is actually needed for the upstream request
-    {:ok, {:stream, size_or_chunked, socket, collector, result_pid, read_timeout_ms}}
+    {:ok,
+     {:stream, size_or_chunked, socket, collector, result_pid, read_timeout_ms,
+      initial_bytes_read, buffer}}
   end
 
   defp get_content_type(headers) do
@@ -841,12 +878,27 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   end
 
   # Convert streaming body marker to storage result for recording
-  # Format: {:stream, size, socket, collector, result_pid, read_timeout_ms} - streaming with capture
+  # Format: {:stream, size, socket, collector, result_pid, read_timeout_ms, ...} - streaming with capture
   # Returns {body_or_storage_result, original_size} tuple
   # PUBLIC: Called from HttpExchangeRecorder after streaming completes
   def prepare_body_for_recording(
+        {:stream, size_or_chunked, _socket, _collector, result_pid, _read_timeout_ms,
+         _initial_bytes_read, _buffer}
+      ) do
+    do_prepare_body_for_recording(size_or_chunked, result_pid)
+  end
+
+  # Backwards compatibility for old 6-element tuple format
+  def prepare_body_for_recording(
         {:stream, size_or_chunked, _socket, _collector, result_pid, _read_timeout_ms}
       ) do
+    do_prepare_body_for_recording(size_or_chunked, result_pid)
+  end
+
+  # Fallback for non-streaming bodies (binary, nil, etc.)
+  def prepare_body_for_recording(body), do: {body, nil}
+
+  defp do_prepare_body_for_recording(size_or_chunked, result_pid) do
     Logger.warning(
       "🟢 [BODY CAPTURE] Retrieving body capture result from Agent - size: #{inspect(size_or_chunked)}"
     )
@@ -887,35 +939,84 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     end
   end
 
-  def prepare_body_for_recording(body), do: {body, nil}
-
   # Create a streaming function for reading body from socket with body capture
   # Returns a generator function that Mint can call repeatedly to get chunks
-  # Format: {:stream, size, socket, collector, result_pid, read_timeout_ms} - with capture
+  # Format: {:stream, size, socket, collector, result_pid, read_timeout_ms, initial_bytes_read, buffer}
+  # The buffer contains pre-read data that needs to be yielded first, then continue from socket
   defp create_body_stream_function(
          socket,
          size_or_chunked,
          collector,
          result_pid,
-         read_timeout_ms
+         read_timeout_ms,
+         initial_bytes_read,
+         buffer
        ) do
     # Tee streaming with body capture
     case size_or_chunked do
       :chunked ->
+        # For chunked encoding, buffer handling is more complex - for now just use socket
+        # The buffer from initial parsing shouldn't contain chunked data typically
         create_tee_chunked_stream(socket, collector, result_pid, read_timeout_ms)
 
       content_length when is_integer(content_length) ->
         chunk_size = 64 * 1024
 
+        # If we have buffered data, yield it first then continue from socket
+        if byte_size(buffer) > 0 do
+          # Create initial generator that yields buffer, then continues with socket reading
+          create_tee_fixed_stream_with_buffer(
+            socket,
+            content_length,
+            initial_bytes_read,
+            chunk_size,
+            collector,
+            result_pid,
+            read_timeout_ms,
+            buffer
+          )
+        else
+          create_tee_fixed_stream(
+            socket,
+            content_length,
+            initial_bytes_read,
+            chunk_size,
+            collector,
+            result_pid,
+            read_timeout_ms
+          )
+        end
+    end
+  end
+
+  # Create tee stream that first yields buffered data, then continues from socket
+  defp create_tee_fixed_stream_with_buffer(
+         socket,
+         total_size,
+         bytes_read,
+         chunk_size,
+         collector,
+         result_pid,
+         read_timeout_ms,
+         buffer
+       ) do
+    fn ->
+      Logger.debug("[TEE] Yielding #{byte_size(buffer)} buffered bytes first")
+
+      # Yield the buffer as first chunk (already added to collector in start_streaming_with_collector)
+      # Then continue reading from socket
+      next_fn =
         create_tee_fixed_stream(
           socket,
-          content_length,
-          0,
+          total_size,
+          bytes_read,
           chunk_size,
           collector,
           result_pid,
           read_timeout_ms
         )
+
+      {:ok, buffer, next_fn}
     end
   end
 
@@ -2610,6 +2711,15 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     )
   end
 
+  # Handle new 8-element tuple
+  defp extract_streaming_body_size(
+         {:stream, size_or_chunked, _socket, _collector, _result_pid, _read_timeout_ms,
+          _initial_bytes_read, _buffer}
+       )
+       when is_integer(size_or_chunked),
+       do: size_or_chunked
+
+  # Handle old 6-element tuple for backwards compatibility
   defp extract_streaming_body_size(
          {:stream, size_or_chunked, _socket, _collector, _result_pid, _read_timeout_ms}
        )
@@ -4738,11 +4848,41 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     [{"content-length", Integer.to_string(byte_size(body))} | headers]
   end
 
+  # Handle new 8-element tuple with buffer data
+  defp prepare_request_body(
+         {:stream, size_or_chunked, socket, collector, result_pid, read_timeout_ms,
+          initial_bytes_read, buffer}
+       ) do
+    Logger.debug(
+      "Converting streaming marker to generator (size: #{inspect(size_or_chunked)}, initial_bytes: #{initial_bytes_read})"
+    )
+
+    create_body_stream_function(
+      socket,
+      size_or_chunked,
+      collector,
+      result_pid,
+      read_timeout_ms,
+      initial_bytes_read,
+      buffer
+    )
+  end
+
+  # Backwards compatibility for old 6-element tuple
   defp prepare_request_body(
          {:stream, size_or_chunked, socket, collector, result_pid, read_timeout_ms}
        ) do
     Logger.debug("Converting streaming marker to generator (size: #{inspect(size_or_chunked)})")
-    create_body_stream_function(socket, size_or_chunked, collector, result_pid, read_timeout_ms)
+
+    create_body_stream_function(
+      socket,
+      size_or_chunked,
+      collector,
+      result_pid,
+      read_timeout_ms,
+      0,
+      ""
+    )
   end
 
   defp prepare_request_body(regular_body), do: regular_body
