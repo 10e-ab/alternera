@@ -12,12 +12,13 @@ defmodule ReactiveProxy.RoutingRules.RulesCompiler do
   def compile_rules(tenant_id, rules, opts \\ []) do
     version = Keyword.fetch!(opts, :version)
     include_source = Keyword.get(opts, :include_source, true)
+    compiler_options = Keyword.get(opts, :compiler_options, %{})
 
     start_time = System.monotonic_time(:millisecond)
 
     try do
       module_name = module_name_for_tenant(tenant_id, version)
-      source_code = generate_optimized_module(module_name, rules)
+      source_code = generate_optimized_module(module_name, rules, compiler_options)
 
       case Code.compile_string(source_code, "#{module_name}.ex") do
         [{^module_name, bytecode}] ->
@@ -80,7 +81,7 @@ defmodule ReactiveProxy.RoutingRules.RulesCompiler do
     Module.concat([ReactiveProxy.CompiledRules, :"Tenant#{clean_tenant_id}_v#{version}"])
   end
 
-  defp generate_optimized_module(module_name, rules) do
+  defp generate_optimized_module(module_name, rules, compiler_options) do
     sorted_rules =
       rules
       |> Enum.filter(&(&1["enabled"] != false))
@@ -88,6 +89,9 @@ defmodule ReactiveProxy.RoutingRules.RulesCompiler do
 
     # Group rules by host pattern for better optimization
     rules_by_host = group_rules_by_host(sorted_rules)
+
+    # Extract compiler options for embedding
+    record_execution = get_compiler_option(compiler_options, :record_execution, true)
 
     """
     defmodule #{module_name} do
@@ -108,6 +112,9 @@ defmodule ReactiveProxy.RoutingRules.RulesCompiler do
 
       def rules_metadata, do: @rules_metadata
 
+      @doc "Returns whether rule execution should be recorded for this compiled version"
+      def record_execution?, do: #{record_execution}
+
       #{generate_host_check_function(sorted_rules)}
 
       #{generate_pattern_match_functions(rules_by_host)}
@@ -119,6 +126,11 @@ defmodule ReactiveProxy.RoutingRules.RulesCompiler do
       #{generate_helper_functions()}
     end
     """
+  end
+
+  # Helper to get compiler option supporting both atom and string keys
+  defp get_compiler_option(opts, key, default) when is_atom(key) do
+    Map.get(opts, key) || Map.get(opts, Atom.to_string(key), default)
   end
 
   # Extract minimal rule data needed for cascade evaluation

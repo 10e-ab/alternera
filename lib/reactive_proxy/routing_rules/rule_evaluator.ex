@@ -110,14 +110,15 @@ defmodule ReactiveProxy.RoutingRules.RuleEvaluator do
 
   # Evaluate using compiled module
   defp evaluate_compiled(request, tenant_id, module_name, version, rules, start_time) do
-    # Get compiler options for this version (measure time)
-    options_start = System.monotonic_time(:microsecond)
-    compiler_options = get_compiler_options(tenant_id, version)
-    options_time = System.monotonic_time(:microsecond) - options_start
-
+    # Get record_execution from compiled module (no DB/cache lookup needed)
     record_execution =
-      Map.get(compiler_options, "record_execution", false) ||
-        Map.get(compiler_options, :record_execution, false)
+      if function_exported?(module_name, :record_execution?, 0) do
+        module_name.record_execution?()
+      else
+        # Fallback for modules compiled before this feature
+        get_compiler_options(tenant_id, version)
+        |> Map.get("record_execution", true)
+      end
 
     try do
       # Call the compiled module's evaluate function (measure time)
@@ -131,7 +132,6 @@ defmodule ReactiveProxy.RoutingRules.RuleEvaluator do
           evaluation_time = System.monotonic_time(:microsecond) - start_time
 
           log_evaluation_detailed(:compiled, tenant_id, start_time, 0, %{
-            options_lookup_us: options_time,
             module_eval_us: module_eval_time,
             transform_us: 0,
             version: version
@@ -159,7 +159,6 @@ defmodule ReactiveProxy.RoutingRules.RuleEvaluator do
           evaluation_time = System.monotonic_time(:microsecond) - start_time
 
           log_evaluation_detailed(:compiled, tenant_id, start_time, length(rule_maps), %{
-            options_lookup_us: options_time,
             module_eval_us: module_eval_time,
             transform_us: transform_time,
             version: version
