@@ -9,8 +9,9 @@ defmodule ReactiveProxy.RoutingRules.RuleEvaluator do
   alias ReactiveProxy.RoutingRules
   alias ReactiveProxy.RoutingRules.{RulesCompiler, Runtime, Storage}
 
-  # Cache TTL for evaluation mode (5 minutes)
+  # Cache TTL for evaluation mode and compiler options (5 minutes)
   @eval_mode_cache_ttl_ms 300_000
+  @compiler_options_cache_ttl_ms 300_000
 
   @doc """
   Evaluates routing rules for a request, using compiled modules when available.
@@ -53,12 +54,19 @@ defmodule ReactiveProxy.RoutingRules.RuleEvaluator do
   end
 
   @doc """
-  Invalidates the cached evaluation mode for a tenant.
+  Invalidates the cached evaluation mode and compiler options for a tenant.
   Call this when compilation status changes.
   """
   def invalidate_eval_mode_cache(tenant_id) do
     :ets.delete(:routing_rules_cache, {tenant_id, :eval_mode})
-    Logger.debug("Invalidated evaluation mode cache for tenant #{tenant_id}")
+
+    # Also invalidate compiler options cache for all versions
+    match_spec = [
+      {{{:"$1", :compiler_options, :_}, :_}, [{:==, :"$1", tenant_id}], [true]}
+    ]
+
+    :ets.select_delete(:routing_rules_cache, match_spec)
+    Logger.debug("Invalidated evaluation mode and compiler options cache for tenant #{tenant_id}")
   end
 
   defp fetch_evaluation_mode(tenant_id) do
@@ -343,8 +351,27 @@ defmodule ReactiveProxy.RoutingRules.RuleEvaluator do
     )
   end
 
-  # Get compiler options for a specific version
+  # Get compiler options for a specific version (cached)
   defp get_compiler_options(tenant_id, version) do
+    cache_key = {tenant_id, :compiler_options, version}
+    now = System.monotonic_time(:millisecond)
+
+    # Check cache first
+    case :ets.lookup(:routing_rules_cache, cache_key) do
+      [{^cache_key, {options, cached_at}}]
+      when now - cached_at < @compiler_options_cache_ttl_ms ->
+        # Cache hit
+        options
+
+      _ ->
+        # Cache miss or expired - fetch and cache
+        options = fetch_compiler_options(tenant_id, version)
+        :ets.insert(:routing_rules_cache, {cache_key, {options, now}})
+        options
+    end
+  end
+
+  defp fetch_compiler_options(tenant_id, version) do
     case Storage.get_module(tenant_id, version) do
       {:ok, module_data} when is_map(module_data.metadata) ->
         # Handle both string and atom keys
