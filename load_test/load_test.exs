@@ -75,6 +75,8 @@ if opts[:help] do
     http2     - HTTP/2 inbound (client uses HTTP/2 to proxy)
     https1_https2     - HTTPS/1 inbound → HTTP/2 outbound (proxy uses HTTP/2 to upstream)
     websocket - WebSocket over CONNECT tunnels
+    http_passthrough  - HTTP/1.1 with passthrough (no recording to database)
+    https_passthrough - HTTPS with passthrough (no recording to database)
 
   HTTP Methods (use -M to select):
     get      - /fast, /json (small ~100B), /medium (~73KB response with -P medium)
@@ -190,6 +192,12 @@ protocol =
     "ws" ->
       :websocket
 
+    "http_passthrough" ->
+      :http_passthrough
+
+    "https_passthrough" ->
+      :https_passthrough
+
     nil ->
       if opts[:list] do
         # Allow --list without protocol to show generic info
@@ -201,7 +209,7 @@ protocol =
 
     other ->
       IO.puts(
-        "Error: Invalid protocol '#{other}'. Must be http, https, http2, https1_https2, or websocket."
+        "Error: Invalid protocol '#{other}'. Must be http, https, http2, https1_https2, websocket, http_passthrough, or https_passthrough."
       )
 
       System.halt(1)
@@ -353,6 +361,28 @@ defmodule LoadTest.Scenarios do
     ]
   end
 
+  # Passthrough scenarios test traffic that bypasses recording
+  # These use the same scenarios as regular HTTP/HTTPS but traffic is not recorded
+  def for_protocol(:http_passthrough) do
+    [
+      {"Light load", 10, 100, 10},
+      {"Medium load", 25, 500, 10},
+      {"Heavy load", 100, 5000, 50},
+      {"Peak load", 300, 10000, 100},
+      {"Overload", 1000, 10000, 100}
+    ]
+  end
+
+  def for_protocol(:https_passthrough) do
+    [
+      {"Light load", 10, 100, 10},
+      {"Medium load", 25, 500, 10},
+      {"Heavy load", 100, 5000, 50},
+      {"Peak load", 600, 10000, 100},
+      {"Overload", 1000, 10000, 100}
+    ]
+  end
+
   # =============================================================================
   # Large Payload Scenarios (throughput testing - MB/s)
   # Format: {name, file_size_mb, concurrency, num_requests, num_ports}
@@ -404,6 +434,27 @@ defmodule LoadTest.Scenarios do
       {"1MB messages", 1, 5, 20, 5},
       {"10MB messages", 10, 3, 10, 3},
       {"50MB messages", 50, 2, 5, 2},
+      {"100MB single", 100, 1, 3, 1},
+      {"10MB concurrent", 10, 10, 20, 10}
+    ]
+  end
+
+  # Passthrough large payload scenarios
+  def for_protocol_large(:http_passthrough) do
+    [
+      {"1MB files", 1, 5, 20, 5},
+      {"10MB files", 10, 3, 10, 3},
+      {"50MB files", 50, 2, 5, 2},
+      {"100MB single", 100, 1, 3, 1},
+      {"10MB concurrent", 10, 10, 20, 10}
+    ]
+  end
+
+  def for_protocol_large(:https_passthrough) do
+    [
+      {"1MB files", 1, 5, 20, 5},
+      {"10MB files", 10, 3, 10, 3},
+      {"50MB files", 50, 2, 5, 2},
       {"100MB single", 100, 1, 3, 1},
       {"10MB concurrent", 10, 10, 20, 10}
     ]
@@ -571,6 +622,9 @@ defmodule LoadTest.Runner do
     http_methods = Keyword.get(opts, :http_methods, [:get])
     show_summary = Keyword.get(opts, :show_summary, false)
 
+    # Check if this is a passthrough test
+    is_passthrough = protocol in [:http_passthrough, :https_passthrough]
+
     title = protocol_title(protocol)
     mode_suffix = case payload_mode do
       :large -> " (Large File)"
@@ -582,6 +636,10 @@ defmodule LoadTest.Runner do
     IO.puts(String.duplicate("=", 60))
     IO.puts("HTTP Methods: #{methods_str}")
 
+    if is_passthrough do
+      IO.puts("Mode: PASSTHROUGH (traffic not recorded to database)")
+    end
+
     if delay_ms > 0 do
       IO.puts("Delay: #{delay_ms}ms between requests (realistic load simulation)")
     else
@@ -592,21 +650,23 @@ defmodule LoadTest.Runner do
       IO.puts("Testing HTTP/2 client → proxy connections using Mint")
     end
 
-    # Start mock servers
+    # Start mock servers (use underlying protocol for passthrough)
+    mock_protocol = mock_server_protocol(protocol)
+
     {ports, mock_servers} =
-      if protocol == :websocket do
+      if mock_protocol == :websocket do
         {:ok, ports} = WebSocketMockServer.start()
         {ports, nil}
       else
-        {:ok, ports, servers} = MockServer.start(protocol)
+        {:ok, ports, servers} = MockServer.start(mock_protocol)
         {ports, servers}
       end
 
     base_port =
-      if protocol == :websocket do
+      if mock_protocol == :websocket do
         WebSocketMockServer.default_base_port()
       else
-        MockServer.default_base_port(protocol)
+        MockServer.default_base_port(mock_protocol)
       end
 
     IO.puts("Target: localhost ports #{base_port}-#{base_port + length(ports) - 1}")
@@ -762,6 +822,18 @@ defmodule LoadTest.Runner do
   defp protocol_title(:http2), do: "HTTP/2 Inbound"
   defp protocol_title(:https1_https2), do: "HTTPS/1 → HTTP/2 Outbound"
   defp protocol_title(:websocket), do: "WebSocket"
+  defp protocol_title(:http_passthrough), do: "HTTP Passthrough"
+  defp protocol_title(:https_passthrough), do: "HTTPS Passthrough"
+
+  # Maps passthrough protocols to their underlying client protocol
+  defp underlying_protocol(:http_passthrough), do: :http
+  defp underlying_protocol(:https_passthrough), do: :https
+  defp underlying_protocol(protocol), do: protocol
+
+  # Maps passthrough protocols to the mock server protocol
+  defp mock_server_protocol(:http_passthrough), do: :http
+  defp mock_server_protocol(:https_passthrough), do: :https
+  defp mock_server_protocol(protocol), do: protocol
 
   defp start_tracker(:http) do
     Http1Tracker.start_link()
@@ -788,11 +860,23 @@ defmodule LoadTest.Runner do
     WebSocketTracker.attach_telemetry()
   end
 
+  defp start_tracker(:http_passthrough) do
+    Http1Tracker.start_link()
+    Http1Tracker.attach_telemetry()
+  end
+
+  defp start_tracker(:https_passthrough) do
+    Http1Tracker.start_link()
+    Http1Tracker.attach_telemetry()
+  end
+
   defp reset_tracker(:http), do: Http1Tracker.reset()
   defp reset_tracker(:https), do: Http1Tracker.reset()
   defp reset_tracker(:https1_https2), do: Http1Tracker.reset()
   defp reset_tracker(:http2), do: Http2Tracker.reset()
   defp reset_tracker(:websocket), do: WebSocketTracker.reset()
+  defp reset_tracker(:http_passthrough), do: Http1Tracker.reset()
+  defp reset_tracker(:https_passthrough), do: Http1Tracker.reset()
 
   defp reset_server_metrics(protocol) do
     # Reset PerformanceMetrics on the Phoenix server via RPC
@@ -871,6 +955,8 @@ defmodule LoadTest.Runner do
               :https1_https2 -> "Through proxy (HTTPS/1 → HTTP/2 outbound)..."
               :http2 -> "HTTP/2 through proxy to mock servers..."
               :websocket -> "WebSocket through proxy (CONNECT tunnel)..."
+              :http_passthrough -> "Through proxy (passthrough, no recording)..."
+              :https_passthrough -> "Through proxy (CONNECT tunnel, passthrough)..."
             end
 
           IO.puts("   └─ #{proxy_label}")
@@ -945,6 +1031,8 @@ defmodule LoadTest.Runner do
               :https1_https2 -> "Through proxy (HTTPS/1 → HTTP/2 outbound)..."
               :http2 -> "HTTP/2 through proxy to mock servers..."
               :websocket -> "WebSocket through proxy (CONNECT tunnel)..."
+              :http_passthrough -> "Through proxy (passthrough, no recording)..."
+              :https_passthrough -> "Through proxy (CONNECT tunnel, passthrough)..."
             end
 
           IO.puts("   └─ #{proxy_label}")
@@ -1079,14 +1167,50 @@ defmodule LoadTest.Runner do
     WebSocketClient.run_scenario(concurrency, total, num_ports, iterations, mode, ports, delay_ms)
   end
 
+  # Passthrough protocols use the underlying HTTP/HTTPS clients
+  defp run_scenario(:http_passthrough, concurrency, total, num_ports, iterations, mode, ports, delay_ms, http_methods, payload_mode) do
+    Http1Client.run_scenario(
+      :http,
+      concurrency,
+      total,
+      num_ports,
+      iterations,
+      mode,
+      ports,
+      delay_ms,
+      http_methods,
+      payload_mode
+    )
+  end
+
+  defp run_scenario(:https_passthrough, concurrency, total, num_ports, iterations, mode, ports, delay_ms, http_methods, payload_mode) do
+    Http1Client.run_scenario(
+      :https,
+      concurrency,
+      total,
+      num_ports,
+      iterations,
+      mode,
+      ports,
+      delay_ms,
+      http_methods,
+      payload_mode
+    )
+  end
+
   # =============================================================================
   # Large Payload Scenario Dispatch
   # =============================================================================
 
   defp run_large_scenario(protocol, file_size_mb, concurrency, num_requests, num_ports, iterations, mode, ports, delay_ms, _http_methods)
-       when protocol in [:http, :https, :http2, :https1_https2] do
-    # Map :https1_https2 to :https for the client (client side is HTTP/1.1)
-    client_protocol = if protocol == :https1_https2, do: :https, else: protocol
+       when protocol in [:http, :https, :http2, :https1_https2, :http_passthrough, :https_passthrough] do
+    # Map protocols to their underlying client protocol
+    client_protocol = case protocol do
+      :https1_https2 -> :https
+      :http_passthrough -> :http
+      :https_passthrough -> :https
+      other -> other
+    end
 
     # Large file scenarios always use GET for downloads
     LargeFileClient.run_scenario(
@@ -1151,12 +1275,19 @@ defmodule LoadTest.Runner do
           :https1_https2 -> "Direct HTTPS"
           :http2 -> "Direct HTTP/2"
           :websocket -> "Direct WebSocket"
+          :http_passthrough -> "Direct HTTP"
+          :https_passthrough -> "Direct HTTPS"
         end
 
       Common.display_errors(direct_label, direct)
 
       if proxy_available and proxy != nil do
-        Common.display_errors("Proxy", proxy)
+        proxy_label = if protocol in [:http_passthrough, :https_passthrough] do
+          "Proxy (Passthrough)"
+        else
+          "Proxy"
+        end
+        Common.display_errors(proxy_label, proxy)
       end
     end)
 
@@ -1202,12 +1333,19 @@ defmodule LoadTest.Runner do
           :https1_https2 -> "Direct HTTPS"
           :http2 -> "Direct HTTP/2"
           :websocket -> "Direct WebSocket"
+          :http_passthrough -> "Direct HTTP"
+          :https_passthrough -> "Direct HTTPS"
         end
 
       Common.display_errors(direct_label, direct)
 
       if proxy_available and proxy != nil do
-        Common.display_errors("Proxy", proxy)
+        proxy_label = if protocol in [:http_passthrough, :https_passthrough] do
+          "Proxy (Passthrough)"
+        else
+          "Proxy"
+        end
+        Common.display_errors(proxy_label, proxy)
       end
     end)
 
@@ -1238,6 +1376,14 @@ defmodule LoadTest.Runner do
     WebSocketClient.display_websocket_stats(direct, proxy)
   end
 
+  defp display_protocol_specific_stats(:http_passthrough, direct, proxy) do
+    Http1Client.display_connection_stats(direct, proxy)
+  end
+
+  defp display_protocol_specific_stats(:https_passthrough, direct, proxy) do
+    Http1Client.display_connection_stats(direct, proxy)
+  end
+
   defp display_no_proxy_protocol_stats(:http, direct) do
     Http1Client.display_no_proxy_connection_stats(direct)
   end
@@ -1258,6 +1404,14 @@ defmodule LoadTest.Runner do
     WebSocketClient.display_no_proxy_websocket_stats(direct)
   end
 
+  defp display_no_proxy_protocol_stats(:http_passthrough, direct) do
+    Http1Client.display_no_proxy_connection_stats(direct)
+  end
+
+  defp display_no_proxy_protocol_stats(:https_passthrough, direct) do
+    Http1Client.display_no_proxy_connection_stats(direct)
+  end
+
   defp display_summary(:http, _base_port, _num_ports) do
     Http1Client.display_summary(:http)
   end
@@ -1276,6 +1430,14 @@ defmodule LoadTest.Runner do
 
   defp display_summary(:websocket, base_port, num_ports) do
     WebSocketClient.display_summary(base_port, num_ports)
+  end
+
+  defp display_summary(:http_passthrough, _base_port, _num_ports) do
+    Http1Client.display_summary(:http)
+  end
+
+  defp display_summary(:https_passthrough, _base_port, _num_ports) do
+    Http1Client.display_summary(:https)
   end
 end
 

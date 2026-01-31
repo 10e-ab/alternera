@@ -17,6 +17,27 @@ defmodule ReactiveProxy.Testing.LoadTestSetup do
   @proxy_user_display_name "Load Test User"
   @load_test_ip "127.0.0.4"
 
+  # Default tenant settings for reset
+  @default_tenant_settings %{
+    disabled: false,
+    ignored_hosts: [],
+    mask_headers: [],
+    mask_query_params: [],
+    mask_body_patterns: [],
+    allow_filter_on_masked_data: false,
+    redaction_enabled: false,
+    redact_headers: [],
+    redact_query_params: [],
+    redact_body_patterns: [],
+    save_large_payload_to_file_domains: [],
+    ssl_skip_verification_hostnames: ["localhost"],
+    outbound_protocol_preference: :http1,
+    inbound_protocol_preference: :http1_only,
+    websocket_enabled: false,
+    recording_mode: :record_all,
+    recorded_hosts: []
+  }
+
   def tenant_name, do: @tenant_name
   def load_test_ip, do: @load_test_ip
 
@@ -122,6 +143,150 @@ defmodule ReactiveProxy.Testing.LoadTestSetup do
     Application.put_env(:reactive_proxy, :inbound, updated_config)
 
     :ok
+  end
+
+  @doc """
+  Resets the Load Test tenant to default settings.
+  This should be called at the start of each test run to ensure a clean state.
+  """
+  def reset_tenant_settings do
+    case get_tenant() do
+      {:ok, tenant} when not is_nil(tenant) ->
+        Logger.info("Resetting Load Test tenant to default settings...")
+
+        result =
+          Tenant.update(
+            tenant,
+            @default_tenant_settings,
+            authorize?: false
+          )
+
+        case result do
+          {:ok, updated_tenant} ->
+            ReactiveProxy.SettingsCache.update_tenant_settings_sync(
+              updated_tenant.id,
+              updated_tenant
+            )
+
+            Logger.info("Load Test tenant reset to default settings")
+            {:ok, updated_tenant}
+
+          error ->
+            Logger.error("Failed to reset tenant settings: #{inspect(error)}")
+            error
+        end
+
+      {:ok, nil} ->
+        {:error, :tenant_not_found}
+
+      {:error, reason} ->
+        {:error, reason}
+    end
+  end
+
+  @doc """
+  Configures passthrough hosts for the Load Test tenant.
+  Traffic to these hosts will NOT be recorded (passthrough mode).
+  The hosts are added to ignored_hosts with recording_mode: :record_all.
+
+  ## Parameters
+  - hosts: List of hostnames to pass through (e.g., ["localhost:9999", "localhost:10000"])
+  """
+  def configure_passthrough_hosts(hosts) when is_list(hosts) do
+    case get_tenant() do
+      {:ok, tenant} when not is_nil(tenant) ->
+        Logger.info("Configuring passthrough hosts: #{inspect(hosts)}")
+
+        result =
+          Tenant.update(
+            tenant,
+            %{
+              ignored_hosts: hosts,
+              recording_mode: :record_all
+            },
+            authorize?: false
+          )
+
+        case result do
+          {:ok, updated_tenant} ->
+            ReactiveProxy.SettingsCache.update_tenant_settings_sync(
+              updated_tenant.id,
+              updated_tenant
+            )
+
+            Logger.info("Passthrough hosts configured: #{length(hosts)} hosts")
+            {:ok, updated_tenant}
+
+          error ->
+            Logger.error("Failed to configure passthrough hosts: #{inspect(error)}")
+            error
+        end
+
+      {:ok, nil} ->
+        {:error, :tenant_not_found}
+
+      {:error, reason} ->
+        {:error, reason}
+    end
+  end
+
+  @doc """
+  Clears all passthrough hosts from the Load Test tenant.
+  Returns traffic to normal recording mode.
+  """
+  def clear_passthrough_hosts do
+    case get_tenant() do
+      {:ok, tenant} when not is_nil(tenant) ->
+        Logger.info("Clearing passthrough hosts...")
+
+        result =
+          Tenant.update(
+            tenant,
+            %{
+              ignored_hosts: [],
+              recording_mode: :record_all
+            },
+            authorize?: false
+          )
+
+        case result do
+          {:ok, updated_tenant} ->
+            ReactiveProxy.SettingsCache.update_tenant_settings_sync(
+              updated_tenant.id,
+              updated_tenant
+            )
+
+            Logger.info("Passthrough hosts cleared")
+            {:ok, updated_tenant}
+
+          error ->
+            Logger.error("Failed to clear passthrough hosts: #{inspect(error)}")
+            error
+        end
+
+      {:ok, nil} ->
+        {:error, :tenant_not_found}
+
+      {:error, reason} ->
+        {:error, reason}
+    end
+  end
+
+  @doc """
+  Generates passthrough host patterns for load testing.
+  Returns ["localhost"] since the proxy strips ports before matching.
+
+  The proxy's `should_ignore_host?` function strips the port from hosts
+  (e.g., "localhost:9999" -> "localhost") before pattern matching, so we
+  only need to add the base hostname.
+
+  ## Parameters
+  - _protocol: Protocol (unused, kept for API compatibility)
+  - _num_ports: Number of ports (unused, kept for API compatibility)
+  """
+  def generate_passthrough_hosts(_protocol, _num_ports \\ 100) do
+    # The proxy strips ports before matching, so we just need "localhost"
+    ["localhost"]
   end
 
   defp protocol_settings(:http), do: {:http1, :http1_only}

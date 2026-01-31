@@ -212,6 +212,8 @@ defmodule LoadTest.Common do
         :http2 -> "HTTP/2 INBOUND PERFORMANCE COMPARISON RESULTS"
         :https1_https2 -> "HTTPS/1 → HTTP/2 OUTBOUND PERFORMANCE COMPARISON RESULTS"
         :websocket -> "WEBSOCKET PERFORMANCE COMPARISON RESULTS"
+        :http_passthrough -> "HTTP PASSTHROUGH PERFORMANCE COMPARISON RESULTS"
+        :https_passthrough -> "HTTPS PASSTHROUGH PERFORMANCE COMPARISON RESULTS"
       end
 
     IO.puts("\n")
@@ -233,6 +235,8 @@ defmodule LoadTest.Common do
         :http2 -> "Direct HTTP/2"
         :https1_https2 -> "Direct HTTPS/1→H2"
         :websocket -> "Direct WS"
+        :http_passthrough -> "Direct HTTP"
+        :https_passthrough -> "Direct HTTPS"
       end
 
     IO.puts(format_row(["Metric", direct_label, "Via Proxy", "Overhead"]))

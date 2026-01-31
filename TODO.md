@@ -1,15 +1,7 @@
 # TODO List
 - [ ] Not happy with the Metrics implementation, we need to rethink it
-- [ ] What happens/shows in exchange details when we delete associated Rules or Tests
-- [ ] Add load test for passthrough mode, both http and https
-
-- [ ] Add all http methods to our load tests
-- [x] Periodic clean up of old partitions in the database does not run
-- [x] Make metrics a feature flag 
-- [x] Analyze why we are using so much CPU when idle
 - [ ] When i use the proxy in maven it fails with downloading, not sure what goes wrong
-- [ ] Move Applied rules to "Rules" tab?
-- [x] Is it to aggressive to hibernate the live view on "not visible"? Maybe add a delay?
+
 
 ## UI/Frontend
 - [ ] Show in the scenario view that the verify steps is async(We also need to change back to use async verify steps)
@@ -45,7 +37,6 @@
 ## Proxy/Backend
 - [ ] There is GenServer bottleneck in the interpreted rules engine
 - [ ] Remove Req dependency from the proxy and dont use Req structs in the proxy
-- [x] HTTP/2 outbound flow control for large request bodies (>64KB) - buffers chunks when window exhausted, flushes on WINDOW_UPDATE
 
 ### Performance & Scalability
 
@@ -59,6 +50,7 @@
 
 Ideas and features that might be worth exploring but aren't committed yet:
 
+- [ ] Move Applied rules to "Rules" tab?
 - [-] Implement HTTP/2 CONNECT method support (RFC 7540 Section 8.3) - see docs/HTTP2_CONNECT_IMPLEMENTATION_PLAN.md
   - In progress on branch `feature/http2-connect`
   - Authentication, intercept/passthrough modes, and traffic recording implemented
@@ -108,6 +100,14 @@ Ideas and features that might be worth exploring but aren't committed yet:
   - All code now uses fallback chain: env var -> proxy_defaults -> hardcoded default
 
 # Completed Items
+- [x] What happens/shows in exchange details when we delete associated Rules or Tests
+- [x] Add load test for passthrough mode, both http and https
+- [x] HTTP/2 outbound flow control for large request bodies (>64KB) - buffers chunks when window exhausted, flushes on WINDOW_UPDATE
+- [x] Add all http methods to our load tests
+- [x] Periodic clean up of old partitions in the database does not run
+- [x] Make metrics a feature flag 
+- [x] Analyze why we are using so much CPU when idle
+- [x] Is it to aggressive to hibernate the live view on "not visible"? Maybe add a delay?
 - [x] Add action to remove host from ignore list in passthrough table 
 - [x] Debug.log does not work correctly
 - [x] Large messages in websockets should be save to different folder then http messages

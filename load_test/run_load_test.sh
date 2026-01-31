@@ -53,6 +53,8 @@ show_usage() {
     echo "  http2     - Test HTTP/2 with multiplexing (client → proxy)"
     echo "  https1_https2     - Test HTTPS/1 inbound → HTTP/2 outbound (proxy → upstream)"
     echo "  websocket - Test WebSocket connections (ws://)"
+    echo "  http_passthrough  - Test HTTP/1.1 in passthrough mode (no recording)"
+    echo "  https_passthrough - Test HTTPS in passthrough mode (no recording)"
     echo ""
     echo "Options:"
     echo "  -s, --scenario <filter>   Run specific scenario(s): 1-5, name, or comma-separated"
@@ -94,7 +96,7 @@ show_usage() {
 # Parse command line arguments
 while [[ $# -gt 0 ]]; do
     case $1 in
-        http|https|http2|https1_https2|websocket|ws)
+        http|https|http2|https1_https2|websocket|ws|http_passthrough|https_passthrough)
             PROTOCOL="$1"
             # Normalize 'ws' to 'websocket'
             if [[ "$PROTOCOL" == "ws" ]]; then
@@ -208,6 +210,12 @@ case "$PROTOCOL" in
     websocket)
         DISPLAY_NAME="WebSocket"
         ;;
+    http_passthrough)
+        DISPLAY_NAME="HTTP Passthrough"
+        ;;
+    https_passthrough)
+        DISPLAY_NAME="HTTPS Passthrough"
+        ;;
 esac
 
 # If just listing, run directly and exit
@@ -264,12 +272,35 @@ else
     echo "Skipping PerformanceMetrics (--no-metrics)"
 fi
 
+# Reset and configure Load Test tenant
+echo ""
+echo "Resetting Load Test tenant settings..."
+elixir --name "loadtest_reset_$$@127.0.0.1" --cookie reactive_proxy_secret -e "
+  true = Node.connect(:\"reactive_proxy@127.0.0.1\")
+  case :rpc.call(:\"reactive_proxy@127.0.0.1\", ReactiveProxy.Testing.LoadTestSetup, :reset_tenant_settings, []) do
+    {:ok, _tenant} ->
+      IO.puts(\"✓ Tenant settings reset to defaults\")
+    {:error, reason} ->
+      IO.puts(\"✗ Failed to reset tenant: #{inspect(reason)}\")
+      System.halt(1)
+  end
+" || { echo "Failed to reset tenant"; exit 1; }
+
 # Configure Load Test tenant for the protocol
 echo ""
 echo "Configuring Load Test tenant for ${DISPLAY_NAME}..."
+
+# Determine the underlying protocol for passthrough modes
+UNDERLYING_PROTOCOL="$PROTOCOL"
+if [[ "$PROTOCOL" == "http_passthrough" ]]; then
+    UNDERLYING_PROTOCOL="http"
+elif [[ "$PROTOCOL" == "https_passthrough" ]]; then
+    UNDERLYING_PROTOCOL="https"
+fi
+
 elixir --name "loadtest_config_$$@127.0.0.1" --cookie reactive_proxy_secret -e "
   true = Node.connect(:\"reactive_proxy@127.0.0.1\")
-  protocol = String.to_atom(\"$PROTOCOL\")
+  protocol = String.to_atom(\"$UNDERLYING_PROTOCOL\")
   case :rpc.call(:\"reactive_proxy@127.0.0.1\", ReactiveProxy.Testing.LoadTestSetup, :configure_for_protocol, [protocol]) do
     {:ok, _tenant} ->
       IO.puts(\"✓ Tenant configured for #{inspect(protocol)}\")
@@ -278,6 +309,24 @@ elixir --name "loadtest_config_$$@127.0.0.1" --cookie reactive_proxy_secret -e "
       System.halt(1)
   end
 " || { echo "Failed to configure tenant"; exit 1; }
+
+# Configure passthrough hosts if this is a passthrough test
+if [[ "$PROTOCOL" == "http_passthrough" || "$PROTOCOL" == "https_passthrough" ]]; then
+    echo ""
+    echo "Configuring passthrough hosts (adding 'localhost' to ignored_hosts)..."
+    elixir --name "loadtest_passthrough_$$@127.0.0.1" --cookie reactive_proxy_secret -e "
+      true = Node.connect(:\"reactive_proxy@127.0.0.1\")
+      protocol = String.to_atom(\"$UNDERLYING_PROTOCOL\")
+      hosts = :rpc.call(:\"reactive_proxy@127.0.0.1\", ReactiveProxy.Testing.LoadTestSetup, :generate_passthrough_hosts, [protocol, 100])
+      case :rpc.call(:\"reactive_proxy@127.0.0.1\", ReactiveProxy.Testing.LoadTestSetup, :configure_passthrough_hosts, [hosts]) do
+        {:ok, _tenant} ->
+          IO.puts(\"✓ Passthrough configured: ignored_hosts = #{inspect(hosts)}\")
+        {:error, reason} ->
+          IO.puts(\"✗ Failed to configure passthrough: #{inspect(reason)}\")
+          System.halt(1)
+      end
+    " || { echo "Failed to configure passthrough"; exit 1; }
+fi
 
 echo ""
 echo "Running ${DISPLAY_NAME} load test (mock servers start automatically)..."
@@ -325,6 +374,21 @@ else
     # Start with distribution enabled so we can connect to Phoenix for report
     elixir --name "loadtest_${$}@127.0.0.1" --cookie reactive_proxy_secret \
         load_test/load_test.exs --protocol "$PROTOCOL" $EXTRA_ARGS 2>&1 | tee "$REPORT_FILE"
+fi
+
+# Clear passthrough hosts if this was a passthrough test
+if [[ "$PROTOCOL" == "http_passthrough" || "$PROTOCOL" == "https_passthrough" ]]; then
+    echo ""
+    echo "Clearing passthrough hosts..."
+    elixir --name "loadtest_cleanup_$$@127.0.0.1" --cookie reactive_proxy_secret -e "
+      true = Node.connect(:\"reactive_proxy@127.0.0.1\")
+      case :rpc.call(:\"reactive_proxy@127.0.0.1\", ReactiveProxy.Testing.LoadTestSetup, :clear_passthrough_hosts, []) do
+        {:ok, _tenant} ->
+          IO.puts(\"✓ Passthrough hosts cleared\")
+        {:error, reason} ->
+          IO.puts(\"Note: Could not clear passthrough hosts: #{inspect(reason)}\")
+      end
+    " 2>/dev/null || echo "Note: Could not clear passthrough hosts"
 fi
 
 echo ""
