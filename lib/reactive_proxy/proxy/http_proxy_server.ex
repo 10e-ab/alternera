@@ -3358,13 +3358,26 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   end
 
   defp do_handle_regular_http_request(socket, request_data, url, auth_info, tenant_id) do
-    result1 = should_record_exchange(request_data, tenant_id)
-    result2 = should_record_based_on_rate_limit(tenant_id)
-    should_record = result1 && result2
+    # Extract host from URL to check if it should be ignored
+    host = extract_host_from_url(url)
+    is_host_ignored = should_ignore_host?(host, tenant_id)
+
+    # Check recording conditions - skip if host is ignored
+    should_record =
+      if is_host_ignored do
+        false
+      else
+        result1 = should_record_exchange(request_data, tenant_id)
+        result2 = should_record_based_on_rate_limit(tenant_id)
+        result1 && result2
+      end
 
     Logger.info(
-      "[do_handle_regular_http_request] tenant=#{tenant_id} should_record_exchange=#{result1} rate_limit=#{result2} final=#{should_record}"
+      "[do_handle_regular_http_request] tenant=#{tenant_id} host=#{host} is_host_ignored=#{is_host_ignored} should_record=#{should_record}"
     )
+
+    # Log passthrough stats if host is ignored
+    log_passthrough_if_ignored(is_host_ignored, tenant_id, host)
 
     request_start_time = System.monotonic_time(:millisecond)
     user_id = Map.get(request_data, :user_id)
