@@ -237,17 +237,16 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
 
       case result do
         {:ok, updated_rule} ->
-          message =
-            if updated_rule.enabled,
-              do: "Rule '#{updated_rule.name}' enabled",
-              else: "Rule '#{updated_rule.name}' disabled"
-
           # Cache clearing happens automatically via ClearCacheAfterChange module
-          # Reload rules to get fresh state from database
+          # Update just the changed rule in the stream (no full reload)
+          # This prevents the table from "jumping" and provides better UX
+          enabled_count = fetch_enabled_count(socket.assigns.tenant_id, actor)
+
           socket =
             socket
-            |> notify_success(message)
-            |> load_rules()
+            |> stream_insert(:rules, updated_rule)
+            |> assign(:enabled_rules_count, enabled_count)
+            |> assign(:rules_changed_since_compilation, true)
 
           {:noreply, socket}
 
