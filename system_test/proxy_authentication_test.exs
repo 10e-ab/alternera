@@ -5,7 +5,7 @@ ReactiveProxy.SystemTest.Bootstrap.start()
 # Start ExUnit before loading test modules
 ExUnit.start(autorun: false)
 
-defmodule ReactiveProxy.SystemTest.ProxyAuthTest do
+defmodule ReactiveProxy.SystemTest.ProxyAuthenticationTest do
   @moduledoc """
   System tests for proxy authentication mechanisms.
 

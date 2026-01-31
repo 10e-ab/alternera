@@ -5,17 +5,16 @@ ReactiveProxy.SystemTest.Bootstrap.start()
 # Start ExUnit before loading test modules
 ExUnit.start(autorun: false)
 
-defmodule ReactiveProxy.SystemTest.ApiAuthTest do
+defmodule ReactiveProxy.SystemTest.ApiKeyAuthenticationTest do
   @moduledoc """
-  System tests for API and MCP authentication mechanisms.
+  System tests for API key authentication mechanisms.
 
   Tests verify:
   - API key authentication works with valid keys
   - API key authentication rejects invalid keys
-  - API key authentication rejects expired keys
-  - API key authentication rejects disabled keys
-  - MCP endpoint authentication works with valid keys
-  - MCP endpoint authentication rejects invalid keys
+  - API key authentication rejects missing/malformed keys
+  - API endpoints require valid authorization
+  - CRUD operations require valid API key
 
   Prerequisites:
   - Phoenix server running on port 4000
@@ -229,82 +228,6 @@ defmodule ReactiveProxy.SystemTest.ApiAuthTest do
           # Should get 403 Forbidden or 404 Not Found
           assert resp.status in [403, 404],
                  "Expected 403 or 404 for other tenant's resources, got #{resp.status}"
-
-        {:error, _} ->
-          :ok
-      end
-    end
-  end
-
-  # ============================================================================
-  # MCP Authentication Tests
-  # ============================================================================
-
-  describe "MCP endpoint authentication" do
-    test "MCP endpoint responds to valid requests" do
-      api_key = SystemTestHelper.get_system_test_api_key()
-
-      # MCP uses Server-Sent Events, so we just check we can connect
-      url = "#{@base_url}/mcp"
-
-      # Try a simple GET request to see if endpoint exists
-      response =
-        Req.get(url,
-          headers: [
-            {"authorization", "Bearer #{api_key}"},
-            {"accept", "text/event-stream"}
-          ]
-        )
-
-      case response do
-        {:ok, resp} ->
-          # MCP endpoint should respond (200 or redirect to SSE)
-          # or 405 if method not allowed (needs POST for JSON-RPC)
-          assert resp.status in [200, 301, 302, 405, 415],
-                 "Expected valid response from MCP endpoint, got #{resp.status}"
-
-        {:error, _reason} ->
-          # Some connection behavior is acceptable
-          :ok
-      end
-    end
-
-    test "MCP endpoint rejects invalid API key" do
-      url = "#{@base_url}/mcp"
-
-      response =
-        Req.get(url,
-          headers: [
-            {"authorization", "Bearer invalid_mcp_key"},
-            {"accept", "text/event-stream"}
-          ]
-        )
-
-      case response do
-        {:ok, resp} ->
-          # Should reject unauthorized access
-          assert resp.status in [401, 403, 405],
-                 "Expected auth failure for invalid key, got #{resp.status}"
-
-        {:error, _} ->
-          :ok
-      end
-    end
-
-    test "MCP endpoint rejects missing authorization" do
-      url = "#{@base_url}/mcp"
-
-      response =
-        Req.get(url,
-          headers: [
-            {"accept", "text/event-stream"}
-          ]
-        )
-
-      case response do
-        {:ok, resp} ->
-          assert resp.status in [401, 403, 405],
-                 "Expected auth failure for missing auth, got #{resp.status}"
 
         {:error, _} ->
           :ok

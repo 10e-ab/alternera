@@ -5,7 +5,7 @@ ReactiveProxy.SystemTest.Bootstrap.start()
 # Start ExUnit before loading test modules
 ExUnit.start(autorun: false)
 
-defmodule ReactiveProxy.SystemTest.AuthorizationTest do
+defmodule ReactiveProxy.SystemTest.ApiKeyAuthorizationTest do
   @moduledoc """
   System tests for authorization - verifying users can only access their own resources.
 
