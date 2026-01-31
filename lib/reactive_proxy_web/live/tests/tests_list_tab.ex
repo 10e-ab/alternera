@@ -385,7 +385,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     end
   end
 
-  def handle_event("toggle_expand", %{"test-id" => test_id}, socket) do
+  def handle_event("toggle_expand", %{"id" => test_id}, socket) do
     expanded_rows = socket.assigns.expanded_rows
     test_executions = socket.assigns.test_executions
 
@@ -402,15 +402,21 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
 
     socket =
       if is_expanding do
-        # Load executions when expanding (if not already loaded)
-        if Map.has_key?(test_executions, test_id) do
-          socket
-        else
-          load_test_executions(socket, test_id)
-        end
+        # Load executions and update_candidates when expanding
+        socket =
+          if Map.has_key?(test_executions, test_id) do
+            socket
+          else
+            load_test_executions(socket, test_id)
+          end
+
+        # Force restream to load update_candidates for the pending updates section
+        force_restream_test(socket, test_id)
       else
         # Clean up test_executions to free memory when collapsing
-        assign(socket, :test_executions, Map.delete(test_executions, test_id))
+        socket
+        |> assign(:test_executions, Map.delete(test_executions, test_id))
+        |> force_restream_test(test_id)
       end
 
     {:noreply, socket}

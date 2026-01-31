@@ -73,541 +73,387 @@
   </.reactive_filter_panel>
 
   <%!-- Tests Table --%>
-  <div class="bg-white dark:bg-gray-800 shadow-sm rounded-lg overflow-hidden">
-    <div class="overflow-x-auto">
-      <table class="w-full table-fixed divide-y divide-gray-200 dark:divide-gray-700">
-        <thead class="bg-gray-100 dark:bg-gray-700/90 border-b-2 border-gray-300 dark:border-gray-500">
-          <tr>
-            <th colspan="5" class="p-0">
-              <div class="flex items-center w-full">
-                <%!-- Name/Description: always visible, flexible --%>
-                <div
-                  class="flex-1 min-w-0 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider group cursor-pointer hover:bg-gray-200 dark:hover:bg-gray-600 select-none"
-                  phx-click="sort"
-                  phx-target={@myself}
-                  phx-value-field="name"
-                  phx-value-direction={
-                    if @sort_field == :name && @sort_direction == :asc, do: "desc", else: "asc"
-                  }
-                >
-                  <span class="inline-flex items-center gap-1 whitespace-nowrap">
-                    Name / Description
-                    <span class="inline-flex items-center">
-                      <%= if @sort_field == :name do %>
-                        <%= if @sort_direction == :asc do %>
-                          <.icon
-                            name="hero-chevron-up"
-                            class="size-4 text-blue-600 dark:text-blue-400"
-                          />
-                        <% else %>
-                          <.icon
-                            name="hero-chevron-down"
-                            class="size-4 text-blue-600 dark:text-blue-400"
-                          />
-                        <% end %>
-                      <% else %>
-                        <.icon name="hero-chevron-up-down" class="size-4 text-gray-400" />
-                      <% end %>
-                    </span>
-                  </span>
-                </div>
-                <%!-- Priority: show on lg+ --%>
-                <div
-                  class="hidden lg:block w-32 flex-shrink-0 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider group cursor-pointer hover:bg-gray-200 dark:hover:bg-gray-600 select-none"
-                  phx-click="sort"
-                  phx-target={@myself}
-                  phx-value-field="priority"
-                  phx-value-direction={
-                    if @sort_field == :priority && @sort_direction == :asc,
-                      do: "desc",
-                      else: "asc"
-                  }
-                >
-                  <span class="inline-flex items-center gap-1 whitespace-nowrap">
-                    Priority
-                    <span class="inline-flex items-center">
-                      <%= if @sort_field == :priority do %>
-                        <%= if @sort_direction == :asc do %>
-                          <.icon
-                            name="hero-chevron-up"
-                            class="size-4 text-blue-600 dark:text-blue-400"
-                          />
-                        <% else %>
-                          <.icon
-                            name="hero-chevron-down"
-                            class="size-4 text-blue-600 dark:text-blue-400"
-                          />
-                        <% end %>
-                      <% else %>
-                        <.icon name="hero-chevron-up-down" class="size-4 text-gray-400" />
-                      <% end %>
-                    </span>
-                  </span>
-                </div>
-                <%!-- Matches: show on lg+ --%>
-                <div
-                  class="hidden lg:block w-32 flex-shrink-0 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider group cursor-pointer hover:bg-gray-200 dark:hover:bg-gray-600 select-none"
-                  phx-click="sort"
-                  phx-target={@myself}
-                  phx-value-field="match_count"
-                  phx-value-direction={
-                    if @sort_field == :match_count && @sort_direction == :asc,
-                      do: "desc",
-                      else: "asc"
-                  }
-                >
-                  <span class="inline-flex items-center gap-1 whitespace-nowrap">
-                    Matches
-                    <span class="inline-flex items-center">
-                      <%= if @sort_field == :match_count do %>
-                        <%= if @sort_direction == :asc do %>
-                          <.icon
-                            name="hero-chevron-up"
-                            class="size-4 text-blue-600 dark:text-blue-400"
-                          />
-                        <% else %>
-                          <.icon
-                            name="hero-chevron-down"
-                            class="size-4 text-blue-600 dark:text-blue-400"
-                          />
-                        <% end %>
-                      <% else %>
-                        <.icon name="hero-chevron-up-down" class="size-4 text-gray-400" />
-                      <% end %>
-                    </span>
-                  </span>
-                </div>
-                <%!-- Status: show on md+ --%>
-                <div
-                  class="hidden md:block w-32 flex-shrink-0 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider group cursor-pointer hover:bg-gray-200 dark:hover:bg-gray-600 select-none"
-                  phx-click="sort"
-                  phx-target={@myself}
-                  phx-value-field="enabled"
-                  phx-value-direction={
-                    if @sort_field == :enabled && @sort_direction == :asc, do: "desc", else: "asc"
-                  }
-                >
-                  <span class="inline-flex items-center gap-1 whitespace-nowrap">
-                    Status
-                    <span class="inline-flex items-center">
-                      <%= if @sort_field == :enabled do %>
-                        <%= if @sort_direction == :asc do %>
-                          <.icon
-                            name="hero-chevron-up"
-                            class="size-4 text-blue-600 dark:text-blue-400"
-                          />
-                        <% else %>
-                          <.icon
-                            name="hero-chevron-down"
-                            class="size-4 text-blue-600 dark:text-blue-400"
-                          />
-                        <% end %>
-                      <% else %>
-                        <.icon name="hero-chevron-up-down" class="size-4 text-gray-400" />
-                      <% end %>
-                    </span>
-                  </span>
-                </div>
-                <%!-- Actions: always visible --%>
-                <div class="w-36 flex-shrink-0 px-6 py-4 text-center text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
-                  Actions
-                </div>
-              </div>
-            </th>
-          </tr>
-        </thead>
-        <tbody
-          id={"tests-list-#{@test_type}"}
-          phx-update="stream"
-          phx-hook="RowExpander"
-          class="bg-white dark:bg-gray-800 divide-y divide-gray-300 dark:divide-gray-600"
+  <.reactive_expandable_table
+    id={"tests-list-#{@test_type}"}
+    rows={@streams.tests}
+    row_id={fn test -> test.id end}
+    empty_message="No tests found"
+    sort_field={@sort_field}
+    sort_direction={@sort_direction}
+    sort_event="sort"
+    sort_target={@myself}
+    expanded_ids={@expanded_rows}
+    expand_event="toggle_expand"
+    expand_target={@myself}
+    expanded_title="Test Details"
+  >
+    <%!-- Name/Description Column --%>
+    <:col :let={test} label="Name / Description" field={:name} sortable={true}>
+      <% has_pending_updates = test.update_available == true %>
+      <div class="flex items-center gap-2 min-w-0">
+        <div
+          class="font-medium text-gray-900 dark:text-white truncate"
+          title={test.name || "Unnamed Test"}
         >
-          <tr
-            :for={{dom_id, test} <- @streams.tests}
-            id={dom_id}
-            data-row-id={test.id}
-            class={[
-              "group transition-all duration-150",
-              if(MapSet.member?(@expanded_rows, test.id),
-                do:
-                  "bg-gray-50 dark:bg-gray-700 ring-1 ring-gray-300 dark:ring-gray-600 border-l-2 border-gray-300 dark:border-gray-600",
-                else:
-                  "hover:bg-gray-50 dark:hover:bg-gray-700/50 border-l-2 border-transparent hover:border-gray-300 dark:hover:border-gray-600"
-              )
-            ]}
+          {test.name || "Unnamed Test"}
+        </div>
+        <%= if has_pending_updates do %>
+          <span
+            class="flex-shrink-0 inline-flex items-center px-1.5 py-0.5 text-xs font-semibold rounded-full bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200"
+            title="Update available - newer exchange found"
           >
-            <td colspan="5" class="p-0">
-              <!-- Main row content using flexbox for proper alignment -->
-              <div class="main-row-content flex items-center w-full cursor-pointer">
-                <%!-- Name/Description: always visible, flexible --%>
-                <div class="flex-1 min-w-0 px-6 py-4">
-                  <%!-- Use update_available flag for efficiency - update_candidates loaded on expand --%>
-                  <% has_pending_updates = test.update_available == true %>
-                  <div class="flex items-center gap-2 min-w-0">
-                    <div
-                      class="text-sm font-medium text-gray-900 dark:text-white truncate"
-                      title={test.name || "Unnamed Test"}
-                    >
-                      {test.name || "Unnamed Test"}
-                    </div>
-                    <%= if has_pending_updates do %>
-                      <span
-                        class="flex-shrink-0 inline-flex items-center px-1.5 py-0.5 text-xs font-semibold rounded-full bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200"
-                        title="Update available - newer exchange found"
-                      >
-                        <.icon name="hero-exclamation-circle" class="w-3 h-3 mr-0.5" />Update
-                      </span>
-                    <% end %>
-                    <%= if test.enabled and test.last_execution_result in [:error, :failure] do %>
-                      <span
-                        class={[
-                          "flex-shrink-0 inline-flex items-center px-1.5 py-0.5 text-xs font-semibold rounded-full",
-                          test.last_execution_result == :error &&
-                            "bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200",
-                          test.last_execution_result == :failure &&
-                            "bg-orange-100 text-orange-800 dark:bg-orange-900 dark:text-orange-200"
-                        ]}
-                        title={"Last execution: #{test.last_execution_result}"}
-                      >
-                        <.icon name="hero-x-circle" class="w-3 h-3 mr-0.5" />
-                        {if test.last_execution_result == :error, do: "Error", else: "Failed"}
-                      </span>
-                    <% end %>
-                  </div>
-                  <div class="text-sm text-gray-500 dark:text-gray-400 truncate">
-                    {test.description || ""}
-                  </div>
-                </div>
-                <%!-- Priority: show on lg+ --%>
-                <div class="hidden lg:block w-32 flex-shrink-0 px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-400">
-                  {test.priority}
-                </div>
-                <%!-- Matches: show on lg+ --%>
-                <div class="hidden lg:block w-32 flex-shrink-0 px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-400">
-                  {test.match_count || 0}
-                </div>
-                <%!-- Status: show on md+ --%>
-                <div
-                  class="hidden md:block w-32 flex-shrink-0 px-6 py-4 whitespace-nowrap"
-                  data-no-expand
-                >
-                  <button
-                    phx-click="toggle_enabled"
-                    phx-target={@myself}
-                    phx-value-test-id={test.id}
-                    class={[
-                      "inline-flex px-2 py-1 text-xs font-semibold rounded-full cursor-pointer",
-                      test.enabled &&
-                        "bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200",
-                      !test.enabled &&
-                        "bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-300"
-                    ]}
-                  >
-                    {if test.enabled, do: "Enabled", else: "Disabled"}
-                  </button>
-                </div>
-                <%!-- Actions: always visible --%>
-                <div
-                  class="w-36 flex-shrink-0 px-6 py-4 whitespace-nowrap text-center text-sm font-medium"
-                  data-no-expand
-                >
-                  <%= if test.type == :probe do %>
-                    <button
-                      phx-click="run_probe"
-                      phx-target={@myself}
-                      phx-value-test-id={test.id}
-                      class="text-green-600 hover:text-green-900 dark:text-green-400 dark:hover:text-green-300 mr-3"
-                      title="Run this probe now"
-                    >
-                      <.icon name="hero-play" class="h-4 w-4" />
-                    </button>
-                  <% end %>
-                  <button
-                    phx-click="edit_test"
-                    phx-target={@myself}
-                    phx-value-test-id={test.id}
-                    class="text-indigo-600 hover:text-indigo-900 dark:text-indigo-400 dark:hover:text-indigo-300 mr-3"
-                  >
-                    <.icon name="hero-pencil" class="h-4 w-4" />
-                  </button>
-                  <button
-                    phx-click="delete_test"
-                    phx-target={@myself}
-                    phx-value-test-id={test.id}
-                    data-confirm="Are you sure you want to delete this test?"
-                    class="text-red-600 hover:text-red-900 dark:text-red-400 dark:hover:text-red-300"
-                  >
-                    <.icon name="hero-trash" class="h-4 w-4" />
-                  </button>
-                </div>
-              </div>
-              
-<!-- Expanded details (render based on server state) -->
-              <div
-                class="row-details bg-gray-50 dark:bg-gray-800 px-6 py-4 border-t border-gray-300 dark:border-gray-600"
-                style={"display: #{if MapSet.member?(@expanded_rows, test.id), do: "block", else: "none"};"}
-              >
-                <!-- Collapse header with actions -->
-                <div class="flex items-center justify-between mb-4">
-                  <div class="flex items-center">
-                    <button
-                      type="button"
-                      class="collapse-btn flex items-center px-3 py-1.5 text-xs text-gray-600 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-600 rounded-md border border-gray-300 dark:border-gray-600 hover:border-gray-400 dark:hover:border-gray-500 transition-all duration-150 mr-3"
-                      title="Collapse details"
-                      aria-label="Collapse row details"
-                    >
-                      <.icon name="hero-chevron-up" class="w-3.5 h-3.5 mr-1" />
-                      <span class="hidden sm:inline">Collapse</span>
-                    </button>
-                    <h3 class="text-sm font-semibold text-gray-800 dark:text-gray-200">
-                      Test Details
-                    </h3>
-                  </div>
+            <.icon name="hero-exclamation-circle" class="w-3 h-3 mr-0.5" />Update
+          </span>
+        <% end %>
+        <%= if test.enabled and test.last_execution_result in [:error, :failure] do %>
+          <span
+            class={[
+              "flex-shrink-0 inline-flex items-center px-1.5 py-0.5 text-xs font-semibold rounded-full",
+              test.last_execution_result == :error &&
+                "bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200",
+              test.last_execution_result == :failure &&
+                "bg-orange-100 text-orange-800 dark:bg-orange-900 dark:text-orange-200"
+            ]}
+            title={"Last execution: #{test.last_execution_result}"}
+          >
+            <.icon name="hero-x-circle" class="w-3 h-3 mr-0.5" />
+            {if test.last_execution_result == :error, do: "Error", else: "Failed"}
+          </span>
+        <% end %>
+      </div>
+      <div class="text-gray-500 dark:text-gray-400 truncate">
+        {test.description || ""}
+      </div>
+    </:col>
 
-                  <%!-- Actions Menu - only show if there are actions available --%>
-                  <% has_actions = @scenarios_enabled or test.type == :mock %>
-                  <%= if has_actions do %>
-                    <div
-                      class="relative actions-dropdown"
-                      phx-click-away={JS.hide(to: "#actions_menu_#{test.id}")}
-                    >
-                      <button
-                        type="button"
-                        phx-click={JS.toggle(to: "#actions_menu_#{test.id}")}
-                        class="inline-flex items-center px-3 py-1.5 text-xs font-medium text-gray-700 dark:text-gray-200 bg-white dark:bg-gray-700 border border-gray-300 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-600 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 rounded-md shadow-sm"
-                      >
-                        <.icon name="hero-ellipsis-vertical" class="w-4 h-4" />
-                        <span class="ml-1">Actions</span>
-                      </button>
+    <%!-- Priority Column --%>
+    <:col
+      :let={test}
+      label="Priority"
+      class="hidden lg:block w-28"
+      field={:priority}
+      sortable={true}
+    >
+      {test.priority}
+    </:col>
 
-                      <div
-                        id={"actions_menu_#{test.id}"}
-                        class="hidden absolute right-0 mt-2 w-56 rounded-md shadow-lg bg-white dark:bg-gray-800 ring-1 ring-black ring-opacity-5 divide-y divide-gray-100 dark:divide-gray-700 z-50"
-                      >
-                        <div class="py-1">
-                          <%!-- Only show Add to Scenario when scenarios feature is enabled --%>
-                          <%= if @scenarios_enabled do %>
-                            <button
-                              type="button"
-                              phx-click="show_add_to_scenario"
-                              phx-target={@myself}
-                              phx-value-test-id={test.id}
-                              class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
-                            >
-                              <.icon
-                                name="hero-plus-circle"
-                                class="w-4 h-4 mr-2 text-purple-600 dark:text-purple-400"
-                              />
-                              <span>Add to Scenario</span>
-                            </button>
-                          <% end %>
+    <%!-- Matches Column --%>
+    <:col
+      :let={test}
+      label="Matches"
+      class="hidden lg:block w-28"
+      field={:match_count}
+      sortable={true}
+    >
+      {test.match_count || 0}
+    </:col>
 
-                          <%!-- Only show Check Staleness for mock tests --%>
-                          <%= if test.type == :mock do %>
-                            <button
-                              type="button"
-                              phx-click="check_staleness"
-                              phx-target={@myself}
-                              phx-value-test-id={test.id}
-                              class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
-                            >
-                              <.icon
-                                name="hero-arrow-path"
-                                class="w-4 h-4 mr-2 text-blue-600 dark:text-blue-400"
-                              />
-                              <span>Check Staleness</span>
-                            </button>
-                          <% end %>
-                        </div>
-                      </div>
-                    </div>
-                  <% end %>
-                </div>
+    <%!-- Status Column --%>
+    <:col :let={test} label="Status" class="hidden md:block w-28" field={:enabled} sortable={true}>
+      <button
+        data-no-expand
+        phx-click="toggle_enabled"
+        phx-target={@myself}
+        phx-value-test-id={test.id}
+        class={[
+          "inline-flex px-2 py-1 text-xs font-semibold rounded-full cursor-pointer",
+          test.enabled &&
+            "bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200",
+          !test.enabled &&
+            "bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-300"
+        ]}
+      >
+        {if test.enabled, do: "Enabled", else: "Disabled"}
+      </button>
+    </:col>
 
-                <%!-- Test ID --%>
-                <div class="flex items-center gap-2 mb-3 text-sm">
-                  <span class="text-gray-500 dark:text-gray-400">ID:</span>
-                  <code class="text-xs bg-gray-100 dark:bg-gray-700 px-1.5 py-0.5 rounded font-mono text-gray-700 dark:text-gray-300">
-                    {test.id}
-                  </code>
-                  <button
-                    type="button"
-                    id={"copy-test-id-#{test.id}"}
-                    data-copy-text={test.id}
-                    phx-hook="CopyContent"
-                    class="p-1 text-gray-400 hover:text-gray-600 dark:hover:text-gray-300"
-                    title="Copy test ID"
-                  >
-                    <.icon name="hero-clipboard-document" class="w-3.5 h-3.5" />
-                  </button>
-                </div>
+    <%!-- Actions Column --%>
+    <:col :let={test} label="Actions" class="w-32">
+      <div class="flex items-center justify-center gap-2" data-no-expand>
+        <%= if test.type == :probe do %>
+          <button
+            phx-click="run_probe"
+            phx-target={@myself}
+            phx-value-test-id={test.id}
+            class="text-green-600 hover:text-green-900 dark:text-green-400 dark:hover:text-green-300"
+            title="Run this probe now"
+          >
+            <.icon name="hero-play" class="h-4 w-4" />
+          </button>
+        <% end %>
+        <button
+          phx-click="edit_test"
+          phx-target={@myself}
+          phx-value-test-id={test.id}
+          class="text-indigo-600 hover:text-indigo-900 dark:text-indigo-400 dark:hover:text-indigo-300"
+        >
+          <.icon name="hero-pencil" class="h-4 w-4" />
+        </button>
+        <button
+          phx-click="delete_test"
+          phx-target={@myself}
+          phx-value-test-id={test.id}
+          data-confirm="Are you sure you want to delete this test?"
+          class="text-red-600 hover:text-red-900 dark:text-red-400 dark:hover:text-red-300"
+        >
+          <.icon name="hero-trash" class="h-4 w-4" />
+        </button>
+      </div>
+    </:col>
 
-                <%!-- Conditions --%>
-                <div class="mb-4">
-                  <h4 class="font-semibold text-gray-700 dark:text-gray-300 mb-2">Conditions</h4>
-                  <%= if test.conditions && map_size(test.conditions) > 0 do %>
-                    <ul class="space-y-1 text-sm">
-                      <%= for {_key, condition} <- test.conditions do %>
-                        <li class="text-gray-600 dark:text-gray-400">
-                          • {format_condition(condition)}
-                        </li>
-                      <% end %>
-                    </ul>
-                  <% else %>
-                    <p class="text-sm text-gray-500 dark:text-gray-400">
-                      No conditions configured
-                    </p>
-                  <% end %>
-                </div>
-
-                <%!-- Pending Updates --%>
-                <%= if test.update_available && Ash.Resource.loaded?(test, :update_candidates) && is_list(test.update_candidates) do %>
-                  <% pending =
-                    Enum.filter(test.update_candidates, fn c ->
-                      is_nil(c.applied_at) && is_nil(c.dismissed_at)
-                    end) %>
-                  <%= if length(pending) > 0 do %>
-                    <div class="mb-4 p-3 bg-yellow-50 dark:bg-yellow-900/20 rounded-lg">
-                      <h4 class="font-semibold text-yellow-800 dark:text-yellow-200 mb-2">
-                        {length(pending)} Update(s) Available
-                      </h4>
-                      <div class="space-y-2">
-                        <%= for candidate <- pending do %>
-                          <div class="flex items-center justify-between text-sm">
-                            <span class="text-yellow-700 dark:text-yellow-300">
-                              Changes: {if candidate.body_changed, do: "Body", else: ""}
-                              {if candidate.headers_changed, do: "Headers", else: ""}
-                              {if candidate.status_code_changed, do: "Status", else: ""}
-                            </span>
-                            <button
-                              type="button"
-                              phx-click="view_diff"
-                              phx-target={@myself}
-                              phx-value-candidate-id={candidate.id}
-                              phx-value-test-id={test.id}
-                              class="px-2 py-1 text-xs bg-yellow-600 text-white rounded hover:bg-yellow-700"
-                            >
-                              View Diff
-                            </button>
-                          </div>
-                        <% end %>
-                      </div>
-                    </div>
-                  <% end %>
-                <% end %>
-
-                <%!-- Recent Executions Section --%>
-                <div class="mb-4">
-                  <div class="flex items-center justify-between mb-2">
-                    <button
-                      type="button"
-                      phx-click="toggle_section"
-                      phx-target={@myself}
-                      phx-value-test-id={test.id}
-                      phx-value-section="executions"
-                      class="flex items-center gap-1 text-sm font-semibold text-gray-700 dark:text-gray-300 hover:text-gray-900 dark:hover:text-gray-100"
-                    >
-                      <% is_expanded =
-                        get_in(@expanded_sections, [test.id, "executions"]) || false %>
-                      <%= if is_expanded do %>
-                        <.icon name="hero-chevron-down" class="w-4 h-4" />
-                      <% else %>
-                        <.icon name="hero-chevron-right" class="w-4 h-4" />
-                      <% end %>
-                      Recent Executions
-                    </button>
-                    <button
-                      type="button"
-                      phx-click="refresh_executions"
-                      phx-target={@myself}
-                      phx-value-test-id={test.id}
-                      class="text-xs text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200"
-                    >
-                      <.icon name="hero-arrow-path" class="w-4 h-4" />
-                    </button>
-                  </div>
-
-                  <% is_expanded = get_in(@expanded_sections, [test.id, "executions"]) || false %>
-                  <%= if is_expanded do %>
-                    <% executions = Map.get(@test_executions, test.id, []) %>
-                    <%= if length(executions) > 0 do %>
-                      <div class="space-y-2">
-                        <%= for execution <- executions do %>
-                          <div
-                            class={[
-                              "flex items-center justify-between p-2 rounded text-sm cursor-pointer hover:bg-blue-50 dark:hover:bg-blue-900/20",
-                              execution.execution_result == :success &&
-                                "bg-green-50 dark:bg-green-900/20",
-                              execution.execution_result == :failure &&
-                                "bg-orange-50 dark:bg-orange-900/20",
-                              execution.execution_result == :error &&
-                                "bg-red-50 dark:bg-red-900/20"
-                            ]}
-                            data-no-expand
-                            phx-click="show_execution_details"
-                            phx-target={@myself}
-                            phx-value-execution-id={execution.id}
-                          >
-                            <div class="flex items-center gap-2">
-                              <%= case execution.execution_result do %>
-                                <% :success -> %>
-                                  <.icon name="hero-check-circle" class="w-4 h-4 text-green-600" />
-                                <% :failure -> %>
-                                  <.icon name="hero-x-circle" class="w-4 h-4 text-orange-600" />
-                                <% :error -> %>
-                                  <.icon
-                                    name="hero-exclamation-triangle"
-                                    class="w-4 h-4 text-red-600"
-                                  />
-                                <% _ -> %>
-                                  <.icon
-                                    name="hero-question-mark-circle"
-                                    class="w-4 h-4 text-gray-400"
-                                  />
-                              <% end %>
-                              <span class="text-gray-600 dark:text-gray-400">
-                                {Calendar.strftime(execution.inserted_at, "%Y-%m-%d %H:%M:%S")}
-                              </span>
-                            </div>
-                            <span class="text-xs text-gray-500">
-                              {execution.triggered_by || "manual"}
-                            </span>
-                          </div>
-                        <% end %>
-                      </div>
-                    <% else %>
-                      <p class="text-sm text-gray-500 dark:text-gray-400">No executions yet</p>
-                    <% end %>
-                  <% end %>
-                </div>
-              </div>
-            </td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
-
-    <%!-- Empty state --%>
-    <%= if @total_count == 0 do %>
-      <div class="text-center py-12 px-4">
-        <.icon name="hero-document-magnifying-glass" class="mx-auto h-12 w-12 text-gray-400" />
-        <h3 class="mt-2 text-sm font-semibold text-gray-900 dark:text-white">No tests found</h3>
-        <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
-          Get started by creating a new test.
-        </p>
-        <div class="mt-6">
+    <%!-- Expanded Content --%>
+    <:expanded :let={test}>
+      <%!-- Actions Menu - only show if there are actions available --%>
+      <% has_actions = @scenarios_enabled or test.type == :mock %>
+      <div :if={has_actions} class="flex justify-end mb-4">
+        <div
+          class="relative actions-dropdown"
+          phx-click-away={JS.hide(to: "#actions_menu_#{test.id}")}
+          data-no-expand
+        >
           <button
             type="button"
-            phx-click="new_test"
-            phx-target={@myself}
-            class="inline-flex items-center rounded-md bg-blue-600 px-3 py-2 text-sm font-semibold text-white shadow-sm hover:bg-blue-500"
+            data-no-expand
+            phx-click={JS.toggle(to: "#actions_menu_#{test.id}")}
+            class="inline-flex items-center px-3 py-1.5 text-xs font-medium text-gray-700 dark:text-gray-200 bg-white dark:bg-gray-700 border border-gray-300 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-600 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 rounded-md shadow-sm"
           >
-            <.icon name="hero-plus" class="-ml-0.5 mr-1.5 h-5 w-5" /> New Test
+            <.icon name="hero-ellipsis-vertical" class="w-4 h-4" />
+            <span class="ml-1">Actions</span>
           </button>
+
+          <div
+            id={"actions_menu_#{test.id}"}
+            class="hidden absolute right-0 mt-2 w-56 rounded-md shadow-lg bg-white dark:bg-gray-800 ring-1 ring-black ring-opacity-5 divide-y divide-gray-100 dark:divide-gray-700 z-50"
+          >
+            <div class="py-1">
+              <%!-- Only show Add to Scenario when scenarios feature is enabled --%>
+              <%= if @scenarios_enabled do %>
+                <button
+                  type="button"
+                  data-no-expand
+                  phx-click="show_add_to_scenario"
+                  phx-target={@myself}
+                  phx-value-test-id={test.id}
+                  class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
+                >
+                  <.icon
+                    name="hero-plus-circle"
+                    class="w-4 h-4 mr-2 text-purple-600 dark:text-purple-400"
+                  />
+                  <span>Add to Scenario</span>
+                </button>
+              <% end %>
+
+              <%!-- Only show Check Staleness for mock tests --%>
+              <%= if test.type == :mock do %>
+                <button
+                  type="button"
+                  data-no-expand
+                  phx-click="check_staleness"
+                  phx-target={@myself}
+                  phx-value-test-id={test.id}
+                  class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
+                >
+                  <.icon
+                    name="hero-arrow-path"
+                    class="w-4 h-4 mr-2 text-blue-600 dark:text-blue-400"
+                  />
+                  <span>Check Staleness</span>
+                </button>
+              <% end %>
+            </div>
+          </div>
         </div>
       </div>
-    <% end %>
-  </div>
+
+      <%!-- Details Content --%>
+      <div class="space-y-4">
+        <%!-- Test ID - inline format --%>
+        <div class="flex items-center gap-2">
+          <span class="text-sm text-gray-500 dark:text-gray-400">ID:</span>
+          <code class="text-sm bg-gray-100 dark:bg-gray-700 px-2 py-0.5 rounded font-mono text-gray-700 dark:text-gray-300">
+            {test.id}
+          </code>
+          <button
+            type="button"
+            data-no-expand
+            id={"copy-test-id-#{test.id}"}
+            data-copy-text={test.id}
+            phx-hook="CopyContent"
+            class="p-1 text-gray-400 hover:text-gray-600 dark:hover:text-gray-300"
+            title="Copy test ID"
+          >
+            <.icon name="hero-clipboard-document" class="w-4 h-4" />
+          </button>
+        </div>
+
+        <%!-- Conditions --%>
+        <div>
+          <h4 class="text-sm font-semibold text-gray-700 dark:text-gray-300 mb-2">
+            Conditions
+          </h4>
+          <%= if test.conditions && map_size(test.conditions) > 0 do %>
+            <ul class="space-y-1 text-sm">
+              <%= for {_key, condition} <- test.conditions do %>
+                <li class="text-gray-600 dark:text-gray-400">
+                  • {format_condition(condition)}
+                </li>
+              <% end %>
+            </ul>
+          <% else %>
+            <p class="text-sm text-gray-500 dark:text-gray-400 italic">
+              No conditions configured
+            </p>
+          <% end %>
+        </div>
+
+        <%!-- Pending Updates --%>
+        <%= if test.update_available && Ash.Resource.loaded?(test, :update_candidates) && is_list(test.update_candidates) do %>
+          <% pending =
+            Enum.filter(test.update_candidates, fn c ->
+              is_nil(c.applied_at) && is_nil(c.dismissed_at)
+            end) %>
+          <%= if length(pending) > 0 do %>
+            <div class="p-3 bg-yellow-50 dark:bg-yellow-900/20 rounded-lg">
+              <h4 class="font-semibold text-yellow-800 dark:text-yellow-200 mb-2">
+                {length(pending)} Update(s) Available
+              </h4>
+              <div class="space-y-2">
+                <%= for candidate <- pending do %>
+                  <div class="flex items-center justify-between text-sm">
+                    <span class="text-yellow-700 dark:text-yellow-300">
+                      Changes: {if candidate.body_changed, do: "Body", else: ""}
+                      {if candidate.headers_changed, do: "Headers", else: ""}
+                      {if candidate.status_code_changed, do: "Status", else: ""}
+                    </span>
+                    <button
+                      type="button"
+                      data-no-expand
+                      phx-click="view_diff"
+                      phx-target={@myself}
+                      phx-value-candidate-id={candidate.id}
+                      phx-value-test-id={test.id}
+                      class="px-2 py-1 text-xs bg-yellow-600 text-white rounded hover:bg-yellow-700"
+                    >
+                      View Diff
+                    </button>
+                  </div>
+                <% end %>
+              </div>
+            </div>
+          <% end %>
+        <% end %>
+
+        <%!-- Recent Executions Section --%>
+        <div>
+          <div class="flex items-center justify-between mb-2">
+            <button
+              type="button"
+              data-no-expand
+              phx-click="toggle_section"
+              phx-target={@myself}
+              phx-value-test-id={test.id}
+              phx-value-section="executions"
+              class="flex items-center gap-1 text-sm font-semibold text-gray-700 dark:text-gray-300 hover:text-gray-900 dark:hover:text-gray-100"
+            >
+              <% is_expanded =
+                get_in(@expanded_sections, [test.id, "executions"]) || false %>
+              <%= if is_expanded do %>
+                <.icon name="hero-chevron-down" class="w-4 h-4" />
+              <% else %>
+                <.icon name="hero-chevron-right" class="w-4 h-4" />
+              <% end %>
+              Recent Executions
+            </button>
+            <button
+              type="button"
+              data-no-expand
+              phx-click="refresh_executions"
+              phx-target={@myself}
+              phx-value-test-id={test.id}
+              class="text-xs text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200"
+            >
+              <.icon name="hero-arrow-path" class="w-4 h-4" />
+            </button>
+          </div>
+
+          <% is_expanded = get_in(@expanded_sections, [test.id, "executions"]) || false %>
+          <%= if is_expanded do %>
+            <% executions = Map.get(@test_executions, test.id, []) %>
+            <%= if length(executions) > 0 do %>
+              <div class="space-y-2">
+                <%= for execution <- executions do %>
+                  <div
+                    class={[
+                      "flex items-center justify-between p-2 rounded text-sm cursor-pointer hover:bg-blue-50 dark:hover:bg-blue-900/20",
+                      execution.execution_result == :success &&
+                        "bg-green-50 dark:bg-green-900/20",
+                      execution.execution_result == :failure &&
+                        "bg-orange-50 dark:bg-orange-900/20",
+                      execution.execution_result == :error &&
+                        "bg-red-50 dark:bg-red-900/20"
+                    ]}
+                    data-no-expand
+                    phx-click="show_execution_details"
+                    phx-target={@myself}
+                    phx-value-execution-id={execution.id}
+                  >
+                    <div class="flex items-center gap-2">
+                      <%= case execution.execution_result do %>
+                        <% :success -> %>
+                          <.icon name="hero-check-circle" class="w-4 h-4 text-green-600" />
+                        <% :failure -> %>
+                          <.icon name="hero-x-circle" class="w-4 h-4 text-orange-600" />
+                        <% :error -> %>
+                          <.icon
+                            name="hero-exclamation-triangle"
+                            class="w-4 h-4 text-red-600"
+                          />
+                        <% _ -> %>
+                          <.icon
+                            name="hero-question-mark-circle"
+                            class="w-4 h-4 text-gray-400"
+                          />
+                      <% end %>
+                      <span class="text-gray-600 dark:text-gray-400">
+                        {Calendar.strftime(execution.inserted_at, "%Y-%m-%d %H:%M:%S")}
+                      </span>
+                    </div>
+                    <span class="text-xs text-gray-500">
+                      {execution.triggered_by || "manual"}
+                    </span>
+                  </div>
+                <% end %>
+              </div>
+            <% else %>
+              <p class="text-sm text-gray-500 dark:text-gray-400 italic">No executions yet</p>
+            <% end %>
+          <% end %>
+        </div>
+      </div>
+    </:expanded>
+  </.reactive_expandable_table>
+
+  <%!-- Empty state (shown when total_count is 0) --%>
+  <%= if @total_count == 0 do %>
+    <div class="bg-white dark:bg-gray-800 shadow-sm rounded-lg text-center py-12 px-4 mt-4">
+      <.icon name="hero-document-magnifying-glass" class="mx-auto h-12 w-12 text-gray-400" />
+      <h3 class="mt-2 text-sm font-semibold text-gray-900 dark:text-white">No tests found</h3>
+      <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
+        Get started by creating a new test.
+      </p>
+      <div class="mt-6">
+        <button
+          type="button"
+          phx-click="new_test"
+          phx-target={@myself}
+          class="inline-flex items-center rounded-md bg-blue-600 px-3 py-2 text-sm font-semibold text-white shadow-sm hover:bg-blue-500"
+        >
+          <.icon name="hero-plus" class="-ml-0.5 mr-1.5 h-5 w-5" /> New Test
+        </button>
+      </div>
+    </div>
+  <% end %>
 
   <%!-- Execution Details Modal --%>
   <.reactive_modal

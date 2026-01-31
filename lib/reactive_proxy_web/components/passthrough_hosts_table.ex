@@ -32,8 +32,7 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
 
       <div
         id={"passthrough_menu_#{@id_prefix}"}
-        class="hidden fixed right-4 w-56 rounded-md shadow-lg bg-white dark:bg-gray-800 ring-1 ring-black ring-opacity-5 divide-y divide-gray-100 dark:divide-gray-700"
-        style="z-index: 9999;"
+        class="hidden absolute right-0 mt-1 w-56 rounded-md shadow-lg bg-white dark:bg-gray-800 ring-1 ring-black ring-opacity-5 divide-y divide-gray-100 dark:divide-gray-700 z-50"
       >
         <%!-- Actions for record_selected mode: add to recorded_hosts --%>
         <div :if={@recording_mode == :record_selected} class="py-1">
