@@ -20,11 +20,11 @@
 - [ ] Clean up README 
 - [ ] Verify installation steps in README
 - [ ] Create a new system test suite for e2e tests
-- [ ] Create a test solution for verifying the authentication and authorization flows
-   - Proxy authentication
-   - UI authentication
-   - API key authentication
-   - MCP authentication
+- [-] Create a test solution for verifying the authentication and authorization flows
+   - [x] Proxy authentication (system_test/proxy_auth_test.exs)
+   - [ ] UI authentication (requires browser/Wallaby - skip for now)
+   - [x] API key authentication (system_test/api_auth_test.exs)
+   - [x] MCP authentication (system_test/api_auth_test.exs)
 
 
 ### Settings & Configuration
