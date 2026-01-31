@@ -146,6 +146,13 @@ defmodule ReactiveProxy.RoutingRules.CompilationStatus do
           :ok
         end
       end
+
+      # Invalidate the eval mode cache when active_version changes
+      change after_action(fn changeset, result, _context ->
+               tenant_id = result.tenant_id
+               ReactiveProxy.RoutingRules.RuleEvaluator.invalidate_eval_mode_cache(tenant_id)
+               {:ok, result}
+             end)
     end
 
     # Action for starting compilation process
