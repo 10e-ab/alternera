@@ -52,7 +52,8 @@ const ResizableTable = {
   },
 
   attachResizeHandlers() {
-    const handles = this.el.querySelectorAll('thead [data-resize-handle]');
+    // Support both table-based (thead) and div-based structures
+    const handles = this.el.querySelectorAll('[data-resize-handle]');
 
     handles.forEach(handle => {
       if (handle.dataset.resizeAttached) return;
@@ -113,7 +114,8 @@ const ResizableTable = {
 
   lockAllColumnWidths() {
     // Capture current widths of all columns to prevent flex from interfering
-    const headers = this.el.querySelectorAll('thead [data-col-id]');
+    // Support both table-based (thead) and div-based structures - take first occurrence of each col-id
+    const headers = this.el.querySelectorAll('[data-col-id]');
     headers.forEach(header => {
       const colId = header.dataset.colId;
       if (!this.columnWidths[colId]) {

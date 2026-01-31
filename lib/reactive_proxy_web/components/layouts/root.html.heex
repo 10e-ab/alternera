@@ -63,8 +63,8 @@
           if (key && key.startsWith('table_column_widths_')) {
             try {
               const dataTableId = key.replace('table_column_widths_', '');
-              // Element ID is resizable-table-{suffix} where dataTableId is http-exchange-table-{suffix}
-              const elementId = 'resizable-table-' + dataTableId.replace('http-exchange-table-', '');
+              // Element ID is resizable-table-{dataTableId}
+              const elementId = 'resizable-table-' + dataTableId;
               const widths = JSON.parse(localStorage.getItem(key));
               Object.entries(widths).forEach(([colId, width]) => {
                 css += `#${elementId} [data-col-id="${colId}"] { width: ${width}px !important; min-width: ${width}px !important; max-width: ${width}px !important; flex: none !important; } `;

@@ -802,6 +802,10 @@ defmodule ReactiveProxyWeb.CoreComponents do
     default: nil,
     doc: "function that takes a row and returns a navigate URL, making the entire row clickable"
 
+  attr :resizable, :boolean,
+    default: true,
+    doc: "whether columns can be resized by dragging"
+
   slot :col, required: true do
     attr :label, :string, required: true
     attr :class, :string, doc: "additional CSS classes for the column (th and td)"
@@ -813,17 +817,23 @@ defmodule ReactiveProxyWeb.CoreComponents do
   def reactive_simple_table(assigns) do
     ~H"""
     <div class={@class}>
-      <div class="bg-white dark:bg-gray-800 shadow-sm rounded-lg overflow-hidden">
+      <div
+        id={"resizable-table-#{@id}"}
+        phx-hook={@resizable && "ResizableTable"}
+        data-table-id={@id}
+        class="bg-white dark:bg-gray-800 shadow-sm rounded-lg overflow-hidden"
+      >
         <div class="overflow-x-auto">
           <%!-- Flexbox-based table for responsive column hiding --%>
           <div class="w-full min-w-0">
             <%!-- Header row --%>
-            <div class="bg-gray-100 dark:bg-gray-700/90 border-b-2 border-gray-300 dark:border-gray-500">
+            <div class="bg-gray-100 dark:bg-gray-700/90 border-b-2 border-gray-300 dark:border-gray-500 relative">
               <div class="flex items-center w-full">
                 <div
                   :for={col <- @col}
+                  data-col-id={slugify_col_id(col.label)}
                   class={[
-                    "px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider",
+                    "px-4 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider relative",
                     col[:sortable] && @sort_event &&
                       "group cursor-pointer hover:bg-gray-200 dark:hover:bg-gray-600 select-none",
                     simple_table_col_class(col[:class])
@@ -851,8 +861,37 @@ defmodule ReactiveProxyWeb.CoreComponents do
                       />
                     <% end %>
                   </span>
+                  <%= if @resizable do %>
+                    <div
+                      data-resize-handle={slugify_col_id(col.label)}
+                      class="resize-handle absolute right-0 top-3 bottom-3 w-0.5 cursor-col-resize bg-gray-300/25 hover:bg-blue-500/60 hover:w-1 transition-all z-10"
+                    >
+                    </div>
+                  <% end %>
                 </div>
               </div>
+              <%= if @resizable do %>
+                <button
+                  type="button"
+                  class="reset-column-widths absolute right-0 top-0 bottom-0 flex items-center justify-center px-3 text-gray-400/70 hover:text-blue-500 bg-gray-100 dark:bg-gray-700/90 border-none cursor-pointer transition-colors z-20"
+                  title="Reset column widths"
+                >
+                  <svg
+                    xmlns="http://www.w3.org/2000/svg"
+                    fill="none"
+                    viewBox="0 0 24 24"
+                    stroke-width="1.5"
+                    stroke="currentColor"
+                    class="w-3.5 h-3.5"
+                  >
+                    <path
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                      d="M9 4.5v15m6-15v15m-10.875 0h15.75c.621 0 1.125-.504 1.125-1.125V5.625c0-.621-.504-1.125-1.125-1.125H4.125C3.504 4.5 3 5.004 3 5.625v12.75c0 .621.504 1.125 1.125 1.125Z"
+                    />
+                  </svg>
+                </button>
+              <% end %>
             </div>
             <%!-- Body rows - supports both lists and streams --%>
             <% is_stream = is_struct(@rows, Phoenix.LiveView.LiveStream) %>
@@ -885,8 +924,9 @@ defmodule ReactiveProxyWeb.CoreComponents do
                     >
                       <div
                         :for={col <- @col}
+                        data-col-id={slugify_col_id(col.label)}
                         class={[
-                          "px-6 py-4 text-sm text-gray-900 dark:text-gray-100",
+                          "px-4 py-4 text-sm text-gray-900 dark:text-gray-100 overflow-hidden",
                           simple_table_col_class(col[:class])
                         ]}
                       >
@@ -904,8 +944,9 @@ defmodule ReactiveProxyWeb.CoreComponents do
                     >
                       <div
                         :for={col <- @col}
+                        data-col-id={slugify_col_id(col.label)}
                         class={[
-                          "px-6 py-4 text-sm text-gray-900 dark:text-gray-100",
+                          "px-4 py-4 text-sm text-gray-900 dark:text-gray-100 overflow-hidden",
                           simple_table_col_class(col[:class])
                         ]}
                       >
@@ -946,6 +987,14 @@ defmodule ReactiveProxyWeb.CoreComponents do
       # No width - make it flexible
       "#{class} flex-1 min-w-0"
     end
+  end
+
+  # Convert column label to a valid CSS/HTML ID
+  defp slugify_col_id(label) when is_binary(label) do
+    label
+    |> String.downcase()
+    |> String.replace(~r/[^a-z0-9]+/, "-")
+    |> String.trim("-")
   end
 
   # Sort indicator component for table headers

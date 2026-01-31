@@ -186,6 +186,9 @@ defmodule ReactiveProxyWeb.Components.MishkaComponents do
           reactive_input: 1,
           reactive_pagination: 1
         ]
+
+      import ReactiveProxyWeb.Components.ReactiveExpandableTable,
+        only: [reactive_expandable_table: 1]
     end
   end
 end

@@ -991,6 +991,7 @@ const RuleRowExpander = {
 };
 
 // Hook to handle row expansion in the monitoring view
+// Works with both table-based (tr) and div-based row structures
 const RowExpander = {
   mounted() {
     // Handle click events on rows
@@ -1010,16 +1011,18 @@ const RowExpander = {
       const collapseBtn = e.target.closest(".collapse-btn");
 
       if (collapseBtn) {
-        // Handle collapse button click
-        const tr = collapseBtn.closest("tr");
-        const detailsDiv = tr.querySelector(".row-details");
-        const rowId = tr.getAttribute("data-row-id");
+        // Handle collapse button click - find row by data-row-id (works with tr or div)
+        const row = collapseBtn.closest("[data-row-id]");
+        if (!row) return;
+
+        const detailsDiv = row.querySelector(".row-details");
+        const rowId = row.getAttribute("data-row-id");
 
         detailsDiv.style.display = "none";
         // Remove expanded styling
-        tr.classList.remove("bg-gray-50", "dark:bg-gray-700", "ring-1", "ring-gray-300", "dark:ring-gray-600", "border-gray-300", "dark:border-gray-600");
+        row.classList.remove("bg-gray-50", "dark:bg-gray-700", "ring-1", "ring-gray-300", "dark:ring-gray-600", "border-gray-300", "dark:border-gray-600");
         // Add collapsed/hover styling
-        tr.classList.add("hover:bg-gray-50", "dark:hover:bg-gray-700/50", "border-transparent", "hover:border-gray-300", "dark:hover:border-gray-600");
+        row.classList.add("hover:bg-gray-50", "dark:hover:bg-gray-700/50", "border-transparent", "hover:border-gray-300", "dark:hover:border-gray-600");
 
         // Notify server
         this.pushEvent("client_collapsed_row", {id: rowId});
@@ -1029,25 +1032,25 @@ const RowExpander = {
       // Check if we clicked on the main row content
       const mainRowContent = e.target.closest(".main-row-content");
       if (!mainRowContent) return;
-      
-      // Find the parent tr
-      const tr = mainRowContent.closest("tr");
-      if (!tr) return;
-      
-      const rowId = tr.getAttribute("data-row-id");
+
+      // Find the parent row element (works with tr or div via data-row-id)
+      const row = mainRowContent.closest("[data-row-id]");
+      if (!row) return;
+
+      const rowId = row.getAttribute("data-row-id");
       if (!rowId) return;
-      
+
       // Find the details div within this row
-      const detailsDiv = tr.querySelector(".row-details");
+      const detailsDiv = row.querySelector(".row-details");
       if (!detailsDiv) return;
-      
+
       // Toggle visibility
       if (detailsDiv.style.display === "none" || detailsDiv.style.display === "") {
         detailsDiv.style.display = "block";
         // Add expanded styling
-        tr.classList.add("bg-gray-50", "dark:bg-gray-700", "ring-1", "ring-gray-300", "dark:ring-gray-600", "border-gray-300", "dark:border-gray-600");
+        row.classList.add("bg-gray-50", "dark:bg-gray-700", "ring-1", "ring-gray-300", "dark:ring-gray-600", "border-gray-300", "dark:border-gray-600");
         // Remove collapsed/hover styling
-        tr.classList.remove("hover:bg-gray-50", "dark:hover:bg-gray-700/50", "border-transparent", "hover:border-gray-300", "dark:hover:border-gray-600");
+        row.classList.remove("hover:bg-gray-50", "dark:hover:bg-gray-700/50", "border-transparent", "hover:border-gray-300", "dark:hover:border-gray-600");
 
         // Auto-prettify JSON content when expanding
         const formatButtons = detailsDiv.querySelectorAll('button[phx-click="prettify_body"]');
@@ -1061,9 +1064,9 @@ const RowExpander = {
       } else {
         detailsDiv.style.display = "none";
         // Remove expanded styling
-        tr.classList.remove("bg-gray-50", "dark:bg-gray-700", "ring-1", "ring-gray-300", "dark:ring-gray-600", "border-gray-300", "dark:border-gray-600");
+        row.classList.remove("bg-gray-50", "dark:bg-gray-700", "ring-1", "ring-gray-300", "dark:ring-gray-600", "border-gray-300", "dark:border-gray-600");
         // Add collapsed/hover styling
-        tr.classList.add("hover:bg-gray-50", "dark:hover:bg-gray-700/50", "border-transparent", "hover:border-gray-300", "dark:hover:border-gray-600");
+        row.classList.add("hover:bg-gray-50", "dark:hover:bg-gray-700/50", "border-transparent", "hover:border-gray-300", "dark:hover:border-gray-600");
 
         // Notify server that we collapsed a row (for auto-pause)
         this.pushEvent("client_collapsed_row", {id: rowId});
