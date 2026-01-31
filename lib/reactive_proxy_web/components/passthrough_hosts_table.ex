@@ -18,6 +18,8 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
       class="relative actions-dropdown"
       phx-click-away={JS.hide(to: "#passthrough_menu_#{@id_prefix}")}
       data-no-expand="true"
+      id={"passthrough_dropdown_wrapper_#{@id_prefix}"}
+      phx-hook="DropdownPosition"
     >
       <button
         type="button"
@@ -32,7 +34,8 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
 
       <div
         id={"passthrough_menu_#{@id_prefix}"}
-        class="hidden absolute right-0 mt-1 w-56 rounded-md shadow-lg bg-white dark:bg-gray-800 ring-1 ring-black ring-opacity-5 divide-y divide-gray-100 dark:divide-gray-700 z-50"
+        class="hidden fixed w-56 rounded-md shadow-lg bg-white dark:bg-gray-800 ring-1 ring-black ring-opacity-5 divide-y divide-gray-100 dark:divide-gray-700"
+        style="z-index: 9999;"
       >
         <%!-- Actions for record_selected mode: add to recorded_hosts --%>
         <div :if={@recording_mode == :record_selected} class="py-1">
