@@ -8,9 +8,9 @@
 - [ ] Manually test body transformers
 - [-] Rename "Monitoring" to "Live" or "Live Monitor"
   - Renamed the label only
-- [ ] "Organization Settings" tab in show tenant view should be renamed, maybe "Proxy Settings" or just "Settings"
+- [x] "Organization Settings" tab in show tenant view renamed to "Settings"
 - [ ] Can we support resizeable columns in the tables? (Per user setting)
-- [ ] Can we support choosing columns to disable in tables? (Per user setting)
+- [ ] Can we support choosing columns to display in tables? (Per user setting)
 
 ### High Priority
 ### Search & Monitoring
