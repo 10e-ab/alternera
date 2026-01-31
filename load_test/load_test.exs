@@ -825,11 +825,6 @@ defmodule LoadTest.Runner do
   defp protocol_title(:http_passthrough), do: "HTTP Passthrough"
   defp protocol_title(:https_passthrough), do: "HTTPS Passthrough"
 
-  # Maps passthrough protocols to their underlying client protocol
-  defp underlying_protocol(:http_passthrough), do: :http
-  defp underlying_protocol(:https_passthrough), do: :https
-  defp underlying_protocol(protocol), do: protocol
-
   # Maps passthrough protocols to the mock server protocol
   defp mock_server_protocol(:http_passthrough), do: :http
   defp mock_server_protocol(:https_passthrough), do: :https
@@ -912,7 +907,7 @@ defmodule LoadTest.Runner do
   # Scenario Runners
   # =============================================================================
 
-  defp run_small_payload_scenarios(scenarios, protocol, title, proxy_available, ports, delay_ms, http_methods, payload_mode \\ :small) do
+  defp run_small_payload_scenarios(scenarios, protocol, title, proxy_available, ports, delay_ms, http_methods, payload_mode) do
     Enum.map(scenarios, fn {name, concurrency, total, num_ports, iterations} ->
       effective_total = total * iterations
       iter_info = if iterations > 1, do: " x#{iterations} iterations", else: ""
@@ -1100,7 +1095,7 @@ defmodule LoadTest.Runner do
   # Small Payload Scenario Dispatch
   # =============================================================================
 
-  defp run_scenario(:http, concurrency, total, num_ports, iterations, mode, ports, delay_ms, http_methods, payload_mode \\ :small) do
+  defp run_scenario(:http, concurrency, total, num_ports, iterations, mode, ports, delay_ms, http_methods, payload_mode) do
     Http1Client.run_scenario(
       :http,
       concurrency,
