@@ -825,33 +825,6 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               </div>
             </div>
 
-            <div :if={@response && @response.status_code}>
-              <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Exchange Id:</span>
-              <div class="mt-1 flex items-center gap-2">
-                <p class="text-sm text-gray-600 dark:text-gray-400">
-                  {@request.id}
-                </p>
-                <button
-                  type="button"
-                  phx-hook="CopyContent"
-                  id={"copy-request-id-#{@request.id}"}
-                  data-copy-text={@request.id}
-                  class="inline-flex items-center p-1 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150"
-                  title="Copy exchange ID to clipboard"
-                >
-                  <.icon name="hero-clipboard-document" class="w-4 h-4" />
-                </button>
-                <div class="flex items-center gap-1 flex-shrink-0">
-                  <ReactiveProxyWeb.Components.AdvancedSearch.filter_buttons
-                    :if={@show_filter_buttons}
-                    field="id"
-                    value={@request.id}
-                    event="add_filter"
-                  />
-                </div>
-              </div>
-            </div>
-
             <.test_execution_details
               test_executed={Map.get(@full_exchange, :test_executed, false)}
               test_id={Map.get(@full_exchange, :executed_test_id)}
