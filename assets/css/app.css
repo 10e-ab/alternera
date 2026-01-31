@@ -331,3 +331,9 @@
 .scrollbar-hide::-webkit-scrollbar {
   display: none;  /* Chrome, Safari and Opera */
 }
+
+/* Resizable table - active resize handle */
+.resize-handle.resizing {
+  @apply bg-blue-500/80 w-2;
+}
+

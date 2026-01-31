@@ -1,0 +1,224 @@
+/**
+ * ResizableTable hook for drag-to-resize table columns
+ *
+ * Usage: Add phx-hook="ResizableTable" to a table element with data-table-id="unique-id"
+ * Column headers should have data-col-id="column-name" attribute
+ * Resize handles should have data-resize-handle="column-name" attribute
+ * Reset button should have class="reset-column-widths"
+ */
+const ResizableTable = {
+  mounted() {
+    this.tableId = this.el.dataset.tableId;
+
+    if (!this.tableId) {
+      console.warn('ResizableTable: data-table-id is required');
+      return;
+    }
+
+    this.storageKey = `table_column_widths_${this.tableId}`;
+    this.resizing = null;
+    this.minWidth = 20;
+    this.columnWidths = {}; // In-memory cache of column widths
+
+    // Create a <style> element for column widths - this automatically applies to new rows
+    this.styleElement = document.createElement('style');
+    this.styleElement.id = `resizable-table-styles-${this.tableId}`;
+    document.head.appendChild(this.styleElement);
+
+    // Bind handlers for cleanup
+    this.boundMouseMove = this.handleMouseMove.bind(this);
+    this.boundMouseUp = this.handleMouseUp.bind(this);
+
+    // Load saved widths and apply via CSS, attach event handlers
+    this.loadSavedWidths();
+    this.applyColumnWidthsCSS();
+    this.attachResizeHandlers();
+    this.attachResetButton();
+  },
+
+  updated() {
+    // Re-attach handlers after LiveView updates (CSS already applies to new rows)
+    this.attachResizeHandlers();
+    this.attachResetButton();
+  },
+
+  destroyed() {
+    document.removeEventListener('mousemove', this.boundMouseMove);
+    document.removeEventListener('mouseup', this.boundMouseUp);
+    // Remove the style element
+    if (this.styleElement && this.styleElement.parentNode) {
+      this.styleElement.parentNode.removeChild(this.styleElement);
+    }
+  },
+
+  attachResizeHandlers() {
+    const handles = this.el.querySelectorAll('thead [data-resize-handle]');
+
+    handles.forEach(handle => {
+      if (handle.dataset.resizeAttached) return;
+      handle.dataset.resizeAttached = 'true';
+
+      const colId = handle.dataset.resizeHandle;
+      const header = handle.closest('[data-col-id]');
+
+      handle.addEventListener('mousedown', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        this.startResize(e, header, handle);
+      });
+
+      handle.addEventListener('dblclick', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        this.autoFitColumn(colId);
+      });
+    });
+  },
+
+  attachResetButton() {
+    const btn = this.el.querySelector('.reset-column-widths');
+    if (!btn || btn.dataset.resetAttached) return;
+    btn.dataset.resetAttached = 'true';
+
+    btn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      this.resetWidths();
+    });
+  },
+
+  startResize(e, header, handle) {
+    const colId = header.dataset.colId;
+
+    // Lock all column widths on first resize to prevent flex interference
+    if (Object.keys(this.columnWidths).length === 0) {
+      this.lockAllColumnWidths();
+    }
+
+    this.resizing = {
+      header: header,
+      handle: handle,
+      colId: colId,
+      startX: e.clientX,
+      startWidth: header.offsetWidth
+    };
+
+    handle.classList.add('resizing');
+    this.el.style.cursor = 'col-resize';
+    this.el.style.userSelect = 'none';
+
+    document.addEventListener('mousemove', this.boundMouseMove);
+    document.addEventListener('mouseup', this.boundMouseUp);
+  },
+
+  lockAllColumnWidths() {
+    // Capture current widths of all columns to prevent flex from interfering
+    const headers = this.el.querySelectorAll('thead [data-col-id]');
+    headers.forEach(header => {
+      const colId = header.dataset.colId;
+      if (!this.columnWidths[colId]) {
+        this.columnWidths[colId] = header.offsetWidth;
+      }
+    });
+    this.applyColumnWidthsCSS();
+  },
+
+  handleMouseMove(e) {
+    if (!this.resizing) return;
+
+    const delta = e.clientX - this.resizing.startX;
+    const newWidth = Math.max(this.minWidth, this.resizing.startWidth + delta);
+
+    // Update in-memory cache and apply via CSS
+    this.columnWidths[this.resizing.colId] = newWidth;
+    this.applyColumnWidthsCSS();
+  },
+
+  handleMouseUp() {
+    if (!this.resizing) return;
+
+    // Save the final width to localStorage
+    this.saveColumnWidths();
+
+    this.resizing.handle.classList.remove('resizing');
+    this.el.style.cursor = '';
+    this.el.style.userSelect = '';
+
+    document.removeEventListener('mousemove', this.boundMouseMove);
+    document.removeEventListener('mouseup', this.boundMouseUp);
+
+    this.resizing = null;
+  },
+
+  applyColumnWidthsCSS() {
+    // Generate CSS rules for all column widths
+    // Once any column is resized, ALL columns get fixed widths to prevent flex interference
+    const tableSelector = `#${CSS.escape(this.el.id)}`;
+    let css = '';
+
+    Object.entries(this.columnWidths).forEach(([colId, width]) => {
+      css += `
+        ${tableSelector} [data-col-id="${colId}"] {
+          width: ${width}px !important;
+          min-width: ${width}px !important;
+          max-width: ${width}px !important;
+          flex: none !important;
+        }
+      `;
+    });
+
+    this.styleElement.textContent = css;
+  },
+
+  saveColumnWidths() {
+    try {
+      localStorage.setItem(this.storageKey, JSON.stringify(this.columnWidths));
+    } catch (e) {
+      console.warn('ResizableTable: Failed to save column widths', e);
+    }
+  },
+
+  loadSavedWidths() {
+    try {
+      this.columnWidths = JSON.parse(localStorage.getItem(this.storageKey) || '{}');
+    } catch (e) {
+      console.warn('ResizableTable: Failed to load saved widths', e);
+      this.columnWidths = {};
+    }
+  },
+
+  autoFitColumn(colId) {
+    const cells = this.el.querySelectorAll(`[data-col-id="${colId}"]`);
+    if (cells.length === 0) return;
+
+    // Temporarily remove CSS constraints by clearing style element
+    const savedCSS = this.styleElement.textContent;
+    this.styleElement.textContent = '';
+
+    let maxWidth = this.minWidth;
+
+    cells.forEach(cell => {
+      const naturalWidth = cell.scrollWidth;
+      maxWidth = Math.max(maxWidth, naturalWidth + 16);
+    });
+
+    // Restore CSS and update with new width
+    this.columnWidths[colId] = maxWidth;
+    this.applyColumnWidthsCSS();
+    this.saveColumnWidths();
+  },
+
+  resetWidths() {
+    try {
+      localStorage.removeItem(this.storageKey);
+      this.columnWidths = {};
+      this.styleElement.textContent = '';
+      // Reload to get default flex layout back
+      window.location.reload();
+    } catch (e) {
+      console.warn('ResizableTable: Failed to reset widths', e);
+    }
+  }
+};
+
+export default ResizableTable;

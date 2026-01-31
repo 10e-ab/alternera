@@ -24,6 +24,7 @@ import { hooks as colocatedHooks } from "phoenix-colocated/reactive_proxy";
 import Sortable from "sortablejs";
 import TimelineChart from "./hooks/timeline_chart";
 import VariableInput from "./hooks/variable_input";
+import ResizableTable from "./hooks/resizable_table";
 
 // Download hook to handle file downloads from LiveView
 const DownloadHook = {
@@ -1862,6 +1863,7 @@ const liveSocket = new LiveSocket("/live", Socket, {
     VariableInput: VariableInput,
     TogglePasswordVisibility: TogglePasswordVisibility,
     PageVisibility: PageVisibility,
+    ResizableTable: ResizableTable,
   },
 });
 // Show progress bar on live navigation and form submits

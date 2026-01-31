@@ -50,6 +50,35 @@
         window.addEventListener("phx:set-theme", (e) => setTheme(e.target.dataset.phxTheme));
       })();
     </script>
+    <script>
+      // Apply saved table column widths before render to prevent flash
+      (() => {
+        const style = document.createElement('style');
+        style.id = 'resizable-table-preload-styles';
+        let css = '';
+
+        // Find all saved table column widths in localStorage
+        for (let i = 0; i < localStorage.length; i++) {
+          const key = localStorage.key(i);
+          if (key && key.startsWith('table_column_widths_')) {
+            try {
+              const dataTableId = key.replace('table_column_widths_', '');
+              // Element ID is resizable-table-{suffix} where dataTableId is http-exchange-table-{suffix}
+              const elementId = 'resizable-table-' + dataTableId.replace('http-exchange-table-', '');
+              const widths = JSON.parse(localStorage.getItem(key));
+              Object.entries(widths).forEach(([colId, width]) => {
+                css += `#${elementId} [data-col-id="${colId}"] { width: ${width}px !important; min-width: ${width}px !important; max-width: ${width}px !important; flex: none !important; } `;
+              });
+            } catch (e) {}
+          }
+        }
+
+        if (css) {
+          style.textContent = css;
+          document.head.appendChild(style);
+        }
+      })();
+    </script>
   </head>
   <body class="bg-white dark:bg-gray-900">
     {@inner_content}

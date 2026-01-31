@@ -95,6 +95,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   attr :sort_direction, :atom, required: true
   attr :sort_event, :string, default: nil
   attr :class, :string, default: ""
+  attr :col_id, :string, default: nil, doc: "Column ID for resizable columns"
   slot :inner_block
 
   defp flex_sortable_header(assigns) do
@@ -112,9 +113,10 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
     <div
       class={[
         @class,
-        "text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider",
+        "relative text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider",
         @sortable && "group cursor-pointer hover:bg-gray-200 dark:hover:bg-gray-600 select-none"
       ]}
+      data-col-id={@col_id}
       phx-click={@sortable && @sort_event}
       phx-value-field={@sortable && to_string(@field)}
       phx-value-direction={@sortable && @next_direction}
@@ -145,6 +147,13 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
         <% end %>
         {render_slot(@inner_block)}
       </span>
+      <%!-- Resize handle --%>
+      <div
+        :if={@col_id}
+        class="resize-handle absolute right-0 top-3 bottom-3 w-0.5 cursor-col-resize bg-gray-300/25 hover:bg-blue-500/60 hover:w-1 transition-all z-10"
+        data-resize-handle={@col_id}
+      >
+      </div>
     </div>
     """
   end
@@ -383,12 +392,17 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
   def http_exchange_table(assigns) do
     ~H"""
-    <div class="bg-white dark:bg-gray-800 shadow-sm rounded-lg overflow-hidden">
+    <div
+      class="bg-white dark:bg-gray-800 shadow-sm rounded-lg overflow-hidden"
+      phx-hook="ResizableTable"
+      data-table-id={"http-exchange-table-#{@id}"}
+      id={"resizable-table-#{@id}"}
+    >
       <div class="overflow-x-auto">
         <table class="w-full table-fixed divide-y divide-gray-200 dark:divide-gray-700">
           <thead class="bg-gray-100 dark:bg-gray-700/90 border-b-2 border-gray-300 dark:border-gray-500">
             <tr>
-              <th colspan="9" class="p-0">
+              <th colspan="9" class="p-0 relative">
                 <!-- Header using flexbox to match body layout -->
                 <div class="flex items-center w-full">
                   <%!-- Timestamp: show on sm+ --%>
@@ -398,7 +412,8 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                     sort_field={@sort_field}
                     sort_direction={@sort_direction}
                     sort_event={@sort_event}
-                    class="hidden sm:flex w-48 flex-shrink-0 px-6 py-4"
+                    class="hidden sm:flex w-44 flex-shrink-0 px-4 py-4"
+                    col_id="timestamp"
                   >
                     <span class="text-[10px] text-gray-400 normal-case ml-1">
                       ({get_timezone_abbreviation(@timezone)})
@@ -411,7 +426,8 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                     sort_field={@sort_field}
                     sort_direction={@sort_direction}
                     sort_event={@sort_event}
-                    class="flex-1 min-w-[150px] sm:min-w-[250px] px-6 py-4"
+                    class="flex-1 min-w-[150px] sm:min-w-[250px] px-4 py-4 overflow-hidden"
+                    col_id="url"
                   />
                   <%!-- Method: show on md+ --%>
                   <.flex_sortable_header
@@ -420,7 +436,8 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                     sort_field={@sort_field}
                     sort_direction={@sort_direction}
                     sort_event={@sort_event}
-                    class="hidden md:flex w-[104px] flex-shrink-0 px-6 py-4"
+                    class="hidden md:flex w-28 flex-shrink-0 px-4 py-4"
+                    col_id="method"
                   />
                   <%!-- Status: always visible --%>
                   <.flex_sortable_header
@@ -429,11 +446,20 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                     sort_field={@sort_field}
                     sort_direction={@sort_direction}
                     sort_event={@sort_event}
-                    class="w-20 flex-shrink-0 px-2 py-4"
+                    class="w-[6.5rem] flex-shrink-0 px-4 py-4"
+                    col_id="status"
                   />
                   <%!-- Protocol: show on xl+ --%>
-                  <div class="hidden xl:block w-48 flex-shrink-0 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
+                  <div
+                    class="relative hidden xl:block w-52 flex-shrink-0 px-4 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider"
+                    data-col-id="protocol"
+                  >
                     Protocol
+                    <div
+                      class="resize-handle absolute right-0 top-3 bottom-3 w-0.5 cursor-col-resize bg-gray-300/25 hover:bg-blue-500/60 hover:w-1 transition-all z-10"
+                      data-resize-handle="protocol"
+                    >
+                    </div>
                   </div>
                   <%!-- Response Time: show on sm+ --%>
                   <.flex_sortable_header
@@ -442,21 +468,67 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                     sort_field={@sort_field}
                     sort_direction={@sort_direction}
                     sort_event={@sort_event}
-                    class="hidden sm:flex w-[6.5rem] flex-shrink-0 px-6 py-4"
+                    class="hidden sm:flex w-[6.5rem] flex-shrink-0 px-4 py-4"
+                    col_id="time"
                   />
                   <%!-- Size: show on xl+ --%>
-                  <div class="hidden xl:block w-52 flex-shrink-0 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
+                  <div
+                    class="relative hidden xl:block w-52 flex-shrink-0 px-4 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider"
+                    data-col-id="size"
+                  >
                     Size
+                    <div
+                      class="resize-handle absolute right-0 top-3 bottom-3 w-0.5 cursor-col-resize bg-gray-300/25 hover:bg-blue-500/60 hover:w-1 transition-all z-10"
+                      data-resize-handle="size"
+                    >
+                    </div>
                   </div>
                   <%!-- Rules: show on xl+, flexible width --%>
-                  <div class="hidden xl:flex w-16 flex-shrink-0 px-3 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
+                  <div
+                    class="relative hidden xl:flex w-16 flex-shrink-0 px-4 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider"
+                    data-col-id="rules"
+                  >
                     Rules
+                    <div
+                      class="resize-handle absolute right-0 top-3 bottom-3 w-0.5 cursor-col-resize bg-gray-300/25 hover:bg-blue-500/60 hover:w-1 transition-all z-10"
+                      data-resize-handle="rules"
+                    >
+                    </div>
                   </div>
                   <%!-- Test: show on xl+ --%>
-                  <div class="hidden xl:flex w-24 flex-shrink-0 px-3 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
+                  <div
+                    class="relative hidden xl:flex w-24 flex-shrink-0 px-4 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider"
+                    data-col-id="test"
+                  >
                     Test
+                    <div
+                      class="resize-handle absolute right-0 top-3 bottom-3 w-0.5 cursor-col-resize bg-gray-300/25 hover:bg-blue-500/60 hover:w-1 transition-all z-10"
+                      data-resize-handle="test"
+                    >
+                    </div>
                   </div>
                 </div>
+                <%!-- Reset column widths button - positioned outside flex flow --%>
+                <button
+                  type="button"
+                  class="reset-column-widths absolute right-0 top-0 bottom-0 flex items-center justify-center px-3 text-gray-400/70 hover:text-blue-500 bg-gray-100 dark:bg-gray-700/90 border-none cursor-pointer transition-colors z-20"
+                  title="Reset column widths"
+                >
+                  <svg
+                    xmlns="http://www.w3.org/2000/svg"
+                    fill="none"
+                    viewBox="0 0 24 24"
+                    stroke-width="1.5"
+                    stroke="currentColor"
+                    class="w-3.5 h-3.5"
+                  >
+                    <path
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                      d="M9 4.5v15m6-15v15m-10.875 0h15.75c.621 0 1.125-.504 1.125-1.125V5.625c0-.621-.504-1.125-1.125-1.125H4.125C3.504 4.5 3 5.004 3 5.625v12.75c0 .621.504 1.125 1.125 1.125Z"
+                    />
+                  </svg>
+                </button>
               </th>
             </tr>
           </thead>
@@ -484,11 +556,17 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                 <!-- Main row content using flexbox for proper alignment with responsive columns -->
                 <div class="main-row-content flex items-center w-full cursor-pointer">
                   <%!-- Timestamp: show on sm+ --%>
-                  <div class="hidden sm:block w-48 flex-shrink-0 px-6 py-4 whitespace-nowrap text-sm text-gray-600 dark:text-gray-300">
+                  <div
+                    class="hidden sm:block w-44 flex-shrink-0 px-4 py-4 whitespace-nowrap text-sm text-gray-600 dark:text-gray-300 overflow-hidden"
+                    data-col-id="timestamp"
+                  >
                     {format_timestamp(exchange.requested_at, @timezone)}
                   </div>
                   <%!-- URL: always visible, flexible width --%>
-                  <div class="flex-1 min-w-[150px] sm:min-w-[250px] px-6 py-4 text-sm text-gray-900 dark:text-white font-mono">
+                  <div
+                    class="flex-1 min-w-[150px] sm:min-w-[250px] px-4 py-4 text-sm text-gray-900 dark:text-white font-mono overflow-hidden"
+                    data-col-id="url"
+                  >
                     <div class="truncate">
                       <span class="cursor-help" title={exchange.url}>
                         {exchange.url}
@@ -496,11 +574,17 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                     </div>
                   </div>
                   <%!-- Method: show on md+ --%>
-                  <div class="hidden md:block w-[104px] flex-shrink-0 px-6 py-4 whitespace-nowrap">
+                  <div
+                    class="hidden md:block w-28 flex-shrink-0 px-4 py-4 whitespace-nowrap overflow-hidden"
+                    data-col-id="method"
+                  >
                     <.method_badge method={exchange.method} />
                   </div>
                   <%!-- Status: always visible --%>
-                  <div class="w-20 flex-shrink-0 px-2 py-4 whitespace-nowrap">
+                  <div
+                    class="w-[6.5rem] flex-shrink-0 px-4 py-4 whitespace-nowrap overflow-hidden"
+                    data-col-id="status"
+                  >
                     <.status_badge
                       :if={exchange.status_code}
                       status_code={exchange.status_code}
@@ -513,7 +597,10 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                     </span>
                   </div>
                   <%!-- Protocol: show on xl+ --%>
-                  <div class="hidden xl:flex w-48 flex-shrink-0 px-6 py-4 whitespace-nowrap items-center gap-1">
+                  <div
+                    class="hidden xl:flex w-52 flex-shrink-0 px-4 py-4 whitespace-nowrap items-center gap-1 overflow-hidden"
+                    data-col-id="protocol"
+                  >
                     <.protocol_badge protocol={Map.get(exchange, :client_protocol, "HTTP/1.1")} />
                     <span
                       :if={Map.get(exchange, :protocol_version)}
@@ -527,7 +614,10 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                     />
                   </div>
                   <%!-- Response Time: show on sm+ --%>
-                  <div class="hidden sm:block w-[6.5rem] flex-shrink-0 px-6 py-4 whitespace-nowrap text-sm text-gray-900 dark:text-white">
+                  <div
+                    class="hidden sm:block w-[6.5rem] flex-shrink-0 px-4 py-4 whitespace-nowrap text-sm text-gray-900 dark:text-white overflow-hidden"
+                    data-col-id="time"
+                  >
                     <span :if={Map.has_key?(exchange, :response_time_ms) && exchange.response_time_ms}>
                       {format_duration(exchange.response_time_ms)}
                     </span>
@@ -542,11 +632,17 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                     </span>
                   </div>
                   <%!-- Size: show on xl+ --%>
-                  <div class="hidden xl:block w-52 flex-shrink-0 px-6 py-4 whitespace-nowrap text-sm text-gray-900 dark:text-white">
+                  <div
+                    class="hidden xl:block w-52 flex-shrink-0 px-4 py-4 whitespace-nowrap text-sm text-gray-900 dark:text-white overflow-hidden"
+                    data-col-id="size"
+                  >
                     {body_sizes_display(exchange)}
                   </div>
                   <%!-- Rules: show on xl+, flexible width --%>
-                  <div class="hidden xl:flex w-16 flex-shrink-0 px-3 py-4 whitespace-nowrap">
+                  <div
+                    class="hidden xl:flex w-16 flex-shrink-0 px-4 py-4 whitespace-nowrap overflow-hidden"
+                    data-col-id="rules"
+                  >
                     <.rules_applied_badge
                       rules_applied={Map.get(exchange, :rules_applied, false)}
                       rule_mode={Map.get(exchange, :rule_evaluation_mode)}
@@ -555,7 +651,10 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                     />
                   </div>
                   <%!-- Test: show on xl+ --%>
-                  <div class="hidden xl:flex w-24 flex-shrink-0 px-3 py-4 whitespace-nowrap">
+                  <div
+                    class="hidden xl:flex w-24 flex-shrink-0 px-4 py-4 whitespace-nowrap overflow-hidden"
+                    data-col-id="test"
+                  >
                     <.test_executed_badge
                       test_executed={Map.get(exchange, :test_executed, false)}
                       test_id={Map.get(exchange, :executed_test_id)}
