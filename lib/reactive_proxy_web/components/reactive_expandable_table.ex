@@ -221,12 +221,14 @@ defmodule ReactiveProxyWeb.Components.ReactiveExpandableTable do
   end
 
   # Helper to convert column class to flex-compatible classes
+  # Only treat explicit width classes (w-XX) as fixed, not min-w or max-w
   defp col_class(nil), do: "flex-1 min-w-0"
 
   defp col_class(class) when is_binary(class) do
-    has_width = String.contains?(class, "w-")
+    # Match explicit width classes like "w-36", "w-48", "w-[200px]" but NOT "min-w-" or "max-w-"
+    has_fixed_width = Regex.match?(~r/(?<![a-z-])w-/, class)
 
-    if has_width do
+    if has_fixed_width do
       if String.contains?(class, "flex-shrink-0") do
         class
       else
