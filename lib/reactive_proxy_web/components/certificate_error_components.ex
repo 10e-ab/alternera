@@ -5,6 +5,7 @@ defmodule ReactiveProxyWeb.CertificateErrorComponents do
   use Phoenix.Component
   import ReactiveProxyWeb.CoreComponents
   import ReactiveProxyWeb.Components.ReactiveExpandableTable
+  import ReactiveProxyWeb.Components.ReactiveDetailsView
   alias Phoenix.LiveView.JS
 
   attr :stream, :any, required: true
@@ -116,67 +117,62 @@ defmodule ReactiveProxyWeb.CertificateErrorComponents do
           </div>
         </div>
         <%!-- Details Content --%>
-        <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          <%!-- Left Column --%>
-          <div class="space-y-4">
-            <h4 class="text-xs font-semibold text-gray-700 dark:text-gray-300 uppercase tracking-wider mb-2">
-              Error Details
-            </h4>
-            <dl class="space-y-2">
-              <div>
-                <dt class="text-xs text-gray-600 dark:text-gray-400">Error Type</dt>
-                <dd class="text-sm text-gray-900 dark:text-gray-100 mt-1">
-                  <.error_type_badge type={error.error_type} />
-                </dd>
-              </div>
-              <div>
-                <dt class="text-xs text-gray-600 dark:text-gray-400">Direction</dt>
-                <dd class="text-sm text-gray-900 dark:text-gray-100 mt-1">
-                  <.direction_badge direction={error.error_direction} />
-                </dd>
-              </div>
-              <div>
-                <dt class="text-xs text-gray-600 dark:text-gray-400">Full Error Message</dt>
-                <dd class="text-sm text-gray-900 dark:text-gray-100 mt-1 font-mono bg-gray-100 dark:bg-gray-800 p-2 rounded">
-                  {error.error_message}
-                </dd>
-              </div>
-              <div>
-                <dt class="text-xs text-gray-600 dark:text-gray-400">Host</dt>
-                <dd class="text-sm text-gray-900 dark:text-gray-100 mt-1 font-mono">
-                  {error.host}:{error.port}
-                </dd>
-              </div>
-            </dl>
-          </div>
-          <%!-- Right Column --%>
-          <div class="space-y-4">
-            <h4 class="text-xs font-semibold text-gray-700 dark:text-gray-300 uppercase tracking-wider mb-2">
-              Certificate Information
-            </h4>
-            <div class="space-y-2">
-              <div :if={error.server_certificate_pem}>
-                <dt class="text-xs text-gray-600 dark:text-gray-400">Server Certificate</dt>
-                <dd class="text-xs text-gray-900 dark:text-gray-100 mt-1 font-mono bg-gray-100 dark:bg-gray-800 p-2 rounded overflow-x-auto max-h-40 overflow-y-auto">
-                  <pre>{error.server_certificate_pem}</pre>
-                </dd>
-              </div>
-              <div :if={error.server_certificate_chain != []}>
-                <dt class="text-xs text-gray-600 dark:text-gray-400">
-                  Certificate Chain ({length(error.server_certificate_chain)} certificates)
-                </dt>
-                <dd class="text-xs text-gray-900 dark:text-gray-100 mt-1 font-mono bg-gray-100 dark:bg-gray-800 p-2 rounded overflow-x-auto max-h-40 overflow-y-auto">
-                  <pre :for={cert <- error.server_certificate_chain}>{cert}</pre>
-                </dd>
-              </div>
-              <div :if={!error.server_certificate_pem && error.server_certificate_chain == []}>
-                <p class="text-sm text-gray-500 dark:text-gray-400 italic">
-                  No certificate information available
-                </p>
-              </div>
-            </div>
-          </div>
-        </div>
+        <.details_grid>
+          <%!-- Left Column: Error Details --%>
+          <.details_section title="Error Details">
+            <.details_field label="Error Type">
+              <.error_type_badge type={error.error_type} />
+            </.details_field>
+
+            <.details_field label="Direction">
+              <.direction_badge direction={error.error_direction} />
+            </.details_field>
+
+            <.details_field
+              label="Host"
+              value={"#{error.host}:#{error.port}"}
+              id={"copy-host-#{error.id}"}
+              monospace
+              copy
+            />
+
+            <.details_code_block
+              label="Full Error Message"
+              value={error.error_message}
+              id={"copy-error-#{error.id}"}
+            />
+          </.details_section>
+
+          <%!-- Right Column: Certificate Information --%>
+          <.details_section title="Certificate Information">
+            <.details_collapsible
+              :if={error.server_certificate_pem}
+              title="Server Certificate"
+              id={"cert-pem-#{error.id}"}
+              copy_text={error.server_certificate_pem}
+            >
+              <pre class="text-xs font-mono bg-gray-100 dark:bg-gray-800 p-2 rounded overflow-x-auto max-h-40 overflow-y-auto">{error.server_certificate_pem}</pre>
+            </.details_collapsible>
+
+            <.details_collapsible
+              :if={error.server_certificate_chain != []}
+              title={"Certificate Chain (#{length(error.server_certificate_chain)} certificates)"}
+              id={"cert-chain-#{error.id}"}
+              copy_text={Enum.join(error.server_certificate_chain, "\n")}
+            >
+              <pre
+                :for={cert <- error.server_certificate_chain}
+                class="text-xs font-mono bg-gray-100 dark:bg-gray-800 p-2 rounded overflow-x-auto max-h-40 overflow-y-auto mb-2"
+              >{cert}</pre>
+            </.details_collapsible>
+
+            <.details_empty
+              :if={!error.server_certificate_pem && error.server_certificate_chain == []}
+              message="No certificate information available"
+              icon="hero-document"
+            />
+          </.details_section>
+        </.details_grid>
       </:expanded>
     </.reactive_expandable_table>
     """
