@@ -1318,26 +1318,24 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
   end
 
   defp sort_hosts(hosts, sort_by, sort_order) do
-    sorted =
+    sorter =
       case sort_by do
-        :last_accessed ->
-          Enum.sort_by(hosts, & &1.last_seen, {:desc, DateTime})
-
-        :total_traffic ->
-          Enum.sort_by(hosts, & &1.count, :desc)
-
-        :name ->
-          Enum.sort_by(hosts, & &1.host, :asc)
-
-        _ ->
-          Enum.sort_by(hosts, & &1.last_seen, {:desc, DateTime})
+        :last_accessed -> & &1.last_seen
+        :total_traffic -> & &1.count
+        :connection_count -> & &1.connection_count
+        :name -> & &1.host
+        _ -> & &1.last_seen
       end
 
-    if sort_order == :asc and sort_by != :name do
-      Enum.reverse(sorted)
-    else
-      sorted
-    end
+    # For datetime fields, use DateTime comparison
+    sort_opts =
+      if sort_by in [:last_accessed, nil] do
+        {sort_order, DateTime}
+      else
+        sort_order
+      end
+
+    Enum.sort_by(hosts, sorter, sort_opts)
   end
 
   defp paginate_hosts(hosts, page, per_page) do

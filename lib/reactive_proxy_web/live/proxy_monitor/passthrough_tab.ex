@@ -170,23 +170,14 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTab do
     {:noreply, socket}
   end
 
-  def handle_event("sort_hosts", %{"field" => field}, socket) do
+  def handle_event("sort_hosts", %{"field" => field, "direction" => direction}, socket) do
     field_atom = String.to_existing_atom(field)
-    current_sort_by = socket.assigns.hosts_sort_by
-    current_order = socket.assigns.hosts_sort_order
-
-    # Toggle order if same field, otherwise default to desc
-    new_order =
-      if field_atom == current_sort_by do
-        if current_order == :asc, do: :desc, else: :asc
-      else
-        :desc
-      end
+    direction_atom = String.to_existing_atom(direction)
 
     socket =
       socket
       |> assign(:hosts_sort_by, field_atom)
-      |> assign(:hosts_sort_order, new_order)
+      |> assign(:hosts_sort_order, direction_atom)
       |> assign(:hosts_loading, true)
       |> load_hosts_data()
 
@@ -438,7 +429,9 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTab do
       hosts: [],
       total: 0,
       page: 1,
-      per_page: @page_size
+      per_page: @page_size,
+      sort_by: :connection_count,
+      sort_order: :desc
     }
   end
 

@@ -356,167 +356,90 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
       </form>
     </div>
 
-    <div class="bg-white dark:bg-gray-800 shadow-sm rounded-lg">
-      <%!-- Table --%>
-      <div class="overflow-x-auto overflow-y-visible rounded-lg">
-        <table class="w-full table-fixed divide-y divide-gray-200 dark:divide-gray-700">
-          <thead class="bg-gray-100 dark:bg-gray-700/90 border-b-2 border-gray-300 dark:border-gray-500">
-            <tr>
-              <th colspan="8" class="p-0">
-                <div class="flex items-center w-full">
-                  <%!-- Last Accessed: show on sm+ --%>
-                  <div class="hidden sm:block w-56 flex-shrink-0 px-6 py-3 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
-                    Last Accessed
-                    <span class="text-[10px] text-gray-400 normal-case">
-                      ({get_timezone_abbreviation(@timezone)})
-                    </span>
-                  </div>
-                  <%!-- Host: always visible, flexible --%>
-                  <div class="flex-1 min-w-0 px-6 py-3 text-left">
-                    <button
-                      phx-click="sort_hosts"
-                      phx-target={@target}
-                      phx-value-field="name"
-                      class="text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider flex items-center hover:text-gray-900 dark:hover:text-white"
-                    >
-                      Host
-                      <.sort_indicator
-                        field="name"
-                        current_sort={@hosts_data[:sort_by]}
-                        sort_order={@hosts_data[:sort_order]}
-                      />
-                    </button>
-                  </div>
-                  <%!-- Type: always visible --%>
-                  <div class="w-[8.5rem] flex-shrink-0 px-6 py-3 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
-                    Type
-                  </div>
-                  <%!-- Connections: show on md+ --%>
-                  <div class="hidden md:block w-32 flex-shrink-0 px-6 py-3 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
-                    Connections
-                  </div>
-                  <%!-- Requests: show on md+ --%>
-                  <div class="hidden md:block w-32 flex-shrink-0 px-6 py-3 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
-                    Requests
-                  </div>
-                  <%!-- Traffic: show on lg+ --%>
-                  <div class="hidden lg:block w-48 flex-shrink-0 px-6 py-3 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
-                    Traffic
-                  </div>
-                  <%!-- Fallbacks: show on lg+ --%>
-                  <div class="hidden lg:block w-32 flex-shrink-0 px-6 py-3 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
-                    Fallbacks
-                  </div>
-                  <%!-- Actions: show on xl+ --%>
-                  <div class="hidden xl:block w-32 flex-shrink-0 px-6 py-3 text-right text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
-                    Actions
-                  </div>
-                </div>
-              </th>
-            </tr>
-          </thead>
-          <tbody
-            id="passthrough-hosts-table"
-            phx-update="stream"
-            class="bg-white dark:bg-gray-800"
-          >
-            <tr
-              :if={@loading && (@passthrough_hosts_stream == nil || @passthrough_hosts_stream == [])}
-              id="passthrough-hosts-loading"
-              class="bg-white dark:bg-gray-800"
-            >
-              <td colspan="7" class="px-6 py-8 text-center">
-                <div class="flex justify-center">
-                  <div class="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-500"></div>
-                </div>
-                <p class="mt-2 text-sm text-gray-500 dark:text-gray-400">Loading hosts...</p>
-              </td>
-            </tr>
-
-            <tr
-              :if={
-                !@loading && (!@hosts_data || @hosts_data.hosts == [] || @hosts_data.total_count == 0)
-              }
-              id="passthrough-hosts-empty"
-              class="bg-white dark:bg-gray-800"
-            >
-              <td colspan="7" class="px-6 py-8 text-center text-sm text-gray-500 dark:text-gray-400">
-                No passthrough hosts found
-              </td>
-            </tr>
-
-            <tr
-              :for={{id, host} <- @passthrough_hosts_stream || []}
-              id={id}
-              class="hover:bg-gray-50 dark:hover:bg-gray-700"
-            >
-              <td colspan="8" class="p-0">
-                <div class="flex items-center w-full">
-                  <%!-- Last Accessed: show on sm+ --%>
-                  <div class="hidden sm:block w-56 flex-shrink-0 px-6 py-3 whitespace-nowrap text-sm text-gray-600 dark:text-gray-300">
-                    {format_timestamp(host.last_seen, @timezone)}
-                  </div>
-                  <%!-- Host: always visible, flexible --%>
-                  <div class="flex-1 min-w-0 px-6 py-3 whitespace-nowrap">
-                    <div
-                      class="text-sm font-medium text-gray-900 dark:text-white truncate"
-                      title={host.host}
-                    >
-                      {host.host}
-                    </div>
-                  </div>
-                  <%!-- Type: always visible --%>
-                  <div class="w-[8.5rem] flex-shrink-0 px-6 py-3 whitespace-nowrap">
-                    <div class="flex gap-1 items-center min-h-[20px]">
-                      <%= for type <- Enum.reject(host.types, &nil_or_empty?/1) do %>
-                        <span key={type} class={type_badge_class(type)}>
-                          {format_type(type)}
-                        </span>
-                      <% end %>
-                    </div>
-                  </div>
-                  <%!-- Connections: show on md+ --%>
-                  <div class="hidden md:block w-32 flex-shrink-0 px-6 py-3 whitespace-nowrap text-sm text-gray-900 dark:text-white">
-                    {format_count(Map.get(host, :connection_count, 0))}
-                  </div>
-                  <%!-- Requests: show on md+ --%>
-                  <div class="hidden md:block w-32 flex-shrink-0 px-6 py-3 whitespace-nowrap text-sm text-gray-900 dark:text-white">
-                    {format_count(Map.get(host, :request_count, 0))}
-                  </div>
-                  <%!-- Traffic: show on lg+ --%>
-                  <div class="hidden lg:block w-48 flex-shrink-0 px-6 py-3 whitespace-nowrap text-sm text-gray-900 dark:text-white">
-                    ↑ {format_bytes(host.bytes_sent)} ↓ {format_bytes(host.bytes_received)}
-                  </div>
-                  <%!-- Fallbacks: show on lg+ --%>
-                  <div class="hidden lg:block w-32 flex-shrink-0 px-6 py-3 whitespace-nowrap">
-                    <div
-                      :if={host.fallback_rate && host.fallback_rate > 0}
-                      class={fallback_rate_class(host.fallback_rate)}
-                    >
-                      {Float.round(host.fallback_rate, 1)}%
-                    </div>
-                    <div
-                      :if={!host.fallback_rate || host.fallback_rate == 0}
-                      class="text-sm text-gray-400 dark:text-gray-500"
-                    >
-                      -
-                    </div>
-                  </div>
-                  <%!-- Actions: show on xl+ --%>
-                  <div class="hidden xl:block w-32 flex-shrink-0 px-6 py-4 whitespace-nowrap text-right">
-                    <.passthrough_actions_dropdown
-                      host={host.host}
-                      recording_mode={@recording_mode}
-                      id_prefix={"passthrough_#{host.host |> String.replace(".", "_")}"}
-                      target={@target}
-                    />
-                  </div>
-                </div>
-              </td>
-            </tr>
-          </tbody>
-        </table>
+    <%!-- Loading state --%>
+    <div
+      :if={@loading && (@passthrough_hosts_stream == nil || @passthrough_hosts_stream == [])}
+      class="bg-white dark:bg-gray-800 shadow-sm rounded-lg px-6 py-12 text-center"
+    >
+      <div class="flex justify-center">
+        <div class="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-500"></div>
       </div>
+      <p class="mt-2 text-sm text-gray-500 dark:text-gray-400">Loading hosts...</p>
+    </div>
+
+    <%!-- Table with Pagination --%>
+    <div :if={!@loading || @passthrough_hosts_stream != nil}>
+      <.reactive_simple_table
+        id="passthrough-hosts-table"
+        rows={@passthrough_hosts_stream || []}
+        empty_message="No passthrough hosts found"
+        timezone={@timezone}
+        sort_field={@hosts_data[:sort_by]}
+        sort_direction={@hosts_data[:sort_order]}
+        sort_event="sort_hosts"
+        sort_target={@target}
+      >
+        <:col
+          :let={host}
+          label="Last Accessed"
+          class="hidden sm:block w-48"
+          field={:last_accessed}
+          sortable={true}
+        >
+          {format_datetime(host.last_seen, @timezone)}
+        </:col>
+        <:col :let={host} label="Host" field={:name} sortable={true}>
+          <div class="font-medium truncate" title={host.host}>
+            {host.host}
+          </div>
+        </:col>
+        <:col :let={host} label="Type" class="w-[8.5rem]">
+          <div class="flex gap-1 items-center min-h-[20px]">
+            <%= for type <- Enum.reject(host.types, &nil_or_empty?/1) do %>
+              <span key={type} class={type_badge_class(type)}>
+                {format_type(type)}
+              </span>
+            <% end %>
+          </div>
+        </:col>
+        <:col
+          :let={host}
+          label="Connections"
+          class="hidden md:block w-36"
+          field={:connection_count}
+          sortable={true}
+        >
+          {format_count(Map.get(host, :connection_count, 0))}
+        </:col>
+        <:col :let={host} label="Requests" class="hidden md:block w-28">
+          {format_count(Map.get(host, :request_count, 0))}
+        </:col>
+        <:col :let={host} label="Traffic" class="hidden lg:block w-44">
+          ↑ {format_bytes(host.bytes_sent)} ↓ {format_bytes(host.bytes_received)}
+        </:col>
+        <:col :let={host} label="Fallbacks" class="hidden lg:block w-28">
+          <div
+            :if={host.fallback_rate && host.fallback_rate > 0}
+            class={fallback_rate_class(host.fallback_rate)}
+          >
+            {Float.round(host.fallback_rate, 1)}%
+          </div>
+          <div
+            :if={!host.fallback_rate || host.fallback_rate == 0}
+            class="text-gray-400 dark:text-gray-500"
+          >
+            -
+          </div>
+        </:col>
+        <:col :let={host} label="Actions" class="hidden xl:block w-28">
+          <.passthrough_actions_dropdown
+            host={host.host}
+            recording_mode={@recording_mode}
+            id_prefix={"passthrough_#{host.host |> String.replace(".", "_")}"}
+            target={@target}
+          />
+        </:col>
+      </.reactive_simple_table>
 
       <%!-- Pagination Controls --%>
       <div
@@ -685,35 +608,7 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
     """
   end
 
-  defp sort_indicator(assigns) do
-    ~H"""
-    <span :if={@current_sort == String.to_atom(@field)} class="ml-1">
-      <%= if @sort_order == :asc do %>
-        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 15l7-7 7 7" />
-        </svg>
-      <% else %>
-        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" />
-        </svg>
-      <% end %>
-    </span>
-    """
-  end
-
   # Helper functions
-
-  defp format_timestamp(nil, _timezone), do: "Never"
-
-  defp format_timestamp(timestamp, timezone) do
-    case DateTime.shift_zone(timestamp, timezone) do
-      {:ok, shifted} ->
-        Calendar.strftime(shifted, "%Y-%m-%d %H:%M:%S")
-
-      {:error, _} ->
-        Calendar.strftime(timestamp, "%Y-%m-%d %H:%M:%S")
-    end
-  end
 
   defp type_badge_class(:https_passthrough),
     do:
@@ -736,23 +631,21 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
   defp format_type(:http_passthrough), do: "HTTP"
   defp format_type(type), do: to_string(type)
 
+  defp format_datetime(nil, _timezone), do: "-"
+
+  defp format_datetime(datetime, timezone) do
+    case DateTime.shift_zone(datetime, timezone) do
+      {:ok, local_time} ->
+        Calendar.strftime(local_time, "%b %d, %Y %H:%M:%S")
+
+      {:error, _} ->
+        Calendar.strftime(datetime, "%b %d, %Y %H:%M:%S")
+    end
+  end
+
   defp nil_or_empty?(nil), do: true
   defp nil_or_empty?(""), do: true
   defp nil_or_empty?(_), do: false
-
-  defp get_timezone_abbreviation(timezone) do
-    case DateTime.now(timezone) do
-      {:ok, datetime} ->
-        Calendar.strftime(datetime, "%Z")
-
-      {:error, _} ->
-        # Fallback to extracting city name if timezone lookup fails
-        timezone
-        |> String.split("/")
-        |> List.last()
-        |> String.replace("_", " ")
-    end
-  end
 
   defp format_count(0), do: "-"
   defp format_count(nil), do: "-"
