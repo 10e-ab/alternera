@@ -85,7 +85,10 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
   def update(%{refresh: true}, socket) do
     # Refresh data when tab becomes visible again (after being paused/hidden)
     # Only refresh if on page 1 - if user is browsing history (page > 1), don't disrupt them
-    if socket.assigns.ws_messages_page == 1 do
+    # Also don't refresh if user has expanded rows (they're looking at details)
+    has_expanded = MapSet.size(socket.assigns.expanded_rows) > 0
+
+    if socket.assigns.ws_messages_page == 1 and not has_expanded do
       {:ok, load_websocket_messages(socket)}
     else
       {:ok, socket}

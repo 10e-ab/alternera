@@ -12,7 +12,13 @@ defmodule ReactiveProxyWeb.Components.ReactiveExpandableTable do
   @doc """
   Renders an expandable data table.
 
+  Supports two expansion modes:
+  - **Client-side** (default): Uses JS hook, no server round-trips
+  - **Server-side**: When `expanded_ids` is provided, expansion state is managed by the server
+
   ## Examples
+
+  ### Client-side expansion (default)
 
       <.reactive_expandable_table
         id="sessions-table"
@@ -30,6 +36,33 @@ defmodule ReactiveProxyWeb.Components.ReactiveExpandableTable do
             </div>
           </div>
         </:expanded>
+      </.reactive_expandable_table>
+
+  ### Server-side expansion
+
+      # In your LiveView/LiveComponent:
+      def mount(socket) do
+        {:ok, assign(socket, expanded_ids: MapSet.new())}
+      end
+
+      def handle_event("toggle_expand", %{"id" => id}, socket) do
+        expanded = socket.assigns.expanded_ids
+        expanded = if MapSet.member?(expanded, id),
+          do: MapSet.delete(expanded, id),
+          else: MapSet.put(expanded, id)
+        {:noreply, assign(socket, expanded_ids: expanded)}
+      end
+
+      # In your template:
+      <.reactive_expandable_table
+        id="rules-table"
+        rows={@streams.rules}
+        row_id={fn rule -> rule.id end}
+        expanded_ids={@expanded_ids}
+        expand_event="toggle_expand"
+        expand_target={@myself}
+      >
+        ...
       </.reactive_expandable_table>
   """
   attr :id, :string, required: true, doc: "unique identifier for the table"
@@ -57,6 +90,24 @@ defmodule ReactiveProxyWeb.Components.ReactiveExpandableTable do
   attr :resizable, :boolean,
     default: true,
     doc: "whether columns can be resized by dragging"
+
+  attr :expanded_ids, :any,
+    default: nil,
+    doc:
+      "MapSet of expanded row IDs for server-side expansion tracking. When provided, expansion is server-controlled."
+
+  attr :expand_event, :string,
+    default: nil,
+    doc:
+      "event name for toggling row expansion (receives phx-value-id). Required when using expanded_ids."
+
+  attr :expand_target, :any,
+    default: nil,
+    doc: "phx-target for expand event (e.g., @myself)"
+
+  attr :expanded_title, :string,
+    default: nil,
+    doc: "optional title to show in the expanded section header (e.g., 'Rule Execution Details')"
 
   slot :col, required: true do
     attr :label, :string, required: true
@@ -148,10 +199,11 @@ defmodule ReactiveProxyWeb.Components.ReactiveExpandableTable do
             </div>
             <%!-- Body rows with expansion support --%>
             <% is_stream = is_struct(@rows, Phoenix.LiveView.LiveStream) %>
+            <% server_side_expansion = @expanded_ids != nil %>
             <div
               id={@id}
               phx-update={is_stream && "stream"}
-              phx-hook="RowExpander"
+              phx-hook={!server_side_expansion && "RowExpander"}
               class="divide-y divide-gray-200 bg-white dark:divide-gray-800 dark:bg-gray-800"
             >
               <%!-- Empty state --%>
@@ -170,14 +222,28 @@ defmodule ReactiveProxyWeb.Components.ReactiveExpandableTable do
               <% else %>
                 <%= for row_entry <- @rows do %>
                   <% {dom_id, row} = if is_stream, do: row_entry, else: {nil, row_entry} %>
-                  <% row_unique_id = @row_id.(row) %>
+                  <% row_unique_id = to_string(@row_id.(row)) %>
+                  <% is_expanded =
+                    server_side_expansion && row_expanded?(@expanded_ids, row_unique_id) %>
                   <div
                     id={dom_id || "row-#{row_unique_id}"}
                     data-row-id={row_unique_id}
-                    class="group transition-all duration-150 hover:bg-gray-50 dark:hover:bg-gray-700/50 border-l-2 border-transparent hover:border-gray-300 dark:hover:border-gray-600"
+                    class={[
+                      "group transition-all duration-150 border-l-2",
+                      if(is_expanded,
+                        do: "bg-gray-50 dark:bg-gray-700 border-gray-300 dark:border-gray-600",
+                        else:
+                          "hover:bg-gray-50 dark:hover:bg-gray-700/50 border-transparent hover:border-gray-300 dark:hover:border-gray-600"
+                      )
+                    ]}
                   >
                     <%!-- Main row content - clickable to expand --%>
-                    <div class="main-row-content flex items-center w-full cursor-pointer">
+                    <div
+                      class="main-row-content flex items-center w-full cursor-pointer"
+                      phx-click={server_side_expansion && @expand_event}
+                      phx-target={server_side_expansion && @expand_target}
+                      phx-value-id={server_side_expansion && row_unique_id}
+                    >
                       <div
                         :for={col <- @col}
                         data-col-id={slugify_col_id(col.label)}
@@ -193,19 +259,34 @@ defmodule ReactiveProxyWeb.Components.ReactiveExpandableTable do
                         <% end %>
                       </div>
                     </div>
-                    <%!-- Expanded details section - initially hidden --%>
+                    <%!-- Expanded details section --%>
                     <div
                       class="row-details bg-gray-50 dark:bg-gray-800 px-6 py-4 border-t border-gray-200 dark:border-gray-700"
-                      style="display: none;"
+                      style={
+                        if(server_side_expansion,
+                          do: if(is_expanded, do: "display: block;", else: "display: none;"),
+                          else: "display: none;"
+                        )
+                      }
                     >
-                      <div class="flex justify-end mb-2">
+                      <div class="flex items-center mb-4">
                         <button
                           type="button"
-                          class="collapse-btn text-gray-400 hover:text-gray-600 dark:hover:text-gray-200"
-                          title="Collapse"
+                          class="collapse-btn flex items-center px-3 py-1.5 text-xs text-gray-600 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-600 rounded-md border border-gray-300 dark:border-gray-600 hover:border-gray-400 dark:hover:border-gray-500 transition-all duration-150 mr-3"
+                          title="Collapse details"
+                          phx-click={server_side_expansion && @expand_event}
+                          phx-target={server_side_expansion && @expand_target}
+                          phx-value-id={server_side_expansion && row_unique_id}
                         >
-                          <.icon name="hero-chevron-up" class="w-5 h-5" />
+                          <.icon name="hero-chevron-up" class="w-3.5 h-3.5 mr-1" />
+                          <span class="hidden sm:inline">Collapse</span>
                         </button>
+                        <h3
+                          :if={@expanded_title}
+                          class="text-sm font-semibold text-gray-800 dark:text-gray-200"
+                        >
+                          {@expanded_title}
+                        </h3>
                       </div>
                       {render_slot(@expanded, row)}
                     </div>
@@ -306,4 +387,9 @@ defmodule ReactiveProxyWeb.Components.ReactiveExpandableTable do
         Calendar.strftime(datetime, "%b %d, %Y %H:%M:%S")
     end
   end
+
+  # Check if a row is expanded (supports MapSet, list, or any Enumerable)
+  defp row_expanded?(%MapSet{} = expanded_ids, row_id), do: MapSet.member?(expanded_ids, row_id)
+  defp row_expanded?(expanded_ids, row_id) when is_list(expanded_ids), do: row_id in expanded_ids
+  defp row_expanded?(expanded_ids, row_id), do: Enum.member?(expanded_ids, row_id)
 end

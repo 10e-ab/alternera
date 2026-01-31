@@ -763,11 +763,11 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   # Tab component mapping for row expansion events
   @row_expansion_tabs %{
     "recorded" => {ReactiveProxyWeb.ProxyMonitor.RecordedTab, "recorded-tab"},
+    "applied_rules" => {ReactiveProxyWeb.ProxyMonitor.AppliedRulesTab, "applied-rules-tab"},
     "websocket" => {ReactiveProxyWeb.ProxyMonitor.WebSocketTab, "websocket-tab"},
     "websocket_messages" =>
       {ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab, "websocket-messages-tab"},
-    "ssl_errors" => {ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab, "ssl-errors-tab"},
-    "applied_rules" => {ReactiveProxyWeb.ProxyMonitor.AppliedRulesTab, "applied-rules-tab"}
+    "ssl_errors" => {ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab, "ssl-errors-tab"}
   }
 
   # Tab component mapping for all tabs (including passthrough)

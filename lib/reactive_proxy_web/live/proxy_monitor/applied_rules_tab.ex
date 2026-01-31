@@ -33,7 +33,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.AppliedRulesTab do
      |> assign(:rules_filters, default_filters())
      |> assign(:filter_form, to_form(default_filters()))
      |> assign(:rules_active_filter_count, 0)
-     |> assign(:expanded_rules, MapSet.new())
+     |> assign(:expanded_rows, MapSet.new())
      |> assign(:date_from, "")
      |> assign(:date_to, "")
      |> stream(:rule_executions, [])}
@@ -53,19 +53,22 @@ defmodule ReactiveProxyWeb.ProxyMonitor.AppliedRulesTab do
   end
 
   def update(%{expand_row: row_id}, socket) do
-    expanded_rules = MapSet.put(socket.assigns.expanded_rules, row_id)
-    {:ok, assign(socket, :expanded_rules, expanded_rules)}
+    expanded_rows = MapSet.put(socket.assigns.expanded_rows, row_id)
+    {:ok, assign(socket, :expanded_rows, expanded_rows)}
   end
 
   def update(%{collapse_row: row_id}, socket) do
-    expanded_rules = MapSet.delete(socket.assigns.expanded_rules, row_id)
-    {:ok, assign(socket, :expanded_rules, expanded_rules)}
+    expanded_rows = MapSet.delete(socket.assigns.expanded_rows, row_id)
+    {:ok, assign(socket, :expanded_rows, expanded_rows)}
   end
 
   def update(%{refresh: true}, socket) do
     # Refresh data when tab becomes visible again (after being paused/hidden)
     # Only refresh if on page 1 - if user is browsing history (page > 1), don't disrupt them
-    if socket.assigns.rules_page == 1 do
+    # Also don't refresh if user has expanded rows (they're looking at details)
+    has_expanded = MapSet.size(socket.assigns.expanded_rows) > 0
+
+    if socket.assigns.rules_page == 1 and not has_expanded do
       {:ok, load_rule_executions(socket)}
     else
       {:ok, socket}
@@ -268,19 +271,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.AppliedRulesTab do
       |> load_rule_executions()
 
     {:noreply, socket}
-  end
-
-  def handle_event("show_execution_details", %{"id" => id}, socket) do
-    expanded = socket.assigns.expanded_rules
-
-    new_expanded =
-      if MapSet.member?(expanded, id) do
-        MapSet.delete(expanded, id)
-      else
-        MapSet.put(expanded, id)
-      end
-
-    {:noreply, assign(socket, :expanded_rules, new_expanded)}
   end
 
   # Private functions

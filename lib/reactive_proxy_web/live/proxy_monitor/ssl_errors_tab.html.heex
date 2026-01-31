@@ -142,104 +142,53 @@
     </:action>
   </.reactive_filter_panel>
 
-  <div class="bg-white dark:bg-gray-800 shadow-sm rounded-lg overflow-hidden">
-    <.certificate_error_table
-      stream={@streams.error_exchanges}
-      timezone={@timezone}
-      displayed_count={@errors_displayed_count}
-      tenant_id={@tenant_id}
-      target={@myself}
-    />
+  <.certificate_error_table
+    stream={@streams.error_exchanges}
+    timezone={@timezone}
+    displayed_count={@errors_displayed_count}
+    tenant_id={@tenant_id}
+    target={@myself}
+  />
 
-    <%!-- New Errors Notification --%>
-    <div
-      :if={@errors_page != 1 && @new_errors_count > 0}
-      class="bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-lg p-4 mb-4 flex items-center justify-between"
+  <%!-- New Errors Notification --%>
+  <div
+    :if={@errors_page != 1 && @new_errors_count > 0}
+    class="bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-lg p-4 mb-4 flex items-center justify-between"
+  >
+    <div class="flex items-center gap-3">
+      <.icon
+        name="hero-information-circle"
+        class="w-5 h-5 text-blue-600 dark:text-blue-400"
+      />
+      <div>
+        <p class="text-sm font-medium text-blue-900 dark:text-blue-100">
+          {@new_errors_count} new SSL {if @new_errors_count == 1,
+            do: "error",
+            else: "errors"} occurred
+        </p>
+        <p class="text-xs text-blue-700 dark:text-blue-300">
+          New errors are only shown on page 1
+        </p>
+      </div>
+    </div>
+    <.reactive_button
+      variant="outline"
+      size="sm"
+      phx-click="errors_page_change"
+      phx-target={@myself}
+      phx-value-page="1"
     >
-      <div class="flex items-center gap-3">
-        <.icon
-          name="hero-information-circle"
-          class="w-5 h-5 text-blue-600 dark:text-blue-400"
-        />
-        <div>
-          <p class="text-sm font-medium text-blue-900 dark:text-blue-100">
-            {@new_errors_count} new SSL {if @new_errors_count == 1,
-              do: "error",
-              else: "errors"} occurred
-          </p>
-          <p class="text-xs text-blue-700 dark:text-blue-300">
-            New errors are only shown on page 1
-          </p>
-        </div>
-      </div>
-      <button
-        type="button"
-        phx-click="errors_page_change"
-        phx-target={@myself}
-        phx-value-page="1"
-        class="px-3 py-1.5 text-sm bg-blue-600 text-white rounded-md hover:bg-blue-700"
-      >
-        Go to Page 1
-      </button>
-    </div>
-
-    <%!-- Pagination Controls --%>
-    <div class="px-4 py-3 border-t border-gray-200 dark:border-gray-700">
-      <div class="flex items-center justify-between">
-        <div class="text-sm text-gray-700 dark:text-gray-300">
-          Showing
-          <span class="font-medium">
-            {min((@errors_page - 1) * @errors_per_page + 1, @errors_total_count)}
-          </span>
-          to
-          <span class="font-medium">
-            {min(@errors_page * @errors_per_page, @errors_total_count)}
-          </span>
-          of <span class="font-medium">{@errors_total_count}</span>
-          errors
-        </div>
-        <div class="flex items-center space-x-2">
-          <button
-            type="button"
-            phx-click="errors_page_change"
-            phx-target={@myself}
-            phx-value-page={@errors_page - 1}
-            disabled={@errors_page <= 1}
-            class={[
-              "px-3 py-1.5 text-sm rounded-md",
-              if(@errors_page <= 1,
-                do:
-                  "bg-gray-100 text-gray-400 cursor-not-allowed dark:bg-gray-700 dark:text-gray-500",
-                else:
-                  "bg-gray-200 text-gray-700 hover:bg-gray-300 dark:bg-gray-600 dark:text-gray-200 dark:hover:bg-gray-500"
-              )
-            ]}
-          >
-            Previous
-          </button>
-          <span class="text-sm text-gray-600 dark:text-gray-400">
-            Page {@errors_page} of {max(1, ceil(@errors_total_count / @errors_per_page))}
-          </span>
-          <button
-            type="button"
-            phx-click="errors_page_change"
-            phx-target={@myself}
-            phx-value-page={@errors_page + 1}
-            disabled={@errors_page >= ceil(@errors_total_count / @errors_per_page)}
-            class={[
-              "px-3 py-1.5 text-sm rounded-md",
-              if(@errors_page >= ceil(@errors_total_count / @errors_per_page),
-                do:
-                  "bg-gray-100 text-gray-400 cursor-not-allowed dark:bg-gray-700 dark:text-gray-500",
-                else:
-                  "bg-gray-200 text-gray-700 hover:bg-gray-300 dark:bg-gray-600 dark:text-gray-200 dark:hover:bg-gray-500"
-              )
-            ]}
-          >
-            Next
-          </button>
-        </div>
-      </div>
-    </div>
+      Go to Page 1
+    </.reactive_button>
   </div>
+
+  <%!-- Pagination Controls --%>
+  <.reactive_pagination
+    current_page={@errors_page}
+    total_pages={ceil(@errors_total_count / @errors_per_page)}
+    total_count={@errors_total_count}
+    per_page={@errors_per_page}
+    page_event="errors_page_change"
+    target={@myself}
+  />
 </div>
