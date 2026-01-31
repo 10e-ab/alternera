@@ -14,6 +14,10 @@ defmodule ReactiveProxy.Testing.TestExecution do
   postgres do
     table "test_executions"
     repo ReactiveProxy.Repo
+
+    references do
+      reference :test, on_delete: :delete, on_update: :update
+    end
   end
 
   json_api do

@@ -2216,8 +2216,14 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
             cache_rule_info(rule_id, rule_info)
             rule_info
 
-          {:error, _error} ->
-            # Fallback if rule not found
+          {:error, error} ->
+            # Log warning for deleted/missing rule, show fallback in UI
+            require Logger
+
+            Logger.warning(
+              "Rule not found when loading exchange details: rule_id=#{rule_id}, error=#{inspect(error)}"
+            )
+
             %{id: nil, name: "Rule #{String.slice(rule_id, 0, 8)}...", description: nil}
         end
 
@@ -2352,8 +2358,17 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                    tenant: assigns.tenant_id,
                    domain: ReactiveProxy.Testing
                  ) do
-              {:ok, test} -> test
-              _ -> nil
+              {:ok, test} ->
+                test
+
+              {:error, error} ->
+                require Logger
+
+                Logger.warning(
+                  "Test not found when loading exchange details: test_id=#{assigns.test_id}, error=#{inspect(error)}"
+                )
+
+                nil
             end
           else
             nil
@@ -2366,8 +2381,17 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                    tenant: assigns.tenant_id,
                    domain: ReactiveProxy.Testing
                  ) do
-              {:ok, execution} -> execution
-              _ -> nil
+              {:ok, execution} ->
+                execution
+
+              {:error, error} ->
+                require Logger
+
+                Logger.warning(
+                  "TestExecution not found when loading exchange details: test_execution_id=#{assigns.test_execution_id}, error=#{inspect(error)}"
+                )
+
+                nil
             end
           else
             nil
