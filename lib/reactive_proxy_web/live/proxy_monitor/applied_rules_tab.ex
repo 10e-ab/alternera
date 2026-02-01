@@ -13,7 +13,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.AppliedRulesTab do
 
   alias ReactiveProxy.RoutingRules.RuleExecution
 
-  import ReactiveProxyWeb.Components.HttpExchangeComponents, only: [applied_rules_table: 1]
+  import ReactiveProxyWeb.Components.RuleExecutionComponents, only: [applied_rules_table: 1]
 
   @page_size 20
 

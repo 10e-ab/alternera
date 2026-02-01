@@ -248,6 +248,11 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
   attr :target, :any, default: nil
   attr :format_for_copy, :any, default: nil
 
+  attr :value_class_fn, :any,
+    default: nil,
+    doc:
+      "Function that takes a value and returns additional CSS classes (e.g., for masked values)"
+
   def details_kv_list(assigns) do
     # Default format function for copy
     default_format = fn items ->
@@ -291,6 +296,7 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
             show_filter_buttons={@show_filter_buttons}
             filter_event={@filter_event}
             target={@target}
+            value_class_fn={@value_class_fn}
           />
         </dl>
       </div>
@@ -305,6 +311,7 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
   attr :show_filter_buttons, :boolean, default: true
   attr :filter_event, :string, default: "add_filter"
   attr :target, :any, default: nil
+  attr :value_class_fn, :any, default: nil
 
   defp kv_item(assigns) do
     ~H"""
@@ -314,7 +321,13 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
         <dt class="font-medium text-gray-700 dark:text-gray-300 mr-2">
           {@key}:
         </dt>
-        <dd class="text-gray-600 dark:text-gray-400 break-all flex-1">
+        <dd class={[
+          "break-all flex-1",
+          if(@value_class_fn,
+            do: @value_class_fn.(single_value),
+            else: "text-gray-600 dark:text-gray-400"
+          )
+        ]}>
           {single_value}
         </dd>
         <div :if={@filter_field && @show_filter_buttons} class="flex items-center gap-1 flex-shrink-0">
@@ -332,7 +345,10 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
         <dt class="font-medium text-gray-700 dark:text-gray-300 mr-2">
           {@key}:
         </dt>
-        <dd class="text-gray-600 dark:text-gray-400 break-all flex-1">
+        <dd class={[
+          "break-all flex-1",
+          if(@value_class_fn, do: @value_class_fn.(@value), else: "text-gray-600 dark:text-gray-400")
+        ]}>
           {@value}
         </dd>
         <div :if={@filter_field && @show_filter_buttons} class="flex items-center gap-1 flex-shrink-0">
