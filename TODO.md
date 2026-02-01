@@ -8,8 +8,6 @@
 - [ ] Manually test body transformers
 - [-] Rename "Monitoring" to "Live" or "Live Monitor"
   - Renamed the label only
-- [x] "Organization Settings" tab in show tenant view renamed to "Settings"
-- [ ] Can we support resizeable columns in the tables? (Per user setting)
 - [ ] Can we support choosing columns to display in tables? (Per user setting)
 
 ### High Priority
@@ -19,25 +17,11 @@
 - [ ] Clean up test scripts
 - [ ] Clean up README 
 - [ ] Verify installation steps in README
-- [ ] Create a new system test suite for e2e tests
-- [x] Create a test solution for verifying the authentication and authorization flows
-   - Authentication:
-     - [x] Proxy (system_test/proxy_authentication_test.exs)
-     - [x] API key (system_test/api_key_authentication_test.exs)
-     - [x] MCP (system_test/mcp_authentication_test.exs)
-     - [ ] UI (requires browser/Wallaby - skip for now)
-   - Authorization:
-     - [x] Proxy (system_test/proxy_authorization_test.exs)
-     - [x] API key (system_test/api_key_authorization_test.exs)
-     - [x] MCP (system_test/mcp_authorization_test.exs)
-
 
 ### Settings & Configuration
 
 ### User Management & Admin
 - [ ] Manually test the invite flow end-to-end (add member, receive email, set password, login)
-
-
 
 ## Proxy/Backend
 - [ ] There is GenServer bottleneck in the interpreted rules engine
@@ -49,7 +33,6 @@
 
 ## Code Quality & Refactoring
 - [ ] Can we start fresh with one migration?
-
 
 ## Maybe/Future Ideas
 
@@ -105,6 +88,19 @@ Ideas and features that might be worth exploring but aren't committed yet:
   - All code now uses fallback chain: env var -> proxy_defaults -> hardcoded default
 
 # Completed Items
+- [x] Can we support resizeable columns in the tables? (Per user setting)
+- [x] Create a new system test suite for e2e tests
+- [x] Create a test solution for verifying the authentication and authorization flows
+   - Authentication:
+     - [x] Proxy (system_test/proxy_authentication_test.exs)
+     - [x] API key (system_test/api_key_authentication_test.exs)
+     - [x] MCP (system_test/mcp_authentication_test.exs)
+     - [-] UI (requires browser/Wallaby - skip for now)
+   - Authorization:
+     - [x] Proxy (system_test/proxy_authorization_test.exs)
+     - [x] API key (system_test/api_key_authorization_test.exs)
+     - [x] MCP (system_test/mcp_authorization_test.exs)
+- [x] "Organization Settings" tab in show tenant view renamed to "Settings"
 - [x] What happens/shows in exchange details when we delete associated Rules or Tests
 - [x] Add load test for passthrough mode, both http and https
 - [x] HTTP/2 outbound flow control for large request bodies (>64KB) - buffers chunks when window exhausted, flushes on WINDOW_UPDATE
