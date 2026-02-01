@@ -354,11 +354,12 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
 
     # When expanding, try to fetch full details from database
     # For pending rows, the data is already in the stream from build_pending_exchange
+    # When collapsing, re-insert into stream to force DOM update
     socket =
       if is_expanding do
         fetch_or_mark_expanded(socket, row_id)
       else
-        socket
+        force_restream_exchange(socket, row_id)
       end
 
     {:noreply, socket}
@@ -1043,7 +1044,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
       exchange_passes_filters?(exchange, socket.assigns.filters, socket.assigns.filters_lowercase)
 
     # Convert to minimal map to reduce memory usage
-    was_expanded = MapSet.member?(socket.assigns.expanded_rows, exchange.id)
+    # Note: expanded_rows contains string IDs (from phx-value-id)
+    was_expanded = MapSet.member?(socket.assigns.expanded_rows, to_string(exchange.id))
 
     updated_exchange =
       exchange
@@ -1419,14 +1421,70 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
     )
 
     # Clean up expanded_rows to only keep IDs that exist in the loaded exchanges
-    loaded_ids = MapSet.new(exchanges, & &1.id)
+    # Note: expanded_rows contains string IDs (from phx-value-id), so convert exchange.id to string
+    loaded_ids = MapSet.new(exchanges, &to_string(&1.id))
     cleaned_expanded_rows = MapSet.intersection(socket.assigns.expanded_rows, loaded_ids)
+
+    # Load details for expanded rows BEFORE stream reset to preserve order
+    exchanges_with_details =
+      enrich_expanded_exchanges(exchanges, cleaned_expanded_rows, current_user, socket)
 
     socket
     |> assign(:recorded_total_count, total_count)
     |> assign(:displayed_count, displayed_count)
     |> assign(:expanded_rows, cleaned_expanded_rows)
-    |> stream(:http_exchanges, exchanges, reset: true)
+    |> stream(:http_exchanges, exchanges_with_details, reset: true)
+  end
+
+  # Enrich expanded exchanges with full details BEFORE stream reset to preserve order
+  # This replaces base exchanges with detailed versions in-place
+  defp enrich_expanded_exchanges(exchanges, expanded_rows, current_user, socket) do
+    if MapSet.size(expanded_rows) == 0 do
+      exchanges
+    else
+      tenant_id = socket.assigns[:tenant_id]
+
+      Enum.map(exchanges, fn exchange ->
+        exchange_id_str = to_string(exchange.id)
+
+        if MapSet.member?(expanded_rows, exchange_id_str) do
+          # Load full details for this expanded exchange
+          # Need to fetch fresh from DB since exchange might be a plain map
+          case Ash.get(HttpExchange, exchange.id, actor: current_user, tenant: tenant_id) do
+            {:ok, db_exchange} ->
+              case Ash.load(
+                     db_exchange,
+                     [
+                       :proxy_user,
+                       :request_text_body,
+                       :request_binary_body,
+                       :response_text_body,
+                       :response_binary_body,
+                       :request_headers,
+                       :response_headers,
+                       :query_params
+                     ],
+                     actor: current_user,
+                     tenant: tenant_id
+                   ) do
+                {:ok, loaded_exchange} ->
+                  loaded_exchange
+                  |> Map.put(:expanded, true)
+                  |> Map.put(:proxy_user_name, get_proxy_user_name(loaded_exchange))
+
+                {:error, _} ->
+                  exchange
+              end
+
+            {:error, _} ->
+              # Not in DB (shouldn't happen for recorded data)
+              exchange
+          end
+        else
+          exchange
+        end
+      end)
+    end
   end
 
   defp calculate_date_range(socket, timezone) do
@@ -1546,7 +1604,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
     # when rows are expanded. Filters can still query body fields without selecting them.
     HttpExchange
     |> apply_date_range_filter(from_date, to_date)
-    |> Ash.Query.sort(requested_at: :desc)
+    |> Ash.Query.sort(requested_at: :desc, id: :desc)
     |> Ash.Query.offset(offset)
     |> Ash.Query.limit(per_page)
     |> Ash.Query.select(exchange_base_fields())
@@ -1565,7 +1623,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
     # when rows are expanded. Filters can still query body fields without selecting them.
     HttpExchange
     |> Ash.Query.filter(requested_at >= ^cutoff_time)
-    |> Ash.Query.sort(requested_at: :desc)
+    |> Ash.Query.sort(requested_at: :desc, id: :desc)
     |> Ash.Query.offset(offset)
     |> Ash.Query.limit(per_page)
     |> Ash.Query.select(exchange_base_fields())
@@ -2507,6 +2565,21 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
         Logger.debug("[RecordedTab] Exchange not in DB (pending?): #{inspect(error)}")
         # The JS hook already shows the details div
         # The headers are already in the data from build_pending_exchange
+        socket
+    end
+  end
+
+  # Force re-insert exchange into stream to trigger DOM update (used for collapse)
+  defp force_restream_exchange(socket, exchange_id) do
+    current_user = socket.assigns[:current_user]
+    tenant_id = socket.assigns[:tenant_id]
+
+    case Ash.get(HttpExchange, exchange_id, actor: current_user, tenant: tenant_id) do
+      {:ok, exchange} ->
+        stream_insert(socket, :http_exchanges, exchange)
+
+      {:error, _} ->
+        # Not in DB (pending row) - can't restream
         socket
     end
   end

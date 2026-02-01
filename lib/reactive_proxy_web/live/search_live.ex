@@ -398,6 +398,36 @@ defmodule ReactiveProxyWeb.SearchLive do
     {:noreply, socket}
   end
 
+  def handle_event("toggle_expand", %{"id" => row_id}, socket) do
+    expanded_rows = socket.assigns.expanded_rows
+    is_expanding = not MapSet.member?(expanded_rows, row_id)
+
+    updated_rows =
+      if is_expanding do
+        MapSet.put(expanded_rows, row_id)
+      else
+        MapSet.delete(expanded_rows, row_id)
+      end
+
+    socket = assign(socket, :expanded_rows, updated_rows)
+
+    socket =
+      if is_expanding do
+        maybe_fetch_row_details(socket, row_id)
+      else
+        # Force re-render by re-inserting into stream
+        case get_exchange_from_db(row_id, socket) do
+          {:ok, exchange} ->
+            stream_insert(socket, :http_exchanges, exchange, limit: @page_size)
+
+          _ ->
+            socket
+        end
+      end
+
+    {:noreply, socket}
+  end
+
   def handle_event("client_expanded_row", %{"id" => row_id}, socket) do
     expanded_rows = socket.assigns.expanded_rows
     updated_rows = MapSet.put(expanded_rows, row_id)
@@ -2016,7 +2046,7 @@ defmodule ReactiveProxyWeb.SearchLive do
     )
 
     query
-    |> Ash.Query.sort([{assigns.sort_field, assigns.sort_direction}])
+    |> Ash.Query.sort([{assigns.sort_field, assigns.sort_direction}, {:id, :desc}])
     |> Ash.Query.limit(per_page)
     |> Ash.Query.offset(offset)
     |> Ash.Query.load([

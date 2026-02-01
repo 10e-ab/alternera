@@ -13,141 +13,8 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   use ReactiveProxyWeb.Components.MishkaComponents
   # Import details view components
   import ReactiveProxyWeb.Components.ReactiveDetailsView
-
-  # Sortable table header component for HTTP exchange tables.
-  attr :field, :atom, required: true
-  attr :label, :string, required: true
-  attr :sort_field, :atom, required: true
-  attr :sort_direction, :atom, required: true
-  attr :sort_event, :string, default: nil
-  attr :class, :string, default: ""
-  slot :inner_block
-
-  defp sortable_header(assigns) do
-    # Determine if this column is sortable (sort_event provided)
-    sortable = assigns.sort_event != nil
-    # Determine if this column is currently sorted
-    is_sorted = assigns.field == assigns.sort_field
-    # Calculate next direction
-    next_direction = if is_sorted && assigns.sort_direction == :asc, do: "desc", else: "asc"
-
-    assigns =
-      assigns
-      |> assign(:sortable, sortable)
-      |> assign(:is_sorted, is_sorted)
-      |> assign(:next_direction, next_direction)
-
-    ~H"""
-    <th
-      class={[
-        @class,
-        "text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider",
-        @sortable && "group cursor-pointer hover:bg-gray-200 dark:hover:bg-gray-600 select-none"
-      ]}
-      phx-click={@sortable && @sort_event}
-      phx-value-field={@sortable && to_string(@field)}
-      phx-value-direction={@sortable && @next_direction}
-    >
-      <span class="inline-flex items-center gap-1 whitespace-nowrap">
-        {@label}
-        <%= if @sortable do %>
-          <span class="inline-flex items-center ml-1">
-            <%= if @is_sorted do %>
-              <%= if @sort_direction == :asc do %>
-                <.icon
-                  name="hero-chevron-up-solid"
-                  class="w-4 h-4 text-blue-600 dark:text-blue-400 group-hover:text-blue-700 dark:group-hover:text-blue-300"
-                />
-              <% else %>
-                <.icon
-                  name="hero-chevron-down-solid"
-                  class="w-4 h-4 text-blue-600 dark:text-blue-400 group-hover:text-blue-700 dark:group-hover:text-blue-300"
-                />
-              <% end %>
-            <% else %>
-              <.icon
-                name="hero-chevron-up-down"
-                class="w-4 h-4 text-gray-400 group-hover:text-gray-600 dark:group-hover:text-gray-300"
-              />
-            <% end %>
-          </span>
-        <% end %>
-        {render_slot(@inner_block)}
-      </span>
-    </th>
-    """
-  end
-
-  # Flex-based sortable header for use in flexbox layouts.
-  # Uses <div> instead of <th> for proper flex alignment with body rows.
-  attr :field, :atom, required: true
-  attr :label, :string, required: true
-  attr :sort_field, :atom, required: true
-  attr :sort_direction, :atom, required: true
-  attr :sort_event, :string, default: nil
-  attr :class, :string, default: ""
-  attr :col_id, :string, default: nil, doc: "Column ID for resizable columns"
-  slot :inner_block
-
-  defp flex_sortable_header(assigns) do
-    sortable = assigns.sort_event != nil
-    is_sorted = assigns.field == assigns.sort_field
-    next_direction = if is_sorted && assigns.sort_direction == :asc, do: "desc", else: "asc"
-
-    assigns =
-      assigns
-      |> assign(:sortable, sortable)
-      |> assign(:is_sorted, is_sorted)
-      |> assign(:next_direction, next_direction)
-
-    ~H"""
-    <div
-      class={[
-        @class,
-        "relative text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider",
-        @sortable && "group cursor-pointer hover:bg-gray-200 dark:hover:bg-gray-600 select-none"
-      ]}
-      data-col-id={@col_id}
-      phx-click={@sortable && @sort_event}
-      phx-value-field={@sortable && to_string(@field)}
-      phx-value-direction={@sortable && @next_direction}
-    >
-      <span class="inline-flex items-center gap-1 whitespace-nowrap">
-        {@label}
-        <%= if @sortable do %>
-          <span class="inline-flex items-center ml-1">
-            <%= if @is_sorted do %>
-              <%= if @sort_direction == :asc do %>
-                <.icon
-                  name="hero-chevron-up-solid"
-                  class="w-4 h-4 text-blue-600 dark:text-blue-400 group-hover:text-blue-700 dark:group-hover:text-blue-300"
-                />
-              <% else %>
-                <.icon
-                  name="hero-chevron-down-solid"
-                  class="w-4 h-4 text-blue-600 dark:text-blue-400 group-hover:text-blue-700 dark:group-hover:text-blue-300"
-                />
-              <% end %>
-            <% else %>
-              <.icon
-                name="hero-chevron-up-down"
-                class="w-4 h-4 text-gray-400 group-hover:text-gray-600 dark:group-hover:text-gray-300"
-              />
-            <% end %>
-          </span>
-        <% end %>
-        {render_slot(@inner_block)}
-      </span>
-      <%!-- Resize handle --%>
-      <div
-        :if={@col_id}
-        class="resize-handle absolute right-0 top-3 bottom-3 w-0.5 cursor-col-resize bg-gray-300/25 hover:bg-blue-500/60 hover:w-1 transition-all z-10"
-        data-resize-handle={@col_id}
-      >
-      </div>
-    </div>
-    """
-  end
+  # Import expandable table component
+  import ReactiveProxyWeb.Components.ReactiveExpandableTable
 
   @doc """
   Actions dropdown menu for HTTP exchanges.
@@ -383,326 +250,121 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
   def http_exchange_table(assigns) do
     ~H"""
-    <div
-      class="bg-white dark:bg-gray-800 shadow-sm rounded-lg overflow-hidden"
-      phx-hook="ResizableTable"
-      data-table-id={"http-exchange-table-#{@id}"}
-      id={"resizable-table-#{@id}"}
+    <.reactive_expandable_table
+      id={@id}
+      rows={@stream}
+      row_id={&get_row_id_for_expand/1}
+      empty_message="No HTTP exchanges found"
+      timezone={@timezone}
+      sort_field={@sort_field}
+      sort_direction={@sort_direction}
+      sort_event={@sort_event}
+      sort_target={@target}
+      expanded_ids={@expanded_rows}
+      expand_event="toggle_expand"
+      expand_target={@target}
+      expanded_title="Request & Response Details"
     >
-      <div class="overflow-x-auto">
-        <table class="w-full table-fixed divide-y divide-gray-200 dark:divide-gray-700">
-          <thead class="bg-gray-100 dark:bg-gray-700/90 border-b-2 border-gray-300 dark:border-gray-500">
-            <tr>
-              <th colspan="9" class="p-0 relative">
-                <!-- Header using flexbox to match body layout -->
-                <div class="flex items-center w-full">
-                  <%!-- Timestamp: show on sm+ --%>
-                  <.flex_sortable_header
-                    field={:requested_at}
-                    label="Timestamp"
-                    sort_field={@sort_field}
-                    sort_direction={@sort_direction}
-                    sort_event={@sort_event}
-                    class="hidden sm:flex w-44 flex-shrink-0 px-4 py-4"
-                    col_id="timestamp"
-                  >
-                    <span class="text-[10px] text-gray-400 normal-case ml-1">
-                      ({get_timezone_abbreviation(@timezone)})
-                    </span>
-                  </.flex_sortable_header>
-                  <%!-- URL: always visible --%>
-                  <.flex_sortable_header
-                    field={:url}
-                    label="URL"
-                    sort_field={@sort_field}
-                    sort_direction={@sort_direction}
-                    sort_event={@sort_event}
-                    class="flex-1 min-w-[150px] sm:min-w-[250px] px-4 py-4 overflow-hidden"
-                    col_id="url"
-                  />
-                  <%!-- Method: show on md+ --%>
-                  <.flex_sortable_header
-                    field={:method}
-                    label="Method"
-                    sort_field={@sort_field}
-                    sort_direction={@sort_direction}
-                    sort_event={@sort_event}
-                    class="hidden md:flex w-28 flex-shrink-0 px-4 py-4"
-                    col_id="method"
-                  />
-                  <%!-- Status: always visible --%>
-                  <.flex_sortable_header
-                    field={:status_code}
-                    label="Status"
-                    sort_field={@sort_field}
-                    sort_direction={@sort_direction}
-                    sort_event={@sort_event}
-                    class="w-[6.5rem] flex-shrink-0 px-4 py-4"
-                    col_id="status"
-                  />
-                  <%!-- Protocol: show on xl+ --%>
-                  <div
-                    class="relative hidden xl:block w-52 flex-shrink-0 px-4 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider"
-                    data-col-id="protocol"
-                  >
-                    Protocol
-                    <div
-                      class="resize-handle absolute right-0 top-3 bottom-3 w-0.5 cursor-col-resize bg-gray-300/25 hover:bg-blue-500/60 hover:w-1 transition-all z-10"
-                      data-resize-handle="protocol"
-                    >
-                    </div>
-                  </div>
-                  <%!-- Response Time: show on sm+ --%>
-                  <.flex_sortable_header
-                    field={:response_time_ms}
-                    label="Time"
-                    sort_field={@sort_field}
-                    sort_direction={@sort_direction}
-                    sort_event={@sort_event}
-                    class="hidden sm:flex w-[6.5rem] flex-shrink-0 px-4 py-4"
-                    col_id="time"
-                  />
-                  <%!-- Size: show on xl+ --%>
-                  <div
-                    class="relative hidden xl:block w-52 flex-shrink-0 px-4 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider"
-                    data-col-id="size"
-                  >
-                    Size
-                    <div
-                      class="resize-handle absolute right-0 top-3 bottom-3 w-0.5 cursor-col-resize bg-gray-300/25 hover:bg-blue-500/60 hover:w-1 transition-all z-10"
-                      data-resize-handle="size"
-                    >
-                    </div>
-                  </div>
-                  <%!-- Rules: show on xl+, flexible width --%>
-                  <div
-                    class="relative hidden xl:flex w-16 flex-shrink-0 px-4 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider"
-                    data-col-id="rules"
-                  >
-                    Rules
-                    <div
-                      class="resize-handle absolute right-0 top-3 bottom-3 w-0.5 cursor-col-resize bg-gray-300/25 hover:bg-blue-500/60 hover:w-1 transition-all z-10"
-                      data-resize-handle="rules"
-                    >
-                    </div>
-                  </div>
-                  <%!-- Test: show on xl+ --%>
-                  <div
-                    class="relative hidden xl:flex w-24 flex-shrink-0 px-4 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider"
-                    data-col-id="test"
-                  >
-                    Test
-                    <div
-                      class="resize-handle absolute right-0 top-3 bottom-3 w-0.5 cursor-col-resize bg-gray-300/25 hover:bg-blue-500/60 hover:w-1 transition-all z-10"
-                      data-resize-handle="test"
-                    >
-                    </div>
-                  </div>
-                </div>
-                <%!-- Reset column widths button - positioned outside flex flow --%>
-                <button
-                  type="button"
-                  class="reset-column-widths absolute right-0 top-0 bottom-0 flex items-center justify-center px-3 text-gray-400/70 hover:text-blue-500 bg-gray-100 dark:bg-gray-700/90 border-none cursor-pointer transition-colors z-20"
-                  title="Reset column widths"
-                >
-                  <svg
-                    xmlns="http://www.w3.org/2000/svg"
-                    fill="none"
-                    viewBox="0 0 24 24"
-                    stroke-width="1.5"
-                    stroke="currentColor"
-                    class="w-3.5 h-3.5"
-                  >
-                    <path
-                      stroke-linecap="round"
-                      stroke-linejoin="round"
-                      d="M9 4.5v15m6-15v15m-10.875 0h15.75c.621 0 1.125-.504 1.125-1.125V5.625c0-.621-.504-1.125-1.125-1.125H4.125C3.504 4.5 3 5.004 3 5.625v12.75c0 .621.504 1.125 1.125 1.125Z"
-                    />
-                  </svg>
-                </button>
-              </th>
-            </tr>
-          </thead>
-          <tbody
-            id={@id}
-            phx-update="stream"
-            phx-hook="RowExpander"
-            class="bg-white dark:bg-gray-800 divide-y divide-gray-300 dark:divide-gray-600"
+      <:col
+        label="Timestamp"
+        class="hidden sm:block w-44"
+        type="datetime"
+        field={:requested_at}
+        sortable
+      >
+      </:col>
+      <:col :let={exchange} label="URL" field={:url} sortable>
+        <div class="truncate font-mono">
+          <span class="cursor-help" title={exchange.url}>
+            {exchange.url}
+          </span>
+        </div>
+      </:col>
+      <:col :let={exchange} label="Method" class="hidden md:block w-28" field={:method} sortable>
+        <.method_badge method={exchange.method} />
+      </:col>
+      <:col :let={exchange} label="Status" class="w-[6.5rem]" field={:status_code} sortable>
+        <.status_badge :if={exchange.status_code} status_code={exchange.status_code} />
+        <span
+          :if={!exchange.status_code}
+          class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200 animate-pulse"
+        >
+          Pending
+        </span>
+      </:col>
+      <:col :let={exchange} label="Protocol" class="hidden xl:flex w-52">
+        <div class="flex items-center gap-1">
+          <.protocol_badge protocol={Map.get(exchange, :client_protocol, "HTTP/1.1")} />
+          <span
+            :if={Map.get(exchange, :protocol_version)}
+            class="text-xs text-gray-400 dark:text-gray-500"
           >
-            <tr
-              :for={{dom_id, exchange} <- @stream}
-              id={dom_id}
-              data-row-id={get_row_id_for_expand(exchange)}
-              class={[
-                "group transition-all duration-150",
-                if(row_expanded?(exchange, @expanded_rows),
-                  do:
-                    "bg-gray-50 dark:bg-gray-700 ring-1 ring-gray-300 dark:ring-gray-600 border-l-2 border-gray-300 dark:border-gray-600",
-                  else:
-                    "hover:bg-gray-50 dark:hover:bg-gray-700/50 border-l-2 border-transparent hover:border-gray-300 dark:hover:border-gray-600"
-                )
-              ]}
-            >
-              <td colspan="9" class="p-0">
-                <!-- Main row content using flexbox for proper alignment with responsive columns -->
-                <div class="main-row-content flex items-center w-full cursor-pointer">
-                  <%!-- Timestamp: show on sm+ --%>
-                  <div
-                    class="hidden sm:block w-44 flex-shrink-0 px-4 py-4 whitespace-nowrap text-sm text-gray-600 dark:text-gray-300 overflow-hidden"
-                    data-col-id="timestamp"
-                  >
-                    {format_timestamp(exchange.requested_at, @timezone)}
-                  </div>
-                  <%!-- URL: always visible, flexible width --%>
-                  <div
-                    class="flex-1 min-w-[150px] sm:min-w-[250px] px-4 py-4 text-sm text-gray-900 dark:text-white font-mono overflow-hidden"
-                    data-col-id="url"
-                  >
-                    <div class="truncate">
-                      <span class="cursor-help" title={exchange.url}>
-                        {exchange.url}
-                      </span>
-                    </div>
-                  </div>
-                  <%!-- Method: show on md+ --%>
-                  <div
-                    class="hidden md:block w-28 flex-shrink-0 px-4 py-4 whitespace-nowrap overflow-hidden"
-                    data-col-id="method"
-                  >
-                    <.method_badge method={exchange.method} />
-                  </div>
-                  <%!-- Status: always visible --%>
-                  <div
-                    class="w-[6.5rem] flex-shrink-0 px-4 py-4 whitespace-nowrap overflow-hidden"
-                    data-col-id="status"
-                  >
-                    <.status_badge
-                      :if={exchange.status_code}
-                      status_code={exchange.status_code}
-                    />
-                    <span
-                      :if={!exchange.status_code}
-                      class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200 animate-pulse"
-                    >
-                      Pending
-                    </span>
-                  </div>
-                  <%!-- Protocol: show on xl+ --%>
-                  <div
-                    class="hidden xl:flex w-52 flex-shrink-0 px-4 py-4 whitespace-nowrap items-center gap-1 overflow-hidden"
-                    data-col-id="protocol"
-                  >
-                    <.protocol_badge protocol={Map.get(exchange, :client_protocol, "HTTP/1.1")} />
-                    <span
-                      :if={Map.get(exchange, :protocol_version)}
-                      class="text-xs text-gray-400 dark:text-gray-500"
-                    >
-                      →
-                    </span>
-                    <.protocol_badge
-                      :if={Map.get(exchange, :protocol_version)}
-                      protocol={Map.get(exchange, :protocol_version)}
-                    />
-                  </div>
-                  <%!-- Response Time: show on sm+ --%>
-                  <div
-                    class="hidden sm:block w-[6.5rem] flex-shrink-0 px-4 py-4 whitespace-nowrap text-sm text-gray-900 dark:text-white overflow-hidden"
-                    data-col-id="time"
-                  >
-                    <span :if={Map.has_key?(exchange, :response_time_ms) && exchange.response_time_ms}>
-                      {format_duration(exchange.response_time_ms)}
-                    </span>
-                    <span
-                      :if={!Map.has_key?(exchange, :response_time_ms) && !exchange.status_code}
-                      class="text-yellow-600 dark:text-yellow-400"
-                    >
-                      <span class="inline-block animate-spin">⏳</span>
-                    </span>
-                    <span :if={!Map.get(exchange, :response_time_ms) && exchange.status_code}>
-                      -
-                    </span>
-                  </div>
-                  <%!-- Size: show on xl+ --%>
-                  <div
-                    class="hidden xl:block w-52 flex-shrink-0 px-4 py-4 whitespace-nowrap text-sm text-gray-900 dark:text-white overflow-hidden"
-                    data-col-id="size"
-                  >
-                    {body_sizes_display(exchange)}
-                  </div>
-                  <%!-- Rules: show on xl+, flexible width --%>
-                  <div
-                    class="hidden xl:flex w-16 flex-shrink-0 px-4 py-4 whitespace-nowrap overflow-hidden"
-                    data-col-id="rules"
-                  >
-                    <.rules_applied_badge
-                      rules_applied={Map.get(exchange, :rules_applied, false)}
-                      rule_mode={Map.get(exchange, :rule_evaluation_mode)}
-                      rule_time={Map.get(exchange, :rule_evaluation_time_us)}
-                      rule_version={Map.get(exchange, :compiled_rules_version)}
-                    />
-                  </div>
-                  <%!-- Test: show on xl+ --%>
-                  <div
-                    class="hidden xl:flex w-24 flex-shrink-0 px-4 py-4 whitespace-nowrap overflow-hidden"
-                    data-col-id="test"
-                  >
-                    <.test_executed_badge
-                      test_executed={Map.get(exchange, :test_executed, false)}
-                      test_id={Map.get(exchange, :executed_test_id)}
-                      test_execution_id={Map.get(exchange, :test_execution_id)}
-                      tenant_id={@tenant_id}
-                      test_assertion_failed={Map.get(exchange, :test_assertion_failed, false)}
-                      show_details={Map.get(assigns, :show_test_details, true)}
-                      return_to={@return_to}
-                    />
-                  </div>
-                </div>
-                
-    <!-- Expanded details (render based on server state) -->
-                <div
-                  class="row-details bg-gray-50 dark:bg-gray-800 px-6 py-4 border-t border-gray-300 dark:border-gray-600"
-                  style={"display: #{if row_expanded?(exchange, @expanded_rows), do: "block", else: "none"};"}
-                >
-                  <!-- Collapse header -->
-                  <div class="flex items-center mb-4">
-                    <button
-                      type="button"
-                      class="collapse-btn flex items-center px-3 py-1.5 text-xs text-gray-600 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-600 rounded-md border border-gray-300 dark:border-gray-600 hover:border-gray-400 dark:hover:border-gray-500 transition-all duration-150 mr-3"
-                      title="Collapse details"
-                      aria-label="Collapse row details"
-                    >
-                      <.icon name="hero-chevron-up" class="w-3.5 h-3.5 mr-1" />
-                      <span class="hidden sm:inline">Collapse</span>
-                    </button>
-                    <h3 class="text-sm font-semibold text-gray-800 dark:text-gray-200">
-                      Request & Response Details
-                    </h3>
-                  </div>
-                  <!-- Existing details -->
-                  <.http_exchange_details
-                    exchange={exchange}
-                    timezone={@timezone}
-                    show_ignore_buttons={@show_ignore_buttons}
-                    show_ssl_skip_buttons={@show_ssl_skip_buttons}
-                    show_filter_buttons={@show_filter_buttons}
-                    masking_enabled={@masking_enabled}
-                    mask_headers={@mask_headers}
-                    mask_query_params={@mask_query_params}
-                    tenant_id={@tenant_id}
-                    return_to={@return_to}
-                    target={@target}
-                  />
-                </div>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-
-      <div :if={@displayed_count == 0} class="text-center py-8 text-gray-500">
-        No results to display
-      </div>
-    </div>
+            →
+          </span>
+          <.protocol_badge
+            :if={Map.get(exchange, :protocol_version)}
+            protocol={Map.get(exchange, :protocol_version)}
+          />
+        </div>
+      </:col>
+      <:col
+        :let={exchange}
+        label="Time"
+        class="hidden sm:block w-[6.5rem]"
+        field={:response_time_ms}
+        sortable
+      >
+        <span :if={Map.has_key?(exchange, :response_time_ms) && exchange.response_time_ms}>
+          {format_duration(exchange.response_time_ms)}
+        </span>
+        <span
+          :if={!Map.has_key?(exchange, :response_time_ms) && !exchange.status_code}
+          class="text-yellow-600 dark:text-yellow-400"
+        >
+          <span class="inline-block animate-spin">⏳</span>
+        </span>
+        <span :if={!Map.get(exchange, :response_time_ms) && exchange.status_code}>
+          -
+        </span>
+      </:col>
+      <:col :let={exchange} label="Size" class="hidden xl:block w-52">
+        {body_sizes_display(exchange)}
+      </:col>
+      <:col :let={exchange} label="Rules" class="hidden xl:flex w-24">
+        <.rules_applied_badge
+          rules_applied={Map.get(exchange, :rules_applied, false)}
+          rule_mode={Map.get(exchange, :rule_evaluation_mode)}
+          rule_time={Map.get(exchange, :rule_evaluation_time_us)}
+          rule_version={Map.get(exchange, :compiled_rules_version)}
+        />
+      </:col>
+      <:col :let={exchange} label="Test" class="hidden xl:flex w-24">
+        <.test_executed_badge
+          test_executed={Map.get(exchange, :test_executed, false)}
+          test_id={Map.get(exchange, :executed_test_id)}
+          test_execution_id={Map.get(exchange, :test_execution_id)}
+          tenant_id={@tenant_id}
+          test_assertion_failed={Map.get(exchange, :test_assertion_failed, false)}
+          show_details={Map.get(assigns, :show_test_details, true)}
+          return_to={@return_to}
+        />
+      </:col>
+      <:expanded :let={exchange}>
+        <.http_exchange_details
+          exchange={exchange}
+          timezone={@timezone}
+          show_ignore_buttons={@show_ignore_buttons}
+          show_ssl_skip_buttons={@show_ssl_skip_buttons}
+          show_filter_buttons={@show_filter_buttons}
+          masking_enabled={@masking_enabled}
+          mask_headers={@mask_headers}
+          mask_query_params={@mask_query_params}
+          tenant_id={@tenant_id}
+          return_to={@return_to}
+          target={@target}
+        />
+      </:expanded>
+    </.reactive_expandable_table>
     """
   end
 
@@ -1267,20 +929,6 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
   defp format_file_size(_), do: "0 bytes"
 
-  defp get_timezone_abbreviation(timezone) do
-    case DateTime.now(timezone) do
-      {:ok, datetime} ->
-        Calendar.strftime(datetime, "%Z")
-
-      {:error, _} ->
-        # Fallback to extracting city name if timezone lookup fails
-        timezone
-        |> String.split("/")
-        |> List.last()
-        |> String.replace("_", " ")
-    end
-  end
-
   defp mask_sensitive_data_with_list(data, masking_enabled, mask_list, _type) when is_map(data) do
     # Always mask sensitive keys (secret, password, token, etc.) regardless of masking settings
     # Additionally mask configured keys when masking is enabled
@@ -1361,7 +1009,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
       request: build_request_from_full_exchange(full_exchange),
       response: build_response_from_full_exchange(full_exchange),
       full_exchange: full_exchange,
-      has_full_details: true
+      has_full_details: has_body_fields_loaded?(full_exchange)
     }
   end
 
@@ -1370,7 +1018,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
       request: build_request_from_flat_exchange(exchange),
       response: build_response_from_flat_exchange(exchange),
       full_exchange: exchange,
-      has_full_details: true
+      has_full_details: has_body_fields_loaded?(exchange)
     }
   end
 
@@ -1450,14 +1098,6 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   # Previously needed row_id fallback when pending/completed had different IDs.
   defp get_row_id_for_expand(%{id: id}), do: id
   defp get_row_id_for_expand(_), do: nil
-
-  # Check if a row is expanded - uses MapSet if provided, falls back to :expanded key on exchange
-  defp row_expanded?(exchange, nil), do: Map.get(exchange, :expanded, false)
-
-  defp row_expanded?(exchange, expanded_rows) do
-    row_id = get_row_id_for_expand(exchange)
-    row_id != nil and MapSet.member?(expanded_rows, row_id)
-  end
 
   defp get_applied_rule_ids(%{applied_rule_ids: %Ash.NotLoaded{}}), do: []
   defp get_applied_rule_ids(%{applied_rule_ids: ids}) when is_list(ids), do: ids
@@ -2001,210 +1641,6 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
     <% end %>
     """
   end
-
-  @doc """
-  Renders a compact list of test executions for display in expanded test rows.
-  """
-  attr :executions, :list, required: true
-  attr :timezone, :string, default: "UTC"
-
-  def test_execution_list(assigns) do
-    ~H"""
-    <div class="space-y-2">
-      <%= for execution <- @executions do %>
-        <div class="bg-white dark:bg-gray-700 rounded-md border border-gray-200 dark:border-gray-600 hover:border-blue-400 dark:hover:border-blue-500 transition-colors">
-          <%!-- Clickable Header Row --%>
-          <button
-            type="button"
-            phx-click="show_execution_details"
-            phx-value-execution-id={execution.id}
-            class="w-full flex items-center justify-between p-3 hover:bg-blue-50 dark:hover:bg-blue-900/20 transition-colors cursor-pointer text-left rounded-t-md"
-          >
-            <div class="flex items-center gap-3 min-w-0 flex-1">
-              <%!-- Result Badge --%>
-              <span class={[
-                "inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium flex-shrink-0",
-                result_badge_class(execution.execution_result)
-              ]}>
-                <.icon name={badge_icon(execution.execution_result)} class="w-3 h-3 mr-1" />
-                {String.capitalize(to_string(execution.execution_result))}
-              </span>
-
-              <%!-- Test Type Badge --%>
-              <%= if execution.test do %>
-                <span class={[
-                  "inline-flex px-2 py-0.5 text-xs font-semibold rounded-full flex-shrink-0",
-                  case execution.test.type do
-                    :mock -> "bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200"
-                    :spy -> "bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200"
-                    :probe -> "bg-indigo-100 text-indigo-800 dark:bg-indigo-900 dark:text-indigo-200"
-                    _ -> "bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-200"
-                  end
-                ]}>
-                  {String.capitalize(to_string(execution.test.type))}
-                </span>
-              <% end %>
-
-              <%!-- HTTP Exchange Summary (truncated) --%>
-              <%= if execution.http_exchange do %>
-                <div class="flex items-center gap-2 min-w-0 text-xs text-gray-600 dark:text-gray-400">
-                  <span class={[
-                    "font-medium flex-shrink-0",
-                    case to_string(execution.http_exchange.method) |> String.upcase() do
-                      "GET" -> "text-green-600 dark:text-green-400"
-                      "POST" -> "text-blue-600 dark:text-blue-400"
-                      "PUT" -> "text-yellow-600 dark:text-yellow-400"
-                      "PATCH" -> "text-orange-600 dark:text-orange-400"
-                      "DELETE" -> "text-red-600 dark:text-red-400"
-                      _ -> "text-gray-600 dark:text-gray-400"
-                    end
-                  ]}>
-                    {execution.http_exchange.method}
-                  </span>
-                  <span class="truncate max-w-[200px] lg:max-w-[400px]">
-                    {execution.http_exchange.url}
-                  </span>
-                  <%= if execution.http_exchange.status_code do %>
-                    <span class={[
-                      "font-mono flex-shrink-0",
-                      cond do
-                        execution.http_exchange.status_code >= 200 and
-                            execution.http_exchange.status_code < 300 ->
-                          "text-green-600 dark:text-green-400"
-
-                        execution.http_exchange.status_code >= 400 ->
-                          "text-red-600 dark:text-red-400"
-
-                        true ->
-                          "text-gray-600 dark:text-gray-400"
-                      end
-                    ]}>
-                      {execution.http_exchange.status_code}
-                    </span>
-                  <% end %>
-                </div>
-              <% end %>
-            </div>
-
-            <div class="flex items-center gap-3 flex-shrink-0">
-              <div class="text-right">
-                <div class="text-xs text-gray-500 dark:text-gray-400">
-                  {format_relative_time(execution.inserted_at, @timezone)}
-                </div>
-                <div class="text-xs text-gray-400 dark:text-gray-500">
-                  {format_execution_timestamp(execution.inserted_at, @timezone)}
-                </div>
-                <div class="text-xs text-gray-400 dark:text-gray-500">
-                  <%= if execution.execution_duration_ms do %>
-                    {execution.execution_duration_ms}ms
-                  <% end %>
-                  <%= if execution.http_exchange && execution.http_exchange.response_time_ms do %>
-                    · {execution.http_exchange.response_time_ms}ms resp
-                  <% end %>
-                </div>
-              </div>
-              <.icon name="hero-chevron-right" class="w-4 h-4 text-gray-400" />
-            </div>
-          </button>
-
-          <%!-- Failed Assertion Details (shown below the clickable header) --%>
-          <% all_assertion_results =
-            if execution.assertion_results && is_map(execution.assertion_results) do
-              Map.get(execution.assertion_results, "assertions", [])
-            else
-              []
-            end
-
-          failed_assertions =
-            Enum.filter(all_assertion_results, fn a ->
-              Map.get(a, "passed") == false
-            end) %>
-          <%= if length(failed_assertions) > 0 do %>
-            <div class="px-3 pb-3 pt-0 border-t border-gray-100 dark:border-gray-600">
-              <div class="mt-2 pl-2 border-l-2 border-red-300 dark:border-red-600 text-xs">
-                <div class="font-medium mb-1 text-red-700 dark:text-red-300">
-                  Failed Assertions ({length(failed_assertions)}):
-                </div>
-                <ul class="space-y-1">
-                  <%= for failed <- failed_assertions do %>
-                    <li class="flex items-start gap-2 text-red-600 dark:text-red-400">
-                      <span class="flex-shrink-0">✗</span>
-                      <span>
-                        <span class="font-medium">
-                          {failed["assertion_type"] ||
-                            failed["type"]
-                            |> to_string()
-                            |> String.replace("_", " ")
-                            |> String.capitalize()}
-                        </span>
-                        <%= if failed["reason"] do %>
-                          <span class="text-gray-600 dark:text-gray-400">
-                            - {failed["reason"]}
-                          </span>
-                        <% end %>
-                      </span>
-                    </li>
-                  <% end %>
-                </ul>
-              </div>
-            </div>
-          <% end %>
-        </div>
-      <% end %>
-    </div>
-    """
-  end
-
-  # Helper functions for test execution display
-
-  defp format_relative_time(datetime, _timezone) when is_nil(datetime), do: "N/A"
-
-  defp format_relative_time(datetime, _timezone) do
-    now = DateTime.utc_now()
-    diff_seconds = DateTime.diff(now, datetime, :second)
-
-    cond do
-      diff_seconds < 60 ->
-        "#{diff_seconds}s ago"
-
-      diff_seconds < 3600 ->
-        minutes = div(diff_seconds, 60)
-        "#{minutes}m ago"
-
-      diff_seconds < 86_400 ->
-        hours = div(diff_seconds, 3600)
-        "#{hours}h ago"
-
-      true ->
-        days = div(diff_seconds, 86_400)
-        "#{days}d ago"
-    end
-  end
-
-  defp format_execution_timestamp(datetime, _timezone) when is_nil(datetime), do: ""
-
-  defp format_execution_timestamp(datetime, timezone) do
-    datetime
-    |> DateTime.from_naive!("Etc/UTC")
-    |> DateTime.shift_zone!(timezone || "Etc/UTC")
-    |> Calendar.strftime("%Y-%m-%d %H:%M:%S")
-  end
-
-  defp result_badge_class(:success),
-    do: "bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200"
-
-  defp result_badge_class(:failure),
-    do: "bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200"
-
-  defp result_badge_class(:error),
-    do: "bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200"
-
-  defp result_badge_class(_), do: "bg-gray-100 text-gray-800 dark:bg-gray-900 dark:text-gray-200"
-
-  defp badge_icon(:success), do: "hero-check-circle"
-  defp badge_icon(:failure), do: "hero-x-circle"
-  defp badge_icon(:error), do: "hero-exclamation-circle"
-  defp badge_icon(_), do: "hero-question-mark-circle"
 
   # Helper function to build edit links with return_to parameter
   defp build_edit_link(base_path, nil), do: base_path

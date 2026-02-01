@@ -203,7 +203,7 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
       # Filter by tenant at action level
       filter expr(tenant_id == ^arg(:tenant_id))
 
-      prepare build(sort: [requested_at: :desc], limit: arg(:limit))
+      prepare build(sort: [requested_at: :desc, id: :desc], limit: arg(:limit))
 
       # Apply custom filters in preparation
       prepare __MODULE__.PrepareSearchFilters
