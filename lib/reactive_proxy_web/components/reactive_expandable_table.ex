@@ -132,7 +132,7 @@ defmodule ReactiveProxyWeb.Components.ReactiveExpandableTable do
           <div class="w-full min-w-0">
             <%!-- Header row --%>
             <div class="bg-gray-100 dark:bg-gray-700/90 border-b-2 border-gray-300 dark:border-gray-500 relative">
-              <div class="flex items-center w-full">
+              <div class={["flex items-center w-full", @resizable && "pr-6"]}>
                 <div
                   :for={col <- @col}
                   data-col-id={slugify_col_id(col.label)}
