@@ -9,19 +9,10 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
   alias Phoenix.LiveView.JS
   alias ReactiveProxy.DataMasker
-  alias ReactiveProxyWeb.HtmlFormatter
-  alias ReactiveProxyWeb.JsonFormatter
-  alias ReactiveProxyWeb.ProxyMonitor.FilterHelpers
-  alias ReactiveProxyWeb.XmlFormatter
   # Import all Mishka components including icon and badge
   use ReactiveProxyWeb.Components.MishkaComponents
-  # Import reactive_button component
-  import ReactiveProxyWeb.ReactiveButton
-
-  # Helper to check if an Ash relationship is loaded
-  defp loaded?(%Ash.NotLoaded{}), do: false
-  defp loaded?(nil), do: false
-  defp loaded?(_), do: true
+  # Import details view components
+  import ReactiveProxyWeb.Components.ReactiveDetailsView
 
   # Sortable table header component for HTTP exchange tables.
   attr :field, :atom, required: true
@@ -752,939 +743,327 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
       |> assign(:full_exchange, normalized.full_exchange)
 
     ~H"""
-    <%= if !@has_full_details do %>
-      <div class="flex items-center justify-center py-8">
-        <div class="text-center">
-          <div class="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600 dark:border-blue-400 mx-auto mb-2">
+    <.details_loading :if={!@has_full_details} />
+    <%= if @has_full_details do %>
+      <.details_grid>
+        <%!-- Request Details --%>
+        <.details_section title="Request">
+          <:actions>
+            <.actions_dropdown
+              exchange={@full_exchange}
+              show_ignore_buttons={@show_ignore_buttons}
+              show_ssl_skip_buttons={@show_ssl_skip_buttons}
+              recording_mode={@recording_mode}
+              id_prefix="detail"
+              target={@target}
+            />
+          </:actions>
+
+          <.details_field
+            label="Exchange ID"
+            value={@full_exchange.id}
+            id={"copy-exchange-id-#{@full_exchange.id}"}
+            copy
+            monospace
+          />
+
+          <.details_field
+            label="URL"
+            value={@request.url}
+            id={"copy-url-#{@request.id}"}
+            copy
+            monospace
+            break_all
+            filter_field={if @show_filter_buttons, do: "url"}
+            show_filter_buttons={@show_filter_buttons}
+          />
+
+          <.details_field
+            label="Method"
+            value={@request.method}
+            filter_field={if @show_filter_buttons, do: "method"}
+            show_filter_buttons={@show_filter_buttons}
+          >
+            <.method_badge method={@request.method} />
+          </.details_field>
+
+          <.details_field
+            label="Requested At"
+            value={format_timestamp(@request.requested_at, @timezone)}
+            monospace
+          />
+
+          <.details_field
+            :if={@request.client_ip}
+            label="Client IP"
+            value={@request.client_ip}
+            filter_field={if @show_filter_buttons, do: "client_ip"}
+            show_filter_buttons={@show_filter_buttons}
+          />
+
+          <div :if={
+            Map.get(@full_exchange, :client_protocol) || Map.get(@full_exchange, :protocol_version)
+          }>
+            <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Protocol Flow:</span>
+            <div class="mt-1 flex items-center gap-2">
+              <div :if={Map.get(@full_exchange, :client_protocol)} class="flex items-center gap-2">
+                <span class="text-xs text-gray-500 dark:text-gray-400">Client →</span>
+                <.protocol_badge protocol={Map.get(@full_exchange, :client_protocol, "HTTP/1.1")} />
+              </div>
+              <span
+                :if={
+                  Map.get(@full_exchange, :client_protocol) &&
+                    Map.get(@full_exchange, :protocol_version)
+                }
+                class="text-xs text-gray-400 dark:text-gray-500"
+              >
+                →
+              </span>
+              <div :if={Map.get(@full_exchange, :protocol_version)} class="flex items-center gap-2">
+                <span class="text-xs text-gray-500 dark:text-gray-400">Upstream</span>
+                <.protocol_badge protocol={Map.get(@full_exchange, :protocol_version, "HTTP/1.1")} />
+              </div>
+            </div>
           </div>
-          <p class="text-sm text-gray-500 dark:text-gray-400">
-            Loading details...
-          </p>
-        </div>
-      </div>
-    <% else %>
-      <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <!-- Request Details -->
-        <div class="space-y-4">
-          <div class="flex items-center justify-between">
-            <h4 class="font-semibold text-gray-900 dark:text-white border-b pb-2">Request</h4>
-            <div class="pb-2">
-              <.actions_dropdown
-                exchange={@full_exchange}
-                show_ignore_buttons={@show_ignore_buttons}
-                show_ssl_skip_buttons={@show_ssl_skip_buttons}
-                recording_mode={@recording_mode}
-                id_prefix="detail"
-                target={@target}
-              />
-            </div>
-          </div>
 
-          <div class="space-y-3">
-            <div>
-              <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Exchange ID:</span>
-              <div class="mt-1 flex items-center gap-2">
-                <p class="text-sm text-gray-600 dark:text-gray-400 font-mono">
-                  {@full_exchange.id}
-                </p>
-                <button
-                  type="button"
-                  phx-hook="CopyContent"
-                  id={"copy-exchange-id-#{@full_exchange.id}"}
-                  data-copy-text={@full_exchange.id}
-                  class="inline-flex items-center p-1 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150"
-                  title="Copy Exchange ID to clipboard"
-                >
-                  <.icon name="hero-clipboard-document" class="w-4 h-4" />
-                </button>
-              </div>
-            </div>
+          <.details_field
+            :if={Map.get(@request, :proxy_user_name) && @request.proxy_user_name != "Unknown"}
+            label="Proxy User"
+            value={@request.proxy_user_name}
+            filter_field={if @show_filter_buttons, do: "proxy_user_name"}
+            show_filter_buttons={@show_filter_buttons}
+          />
 
-            <div>
-              <div class="flex items-center mb-1">
-                <span class="text-sm font-medium text-gray-700 dark:text-gray-300">URL:</span>
-              </div>
-              <div class="mt-1 flex items-center gap-2">
-                <p class="text-sm text-gray-600 dark:text-gray-400 font-mono break-all">
-                  {@request.url}
-                </p>
-                <div class="flex items-center gap-1 flex-shrink-0">
-                  <ReactiveProxyWeb.Components.AdvancedSearch.filter_buttons
-                    :if={@show_filter_buttons}
-                    field="url"
-                    value={@request.url}
-                    event="add_filter"
-                  />
-                  <button
-                    type="button"
-                    phx-hook="CopyContent"
-                    id={"copy-url-#{@request.id}"}
-                    data-copy-text={@request.url}
-                    class="inline-flex items-center p-1 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150"
-                    title="Copy URL to clipboard"
-                  >
-                    <.icon name="hero-clipboard-document" class="w-4 h-4" />
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            <div>
-              <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Method:</span>
-              <div class="mt-1 flex items-center gap-2">
-                <.method_badge method={@request.method} />
-                <div class="flex items-center gap-1 flex-shrink-0">
-                  <ReactiveProxyWeb.Components.AdvancedSearch.filter_buttons
-                    :if={@show_filter_buttons}
-                    field="method"
-                    value={@request.method}
-                    event="add_filter"
-                  />
-                </div>
-              </div>
-            </div>
-
-            <div>
-              <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Requested At:</span>
-              <div class="mt-1">
-                <p class="text-sm text-gray-600 dark:text-gray-400 font-mono">
-                  {format_timestamp(@request.requested_at, @timezone)}
-                </p>
-              </div>
-            </div>
-
-            <div :if={@request.client_ip}>
-              <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Client IP:</span>
-              <div class="mt-1 flex items-center gap-2">
-                <p class="text-sm text-gray-600 dark:text-gray-400">
-                  {@request.client_ip}
-                </p>
-                <div class="flex items-center gap-1 flex-shrink-0">
-                  <ReactiveProxyWeb.Components.AdvancedSearch.filter_buttons
-                    :if={@show_filter_buttons}
-                    field="client_ip"
-                    value={@request.client_ip}
-                    event="add_filter"
-                  />
-                </div>
-              </div>
-            </div>
-
-            <div :if={
-              Map.get(@full_exchange, :client_protocol) || Map.get(@full_exchange, :protocol_version)
-            }>
-              <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Protocol Flow:</span>
-              <div class="mt-1 flex items-center gap-2">
-                <div :if={Map.get(@full_exchange, :client_protocol)} class="flex items-center gap-2">
-                  <span class="text-xs text-gray-500 dark:text-gray-400">Client →</span>
-                  <.protocol_badge protocol={Map.get(@full_exchange, :client_protocol, "HTTP/1.1")} />
-                </div>
-                <span
-                  :if={
-                    Map.get(@full_exchange, :client_protocol) &&
-                      Map.get(@full_exchange, :protocol_version)
-                  }
-                  class="text-xs text-gray-400 dark:text-gray-500"
-                >
-                  →
-                </span>
-                <div :if={Map.get(@full_exchange, :protocol_version)} class="flex items-center gap-2">
-                  <span class="text-xs text-gray-500 dark:text-gray-400">Upstream</span>
-                  <.protocol_badge protocol={Map.get(@full_exchange, :protocol_version, "HTTP/1.1")} />
-                </div>
-              </div>
-            </div>
-
-            <div :if={Map.get(@request, :proxy_user_name) && @request.proxy_user_name != "Unknown"}>
-              <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Proxy User:</span>
-              <div class="mt-1 flex items-center gap-2">
-                <p class="text-sm text-gray-600 dark:text-gray-400">
-                  {@request.proxy_user_name}
-                </p>
-                <div class="flex items-center gap-1 flex-shrink-0">
-                  <ReactiveProxyWeb.Components.AdvancedSearch.filter_buttons
-                    :if={@show_filter_buttons}
-                    field="proxy_user_name"
-                    value={@request.proxy_user_name}
-                    event="add_filter"
-                  />
-                </div>
-              </div>
-            </div>
-
-            <div :if={
+          <.details_field
+            :if={
               Map.has_key?(@request, :user) && @request.user &&
                 not match?(%Ash.NotLoaded{}, @request.user)
-            }>
-              <span class="text-sm font-medium text-gray-700 dark:text-gray-300">User:</span>
+            }
+            label="User"
+            value={@request.user.email}
+          />
+
+          <.test_execution_details
+            test_executed={Map.get(@full_exchange, :test_executed, false)}
+            test_id={Map.get(@full_exchange, :executed_test_id)}
+            test_execution_id={Map.get(@full_exchange, :test_execution_id)}
+            tenant_id={@tenant_id}
+            return_to={@return_to}
+          />
+          
+    <!-- Applied Rules Section with Metrics -->
+          <% rules_applied = Map.get(@full_exchange, :rules_applied, false)
+          applied_rules_info = get_applied_rules_info(@full_exchange, @tenant_id)
+
+          # Get rule evaluation metrics
+          rule_mode =
+            case Map.get(@full_exchange, :rule_evaluation_mode) do
+              %Ash.NotLoaded{} -> nil
+              nil -> nil
+              mode -> mode
+            end
+
+          rule_time =
+            case Map.get(@full_exchange, :rule_evaluation_time_us) do
+              %Ash.NotLoaded{} -> nil
+              nil -> nil
+              time -> time
+            end
+
+          rule_version =
+            case Map.get(@full_exchange, :compiled_rules_version) do
+              %Ash.NotLoaded{} -> nil
+              nil -> nil
+              version -> version
+            end
+
+          show_rules = rules_applied && not Enum.empty?(applied_rules_info) %>
+          <%= if show_rules do %>
+            <div>
+              <div class="flex items-center gap-4 mb-1">
+                <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
+                  Applied Routing Rules:
+                </span>
+                <%= if rule_mode do %>
+                  <div class="flex items-center gap-3 text-xs">
+                    <span class={[
+                      "px-2 py-0.5 rounded-full font-medium",
+                      rule_mode == :compiled &&
+                        "bg-green-100 text-green-800 dark:bg-green-800 dark:text-green-100",
+                      rule_mode == :interpreted &&
+                        "bg-blue-100 text-blue-800 dark:bg-blue-800 dark:text-blue-100"
+                    ]}>
+                      {if is_atom(rule_mode),
+                        do: rule_mode |> to_string() |> String.upcase(),
+                        else: "UNKNOWN"}
+                    </span>
+                    <%= if rule_time do %>
+                      <span class="text-gray-500 dark:text-gray-400">
+                        {format_evaluation_time(rule_time)}
+                      </span>
+                    <% end %>
+                    <%= if rule_version do %>
+                      <span class="text-gray-500 dark:text-gray-400">
+                        v{rule_version}
+                      </span>
+                    <% end %>
+                  </div>
+                <% end %>
+              </div>
               <div class="mt-1">
-                <p class="text-sm text-gray-600 dark:text-gray-400">
-                  {@request.user.email}
-                </p>
+                <ul class="space-y-1">
+                  <%= for rule_info <- applied_rules_info do %>
+                    <li class="flex items-center gap-2">
+                      <.icon
+                        name="hero-cog-8-tooth"
+                        class="w-3.5 h-3.5 text-gray-400 dark:text-gray-500 flex-shrink-0"
+                      />
+                      <.link
+                        :if={rule_info.id}
+                        navigate={build_edit_link("/routing-rules/#{rule_info.id}/edit", @return_to)}
+                        class="text-sm text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 hover:underline"
+                      >
+                        {rule_info.name}
+                      </.link>
+                      <span :if={!rule_info.id} class="text-sm text-gray-600 dark:text-gray-400">
+                        {rule_info.name}
+                      </span>
+                    </li>
+                  <% end %>
+                </ul>
               </div>
             </div>
+          <% end %>
 
-            <.test_execution_details
-              test_executed={Map.get(@full_exchange, :test_executed, false)}
-              test_id={Map.get(@full_exchange, :executed_test_id)}
-              test_execution_id={Map.get(@full_exchange, :test_execution_id)}
-              tenant_id={@tenant_id}
-              return_to={@return_to}
-            />
-            
-    <!-- Applied Rules Section with Metrics -->
-            <% rules_applied = Map.get(@full_exchange, :rules_applied, false)
-            applied_rules_info = get_applied_rules_info(@full_exchange, @tenant_id)
-
-            # Get rule evaluation metrics
-            rule_mode =
-              case Map.get(@full_exchange, :rule_evaluation_mode) do
-                %Ash.NotLoaded{} -> nil
-                nil -> nil
-                mode -> mode
-              end
-
-            rule_time =
-              case Map.get(@full_exchange, :rule_evaluation_time_us) do
-                %Ash.NotLoaded{} -> nil
-                nil -> nil
-                time -> time
-              end
-
-            rule_version =
-              case Map.get(@full_exchange, :compiled_rules_version) do
-                %Ash.NotLoaded{} -> nil
-                nil -> nil
-                version -> version
-              end
-
-            show_rules = rules_applied && not Enum.empty?(applied_rules_info) %>
-            <%= if show_rules do %>
-              <div>
-                <div class="flex items-center gap-4 mb-1">
-                  <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
-                    Applied Routing Rules:
-                  </span>
-                  <%= if rule_mode do %>
-                    <div class="flex items-center gap-3 text-xs">
-                      <span class={[
-                        "px-2 py-0.5 rounded-full font-medium",
-                        rule_mode == :compiled &&
-                          "bg-green-100 text-green-800 dark:bg-green-800 dark:text-green-100",
-                        rule_mode == :interpreted &&
-                          "bg-blue-100 text-blue-800 dark:bg-blue-800 dark:text-blue-100"
-                      ]}>
-                        {if is_atom(rule_mode),
-                          do: rule_mode |> to_string() |> String.upcase(),
-                          else: "UNKNOWN"}
-                      </span>
-                      <%= if rule_time do %>
-                        <span class="text-gray-500 dark:text-gray-400">
-                          {format_evaluation_time(rule_time)}
-                        </span>
-                      <% end %>
-                      <%= if rule_version do %>
-                        <span class="text-gray-500 dark:text-gray-400">
-                          v{rule_version}
-                        </span>
-                      <% end %>
-                    </div>
-                  <% end %>
-                </div>
-                <div class="mt-1">
-                  <ul class="space-y-1">
-                    <%= for rule_info <- applied_rules_info do %>
-                      <li class="flex items-center gap-2">
-                        <.icon
-                          name="hero-cog-8-tooth"
-                          class="w-3.5 h-3.5 text-gray-400 dark:text-gray-500 flex-shrink-0"
-                        />
-                        <.link
-                          :if={rule_info.id}
-                          navigate={
-                            build_edit_link("/routing-rules/#{rule_info.id}/edit", @return_to)
-                          }
-                          class="text-sm text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 hover:underline"
-                        >
-                          {rule_info.name}
-                        </.link>
-                        <span :if={!rule_info.id} class="text-sm text-gray-600 dark:text-gray-400">
-                          {rule_info.name}
-                        </span>
-                      </li>
-                    <% end %>
-                  </ul>
-                </div>
-              </div>
-            <% end %>
-
-            <div :if={
+          <.details_kv_list
+            :if={
               Map.has_key?(@request, :headers) &&
                 not match?(%Ash.NotLoaded{}, @request.headers) &&
                 @request.headers &&
                 map_size(@request.headers) > 0
-            }>
-              <div class="flex items-center justify-between">
-                <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Headers:</span>
-                <button
-                  type="button"
-                  phx-hook="CopyContent"
-                  id={"copy-request-headers-#{@request.id}"}
-                  data-copy-text={format_headers_for_copy(@request.headers)}
-                  class="inline-flex items-center p-1 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150"
-                  title="Copy all headers to clipboard"
-                >
-                  <.icon name="hero-clipboard-document" class="w-4 h-4" />
-                </button>
-              </div>
-              <div class="mt-1 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded p-3 max-h-48 overflow-y-auto">
-                <dl class="text-xs space-y-1">
-                  <%= for {key, value} <- mask_sensitive_data_with_list(@request.headers, @masking_enabled, @mask_headers, :headers) do %>
-                    <%= if is_list(value) do %>
-                      <%!-- Handle headers with multiple values --%>
-                      <%= for single_value <- value do %>
-                        <div class="flex items-start gap-2">
-                          <dt class="font-medium text-gray-700 dark:text-gray-300 mr-2">
-                            {key}:
-                          </dt>
-                          <dd class={[
-                            "text-gray-600 dark:text-gray-400 break-all flex-1",
-                            if(masked_value?(single_value),
-                              do: "font-mono text-red-600 dark:text-red-400"
-                            )
-                          ]}>
-                            {single_value}
-                          </dd>
-                          <div class="flex items-center gap-1 flex-shrink-0">
-                            <ReactiveProxyWeb.Components.AdvancedSearch.filter_buttons
-                              :if={@show_filter_buttons}
-                              field="headers"
-                              key={key}
-                              value={single_value}
-                              event="add_filter"
-                            />
-                          </div>
-                        </div>
-                      <% end %>
-                    <% else %>
-                      <%!-- Handle single value headers --%>
-                      <div class="flex items-start gap-2">
-                        <dt class="font-medium text-gray-700 dark:text-gray-300 mr-2">
-                          {key}:
-                        </dt>
-                        <dd class={[
-                          "text-gray-600 dark:text-gray-400 break-all flex-1",
-                          if(masked_value?(value),
-                            do: "font-mono text-red-600 dark:text-red-400"
-                          )
-                        ]}>
-                          {value}
-                        </dd>
-                        <div class="flex items-center gap-1 flex-shrink-0">
-                          <ReactiveProxyWeb.Components.AdvancedSearch.filter_buttons
-                            :if={@show_filter_buttons}
-                            field="headers"
-                            key={key}
-                            value={value}
-                            event="add_filter"
-                          />
-                        </div>
-                      </div>
-                    <% end %>
-                  <% end %>
-                </dl>
-              </div>
-            </div>
+            }
+            items={
+              mask_sensitive_data_with_list(
+                @request.headers,
+                @masking_enabled,
+                @mask_headers,
+                :headers
+              )
+            }
+            id={"request-headers-#{@request.id}"}
+            label="Headers"
+            filter_field={if @show_filter_buttons, do: "headers"}
+            show_filter_buttons={@show_filter_buttons}
+            format_for_copy={&format_headers_for_copy/1}
+            value_class_fn={&masked_value_class/1}
+          />
 
-            <div :if={
+          <.details_kv_list
+            :if={
               Map.has_key?(@request, :query_params) &&
                 not match?(%Ash.NotLoaded{}, @request.query_params) &&
                 @request.query_params &&
                 map_size(@request.query_params) > 0
-            }>
-              <div class="flex items-center justify-between">
-                <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
-                  Query Parameters:
-                </span>
-                <button
-                  type="button"
-                  phx-hook="CopyContent"
-                  id={"copy-query-params-#{@request.id}"}
-                  data-copy-text={format_query_params_for_copy(@request.query_params)}
-                  class="inline-flex items-center p-1 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150"
-                  title="Copy all query parameters to clipboard"
-                >
-                  <.icon name="hero-clipboard-document" class="w-4 h-4" />
-                </button>
-              </div>
-              <div class="mt-1 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded p-3 max-h-48 overflow-y-auto">
-                <dl class="text-xs space-y-1">
-                  <div
-                    :for={
-                      {key, value} <-
-                        mask_sensitive_data_with_list(
-                          @request.query_params,
-                          @masking_enabled,
-                          @mask_query_params,
-                          :query_params
-                        )
-                    }
-                    class="flex items-start gap-2"
-                  >
-                    <dt class="font-medium text-gray-700 dark:text-gray-300 mr-2">
-                      {key}:
-                    </dt>
-                    <dd class={[
-                      "text-gray-600 dark:text-gray-400 break-all flex-1",
-                      if(masked_value?(value),
-                        do: "font-mono text-red-600 dark:text-red-400"
-                      )
-                    ]}>
-                      {value}
-                    </dd>
-                    <div class="flex items-center gap-1 flex-shrink-0">
-                      <ReactiveProxyWeb.Components.AdvancedSearch.filter_buttons
-                        :if={@show_filter_buttons}
-                        field="query_params"
-                        key={key}
-                        value={value}
-                        event="add_filter"
-                      />
-                    </div>
-                  </div>
-                </dl>
-              </div>
-            </div>
+            }
+            items={
+              mask_sensitive_data_with_list(
+                @request.query_params,
+                @masking_enabled,
+                @mask_query_params,
+                :query_params
+              )
+            }
+            id={"query-params-#{@request.id}"}
+            label="Query Parameters"
+            filter_field={if @show_filter_buttons, do: "query_params"}
+            show_filter_buttons={@show_filter_buttons}
+            format_for_copy={&format_query_params_for_copy/1}
+            value_class_fn={&masked_value_class/1}
+          />
 
-            <div
-              :if={has_request_body?(@full_exchange)}
-              id={"request-body-container-#{@request.id}"}
-            >
-              <div class="flex items-start justify-between">
-                <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
-                  Body:
-                  <span
-                    :if={Map.get(@full_exchange, :request_body_decompressed, false) == true}
-                    class="ml-1 text-xs text-blue-600 dark:text-blue-400"
-                    title="Body was decompressed before storage"
-                  >
-                    🗜️ Decompressed
-                  </span>
-                </span>
-                <button
-                  type="button"
-                  phx-hook="CopyContent"
-                  id={"copy-request-body-#{@request.id}"}
-                  data-container-id={"request-body-container-#{@request.id}"}
-                  class="inline-flex items-center p-1 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150"
-                  title="Copy body to clipboard"
-                >
-                  <.icon name="hero-clipboard-document" class="w-4 h-4" />
-                </button>
-              </div>
-              <.body_display
-                record={@full_exchange}
-                tenant_id={@tenant_id}
-                body_type="probe"
-                target={@target}
-              />
-            </div>
-          </div>
-        </div>
-        
-    <!-- Response Details -->
-        <div class="space-y-4">
-          <h4 class="font-semibold text-gray-900 dark:text-white border-b pb-2">Response</h4>
+          <.body_display
+            :if={has_request_body?(@full_exchange)}
+            record={@full_exchange}
+            tenant_id={@tenant_id}
+            body_type="probe"
+            id={"request-body-container-#{@request.id}"}
+            target={@target}
+          />
+        </.details_section>
 
+        <%!-- Response Details --%>
+        <.details_section title="Response">
           <div :if={@response} class="space-y-3">
-            <div class="grid grid-cols-1 gap-4">
-              <div>
-                <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Status:</span>
-                <div class="mt-1 flex items-center gap-2">
-                  <.status_badge status_code={@response.status_code} />
-                  <div class="flex items-center gap-1 flex-shrink-0">
-                    <ReactiveProxyWeb.Components.AdvancedSearch.filter_buttons
-                      :if={@show_filter_buttons}
-                      field="status_code"
-                      value={to_string(@response.status_code)}
-                      event="add_filter"
-                    />
-                  </div>
-                </div>
-              </div>
-              <div>
-                <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
-                  Responded At:
-                </span>
-                <div class="mt-1">
-                  <p class="text-sm text-gray-600 dark:text-gray-400 font-mono">
-                    {format_timestamp(@response.responded_at, @timezone)}
-                  </p>
-                </div>
-              </div>
-              <div>
-                <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
-                  Response Time:
-                </span>
-                <div class="mt-1">
-                  <p class="text-sm text-gray-900 dark:text-white">
-                    {format_response_time(@response.response_time_ms)}
-                  </p>
-                </div>
-              </div>
-            </div>
+            <.details_field
+              label="Status"
+              value={to_string(@response.status_code)}
+              filter_field={if @show_filter_buttons, do: "status_code"}
+              show_filter_buttons={@show_filter_buttons}
+            >
+              <.status_badge status_code={@response.status_code} />
+            </.details_field>
 
-            <div :if={
-              @response &&
-                Map.has_key?(@response, :retry_count) &&
-                not match?(%Ash.NotLoaded{}, @response.retry_count) &&
-                @response.retry_count > 0
-            }>
-              <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Retries:</span>
-              <div class="mt-1 flex items-center gap-2">
-                <p class="text-sm text-gray-600 dark:text-gray-400">
-                  {@response.retry_count}
-                </p>
-                <button
-                  type="button"
-                  phx-hook="CopyContent"
-                  id={"copy-retry-count-#{@response.id || @request.id}"}
-                  data-copy-text={to_string(@response.retry_count)}
-                  class="inline-flex items-center p-1 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150"
-                  title="Copy retry count to clipboard"
-                >
-                  <.icon name="hero-clipboard-document" class="w-4 h-4" />
-                </button>
-              </div>
-            </div>
+            <.details_field
+              label="Responded At"
+              value={format_timestamp(@response.responded_at, @timezone)}
+              monospace
+            />
 
-            <div :if={
-              @response &&
-                Map.has_key?(@response, :headers) &&
-                not match?(%Ash.NotLoaded{}, @response.headers) &&
-                @response.headers &&
-                map_size(@response.headers) > 0
-            }>
-              <div class="flex items-center justify-between">
-                <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Headers:</span>
-                <button
-                  type="button"
-                  phx-hook="CopyContent"
-                  id={"copy-response-headers-#{@response.id || @request.id}"}
-                  data-copy-text={format_headers_for_copy(@response.headers)}
-                  class="inline-flex items-center p-1 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150"
-                  title="Copy all headers to clipboard"
-                >
-                  <.icon name="hero-clipboard-document" class="w-4 h-4" />
-                </button>
-              </div>
-              <div class="mt-1 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded p-3 max-h-48 overflow-y-auto">
-                <dl class="text-xs space-y-1">
-                  <%= for {key, value} <- mask_sensitive_data_with_list(@response.headers, @masking_enabled, @mask_headers, :headers) do %>
-                    <%= if is_list(value) do %>
-                      <%!-- Handle headers with multiple values (like Set-Cookie) --%>
-                      <%= for single_value <- value do %>
-                        <div class="flex items-start">
-                          <dt class="font-medium text-gray-700 dark:text-gray-300 mr-2">
-                            {key}:
-                          </dt>
-                          <dd class={[
-                            "break-all flex-1",
-                            if(masked_value?(single_value),
-                              do: "font-mono text-red-600 dark:text-red-400",
-                              else: "text-gray-600 dark:text-gray-400"
-                            )
-                          ]}>
-                            {single_value}
-                          </dd>
-                        </div>
-                      <% end %>
-                    <% else %>
-                      <%!-- Handle single value headers --%>
-                      <div class="flex items-start">
-                        <dt class="font-medium text-gray-700 dark:text-gray-300 mr-2">
-                          {key}:
-                        </dt>
-                        <dd class={[
-                          "break-all flex-1",
-                          if(masked_value?(value),
-                            do: "font-mono text-red-600 dark:text-red-400",
-                            else: "text-gray-600 dark:text-gray-400"
-                          )
-                        ]}>
-                          {value}
-                        </dd>
-                      </div>
-                    <% end %>
-                  <% end %>
-                </dl>
-              </div>
-            </div>
+            <.details_field
+              label="Response Time"
+              value={format_response_time(@response.response_time_ms)}
+            />
 
-            <div
+            <.details_field
+              :if={
+                @response &&
+                  Map.has_key?(@response, :retry_count) &&
+                  not match?(%Ash.NotLoaded{}, @response.retry_count) &&
+                  @response.retry_count > 0
+              }
+              label="Retries"
+              value={to_string(@response.retry_count)}
+              id={"copy-retry-count-#{@response.id || @request.id}"}
+              copy
+            />
+
+            <.details_kv_list
+              :if={
+                @response &&
+                  Map.has_key?(@response, :headers) &&
+                  not match?(%Ash.NotLoaded{}, @response.headers) &&
+                  @response.headers &&
+                  map_size(@response.headers) > 0
+              }
+              items={
+                mask_sensitive_data_with_list(
+                  @response.headers,
+                  @masking_enabled,
+                  @mask_headers,
+                  :headers
+                )
+              }
+              id={"response-headers-#{@response.id || @request.id}"}
+              label="Headers"
+              show_filter_buttons={false}
+              format_for_copy={&format_headers_for_copy/1}
+              value_class_fn={&masked_value_class/1}
+            />
+
+            <.body_display
               :if={has_response_body?(@full_exchange)}
+              record={@full_exchange}
+              tenant_id={@tenant_id}
+              body_type="response"
               id={"response-body-container-#{@response.id || @request.id}"}
-            >
-              <div class="flex items-start justify-between">
-                <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
-                  Body:
-                  <span
-                    :if={Map.get(@full_exchange, :response_body_decompressed, false) == true}
-                    class="ml-1 text-xs text-blue-600 dark:text-blue-400"
-                    title="Body was decompressed before storage"
-                  >
-                    🗜️ Decompressed
-                  </span>
-                </span>
-                <button
-                  type="button"
-                  phx-hook="CopyContent"
-                  id={"copy-response-body-#{@response.id || @request.id}"}
-                  data-container-id={"response-body-container-#{@response.id || @request.id}"}
-                  class="inline-flex items-center p-1 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150"
-                  title="Copy body to clipboard"
-                >
-                  <.icon name="hero-clipboard-document" class="w-4 h-4" />
-                </button>
-              </div>
-              <.body_display
-                record={@full_exchange}
-                tenant_id={@tenant_id}
-                body_type="response"
-                target={@target}
-              />
-            </div>
+              target={@target}
+            />
           </div>
 
-          <div :if={!@response} class="flex items-center justify-center py-8">
-            <div class="text-center">
-              <div class="animate-spin rounded-full h-8 w-8 border-b-2 border-gray-900 dark:border-white mx-auto mb-2">
-              </div>
-              <p class="text-sm text-gray-500 dark:text-gray-400">
-                Waiting for response...
-              </p>
-            </div>
-          </div>
-        </div>
-      </div>
+          <.details_loading :if={!@response} message="Waiting for response..." />
+        </.details_section>
+      </.details_grid>
     <% end %>
-    """
-  end
-
-  @doc """
-  Renders JSON/XML/HTML content with prettification and expansion controls.
-  """
-  attr :content, :string, required: true
-  attr :raw_content, :string, default: nil
-  attr :body_id, :string, required: true
-  attr :record_id, :string, required: true
-  attr :record_type, :string, required: true
-  attr :is_json, :boolean, default: false
-  attr :is_xml, :boolean, default: false
-  attr :is_html, :boolean, default: false
-  attr :has_nested, :boolean, default: false
-  attr :is_prettified, :boolean, default: false
-  attr :storage_type, :atom, default: nil
-  attr :body_size, :integer, default: nil
-  attr :is_truncated, :boolean, default: false
-  attr :content_type, :string, default: nil
-  attr :target, :any, default: nil
-
-  def json_display(assigns) do
-    # Default is_prettified to false if not provided
-    assigns = assign_new(assigns, :is_prettified, fn -> false end)
-    # Default raw_content to content if not provided
-    assigns = assign_new(assigns, :raw_content, fn -> assigns.content end)
-
-    ~H"""
-    <div class="text-body-display">
-      <div
-        :if={@is_truncated}
-        class="mb-2 p-2 bg-yellow-100 dark:bg-yellow-900 border border-yellow-300 dark:border-yellow-700 rounded text-sm text-yellow-800 dark:text-yellow-200"
-      >
-        <%= if @storage_type == :file do %>
-          📄 Large content stored as file - Total size: {format_size(@body_size)}
-          <span class="ml-2">
-            <button
-              class="inline-flex items-center underline hover:no-underline"
-              phx-click="download_body"
-              phx-value-record-id={@record_id}
-              phx-value-type={@record_type}
-            >
-              <.icon name="hero-arrow-down-tray" class="w-4 h-4" />
-              <span class="hidden sm:inline ml-1">
-                Download full content
-              </span>
-            </button>
-          </span>
-        <% else %>
-          ⚠️ Large content truncated to 64KB - Original size: {format_size(@body_size)}
-          <span class="ml-2 text-xs">
-            (Domain not configured for file storage)
-          </span>
-        <% end %>
-      </div>
-
-      <div class="relative">
-        <div class="absolute top-2 right-2 z-10 flex gap-1">
-          <button
-            :if={(@is_json || @is_xml || @is_html) && !@is_prettified}
-            type="button"
-            phx-click="prettify_body"
-            phx-target={@target}
-            phx-value-body-id={@body_id}
-            phx-value-record-id={@record_id}
-            phx-value-record-type={@record_type}
-            class="inline-flex items-center px-2 py-1 text-xs font-medium text-gray-700 bg-white hover:bg-gray-50 dark:bg-gray-700 dark:text-gray-300 dark:hover:bg-gray-600 border border-gray-300 dark:border-gray-600 rounded shadow-sm transition-colors duration-150"
-            title={"Prettify #{cond do
-              @is_json -> "JSON"
-              @is_xml -> "XML"
-              @is_html -> "HTML"
-              true -> "content"
-            end}"}
-          >
-            <.icon name="hero-code-bracket" class="w-3 h-3 mr-1" /> Prettify
-          </button>
-
-          <button
-            :if={(@is_json || @is_xml || @is_html) && @is_prettified}
-            type="button"
-            phx-click="show_raw_body"
-            phx-target={@target}
-            phx-value-body-id={@body_id}
-            class="inline-flex items-center px-2 py-1 text-xs font-medium text-gray-700 bg-white hover:bg-gray-50 dark:bg-gray-700 dark:text-gray-300 dark:hover:bg-gray-600 border border-gray-300 dark:border-gray-600 rounded shadow-sm transition-colors duration-150"
-            title={"Show raw #{cond do
-              @is_json -> "JSON"
-              @is_xml -> "XML"
-              @is_html -> "HTML"
-              true -> "content"
-            end}"}
-          >
-            <.icon name="hero-document-text" class="w-3 h-3 mr-1" /> Raw
-          </button>
-
-          <button
-            :if={@has_nested && @is_json && @is_prettified}
-            id={"expand-button-#{@body_id}"}
-            type="button"
-            phx-click="expand_nested_json"
-            phx-target={@target}
-            phx-value-body-id={@body_id}
-            phx-value-record-id={@record_id}
-            phx-value-record-type={@record_type}
-            class="inline-flex items-center px-2 py-1 text-xs font-medium text-purple-700 bg-purple-50 hover:bg-purple-100 dark:bg-purple-900 dark:text-purple-300 dark:hover:bg-purple-800 border border-purple-300 dark:border-purple-600 rounded shadow-sm transition-colors duration-150"
-            title="Expand nested JSON strings"
-          >
-            <.icon name="hero-arrows-pointing-out" class="w-3 h-3 mr-1" /> Expand nested
-          </button>
-        </div>
-
-        <pre
-          id={@body_id}
-          class="text-xs text-gray-600 dark:text-gray-400 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded p-3 max-h-96 overflow-auto whitespace-pre-wrap break-all"
-          phx-hook="BodyDisplay"
-          data-original-content={@raw_content || @content}
-          data-is-prettified={to_string(@is_prettified)}
-          data-has-nested={to_string(@has_nested)}
-          data-is-json={to_string(@is_json)}
-          data-is-xml={to_string(@is_xml)}
-          data-is-html={to_string(@is_html)}
-          data-record-id={@record_id}
-          data-record-type={@record_type}
-          data-target={@target}
-        ><%= @content %></pre>
-      </div>
-
-      <div :if={@storage_type == :file} class="mt-2 flex items-center gap-2">
-        <span class="text-xs text-gray-500 dark:text-gray-400">
-          Stored as file: {format_size(@body_size)} | Type: {@content_type || "unknown"}
-        </span>
-        <button
-          phx-click="download_body"
-          phx-value-record-id={@record_id}
-          phx-value-type={@record_type}
-          class="inline-flex items-center text-xs px-2 py-1 bg-blue-500 hover:bg-blue-600 text-white rounded"
-        >
-          <.icon name="hero-arrow-down-tray" class="w-4 h-4" />
-          <span class="hidden sm:inline ml-1">
-            Download
-          </span>
-        </button>
-      </div>
-    </div>
-    """
-  end
-
-  @doc """
-  Renders the body content of a request or response with prettification options.
-  """
-  attr :record, :map, required: true
-  attr :tenant_id, :string, default: nil
-  attr :body_type, :string, default: nil
-  attr :target, :any, default: nil
-
-  def body_display(assigns) do
-    record_type = determine_body_record_type(assigns.record, assigns[:body_type])
-
-    actual_body_type =
-      determine_body_actual_type(assigns.record, assigns[:body_type], record_type)
-
-    body_id = "body-#{actual_body_type}-#{assigns.record.id}"
-
-    assigns =
-      assigns
-      |> assign(:record_type, record_type)
-      |> assign(:body_id, body_id)
-
-    datamasker_result =
-      ReactiveProxy.DataMasker.get_displayable_body_content(
-        assigns.record,
-        assigns[:tenant_id],
-        actual_body_type
-      )
-
-    render_body_display(assigns, datamasker_result, actual_body_type)
-  end
-
-  # Render text content with JSON/XML/HTML detection and prettification
-  defp render_body_display(assigns, {:ok, :text, content}, body_type) do
-    content_type = Map.get(assigns.record, body_field_name(body_type, :content_type))
-    {is_json, is_xml, is_html, has_nested} = analyze_text_content(content, content_type)
-    {display_content, is_prettified} = prettify_text_content(content, is_json, is_xml, is_html)
-
-    assigns =
-      assigns
-      |> assign(:content, display_content)
-      |> assign(:raw_content, content)
-      |> assign(:is_json, is_json)
-      |> assign(:is_xml, is_xml)
-      |> assign(:is_html, is_html)
-      |> assign(:has_nested, has_nested)
-      |> assign(:record_id, to_string(assigns.record.id))
-      |> assign(:storage_type, Map.get(assigns.record, body_field_name(body_type, :storage_type)))
-      |> assign(:body_size, Map.get(assigns.record, body_field_name(body_type, :body_size)))
-      |> assign(
-        :is_truncated,
-        Map.get(assigns.record, body_field_name(body_type, :is_truncated), false)
-      )
-      |> assign(
-        :body_decompressed,
-        Map.get(assigns.record, body_field_name(body_type, :body_decompressed), false)
-      )
-      |> assign(:content_type_attr, content_type)
-      |> assign(:is_prettified, is_prettified)
-
-    ~H"""
-    <div class="mt-1">
-      <.json_display
-        content={@content}
-        raw_content={@raw_content}
-        body_id={@body_id}
-        record_id={@record_id}
-        record_type={@record_type}
-        is_json={@is_json}
-        is_xml={@is_xml}
-        is_html={@is_html}
-        has_nested={@has_nested}
-        storage_type={@storage_type}
-        body_size={@body_size}
-        is_truncated={@is_truncated}
-        content_type={@content_type_attr}
-        is_prettified={@is_prettified}
-        target={@target}
-      />
-    </div>
-    """
-  end
-
-  # Render binary content with hex preview
-  defp render_body_display(assigns, {:ok, :binary, hex_preview}, body_type) do
-    content_type_value =
-      Map.get(assigns.record, body_field_name(body_type, :content_type)) || "unknown type"
-
-    storage_type = Map.get(assigns.record, body_field_name(body_type, :storage_type))
-    body_size = Map.get(assigns.record, body_field_name(body_type, :body_size), 0)
-
-    assigns =
-      assigns
-      |> assign(:hex_preview, hex_preview)
-      |> assign(:content_type, content_type_value)
-      |> assign(:storage_type, storage_type)
-      |> assign(:body_size, body_size)
-
-    ~H"""
-    <div class="mt-1">
-      <div class="binary-body-display">
-        <div class="mb-2 p-2 bg-blue-100 dark:bg-blue-900 border border-blue-300 dark:border-blue-700 rounded text-sm text-blue-800 dark:text-blue-200">
-          📁 Binary content ({format_size(@body_size)}) - {@content_type}
-          <span :if={@storage_type == :file} class="ml-2">
-            <button
-              class="inline-flex items-center underline hover:no-underline"
-              phx-click="download_body"
-              phx-value-record-id={@record.id}
-              phx-value-type={@record_type}
-            >
-              <.icon name="hero-arrow-down-tray" class="w-4 h-4" />
-              <span class="hidden sm:inline ml-1">
-                Download
-              </span>
-            </button>
-          </span>
-        </div>
-
-        <div class="text-xs text-gray-500 dark:text-gray-400 mb-2">
-          Hex preview (first 256 bytes):
-        </div>
-        <pre
-          id={"hex-preview-#{@body_id}"}
-          class="text-xs font-mono text-gray-600 dark:text-gray-400 bg-gray-900 dark:bg-gray-950 text-green-400 rounded p-3 max-h-64 overflow-auto"
-        ><%= @hex_preview %></pre>
-      </div>
-    </div>
-    """
-  end
-
-  # Render empty body
-  defp render_body_display(assigns, {:ok, :empty, _}, _body_type) do
-    ~H"""
-    <div class="mt-1 text-xs text-gray-500 dark:text-gray-400 italic">
-      No body content
-    </div>
-    """
-  end
-
-  # Render no body error
-  defp render_body_display(assigns, {:error, :no_body}, _body_type) do
-    ~H"""
-    <div class="mt-1 bg-gray-50 dark:bg-gray-900 rounded p-3 text-xs">
-      <span class="text-gray-500 dark:text-gray-400 italic">No body content</span>
-    </div>
-    """
-  end
-
-  # Render other errors
-  defp render_body_display(assigns, {:error, reason}, _body_type) do
-    assigns = assign(assigns, :error_reason, reason)
-
-    ~H"""
-    <div class="mt-1 text-xs text-red-600 dark:text-red-400">
-      <div class="font-semibold">Error loading body content</div>
-      <div class="text-xs text-gray-500 dark:text-gray-400 mt-1">
-        <%= cond do %>
-          <% @error_reason == :display_error -> %>
-            Internal display error. Check logs for details.
-          <% @error_reason == :file_not_found -> %>
-            Body file not found on disk.
-          <% is_atom(@error_reason) -> %>
-            Error: {Atom.to_string(@error_reason)}
-          <% true -> %>
-            Error: {inspect(@error_reason)}
-        <% end %>
-      </div>
-      <div class="text-xs text-gray-400 mt-1">
-        Record type: {Map.get(@record, :storage_type, "unknown")}
-      </div>
-    </div>
     """
   end
 
@@ -1823,19 +1202,6 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   defp format_response_time(nil), do: ""
   defp format_response_time(ms), do: "#{ms}ms"
 
-  defp format_size(nil), do: "-"
-
-  defp format_size(bytes) when is_number(bytes) do
-    cond do
-      bytes < 1024 -> "#{bytes}B"
-      bytes < 1024 * 1024 -> "#{Float.round(bytes / 1024, 1)}KB"
-      bytes < 1024 * 1024 * 1024 -> "#{Float.round(bytes / (1024 * 1024), 1)}MB"
-      true -> "#{Float.round(bytes / (1024 * 1024 * 1024), 1)}GB"
-    end
-  end
-
-  defp format_size(_), do: "-"
-
   defp format_evaluation_time(nil), do: "-"
 
   defp format_evaluation_time(microseconds) when is_number(microseconds) do
@@ -1955,32 +1321,14 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
     value == DataMasker.mask_value()
   end
 
-  defp json_content?(content_type, content)
-       when is_binary(content_type) and is_binary(content) do
-    is_json_type = String.contains?(String.downcase(content_type), "json")
-
-    if is_json_type do
-      true
+  # Returns CSS classes for a value, with special styling for masked values
+  defp masked_value_class(value) do
+    if masked_value?(value) do
+      "font-mono text-red-600 dark:text-red-400"
     else
-      # Try to detect JSON even if content-type doesn't say so
-      case String.trim(content) do
-        "{" <> _ -> true
-        "[" <> _ -> true
-        _ -> false
-      end
+      "text-gray-600 dark:text-gray-400"
     end
   end
-
-  defp json_content?(_, content) when is_binary(content) do
-    # No content type, try to detect JSON
-    case String.trim(content) do
-      "{" <> _ -> true
-      "[" <> _ -> true
-      _ -> false
-    end
-  end
-
-  defp json_content?(_, _), do: false
 
   # Helper to check if body fields are loaded (not NotLoaded structs)
   defp has_body_fields_loaded?(exchange) do
@@ -2114,158 +1462,6 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   defp get_applied_rule_ids(%{applied_rule_ids: %Ash.NotLoaded{}}), do: []
   defp get_applied_rule_ids(%{applied_rule_ids: ids}) when is_list(ids), do: ids
   defp get_applied_rule_ids(_exchange), do: []
-
-  defp get_rule_name(execution) do
-    cond do
-      # Check if routing_rule is loaded and has a name
-      loaded?(Map.get(execution, :routing_rule)) &&
-        is_binary(execution.routing_rule.name) &&
-          execution.routing_rule.name != "" ->
-        execution.routing_rule.name
-
-      # Fall back to rule ID if available
-      is_binary(Map.get(execution, :routing_rule_id)) ->
-        "Rule #{String.slice(execution.routing_rule_id, 0, 8)}..."
-
-      # Default case
-      true ->
-        "Unknown Rule"
-    end
-  end
-
-  defp get_host_from_url(url) when is_binary(url) do
-    case URI.parse(url) do
-      %URI{host: host} when is_binary(host) -> host
-      _ -> "unknown"
-    end
-  end
-
-  defp get_host_from_url(_), do: "unknown"
-
-  defp get_path_from_url(url) when is_binary(url) do
-    case URI.parse(url) do
-      %URI{path: path, query: query} ->
-        full_path = path || "/"
-        if query, do: "#{full_path}?#{query}", else: full_path
-
-      _ ->
-        "/"
-    end
-  end
-
-  defp get_path_from_url(_), do: "/"
-
-  defp render_transformation("transformations", details) do
-    render_transformation_list(details)
-  end
-
-  defp render_transformation(type, details) when is_map(details) do
-    case type do
-      "headers" ->
-        assigns = %{type: type, details: details}
-
-        ~H"""
-        <div>
-          <span class="text-xs font-semibold text-gray-600 dark:text-gray-400 uppercase">{@type}</span>
-          <div class="mt-1 space-y-1 text-sm">
-            <div :if={@details["add"] && map_size(@details["add"]) > 0}>
-              <span class="text-green-600 dark:text-green-400">+ Add:</span>
-              <%= for {key, value} <- @details["add"] do %>
-                <div class="ml-4 font-mono text-xs">
-                  {key}: {value}
-                </div>
-              <% end %>
-            </div>
-            <div :if={@details["modify"] && map_size(@details["modify"]) > 0}>
-              <span class="text-blue-600 dark:text-blue-400">~ Modify:</span>
-              <%= for {key, value} <- @details["modify"] do %>
-                <div class="ml-4 font-mono text-xs">
-                  {key}: {value}
-                </div>
-              <% end %>
-            </div>
-            <div :if={@details["remove"] && length(@details["remove"]) > 0}>
-              <span class="text-red-600 dark:text-red-400">- Remove:</span>
-              <%= for key <- @details["remove"] do %>
-                <div class="ml-4 font-mono text-xs">
-                  {key}
-                </div>
-              <% end %>
-            </div>
-          </div>
-        </div>
-        """
-
-      _ ->
-        assigns = %{type: type, details: details}
-
-        ~H"""
-        <div>
-          <span class="text-xs font-semibold text-gray-600 dark:text-gray-400 uppercase">{@type}</span>
-          <div class="mt-1 font-mono text-xs text-gray-700 dark:text-gray-300">
-            {format_transformation_details(@details)}
-          </div>
-        </div>
-        """
-    end
-  end
-
-  defp render_transformation(type, details) do
-    assigns = %{type: type, details: details}
-
-    ~H"""
-    <div>
-      <span class="text-xs font-semibold text-gray-600 dark:text-gray-400 uppercase">{@type}</span>
-      <div class="mt-1 font-mono text-xs text-gray-700 dark:text-gray-300">
-        {inspect(@details)}
-      </div>
-    </div>
-    """
-  end
-
-  defp render_transformation_list(details) when is_list(details) do
-    assigns = %{details: details}
-
-    ~H"""
-    <div class="space-y-2">
-      <%= for item <- @details do %>
-        <div class="pl-2 border-l-2 border-gray-300 dark:border-gray-600">
-          {render_single_transformation(item)}
-        </div>
-      <% end %>
-    </div>
-    """
-  end
-
-  defp render_transformation_list(details) do
-    assigns = %{details: details}
-
-    ~H"""
-    <div class="font-mono text-xs text-gray-700 dark:text-gray-300">
-      {inspect(@details)}
-    </div>
-    """
-  end
-
-  defp render_single_transformation(%{"type" => type} = item) do
-    render_transformation(type, Map.delete(item, "type"))
-  end
-
-  defp render_single_transformation(item) do
-    assigns = %{item: item}
-
-    ~H"""
-    <div class="font-mono text-xs text-gray-700 dark:text-gray-300">
-      {inspect(@item)}
-    </div>
-    """
-  end
-
-  defp format_transformation_details(details) when is_map(details) do
-    Enum.map_join(details, ", ", fn {k, v} -> "#{k}: #{inspect(v)}" end)
-  end
-
-  defp format_transformation_details(details), do: inspect(details)
 
   defp get_applied_rules_info(exchange, tenant_id) do
     rule_ids = get_applied_rule_ids(exchange)
@@ -2807,655 +2003,6 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   end
 
   @doc """
-  Renders a real-time table of applied routing rules executions.
-  """
-  attr :stream, :any, required: true
-  attr :timezone, :string, default: "UTC"
-  attr :tenant_id, :string, default: nil
-  attr :time_range, :any, default: 5
-  attr :date_from, :string, default: nil
-  attr :date_to, :string, default: nil
-  attr :page, :integer, default: 1
-  attr :per_page, :integer, default: 20
-  attr :total_count, :integer, default: 0
-  attr :new_rules_count, :integer, default: 0
-  attr :paused, :boolean, default: false
-  attr :pending_updates, :integer, default: 0
-  attr :rules_filters, :map, default: %{}
-  attr :filter_form, :any, default: nil
-  attr :rules_active_filter_count, :integer, default: 0
-  attr :return_to, :string, default: nil
-  attr :filters_collapsed, :boolean, default: false
-  attr :target, :any, default: nil
-
-  def applied_rules_table(assigns) do
-    ~H"""
-    <div class="space-y-6">
-      <%!-- Filter Panel --%>
-      <div class={[
-        "bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg transition-all",
-        if(@filters_collapsed, do: "px-3 py-1.5", else: "p-4")
-      ]}>
-        <%!-- Collapsed State --%>
-        <div :if={@filters_collapsed} class="flex items-center gap-2">
-          <button
-            type="button"
-            phx-click="toggle_filters"
-            phx-target={@target}
-            class="flex items-center gap-1.5 flex-1 text-left hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
-            aria-label="Expand filters"
-          >
-            <div class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-400">
-              <.icon name="hero-chevron-right" class="w-4 h-4" />
-            </div>
-            <h3 class="flex-1 text-sm font-semibold text-gray-900 dark:text-white">
-              Filters
-            </h3>
-            <span
-              :if={@rules_active_filter_count > 0}
-              class="px-2 py-0.5 text-xs bg-blue-600 text-white rounded-full"
-            >
-              {@rules_active_filter_count}
-            </span>
-            <span class="text-sm text-gray-500 dark:text-gray-400">
-              Showing {@total_count} rule executions
-            </span>
-          </button>
-          <button
-            type="button"
-            phx-click="clear_rules_filters"
-            phx-target={@target}
-            disabled={@rules_active_filter_count == 0}
-            class={[
-              "p-1.5 rounded transition-colors",
-              if(@rules_active_filter_count > 0,
-                do:
-                  "text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700",
-                else: "text-gray-300 dark:text-gray-600 cursor-not-allowed"
-              )
-            ]}
-            title="Clear all filters"
-          >
-            <.icon name="hero-x-mark" class="w-4 h-4" />
-          </button>
-          <button
-            type="button"
-            phx-click="toggle_pause"
-            phx-target={@target}
-            class={"p-1.5 rounded transition-colors " <> if(@paused, do: "text-amber-600 hover:text-amber-700 dark:text-amber-400 dark:hover:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-900/30", else: "text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700")}
-            title={if @paused, do: "Resume", else: "Pause"}
-          >
-            <%= if @paused do %>
-              <.icon name="hero-play" class="w-4 h-4" />
-            <% else %>
-              <.icon name="hero-pause" class="w-4 h-4" />
-            <% end %>
-          </button>
-          <button
-            type="button"
-            phx-click="refresh"
-            phx-target={@target}
-            class="p-1.5 text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/30 rounded transition-colors"
-            title="Refresh"
-          >
-            <.icon name="hero-arrow-path" class="w-4 h-4" />
-          </button>
-        </div>
-
-        <%!-- Expanded State --%>
-        <button
-          :if={!@filters_collapsed}
-          type="button"
-          phx-click="toggle_filters"
-          phx-target={@target}
-          class="flex items-center gap-1.5 mb-4 w-full text-left hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
-          aria-label="Collapse filters"
-        >
-          <div class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-400">
-            <.icon name="hero-chevron-down" class="w-4 h-4" />
-          </div>
-          <p class="flex-1 text-sm text-gray-600 dark:text-gray-400">
-            Filter applied routing rules
-          </p>
-        </button>
-
-        <.form
-          :if={!@filters_collapsed}
-          for={Map.get(assigns, :filter_form, %{})}
-          phx-change="update_rules_filters"
-          phx-target={@target}
-          id="rules-filter-form"
-        >
-          <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-6 gap-4">
-            <%!-- Rule Name Search --%>
-            <div>
-              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                Rule Name
-              </label>
-              <input
-                type="text"
-                name="rules_filters[rule_name]"
-                value={Map.get(assigns, :rules_filters, %{}) |> Map.get("rule_name", "")}
-                placeholder="Search rule..."
-                class="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-              />
-            </div>
-
-            <%!-- Host Filter --%>
-            <div>
-              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                Host
-              </label>
-              <input
-                type="text"
-                name="rules_filters[host]"
-                value={Map.get(assigns, :rules_filters, %{}) |> Map.get("host", "")}
-                placeholder="example.com"
-                class="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-              />
-            </div>
-
-            <%!-- Method Filter --%>
-            <div>
-              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                Method
-              </label>
-              <select
-                name="rules_filters[method]"
-                class="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-              >
-                <option
-                  value=""
-                  selected={Map.get(assigns, :rules_filters, %{}) |> Map.get("method", "") == ""}
-                >
-                  All
-                </option>
-                <option
-                  value="GET"
-                  selected={Map.get(assigns, :rules_filters, %{}) |> Map.get("method", "") == "GET"}
-                >
-                  GET
-                </option>
-                <option
-                  value="POST"
-                  selected={Map.get(assigns, :rules_filters, %{}) |> Map.get("method", "") == "POST"}
-                >
-                  POST
-                </option>
-                <option
-                  value="PUT"
-                  selected={Map.get(assigns, :rules_filters, %{}) |> Map.get("method", "") == "PUT"}
-                >
-                  PUT
-                </option>
-                <option
-                  value="PATCH"
-                  selected={Map.get(assigns, :rules_filters, %{}) |> Map.get("method", "") == "PATCH"}
-                >
-                  PATCH
-                </option>
-                <option
-                  value="DELETE"
-                  selected={
-                    Map.get(assigns, :rules_filters, %{}) |> Map.get("method", "") == "DELETE"
-                  }
-                >
-                  DELETE
-                </option>
-                <option
-                  value="HEAD"
-                  selected={Map.get(assigns, :rules_filters, %{}) |> Map.get("method", "") == "HEAD"}
-                >
-                  HEAD
-                </option>
-                <option
-                  value="OPTIONS"
-                  selected={
-                    Map.get(assigns, :rules_filters, %{}) |> Map.get("method", "") == "OPTIONS"
-                  }
-                >
-                  OPTIONS
-                </option>
-              </select>
-            </div>
-
-            <%!-- Status Filter --%>
-            <div>
-              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                Status
-              </label>
-              <select
-                name="rules_filters[status]"
-                class="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-              >
-                <option
-                  value="all"
-                  selected={
-                    Map.get(assigns, :rules_filters, %{}) |> Map.get("status", "all") == "all"
-                  }
-                >
-                  All
-                </option>
-                <option
-                  value="success"
-                  selected={
-                    Map.get(assigns, :rules_filters, %{}) |> Map.get("status", "all") == "success"
-                  }
-                >
-                  Success
-                </option>
-                <option
-                  value="error"
-                  selected={
-                    Map.get(assigns, :rules_filters, %{}) |> Map.get("status", "all") == "error"
-                  }
-                >
-                  Error
-                </option>
-              </select>
-            </div>
-
-            <%!-- Path Search --%>
-            <div>
-              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                Path
-              </label>
-              <input
-                type="text"
-                name="rules_filters[path]"
-                value={Map.get(assigns, :rules_filters, %{}) |> Map.get("path", "")}
-                placeholder="/api/..."
-                class="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-              />
-            </div>
-
-            <%!-- Time Range --%>
-            <div>
-              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                Time Range
-              </label>
-              <select
-                name="time_range"
-                phx-change="change_rules_time_range"
-                phx-target={@target}
-                class="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-              >
-                <%= for {label, value} <- FilterHelpers.time_range_options() do %>
-                  <option
-                    value={value}
-                    selected={
-                      cond do
-                        value == "custom" -> @time_range == :custom or @time_range == "custom"
-                        value == "" -> @time_range == nil or @time_range == ""
-                        true -> to_string(@time_range) == value
-                      end
-                    }
-                  >
-                    {label}
-                  </option>
-                <% end %>
-              </select>
-            </div>
-          </div>
-
-          <%!-- Custom Date Range Inputs --%>
-          <div
-            :if={@time_range == :custom or @time_range == "custom"}
-            class="grid grid-cols-1 md:grid-cols-2 gap-4 mt-4"
-          >
-            <div>
-              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                From
-              </label>
-              <input
-                type="datetime-local"
-                name="rules_date_from"
-                value={@date_from}
-                phx-change="change_rules_date_range"
-                phx-target={@target}
-                class="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-              />
-            </div>
-            <div>
-              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                To
-              </label>
-              <input
-                type="datetime-local"
-                name="rules_date_to"
-                value={@date_to}
-                phx-change="change_rules_date_range"
-                phx-target={@target}
-                class="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-              />
-            </div>
-          </div>
-
-          <%!-- Filter Actions --%>
-          <div class="flex flex-wrap items-center justify-between gap-2 mt-4">
-            <div class="text-sm text-gray-600 dark:text-gray-400">
-              Showing {@total_count} rule executions
-            </div>
-            <div class="flex items-center gap-2">
-              <span
-                :if={Map.get(assigns, :rules_active_filter_count, 0) > 0}
-                class="px-2 py-1 text-xs bg-blue-600 text-white rounded-full whitespace-nowrap"
-              >
-                {Map.get(assigns, :rules_active_filter_count, 0)} active {if Map.get(
-                                                                               assigns,
-                                                                               :rules_active_filter_count,
-                                                                               0
-                                                                             ) == 1,
-                                                                             do: "filter",
-                                                                             else: "filters"}
-              </span>
-              <button
-                type="button"
-                phx-click="clear_rules_filters"
-                phx-target={@target}
-                disabled={Map.get(assigns, :rules_active_filter_count, 0) == 0}
-                class={[
-                  "px-3 py-2 rounded-md focus:outline-none focus:ring-2 focus:ring-gray-500 whitespace-nowrap text-sm flex items-center",
-                  if(Map.get(assigns, :rules_active_filter_count, 0) > 0,
-                    do: "bg-gray-600 text-white hover:bg-gray-700",
-                    else:
-                      "bg-gray-300 dark:bg-gray-700 text-gray-500 dark:text-gray-400 cursor-not-allowed"
-                  )
-                ]}
-              >
-                <.icon name="hero-x-mark" class="w-4 h-4" />
-                <span class="hidden sm:inline ml-1">
-                  Clear
-                </span>
-              </button>
-              <span
-                :if={Map.get(assigns, :paused, false) && Map.get(assigns, :pending_updates, 0) > 0}
-                class="px-2 py-1 text-xs bg-amber-600 text-white rounded-full animate-pulse whitespace-nowrap"
-              >
-                {Map.get(assigns, :pending_updates, 0)} pending
-              </span>
-              <button
-                type="button"
-                phx-click="toggle_pause"
-                phx-target={@target}
-                phx-disable-with="Processing..."
-                class={"px-3 py-2 text-white rounded-md whitespace-nowrap text-sm focus:outline-none focus:ring-2 flex items-center " <> if(Map.get(assigns, :paused, false), do: "bg-amber-600 hover:bg-amber-700 focus:ring-amber-500", else: "bg-gray-600 hover:bg-gray-700 focus:ring-gray-500")}
-              >
-                <%= if Map.get(assigns, :paused, false) do %>
-                  <.icon name="hero-play" class="w-4 h-4" />
-                  <span class="hidden sm:inline ml-1">
-                    Resume
-                  </span>
-                <% else %>
-                  <.icon name="hero-pause" class="w-4 h-4" />
-                  <span class="hidden sm:inline ml-1">
-                    Pause
-                  </span>
-                <% end %>
-              </button>
-              <button
-                type="button"
-                phx-click="refresh"
-                phx-target={@target}
-                class="px-3 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 whitespace-nowrap text-sm flex items-center phx-click-loading:opacity-75"
-                title="Refresh"
-              >
-                <.icon name="hero-arrow-path" class="w-4 h-4 phx-click-loading:animate-spin" />
-                <span class="hidden sm:inline ml-1">Refresh</span>
-              </button>
-            </div>
-          </div>
-        </.form>
-      </div>
-
-      <%!-- Rules Table --%>
-      <.reactive_expandable_table
-        id="applied-rules-stream"
-        rows={@stream}
-        row_id={fn execution -> execution.id end}
-        empty_message="No routing rule executions to display"
-        timezone={@timezone}
-        expanded_title="Rule Execution Details"
-      >
-        <:col label="Timestamp" class="hidden sm:block w-48" type="datetime" field={:inserted_at}>
-        </:col>
-        <:col :let={execution} label="Rule">
-          <div class="truncate">
-            <span class="font-medium" title={get_rule_name(execution)}>
-              {get_rule_name(execution)}
-            </span>
-          </div>
-        </:col>
-        <:col :let={execution} label="Host" class="hidden lg:block w-48">
-          <div class="truncate font-mono">
-            {get_host_from_url(execution.original_url)}
-          </div>
-        </:col>
-        <:col :let={execution} label="Method" class="hidden sm:block w-24">
-          <.method_badge method={execution.method || "GET"} />
-        </:col>
-        <:col :let={execution} label="Path" class="hidden lg:block">
-          <div class="truncate font-mono" title={get_path_from_url(execution.original_url)}>
-            {get_path_from_url(execution.original_url)}
-          </div>
-        </:col>
-        <:col :let={execution} label="Status" class="w-32">
-          <span
-            :if={execution.success}
-            class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200"
-          >
-            <.icon name="hero-check-circle" class="w-3 h-3 mr-1" /> Success
-          </span>
-          <span
-            :if={!execution.success}
-            class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200"
-            title={execution.error_message}
-          >
-            <.icon name="hero-x-circle" class="w-3 h-3 mr-1" /> Failed
-          </span>
-        </:col>
-        <:col :let={execution} label="Duration" class="hidden md:block w-32">
-          <span :if={execution.execution_time_ms}>
-            {Float.round(execution.execution_time_ms, 2)}ms
-          </span>
-          <span :if={!execution.execution_time_ms} class="text-gray-400">-</span>
-        </:col>
-        <:expanded :let={execution}>
-          <div class="space-y-6">
-            <%!-- URL Transformation --%>
-            <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
-              <div>
-                <h4 class="text-sm font-semibold text-gray-700 dark:text-gray-300 mb-2">
-                  Original URL
-                </h4>
-                <div class="bg-white dark:bg-gray-800 rounded-lg p-3 border border-gray-200 dark:border-gray-700">
-                  <code class="text-sm text-gray-900 dark:text-white break-all">
-                    {execution.original_url}
-                  </code>
-                </div>
-              </div>
-              <div>
-                <h4 class="text-sm font-semibold text-gray-700 dark:text-gray-300 mb-2">
-                  Transformed URL
-                </h4>
-                <div class="bg-white dark:bg-gray-800 rounded-lg p-3 border border-gray-200 dark:border-gray-700">
-                  <code class={[
-                    "text-sm break-all",
-                    if(execution.transformed_url != execution.original_url,
-                      do: "text-blue-600 dark:text-blue-400",
-                      else: "text-gray-500 dark:text-gray-400 italic"
-                    )
-                  ]}>
-                    {if execution.transformed_url != execution.original_url,
-                      do: execution.transformed_url,
-                      else: "No URL transformation"}
-                  </code>
-                </div>
-              </div>
-            </div>
-
-            <%!-- Transformations Applied --%>
-            <div :if={
-              execution.transformations_applied && map_size(execution.transformations_applied) > 0
-            }>
-              <h4 class="text-sm font-semibold text-gray-700 dark:text-gray-300 mb-2">
-                Transformations Applied
-              </h4>
-              <div class="bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700 divide-y divide-gray-200 dark:divide-gray-700">
-                <%= for {type, details} <- execution.transformations_applied || %{} do %>
-                  <div class="p-3">
-                    {render_transformation(type, details)}
-                  </div>
-                <% end %>
-              </div>
-            </div>
-
-            <%!-- Execution Info --%>
-            <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
-              <div>
-                <span class="text-xs font-medium text-gray-500 dark:text-gray-400">Status</span>
-                <div class="mt-1">
-                  <span
-                    :if={execution.conditions_matched}
-                    class="inline-flex items-center text-sm text-green-700 dark:text-green-400"
-                  >
-                    <.icon name="hero-check-circle" class="w-4 h-4 mr-1" /> Conditions Matched
-                  </span>
-                  <span
-                    :if={!execution.conditions_matched}
-                    class="inline-flex items-center text-sm text-red-700 dark:text-red-400"
-                  >
-                    <.icon name="hero-x-circle" class="w-4 h-4 mr-1" /> No Match
-                  </span>
-                </div>
-              </div>
-              <div>
-                <span class="text-xs font-medium text-gray-500 dark:text-gray-400">
-                  Execution Time
-                </span>
-                <div class="mt-1 text-sm font-medium text-gray-900 dark:text-white">
-                  {if execution.execution_time_ms,
-                    do: "#{Float.round(execution.execution_time_ms, 2)}ms",
-                    else: "-"}
-                </div>
-              </div>
-              <div :if={execution.exchange_id}>
-                <span class="text-xs font-medium text-gray-500 dark:text-gray-400">Exchange ID</span>
-                <div class="mt-1">
-                  <code class="text-xs text-gray-600 dark:text-gray-400">
-                    {execution.exchange_id}
-                  </code>
-                </div>
-              </div>
-              <div :if={loaded?(execution.routing_rule)}>
-                <span class="text-xs font-medium text-gray-500 dark:text-gray-400">Priority</span>
-                <div class="mt-1 text-sm font-medium text-gray-900 dark:text-white">
-                  {execution.routing_rule.priority}
-                </div>
-              </div>
-            </div>
-
-            <%!-- Rule Info --%>
-            <div :if={loaded?(execution.routing_rule)} class="grid grid-cols-1 lg:grid-cols-2 gap-4">
-              <div>
-                <span class="text-xs font-medium text-gray-500 dark:text-gray-400">Rule Name</span>
-                <div class="mt-1">
-                  <.link
-                    navigate={
-                      build_edit_link("/routing-rules/#{execution.routing_rule.id}/edit", @return_to)
-                    }
-                    class="text-sm font-medium text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 hover:underline"
-                    data-no-expand
-                  >
-                    {execution.routing_rule.name}
-                  </.link>
-                </div>
-              </div>
-              <div :if={execution.routing_rule.description}>
-                <span class="text-xs font-medium text-gray-500 dark:text-gray-400">
-                  Rule Description
-                </span>
-                <div class="mt-1 text-sm text-gray-600 dark:text-gray-400">
-                  {execution.routing_rule.description}
-                </div>
-              </div>
-            </div>
-
-            <%!-- Error Message --%>
-            <div
-              :if={execution.error_message}
-              class="bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg p-4"
-            >
-              <div class="flex">
-                <.icon
-                  name="hero-exclamation-triangle"
-                  class="w-5 h-5 text-red-600 dark:text-red-400 mt-0.5"
-                />
-                <div class="ml-3">
-                  <h3 class="text-sm font-medium text-red-800 dark:text-red-200">Execution Error</h3>
-                  <div class="mt-1 text-sm text-red-700 dark:text-red-300">
-                    {execution.error_message}
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-        </:expanded>
-      </.reactive_expandable_table>
-
-      <%!-- New Rules Notification --%>
-      <div
-        :if={@page != 1 && Map.get(assigns, :new_rules_count, 0) > 0}
-        class="bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-lg p-4 mb-4 flex items-center justify-between"
-      >
-        <div class="flex items-center gap-3">
-          <.icon name="hero-information-circle" class="w-5 h-5 text-blue-600 dark:text-blue-400" />
-          <div>
-            <p class="text-sm font-medium text-blue-900 dark:text-blue-100">
-              {Map.get(assigns, :new_rules_count, 0)} new {if Map.get(assigns, :new_rules_count, 0) ==
-                                                                1,
-                                                              do: "rule execution",
-                                                              else: "rule executions"}
-            </p>
-            <p class="text-xs text-blue-700 dark:text-blue-300">
-              New rule executions are only shown on page 1
-            </p>
-          </div>
-        </div>
-        <.reactive_button
-          variant="outline"
-          size="sm"
-          phx-click="rules_page_change"
-          phx-target={@target}
-          phx-value-page="1"
-        >
-          Go to Page 1
-        </.reactive_button>
-      </div>
-
-      <%!-- Pagination Controls --%>
-      <.reactive_pagination
-        current_page={@page}
-        total_pages={ceil(@total_count / @per_page)}
-        total_count={@total_count}
-        per_page={@per_page}
-        page_event="rules_page_change"
-        target={@target}
-      />
-    </div>
-    """
-  end
-
-  # Helper function to build edit links with return_to parameter
-  defp build_edit_link(base_path, nil), do: base_path
-
-  defp build_edit_link(base_path, return_to) when is_binary(return_to) do
-    "#{base_path}?return_to=#{URI.encode_www_form(return_to)}"
-  end
-
-  defp build_edit_link(base_path, _), do: base_path
-
-  @doc """
   Renders a compact list of test executions for display in expanded test rows.
   """
   attr :executions, :list, required: true
@@ -3659,118 +2206,12 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   defp badge_icon(:error), do: "hero-exclamation-circle"
   defp badge_icon(_), do: "hero-question-mark-circle"
 
-  # Helper functions for body_display/1 refactoring
+  # Helper function to build edit links with return_to parameter
+  defp build_edit_link(base_path, nil), do: base_path
 
-  # Determines record type from explicit body_type or struct/map inspection
-  defp determine_body_record_type(_record, body_type) when is_binary(body_type), do: body_type
-
-  defp determine_body_record_type(record, _body_type) when is_struct(record) do
-    case record.__struct__ do
-      ReactiveProxy.Proxy.ProxyRequest -> "probe"
-      ReactiveProxy.Proxy.ProxyResponse -> "response"
-      ReactiveProxy.Proxy.HttpExchange -> "unknown"
-      _ -> "unknown"
-    end
+  defp build_edit_link(base_path, return_to) when is_binary(return_to) do
+    "#{base_path}?return_to=#{URI.encode_www_form(return_to)}"
   end
 
-  defp determine_body_record_type(record, _body_type) when is_map(record) do
-    has_request =
-      Map.has_key?(record, :request_text_body) or Map.has_key?(record, :request_binary_body)
-
-    has_response =
-      Map.has_key?(record, :response_text_body) or Map.has_key?(record, :response_binary_body)
-
-    cond do
-      has_request and not has_response -> "probe"
-      has_response and not has_request -> "response"
-      Map.has_key?(record, :text_body) -> "response"
-      true -> "unknown"
-    end
-  end
-
-  defp determine_body_record_type(_record, _body_type), do: "unknown"
-
-  # Determines actual body type from explicit param, record fields, or falls back to record_type
-  defp determine_body_actual_type(_record, body_type, _record_type) when is_binary(body_type),
-    do: body_type
-
-  defp determine_body_actual_type(record, _body_type, record_type) do
-    has_response_body =
-      Map.get(record, :response_text_body) || Map.get(record, :response_binary_body)
-
-    has_request_body =
-      Map.get(record, :request_text_body) || Map.get(record, :request_binary_body)
-
-    has_legacy_body = Map.get(record, :text_body) || Map.get(record, :binary_body)
-
-    cond do
-      has_response_body && !has_legacy_body -> "response"
-      has_request_body && !has_legacy_body -> "probe"
-      true -> record_type
-    end
-  end
-
-  # Gets appropriate field name based on body type
-  defp body_field_name("probe", :storage_type), do: :request_storage_type
-  defp body_field_name("response", :storage_type), do: :response_storage_type
-  defp body_field_name(_, :storage_type), do: :storage_type
-
-  defp body_field_name("probe", :body_size), do: :request_body_size
-  defp body_field_name("response", :body_size), do: :response_body_size
-  defp body_field_name(_, :body_size), do: :body_size
-
-  defp body_field_name("probe", :is_truncated), do: :request_is_truncated
-  defp body_field_name("response", :is_truncated), do: :response_is_truncated
-  defp body_field_name(_, :is_truncated), do: :is_truncated
-
-  defp body_field_name("probe", :body_decompressed), do: :request_body_decompressed
-  defp body_field_name("response", :body_decompressed), do: :response_body_decompressed
-  defp body_field_name(_, :body_decompressed), do: :body_decompressed
-
-  defp body_field_name("probe", :content_type), do: :request_content_type
-  defp body_field_name("response", :content_type), do: :response_content_type
-  defp body_field_name(_, :content_type), do: :content_type
-
-  # Analyzes text content and returns {is_json, is_xml, is_html, has_nested}
-  defp analyze_text_content(content, content_type) do
-    is_json = json_content?(content_type, content)
-    is_xml = XmlFormatter.xml_content?(content_type, content)
-    is_html = HtmlFormatter.html_content?(content_type, content)
-
-    has_nested =
-      if is_json do
-        case Jason.decode(content) do
-          {:ok, json} -> JsonFormatter.has_nested_json?(json)
-          _ -> false
-        end
-      else
-        false
-      end
-
-    {is_json, is_xml, is_html, has_nested}
-  end
-
-  # Prettifies content based on detected type
-  defp prettify_text_content(content, true, _is_xml, _is_html) do
-    case JsonFormatter.prettify_json(content) do
-      {:ok, prettified} -> {prettified, true}
-      :error -> {content, false}
-    end
-  end
-
-  defp prettify_text_content(content, _is_json, true, _is_html) do
-    case XmlFormatter.prettify_xml(content) do
-      {:ok, prettified} -> {prettified, true}
-      :error -> {content, false}
-    end
-  end
-
-  defp prettify_text_content(content, _is_json, _is_xml, true) do
-    case HtmlFormatter.prettify_html(content) do
-      {:ok, prettified} -> {prettified, true}
-      :error -> {content, false}
-    end
-  end
-
-  defp prettify_text_content(content, _is_json, _is_xml, _is_html), do: {content, false}
+  defp build_edit_link(base_path, _), do: base_path
 end

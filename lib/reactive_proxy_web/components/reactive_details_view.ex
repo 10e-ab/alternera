@@ -10,6 +10,14 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
   - `details_loading` - Loading state with spinner
   - `copy_button` - Standalone copy-to-clipboard button
 
+  ## Body Display Components
+
+  For rendering request/response bodies with full features:
+  - `body_display` - Main orchestrator for body content
+  - `body_truncation_warning` - Truncation/file storage warnings
+  - `body_text_display` - Text content with prettify controls
+  - `body_binary_display` - Hex preview for binary content
+
   These components follow the patterns established in HttpExchangeComponents
   and are designed to work with the CopyContent JS hook and AdvancedSearch
   filter buttons.
@@ -17,6 +25,11 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
 
   use Phoenix.Component
   use ReactiveProxyWeb.Components.MishkaComponents
+
+  alias ReactiveProxy.DataMasker
+  alias ReactiveProxyWeb.HtmlFormatter
+  alias ReactiveProxyWeb.JsonFormatter
+  alias ReactiveProxyWeb.XmlFormatter
 
   import ReactiveProxyWeb.Components.AdvancedSearch, only: [filter_buttons: 1]
 
@@ -936,4 +949,671 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
     </div>
     """
   end
+
+  # ==========================================================================
+  # Body Display Components
+  # ==========================================================================
+
+  @doc """
+  Main orchestrator for body content display.
+
+  Handles text, binary, empty, and error states with appropriate rendering.
+  Uses DataMasker to get displayable content and routes to sub-components.
+
+  Includes optional header with label, decompressed indicator, and copy button.
+
+  ## Attributes
+
+    * `record` - The record containing body data (required)
+    * `tenant_id` - Tenant ID for masking configuration
+    * `body_type` - Explicit body type: "probe", "response", or nil for auto-detect
+    * `target` - phx-target for events
+    * `id` - Container ID for copy functionality (required if show_copy is true)
+    * `label` - Label text (default: "Body")
+    * `show_label` - Whether to show the header row (default: true)
+    * `show_copy` - Whether to show copy button (default: true)
+
+  ## Examples
+
+      <.body_display
+        record={@exchange}
+        tenant_id={@tenant_id}
+        body_type="response"
+        id="response-body-123"
+        target={@myself}
+      />
+
+      <!-- Without header -->
+      <.body_display
+        record={@exchange}
+        body_type="probe"
+        show_label={false}
+      />
+  """
+  attr :record, :map, required: true
+  attr :tenant_id, :string, default: nil
+  attr :body_type, :string, default: nil
+  attr :target, :any, default: nil
+  attr :id, :string, default: nil
+  attr :label, :string, default: "Body"
+  attr :show_label, :boolean, default: true
+  attr :show_copy, :boolean, default: true
+
+  def body_display(assigns) do
+    record_type = determine_body_record_type(assigns.record, assigns[:body_type])
+
+    actual_body_type =
+      determine_body_actual_type(assigns.record, assigns[:body_type], record_type)
+
+    body_id = "body-#{actual_body_type}-#{assigns.record.id}"
+
+    # Check for decompressed flag based on body type
+    decompressed_field =
+      case actual_body_type do
+        "probe" -> :request_body_decompressed
+        "response" -> :response_body_decompressed
+        _ -> :body_decompressed
+      end
+
+    is_decompressed = Map.get(assigns.record, decompressed_field, false) == true
+
+    # Generate container id if not provided
+    container_id = assigns.id || "body-container-#{actual_body_type}-#{assigns.record.id}"
+
+    assigns =
+      assigns
+      |> assign(:record_type, record_type)
+      |> assign(:body_id, body_id)
+      |> assign(:actual_body_type, actual_body_type)
+      |> assign(:is_decompressed, is_decompressed)
+      |> assign(:container_id, container_id)
+
+    datamasker_result =
+      DataMasker.get_displayable_body_content(
+        assigns.record,
+        assigns[:tenant_id],
+        actual_body_type
+      )
+
+    render_body_content(assigns, datamasker_result)
+  end
+
+  # Render text content
+  defp render_body_content(assigns, {:ok, :text, content}) do
+    body_type = assigns.actual_body_type
+    content_type = Map.get(assigns.record, body_field_name(body_type, :content_type))
+    {is_json, is_xml, is_html, has_nested} = analyze_text_content(content, content_type)
+    {display_content, is_prettified} = prettify_text_content(content, is_json, is_xml, is_html)
+
+    assigns =
+      assigns
+      |> assign(:content, display_content)
+      |> assign(:raw_content, content)
+      |> assign(:is_json, is_json)
+      |> assign(:is_xml, is_xml)
+      |> assign(:is_html, is_html)
+      |> assign(:has_nested, has_nested)
+      |> assign(:is_prettified, is_prettified)
+      |> assign(:record_id, to_string(assigns.record.id))
+      |> assign(:storage_type, Map.get(assigns.record, body_field_name(body_type, :storage_type)))
+      |> assign(:body_size, Map.get(assigns.record, body_field_name(body_type, :body_size)))
+      |> assign(
+        :is_truncated,
+        Map.get(assigns.record, body_field_name(body_type, :is_truncated), false)
+      )
+      |> assign(:content_type, content_type)
+
+    ~H"""
+    <div id={@container_id}>
+      <.body_header
+        :if={@show_label}
+        label={@label}
+        is_decompressed={@is_decompressed}
+        show_copy={@show_copy}
+        container_id={@container_id}
+        copy_button_id={"copy-#{@container_id}"}
+      />
+
+      <div class="mt-1">
+        <.body_truncation_warning
+          :if={@is_truncated}
+          storage_type={@storage_type}
+          body_size={@body_size}
+          record_id={@record_id}
+          record_type={@record_type}
+        />
+
+        <.body_text_display
+          content={@content}
+          raw_content={@raw_content}
+          body_id={@body_id}
+          record_id={@record_id}
+          record_type={@record_type}
+          is_json={@is_json}
+          is_xml={@is_xml}
+          is_html={@is_html}
+          has_nested={@has_nested}
+          is_prettified={@is_prettified}
+          target={@target}
+        />
+
+        <.body_file_info
+          :if={@storage_type == :file}
+          body_size={@body_size}
+          content_type={@content_type}
+          record_id={@record_id}
+          record_type={@record_type}
+        />
+      </div>
+    </div>
+    """
+  end
+
+  # Render binary content
+  defp render_body_content(assigns, {:ok, :binary, hex_preview}) do
+    body_type = assigns.actual_body_type
+    content_type = Map.get(assigns.record, body_field_name(body_type, :content_type)) || "unknown"
+    storage_type = Map.get(assigns.record, body_field_name(body_type, :storage_type))
+    body_size = Map.get(assigns.record, body_field_name(body_type, :body_size), 0)
+
+    assigns =
+      assigns
+      |> assign(:hex_preview, hex_preview)
+      |> assign(:content_type, content_type)
+      |> assign(:storage_type, storage_type)
+      |> assign(:body_size, body_size)
+      |> assign(:record_id, to_string(assigns.record.id))
+
+    ~H"""
+    <div id={@container_id}>
+      <.body_header
+        :if={@show_label}
+        label={@label}
+        is_decompressed={@is_decompressed}
+        show_copy={@show_copy}
+        container_id={@container_id}
+        copy_button_id={"copy-#{@container_id}"}
+      />
+
+      <div class="mt-1">
+        <.body_binary_display
+          hex_preview={@hex_preview}
+          body_size={@body_size}
+          content_type={@content_type}
+          storage_type={@storage_type}
+          record_id={@record_id}
+          record_type={@record_type}
+          body_id={@body_id}
+        />
+      </div>
+    </div>
+    """
+  end
+
+  # Render empty body
+  defp render_body_content(assigns, {:ok, :empty, _}) do
+    ~H"""
+    <div id={@container_id}>
+      <.body_header
+        :if={@show_label}
+        label={@label}
+        is_decompressed={false}
+        show_copy={false}
+        container_id={@container_id}
+        copy_button_id={"copy-#{@container_id}"}
+      />
+      <div class="mt-1 text-xs text-gray-500 dark:text-gray-400 italic">
+        No body content
+      </div>
+    </div>
+    """
+  end
+
+  # Render no body error
+  defp render_body_content(assigns, {:error, :no_body}) do
+    ~H"""
+    <div id={@container_id}>
+      <.body_header
+        :if={@show_label}
+        label={@label}
+        is_decompressed={false}
+        show_copy={false}
+        container_id={@container_id}
+        copy_button_id={"copy-#{@container_id}"}
+      />
+      <div class="mt-1 bg-gray-50 dark:bg-gray-900 rounded p-3 text-xs">
+        <span class="text-gray-500 dark:text-gray-400 italic">No body content</span>
+      </div>
+    </div>
+    """
+  end
+
+  # Render other errors
+  defp render_body_content(assigns, {:error, reason}) do
+    assigns = assign(assigns, :error_reason, reason)
+
+    ~H"""
+    <div id={@container_id}>
+      <.body_header
+        :if={@show_label}
+        label={@label}
+        is_decompressed={false}
+        show_copy={false}
+        container_id={@container_id}
+        copy_button_id={"copy-#{@container_id}"}
+      />
+      <div class="mt-1 text-xs text-red-600 dark:text-red-400">
+        <div class="font-semibold">Error loading body content</div>
+        <div class="text-xs text-gray-500 dark:text-gray-400 mt-1">
+          <%= cond do %>
+            <% @error_reason == :display_error -> %>
+              Internal display error. Check logs for details.
+            <% @error_reason == :file_not_found -> %>
+              Body file not found on disk.
+            <% is_atom(@error_reason) -> %>
+              Error: {Atom.to_string(@error_reason)}
+            <% true -> %>
+              Error: {inspect(@error_reason)}
+          <% end %>
+        </div>
+        <div class="text-xs text-gray-400 mt-1">
+          Record type: {Map.get(@record, :storage_type, "unknown")}
+        </div>
+      </div>
+    </div>
+    """
+  end
+
+  # Private component for body header with label, decompressed indicator, and copy button
+  attr :label, :string, required: true
+  attr :is_decompressed, :boolean, default: false
+  attr :show_copy, :boolean, default: true
+  attr :container_id, :string, required: true
+  attr :copy_button_id, :string, required: true
+
+  defp body_header(assigns) do
+    ~H"""
+    <div class="flex items-start justify-between">
+      <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
+        {@label}:
+        <span
+          :if={@is_decompressed}
+          class="ml-1 text-xs text-blue-600 dark:text-blue-400"
+          title="Body was decompressed before storage"
+        >
+          🗜️ Decompressed
+        </span>
+      </span>
+      <button
+        :if={@show_copy}
+        type="button"
+        phx-hook="CopyContent"
+        id={@copy_button_id}
+        data-container-id={@container_id}
+        class="inline-flex items-center p-1 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150"
+        title="Copy body to clipboard"
+      >
+        <.icon name="hero-clipboard-document" class="w-4 h-4" />
+      </button>
+    </div>
+    """
+  end
+
+  @doc """
+  Shows truncation warning with download button for large content.
+
+  ## Attributes
+
+    * `storage_type` - :file or :inline
+    * `body_size` - Original body size in bytes
+    * `record_id` - ID of the record for download
+    * `record_type` - Type for download event
+  """
+  attr :storage_type, :atom, required: true
+  attr :body_size, :integer, required: true
+  attr :record_id, :string, required: true
+  attr :record_type, :string, required: true
+
+  def body_truncation_warning(assigns) do
+    ~H"""
+    <div class="mb-2 p-2 bg-yellow-100 dark:bg-yellow-900 border border-yellow-300 dark:border-yellow-700 rounded text-sm text-yellow-800 dark:text-yellow-200">
+      <%= if @storage_type == :file do %>
+        📄 Large content stored as file - Total size: {format_size(@body_size)}
+        <span class="ml-2">
+          <button
+            class="inline-flex items-center underline hover:no-underline"
+            phx-click="download_body"
+            phx-value-record-id={@record_id}
+            phx-value-type={@record_type}
+          >
+            <.icon name="hero-arrow-down-tray" class="w-4 h-4" />
+            <span class="hidden sm:inline ml-1">
+              Download full content
+            </span>
+          </button>
+        </span>
+      <% else %>
+        ⚠️ Large content truncated to 64KB - Original size: {format_size(@body_size)}
+        <span class="ml-2 text-xs">
+          (Domain not configured for file storage)
+        </span>
+      <% end %>
+    </div>
+    """
+  end
+
+  @doc """
+  Renders text body content with prettify/raw/expand controls.
+
+  Uses the BodyDisplay JS hook for client-side interaction.
+
+  ## Attributes
+
+    * `content` - Formatted content to display
+    * `raw_content` - Original raw content
+    * `body_id` - DOM ID for the pre element
+    * `record_id` - ID of the record
+    * `record_type` - Type for events
+    * `is_json` - Whether content is JSON
+    * `is_xml` - Whether content is XML
+    * `is_html` - Whether content is HTML
+    * `has_nested` - Whether JSON has nested JSON strings
+    * `is_prettified` - Whether content is already prettified
+    * `target` - phx-target for events
+  """
+  attr :content, :string, required: true
+  attr :raw_content, :string, default: ""
+  attr :body_id, :string, required: true
+  attr :record_id, :string, required: true
+  attr :record_type, :string, required: true
+  attr :is_json, :boolean, default: false
+  attr :is_xml, :boolean, default: false
+  attr :is_html, :boolean, default: false
+  attr :has_nested, :boolean, default: false
+  attr :is_prettified, :boolean, default: false
+  attr :target, :any, default: nil
+
+  def body_text_display(assigns) do
+    ~H"""
+    <div class="relative">
+      <div class="absolute top-2 right-2 z-10 flex gap-1">
+        <button
+          :if={(@is_json || @is_xml || @is_html) && !@is_prettified}
+          type="button"
+          phx-click="prettify_body"
+          phx-target={@target}
+          phx-value-body-id={@body_id}
+          phx-value-record-id={@record_id}
+          phx-value-record-type={@record_type}
+          class="inline-flex items-center px-2 py-1 text-xs font-medium text-gray-700 bg-white hover:bg-gray-50 dark:bg-gray-700 dark:text-gray-300 dark:hover:bg-gray-600 border border-gray-300 dark:border-gray-600 rounded shadow-sm transition-colors duration-150"
+          title={"Prettify #{content_type_label(@is_json, @is_xml, @is_html)}"}
+        >
+          <.icon name="hero-code-bracket" class="w-3 h-3 mr-1" /> Prettify
+        </button>
+
+        <button
+          :if={(@is_json || @is_xml || @is_html) && @is_prettified}
+          type="button"
+          phx-click="show_raw_body"
+          phx-target={@target}
+          phx-value-body-id={@body_id}
+          class="inline-flex items-center px-2 py-1 text-xs font-medium text-gray-700 bg-white hover:bg-gray-50 dark:bg-gray-700 dark:text-gray-300 dark:hover:bg-gray-600 border border-gray-300 dark:border-gray-600 rounded shadow-sm transition-colors duration-150"
+          title={"Show raw #{content_type_label(@is_json, @is_xml, @is_html)}"}
+        >
+          <.icon name="hero-document-text" class="w-3 h-3 mr-1" /> Raw
+        </button>
+
+        <button
+          :if={@has_nested && @is_json && @is_prettified}
+          id={"expand-button-#{@body_id}"}
+          type="button"
+          phx-click="expand_nested_json"
+          phx-target={@target}
+          phx-value-body-id={@body_id}
+          phx-value-record-id={@record_id}
+          phx-value-record-type={@record_type}
+          class="inline-flex items-center px-2 py-1 text-xs font-medium text-purple-700 bg-purple-50 hover:bg-purple-100 dark:bg-purple-900 dark:text-purple-300 dark:hover:bg-purple-800 border border-purple-300 dark:border-purple-600 rounded shadow-sm transition-colors duration-150"
+          title="Expand nested JSON strings"
+        >
+          <.icon name="hero-arrows-pointing-out" class="w-3 h-3 mr-1" /> Expand nested
+        </button>
+      </div>
+
+      <pre
+        id={@body_id}
+        class="text-xs text-gray-600 dark:text-gray-400 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded p-3 max-h-96 overflow-auto whitespace-pre-wrap break-all"
+        phx-hook="BodyDisplay"
+        data-original-content={@raw_content || @content}
+        data-is-prettified={to_string(@is_prettified)}
+        data-has-nested={to_string(@has_nested)}
+        data-is-json={to_string(@is_json)}
+        data-is-xml={to_string(@is_xml)}
+        data-is-html={to_string(@is_html)}
+        data-record-id={@record_id}
+        data-record-type={@record_type}
+        data-target={@target}
+      ><%= @content %></pre>
+    </div>
+    """
+  end
+
+  @doc """
+  Renders binary content with hex preview and download option.
+
+  ## Attributes
+
+    * `hex_preview` - Hex dump of first 256 bytes
+    * `body_size` - Total body size in bytes
+    * `content_type` - MIME content type
+    * `storage_type` - :file or :inline
+    * `record_id` - ID of the record
+    * `record_type` - Type for download event
+    * `body_id` - DOM ID prefix
+  """
+  attr :hex_preview, :string, required: true
+  attr :body_size, :integer, required: true
+  attr :content_type, :string, required: true
+  attr :storage_type, :atom, required: true
+  attr :record_id, :string, required: true
+  attr :record_type, :string, required: true
+  attr :body_id, :string, required: true
+
+  def body_binary_display(assigns) do
+    ~H"""
+    <div class="binary-body-display">
+      <div class="mb-2 p-2 bg-blue-100 dark:bg-blue-900 border border-blue-300 dark:border-blue-700 rounded text-sm text-blue-800 dark:text-blue-200">
+        📁 Binary content ({format_size(@body_size)}) - {@content_type}
+        <span :if={@storage_type == :file} class="ml-2">
+          <button
+            class="inline-flex items-center underline hover:no-underline"
+            phx-click="download_body"
+            phx-value-record-id={@record_id}
+            phx-value-type={@record_type}
+          >
+            <.icon name="hero-arrow-down-tray" class="w-4 h-4" />
+            <span class="hidden sm:inline ml-1">
+              Download
+            </span>
+          </button>
+        </span>
+      </div>
+
+      <div class="text-xs text-gray-500 dark:text-gray-400 mb-2">
+        Hex preview (first 256 bytes):
+      </div>
+      <pre
+        id={"hex-preview-#{@body_id}"}
+        class="text-xs font-mono text-gray-600 dark:text-gray-400 bg-gray-900 dark:bg-gray-950 text-green-400 rounded p-3 max-h-64 overflow-auto"
+      ><%= @hex_preview %></pre>
+    </div>
+    """
+  end
+
+  @doc """
+  Shows file storage info with download button.
+
+  ## Attributes
+
+    * `body_size` - Body size in bytes
+    * `content_type` - MIME content type
+    * `record_id` - ID of the record
+    * `record_type` - Type for download event
+  """
+  attr :body_size, :integer, required: true
+  attr :content_type, :string, default: nil
+  attr :record_id, :string, required: true
+  attr :record_type, :string, required: true
+
+  def body_file_info(assigns) do
+    ~H"""
+    <div class="mt-2 flex items-center gap-2">
+      <span class="text-xs text-gray-500 dark:text-gray-400">
+        Stored as file: {format_size(@body_size)} | Type: {@content_type || "unknown"}
+      </span>
+      <button
+        phx-click="download_body"
+        phx-value-record-id={@record_id}
+        phx-value-type={@record_type}
+        class="inline-flex items-center text-xs px-2 py-1 bg-blue-500 hover:bg-blue-600 text-white rounded"
+      >
+        <.icon name="hero-arrow-down-tray" class="w-4 h-4" />
+        <span class="hidden sm:inline ml-1">
+          Download
+        </span>
+      </button>
+    </div>
+    """
+  end
+
+  # ==========================================================================
+  # Body Display Helper Functions
+  # ==========================================================================
+
+  defp content_type_label(true, _, _), do: "JSON"
+  defp content_type_label(_, true, _), do: "XML"
+  defp content_type_label(_, _, true), do: "HTML"
+  defp content_type_label(_, _, _), do: "content"
+
+  # Determines record type from explicit body_type or struct/map inspection
+  defp determine_body_record_type(_record, body_type) when is_binary(body_type), do: body_type
+
+  defp determine_body_record_type(record, _body_type) when is_struct(record) do
+    case record.__struct__ do
+      ReactiveProxy.Proxy.ProxyRequest -> "probe"
+      ReactiveProxy.Proxy.ProxyResponse -> "response"
+      ReactiveProxy.Proxy.HttpExchange -> "unknown"
+      _ -> "unknown"
+    end
+  end
+
+  defp determine_body_record_type(record, _body_type) when is_map(record) do
+    has_request =
+      Map.has_key?(record, :request_text_body) or Map.has_key?(record, :request_binary_body)
+
+    has_response =
+      Map.has_key?(record, :response_text_body) or Map.has_key?(record, :response_binary_body)
+
+    cond do
+      has_request and not has_response -> "probe"
+      has_response and not has_request -> "response"
+      Map.has_key?(record, :text_body) -> "response"
+      true -> "unknown"
+    end
+  end
+
+  defp determine_body_record_type(_record, _body_type), do: "unknown"
+
+  # Determines actual body type from explicit param, record fields, or falls back to record_type
+  defp determine_body_actual_type(_record, body_type, _record_type) when is_binary(body_type),
+    do: body_type
+
+  defp determine_body_actual_type(record, _body_type, record_type) do
+    has_response_body =
+      Map.get(record, :response_text_body) || Map.get(record, :response_binary_body)
+
+    has_request_body =
+      Map.get(record, :request_text_body) || Map.get(record, :request_binary_body)
+
+    has_legacy_body = Map.get(record, :text_body) || Map.get(record, :binary_body)
+
+    cond do
+      has_response_body && !has_legacy_body -> "response"
+      has_request_body && !has_legacy_body -> "probe"
+      true -> record_type
+    end
+  end
+
+  # Gets appropriate field name based on body type
+  defp body_field_name("probe", :storage_type), do: :request_storage_type
+  defp body_field_name("response", :storage_type), do: :response_storage_type
+  defp body_field_name(_, :storage_type), do: :storage_type
+
+  defp body_field_name("probe", :body_size), do: :request_body_size
+  defp body_field_name("response", :body_size), do: :response_body_size
+  defp body_field_name(_, :body_size), do: :body_size
+
+  defp body_field_name("probe", :is_truncated), do: :request_is_truncated
+  defp body_field_name("response", :is_truncated), do: :response_is_truncated
+  defp body_field_name(_, :is_truncated), do: :is_truncated
+
+  defp body_field_name("probe", :content_type), do: :request_content_type
+  defp body_field_name("response", :content_type), do: :response_content_type
+  defp body_field_name(_, :content_type), do: :content_type
+
+  # Analyzes text content and returns {is_json, is_xml, is_html, has_nested}
+  defp analyze_text_content(content, content_type) do
+    is_json = JsonFormatter.json_content?(content_type, content)
+    is_xml = XmlFormatter.xml_content?(content_type, content)
+    is_html = HtmlFormatter.html_content?(content_type, content)
+
+    has_nested =
+      if is_json do
+        case Jason.decode(content) do
+          {:ok, json} -> JsonFormatter.has_nested_json?(json)
+          _ -> false
+        end
+      else
+        false
+      end
+
+    {is_json, is_xml, is_html, has_nested}
+  end
+
+  # Prettifies content based on detected type
+  defp prettify_text_content(content, true, _is_xml, _is_html) do
+    case JsonFormatter.prettify_json(content) do
+      {:ok, prettified} -> {prettified, true}
+      :error -> {content, false}
+    end
+  end
+
+  defp prettify_text_content(content, _is_json, true, _is_html) do
+    case XmlFormatter.prettify_xml(content) do
+      {:ok, prettified} -> {prettified, true}
+      :error -> {content, false}
+    end
+  end
+
+  defp prettify_text_content(content, _is_json, _is_xml, true) do
+    case HtmlFormatter.prettify_html(content) do
+      {:ok, prettified} -> {prettified, true}
+      :error -> {content, false}
+    end
+  end
+
+  defp prettify_text_content(content, _is_json, _is_xml, _is_html), do: {content, false}
+
+  # Format byte size to human-readable format
+  defp format_size(nil), do: "-"
+
+  defp format_size(bytes) when is_number(bytes) do
+    cond do
+      bytes >= 1_073_741_824 -> "#{Float.round(bytes / 1_073_741_824, 2)} GB"
+      bytes >= 1_048_576 -> "#{Float.round(bytes / 1_048_576, 2)} MB"
+      bytes >= 1024 -> "#{Float.round(bytes / 1024, 2)} KB"
+      true -> "#{bytes} B"
+    end
+  end
+
+  defp format_size(_), do: "-"
 end
