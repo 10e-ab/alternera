@@ -192,11 +192,13 @@ defmodule ReactiveProxy.SettingsCache do
   @impl true
   def handle_cast({:update_tenant, tenant_id, tenant}, state) do
     # Update the specific tenant's settings in ETS
+    # Normalize tenant_id to ensure consistent format with get_settings/1 lookups
+    normalized_id = normalize_tenant_id(tenant_id)
     updated_settings = tenant_to_settings_map(tenant)
-    :ets.insert(@settings_table, {{:settings, tenant_id}, updated_settings})
+    :ets.insert(@settings_table, {{:settings, normalized_id}, updated_settings})
 
     Logger.debug(
-      "Updated ETS cache for tenant #{tenant_id} with settings: #{inspect(updated_settings)}"
+      "Updated ETS cache for tenant #{normalized_id} with settings: #{inspect(updated_settings)}"
     )
 
     {:noreply, state}
@@ -205,11 +207,13 @@ defmodule ReactiveProxy.SettingsCache do
   @impl true
   def handle_call({:update_tenant_sync, tenant_id, tenant}, _from, state) do
     # Synchronous update - same as cast but returns :ok when done
+    # Normalize tenant_id to ensure consistent format with get_settings/1 lookups
+    normalized_id = normalize_tenant_id(tenant_id)
     updated_settings = tenant_to_settings_map(tenant)
-    :ets.insert(@settings_table, {{:settings, tenant_id}, updated_settings})
+    :ets.insert(@settings_table, {{:settings, normalized_id}, updated_settings})
 
     Logger.debug(
-      "Updated ETS cache (sync) for tenant #{tenant_id} with settings: #{inspect(updated_settings)}"
+      "Updated ETS cache (sync) for tenant #{normalized_id} with settings: #{inspect(updated_settings)}"
     )
 
     {:reply, :ok, state}
