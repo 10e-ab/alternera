@@ -444,7 +444,10 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
                     <.link
                       id={dom_id}
                       navigate={@row_navigate.(row)}
-                      class={["flex items-center w-full hover:bg-gray-50 dark:hover:bg-gray-700/50 cursor-pointer", @resizable && "pr-6"]}
+                      class={[
+                        "flex items-center w-full hover:bg-gray-50 dark:hover:bg-gray-700/50 cursor-pointer",
+                        @resizable && "pr-6"
+                      ]}
                     >
                       <div
                         :for={col <- @col}
@@ -464,7 +467,10 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
                   <% else %>
                     <div
                       id={dom_id}
-                      class={["flex items-center w-full hover:bg-gray-50 dark:hover:bg-gray-700/50", @resizable && "pr-6"]}
+                      class={[
+                        "flex items-center w-full hover:bg-gray-50 dark:hover:bg-gray-700/50",
+                        @resizable && "pr-6"
+                      ]}
                     >
                       <div
                         :for={col <- @col}

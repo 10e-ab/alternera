@@ -41,6 +41,7 @@ defmodule ReactiveProxy.Proxy.H2StreamWriter do
 
   alias ReactiveProxy.Proxy.FlowControl.Config, as: FlowControlConfig
   alias ReactiveProxy.Proxy.HPAXWriterAgent
+  alias ReactiveProxy.Proxy.Response
   alias ReactiveProxy.StreamingBodyCollector
 
   @frame_type_data 0x00
@@ -411,7 +412,7 @@ defmodule ReactiveProxy.Proxy.H2StreamWriter do
 
     state =
       case {state.headers_written, upstream_result} do
-        {false, {:ok, %Req.Response{} = response}} ->
+        {false, {:ok, %Response{} = response}} ->
           # HTTP/1.1 fallback case - callback wasn't called, write full response
           write_full_response(state, response)
 
@@ -501,7 +502,7 @@ defmodule ReactiveProxy.Proxy.H2StreamWriter do
     end
   end
 
-  # Convert Req.Response headers map to list format
+  # Convert Response headers map to list format
   defp response_headers_to_list(headers) when is_map(headers) do
     Enum.flat_map(headers, fn {key, values} ->
       case values do

@@ -13,6 +13,7 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
 
   require Logger
 
+  alias ReactiveProxy.Proxy.Response
   alias ReactiveProxy.SSL.CertificateVerifier
 
   defmodule State do
@@ -965,7 +966,7 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
         Map.update(acc, key_lower, [value], fn existing -> existing ++ [value] end)
       end)
 
-    %Req.Response{
+    %Response{
       status: response.status,
       headers: headers_map,
       body: response.body,

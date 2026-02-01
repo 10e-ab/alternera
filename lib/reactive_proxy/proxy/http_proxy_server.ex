@@ -13,6 +13,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   alias ReactiveProxy.Proxy.ConnectionProtocolDetector
   alias ReactiveProxy.Proxy.ConnectionTracker
   alias ReactiveProxy.Proxy.Http2Handler
+  alias ReactiveProxy.Proxy.HTTPError
   alias ReactiveProxy.Proxy.HttpClientAdapter
   alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.Proxy.HttpExchangeRecorder
@@ -20,6 +21,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   alias ReactiveProxy.Proxy.MintPoolHttpClient
   alias ReactiveProxy.Proxy.PassthroughStatsCollector
   alias ReactiveProxy.Proxy.ProtocolDetector
+  alias ReactiveProxy.Proxy.Response
   alias ReactiveProxy.Proxy.RoutingRuleEngine
   alias ReactiveProxy.Proxy.WebSocketHandler
   alias ReactiveProxy.Proxy.WebSocketRecorder
@@ -2379,7 +2381,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
     case TestExecutor.get_test_response(test_id, tenant_id) do
       {:ok, test_response} ->
-        # Create a Req.Response from the test data
+        # Create a Response from the test data
         response = TestExecutor.create_response(test_response)
 
         Logger.info(
@@ -3241,7 +3243,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     )
 
     # Create and send error response to client
-    error_response = %Req.Response{
+    error_response = %Response{
       status: status_code,
       headers: %{"content-type" => [content_type]},
       body: error_body
@@ -5224,13 +5226,13 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   # Sync request path - blocks until response is complete, then drains messages
   defp execute_upstream_request_sync(method_atom, url, headers, body, opts, streaming_state) do
     case HttpClientAdapter.request(method_atom, url, headers, body, opts) do
-      {:ok, %Req.Response{} = response} ->
+      {:ok, %Response{} = response} ->
         final_response = finalize_streaming_response(response, streaming_state)
         retry_count = get_in(final_response.private, [:retry_count]) || 0
         {:ok, {final_response, retry_count}}
 
       # HTTP/2 to HTTP/1.1 fallback - unwrap the response
-      {:http1_fallback_final, {:ok, %Req.Response{} = response}} ->
+      {:http1_fallback_final, {:ok, %Response{} = response}} ->
         final_response = finalize_streaming_response(response, streaming_state)
         retry_count = get_in(final_response.private, [:retry_count]) || 0
         {:ok, {final_response, retry_count}}
@@ -5707,7 +5709,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     send_to_socket(socket, "0\r\n\r\n")
   end
 
-  defp send_response_to_client(socket, %Req.Response{} = response) do
+  defp send_response_to_client(socket, %Response{} = response) do
     # Send status line
     status_line = "HTTP/1.1 #{response.status} #{get_status_text(response.status)}\r\n"
     send_to_socket(socket, status_line)
@@ -6735,7 +6737,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   end
 
   # Adds spy test result headers to the response
-  defp add_assertion_result_headers(%Req.Response{} = response, assertion_result) do
+  defp add_assertion_result_headers(%Response{} = response, assertion_result) do
     base_headers = %{
       "reactive-proxy-test-executed" => ["true"],
       "reactive-proxy-test-type" => ["spy"],
@@ -6769,7 +6771,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     %{response | headers: new_headers}
   end
 
-  defp send_ssl_response_to_client(ssl_socket, %Req.Response{} = response) do
+  defp send_ssl_response_to_client(ssl_socket, %Response{} = response) do
     # Handle nil status (connection closed without response)
     if response.status == nil do
       Logger.error("Received response with nil status from upstream, returning 502 Bad Gateway")
@@ -7032,16 +7034,16 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
   # Determine appropriate HTTP status code based on error type
   # Client errors (4xx)
-  defp determine_error_status(%Req.HTTPError{reason: {:invalid_request_target, _}}),
+  defp determine_error_status(%HTTPError{reason: {:invalid_request_target, _}}),
     do: {400, "Bad Request"}
 
-  defp determine_error_status(%Req.HTTPError{reason: {:request_uri_too_long, _}}),
+  defp determine_error_status(%HTTPError{reason: {:request_uri_too_long, _}}),
     do: {414, "URI Too Long"}
 
-  defp determine_error_status(%Req.HTTPError{reason: {:header_too_large, _}}),
+  defp determine_error_status(%HTTPError{reason: {:header_too_large, _}}),
     do: {431, "Request Header Fields Too Large"}
 
-  defp determine_error_status(%Req.HTTPError{reason: {:invalid_header, _}}),
+  defp determine_error_status(%HTTPError{reason: {:invalid_header, _}}),
     do: {400, "Bad Request"}
 
   defp determine_error_status({:error, :body_too_large}), do: {413, "Payload Too Large"}
@@ -7076,7 +7078,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   defp determine_error_status(_), do: {502, "Bad Gateway"}
 
   # Error formatting helpers - specific structs first, then atoms
-  defp format_error_reason(%Req.HTTPError{reason: {:invalid_request_target, uri}}) do
+  defp format_error_reason(%HTTPError{reason: {:invalid_request_target, uri}}) do
     """
     Malformed URI - The request URI contains invalid or unencoded characters.
 
@@ -7089,7 +7091,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     """
   end
 
-  defp format_error_reason(%Req.HTTPError{reason: {:request_uri_too_long, details}}) do
+  defp format_error_reason(%HTTPError{reason: {:request_uri_too_long, details}}) do
     """
     URI Too Long - The request URI exceeds the maximum allowed length.
 
@@ -7104,7 +7106,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     """
   end
 
-  defp format_error_reason(%Req.HTTPError{reason: {:header_too_large, details}}) do
+  defp format_error_reason(%HTTPError{reason: {:header_too_large, details}}) do
     """
     Request Header Fields Too Large - The request headers exceed the maximum allowed size.
 
@@ -7124,7 +7126,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     """
   end
 
-  defp format_error_reason(%Req.HTTPError{reason: {:invalid_header, details}}) do
+  defp format_error_reason(%HTTPError{reason: {:invalid_header, details}}) do
     """
     Invalid Header Format - The request contains malformed header fields.
 
@@ -7137,7 +7139,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     """
   end
 
-  defp format_error_reason(%Req.HTTPError{reason: reason}),
+  defp format_error_reason(%HTTPError{reason: reason}),
     do: "HTTP protocol error - #{inspect(reason)}"
 
   defp format_error_reason(%ReactiveProxy.Proxy.TransportError{reason: :nxdomain}),
@@ -7592,7 +7594,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     # Add structured details for specific error types
     error_data =
       case error_reason do
-        %Req.HTTPError{reason: {:invalid_request_target, uri}} ->
+        %HTTPError{reason: {:invalid_request_target, uri}} ->
           Map.merge(base_error, %{
             reason: "Malformed URI - The request URI contains invalid or unencoded characters",
             details: %{
@@ -7601,7 +7603,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
             }
           })
 
-        %Req.HTTPError{reason: {:request_uri_too_long, _}} ->
+        %HTTPError{reason: {:request_uri_too_long, _}} ->
           Map.merge(base_error, %{
             reason: "URI Too Long",
             details: %{
@@ -7610,7 +7612,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
             }
           })
 
-        %Req.HTTPError{reason: {:header_too_large, _}} ->
+        %HTTPError{reason: {:header_too_large, _}} ->
           Map.merge(base_error, %{
             reason: "Request Header Fields Too Large",
             details: %{

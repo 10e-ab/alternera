@@ -20,6 +20,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
   alias ReactiveProxy.DataRedactor
   alias ReactiveProxy.Proxy.ExchangeBuffer
   alias ReactiveProxy.Proxy.HttpProxyServer
+  alias ReactiveProxy.Proxy.Response
   alias ReactiveProxy.Proxy.RoutingRuleEngine
   alias ReactiveProxy.Settings
   alias ReactiveProxy.TrafficRepo
@@ -1013,7 +1014,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
   end
 
   # Extract protocol information from response
-  defp extract_protocol_info(%Req.Response{} = response) do
+  defp extract_protocol_info(%Response{} = response) do
     # Check if response has private data with protocol info
     private = Map.get(response, :private, %{})
 
@@ -1028,7 +1029,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
   end
 
   defp extract_protocol_info(_response) do
-    # Fallback for non-Req.Response structs
+    # Fallback for other response types
     %{
       protocol_version: "HTTP/1.1",
       protocol_negotiated: false,

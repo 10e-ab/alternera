@@ -25,6 +25,7 @@ defmodule ReactiveProxy.Proxy.H1StreamWriter do
   require Logger
 
   alias Plug.Conn.Status
+  alias ReactiveProxy.Proxy.Response
   alias ReactiveProxy.StreamingBodyCollector
 
   defstruct [
@@ -180,7 +181,7 @@ defmodule ReactiveProxy.Proxy.H1StreamWriter do
 
           state
 
-        {false, {:ok, %Req.Response{} = response}} ->
+        {false, {:ok, %Response{} = response}} ->
           # Non-streaming response - write full response
           write_full_response(state, response)
 

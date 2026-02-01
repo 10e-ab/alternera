@@ -14,6 +14,7 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
   require Logger
 
   alias ReactiveProxy.Proxy.FlowControl.Config, as: FlowControlConfig
+  alias ReactiveProxy.Proxy.Response
   alias ReactiveProxy.SSL.CertificateVerifier
 
   defstruct [
@@ -2414,7 +2415,7 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
         # Return an error response for protocol errors
         Logger.warning("HTTP/2 request failed with error: #{inspect(error_reason)}")
 
-        %Req.Response{
+        %Response{
           # Indicates connection/protocol error
           status: 0,
           headers: %{},
@@ -2448,7 +2449,7 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
             Map.update(acc, key_lower, [value], fn existing -> existing ++ [value] end)
           end)
 
-        %Req.Response{
+        %Response{
           status: Map.get(meta, :status, 200),
           headers: headers_map,
           body: body,
@@ -2472,7 +2473,7 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
         Map.update(acc, key_lower, [value], fn existing -> existing ++ [value] end)
       end)
 
-    %Req.Response{
+    %Response{
       status: Map.get(meta, :status, 200),
       headers: headers_map,
       # Empty body for streaming - body was sent via callback

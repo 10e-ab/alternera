@@ -6,6 +6,7 @@ defmodule ReactiveProxy.Proxy.RoutingRuleTransformer do
 
   require Logger
   alias ReactiveProxy.Proxy.HttpUtils
+  alias ReactiveProxy.Proxy.Response
   alias ReactiveProxy.RoutingRules.Transformation
 
   @doc """
@@ -23,17 +24,17 @@ defmodule ReactiveProxy.Proxy.RoutingRuleTransformer do
   Applies response transformations from matching rules to the response.
   """
   def apply_response_transformations(response, rules) do
-    # Determine if we're working with a Req.Response
-    is_req_response = match?(%Req.Response{}, response)
+    # Determine if we're working with a Response struct
+    is_response_struct = match?(%Response{}, response)
 
-    # Convert Req.Response to map format for transformations
+    # Convert Response struct to map format for transformations
     response_map =
       case response do
-        %Req.Response{} = req_resp ->
+        %Response{} = resp ->
           %{
-            headers: req_resp.headers,
-            status: req_resp.status,
-            body: req_resp.body
+            headers: resp.headers,
+            status: resp.status,
+            body: resp.body
           }
 
         other ->
@@ -44,19 +45,19 @@ defmodule ReactiveProxy.Proxy.RoutingRuleTransformer do
     transformed =
       Enum.reduce(rules, response_map, fn rule, acc_response ->
         transformations = rule.response_transformations || %{}
-        response_type = if is_req_response, do: :req_response, else: :response
+        response_type = if is_response_struct, do: :response_struct, else: :response
         apply_transformations(acc_response, transformations, response_type)
       end)
 
-    # Convert back to Req.Response if needed
+    # Convert back to Response struct if needed
     case response do
-      %Req.Response{} ->
+      %Response{} ->
         Logger.debug(
-          "Converting back to Req.Response. Transformed headers: #{inspect(transformed.headers)}"
+          "Converting back to Response struct. Transformed headers: #{inspect(transformed.headers)}"
         )
 
         updated_response = %{response | headers: transformed.headers}
-        Logger.debug("Final Req.Response headers: #{inspect(updated_response.headers)}")
+        Logger.debug("Final Response struct headers: #{inspect(updated_response.headers)}")
         updated_response
 
       _ ->
@@ -293,9 +294,9 @@ defmodule ReactiveProxy.Proxy.RoutingRuleTransformer do
   defp add_headers(headers, additions, data, type) when is_map(additions) do
     Enum.reduce(additions, headers, fn {name, value}, acc ->
       resolved_value = HttpUtils.resolve_variables(value, data)
-      # For Req.Response headers, wrap in list to match expected header format
+      # For Response struct headers, wrap in list to match expected header format
       # For plain response or request headers, keep as string
-      header_value = if type == :req_response, do: [resolved_value], else: resolved_value
+      header_value = if type == :response_struct, do: [resolved_value], else: resolved_value
       Map.put(acc, name, header_value)
     end)
   end
@@ -307,7 +308,7 @@ defmodule ReactiveProxy.Proxy.RoutingRuleTransformer do
   defp set_headers(headers, settings, data, type) when is_map(settings) do
     Enum.reduce(settings, headers, fn {name, value}, acc ->
       resolved_value = HttpUtils.resolve_variables(value, data)
-      header_value = if type == :req_response, do: [resolved_value], else: resolved_value
+      header_value = if type == :response_struct, do: [resolved_value], else: resolved_value
       # Case-insensitive: remove any existing header with this name before setting
       normalized_name = String.downcase(to_string(name))
 
@@ -348,8 +349,8 @@ defmodule ReactiveProxy.Proxy.RoutingRuleTransformer do
       if existing_key do
         resolved_value = HttpUtils.resolve_variables(new_value, data)
 
-        # For Req.Response headers, wrap in list; for plain response or request headers, keep as string
-        header_value = if type == :req_response, do: [resolved_value], else: resolved_value
+        # For Response struct headers, wrap in list; for plain response or request headers, keep as string
+        header_value = if type == :response_struct, do: [resolved_value], else: resolved_value
 
         acc
         |> Map.delete(existing_key)

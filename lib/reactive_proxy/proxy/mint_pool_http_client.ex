@@ -16,6 +16,7 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
   alias ReactiveProxy.Proxy.MintHttp2Pool
   alias ReactiveProxy.Proxy.ProtocolCache
   alias ReactiveProxy.Proxy.ProtocolDetector
+  alias ReactiveProxy.Proxy.Response
 
   @pool_registry :mint_tenant_pool_registry
   @pool_supervisor ReactiveProxy.MintTenantPoolSupervisor
@@ -487,7 +488,7 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
       {:http1_fallback_final, result} ->
         result
 
-      {:ok, %Req.Response{status: 0, private: %{error: error}}} ->
+      {:ok, %Response{status: 0, private: %{error: error}}} ->
         # Protocol/connection error - blacklist and fallback
         Logger.warning(
           "HTTP/2 failed for #{host}:#{port} with error: #{inspect(error)}, blacklisting and using HTTP/1.1"
@@ -2145,7 +2146,7 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
   defp should_retry?(_method, _reason, _retry_policy), do: false
 
   # Add retry_count to response private metadata
-  defp add_retry_count_to_response(%Req.Response{} = response, retry_count) do
+  defp add_retry_count_to_response(%Response{} = response, retry_count) do
     %{response | private: Map.put(response.private, :retry_count, retry_count)}
   end
 

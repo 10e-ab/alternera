@@ -6,6 +6,7 @@ defmodule ReactiveProxy.Testing.TestExecutor do
 
   require Logger
   alias ReactiveProxy.BodyStorage
+  alias ReactiveProxy.Proxy.Response
 
   alias ReactiveProxy.Testing.Assertions.{
     Evaluator,
@@ -960,13 +961,14 @@ defmodule ReactiveProxy.Testing.TestExecutor do
   defp normalize_response_headers(_), do: %{}
 
   @doc """
-  Creates a Req.Response struct from the test response data.
+  Creates a Response struct from the test response data.
   """
   def create_response(test_response) do
-    %Req.Response{
+    %Response{
       status: test_response.status_code,
       headers: prepare_response_headers(test_response),
-      body: test_response.body
+      body: test_response.body,
+      private: %{}
     }
   end
 
@@ -981,13 +983,14 @@ defmodule ReactiveProxy.Testing.TestExecutor do
         timestamp: DateTime.utc_now()
       })
 
-    %Req.Response{
+    %Response{
       status: status_code,
       headers: %{
-        "Content-Type" => ["application/json"],
-        "Reactive-Proxy-Test-Error" => ["true"]
+        "content-type" => ["application/json"],
+        "reactive-proxy-test-error" => ["true"]
       },
-      body: body
+      body: body,
+      private: %{}
     }
   end
 

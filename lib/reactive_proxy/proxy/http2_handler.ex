@@ -19,6 +19,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   alias ReactiveProxy.Proxy.HttpExchangeRecorder
   alias ReactiveProxy.Proxy.HttpProxyServer
   alias ReactiveProxy.Proxy.MintPoolHttpClient
+  alias ReactiveProxy.Proxy.Response
   alias ReactiveProxy.Proxy.RoutingRuleEngine
   alias ReactiveProxy.Testing.TestExecutor
 
@@ -1368,7 +1369,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   # Handle async stream responses from spawned tasks
   defp handle_stream_response(state, stream_id, result) do
     case result do
-      {:ok, %Req.Response{} = response} ->
+      {:ok, %Response{} = response} ->
         # Success - encode and send HTTP/2 response
         # Return the updated state with new HPACK state
         send_http2_response(state, stream_id, response)
@@ -2888,11 +2889,11 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
            request_data.body,
            opts
          ) do
-      {:ok, %Req.Response{} = response} ->
+      {:ok, %Response{} = response} ->
         {:ok, response}
 
       # HTTP/2 to HTTP/1.1 fallback - unwrap the response
-      {:http1_fallback_final, {:ok, %Req.Response{} = response}} ->
+      {:http1_fallback_final, {:ok, %Response{} = response}} ->
         {:ok, response}
 
       {:http1_fallback_final, {:error, reason}} ->
@@ -2903,7 +2904,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     end
   end
 
-  defp send_http2_response(state, stream_id, %Req.Response{} = response) do
+  defp send_http2_response(state, stream_id, %Response{} = response) do
     resp_proc_start = System.monotonic_time(:microsecond)
 
     # Prepare response body

@@ -24,8 +24,6 @@
 - [ ] Manually test the invite flow end-to-end (add member, receive email, set password, login)
 
 ## Proxy/Backend
-- [ ] There is GenServer bottleneck in the interpreted rules engine
-- [ ] Remove Req dependency from the proxy and dont use Req structs in the proxy
 
 ### Performance & Scalability
 
@@ -76,18 +74,13 @@ Ideas and features that might be worth exploring but aren't committed yet:
 - [ ] Support for large file uploads/downloads in Probes and Tests (streaming, multipart/form-data)
 
 ## Known Issues
-- [ ] We dont support different Tenants per Browser tab
-- [ ] Integration test "Different HTTP methods" fails - PUT/PATCH requests fail with "socket closed" after successful POST in rapid succession using Req's connection pooling. Individual requests work fine. Likely an edge case with Req's connection reuse behavior (10/11 tests passing - 91%)
-- [ ] Foreign key violation when saving rule executions - `save_rule_executions` runs in an async `Task.start` which can execute before the http_exchange is committed to the database. Error: `foreign_key_violation on rule_executions_exchange_id_fkey - Key (exchange_id) is not present in table http_exchanges_legacy`. Need to either defer rule execution creation, make exchange_id nullable, or save in same transaction.
-- [ ] zlib :data_error in test script - Test script reports `Erlang error: :data_error` for localhost:9999 endpoints. Pre-existing issue unrelated to recent pool fixes. Likely incorrect decompression being triggered for uncompressed responses.
+- [ ] We don't support different Tenants per Browser tab
 
-#- [x] Refactor config files (dev.exs/runtime.exs) - see docs/CONFIG_REFACTORING_PLAN.md
-  - Added :proxy_defaults to config.exs as single source of truth
-  - runtime.exs now only sets config when env var is explicitly provided
-  - Removed duplicate proxy/inbound/outbound from dev.exs
-  - All code now uses fallback chain: env var -> proxy_defaults -> hardcoded default
 
 # Completed Items
+- [x] Integration test "Different HTTP methods" fails - PUT/PATCH requests fail with "socket closed" after successful POST in rapid succession using Req's connection pooling. Individual requests work fine. Likely an edge case with Req's connection reuse behavior (10/11 tests passing - 91%)
+- [x] Remove Req dependency from the proxy and dont use Req structs in the proxy
+- [x] There is GenServer bottleneck in the interpreted rules engine
 - [x] Can we support resizeable columns in the tables? (Per user setting)
 - [x] Create a new system test suite for e2e tests
 - [x] Create a test solution for verifying the authentication and authorization flows
@@ -101,6 +94,11 @@ Ideas and features that might be worth exploring but aren't committed yet:
      - [x] API key (system_test/api_key_authorization_test.exs)
      - [x] MCP (system_test/mcp_authorization_test.exs)
 - [x] "Organization Settings" tab in show tenant view renamed to "Settings"
+- [x] Refactor config files (dev.exs/runtime.exs) - see docs/CONFIG_REFACTORING_PLAN.md
+  - Added :proxy_defaults to config.exs as single source of truth
+  - runtime.exs now only sets config when env var is explicitly provided
+  - Removed duplicate proxy/inbound/outbound from dev.exs
+  - All code now uses fallback chain: env var -> proxy_defaults -> hardcoded default
 - [x] What happens/shows in exchange details when we delete associated Rules or Tests
 - [x] Add load test for passthrough mode, both http and https
 - [x] HTTP/2 outbound flow control for large request bodies (>64KB) - buffers chunks when window exhausted, flushes on WINDOW_UPDATE
