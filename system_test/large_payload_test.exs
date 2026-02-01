@@ -645,11 +645,6 @@ defmodule ReactiveProxy.SystemTest.LargePayloadTest do
   describe "HTTP/2 large payloads" do
     @describetag :http2_large_payload
     @describetag timeout: 120_000
-    # SKIP: HTTP/2 flow control bug - large bodies exceed initial window size (65535 bytes)
-    # Error: %Mint.HTTPError{reason: {:exceeds_window_size, :request, 65535}}
-    # The proxy doesn't properly handle bodies that exceed HTTP/2's initial window size.
-    # TODO: Fix HTTP/2 flow control handling in MintPoolHttpClient.do_async_http2_request
-    @describetag :skip
 
     # Use Http2MockServer instead of TestServer for large payload tests.
     # TestServer has a hardcoded 5s dispatch timeout that cannot be configured,
