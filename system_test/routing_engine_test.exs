@@ -994,9 +994,5 @@ defmodule ReactiveProxy.SystemTest.RoutingEngineTest do
 end
 
 # Run the tests and exit with proper code
-System.at_exit(fn
-  0 -> :ok
-  status -> exit({:shutdown, status})
-end)
-
-ExUnit.run()
+%{failures: failures} = ExUnit.run()
+System.halt(min(failures, 1))

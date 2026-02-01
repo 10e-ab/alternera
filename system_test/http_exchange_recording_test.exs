@@ -459,4 +459,4 @@ end
 # Run the tests and exit with proper code
 ExUnit.start(autorun: false)
 %{failures: failures} = ExUnit.run()
-exit({:shutdown, min(failures, 1)})
+System.halt(min(failures, 1))
