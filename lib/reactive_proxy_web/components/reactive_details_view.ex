@@ -414,6 +414,245 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
   end
 
   @doc """
+  Renders a labeled content block with optional header info and copy button.
+
+  Use this for content that needs a container with a header row.
+
+  ## Attributes
+
+    * `label` - Block label (required)
+    * `id` - DOM ID for the container (required for copy functionality)
+    * `info` - Optional info text shown after label (e.g., size)
+    * `copy` - Show copy button (default: false)
+    * `copy_text` - Text to copy (if not using container_id)
+    * `warning` - Optional warning message shown inside container
+    * `class` - Additional CSS classes
+
+  ## Slots
+
+    * `inner_block` - Block content (required)
+    * `controls` - Optional controls shown before content
+
+  ## Examples
+
+  ```heex
+  <.details_block label="Payload" id="payload-123" info="1.2 KB" copy>
+    <:controls>
+      <button>Prettify</button>
+    </:controls>
+    <pre>{@payload}</pre>
+  </.details_block>
+  ```
+  """
+  attr :label, :string, required: true
+  attr :id, :string, required: true
+  attr :info, :string, default: nil
+  attr :copy, :boolean, default: false
+  attr :copy_text, :string, default: nil
+  attr :warning, :string, default: nil
+  attr :class, :string, default: nil
+
+  slot :inner_block, required: true
+  slot :controls
+
+  def details_block(assigns) do
+    ~H"""
+    <div class={@class}>
+      <div class="flex items-start justify-between mb-2">
+        <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
+          {@label}<span :if={@info}>: {@info}</span>
+        </span>
+        <.copy_button
+          :if={@copy}
+          id={"#{@id}-copy"}
+          text={@copy_text}
+          container_id={if(@copy_text, do: nil, else: @id)}
+          title={"Copy #{@label}"}
+        />
+      </div>
+      <div
+        id={@id}
+        class="bg-white dark:bg-gray-800 rounded border border-gray-200 dark:border-gray-600 p-3"
+      >
+        <div :if={@warning} class="mb-2 text-xs text-amber-600 dark:text-amber-400">
+          {@warning}
+        </div>
+        <div :if={@controls != []}>
+          {render_slot(@controls)}
+        </div>
+        {render_slot(@inner_block)}
+      </div>
+    </div>
+    """
+  end
+
+  @doc """
+  Renders a body display with BodyDisplay hook for JSON/XML/HTML formatting.
+
+  ## Attributes
+
+    * `id` - DOM ID for the pre element (required)
+    * `content` - Formatted content to display (required)
+    * `raw_content` - Original raw content for the hook
+    * `record_id` - ID of the record (for hook events)
+    * `record_type` - Type of record: "http_exchange", "websocket_message", etc.
+    * `is_json` - Whether content is JSON
+    * `is_xml` - Whether content is XML
+    * `is_html` - Whether content is HTML
+    * `is_prettified` - Whether content is already prettified
+    * `has_nested` - Whether JSON has nested JSON strings
+    * `target` - phx-target for events
+    * `max_height` - Max height CSS (default: "max-h-[70vh]")
+    * `class` - Additional CSS classes
+
+  ## Examples
+
+  ```heex
+  <.details_body_display
+    id={"payload-\#{@id}"}
+    content={@formatted_payload}
+    raw_content={@raw_payload}
+    record_id={@id}
+    record_type="websocket_message"
+    is_json={true}
+    target={@target}
+  />
+  ```
+  """
+  attr :id, :string, required: true
+  attr :content, :string, required: true
+  attr :raw_content, :string, default: ""
+  attr :record_id, :string, default: nil
+  attr :record_type, :string, default: nil
+  attr :is_json, :boolean, default: false
+  attr :is_xml, :boolean, default: false
+  attr :is_html, :boolean, default: false
+  attr :is_prettified, :boolean, default: false
+  attr :has_nested, :boolean, default: false
+  attr :target, :any, default: nil
+  attr :max_height, :string, default: "max-h-[70vh]"
+  attr :class, :string, default: nil
+
+  def details_body_display(assigns) do
+    ~H"""
+    <pre
+      id={@id}
+      phx-hook="BodyDisplay"
+      data-original-content={@raw_content}
+      data-is-prettified={to_string(@is_prettified)}
+      data-has-nested={to_string(@has_nested)}
+      data-is-json={to_string(@is_json)}
+      data-is-xml={to_string(@is_xml)}
+      data-is-html={to_string(@is_html)}
+      data-record-id={@record_id}
+      data-record-type={@record_type}
+      data-target={@target}
+      class={[
+        "text-xs text-gray-800 dark:text-gray-200 whitespace-pre-wrap break-words font-mono overflow-y-auto",
+        @max_height,
+        @class
+      ]}
+    ><%= @content %></pre>
+    """
+  end
+
+  @doc """
+  Renders Prettify/Raw/Expand controls for body content.
+
+  Use this with `details_body_display` for JSON/XML/HTML content.
+
+  ## Attributes
+
+    * `body_id` - DOM ID of the body element (required)
+    * `record_id` - ID of the record (required)
+    * `record_type` - Type: "http_exchange", "websocket_message", etc. (required)
+    * `is_json` - Whether content is JSON
+    * `is_xml` - Whether content is XML
+    * `is_html` - Whether content is HTML
+    * `is_prettified` - Whether content is already prettified
+    * `has_nested` - Whether JSON has nested JSON strings
+    * `target` - phx-target for events
+    * `class` - Additional CSS classes
+
+  ## Examples
+
+  ```heex
+  <.details_body_controls
+    body_id={"payload-\#{@id}"}
+    record_id={@id}
+    record_type="websocket_message"
+    is_json={true}
+    is_prettified={true}
+    has_nested={true}
+    target={@target}
+  />
+  ```
+  """
+  attr :body_id, :string, required: true
+  attr :record_id, :string, required: true
+  attr :record_type, :string, required: true
+  attr :is_json, :boolean, default: false
+  attr :is_xml, :boolean, default: false
+  attr :is_html, :boolean, default: false
+  attr :is_prettified, :boolean, default: false
+  attr :has_nested, :boolean, default: false
+  attr :target, :any, default: nil
+  attr :class, :string, default: nil
+
+  def details_body_controls(assigns) do
+    show_controls = assigns.is_json || assigns.is_xml || assigns.is_html
+    assigns = assign(assigns, :show_controls, show_controls)
+
+    ~H"""
+    <div :if={@show_controls} class={["mb-2 flex gap-2", @class]}>
+      <button
+        :if={!@is_prettified}
+        type="button"
+        phx-click="prettify_body"
+        phx-target={@target}
+        phx-value-body-id={@body_id}
+        phx-value-record-id={@record_id}
+        phx-value-record-type={@record_type}
+        data-no-expand="true"
+        class="inline-flex items-center px-2 py-1 text-xs font-medium text-gray-700 bg-white hover:bg-gray-50 dark:bg-gray-700 dark:text-gray-300 dark:hover:bg-gray-600 border border-gray-300 dark:border-gray-600 rounded shadow-sm transition-colors duration-150"
+        title="Prettify content"
+      >
+        <.icon name="hero-code-bracket" class="w-3 h-3 mr-1" /> Prettify
+      </button>
+
+      <button
+        :if={@is_prettified}
+        type="button"
+        phx-click="show_raw_body"
+        phx-target={@target}
+        phx-value-body-id={@body_id}
+        data-no-expand="true"
+        class="inline-flex items-center px-2 py-1 text-xs font-medium text-gray-700 bg-white hover:bg-gray-50 dark:bg-gray-700 dark:text-gray-300 dark:hover:bg-gray-600 border border-gray-300 dark:border-gray-600 rounded shadow-sm transition-colors duration-150"
+        title="Show raw content"
+      >
+        <.icon name="hero-code-bracket" class="w-3 h-3 mr-1" /> Raw
+      </button>
+
+      <button
+        :if={@is_json && @has_nested && @is_prettified}
+        id={"expand-button-#{@body_id}"}
+        type="button"
+        phx-click="expand_nested_json"
+        phx-target={@target}
+        phx-value-body-id={@body_id}
+        phx-value-record-id={@record_id}
+        phx-value-record-type={@record_type}
+        data-no-expand="true"
+        class="inline-flex items-center px-2 py-1 text-xs font-medium text-gray-700 bg-white hover:bg-gray-50 dark:bg-gray-700 dark:text-gray-300 dark:hover:bg-gray-600 border border-gray-300 dark:border-gray-600 rounded shadow-sm transition-colors duration-150"
+        title="Expand nested JSON strings"
+      >
+        <.icon name="hero-arrows-pointing-out" class="w-3 h-3 mr-1" /> Expand nested
+      </button>
+    </div>
+    """
+  end
+
+  @doc """
   Renders a copy-to-clipboard button.
 
   Uses the CopyContent JS hook. Supports copying either:
