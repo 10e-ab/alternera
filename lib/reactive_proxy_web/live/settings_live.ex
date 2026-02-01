@@ -83,6 +83,9 @@ defmodule ReactiveProxyWeb.SettingsLive do
 
   @impl true
   def handle_params(params, _uri, socket) do
+    # Check for tenant change from URL param (per-tab tenant support)
+    socket = maybe_handle_tenant_change(socket, params)
+
     # Handle URL parameter changes from push_patch
     new_tab = Map.get(params, "settings_tab", "user")
 
@@ -142,6 +145,44 @@ defmodule ReactiveProxyWeb.SettingsLive do
   end
 
   # Private helper functions
+
+  # Handle tenant change from URL parameter (per-tab tenant support)
+  defp maybe_handle_tenant_change(socket, params) do
+    new_tenant_id = Map.get(params, "tenant_id")
+    current_tenant = socket.assigns[:current_tenant]
+    current_tenant_id = if current_tenant, do: current_tenant.id, else: nil
+
+    cond do
+      is_nil(new_tenant_id) or new_tenant_id == "" ->
+        socket
+
+      new_tenant_id == current_tenant_id ->
+        socket
+
+      true ->
+        user = socket.assigns.current_user
+
+        case ReactiveProxyWeb.LiveUserAuth.resolve_tenant_from_params(params, user) do
+          {:ok, tenant} ->
+            Logger.info(
+              "[SettingsLive] Switching tenant from #{current_tenant_id} to #{tenant.id}"
+            )
+
+            membership = get_user_membership(user, tenant)
+
+            socket
+            |> assign(:current_tenant, tenant)
+            |> assign(:current_membership, membership)
+            |> assign(
+              :current_user,
+              %{user | current_tenant: tenant, current_tenant_id: tenant.id}
+            )
+
+          {:error, _reason} ->
+            socket
+        end
+    end
+  end
 
   defp get_current_tenant(user) do
     tenant_id = user.current_tenant_id

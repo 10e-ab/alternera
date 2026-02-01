@@ -125,6 +125,9 @@ defmodule ReactiveProxyWeb.TestsLive do
 
   @impl true
   def handle_params(params, _url, socket) do
+    # Check for tenant change from URL param (per-tab tenant support)
+    socket = maybe_handle_tenant_change(socket, params)
+
     # Get tab from query params, default to "mocks"
     # Use tests_tab prefix to avoid conflicts with other pages' tabs
     tab = Map.get(params, "tests_tab", "mocks")
@@ -2126,6 +2129,50 @@ defmodule ReactiveProxyWeb.TestsLive do
 
   defp maybe_filter_by_tab_type(query, type) when is_atom(type) do
     Ash.Query.filter(query, type == ^type)
+  end
+
+  # Handle tenant change from URL parameter (per-tab tenant support)
+  defp maybe_handle_tenant_change(socket, params) do
+    new_tenant_id = Map.get(params, "tenant_id")
+    current_tenant_id = socket.assigns[:tenant_id]
+
+    cond do
+      is_nil(new_tenant_id) or new_tenant_id == "" ->
+        socket
+
+      new_tenant_id == current_tenant_id ->
+        socket
+
+      true ->
+        user = socket.assigns.current_user
+
+        case ReactiveProxyWeb.LiveUserAuth.resolve_tenant_from_params(params, user) do
+          {:ok, tenant} ->
+            Logger.info("[TestsLive] Switching tenant from #{current_tenant_id} to #{tenant.id}")
+
+            # Unsubscribe from old tenant and subscribe to new one
+            if connected?(socket) and current_tenant_id do
+              Phoenix.PubSub.unsubscribe(
+                ReactiveProxy.PubSub,
+                "tenant:#{current_tenant_id}:tests"
+              )
+
+              Phoenix.PubSub.subscribe(ReactiveProxy.PubSub, "tenant:#{tenant.id}:tests")
+            end
+
+            socket
+            |> assign(:tenant_id, tenant.id)
+            |> assign(:current_tenant, tenant)
+            |> assign(
+              :current_user,
+              %{user | current_tenant: tenant, current_tenant_id: tenant.id}
+            )
+            |> load_compilation_status()
+
+          {:error, _reason} ->
+            socket
+        end
+    end
   end
 
   defp count_active_filters(filters) do

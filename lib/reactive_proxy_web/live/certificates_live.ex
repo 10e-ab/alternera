@@ -62,6 +62,13 @@ defmodule ReactiveProxyWeb.CertificatesLive do
   end
 
   @impl true
+  def handle_params(params, _uri, socket) do
+    # Check for tenant change from URL param (per-tab tenant support)
+    socket = maybe_handle_tenant_change(socket, params)
+    {:noreply, socket}
+  end
+
+  @impl true
   def handle_event("show_generate_form", _params, socket) do
     {:noreply, assign(socket, :show_generate_form, true)}
   end
@@ -347,6 +354,47 @@ defmodule ReactiveProxyWeb.CertificatesLive do
     do: %{cert | active: active}
 
   defp update_cert_active(cert, _target_id, _active), do: cert
+
+  # Handle tenant change from URL parameter (per-tab tenant support)
+  defp maybe_handle_tenant_change(socket, params) do
+    new_tenant_id = Map.get(params, "tenant_id")
+    current_tenant = socket.assigns[:current_tenant]
+    current_tenant_id = if current_tenant, do: current_tenant.id, else: nil
+
+    cond do
+      is_nil(new_tenant_id) or new_tenant_id == "" ->
+        socket
+
+      new_tenant_id == current_tenant_id ->
+        socket
+
+      true ->
+        user = socket.assigns.current_user
+
+        case ReactiveProxyWeb.LiveUserAuth.resolve_tenant_from_params(params, user) do
+          {:ok, tenant} ->
+            Logger.info(
+              "[CertificatesLive] Switching tenant from #{current_tenant_id} to #{tenant.id}"
+            )
+
+            membership = get_user_membership(user, tenant)
+            certificates = load_tenant_certificates(tenant.id, user)
+
+            socket
+            |> assign(:current_tenant, tenant)
+            |> assign(:current_membership, membership)
+            |> assign(:certificates, certificates)
+            |> assign(:has_certificates, certificates != [])
+            |> assign(
+              :current_user,
+              %{user | current_tenant: tenant, current_tenant_id: tenant.id}
+            )
+
+          {:error, _reason} ->
+            socket
+        end
+    end
+  end
 
   defp get_current_tenant(user) do
     # Check if user has current_tenant_id set

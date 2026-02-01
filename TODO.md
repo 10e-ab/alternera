@@ -72,12 +72,13 @@ Ideas and features that might be worth exploring but aren't committed yet:
 - [ ] Investigate: RFC 8441 "Bootstrapping WebSockets with HTTP/2"
 - [ ] **Size-based data cleanup**: Implement `enforce_storage_limits` in DataCleanupWorker to delete oldest records when tenant exceeds `max_http_exchanges_storage_mb` or `max_websocket_messages_storage_mb` limits (FIFO deletion)
 - [ ] Support for large file uploads/downloads in Probes and Tests (streaming, multipart/form-data)
+- [ ] Should we support http/2 for our outbound connections in Probes and Tests?
 
 ## Known Issues
-- [ ] We don't support different Tenants per Browser tab
 
 
 # Completed Items
+- [x] We don't support different Tenants per Browser tab
 - [x] Integration test "Different HTTP methods" fails - PUT/PATCH requests fail with "socket closed" after successful POST in rapid succession using Req's connection pooling. Individual requests work fine. Likely an edge case with Req's connection reuse behavior (10/11 tests passing - 91%)
 - [x] Remove Req dependency from the proxy and dont use Req structs in the proxy
 - [x] There is GenServer bottleneck in the interpreted rules engine

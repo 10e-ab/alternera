@@ -130,7 +130,7 @@ defmodule ReactiveProxyWeb.Layouts do
     <!-- Navigation -->
       <nav class="flex-1 flex items-center justify-end gap-1 flex-wrap">
         <%= if @current_user && @current_user.current_tenant_id do %>
-          <.tenant_switcher current_user={@current_user} />
+          <.tenant_switcher current_user={@current_user} current_uri={@current_uri} />
         <% end %>
 
         <.nav_link
@@ -282,10 +282,16 @@ defmodule ReactiveProxyWeb.Layouts do
 
   @doc """
   Renders a tenant switcher dropdown in the navigation.
+
+  Supports per-tab tenant selection by using URL parameters instead of
+  global database updates. Each browser tab can have its own tenant context.
   """
   attr :current_user, :map, required: true
+  attr :current_uri, :string, default: nil
 
   def tenant_switcher(assigns) do
+    alias ReactiveProxyWeb.ProxyMonitor.UrlHelpers
+
     # Load the user's tenants and current tenant info
     assigns =
       assigns
@@ -315,6 +321,14 @@ defmodule ReactiveProxyWeb.Layouts do
           if membership.tenant_id == assigns.current_user.current_tenant_id do
             membership.tenant
           end
+        end)
+      end)
+      |> assign_new(:tenant_switch_paths, fn assigns ->
+        # Pre-compute tenant switch paths for each tenant
+        current_uri = assigns[:current_uri] || "/"
+
+        Enum.into(assigns.user_tenants, %{}, fn membership ->
+          {membership.tenant_id, UrlHelpers.tenant_switch_path(current_uri, membership.tenant_id)}
         end)
       end)
 
@@ -352,7 +366,7 @@ defmodule ReactiveProxyWeb.Layouts do
           <% else %>
             <%= for membership <- @user_tenants, membership.tenant != nil do %>
               <.link
-                href={"/switch-tenant/#{membership.tenant_id}"}
+                patch={@tenant_switch_paths[membership.tenant_id]}
                 class={[
                   "block px-4 py-2 text-sm",
                   if(membership.tenant_id == @current_user.current_tenant_id,

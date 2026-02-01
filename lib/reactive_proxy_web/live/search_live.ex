@@ -121,6 +121,9 @@ defmodule ReactiveProxyWeb.SearchLive do
 
   @impl true
   def handle_params(params, _uri, socket) do
+    # Check for tenant change from URL param (per-tab tenant support)
+    socket = maybe_handle_tenant_change(socket, params)
+
     filters = load_filters_from_params(params, socket.assigns.filters)
     changes = detect_param_changes(params, filters, socket)
     search_filters_collapsed = params["search_filters_collapsed"] == "true"
@@ -2950,6 +2953,47 @@ defmodule ReactiveProxyWeb.SearchLive do
     Map.merge(@default_filters, Map.take(params, Map.keys(@default_filters)))
     |> Enum.map(fn {k, v} -> {k, v || @default_filters[k]} end)
     |> Enum.into(%{})
+  end
+
+  # Handle tenant change from URL parameter (per-tab tenant support)
+  defp maybe_handle_tenant_change(socket, params) do
+    new_tenant_id = Map.get(params, "tenant_id")
+    current_tenant_id = socket.assigns[:current_tenant_id]
+
+    cond do
+      is_nil(new_tenant_id) or new_tenant_id == "" ->
+        socket
+
+      new_tenant_id == current_tenant_id ->
+        socket
+
+      true ->
+        user = socket.assigns.current_user
+
+        case ReactiveProxyWeb.LiveUserAuth.resolve_tenant_from_params(params, user) do
+          {:ok, tenant} ->
+            Logger.info("[SearchLive] Switching tenant from #{current_tenant_id} to #{tenant.id}")
+
+            {mask_headers, mask_query_params, recording_mode} = get_tenant_settings(tenant.id)
+            saved_searches = load_saved_searches(tenant.id, user)
+
+            socket
+            |> assign(:current_tenant_id, tenant.id)
+            |> assign(:current_tenant, tenant)
+            |> assign(
+              :current_user,
+              %{user | current_tenant: tenant, current_tenant_id: tenant.id}
+            )
+            |> assign(:mask_headers, mask_headers)
+            |> assign(:mask_query_params, mask_query_params)
+            |> assign(:recording_mode, recording_mode)
+            |> assign(:saved_searches, saved_searches)
+            |> stream(:http_exchanges, [], reset: true)
+
+          {:error, _reason} ->
+            socket
+        end
+    end
   end
 
   defp get_tenant_settings(tenant_id) do

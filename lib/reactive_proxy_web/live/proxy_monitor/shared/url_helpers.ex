@@ -3,8 +3,65 @@ defmodule ReactiveProxyWeb.ProxyMonitor.UrlHelpers do
   URL building utilities for ProxyMonitor tabs.
 
   Provides consistent URL construction for tab navigation, filter persistence,
-  and state management via URL parameters.
+  state management via URL parameters, and per-tab tenant support.
   """
+
+  @doc """
+  Adds tenant_id to a path if present in socket assigns.
+
+  This ensures tenant context is preserved across navigation when using
+  per-tab tenant selection via URL parameters.
+
+  ## Examples
+
+      iex> with_tenant("/monitor", %{assigns: %{current_tenant_id: "abc-123"}})
+      "/monitor?tenant_id=abc-123"
+
+      iex> with_tenant("/monitor?tab=recorded", %{assigns: %{current_tenant_id: "abc-123"}})
+      "/monitor?tab=recorded&tenant_id=abc-123"
+
+      iex> with_tenant("/monitor", nil)
+      "/monitor"
+  """
+  def with_tenant(path, socket_or_tenant_id) do
+    tenant_id =
+      case socket_or_tenant_id do
+        %{assigns: %{current_tenant_id: id}} when is_binary(id) -> id
+        id when is_binary(id) and id != "" -> id
+        _ -> nil
+      end
+
+    if tenant_id do
+      uri = URI.parse(path)
+      query = URI.decode_query(uri.query || "")
+      new_query = Map.put(query, "tenant_id", tenant_id)
+      %{uri | query: URI.encode_query(new_query)} |> URI.to_string()
+    else
+      path
+    end
+  end
+
+  @doc """
+  Builds a tenant switch path by replacing/adding tenant_id in the current URL.
+
+  ## Examples
+
+      iex> tenant_switch_path("/monitor?tab=recorded", "new-tenant-id")
+      "/monitor?tab=recorded&tenant_id=new-tenant-id"
+  """
+  def tenant_switch_path(current_path, new_tenant_id) do
+    uri = URI.parse(current_path)
+    query = URI.decode_query(uri.query || "")
+    new_query = Map.put(query, "tenant_id", new_tenant_id)
+    %{uri | query: URI.encode_query(new_query)} |> URI.to_string()
+  end
+
+  @doc """
+  Extracts tenant_id from URL params if present.
+  """
+  def get_tenant_from_params(params) do
+    Map.get(params, "tenant_id")
+  end
 
   @doc """
   Builds the current URI for the monitor page with all params.

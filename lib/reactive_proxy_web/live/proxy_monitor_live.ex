@@ -176,6 +176,9 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
   @impl true
   def handle_params(params, _uri, socket) do
+    # Check for tenant change from URL param (per-tab tenant support)
+    socket = maybe_handle_tenant_change(socket, params)
+
     # Handle URL parameter changes from push_patch
     filters = load_filters_from_params(params, FilterHelpers.default_http_filters())
 
@@ -1388,6 +1391,73 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     params
     |> Map.delete("date_from")
     |> Map.delete("date_to")
+  end
+
+  # Handle tenant change from URL parameter (per-tab tenant support)
+  defp maybe_handle_tenant_change(socket, params) do
+    new_tenant_id = Map.get(params, "tenant_id")
+    current_tenant_id = socket.assigns[:current_tenant_id]
+
+    # Only process if tenant_id is in URL and different from current
+    cond do
+      is_nil(new_tenant_id) or new_tenant_id == "" ->
+        # No tenant_id in URL, keep current tenant
+        socket
+
+      new_tenant_id == current_tenant_id ->
+        # Same tenant, no change needed
+        socket
+
+      true ->
+        # Tenant changed - verify access and switch
+        user = socket.assigns.current_user
+
+        case ReactiveProxyWeb.LiveUserAuth.resolve_tenant_from_params(params, user) do
+          {:ok, tenant} ->
+            Logger.info(
+              "[ProxyMonitor] Switching tenant from #{current_tenant_id} to #{tenant.id}"
+            )
+
+            # Unsubscribe from old tenant's streams if connected
+            if connected?(socket) and current_tenant_id do
+              ReactiveProxy.StreamBuffer.unsubscribe(self())
+            end
+
+            # Load new tenant settings
+            mask_headers = Settings.get_mask_headers(tenant.id)
+            mask_query_params = Settings.get_mask_query_params(tenant.id)
+            recording_mode = Settings.get_recording_mode(tenant.id)
+            rate_limit_stats = RateLimitHelpers.load_rate_limit_stats(tenant.id)
+
+            # Update socket with new tenant context
+            socket =
+              socket
+              |> assign(:current_tenant_id, tenant.id)
+              |> assign(:current_tenant, tenant)
+              |> assign(
+                :current_user,
+                %{user | current_tenant: tenant, current_tenant_id: tenant.id}
+              )
+              |> assign(:mask_headers, mask_headers)
+              |> assign(:mask_query_params, mask_query_params)
+              |> assign(:recording_mode, recording_mode)
+              |> assign(:rate_limit_stats, rate_limit_stats)
+
+            # Subscribe to new tenant's streams if connected
+            if connected?(socket) do
+              subscribe_to_streams(socket, tenant.id)
+            else
+              socket
+            end
+
+          {:error, reason} ->
+            Logger.warning(
+              "[ProxyMonitor] Failed to switch tenant: #{reason}, keeping current tenant"
+            )
+
+            socket
+        end
+    end
   end
 
   # Subscribe to StreamBuffer and PubSub for real-time updates

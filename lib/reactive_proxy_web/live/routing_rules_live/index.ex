@@ -112,6 +112,9 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
 
   @impl true
   def handle_params(params, _url, socket) do
+    # Check for tenant change from URL param (per-tab tenant support)
+    socket = maybe_handle_tenant_change(socket, params)
+
     # Update current_uri to preserve query params
     current_uri = build_rules_uri(params)
 
@@ -1109,6 +1112,54 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
 
   defp maybe_filter_by_continue(query, "no") do
     Ash.Query.filter(query, continue == false)
+  end
+
+  # Handle tenant change from URL parameter (per-tab tenant support)
+  defp maybe_handle_tenant_change(socket, params) do
+    new_tenant_id = Map.get(params, "tenant_id")
+    current_tenant_id = socket.assigns[:tenant_id]
+
+    cond do
+      is_nil(new_tenant_id) or new_tenant_id == "" ->
+        socket
+
+      new_tenant_id == current_tenant_id ->
+        socket
+
+      true ->
+        user = socket.assigns.current_user
+
+        case ReactiveProxyWeb.LiveUserAuth.resolve_tenant_from_params(params, user) do
+          {:ok, tenant} ->
+            Logger.info(
+              "[RoutingRulesLive] Switching tenant from #{current_tenant_id} to #{tenant.id}"
+            )
+
+            # Unsubscribe from old tenant and subscribe to new one
+            if connected?(socket) and current_tenant_id do
+              Phoenix.PubSub.unsubscribe(
+                ReactiveProxy.PubSub,
+                "routing_rules:#{current_tenant_id}"
+              )
+
+              Phoenix.PubSub.subscribe(ReactiveProxy.PubSub, "routing_rules:#{tenant.id}")
+            end
+
+            socket
+            |> assign(:tenant_id, tenant.id)
+            |> assign(:current_tenant, tenant)
+            |> assign(
+              :current_user,
+              %{user | current_tenant: tenant, current_tenant_id: tenant.id}
+            )
+            |> stream(:rules, [], reset: true)
+            |> load_rules()
+            |> load_compilation_status()
+
+          {:error, _reason} ->
+            socket
+        end
+    end
   end
 
   defp get_tenant_id(session, current_user) do
