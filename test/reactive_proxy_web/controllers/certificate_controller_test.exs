@@ -6,7 +6,7 @@ defmodule ReactiveProxyWeb.CertificateControllerTest do
   alias ReactiveProxy.Settings
   alias ReactiveProxy.SSL.TenantCertificate
 
-  # Helper function to update recorded hosts and refresh the cache
+  # Helper function to update recorded hosts and refresh the cache (synchronously)
   defp update_recorded_hosts(tenant_id, hosts) do
     case Ash.get(Tenant, tenant_id, authorize?: false) do
       {:ok, tenant} ->
@@ -15,7 +15,7 @@ defmodule ReactiveProxyWeb.CertificateControllerTest do
           |> Ash.Changeset.for_update(:update, %{recorded_hosts: hosts})
           |> Ash.update(authorize?: false)
 
-        Settings.update_tenant_settings(tenant.id, tenant)
+        Settings.update_tenant_settings_sync(tenant.id, tenant)
         :ok
 
       {:error, _} ->

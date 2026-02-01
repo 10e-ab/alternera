@@ -19,9 +19,8 @@ defmodule ReactiveProxy.RateLimiting.MonitorUiRateLimitsContractTest do
         authorize?: false
       )
 
-    # Update settings cache with new tenant
-    ReactiveProxy.SettingsCache.update_tenant_settings(tenant.id, tenant)
-    :sys.get_state(ReactiveProxy.SettingsCache)
+    # Update settings cache with new tenant (synchronously)
+    ReactiveProxy.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
 
     # Create user and associate with tenant
     user =

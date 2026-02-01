@@ -20,9 +20,8 @@ defmodule ReactiveProxy.RateLimiting.TenantRateLimitSettingsContractTest do
           authorize?: false
         )
 
-      # Update settings cache with new tenant
-      ReactiveProxy.SettingsCache.update_tenant_settings(tenant.id, tenant)
-      :sys.get_state(ReactiveProxy.SettingsCache)
+      # Update settings cache with new tenant (synchronously)
+      ReactiveProxy.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
 
       assert tenant.rate_limit_enabled == true
       assert tenant.rate_limit_http_per_second == 100
@@ -45,9 +44,8 @@ defmodule ReactiveProxy.RateLimiting.TenantRateLimitSettingsContractTest do
           authorize?: false
         )
 
-      # Update settings cache with new tenant
-      ReactiveProxy.SettingsCache.update_tenant_settings(tenant.id, tenant)
-      :sys.get_state(ReactiveProxy.SettingsCache)
+      # Update settings cache with new tenant (synchronously)
+      ReactiveProxy.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
 
       assert tenant.rate_limit_http_per_second == 10
       assert tenant.rate_limit_websocket_per_second == 50
@@ -62,9 +60,8 @@ defmodule ReactiveProxy.RateLimiting.TenantRateLimitSettingsContractTest do
           authorize?: false
         )
 
-      # Update settings cache with new tenant
-      ReactiveProxy.SettingsCache.update_tenant_settings(tenant.id, tenant)
-      :sys.get_state(ReactiveProxy.SettingsCache)
+      # Update settings cache with new tenant (synchronously)
+      ReactiveProxy.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
 
       assert tenant.rate_limit_enabled == false
     end
@@ -86,9 +83,8 @@ defmodule ReactiveProxy.RateLimiting.TenantRateLimitSettingsContractTest do
           authorize?: false
         )
 
-      # Update settings cache with new tenant
-      ReactiveProxy.SettingsCache.update_tenant_settings(tenant.id, tenant)
-      :sys.get_state(ReactiveProxy.SettingsCache)
+      # Update settings cache with new tenant (synchronously)
+      ReactiveProxy.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
 
       assert tenant.rate_limit_persist_second == false
       assert tenant.rate_limit_persist_minute == false
@@ -108,9 +104,8 @@ defmodule ReactiveProxy.RateLimiting.TenantRateLimitSettingsContractTest do
           authorize?: false
         )
 
-      # Update settings cache with new tenant
-      ReactiveProxy.SettingsCache.update_tenant_settings(tenant.id, tenant)
-      :sys.get_state(ReactiveProxy.SettingsCache)
+      # Update settings cache with new tenant (synchronously)
+      ReactiveProxy.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
 
       %{tenant: tenant}
     end
@@ -213,9 +208,8 @@ defmodule ReactiveProxy.RateLimiting.TenantRateLimitSettingsContractTest do
           authorize?: false
         )
 
-      # Update settings cache with new tenant
-      ReactiveProxy.SettingsCache.update_tenant_settings(tenant.id, tenant)
-      :sys.get_state(ReactiveProxy.SettingsCache)
+      # Update settings cache with new tenant (synchronously)
+      ReactiveProxy.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
 
       assert tenant.rate_limit_http_per_second == 10
       assert tenant.rate_limit_http_per_minute == nil

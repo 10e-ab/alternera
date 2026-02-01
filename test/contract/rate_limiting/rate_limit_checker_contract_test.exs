@@ -18,9 +18,8 @@ defmodule ReactiveProxy.RateLimiting.RateLimitCheckerContractTest do
           authorize?: false
         )
 
-      # Update settings cache with new tenant
-      ReactiveProxy.SettingsCache.update_tenant_settings(tenant.id, tenant)
-      :sys.get_state(ReactiveProxy.SettingsCache)
+      # Update settings cache with new tenant (synchronously)
+      ReactiveProxy.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
 
       %{tenant: tenant}
     end
@@ -62,9 +61,8 @@ defmodule ReactiveProxy.RateLimiting.RateLimitCheckerContractTest do
       # Disable rate limiting
       {:ok, tenant} = Tenant.update(tenant, %{rate_limit_enabled: false}, authorize?: false)
 
-      # Update settings cache with new tenant
-      ReactiveProxy.SettingsCache.update_tenant_settings(tenant.id, tenant)
-      :sys.get_state(ReactiveProxy.SettingsCache)
+      # Update settings cache with new tenant (synchronously)
+      ReactiveProxy.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
 
       # Should always allow recording
       for _ <- 1..20 do
@@ -86,9 +84,8 @@ defmodule ReactiveProxy.RateLimiting.RateLimitCheckerContractTest do
           authorize?: false
         )
 
-      # Update settings cache with new tenant
-      ReactiveProxy.SettingsCache.update_tenant_settings(tenant.id, tenant)
-      :sys.get_state(ReactiveProxy.SettingsCache)
+      # Update settings cache with new tenant (synchronously)
+      ReactiveProxy.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
 
       %{tenant: tenant}
     end
@@ -126,9 +123,8 @@ defmodule ReactiveProxy.RateLimiting.RateLimitCheckerContractTest do
           authorize?: false
         )
 
-      # Update settings cache with new tenant
-      ReactiveProxy.SettingsCache.update_tenant_settings(tenant.id, tenant)
-      :sys.get_state(ReactiveProxy.SettingsCache)
+      # Update settings cache with new tenant (synchronously)
+      ReactiveProxy.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
 
       %{tenant: tenant}
     end
@@ -157,9 +153,8 @@ defmodule ReactiveProxy.RateLimiting.RateLimitCheckerContractTest do
       {:ok, updated_tenant} =
         Tenant.update(tenant, %{rate_limit_enabled: false}, authorize?: false)
 
-      # Update settings cache with new tenant
-      ReactiveProxy.SettingsCache.update_tenant_settings(updated_tenant.id, updated_tenant)
-      :sys.get_state(ReactiveProxy.SettingsCache)
+      # Update settings cache with new tenant (synchronously)
+      ReactiveProxy.SettingsCache.update_tenant_settings_sync(updated_tenant.id, updated_tenant)
 
       stats = RateLimitChecker.get_current_stats(updated_tenant.id, :http)
 

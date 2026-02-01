@@ -25,10 +25,8 @@ defmodule ReactiveProxy.RateLimiting.RateLimitManagerContractTest do
         authorize?: false
       )
 
-    # Update settings cache with new tenant
-    ReactiveProxy.SettingsCache.update_tenant_settings(tenant.id, tenant)
-    # Synchronize - wait for cast to complete
-    :sys.get_state(ReactiveProxy.SettingsCache)
+    # Update settings cache with new tenant (synchronously)
+    ReactiveProxy.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
 
     %{tenant: tenant}
   end

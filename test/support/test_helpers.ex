@@ -223,6 +223,24 @@ defmodule ReactiveProxy.TestHelpers do
   end
 
   @doc """
+  Updates a tenant and synchronously refreshes the SettingsCache.
+  Use in tests that need immediate cache consistency.
+
+  ## Example
+
+      updated_tenant = update_tenant_and_sync(tenant, %{redaction_enabled: true})
+  """
+  def update_tenant_and_sync(tenant, attrs) do
+    updated =
+      tenant
+      |> Ash.Changeset.for_update(:update, attrs)
+      |> Ash.update!(authorize?: false)
+
+    ReactiveProxy.SettingsCache.update_tenant_settings_sync(updated.id, updated)
+    updated
+  end
+
+  @doc """
   Log in a user for LiveView tests.
   """
   def log_in_user(conn, user) do
