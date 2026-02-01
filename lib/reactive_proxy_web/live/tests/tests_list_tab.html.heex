@@ -268,43 +268,26 @@
 
       <%!-- Details Content --%>
       <div class="space-y-4">
-        <%!-- Test ID - inline format --%>
-        <div class="flex items-center gap-2">
-          <span class="text-sm text-gray-500 dark:text-gray-400">ID:</span>
-          <code class="text-sm bg-gray-100 dark:bg-gray-700 px-2 py-0.5 rounded font-mono text-gray-700 dark:text-gray-300">
-            {test.id}
-          </code>
-          <button
-            type="button"
-            data-no-expand
-            id={"copy-test-id-#{test.id}"}
-            data-copy-text={test.id}
-            phx-hook="CopyContent"
-            class="p-1 text-gray-400 hover:text-gray-600 dark:hover:text-gray-300"
-            title="Copy test ID"
-          >
-            <.icon name="hero-clipboard-document" class="w-4 h-4" />
-          </button>
-        </div>
+        <%!-- Test ID --%>
+        <.details_field
+          label="ID"
+          value={test.id}
+          id={"copy-test-id-#{test.id}"}
+          copy
+          monospace
+        />
 
         <%!-- Conditions --%>
-        <div>
-          <h4 class="text-sm font-semibold text-gray-700 dark:text-gray-300 mb-2">
-            Conditions
-          </h4>
-          <%= if test.conditions && map_size(test.conditions) > 0 do %>
-            <ul class="space-y-1 text-sm">
-              <%= for {_key, condition} <- test.conditions do %>
-                <li class="text-gray-600 dark:text-gray-400">
-                  • {format_condition(condition)}
-                </li>
-              <% end %>
-            </ul>
-          <% else %>
-            <p class="text-sm text-gray-500 dark:text-gray-400 italic">
-              No conditions configured
-            </p>
-          <% end %>
+        <.details_kv_list
+          :if={test.conditions && map_size(test.conditions) > 0}
+          items={conditions_to_kv_list(test.conditions)}
+          id={"conditions-#{test.id}"}
+          label="Conditions"
+          show_filter_buttons={false}
+        />
+        <div :if={!test.conditions || map_size(test.conditions) == 0}>
+          <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Conditions:</span>
+          <.details_empty message="No conditions configured" icon="hero-adjustments-horizontal" />
         </div>
 
         <%!-- Pending Updates --%>
@@ -426,7 +409,7 @@
                 <% end %>
               </div>
             <% else %>
-              <p class="text-sm text-gray-500 dark:text-gray-400 italic">No executions yet</p>
+              <.details_empty message="No executions yet" icon="hero-clock" />
             <% end %>
           <% end %>
         </div>

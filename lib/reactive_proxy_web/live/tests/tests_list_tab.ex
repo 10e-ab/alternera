@@ -1536,6 +1536,53 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   defp format_condition_by_type(type, c),
     do: "#{type || "unknown"}: #{c["value"] || c["pattern"] || ""}"
 
+  @doc """
+  Transforms conditions map into a key-value format suitable for details_kv_list.
+  Groups multiple conditions of the same type into lists.
+  """
+  def conditions_to_kv_list(nil), do: %{}
+  def conditions_to_kv_list(conditions) when map_size(conditions) == 0, do: %{}
+
+  def conditions_to_kv_list(conditions) when is_map(conditions) do
+    conditions
+    |> Enum.map(fn {_key, condition} ->
+      {condition_type_label(condition["type"]), format_condition_value(condition)}
+    end)
+    |> Enum.group_by(fn {type, _value} -> type end, fn {_type, value} -> value end)
+    |> Enum.map(fn {type, values} ->
+      case values do
+        [single] -> {type, single}
+        multiple -> {type, multiple}
+      end
+    end)
+    |> Enum.into(%{})
+  end
+
+  defp condition_type_label("header"), do: "Header"
+  defp condition_type_label("path"), do: "Path"
+  defp condition_type_label("method"), do: "Method"
+  defp condition_type_label("protocol"), do: "Protocol"
+  defp condition_type_label("query"), do: "Query"
+  defp condition_type_label("port"), do: "Port"
+  defp condition_type_label(type), do: String.capitalize(type || "Unknown")
+
+  defp format_condition_value(%{"type" => "header"} = c),
+    do: "#{c["field"]} #{c["operator"]} #{c["value"]}"
+
+  defp format_condition_value(%{"type" => "path"} = c),
+    do: "#{c["operator"] || "matches"} #{c["pattern"]}"
+
+  defp format_condition_value(%{"type" => "method"} = c), do: "= #{c["value"]}"
+  defp format_condition_value(%{"type" => "protocol"} = c), do: "= #{c["value"]}"
+
+  defp format_condition_value(%{"type" => "query"} = c),
+    do: "#{c["field"]} #{c["operator"]} #{c["value"]}"
+
+  defp format_condition_value(%{"type" => "port"} = c),
+    do: "#{c["operator"] || "="} #{c["value"]}"
+
+  defp format_condition_value(c), do: c["value"] || c["pattern"] || ""
+
   def format_match_type(:header), do: "Header Match"
   def format_match_type(:conditions), do: "Conditions Match"
   def format_match_type(_), do: "Unknown"
