@@ -401,9 +401,54 @@ defmodule ReactiveProxy.SystemTest.HttpExchangeRecordingTest do
       assert exchange.tenant_id == tenant.id
     end
 
-    @tag :skip
-    test "different tenants have isolated exchanges", %{tenant: _tenant} do
-      flunk("Not implemented - requires second pre-configured tenant")
+    test "different tenants have isolated exchanges", %{tenant: tenant} do
+      # Get the second system test tenant
+      tenant2 = SystemTestHelper.get_system_test_tenant_2()
+
+      # Add 2 routes - one for each tenant's request (TestServer consumes routes after use)
+      for _ <- 1..2 do
+        TestServer.add("/tenant-isolation-test",
+          via: :get,
+          to: fn conn -> Plug.Conn.send_resp(conn, 200, "OK") end
+        )
+      end
+
+      url = TestServer.url("/tenant-isolation-test")
+
+      # Make request through tenant 1 (IP 127.0.0.3)
+      {_response1, test_id1} =
+        SystemTestHelper.make_proxy_request(
+          to: url,
+          from_ip: {127, 0, 0, 3}
+        )
+
+      # Make request through tenant 2 (IP 127.0.0.5)
+      {_response2, test_id2} =
+        SystemTestHelper.make_proxy_request(
+          to: url,
+          from_ip: {127, 0, 0, 5}
+        )
+
+      # Wait for both exchanges to be recorded
+      exchange1 = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id1)
+      exchange2 = SystemTestHelper.wait_for_exchange_by_test_id(tenant2.id, test_id2)
+
+      # Verify both exchanges were recorded
+      assert exchange1 != nil, "Exchange for tenant 1 not found"
+      assert exchange2 != nil, "Exchange for tenant 2 not found"
+
+      # Verify correct tenant association
+      assert exchange1.tenant_id == tenant.id
+      assert exchange2.tenant_id == tenant2.id
+
+      # Verify tenant 1 cannot see tenant 2's exchange and vice versa
+      wrong_exchange1 = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id2, timeout: 500)
+      wrong_exchange2 = SystemTestHelper.wait_for_exchange_by_test_id(tenant2.id, test_id1, timeout: 500)
+
+      assert wrong_exchange1 == nil, "Tenant 1 should not see tenant 2's exchange"
+      assert wrong_exchange2 == nil, "Tenant 2 should not see tenant 1's exchange"
+
+      Logger.info("Tenant isolation verified: T1=#{exchange1.id}, T2=#{exchange2.id}")
     end
   end
 

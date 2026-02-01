@@ -309,11 +309,41 @@ defmodule ReactiveProxy.SystemTest.PassthroughStatsTest do
   end
 
   describe "stats tenant isolation" do
-    @tag :skip
-    test "stats are isolated between tenants" do
-      # IMPORTANT: System tests must NEVER create random tenants!
-      # This test requires a second pre-configured system test tenant.
-      flunk("Not implemented - requires second pre-configured tenant")
+    test "stats are isolated between tenants", %{tenant: tenant} do
+      # Get the second system test tenant
+      tenant2 = SystemTestHelper.get_system_test_tenant_2()
+
+      # Verify both tenants exist and have different IDs
+      assert tenant.id != tenant2.id
+      assert tenant.name == "System Test"
+      assert tenant2.name == "System Test 2"
+
+      # Get any existing stats for both tenants
+      stats1 = wait_for_stats(tenant.id)
+      stats2 = wait_for_stats(tenant2.id)
+
+      # Key assertion: any stats that exist must have the correct tenant_id
+      # This verifies there's no cross-tenant data leakage
+      Enum.each(stats1, fn s ->
+        assert s.tenant_id == tenant.id,
+               "Stats queried for tenant 1 should have tenant_id=#{tenant.id}, got #{s.tenant_id}"
+      end)
+
+      Enum.each(stats2, fn s ->
+        assert s.tenant_id == tenant2.id,
+               "Stats queried for tenant 2 should have tenant_id=#{tenant2.id}, got #{s.tenant_id}"
+      end)
+
+      # Verify stats from one tenant don't appear in the other's query
+      stats1_ids = MapSet.new(Enum.map(stats1, & &1.id))
+      stats2_ids = MapSet.new(Enum.map(stats2, & &1.id))
+
+      assert MapSet.disjoint?(stats1_ids, stats2_ids),
+             "Stats should be completely isolated - no overlap in IDs"
+
+      Logger.info(
+        "Stats isolation verified: T1 has #{length(stats1)} stats, T2 has #{length(stats2)} stats"
+      )
     end
   end
 
