@@ -1003,4 +1003,208 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
     # Always show last page
     pages ++ [total_pages]
   end
+
+  @doc """
+  Renders a section card wrapper commonly used for form sections and content grouping.
+
+  ## Examples
+
+      <.reactive_section title="Personal Preferences">
+        <.form for={@form} phx-submit="save">
+          ...
+        </.form>
+      </.reactive_section>
+
+      <.reactive_section title="Environments" description="Organize variables by environment.">
+        <:action>
+          <.reactive_button phx-click="add">Add</.reactive_button>
+        </:action>
+        ...content...
+      </.reactive_section>
+  """
+  attr :title, :string, required: true, doc: "section title"
+  attr :description, :string, default: nil, doc: "optional description below the title"
+  attr :class, :string, default: nil, doc: "additional CSS classes for the container"
+  attr :padding, :string, default: "normal", values: ["normal", "compact", "none"]
+
+  slot :inner_block, required: true, doc: "section content"
+  slot :action, doc: "optional action buttons in the header"
+
+  def reactive_section(assigns) do
+    padding_class =
+      case assigns.padding do
+        "normal" -> "px-4 py-5 sm:p-6"
+        "compact" -> "px-4 py-4"
+        "none" -> ""
+      end
+
+    assigns = assign(assigns, :padding_class, padding_class)
+
+    ~H"""
+    <div class={["bg-white dark:bg-gray-800 shadow rounded-lg", @class]}>
+      <div class={@padding_class}>
+        <div class={[@action != [] && "flex items-center justify-between", "mb-4"]}>
+          <div>
+            <h3 class="text-lg font-medium text-gray-900 dark:text-white">
+              {@title}
+            </h3>
+            <p :if={@description} class="mt-1 text-sm text-gray-500 dark:text-gray-400">
+              {@description}
+            </p>
+          </div>
+          <div :if={@action != []}>
+            {render_slot(@action)}
+          </div>
+        </div>
+        {render_slot(@inner_block)}
+      </div>
+    </div>
+    """
+  end
+
+  @doc """
+  Renders a select dropdown with label and consistent styling.
+
+  ## Examples
+
+      <.reactive_select
+        label="Timezone"
+        name="timezone"
+        value={@form[:timezone]}
+        options={@timezone_options}
+      />
+
+      <.reactive_select
+        label="Status"
+        name="status"
+        value="active"
+        options={[{"All", ""}, {"Active", "active"}, {"Disabled", "disabled"}]}
+        help="Filter by status"
+      />
+  """
+  attr :id, :string, default: nil
+  attr :name, :string, required: true
+  attr :label, :string, required: true
+  attr :value, :any, default: nil
+  attr :options, :list, required: true, doc: "list of {value, label} tuples or just labels"
+  attr :prompt, :string, default: nil, doc: "optional prompt as first option"
+  attr :required, :boolean, default: false
+  attr :disabled, :boolean, default: false
+  attr :error, :string, default: nil
+  attr :help, :string, default: nil, doc: "help text displayed below the select"
+  attr :class, :string, default: nil, doc: "additional CSS classes for the select"
+  attr :rest, :global
+
+  def reactive_select(assigns) do
+    assigns = assign_new(assigns, :id, fn -> assigns.name |> String.replace(~r/\W/, "_") end)
+
+    ~H"""
+    <div>
+      <label for={@id} class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+        {@label}
+        <span :if={@required} class="text-red-500">*</span>
+      </label>
+      <select
+        id={@id}
+        name={@name}
+        required={@required}
+        disabled={@disabled}
+        class={[
+          "w-full px-3 py-2 border rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500",
+          "dark:bg-gray-700 dark:border-gray-600 dark:text-white",
+          @error && "border-red-500 dark:border-red-500",
+          !@error && "border-gray-300",
+          @class
+        ]}
+        {@rest}
+      >
+        <option :if={@prompt} value="">{@prompt}</option>
+        <%= for option <- @options do %>
+          <% {opt_value, opt_label} = normalize_option(option) %>
+          <option value={opt_value} selected={to_string(@value) == to_string(opt_value)}>
+            {opt_label}
+          </option>
+        <% end %>
+      </select>
+      <p :if={@help} class="text-xs text-gray-500 dark:text-gray-400 mt-1">
+        {@help}
+      </p>
+      <p :if={@error} class="text-sm text-red-600 dark:text-red-400 mt-1">
+        {@error}
+      </p>
+    </div>
+    """
+  end
+
+  # Normalize option to {value, label} tuple
+  defp normalize_option({value, label}), do: {value, label}
+  defp normalize_option(label) when is_binary(label), do: {label, label}
+  defp normalize_option(label), do: {label, label}
+
+  @doc """
+  Renders a checkbox with label and optional help text.
+
+  ## Examples
+
+      <.reactive_checkbox
+        label="Auto-pause on expand"
+        name="auto_pause"
+        checked={@form[:auto_pause]}
+      />
+
+      <.reactive_checkbox
+        label="Enable notifications"
+        name="notifications"
+        checked={true}
+        help="Receive email notifications for important events"
+      />
+
+      <.reactive_checkbox
+        label="Secret value"
+        name="is_secret"
+        checked={@is_secret}
+        help="Encrypt this value in storage"
+      >
+        <.icon name="hero-key" class="w-4 h-4 inline mr-1" />
+      </.reactive_checkbox>
+  """
+  attr :id, :string, default: nil
+  attr :name, :string, required: true
+  attr :label, :string, required: true
+  attr :checked, :boolean, default: false
+  attr :value, :string, default: "true", doc: "value sent when checkbox is checked"
+  attr :disabled, :boolean, default: false
+  attr :help, :string, default: nil, doc: "help text displayed below the checkbox"
+  attr :class, :string, default: nil, doc: "additional CSS classes for the container"
+  attr :rest, :global
+
+  slot :inner_block, doc: "optional content to prepend to label (e.g., icon)"
+
+  def reactive_checkbox(assigns) do
+    assigns = assign_new(assigns, :id, fn -> assigns.name |> String.replace(~r/\W/, "_") end)
+
+    ~H"""
+    <div class={@class}>
+      <label class="flex items-center cursor-pointer">
+        <input
+          type="checkbox"
+          id={@id}
+          name={@name}
+          value={@value}
+          checked={@checked}
+          disabled={@disabled}
+          class="rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600"
+          {@rest}
+        />
+        <span class="ml-2 text-sm font-medium text-gray-700 dark:text-gray-300">
+          {render_slot(@inner_block)}
+          {@label}
+        </span>
+      </label>
+      <p :if={@help} class="text-xs text-gray-500 dark:text-gray-400 mt-1 ml-6">
+        {@help}
+      </p>
+    </div>
+    """
+  end
 end
