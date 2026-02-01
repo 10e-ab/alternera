@@ -7,8 +7,13 @@ defmodule ReactiveProxy.Testing.Test do
   standalone tests with custom conditions.
   """
 
+  require Logger
   alias ReactiveProxy.Testing.ExchangeSnapshot
   alias ReactiveProxy.Testing.TestMatcher
+
+  # Threshold for storing bodies on disk vs inline (64KB)
+  # Bodies larger than this are stored on disk to enable streaming
+  @inline_threshold 64 * 1024
 
   use Ash.Resource,
     otp_app: :reactive_proxy,
@@ -119,10 +124,12 @@ defmodule ReactiveProxy.Testing.Test do
       primary? true
       accept [:tenant_id | @test_fields]
 
-      # Automatically set response_storage_type based on which body field is provided
+      # Automatically store large response bodies to disk and set storage type
       change fn changeset, _context ->
+        changeset = maybe_store_large_response_body_to_file(changeset)
+
         cond do
-          # If storage_type is already set, don't override
+          # If storage_type is already set (including by file storage above), don't override
           Ash.Changeset.get_attribute(changeset, :response_storage_type) ->
             changeset
 
@@ -155,8 +162,10 @@ defmodule ReactiveProxy.Testing.Test do
       require_atomic? false
       accept @test_fields
 
-      # Automatically set response_storage_type based on which body field is being changed
+      # Automatically store large response bodies to disk and set storage type
       change fn changeset, _context ->
+        changeset = maybe_store_large_response_body_to_file(changeset)
+
         cond do
           # If storage_type is being explicitly set, don't override
           Ash.Changeset.changing_attribute?(changeset, :response_storage_type) ->
@@ -536,6 +545,64 @@ defmodule ReactiveProxy.Testing.Test do
   end
 
   defp filter_illegal_headers(_), do: %{}
+
+  # Check if response_text_body exceeds threshold and store to file if needed
+  # This enables chunked streaming for large mock response bodies
+  defp maybe_store_large_response_body_to_file(changeset) do
+    response_text_body = Ash.Changeset.get_attribute(changeset, :response_text_body)
+    tenant_id = Ash.Changeset.get_attribute(changeset, :tenant_id)
+
+    cond do
+      # No text body provided
+      is_nil(response_text_body) or response_text_body == "" ->
+        changeset
+
+      # Body is under threshold - keep inline
+      byte_size(response_text_body) <= @inline_threshold ->
+        changeset
+
+      # Body exceeds threshold - store to file
+      true ->
+        case store_response_body_to_file(response_text_body, tenant_id) do
+          {:ok, file_path} ->
+            changeset
+            |> Ash.Changeset.change_attribute(:response_body_file_path, file_path)
+            |> Ash.Changeset.change_attribute(:response_body_size, byte_size(response_text_body))
+            |> Ash.Changeset.change_attribute(:response_storage_type, :file)
+            |> Ash.Changeset.change_attribute(:response_text_body, nil)
+
+          {:error, reason} ->
+            Logger.error(
+              "Failed to store large response body to file: #{inspect(reason)}. Keeping inline."
+            )
+
+            changeset
+        end
+    end
+  end
+
+  # Store response body to file and return the file path
+  defp store_response_body_to_file(body, tenant_id) do
+    storage_dir = body_storage_dir()
+    tenant_dir = Path.join(storage_dir, tenant_id || "default")
+    File.mkdir_p!(tenant_dir)
+
+    # Generate unique filename
+    timestamp = DateTime.utc_now() |> DateTime.to_unix(:millisecond)
+    random = :crypto.strong_rand_bytes(8) |> Base.url_encode64(padding: false)
+    filename = "mock_response_#{timestamp}_#{random}.bin"
+    file_path = Path.join(tenant_dir, filename)
+
+    case File.write(file_path, body) do
+      :ok -> {:ok, file_path}
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  defp body_storage_dir do
+    Application.get_env(:reactive_proxy, :storage_paths, [])[:body_storage_dir] ||
+      "priv/body_storage"
+  end
 
   validations do
     validate fn changeset, _context ->

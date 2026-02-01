@@ -292,15 +292,9 @@ defmodule ReactiveProxy.Testing.TestExecutor do
       Process.sleep(test.response_delay_ms)
     end
 
-    # Build response
-    case retrieve_response_body(test) do
-      {:ok, response_body} ->
-        {:ok, build_mock_response(test, response_body)}
-
-      {:error, reason} ->
-        Logger.error("[TestExecutor] Failed to retrieve test body: #{inspect(reason)}")
-        {:error, :retrieval_error, "Failed to retrieve test body: #{inspect(reason)}"}
-    end
+    # Build response with streaming for file-backed bodies
+    {:ok, response_body} = retrieve_response_body(test)
+    {:ok, build_mock_response(test, response_body)}
   end
 
   @doc """
@@ -487,7 +481,47 @@ defmodule ReactiveProxy.Testing.TestExecutor do
 
   # Private functions
 
+  # Retrieve response body for sending to client
+  # For file-backed bodies, returns {:stream_file, path, size} to enable streaming
+  # without loading the full file into memory. The proxy will stream in 64KB chunks.
   defp retrieve_response_body(test) do
+    case test.response_storage_type do
+      :inline_text ->
+        {:ok, test.response_text_body || ""}
+
+      :inline_binary ->
+        {:ok, test.response_binary_body || ""}
+
+      :file ->
+        if test.response_body_file_path do
+          # Return stream indicator for file-backed bodies
+          # The proxy will stream the file in chunks instead of loading it all into memory
+          size = test.response_body_size || get_file_size(test.response_body_file_path)
+          {:ok, {:stream_file, test.response_body_file_path, size}}
+        else
+          {:ok, ""}
+        end
+
+      nil ->
+        # No body stored
+        {:ok, ""}
+
+      _ ->
+        Logger.warning("Unknown storage type: #{inspect(test.response_storage_type)}")
+        {:ok, ""}
+    end
+  end
+
+  defp get_file_size(path) do
+    case File.stat(path) do
+      {:ok, %{size: size}} -> size
+      {:error, _} -> 0
+    end
+  end
+
+  # Retrieve full response body (loads file into memory)
+  # Used for snapshots where we need actual content for display
+  defp retrieve_response_body_for_snapshot(test) do
     case test.response_storage_type do
       :inline_text ->
         {:ok, test.response_text_body || ""}
@@ -506,11 +540,9 @@ defmodule ReactiveProxy.Testing.TestExecutor do
         end
 
       nil ->
-        # No body stored
         {:ok, ""}
 
       _ ->
-        Logger.warning("Unknown storage type: #{inspect(test.response_storage_type)}")
         {:ok, ""}
     end
   end
@@ -889,9 +921,9 @@ defmodule ReactiveProxy.Testing.TestExecutor do
 
   # Build a snapshot of the mock response at execution time
   defp build_response_snapshot(test) do
-    # Retrieve body for snapshot
+    # Retrieve body for snapshot (loads full file, not streaming)
     body =
-      case retrieve_response_body(test) do
+      case retrieve_response_body_for_snapshot(test) do
         {:ok, body} -> truncate_body_for_snapshot(body)
         {:error, _} -> nil
       end
@@ -920,7 +952,7 @@ defmodule ReactiveProxy.Testing.TestExecutor do
   end
 
   defp body_needs_truncation?(test) do
-    case retrieve_response_body(test) do
+    case retrieve_response_body_for_snapshot(test) do
       {:ok, body} when is_binary(body) -> byte_size(body) > 10_000
       _ -> false
     end

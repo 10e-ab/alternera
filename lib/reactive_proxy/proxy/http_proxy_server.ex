@@ -5714,41 +5714,39 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     status_line = "HTTP/1.1 #{response.status} #{get_status_text(response.status)}\r\n"
     send_to_socket(socket, status_line)
 
-    # Prepare body
-    body_binary =
-      if response.body do
-        case response.body do
-          binary when is_binary(binary) -> binary
-          other -> Jason.encode!(other)
-        end
-      else
-        ""
+    # Prepare body - handles both inline binary and streaming file indicator
+    {body_binary, stream_file_path} =
+      case response.body do
+        nil ->
+          {"", nil}
+
+        "" ->
+          {"", nil}
+
+        {:stream_file, file_path, _size} ->
+          # File-backed body - will use chunked transfer encoding
+          {"", file_path}
+
+        binary when is_binary(binary) ->
+          {binary, nil}
+
+        other ->
+          {Jason.encode!(other), nil}
       end
 
-    # Filter headers and add Content-Length
+    # Filter headers - remove hop-by-hop headers and headers we'll set ourselves
     filtered_headers =
       response.headers
       |> Enum.reject(fn {key, _values} ->
-        # Remove hop-by-hop headers and headers we'll set ourselves
-        # Keep content-encoding since we're passing compressed body through
         String.downcase(key) in [
-          # We're not using chunked encoding
           "transfer-encoding",
-          # We'll add our own calculated length
           "content-length",
-          # Connection-specific, shouldn't be forwarded
           "connection",
-          # Connection-specific settings
           "keep-alive",
-          # Proxy-specific authentication
           "proxy-authenticate",
-          # Contains proxy credentials
           "proxy-authorization",
-          # Related to chunked encoding
           "trailer",
-          # Connection upgrade negotiation
           "upgrade",
-          # Old HTTP/1.0 proxy header
           "proxy-connection"
         ]
       end)
@@ -5761,20 +5759,66 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       end)
     end)
 
-    # Add Content-Length header
-    content_length_line = "Content-Length: #{byte_size(body_binary)}\r\n"
-    send_to_socket(socket, content_length_line)
+    # For streamed files, use chunked transfer encoding
+    # For inline bodies, use Content-Length
+    if stream_file_path do
+      send_to_socket(socket, "Transfer-Encoding: chunked\r\n")
+      send_to_socket(socket, "Connection: keep-alive\r\n")
+      send_to_socket(socket, "\r\n")
+      stream_file_chunked(socket, stream_file_path, &send_to_socket/2)
+    else
+      content_length = byte_size(body_binary)
+      send_to_socket(socket, "Content-Length: #{content_length}\r\n")
+      send_to_socket(socket, "Connection: keep-alive\r\n")
+      send_to_socket(socket, "\r\n")
 
-    # Add Connection: keep-alive to enable HTTP keep-alive on client connection
-    # This tells the client they can reuse the connection for subsequent requests
-    send_to_socket(socket, "Connection: keep-alive\r\n")
+      if content_length > 0 do
+        send_to_socket(socket, body_binary)
+      end
+    end
+  end
 
-    # End headers
-    send_to_socket(socket, "\r\n")
+  # Stream file to client using HTTP chunked transfer encoding
+  # Used for large mock response bodies stored on disk
+  # Format: <size in hex>\r\n<data>\r\n ... 0\r\n\r\n
+  @file_stream_chunk_size 64 * 1024
 
-    # Send body
-    if byte_size(body_binary) > 0 do
-      send_to_socket(socket, body_binary)
+  defp stream_file_chunked(socket, file_path, send_fn) do
+    case File.open(file_path, [:read, :binary, :raw]) do
+      {:ok, file} ->
+        try do
+          stream_file_chunks_chunked(file, socket, send_fn)
+          # Send final chunk (0-length) to signal end
+          send_fn.(socket, "0\r\n\r\n")
+        after
+          File.close(file)
+        end
+
+      {:error, reason} ->
+        Logger.error(
+          "[HttpProxyServer] Failed to open file for streaming: #{file_path}, reason: #{inspect(reason)}"
+        )
+
+        # Send empty terminator on error
+        send_fn.(socket, "0\r\n\r\n")
+    end
+  end
+
+  defp stream_file_chunks_chunked(file, socket, send_fn) do
+    case IO.binread(file, @file_stream_chunk_size) do
+      :eof ->
+        :ok
+
+      {:error, reason} ->
+        Logger.error("[HttpProxyServer] Error reading file chunk: #{inspect(reason)}")
+        :ok
+
+      data when is_binary(data) ->
+        # Send chunk in HTTP chunked format: <size in hex>\r\n<data>\r\n
+        chunk_size = byte_size(data)
+        chunk = [Integer.to_string(chunk_size, 16), "\r\n", data, "\r\n"]
+        send_fn.(socket, chunk)
+        stream_file_chunks_chunked(file, socket, send_fn)
     end
   end
 
@@ -6787,41 +6831,39 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       status_line = "HTTP/1.1 #{response.status} #{get_status_text(response.status)}\r\n"
       :ssl.send(ssl_socket, status_line)
 
-      # Prepare body
-      body_binary =
-        if response.body do
-          case response.body do
-            binary when is_binary(binary) -> binary
-            other -> Jason.encode!(other)
-          end
-        else
-          ""
+      # Prepare body - handles both inline binary and streaming file indicator
+      {body_binary, stream_file_path} =
+        case response.body do
+          nil ->
+            {"", nil}
+
+          "" ->
+            {"", nil}
+
+          {:stream_file, file_path, _size} ->
+            # File-backed body - will use chunked transfer encoding
+            {"", file_path}
+
+          binary when is_binary(binary) ->
+            {binary, nil}
+
+          other ->
+            {Jason.encode!(other), nil}
         end
 
-      # Filter headers and add Content-Length
+      # Filter headers - remove hop-by-hop headers and headers we'll set ourselves
       filtered_headers =
         response.headers
         |> Enum.reject(fn {key, _values} ->
-          # Remove hop-by-hop headers and headers we'll set ourselves
-          # Keep content-encoding since we're passing compressed body through
           String.downcase(key) in [
-            # We're not using chunked encoding
             "transfer-encoding",
-            # We'll add our own calculated length
             "content-length",
-            # Connection-specific, shouldn't be forwarded
             "connection",
-            # Connection-specific settings
             "keep-alive",
-            # Proxy-specific authentication
             "proxy-authenticate",
-            # Contains proxy credentials
             "proxy-authorization",
-            # Related to chunked encoding
             "trailer",
-            # Connection upgrade negotiation
             "upgrade",
-            # Old HTTP/1.0 proxy header
             "proxy-connection"
           ]
         end)
@@ -6834,21 +6876,22 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         end)
       end)
 
-      # Add Content-Length header
-      content_length = byte_size(body_binary)
-      content_length_line = "Content-Length: #{content_length}\r\n"
-      :ssl.send(ssl_socket, content_length_line)
+      # For streamed files, use chunked transfer encoding
+      # For inline bodies, use Content-Length
+      if stream_file_path do
+        :ssl.send(ssl_socket, "Transfer-Encoding: chunked\r\n")
+        :ssl.send(ssl_socket, "Connection: keep-alive\r\n")
+        :ssl.send(ssl_socket, "\r\n")
+        stream_file_chunked(ssl_socket, stream_file_path, &:ssl.send/2)
+      else
+        content_length = byte_size(body_binary)
+        :ssl.send(ssl_socket, "Content-Length: #{content_length}\r\n")
+        :ssl.send(ssl_socket, "Connection: keep-alive\r\n")
+        :ssl.send(ssl_socket, "\r\n")
 
-      # Add Connection: keep-alive to enable HTTP keep-alive on client connection
-      # This tells the client they can reuse the connection for subsequent requests
-      :ssl.send(ssl_socket, "Connection: keep-alive\r\n")
-
-      # End headers
-      :ssl.send(ssl_socket, "\r\n")
-
-      # Send body
-      if byte_size(body_binary) > 0 do
-        :ssl.send(ssl_socket, body_binary)
+        if content_length > 0 do
+          :ssl.send(ssl_socket, body_binary)
+        end
       end
 
       # Reset socket to HTTP packet mode for next request
