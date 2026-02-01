@@ -1,94 +1,54 @@
 <div class="space-y-6">
-  <!-- Password Change -->
-  <div class="bg-white dark:bg-gray-800 shadow rounded-lg p-6">
-    <h2 class="text-lg font-semibold mb-4 text-gray-900 dark:text-white">
-      Change Password
-    </h2>
-
+  <.reactive_section title="Change Password">
     <.form
       for={@password_form}
       phx-submit="change_password"
       phx-target={@myself}
       class="space-y-4 max-w-md"
     >
-      <div>
-        <label
-          for="current_password"
-          class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
-        >
-          Current Password
-        </label>
-        <input
-          type="password"
-          name="password_form[current_password]"
-          id="current_password"
-          value={@password_form[:current_password].value || ""}
-          class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-          required
-        />
-      </div>
+      <.reactive_input
+        label="Current Password"
+        type="password"
+        name="password_form[current_password]"
+        value={@password_form[:current_password].value || ""}
+        required
+      />
 
-      <div>
-        <label
-          for="new_password"
-          class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
-        >
-          New Password
-        </label>
-        <input
-          type="password"
-          name="password_form[password]"
-          id="new_password"
-          value={@password_form[:password].value || ""}
-          class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-          placeholder="Minimum 8 characters"
-          required
-        />
-      </div>
+      <.reactive_input
+        label="New Password"
+        type="password"
+        name="password_form[password]"
+        value={@password_form[:password].value || ""}
+        placeholder="Minimum 8 characters"
+        required
+      />
 
-      <div>
-        <label
-          for="password_confirmation"
-          class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
-        >
-          Confirm New Password
-        </label>
-        <input
-          type="password"
-          name="password_form[password_confirmation]"
-          id="password_confirmation"
-          value={@password_form[:password_confirmation].value || ""}
-          class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-          required
-        />
-      </div>
+      <.reactive_input
+        label="Confirm New Password"
+        type="password"
+        name="password_form[password_confirmation]"
+        value={@password_form[:password_confirmation].value || ""}
+        required
+      />
 
       <.reactive_button type="submit">
         <.icon name="hero-key" class="w-4 h-4" />
-        <span class="hidden sm:inline ml-1">
-          Change Password
-        </span>
+        <span class="hidden sm:inline ml-1">Change Password</span>
       </.reactive_button>
     </.form>
-  </div>
-  
-<!-- SSL Certificate Download -->
-  <div class="bg-white dark:bg-gray-800 shadow rounded-lg p-6">
-    <h2 class="text-lg font-semibold mb-4 text-gray-900 dark:text-white">
-      SSL Certificate
-    </h2>
-    <p class="text-gray-600 dark:text-gray-400 mb-4">
-      Download and install the proxy's root certificate to avoid SSL warnings.
-    </p>
+  </.reactive_section>
+
+  <.reactive_section
+    title="SSL Certificate"
+    description="Download and install the proxy's root certificate to avoid SSL warnings."
+  >
     <a
       href="/api/certificate"
       download="reactive-proxy-ca.crt"
       class="inline-flex items-center px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-md text-sm font-medium"
     >
       <.icon name="hero-arrow-down-tray" class="w-4 h-4" />
-      <span class="hidden sm:inline ml-1">
-        Download Certificate
-      </span>
+      <span class="hidden sm:inline ml-1">Download Certificate</span>
     </a>
-  </div>
+  </.reactive_section>
 </div>
