@@ -352,12 +352,12 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
           <div class="w-full min-w-0">
             <%!-- Header row --%>
             <div class="bg-gray-100 dark:bg-gray-700/90 border-b-2 border-gray-300 dark:border-gray-500 relative">
-              <div class="flex items-center w-full">
+              <div class={["flex items-center w-full", @resizable && "pr-6"]}>
                 <div
                   :for={col <- @col}
                   data-col-id={slugify_col_id(col.label)}
                   class={[
-                    "px-4 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider relative",
+                    "px-4 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider relative overflow-hidden",
                     col[:sortable] && @sort_event &&
                       "group cursor-pointer hover:bg-gray-200 dark:hover:bg-gray-600 select-none",
                     simple_table_col_class(col[:class])
@@ -444,7 +444,7 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
                     <.link
                       id={dom_id}
                       navigate={@row_navigate.(row)}
-                      class="flex items-center w-full hover:bg-gray-50 dark:hover:bg-gray-700/50 cursor-pointer"
+                      class={["flex items-center w-full hover:bg-gray-50 dark:hover:bg-gray-700/50 cursor-pointer", @resizable && "pr-6"]}
                     >
                       <div
                         :for={col <- @col}
@@ -464,7 +464,7 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
                   <% else %>
                     <div
                       id={dom_id}
-                      class="flex items-center w-full hover:bg-gray-50 dark:hover:bg-gray-700/50"
+                      class={["flex items-center w-full hover:bg-gray-50 dark:hover:bg-gray-700/50", @resizable && "pr-6"]}
                     >
                       <div
                         :for={col <- @col}
@@ -725,7 +725,7 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
   attr :min, :any, default: nil, doc: "minimum value for number inputs"
   attr :max, :any, default: nil, doc: "maximum value for number inputs"
   attr :class, :string, default: nil, doc: "additional CSS classes for the input"
-  attr :rest, :global
+  attr :rest, :global, include: ~w(pattern autocomplete step)
 
   def reactive_input(assigns) do
     assigns = assign_new(assigns, :id, fn -> assigns.name |> String.replace(~r/\W/, "_") end)
