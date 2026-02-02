@@ -50,8 +50,9 @@ config :reactive_proxy, ReactiveProxy.Mailer, adapter: Swoosh.Adapters.Test
 # Disable swoosh api client as it is only required for production adapters
 config :swoosh, :api_client, false
 
-# Print only warnings and errors during test
-config :logger, level: :warning
+# Suppress most logs during tests for clean output
+# Set to :none to completely silence logs, or :error to only see errors
+config :logger, level: :none
 
 # Initialize plugs at runtime for faster test compilation
 config :phoenix, :plug_init_mode, :runtime

@@ -3,7 +3,8 @@
 # For integration tests, use the standalone script: elixir scripts/run_integration_tests.exs
 # :live_proxy tests require a running proxy server on port 8888
 # :requires_app tests require application GenServers (RateLimitManager, etc.)
-ExUnit.configure(exclude: [:integration, :live_proxy, :requires_app])
+# :network tests make real network calls and are slow
+ExUnit.configure(exclude: [:integration, :live_proxy, :requires_app, :network])
 
 ExUnit.start()
 
