@@ -1,4 +1,5 @@
 defmodule ReactiveProxy.Integration.RateLimiting.AutoResumeIntegrationTest do
+  # async: false required - tests time-sensitive rate limit window resets
   use ReactiveProxy.DataCase, async: false
 
   alias ReactiveProxy.Accounts.Tenant

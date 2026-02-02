@@ -9,7 +9,7 @@ defmodule ReactiveProxy.Integration.RuleExecutionPartitionTest do
   - Records are routed to correct partitions
   """
 
-  use ReactiveProxy.DataCase, async: false
+  use ReactiveProxy.DataCase, async: true
 
   alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.Partition.{Manager, Naming}
@@ -41,7 +41,7 @@ defmodule ReactiveProxy.Integration.RuleExecutionPartitionTest do
           priority: 1,
           host_pattern: "example.com",
           tenant_id: tenant.id,
-          conditions: [%{"type" => "path", "pattern" => "/test"}],
+          conditions: [],
           request_transformations: [],
           response_transformations: []
         },

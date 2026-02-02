@@ -9,7 +9,7 @@ defmodule ReactiveProxy.Integration.WebSocketSessionPartitionTest do
   - list_partitions returns session partitions
   """
 
-  use ReactiveProxy.DataCase, async: false
+  use ReactiveProxy.DataCase, async: true
 
   @moduletag :integration
 

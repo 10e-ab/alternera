@@ -9,7 +9,7 @@ defmodule ReactiveProxy.Integration.WebSocketMessagePartitionTest do
   - list_partitions returns message partitions
   """
 
-  use ReactiveProxy.DataCase, async: false
+  use ReactiveProxy.DataCase, async: true
 
   @moduletag :integration
 

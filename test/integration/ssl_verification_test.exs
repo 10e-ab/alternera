@@ -1,5 +1,5 @@
 defmodule ReactiveProxy.Integration.SslVerificationTest do
-  use ReactiveProxy.DataCase, async: false
+  use ReactiveProxy.DataCase, async: true
   require Logger
 
   alias ReactiveProxy.Accounts.Tenant
@@ -7,10 +7,10 @@ defmodule ReactiveProxy.Integration.SslVerificationTest do
   alias ReactiveProxy.SSL.CertificateVerifier
 
   @moduletag :integration
-  @moduletag timeout: 120_000
 
   describe "T051: Valid certificate with system CA" do
     @tag :ssl_system_ca
+    @tag :network
     test "successfully verifies valid certificate with system trust store" do
       # Create tenant with system trust store verification
       tenant =
@@ -51,6 +51,7 @@ defmodule ReactiveProxy.Integration.SslVerificationTest do
 
   describe "T052: Invalid certificate triggers error" do
     @tag :ssl_invalid
+    @tag :network
     test "detects and records certificate errors for self-signed certificates" do
       # Create tenant with strict verification
       tenant =
@@ -104,6 +105,7 @@ defmodule ReactiveProxy.Integration.SslVerificationTest do
     end
 
     @tag :ssl_invalid_hostname
+    @tag :network
     test "detects hostname mismatch errors" do
       tenant =
         Tenant
@@ -144,6 +146,7 @@ defmodule ReactiveProxy.Integration.SslVerificationTest do
 
   describe "T053: Skip list bypasses verification" do
     @tag :ssl_skip_list
+    @tag :network
     test "bypasses verification for hosts in skip list" do
       # Create tenant with host in skip list
       tenant =
@@ -238,6 +241,7 @@ defmodule ReactiveProxy.Integration.SslVerificationTest do
 
   describe "T055: Combined trust store" do
     @tag :ssl_combined
+    @tag :network
     test "uses system CAs with verify_peer mode" do
       # Create tenant with verify_peer mode (which uses system CAs)
       tenant =
@@ -347,6 +351,7 @@ defmodule ReactiveProxy.Integration.SslVerificationTest do
 
   describe "SSL verification mode: verify_none" do
     @tag :ssl_verify_none
+    @tag :network
     test "bypasses all verification when mode is verify_none" do
       tenant =
         Tenant

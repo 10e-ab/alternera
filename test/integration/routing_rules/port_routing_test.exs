@@ -1,15 +1,22 @@
 defmodule ReactiveProxy.Integration.RoutingRules.PortRoutingTest do
   use ReactiveProxy.DataCase, async: false
   import ReactiveProxy.RoutingRuleFactory
+  import ReactiveProxy.TestHelpers, only: [assert_eventually: 1]
 
   @moduletag :integration
 
+  alias ReactiveProxy.Partition.{Manager, Naming}
   alias ReactiveProxy.Proxy.RoutingRuleEngine
   alias ReactiveProxy.RoutingRules
 
   describe "port routing transformation" do
     setup do
       tenant_id = Ecto.UUID.generate()
+
+      # Create partitions for rule_executions (required for logging)
+      :ok = Manager.create_tenant_partition(:rule_executions, tenant_id)
+      {year, week} = Naming.current_week()
+      :ok = Manager.create_week_partition(:rule_executions, tenant_id, year, week)
 
       # Create a rule that redirects from port 8082 to 8089
       rule =
@@ -150,23 +157,27 @@ defmodule ReactiveProxy.Integration.RoutingRules.PortRoutingTest do
         request_id: "test-req-123"
       }
 
-      {:ok, _transformed, _applied_rules} = RoutingRuleEngine.apply_rules(request, tenant_id)
+      {:ok, _transformed, applied_rules} = RoutingRuleEngine.apply_rules(request, tenant_id)
 
-      # Verify execution was logged (with admin privileges for test)
-      {:ok, executions} =
-        RoutingRules.list_executions_by_tenant(tenant_id,
-          actor: %{system: true},
-          tenant: tenant_id
-        )
+      # Rule executions are saved asynchronously after exchange creation
+      exchange_id = Ecto.UUID.generate()
+      :ok = RoutingRuleEngine.save_rule_executions(applied_rules, exchange_id, tenant_id)
 
-      assert length(executions) == 1
+      # Verify execution was logged (async, so use assert_eventually)
+      assert_eventually(fn ->
+        {:ok, executions} =
+          RoutingRules.list_executions_by_tenant(tenant_id,
+            actor: %{system: true},
+            tenant: tenant_id
+          )
 
-      [execution] = executions
-      assert execution.original_url == "http://localhost:8082/api/orders"
-      assert execution.transformed_url == "http://localhost:8089/api/orders"
-      assert execution.method == "POST"
-      assert execution.success == true
-      assert execution.execution_time_ms > 0
+        length(executions) == 1 &&
+          hd(executions).original_url == "http://localhost:8082/api/orders" &&
+          hd(executions).transformed_url == "http://localhost:8089/api/orders" &&
+          hd(executions).method == "POST" &&
+          hd(executions).success == true &&
+          hd(executions).execution_time_ms > 0
+      end)
     end
 
     test "handles HTTPS URLs correctly", %{tenant_id: tenant_id} do

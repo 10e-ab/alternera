@@ -8,7 +8,7 @@ defmodule ReactiveProxy.Integration.PartitionRoutingTest do
   - Query by tenant prunes partitions
   """
 
-  use ReactiveProxy.DataCase, async: false
+  use ReactiveProxy.DataCase, async: true
 
   @moduletag :integration
 
@@ -128,10 +128,10 @@ defmodule ReactiveProxy.Integration.PartitionRoutingTest do
       WHERE tenant_id = $1
       """
 
-      {:ok, %{rows: [[plan_json]]}} = ReactiveProxy.Repo.query(query, [tenant.id])
-      plan = Jason.decode!(plan_json)
+      {:ok, %{rows: [[plan]]}} = ReactiveProxy.Repo.query(query, [Ecto.UUID.dump!(tenant.id)])
 
       # Verify partition pruning is happening
+      # plan is already decoded from JSON by PostgreSQL
       plan_text = inspect(plan)
 
       # Should reference tenant partition, not full table scan
@@ -159,14 +159,14 @@ defmodule ReactiveProxy.Integration.PartitionRoutingTest do
         AND requested_at < $3
       """
 
-      {:ok, %{rows: [[plan_json]]}} =
+      {:ok, %{rows: [[plan]]}} =
         ReactiveProxy.Repo.query(query, [
-          tenant.id,
+          Ecto.UUID.dump!(tenant.id),
           DateTime.new!(week_start, ~T[00:00:00], "Etc/UTC"),
           DateTime.new!(week_end, ~T[23:59:59], "Etc/UTC")
         ])
 
-      plan = Jason.decode!(plan_json)
+      # plan is already decoded from JSON by PostgreSQL
       plan_text = inspect(plan)
 
       # Should show partition pruning is active
@@ -203,7 +203,7 @@ defmodule ReactiveProxy.Integration.PartitionRoutingTest do
       tenant_id: tenant.id,
       requested_at: requested_at
     })
-    |> Ash.create(authorize?: false)
+    |> Ash.create(authorize?: false, tenant: tenant.id)
   end
 
   defp get_exchange_partition(exchange_id) do
@@ -213,7 +213,7 @@ defmodule ReactiveProxy.Integration.PartitionRoutingTest do
     WHERE id = $1
     """
 
-    case ReactiveProxy.Repo.query(query, [exchange_id]) do
+    case ReactiveProxy.Repo.query(query, [Ecto.UUID.dump!(exchange_id)]) do
       {:ok, %{rows: [[partition]]}} -> partition
       _ -> nil
     end

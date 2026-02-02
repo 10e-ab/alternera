@@ -1,20 +1,27 @@
 defmodule ReactiveProxy.Integration.MintBasicTest do
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
 
-  # These tests don't require the proxy server but test the Mint HTTP client directly
+  # Tests Mint HTTP client with local EchoServer (no external network calls)
   @moduletag :integration
 
   alias ReactiveProxy.Proxy.HttpClientAdapter
+  alias ReactiveProxy.Test.EchoServer
+
+  @echo_port 9998
 
   setup_all do
-    # Mint client is now always enabled (no feature flag needed)
-    :ok
+    # Start local echo server for testing
+    case EchoServer.start_link(port: @echo_port) do
+      {:ok, pid} -> {:ok, echo_pid: pid}
+      {:error, {:already_started, _}} -> :ok
+      {:error, _} = error -> error
+    end
   end
 
   describe "basic Mint client functionality" do
     test "HttpClientAdapter can make a simple GET request" do
-      # Use a reliable test server
-      url = "https://httpbin.org/get"
+      # Use local echo server instead of external network
+      url = "http://localhost:#{@echo_port}/echo"
 
       result =
         HttpClientAdapter.request(
@@ -22,23 +29,42 @@ defmodule ReactiveProxy.Integration.MintBasicTest do
           url,
           [],
           nil,
-          timeout: 10_000
+          timeout: 5_000
         )
 
-      case result do
-        {:ok, response} ->
-          assert response.status == 200
-          assert is_binary(response.body)
+      assert {:ok, response} = result
+      assert response.status == 200
+      assert is_binary(response.body)
 
-        {:error, reason} ->
-          # Log but don't fail - network might be unavailable
-          IO.puts("Network request failed (expected in some environments): #{inspect(reason)}")
-          assert reason in [:dns_resolution_failed, :timeout, :connection_refused]
-      end
+      # Verify echo response contains expected fields
+      body = Jason.decode!(response.body)
+      assert body["method"] == "GET"
+      assert body["path"] == "/echo"
     end
 
-    test "HttpClientAdapter can make a request" do
-      url = "https://httpbin.org/status/200"
+    test "HttpClientAdapter can make a POST request with body" do
+      url = "http://localhost:#{@echo_port}/echo"
+      body = Jason.encode!(%{test: "data"})
+
+      result =
+        HttpClientAdapter.request(
+          :post,
+          url,
+          [{"content-type", "application/json"}],
+          body,
+          timeout: 5_000
+        )
+
+      assert {:ok, response} = result
+      assert response.status == 200
+
+      response_body = Jason.decode!(response.body)
+      assert response_body["method"] == "POST"
+      assert response_body["body"] == body
+    end
+
+    test "HttpClientAdapter handles health endpoint" do
+      url = "http://localhost:#{@echo_port}/health"
 
       result =
         HttpClientAdapter.request(
@@ -46,19 +72,14 @@ defmodule ReactiveProxy.Integration.MintBasicTest do
           url,
           [],
           nil,
-          timeout: 10_000
+          timeout: 5_000
         )
 
-      case result do
-        {:ok, response} ->
-          assert response.status == 200
+      assert {:ok, response} = result
+      assert response.status == 200
 
-        {:error, _reason} ->
-          # Network might be unavailable
-          :ok
-      end
+      body = Jason.decode!(response.body)
+      assert body["status"] == "healthy"
     end
   end
-
-  # "Mint client disabled" tests removed - Mint is now always enabled
 end

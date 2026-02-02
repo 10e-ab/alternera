@@ -9,7 +9,7 @@ defmodule ReactiveProxy.Integration.PartitionCleanupTest do
   - Cleanup preserves non-expired partitions
   """
 
-  use ReactiveProxy.DataCase, async: false
+  use ReactiveProxy.DataCase, async: true
 
   @moduletag :integration
 
@@ -18,12 +18,6 @@ defmodule ReactiveProxy.Integration.PartitionCleanupTest do
   alias ReactiveProxy.Partition.Manager
   alias ReactiveProxy.Partition.Naming
   alias ReactiveProxy.Workers.PartitionCleanupWorker
-
-  @storage_dir Application.compile_env(
-                 :reactive_proxy,
-                 [:storage_paths, :body_storage_dir],
-                 "/tmp/proxy_data/body_storage"
-               )
 
   setup do
     # Create test tenant
@@ -40,7 +34,7 @@ defmodule ReactiveProxy.Integration.PartitionCleanupTest do
 
     on_exit(fn ->
       # Cleanup any test files
-      tenant_dir = Path.join(@storage_dir, tenant.id)
+      tenant_dir = Path.join(FileCleanup.get_storage_dir(), tenant.id)
       File.rm_rf(tenant_dir)
     end)
 
@@ -186,7 +180,7 @@ defmodule ReactiveProxy.Integration.PartitionCleanupTest do
 
   defp create_week_files(tenant_id, year, week) do
     week_str = "#{year}w#{String.pad_leading("#{week}", 2, "0")}"
-    week_dir = Path.join([@storage_dir, tenant_id, "http", week_str])
+    week_dir = Path.join([FileCleanup.get_storage_dir(), tenant_id, "http", week_str])
 
     # Create directory and some test files
     File.mkdir_p!(week_dir)

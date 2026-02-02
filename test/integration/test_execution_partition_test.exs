@@ -9,7 +9,7 @@ defmodule ReactiveProxy.Integration.TestExecutionPartitionTest do
   - Records are routed to correct partitions
   """
 
-  use ReactiveProxy.DataCase, async: false
+  use ReactiveProxy.DataCase, async: true
 
   alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.Partition.{Manager, Naming}
@@ -41,7 +41,14 @@ defmodule ReactiveProxy.Integration.TestExecutionPartitionTest do
           enabled: true,
           priority: 1,
           tenant_id: tenant.id,
-          conditions: [%{"type" => "path", "pattern" => "/test"}],
+          conditions: %{
+            "1" => %{
+              "type" => "url",
+              "operator" => "contains",
+              "value" => "/test",
+              "enabled" => true
+            }
+          },
           status_code: 200
         },
         actor: system_actor,
@@ -55,7 +62,7 @@ defmodule ReactiveProxy.Integration.TestExecutionPartitionTest do
     %{
       tenant: tenant,
       tenant_id: tenant.id,
-      test: test,
+      mock_test: test,
       test_id: test.id,
       year: year,
       week: week,
