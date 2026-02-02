@@ -4,19 +4,20 @@ defmodule ReactiveProxyWeb.TenantShowLiveVariablesTest do
   Tests variable CRUD operations including global and environment-specific variables.
   """
 
-  use ReactiveProxyWeb.ConnCase, async: false
+  use ReactiveProxyWeb.ConnCase, async: true
   import Phoenix.LiveViewTest
   import ReactiveProxy.TestHelpers
 
   alias ReactiveProxy.Testing.{Environment, Variable}
 
   setup do
-    tenant = create_tenant(%{name: "Variables Test Tenant"})
+    unique_id = System.unique_integer([:positive])
+    tenant = create_tenant()
 
     user =
       create_user(%{
-        email: "var-test@test.com",
-        name: "Var Test User",
+        email: "var-test-#{unique_id}@test.com",
+        name: "Var Test User #{unique_id}",
         current_tenant_id: tenant.id
       })
 
@@ -353,8 +354,8 @@ defmodule ReactiveProxyWeb.TenantShowLiveVariablesTest do
     end
 
     test "allows same key in different environments", %{
-      conn: conn,
-      user: user,
+      conn: _conn,
+      user: _user,
       tenant: tenant,
       environment: env1
     } do

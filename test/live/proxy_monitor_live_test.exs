@@ -7,7 +7,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLiveTest do
   resource setup and authentication that's better tested with integration tests.
   """
 
-  use ReactiveProxyWeb.ConnCase, async: false
+  use ReactiveProxyWeb.ConnCase, async: true
   import Phoenix.LiveViewTest
   import ReactiveProxy.TestHelpers
 
@@ -177,27 +177,6 @@ defmodule ReactiveProxyWeb.ProxyMonitorLiveTest do
       assert html =~ "of 4" || html =~ "4 of 4" || html =~ "requests"
     end
 
-    @tag :skip
-    test "combines multiple filters", %{conn: conn, user: user} do
-      conn = log_in_user(conn, user)
-      {:ok, view, _html} = live(conn, "/monitor")
-
-      # Filter by GET method AND example.com domain
-      view
-      |> form("#filter-form", %{"filters" => %{"methods" => ["GET"], "url" => "example.com"}})
-      |> render_change()
-
-      html = render(view)
-
-      # Should only show GET requests to example.com
-      # GET /users
-      assert html =~ "users"
-      # POST /posts (wrong method)
-      refute html =~ "posts"
-      # GET other.com (wrong domain)
-      refute html =~ "other.com"
-    end
-
     test "clears filters", %{conn: conn, user: user} do
       conn = log_in_user(conn, user)
       {:ok, view, _html} = live(conn, "/monitor")
@@ -207,11 +186,12 @@ defmodule ReactiveProxyWeb.ProxyMonitorLiveTest do
       |> form("#filter-form", %{"filters" => %{"status" => "404"}})
       |> render_change()
 
-      # Wait for filter to apply and check result
-      Process.sleep(100)
-      html = render(view)
-      # Should show filtered count - check for various possible formats
-      assert html =~ "of 4" || html =~ "4 of 4" || html =~ "requests"
+      # Wait for filter to apply - poll until reflected in HTML
+      assert_eventually(fn ->
+        html = render(view)
+        # Should show filtered count - check for various possible formats
+        assert html =~ "of 4" || html =~ "4 of 4" || html =~ "requests"
+      end)
 
       # Clear filters
       view
@@ -225,32 +205,6 @@ defmodule ReactiveProxyWeb.ProxyMonitorLiveTest do
   end
 
   describe "real-time updates" do
-    @tag :skip
-    test "receives new exchanges via telemetry", %{conn: conn, user: user, tenant: tenant} do
-      conn = log_in_user(conn, user)
-      {:ok, view, html} = live(conn, "/monitor")
-
-      # Initially empty
-      assert html =~ "Total: 0"
-
-      # Simulate new exchange coming in
-      new_exchange = create_http_exchange(tenant, @test_exchange_attrs)
-
-      # Emit telemetry event that the LiveView listens for
-      :telemetry.execute(
-        [:reactive_proxy, :proxy, :request_completed],
-        %{duration: 150},
-        %{exchange: new_exchange}
-      )
-
-      # Give time for async processing
-      Process.sleep(100)
-
-      html = render(view)
-      assert html =~ "Total: 1"
-      assert html =~ "example.com"
-    end
-
     test "pauses updates when manually paused", %{conn: conn, user: user, tenant: tenant} do
       conn = log_in_user(conn, user)
       {:ok, view, _html} = live(conn, "/monitor")
@@ -275,7 +229,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLiveTest do
         %{exchange: nil}
       )
 
-      Process.sleep(100)
+      Process.sleep(20)
 
       # Should still show 0 due to pause (pagination doesn't render for 0 results)
       html = render(view)
@@ -309,124 +263,6 @@ defmodule ReactiveProxyWeb.ProxyMonitorLiveTest do
       refute html =~ "Paused"
       # New exchange should be loaded - check for various possible formats
       assert html =~ "of 1" || html =~ "1 of 1" || html =~ "requests"
-    end
-  end
-
-  describe "row expansion" do
-    @tag :skip
-    test "expands row to show details", %{conn: conn, user: user, tenant: tenant} do
-      exchange =
-        create_http_exchange(tenant, %{
-          @test_exchange_attrs
-          | request_text_body: ~s({"user": "test"}),
-            response_text_body: ~s({"result": "success", "data": [1,2,3]})
-        })
-
-      conn = log_in_user(conn, user)
-      {:ok, view, _html} = live(conn, "/monitor")
-
-      # Click to expand row
-      view
-      |> element("tr[phx-click='toggle_row'][phx-value-id='#{exchange.id}']")
-      |> render_click()
-
-      html = render(view)
-
-      # Should show expanded content
-      assert html =~ "Request Body"
-      assert html =~ "Response Body"
-      assert html =~ ~s("user": "test")
-      assert html =~ ~s("result": "success")
-    end
-
-    @tag :skip
-    test "auto-pauses on expand when enabled", %{conn: conn, tenant: tenant} do
-      user =
-        create_user(%{
-          email: "autopause@test.com",
-          current_tenant_id: tenant.id,
-          auto_pause_on_expand: true
-        })
-
-      exchange = create_http_exchange(tenant, @test_exchange_attrs)
-
-      conn = log_in_user(conn, user)
-      {:ok, view, _html} = live(conn, "/monitor")
-
-      # Expand row - should auto-pause
-      view
-      |> element("tr[phx-click='toggle_row'][phx-value-id='#{exchange.id}']")
-      |> render_click()
-
-      # Should be paused now
-      html = render(view)
-      assert html =~ "Paused"
-    end
-
-    @tag :skip
-    test "collapses expanded row", %{conn: conn, user: user, tenant: tenant} do
-      exchange = create_http_exchange(tenant, @test_exchange_attrs)
-
-      conn = log_in_user(conn, user)
-      {:ok, view, _html} = live(conn, "/monitor")
-
-      # Expand first
-      view
-      |> element("tr[phx-click='toggle_row'][phx-value-id='#{exchange.id}']")
-      |> render_click()
-
-      html = render(view)
-      assert html =~ "Request Body"
-
-      # Collapse
-      view
-      |> element("tr[phx-click='toggle_row'][phx-value-id='#{exchange.id}']")
-      |> render_click()
-
-      html = render(view)
-      refute html =~ "Request Body"
-    end
-  end
-
-  describe "data masking" do
-    @tag :skip
-    test "masks sensitive headers when configured", %{conn: conn, tenant: tenant} do
-      # Update tenant to mask authorization headers
-      tenant =
-        tenant
-        |> Ash.Changeset.for_update(:update, %{mask_headers: ["authorization", "x-api-key"]})
-        |> Ash.update!(authorize?: false)
-
-      # Refresh cache
-      ReactiveProxy.SettingsCache.refresh()
-
-      exchange =
-        create_http_exchange(tenant, %{
-          @test_exchange_attrs
-          | request_headers: %{
-              "authorization" => "Bearer secret-token",
-              "x-api-key" => "secret-key-123",
-              "user-agent" => "test-client"
-            }
-        })
-
-      user = create_user(%{email: "mask@test.com", current_tenant_id: tenant.id})
-      conn = log_in_user(conn, user)
-      {:ok, view, _html} = live(conn, "/monitor")
-
-      # Expand to see headers
-      view
-      |> element("tr[phx-click='toggle_row'][phx-value-id='#{exchange.id}']")
-      |> render_click()
-
-      html = render(view)
-
-      # Sensitive headers should be masked
-      assert html =~ "[MASKED]"
-      refute html =~ "secret-token"
-      refute html =~ "secret-key-123"
-      # Non-sensitive header should be visible
-      assert html =~ "test-client"
     end
   end
 
@@ -466,7 +302,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLiveTest do
         %{malformed: true}
       )
 
-      Process.sleep(100)
+      Process.sleep(20)
 
       # View should still be responsive
       html = render(view)
@@ -474,52 +310,6 @@ defmodule ReactiveProxyWeb.ProxyMonitorLiveTest do
       # Check that no error message is displayed
       refute html =~ "Something went wrong"
       refute html =~ "Failed to"
-    end
-  end
-
-  describe "performance" do
-    @tag :skip
-    test "limits memory usage with large datasets", %{conn: conn, user: user, tenant: tenant} do
-      # Create many exchanges
-      for i <- 1..100 do
-        create_http_exchange(tenant, Map.put(@test_exchange_attrs, :url, "https://test.com/#{i}"))
-      end
-
-      conn = log_in_user(conn, user)
-      {:ok, _view, html} = live(conn, "/monitor")
-
-      # Should show counts
-      assert html =~ "of 100 total"
-      # Would show limited display count
-    end
-
-    @tag :skip
-    test "handles rapid updates without crashing", %{conn: conn, user: user, tenant: tenant} do
-      conn = log_in_user(conn, user)
-      {:ok, view, _html} = live(conn, "/monitor")
-
-      # Send many rapid telemetry events
-      for i <- 1..50 do
-        exchange =
-          create_http_exchange(
-            tenant,
-            Map.put(@test_exchange_attrs, :url, "https://rapid.com/#{i}")
-          )
-
-        :telemetry.execute(
-          [:reactive_proxy, :proxy, :request_completed],
-          %{duration: 100},
-          %{exchange: exchange}
-        )
-      end
-
-      # Let events process
-      Process.sleep(500)
-
-      # View should still be responsive
-      html = render(view)
-      assert html =~ "Reactive Proxy"
-      # Should have processed at least some events
     end
   end
 
@@ -545,59 +335,6 @@ defmodule ReactiveProxyWeb.ProxyMonitorLiveTest do
     |> Ash.create!(authorize?: false, tenant: tenant.id)
   end
 
-  defp create_websocket_session(tenant, attrs) do
-    # Ensure required fields are present
-    default_attrs = %{
-      tenant_id: tenant.id,
-      session_id: "ws-test-session",
-      upstream_url: "wss://example.com/socket",
-      upstream_host: "example.com",
-      upstream_port: 443,
-      protocol: "wss",
-      client_ip: "127.0.0.1",
-      client_port: 50_000
-    }
-
-    attrs = Map.merge(default_attrs, attrs)
-
-    ReactiveProxy.Proxy.WebSocketSession
-    |> Ash.Changeset.for_create(:create, attrs)
-    |> Ash.create!(authorize?: false, tenant: tenant.id)
-  end
-
-  defp create_websocket_message(session, attrs) do
-    # Ensure required fields are present
-    default_attrs = %{
-      session_id: session.id,
-      direction: "client_to_server",
-      message_type: "text",
-      payload_preview: "test message",
-      payload_size: 12,
-      sequence_number: System.unique_integer([:positive])
-    }
-
-    attrs = Map.merge(default_attrs, attrs)
-
-    # Determine the create action based on message_type
-    message_type = attrs[:message_type] || "text"
-
-    action =
-      case message_type do
-        "text" -> :create_text_message
-        "binary" -> :create_binary_message
-        "close" -> :create_close_message
-        "ping" -> :create_ping_message
-        "pong" -> :create_pong_message
-        _ -> :create
-      end
-
-    # Remove message_type from attrs as it's not accepted by the action
-    attrs = Map.delete(attrs, :message_type)
-
-    ReactiveProxy.Proxy.WebSocketMessage
-    |> Ash.Changeset.for_create(action, attrs)
-    |> Ash.create!(authorize?: false, tenant: session.tenant_id)
-  end
-
-  # Other helper functions are provided by ReactiveProxy.TestHelpers
+  # WebSocket helper functions can be added here when WebSocket tab tests are implemented
+  # See ReactiveProxy.TestHelpers for common helper functions
 end

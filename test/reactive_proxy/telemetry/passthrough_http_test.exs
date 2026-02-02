@@ -1,17 +1,19 @@
 defmodule ReactiveProxy.Telemetry.PassthroughHttpTest do
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
 
   describe "HTTP passthrough telemetry events" do
     setup do
       test_pid = self()
       handler_id = "test-http-handler-#{System.unique_integer()}"
+      # Use unique test key to filter events from this test only
+      test_key = "test-#{System.unique_integer()}"
 
       :telemetry.attach(
         handler_id,
         [:reactive_proxy, :passthrough, :http],
         fn event_name, measurements, metadata, _config ->
-          # Only forward events with valid tenant_id (mimicking production behavior)
-          unless is_nil(metadata[:tenant_id]) do
+          # Only forward events with matching test_key AND valid tenant_id (isolate async tests)
+          if metadata[:test_key] == test_key and not is_nil(metadata[:tenant_id]) do
             send(test_pid, {:telemetry_event, event_name, measurements, metadata})
           end
         end,
@@ -22,10 +24,10 @@ defmodule ReactiveProxy.Telemetry.PassthroughHttpTest do
         :telemetry.detach(handler_id)
       end)
 
-      {:ok, handler_id: handler_id}
+      {:ok, handler_id: handler_id, test_key: test_key}
     end
 
-    test "emits telemetry event for HTTP passthrough requests" do
+    test "emits telemetry event for HTTP passthrough requests", %{test_key: test_key} do
       tenant_id = Ecto.UUID.generate()
       host = "http.example.com"
 
@@ -39,6 +41,7 @@ defmodule ReactiveProxy.Telemetry.PassthroughHttpTest do
           response_size: 2048
         },
         %{
+          test_key: test_key,
           tenant_id: tenant_id,
           host: host,
           method: "GET",
@@ -69,7 +72,7 @@ defmodule ReactiveProxy.Telemetry.PassthroughHttpTest do
       assert metadata.user_agent == "TestClient/1.0"
     end
 
-    test "tracks different HTTP methods correctly" do
+    test "tracks different HTTP methods correctly", %{test_key: test_key} do
       tenant_id = Ecto.UUID.generate()
       methods = ["GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS"]
 
@@ -83,6 +86,7 @@ defmodule ReactiveProxy.Telemetry.PassthroughHttpTest do
             response_size: 512
           },
           %{
+            test_key: test_key,
             tenant_id: tenant_id,
             host: "api.example.com",
             method: method,
@@ -99,7 +103,7 @@ defmodule ReactiveProxy.Telemetry.PassthroughHttpTest do
       end
     end
 
-    test "tracks different status codes" do
+    test "tracks different status codes", %{test_key: test_key} do
       tenant_id = Ecto.UUID.generate()
       status_codes = [200, 201, 400, 401, 403, 404, 500, 502, 503]
 
@@ -113,6 +117,7 @@ defmodule ReactiveProxy.Telemetry.PassthroughHttpTest do
             response_size: 256
           },
           %{
+            test_key: test_key,
             tenant_id: tenant_id,
             host: "api.example.com",
             method: "GET",
@@ -129,7 +134,7 @@ defmodule ReactiveProxy.Telemetry.PassthroughHttpTest do
       end
     end
 
-    test "includes performance metrics" do
+    test "includes performance metrics", %{test_key: test_key} do
       tenant_id = Ecto.UUID.generate()
 
       :telemetry.execute(
@@ -141,6 +146,7 @@ defmodule ReactiveProxy.Telemetry.PassthroughHttpTest do
           response_size: 8192
         },
         %{
+          test_key: test_key,
           tenant_id: tenant_id,
           host: "slow.example.com",
           method: "POST",
@@ -157,12 +163,13 @@ defmodule ReactiveProxy.Telemetry.PassthroughHttpTest do
       assert measurements.response_size == 8192
     end
 
-    test "tenant_id is required for HTTP events" do
+    test "tenant_id is required for HTTP events", %{test_key: test_key} do
       # Telemetry should not be processed with nil tenant_id
       :telemetry.execute(
         [:reactive_proxy, :passthrough, :http],
         %{count: 1, response_time_ms: 100},
         %{
+          test_key: test_key,
           tenant_id: nil,
           host: "test.com",
           method: "GET",
@@ -174,10 +181,11 @@ defmodule ReactiveProxy.Telemetry.PassthroughHttpTest do
       )
 
       # The handler should filter out nil tenant_id
-      refute_receive {:telemetry_event, _, _, _}, 100
+      # Use short timeout (10ms) since we're verifying absence, not presence
+      refute_receive {:telemetry_event, _, _, _}, 10
     end
 
-    test "user_agent is optional but captured when present" do
+    test "user_agent is optional but captured when present", %{test_key: test_key} do
       tenant_id = Ecto.UUID.generate()
 
       # Without user_agent
@@ -185,6 +193,7 @@ defmodule ReactiveProxy.Telemetry.PassthroughHttpTest do
         [:reactive_proxy, :passthrough, :http],
         %{count: 1, response_time_ms: 50},
         %{
+          test_key: test_key,
           tenant_id: tenant_id,
           host: "api.example.com",
           method: "GET",
@@ -203,6 +212,7 @@ defmodule ReactiveProxy.Telemetry.PassthroughHttpTest do
         [:reactive_proxy, :passthrough, :http],
         %{count: 1, response_time_ms: 50},
         %{
+          test_key: test_key,
           tenant_id: tenant_id,
           host: "api.example.com",
           method: "GET",

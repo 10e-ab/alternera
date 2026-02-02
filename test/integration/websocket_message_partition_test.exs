@@ -71,7 +71,7 @@ defmodule ReactiveProxy.Integration.WebSocketMessagePartitionTest do
     end
 
     test "message with current timestamp lands in current week partition", %{
-      tenant: tenant,
+      tenant: _tenant,
       session: session,
       year: year,
       week: week

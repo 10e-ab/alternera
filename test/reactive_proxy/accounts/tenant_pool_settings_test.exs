@@ -3,7 +3,7 @@ defmodule ReactiveProxy.Accounts.TenantPoolSettingsTest do
   Tests for tenant pool settings persistence via Ash.
   TDD: These tests should be written FIRST and should FAIL until implementation is complete.
   """
-  use ReactiveProxy.DataCase, async: false
+  use ReactiveProxy.DataCase, async: true
 
   alias ReactiveProxy.Accounts.Tenant
 

@@ -202,7 +202,7 @@ defmodule ReactiveProxy.Integration.TestAutocompleteTest do
 
   # Helper functions
 
-  defp create_exchange(tenant, attrs \\ %{}) do
+  defp create_exchange(tenant, attrs) do
     defaults = %{
       method: "GET",
       url: "https://example.com/test",

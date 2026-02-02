@@ -3,7 +3,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
   Tests for MetricsTab LiveComponent in ProxyMonitor.
   TDD: These tests should be written FIRST and should FAIL until implementation is complete.
   """
-  use ReactiveProxyWeb.ConnCase, async: false
+  use ReactiveProxyWeb.ConnCase, async: true
   import Phoenix.LiveViewTest
   import ReactiveProxy.TestHelpers
 

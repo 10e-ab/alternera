@@ -20,7 +20,9 @@ defmodule ReactiveProxy.Contract.PartitionManagerTableTypesTest do
   @week 48
 
   # Table types to test (excluding http_exchanges which is tested in existing tests)
+  # Note: This is used for reference documentation
   @new_table_types [:websocket_sessions, :websocket_messages, :rule_executions]
+  _ = @new_table_types
 
   describe "create_tenant_partition/2 with table types" do
     @tag :integration

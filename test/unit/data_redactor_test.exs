@@ -2,28 +2,14 @@ defmodule ReactiveProxy.DataRedactorTest do
   @moduledoc """
   Unit tests for the DataRedactor module.
   Tests permanent data redaction for headers, query params, and body content.
-
-  NOTE: These tests are skipped because they depend on SettingsCache
-  which is a GenServer that doesn't work well in test environment.
   """
 
-  use ReactiveProxy.DataCase, async: false
+  use ReactiveProxy.DataCase, async: true
   import ReactiveProxy.TestHelpers
 
   alias ReactiveProxy.DataRedactor
-  # alias ReactiveProxy.Proxy.Settings # Unused - kept for future use
 
   setup do
-    # Start the SettingsCache GenServer for tests if not already started
-    case Process.whereis(ReactiveProxy.SettingsCache) do
-      nil ->
-        {:ok, _pid} = ReactiveProxy.SettingsCache.start_link()
-
-      _pid ->
-        # Already running, clear any cached state
-        :ok
-    end
-
     # Create a test tenant with default settings embedded
     tenant =
       create_tenant(%{

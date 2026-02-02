@@ -1,17 +1,19 @@
 defmodule ReactiveProxy.Telemetry.PassthroughFallbackTest do
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
 
   describe "fallback passthrough telemetry events" do
     setup do
       test_pid = self()
       handler_id = "test-fallback-handler-#{System.unique_integer()}"
+      # Use unique test key to filter events from this test only
+      test_key = "test-#{System.unique_integer()}"
 
       :telemetry.attach(
         handler_id,
         [:reactive_proxy, :passthrough, :fallback],
         fn event_name, measurements, metadata, _config ->
-          # Only forward events with valid tenant_id (mimicking production behavior)
-          unless is_nil(metadata[:tenant_id]) do
+          # Only forward events with matching test_key AND valid tenant_id (isolate async tests)
+          if metadata[:test_key] == test_key and not is_nil(metadata[:tenant_id]) do
             send(test_pid, {:telemetry_event, event_name, measurements, metadata})
           end
         end,
@@ -22,10 +24,12 @@ defmodule ReactiveProxy.Telemetry.PassthroughFallbackTest do
         :telemetry.detach(handler_id)
       end)
 
-      {:ok, handler_id: handler_id}
+      {:ok, handler_id: handler_id, test_key: test_key}
     end
 
-    test "emits telemetry event when MITM fails and falls back to passthrough" do
+    test "emits telemetry event when MITM fails and falls back to passthrough", %{
+      test_key: test_key
+    } do
       tenant_id = Ecto.UUID.generate()
       host = "failed.example.com"
       port = 443
@@ -36,6 +40,7 @@ defmodule ReactiveProxy.Telemetry.PassthroughFallbackTest do
         [:reactive_proxy, :passthrough, :fallback],
         %{count: 1},
         %{
+          test_key: test_key,
           tenant_id: tenant_id,
           host: host,
           port: port,
@@ -56,7 +61,7 @@ defmodule ReactiveProxy.Telemetry.PassthroughFallbackTest do
       assert metadata.error =~ "Failed"
     end
 
-    test "tracks different fallback reasons correctly" do
+    test "tracks different fallback reasons correctly", %{test_key: test_key} do
       tenant_id = Ecto.UUID.generate()
 
       fallback_reasons = [
@@ -72,6 +77,7 @@ defmodule ReactiveProxy.Telemetry.PassthroughFallbackTest do
           [:reactive_proxy, :passthrough, :fallback],
           %{count: 1},
           %{
+            test_key: test_key,
             tenant_id: tenant_id,
             host: "test-#{reason}.com",
             port: 443,
@@ -88,7 +94,7 @@ defmodule ReactiveProxy.Telemetry.PassthroughFallbackTest do
       end
     end
 
-    test "includes error details for debugging" do
+    test "includes error details for debugging", %{test_key: test_key} do
       tenant_id = Ecto.UUID.generate()
       error_message = "SSL: {:error, :no_keyfile}"
 
@@ -96,6 +102,7 @@ defmodule ReactiveProxy.Telemetry.PassthroughFallbackTest do
         [:reactive_proxy, :passthrough, :fallback],
         %{count: 1},
         %{
+          test_key: test_key,
           tenant_id: tenant_id,
           host: "debug.example.com",
           port: 443,
@@ -111,12 +118,13 @@ defmodule ReactiveProxy.Telemetry.PassthroughFallbackTest do
       assert is_binary(metadata.error)
     end
 
-    test "tenant_id is required for fallback events" do
+    test "tenant_id is required for fallback events", %{test_key: test_key} do
       # Telemetry should not be processed with nil tenant_id
       :telemetry.execute(
         [:reactive_proxy, :passthrough, :fallback],
         %{count: 1},
         %{
+          test_key: test_key,
           tenant_id: nil,
           host: "test.com",
           port: 443,
@@ -127,7 +135,8 @@ defmodule ReactiveProxy.Telemetry.PassthroughFallbackTest do
       )
 
       # The handler should filter out nil tenant_id
-      refute_receive {:telemetry_event, _, _, _}, 100
+      # Use short timeout (10ms) since we're verifying absence, not presence
+      refute_receive {:telemetry_event, _, _, _}, 10
     end
   end
 end

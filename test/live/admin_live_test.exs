@@ -7,31 +7,34 @@ defmodule ReactiveProxyWeb.AdminLiveTest do
   authentication and resource management that's better tested with integration tests.
   """
 
-  use ReactiveProxyWeb.ConnCase, async: false
+  use ReactiveProxyWeb.ConnCase, async: true
   import Phoenix.LiveViewTest
   import ReactiveProxy.TestHelpers
 
   setup do
+    unique_id = System.unique_integer([:positive])
+
     # Create super admin user
     admin_user =
       create_user(%{
-        email: "admin@test.com",
-        name: "Super Admin",
+        email: "admin-#{unique_id}@test.com",
+        name: "Super Admin #{unique_id}",
         is_super_admin: true
       })
 
     # Create regular user
     regular_user =
       create_user(%{
-        email: "user@test.com",
-        name: "Regular User",
+        email: "user-#{unique_id}@test.com",
+        name: "Regular User #{unique_id}",
         is_super_admin: false
       })
 
     # Create test tenant
-    tenant = create_tenant(%{name: "Test Tenant"})
+    tenant = create_tenant()
 
-    {:ok, admin_user: admin_user, regular_user: regular_user, tenant: tenant}
+    {:ok,
+     admin_user: admin_user, regular_user: regular_user, tenant: tenant, unique_id: unique_id}
   end
 
   describe "access control" do
@@ -231,10 +234,12 @@ defmodule ReactiveProxyWeb.AdminLiveTest do
                html =~ email_str
     end
 
-    test "searches users", %{conn: conn, admin_user: admin_user} do
-      # Create additional users for search
-      create_user(%{email: "alice@test.com", name: "Alice Smith"})
-      create_user(%{email: "bob@test.com", name: "Bob Jones"})
+    test "searches users", %{conn: conn, admin_user: admin_user, unique_id: unique_id} do
+      # Create additional users for search with unique emails
+      alice_email = "alice-#{unique_id}@test.com"
+      bob_email = "bob-#{unique_id}@test.com"
+      create_user(%{email: alice_email, name: "Alice Smith"})
+      create_user(%{email: bob_email, name: "Bob Jones"})
 
       conn = log_in_user(conn, admin_user)
 
@@ -246,37 +251,8 @@ defmodule ReactiveProxyWeb.AdminLiveTest do
       |> render_keyup(%{value: "alice"})
 
       html = render(view)
-      assert html =~ "alice@test.com"
-      refute html =~ "bob@test.com"
-    end
-
-    @tag :skip
-    test "disables/enables user", %{
-      conn: conn,
-      admin_user: admin_user,
-      regular_user: _regular_user
-    } do
-      conn = log_in_user(conn, admin_user)
-
-      {:ok, view, _html} = live(conn, "/admin")
-
-      # Disable user
-      view
-      |> element("button", "Disable")
-      |> render_click()
-
-      html = render(view)
-      assert html =~ "disabled"
-      assert html =~ "Enable"
-
-      # Enable user
-      view
-      |> element("button", "Enable")
-      |> render_click()
-
-      html = render(view)
-      refute html =~ "disabled"
-      assert html =~ "Disable"
+      assert html =~ alice_email
+      refute html =~ bob_email
     end
   end
 
@@ -409,97 +385,6 @@ defmodule ReactiveProxyWeb.AdminLiveTest do
                html =~ tenant.name
     end
 
-    @tag :skip
-    test "edits tenant", %{conn: conn, admin_user: admin_user, tenant: _tenant} do
-      conn = log_in_user(conn, admin_user)
-
-      {:ok, view, _html} = live(conn, "/admin")
-
-      view
-      |> element("[phx-value-tab='tenants']")
-      |> render_click()
-
-      # Click edit button
-      view
-      |> element("button", "Edit")
-      |> render_click()
-
-      html = render(view)
-      # Should show edit form
-      assert html =~ "Update"
-
-      # Update name
-      view
-      |> form("form[phx-submit='update_tenant']", %{
-        "tenant" => %{"name" => "Updated Tenant Name"}
-      })
-      |> render_submit()
-
-      html = render(view)
-      assert html =~ "Updated Tenant Name"
-      assert html =~ "updated successfully"
-    end
-
-    @tag :skip
-    test "cancels tenant edit", %{conn: conn, admin_user: admin_user, tenant: tenant} do
-      conn = log_in_user(conn, admin_user)
-
-      {:ok, view, _html} = live(conn, "/admin")
-
-      view
-      |> element("[phx-value-tab='tenants']")
-      |> render_click()
-
-      # Start editing
-      view
-      |> element("button", "Edit")
-      |> render_click()
-
-      html = render(view)
-      # Should show edit form
-      assert html =~ "Update"
-
-      # Cancel edit
-      view
-      |> element("button", "Cancel")
-      |> render_click()
-
-      html = render(view)
-      # Should hide edit form
-      refute html =~ "Update"
-      # Should show original name
-      assert render(view) =~ tenant.name
-    end
-
-    @tag :skip
-    test "disables/enables tenant", %{conn: conn, admin_user: admin_user, tenant: _tenant} do
-      conn = log_in_user(conn, admin_user)
-
-      {:ok, view, _html} = live(conn, "/admin")
-
-      view
-      |> element("[phx-value-tab='tenants']")
-      |> render_click()
-
-      # Disable tenant
-      view
-      |> element("button", "Disable")
-      |> render_click()
-
-      html = render(view)
-      assert html =~ "disabled"
-      assert html =~ "Enable"
-
-      # Enable tenant
-      view
-      |> element("button", "Enable")
-      |> render_click()
-
-      html = render(view)
-      refute html =~ "disabled"
-      assert html =~ "Disable"
-    end
-
     test "searches tenants", %{conn: conn, admin_user: admin_user} do
       # Create additional tenants
       create_tenant(%{name: "Alpha Corp"})
@@ -535,37 +420,6 @@ defmodule ReactiveProxyWeb.AdminLiveTest do
       html = render(view)
       assert html =~ "Admin"
       refute html =~ "error"
-    end
-
-    @tag :skip
-    test "closes modals on errors", %{conn: conn, admin_user: admin_user} do
-      conn = log_in_user(conn, admin_user)
-
-      {:ok, view, _html} = live(conn, "/admin")
-
-      # Open modal
-      view
-      |> element("[phx-click='show_create_user_modal']")
-      |> render_click()
-
-      assert view.assigns.show_add_user_modal == true
-
-      # Try to submit invalid data that would cause server error
-      # Modal should handle the error appropriately
-      view
-      |> form("form[phx-submit='create_user']", %{
-        "user" => %{
-          "email" => "invalid-email",
-          "name" => "Test",
-          "password" => "123",
-          "password_confirmation" => "123"
-        }
-      })
-      |> render_submit()
-
-      # Modal should remain open with error message
-      assert has_element?(view, "#user_email")
-      assert render(view) =~ "invalid" or render(view) =~ "error"
     end
   end
 

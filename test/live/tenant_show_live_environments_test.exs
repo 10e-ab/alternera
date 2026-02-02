@@ -4,19 +4,20 @@ defmodule ReactiveProxyWeb.TenantShowLiveEnvironmentsTest do
   Tests environment CRUD operations and activation.
   """
 
-  use ReactiveProxyWeb.ConnCase, async: false
+  use ReactiveProxyWeb.ConnCase, async: true
   import Phoenix.LiveViewTest
   import ReactiveProxy.TestHelpers
 
   alias ReactiveProxy.Testing.Environment
 
   setup do
-    tenant = create_tenant(%{name: "Environments Test Tenant"})
+    unique_id = System.unique_integer([:positive])
+    tenant = create_tenant()
 
     user =
       create_user(%{
-        email: "env-test@test.com",
-        name: "Env Test User",
+        email: "env-test-#{unique_id}@test.com",
+        name: "Env Test User #{unique_id}",
         current_tenant_id: tenant.id
       })
 
@@ -31,7 +32,7 @@ defmodule ReactiveProxyWeb.TenantShowLiveEnvironmentsTest do
     } do
       conn = log_in_user(conn, user)
 
-      {:ok, view, html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=variables")
+      {:ok, _view, html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=variables")
 
       assert html =~ "Environments"
       assert html =~ "Organize variables by environment"
@@ -40,7 +41,7 @@ defmodule ReactiveProxyWeb.TenantShowLiveEnvironmentsTest do
     test "shows empty state when no environments exist", %{conn: conn, user: user, tenant: tenant} do
       conn = log_in_user(conn, user)
 
-      {:ok, view, html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=variables")
+      {:ok, _view, html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=variables")
 
       assert html =~ "No environments" or html =~ "Create your first environment"
     end

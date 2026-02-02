@@ -1,8 +1,12 @@
 defmodule ReactiveProxy.SSL.CertificateBundleBuilderTest do
+  # Must be async: false because it:
+  # - Modifies global Application config (storage_paths)
+  # - Stops/starts the global CertificateManager singleton
   use ReactiveProxy.DataCase, async: false
   import ReactiveProxy.TestHelpers
 
-  alias ReactiveProxy.Settings
+  # Note: Settings is imported but used via the CertificateManager module
+  # alias ReactiveProxy.Settings
   alias ReactiveProxy.SSL.{CertificateBundleBuilder, CertificateManager}
 
   @test_ca_dir "test/tmp/ssl_bundle_test"
@@ -26,8 +30,14 @@ defmodule ReactiveProxy.SSL.CertificateBundleBuilderTest do
 
     # Stop existing GenServer if running
     if pid = GenServer.whereis(CertificateManager) do
+      ref = Process.monitor(pid)
       GenServer.stop(pid, :normal)
-      Process.sleep(100)
+
+      receive do
+        {:DOWN, ^ref, :process, ^pid, _} -> :ok
+      after
+        1000 -> :ok
+      end
     end
 
     # Start the CertificateManager for tests

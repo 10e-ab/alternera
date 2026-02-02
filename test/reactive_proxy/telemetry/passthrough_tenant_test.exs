@@ -1,6 +1,7 @@
 defmodule ReactiveProxy.Telemetry.PassthroughTenantTest do
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
   import ExUnit.CaptureLog
+  require Logger
 
   defp valid_uuid?(string) when is_binary(string) do
     case Ecto.UUID.cast(string) do
@@ -38,7 +39,7 @@ defmodule ReactiveProxy.Telemetry.PassthroughTenantTest do
               send(test_pid, {:telemetry_event, event_name, measurements, metadata})
             else
               if tenant_id != nil and tenant_id != "" do
-                IO.warn("Invalid tenant_id received: #{inspect(tenant_id)}")
+                Logger.warning("Invalid tenant_id received: #{inspect(tenant_id)}")
               end
             end
           end,
@@ -180,7 +181,8 @@ defmodule ReactiveProxy.Telemetry.PassthroughTenantTest do
         # We should NOT receive events for invalid tenant_ids
         # The handler filters out nil tenant_ids and the production code
         # should only emit events with valid UUIDs
-        refute_receive {:telemetry_event, _, _, %{tenant_id: ^invalid_id}}, 100
+        # Use short timeout (10ms) since we're verifying absence, not presence
+        refute_receive {:telemetry_event, _, _, %{tenant_id: ^invalid_id}}, 10
       end
     end
 

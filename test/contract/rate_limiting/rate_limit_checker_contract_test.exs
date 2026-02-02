@@ -1,11 +1,14 @@
 defmodule ReactiveProxy.RateLimiting.RateLimitCheckerContractTest do
-  use ReactiveProxy.DataCase, async: false
+  use ReactiveProxy.DataCase, async: true
 
   alias ReactiveProxy.Accounts.Tenant
-  alias ReactiveProxy.RateLimiting.RateLimitChecker
+  alias ReactiveProxy.RateLimiting.{RateLimitChecker, RateLimitManager}
 
   describe "check_http_limit/1 - contract validation" do
     setup do
+      # Get the current server name (will be the test instance for async tests)
+      server = RateLimitManager.server_name()
+
       # Create tenant with rate limits enabled
       {:ok, tenant} =
         Tenant.create(
@@ -21,7 +24,7 @@ defmodule ReactiveProxy.RateLimiting.RateLimitCheckerContractTest do
       # Update settings cache with new tenant (synchronously)
       ReactiveProxy.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
 
-      %{tenant: tenant}
+      %{tenant: tenant, server: server}
     end
 
     test "returns {:ok, :record} when under limit", %{tenant: tenant} do
@@ -29,14 +32,17 @@ defmodule ReactiveProxy.RateLimiting.RateLimitCheckerContractTest do
       assert {:ok, :record} = RateLimitChecker.check_http_limit(tenant.id)
     end
 
-    test "returns {:error, :rate_limited, reason} when exceeded", %{tenant: tenant} do
+    test "returns {:error, :rate_limited, reason} when exceeded", %{
+      tenant: tenant,
+      server: server
+    } do
       # Exceed the per-second limit (10 requests)
       for _ <- 1..10 do
         assert {:ok, :record} = RateLimitChecker.check_http_limit(tenant.id)
       end
 
       # Synchronize - wait for cast to complete
-      :sys.get_state(ReactiveProxy.RateLimiting.RateLimitManager)
+      :sys.get_state(server)
 
       # 11th request should be rate limited
       assert {:error, :rate_limited, reason} = RateLimitChecker.check_http_limit(tenant.id)
@@ -44,14 +50,24 @@ defmodule ReactiveProxy.RateLimiting.RateLimitCheckerContractTest do
       assert reason =~ "second"
     end
 
-    test "respects minute window independently from second window", %{tenant: tenant} do
-      # Fill up per-second limit slowly (spread over 2 seconds)
+    test "respects minute window independently from second window", %{
+      tenant: tenant,
+      server: server
+    } do
+      # Fill up per-second limit
       for _ <- 1..10 do
         assert {:ok, :record} = RateLimitChecker.check_http_limit(tenant.id)
       end
 
-      # Wait for second window to reset
+      # Synchronize to ensure all increments are processed
+      :sys.get_state(server)
+
+      # Wait minimum time for window to expire, then manually trigger reset check
       Process.sleep(1100)
+
+      # Manually trigger the window reset check instead of waiting for periodic timer
+      send(server, :check_window_resets)
+      :sys.get_state(server)
 
       # Should be able to record again in new second window
       assert {:ok, :record} = RateLimitChecker.check_http_limit(tenant.id)
@@ -73,6 +89,9 @@ defmodule ReactiveProxy.RateLimiting.RateLimitCheckerContractTest do
 
   describe "check_websocket_limit/1 - contract validation" do
     setup do
+      # Get the current server name (will be the test instance for async tests)
+      server = RateLimitManager.server_name()
+
       {:ok, tenant} =
         Tenant.create(
           %{
@@ -87,17 +106,17 @@ defmodule ReactiveProxy.RateLimiting.RateLimitCheckerContractTest do
       # Update settings cache with new tenant (synchronously)
       ReactiveProxy.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
 
-      %{tenant: tenant}
+      %{tenant: tenant, server: server}
     end
 
-    test "tracks separately from HTTP limits", %{tenant: tenant} do
+    test "tracks separately from HTTP limits", %{tenant: tenant, server: server} do
       # WebSocket limit is 20/sec, should allow all
       for _ <- 1..20 do
         assert {:ok, :record} = RateLimitChecker.check_websocket_limit(tenant.id)
       end
 
       # Synchronize - wait for cast to complete
-      :sys.get_state(ReactiveProxy.RateLimiting.RateLimitManager)
+      :sys.get_state(server)
 
       # 21st should be rate limited
       assert {:error, :rate_limited, _reason} =
@@ -111,6 +130,9 @@ defmodule ReactiveProxy.RateLimiting.RateLimitCheckerContractTest do
 
   describe "get_current_stats/2 - contract validation" do
     setup do
+      # Get the current server name (will be the test instance for async tests)
+      server = RateLimitManager.server_name()
+
       {:ok, tenant} =
         Tenant.create(
           %{
@@ -126,17 +148,17 @@ defmodule ReactiveProxy.RateLimiting.RateLimitCheckerContractTest do
       # Update settings cache with new tenant (synchronously)
       ReactiveProxy.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
 
-      %{tenant: tenant}
+      %{tenant: tenant, server: server}
     end
 
-    test "returns counter values for all configured windows", %{tenant: tenant} do
+    test "returns counter values for all configured windows", %{tenant: tenant, server: server} do
       # Make 5 requests
       for _ <- 1..5 do
         RateLimitChecker.check_http_limit(tenant.id)
       end
 
       # Synchronize - wait for cast to complete
-      :sys.get_state(ReactiveProxy.RateLimiting.RateLimitManager)
+      :sys.get_state(server)
 
       stats = RateLimitChecker.get_current_stats(tenant.id, :http)
 

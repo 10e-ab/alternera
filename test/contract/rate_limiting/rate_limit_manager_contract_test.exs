@@ -1,19 +1,13 @@
 defmodule ReactiveProxy.RateLimiting.RateLimitManagerContractTest do
-  use ReactiveProxy.DataCase, async: false
+  use ReactiveProxy.DataCase, async: true
 
   alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.RateLimiting.RateLimitManager
 
   setup do
-    # Ensure RateLimitManager is running
-    case Process.whereis(RateLimitManager) do
-      nil ->
-        {:ok, _pid} = RateLimitManager.start_link([])
-        :ok
-
-      _pid ->
-        :ok
-    end
+    # DataCase starts an isolated RateLimitManager for async tests via start_test_instance/1
+    # Get the current server name (will be the test instance for async tests)
+    server = RateLimitManager.server_name()
 
     {:ok, tenant} =
       Tenant.create(
@@ -28,28 +22,29 @@ defmodule ReactiveProxy.RateLimiting.RateLimitManagerContractTest do
     # Update settings cache with new tenant (synchronously)
     ReactiveProxy.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
 
-    %{tenant: tenant}
+    %{tenant: tenant, server: server}
   end
 
   describe "increment_counter/3 - contract validation" do
-    test "increments counter atomically", %{tenant: tenant} do
+    test "increments counter atomically", %{tenant: tenant, server: server} do
       # Increment counter
       :ok = RateLimitManager.increment_counter(tenant.id, :http, :second)
 
       # Synchronize - wait for cast to complete
-      :sys.get_state(ReactiveProxy.RateLimiting.RateLimitManager)
+      :sys.get_state(server)
 
       # Counter should be 1
       counter = RateLimitManager.get_counter(tenant.id, :http, :second)
       assert counter == 1
     end
 
-    test "handles concurrent increments correctly", %{tenant: tenant} do
+    test "handles concurrent increments correctly", %{tenant: tenant, server: server} do
       # Spawn 100 concurrent processes to increment counter
+      # Pass server name to each task since process dictionary isn't inherited
       tasks =
         for _ <- 1..100 do
           Task.async(fn ->
-            RateLimitManager.increment_counter(tenant.id, :http, :second)
+            GenServer.cast(server, {:increment, tenant.id, :http, :second})
           end)
         end
 
@@ -57,19 +52,19 @@ defmodule ReactiveProxy.RateLimiting.RateLimitManagerContractTest do
       Enum.each(tasks, &Task.await/1)
 
       # Synchronize - wait for cast to complete
-      :sys.get_state(ReactiveProxy.RateLimiting.RateLimitManager)
+      :sys.get_state(server)
 
       # Counter should be exactly 100 (atomic operations)
       counter = RateLimitManager.get_counter(tenant.id, :http, :second)
       assert counter == 100
     end
 
-    test "increments different windows independently", %{tenant: tenant} do
+    test "increments different windows independently", %{tenant: tenant, server: server} do
       RateLimitManager.increment_counter(tenant.id, :http, :second)
       RateLimitManager.increment_counter(tenant.id, :http, :minute)
 
       # Synchronize - wait for cast to complete
-      :sys.get_state(ReactiveProxy.RateLimiting.RateLimitManager)
+      :sys.get_state(server)
 
       assert RateLimitManager.get_counter(tenant.id, :http, :second) == 1
       assert RateLimitManager.get_counter(tenant.id, :http, :minute) == 1
@@ -82,13 +77,14 @@ defmodule ReactiveProxy.RateLimiting.RateLimitManagerContractTest do
       assert counter == 0
     end
 
-    test "returns current counter value after increments", %{tenant: tenant} do
+    test "returns current counter value after increments", %{tenant: tenant, server: server} do
+      # Synchronize after each increment to ensure sequential processing
       RateLimitManager.increment_counter(tenant.id, :http, :second)
+      :sys.get_state(server)
       RateLimitManager.increment_counter(tenant.id, :http, :second)
+      :sys.get_state(server)
       RateLimitManager.increment_counter(tenant.id, :http, :second)
-
-      # Synchronize - wait for cast to complete
-      :sys.get_state(ReactiveProxy.RateLimiting.RateLimitManager)
+      :sys.get_state(server)
 
       counter = RateLimitManager.get_counter(tenant.id, :http, :second)
       assert counter == 3
@@ -130,7 +126,7 @@ defmodule ReactiveProxy.RateLimiting.RateLimitManagerContractTest do
   end
 
   describe "auto-resume when counter drops below threshold" do
-    test "automatically resumes recording when window resets", %{tenant: tenant} do
+    test "automatically resumes recording when window resets", %{tenant: tenant, server: server} do
       # Fill up counter to threshold (10)
       for _ <- 1..10 do
         RateLimitManager.increment_counter(tenant.id, :http, :second)
@@ -139,8 +135,13 @@ defmodule ReactiveProxy.RateLimiting.RateLimitManagerContractTest do
       # Set to passthrough mode
       RateLimitManager.set_mode(tenant.id, :http, :passthrough, "limit exceeded")
 
-      # Wait for second window to reset (1.1 seconds) + time for periodic check to run
-      Process.sleep(2200)
+      # Wait for second window to reset (1.1 seconds is minimum for 1-second window)
+      Process.sleep(1100)
+
+      # Manually trigger the window reset check instead of waiting for periodic timer
+      send(server, :check_window_resets)
+      # Synchronize - wait for handle_info to complete
+      :sys.get_state(server)
 
       # Counter should be reset to 0
       counter = RateLimitManager.get_counter(tenant.id, :http, :second)

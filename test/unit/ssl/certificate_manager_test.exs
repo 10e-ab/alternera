@@ -31,8 +31,14 @@ defmodule ReactiveProxy.SSL.CertificateManagerTest do
 
     # Stop existing GenServer if running
     if pid = GenServer.whereis(CertificateManager) do
+      ref = Process.monitor(pid)
       GenServer.stop(pid, :normal)
-      Process.sleep(100)
+
+      receive do
+        {:DOWN, ^ref, :process, ^pid, _} -> :ok
+      after
+        1000 -> :ok
+      end
     end
 
     on_exit(fn ->
@@ -77,8 +83,14 @@ defmodule ReactiveProxy.SSL.CertificateManagerTest do
       original_cert = File.read!(@test_ca_cert)
 
       # Stop and restart
+      ref = Process.monitor(pid1)
       GenServer.stop(pid1, :normal)
-      Process.sleep(100)
+
+      receive do
+        {:DOWN, ^ref, :process, ^pid1, _} -> :ok
+      after
+        1000 -> :ok
+      end
 
       {:ok, _pid2} = CertificateManager.start_link()
 
@@ -90,8 +102,14 @@ defmodule ReactiveProxy.SSL.CertificateManagerTest do
     test "handles missing CA key file" do
       # Start to create CA
       {:ok, pid} = CertificateManager.start_link()
+      ref = Process.monitor(pid)
       GenServer.stop(pid, :normal)
-      Process.sleep(100)
+
+      receive do
+        {:DOWN, ^ref, :process, ^pid, _} -> :ok
+      after
+        1000 -> :ok
+      end
 
       # Delete key file only
       File.rm!(@test_ca_key)
@@ -127,10 +145,7 @@ defmodule ReactiveProxy.SSL.CertificateManagerTest do
       {:ok, cert_path1, key_path1} = CertificateManager.get_certificate_for_domain("test.com")
       cert_mtime1 = File.stat!(cert_path1).mtime
 
-      # Wait a bit
-      Process.sleep(100)
-
-      # Second request should return same certificate
+      # Second request should return same certificate (no regeneration)
       {:ok, cert_path2, key_path2} = CertificateManager.get_certificate_for_domain("test.com")
       cert_mtime2 = File.stat!(cert_path2).mtime
 
@@ -402,8 +417,14 @@ defmodule ReactiveProxy.SSL.CertificateManagerTest do
 
     test "repairs corrupted serial file" do
       {:ok, pid} = CertificateManager.start_link()
+      ref = Process.monitor(pid)
       GenServer.stop(pid, :normal)
-      Process.sleep(100)
+
+      receive do
+        {:DOWN, ^ref, :process, ^pid, _} -> :ok
+      after
+        1000 -> :ok
+      end
 
       serial_file = Path.join(@test_ca_dir, "ca-cert.srl")
 

@@ -249,7 +249,7 @@ defmodule ReactiveProxy.Contract.PartitionManagerTest do
       weeks_ahead = 4
       assert :ok = Manager.ensure_future_partitions(@tenant_id, weeks_ahead)
 
-      {year, week} = current_week()
+      {_year, _week} = current_week()
       assert {:ok, partitions} = Manager.list_partitions(@tenant_id)
 
       # Should have at least weeks_ahead + 1 (current week) partitions

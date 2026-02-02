@@ -3,22 +3,15 @@ defmodule ReactiveProxy.RoutingRules.ContinueCascadeTest do
   Tests for the 'continue' parameter that allows routing rules to cascade
   and apply multiple transformations in sequence.
   """
-  use ReactiveProxy.DataCase, async: false
+  # Now uses test instance isolation - can run async
+  use ReactiveProxy.DataCase, async: true
 
   alias ReactiveProxy.Accounts
   alias ReactiveProxy.Proxy.RoutingRuleEngine
   alias ReactiveProxy.RoutingRules.RoutingRule
 
   setup do
-    # Ensure RoutingRuleEngine is started
-    case Process.whereis(RoutingRuleEngine) do
-      nil ->
-        {:ok, _pid} = RoutingRuleEngine.start_link([])
-
-      pid when is_pid(pid) ->
-        :ok
-    end
-
+    # Test instance is started by DataCase for async tests
     # Create a tenant with a unique name
     {:ok, tenant} =
       Accounts.Tenant
@@ -87,7 +80,7 @@ defmodule ReactiveProxy.RoutingRules.ContinueCascadeTest do
       }
 
       {:ok, transformed, applied_rules} =
-        GenServer.call(RoutingRuleEngine, {:apply_rules, request, tenant.id})
+        GenServer.call(RoutingRuleEngine.server_name(), {:apply_rules, request, tenant.id})
 
       # Only first rule should apply
       assert length(applied_rules) == 1
@@ -171,7 +164,7 @@ defmodule ReactiveProxy.RoutingRules.ContinueCascadeTest do
       }
 
       {:ok, transformed, applied_rules} =
-        GenServer.call(RoutingRuleEngine, {:apply_rules, request, tenant.id})
+        GenServer.call(RoutingRuleEngine.server_name(), {:apply_rules, request, tenant.id})
 
       # All three rules should apply
       assert length(applied_rules) == 3
@@ -243,7 +236,7 @@ defmodule ReactiveProxy.RoutingRules.ContinueCascadeTest do
       }
 
       {:ok, transformed, applied_rules} =
-        GenServer.call(RoutingRuleEngine, {:apply_rules, request, tenant.id})
+        GenServer.call(RoutingRuleEngine.server_name(), {:apply_rules, request, tenant.id})
 
       # Both continue rules should apply
       assert length(applied_rules) == 2
@@ -322,7 +315,7 @@ defmodule ReactiveProxy.RoutingRules.ContinueCascadeTest do
       }
 
       {:ok, transformed, applied_rules} =
-        GenServer.call(RoutingRuleEngine, {:apply_rules, request, tenant.id})
+        GenServer.call(RoutingRuleEngine.server_name(), {:apply_rules, request, tenant.id})
 
       # Should apply in priority order: high (1), medium (50), stop at medium (terminal)
       assert length(applied_rules) == 2
@@ -387,7 +380,7 @@ defmodule ReactiveProxy.RoutingRules.ContinueCascadeTest do
       }
 
       {:ok, transformed, applied_rules} =
-        GenServer.call(RoutingRuleEngine, {:apply_rules, request, tenant.id})
+        GenServer.call(RoutingRuleEngine.server_name(), {:apply_rules, request, tenant.id})
 
       # Both rules should apply
       assert length(applied_rules) == 2
@@ -453,7 +446,7 @@ defmodule ReactiveProxy.RoutingRules.ContinueCascadeTest do
       }
 
       {:ok, _transformed, applied_rules} =
-        GenServer.call(RoutingRuleEngine, {:apply_rules, request, tenant.id})
+        GenServer.call(RoutingRuleEngine.server_name(), {:apply_rules, request, tenant.id})
 
       # Check execution data
       assert length(applied_rules) == 2
@@ -534,7 +527,7 @@ defmodule ReactiveProxy.RoutingRules.ContinueCascadeTest do
       }
 
       {:ok, transformed, applied_rules} =
-        GenServer.call(RoutingRuleEngine, {:apply_rules, api_request, tenant.id})
+        GenServer.call(RoutingRuleEngine.server_name(), {:apply_rules, api_request, tenant.id})
 
       assert length(applied_rules) == 2
 
@@ -606,7 +599,10 @@ defmodule ReactiveProxy.RoutingRules.ContinueCascadeTest do
       }
 
       {:ok, transformed1, applied1} =
-        GenServer.call(RoutingRuleEngine, {:apply_rules, specific_request, tenant.id})
+        GenServer.call(
+          RoutingRuleEngine.server_name(),
+          {:apply_rules, specific_request, tenant.id}
+        )
 
       assert length(applied1) == 1
       assert hd(applied1).name == "Specific API"
@@ -623,7 +619,10 @@ defmodule ReactiveProxy.RoutingRules.ContinueCascadeTest do
       }
 
       {:ok, transformed2, applied2} =
-        GenServer.call(RoutingRuleEngine, {:apply_rules, catchall_request, tenant.id})
+        GenServer.call(
+          RoutingRuleEngine.server_name(),
+          {:apply_rules, catchall_request, tenant.id}
+        )
 
       assert length(applied2) == 1
       assert hd(applied2).name == "Catch All Default"

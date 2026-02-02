@@ -1,23 +1,13 @@
 defmodule ReactiveProxy.Proxy.PassthroughStatsCollectorEtsTest do
-  use ExUnit.Case, async: false
+  # Uses unique tenant IDs per test, safe for parallel execution
+  use ExUnit.Case, async: true
 
   alias ReactiveProxy.Proxy.PassthroughStatsCollector
 
   describe "ETS table management with tenant isolation" do
     setup do
-      # Use the already running collector from the application supervision tree
-      # Clean up any existing test data
-      if :ets.whereis(:passthrough_stats) != :undefined do
-        :ets.delete_all_objects(:passthrough_stats)
-      end
-
-      on_exit(fn ->
-        # Clean up test data after each test
-        if :ets.whereis(:passthrough_stats) != :undefined do
-          :ets.delete_all_objects(:passthrough_stats)
-        end
-      end)
-
+      # Tests use unique tenant IDs so no cleanup needed
+      # Each test is isolated by its unique tenant_id
       {:ok, []}
     end
 
@@ -35,11 +25,22 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollectorEtsTest do
         host: "test.com"
       })
 
-      # Check ETS table structure (will fail initially)
-      all_keys = :ets.tab2list(:passthrough_stats)
+      # Give time for async processing
+      Process.sleep(10)
 
-      for {key, _value} <- all_keys do
-        {key_tenant_id, _period} = key
+      # Check ETS table structure - filter for this tenant's entries
+      all_entries = :ets.tab2list(:passthrough_stats)
+
+      tenant_entries =
+        Enum.filter(all_entries, fn {{tid, _period}, _data} ->
+          tid == tenant_id
+        end)
+
+      # Verify we have entries for this tenant
+      assert length(tenant_entries) > 0, "Should have entries for this tenant"
+
+      # Verify all this tenant's entries have the correct tenant_id as first key element
+      for {{key_tenant_id, _period}, _value} <- tenant_entries do
         assert key_tenant_id == tenant_id
       end
     end

@@ -3,7 +3,7 @@ defmodule ReactiveProxy.Proxy.PoolManagerTest do
   Tests for graceful pool recreation when tenant pool settings change.
   TDD: These tests should be written FIRST and should FAIL until implementation is complete.
   """
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
 
   alias ReactiveProxy.Proxy.PoolManager
 

@@ -1,27 +1,7 @@
 defmodule ReactiveProxy.Proxy.PassthroughStatsCollectorTest do
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
 
   alias ReactiveProxy.Proxy.PassthroughStatsCollector
-
-  describe "GenServer startup" do
-    @tag :skip
-    test "starts successfully and registers with name" do
-      # Skip - already running in application
-      :ok
-    end
-
-    @tag :skip
-    test "initializes with empty state" do
-      # Skip - already running in application
-      :ok
-    end
-
-    @tag :skip
-    test "can be added to supervision tree" do
-      # Skip - already in supervision tree
-      :ok
-    end
-  end
 
   describe "public API" do
     setup do

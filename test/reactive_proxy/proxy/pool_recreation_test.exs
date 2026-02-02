@@ -3,7 +3,7 @@ defmodule ReactiveProxy.Proxy.PoolRecreationTest do
   Integration tests for graceful pool recreation when tenant settings change.
   TDD: These tests should be written FIRST and should FAIL until implementation is complete.
   """
-  use ReactiveProxy.DataCase, async: false
+  use ReactiveProxy.DataCase, async: true
 
   alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.Proxy.PoolManager

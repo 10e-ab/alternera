@@ -1,10 +1,10 @@
 defmodule ReactiveProxyWeb.CertificateControllerTest do
-  use ReactiveProxyWeb.ConnCase, async: true
+  use ReactiveProxyWeb.ConnCase, async: false
   import ReactiveProxy.TestHelpers
 
   alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.Settings
-  alias ReactiveProxy.SSL.TenantCertificate
+  alias ReactiveProxy.SSL.{CertificateManager, TenantCertificate}
 
   # Helper function to update recorded hosts and refresh the cache (synchronously)
   defp update_recorded_hosts(tenant_id, hosts) do
@@ -24,6 +24,12 @@ defmodule ReactiveProxyWeb.CertificateControllerTest do
   end
 
   setup do
+    # Ensure CertificateManager is running (creates ETS tables)
+    case GenServer.whereis(CertificateManager) do
+      nil -> CertificateManager.start_link()
+      _pid -> :ok
+    end
+
     # Create a test user and tenant using TestHelpers
     user = create_user()
     tenant = create_tenant()

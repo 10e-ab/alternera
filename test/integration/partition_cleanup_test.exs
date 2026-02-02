@@ -161,7 +161,7 @@ defmodule ReactiveProxy.Integration.PartitionCleanupTest do
     end
 
     test "delete_week_files/3 is idempotent", %{tenant: tenant} do
-      {year, week} = current_week()
+      {year, _week} = current_week()
 
       # Delete non-existent week - should not error
       assert :ok = FileCleanup.delete_week_files(tenant.id, year, 99)

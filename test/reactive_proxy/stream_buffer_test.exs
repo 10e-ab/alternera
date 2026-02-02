@@ -1,16 +1,22 @@
 defmodule ReactiveProxy.StreamBufferTest do
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
+
+  import ReactiveProxy.TestHelpers, only: [assert_eventually: 1]
 
   alias ReactiveProxy.StreamBuffer
 
   setup do
-    # StreamBuffer is already started by application
-    # Clean up any subscriptions from this process
-    StreamBuffer.unsubscribe(self())
+    # Start isolated test instance for this test process
+    {:ok, pid} = StreamBuffer.start_test_instance(self())
 
-    # Wait for any pending batch intervals to clear buffers (100-1000ms)
-    # This ensures clean state between tests
-    Process.sleep(1100)
+    on_exit(fn ->
+      try do
+        if Process.alive?(pid), do: GenServer.stop(pid, :normal, 100)
+      catch
+        :exit, _ -> :ok
+      end
+    end)
+
     :ok
   end
 
@@ -135,20 +141,18 @@ defmodule ReactiveProxy.StreamBufferTest do
 
       StreamBuffer.subscribe([:http_exchanges], subscriber)
 
-      # Verify subscriber exists
-      stats = StreamBuffer.get_stats(:http_exchanges)
-      assert stats.subscriber_count >= 1
+      # Verify subscriber exists and capture initial count
+      stats_before = StreamBuffer.get_stats(:http_exchanges)
+      assert stats_before.subscriber_count >= 1
 
       # Kill the subscriber process
       Process.exit(subscriber, :kill)
 
-      # Wait for monitor to trigger cleanup
-      Process.sleep(100)
-
-      # Subscriber should be removed
-      stats = StreamBuffer.get_stats(:http_exchanges)
-      # Note: may be 0 if this test runs in isolation
-      assert stats.subscriber_count >= 0
+      # Wait for monitor to trigger cleanup - poll until subscriber count decreases
+      assert_eventually(fn ->
+        stats = StreamBuffer.get_stats(:http_exchanges)
+        assert stats.subscriber_count < stats_before.subscriber_count
+      end)
     end
 
     test "allows multiple subscribers to coexist" do
@@ -314,7 +318,7 @@ defmodule ReactiveProxy.StreamBufferTest do
 
       # Kill the process - should not trigger :DOWN handler
       Process.exit(subscriber, :kill)
-      Process.sleep(50)
+      Process.sleep(10)
 
       # If monitor not removed, would see duplicate cleanup attempts
       # This test mainly verifies no crash occurs

@@ -5,7 +5,7 @@ defmodule ReactiveProxy.Search.TimelineEventsContractTest do
   These tests verify the event format contracts between server and client
   as defined in specs/011-add-timeline-view/contracts/timeline-events.md
   """
-  use ReactiveProxyWeb.ConnCase, async: false
+  use ReactiveProxyWeb.ConnCase, async: true
 
   import Phoenix.LiveViewTest
 

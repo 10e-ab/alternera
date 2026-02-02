@@ -1,6 +1,9 @@
 defmodule ReactiveProxy.Proxy.MintPoolHttpClientTest do
   use ExUnit.Case, async: false
 
+  # These tests make real network calls to httpbin.org
+  @moduletag :network
+
   alias ReactiveProxy.Proxy.MintPoolHttpClient
 
   @test_tenant_id "test-tenant-mint-pool"

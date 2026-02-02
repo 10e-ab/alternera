@@ -14,8 +14,9 @@ defmodule ReactiveProxy.Proxy.ProtocolCacheTest do
       assert ProtocolCache.get_protocol(:http, "example.com", 80) == :http1
     end
 
+    @tag :network
     test "detects and caches HTTPS protocol" do
-      # First call should detect
+      # First call should detect (makes real network call)
       protocol = ProtocolCache.get_protocol(:https, "httpbin.org", 443)
       assert protocol in [:http1, :http2]
 
@@ -53,9 +54,11 @@ defmodule ReactiveProxy.Proxy.ProtocolCacheTest do
 
   describe "clear_cache/2" do
     test "clears all cache entries when no args" do
-      # Add some entries by detecting protocols
-      ProtocolCache.get_protocol(:https, "test1.com", 443)
-      ProtocolCache.get_protocol(:https, "test2.com", 443)
+      # Add entries directly to ETS (avoids network calls)
+      now = System.monotonic_time(:millisecond)
+      expires = now + 86_400_000
+      :ets.insert(:http_protocol_cache, {{"test1.com", 443}, {:http2, now, expires, :detected}})
+      :ets.insert(:http_protocol_cache, {{"test2.com", 443}, {:http2, now, expires, :detected}})
 
       stats_before = ProtocolCache.get_stats()
       assert stats_before.cache_entries > 0
@@ -68,24 +71,23 @@ defmodule ReactiveProxy.Proxy.ProtocolCacheTest do
     end
 
     test "clears specific host entry" do
-      # Add entries
-      ProtocolCache.get_protocol(:https, "keep.com", 443)
-      ProtocolCache.get_protocol(:https, "remove.com", 443)
+      # Add entries directly to ETS (avoids network calls)
+      now = System.monotonic_time(:millisecond)
+      expires = now + 86_400_000
+      :ets.insert(:http_protocol_cache, {{"keep.com", 443}, {:http2, now, expires, :detected}})
+      :ets.insert(:http_protocol_cache, {{"remove.com", 443}, {:http2, now, expires, :detected}})
 
       # Clear specific host
       ProtocolCache.clear_cache("remove.com", 443)
 
-      # First should still be cached
+      # First should still be cached (hits counter increases)
       stats_before = ProtocolCache.get_stats()
       ProtocolCache.get_protocol(:https, "keep.com", 443)
       stats_after = ProtocolCache.get_stats()
       assert stats_after.hits > stats_before.hits
 
-      # Second should be re-detected
-      stats_before2 = ProtocolCache.get_stats()
-      ProtocolCache.get_protocol(:https, "remove.com", 443)
-      stats_after2 = ProtocolCache.get_stats()
-      assert stats_after2.detections > stats_before2.detections
+      # Second was cleared - verify it's gone from cache
+      assert :ets.lookup(:http_protocol_cache, {"remove.com", 443}) == []
     end
   end
 

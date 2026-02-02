@@ -3,7 +3,7 @@ defmodule ReactiveProxyWeb.TenantShow.PoolTuningTest do
   Tests for pool tuning settings section in tenant settings UI.
   TDD: These tests should be written FIRST and should FAIL until implementation is complete.
   """
-  use ReactiveProxyWeb.ConnCase, async: false
+  use ReactiveProxyWeb.ConnCase, async: true
   import Phoenix.LiveViewTest
   import ReactiveProxy.TestHelpers
 
@@ -110,7 +110,7 @@ defmodule ReactiveProxyWeb.TenantShow.PoolTuningTest do
     end
 
     test "can update http1_pool_size", %{conn: conn, tenant: tenant} do
-      {:ok, view, _html} = live(conn, ~p"/tenants/#{tenant.id}")
+      {:ok, _view, _html} = live(conn, ~p"/tenants/#{tenant.id}")
 
       # Enter edit mode and update value
       # This will depend on actual UI implementation
@@ -144,7 +144,7 @@ defmodule ReactiveProxyWeb.TenantShow.PoolTuningTest do
       assert updated.http1_pool_size == 25
 
       # Visit the page
-      {:ok, view, _html} = live(conn, ~p"/tenants/#{tenant.id}")
+      {:ok, _view, _html} = live(conn, ~p"/tenants/#{tenant.id}")
 
       # The UI should allow clearing the field
       # Actual implementation may vary
@@ -160,7 +160,7 @@ defmodule ReactiveProxyWeb.TenantShow.PoolTuningTest do
   end
 
   describe "validation errors" do
-    test "shows error for invalid pool size", %{conn: conn, tenant: tenant} do
+    test "shows error for invalid pool size", %{conn: _conn, tenant: tenant} do
       # Attempt to set invalid value directly
       result =
         tenant
@@ -171,7 +171,7 @@ defmodule ReactiveProxyWeb.TenantShow.PoolTuningTest do
       assert match?({:error, _}, result)
     end
 
-    test "shows error for invalid busy threshold", %{conn: conn, tenant: tenant} do
+    test "shows error for invalid busy threshold", %{conn: _conn, tenant: tenant} do
       result =
         tenant
         |> Ash.Changeset.for_update(:update_pool_settings, %{http2_busy_threshold: 2.0})

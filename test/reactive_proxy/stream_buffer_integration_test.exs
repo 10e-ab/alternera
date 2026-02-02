@@ -1,14 +1,22 @@
 defmodule ReactiveProxy.StreamBufferIntegrationTest do
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
 
   alias ReactiveProxy.StreamBuffer
 
   @moduletag :integration
 
   setup do
-    # StreamBuffer is already started by application
-    # Clean up any subscriptions from this process
-    StreamBuffer.unsubscribe(self())
+    # Start isolated test instance for this test process
+    {:ok, pid} = StreamBuffer.start_test_instance(self())
+
+    on_exit(fn ->
+      try do
+        if Process.alive?(pid), do: GenServer.stop(pid, :normal, 100)
+      catch
+        :exit, _ -> :ok
+      end
+    end)
+
     :ok
   end
 
@@ -95,7 +103,7 @@ defmodule ReactiveProxy.StreamBufferIntegrationTest do
     test "system stable at 1000 msg/sec with 5 users" do
       # Start 5 subscriber processes
       subscribers =
-        for i <- 1..5 do
+        for _i <- 1..5 do
           Task.async(fn ->
             StreamBuffer.subscribe([:http_exchanges], self())
 

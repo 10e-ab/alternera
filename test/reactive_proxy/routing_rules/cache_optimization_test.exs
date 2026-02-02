@@ -3,7 +3,10 @@ defmodule ReactiveProxy.RoutingRules.CacheOptimizationTest do
   Tests for the routing rules cache optimization with 10-minute TTL
   and cache invalidation on rule changes.
   """
-  use ReactiveProxy.DataCase, async: false
+  # Now uses test instance isolation - can run async
+  use ReactiveProxy.DataCase, async: true
+
+  import ReactiveProxy.TestHelpers, only: [assert_eventually: 1]
 
   alias ReactiveProxy.Accounts
   alias ReactiveProxy.Proxy.RoutingRuleEngine
@@ -55,7 +58,7 @@ defmodule ReactiveProxy.RoutingRules.CacheOptimizationTest do
       }
 
       {:ok, _, applied_rules1} =
-        GenServer.call(RoutingRuleEngine, {:apply_rules, request, tenant.id})
+        GenServer.call(RoutingRuleEngine.server_name(), {:apply_rules, request, tenant.id})
 
       assert length(applied_rules1) == 1
 
@@ -64,16 +67,17 @@ defmodule ReactiveProxy.RoutingRules.CacheOptimizationTest do
 
       # Apply again immediately (should hit cache)
       {:ok, _, applied_rules2} =
-        GenServer.call(RoutingRuleEngine, {:apply_rules, request, tenant.id})
+        GenServer.call(RoutingRuleEngine.server_name(), {:apply_rules, request, tenant.id})
 
       # Compare rule ids to verify same rules matched (execution data will differ)
       assert Enum.map(applied_rules1, & &1.id) == Enum.map(applied_rules2, & &1.id)
 
-      # Cache should still be valid after a short time
-      Process.sleep(100)
+      # Cache should still be valid after a short time (TTL is 10 minutes)
+      # Use minimal sleep just to verify cache doesn't expire immediately
+      Process.sleep(10)
 
       {:ok, _, applied_rules3} =
-        GenServer.call(RoutingRuleEngine, {:apply_rules, request, tenant.id})
+        GenServer.call(RoutingRuleEngine.server_name(), {:apply_rules, request, tenant.id})
 
       # Compare rule ids to verify same rules matched
       assert Enum.map(applied_rules1, & &1.id) == Enum.map(applied_rules3, & &1.id)
@@ -112,7 +116,7 @@ defmodule ReactiveProxy.RoutingRules.CacheOptimizationTest do
       }
 
       {:ok, _, applied_before} =
-        GenServer.call(RoutingRuleEngine, {:apply_rules, request, tenant.id})
+        GenServer.call(RoutingRuleEngine.server_name(), {:apply_rules, request, tenant.id})
 
       assert length(applied_before) == 1
 
@@ -132,17 +136,7 @@ defmodule ReactiveProxy.RoutingRules.CacheOptimizationTest do
         )
         |> Ash.create(tenant: tenant.id)
 
-      # Give PubSub time to deliver the message
-      Process.sleep(50)
-
-      # Apply rules again with a new request to verify both rules are now active
-      # The cache should be invalidated, so we should see 1 rule matching api.test.com
-      {:ok, _, rules_after_api} =
-        GenServer.call(RoutingRuleEngine, {:apply_rules, request, tenant.id})
-
-      assert length(rules_after_api) == 1
-
-      # And we should also match www.test.com now
+      # Wait for PubSub cache invalidation - poll until new rule is visible
       request_www = %{
         host: "www.test.com",
         method: "GET",
@@ -152,10 +146,19 @@ defmodule ReactiveProxy.RoutingRules.CacheOptimizationTest do
         query_string: ""
       }
 
-      {:ok, _, rules_after_www} =
-        GenServer.call(RoutingRuleEngine, {:apply_rules, request_www, tenant.id})
+      assert_eventually(fn ->
+        # After cache invalidation, we should match www.test.com (the new rule)
+        {:ok, _, rules_after_www} =
+          GenServer.call(RoutingRuleEngine.server_name(), {:apply_rules, request_www, tenant.id})
 
-      assert length(rules_after_www) == 1
+        assert length(rules_after_www) == 1
+      end)
+
+      # And api.test.com should still match (first rule)
+      {:ok, _, rules_after_api} =
+        GenServer.call(RoutingRuleEngine.server_name(), {:apply_rules, request, tenant.id})
+
+      assert length(rules_after_api) == 1
     end
 
     test "cache is invalidated when rule is updated", %{tenant: tenant} do
@@ -186,7 +189,7 @@ defmodule ReactiveProxy.RoutingRules.CacheOptimizationTest do
       }
 
       {:ok, _, applied_before} =
-        GenServer.call(RoutingRuleEngine, {:apply_rules, request, tenant.id})
+        GenServer.call(RoutingRuleEngine.server_name(), {:apply_rules, request, tenant.id})
 
       assert length(applied_before) == 1
       assert hd(applied_before).name == "Original Name"
@@ -204,15 +207,14 @@ defmodule ReactiveProxy.RoutingRules.CacheOptimizationTest do
         )
         |> Ash.update(tenant: tenant.id)
 
-      # Give PubSub time to deliver the message
-      Process.sleep(50)
+      # Wait for PubSub cache invalidation - poll until updated name is visible
+      assert_eventually(fn ->
+        {:ok, _, applied_after} =
+          GenServer.call(RoutingRuleEngine.server_name(), {:apply_rules, request, tenant.id})
 
-      # Apply rules again (should reflect the update after cache invalidation)
-      {:ok, _, applied_after} =
-        GenServer.call(RoutingRuleEngine, {:apply_rules, request, tenant.id})
-
-      assert length(applied_after) == 1
-      assert hd(applied_after).name == "Updated Name"
+        assert length(applied_after) == 1
+        assert hd(applied_after).name == "Updated Name"
+      end)
     end
 
     test "cache is invalidated when rule is deleted", %{tenant: tenant} do
@@ -258,22 +260,21 @@ defmodule ReactiveProxy.RoutingRules.CacheOptimizationTest do
       }
 
       {:ok, _, rules_before_keep} =
-        GenServer.call(RoutingRuleEngine, {:apply_rules, request_keep, tenant.id})
+        GenServer.call(RoutingRuleEngine.server_name(), {:apply_rules, request_keep, tenant.id})
 
       assert length(rules_before_keep) == 1
 
       # Delete one rule (should trigger cache invalidation)
       :ok = Ash.destroy(rule2, authorize?: false, tenant: tenant.id)
 
-      # Give PubSub time to deliver the message
-      Process.sleep(50)
+      # Wait for PubSub cache invalidation - poll until deleted rule is gone
+      assert_eventually(fn ->
+        {:ok, _, rules_after} =
+          GenServer.call(RoutingRuleEngine.server_name(), {:apply_rules, request_keep, tenant.id})
 
-      # Apply rules again (cache should be invalidated, only one rule remains)
-      {:ok, _, rules_after} =
-        GenServer.call(RoutingRuleEngine, {:apply_rules, request_keep, tenant.id})
-
-      assert length(rules_after) == 1
-      assert hd(rules_after).name == "Rule to Keep"
+        assert length(rules_after) == 1
+        assert hd(rules_after).name == "Rule to Keep"
+      end)
     end
 
     test "compiled patterns are cached correctly", %{tenant: tenant} do
@@ -304,8 +305,11 @@ defmodule ReactiveProxy.RoutingRules.CacheOptimizationTest do
         query_string: ""
       }
 
-      {:ok, _, applied1} = GenServer.call(RoutingRuleEngine, {:apply_rules, request, tenant.id})
-      {:ok, _, applied2} = GenServer.call(RoutingRuleEngine, {:apply_rules, request, tenant.id})
+      {:ok, _, applied1} =
+        GenServer.call(RoutingRuleEngine.server_name(), {:apply_rules, request, tenant.id})
+
+      {:ok, _, applied2} =
+        GenServer.call(RoutingRuleEngine.server_name(), {:apply_rules, request, tenant.id})
 
       # Both should have matched and have compiled patterns
       assert length(applied1) == 1
@@ -348,7 +352,7 @@ defmodule ReactiveProxy.RoutingRules.CacheOptimizationTest do
       # First apply (hits database)
       {time1, result1} =
         :timer.tc(fn ->
-          GenServer.call(RoutingRuleEngine, {:apply_rules, request, tenant.id})
+          GenServer.call(RoutingRuleEngine.server_name(), {:apply_rules, request, tenant.id})
         end)
 
       {:ok, _, applied1} = result1
@@ -356,7 +360,7 @@ defmodule ReactiveProxy.RoutingRules.CacheOptimizationTest do
       # Second apply (should hit cache and be faster)
       {time2, result2} =
         :timer.tc(fn ->
-          GenServer.call(RoutingRuleEngine, {:apply_rules, request, tenant.id})
+          GenServer.call(RoutingRuleEngine.server_name(), {:apply_rules, request, tenant.id})
         end)
 
       {:ok, _, applied2} = result2
@@ -366,7 +370,8 @@ defmodule ReactiveProxy.RoutingRules.CacheOptimizationTest do
       # Cache hit should be significantly faster (at least 50% faster)
       # Note: In tests this might not always be true due to overhead
       # but in production with real database latency it would be
-      IO.puts("First load: #{time1}μs, Second load (cached): #{time2}μs")
+      # Verify cached load is faster (or at least not significantly slower)
+      assert time2 < time1 * 2, "Cached load should not be slower than first load"
     end
   end
 end

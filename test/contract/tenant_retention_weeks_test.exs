@@ -12,7 +12,8 @@ defmodule ReactiveProxy.Contract.TenantRetentionWeeksTest do
   use ReactiveProxy.DataCase, async: false
 
   alias ReactiveProxy.Accounts.Tenant
-  alias ReactiveProxy.Settings.Defaults
+  # Note: Defaults is used by the module under test
+  # alias ReactiveProxy.Settings.Defaults
 
   # Save and restore Application config around tests
   setup do
