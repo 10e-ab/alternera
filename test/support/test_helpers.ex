@@ -4,6 +4,62 @@ defmodule ReactiveProxy.TestHelpers do
   """
 
   @doc """
+  Repeatedly evaluates an assertion function until it passes or times out.
+
+  This is useful for testing asynchronous operations where you need to wait
+  for a condition to become true, but don't want to use a fixed `Process.sleep`.
+
+  The function succeeds as soon as the assertion passes, making tests faster
+  than using a fixed sleep duration.
+
+  ## Options
+
+  - `timeout` - Maximum time to wait in milliseconds (default: 50)
+  - `interval` - Time between retries in milliseconds (default: 2)
+
+  ## Examples
+
+      # Wait for a database record to be updated
+      assert_eventually(fn ->
+        record = Repo.reload!(record)
+        assert record.status == :processed
+      end)
+
+      # With custom timeout for slower operations
+      assert_eventually(fn ->
+        assert length(get_results()) == 5
+      end, timeout: 500)
+
+      # Can also return values
+      result = assert_eventually(fn ->
+        stats = get_stats()
+        assert stats.count > 0
+        stats
+      end)
+
+  """
+  def assert_eventually(fun, opts \\ [])
+
+  def assert_eventually(fun, opts) when is_function(fun, 0) do
+    timeout = Keyword.get(opts, :timeout, 50)
+    interval = Keyword.get(opts, :interval, 2)
+    do_assert_eventually(fun, timeout, interval)
+  end
+
+  defp do_assert_eventually(_fun, timeout, _interval) when timeout <= 0 do
+    raise ExUnit.AssertionError,
+      message: "assert_eventually timed out waiting for assertion to pass"
+  end
+
+  defp do_assert_eventually(fun, timeout, interval) do
+    fun.()
+  rescue
+    ExUnit.AssertionError ->
+      Process.sleep(interval)
+      do_assert_eventually(fun, timeout - interval, interval)
+  end
+
+  @doc """
   Create a test tenant.
   """
   def create_tenant(attrs \\ %{}) do
