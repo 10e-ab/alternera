@@ -1,10 +1,8 @@
 # Exclude integration tests by default
 # Run with: mix test --include integration
 # For integration tests, use the standalone script: elixir scripts/run_integration_tests.exs
-# :live_proxy tests require a running proxy server on port 8888
-# :requires_app tests require application GenServers (RateLimitManager, etc.)
 # :network tests make real network calls and are slow
-ExUnit.configure(exclude: [:integration, :live_proxy, :requires_app, :network])
+ExUnit.configure(exclude: [:integration, :network])
 
 ExUnit.start()
 
