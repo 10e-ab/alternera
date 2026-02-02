@@ -5,6 +5,18 @@ defmodule ReactiveProxy.SettingsCache do
 
   Uses ETS with :read_concurrency for fast concurrent reads from the hot path.
   GenServer is only used for write operations (refresh, update).
+
+  ## Test Isolation
+
+  For async tests, each test can start its own isolated SettingsCache instance:
+
+      setup do
+        {:ok, _pid} = SettingsCache.start_test_instance(self())
+        :ok
+      end
+
+  This creates a private GenServer and ETS table for the test process.
+  All SettingsCache calls from that process will use the isolated instance.
   """
   use GenServer
   require Logger
@@ -16,13 +28,53 @@ defmodule ReactiveProxy.SettingsCache do
   # Refresh cache every 5 minutes as a safety measure
   @refresh_interval :timer.minutes(5)
 
-  # ETS table for concurrent settings lookups (hot path)
-  @settings_table :settings_cache_ets
+  # Default ETS table for concurrent settings lookups (hot path)
+  @default_table :settings_cache_ets
+  @default_server __MODULE__
+
+  # Process dictionary keys for test isolation
+  @pdict_server_key :settings_cache_server
+  @pdict_table_key :settings_cache_table
 
   # Client API
 
   def start_link(opts \\ []) do
-    GenServer.start_link(__MODULE__, opts, name: __MODULE__)
+    name = Keyword.get(opts, :name, @default_server)
+    GenServer.start_link(__MODULE__, opts, name: name)
+  end
+
+  @doc """
+  Start an isolated SettingsCache instance for a test process.
+  The instance is linked to the test process and will be cleaned up automatically.
+  Sets up process dictionary so all calls from this process use the isolated instance.
+  """
+  def start_test_instance(test_pid) when is_pid(test_pid) do
+    # Generate unique names for this test
+    unique_id = :erlang.phash2({test_pid, System.monotonic_time()})
+    server_name = :"settings_cache_test_#{unique_id}"
+    table_name = :"settings_cache_ets_test_#{unique_id}"
+
+    # Store in process dictionary so all calls use this instance
+    Process.put(@pdict_server_key, server_name)
+    Process.put(@pdict_table_key, table_name)
+
+    # Start the GenServer with custom names, skip initial DB load for tests
+    opts = [name: server_name, table_name: table_name, skip_initial_load: true]
+    GenServer.start_link(__MODULE__, opts, name: server_name)
+  end
+
+  @doc """
+  Get the current server name (from process dictionary or default).
+  """
+  def server_name do
+    Process.get(@pdict_server_key, @default_server)
+  end
+
+  @doc """
+  Get the current ETS table name (from process dictionary or default).
+  """
+  def table_name do
+    Process.get(@pdict_table_key, @default_table)
   end
 
   @doc """
@@ -35,10 +87,12 @@ defmodule ReactiveProxy.SettingsCache do
   def get_settings(nil), do: %{}
 
   def get_settings(tenant_id) do
-    if table_exists?() do
+    table = table_name()
+
+    if table_exists?(table) do
       normalized_id = normalize_tenant_id(tenant_id)
 
-      case :ets.lookup(@settings_table, {:settings, normalized_id}) do
+      case :ets.lookup(table, {:settings, normalized_id}) do
         [{_, settings}] -> settings
         [] -> %{}
       end
@@ -50,8 +104,9 @@ defmodule ReactiveProxy.SettingsCache do
   @doc """
   Check if the ETS table exists. Used for defensive checks during restarts.
   """
-  def table_exists? do
-    :ets.info(@settings_table, :size) != :undefined
+  def table_exists?(table \\ nil) do
+    t = table || table_name()
+    :ets.info(t, :size) != :undefined
   end
 
   @doc """
@@ -131,7 +186,7 @@ defmodule ReactiveProxy.SettingsCache do
   Refresh the cache from database. Called when settings are updated.
   """
   def refresh do
-    GenServer.cast(__MODULE__, :refresh)
+    GenServer.cast(server_name(), :refresh)
   end
 
   @doc """
@@ -139,7 +194,7 @@ defmodule ReactiveProxy.SettingsCache do
   Uses async cast for performance - callers don't need to wait for ETS update.
   """
   def update_tenant_settings(tenant_id, tenant) do
-    GenServer.cast(__MODULE__, {:update_tenant, tenant_id, tenant})
+    GenServer.cast(server_name(), {:update_tenant, tenant_id, tenant})
   end
 
   @doc """
@@ -147,42 +202,53 @@ defmodule ReactiveProxy.SettingsCache do
   Blocks until the ETS cache is updated. Use in tests where immediate consistency is needed.
   """
   def update_tenant_settings_sync(tenant_id, tenant) do
-    GenServer.call(__MODULE__, {:update_tenant_sync, tenant_id, tenant})
+    GenServer.call(server_name(), {:update_tenant_sync, tenant_id, tenant})
   end
 
   # Server Callbacks
 
   @impl true
-  def init(_opts) do
+  def init(opts) do
+    table = Keyword.get(opts, :table_name, @default_table)
+    skip_initial_load = Keyword.get(opts, :skip_initial_load, false)
+
     # Create ETS table for concurrent reads
     # :set for unique keys, :public for access from any process,
     # :named_table for global access, :read_concurrency for fast concurrent reads
-    :ets.new(@settings_table, [
+    :ets.new(table, [
       :set,
       :public,
       :named_table,
       {:read_concurrency, true}
     ])
 
-    # Load settings immediately on startup and populate ETS
-    tenant_settings = load_tenant_settings()
-    populate_ets(tenant_settings)
+    # Load settings immediately on startup (unless skipped for tests)
+    tenant_settings =
+      if skip_initial_load do
+        %{}
+      else
+        load_tenant_settings()
+      end
 
-    # Schedule periodic refresh as a safety measure
-    schedule_refresh()
+    populate_ets(table, tenant_settings)
+
+    # Schedule periodic refresh as a safety measure (skip for test instances)
+    unless skip_initial_load do
+      schedule_refresh()
+    end
 
     Logger.info(
-      "Settings cache initialized with settings for #{map_size(tenant_settings)} tenants (using ETS)"
+      "Settings cache initialized with settings for #{map_size(tenant_settings)} tenants (using ETS table: #{table})"
     )
 
-    # GenServer state only used for tracking, all reads go through ETS
-    {:ok, %{tenant_count: map_size(tenant_settings)}}
+    # GenServer state tracks table name and tenant count
+    {:ok, %{table: table, tenant_count: map_size(tenant_settings)}}
   end
 
   @impl true
-  def handle_cast(:refresh, state) do
+  def handle_cast(:refresh, %{table: table} = state) do
     tenant_settings = load_tenant_settings()
-    populate_ets(tenant_settings)
+    populate_ets(table, tenant_settings)
 
     Logger.info("Settings cache refreshed with settings for #{map_size(tenant_settings)} tenants")
 
@@ -190,12 +256,12 @@ defmodule ReactiveProxy.SettingsCache do
   end
 
   @impl true
-  def handle_cast({:update_tenant, tenant_id, tenant}, state) do
+  def handle_cast({:update_tenant, tenant_id, tenant}, %{table: table} = state) do
     # Update the specific tenant's settings in ETS
     # Normalize tenant_id to ensure consistent format with get_settings/1 lookups
     normalized_id = normalize_tenant_id(tenant_id)
     updated_settings = tenant_to_settings_map(tenant)
-    :ets.insert(@settings_table, {{:settings, normalized_id}, updated_settings})
+    :ets.insert(table, {{:settings, normalized_id}, updated_settings})
 
     Logger.debug(
       "Updated ETS cache for tenant #{normalized_id} with settings: #{inspect(updated_settings)}"
@@ -205,12 +271,12 @@ defmodule ReactiveProxy.SettingsCache do
   end
 
   @impl true
-  def handle_call({:update_tenant_sync, tenant_id, tenant}, _from, state) do
+  def handle_call({:update_tenant_sync, tenant_id, tenant}, _from, %{table: table} = state) do
     # Synchronous update - same as cast but returns :ok when done
     # Normalize tenant_id to ensure consistent format with get_settings/1 lookups
     normalized_id = normalize_tenant_id(tenant_id)
     updated_settings = tenant_to_settings_map(tenant)
-    :ets.insert(@settings_table, {{:settings, normalized_id}, updated_settings})
+    :ets.insert(table, {{:settings, normalized_id}, updated_settings})
 
     Logger.debug(
       "Updated ETS cache (sync) for tenant #{normalized_id} with settings: #{inspect(updated_settings)}"
@@ -220,9 +286,9 @@ defmodule ReactiveProxy.SettingsCache do
   end
 
   @impl true
-  def handle_info(:scheduled_refresh, state) do
+  def handle_info(:scheduled_refresh, %{table: table} = state) do
     tenant_settings = load_tenant_settings()
-    populate_ets(tenant_settings)
+    populate_ets(table, tenant_settings)
     schedule_refresh()
     {:noreply, %{state | tenant_count: map_size(tenant_settings)}}
   end
@@ -230,17 +296,17 @@ defmodule ReactiveProxy.SettingsCache do
   # Populate ETS table with tenant settings
   # Uses atomic insert-or-update to avoid race conditions
   # (delete_all_objects would create a window where ETS is empty)
-  defp populate_ets(tenant_settings) do
+  defp populate_ets(table, tenant_settings) do
     # Get current tenant IDs in ETS before update
     current_keys =
-      :ets.match(@settings_table, {{:settings, :"$1"}, :_})
+      :ets.match(table, {{:settings, :"$1"}, :_})
       |> List.flatten()
       |> MapSet.new()
 
     # Insert/update all tenants from database
     new_keys =
       Enum.reduce(tenant_settings, MapSet.new(), fn {tenant_id, settings}, acc ->
-        :ets.insert(@settings_table, {{:settings, tenant_id}, settings})
+        :ets.insert(table, {{:settings, tenant_id}, settings})
         MapSet.put(acc, tenant_id)
       end)
 
@@ -249,7 +315,7 @@ defmodule ReactiveProxy.SettingsCache do
     stale_keys = MapSet.difference(current_keys, new_keys)
 
     Enum.each(stale_keys, fn tenant_id ->
-      :ets.delete(@settings_table, {:settings, tenant_id})
+      :ets.delete(table, {:settings, tenant_id})
     end)
   end
 

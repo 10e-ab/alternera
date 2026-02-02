@@ -699,23 +699,28 @@ defmodule ReactiveProxy.SSL.CertificateManager do
     File.write!(config_file, ca_config)
 
     # Use system openssl to generate certificates (more reliable)
-    System.cmd("openssl", [
-      "req",
-      "-x509",
-      "-newkey",
-      "rsa:2048",
-      "-keyout",
-      ca_key_file(),
-      "-out",
-      ca_cert_file(),
-      "-days",
-      to_string(@ca_validity_days),
-      "-nodes",
-      "-config",
-      config_file,
-      "-subj",
-      "/C=US/ST=CA/L=San Francisco/O=ReactiveProxy/CN=ReactiveProxy Root CA"
-    ])
+    # stderr_to_stdout suppresses OpenSSL progress indicator (+++++) from console
+    System.cmd(
+      "openssl",
+      [
+        "req",
+        "-x509",
+        "-newkey",
+        "rsa:2048",
+        "-keyout",
+        ca_key_file(),
+        "-out",
+        ca_cert_file(),
+        "-days",
+        to_string(@ca_validity_days),
+        "-nodes",
+        "-config",
+        config_file,
+        "-subj",
+        "/C=US/ST=CA/L=San Francisco/O=ReactiveProxy/CN=ReactiveProxy Root CA"
+      ],
+      stderr_to_stdout: true
+    )
 
     # Clean up config file
     File.rm(config_file)
@@ -855,7 +860,8 @@ defmodule ReactiveProxy.SSL.CertificateManager do
   end
 
   defp generate_private_key(key_file) do
-    System.cmd("openssl", ["genrsa", "-out", key_file, "2048"])
+    # stderr_to_stdout suppresses OpenSSL progress indicator (+++++) from console
+    System.cmd("openssl", ["genrsa", "-out", key_file, "2048"], stderr_to_stdout: true)
   end
 
   defp generate_csr(key_file, csr_file, cn) do

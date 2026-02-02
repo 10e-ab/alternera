@@ -8,6 +8,15 @@ defmodule ReactiveProxy.RateLimiting.RateLimitManager do
   - Window resets via timers
   - Mode state management (recording vs passthrough)
   - Counter persistence across restarts
+
+  ## Test Isolation
+
+  For async tests, each test can start its own isolated instance:
+
+      setup do
+        {:ok, _pid} = RateLimitManager.start_test_instance(self())
+        :ok
+      end
   """
 
   use GenServer
@@ -17,8 +26,15 @@ defmodule ReactiveProxy.RateLimiting.RateLimitManager do
   alias ReactiveProxy.RateLimiting.RateLimitCounter
   alias ReactiveProxy.Repo
 
-  @table_name :rate_limit_counters
-  @mode_table :rate_limit_modes
+  # Default names
+  @default_server __MODULE__
+  @default_counter_table :rate_limit_counters
+  @default_mode_table :rate_limit_modes
+
+  # Process dictionary keys for test isolation
+  @pdict_server_key :rate_limit_manager_server
+  @pdict_counter_table_key :rate_limit_manager_counter_table
+  @pdict_mode_table_key :rate_limit_manager_mode_table
 
   # Valid values for safe atom conversion from database
   @valid_traffic_types %{
@@ -52,8 +68,56 @@ defmodule ReactiveProxy.RateLimiting.RateLimitManager do
 
   # Client API
 
+  @doc """
+  Get the current server name (from process dictionary or default).
+  """
+  def server_name do
+    Process.get(@pdict_server_key, @default_server)
+  end
+
+  @doc """
+  Get the current counter table name (from process dictionary or default).
+  """
+  def counter_table_name do
+    Process.get(@pdict_counter_table_key, @default_counter_table)
+  end
+
+  @doc """
+  Get the current mode table name (from process dictionary or default).
+  """
+  def mode_table_name do
+    Process.get(@pdict_mode_table_key, @default_mode_table)
+  end
+
+  @doc """
+  Start an isolated RateLimitManager instance for a test process.
+  Sets up process dictionary so all calls from this process use the isolated instance.
+  """
+  def start_test_instance(test_pid) when is_pid(test_pid) do
+    unique_id = :erlang.phash2({test_pid, System.monotonic_time()})
+    server_name = :"rate_limit_manager_test_#{unique_id}"
+    counter_table = :"rate_limit_counters_test_#{unique_id}"
+    mode_table = :"rate_limit_modes_test_#{unique_id}"
+
+    # Store in process dictionary
+    Process.put(@pdict_server_key, server_name)
+    Process.put(@pdict_counter_table_key, counter_table)
+    Process.put(@pdict_mode_table_key, mode_table)
+
+    # Start the GenServer with custom names, skip initial DB load for tests
+    opts = [
+      name: server_name,
+      counter_table: counter_table,
+      mode_table: mode_table,
+      skip_initial_load: true
+    ]
+
+    GenServer.start_link(__MODULE__, opts, name: server_name)
+  end
+
   def start_link(opts \\ []) do
-    GenServer.start_link(__MODULE__, opts, name: __MODULE__)
+    name = Keyword.get(opts, :name, @default_server)
+    GenServer.start_link(__MODULE__, opts, name: name)
   end
 
   @doc """
@@ -62,7 +126,7 @@ defmodule ReactiveProxy.RateLimiting.RateLimitManager do
   """
   @spec increment_counter(Ecto.UUID.t(), :http | :websocket, atom()) :: :ok
   def increment_counter(tenant_id, traffic_type, window) do
-    GenServer.cast(__MODULE__, {:increment, tenant_id, traffic_type, window})
+    GenServer.cast(server_name(), {:increment, tenant_id, traffic_type, window})
   end
 
   @doc """
@@ -72,10 +136,11 @@ defmodule ReactiveProxy.RateLimiting.RateLimitManager do
   @spec get_counter(Ecto.UUID.t(), :http | :websocket, atom()) :: non_neg_integer()
   def get_counter(tenant_id, traffic_type, window) do
     key = {tenant_id, traffic_type, window}
+    table = counter_table_name()
 
     # Guard against ETS table not existing (e.g., in tests)
-    if table_exists?(@table_name) do
-      case :ets.lookup(@table_name, key) do
+    if table_exists?(table) do
+      case :ets.lookup(table, key) do
         [{^key, counter}] ->
           # Check if counter is still valid
           if RateLimitCounter.valid?(counter, DateTime.utc_now()) do
@@ -101,10 +166,11 @@ defmodule ReactiveProxy.RateLimiting.RateLimitManager do
   @spec get_mode(Ecto.UUID.t(), :http | :websocket) :: :recording | :passthrough
   def get_mode(tenant_id, traffic_type) do
     key = {tenant_id, traffic_type}
+    table = mode_table_name()
 
     # Guard against ETS table not existing (e.g., in tests)
-    if table_exists?(@mode_table) do
-      case :ets.lookup(@mode_table, key) do
+    if table_exists?(table) do
+      case :ets.lookup(table, key) do
         [{^key, mode, _reason}] -> mode
         [] -> :recording
       end
@@ -120,7 +186,7 @@ defmodule ReactiveProxy.RateLimiting.RateLimitManager do
   """
   @spec set_mode(Ecto.UUID.t(), :http | :websocket, atom(), String.t()) :: :ok
   def set_mode(tenant_id, traffic_type, mode, reason) do
-    GenServer.call(__MODULE__, {:set_mode, tenant_id, traffic_type, mode, reason})
+    GenServer.call(server_name(), {:set_mode, tenant_id, traffic_type, mode, reason})
   end
 
   @doc """
@@ -128,36 +194,46 @@ defmodule ReactiveProxy.RateLimiting.RateLimitManager do
   """
   @spec manual_override(Ecto.UUID.t(), :http | :websocket, atom()) :: :ok
   def manual_override(tenant_id, traffic_type, mode) do
-    GenServer.call(__MODULE__, {:manual_override, tenant_id, traffic_type, mode})
+    GenServer.call(server_name(), {:manual_override, tenant_id, traffic_type, mode})
   end
 
   # Server Callbacks
 
   @impl true
-  def init(_opts) do
+  def init(opts) do
+    # Get table names from opts or use defaults
+    counter_table = Keyword.get(opts, :counter_table, @default_counter_table)
+    mode_table = Keyword.get(opts, :mode_table, @default_mode_table)
+    skip_initial_load = Keyword.get(opts, :skip_initial_load, false)
+
     # Create ETS tables
-    :ets.new(@table_name, [:named_table, :set, :public, read_concurrency: true])
-    :ets.new(@mode_table, [:named_table, :set, :public, read_concurrency: true])
+    :ets.new(counter_table, [:named_table, :set, :public, read_concurrency: true])
+    :ets.new(mode_table, [:named_table, :set, :public, read_concurrency: true])
 
-    Logger.info("[RateLimitManager] Started with ETS tables: #{@table_name}, #{@mode_table}")
+    Logger.info("[RateLimitManager] Started with ETS tables: #{counter_table}, #{mode_table}")
 
-    # Load persisted counters from database
-    load_persisted_counters()
+    state = %{counter_table: counter_table, mode_table: mode_table}
+
+    # Load persisted counters from database (skip for test instances)
+    unless skip_initial_load do
+      load_persisted_counters(state)
+    end
 
     # Schedule periodic window reset checks
     schedule_window_reset_check()
 
-    {:ok, %{}}
+    {:ok, state}
   end
 
   @impl true
   def handle_cast({:increment, tenant_id, traffic_type, window}, state) do
     key = {tenant_id, traffic_type, window}
     now = DateTime.utc_now()
+    counter_table = state.counter_table
 
     # Get or create counter
     counter =
-      case :ets.lookup(@table_name, key) do
+      case :ets.lookup(counter_table, key) do
         [{^key, existing_counter}] ->
           if RateLimitCounter.valid?(existing_counter, now) do
             %{existing_counter | count: existing_counter.count + 1}
@@ -174,11 +250,11 @@ defmodule ReactiveProxy.RateLimiting.RateLimitManager do
       end
 
     # Update ETS
-    :ets.insert(@table_name, {key, counter})
+    :ets.insert(counter_table, {key, counter})
 
     # Check if threshold exceeded
     if RateLimitCounter.exceeded?(counter) do
-      check_and_switch_mode(tenant_id, traffic_type, window, counter)
+      check_and_switch_mode(tenant_id, traffic_type, window, counter, state)
     end
 
     {:noreply, state}
@@ -187,7 +263,7 @@ defmodule ReactiveProxy.RateLimiting.RateLimitManager do
   @impl true
   def handle_call({:set_mode, tenant_id, traffic_type, mode, reason}, _from, state) do
     key = {tenant_id, traffic_type}
-    :ets.insert(@mode_table, {key, mode, reason})
+    :ets.insert(state.mode_table, {key, mode, reason})
 
     Logger.info(
       "[RateLimitManager] Mode changed for tenant #{tenant_id}/#{traffic_type}: #{mode} (#{reason})"
@@ -200,7 +276,7 @@ defmodule ReactiveProxy.RateLimiting.RateLimitManager do
   def handle_call({:manual_override, tenant_id, traffic_type, mode}, _from, state) do
     key = {tenant_id, traffic_type}
     reason = "manual_override"
-    :ets.insert(@mode_table, {key, mode, reason})
+    :ets.insert(state.mode_table, {key, mode, reason})
 
     Logger.warning(
       "[RateLimitManager] Manual override for tenant #{tenant_id}/#{traffic_type}: #{mode}"
@@ -212,7 +288,7 @@ defmodule ReactiveProxy.RateLimiting.RateLimitManager do
     end)
 
     # Broadcast manual override to StreamBuffer
-    counters = get_all_counters_for_tenant(tenant_id, traffic_type)
+    counters = get_all_counters_for_tenant(tenant_id, traffic_type, state)
 
     broadcast_rate_limit_update(
       tenant_id,
@@ -231,7 +307,7 @@ defmodule ReactiveProxy.RateLimiting.RateLimitManager do
   @impl true
   def handle_info(:check_window_resets, state) do
     # Check all counters and modes for potential auto-resume
-    check_auto_resume()
+    check_auto_resume(state)
 
     # Schedule next check
     schedule_window_reset_check()
@@ -240,11 +316,11 @@ defmodule ReactiveProxy.RateLimiting.RateLimitManager do
   end
 
   @impl true
-  def terminate(reason, _state) do
+  def terminate(reason, state) do
     Logger.info("[RateLimitManager] Terminating: #{inspect(reason)}")
 
     # Save persisted counters to database
-    save_persisted_counters()
+    save_persisted_counters(state)
 
     :ok
   end
@@ -289,11 +365,12 @@ defmodule ReactiveProxy.RateLimiting.RateLimitManager do
     end
   end
 
-  defp check_and_switch_mode(tenant_id, traffic_type, window, counter) do
+  defp check_and_switch_mode(tenant_id, traffic_type, window, counter, state) do
     # Check if already in passthrough mode
     key = {tenant_id, traffic_type}
+    mode_table = state.mode_table
 
-    case :ets.lookup(@mode_table, key) do
+    case :ets.lookup(mode_table, key) do
       [{^key, :passthrough, _reason}] ->
         # Already in passthrough mode, do nothing
         :ok
@@ -301,7 +378,7 @@ defmodule ReactiveProxy.RateLimiting.RateLimitManager do
       _ ->
         # Switch to passthrough mode
         reason = "#{counter.threshold}/#{window} exceeded"
-        :ets.insert(@mode_table, {key, :passthrough, reason})
+        :ets.insert(mode_table, {key, :passthrough, reason})
 
         Logger.warning(
           "[RateLimitManager] Rate limit exceeded for tenant #{tenant_id}/#{traffic_type}: #{reason} (count: #{counter.count})"
@@ -313,7 +390,7 @@ defmodule ReactiveProxy.RateLimiting.RateLimitManager do
         end)
 
         # Broadcast mode change to StreamBuffer
-        counters = get_all_counters_for_tenant(tenant_id, traffic_type)
+        counters = get_all_counters_for_tenant(tenant_id, traffic_type, state)
         mode = get_mode(tenant_id, traffic_type)
 
         broadcast_rate_limit_update(
@@ -330,18 +407,20 @@ defmodule ReactiveProxy.RateLimiting.RateLimitManager do
     end
   end
 
-  defp check_auto_resume do
+  defp check_auto_resume(state) do
+    mode_table = state.mode_table
+
     # Iterate through all modes in passthrough state
     passthrough_modes =
-      :ets.match(@mode_table, {:"$1", :passthrough, :"$2"})
+      :ets.match(mode_table, {:"$1", :passthrough, :"$2"})
       |> Enum.map(fn [key, reason] -> {key, reason} end)
 
     Enum.each(passthrough_modes, fn {{tenant_id, traffic_type}, _reason} ->
       # Check if all counters for this tenant/traffic_type are below threshold
-      if all_windows_below_threshold?(tenant_id, traffic_type) do
+      if all_windows_below_threshold?(tenant_id, traffic_type, state) do
         # Auto-resume - update ETS directly to avoid deadlock
         key = {tenant_id, traffic_type}
-        :ets.insert(@mode_table, {key, :recording, "auto_resumed"})
+        :ets.insert(mode_table, {key, :recording, "auto_resumed"})
 
         Logger.info(
           "[RateLimitManager] Auto-resumed recording for tenant #{tenant_id}/#{traffic_type}"
@@ -353,7 +432,7 @@ defmodule ReactiveProxy.RateLimiting.RateLimitManager do
         end)
 
         # Broadcast auto-resume to StreamBuffer
-        counters = get_all_counters_for_tenant(tenant_id, traffic_type)
+        counters = get_all_counters_for_tenant(tenant_id, traffic_type, state)
 
         broadcast_rate_limit_update(
           tenant_id,
@@ -369,13 +448,14 @@ defmodule ReactiveProxy.RateLimiting.RateLimitManager do
     end)
   end
 
-  defp all_windows_below_threshold?(tenant_id, traffic_type) do
+  defp all_windows_below_threshold?(tenant_id, traffic_type, state) do
     windows = [:second, :minute, :hour, :day, :week, :month]
+    counter_table = state.counter_table
 
     Enum.all?(windows, fn window ->
       key = {tenant_id, traffic_type, window}
 
-      case :ets.lookup(@table_name, key) do
+      case :ets.lookup(counter_table, key) do
         [{^key, counter}] ->
           not RateLimitCounter.exceeded?(counter) or
             not RateLimitCounter.valid?(counter, DateTime.utc_now())
@@ -431,13 +511,14 @@ defmodule ReactiveProxy.RateLimiting.RateLimitManager do
       Logger.warning("[RateLimitManager] Failed to broadcast rate limit update: #{inspect(e)}")
   end
 
-  defp get_all_counters_for_tenant(tenant_id, traffic_type) do
+  defp get_all_counters_for_tenant(tenant_id, traffic_type, state) do
     windows = [:second, :minute, :hour, :day, :week, :month]
+    counter_table = state.counter_table
 
     Enum.reduce(windows, %{}, fn window, acc ->
       key = {tenant_id, traffic_type, window}
 
-      case :ets.lookup(@table_name, key) do
+      case :ets.lookup(counter_table, key) do
         [{^key, counter}] ->
           if RateLimitCounter.valid?(counter, DateTime.utc_now()) do
             Map.put(acc, window, %{count: counter.count, threshold: counter.threshold})
@@ -453,11 +534,12 @@ defmodule ReactiveProxy.RateLimiting.RateLimitManager do
 
   # Counter Persistence Helpers
 
-  defp save_persisted_counters do
+  defp save_persisted_counters(state) do
     Logger.info("[RateLimitManager] Saving persisted counters to database")
+    counter_table = state.counter_table
 
     # Get all counters from ETS
-    all_counters = :ets.tab2list(@table_name)
+    all_counters = :ets.tab2list(counter_table)
 
     # Filter for counters that should be persisted
     persisted_counters =
@@ -497,8 +579,9 @@ defmodule ReactiveProxy.RateLimiting.RateLimitManager do
       Logger.error("[RateLimitManager] Failed to save persisted counters: #{inspect(e)}")
   end
 
-  defp load_persisted_counters do
+  defp load_persisted_counters(state) do
     Logger.info("[RateLimitManager] Loading persisted counters from database")
+    counter_table = state.counter_table
 
     # Load all persisted counters
     counters =
@@ -550,7 +633,7 @@ defmodule ReactiveProxy.RateLimiting.RateLimitManager do
               }
 
               key = {tenant_id, traffic_type, window}
-              :ets.insert(@table_name, {key, counter_struct})
+              :ets.insert(counter_table, {key, counter_struct})
 
               Logger.debug(
                 "[RateLimitManager] Restored counter for tenant #{tenant_id}/#{traffic_type}/#{window}: count=#{counter_row.count}"

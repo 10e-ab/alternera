@@ -3,6 +3,17 @@ defmodule ReactiveProxy.Proxy.Authenticator do
   Handles proxy authentication with caching for performance.
   Supports both HTTP Basic Authentication (RFC 7617) and IP-based authentication.
   Now uses ProxyUser instead of ProxyCredential for multitenancy support.
+
+  ## Test Isolation
+
+  For async tests, each test can use its own isolated cache tables:
+
+      setup do
+        Authenticator.start_test_instance(self())
+        :ok
+      end
+
+  This creates private ETS tables for the test process.
   """
 
   require Logger
@@ -10,20 +21,64 @@ defmodule ReactiveProxy.Proxy.Authenticator do
 
   # Cache TTL: 5 minutes
   @cache_ttl_ms 5 * 60 * 1000
-  @ets_table :proxy_auth_cache
-  @ip_cache_table :proxy_ip_cache
+
+  # Default table names
+  @default_auth_table :proxy_auth_cache
+  @default_ip_table :proxy_ip_cache
+
+  # Process dictionary keys for test isolation
+  @pdict_auth_table_key :authenticator_auth_table
+  @pdict_ip_table_key :authenticator_ip_table
+
+  @doc """
+  Get the current auth cache table name (from process dictionary or default).
+  """
+  def auth_table_name do
+    Process.get(@pdict_auth_table_key, @default_auth_table)
+  end
+
+  @doc """
+  Get the current IP cache table name (from process dictionary or default).
+  """
+  def ip_table_name do
+    Process.get(@pdict_ip_table_key, @default_ip_table)
+  end
+
+  @doc """
+  Start isolated cache tables for a test process.
+  Sets up process dictionary so all calls from this process use the isolated tables.
+  Returns :ok.
+  """
+  def start_test_instance(test_pid) when is_pid(test_pid) do
+    unique_id = :erlang.phash2({test_pid, System.monotonic_time()})
+    auth_table = :"proxy_auth_cache_test_#{unique_id}"
+    ip_table = :"proxy_ip_cache_test_#{unique_id}"
+
+    # Store in process dictionary
+    Process.put(@pdict_auth_table_key, auth_table)
+    Process.put(@pdict_ip_table_key, ip_table)
+
+    # Create the tables
+    :ets.new(auth_table, [:set, :public, :named_table, {:read_concurrency, true}])
+    :ets.new(ip_table, [:set, :public, :named_table, {:read_concurrency, true}])
+
+    :ok
+  end
 
   @doc """
   Initialize the ETS cache tables for authentication.
   Should be called during application startup.
   """
   def init_cache do
-    if :ets.whereis(@ets_table) == :undefined do
-      :ets.new(@ets_table, [:set, :public, :named_table, {:read_concurrency, true}])
+    auth_table = auth_table_name()
+    ip_table = ip_table_name()
+
+    if :ets.whereis(auth_table) == :undefined do
+      :ets.new(auth_table, [:set, :public, :named_table, {:read_concurrency, true}])
     end
 
-    if :ets.whereis(@ip_cache_table) == :undefined do
-      :ets.new(@ip_cache_table, [:set, :public, :named_table, {:read_concurrency, true}])
+    if :ets.whereis(ip_table) == :undefined do
+      :ets.new(ip_table, [:set, :public, :named_table, {:read_concurrency, true}])
     end
 
     # Don't pre-load IP addresses during init - they'll be loaded on first auth attempt
@@ -249,7 +304,9 @@ defmodule ReactiveProxy.Proxy.Authenticator do
   defp authenticate_by_ip(client_ip) do
     # Fast path: direct ETS lookup without any checks
     # Table is created in init_cache/0 during application startup
-    case :ets.lookup(@ip_cache_table, client_ip) do
+    ip_table = ip_table_name()
+
+    case :ets.lookup(ip_table, client_ip) do
       [{^client_ip, proxy_user_id, auth_mode, tenant_id, display_name, expiry}] ->
         if System.monotonic_time(:millisecond) < expiry do
           {:ok, proxy_user_id, client_ip, auth_mode, tenant_id, display_name}
@@ -268,7 +325,9 @@ defmodule ReactiveProxy.Proxy.Authenticator do
 
   # Separate function for retry to avoid recursion and keep hot path clean
   defp retry_ip_lookup(client_ip) do
-    case :ets.lookup(@ip_cache_table, client_ip) do
+    ip_table = ip_table_name()
+
+    case :ets.lookup(ip_table, client_ip) do
       [{^client_ip, proxy_user_id, auth_mode, tenant_id, display_name, _}] ->
         {:ok, proxy_user_id, client_ip, auth_mode, tenant_id, display_name}
 
@@ -279,11 +338,12 @@ defmodule ReactiveProxy.Proxy.Authenticator do
 
   # Atomic refresh with lock to prevent thundering herd
   defp do_refresh_ip_cache_once do
+    ip_table = ip_table_name()
     current_time = System.monotonic_time(:millisecond)
 
     # Use :ets.update_counter with a default to atomically check-and-set
     # This prevents multiple processes from refreshing simultaneously
-    case :ets.lookup(@ip_cache_table, :refresh_lock) do
+    case :ets.lookup(ip_table, :refresh_lock) do
       [{:refresh_lock, last_refresh}] when current_time - last_refresh < 1000 ->
         # Recently refreshed, skip
         :ok
@@ -291,19 +351,19 @@ defmodule ReactiveProxy.Proxy.Authenticator do
       _ ->
         # Try to acquire lock atomically
         # insert_new returns false if key already exists
-        if :ets.insert_new(@ip_cache_table, {:refresh_lock, current_time}) do
+        if :ets.insert_new(ip_table, {:refresh_lock, current_time}) do
           # We got the lock, do the refresh
           do_refresh_ip_cache()
         else
           # Someone else is refreshing, check if it's recent
-          case :ets.lookup(@ip_cache_table, :refresh_lock) do
+          case :ets.lookup(ip_table, :refresh_lock) do
             [{:refresh_lock, lock_time}] when current_time - lock_time < 1000 ->
               # Recent refresh in progress or completed, wait briefly
               Process.sleep(10)
 
             _ ->
               # Lock is stale, try to update it
-              :ets.insert(@ip_cache_table, {:refresh_lock, current_time})
+              :ets.insert(ip_table, {:refresh_lock, current_time})
               do_refresh_ip_cache()
           end
         end
@@ -313,6 +373,7 @@ defmodule ReactiveProxy.Proxy.Authenticator do
   # Called from do_refresh_ip_cache_once with lock protection
   defp do_refresh_ip_cache do
     import Ecto.Query
+    ip_table = ip_table_name()
 
     query =
       from ip in "proxy_ip_addresses",
@@ -333,21 +394,21 @@ defmodule ReactiveProxy.Proxy.Authenticator do
         expiry = current_time + @cache_ttl_ms
 
         # Clear old IP entries (keep lock and last_refresh markers)
-        :ets.match_delete(@ip_cache_table, {:_, :_, :_, :_, :_, :_})
+        :ets.match_delete(ip_table, {:_, :_, :_, :_, :_, :_})
 
         # Add new entries
         Enum.each(ip_addresses, fn ip_data ->
           auth_mode = parse_auth_mode(ip_data.proxy_user_auth_mode)
 
           :ets.insert(
-            @ip_cache_table,
+            ip_table,
             {ip_data.ip_address, ip_data.proxy_user_id, auth_mode, ip_data.tenant_id,
              ip_data.proxy_user_display_name, expiry}
           )
         end)
 
         # Update last refresh time
-        :ets.insert(@ip_cache_table, {:last_refresh, current_time})
+        :ets.insert(ip_table, {:last_refresh, current_time})
         Logger.info("IP cache refreshed with #{length(ip_addresses)} active IP addresses")
 
       error ->
@@ -372,7 +433,9 @@ defmodule ReactiveProxy.Proxy.Authenticator do
   # Cache helpers
 
   defp check_cache(cache_key) do
-    case :ets.lookup(@ets_table, cache_key) do
+    auth_table = auth_table_name()
+
+    case :ets.lookup(auth_table, cache_key) do
       [{^cache_key, value, expiry}] ->
         if System.monotonic_time(:millisecond) < expiry do
           case value do
@@ -385,7 +448,7 @@ defmodule ReactiveProxy.Proxy.Authenticator do
           end
         else
           # Expired
-          :ets.delete(@ets_table, cache_key)
+          :ets.delete(auth_table, cache_key)
           :miss
         end
 
@@ -395,8 +458,9 @@ defmodule ReactiveProxy.Proxy.Authenticator do
   end
 
   defp update_cache(cache_key, value) do
+    auth_table = auth_table_name()
     expiry = System.monotonic_time(:millisecond) + @cache_ttl_ms
-    :ets.insert(@ets_table, {cache_key, value, expiry})
+    :ets.insert(auth_table, {cache_key, value, expiry})
   end
 
   defp hash_for_cache(password) do

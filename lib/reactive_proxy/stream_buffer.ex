@@ -187,6 +187,12 @@ defmodule ReactiveProxy.StreamBuffer do
     :pool_stats
   ]
 
+  # Default server name
+  @default_server __MODULE__
+
+  # Process dictionary key for test isolation
+  @pdict_server_key :stream_buffer_server
+
   # Idle buffer cleanup configuration
   # Buffers without subscribers for this duration will be removed
   @idle_buffer_timeout_ms :timer.minutes(5)
@@ -194,6 +200,38 @@ defmodule ReactiveProxy.StreamBuffer do
   @idle_cleanup_interval_ms :timer.minutes(1)
 
   # Client API
+
+  @doc """
+  Get the current server name (from process dictionary or default).
+  """
+  def server_name do
+    Process.get(@pdict_server_key, @default_server)
+  end
+
+  @doc """
+  Start an isolated StreamBuffer instance for a test process.
+  Sets up process dictionary so all calls from this process use the isolated instance.
+
+  ## Example
+
+      setup do
+        {:ok, _pid} = StreamBuffer.start_test_instance(self())
+        :ok
+      end
+
+  """
+  def start_test_instance(test_pid, opts \\ []) when is_pid(test_pid) do
+    unique_id = :erlang.phash2({test_pid, System.monotonic_time()})
+    server_name = :"stream_buffer_test_#{unique_id}"
+
+    # Store in process dictionary
+    Process.put(@pdict_server_key, server_name)
+
+    # Start the GenServer with custom name and test options
+    # Default to fast batch interval (10ms) for tests unless specified
+    test_opts = Keyword.put_new(opts, :test_batch_interval, 10)
+    GenServer.start_link(__MODULE__, test_opts, name: server_name)
+  end
 
   @doc """
   Starts the StreamBuffer GenServer.
@@ -229,7 +267,7 @@ defmodule ReactiveProxy.StreamBuffer do
 
   """
   def add_message(stream_type, message, metadata \\ %{}) do
-    GenServer.cast(__MODULE__, {:add_message, stream_type, message, metadata})
+    GenServer.cast(server_name(), {:add_message, stream_type, message, metadata})
   end
 
   @doc """
@@ -265,7 +303,7 @@ defmodule ReactiveProxy.StreamBuffer do
 
   """
   def subscribe(stream_types, pid \\ self(), opts \\ []) do
-    GenServer.call(__MODULE__, {:subscribe, stream_types, pid, opts})
+    GenServer.call(server_name(), {:subscribe, stream_types, pid, opts})
   end
 
   @doc """
@@ -283,7 +321,7 @@ defmodule ReactiveProxy.StreamBuffer do
 
   """
   def update_active_streams(pid, stream_types) do
-    GenServer.cast(__MODULE__, {:update_active_streams, pid, stream_types})
+    GenServer.cast(server_name(), {:update_active_streams, pid, stream_types})
   end
 
   @doc """
@@ -304,7 +342,7 @@ defmodule ReactiveProxy.StreamBuffer do
 
   """
   def update_pause_state(pid, stream_type, paused) do
-    GenServer.cast(__MODULE__, {:update_pause_state, pid, stream_type, paused})
+    GenServer.cast(server_name(), {:update_pause_state, pid, stream_type, paused})
   end
 
   @doc """
@@ -322,7 +360,7 @@ defmodule ReactiveProxy.StreamBuffer do
 
   """
   def unsubscribe(pid \\ self()) do
-    GenServer.cast(__MODULE__, {:unsubscribe, pid})
+    GenServer.cast(server_name(), {:unsubscribe, pid})
   end
 
   @doc """
@@ -359,7 +397,7 @@ defmodule ReactiveProxy.StreamBuffer do
 
   """
   def get_stats(stream_type) do
-    GenServer.call(__MODULE__, {:get_stats, stream_type})
+    GenServer.call(server_name(), {:get_stats, stream_type})
   end
 
   @doc """
@@ -369,15 +407,27 @@ defmodule ReactiveProxy.StreamBuffer do
   This is useful for determining which tenants should receive broadcasts.
   """
   def get_tenants_with_active_subscribers(base_stream_type) do
-    GenServer.call(__MODULE__, {:get_tenants_with_active_subscribers, base_stream_type})
+    GenServer.call(server_name(), {:get_tenants_with_active_subscribers, base_stream_type})
   end
 
   # Server Callbacks
 
   @impl true
-  def init(_opts) do
+  def init(opts) do
     # Load configuration
     config = Application.get_env(:reactive_proxy, :stream_buffer, %{})
+
+    # For tests, allow overriding batch_interval via opts
+    # This speeds up tests that wait for batch delivery
+    test_batch_interval = Keyword.get(opts, :test_batch_interval)
+
+    config =
+      if test_batch_interval do
+        # Override batch_interval for all streams in test mode
+        Map.put(config, :test_batch_interval, test_batch_interval)
+      else
+        config
+      end
 
     # Start with empty buffers - they will be created dynamically per tenant
     # e.g., :http_exchanges_tenant_123, :websocket_messages_tenant_456
@@ -1160,12 +1210,17 @@ defmodule ReactiveProxy.StreamBuffer do
 
     now = System.monotonic_time(:millisecond)
 
+    # Use test_batch_interval if set (for faster tests), otherwise use stream config
+    batch_interval =
+      Map.get(state.config, :test_batch_interval) ||
+        Map.get(stream_config, :batch_interval, 100)
+
     buffer_state = %{
       messages: :queue.new(),
       count: 0,
       dropped: 0,
       enabled: global_enabled && Map.get(stream_config, :enabled, true),
-      batch_interval: Map.get(stream_config, :batch_interval, 100),
+      batch_interval: batch_interval,
       max_buffer_size: Map.get(stream_config, :max_buffer_size, 100),
       max_message_age: Map.get(stream_config, :max_message_age, 5),
       # Track when buffer was last active (had subscribers or messages)

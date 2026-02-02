@@ -35,7 +35,67 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
   # ETS table for request_rules storage (concurrent read/write)
   @request_rules_table :routing_request_rules_ets
 
+  # Default server name
+  @default_server __MODULE__
+
+  # Process dictionary key for test isolation
+  @pdict_server_key :routing_rule_engine_server
+
   # Client API
+
+  @doc """
+  Returns the current server name for this process.
+  Uses process dictionary for test isolation, falls back to default singleton.
+  """
+  def server_name do
+    Process.get(@pdict_server_key, @default_server)
+  end
+
+  @doc """
+  Starts a test-specific instance of the RoutingRuleEngine.
+
+  This creates an isolated GenServer instance for async tests, using the shared
+  ETS tables (which use tenant-scoped keys) but with its own server name and state.
+
+  The caller's process dictionary is updated to use this instance for all
+  subsequent calls to server_name/0.
+
+  ## Example
+
+      setup do
+        {:ok, pid} = RoutingRuleEngine.start_test_instance(self())
+        on_exit(fn -> if Process.alive?(pid), do: GenServer.stop(pid) end)
+        :ok
+      end
+  """
+  def start_test_instance(test_pid) when is_pid(test_pid) do
+    # Generate unique server name for this test
+    unique_id = :erlang.phash2({test_pid, System.monotonic_time()})
+    server_name = :"routing_rule_engine_test_#{unique_id}"
+
+    # Store server name in calling process's dictionary
+    Process.put(@pdict_server_key, server_name)
+
+    # Start the test instance with test-specific options
+    result =
+      GenServer.start_link(__MODULE__, [test_mode: true, test_pid: test_pid], name: server_name)
+
+    # After GenServer starts, allow it to access the test's sandbox
+    case result do
+      {:ok, gen_server_pid} ->
+        try do
+          Ecto.Adapters.SQL.Sandbox.allow(ReactiveProxy.Repo, test_pid, gen_server_pid)
+          Ecto.Adapters.SQL.Sandbox.allow(ReactiveProxy.TrafficRepo, test_pid, gen_server_pid)
+        rescue
+          _ -> :ok
+        end
+
+      _ ->
+        :ok
+    end
+
+    result
+  end
 
   @doc """
   Starts the routing rule engine.
@@ -135,7 +195,7 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
     )
 
     # Update cache stats via cast (non-blocking)
-    GenServer.cast(__MODULE__, {:update_cache_stats, cache_hit?})
+    GenServer.cast(server_name(), {:update_cache_stats, cache_hit?})
 
     # Find matching rules and apply transformations
     case process_request_direct(request, rules, tenant_id, start_time) do
@@ -162,7 +222,7 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
         end
 
         # Update stats via cast (non-blocking)
-        GenServer.cast(__MODULE__, {:update_request_stats, applied_rules != []})
+        GenServer.cast(server_name(), {:update_request_stats, applied_rules != []})
 
         {:ok, transformed_request, applied_rules}
     end
@@ -310,42 +370,48 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
   Clears the cache for a specific tenant or all tenants.
   """
   def clear_cache(tenant_id \\ :all) do
-    GenServer.cast(__MODULE__, {:clear_cache, tenant_id})
+    GenServer.cast(server_name(), {:clear_cache, tenant_id})
   end
 
   @doc """
   Gets statistics about rule processing.
   """
   def get_stats do
-    GenServer.call(__MODULE__, :get_stats)
+    GenServer.call(server_name(), :get_stats)
   end
 
   # Server Callbacks
 
   @impl true
-  def init(_opts) do
-    # Create ETS table for request_rules storage (concurrent read/write)
-    # This allows apply_response_transformations to bypass GenServer
-    :ets.new(@request_rules_table, [
-      :set,
-      :public,
-      :named_table,
-      {:read_concurrency, true},
-      {:write_concurrency, true}
-    ])
+  def init(opts) do
+    test_mode = Keyword.get(opts, :test_mode, false)
 
-    # Create ETS table for admission control using atomics
-    # This provides lock-free concurrent counting for rate limiting
-    :ets.new(@admission_control_table, [
-      :set,
-      :public,
-      :named_table
-    ])
+    # In test mode, ETS tables are shared from the main instance
+    # Only create them for the main (non-test) instance
+    unless test_mode do
+      # Create ETS table for request_rules storage (concurrent read/write)
+      # This allows apply_response_transformations to bypass GenServer
+      :ets.new(@request_rules_table, [
+        :set,
+        :public,
+        :named_table,
+        {:read_concurrency, true},
+        {:write_concurrency, true}
+      ])
 
-    # Initialize atomic counter for concurrent request tracking
-    # Using :atomics for lock-free, O(1) increment/decrement
-    atomics_ref = :atomics.new(1, signed: true)
-    :ets.insert(@admission_control_table, {:counter, atomics_ref})
+      # Create ETS table for admission control using atomics
+      # This provides lock-free concurrent counting for rate limiting
+      :ets.new(@admission_control_table, [
+        :set,
+        :public,
+        :named_table
+      ])
+
+      # Initialize atomic counter for concurrent request tracking
+      # Using :atomics for lock-free, O(1) increment/decrement
+      atomics_ref = :atomics.new(1, signed: true)
+      :ets.insert(@admission_control_table, {:counter, atomics_ref})
+    end
 
     state = %{
       stats: %{
@@ -362,19 +428,24 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
         admission_rejections: 0
       },
       # Track cache age per tenant
-      cache_timestamps: %{}
+      cache_timestamps: %{},
+      # Track test mode for conditional behavior
+      test_mode: test_mode
     }
 
-    # Subscribe to routing rule changes for cache invalidation
-    Phoenix.PubSub.subscribe(ReactiveProxy.PubSub, "routing_rules:changes")
+    # In test mode, skip PubSub subscription and cleanup scheduling
+    unless test_mode do
+      # Subscribe to routing rule changes for cache invalidation
+      Phoenix.PubSub.subscribe(ReactiveProxy.PubSub, "routing_rules:changes")
 
-    # Schedule periodic cleanup every 5 minutes
-    schedule_cleanup()
+      # Schedule periodic cleanup every 5 minutes
+      schedule_cleanup()
 
-    Logger.info(
-      "RoutingRuleEngine started with cache TTL: #{@cache_ttl_ms}ms, " <>
-        "max pending rules: #{@max_request_rules}, max concurrent: #{@max_concurrent_routing}"
-    )
+      Logger.info(
+        "RoutingRuleEngine started with cache TTL: #{@cache_ttl_ms}ms, " <>
+          "max pending rules: #{@max_request_rules}, max concurrent: #{@max_concurrent_routing}"
+      )
+    end
 
     {:ok, state}
   end
