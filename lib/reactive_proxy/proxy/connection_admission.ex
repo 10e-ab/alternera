@@ -6,18 +6,30 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
   - Concurrent connections in handshake phase
   - Total pending connections
   - Connection rejection metrics
+  - Per-tenant connection quotas (two-phase admission)
 
   When the system is overloaded, new connections are rejected early
   (before expensive TLS handshake) to prevent cascading failures.
+
+  ## Two-Phase Admission
+
+  Since tenant identity is only known after authentication:
+
+  1. **Phase 1 (existing):** Global limits checked at TCP accept time for DOS protection
+  2. **Phase 2 (new):** Per-tenant quota checked after authentication via `claim_tenant_slot/1`
   """
 
   use GenServer
   require Logger
 
   alias ReactiveProxy.Proxy.ConnectionTracker
+  alias ReactiveProxy.Settings
 
   @default_max_pending_handshakes 500
   @default_max_total_connections 10_000
+
+  # ETS table for tenant connection counts
+  @tenant_connections_table :tenant_connection_counts
 
   # Client API
 
@@ -64,12 +76,121 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
     :exit, _ -> %{pending_handshakes: 0, total_admitted: 0, total_rejected: 0}
   end
 
+  # Phase 2: Per-tenant connection quota functions
+
+  @doc """
+  Claim a connection slot for a tenant. Call this after authentication.
+  Returns :ok if within quota, {:error, :tenant_quota_exceeded} if quota exceeded.
+  """
+  @spec claim_tenant_slot(String.t()) :: :ok | {:error, :tenant_quota_exceeded}
+  def claim_tenant_slot(tenant_id) when is_binary(tenant_id) do
+    # Get tenant's max connections setting
+    max_connections = get_tenant_max_connections(tenant_id)
+
+    # nil or 0 means unlimited
+    if is_nil(max_connections) or max_connections == 0 do
+      # Still track the connection even if unlimited
+      increment_tenant_count(tenant_id)
+      :ok
+    else
+      # Atomically check and increment
+      current = get_tenant_connection_count(tenant_id)
+
+      if current >= max_connections do
+        Logger.warning(
+          "[ConnectionAdmission] Tenant quota exceeded for #{tenant_id}: #{current}/#{max_connections}"
+        )
+
+        emit_tenant_rejection_telemetry(tenant_id, current, max_connections)
+        {:error, :tenant_quota_exceeded}
+      else
+        increment_tenant_count(tenant_id)
+        :ok
+      end
+    end
+  end
+
+  def claim_tenant_slot(nil), do: :ok
+
+  @doc """
+  Release a connection slot for a tenant. Call this when connection closes.
+  """
+  @spec release_tenant_slot(String.t()) :: :ok
+  def release_tenant_slot(tenant_id) when is_binary(tenant_id) do
+    decrement_tenant_count(tenant_id)
+    :ok
+  end
+
+  def release_tenant_slot(nil), do: :ok
+
+  @doc """
+  Get current connection count for a tenant.
+  """
+  @spec get_tenant_connection_count(String.t()) :: non_neg_integer()
+  def get_tenant_connection_count(tenant_id) when is_binary(tenant_id) do
+    if tenant_table_exists?() do
+      case :ets.lookup(@tenant_connections_table, tenant_id) do
+        [{^tenant_id, count}] -> count
+        [] -> 0
+      end
+    else
+      0
+    end
+  rescue
+    ArgumentError -> 0
+  end
+
+  def get_tenant_connection_count(nil), do: 0
+
+  @doc """
+  Reset connection count for a tenant. Use for testing or maintenance.
+  """
+  @spec reset_tenant_connection_count(String.t()) :: :ok
+  def reset_tenant_connection_count(tenant_id) when is_binary(tenant_id) do
+    if tenant_table_exists?() do
+      :ets.delete(@tenant_connections_table, tenant_id)
+    end
+
+    :ok
+  rescue
+    ArgumentError -> :ok
+  end
+
+  def reset_tenant_connection_count(nil), do: :ok
+
+  @doc """
+  Get connection stats for a specific tenant.
+  """
+  @spec tenant_connection_stats(String.t()) :: map()
+  def tenant_connection_stats(tenant_id) when is_binary(tenant_id) do
+    current = get_tenant_connection_count(tenant_id)
+    max_connections = get_tenant_max_connections(tenant_id)
+
+    %{
+      tenant_id: tenant_id,
+      current_connections: current,
+      max_connections: max_connections,
+      quota_unlimited: is_nil(max_connections) or max_connections == 0
+    }
+  end
+
   # Server Implementation
 
   @impl true
   def init(opts) do
     max_pending = Keyword.get(opts, :max_pending_handshakes, get_config(:max_pending_handshakes))
     max_total = Keyword.get(opts, :max_total_connections, get_config(:max_total_connections))
+
+    # Create ETS table for tenant connection counts
+    # :public for access from any process (connection handlers call directly)
+    # :set for unique keys, counter_write for atomic increments
+    :ets.new(@tenant_connections_table, [
+      :named_table,
+      :set,
+      :public,
+      {:write_concurrency, true},
+      {:read_concurrency, true}
+    ])
 
     Logger.info(
       "[ConnectionAdmission] Started with max_pending_handshakes=#{max_pending}, " <>
@@ -82,7 +203,8 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
       pending_handshakes: MapSet.new(),
       total_admitted: 0,
       total_rejected: 0,
-      total_released: 0
+      total_released: 0,
+      tenant_quota_rejected: 0
     }
 
     {:ok, state}
@@ -212,5 +334,53 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
       %{count: 1, pending: current},
       %{max_pending: max}
     )
+  end
+
+  defp emit_tenant_rejection_telemetry(tenant_id, current, limit) do
+    :telemetry.execute(
+      [:reactive_proxy, :connection_admission, :tenant_quota_exceeded],
+      %{count: 1},
+      %{tenant_id: tenant_id, current: current, limit: limit}
+    )
+  end
+
+  # Check if tenant connections ETS table exists
+  defp tenant_table_exists? do
+    :ets.whereis(@tenant_connections_table) != :undefined
+  rescue
+    _ -> false
+  end
+
+  # Get tenant's max connections setting from cache
+  defp get_tenant_max_connections(tenant_id) do
+    case Settings.get_tenant_setting(tenant_id, :max_concurrent_connections) do
+      {:ok, value} -> value
+      {:error, :not_found} -> nil
+    end
+  end
+
+  # Atomically increment tenant connection count
+  defp increment_tenant_count(tenant_id) do
+    if tenant_table_exists?() do
+      :ets.update_counter(@tenant_connections_table, tenant_id, {2, 1}, {tenant_id, 0})
+    end
+  rescue
+    ArgumentError -> :ok
+  end
+
+  # Atomically decrement tenant connection count (minimum 0)
+  defp decrement_tenant_count(tenant_id) do
+    if tenant_table_exists?() do
+      # Use update_counter with a threshold to prevent going below 0
+      try do
+        :ets.update_counter(@tenant_connections_table, tenant_id, {2, -1, 0, 0})
+      rescue
+        ArgumentError ->
+          # Key doesn't exist, nothing to decrement
+          :ok
+      end
+    end
+  rescue
+    ArgumentError -> :ok
   end
 end

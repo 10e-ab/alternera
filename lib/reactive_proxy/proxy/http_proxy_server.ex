@@ -1383,33 +1383,45 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         tenant_id = Map.get(auth_info, :tenant_id)
         if tenant_id, do: Logger.metadata(ten_id: String.slice(tenant_id, 0, 8))
 
-        # Add user_id and auth_info to request_data for downstream processing
-        request_data_with_user =
-          request_data
-          |> Map.put(:user_id, user_id)
-          |> Map.put(:auth_info, auth_info)
+        # Phase 2 admission: Check tenant connection quota (only on first auth for this connection)
+        case maybe_claim_tenant_slot(tenant_id) do
+          :ok ->
+            # Add user_id and auth_info to request_data for downstream processing
+            request_data_with_user =
+              request_data
+              |> Map.put(:user_id, user_id)
+              |> Map.put(:auth_info, auth_info)
 
-        case request_data.method do
-          "CONNECT" ->
-            # Emit connect_setup telemetry (auth + pre-processing time)
-            setup_duration = System.monotonic_time(:microsecond) - process_start_time
+            case request_data.method do
+              "CONNECT" ->
+                # Emit connect_setup telemetry (auth + pre-processing time)
+                setup_duration = System.monotonic_time(:microsecond) - process_start_time
 
-            :telemetry.execute(
-              [:reactive_proxy, :hot_path, :connect_setup],
-              %{duration: setup_duration},
-              %{method: "CONNECT", client_ip: request_data.client_ip, tenant_id: tenant_id}
+                :telemetry.execute(
+                  [:reactive_proxy, :hot_path, :connect_setup],
+                  %{duration: setup_duration},
+                  %{method: "CONNECT", client_ip: request_data.client_ip, tenant_id: tenant_id}
+                )
+
+                # CONNECT has its own combined log line
+                handle_connect_request(socket, request_data_with_user, connection_id)
+
+              _ ->
+                auth_method = Map.get(auth_info, :method, "unknown")
+                auth_ip = Map.get(auth_info, :ip) || request_data.client_ip
+
+                Logger.info("✓ Authenticated - Method: #{auth_method}, IP: #{auth_ip}")
+
+                handle_http_request(socket, request_data_with_user)
+            end
+
+          {:error, :tenant_quota_exceeded} ->
+            Logger.warning(
+              "Tenant quota exceeded for #{tenant_id}, rejecting connection from #{request_data.client_ip}"
             )
 
-            # CONNECT has its own combined log line
-            handle_connect_request(socket, request_data_with_user, connection_id)
-
-          _ ->
-            auth_method = Map.get(auth_info, :method, "unknown")
-            auth_ip = Map.get(auth_info, :ip) || request_data.client_ip
-
-            Logger.info("✓ Authenticated - Method: #{auth_method}, IP: #{auth_ip}")
-
-            handle_http_request(socket, request_data_with_user)
+            send_error_response(socket, 503, "Service Unavailable - Connection quota exceeded")
+            close_socket(socket)
         end
 
       {:error, reason} ->
@@ -4740,11 +4752,65 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   end
 
   defp close_socket(socket) when is_port(socket) do
+    release_tenant_slot_if_claimed()
     :gen_tcp.close(socket)
   end
 
   defp close_socket(socket) when is_tuple(socket) and elem(socket, 0) == :sslsocket do
+    release_tenant_slot_if_claimed()
     :ssl.close(socket)
+  end
+
+  # Tenant connection quota helpers
+  # Track claimed tenant in process dictionary to ensure one claim per connection
+  @tenant_slot_key :claimed_tenant_id
+
+  defp maybe_claim_tenant_slot(nil), do: :ok
+
+  defp maybe_claim_tenant_slot(tenant_id) do
+    # Check if we've already claimed a slot for this connection (keep-alive reuse)
+    case Process.get(@tenant_slot_key) do
+      nil ->
+        # First authentication on this connection, try to claim a slot
+        case ConnectionAdmission.claim_tenant_slot(tenant_id) do
+          :ok ->
+            Process.put(@tenant_slot_key, tenant_id)
+            :ok
+
+          {:error, :tenant_quota_exceeded} = error ->
+            error
+        end
+
+      ^tenant_id ->
+        # Already claimed for this tenant (keep-alive), allow
+        :ok
+
+      _other_tenant ->
+        # Different tenant on same connection (unusual but possible)
+        # Release old slot and claim new one
+        release_tenant_slot_if_claimed()
+
+        case ConnectionAdmission.claim_tenant_slot(tenant_id) do
+          :ok ->
+            Process.put(@tenant_slot_key, tenant_id)
+            :ok
+
+          {:error, :tenant_quota_exceeded} = error ->
+            error
+        end
+    end
+  end
+
+  defp release_tenant_slot_if_claimed do
+    case Process.get(@tenant_slot_key) do
+      nil ->
+        :ok
+
+      tenant_id ->
+        ConnectionAdmission.release_tenant_slot(tenant_id)
+        Process.delete(@tenant_slot_key)
+        :ok
+    end
   end
 
   # Update connection type using connection_id from Logger metadata

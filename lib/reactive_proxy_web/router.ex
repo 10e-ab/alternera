@@ -196,6 +196,12 @@ defmodule ReactiveProxyWeb.Router do
     post "/invalidate-routing-rules-cache", SystemController, :invalidate_routing_rules_cache
     post "/invalidate-tests-cache", SystemController, :invalidate_tests_cache
     post "/invalidate-all-caches", SystemController, :invalidate_all_caches
+
+    # Tenant-specific operations
+    post "/invalidate-settings-cache", SystemController, :invalidate_settings_cache
+    post "/reset-rate-limits", SystemController, :reset_rate_limits
+    post "/reset-connection-count", SystemController, :reset_connection_count
+    get "/tenant-connection-stats/:tenant_id", SystemController, :tenant_connection_stats
   end
 
   scope "/api" do

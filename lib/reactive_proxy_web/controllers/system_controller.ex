@@ -12,7 +12,9 @@ defmodule ReactiveProxyWeb.SystemController do
 
   alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.Proxy.Authenticator
+  alias ReactiveProxy.Proxy.ConnectionAdmission
   alias ReactiveProxy.Proxy.MintPoolHttpClient
+  alias ReactiveProxy.RateLimiting.RateLimitManager
   alias ReactiveProxy.SettingsCache
 
   @doc """
@@ -236,6 +238,99 @@ defmodule ReactiveProxyWeb.SystemController do
     conn
     |> put_status(:bad_request)
     |> json(%{status: "error", message: "Missing required parameter: tenant_id"})
+  end
+
+  @doc """
+  Invalidate the settings cache for a specific tenant.
+
+  POST /api/system/invalidate-settings-cache
+  Body: {"tenant_id": "uuid"}
+
+  This removes the cached settings for a tenant, forcing a reload from the database
+  on the next request.
+  """
+  def invalidate_settings_cache(conn, %{"tenant_id" => tenant_id}) do
+    SettingsCache.invalidate_tenant_sync(tenant_id)
+
+    Logger.info("[SystemController] Invalidated settings cache for tenant #{tenant_id}")
+
+    json(conn, %{status: "ok", message: "Settings cache invalidated", tenant_id: tenant_id})
+  end
+
+  def invalidate_settings_cache(conn, _params) do
+    conn
+    |> put_status(:bad_request)
+    |> json(%{status: "error", message: "Missing required parameter: tenant_id"})
+  end
+
+  @doc """
+  Reset rate limit counters for a specific tenant.
+
+  POST /api/system/reset-rate-limits
+  Body: {"tenant_id": "uuid", "reset_mode": true|false}
+
+  If reset_mode is true (default false), also resets the recording/passthrough mode
+  back to recording state.
+  """
+  def reset_rate_limits(conn, %{"tenant_id" => tenant_id} = params) do
+    reset_mode = Map.get(params, "reset_mode", false)
+
+    if reset_mode do
+      RateLimitManager.reset_tenant_all(tenant_id)
+      Logger.info("[SystemController] Reset all rate limiting state for tenant #{tenant_id}")
+    else
+      RateLimitManager.reset_tenant_counters(tenant_id)
+      Logger.info("[SystemController] Reset rate limit counters for tenant #{tenant_id}")
+    end
+
+    json(conn, %{
+      status: "ok",
+      message: if(reset_mode, do: "Rate limits fully reset", else: "Rate limit counters reset"),
+      tenant_id: tenant_id,
+      reset_mode: reset_mode
+    })
+  end
+
+  def reset_rate_limits(conn, _params) do
+    conn
+    |> put_status(:bad_request)
+    |> json(%{status: "error", message: "Missing required parameter: tenant_id"})
+  end
+
+  @doc """
+  Reset connection count for a specific tenant.
+
+  POST /api/system/reset-connection-count
+  Body: {"tenant_id": "uuid"}
+
+  This resets the tracked concurrent connection count for a tenant.
+  Use for maintenance or after connection tracking gets out of sync.
+  """
+  def reset_connection_count(conn, %{"tenant_id" => tenant_id}) do
+    ConnectionAdmission.reset_tenant_connection_count(tenant_id)
+
+    Logger.info("[SystemController] Reset connection count for tenant #{tenant_id}")
+
+    json(conn, %{status: "ok", message: "Connection count reset", tenant_id: tenant_id})
+  end
+
+  def reset_connection_count(conn, _params) do
+    conn
+    |> put_status(:bad_request)
+    |> json(%{status: "error", message: "Missing required parameter: tenant_id"})
+  end
+
+  @doc """
+  Get connection statistics for a specific tenant.
+
+  GET /api/system/tenant-connection-stats/:tenant_id
+
+  Returns current connection count, max connections limit, and quota status.
+  """
+  def tenant_connection_stats(conn, %{"tenant_id" => tenant_id}) do
+    stats = ConnectionAdmission.tenant_connection_stats(tenant_id)
+
+    json(conn, %{status: "ok", stats: stats})
   end
 
   # Internal helper for routing rules cache invalidation

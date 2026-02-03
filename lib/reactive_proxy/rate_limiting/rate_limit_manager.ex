@@ -197,6 +197,24 @@ defmodule ReactiveProxy.RateLimiting.RateLimitManager do
     GenServer.call(server_name(), {:manual_override, tenant_id, traffic_type, mode})
   end
 
+  @doc """
+  Reset all rate limit counters for a specific tenant.
+  Clears counters from ETS and database, but preserves mode state.
+  """
+  @spec reset_tenant_counters(Ecto.UUID.t()) :: :ok
+  def reset_tenant_counters(tenant_id) do
+    GenServer.call(server_name(), {:reset_tenant_counters, tenant_id})
+  end
+
+  @doc """
+  Reset all rate limit counters AND mode state for a specific tenant.
+  Completely resets the tenant's rate limiting to initial state.
+  """
+  @spec reset_tenant_all(Ecto.UUID.t()) :: :ok
+  def reset_tenant_all(tenant_id) do
+    GenServer.call(server_name(), {:reset_tenant_all, tenant_id})
+  end
+
   # Server Callbacks
 
   @impl true
@@ -297,6 +315,58 @@ defmodule ReactiveProxy.RateLimiting.RateLimitManager do
         traffic_type: traffic_type,
         mode: mode,
         counters: counters,
+        timestamp: DateTime.utc_now()
+      }
+    )
+
+    {:reply, :ok, state}
+  end
+
+  @impl true
+  def handle_call({:reset_tenant_counters, tenant_id}, _from, state) do
+    # Delete all counters for this tenant from ETS
+    delete_tenant_counters(tenant_id, state.counter_table)
+
+    # Delete persisted counters from database
+    delete_tenant_counters_from_db(tenant_id)
+
+    Logger.info("[RateLimitManager] Reset counters for tenant #{tenant_id}")
+
+    # Broadcast counter reset
+    broadcast_rate_limit_update(
+      tenant_id,
+      :counters_reset,
+      %{
+        traffic_type: :all,
+        counters: %{},
+        timestamp: DateTime.utc_now()
+      }
+    )
+
+    {:reply, :ok, state}
+  end
+
+  @impl true
+  def handle_call({:reset_tenant_all, tenant_id}, _from, state) do
+    # Delete all counters for this tenant from ETS
+    delete_tenant_counters(tenant_id, state.counter_table)
+
+    # Delete all mode entries for this tenant
+    delete_tenant_modes(tenant_id, state.mode_table)
+
+    # Delete persisted counters from database
+    delete_tenant_counters_from_db(tenant_id)
+
+    Logger.info("[RateLimitManager] Reset all rate limiting state for tenant #{tenant_id}")
+
+    # Broadcast full reset
+    broadcast_rate_limit_update(
+      tenant_id,
+      :full_reset,
+      %{
+        traffic_type: :all,
+        mode: :recording,
+        counters: %{},
         timestamp: DateTime.utc_now()
       }
     )
@@ -668,4 +738,29 @@ defmodule ReactiveProxy.RateLimiting.RateLimitManager do
 
   defp safe_window_type(type) when is_binary(type), do: Map.get(@valid_window_types, type)
   defp safe_window_type(_), do: nil
+
+  # Delete all counters for a tenant from ETS
+  defp delete_tenant_counters(tenant_id, counter_table) do
+    # Match all counter keys for this tenant: {tenant_id, traffic_type, window}
+    match_spec = [{{{tenant_id, :_, :_}, :_}, [], [true]}]
+    :ets.select_delete(counter_table, match_spec)
+  end
+
+  # Delete all mode entries for a tenant from ETS
+  defp delete_tenant_modes(tenant_id, mode_table) do
+    # Match all mode keys for this tenant: {tenant_id, traffic_type}
+    match_spec = [{{{tenant_id, :_}, :_, :_}, [], [true]}]
+    :ets.select_delete(mode_table, match_spec)
+  end
+
+  # Delete persisted counters from database
+  defp delete_tenant_counters_from_db(tenant_id) do
+    from(c in "rate_limit_counters", where: c.tenant_id == ^tenant_id)
+    |> Repo.delete_all()
+  rescue
+    e ->
+      Logger.error(
+        "[RateLimitManager] Failed to delete persisted counters for tenant #{tenant_id}: #{inspect(e)}"
+      )
+  end
 end

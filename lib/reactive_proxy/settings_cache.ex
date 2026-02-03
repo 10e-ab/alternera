@@ -205,6 +205,25 @@ defmodule ReactiveProxy.SettingsCache do
     GenServer.call(server_name(), {:update_tenant_sync, tenant_id, tenant})
   end
 
+  @doc """
+  Invalidate cached settings for a specific tenant.
+  The next request for this tenant will reload settings from database.
+  Uses async cast for performance.
+  """
+  @spec invalidate_tenant(String.t()) :: :ok
+  def invalidate_tenant(tenant_id) do
+    GenServer.cast(server_name(), {:invalidate_tenant, tenant_id})
+  end
+
+  @doc """
+  Synchronous version of invalidate_tenant.
+  Blocks until the ETS cache entry is deleted. Use in tests where immediate consistency is needed.
+  """
+  @spec invalidate_tenant_sync(String.t()) :: :ok
+  def invalidate_tenant_sync(tenant_id) do
+    GenServer.call(server_name(), {:invalidate_tenant_sync, tenant_id})
+  end
+
   # Server Callbacks
 
   @impl true
@@ -271,6 +290,14 @@ defmodule ReactiveProxy.SettingsCache do
   end
 
   @impl true
+  def handle_cast({:invalidate_tenant, tenant_id}, %{table: table} = state) do
+    normalized_id = normalize_tenant_id(tenant_id)
+    :ets.delete(table, {:settings, normalized_id})
+    Logger.info("Invalidated settings cache for tenant #{normalized_id}")
+    {:noreply, state}
+  end
+
+  @impl true
   def handle_call({:update_tenant_sync, tenant_id, tenant}, _from, %{table: table} = state) do
     # Synchronous update - same as cast but returns :ok when done
     # Normalize tenant_id to ensure consistent format with get_settings/1 lookups
@@ -282,6 +309,14 @@ defmodule ReactiveProxy.SettingsCache do
       "Updated ETS cache (sync) for tenant #{normalized_id} with settings: #{inspect(updated_settings)}"
     )
 
+    {:reply, :ok, state}
+  end
+
+  @impl true
+  def handle_call({:invalidate_tenant_sync, tenant_id}, _from, %{table: table} = state) do
+    normalized_id = normalize_tenant_id(tenant_id)
+    :ets.delete(table, {:settings, normalized_id})
+    Logger.info("Invalidated settings cache (sync) for tenant #{normalized_id}")
     {:reply, :ok, state}
   end
 
@@ -438,7 +473,9 @@ defmodule ReactiveProxy.SettingsCache do
       http2_retry_wait_increment_ms: tenant.http2_retry_wait_increment_ms,
       http2_fallback_to_http1: tenant.http2_fallback_to_http1,
       http2_idle_timeout_ms: tenant.http2_idle_timeout_ms,
-      read_timeout_ms: tenant.read_timeout_ms
+      read_timeout_ms: tenant.read_timeout_ms,
+      # Connection quota - nil or 0 means unlimited
+      max_concurrent_connections: tenant.max_concurrent_connections
     }
   end
 

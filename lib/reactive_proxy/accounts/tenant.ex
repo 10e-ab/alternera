@@ -95,6 +95,10 @@ defmodule ReactiveProxy.Accounts.Tenant do
     :read_timeout_ms
   ]
 
+  @connection_quota_fields [
+    :max_concurrent_connections
+  ]
+
   # Combined fields for backwards-compatible create/update actions
   @tenant_settings_fields @basic_fields ++
                             @masking_fields ++
@@ -102,7 +106,8 @@ defmodule ReactiveProxy.Accounts.Tenant do
                             @protocol_fields ++
                             @retention_fields ++
                             @rate_limit_fields ++
-                            @pool_tuning_fields
+                            @pool_tuning_fields ++
+                            @connection_quota_fields
 
   authentication do
     strategies do
@@ -219,6 +224,12 @@ defmodule ReactiveProxy.Accounts.Tenant do
       accept @pool_tuning_fields
       require_atomic? false
       description "Update connection pool tuning settings"
+    end
+
+    update :update_connection_quota do
+      accept @connection_quota_fields
+      require_atomic? false
+      description "Update connection quota settings"
     end
 
     read :get_by_id do
@@ -717,6 +728,14 @@ defmodule ReactiveProxy.Accounts.Tenant do
       allow_nil? true
       public? true
       constraints min: 1_000, max: 600_000
+    end
+
+    # Connection quota settings
+    attribute :max_concurrent_connections, :integer do
+      description "Maximum concurrent proxy connections for this tenant (nil or 0 = unlimited)"
+      allow_nil? true
+      public? true
+      constraints min: 1
     end
 
     create_timestamp :inserted_at, public?: true
