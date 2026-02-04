@@ -13,9 +13,12 @@
 #   --help             Show this help message
 #
 # Examples:
-#   ./system_test/run_system_test.sh                              # Run all tests
+#   ./system_test/run_system_test.sh                              # Run all tests (auto-discovered)
 #   ./system_test/run_system_test.sh --setup-network              # Setup network and run tests
-#   ./system_test/run_system_test.sh system_test/proxy_auth_test.exs  # Run specific test file
+#   ./system_test/run_system_test.sh system_test/proxy_authentication_test.exs  # Run specific test file
+#
+# Note: Test files are auto-discovered from system_test/*_test.exs
+#       To exclude a file, add it to EXCLUDED_FILES in this script
 #
 
 set -e
@@ -96,36 +99,42 @@ if [ "$SETUP_NETWORK" = true ]; then
   fi
 fi
 
+# Files to exclude from auto-discovery (add debug/utility scripts here)
+EXCLUDED_FILES=(
+  # Example: "debug_something_test.exs"
+)
+
 # Build test file list
 if [ "$RUN_ALL" = true ] || [ ${#TEST_FILES[@]} -eq 0 ]; then
-  # Default: run all test files
-  TEST_FILES=(
-    "system_test/http_exchange_recording_test.exs"
-    "system_test/data_protection_test.exs"
-    "system_test/proxy_auth_test.exs"
-    "system_test/multitenancy_test.exs"
-    "system_test/routing_rules_test.exs"
-    "system_test/routing_transformations_test.exs"
-    "system_test/routing_engine_test.exs"
-    "system_test/testing_test.exs"
-    "system_test/passthrough_stats_test.exs"
-    "system_test/websocket_proxy_test.exs"
-    "system_test/ssl_certificate_test.exs"
-    "system_test/ssl_mitm_test.exs"
-    "system_test/http1_inbound_test.exs"
-    "system_test/http1_outbound_test.exs"
-    "system_test/http2_inbound_test.exs"
-    "system_test/http2_outbound_test.exs"
-    "system_test/large_payload_test.exs"
-    "system_test/passthrough_mode_test.exs"
-    "system_test/error_handling_test.exs"
-    "system_test/error_handling_advanced_test.exs"
-    "system_test/connection_pool_test.exs"
-    "system_test/connection_pool_advanced_test.exs"
-    "system_test/routing_transformations_advanced_test.exs"
-    "system_test/connection_handling_advanced_test.exs"
-  )
+  # Auto-discover all *_test.exs files in system_test/
+  echo "Auto-discovering test files..."
+  while IFS= read -r -d '' file; do
+    filename=$(basename "$file")
+    # Check if file is in exclusion list
+    excluded=false
+    for excl in "${EXCLUDED_FILES[@]}"; do
+      if [ "$filename" = "$excl" ]; then
+        excluded=true
+        break
+      fi
+    done
+    if [ "$excluded" = false ]; then
+      TEST_FILES+=("$file")
+    fi
+  done < <(find system_test -maxdepth 1 -name "*_test.exs" -print0 | sort -z)
+  echo "Found ${#TEST_FILES[@]} test files (excluding ${#EXCLUDED_FILES[@]} debug files)"
 fi
+
+# Validate that all specified test files exist
+VALID_TEST_FILES=()
+for file in "${TEST_FILES[@]}"; do
+  if [ -f "$file" ]; then
+    VALID_TEST_FILES+=("$file")
+  else
+    echo "⚠ Skipping non-existent file: $file"
+  fi
+done
+TEST_FILES=("${VALID_TEST_FILES[@]}")
 
 # Generate report filename with timestamp
 TIMESTAMP=$(date +"%Y%m%d_%H%M%S")

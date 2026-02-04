@@ -41,8 +41,10 @@ defmodule ReactiveProxy.SystemTest.LargePayloadTest do
 
   # 64KB threshold (same as BodyStorage)
   @inline_threshold 64 * 1024
-  # Generate payloads slightly over threshold (keep small to avoid TestServer timeouts)
-  @large_payload_size @inline_threshold + 100
+  # Generate payloads over threshold with enough buffer for redaction shrinking.
+  # Redaction can remove ~100+ bytes when replacing sensitive data patterns with "[REDACTED]".
+  # Using 1KB buffer ensures body stays above threshold even after redaction.
+  @large_payload_size @inline_threshold + 1024
 
   setup_all do
     tenant = SystemTestHelper.get_system_test_tenant()

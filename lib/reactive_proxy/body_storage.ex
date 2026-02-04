@@ -682,21 +682,29 @@ defmodule ReactiveProxy.BodyStorage do
   def should_store_to_file?(url, tenant) when is_binary(url) and is_map(tenant) do
     domains = Map.get(tenant, :save_large_payload_to_file_domains, [])
 
-    case domains do
-      nil ->
-        false
+    result =
+      case domains do
+        nil ->
+          false
 
-      [] ->
-        false
+        [] ->
+          false
 
-      patterns when is_list(patterns) ->
-        uri = URI.parse(url)
-        host = uri.host || ""
+        patterns when is_list(patterns) ->
+          uri = URI.parse(url)
+          host = uri.host || ""
 
-        Enum.any?(patterns, fn pattern ->
-          match_domain_pattern?(host, pattern)
-        end)
-    end
+          Enum.any?(patterns, fn pattern ->
+            match_domain_pattern?(host, pattern)
+          end)
+      end
+
+    # Debug logging to trace file storage decision
+    Logger.debug(
+      "[BodyStorage] should_store_to_file? url=#{url}, domains=#{inspect(domains)}, result=#{result}"
+    )
+
+    result
   end
 
   def should_store_to_file?(_url, _tenant), do: false

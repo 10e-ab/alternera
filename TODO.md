@@ -27,6 +27,7 @@
 - [ ] Can we make the send email part of users a configurable option?
 
 ## Proxy/Backend
+- [ ] Review auth process for all protocols (HTTP/1.1, HTTP/2, CONNECT, WebSocket) - ensure body is never read before authentication
 
 ### Performance & Scalability
 

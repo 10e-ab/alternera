@@ -24,7 +24,7 @@ defmodule ReactiveProxy.SystemTest.ProxyAuthenticationTest do
   - System test tenants configured (run system_test/setup_tenants.exs)
   - Loopback aliases: sudo ifconfig lo0 alias 127.0.0.3 up && sudo ifconfig lo0 alias 127.0.0.5 up
 
-  Run with: elixir system_test/proxy_auth_test.exs
+  Run with: elixir system_test/proxy_authentication_test.exs
   """
 
   use ExUnit.Case, async: false

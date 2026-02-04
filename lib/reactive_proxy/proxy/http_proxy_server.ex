@@ -337,7 +337,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     connection_timeout = get_inbound_timeout(:idle_timeout_ms, 600_000)
     :inet.setopts(socket, [{:send_timeout, connection_timeout}])
 
-    # Parse the initial data as an HTTP/1.1 request
+    # Parse request line and headers ONLY (body reading deferred until after authentication)
+    # This allows us to authenticate using Proxy-Authorization header while still having
+    # tenant context when reading the body for file storage decisions
     case parse_request_from_data(initial_data, socket, connection_id, real_client_ip) do
       {:ok, request_data} ->
         # Add client_protocol to request data
@@ -417,31 +419,29 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     # If initial_data is empty, read from socket in :http_bin packet mode
     if byte_size(initial_data) == 0 do
       Logger.debug("Initial data empty, reading HTTP request from socket")
-      read_http_request_from_socket(socket, connection_id, client_ip)
+      read_http_request_headers_from_socket(socket, connection_id, client_ip)
     else
       # For now, let's try to parse the request line from the data
       case parse_http_request_from_binary(initial_data) do
         {:ok, method, uri, version, remaining} ->
           # Now read headers from socket (they might be in remaining data)
-          with {:ok, headers, body_buffer} <-
-                 read_headers_with_buffer(socket, remaining, connection_id),
-               # NOTE: tenant_id and request_host are nil at this parsing stage
-               # Domain filtering will only work for HTTPS requests with full context
-               {:ok, body} <-
-                 read_body_with_buffer(socket, headers, method, nil, nil, body_buffer) do
-            request_data = %{
-              method: method,
-              uri: uri,
-              version: version,
-              headers: headers,
-              body: body,
-              client_ip: client_ip
-            }
+          # Body reading is deferred until after authentication
+          case read_headers_with_buffer(socket, remaining, connection_id) do
+            {:ok, headers, body_buffer} ->
+              request_data = %{
+                method: method,
+                uri: uri,
+                version: version,
+                headers: headers,
+                # Body will be read after authentication
+                body: {:deferred, body_buffer},
+                client_ip: client_ip
+              }
 
-            {:ok, request_data}
-          else
+              {:ok, request_data}
+
             {:error, reason} ->
-              Logger.debug("Failed to read request: #{inspect(reason)}")
+              Logger.debug("Failed to read headers: #{inspect(reason)}")
               {:error, reason}
           end
 
@@ -451,8 +451,8 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     end
   end
 
-  # Read HTTP request from socket when in :http_bin packet mode
-  defp read_http_request_from_socket(socket, connection_id, client_ip) do
+  # Read HTTP request headers from socket (body reading deferred until after auth)
+  defp read_http_request_headers_from_socket(socket, connection_id, client_ip) do
     timeout = get_inbound_timeout(:initial_request_timeout_ms, 30_000)
 
     # Increase packet size limit for long URIs (WebSocket requests with many query params)
@@ -462,16 +462,14 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     with {:ok, {:http_request, method, uri, version}} <-
            :gen_tcp.recv(socket, 0, timeout),
          {:ok, headers} <- read_headers(socket, connection_id),
-         method_str = if(is_atom(method), do: Atom.to_string(method), else: method),
-         # NOTE: tenant_id and request_host are nil at this parsing stage
-         # Domain filtering will only work for HTTPS requests with full context
-         {:ok, body} <- read_body(socket, headers, method_str, nil, nil) do
+         method_str = if(is_atom(method), do: Atom.to_string(method), else: method) do
+      # Body reading is deferred until after authentication
       request_data = %{
         method: method_str,
         uri: uri,
         version: version,
         headers: headers,
-        body: body,
+        body: {:deferred, ""},
         client_ip: client_ip
       }
 
@@ -618,8 +616,41 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     end
   end
 
-  defp read_body(socket, headers, method, tenant_id, request_host) do
-    read_body_with_buffer(socket, headers, method, tenant_id, request_host, "")
+  # Read body that was deferred until after authentication
+  # This allows us to have tenant context for file storage decisions
+  defp read_deferred_body(socket, request_data, tenant_id) do
+    case request_data.body do
+      {:deferred, body_buffer} ->
+        # Extract request_host from URI for domain-based file storage filtering
+        request_host = extract_host_from_url(build_url(request_data))
+
+        case read_body_with_buffer(
+               socket,
+               request_data.headers,
+               request_data.method,
+               tenant_id,
+               request_host,
+               body_buffer
+             ) do
+          {:ok, body} ->
+            {:ok, Map.put(request_data, :body, body)}
+
+          {:error, reason} ->
+            {:error, reason}
+        end
+
+      # Body was already read (e.g., for CONNECT requests or small bodies)
+      body when is_binary(body) ->
+        {:ok, request_data}
+
+      # Streaming body - already set up
+      {:stream, _, _, _, _, _, _, _} = streaming_tuple ->
+        {:ok, Map.put(request_data, :body, streaming_tuple)}
+
+      other ->
+        Logger.warning("Unexpected body format in read_deferred_body: #{inspect(other)}")
+        {:ok, request_data}
+    end
   end
 
   # Read body with pre-read buffer data (from initial protocol detection read)
@@ -1412,7 +1443,16 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
                 Logger.info("✓ Authenticated - Method: #{auth_method}, IP: #{auth_ip}")
 
-                handle_http_request(socket, request_data_with_user)
+                # Now read the body with tenant context (after authentication)
+                case read_deferred_body(socket, request_data_with_user, tenant_id) do
+                  {:ok, request_data_with_body} ->
+                    handle_http_request(socket, request_data_with_body)
+
+                  {:error, reason} ->
+                    Logger.error("Failed to read request body: #{inspect(reason)}")
+                    send_error_response(socket, 400, "Bad Request - Failed to read body")
+                    close_socket(socket)
+                end
             end
 
           {:error, :tenant_quota_exceeded} ->
@@ -3950,9 +3990,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     # The socket may have been set to :raw mode after reading a request body
     :inet.setopts(socket, [{:packet, :http_bin}, {:packet_size, 65_536}])
 
-    # Try to read the next HTTP request from the socket
+    # Try to read the next HTTP request headers from the socket (body deferred)
     # If the client closed the connection or sent Connection: close, this will fail gracefully
-    case read_http_request_from_socket(socket, nil, client_ip) do
+    case read_http_request_headers_from_socket(socket, nil, client_ip) do
       {:ok, next_request_data} ->
         Logger.debug("HTTP keep-alive: received next request on connection")
 
@@ -4011,7 +4051,16 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         handle_connect_request(socket, request_data_with_user, nil)
 
       _ ->
-        handle_http_request(socket, request_data_with_user)
+        # Now read the body with tenant context (using cached auth)
+        case read_deferred_body(socket, request_data_with_user, tenant_id) do
+          {:ok, request_data_with_body} ->
+            handle_http_request(socket, request_data_with_body)
+
+          {:error, reason} ->
+            Logger.error("Failed to read request body (cached auth): #{inspect(reason)}")
+            send_error_response(socket, 400, "Bad Request - Failed to read body")
+            close_socket(socket)
+        end
     end
   end
 

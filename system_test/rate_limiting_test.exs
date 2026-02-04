@@ -196,7 +196,8 @@ defmodule ReactiveProxy.SystemTest.RateLimitingTest do
       assert response.status == 200
 
       # Verify the request was recorded (within limit)
-      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      # Use longer timeout as async recording can be delayed under load
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id, timeout: 5000)
       assert exchange != nil, "Request should be recorded when within rate limit"
     end
   end
