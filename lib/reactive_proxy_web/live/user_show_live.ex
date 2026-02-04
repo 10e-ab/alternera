@@ -65,7 +65,17 @@ defmodule ReactiveProxyWeb.UserShowLive do
   end
 
   @impl true
-  def handle_params(_params, _url, socket) do
+  def handle_params(params, _url, socket) do
+    # Update current_uri to preserve query params for navbar navigation
+    user_id = socket.assigns.user.id
+    current_uri = build_user_uri(user_id, params)
+    query_string = get_query_string(current_uri)
+
+    socket =
+      socket
+      |> assign(:current_uri, current_uri)
+      |> assign(:query_string, query_string)
+
     {:noreply, socket}
   end
 

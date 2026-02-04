@@ -65,7 +65,29 @@ defmodule ReactiveProxyWeb.CertificatesLive do
   def handle_params(params, _uri, socket) do
     # Check for tenant change from URL param (per-tab tenant support)
     socket = maybe_handle_tenant_change(socket, params)
-    {:noreply, socket}
+
+    # Update current_uri to preserve query params for navbar navigation
+    current_uri = build_certificates_uri(params)
+
+    {:noreply, assign(socket, :current_uri, current_uri)}
+  end
+
+  # Build URI preserving all query params for navbar links
+  defp build_certificates_uri(params) do
+    query_params =
+      params
+      |> Enum.filter(fn
+        {_key, ""} -> false
+        {_key, nil} -> false
+        {_key, _value} -> true
+      end)
+      |> Enum.into(%{})
+
+    if map_size(query_params) > 0 do
+      "/certificates?" <> URI.encode_query(query_params)
+    else
+      "/certificates"
+    end
   end
 
   @impl true

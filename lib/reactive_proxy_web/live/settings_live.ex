@@ -88,19 +88,22 @@ defmodule ReactiveProxyWeb.SettingsLive do
 
     # Handle URL parameter changes from push_patch
     new_tab = Map.get(params, "settings_tab", "user")
+    url_params = Map.put(params, "settings_tab", new_tab)
+    current_uri = build_settings_uri(url_params)
 
-    if new_tab != socket.assigns.active_tab do
-      url_params = Map.put(params, "settings_tab", new_tab)
-      current_uri = build_settings_uri(url_params)
+    socket =
+      socket
+      |> assign(:url_params, url_params)
+      |> assign(:current_uri, current_uri)
 
-      {:noreply,
-       socket
-       |> assign(:url_params, url_params)
-       |> assign(:active_tab, new_tab)
-       |> assign(:current_uri, current_uri)}
-    else
-      {:noreply, assign(socket, :url_params, params)}
-    end
+    socket =
+      if new_tab != socket.assigns.active_tab do
+        assign(socket, :active_tab, new_tab)
+      else
+        socket
+      end
+
+    {:noreply, socket}
   end
 
   @impl true

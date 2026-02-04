@@ -366,7 +366,7 @@ defmodule ReactiveProxyWeb.Layouts do
           <% else %>
             <%= for membership <- @user_tenants, membership.tenant != nil do %>
               <.link
-                patch={@tenant_switch_paths[membership.tenant_id]}
+                navigate={@tenant_switch_paths[membership.tenant_id]}
                 class={[
                   "block px-4 py-2 text-sm",
                   if(membership.tenant_id == @current_user.current_tenant_id,
