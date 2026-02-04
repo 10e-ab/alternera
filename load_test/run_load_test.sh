@@ -50,8 +50,11 @@ show_usage() {
     echo "Protocols:"
     echo "  http      - Test HTTP/1.1 plain text"
     echo "  https     - Test HTTPS with SSL termination"
-    echo "  http2     - Test HTTP/2 with multiplexing (client → proxy)"
-    echo "  https1_https2     - Test HTTPS/1 inbound → HTTP/2 outbound (proxy → upstream)"
+    echo "  http2     - Test HTTP/2 with multiplexing (both directions)"
+    echo "  http1_http2       - Test HTTP/1 inbound → HTTP/2 outbound"
+    echo "  http2_http1       - Test HTTP/2 inbound → HTTP/1 outbound"
+    echo "  https1_https2     - Test HTTPS/1 inbound → HTTP/2 outbound"
+    echo "  https2_https1     - Test HTTPS/2 inbound → HTTP/1 outbound"
     echo "  websocket - Test WebSocket connections (ws://)"
     echo "  http_passthrough  - Test HTTP/1.1 in passthrough mode (no recording)"
     echo "  https_passthrough - Test HTTPS in passthrough mode (no recording)"
@@ -96,7 +99,7 @@ show_usage() {
 # Parse command line arguments
 while [[ $# -gt 0 ]]; do
     case $1 in
-        http|https|http2|https1_https2|websocket|ws|http_passthrough|https_passthrough)
+        http|https|http2|http1_http2|http2_http1|https1_https2|https2_https1|websocket|ws|http_passthrough|https_passthrough)
             PROTOCOL="$1"
             # Normalize 'ws' to 'websocket'
             if [[ "$PROTOCOL" == "ws" ]]; then

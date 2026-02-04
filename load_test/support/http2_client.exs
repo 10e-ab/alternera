@@ -13,7 +13,7 @@ defmodule LoadTest.Http2Client do
 
   @proxy_port 8888
 
-  def run_scenario(concurrency, requests_per_iteration, iterations, mode, ports, delay_ms \\ 0, http_methods \\ [:get], payload_mode \\ :small) do
+  def run_scenario(concurrency, requests_per_iteration, iterations, mode, ports, delay_ms \\ 0, http_methods \\ [:get], payload_mode \\ :small, scheme \\ :https) do
     # Reset telemetry counters before this scenario
     Tracker.reset()
 
@@ -42,7 +42,8 @@ defmodule LoadTest.Http2Client do
             ports,
             delay_ms,
             http_methods,
-            payload_mode
+            payload_mode,
+            scheme
           )
         end)
       end
@@ -70,13 +71,14 @@ defmodule LoadTest.Http2Client do
          ports,
          delay_ms,
          http_methods,
-         payload_mode
+         payload_mode,
+         scheme \\ :https
        ) do
     # Assign this worker to a specific port (round-robin by worker_id)
     assigned_port = Enum.at(ports, rem(worker_id - 1, length(ports)))
 
     # Establish connection ONCE at the start
-    case connect(mode, assigned_port) do
+    case connect(mode, assigned_port, scheme) do
       {:ok, conn} ->
         Tracker.increment_connections()
 
@@ -105,7 +107,8 @@ defmodule LoadTest.Http2Client do
                 worker_id,
                 assigned_port,
                 mode,
-                delay_ms
+                delay_ms,
+                scheme
               )
 
             {acc_results ++ iter_results, conn}
@@ -141,14 +144,14 @@ defmodule LoadTest.Http2Client do
 
   # Run multiple requests on an existing connection using HTTP/2 multiplexing
   # Returns {results, updated_conn} for connection reuse
-  defp run_multiplexed_on_connection(conn, requests, worker_id, port, mode, delay_ms) do
+  defp run_multiplexed_on_connection(conn, requests, worker_id, port, mode, delay_ms, scheme \\ :https) do
     # Check if connection is still open, reconnect if needed
     conn =
       if Mint.HTTP.open?(conn) do
         conn
       else
         # Connection was closed (server-side or error), try to reconnect
-        case connect(mode, port) do
+        case connect(mode, port, scheme) do
           {:ok, new_conn} ->
             Tracker.increment_connections()
             new_conn
@@ -185,11 +188,21 @@ defmodule LoadTest.Http2Client do
           if delay_ms > 0 and idx > 0, do: Process.sleep(delay_ms)
 
           # Build headers based on whether we have a body
-          headers =
-            if body do
-              [{"content-type", "application/json"}]
+          # For h2c forward proxy, add Host header with target
+          h2c_target_port = Process.get(:h2c_target_port)
+          base_headers =
+            if h2c_target_port do
+              # h2c forward proxy: include Host header pointing to target
+              [{"host", "localhost:#{h2c_target_port}"}]
             else
               []
+            end
+
+          headers =
+            if body do
+              [{"content-type", "application/json"} | base_headers]
+            else
+              base_headers
             end
 
           # Start request - for large bodies, just send headers and track body for later
@@ -498,44 +511,80 @@ defmodule LoadTest.Http2Client do
     end
   end
 
-  defp connect(:direct, port) do
+  defp connect(mode, port, scheme \\ :https)
+
+  defp connect(:direct, port, scheme) do
     local_ip = LoadTest.Setup.load_test_ip_tuple()
 
-    case Mint.HTTP.connect(:https, "localhost", port,
+    transport_opts = if scheme == :https do
+      [ip: local_ip, verify: :verify_none]
+    else
+      [ip: local_ip]
+    end
+
+    case Mint.HTTP.connect(scheme, "localhost", port,
            mode: :active,
-           transport_opts: [ip: local_ip, verify: :verify_none],
+           transport_opts: transport_opts,
            timeout: 5_000
          ) do
-      {:ok, conn} -> process_initial_settings(conn)
+      {:ok, conn} ->
+        # For plain HTTP, we get HTTP/1.1 (HTTP/2 cleartext h2c is not commonly supported)
+        # For HTTPS, we should get HTTP/2 via ALPN
+        if scheme == :https do
+          process_initial_settings(conn)
+        else
+          {:ok, conn}
+        end
       error -> error
     end
   end
 
-  defp connect(:proxy, port) do
+  defp connect(:proxy, port, scheme) do
     # Bind to load test IP so proxy sees requests from this source
-    # For proxy connections, the IP must be in the proxy opts (for the TCP connection to proxy)
     local_ip = LoadTest.Setup.load_test_ip_tuple()
-    proxy = {:http, "127.0.0.1", @proxy_port, [transport_opts: [ip: local_ip]]}
 
-    case Mint.HTTP.connect(:https, "localhost", port,
-           mode: :active,
-           proxy: proxy,
-           transport_opts: [
-             verify: :verify_none,
-             verify_fun: {fn _, _, state -> {:valid, state} end, []}
-           ],
-           timeout: 5_000
-         ) do
-      {:ok, conn} ->
-        if conn.__struct__ == Mint.HTTP2 do
+    if scheme == :https do
+      # For HTTPS targets: use HTTPS proxy connection to get HTTP/2 via ALPN
+      proxy = {:https, "127.0.0.1", @proxy_port, [
+        transport_opts: [ip: local_ip, verify: :verify_none]
+      ]}
+
+      case Mint.HTTP.connect(:https, "localhost", port,
+             mode: :active,
+             proxy: proxy,
+             transport_opts: [
+               verify: :verify_none,
+               verify_fun: {fn _, _, state -> {:valid, state} end, []}
+             ],
+             timeout: 5_000
+           ) do
+        {:ok, conn} ->
+          if conn.__struct__ == Mint.HTTP2 do
+            process_initial_settings(conn)
+          else
+            Mint.HTTP.close(conn)
+            {:error, :not_http2}
+          end
+
+        error ->
+          error
+      end
+    else
+      # For HTTP targets: use h2c (HTTP/2 cleartext) to proxy
+      # Store target info for later use in requests
+      case Mint.HTTP2.connect(:http, "127.0.0.1", @proxy_port,
+             mode: :active,
+             transport_opts: [ip: local_ip],
+             timeout: 5_000
+           ) do
+        {:ok, conn} ->
+          # Store target port in process dictionary for request building
+          Process.put(:h2c_target_port, port)
           process_initial_settings(conn)
-        else
-          Mint.HTTP.close(conn)
-          {:error, :not_http2}
-        end
 
-      error ->
-        error
+        error ->
+          error
+      end
     end
   end
 

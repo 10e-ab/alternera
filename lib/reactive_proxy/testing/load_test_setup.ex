@@ -76,12 +76,26 @@ defmodule ReactiveProxy.Testing.LoadTestSetup do
   Configures the load test tenant for a specific protocol.
   - :http      → outbound: :http1, inbound: :http1_only
   - :https     → outbound: :http1, inbound: :http1_only
-  - :http2     → outbound: :auto, inbound: :auto (allows HTTP/2)
-  - :https1_https2 → outbound: :auto, inbound: :http1_only (HTTPS/1 inbound → HTTPS/2 outbound)
+  - :http2     → outbound: :auto, inbound: :auto (allows HTTP/2 both directions)
+  - :http1_http2   → outbound: :auto, inbound: :http1_only (HTTP/1 inbound → HTTP/2 outbound)
+  - :http2_http1   → outbound: :http1, inbound: :auto (HTTP/2 inbound → HTTP/1 outbound)
+  - :https1_https2 → outbound: :auto, inbound: :http1_only (HTTPS/1 inbound → HTTP/2 outbound)
+  - :https2_https1 → outbound: :http1, inbound: :auto (HTTPS/2 inbound → HTTP/1 outbound)
   - :websocket → outbound: :http1, inbound: :http1_only (WebSocket uses CONNECT tunnels)
   """
   def configure_for_protocol(protocol)
-      when protocol in [:http, :https, :http2, :https1_https2, :websocket] do
+      when protocol in [
+             :http,
+             :https,
+             :http2,
+             :http1_http2,
+             :http2_http1,
+             :https1_https2,
+             :https2_https1,
+             :websocket,
+             :http_passthrough,
+             :https_passthrough
+           ] do
     case get_tenant() do
       {:ok, tenant} when not is_nil(tenant) ->
         {outbound, inbound} = protocol_settings(protocol)
@@ -295,11 +309,24 @@ defmodule ReactiveProxy.Testing.LoadTestSetup do
   # HTTP/2: auto for both inbound (accept HTTP/2 from clients) and outbound (connect to servers with HTTP/2)
   defp protocol_settings(:http2), do: {:auto, :auto}
 
-  # HTTPS1_HTTPS2: HTTP/1.1 inbound, HTTP/2 outbound (tests proxy's HTTP/2 upstream capability)
+  # HTTP1_HTTP2: HTTP/1.1 inbound, HTTP/2 outbound (tests proxy's HTTP/2 upstream capability with H1 client)
+  defp protocol_settings(:http1_http2), do: {:auto, :http1_only}
+
+  # HTTP2_HTTP1: HTTP/2 inbound, HTTP/1.1 outbound (tests HTTP/2 client with HTTP/1 upstream)
+  defp protocol_settings(:http2_http1), do: {:http1, :auto}
+
+  # HTTPS1_HTTPS2: HTTPS/1.1 inbound, HTTP/2 outbound (tests proxy's HTTP/2 upstream capability)
   defp protocol_settings(:https1_https2), do: {:auto, :http1_only}
+
+  # HTTPS2_HTTPS1: HTTPS/2 inbound, HTTP/1.1 outbound (tests HTTP/2 client over TLS with HTTP/1 upstream)
+  defp protocol_settings(:https2_https1), do: {:http1, :auto}
 
   # WebSocket: uses HTTP/1.1 CONNECT tunnels
   defp protocol_settings(:websocket), do: {:http1, :http1_only}
+
+  # Passthrough protocols: same as regular HTTP/HTTPS
+  defp protocol_settings(:http_passthrough), do: {:http1, :http1_only}
+  defp protocol_settings(:https_passthrough), do: {:http1, :http1_only}
 
   @doc """
   Cleans up load test data (HTTP exchanges) but keeps tenant/user.

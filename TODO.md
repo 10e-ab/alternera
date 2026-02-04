@@ -1,6 +1,7 @@
 # TODO List
 - [ ] Not happy with the Metrics implementation, we need to rethink it
 - [ ] When i use the proxy in maven it fails with downloading, not sure what goes wrong
+- [ ] Should we record the connections in the proxy? So we can store ssl info, track connection reuse etc.
 
 
 ## UI/Frontend
@@ -9,6 +10,7 @@
 - [-] Rename "Monitoring" to "Live" or "Live Monitor"
   - Renamed the label only
 - [ ] Can we support choosing columns to display in tables? (Per user setting)
+- [ ] Add visual indicator when expanding rows in tables, some times its slow to load the details
 
 ### High Priority
 ### Search & Monitoring
@@ -22,6 +24,7 @@
 
 ### User Management & Admin
 - [ ] Manually test the invite flow end-to-end (add member, receive email, set password, login)
+- [ ] Can we make the send email part of users a configurable option?
 
 ## Proxy/Backend
 
@@ -78,6 +81,12 @@ Ideas and features that might be worth exploring but aren't committed yet:
 
 
 # Completed Items
+- [-] Should Processes such as StreamBuffer,RoutingRuleEngine be per tenant? - see docs/PER_TENANT_PROCESS_ANALYSIS.md
+  - StreamBuffer already per-tenant via dynamic buffers
+  - RoutingRuleEngine uses ETS key scoping, hot path bypasses GenServer
+  - Consider per-tenant for: RateLimitManager, ConnectionAdmission, SettingsCache
+  We fixed tenant support for RateLimitManager and SettingsCache and ConnectionAdmission. 
+  But we did not create per-tenant processes for them.
 - [x] We don't support different Tenants per Browser tab
 - [x] Integration test "Different HTTP methods" fails - PUT/PATCH requests fail with "socket closed" after successful POST in rapid succession using Req's connection pooling. Individual requests work fine. Likely an edge case with Req's connection reuse behavior (10/11 tests passing - 91%)
 - [x] Remove Req dependency from the proxy and dont use Req structs in the proxy
