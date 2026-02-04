@@ -30,6 +30,8 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
 
   # ETS table for tenant connection counts
   @tenant_connections_table :tenant_connection_counts
+  # ETS table for tracking which PIDs have claimed which tenant slots
+  @tenant_pid_table :tenant_connection_pids
 
   # Client API
 
@@ -81,9 +83,23 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
   @doc """
   Claim a connection slot for a tenant. Call this after authentication.
   Returns :ok if within quota, {:error, :tenant_quota_exceeded} if quota exceeded.
+
+  The calling process is monitored - when it dies, the slot is automatically released.
   """
-  @spec claim_tenant_slot(String.t()) :: :ok | {:error, :tenant_quota_exceeded}
+  @spec claim_tenant_slot(String.t() | nil) :: :ok | {:error, :tenant_quota_exceeded}
+  def claim_tenant_slot(nil), do: :ok
+
   def claim_tenant_slot(tenant_id) when is_binary(tenant_id) do
+    claim_tenant_slot(tenant_id, self())
+  end
+
+  @doc """
+  Claim a connection slot for a tenant on behalf of a specific process.
+  """
+  @spec claim_tenant_slot(String.t() | nil, pid()) :: :ok | {:error, :tenant_quota_exceeded}
+  def claim_tenant_slot(nil, _pid), do: :ok
+
+  def claim_tenant_slot(tenant_id, pid) when is_binary(tenant_id) and is_pid(pid) do
     # Get tenant's max connections setting
     max_connections = get_tenant_max_connections(tenant_id)
 
@@ -91,6 +107,7 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
     if is_nil(max_connections) or max_connections == 0 do
       # Still track the connection even if unlimited
       increment_tenant_count(tenant_id)
+      register_tenant_pid(tenant_id, pid)
       :ok
     else
       # Atomically check and increment
@@ -105,23 +122,37 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
         {:error, :tenant_quota_exceeded}
       else
         increment_tenant_count(tenant_id)
+        register_tenant_pid(tenant_id, pid)
         :ok
       end
     end
   end
 
-  def claim_tenant_slot(nil), do: :ok
-
   @doc """
   Release a connection slot for a tenant. Call this when connection closes.
+  Note: This is also called automatically when the process that claimed the slot dies.
   """
-  @spec release_tenant_slot(String.t()) :: :ok
+  @spec release_tenant_slot(String.t() | nil) :: :ok
+  def release_tenant_slot(nil), do: :ok
+
   def release_tenant_slot(tenant_id) when is_binary(tenant_id) do
-    decrement_tenant_count(tenant_id)
-    :ok
+    release_tenant_slot(tenant_id, self())
   end
 
-  def release_tenant_slot(nil), do: :ok
+  @doc """
+  Release a connection slot for a specific process.
+  """
+  @spec release_tenant_slot(String.t() | nil, pid()) :: :ok
+  def release_tenant_slot(nil, _pid), do: :ok
+
+  def release_tenant_slot(tenant_id, pid) when is_binary(tenant_id) and is_pid(pid) do
+    # Only decrement if this PID actually had a slot claimed
+    if unregister_tenant_pid(tenant_id, pid) do
+      decrement_tenant_count(tenant_id)
+    end
+
+    :ok
+  end
 
   @doc """
   Get current connection count for a tenant.
@@ -185,6 +216,17 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
     # :public for access from any process (connection handlers call directly)
     # :set for unique keys, counter_write for atomic increments
     :ets.new(@tenant_connections_table, [
+      :named_table,
+      :set,
+      :public,
+      {:write_concurrency, true},
+      {:read_concurrency, true}
+    ])
+
+    # Create ETS table for tracking PIDs that have claimed tenant slots
+    # Key: {tenant_id, pid}, Value: monitor_ref
+    # This allows automatic cleanup when a process dies
+    :ets.new(@tenant_pid_table, [
       :named_table,
       :set,
       :public,
@@ -268,6 +310,12 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
   end
 
   @impl true
+  def handle_call({:monitor_tenant_pid, pid}, _from, state) do
+    ref = Process.monitor(pid)
+    {:reply, ref, state}
+  end
+
+  @impl true
   def handle_cast({:release_handshake, token}, state) do
     new_pending =
       Enum.reduce(state.pending_handshakes, MapSet.new(), fn
@@ -282,7 +330,7 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
   end
 
   @impl true
-  def handle_info({:DOWN, _ref, :process, pid, _reason}, state) do
+  def handle_info({:DOWN, ref, :process, pid, _reason}, state) do
     # Remove any pending handshakes for this process
     new_pending =
       Enum.reduce(state.pending_handshakes, MapSet.new(), fn
@@ -291,6 +339,9 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
       end)
 
     released = MapSet.size(state.pending_handshakes) - MapSet.size(new_pending)
+
+    # Also check if this was a tenant slot monitor
+    release_tenant_slot_by_monitor(ref, pid)
 
     {:noreply,
      %{state | pending_handshakes: new_pending, total_released: state.total_released + released}}
@@ -382,5 +433,77 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
     end
   rescue
     ArgumentError -> :ok
+  end
+
+  # Register a PID as having claimed a tenant slot
+  # Monitor the PID so we can auto-release on process death
+  defp register_tenant_pid(tenant_id, pid) do
+    if tenant_pid_table_exists?() do
+      # Check if already registered (idempotent)
+      case :ets.lookup(@tenant_pid_table, {tenant_id, pid}) do
+        [] ->
+          # Monitor the process via GenServer to handle DOWN
+          ref = GenServer.call(__MODULE__, {:monitor_tenant_pid, pid}, 5000)
+          :ets.insert(@tenant_pid_table, {{tenant_id, pid}, ref})
+
+        _ ->
+          # Already registered
+          :ok
+      end
+    end
+  rescue
+    _ -> :ok
+  catch
+    :exit, _ -> :ok
+  end
+
+  # Unregister a PID from having a tenant slot
+  # Returns true if it was registered, false otherwise
+  defp unregister_tenant_pid(tenant_id, pid) do
+    if tenant_pid_table_exists?() do
+      case :ets.lookup(@tenant_pid_table, {tenant_id, pid}) do
+        [{{^tenant_id, ^pid}, ref}] ->
+          :ets.delete(@tenant_pid_table, {tenant_id, pid})
+          # Demonitor (best effort)
+          Process.demonitor(ref, [:flush])
+          true
+
+        [] ->
+          false
+      end
+    else
+      false
+    end
+  rescue
+    _ -> false
+  end
+
+  # Release tenant slot when a monitored process dies
+  defp release_tenant_slot_by_monitor(ref, pid) do
+    if tenant_pid_table_exists?() do
+      # Find and remove entries for this pid
+      # The ETS table stores {{tenant_id, pid}, monitor_ref}
+      case :ets.match(@tenant_pid_table, {{:"$1", pid}, ref}) do
+        [[tenant_id]] ->
+          :ets.delete(@tenant_pid_table, {tenant_id, pid})
+          decrement_tenant_count(tenant_id)
+
+          Logger.debug(
+            "[ConnectionAdmission] Auto-released tenant slot for #{String.slice(tenant_id, 0, 8)}... (process died)"
+          )
+
+        _ ->
+          :ok
+      end
+    end
+  rescue
+    _ -> :ok
+  end
+
+  # Check if tenant PID table exists
+  defp tenant_pid_table_exists? do
+    :ets.whereis(@tenant_pid_table) != :undefined
+  rescue
+    _ -> false
   end
 end
