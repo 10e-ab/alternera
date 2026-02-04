@@ -36,11 +36,21 @@ defmodule ReactiveProxy.Proxy.ProtocolCache do
 
   The tenant_id parameter is used for SSL verification during protocol detection.
   Defaults to "default" if not provided for backward compatibility.
+
+  Options:
+    - :force_http2 - When true and scheme is :http, returns :http2 for h2c (HTTP/2 cleartext)
   """
-  def get_protocol(scheme, host, port, tenant_id \\ "default") do
-    # HTTP always uses HTTP/1.1
+  def get_protocol(scheme, host, port, tenant_id \\ "default", opts \\ []) do
+    force_http2 = Keyword.get(opts, :force_http2, false)
+
+    # HTTP uses HTTP/1.1 by default, unless force_http2 is set (h2c mode)
     if scheme == :http do
-      :http1
+      if force_http2 do
+        Logger.debug("Using h2c (HTTP/2 cleartext) for #{host}:#{port} due to force_http2 option")
+        :http2
+      else
+        :http1
+      end
     else
       case lookup_cache(host, port) do
         {:ok, protocol, _source} ->

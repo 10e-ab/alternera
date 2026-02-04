@@ -638,10 +638,10 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
   defp format_datetime(datetime, timezone) do
     case DateTime.shift_zone(datetime, timezone) do
       {:ok, local_time} ->
-        Calendar.strftime(local_time, "%b %d, %Y %H:%M:%S")
+        Calendar.strftime(local_time, "%Y-%m-%d %H:%M:%S")
 
       {:error, _} ->
-        Calendar.strftime(datetime, "%b %d, %Y %H:%M:%S")
+        Calendar.strftime(datetime, "%Y-%m-%d %H:%M:%S")
     end
   end
 

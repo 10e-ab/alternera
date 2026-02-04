@@ -267,7 +267,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
     >
       <:col
         label="Timestamp"
-        class="hidden sm:block w-44"
+        class="hidden sm:block w-48"
         type="datetime"
         field={:requested_at}
         sortable

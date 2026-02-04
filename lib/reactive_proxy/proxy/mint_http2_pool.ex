@@ -1533,6 +1533,70 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
   defp establish_connection(scheme, host, port, tenant_id) do
     start_time = System.monotonic_time(:microsecond)
 
+    # For plain HTTP, use h2c (HTTP/2 cleartext) with prior knowledge mode
+    # For HTTPS, use ALPN negotiation
+    if scheme == :http do
+      establish_h2c_connection(host, port, start_time)
+    else
+      establish_https_connection(host, port, tenant_id, start_time)
+    end
+  end
+
+  # h2c (HTTP/2 cleartext) connection using prior knowledge mode
+  # This connects directly with HTTP/2 over plain TCP without TLS
+  defp establish_h2c_connection(host, port, start_time) do
+    conn_opts = [
+      mode: :active,
+      # Enable manual flow control for HTTP/2
+      auto_window_update: false,
+      notify_window_update: true,
+      # No transport opts needed for plain TCP
+      transport_opts: []
+    ]
+
+    Logger.debug("[h2c] Connecting to #{host}:#{port} with HTTP/2 prior knowledge")
+
+    case Mint.HTTP2.connect(:http, host, port, conn_opts) do
+      {:ok, conn} ->
+        duration = System.monotonic_time(:microsecond) - start_time
+        protocol = "HTTP/2"
+
+        # Drain pending messages (SETTINGS, etc.)
+        conn = drain_pending_messages(conn)
+
+        # Log server's max_concurrent_streams
+        server_max_streams = Mint.HTTP2.get_server_setting(conn, :max_concurrent_streams)
+
+        # Emit connect telemetry
+        :telemetry.execute(
+          [:reactive_proxy, :pool, :connect],
+          %{duration: duration},
+          %{host: host, port: port, protocol: protocol, scheme: :http, h2c: true}
+        )
+
+        Logger.info(
+          "[h2c] Connected to #{host}:#{port} via HTTP/2 cleartext, max_concurrent_streams: #{server_max_streams || "not set"}"
+        )
+
+        {:ok, conn, protocol}
+
+      {:error, reason} ->
+        duration = System.monotonic_time(:microsecond) - start_time
+
+        # Emit connect telemetry for failures
+        :telemetry.execute(
+          [:reactive_proxy, :pool, :connect],
+          %{duration: duration},
+          %{host: host, port: port, protocol: nil, scheme: :http, h2c: true, error: true}
+        )
+
+        Logger.warning("[h2c] Failed to connect to #{host}:#{port}: #{inspect(reason)}")
+        {:error, reason}
+    end
+  end
+
+  # HTTPS connection with ALPN negotiation for HTTP/2
+  defp establish_https_connection(host, port, tenant_id, start_time) do
     conn_opts = [
       mode: :active,
       # Try HTTP/2 with fallback to HTTP/1.1
@@ -1545,10 +1609,10 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
       # Notify us when server sends WINDOW_UPDATE (for outbound flow control)
       # This allows us to flush pending body chunks only when window actually opens
       notify_window_update: true,
-      transport_opts: transport_opts(scheme, tenant_id, host)
+      transport_opts: transport_opts(:https, tenant_id, host)
     ]
 
-    case Mint.HTTP.connect(scheme, host, port, conn_opts) do
+    case Mint.HTTP.connect(:https, host, port, conn_opts) do
       {:ok, conn} ->
         duration = System.monotonic_time(:microsecond) - start_time
 
@@ -1580,7 +1644,7 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
         :telemetry.execute(
           [:reactive_proxy, :pool, :connect],
           %{duration: duration},
-          %{host: host, port: port, protocol: protocol, scheme: scheme}
+          %{host: host, port: port, protocol: protocol, scheme: :https}
         )
 
         if server_max_streams do
@@ -1600,7 +1664,7 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
         :telemetry.execute(
           [:reactive_proxy, :pool, :connect],
           %{duration: duration},
-          %{host: host, port: port, protocol: nil, scheme: scheme, error: true}
+          %{host: host, port: port, protocol: nil, scheme: :https, error: true}
         )
 
         {:error, reason}

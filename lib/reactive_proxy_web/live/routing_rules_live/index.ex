@@ -1240,7 +1240,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
   end
 
   defp format_datetime(datetime) do
-    Calendar.strftime(datetime, "%b %d, %Y %H:%M:%S")
+    Calendar.strftime(datetime, "%Y-%m-%d %H:%M:%S")
   end
 
   defp get_version_compiler_options(tenant_id, version) do

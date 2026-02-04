@@ -242,8 +242,13 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
     if protocol_pref == :http1 do
       make_http1_request(tenant_id, scheme, host, port, path, method, headers, body, opts)
     else
+      # For plain HTTP with :auto or :http2 preference, enable h2c (HTTP/2 cleartext)
+      # This allows the proxy to use HTTP/2 to upstream servers over plain HTTP
+      force_http2 = scheme == :http and protocol_pref in [:auto, :http2]
+
       # Use protocol detection to determine the best protocol
-      protocol = ProtocolCache.get_protocol(scheme, host, port, tenant_id)
+      protocol =
+        ProtocolCache.get_protocol(scheme, host, port, tenant_id, force_http2: force_http2)
 
       case protocol do
         :http1 ->
@@ -251,7 +256,7 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
           make_http1_request(tenant_id, scheme, host, port, path, method, headers, body, opts)
 
         :http2 ->
-          Logger.debug("Using HTTP/2 for #{host}:#{port} (detected/cached)")
+          Logger.debug("Using HTTP/2 for #{host}:#{port} (detected/cached, h2c=#{force_http2})")
 
           make_http2_request_with_fallback(
             tenant_id,
@@ -298,7 +303,11 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
     if protocol_pref == :http1 do
       {:fallback_to_sync, :http1_forced}
     else
-      protocol = ProtocolCache.get_protocol(scheme, host, port, tenant_id)
+      # For plain HTTP with :auto or :http2 preference, enable h2c (HTTP/2 cleartext)
+      force_http2 = scheme == :http and protocol_pref in [:auto, :http2]
+
+      protocol =
+        ProtocolCache.get_protocol(scheme, host, port, tenant_id, force_http2: force_http2)
 
       case protocol do
         :http1 ->
