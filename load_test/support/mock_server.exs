@@ -228,25 +228,30 @@ defmodule LoadTest.MockServer.Router do
 
     # Generate payload in chunks to avoid memory issues
     # Use a repeating pattern that's easy to verify
-    chunk_size = 64 * 1024  # 64KB chunks
-    chunk = :binary.copy(<<0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15>>, div(chunk_size, 16))
+    # 64KB chunks
+    chunk_size = 64 * 1024
 
-    conn = conn
-    |> put_resp_content_type("application/octet-stream")
-    |> put_resp_header("content-length", Integer.to_string(size_bytes))
-    |> put_resp_header("x-payload-size-mb", Integer.to_string(size_mb))
-    |> send_chunked(200)
+    chunk =
+      :binary.copy(<<0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15>>, div(chunk_size, 16))
+
+    conn =
+      conn
+      |> put_resp_content_type("application/octet-stream")
+      |> put_resp_header("content-length", Integer.to_string(size_bytes))
+      |> put_resp_header("x-payload-size-mb", Integer.to_string(size_mb))
+      |> send_chunked(200)
 
     # Stream chunks
     num_chunks = div(size_bytes, chunk_size)
     remaining = rem(size_bytes, chunk_size)
 
-    conn = Enum.reduce(1..num_chunks, conn, fn _, conn ->
-      case Plug.Conn.chunk(conn, chunk) do
-        {:ok, conn} -> conn
-        {:error, :closed} -> conn
-      end
-    end)
+    conn =
+      Enum.reduce(1..num_chunks, conn, fn _, conn ->
+        case Plug.Conn.chunk(conn, chunk) do
+          {:ok, conn} -> conn
+          {:error, :closed} -> conn
+        end
+      end)
 
     # Send remaining bytes if any
     if remaining > 0 do
@@ -266,25 +271,30 @@ defmodule LoadTest.MockServer.Router do
     size_bytes = size_mb * 1024 * 1024
 
     chunk_size = 64 * 1024
-    chunk = :binary.copy(<<0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15>>, div(chunk_size, 16))
 
-    conn = conn
-    |> put_resp_content_type("application/octet-stream")
-    |> put_resp_header("content-length", Integer.to_string(size_bytes))
-    |> put_resp_header("x-payload-size-mb", Integer.to_string(size_mb))
-    |> send_chunked(200)
+    chunk =
+      :binary.copy(<<0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15>>, div(chunk_size, 16))
+
+    conn =
+      conn
+      |> put_resp_content_type("application/octet-stream")
+      |> put_resp_header("content-length", Integer.to_string(size_bytes))
+      |> put_resp_header("x-payload-size-mb", Integer.to_string(size_mb))
+      |> send_chunked(200)
 
     num_chunks = div(size_bytes, chunk_size)
     remaining = rem(size_bytes, chunk_size)
 
     # Add 1ms delay between chunks to simulate network latency
-    conn = Enum.reduce(1..num_chunks, conn, fn _, conn ->
-      Process.sleep(1)
-      case Plug.Conn.chunk(conn, chunk) do
-        {:ok, conn} -> conn
-        {:error, :closed} -> conn
-      end
-    end)
+    conn =
+      Enum.reduce(1..num_chunks, conn, fn _, conn ->
+        Process.sleep(1)
+
+        case Plug.Conn.chunk(conn, chunk) do
+          {:ok, conn} -> conn
+          {:error, :closed} -> conn
+        end
+      end)
 
     if remaining > 0 do
       case Plug.Conn.chunk(conn, binary_part(chunk, 0, remaining)) do
@@ -355,6 +365,10 @@ defmodule LoadTest.MockServer do
       :http ->
         start_http_servers(base_port, num_ports)
 
+      :h2c ->
+        # h2c (HTTP/2 cleartext) servers for HTTP/2 over plain HTTP
+        start_h2c_servers(base_port, num_ports)
+
       :https ->
         start_https_servers(base_port, num_ports)
 
@@ -369,6 +383,7 @@ defmodule LoadTest.MockServer do
   end
 
   def default_base_port(:http), do: 9999
+  def default_base_port(:h2c), do: 9999
   def default_base_port(:https), do: 9443
   def default_base_port(:http2), do: 9443
   def default_base_port(:https1_https2), do: 9443
@@ -400,6 +415,46 @@ defmodule LoadTest.MockServer do
 
     IO.puts(
       "✅ Started #{length(successes)} HTTP mock servers (ports #{base_port}-#{base_port + num_ports - 1})"
+    )
+
+    {:ok, ports, servers}
+  end
+
+  # Start h2c (HTTP/2 cleartext) servers that accept HTTP/2 over plain TCP
+  # These servers accept HTTP/2 connections using the "prior knowledge" method
+  # (direct HTTP/2 without TLS ALPN negotiation)
+  defp start_h2c_servers(base_port, num_ports) do
+    results =
+      Enum.map(0..(num_ports - 1), fn offset ->
+        port = base_port + offset
+
+        opts = [
+          port: port,
+          plug: LoadTest.MockServer.Router,
+          scheme: :http,
+          startup_log: false,
+          thousand_island_options: [num_acceptors: 100],
+          # Enable HTTP/2 over cleartext (h2c) with prior knowledge mode
+          # http_2_options at top level configures HTTP/2 settings
+          http_2_options: [
+            default_local_settings: [
+              max_concurrent_streams: 500
+            ]
+          ]
+        ]
+
+        case Bandit.start_link(opts) do
+          {:ok, pid} -> {:ok, {port, pid}}
+          {:error, reason} -> {:error, {port, reason}}
+        end
+      end)
+
+    successes = Enum.filter(results, &match?({:ok, _}, &1))
+    servers = Enum.map(successes, fn {:ok, server} -> server end)
+    ports = Enum.map(servers, fn {port, _pid} -> port end)
+
+    IO.puts(
+      "✅ Started #{length(successes)} h2c (HTTP/2 cleartext) mock servers (ports #{base_port}-#{base_port + num_ports - 1})"
     )
 
     {:ok, ports, servers}

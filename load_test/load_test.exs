@@ -52,7 +52,8 @@ if opts[:help] do
     elixir load_test/load_test.exs --protocol <protocol> [options]
 
   Options:
-    -p, --protocol     Protocol to test: http, https, http2, https1_https2, or websocket (required)
+    -p, --protocol     Protocol to test: http, https, http2, http1_http2, http2_http1,
+                       https1_https2, https2_https1, websocket (required)
     -s, --scenario     Run specific scenario(s): 1-5, "light", "medium", "heavy",
                        "peak", "overload", or comma-separated like "1,3,5"
     -m, --multiplier   Multiply request count (e.g., 2.0 doubles requests)
@@ -70,10 +71,13 @@ if opts[:help] do
     -h, --help         Show this help message
 
   Protocols:
-    http      - HTTP/1.1 cleartext
-    https     - HTTPS with HTTP/1.1
-    http2     - HTTP/2 inbound (client uses HTTP/2 to proxy)
-    https1_https2     - HTTPS/1 inbound → HTTP/2 outbound (proxy uses HTTP/2 to upstream)
+    http      - HTTP/1.1 cleartext (both directions)
+    https     - HTTPS with HTTP/1.1 (both directions)
+    http2     - HTTP/2 (both directions)
+    http1_http2       - HTTP/1 inbound → HTTP/2 outbound (proxy upgrades to HTTP/2 upstream)
+    http2_http1       - HTTP/2 inbound → HTTP/1 outbound (proxy downgrades to HTTP/1 upstream)
+    https1_https2     - HTTPS/1 inbound → HTTP/2 outbound (TLS both sides)
+    https2_https1     - HTTPS/2 inbound → HTTP/1 outbound (TLS both sides)
     websocket - WebSocket over CONNECT tunnels
     http_passthrough  - HTTP/1.1 with passthrough (no recording to database)
     https_passthrough - HTTPS with passthrough (no recording to database)
@@ -134,43 +138,71 @@ scenario_filter = opts[:scenario]
 request_multiplier = opts[:multiplier] || 1.0
 warmup_rounds = opts[:warmup] || 0
 delay_ms = opts[:delay] || 0
-payload_mode = case opts[:payload] do
-  "large" -> :large
-  "medium" -> :medium
-  "small" -> :small
-  nil -> :small
-  other ->
-    IO.puts("Warning: Unknown payload mode '#{other}', using 'small'")
-    :small
-end
+
+payload_mode =
+  case opts[:payload] do
+    "large" ->
+      :large
+
+    "medium" ->
+      :medium
+
+    "small" ->
+      :small
+
+    nil ->
+      :small
+
+    other ->
+      IO.puts("Warning: Unknown payload mode '#{other}', using 'small'")
+      :small
+  end
 
 # Parse HTTP methods option
-http_methods = case opts[:methods] do
-  nil -> [:get]  # Default to GET only for backwards compatibility
-  "all" -> [:get, :post, :put, :patch, :delete]
-  methods_str ->
-    methods_str
-    |> String.downcase()
-    |> String.split(",")
-    |> Enum.map(&String.trim/1)
-    |> Enum.map(fn
-      "get" -> :get
-      "post" -> :post
-      "put" -> :put
-      "patch" -> :patch
-      "delete" -> :delete
-      other ->
-        IO.puts("Warning: Unknown HTTP method '#{other}', ignoring")
-        nil
-    end)
-    |> Enum.reject(&is_nil/1)
-    |> case do
-      [] ->
-        IO.puts("Warning: No valid methods specified, using 'get'")
-        [:get]
-      methods -> methods
-    end
-end
+http_methods =
+  case opts[:methods] do
+    # Default to GET only for backwards compatibility
+    nil ->
+      [:get]
+
+    "all" ->
+      [:get, :post, :put, :patch, :delete]
+
+    methods_str ->
+      methods_str
+      |> String.downcase()
+      |> String.split(",")
+      |> Enum.map(&String.trim/1)
+      |> Enum.map(fn
+        "get" ->
+          :get
+
+        "post" ->
+          :post
+
+        "put" ->
+          :put
+
+        "patch" ->
+          :patch
+
+        "delete" ->
+          :delete
+
+        other ->
+          IO.puts("Warning: Unknown HTTP method '#{other}', ignoring")
+          nil
+      end)
+      |> Enum.reject(&is_nil/1)
+      |> case do
+        [] ->
+          IO.puts("Warning: No valid methods specified, using 'get'")
+          [:get]
+
+        methods ->
+          methods
+      end
+  end
 
 protocol =
   case opts[:protocol] do
@@ -185,6 +217,15 @@ protocol =
 
     "https1_https2" ->
       :https1_https2
+
+    "http1_http2" ->
+      :http1_http2
+
+    "http2_http1" ->
+      :http2_http1
+
+    "https2_https1" ->
+      :https2_https1
 
     "websocket" ->
       :websocket
@@ -209,7 +250,7 @@ protocol =
 
     other ->
       IO.puts(
-        "Error: Invalid protocol '#{other}'. Must be http, https, http2, https1_https2, websocket, http_passthrough, or https_passthrough."
+        "Error: Invalid protocol '#{other}'. Must be http, https, http2, http1_http2, http2_http1, https1_https2, https2_https1, websocket, http_passthrough, or https_passthrough."
       )
 
       System.halt(1)
@@ -230,18 +271,22 @@ Mix.install([
 
 # Suppress Bandit transport errors during load testing
 # These are expected when connections close under high load
-:logger.add_primary_filter(:bandit_transport_errors, {fn
-  %{msg: msg}, _opts ->
-    msg_str = inspect(msg)
-    if String.contains?(msg_str, "Bandit.TransportError") do
-      :stop
-    else
-      :ignore
-    end
+:logger.add_primary_filter(
+  :bandit_transport_errors,
+  {fn
+     %{msg: msg}, _opts ->
+       msg_str = inspect(msg)
 
-  _log_event, _opts ->
-    :ignore
-end, []})
+       if String.contains?(msg_str, "Bandit.TransportError") do
+         :stop
+       else
+         :ignore
+       end
+
+     _log_event, _opts ->
+       :ignore
+   end, []}
+)
 
 # Load shared modules
 script_dir = Path.dirname(__ENV__.file)
@@ -329,6 +374,42 @@ defmodule LoadTest.Scenarios do
       {"Heavy load", 100, 5000, 50},
       {"Peak load", 600, 10000, 100},
       {"Overload", 1000, 10000, 100}
+    ]
+  end
+
+  # HTTP1_HTTP2: HTTP/1 inbound → HTTP/2 outbound
+  # Client uses HTTP/1.1, proxy upgrades to HTTP/2 for upstream
+  def for_protocol(:http1_http2) do
+    [
+      {"Light load", 10, 100, 10},
+      {"Medium load", 25, 500, 10},
+      {"Heavy load", 100, 5000, 50},
+      {"Peak load", 300, 10000, 100},
+      {"Overload", 1000, 10000, 100}
+    ]
+  end
+
+  # HTTP2_HTTP1: HTTP/2 inbound → HTTP/1 outbound
+  # Client uses HTTP/2, proxy downgrades to HTTP/1.1 for upstream
+  def for_protocol(:http2_http1) do
+    [
+      {"Light load", 10, 100, 10},
+      {"Medium load", 20, 500, 10},
+      {"Heavy load", 30, 5000, 15},
+      {"Peak load", 100, 10000, 50},
+      {"Overload", 300, 20000, 100}
+    ]
+  end
+
+  # HTTPS2_HTTPS1: HTTPS/2 inbound → HTTPS/1 outbound
+  # Client uses HTTP/2 over TLS, proxy downgrades to HTTP/1.1 for upstream
+  def for_protocol(:https2_https1) do
+    [
+      {"Light load", 10, 100, 10},
+      {"Medium load", 20, 500, 10},
+      {"Heavy load", 30, 5000, 15},
+      {"Peak load", 100, 10000, 50},
+      {"Overload", 300, 20000, 100}
     ]
   end
 
@@ -428,6 +509,36 @@ defmodule LoadTest.Scenarios do
     ]
   end
 
+  def for_protocol_large(:http1_http2) do
+    [
+      {"1MB files", 1, 5, 20, 5},
+      {"10MB files", 10, 3, 10, 3},
+      {"50MB files", 50, 2, 5, 2},
+      {"100MB single", 100, 1, 3, 1},
+      {"10MB concurrent", 10, 10, 20, 10}
+    ]
+  end
+
+  def for_protocol_large(:http2_http1) do
+    [
+      {"1MB files", 1, 5, 20, 5},
+      {"10MB files", 10, 3, 10, 3},
+      {"50MB files", 50, 2, 5, 2},
+      {"100MB single", 100, 1, 3, 1},
+      {"10MB concurrent", 10, 10, 20, 10}
+    ]
+  end
+
+  def for_protocol_large(:https2_https1) do
+    [
+      {"1MB files", 1, 5, 20, 5},
+      {"10MB files", 10, 3, 10, 3},
+      {"50MB files", 50, 2, 5, 2},
+      {"100MB single", 100, 1, 3, 1},
+      {"10MB concurrent", 10, 10, 20, 10}
+    ]
+  end
+
   # WebSocket large payload - send large messages
   def for_protocol_large(:websocket) do
     [
@@ -464,11 +575,13 @@ defmodule LoadTest.Scenarios do
   def list(protocol, payload_mode \\ :small) do
     scenarios = get_scenarios(protocol, payload_mode)
 
-    mode_label = case payload_mode do
-      :large -> " (large payload)"
-      :medium -> " (medium ~73KB payload)"
-      :small -> " (small payload)"
-    end
+    mode_label =
+      case payload_mode do
+        :large -> " (large payload)"
+        :medium -> " (medium ~73KB payload)"
+        :small -> " (small payload)"
+      end
+
     IO.puts("\nAvailable scenarios for #{protocol}#{mode_label}:")
     IO.puts(String.duplicate("-", 60))
 
@@ -485,7 +598,10 @@ defmodule LoadTest.Scenarios do
         {name, file_size_mb, concurrency, num_requests, _ports} ->
           total_mb = file_size_mb * num_requests
           IO.puts("  #{index}. #{name}")
-          IO.puts("     File size: #{file_size_mb}MB, Concurrency: #{concurrency}, Requests: #{num_requests}, Total: #{total_mb}MB")
+
+          IO.puts(
+            "     File size: #{file_size_mb}MB, Concurrency: #{concurrency}, Requests: #{num_requests}, Total: #{total_mb}MB"
+          )
       end
     end)
 
@@ -559,7 +675,8 @@ defmodule LoadTest.Scenarios do
   @doc "Apply multiplier - adds iteration count to scenarios instead of inflating totals"
   def apply_multiplier(scenarios, multiplier, payload_mode \\ :small)
 
-  def apply_multiplier(scenarios, multiplier, mode) when mode in [:small, :medium] and multiplier == 1.0 do
+  def apply_multiplier(scenarios, multiplier, mode)
+      when mode in [:small, :medium] and multiplier == 1.0 do
     # Add iterations=1 to each scenario tuple
     Enum.map(scenarios, fn {name, concurrency, total, ports} ->
       {name, concurrency, total, ports, 1}
@@ -626,11 +743,14 @@ defmodule LoadTest.Runner do
     is_passthrough = protocol in [:http_passthrough, :https_passthrough]
 
     title = protocol_title(protocol)
-    mode_suffix = case payload_mode do
-      :large -> " (Large File)"
-      :medium -> " (Medium ~73KB)"
-      :small -> ""
-    end
+
+    mode_suffix =
+      case payload_mode do
+        :large -> " (Large File)"
+        :medium -> " (Medium ~73KB)"
+        :small -> ""
+      end
+
     methods_str = http_methods |> Enum.map(&String.upcase(to_string(&1))) |> Enum.join(", ")
     IO.puts("\n🚀 ReactiveProxy #{title} Load Test#{mode_suffix}")
     IO.puts(String.duplicate("=", 60))
@@ -685,6 +805,11 @@ defmodule LoadTest.Runner do
       IO.puts("   Only direct tests will be run")
     end
 
+    # Configure tenant for this protocol (if proxy is available)
+    if proxy_available do
+      configure_tenant_for_protocol(protocol)
+    end
+
     # Get and filter scenarios based on payload mode
     scenarios =
       Scenarios.get_scenarios(protocol, payload_mode)
@@ -707,9 +832,12 @@ defmodule LoadTest.Runner do
       if payload_mode == :large do
         # Large payload: calculate total MB to transfer
         total_mb =
-          Enum.reduce(scenarios, 0, fn {_, file_size_mb, _concurrency, num_requests, _ports, iterations}, acc ->
+          Enum.reduce(scenarios, 0, fn {_, file_size_mb, _concurrency, num_requests, _ports,
+                                        iterations},
+                                       acc ->
             acc + file_size_mb * num_requests * iterations
           end)
+
         "#{total_mb}MB to transfer"
       else
         # Small/Medium payload: count requests
@@ -717,6 +845,7 @@ defmodule LoadTest.Runner do
           Enum.reduce(scenarios, 0, fn {_, _, total, _, iterations}, acc ->
             acc + total * iterations
           end)
+
         "#{total_requests} total requests"
       end
 
@@ -769,7 +898,8 @@ defmodule LoadTest.Runner do
           :proxy,
           ports,
           0,
-          [:get]
+          [:get],
+          :small
         )
       else
         IO.puts("   └─ Skipping warmup (proxy not available)")
@@ -796,14 +926,38 @@ defmodule LoadTest.Runner do
 
     results =
       if payload_mode == :large do
-        run_large_payload_scenarios(scenarios, protocol, title, proxy_available, ports, delay_ms, http_methods)
+        run_large_payload_scenarios(
+          scenarios,
+          protocol,
+          title,
+          proxy_available,
+          ports,
+          delay_ms,
+          http_methods
+        )
       else
-        run_small_payload_scenarios(scenarios, protocol, title, proxy_available, ports, delay_ms, http_methods, payload_mode)
+        run_small_payload_scenarios(
+          scenarios,
+          protocol,
+          title,
+          proxy_available,
+          ports,
+          delay_ms,
+          http_methods,
+          payload_mode
+        )
       end
 
     # Display results
     if payload_mode == :large do
-      display_large_results(protocol, results, proxy_available, base_port, length(ports), show_summary)
+      display_large_results(
+        protocol,
+        results,
+        proxy_available,
+        base_port,
+        length(ports),
+        show_summary
+      )
     else
       # Small and medium use same display format
       display_results(protocol, results, proxy_available, base_port, length(ports), show_summary)
@@ -814,20 +968,106 @@ defmodule LoadTest.Runner do
       MockServer.stop(mock_servers)
     end
 
+    # Reset tenant settings to defaults after test
+    if proxy_available do
+      reset_tenant_settings()
+    end
+
     IO.puts("\n✅ #{title} Load test completed")
+  end
+
+  defp configure_tenant_for_protocol(protocol) do
+    if Node.alive?() do
+      server_node = :"reactive_proxy@127.0.0.1"
+
+      case Node.connect(server_node) do
+        true ->
+          result =
+            :rpc.call(
+              server_node,
+              ReactiveProxy.Testing.LoadTestSetup,
+              :configure_for_protocol,
+              [protocol]
+            )
+
+          case result do
+            {:ok, _tenant} ->
+              IO.puts("✅ Tenant configured for #{protocol}")
+
+            {:error, reason} ->
+              IO.puts("⚠️  Failed to configure tenant: #{inspect(reason)}")
+
+            {:badrpc, reason} ->
+              IO.puts("⚠️  RPC error configuring tenant: #{inspect(reason)}")
+          end
+
+        _ ->
+          IO.puts("⚠️  Could not connect to server to configure tenant")
+      end
+    else
+      IO.puts("⚠️  Distribution not started - cannot configure tenant")
+    end
+  rescue
+    e ->
+      IO.puts("⚠️  Error configuring tenant: #{inspect(e)}")
+  end
+
+  defp reset_tenant_settings do
+    if Node.alive?() do
+      server_node = :"reactive_proxy@127.0.0.1"
+
+      case Node.connect(server_node) do
+        true ->
+          result =
+            :rpc.call(
+              server_node,
+              ReactiveProxy.Testing.LoadTestSetup,
+              :reset_tenant_settings,
+              []
+            )
+
+          case result do
+            {:ok, _tenant} ->
+              IO.puts("✅ Tenant settings reset to defaults")
+
+            {:error, reason} ->
+              IO.puts("⚠️  Failed to reset tenant settings: #{inspect(reason)}")
+
+            {:badrpc, reason} ->
+              IO.puts("⚠️  RPC error resetting tenant: #{inspect(reason)}")
+          end
+
+        _ ->
+          :ok
+      end
+    end
+  rescue
+    _ -> :ok
   end
 
   defp protocol_title(:http), do: "HTTP"
   defp protocol_title(:https), do: "HTTPS"
   defp protocol_title(:http2), do: "HTTP/2 Inbound"
+  defp protocol_title(:http1_http2), do: "HTTP/1 → HTTP/2 Outbound"
+  defp protocol_title(:http2_http1), do: "HTTP/2 → HTTP/1 Outbound"
   defp protocol_title(:https1_https2), do: "HTTPS/1 → HTTP/2 Outbound"
+  defp protocol_title(:https2_https1), do: "HTTPS/2 → HTTP/1 Outbound"
   defp protocol_title(:websocket), do: "WebSocket"
   defp protocol_title(:http_passthrough), do: "HTTP Passthrough"
   defp protocol_title(:https_passthrough), do: "HTTPS Passthrough"
 
-  # Maps passthrough protocols to the mock server protocol
+  # Maps protocols to the mock server protocol they need
+  # http1_http2: h2c (HTTP/2 cleartext) outbound → h2c mock servers
+  # http2_http1: Plain HTTP/1.1 outbound → HTTP mock servers
+  # https2_https1: HTTPS/1.1 outbound → HTTPS mock servers
   defp mock_server_protocol(:http_passthrough), do: :http
   defp mock_server_protocol(:https_passthrough), do: :https
+  # h2c (HTTP/2 cleartext) outbound
+  defp mock_server_protocol(:http1_http2), do: :h2c
+  # Plain HTTP/1.1 outbound (no TLS)
+  defp mock_server_protocol(:http2_http1), do: :http
+  # HTTPS/1.1 outbound
+  defp mock_server_protocol(:https2_https1), do: :https
   defp mock_server_protocol(protocol), do: protocol
 
   defp start_tracker(:http) do
@@ -843,6 +1083,24 @@ defmodule LoadTest.Runner do
   defp start_tracker(:https1_https2) do
     Http1Tracker.start_link()
     Http1Tracker.attach_telemetry()
+  end
+
+  defp start_tracker(:http1_http2) do
+    Http1Tracker.start_link()
+    Http1Tracker.attach_telemetry()
+  end
+
+  defp start_tracker(:http2_http1) do
+    # Direct test uses Http1Client, proxy test uses Http2Client
+    Http1Tracker.start_link()
+    Http1Tracker.attach_telemetry()
+    Http2Tracker.start_link()
+    Http2Tracker.attach_telemetry()
+  end
+
+  defp start_tracker(:https2_https1) do
+    Http2Tracker.start_link()
+    Http2Tracker.attach_telemetry()
   end
 
   defp start_tracker(:http2) do
@@ -868,6 +1126,14 @@ defmodule LoadTest.Runner do
   defp reset_tracker(:http), do: Http1Tracker.reset()
   defp reset_tracker(:https), do: Http1Tracker.reset()
   defp reset_tracker(:https1_https2), do: Http1Tracker.reset()
+  defp reset_tracker(:http1_http2), do: Http1Tracker.reset()
+
+  defp reset_tracker(:http2_http1) do
+    Http1Tracker.reset()
+    Http2Tracker.reset()
+  end
+
+  defp reset_tracker(:https2_https1), do: Http2Tracker.reset()
   defp reset_tracker(:http2), do: Http2Tracker.reset()
   defp reset_tracker(:websocket), do: WebSocketTracker.reset()
   defp reset_tracker(:http_passthrough), do: Http1Tracker.reset()
@@ -907,7 +1173,16 @@ defmodule LoadTest.Runner do
   # Scenario Runners
   # =============================================================================
 
-  defp run_small_payload_scenarios(scenarios, protocol, title, proxy_available, ports, delay_ms, http_methods, payload_mode) do
+  defp run_small_payload_scenarios(
+         scenarios,
+         protocol,
+         title,
+         proxy_available,
+         ports,
+         delay_ms,
+         http_methods,
+         payload_mode
+       ) do
     Enum.map(scenarios, fn {name, concurrency, total, num_ports, iterations} ->
       effective_total = total * iterations
       iter_info = if iterations > 1, do: " x#{iterations} iterations", else: ""
@@ -920,6 +1195,8 @@ defmodule LoadTest.Runner do
       direct_label =
         case protocol do
           :http2 -> "Direct HTTP/2"
+          :http2_http1 -> "Direct HTTP/2"
+          :https2_https1 -> "Direct HTTP/2"
           :websocket -> "Direct WebSocket"
           _ -> "Direct #{title}"
         end
@@ -948,6 +1225,9 @@ defmodule LoadTest.Runner do
               :http -> "Through proxy..."
               :https -> "Through proxy (CONNECT tunnel)..."
               :https1_https2 -> "Through proxy (HTTPS/1 → HTTP/2 outbound)..."
+              :http1_http2 -> "Through proxy (HTTP/1 → HTTP/2 outbound)..."
+              :http2_http1 -> "HTTP/2 through proxy (→ HTTP/1 outbound)..."
+              :https2_https1 -> "HTTP/2 through proxy (HTTPS → HTTP/1 outbound)..."
               :http2 -> "HTTP/2 through proxy to mock servers..."
               :websocket -> "WebSocket through proxy (CONNECT tunnel)..."
               :http_passthrough -> "Through proxy (passthrough, no recording)..."
@@ -982,7 +1262,15 @@ defmodule LoadTest.Runner do
     end)
   end
 
-  defp run_large_payload_scenarios(scenarios, protocol, title, proxy_available, ports, delay_ms, http_methods) do
+  defp run_large_payload_scenarios(
+         scenarios,
+         protocol,
+         title,
+         proxy_available,
+         ports,
+         delay_ms,
+         http_methods
+       ) do
     Enum.map(scenarios, fn {name, file_size_mb, concurrency, num_requests, num_ports, iterations} ->
       effective_requests = num_requests * iterations
       total_mb = file_size_mb * effective_requests
@@ -996,6 +1284,8 @@ defmodule LoadTest.Runner do
       direct_label =
         case protocol do
           :http2 -> "Direct HTTP/2"
+          :http2_http1 -> "Direct HTTP/2"
+          :https2_https1 -> "Direct HTTP/2"
           :websocket -> "Direct WebSocket"
           _ -> "Direct #{title}"
         end
@@ -1024,6 +1314,9 @@ defmodule LoadTest.Runner do
               :http -> "Through proxy..."
               :https -> "Through proxy (CONNECT tunnel)..."
               :https1_https2 -> "Through proxy (HTTPS/1 → HTTP/2 outbound)..."
+              :http1_http2 -> "Through proxy (HTTP/1 → HTTP/2 outbound)..."
+              :http2_http1 -> "HTTP/2 through proxy (→ HTTP/1 outbound)..."
+              :https2_https1 -> "HTTP/2 through proxy (HTTPS → HTTP/1 outbound)..."
               :http2 -> "HTTP/2 through proxy to mock servers..."
               :websocket -> "WebSocket through proxy (CONNECT tunnel)..."
               :http_passthrough -> "Through proxy (passthrough, no recording)..."
@@ -1057,7 +1350,8 @@ defmodule LoadTest.Runner do
       :erlang.garbage_collect()
       Process.sleep(cleanup_ms)
 
-      {name, file_size_mb, concurrency, effective_requests, num_ports, direct_results, proxy_results}
+      {name, file_size_mb, concurrency, effective_requests, num_ports, direct_results,
+       proxy_results}
     end)
   end
 
@@ -1095,7 +1389,18 @@ defmodule LoadTest.Runner do
   # Small Payload Scenario Dispatch
   # =============================================================================
 
-  defp run_scenario(:http, concurrency, total, num_ports, iterations, mode, ports, delay_ms, http_methods, payload_mode) do
+  defp run_scenario(
+         :http,
+         concurrency,
+         total,
+         num_ports,
+         iterations,
+         mode,
+         ports,
+         delay_ms,
+         http_methods,
+         payload_mode
+       ) do
     Http1Client.run_scenario(
       :http,
       concurrency,
@@ -1110,7 +1415,18 @@ defmodule LoadTest.Runner do
     )
   end
 
-  defp run_scenario(:https, concurrency, total, num_ports, iterations, mode, ports, delay_ms, http_methods, payload_mode) do
+  defp run_scenario(
+         :https,
+         concurrency,
+         total,
+         num_ports,
+         iterations,
+         mode,
+         ports,
+         delay_ms,
+         http_methods,
+         payload_mode
+       ) do
     Http1Client.run_scenario(
       :https,
       concurrency,
@@ -1152,18 +1468,21 @@ defmodule LoadTest.Runner do
     )
   end
 
-  defp run_scenario(:http2, concurrency, total, num_ports, iterations, mode, ports, delay_ms, http_methods, payload_mode) do
-    active_ports = Enum.take(ports, num_ports)
-    Http2Client.run_scenario(concurrency, total, iterations, mode, active_ports, delay_ms, http_methods, payload_mode)
-  end
-
-  defp run_scenario(:websocket, concurrency, total, num_ports, iterations, mode, ports, delay_ms, _http_methods, _payload_mode) do
-    # WebSocket doesn't use HTTP methods in the same way
-    WebSocketClient.run_scenario(concurrency, total, num_ports, iterations, mode, ports, delay_ms)
-  end
-
-  # Passthrough protocols use the underlying HTTP/HTTPS clients
-  defp run_scenario(:http_passthrough, concurrency, total, num_ports, iterations, mode, ports, delay_ms, http_methods, payload_mode) do
+  # HTTP1_HTTP2: HTTP/1.1 client, proxy uses HTTP/2 to upstream plain HTTP servers
+  # Uses plain HTTP mock servers, proxy uses h2c (HTTP/2 cleartext) for outbound
+  defp run_scenario(
+         :http1_http2,
+         concurrency,
+         total,
+         num_ports,
+         iterations,
+         mode,
+         ports,
+         delay_ms,
+         http_methods,
+         payload_mode
+       ) do
+    # Plain HTTP for both direct and proxy tests
     Http1Client.run_scenario(
       :http,
       concurrency,
@@ -1178,7 +1497,145 @@ defmodule LoadTest.Runner do
     )
   end
 
-  defp run_scenario(:https_passthrough, concurrency, total, num_ports, iterations, mode, ports, delay_ms, http_methods, payload_mode) do
+  # HTTP2_HTTP1: HTTP/2 client to proxy, proxy uses HTTP/1.1 to upstream HTTP servers
+  # Direct test uses HTTP/1.1 (since HTTP/2 can't connect to plain HTTP servers)
+  # Proxy test uses HTTP/2 client via CONNECT tunnel
+  defp run_scenario(
+         :http2_http1,
+         concurrency,
+         total,
+         num_ports,
+         iterations,
+         mode,
+         ports,
+         delay_ms,
+         http_methods,
+         payload_mode
+       ) do
+    active_ports = Enum.take(ports, num_ports)
+    # Direct: HTTP/2 to plain HTTP servers (baseline)
+    # Proxy: HTTP/2 client → proxy → HTTP/1.1 to plain HTTP upstream
+    Http2Client.run_scenario(
+      concurrency,
+      total,
+      iterations,
+      mode,
+      active_ports,
+      delay_ms,
+      http_methods,
+      payload_mode,
+      :http
+    )
+  end
+
+  # HTTPS2_HTTPS1: HTTP/2 client (over TLS) to proxy, proxy uses HTTP/1.1 to upstream HTTPS servers
+  defp run_scenario(
+         :https2_https1,
+         concurrency,
+         total,
+         num_ports,
+         iterations,
+         mode,
+         ports,
+         delay_ms,
+         http_methods,
+         payload_mode
+       ) do
+    active_ports = Enum.take(ports, num_ports)
+    # Client uses HTTP/2 (over HTTPS), upstream is HTTPS with HTTP/1.1
+    Http2Client.run_scenario(
+      concurrency,
+      total,
+      iterations,
+      mode,
+      active_ports,
+      delay_ms,
+      http_methods,
+      payload_mode
+    )
+  end
+
+  defp run_scenario(
+         :http2,
+         concurrency,
+         total,
+         num_ports,
+         iterations,
+         mode,
+         ports,
+         delay_ms,
+         http_methods,
+         payload_mode
+       ) do
+    active_ports = Enum.take(ports, num_ports)
+
+    Http2Client.run_scenario(
+      concurrency,
+      total,
+      iterations,
+      mode,
+      active_ports,
+      delay_ms,
+      http_methods,
+      payload_mode
+    )
+  end
+
+  defp run_scenario(
+         :websocket,
+         concurrency,
+         total,
+         num_ports,
+         iterations,
+         mode,
+         ports,
+         delay_ms,
+         _http_methods,
+         _payload_mode
+       ) do
+    # WebSocket doesn't use HTTP methods in the same way
+    WebSocketClient.run_scenario(concurrency, total, num_ports, iterations, mode, ports, delay_ms)
+  end
+
+  # Passthrough protocols use the underlying HTTP/HTTPS clients
+  defp run_scenario(
+         :http_passthrough,
+         concurrency,
+         total,
+         num_ports,
+         iterations,
+         mode,
+         ports,
+         delay_ms,
+         http_methods,
+         payload_mode
+       ) do
+    Http1Client.run_scenario(
+      :http,
+      concurrency,
+      total,
+      num_ports,
+      iterations,
+      mode,
+      ports,
+      delay_ms,
+      http_methods,
+      payload_mode
+    )
+  end
+
+  defp run_scenario(
+         :https_passthrough,
+         concurrency,
+         total,
+         num_ports,
+         iterations,
+         mode,
+         ports,
+         delay_ms,
+         http_methods,
+         payload_mode
+       ) do
     Http1Client.run_scenario(
       :https,
       concurrency,
@@ -1197,15 +1654,34 @@ defmodule LoadTest.Runner do
   # Large Payload Scenario Dispatch
   # =============================================================================
 
-  defp run_large_scenario(protocol, file_size_mb, concurrency, num_requests, num_ports, iterations, mode, ports, delay_ms, _http_methods)
-       when protocol in [:http, :https, :http2, :https1_https2, :http_passthrough, :https_passthrough] do
+  defp run_large_scenario(
+         protocol,
+         file_size_mb,
+         concurrency,
+         num_requests,
+         num_ports,
+         iterations,
+         mode,
+         ports,
+         delay_ms,
+         _http_methods
+       )
+       when protocol in [
+              :http,
+              :https,
+              :http2,
+              :https1_https2,
+              :http_passthrough,
+              :https_passthrough
+            ] do
     # Map protocols to their underlying client protocol
-    client_protocol = case protocol do
-      :https1_https2 -> :https
-      :http_passthrough -> :http
-      :https_passthrough -> :https
-      other -> other
-    end
+    client_protocol =
+      case protocol do
+        :https1_https2 -> :https
+        :http_passthrough -> :http
+        :https_passthrough -> :https
+        other -> other
+      end
 
     # Large file scenarios always use GET for downloads
     LargeFileClient.run_scenario(
@@ -1221,8 +1697,20 @@ defmodule LoadTest.Runner do
     )
   end
 
-  defp run_large_scenario(:websocket, _file_size_mb, _concurrency, _num_requests, _num_ports, _iterations, _mode, _ports, _delay_ms, _http_methods) do
+  defp run_large_scenario(
+         :websocket,
+         _file_size_mb,
+         _concurrency,
+         _num_requests,
+         _num_ports,
+         _iterations,
+         _mode,
+         _ports,
+         _delay_ms,
+         _http_methods
+       ) do
     IO.puts("      ⚠️  WebSocket large payload testing not yet implemented")
+
     %{
       duration: 0,
       success_rate: 0.0,
@@ -1268,6 +1756,9 @@ defmodule LoadTest.Runner do
           :http -> "Direct HTTP"
           :https -> "Direct HTTPS"
           :https1_https2 -> "Direct HTTPS"
+          :http1_http2 -> "Direct HTTP"
+          :http2_http1 -> "Direct HTTP/2"
+          :https2_https1 -> "Direct HTTP/2"
           :http2 -> "Direct HTTP/2"
           :websocket -> "Direct WebSocket"
           :http_passthrough -> "Direct HTTP"
@@ -1277,11 +1768,13 @@ defmodule LoadTest.Runner do
       Common.display_errors(direct_label, direct)
 
       if proxy_available and proxy != nil do
-        proxy_label = if protocol in [:http_passthrough, :https_passthrough] do
-          "Proxy (Passthrough)"
-        else
-          "Proxy"
-        end
+        proxy_label =
+          if protocol in [:http_passthrough, :https_passthrough] do
+            "Proxy (Passthrough)"
+          else
+            "Proxy"
+          end
+
         Common.display_errors(proxy_label, proxy)
       end
     end)
@@ -1297,15 +1790,27 @@ defmodule LoadTest.Runner do
   # Large Payload Display
   # =============================================================================
 
-  defp display_large_results(protocol, results, proxy_available, _base_port, _num_ports, show_summary) do
+  defp display_large_results(
+         protocol,
+         results,
+         proxy_available,
+         _base_port,
+         _num_ports,
+         show_summary
+       ) do
     IO.puts("\n" <> String.duplicate("=", 100))
     title = protocol_title(protocol)
     IO.puts("  #{title} LARGE FILE TRANSFER RESULTS (#{length(results)} scenarios)")
     IO.puts(String.duplicate("=", 100))
 
-    Enum.each(results, fn {name, file_size_mb, concurrency, num_requests, scenario_num_ports, direct, proxy} ->
+    Enum.each(results, fn {name, file_size_mb, concurrency, num_requests, scenario_num_ports,
+                           direct, proxy} ->
       total_mb = file_size_mb * num_requests
-      IO.puts("\n📁 #{name} (#{file_size_mb}MB files × #{num_requests} = #{total_mb}MB, #{concurrency} concurrent, #{scenario_num_ports} ports)")
+
+      IO.puts(
+        "\n📁 #{name} (#{file_size_mb}MB files × #{num_requests} = #{total_mb}MB, #{concurrency} concurrent, #{scenario_num_ports} ports)"
+      )
+
       IO.puts(String.duplicate("-", 80))
 
       # Table header
@@ -1326,6 +1831,9 @@ defmodule LoadTest.Runner do
           :http -> "Direct HTTP"
           :https -> "Direct HTTPS"
           :https1_https2 -> "Direct HTTPS"
+          :http1_http2 -> "Direct HTTP"
+          :http2_http1 -> "Direct HTTP/2"
+          :https2_https1 -> "Direct HTTP/2"
           :http2 -> "Direct HTTP/2"
           :websocket -> "Direct WebSocket"
           :http_passthrough -> "Direct HTTP"
@@ -1335,11 +1843,13 @@ defmodule LoadTest.Runner do
       Common.display_errors(direct_label, direct)
 
       if proxy_available and proxy != nil do
-        proxy_label = if protocol in [:http_passthrough, :https_passthrough] do
-          "Proxy (Passthrough)"
-        else
-          "Proxy"
-        end
+        proxy_label =
+          if protocol in [:http_passthrough, :https_passthrough] do
+            "Proxy (Passthrough)"
+          else
+            "Proxy"
+          end
+
         Common.display_errors(proxy_label, proxy)
       end
     end)
@@ -1361,6 +1871,18 @@ defmodule LoadTest.Runner do
 
   defp display_protocol_specific_stats(:https1_https2, direct, proxy) do
     Http1Client.display_connection_stats(direct, proxy)
+  end
+
+  defp display_protocol_specific_stats(:http1_http2, direct, proxy) do
+    Http1Client.display_connection_stats(direct, proxy)
+  end
+
+  defp display_protocol_specific_stats(:http2_http1, direct, proxy) do
+    Http2Client.display_h2_stats(direct, proxy)
+  end
+
+  defp display_protocol_specific_stats(:https2_https1, direct, proxy) do
+    Http2Client.display_h2_stats(direct, proxy)
   end
 
   defp display_protocol_specific_stats(:http2, direct, proxy) do
@@ -1391,6 +1913,18 @@ defmodule LoadTest.Runner do
     Http1Client.display_no_proxy_connection_stats(direct)
   end
 
+  defp display_no_proxy_protocol_stats(:http1_http2, direct) do
+    Http1Client.display_no_proxy_connection_stats(direct)
+  end
+
+  defp display_no_proxy_protocol_stats(:http2_http1, direct) do
+    Http2Client.display_no_proxy_h2_stats(direct)
+  end
+
+  defp display_no_proxy_protocol_stats(:https2_https1, direct) do
+    Http2Client.display_no_proxy_h2_stats(direct)
+  end
+
   defp display_no_proxy_protocol_stats(:http2, direct) do
     Http2Client.display_no_proxy_h2_stats(direct)
   end
@@ -1417,6 +1951,18 @@ defmodule LoadTest.Runner do
 
   defp display_summary(:https1_https2, _base_port, _num_ports) do
     Http1Client.display_summary(:https)
+  end
+
+  defp display_summary(:http1_http2, _base_port, _num_ports) do
+    Http1Client.display_summary(:http)
+  end
+
+  defp display_summary(:http2_http1, base_port, num_ports) do
+    Http2Client.display_summary(base_port, num_ports)
+  end
+
+  defp display_summary(:https2_https1, base_port, num_ports) do
+    Http2Client.display_summary(base_port, num_ports)
   end
 
   defp display_summary(:http2, base_port, num_ports) do
