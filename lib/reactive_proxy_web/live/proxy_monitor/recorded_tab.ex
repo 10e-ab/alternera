@@ -47,6 +47,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
      |> assign(:displayed_count, 0)
      |> assign(:new_messages_count, 0)
      |> assign(:paused, false)
+     |> assign(:auto_paused, false)
      |> assign(:pending_updates, 0)
      |> assign(:expanded_rows, MapSet.new())
      # Statistics - received from parent since they're computed centrally
@@ -168,6 +169,24 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
       |> assign(:mask_query_params, assigns[:mask_query_params] || [])
       # Parent tracks pending_updates globally
       |> assign(:pending_updates, assigns[:pending_updates] || 0)
+      # Auto-pause when expanding rows setting
+      |> assign(:auto_pause_enabled, assigns[:auto_pause_enabled] || false)
+      # Sync paused state from parent (for auto-pause feature)
+      |> then(fn s ->
+        if Map.has_key?(assigns, :paused) do
+          assign(s, :paused, assigns.paused)
+        else
+          s
+        end
+      end)
+      # Track if pause was triggered by auto-pause (vs manual)
+      |> then(fn s ->
+        if Map.has_key?(assigns, :auto_paused) do
+          assign(s, :auto_paused, assigns.auto_paused)
+        else
+          s
+        end
+      end)
       |> maybe_initialize(assigns)
 
     {:ok, socket}
@@ -361,6 +380,20 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
       else
         force_restream_exchange(socket, row_id)
       end
+
+    # Auto-pause when expanding rows if enabled, auto-resume when all rows collapsed
+    if socket.assigns.auto_pause_enabled do
+      cond do
+        is_expanding and not socket.assigns.paused ->
+          send(self(), {:recorded_tab, {:auto_pause_on_expand, true}})
+
+        not is_expanding and socket.assigns.auto_paused and MapSet.size(updated_rows) == 0 ->
+          send(self(), {:recorded_tab, {:auto_pause_on_expand, false}})
+
+        true ->
+          :ok
+      end
+    end
 
     {:noreply, socket}
   end

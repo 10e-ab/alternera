@@ -8,7 +8,12 @@
 >
   <div phx-hook="Download" id="download-handler" style="display: none;"></div>
   <div phx-hook="Notification" id="notification-handler"></div>
-  <div phx-hook="PageVisibility" id="page-visibility"></div>
+  <div
+    phx-hook="PageVisibility"
+    id="page-visibility"
+    data-pause-on-focus-lost={to_string(@pause_on_focus_lost)}
+  >
+  </div>
   <div id="monitor-container">
     <%!-- Header Section --%>
     <div class="mb-4">
@@ -68,7 +73,10 @@
       initial_date_from={@date_from}
       initial_date_to={@date_to}
       initial_paused={@paused}
+      paused={@paused}
+      auto_paused={@auto_paused}
       pending_updates={@pending_updates}
+      auto_pause_enabled={@auto_pause_enabled}
     />
 
     <%!-- Passthrough Statistics (only for passthrough tab) --%>

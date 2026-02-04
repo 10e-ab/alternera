@@ -46,6 +46,10 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     # Load user settings for auto-pause configuration and timezone
     current_user = socket.assigns.current_user
     auto_pause_enabled = (current_user && current_user.auto_pause_on_expand) || false
+    # Default to true if not set (pause on focus lost is the default behavior)
+    pause_on_focus_lost =
+      if current_user, do: current_user.pause_on_focus_lost != false, else: true
+
     timezone = (current_user && current_user.timezone) || "UTC"
 
     # Load tenant settings for masking/redaction
@@ -122,8 +126,10 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       |> assign_new(:return_to, fn -> current_uri end)
       |> assign(:filters, filters)
       |> assign(:paused, paused)
+      |> assign(:auto_paused, false)
       |> assign(:pending_updates, 0)
       |> assign(:auto_pause_enabled, auto_pause_enabled)
+      |> assign(:pause_on_focus_lost, pause_on_focus_lost)
       |> assign(:timezone, timezone)
       |> assign(:masking_enabled, true)
       |> assign(:mask_headers, mask_headers)
@@ -237,8 +243,14 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
         end
       end)
 
-    # Always assign url_params early so later apply_* functions have access to the latest params
-    socket = assign(socket, :url_params, url_params)
+    # Always assign url_params and current_uri early so later apply_* functions have access to the latest params
+    # and the navbar links are always up-to-date with the current URL params including tenant_id
+    current_uri = build_current_uri(url_params)
+
+    socket =
+      socket
+      |> assign(:url_params, url_params)
+      |> assign(:current_uri, current_uri)
 
     socket =
       apply_http_filters_update(socket, filters_changed, filters, url_params)
@@ -446,7 +458,6 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   end
 
   # Consolidated pause handler - all tabs use global pause state
-  # NOTE: We do NOT pause StreamBuffer; parent tracks pending_updates internally
   @pause_events [
     :recorded_pause_changed,
     :ssl_errors_pause_changed,
@@ -461,9 +472,21 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     url_params = Map.put(socket.assigns.url_params, "paused", to_string(paused))
     path = build_current_uri(url_params)
 
+    # Update StreamBuffer pause state for active streams
+    active_streams =
+      SubscriptionHelpers.streams_for_tab(
+        socket.assigns.active_tab,
+        socket.assigns.current_tenant.id
+      )
+
+    Enum.each(active_streams, fn stream_type ->
+      ReactiveProxy.StreamBuffer.update_pause_state(self(), stream_type, paused)
+    end)
+
     socket =
       socket
       |> assign(:paused, paused)
+      |> assign(:auto_paused, false)
       |> assign(:pending_updates, if(paused, do: socket.assigns.pending_updates, else: 0))
       |> assign(:url_params, url_params)
       |> push_patch(to: path)
@@ -526,6 +549,39 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
   def handle_info({:recorded_tab, {:clear_filters_storage, _}}, socket) do
     {:noreply, push_event(socket, "clear_filters_storage", %{})}
+  end
+
+  # Auto-pause when expanding rows, auto-resume when all collapsed (user setting)
+  def handle_info({:recorded_tab, {:auto_pause_on_expand, should_pause}}, socket) do
+    current_paused = socket.assigns.paused
+
+    if should_pause != current_paused do
+      # Update StreamBuffer pause state for active streams
+      active_streams =
+        SubscriptionHelpers.streams_for_tab(
+          socket.assigns.active_tab,
+          socket.assigns.current_tenant.id
+        )
+
+      Enum.each(active_streams, fn stream_type ->
+        ReactiveProxy.StreamBuffer.update_pause_state(self(), stream_type, should_pause)
+      end)
+
+      url_params = Map.put(socket.assigns.url_params, "paused", to_string(should_pause))
+      path = build_current_uri(url_params)
+
+      socket =
+        socket
+        |> assign(:paused, should_pause)
+        |> assign(:auto_paused, should_pause)
+        |> assign(:pending_updates, if(should_pause, do: socket.assigns.pending_updates, else: 0))
+        |> assign(:url_params, url_params)
+        |> push_patch(to: path)
+
+      {:noreply, socket}
+    else
+      {:noreply, socket}
+    end
   end
 
   # NOTE: recorded_pause_changed is handled by the consolidated @pause_events handler above
@@ -917,7 +973,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       end
     end
 
-    socket
+    assign(socket, :tab_hidden, true)
   end
 
   defp on_tab_visible(socket) do
@@ -1471,17 +1527,30 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     tenant_id_str = SubscriptionHelpers.normalize_tenant_id(tenant_id)
     tenant_streams = SubscriptionHelpers.all_tenant_streams(tenant_id)
 
-    # NOTE: We never pass paused: true to StreamBuffer - parent tracks pending_updates internally
     # Metrics snapshots are now also delivered via StreamBuffer (metrics_snapshots stream type)
+    # Pass initial paused state from socket to StreamBuffer
     ReactiveProxy.StreamBuffer.subscribe(
       tenant_streams,
       self(),
-      active_tab: socket.assigns.active_tab
+      active_tab: socket.assigns.active_tab,
+      paused: socket.assigns.paused
     )
+
+    # Force unpause the active tab's streams if not manually paused
+    # This ensures streams are active even if visibility hook thinks tab is hidden
+    unless socket.assigns.paused do
+      active_streams = SubscriptionHelpers.streams_for_tab(socket.assigns.active_tab, tenant_id)
+
+      Enum.each(active_streams, fn stream_type ->
+        ReactiveProxy.StreamBuffer.update_pause_state(self(), stream_type, false)
+      end)
+    end
 
     stream_buffer_ref = Process.monitor(ReactiveProxy.StreamBuffer)
 
-    Logger.info("[ProxyMonitor] Subscribed to StreamBuffer for tenant #{tenant_id_str}")
+    Logger.info(
+      "[ProxyMonitor] Subscribed to StreamBuffer for tenant #{tenant_id_str}, paused=#{socket.assigns.paused}"
+    )
 
     # Ignore drops in first batch from all streams - any drops that accumulated
     # before we connected are not relevant (expected during reconnect/restart)

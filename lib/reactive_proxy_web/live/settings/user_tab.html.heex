@@ -9,10 +9,17 @@
       />
 
       <.reactive_checkbox
-        label="Auto-pause monitor when expanding rows"
+        label="Auto-pause live updates when expanding rows"
         name="auto_pause_on_expand"
         checked={@user_form[:auto_pause_on_expand].value}
         help="Automatically pause real-time updates when you expand a request for detailed viewing"
+      />
+
+      <.reactive_checkbox
+        label="Pause live updates when window loses focus"
+        name="pause_on_focus_lost"
+        checked={@user_form[:pause_on_focus_lost].value}
+        help="Pause streaming when you switch to another application. Note: This may not work reliably on multi-monitor setups where the browser remains visible."
       />
 
       <div class="pt-4">
