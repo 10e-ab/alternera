@@ -26,8 +26,7 @@ defmodule ReactiveProxy.SystemTest.ProtocolMatrixTest do
 
   use ExUnit.Case,
     async: false,
-    parameterize:
-      ReactiveProxy.SystemTest.ProtocolRequestHelper.full_protocol_matrix()
+    parameterize: ReactiveProxy.SystemTest.ProtocolRequestHelper.full_protocol_matrix()
 
   require Logger
 
@@ -42,10 +41,14 @@ defmodule ReactiveProxy.SystemTest.ProtocolMatrixTest do
   @test_timeout 30_000
 
   setup_all context do
+    outbound_pref = Map.get(context, :outbound_protocol, :http1)
+    expected_version = Map.get(context, :expected_protocol_version, nil)
+
     Logger.info("""
     ╔════════════════════════════════════════════════════════════╗
     ║  Protocol Matrix Test: #{String.pad_trailing(context.protocol_name, 35)}║
     ║  Inbound: #{String.pad_trailing(to_string(context.inbound_protocol), 20)}Upstream: #{String.pad_trailing(to_string(context.upstream_scheme), 10)}║
+    ║  Outbound Pref: #{String.pad_trailing(to_string(outbound_pref), 15)}Expected: #{String.pad_trailing(to_string(expected_version), 15)}║
     ╚════════════════════════════════════════════════════════════╝
     """)
 
@@ -70,8 +73,11 @@ defmodule ReactiveProxy.SystemTest.ProtocolMatrixTest do
     # Set inbound protocol preference
     {:ok, _} = SystemTestHelper.update_tenant_inbound_protocol(tenant, context.inbound_protocol)
 
-    # For HTTPS upstream, add localhost to SSL skip hosts
-    if context.upstream_scheme == :https do
+    # Set outbound protocol preference
+    {:ok, _} = SystemTestHelper.update_tenant_outbound_protocol(tenant, outbound_pref)
+
+    # For HTTPS or h2c upstream, add localhost to SSL skip hosts
+    if context.upstream_scheme in [:https, :h2c] do
       {:ok, _} = SystemTestHelper.update_tenant_ssl_skip_hosts(tenant, ["localhost"])
     end
 
@@ -81,6 +87,7 @@ defmodule ReactiveProxy.SystemTest.ProtocolMatrixTest do
       # Restore HTTP/1.1 only mode and clear SSL skip hosts
       tenant = SystemTestHelper.get_system_test_tenant()
       SystemTestHelper.update_tenant_inbound_protocol(tenant, :http1_only)
+      SystemTestHelper.update_tenant_outbound_protocol(tenant, :http1)
       SystemTestHelper.update_tenant_ssl_skip_hosts(tenant, [])
     end)
 
@@ -92,10 +99,22 @@ defmodule ReactiveProxy.SystemTest.ProtocolMatrixTest do
     scheme = context.upstream_scheme
 
     server_opts =
-      if scheme == :https do
-        [scheme: :https, http_server: {TestServer.HTTPServer.Bandit, []}]
-      else
-        [scheme: :http]
+      case scheme do
+        :https ->
+          [scheme: :https, http_server: {TestServer.HTTPServer.Bandit, []}]
+
+        :h2c ->
+          # h2c upstream requires HTTP server that accepts HTTP/2 cleartext
+          # Bandit supports h2c automatically when using HTTP scheme
+          [
+            scheme: :http,
+            http_server:
+              {TestServer.HTTPServer.Bandit,
+               [http_2_options: [default_local_settings: [max_concurrent_streams: 100]]]}
+          ]
+
+        :http ->
+          [scheme: :http]
       end
 
     TestServer.start(server_opts)
@@ -107,7 +126,8 @@ defmodule ReactiveProxy.SystemTest.ProtocolMatrixTest do
       protocol: context.protocol,
       protocol_name: context.protocol_name,
       upstream_scheme: context.upstream_scheme,
-      expected_client_protocol: context.expected_client_protocol
+      expected_client_protocol: context.expected_client_protocol,
+      expected_protocol_version: Map.get(context, :expected_protocol_version)
     }
   end
 
@@ -148,6 +168,7 @@ defmodule ReactiveProxy.SystemTest.ProtocolMatrixTest do
       )
 
       body = Jason.encode!(%{method: "PUT", protocol: ctx.protocol_name})
+
       assert_request_works(ctx, :put, "/put-#{ctx.protocol}", body, 200, body, [
         {"content-type", "application/json"}
       ])
@@ -172,6 +193,7 @@ defmodule ReactiveProxy.SystemTest.ProtocolMatrixTest do
       )
 
       body = Jason.encode!(%{patch: "data"})
+
       assert_request_works(ctx, :patch, "/patch-#{ctx.protocol}", body, 200, body, [
         {"content-type", "application/json"}
       ])
@@ -260,7 +282,8 @@ defmodule ReactiveProxy.SystemTest.ProtocolMatrixTest do
           ]
         )
 
-      assert response.body == "one:two:three", "#{ctx.protocol_name}: Multiple headers not preserved"
+      assert response.body == "one:two:three",
+             "#{ctx.protocol_name}: Multiple headers not preserved"
     end
 
     test "handles headers with special characters", ctx do
@@ -412,7 +435,8 @@ defmodule ReactiveProxy.SystemTest.ProtocolMatrixTest do
         to: fn conn -> Plug.Conn.send_resp(conn, 204, "") end
       )
 
-      {:ok, response, test_id} = make_protocol_request(ctx, :delete, "/status-204-#{ctx.protocol}")
+      {:ok, response, test_id} =
+        make_protocol_request(ctx, :delete, "/status-204-#{ctx.protocol}")
 
       assert response.status == 204
       assert response.body == ""
@@ -672,6 +696,33 @@ defmodule ReactiveProxy.SystemTest.ProtocolMatrixTest do
              "#{ctx.protocol_name}: Expected client_protocol '#{ctx.expected_client_protocol}', got '#{exchange.client_protocol}'"
     end
 
+    test "records protocol_version (outbound protocol) correctly", ctx do
+      # Only verify if expected_protocol_version is set (not nil for CONNECT tunnels)
+      if ctx.expected_protocol_version do
+        TestServer.add("/record-outbound-#{ctx.protocol}",
+          via: :get,
+          to: fn conn -> Plug.Conn.send_resp(conn, 200, "OK") end
+        )
+
+        {:ok, _, test_id} = make_protocol_request(ctx, :get, "/record-outbound-#{ctx.protocol}")
+
+        exchange = SystemTestHelper.wait_for_exchange_by_test_id(ctx.tenant.id, test_id)
+        assert exchange != nil
+
+        Logger.info("""
+        ✓ Outbound protocol verification for #{ctx.protocol_name}:
+          Expected: #{ctx.expected_protocol_version}
+          Recorded: #{exchange.protocol_version}
+          Match: #{exchange.protocol_version == ctx.expected_protocol_version}
+        """)
+
+        assert exchange.protocol_version == ctx.expected_protocol_version,
+               "#{ctx.protocol_name}: Expected protocol_version '#{ctx.expected_protocol_version}', got '#{exchange.protocol_version}'"
+      else
+        Logger.info("Skipping protocol_version check for #{ctx.protocol_name} (CONNECT tunnel)")
+      end
+    end
+
     test "records request method correctly", ctx do
       for method <- [:get, :post, :put, :delete, :patch] do
         path = "/record-method-#{method}-#{ctx.protocol}"
@@ -696,7 +747,7 @@ defmodule ReactiveProxy.SystemTest.ProtocolMatrixTest do
       end
     end
 
-    test "records URL correctly", ctx do
+    test "records URL correctly with correct scheme", ctx do
       TestServer.add("/record-url-test-path-#{ctx.protocol}",
         via: :get,
         to: fn conn -> Plug.Conn.send_resp(conn, 200, "OK") end
@@ -708,6 +759,26 @@ defmodule ReactiveProxy.SystemTest.ProtocolMatrixTest do
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(ctx.tenant.id, test_id)
       assert exchange.url =~ "/record-url-test-path-#{ctx.protocol}"
       assert exchange.url =~ "param=value" or exchange.query_params["param"] == "value"
+
+      # Verify the URL scheme matches the upstream scheme
+      # h2c uses http:// (plain HTTP with HTTP/2), https uses https://
+      expected_scheme =
+        case ctx.upstream_scheme do
+          :http -> "http://"
+          :h2c -> "http://"
+          :https -> "https://"
+        end
+
+      Logger.info("""
+      ✓ URL scheme verification for #{ctx.protocol_name}:
+        Upstream scheme: #{ctx.upstream_scheme}
+        Expected URL prefix: #{expected_scheme}
+        Recorded URL: #{exchange.url}
+        Match: #{String.starts_with?(exchange.url, expected_scheme)}
+      """)
+
+      assert String.starts_with?(exchange.url, expected_scheme),
+             "#{ctx.protocol_name}: Expected URL to start with '#{expected_scheme}', got '#{exchange.url}'"
     end
 
     test "records request headers", ctx do
@@ -791,11 +862,20 @@ defmodule ReactiveProxy.SystemTest.ProtocolMatrixTest do
     headers = Keyword.get(opts, :headers, [])
 
     # Choose protocol based on context
-    # For HTTPS upstream, we use HTTP/1.1 to proxy which creates a CONNECT tunnel
+    # The inbound protocol determines what client protocol to use
+    # h2c = HTTP/2 cleartext (prior knowledge mode)
     protocol =
       case ctx.protocol do
-        p when p in [:http1, :http1_to_https] -> :http1
+        # HTTP/1.1 inbound protocols (use HTTP/1.1 client)
+        p when p in [:http1_http1, :http1_http2, :http1_https] -> :http1
+        # HTTP/2 inbound protocols (use h2c client)
+        :http2_http1 -> :h2c
+        # HTTPS upstream with CONNECT tunnel (always HTTP/1.1 for CONNECT)
+        :https2_https1 -> :http1
+        # Legacy names for backwards compatibility
+        :http1 -> :http1
         :h2c -> :h2c
+        :http1_to_https -> :http1
         other -> other
       end
 
@@ -809,7 +889,15 @@ defmodule ReactiveProxy.SystemTest.ProtocolMatrixTest do
     )
   end
 
-  defp assert_request_works(ctx, method, path, body, expected_status, expected_body, headers \\ []) do
+  defp assert_request_works(
+         ctx,
+         method,
+         path,
+         body,
+         expected_status,
+         expected_body,
+         headers \\ []
+       ) do
     {:ok, response, test_id} =
       make_protocol_request(ctx, method, path, body: body, headers: headers)
 

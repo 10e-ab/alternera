@@ -172,35 +172,72 @@ defmodule ReactiveProxy.SystemTest.ProtocolRequestHelper do
 
   Tests combinations of inbound (client→proxy) and outbound (proxy→upstream).
 
+  Protocol combinations:
+  - http1_http1: HTTP/1.1 inbound, HTTP/1.1 outbound (standard proxy)
+  - http2_http1: HTTP/2 inbound, HTTP/1.1 outbound (h2c client)
+  - http1_http2: HTTP/1.1 inbound, HTTP/2 outbound (h2c to upstream)
+  - http1_https: HTTP/1.1 CONNECT tunnel to HTTPS upstream
+  - https2_https1: HTTPS/2 client via CONNECT, HTTPS/1.1 to upstream
+
   Note: For HTTPS upstream, we use HTTP/1.1 CONNECT tunneling. The client_protocol
   recorded is the protocol used for the initial proxy connection (HTTP/1.1 for CONNECT).
   """
   def full_protocol_matrix do
     [
-      # HTTP/1.1 inbound, HTTP upstream (cleartext end-to-end)
+      # HTTP/1.1 inbound, HTTP/1.1 upstream (standard cleartext proxy)
       %{
-        protocol: :http1,
-        protocol_name: "HTTP/1.1 (cleartext)",
+        protocol: :http1_http1,
+        protocol_name: "HTTP/1.1 → HTTP/1.1",
         inbound_protocol: :http1_only,
+        outbound_protocol: :http1,
         upstream_scheme: :http,
-        expected_client_protocol: "HTTP/1.1"
+        expected_client_protocol: "HTTP/1.1",
+        expected_protocol_version: "HTTP/1.1"
       },
-      # HTTP/2 inbound (h2c), HTTP upstream (cleartext end-to-end)
+      # HTTP/2 inbound, HTTP/1.1 outbound (h2c client → HTTP/1.1 upstream)
+      # Tests: h2c inbound support + HTTP/1.1 outbound
       %{
-        protocol: :h2c,
-        protocol_name: "HTTP/2 h2c (cleartext)",
+        protocol: :http2_http1,
+        protocol_name: "HTTP/2 → HTTP/1.1",
         inbound_protocol: :auto,
+        outbound_protocol: :http1,
         upstream_scheme: :http,
-        expected_client_protocol: "HTTP/2"
+        expected_client_protocol: "HTTP/2",
+        expected_protocol_version: "HTTP/1.1"
       },
-      # HTTP/1.1 CONNECT tunnel to HTTPS upstream
-      # Client protocol is HTTP/1.1 (the CONNECT request), actual request goes through TLS tunnel
+      # HTTP/1.1 inbound, HTTP/2 outbound (HTTP/1.1 client → h2c upstream)
+      # Tests: HTTP/1.1 inbound + h2c outbound support
       %{
-        protocol: :http1_to_https,
-        protocol_name: "HTTP/1.1 CONNECT → HTTPS",
+        protocol: :http1_http2,
+        protocol_name: "HTTP/1.1 → HTTP/2",
         inbound_protocol: :http1_only,
+        outbound_protocol: :auto,
+        upstream_scheme: :h2c,
+        expected_client_protocol: "HTTP/1.1",
+        expected_protocol_version: "HTTP/2"
+      },
+      # HTTP/1.1 CONNECT tunnel to HTTPS upstream with HTTP/1.1 outbound
+      # Tests: HTTPS tunneling with TLS, forced HTTP/1.1 to upstream
+      %{
+        protocol: :http1_https,
+        protocol_name: "HTTP/1.1 CONNECT → HTTPS/1.1",
+        inbound_protocol: :http1_only,
+        outbound_protocol: :http1,
         upstream_scheme: :https,
-        expected_client_protocol: "HTTP/1.1"
+        expected_client_protocol: "HTTP/1.1",
+        expected_protocol_version: "HTTP/1.1"
+      },
+      # HTTPS/2 inbound → HTTPS/1.1 outbound
+      # Client sends HTTPS/2 to proxy via CONNECT, proxy uses HTTPS/1.1 to upstream
+      %{
+        protocol: :https2_https1,
+        protocol_name: "HTTPS/2 → HTTPS/1.1",
+        inbound_protocol: :auto,
+        outbound_protocol: :http1,
+        upstream_scheme: :https,
+        # CONNECT is always HTTP/1.1
+        expected_client_protocol: "HTTP/1.1",
+        expected_protocol_version: "HTTP/1.1"
       }
     ]
   end
@@ -213,18 +250,22 @@ defmodule ReactiveProxy.SystemTest.ProtocolRequestHelper do
   def cleartext_protocol_matrix do
     [
       %{
-        protocol: :http1,
-        protocol_name: "HTTP/1.1",
+        protocol: :http1_http1,
+        protocol_name: "HTTP/1.1 → HTTP/1.1",
         inbound_protocol: :http1_only,
+        outbound_protocol: :http1,
         upstream_scheme: :http,
-        expected_client_protocol: "HTTP/1.1"
+        expected_client_protocol: "HTTP/1.1",
+        expected_protocol_version: "HTTP/1.1"
       },
       %{
-        protocol: :h2c,
-        protocol_name: "HTTP/2 (h2c)",
+        protocol: :http2_http1,
+        protocol_name: "HTTP/2 → HTTP/1.1",
         inbound_protocol: :auto,
+        outbound_protocol: :http1,
         upstream_scheme: :http,
-        expected_client_protocol: "HTTP/2"
+        expected_client_protocol: "HTTP/2",
+        expected_protocol_version: "HTTP/1.1"
       }
     ]
   end
