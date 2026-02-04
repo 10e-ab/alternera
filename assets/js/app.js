@@ -1830,21 +1830,32 @@ const ScrollToTop = {
   }
 };
 
-// Page Visibility Hook - detects when browser tab is hidden/visible or window loses focus
+// Page Visibility Hook - detects when browser tab/window is not visible
 // Used to pause real-time updates when not actively viewing, allowing process hibernation
+//
+// Settings (via data attributes):
+// - data-pause-on-focus-lost="true" - Also pause when window loses focus (not just tab)
 const PageVisibility = {
   mounted() {
     this.isHidden = false;
+    // Read setting from data attribute (can be updated dynamically)
+    this.pauseOnFocusLost = this.el.dataset.pauseOnFocusLost === "true";
 
     // Check if page should be considered hidden
-    // Hidden when: tab is not visible OR browser window doesn't have focus
     this.checkHidden = () => {
-      return document.hidden || !document.hasFocus();
+      // Always pause when tab is hidden (switched tabs, minimized)
+      if (document.hidden) return true;
+
+      // Optionally pause when window loses focus (user setting)
+      if (this.pauseOnFocusLost && !document.hasFocus()) return true;
+
+      return false;
     };
 
     // Send event only if state actually changed
     this.updateVisibility = () => {
       const shouldBeHidden = this.checkHidden();
+
       if (shouldBeHidden !== this.isHidden) {
         this.isHidden = shouldBeHidden;
         if (shouldBeHidden) {
@@ -1858,15 +1869,21 @@ const PageVisibility = {
     // Listen for tab visibility changes (switching tabs, minimizing)
     document.addEventListener("visibilitychange", this.updateVisibility);
 
-    // Listen for window focus/blur (switching to another app)
+    // Listen for window focus/blur (switching to another window/app)
     window.addEventListener("focus", this.updateVisibility);
     window.addEventListener("blur", this.updateVisibility);
 
     // Send initial state
-    this.isHidden = this.checkHidden();
-    if (this.isHidden) {
+    if (this.checkHidden()) {
+      this.isHidden = true;
       this.pushEvent("tab_hidden", {});
     }
+  },
+
+  // Handle updates to the element (e.g., setting changed)
+  updated() {
+    this.pauseOnFocusLost = this.el.dataset.pauseOnFocusLost === "true";
+    this.updateVisibility();
   },
 
   destroyed() {

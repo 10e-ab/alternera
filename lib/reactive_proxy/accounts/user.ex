@@ -106,7 +106,7 @@ defmodule ReactiveProxy.Accounts.User do
     end
 
     update :update_preferences do
-      accept [:timezone, :auto_pause_on_expand]
+      accept [:timezone, :auto_pause_on_expand, :pause_on_focus_lost]
       # Disable atomic updates to ensure expr-based policy authorization works correctly
       require_atomic? false
     end
@@ -385,6 +385,12 @@ defmodule ReactiveProxy.Accounts.User do
     attribute :auto_pause_on_expand, :boolean do
       description "Automatically pause updates when rows are expanded in the monitor"
       default false
+      public? true
+    end
+
+    attribute :pause_on_focus_lost, :boolean do
+      description "Pause live updates when browser window loses focus (may not work reliably on multi-monitor setups)"
+      default true
       public? true
     end
 

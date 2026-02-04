@@ -31,7 +31,8 @@ defmodule ReactiveProxyWeb.Settings.UserTab do
 
       user_form_data = %{
         "timezone" => current_user.timezone || "UTC",
-        "auto_pause_on_expand" => current_user.auto_pause_on_expand || false
+        "auto_pause_on_expand" => current_user.auto_pause_on_expand || false,
+        "pause_on_focus_lost" => current_user.pause_on_focus_lost != false
       }
 
       socket
@@ -52,7 +53,8 @@ defmodule ReactiveProxyWeb.Settings.UserTab do
            current_user,
            %{
              timezone: params["timezone"],
-             auto_pause_on_expand: params["auto_pause_on_expand"] == "true"
+             auto_pause_on_expand: params["auto_pause_on_expand"] == "true",
+             pause_on_focus_lost: params["pause_on_focus_lost"] == "true"
            },
            action: :update_preferences,
            actor: current_user
