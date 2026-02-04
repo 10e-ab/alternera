@@ -955,8 +955,12 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
         # Extract pseudo-headers
         method = Map.get(pseudo_headers, ":method")
         path = Map.get(pseudo_headers, ":path")
-        authority = Map.get(pseudo_headers, ":authority")
+        raw_authority = Map.get(pseudo_headers, ":authority")
         scheme = Map.get(pseudo_headers, ":scheme")
+
+        # For h2c forward proxy: if :authority points to the proxy itself,
+        # check the Host header for the actual target
+        authority = resolve_forward_proxy_authority(raw_authority, regular_headers, state)
 
         # Check if END_STREAM flag is set (0x01)
         end_stream = (flags &&& 0x01) == 0x01
@@ -1031,6 +1035,55 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
       {:error, reason} ->
         Logger.error("[HTTP/2] HPACK decode error: #{inspect(reason)}")
         {:error, @compression_error, "HPACK decompression failed"}
+    end
+  end
+
+  # Resolve forward proxy authority: if :authority points to the proxy itself,
+  # use the Host header to determine the actual target
+  defp resolve_forward_proxy_authority(authority, headers, _state) do
+    proxy_port = Application.get_env(:reactive_proxy, :proxy_port, 8888)
+
+    proxy_authorities = [
+      "127.0.0.1:#{proxy_port}",
+      "localhost:#{proxy_port}",
+      "127.0.0.1",
+      "localhost"
+    ]
+
+    # Check if authority points to the proxy itself
+    is_proxy_authority =
+      Enum.any?(proxy_authorities, fn proxy_auth ->
+        authority == proxy_auth or String.starts_with?(authority || "", proxy_auth)
+      end)
+
+    if is_proxy_authority do
+      # Look for Host header to get actual target
+      host_header =
+        Enum.find_value(headers, fn
+          {"host", value} ->
+            value
+
+          {"Host", value} ->
+            value
+
+          {key, value} when is_binary(key) ->
+            if String.downcase(key) == "host", do: value, else: nil
+
+          _ ->
+            nil
+        end)
+
+      if host_header && host_header != "" && host_header != authority do
+        Logger.debug(
+          "[HTTP/2] Forward proxy detected: :authority=#{authority}, Host=#{host_header}, using Host as target"
+        )
+
+        host_header
+      else
+        authority
+      end
+    else
+      authority
     end
   end
 
