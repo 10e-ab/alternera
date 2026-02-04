@@ -239,7 +239,10 @@ defmodule ReactiveProxyWeb.Components.ReactiveExpandableTable do
                   >
                     <%!-- Main row content - clickable to expand --%>
                     <div
-                      class="main-row-content flex items-center w-full cursor-pointer"
+                      class={[
+                        "main-row-content flex items-center w-full cursor-pointer",
+                        @resizable && "pr-6"
+                      ]}
                       phx-click={server_side_expansion && @expand_event}
                       phx-target={server_side_expansion && @expand_target}
                       phx-value-id={server_side_expansion && row_unique_id}

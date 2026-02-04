@@ -200,8 +200,39 @@ const ResizableTable = {
     let maxWidth = this.minWidth;
 
     cells.forEach(cell => {
+      // Find elements with truncate class and temporarily remove overflow constraints
+      const truncatedElements = cell.querySelectorAll('.truncate, [class*="truncate"]');
+      const savedStyles = [];
+
+      truncatedElements.forEach(el => {
+        savedStyles.push({
+          el: el,
+          overflow: el.style.overflow,
+          textOverflow: el.style.textOverflow,
+          whiteSpace: el.style.whiteSpace,
+          maxWidth: el.style.maxWidth
+        });
+        el.style.overflow = 'visible';
+        el.style.textOverflow = 'clip';
+        el.style.whiteSpace = 'nowrap';
+        el.style.maxWidth = 'none';
+      });
+
+      // Also check for overflow on the cell itself
+      const cellOverflow = cell.style.overflow;
+      cell.style.overflow = 'visible';
+
       const naturalWidth = cell.scrollWidth;
       maxWidth = Math.max(maxWidth, naturalWidth + 16);
+
+      // Restore original styles
+      cell.style.overflow = cellOverflow;
+      savedStyles.forEach(saved => {
+        saved.el.style.overflow = saved.overflow;
+        saved.el.style.textOverflow = saved.textOverflow;
+        saved.el.style.whiteSpace = saved.whiteSpace;
+        saved.el.style.maxWidth = saved.maxWidth;
+      });
     });
 
     // Restore CSS and update with new width
