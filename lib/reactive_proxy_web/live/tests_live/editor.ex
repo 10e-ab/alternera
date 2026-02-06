@@ -3531,57 +3531,24 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
   def priority_method_section(assigns) do
     ~H"""
-    <div
-      :if={to_string(Map.get(@test, :type)) != "probe"}
-      class="grid grid-cols-1 sm:grid-cols-2 gap-4"
-    >
-      <div>
-        <label
-          for="test_priority"
-          class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
-        >
-          Priority
-        </label>
-        <input
-          type="number"
-          id="test_priority"
-          name="test[priority]"
-          value={Map.get(@test, :priority, 100)}
-          min="1"
-          max="1000"
-          required
-          class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-          placeholder="100"
-        />
-      </div>
-
-      <div>
-        <label
-          for="test_method"
-          class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
-        >
-          HTTP Method
-        </label>
-        <select
-          id="test_method"
-          name="test[method]"
-          class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-        >
-          <option
-            value=""
-            selected={Map.get(@test, :method) == "" || is_nil(Map.get(@test, :method))}
-          >
-            Any Method
-          </option>
-          <option value="GET" selected={Map.get(@test, :method) == "GET"}>GET</option>
-          <option value="POST" selected={Map.get(@test, :method) == "POST"}>POST</option>
-          <option value="PUT" selected={Map.get(@test, :method) == "PUT"}>PUT</option>
-          <option value="PATCH" selected={Map.get(@test, :method) == "PATCH"}>PATCH</option>
-          <option value="DELETE" selected={Map.get(@test, :method) == "DELETE"}>DELETE</option>
-          <option value="HEAD" selected={Map.get(@test, :method) == "HEAD"}>HEAD</option>
-          <option value="OPTIONS" selected={Map.get(@test, :method) == "OPTIONS"}>OPTIONS</option>
-        </select>
-      </div>
+    <div :if={to_string(Map.get(@test, :type)) != "probe"}>
+      <label
+        for="test_priority"
+        class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+      >
+        Priority
+      </label>
+      <input
+        type="number"
+        id="test_priority"
+        name="test[priority]"
+        value={Map.get(@test, :priority, 100)}
+        min="1"
+        max="1000"
+        required
+        class="w-full max-w-xs px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+        placeholder="100"
+      />
     </div>
     """
   end
