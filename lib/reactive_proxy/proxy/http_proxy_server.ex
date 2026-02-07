@@ -15,7 +15,6 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   alias ReactiveProxy.Proxy.Http2Handler
   alias ReactiveProxy.Proxy.HTTPError
   alias ReactiveProxy.Proxy.HttpClientAdapter
-  alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.Proxy.HttpExchangeRecorder
   alias ReactiveProxy.Proxy.HttpUtils
   alias ReactiveProxy.Proxy.MintPoolHttpClient
@@ -2356,9 +2355,12 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     response_time_ms = System.monotonic_time(:millisecond) - start_time
     response = TestExecutor.create_response(mock_response)
 
-    Logger.info(
+    Logger.debug(
       "✅ Test matched by conditions! Returning mocked HTTPS response: #{response.status}"
     )
+
+    # Send response immediately, record exchange after
+    send_ssl_response_to_client(ssl_socket, response)
 
     record_mock_exchange(
       request_data,
@@ -2370,7 +2372,6 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       auth_info
     )
 
-    send_ssl_response_to_client(ssl_socket, response)
     handle_ssl_requests(ssl_socket, host, port, client_ip, user_id, auth_info)
   end
 
@@ -2558,7 +2559,12 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         response_time_ms = System.monotonic_time(:millisecond) - start_time
         response = TestExecutor.create_response(mock_response)
 
-        Logger.info("✅ Test matched by conditions! Returning mocked response: #{response.status}")
+        Logger.debug(
+          "✅ Test matched by conditions! Returning mocked response: #{response.status}"
+        )
+
+        # Send response immediately, record exchange after
+        send_response_to_client(socket, response)
 
         record_mock_exchange(
           request_data,
@@ -2570,7 +2576,6 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           auth_info
         )
 
-        send_response_to_client(socket, response)
         # Pass auth info for keep-alive connection reuse
         handle_http_connection_loop(socket, request_data)
 
@@ -8372,7 +8377,8 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     end
   end
 
-  # Record a mocked exchange to the database
+  # Record a mocked exchange to the database via ExchangeBuffer pipeline.
+  # This avoids direct Ash/Ecto inserts that overwhelm the DB pool under high load.
   defp record_mock_exchange(
          request_data,
          response,
@@ -8382,104 +8388,179 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
          mock_response,
          auth_info
        ) do
-    Task.start(fn ->
-      try do
-        # Build the URL from request data
-        url = build_url_from_request(request_data)
+    # Build the URL from request data
+    url = build_url_from_request(request_data)
+    record_id = Ecto.UUID.generate()
 
-        # Extract test metadata from mock_response (mock_response is a map, not a struct)
-        metadata = Map.get(mock_response, :metadata, %{})
-        test_id = Map.get(metadata, :test_id)
-        test_execution_id = Map.get(metadata, :test_execution_id)
+    # Extract test metadata from mock_response (mock_response is a map, not a struct)
+    metadata = Map.get(mock_response, :metadata, %{})
+    test_id = Map.get(metadata, :test_id)
+    test_execution_id = Map.get(metadata, :test_execution_id)
 
-        # Prepare exchange data
-        # Handle streaming bodies - extract text if available, otherwise mark as unavailable
-        {request_body, request_body_size} = extract_body_for_recording(request_data[:body])
-        {response_body, response_body_size} = extract_body_for_recording(response.body)
+    # Store request body using BodyStorage
+    request_storage =
+      store_body_for_mock_recording(
+        request_data[:body],
+        get_header(request_data[:headers], "content-type"),
+        "req_#{record_id}",
+        tenant_id,
+        url
+      )
 
-        exchange_data = %{
-          # Request data
-          method: request_data[:method] || "GET",
-          url: url,
-          request_headers: request_data[:headers] || %{},
-          query_params: extract_query_params(request_data),
-          request_text_body: request_body,
-          request_content_type: get_header(request_data[:headers], "content-type"),
-          request_body_size: request_body_size,
-          request_storage_type: :inline_text,
-          request_is_truncated: false,
-          client_ip: request_data[:client_ip],
-          user_agent: get_header(request_data[:headers], "user-agent"),
-          requested_at: DateTime.utc_now(),
-          auth_method: Map.get(auth_info, :auth_method),
-          auth_ip: Map.get(auth_info, :auth_ip),
+    # Store response body using BodyStorage
+    response_storage =
+      store_body_for_mock_recording(
+        response.body,
+        extract_content_type(get_header(response.headers, "content-type")),
+        "res_#{record_id}",
+        tenant_id,
+        url
+      )
 
-          # Response data
-          status_code: response.status,
-          response_headers: normalize_headers_for_storage(response.headers),
-          response_text_body: response_body,
-          response_content_type:
-            extract_content_type(get_header(response.headers, "content-type")),
-          response_body_size: response_body_size,
-          response_storage_type: :inline_text,
-          response_is_truncated: false,
-          response_time_ms: response_time_ms,
-          responded_at: DateTime.utc_now(),
+    exchange_data = %{
+      # Request data
+      method: request_data[:method] || "GET",
+      url: url,
+      request_headers: request_data[:headers] || %{},
+      query_params: extract_query_params(request_data),
+      request_text_body: request_storage.text_body,
+      request_binary_body: request_storage.binary_body,
+      request_body_file_path: request_storage.file_path,
+      request_content_type: get_header(request_data[:headers], "content-type"),
+      request_body_size: request_storage.size,
+      request_storage_type: request_storage.storage_type,
+      request_is_truncated: request_storage.is_truncated,
+      client_ip: request_data[:client_ip],
+      user_agent: get_header(request_data[:headers], "user-agent"),
+      requested_at: DateTime.utc_now(),
+      auth_method: Map.get(auth_info, :auth_method),
+      auth_ip: Map.get(auth_info, :auth_ip),
 
-          # Mock/Test tracking
-          test_executed: true,
-          executed_test_id: test_id,
-          test_execution_id: test_execution_id,
-          test_assertion_failed: Map.get(metadata, :assertion_failed, false),
+      # Response data
+      status_code: response.status,
+      response_headers: normalize_headers_for_storage(response.headers),
+      response_text_body: response_storage.text_body,
+      response_binary_body: response_storage.binary_body,
+      response_body_file_path: response_storage.file_path,
+      response_content_type: extract_content_type(get_header(response.headers, "content-type")),
+      response_body_size: response_storage.size,
+      response_storage_type: response_storage.storage_type,
+      response_is_truncated: response_storage.is_truncated,
+      response_time_ms: response_time_ms,
+      responded_at: DateTime.utc_now(),
 
-          # Protocol data
-          client_protocol: request_data[:client_protocol] || "HTTP/1.1",
-          protocol_version: format_http_version(request_data[:version] || {1, 1}),
-          protocol_negotiated: false,
+      # Mock/Test tracking
+      test_executed: true,
+      executed_test_id: test_id,
+      test_execution_id: test_execution_id,
+      test_assertion_failed: Map.get(metadata, :assertion_failed, false),
 
-          # Multitenancy
-          tenant_id: tenant_id,
-          proxy_user_id: user_id
-        }
+      # Protocol data
+      client_protocol: request_data[:client_protocol] || "HTTP/1.1",
+      protocol_version: format_http_version(request_data[:version] || {1, 1}),
+      protocol_negotiated: false,
 
-        # Create the exchange record
-        case HttpExchange.create(exchange_data,
-               actor: ReactiveProxy.SystemActor.new(),
-               tenant: tenant_id
-             ) do
-          {:ok, exchange} ->
-            Logger.debug("[Mock] Recorded mocked exchange: #{exchange.id}")
+      # Multitenancy
+      tenant_id: tenant_id,
+      proxy_user_id: user_id
+    }
 
-            # Broadcast the complete exchange for real-time UI updates
-            # Build stream type for real-time UI updates
-            tenant_id_str = ReactiveProxy.StreamTypes.normalize_tenant_id(tenant_id)
-            stream_type = ReactiveProxy.StreamTypes.http_exchanges(tenant_id_str)
+    # Route through HttpExchangeRecorder → ExchangeBuffer pipeline
+    HttpExchangeRecorder.record_mock_exchange_async(exchange_data)
+  end
 
-            Logger.debug("[Mock] Broadcasting to stream: #{stream_type}")
+  # Store body using BodyStorage for mock exchange recording
+  defp store_body_for_mock_recording(nil, _content_type, _record_id, _tenant_id, _url) do
+    empty_storage_result()
+  end
 
-            # Mocked exchanges are created complete, so we only send :new_exchange
-            # (not :new_request like normal proxied requests)
-            ReactiveProxy.StreamBuffer.add_message(
-              stream_type,
-              {:new_exchange, exchange},
-              %{tenant_id: tenant_id_str}
-            )
+  defp store_body_for_mock_recording("", _content_type, _record_id, _tenant_id, _url) do
+    empty_storage_result()
+  end
 
-            Logger.debug("[Mock] Broadcast complete for exchange: #{exchange.id}")
+  defp store_body_for_mock_recording(
+         {:stream_file, file_path, size},
+         content_type,
+         record_id,
+         tenant_id,
+         url
+       ) do
+    # Read first 64KB from file for storage
+    case File.open(file_path, [:read, :binary, :raw]) do
+      {:ok, file} ->
+        data = IO.binread(file, 64 * 1024)
+        File.close(file)
 
-            :ok
+        case data do
+          binary when is_binary(binary) ->
+            store_body_via_body_storage(binary, content_type, record_id, tenant_id, url, size)
 
-          {:error, error} ->
-            Logger.error("[Mock] Failed to record mocked exchange: #{inspect(error)}")
-            :error
+          _ ->
+            %{empty_storage_result() | size: size}
         end
-      rescue
-        error ->
-          Logger.error("[Mock] Exception recording mocked exchange: #{inspect(error)}")
-          Logger.error("Stacktrace: #{Exception.format_stacktrace(__STACKTRACE__)}")
-          :error
+
+      {:error, _} ->
+        %{empty_storage_result() | size: size}
+    end
+  end
+
+  defp store_body_for_mock_recording(body, content_type, record_id, tenant_id, url)
+       when is_binary(body) do
+    store_body_via_body_storage(body, content_type, record_id, tenant_id, url, byte_size(body))
+  end
+
+  defp store_body_for_mock_recording(_other, _content_type, _record_id, _tenant_id, _url) do
+    empty_storage_result()
+  end
+
+  defp store_body_via_body_storage(body, content_type, record_id, tenant_id, url, original_size) do
+    case ReactiveProxy.BodyStorage.store_body(
+           body,
+           content_type || "application/octet-stream",
+           record_id,
+           tenant_id,
+           %{},
+           url,
+           nil,
+           false,
+           original_size
+         ) do
+      {:ok, result} ->
+        convert_storage_result(result, original_size)
+
+      {:error, _} ->
+        %{empty_storage_result() | size: original_size}
+    end
+  end
+
+  defp convert_storage_result(result, original_size) do
+    {text_body, binary_body} =
+      case result[:storage_type] do
+        :inline_text -> {result[:content], nil}
+        :inline_binary -> {nil, result[:content]}
+        :file -> {nil, nil}
+        _ -> {nil, nil}
       end
-    end)
+
+    %{
+      text_body: text_body,
+      binary_body: binary_body,
+      file_path: result[:file_path],
+      size: original_size,
+      storage_type: result[:storage_type],
+      is_truncated: result[:is_truncated] || false
+    }
+  end
+
+  defp empty_storage_result do
+    %{
+      text_body: nil,
+      binary_body: nil,
+      file_path: nil,
+      size: 0,
+      storage_type: :inline_text,
+      is_truncated: false
+    }
   end
 
   defp build_url_from_request(request_data) do
@@ -8548,26 +8629,6 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   end
 
   defp normalize_headers_for_storage(headers), do: headers
-
-  # Helper to extract body content for recording, handling streaming bodies
-  defp extract_body_for_recording(body) when is_binary(body) do
-    {body, byte_size(body)}
-  end
-
-  defp extract_body_for_recording({:stream, _type, _stream_data}) do
-    # Streaming body - cannot be recorded inline
-    # The actual body will be saved by the streaming collector
-    {nil, 0}
-  end
-
-  defp extract_body_for_recording(nil) do
-    {nil, 0}
-  end
-
-  defp extract_body_for_recording(_other) do
-    # Unknown body type
-    {nil, 0}
-  end
 
   defp extract_content_type(nil), do: nil
   # Take first if list

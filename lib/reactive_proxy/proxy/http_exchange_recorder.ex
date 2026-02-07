@@ -213,6 +213,25 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
   end
 
   @doc """
+  Record a mocked exchange asynchronously through the ExchangeBuffer pipeline.
+  This avoids direct Ash/Ecto inserts that overwhelm the DB pool under high load.
+
+  The exchange_data map should contain all exchange fields (method, url, headers,
+  body fields, status_code, tenant_id, etc.) as built by the caller.
+  """
+  def record_mock_exchange_async(exchange_data) do
+    Task.start(fn ->
+      try do
+        record_mock_exchange(exchange_data)
+      rescue
+        error ->
+          Logger.error("[Mock] Exception recording mock exchange: #{inspect(error)}")
+          Logger.error("Stacktrace: #{Exception.format_stacktrace(__STACKTRACE__)}")
+      end
+    end)
+  end
+
+  @doc """
   Creates a test execution from buffered test result data.
   Called by ExchangeBuffer after bulk insert completes.
   """
@@ -233,6 +252,62 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
   def create_test_execution_from_result(_), do: nil
 
   # Private functions
+
+  defp record_mock_exchange(exchange_data) do
+    record_id = Ecto.UUID.generate()
+    now = DateTime.utc_now()
+
+    # The exchange_data already has all fields from the caller.
+    # Convert to DB record format using the same pipeline as normal traffic.
+    db_record = attrs_to_db_record(exchange_data, record_id, now)
+
+    # Build exchange map for broadcasts
+    exchange = build_exchange_from_attrs(exchange_data, record_id, now)
+
+    # Build buffer opts with mock test execution info
+    opts = build_mock_buffer_opts(exchange_data)
+
+    # Route through ExchangeBuffer (same as normal traffic)
+    if exchange_buffer_enabled?() do
+      ExchangeBuffer.record_exchange_async(db_record, exchange, opts)
+    else
+      do_mock_direct_insert(db_record, exchange, exchange_data)
+    end
+  end
+
+  # Direct insert fallback for mock exchanges (when ExchangeBuffer is disabled)
+  defp do_mock_direct_insert(db_record, exchange, exchange_data) do
+    case TrafficRepo.insert_all("http_exchanges", [db_record]) do
+      {1, _} ->
+        Logger.debug("[Mock] Recorded mocked exchange: #{exchange.id}")
+
+        # Build broadcast exchange (without full bodies)
+        exchange_for_broadcast = build_exchange_for_broadcast(exchange, exchange_data)
+
+        # Broadcast for real-time UI updates
+        broadcast_complete_exchange(exchange_for_broadcast)
+
+      other ->
+        Logger.error("[Mock] Failed to insert mock exchange, result: #{inspect(other)}")
+    end
+  end
+
+  # Build buffer opts for mock exchanges (test execution metadata)
+  defp build_mock_buffer_opts(exchange_data) do
+    opts = []
+
+    # Mock exchanges always have test_executed: true and carry test metadata
+    test_id = Map.get(exchange_data, :executed_test_id)
+
+    if test_id do
+      # Note: Mock tests don't have spy_test_info with assertion results,
+      # they just track which test generated the mock response.
+      # The test_result is used by ExchangeBuffer's maybe_create_test_execution.
+      opts
+    else
+      opts
+    end
+  end
 
   defp record_exchange(prepared_request, response, response_time_ms, retry_count) do
     record_id = prepared_request.record_id
