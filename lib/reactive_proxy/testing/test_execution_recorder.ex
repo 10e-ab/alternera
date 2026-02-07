@@ -40,6 +40,17 @@ defmodule ReactiveProxy.Testing.TestExecutionRecorder do
   end
 
   @doc """
+  Builds a DB-ready record without inserting.
+  Returns `{record_id, db_record}` for use in bulk inserts.
+  """
+  def build_db_record(attrs) when is_map(attrs) do
+    record_id = Ecto.UUID.generate()
+    now = DateTime.utc_now()
+    db_record = attrs_to_db_record(attrs, record_id, now)
+    {record_id, db_record}
+  end
+
+  @doc """
   Creates a test execution record, raising on failure.
 
   Returns the execution ID on success.

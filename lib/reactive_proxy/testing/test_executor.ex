@@ -118,7 +118,7 @@ defmodule ReactiveProxy.Testing.TestExecutor do
         already_recorded =
           case result do
             {:ok, response} when is_map(response) ->
-              # Mock test with assertions - check metadata
+              # Mock with assertions already created execution in execute_mock
               Map.get(response, :metadata, %{}) |> Map.get(:test_execution_id) != nil
 
             {:spy_and_continue, _info} ->
@@ -204,11 +204,7 @@ defmodule ReactiveProxy.Testing.TestExecutor do
   The mock response is always returned when conditions match.
   """
   def execute_mock(test, request, tenant_id) do
-    Logger.info("[TestExecutor] Executing mock test: #{test.name || test.id}")
-
-    # Build response snapshot BEFORE creating execution
-    # This captures what the mock will return at this point in time
-    response_snapshot = build_response_snapshot(test)
+    Logger.debug("[TestExecutor] Executing mock test: #{test.name || test.id}")
 
     # Check for request assertions (for validation/logging only)
     # Request assertions are stored at test.assertions["request"]
@@ -219,13 +215,16 @@ defmodule ReactiveProxy.Testing.TestExecutor do
       case evaluate_request_assertions(test, request, request_assertions_structure) do
         {:ok, results} ->
           # All request assertions passed
-          Logger.info(
+          Logger.debug(
             "[TestExecutor] Mock request assertions passed for test: #{test.name || test.id} (#{length(results)} assertions)"
           )
 
-          # Create TestExecution record if we have assertions
+          # Create TestExecution record only when there are assertions
+          # Build response snapshot lazily - skip for the common 0-assertions case
           test_execution_id =
             if results != [] do
+              response_snapshot = build_response_snapshot(test)
+
               create_mock_test_execution(
                 test,
                 request,
@@ -253,6 +252,8 @@ defmodule ReactiveProxy.Testing.TestExecutor do
           end)
 
           # Create TestExecution record for failed assertions
+          response_snapshot = build_response_snapshot(test)
+
           test_execution_id =
             create_mock_test_execution(
               test,
@@ -708,58 +709,57 @@ defmodule ReactiveProxy.Testing.TestExecutor do
     headers = request[:headers] || %{}
     scenario_execution_id = Map.get(headers, "REACTIVE-PROXY-SCENARIO-EXECUTION-ID")
 
-    # If this is a scenario request, record synchronously so verification steps can find it.
-    # Otherwise, record async to not block the proxy response.
-    record_fn = fn ->
-      execution_data = %{
-        tenant_id: tenant_id,
-        test_id: test.id,
-        http_exchange_id: request[:id],
-        scenario_execution_id: scenario_execution_id,
-        match_type: match_info.match_type,
-        matched_conditions: match_info.matched_conditions,
-        execution_type: test.type,
-        execution_result: determine_execution_result(result),
-        matching_duration_ms: matching_duration,
-        execution_duration_ms: execution_duration,
-        request_snapshot: build_request_snapshot(request)
-      }
+    execution_data = %{
+      tenant_id: tenant_id,
+      test_id: test.id,
+      http_exchange_id: request[:id],
+      scenario_execution_id: scenario_execution_id,
+      match_type: match_info.match_type,
+      matched_conditions: match_info.matched_conditions,
+      execution_type: test.type,
+      execution_result: determine_execution_result(result),
+      matching_duration_ms: matching_duration,
+      execution_duration_ms: execution_duration,
+      request_snapshot: build_request_snapshot(request)
+    }
 
-      # Add response snapshot for mock tests
-      execution_data =
-        if test.type == :mock do
-          Map.put(execution_data, :response_snapshot, build_response_snapshot(test))
-        else
-          execution_data
-        end
-
-      # Add assertion results if this was a spy
-      execution_data =
-        case result do
-          {:spy, _status, assertion_results} ->
-            Map.put(execution_data, :assertion_results, assertion_results)
-
-          _ ->
-            execution_data
-        end
-
-      case TestExecutionRecorder.create(execution_data) do
-        {:ok, execution_id} ->
-          execution_map = TestExecutionRecorder.build_execution_map(execution_data, execution_id)
-          Logger.debug("[TestExecutor] Recorded test execution: #{execution_id}")
-          broadcast_execution_result(execution_map, tenant_id)
-
-        {:error, error} ->
-          Logger.error("[TestExecutor] Failed to record execution: #{inspect(error)}")
+    # Add response snapshot for mock tests
+    execution_data =
+      if test.type == :mock do
+        Map.put(execution_data, :response_snapshot, build_response_snapshot(test))
+      else
+        execution_data
       end
+
+    # Add assertion results if this was a spy
+    execution_data =
+      case result do
+        {:spy, _status, assertion_results} ->
+          Map.put(execution_data, :assertion_results, assertion_results)
+
+        _ ->
+          execution_data
+      end
+
+    # Broadcast callback invoked after bulk insert completes
+    broadcast_fn = fn record_id, exec_data ->
+      execution_map = TestExecutionRecorder.build_execution_map(exec_data, record_id)
+      Logger.debug("[TestExecutor] Recorded test execution: #{record_id}")
+      broadcast_execution_result(execution_map, tenant_id)
     end
 
     if scenario_execution_id do
       # Scenario request - record synchronously so verify steps can find the execution
-      record_fn.()
+      case TestExecutionRecorder.create(execution_data) do
+        {:ok, execution_id} ->
+          broadcast_fn.(execution_id, execution_data)
+
+        {:error, error} ->
+          Logger.error("[TestExecutor] Failed to record execution: #{inspect(error)}")
+      end
     else
-      # Normal request - record async to not block proxy response
-      Task.start(record_fn)
+      # Normal request - batch via buffer to reduce DB pool pressure
+      ReactiveProxy.Testing.TestExecutionBuffer.record_async(execution_data, broadcast_fn)
     end
   end
 
@@ -938,17 +938,28 @@ defmodule ReactiveProxy.Testing.TestExecutor do
   end
 
   # Truncate body for snapshot storage (limit to 10KB for readability)
+  # Handles binary data that may contain null bytes (not valid in PostgreSQL text columns)
   defp truncate_body_for_snapshot(nil), do: nil
   defp truncate_body_for_snapshot(""), do: ""
 
   defp truncate_body_for_snapshot(body) when is_binary(body) do
     max_size = 10_000
 
-    if byte_size(body) > max_size do
-      String.slice(body, 0, max_size) <> "\n... [truncated]"
+    # Check if body contains null bytes or is not valid UTF-8 (binary data)
+    if contains_null_bytes?(body) or not String.valid?(body) do
+      # For binary data, store a placeholder with size info
+      "[Binary data: #{byte_size(body)} bytes]"
     else
-      body
+      if byte_size(body) > max_size do
+        String.slice(body, 0, max_size) <> "\n... [truncated]"
+      else
+        body
+      end
     end
+  end
+
+  defp contains_null_bytes?(binary) do
+    :binary.match(binary, <<0>>) != :nomatch
   end
 
   defp body_needs_truncation?(test) do

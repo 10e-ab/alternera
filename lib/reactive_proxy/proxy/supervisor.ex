@@ -13,6 +13,7 @@ defmodule ReactiveProxy.Proxy.Supervisor do
   1b. ExchangeBuffer - adaptive bulk insert buffering for HTTP exchanges (optional)
   1c. WebSocketSessionBuffer - adaptive bulk insert buffering for WebSocket sessions
   1d. WebSocketMessageBuffer - adaptive bulk insert buffering for WebSocket messages
+  1e. TestExecutionBuffer - batch insert buffering for test executions
   2. ProtocolCache - caches HTTP/2 protocol detection results
   3. MintPoolHttpClient - HTTP client with connection pooling
   4. SocketMonitor - monitors for socket leaks
@@ -52,6 +53,7 @@ defmodule ReactiveProxy.Proxy.Supervisor do
         exchange_buffer_child() ++
         websocket_session_buffer_child() ++
         websocket_message_buffer_child() ++
+        test_execution_buffer_child() ++
         [
           # Protocol detection and caching
           ReactiveProxy.Proxy.ProtocolCache,
@@ -127,6 +129,12 @@ defmodule ReactiveProxy.Proxy.Supervisor do
     # WebSocketMessageBuffer is always enabled - handles batching under load
     buffer_config = Application.get_env(:reactive_proxy, :websocket_message_buffer, [])
     [{ReactiveProxy.Proxy.WebSocketMessageBuffer, buffer_config}]
+  end
+
+  defp test_execution_buffer_child do
+    # TestExecutionBuffer is always enabled - batches test execution inserts
+    buffer_config = Application.get_env(:reactive_proxy, :test_execution_buffer, [])
+    [{ReactiveProxy.Testing.TestExecutionBuffer, buffer_config}]
   end
 
   defp proxy_server_child do
