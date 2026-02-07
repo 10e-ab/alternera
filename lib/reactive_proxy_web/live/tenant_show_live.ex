@@ -228,6 +228,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
     |> assign(:env_variables, [])
     |> assign(:selected_env_id, nil)
     |> assign(:tenant_data_loading, true)
+    |> assign(:default_partition_rows, nil)
   end
 
   # Load tenant data asynchronously to improve mount performance
@@ -666,17 +667,21 @@ defmodule ReactiveProxyWeb.TenantShowLive do
       # Spawn a task to load data stats asynchronously
       Task.start(fn ->
         stats = load_data_stats_async(tenant, current_user)
-        send(liveview_pid, {:storage_tab_data_loaded, tenant_id, stats})
+        default_rows = ReactiveProxy.Partition.Manager.count_default_partition_rows(tenant_id)
+        send(liveview_pid, {:storage_tab_data_loaded, tenant_id, stats, default_rows})
       end)
     end
 
     {:noreply, socket}
   end
 
-  def handle_info({:storage_tab_data_loaded, tenant_id, stats}, socket) do
+  def handle_info({:storage_tab_data_loaded, tenant_id, stats, default_rows}, socket) do
     # Verify we're still on the same tenant before updating
     if socket.assigns.tenant.id == tenant_id do
-      {:noreply, assign(socket, :data_stats, stats)}
+      {:noreply,
+       socket
+       |> assign(:data_stats, stats)
+       |> assign(:default_partition_rows, default_rows)}
     else
       {:noreply, socket}
     end

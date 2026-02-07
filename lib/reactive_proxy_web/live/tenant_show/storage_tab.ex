@@ -33,6 +33,7 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
       |> assign(:exchanges_count, 0)
       |> assign(:retention_min_weeks, Defaults.retention_min_weeks())
       |> assign(:retention_max_weeks, Defaults.retention_max_weeks())
+      |> assign(:default_partition_rows, nil)
 
     {:ok, socket}
   end
@@ -54,6 +55,9 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
     data_stats = assigns[:data_stats] || socket.assigns[:data_stats]
     data_stats_loading = is_nil(data_stats)
 
+    default_partition_rows =
+      assigns[:default_partition_rows] || socket.assigns[:default_partition_rows]
+
     socket =
       socket
       |> assign(:tenant, tenant)
@@ -62,6 +66,7 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
       |> assign(:is_super_admin, assigns[:is_super_admin] || false)
       |> assign(:data_stats, data_stats)
       |> assign(:data_stats_loading, data_stats_loading)
+      |> assign(:default_partition_rows, default_partition_rows)
 
     # Load storage stats (file stats - this is fast)
     socket =

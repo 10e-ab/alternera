@@ -82,6 +82,7 @@ defmodule ReactiveProxy.Accounts.Changes.CreateTenantPartitions do
 
   defp create_partitions_for_table(table_type, tenant_id) do
     with :ok <- Manager.create_tenant_partition(table_type, tenant_id),
+         :ok <- Manager.create_default_partition(table_type, tenant_id),
          :ok <- Manager.ensure_future_partitions(table_type, tenant_id, @weeks_ahead) do
       Logger.debug(
         "[CreateTenantPartitions] Created #{table_type} partitions for tenant #{tenant_id}"

@@ -97,6 +97,7 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorker do
       for table_type <- @table_types do
         if Manager.parent_table_exists?(table_type) do
           with :ok <- Manager.create_tenant_partition(table_type, tenant_id),
+               :ok <- Manager.create_default_partition(table_type, tenant_id),
                :ok <- Manager.ensure_future_partitions(table_type, tenant_id, @weeks_ahead) do
             :ok
           else

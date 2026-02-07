@@ -257,6 +257,26 @@ defmodule ReactiveProxy.Partition.Naming do
   end
 
   @doc """
+  Returns the default sub-partition name for a tenant's RANGE-partitioned table.
+
+  This partition catches any rows that don't match existing week partitions,
+  acting as a safety net to prevent insert failures.
+
+  ## Examples
+
+      iex> Naming.tenant_default_partition_name(:http_exchanges, "88db662f-f514-439a-b1cc-11c0c67085bb")
+      "http_exchanges_tenant_88db662f_default"
+
+      iex> Naming.tenant_default_partition_name(:websocket_sessions, "88db662f-f514-439a-b1cc-11c0c67085bb")
+      "ws_sessions_tenant_88db662f_default"
+  """
+  @spec tenant_default_partition_name(table_type(), String.t()) :: String.t()
+  def tenant_default_partition_name(table_type, tenant_id)
+      when is_atom(table_type) and is_binary(tenant_id) do
+    "#{tenant_partition_name(table_type, tenant_id)}_default"
+  end
+
+  @doc """
   Returns the week partition name (RANGE partition) for a specific table type.
 
   ## Examples

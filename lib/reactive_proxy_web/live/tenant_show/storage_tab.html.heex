@@ -33,6 +33,39 @@
       </div>
     <% end %>
 
+    <%!-- Default Partition Warning Banner --%>
+    <%= if @default_partition_rows && Enum.any?(@default_partition_rows, fn {_k, v} -> v > 0 end) do %>
+      <div class="bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg p-4">
+        <div class="flex items-start">
+          <div class="flex-shrink-0">
+            <.icon name="hero-exclamation-triangle" class="h-5 w-5 text-amber-500" />
+          </div>
+          <div class="ml-3">
+            <h3 class="text-sm font-medium text-amber-800 dark:text-amber-200">
+              Rows in default partitions
+            </h3>
+            <p class="mt-1 text-sm text-amber-700 dark:text-amber-300">
+              Some rows landed in default (catch-all) partitions instead of their weekly partitions.
+              This usually means a week partition was missing at insert time. These rows are safe but
+              won't be cleaned up by retention policies until moved to the correct weekly partitions.
+            </p>
+            <ul class="mt-2 text-sm text-amber-700 dark:text-amber-300 list-disc list-inside">
+              <%= for {table_type, count} <- @default_partition_rows, count > 0 do %>
+                <li>
+                  <strong>{table_type |> Atom.to_string() |> String.replace("_", " ") |> String.capitalize()}</strong>: {count} {if count ==
+                                                                                                                                      1,
+                                                                                                                                    do:
+                                                                                                                                      "row",
+                                                                                                                                    else:
+                                                                                                                                      "rows"}
+                </li>
+              <% end %>
+            </ul>
+          </div>
+        </div>
+      </div>
+    <% end %>
+
     <%!-- Manual Cleanup Trigger (Super Admin Only) --%>
     <%= if @is_super_admin do %>
       <div class="bg-white dark:bg-gray-800 shadow rounded-lg">

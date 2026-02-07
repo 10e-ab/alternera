@@ -83,6 +83,85 @@ defmodule ReactiveProxy.Partition.Manager do
     create_tenant_partition(@default_table_type, tenant_id)
   end
 
+  @doc """
+  Creates a DEFAULT sub-partition within a tenant's RANGE-partitioned table.
+
+  This acts as a safety net - if a week partition is missing, rows land here
+  instead of causing an insert failure. The operation is idempotent.
+
+  ## Examples
+
+      iex> Manager.create_default_partition(:http_exchanges, "88db662f-...")
+      :ok
+  """
+  @spec create_default_partition(Naming.table_type(), String.t()) :: :ok | {:error, term()}
+  def create_default_partition(table_type, tenant_id)
+      when is_atom(table_type) and is_binary(tenant_id) do
+    tenant_partition = Naming.tenant_partition_name(table_type, tenant_id)
+    default_name = Naming.tenant_default_partition_name(table_type, tenant_id)
+
+    sql = "CREATE TABLE IF NOT EXISTS #{default_name} PARTITION OF #{tenant_partition} DEFAULT"
+
+    case Repo.query(sql) do
+      {:ok, _result} ->
+        Logger.debug("Created default partition: #{default_name}")
+        :ok
+
+      {:error, %Postgrex.Error{postgres: %{code: :duplicate_table}}} ->
+        :ok
+
+      {:error, %Postgrex.Error{postgres: %{code: :undefined_table}}} = error ->
+        Logger.error("Tenant partition #{tenant_partition} does not exist")
+        error
+
+      {:error, reason} = error ->
+        Logger.error("Failed to create default partition #{default_name}: #{inspect(reason)}")
+        error
+    end
+  end
+
+  @doc """
+  Counts rows in default sub-partitions for a tenant across all table types.
+
+  Returns a map of table_type => row_count for each table type that has
+  a default sub-partition.
+
+  ## Examples
+
+      iex> Manager.count_default_partition_rows("88db662f-...")
+      %{http_exchanges: 0, websocket_sessions: 5}
+  """
+  @spec count_default_partition_rows(String.t()) :: %{atom() => non_neg_integer()}
+  def count_default_partition_rows(tenant_id) when is_binary(tenant_id) do
+    table_types = [
+      :http_exchanges,
+      :websocket_sessions,
+      :websocket_messages,
+      :rule_executions,
+      :test_executions,
+      :passthrough_stats,
+      :certificate_errors,
+      :performance_metrics
+    ]
+
+    Map.new(table_types, fn table_type ->
+      count = count_default_rows_for_table(table_type, tenant_id)
+      {table_type, count}
+    end)
+  end
+
+  defp count_default_rows_for_table(table_type, tenant_id) do
+    default_name = Naming.tenant_default_partition_name(table_type, tenant_id)
+
+    sql = "SELECT COUNT(*) FROM #{default_name}"
+
+    case Repo.query(sql) do
+      {:ok, %{rows: [[count]]}} -> count
+      {:error, %Postgrex.Error{postgres: %{code: :undefined_table}}} -> 0
+      {:error, _reason} -> 0
+    end
+  end
+
   # ============================================================================
   # Week Partition Operations
   # ============================================================================
