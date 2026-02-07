@@ -2,6 +2,9 @@
 Code.require_file("system_test/support/system_test_bootstrap.ex")
 ReactiveProxy.SystemTest.Bootstrap.start()
 
+# Load integrity helpers for SHA256 verification
+Code.require_file("system_test/support/integrity_helpers.ex")
+
 # Start ExUnit before loading test modules
 ExUnit.start(autorun: false)
 
@@ -26,6 +29,7 @@ defmodule ReactiveProxy.SystemTest.HTTP2FlowControlTest do
   @moduletag :system_test
 
   alias ReactiveProxy.SystemTest.SystemTestHelper
+  alias ReactiveProxy.SystemTest.IntegrityHelpers
   alias ReactiveProxy.Proxy.Authenticator
 
   @proxy_host "127.0.0.1"
@@ -58,10 +62,13 @@ defmodule ReactiveProxy.SystemTest.HTTP2FlowControlTest do
     # Only flush_stream_pending_ack on {:done} can acknowledge the pending bytes.
     # Without the fix, requests will stall when window exhausts at 64KB.
     original_config = Application.get_env(:reactive_proxy, :http2_flow_control, %{})
+
     Application.put_env(:reactive_proxy, :http2_flow_control, %{
-      connection_window_update_threshold_bytes: 100_000,  # 100KB > 64KB window!
+      # 100KB > 64KB window!
+      connection_window_update_threshold_bytes: 100_000,
       stream_window_update_threshold_bytes: 100_000
     })
+
     Logger.warning("Set flow control threshold to 100KB (> 64KB window) to prove bug!")
 
     tenant = SystemTestHelper.get_system_test_tenant()
@@ -91,6 +98,7 @@ defmodule ReactiveProxy.SystemTest.HTTP2FlowControlTest do
       scheme: :https,
       http_server: {TestServer.HTTPServer.Bandit, []}
     )
+
     %{tenant: tenant}
   end
 
@@ -120,6 +128,7 @@ defmodule ReactiveProxy.SystemTest.HTTP2FlowControlTest do
 
       # Request using absolute URL path (HTTP proxy style) - use HTTPS for HTTP/2 outbound
       path = "#{uri.scheme}://#{uri.host}:#{uri.port}#{uri.path}"
+
       headers = [
         {"host", "#{uri.host}:#{uri.port}"},
         {"x-test-request-id", test_id}
@@ -235,6 +244,7 @@ defmodule ReactiveProxy.SystemTest.HTTP2FlowControlTest do
             {"host", "#{uri.host}:#{uri.port}"},
             {"x-test-request-id", "#{test_id}-#{i}"}
           ]
+
           {:ok, conn, req_ref} = Mint.HTTP2.request(conn, "GET", path, headers, nil)
           {conn, [req_ref | refs]}
         end)
@@ -263,7 +273,8 @@ defmodule ReactiveProxy.SystemTest.HTTP2FlowControlTest do
   # ===========================================================================
 
   describe "large payloads requiring multiple WINDOW_UPDATEs" do
-    @large_payload_size 1_000_000  # 1MB - requires ~15 WINDOW_UPDATEs with 64KB window
+    # 1MB - requires ~15 WINDOW_UPDATEs with 64KB window
+    @large_payload_size 1_000_000
 
     test "1MB response completes with multiple WINDOW_UPDATEs", %{tenant: tenant} do
       # 1MB payload requires multiple WINDOW_UPDATE frames:
@@ -287,6 +298,7 @@ defmodule ReactiveProxy.SystemTest.HTTP2FlowControlTest do
         Mint.HTTP2.connect(:http, @proxy_host, @proxy_port, transport_opts: [ip: @client_ip])
 
       path = "#{uri.scheme}://#{uri.host}:#{uri.port}#{uri.path}"
+
       headers = [
         {"host", "#{uri.host}:#{uri.port}"},
         {"x-test-request-id", test_id}
@@ -305,15 +317,25 @@ defmodule ReactiveProxy.SystemTest.HTTP2FlowControlTest do
 
       # Verify full payload received
       body = extract_body(responses, req_ref)
+
       assert byte_size(body) == @large_payload_size,
              "Should receive complete 1MB payload, got #{byte_size(body)} bytes"
+
+      # Verify data integrity via SHA256
+      expected_hash = IntegrityHelpers.sha256(payload)
+      actual_hash = IntegrityHelpers.sha256(body)
+
+      assert actual_hash == expected_hash,
+             "SHA256 mismatch! Data corruption detected in 1MB transfer"
 
       # Verify HTTP/2 was used
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange != nil, "Exchange should be recorded"
       assert exchange.client_protocol == "HTTP/2", "Client should use HTTP/2"
 
-      Logger.info("[Large Payload Test] Successfully transferred #{byte_size(body)} bytes")
+      Logger.info(
+        "[Large Payload Test] Successfully transferred #{byte_size(body)} bytes with SHA256 verified"
+      )
     end
 
     test "multiple concurrent 1MB responses complete", %{tenant: _tenant} do
@@ -346,6 +368,7 @@ defmodule ReactiveProxy.SystemTest.HTTP2FlowControlTest do
             {"host", "#{uri.host}:#{uri.port}"},
             {"x-test-request-id", "#{test_id}-#{i}"}
           ]
+
           {:ok, conn, req_ref} = Mint.HTTP2.request(conn, "GET", path, headers, nil)
           {conn, [req_ref | refs]}
         end)
@@ -353,7 +376,10 @@ defmodule ReactiveProxy.SystemTest.HTTP2FlowControlTest do
       # Collect all responses - longer timeout for multiple large payloads
       {_conn, all_responses} = collect_all_responses(conn, refs, 60_000)
 
-      # Verify all completed
+      # Compute expected hash once
+      expected_hash = IntegrityHelpers.sha256(payload)
+
+      # Verify all completed with integrity check
       for req_ref <- refs do
         assert Enum.any?(all_responses, &match?({:status, ^req_ref, 200}, &1)),
                "All large concurrent requests should succeed"
@@ -362,11 +388,20 @@ defmodule ReactiveProxy.SystemTest.HTTP2FlowControlTest do
                "All large concurrent requests should complete"
 
         body = extract_body(all_responses, req_ref)
+
         assert byte_size(body) == @large_payload_size,
                "Each response should be complete 1MB"
+
+        # Verify data integrity
+        actual_hash = IntegrityHelpers.sha256(body)
+
+        assert actual_hash == expected_hash,
+               "SHA256 mismatch in concurrent stream! Data corruption detected"
       end
 
-      Logger.info("[Concurrent Large Test] Successfully transferred #{concurrent_count} x 1MB")
+      Logger.info(
+        "[Concurrent Large Test] Successfully transferred #{concurrent_count} x 1MB with integrity verified"
+      )
     end
   end
 
@@ -375,7 +410,8 @@ defmodule ReactiveProxy.SystemTest.HTTP2FlowControlTest do
   # ===========================================================================
 
   describe "slow client backpressure" do
-    @slow_client_payload_size 500_000  # 500KB
+    # 500KB
+    @slow_client_payload_size 500_000
 
     test "slow client receiving data triggers backpressure", %{tenant: _tenant} do
       # Simulate a slow client by adding delays between reads
@@ -396,6 +432,7 @@ defmodule ReactiveProxy.SystemTest.HTTP2FlowControlTest do
         Mint.HTTP2.connect(:http, @proxy_host, @proxy_port, transport_opts: [ip: @client_ip])
 
       path = "#{uri.scheme}://#{uri.host}:#{uri.port}#{uri.path}"
+
       headers = [
         {"host", "#{uri.host}:#{uri.port}"},
         {"x-test-request-id", test_id}
@@ -414,10 +451,20 @@ defmodule ReactiveProxy.SystemTest.HTTP2FlowControlTest do
              "Slow client request should complete"
 
       body = extract_body(responses, req_ref)
+
       assert byte_size(body) == @slow_client_payload_size,
              "Slow client should receive complete payload"
 
-      Logger.info("[Slow Client Test] Successfully received #{byte_size(body)} bytes with delays")
+      # Verify integrity - slow reception shouldn't corrupt data
+      expected_hash = IntegrityHelpers.sha256(payload)
+      actual_hash = IntegrityHelpers.sha256(body)
+
+      assert actual_hash == expected_hash,
+             "SHA256 mismatch! Slow client data corruption detected"
+
+      Logger.info(
+        "[Slow Client Test] Successfully received #{byte_size(body)} bytes with integrity verified"
+      )
     end
 
     test "very slow client still completes without timeout", %{tenant: _tenant} do
@@ -439,6 +486,7 @@ defmodule ReactiveProxy.SystemTest.HTTP2FlowControlTest do
         Mint.HTTP2.connect(:http, @proxy_host, @proxy_port, transport_opts: [ip: @client_ip])
 
       path = "#{uri.scheme}://#{uri.host}:#{uri.port}#{uri.path}"
+
       headers = [
         {"host", "#{uri.host}:#{uri.port}"},
         {"x-test-request-id", test_id}
@@ -455,7 +503,14 @@ defmodule ReactiveProxy.SystemTest.HTTP2FlowControlTest do
       body = extract_body(responses, req_ref)
       assert byte_size(body) == @slow_client_payload_size
 
-      Logger.info("[Very Slow Client Test] Completed with 100ms delays per message")
+      # Verify integrity - very slow reception shouldn't corrupt data
+      expected_hash = IntegrityHelpers.sha256(payload)
+      actual_hash = IntegrityHelpers.sha256(body)
+
+      assert actual_hash == expected_hash,
+             "SHA256 mismatch! Very slow client data corruption detected"
+
+      Logger.info("[Very Slow Client Test] Completed with 100ms delays, integrity verified")
     end
   end
 
@@ -489,6 +544,7 @@ defmodule ReactiveProxy.SystemTest.HTTP2FlowControlTest do
         Mint.HTTP2.connect(:http, @proxy_host, @proxy_port, transport_opts: [ip: @client_ip])
 
       path = "#{uri.scheme}://#{uri.host}:#{uri.port}#{uri.path}"
+
       headers = [
         {"host", "#{uri.host}:#{uri.port}"},
         {"content-type", "application/octet-stream"},
@@ -505,6 +561,7 @@ defmodule ReactiveProxy.SystemTest.HTTP2FlowControlTest do
              "POST with small body should complete"
 
       body = extract_body(responses, req_ref)
+
       assert body =~ "Received #{@inbound_small_payload_size} bytes",
              "Server should receive complete request body"
 
@@ -535,6 +592,7 @@ defmodule ReactiveProxy.SystemTest.HTTP2FlowControlTest do
         Mint.HTTP2.connect(:http, @proxy_host, @proxy_port, transport_opts: [ip: @client_ip])
 
       path = "#{uri.scheme}://#{uri.host}:#{uri.port}#{uri.path}"
+
       headers = [
         {"host", "#{uri.host}:#{uri.port}"},
         {"content-type", "application/octet-stream"},
@@ -553,6 +611,7 @@ defmodule ReactiveProxy.SystemTest.HTTP2FlowControlTest do
              "POST with 73KB body should complete"
 
       body = extract_body(responses, req_ref)
+
       assert body =~ "Received #{@inbound_large_payload_size} bytes",
              "Server should receive complete 73KB request body"
 
@@ -617,7 +676,9 @@ defmodule ReactiveProxy.SystemTest.HTTP2FlowControlTest do
       assert exchange != nil, "Exchange should be recorded"
       assert exchange.client_protocol == "HTTP/2"
 
-      Logger.info("[Inbound Sequential] #{request_count} POSTs with #{@inbound_large_payload_size} bytes each completed")
+      Logger.info(
+        "[Inbound Sequential] #{request_count} POSTs with #{@inbound_large_payload_size} bytes each completed"
+      )
     end
 
     test "concurrent POSTs with large bodies complete successfully", %{tenant: tenant} do
@@ -655,6 +716,7 @@ defmodule ReactiveProxy.SystemTest.HTTP2FlowControlTest do
             {"content-length", Integer.to_string(@inbound_large_payload_size)},
             {"x-test-request-id", "#{test_id}-#{i}"}
           ]
+
           {:ok, conn, req_ref} = stream_request_body(conn, "POST", path, headers, request_body)
           {conn, [req_ref | refs]}
         end)
@@ -697,6 +759,7 @@ defmodule ReactiveProxy.SystemTest.HTTP2FlowControlTest do
         Mint.HTTP2.connect(:http, @proxy_host, @proxy_port, transport_opts: [ip: @client_ip])
 
       path = "#{uri.scheme}://#{uri.host}:#{uri.port}#{uri.path}"
+
       headers = [
         {"host", "#{uri.host}:#{uri.port}"},
         {"content-type", "application/octet-stream"},
@@ -736,6 +799,7 @@ defmodule ReactiveProxy.SystemTest.HTTP2FlowControlTest do
         Mint.HTTP2.connect(:http, @proxy_host, @proxy_port, transport_opts: [ip: @client_ip])
 
       path = "#{uri.scheme}://#{uri.host}:#{uri.port}#{uri.path}"
+
       headers = [
         {"host", "#{uri.host}:#{uri.port}"},
         {"content-type", "application/octet-stream"},
@@ -767,7 +831,8 @@ defmodule ReactiveProxy.SystemTest.HTTP2FlowControlTest do
   # 2. Sending chunks up to the available window
   # 3. Processing WINDOW_UPDATE frames to send more data
   defp stream_request_body(conn, method, path, headers, body) do
-    chunk_size = 16_384  # 16KB chunks
+    # 16KB chunks
+    chunk_size = 16_384
 
     # Start request with streaming body
     {:ok, conn, req_ref} = Mint.HTTP2.request(conn, method, path, headers, :stream)

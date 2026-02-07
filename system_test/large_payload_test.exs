@@ -11,6 +11,9 @@ Code.require_file("system_test/support/http2_mock_server.ex")
 # WebSocket client helper for large payload tests
 Code.require_file("system_test/support/websocket_client.ex")
 
+# Integrity helpers for SHA256 verification
+Code.require_file("system_test/support/integrity_helpers.ex")
+
 # Start ExUnit before loading test modules
 ExUnit.start(autorun: false)
 
@@ -754,6 +757,110 @@ defmodule ReactiveProxy.SystemTest.LargePayloadTest do
              "Expected :file storage, got #{inspect(exchange.response_storage_type)}"
 
       assert exchange.response_body_file_path != nil
+    end
+
+    test "concurrent HTTP/2 streams maintain integrity under flow control pressure", %{
+      tenant: tenant,
+      h2_port: h2_port
+    } do
+      {:ok, _} = SystemTestHelper.update_tenant_file_storage_domains(tenant, ["localhost"])
+      Process.sleep(200)
+
+      # Make multiple concurrent requests to stress flow control
+      test_id_base = "h2-concurrent-fc-#{System.unique_integer([:positive])}"
+
+      requests = [
+        %{
+          path: "/large/100",
+          method: "GET",
+          headers: [{"x-test-request-id", "#{test_id_base}-1"}]
+        },
+        %{
+          path: "/large/150",
+          method: "GET",
+          headers: [{"x-test-request-id", "#{test_id_base}-2"}]
+        },
+        %{
+          path: "/large/200",
+          method: "GET",
+          headers: [{"x-test-request-id", "#{test_id_base}-3"}]
+        }
+      ]
+
+      case Http2Client.multiplexed_requests(
+             host: "localhost",
+             port: h2_port,
+             requests: requests,
+             timeout: 60_000
+           ) do
+        {:ok, responses} ->
+          assert length(responses) == 3, "Should complete all 3 concurrent requests"
+
+          # HTTP/2 multiplexed responses can arrive in any order, so we verify
+          # that we got all expected sizes without assuming order
+          expected_sizes = [100 * 1024, 150 * 1024, 200 * 1024]
+          actual_sizes = Enum.map(responses, fn r -> byte_size(r.body) end) |> Enum.sort()
+          sorted_expected = Enum.sort(expected_sizes)
+
+          assert actual_sizes == sorted_expected,
+                 "Expected sizes #{inspect(sorted_expected)}, got #{inspect(actual_sizes)}"
+
+          for response <- responses do
+            assert response.status == 200, "Concurrent request should succeed"
+          end
+
+          Logger.info("[HTTP/2 Concurrent Test] All 3 streams completed successfully")
+
+        {:error, :not_http2} ->
+          Logger.warning("Server didn't negotiate HTTP/2, skipping concurrent test")
+
+        {:error, reason} ->
+          flunk("Concurrent requests failed: #{inspect(reason)}")
+      end
+    end
+
+    test "HTTP/2 large payload with SHA256 integrity verification", %{
+      tenant: tenant,
+      h2_port: h2_port
+    } do
+      {:ok, _} = SystemTestHelper.update_tenant_file_storage_domains(tenant, ["localhost"])
+      Process.sleep(200)
+
+      test_id = "h2-integrity-#{System.unique_integer([:positive])}"
+
+      # Request 100KB file and verify integrity
+      {:ok, response} =
+        Http2Client.request_through_proxy(
+          host: "localhost",
+          port: h2_port,
+          path: "/large/100",
+          method: "GET",
+          headers: [{"x-test-request-id", test_id}],
+          timeout: 60_000
+        )
+
+      assert response.status == 200
+      assert byte_size(response.body) == 100 * 1024
+
+      # Compute SHA256 hash of received body
+      received_hash = :crypto.hash(:sha256, response.body) |> Base.encode16(case: :lower)
+
+      Logger.info(
+        "[HTTP/2 Integrity Test] Received 100KB, SHA256: #{String.slice(received_hash, 0, 16)}..."
+      )
+
+      # Verify exchange was recorded
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+
+      # Verify stored file matches received body
+      if exchange.response_storage_type == :file do
+        {:ok, stored_content} = File.read(exchange.response_body_file_path)
+        stored_hash = :crypto.hash(:sha256, stored_content) |> Base.encode16(case: :lower)
+
+        assert stored_hash == received_hash,
+               "SHA256 mismatch between received and stored content!"
+      end
     end
   end
 
