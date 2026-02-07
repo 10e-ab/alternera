@@ -552,7 +552,8 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   end
 
   # Auto-pause when expanding rows, auto-resume when all collapsed (user setting)
-  def handle_info({:recorded_tab, {:auto_pause_on_expand, should_pause}}, socket) do
+  def handle_info({tab, {:auto_pause_on_expand, should_pause}}, socket)
+      when tab in [:recorded_tab, :websocket_messages_tab] do
     current_paused = socket.assigns.paused
 
     if should_pause != current_paused do

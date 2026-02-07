@@ -30,6 +30,10 @@ defmodule ReactiveProxyWeb.Components.WebSocketMessageComponents do
     default: nil,
     doc: "Target for action events (e.g., @myself for LiveComponent)"
 
+  attr :expanded_rows, :any,
+    default: nil,
+    doc: "MapSet of expanded row IDs for server-side expansion tracking"
+
   def websocket_message_table(assigns) do
     ~H"""
     <.reactive_expandable_table
@@ -38,6 +42,9 @@ defmodule ReactiveProxyWeb.Components.WebSocketMessageComponents do
       row_id={fn message -> message.id end}
       empty_message="No WebSocket messages found matching your filters."
       timezone={@timezone}
+      expanded_ids={@expanded_rows}
+      expand_event="toggle_expand"
+      expand_target={@target}
     >
       <:col label="Timestamp" class="hidden sm:block w-48" type="datetime" field={:timestamp}></:col>
       <:col :let={message} label="URL">
@@ -67,99 +74,113 @@ defmodule ReactiveProxyWeb.Components.WebSocketMessageComponents do
         </div>
       </:col>
       <:expanded :let={message}>
-        <.details_grid>
-          <%!-- Left Column: Message Details --%>
-          <.details_section title="Message Details" id={"ws-details-#{message.id}"}>
-            <.details_field
-              label="Message ID"
-              value={message.id}
-              id={"copy-ws-message-id-#{message.id}"}
-              monospace
-              copy
-            />
+        <%= if Map.get(message, :expanded, false) do %>
+          <.details_grid>
+            <%!-- Left Column: Message Details --%>
+            <.details_section title="Message Details" id={"ws-details-#{message.id}"}>
+              <.details_field
+                label="Message ID"
+                value={message.id}
+                id={"copy-ws-message-id-#{message.id}"}
+                monospace
+                copy
+              />
 
-            <.details_field
-              label="Session ID"
-              value={message.session_id}
-              id={"copy-ws-session-id-#{message.id}"}
-              monospace
-              copy
-            />
+              <.details_field
+                label="Session ID"
+                value={message.session_id}
+                id={"copy-ws-session-id-#{message.id}"}
+                monospace
+                copy
+              />
 
-            <.details_field label="Sequence" value={"##{message.sequence_number}"} />
+              <.details_field label="Sequence" value={"##{message.sequence_number}"} />
 
-            <.details_field label="Message Type">
-              {render_message_type_badge(assigns, message.message_type)}
-            </.details_field>
+              <.details_field label="Message Type">
+                {render_message_type_badge(assigns, message.message_type)}
+              </.details_field>
 
-            <.details_field
-              label="Opcode"
-              value={"#{message.opcode} (#{format_opcode_description(message.opcode)})"}
-            />
+              <.details_field
+                label="Opcode"
+                value={"#{message.opcode} (#{format_opcode_description(message.opcode)})"}
+              />
 
-            <.details_field label="Flags">
-              <div class="flex gap-2">
-                <.details_badge :if={message.is_masked} value="Masked" color="blue" />
-                <.details_badge :if={message.is_compressed} value="Compressed" color="purple" />
-                <.details_badge :if={message.is_fragmented} value="Fragmented" color="orange" />
-                <span
-                  :if={!message.is_masked && !message.is_compressed && !message.is_fragmented}
-                  class="text-sm text-gray-500 dark:text-gray-400"
-                >
-                  None
-                </span>
-              </div>
-            </.details_field>
+              <.details_field label="Flags">
+                <div class="flex gap-2">
+                  <.details_badge :if={message.is_masked} value="Masked" color="blue" />
+                  <.details_badge :if={message.is_compressed} value="Compressed" color="purple" />
+                  <.details_badge :if={message.is_fragmented} value="Fragmented" color="orange" />
+                  <span
+                    :if={!message.is_masked && !message.is_compressed && !message.is_fragmented}
+                    class="text-sm text-gray-500 dark:text-gray-400"
+                  >
+                    None
+                  </span>
+                </div>
+              </.details_field>
 
-            <.details_field
-              :if={message.session}
-              label="URL"
-              value={format_session_url(message.session)}
-              id={"copy-ws-url-#{message.id}"}
-              monospace
-              break_all
-              copy
-            />
+              <.details_field
+                :if={message.session}
+                label="URL"
+                value={format_session_url(message.session)}
+                id={"copy-ws-url-#{message.id}"}
+                monospace
+                break_all
+                copy
+              />
 
-            <.details_kv_list
-              :if={
-                message.session && message.session.query_params &&
-                  map_size(message.session.query_params) > 0
-              }
-              items={message.session.query_params}
-              id={"ws-query-params-#{message.id}"}
-              label="Query Parameters"
-              format_for_copy={&format_query_params_for_copy/1}
-            />
+              <.details_kv_list
+                :if={
+                  message.session && message.session.query_params &&
+                    map_size(message.session.query_params) > 0
+                }
+                items={message.session.query_params}
+                id={"ws-query-params-#{message.id}"}
+                label="Query Parameters"
+                format_for_copy={&format_query_params_for_copy/1}
+              />
 
-            <.details_kv_list
-              :if={
-                message.session && message.session.headers && map_size(message.session.headers) > 0
-              }
-              items={message.session.headers}
-              id={"ws-headers-#{message.id}"}
-              label="Headers"
-              format_for_copy={&format_headers_for_copy/1}
-            />
-          </.details_section>
+              <.details_kv_list
+                :if={
+                  message.session && message.session.headers &&
+                    map_size(message.session.headers) > 0
+                }
+                items={message.session.headers}
+                id={"ws-headers-#{message.id}"}
+                label="Headers"
+                format_for_copy={&format_headers_for_copy/1}
+              />
+            </.details_section>
 
-          <%!-- Right Column: Payload --%>
-          <.details_section title="Payload">
-            <.details_block
-              label="Size"
-              id={"ws-payload-container-#{message.id}"}
-              info={format_bytes(message.payload_size)}
-              copy
-              warning={
-                if(message.is_truncated,
-                  do:
-                    "Large payload truncated to 64KB - Original size: #{format_bytes(message.payload_size)}"
-                )
-              }
-            >
-              <:controls>
-                <.details_body_controls
-                  body_id={"ws-payload-#{message.id}"}
+            <%!-- Right Column: Payload --%>
+            <.details_section title="Payload">
+              <.details_block
+                label="Size"
+                id={"ws-payload-container-#{message.id}"}
+                info={format_bytes(message.payload_size)}
+                copy
+                warning={
+                  if(message.is_truncated,
+                    do:
+                      "Large payload truncated to 64KB - Original size: #{format_bytes(message.payload_size)}"
+                  )
+                }
+              >
+                <:controls>
+                  <.details_body_controls
+                    body_id={"ws-payload-#{message.id}"}
+                    record_id={message.id}
+                    record_type="websocket_message"
+                    is_json={get_payload_info(message, :is_json)}
+                    is_prettified={get_payload_info(message, :is_prettified)}
+                    has_nested={get_payload_info(message, :has_nested)}
+                    target={@target}
+                  />
+                </:controls>
+                <.details_body_display
+                  id={"ws-payload-#{message.id}"}
+                  content={format_full_payload(message)}
+                  raw_content={get_raw_payload(message)}
                   record_id={message.id}
                   record_type="websocket_message"
                   is_json={get_payload_info(message, :is_json)}
@@ -167,31 +188,44 @@ defmodule ReactiveProxyWeb.Components.WebSocketMessageComponents do
                   has_nested={get_payload_info(message, :has_nested)}
                   target={@target}
                 />
-              </:controls>
-              <.details_body_display
-                id={"ws-payload-#{message.id}"}
-                content={format_full_payload(message)}
-                raw_content={get_raw_payload(message)}
-                record_id={message.id}
-                record_type="websocket_message"
-                is_json={get_payload_info(message, :is_json)}
-                is_prettified={get_payload_info(message, :is_prettified)}
-                has_nested={get_payload_info(message, :has_nested)}
-                target={@target}
-              />
-            </.details_block>
+              </.details_block>
 
-            <%!-- Metadata if present --%>
-            <.details_collapsible
-              :if={message.metadata && map_size(message.metadata) > 0}
-              title="Metadata"
-              id={"ws-metadata-#{message.id}"}
-              copy_text={format_metadata(message.metadata)}
+              <%!-- Metadata if present --%>
+              <.details_collapsible
+                :if={message.metadata && map_size(message.metadata) > 0}
+                title="Metadata"
+                id={"ws-metadata-#{message.id}"}
+                copy_text={format_metadata(message.metadata)}
+              >
+                <pre class="text-xs text-gray-800 dark:text-gray-200 whitespace-pre-wrap break-words font-mono"><%= format_metadata(message.metadata) %></pre>
+              </.details_collapsible>
+            </.details_section>
+          </.details_grid>
+        <% else %>
+          <div class="flex items-center justify-center py-8">
+            <svg
+              class="animate-spin h-6 w-6 text-blue-500 mr-3"
+              xmlns="http://www.w3.org/2000/svg"
+              fill="none"
+              viewBox="0 0 24 24"
             >
-              <pre class="text-xs text-gray-800 dark:text-gray-200 whitespace-pre-wrap break-words font-mono"><%= format_metadata(message.metadata) %></pre>
-            </.details_collapsible>
-          </.details_section>
-        </.details_grid>
+              <circle
+                class="opacity-25"
+                cx="12"
+                cy="12"
+                r="10"
+                stroke="currentColor"
+                stroke-width="4"
+              />
+              <path
+                class="opacity-75"
+                fill="currentColor"
+                d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
+              />
+            </svg>
+            <span class="text-sm text-gray-500 dark:text-gray-400">Loading details...</span>
+          </div>
+        <% end %>
       </:expanded>
     </.reactive_expandable_table>
     """

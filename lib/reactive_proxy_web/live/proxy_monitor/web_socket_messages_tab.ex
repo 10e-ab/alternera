@@ -36,6 +36,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
      |> assign(:pending_updates, 0)
      |> assign(:ws_message_filter_timer, nil)
      |> assign(:expanded_rows, MapSet.new())
+     |> assign(:auto_pause_enabled, false)
+     |> assign(:auto_paused, false)
      |> stream(:ws_messages_stream, [])}
   end
 
@@ -74,12 +76,24 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
 
   def update(%{expand_row: row_id}, socket) do
     expanded_rows = MapSet.put(socket.assigns.expanded_rows, row_id)
-    {:ok, assign(socket, :expanded_rows, expanded_rows)}
+
+    socket =
+      socket
+      |> assign(:expanded_rows, expanded_rows)
+      |> fetch_or_mark_expanded(row_id)
+
+    {:ok, socket}
   end
 
   def update(%{collapse_row: row_id}, socket) do
     expanded_rows = MapSet.delete(socket.assigns.expanded_rows, row_id)
-    {:ok, assign(socket, :expanded_rows, expanded_rows)}
+
+    socket =
+      socket
+      |> assign(:expanded_rows, expanded_rows)
+      |> force_restream_message(row_id)
+
+    {:ok, socket}
   end
 
   def update(%{refresh: true}, socket) do
@@ -105,6 +119,9 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
       # Parent tracks paused and pending_updates globally
       |> assign(:paused, assigns[:initial_paused] || false)
       |> assign(:pending_updates, assigns[:pending_updates] || 0)
+      # Auto-pause settings from parent
+      |> assign(:auto_pause_enabled, assigns[:auto_pause_enabled] || false)
+      |> assign(:auto_paused, assigns[:auto_paused] || false)
       |> maybe_initialize(assigns)
 
     {:ok, socket}
@@ -256,6 +273,45 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
 
     # Notify parent to update StreamBuffer pause state
     send(self(), {:websocket_messages_pause_changed, new_paused})
+
+    {:noreply, socket}
+  end
+
+  def handle_event("toggle_expand", %{"id" => row_id}, socket) do
+    expanded_rows = socket.assigns.expanded_rows
+    is_expanding = not MapSet.member?(expanded_rows, row_id)
+
+    updated_rows =
+      if is_expanding do
+        MapSet.put(expanded_rows, row_id)
+      else
+        MapSet.delete(expanded_rows, row_id)
+      end
+
+    socket = assign(socket, :expanded_rows, updated_rows)
+
+    # When expanding, fetch full details from database
+    # When collapsing, re-insert into stream to force DOM update
+    socket =
+      if is_expanding do
+        fetch_or_mark_expanded(socket, row_id)
+      else
+        force_restream_message(socket, row_id)
+      end
+
+    # Auto-pause when expanding rows if enabled
+    if socket.assigns.auto_pause_enabled do
+      cond do
+        is_expanding and not socket.assigns.paused ->
+          send(self(), {:websocket_messages_tab, {:auto_pause_on_expand, true}})
+
+        not is_expanding and socket.assigns.auto_paused and MapSet.size(updated_rows) == 0 ->
+          send(self(), {:websocket_messages_tab, {:auto_pause_on_expand, false}})
+
+        true ->
+          :ok
+      end
+    end
 
     {:noreply, socket}
   end
@@ -520,7 +576,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
       # Calculate offset for pagination
       offset = (page - 1) * per_page
 
-      # Build paginated query
+      # Build paginated query with base fields only (expand fields loaded on-demand)
       query =
         WebSocketMessage
         |> Ash.Query.filter(session.connected_at > ^cutoff or session.disconnected_at > ^cutoff)
@@ -528,8 +584,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
         |> Ash.Query.sort(timestamp: :desc)
         |> Ash.Query.limit(per_page)
         |> Ash.Query.offset(offset)
-        |> Ash.Query.select(websocket_message_display_fields())
-        |> Ash.Query.load(session: websocket_session_fields_for_messages())
+        |> Ash.Query.select(ws_message_base_fields())
+        |> Ash.Query.load(session: ws_session_fields_for_rows())
 
       # Execute query
       messages = Ash.read!(query, actor: current_user, tenant: tenant_id)
@@ -537,9 +593,19 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
 
       Logger.info("[WS Messages] Displaying #{displayed_count} messages (page #{page})")
 
+      # Enrich any already-expanded messages and clean stale expanded IDs
+      {messages, cleaned_expanded_rows} =
+        enrich_expanded_messages(
+          messages,
+          socket.assigns.expanded_rows,
+          current_user,
+          socket
+        )
+
       socket
       |> assign(:ws_messages_total_count, total_count)
       |> assign(:ws_messages_displayed_count, displayed_count)
+      |> assign(:expanded_rows, cleaned_expanded_rows)
       |> stream(:ws_messages_stream, messages, reset: true)
     end
   end
@@ -700,31 +766,130 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
     end
   end
 
-  # Field selection helpers - only load fields needed for display
-  defp websocket_message_display_fields do
+  # Field selection helpers - base fields for table rows (minimal), expand fields loaded on-demand
+  defp ws_message_base_fields do
     [
       :id,
       :session_id,
       :direction,
       :message_type,
-      :opcode,
       :payload_size,
       :payload_preview,
+      :is_truncated,
+      :timestamp,
+      :sequence_number
+    ]
+  end
+
+  defp ws_session_fields_for_rows do
+    [:upstream_url]
+  end
+
+  defp ws_message_expand_fields do
+    [
       :payload_text,
       :payload_binary,
       :payload_storage_type,
-      :is_truncated,
+      :opcode,
       :is_masked,
       :is_compressed,
       :is_fragmented,
-      :timestamp,
-      :sequence_number,
       :metadata
     ]
   end
 
-  defp websocket_session_fields_for_messages do
+  defp ws_session_expand_fields do
     [:upstream_url, :query_params, :headers]
+  end
+
+  # Fetch full details for a message when expanding
+  defp fetch_or_mark_expanded(socket, message_id) do
+    current_user = socket.assigns[:current_user]
+    tenant_id = socket.assigns[:tenant_id]
+
+    case Ash.get(WebSocketMessage, message_id, actor: current_user, tenant: tenant_id) do
+      {:ok, message} ->
+        case Ash.load(
+               message,
+               ws_message_expand_fields() ++ [session: ws_session_expand_fields()],
+               actor: current_user,
+               tenant: tenant_id
+             ) do
+          {:ok, loaded_message} ->
+            detailed_message = Map.put(loaded_message, :expanded, true)
+            stream_insert(socket, :ws_messages_stream, detailed_message)
+
+          {:error, error} ->
+            Logger.warning("[WS Messages] Failed to load message details: #{inspect(error)}")
+            socket
+        end
+
+      {:error, error} ->
+        Logger.debug("[WS Messages] Message not found in DB: #{inspect(error)}")
+        socket
+    end
+  end
+
+  # Re-fetch message with base fields and re-insert to force DOM update on collapse
+  defp force_restream_message(socket, message_id) do
+    current_user = socket.assigns[:current_user]
+    tenant_id = socket.assigns[:tenant_id]
+
+    case Ash.get(WebSocketMessage, message_id, actor: current_user, tenant: tenant_id) do
+      {:ok, message} ->
+        case Ash.load(message,
+               session: ws_session_fields_for_rows(),
+               actor: current_user,
+               tenant: tenant_id
+             ) do
+          {:ok, loaded} -> stream_insert(socket, :ws_messages_stream, loaded)
+          {:error, _} -> stream_insert(socket, :ws_messages_stream, message)
+        end
+
+      {:error, _} ->
+        socket
+    end
+  end
+
+  # Enrich expanded messages during page load, clean stale expanded IDs
+  defp enrich_expanded_messages(messages, expanded_rows, current_user, socket) do
+    if MapSet.size(expanded_rows) == 0 do
+      {messages, expanded_rows}
+    else
+      tenant_id = socket.assigns[:tenant_id]
+      loaded_ids = MapSet.new(messages, &to_string(&1.id))
+      cleaned_expanded_rows = MapSet.intersection(expanded_rows, loaded_ids)
+
+      enriched_messages =
+        Enum.map(messages, fn message ->
+          message_id_str = to_string(message.id)
+
+          if MapSet.member?(cleaned_expanded_rows, message_id_str) do
+            case Ash.get(WebSocketMessage, message.id, actor: current_user, tenant: tenant_id) do
+              {:ok, db_message} ->
+                case Ash.load(
+                       db_message,
+                       ws_message_expand_fields() ++ [session: ws_session_expand_fields()],
+                       actor: current_user,
+                       tenant: tenant_id
+                     ) do
+                  {:ok, loaded_message} ->
+                    Map.put(loaded_message, :expanded, true)
+
+                  {:error, _} ->
+                    message
+                end
+
+              {:error, _} ->
+                message
+            end
+          else
+            message
+          end
+        end)
+
+      {enriched_messages, cleaned_expanded_rows}
+    end
   end
 
   defp fetch_message_payload(message_id, tenant_id) do
