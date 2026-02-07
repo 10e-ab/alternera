@@ -25,6 +25,9 @@ defmodule ReactiveProxy.Testing.TestMatcher do
   # ETS table for host no-match cache
   @no_match_cache :test_no_match_cache
 
+  # ETS table for test list cache (tenant_id -> list of enabled tests)
+  @test_list_cache :test_list_cache
+
   @doc """
   Initializes the host no-match cache.
   Should be called on application startup.
@@ -33,6 +36,15 @@ defmodule ReactiveProxy.Testing.TestMatcher do
     case :ets.info(@no_match_cache) do
       :undefined ->
         :ets.new(@no_match_cache, [:set, :public, :named_table, read_concurrency: true])
+        :ok
+
+      _ ->
+        :ok
+    end
+
+    case :ets.info(@test_list_cache) do
+      :undefined ->
+        :ets.new(@test_list_cache, [:set, :public, :named_table, read_concurrency: true])
         :ok
 
       _ ->
@@ -92,6 +104,95 @@ defmodule ReactiveProxy.Testing.TestMatcher do
   end
 
   defp cache_host_no_match(_tenant_id, _host), do: :ok
+
+  @doc """
+  Invalidates the test list cache for a tenant.
+  Should be called when tests are created, updated, or deleted.
+  """
+  def invalidate_test_list_cache(tenant_id) do
+    case :ets.info(@test_list_cache) do
+      :undefined ->
+        :ok
+
+      _ ->
+        :ets.delete(@test_list_cache, tenant_id)
+        :ok
+    end
+  end
+
+  # Ensure the test list cache ETS table exists (lazy creation for hot-reload)
+  defp ensure_test_list_cache do
+    case :ets.info(@test_list_cache) do
+      :undefined ->
+        try do
+          :ets.new(@test_list_cache, [:set, :public, :named_table, read_concurrency: true])
+        rescue
+          ArgumentError -> :ok
+        end
+
+      _ ->
+        :ok
+    end
+  end
+
+  # Load test list with thundering herd protection.
+  # Only one process per tenant queries the DB; others wait for the cached result.
+  defp load_test_list(tenant_id) do
+    ensure_test_list_cache()
+
+    case :ets.lookup(@test_list_cache, tenant_id) do
+      [{^tenant_id, tests}] when is_list(tests) ->
+        tests
+
+      _ ->
+        # Try to claim the loading slot for this tenant
+        loading_key = {:loading, tenant_id}
+
+        if :ets.insert_new(@test_list_cache, {loading_key, true}) do
+          # We won the race - fetch from DB
+          try do
+            tests =
+              ReactiveProxy.Testing.Test
+              |> Ash.Query.for_read(:list_enabled, %{}, actor: ReactiveProxy.SystemActor.new())
+              |> Ash.read!(tenant: tenant_id)
+              |> Enum.reject(fn test -> test.type == :probe end)
+
+            :ets.insert(@test_list_cache, {tenant_id, tests})
+            tests
+          after
+            :ets.delete(@test_list_cache, loading_key)
+          end
+        else
+          # Another process is loading - wait for cached result
+          await_test_list_cache(tenant_id, _remaining_ms = 500)
+        end
+    end
+  end
+
+  # Wait for another process to populate the test list cache
+  defp await_test_list_cache(tenant_id, remaining) when remaining <= 0 do
+    # Timed out - check once more, then query DB directly as last resort
+    case :ets.lookup(@test_list_cache, tenant_id) do
+      [{^tenant_id, tests}] when is_list(tests) -> tests
+      _ -> fetch_test_list_fallback(tenant_id)
+    end
+  end
+
+  defp await_test_list_cache(tenant_id, remaining) do
+    Process.sleep(2)
+
+    case :ets.lookup(@test_list_cache, tenant_id) do
+      [{^tenant_id, tests}] when is_list(tests) -> tests
+      _ -> await_test_list_cache(tenant_id, remaining - 2)
+    end
+  end
+
+  defp fetch_test_list_fallback(tenant_id) do
+    ReactiveProxy.Testing.Test
+    |> Ash.Query.for_read(:list_enabled, %{}, actor: ReactiveProxy.SystemActor.new())
+    |> Ash.read!(tenant: tenant_id)
+    |> Enum.reject(fn test -> test.type == :probe end)
+  end
 
   @doc """
   Checks if a request has a test/mock header.
@@ -497,12 +598,9 @@ defmodule ReactiveProxy.Testing.TestMatcher do
 
   defp find_test_by_conditions(request, tenant_id) do
     # Get all enabled tests for the tenant, ordered by priority
-    # Exclude :request type tests - they are executed manually, not by matching traffic
-    tests =
-      ReactiveProxy.Testing.Test
-      |> Ash.Query.for_read(:list_enabled, %{}, actor: ReactiveProxy.SystemActor.new())
-      |> Ash.read!(tenant: tenant_id)
-      |> Enum.reject(fn test -> test.type == :probe end)
+    # Exclude :probe type tests - they are executed manually, not by matching traffic
+    # Uses ETS cache with thundering herd protection to avoid DB pool exhaustion
+    tests = load_test_list(tenant_id)
 
     case tests do
       [] ->

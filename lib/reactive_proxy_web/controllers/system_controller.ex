@@ -192,6 +192,9 @@ defmodule ReactiveProxyWeb.SystemController do
     # Clear the host no-match cache - critical for newly created mocks
     TestMatcher.invalidate_host_no_match_cache(tenant_id)
 
+    # Clear the test list cache
+    TestMatcher.invalidate_test_list_cache(tenant_id)
+
     # Broadcast via PubSub to notify any subscribers
     Phoenix.PubSub.broadcast(
       ReactiveProxy.PubSub,
@@ -369,6 +372,8 @@ defmodule ReactiveProxyWeb.SystemController do
     TestMatcher.clear_cache()
     # Also clear the host no-match cache - critical for newly created mocks
     TestMatcher.invalidate_host_no_match_cache(tenant_id)
+    # Clear the test list cache
+    TestMatcher.invalidate_test_list_cache(tenant_id)
 
     Phoenix.PubSub.broadcast(
       ReactiveProxy.PubSub,
