@@ -372,12 +372,11 @@ echo ""
 # Set env var to control metrics printing in the Elixir script
 if [ "$SKIP_METRICS" = true ]; then
     export LOAD_TEST_METRICS=false
-    elixir load_test/load_test.exs --protocol "$PROTOCOL" $EXTRA_ARGS 2>&1 | tee "$REPORT_FILE"
-else
-    # Start with distribution enabled so we can connect to Phoenix for report
-    elixir --name "loadtest_${$}@127.0.0.1" --cookie reactive_proxy_secret \
-        load_test/load_test.exs --protocol "$PROTOCOL" $EXTRA_ARGS 2>&1 | tee "$REPORT_FILE"
 fi
+
+# Always start with distribution enabled so we can connect to Phoenix for tenant configuration
+elixir --name "loadtest_${$}@127.0.0.1" --cookie reactive_proxy_secret \
+    load_test/load_test.exs --protocol "$PROTOCOL" $EXTRA_ARGS 2>&1 | tee "$REPORT_FILE"
 
 # Clear passthrough hosts if this was a passthrough test
 if [[ "$PROTOCOL" == "http_passthrough" || "$PROTOCOL" == "https_passthrough" ]]; then
