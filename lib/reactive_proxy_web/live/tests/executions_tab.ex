@@ -8,6 +8,8 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
   require Logger
   require Ash.Query
   alias ReactiveProxy.Testing.TestExecution
+  alias ReactiveProxyWeb.ProxyMonitor.FilterHelpers
+  alias ReactiveProxyWeb.ProxyMonitor.Shared.{DatetimeHelpers, FormatHelpers}
 
   @page_size 50
 
@@ -37,6 +39,9 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
      )
      |> assign(:filters_collapsed, false)
      |> assign(:active_filter_count, 0)
+     |> assign(:time_range, 60)
+     |> assign(:date_from, "")
+     |> assign(:date_to, "")
      |> stream(:executions, [], reset: true)}
   end
 
@@ -49,6 +54,7 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
       |> assign(:current_user, assigns.current_user)
       |> assign(:timezone, assigns[:timezone] || "UTC")
       |> assign(:probes_enabled, assigns[:probes_enabled] || false)
+      |> assign(:url_params, assigns[:url_params] || %{})
 
     socket =
       if socket.assigns.initialized do
@@ -56,12 +62,78 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
       else
         socket
         |> assign(:initialized, true)
+        |> apply_url_params(assigns[:url_params] || %{})
         |> subscribe_to_updates()
         |> load_executions()
       end
 
     {:ok, socket}
   end
+
+  # Apply URL params to socket assigns on init
+  defp apply_url_params(socket, params) do
+    # Read filters from URL params (using tests_ prefix for consistency)
+    filters = %{
+      "result" => params["tests_result"] || "all",
+      "type" => params["tests_type"] || "all",
+      "test_name" => params["tests_exec_name"] || ""
+    }
+
+    time_range = parse_time_range(params["time_range"])
+    date_from = params["date_from"] || ""
+    date_to = params["date_to"] || ""
+
+    socket
+    |> assign(:filters, filters)
+    |> assign(:filter_form, to_form(filters))
+    |> assign(:active_filter_count, count_active_filters(filters))
+    |> assign(:time_range, time_range)
+    |> assign(:date_from, date_from)
+    |> assign(:date_to, date_to)
+  end
+
+  defp parse_time_range(nil), do: 60
+  defp parse_time_range("custom"), do: :custom
+
+  defp parse_time_range(value) when is_binary(value) do
+    case Integer.parse(value) do
+      {int, ""} -> int
+      _ -> 60
+    end
+  end
+
+  defp parse_time_range(_), do: 60
+
+  # Notify parent to update URL params
+  defp notify_url_params_change(socket) do
+    params = build_url_params(socket)
+    send(self(), {:executions_tab, {:update_url_params, params}})
+    socket
+  end
+
+  defp build_url_params(socket) do
+    filters = socket.assigns.filters
+    time_range = socket.assigns.time_range
+
+    %{}
+    |> maybe_put_param("tests_result", filters["result"], "all")
+    |> maybe_put_param("tests_type", filters["type"], "all")
+    |> maybe_put_param("tests_exec_name", filters["test_name"], "")
+    |> maybe_put_param("time_range", format_time_range(time_range), "60")
+    |> maybe_put_param("date_from", socket.assigns.date_from, "")
+    |> maybe_put_param("date_to", socket.assigns.date_to, "")
+  end
+
+  defp format_time_range(:custom), do: "custom"
+  defp format_time_range(val) when is_integer(val), do: to_string(val)
+  defp format_time_range(_), do: "60"
+
+  defp maybe_put_param(params, _key, value, default)
+       when value == default or value == "" or is_nil(value) do
+    params
+  end
+
+  defp maybe_put_param(params, key, value, _default), do: Map.put(params, key, value)
 
   defp subscribe_to_updates(socket) do
     tenant_id = socket.assigns.tenant_id
@@ -79,6 +151,10 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
     filters = socket.assigns.filters
     page = socket.assigns.current_page
     per_page = socket.assigns.per_page
+    timezone = socket.assigns.timezone
+
+    # Calculate date range from time_range assigns
+    {from_date, to_date} = calculate_date_range(socket, timezone)
 
     try do
       # Only load calculations needed for display, not full :test association
@@ -88,6 +164,7 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
         |> Ash.Query.load([:test_name, :test_type])
         |> Ash.Query.sort(inserted_at: :desc)
         |> apply_execution_filters(filters)
+        |> filter_by_time_range(from_date, to_date)
 
       # Get total count and paginated results
       {:ok, total_count} = Ash.count(query, actor: current_user, tenant: tenant_id)
@@ -138,6 +215,32 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
 
   defp filter_by_test_name(query, _), do: query
 
+  defp filter_by_time_range(query, nil, _to_date), do: query
+  defp filter_by_time_range(query, _from_date, nil), do: query
+
+  defp filter_by_time_range(query, from_date, to_date) do
+    Ash.Query.filter(query, inserted_at >= ^from_date and inserted_at <= ^to_date)
+  end
+
+  defp calculate_date_range(socket, timezone) do
+    case socket.assigns.time_range do
+      :custom ->
+        from = DatetimeHelpers.parse_datetime(socket.assigns.date_from, timezone)
+        to = DatetimeHelpers.parse_datetime(socket.assigns.date_to, timezone)
+        {from, to}
+
+      minutes when is_integer(minutes) ->
+        now = DateTime.utc_now()
+        from_date = DateTime.add(now, -minutes, :minute)
+        {from_date, now}
+
+      _ ->
+        now = DateTime.utc_now()
+        from_date = DateTime.add(now, -60, :minute)
+        {from_date, now}
+    end
+  end
+
   # Event handlers
 
   @impl true
@@ -157,6 +260,7 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
       |> assign(:active_filter_count, active_count)
       |> assign(:current_page, 1)
       |> load_executions()
+      |> notify_url_params_change()
 
     {:noreply, socket}
   end
@@ -169,10 +273,44 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
       |> assign(:filters, filters)
       |> assign(:filter_form, to_form(filters))
       |> assign(:active_filter_count, 0)
+      |> assign(:time_range, 60)
+      |> assign(:date_from, "")
+      |> assign(:date_to, "")
       |> assign(:current_page, 1)
       |> load_executions()
+      |> notify_url_params_change()
 
     {:noreply, socket}
+  end
+
+  def handle_event("change_time_range", %{"time_range" => "custom"}, socket) do
+    socket =
+      socket
+      |> assign(:time_range, :custom)
+      |> notify_url_params_change()
+
+    {:noreply, socket}
+  end
+
+  def handle_event("change_time_range", %{"time_range" => time_range_str}, socket) do
+    time_range = SafeParams.to_time_range(time_range_str)
+
+    socket =
+      socket
+      |> assign(:time_range, time_range)
+      |> assign(:current_page, 1)
+      |> load_executions()
+      |> notify_url_params_change()
+
+    {:noreply, socket}
+  end
+
+  def handle_event("change_date_range", %{"date_from" => date_from}, socket) do
+    handle_date_range_change(socket, date_from, socket.assigns.date_to)
+  end
+
+  def handle_event("change_date_range", %{"date_to" => date_to}, socket) do
+    handle_date_range_change(socket, socket.assigns.date_from, date_to)
   end
 
   def handle_event("toggle_filters", _params, socket) do
@@ -226,6 +364,18 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
 
   # Helper functions
 
+  defp handle_date_range_change(socket, date_from, date_to) do
+    socket =
+      socket
+      |> assign(:date_from, date_from)
+      |> assign(:date_to, date_to)
+      |> assign(:current_page, 1)
+      |> load_executions()
+      |> notify_url_params_change()
+
+    {:noreply, socket}
+  end
+
   defp count_active_filters(filters) do
     count = 0
     count = if filters["result"] != "all", do: count + 1, else: count
@@ -275,4 +425,7 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
   def format_type(:spy), do: "Spy"
   def format_type(:probe), do: "Probe"
   def format_type(type), do: to_string(type)
+
+  defdelegate format_timestamp(ts, tz), to: FormatHelpers
+  defdelegate get_timezone_abbreviation(tz), to: FormatHelpers
 end

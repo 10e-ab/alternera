@@ -15,7 +15,7 @@
     target={@myself}
   >
     <%!-- Test Name Filter --%>
-    <div class="sm:col-span-2">
+    <div>
       <.reactive_filter_text_input
         label="Test Name"
         name="test_name"
@@ -56,6 +56,39 @@
         options={type_options}
       />
     </div>
+
+    <%!-- Time Range --%>
+    <div>
+      <.reactive_filter_select
+        label="Time Range"
+        name="time_range"
+        value={if @time_range == :custom, do: "custom", else: to_string(@time_range)}
+        options={FilterHelpers.time_range_options()}
+        id="executions-time-range-filter"
+        phx-change="change_time_range"
+        phx-target={@myself}
+      />
+    </div>
+
+    <%!-- Custom Date Range Inputs --%>
+    <.reactive_filter_text_input
+      :if={@time_range == :custom}
+      label="From Date"
+      name="date_from"
+      value={@date_from}
+      type="datetime-local"
+      phx-change="change_date_range"
+      phx-target={@myself}
+    />
+    <.reactive_filter_text_input
+      :if={@time_range == :custom}
+      label="To Date"
+      name="date_to"
+      value={@date_to}
+      type="datetime-local"
+      phx-change="change_date_range"
+      phx-target={@myself}
+    />
   </.reactive_filter_panel>
 
   <%!-- Executions Table --%>
@@ -68,7 +101,7 @@
               <div class="flex items-center w-full">
                 <%!-- Time --%>
                 <div class="w-44 flex-shrink-0 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
-                  Time
+                  Time ({get_timezone_abbreviation(@timezone)})
                 </div>
                 <%!-- Test Name --%>
                 <div class="flex-1 min-w-0 px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
@@ -109,7 +142,7 @@
               <div class="flex items-center w-full">
                 <%!-- Time --%>
                 <div class="w-44 flex-shrink-0 px-6 py-4 text-sm text-gray-900 dark:text-gray-100 whitespace-nowrap">
-                  {Calendar.strftime(execution.inserted_at, "%Y-%m-%d %H:%M:%S")}
+                  {format_timestamp(execution.inserted_at, @timezone)}
                 </div>
                 <%!-- Test Name --%>
                 <div class="flex-1 min-w-0 px-6 py-4">
@@ -279,7 +312,7 @@
                 <div class="flex justify-between">
                   <dt class="text-gray-500 dark:text-gray-400">Executed At:</dt>
                   <dd class="text-gray-900 dark:text-gray-100">
-                    {Calendar.strftime(@selected_execution.inserted_at, "%Y-%m-%d %H:%M:%S")}
+                    {format_timestamp(@selected_execution.inserted_at, @timezone)}
                   </dd>
                 </div>
                 <div class="flex justify-between">

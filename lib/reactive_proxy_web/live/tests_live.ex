@@ -1657,6 +1657,25 @@ defmodule ReactiveProxyWeb.TestsLive do
      push_patch(socket, to: "/tests?tests_tab=scenarios&action=edit&scenario_id=#{scenario_id}")}
   end
 
+  # Handle ExecutionsTab URL param updates
+  def handle_info({:executions_tab, {:update_url_params, exec_params}}, socket) do
+    # Merge execution params with existing URL params
+    url_params =
+      socket.assigns.url_params
+      |> Map.drop([
+        "tests_result",
+        "tests_type",
+        "tests_exec_name",
+        "time_range",
+        "date_from",
+        "date_to"
+      ])
+      |> Map.merge(exec_params)
+
+    path = "/tests?" <> URI.encode_query(url_params)
+    {:noreply, push_patch(socket, to: path, replace: true)}
+  end
+
   # Handle TestsListTab notifications
   def handle_info({:tests_list_tab_notify, level, message}, socket) do
     socket =
