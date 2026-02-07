@@ -104,8 +104,13 @@ defmodule ReactiveProxy.SSL.CertificateExtractor do
     end
   end
 
-  # Parse DER certificate and extract information
-  defp parse_certificate(cert_der) do
+  @doc """
+  Parse a DER-encoded certificate and extract information.
+
+  Returns `{:ok, cert_info}` with subject, issuer, validity, fingerprint, key info,
+  or `{:error, reason}` on failure.
+  """
+  def parse_certificate(cert_der) do
     cert = :public_key.pkix_decode_cert(cert_der, :otp)
     pem = :public_key.pem_encode([{:Certificate, cert_der, :not_encrypted}])
 
@@ -125,6 +130,9 @@ defmodule ReactiveProxy.SSL.CertificateExtractor do
     public_key_info = elem(tbs_cert, 7)
     {key_type, key_size} = extract_key_info(public_key_info)
 
+    # Extract Subject Alternative Names (SANs) from extensions
+    san = extract_san(tbs_cert)
+
     {:ok,
      %{
        pem: pem,
@@ -135,7 +143,8 @@ defmodule ReactiveProxy.SSL.CertificateExtractor do
        serial_number: serial_number,
        fingerprint_sha256: fingerprint,
        key_type: key_type,
-       key_size: key_size
+       key_size: key_size,
+       san: san
      }}
   rescue
     error ->
@@ -210,6 +219,62 @@ defmodule ReactiveProxy.SSL.CertificateExtractor do
   end
 
   defp extract_ec_key_size(_, _), do: 0
+
+  # subjectAltName OID
+  @subject_alt_name_oid {2, 5, 29, 17}
+
+  # Extract Subject Alternative Names from certificate extensions
+  defp extract_san(tbs_cert) do
+    extensions = extract_extensions(tbs_cert)
+
+    case find_extension(extensions, @subject_alt_name_oid) do
+      nil ->
+        nil
+
+      ext_value ->
+        parse_san_names(ext_value)
+    end
+  rescue
+    _ -> nil
+  end
+
+  defp extract_extensions(tbs_cert) do
+    # Extensions are at index 8 in TBSCertificate (0-indexed after record tag)
+    case elem(tbs_cert, 8) do
+      :asn1_NOVALUE -> []
+      extensions when is_list(extensions) -> extensions
+      _ -> []
+    end
+  end
+
+  defp find_extension(extensions, target_oid) do
+    Enum.find_value(extensions, fn
+      {:Extension, oid, _critical, value} when oid == target_oid -> value
+      _ -> nil
+    end)
+  end
+
+  defp parse_san_names(ext_value) when is_binary(ext_value) do
+    case :public_key.der_decode(:SubjectAltName, ext_value) do
+      names when is_list(names) ->
+        names
+        |> Enum.flat_map(fn
+          {:dNSName, name} -> [to_string(name)]
+          _ -> []
+        end)
+        |> case do
+          [] -> nil
+          dns_names -> Enum.join(dns_names, ", ")
+        end
+
+      _ ->
+        nil
+    end
+  rescue
+    _ -> nil
+  end
+
+  defp parse_san_names(_), do: nil
 
   # Extract subject from certificate
   defp extract_subject(tbs_cert) do

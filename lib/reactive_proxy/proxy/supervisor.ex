@@ -79,6 +79,8 @@ defmodule ReactiveProxy.Proxy.Supervisor do
           ReactiveProxy.Proxy.WebSocketRecorder,
           # WebSocket session cleanup worker for periodic stale session removal
           ReactiveProxy.Proxy.WebSocketSessionCleanupWorker,
+          # Connection cleanup worker for marking orphaned connections as closed on restart
+          ReactiveProxy.Proxy.ConnectionCleanupWorker,
           # Temp file cleanup worker for removing orphaned streaming body files
           ReactiveProxy.TempFileCleanup,
           # Rate limit manager for tracking counters and mode state

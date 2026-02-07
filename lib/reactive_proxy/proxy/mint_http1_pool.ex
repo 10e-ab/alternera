@@ -13,7 +13,9 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
 
   require Logger
 
+  alias ReactiveProxy.Proxy.ConnectionRecorder
   alias ReactiveProxy.Proxy.Response
+  alias ReactiveProxy.Proxy.TlsInfoExtractor
   alias ReactiveProxy.SSL.CertificateVerifier
 
   defmodule State do
@@ -23,7 +25,19 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
 
   defmodule Connection do
     @moduledoc false
-    defstruct [:mint, :scheme, :host, :port, :last_checkin, :max_idle_time]
+    defstruct [
+      :mint,
+      :scheme,
+      :host,
+      :port,
+      :last_checkin,
+      :max_idle_time,
+      :outbound_connection_id,
+      request_count: 0,
+      bytes_sent: 0,
+      bytes_received: 0,
+      connection_reuse_count: 0
+    ]
   end
 
   @doc """
@@ -185,6 +199,7 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
            ctx.response_callback
          ) do
       {:ok, response, conn} ->
+        conn = update_conn_stats(conn, ctx.body, response)
         handle_successful_request(response, conn, pool_pid, ctx.host, ctx.tenant_id, start_time)
 
       {:error, reason, conn} ->
@@ -204,7 +219,7 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
     )
 
     protocol = detect_protocol(conn)
-    response = add_protocol_metadata(response, protocol, host)
+    response = add_protocol_metadata(response, protocol, host, conn.outbound_connection_id)
     conn_after_transfer = transfer_to_pool(conn, pool_pid)
 
     cond do
@@ -377,7 +392,12 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
     emit_checkin_event(:checkin_attempt, conn)
 
     if valid_connection?(conn) do
-      conn = %{conn | last_checkin: System.monotonic_time()}
+      conn = %{
+        conn
+        | last_checkin: System.monotonic_time(),
+          connection_reuse_count: conn.connection_reuse_count + 1
+      }
+
       set_connection_active_mode(conn, pool_state)
     else
       remove_invalid_connection(conn, :checkin_invalid, pool_state)
@@ -458,7 +478,8 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
   end
 
   @impl NimblePool
-  def terminate_worker(_reason, conn, pool_state) when conn != nil and conn.mint != nil do
+  def terminate_worker(reason, conn, pool_state) when conn != nil and conn.mint != nil do
+    record_outbound_close(conn, reason)
     Mint.HTTP1.close(conn.mint)
     {:ok, pool_state}
   end
@@ -574,13 +595,16 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
       {:ok, mint} ->
         Logger.debug("Connected successfully in #{div(duration, 1000)}ms")
 
+        outbound_id = record_outbound_open(mint, scheme, host, port, tenant_id, duration)
+
         conn = %Connection{
           mint: mint,
           scheme: scheme,
           host: host,
           port: port,
           last_checkin: System.monotonic_time(),
-          max_idle_time: max_idle_time
+          max_idle_time: max_idle_time,
+          outbound_connection_id: outbound_id
         }
 
         {conn, nil}
@@ -958,7 +982,7 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
     "HTTP/1.1"
   end
 
-  defp add_protocol_metadata(response, protocol, host) do
+  defp add_protocol_metadata(response, protocol, host, outbound_connection_id) do
     headers_map =
       response.headers
       |> Enum.reduce(%{}, fn {key, value}, acc ->
@@ -975,8 +999,71 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
         mint_detected: true,
         connection_type: :pooled,
         host: host,
-        http2_multiplexed: false
+        http2_multiplexed: false,
+        outbound_connection_id: outbound_connection_id
       }
     }
+  end
+
+  # --- Connection stats tracking ---
+
+  defp update_conn_stats(conn, body, response) do
+    request_body_size = body_size(body)
+    response_body_size = response_body_size(response)
+
+    %{
+      conn
+      | request_count: conn.request_count + 1,
+        bytes_sent: conn.bytes_sent + request_body_size,
+        bytes_received: conn.bytes_received + response_body_size
+    }
+  end
+
+  defp body_size(body) when is_binary(body), do: byte_size(body)
+  defp body_size(nil), do: 0
+  # Streaming body function - size not available
+  defp body_size(_), do: 0
+
+  defp response_body_size(%{body: body}) when is_binary(body), do: byte_size(body)
+  defp response_body_size(%{bytes_received: n}) when is_integer(n), do: n
+  defp response_body_size(_), do: 0
+
+  # --- Outbound connection recording ---
+
+  defp record_outbound_open(mint, scheme, host, port, tenant_id, handshake_duration_us) do
+    # Extract TLS info for HTTPS connections
+    {tls_info, cert_info} =
+      if scheme == :https do
+        socket = Mint.HTTP.get_socket(mint)
+        tls = TlsInfoExtractor.extract_tls_info(socket)
+        alpn = TlsInfoExtractor.extract_alpn_protocol(socket)
+        cert = TlsInfoExtractor.extract_server_cert_info(socket)
+        {Map.put(tls, :alpn_protocol, alpn), cert}
+      else
+        {%{}, %{}}
+      end
+
+    ConnectionRecorder.record_outbound_open(
+      Map.merge(tls_info, cert_info)
+      |> Map.merge(%{
+        pool_type: :http1,
+        host: host,
+        port: port,
+        scheme: scheme,
+        tenant_id: tenant_id,
+        handshake_duration_us: handshake_duration_us
+      })
+    )
+  end
+
+  defp record_outbound_close(%Connection{outbound_connection_id: nil}, _reason), do: :ok
+
+  defp record_outbound_close(%Connection{outbound_connection_id: id} = conn, reason) do
+    ConnectionRecorder.record_outbound_close(id, reason, %{
+      request_count: conn.request_count,
+      bytes_sent: conn.bytes_sent,
+      bytes_received: conn.bytes_received,
+      connection_reuse_count: conn.connection_reuse_count
+    })
   end
 end

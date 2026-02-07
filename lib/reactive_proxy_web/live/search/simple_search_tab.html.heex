@@ -108,13 +108,6 @@
               ]}
               selected={@filters["methods"] || []}
             />
-            <%!-- All Filter --%>
-            <.reactive_filter_text_input
-              label="All"
-              name="filters[all]"
-              value={@filters["all"] || ""}
-              placeholder="Search everything... (use | for OR)"
-            />
             <%!-- ID Filter --%>
             <.reactive_filter_text_input
               label="Exchange ID"

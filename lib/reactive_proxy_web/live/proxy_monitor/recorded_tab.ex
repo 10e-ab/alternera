@@ -819,6 +819,22 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
     handle_create_test(request_id, :probe, socket)
   end
 
+  # Navigate to Connections tab filtered by a specific connection ID
+  def handle_event("show_connection", %{"connection-id" => conn_id, "type" => type}, socket) do
+    subtab = if type == "inbound", do: "inbound", else: "outbound"
+
+    filter_params =
+      %{
+        "monitor_tab" => "connections",
+        "connection_id" => conn_id,
+        "connection_subtab" => subtab
+      }
+      |> put_time_range_params(socket)
+
+    notify_parent({:url_params_changed, filter_params})
+    {:noreply, socket}
+  end
+
   def handle_event("show_raw_body", params, socket) do
     # Handle both old hyphenated and new underscore formats
     body_id = params["body_id"] || params["body-id"]
@@ -888,7 +904,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
 
   defp default_filters do
     %{
-      "all" => "",
       "id" => "",
       "methods" => [],
       "status" => "",
@@ -1151,8 +1166,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
       exchange_response_time_matches?(exchange, filters) and
       exchange_body_matches?(exchange, filters_lc.body) and
       exchange_headers_matches?(exchange, filters_lc.headers) and
-      exchange_query_params_matches?(exchange, filters_lc.query_params) and
-      exchange_all_matches?(exchange, filters_lc.all)
+      exchange_query_params_matches?(exchange, filters_lc.query_params)
   end
 
   defp exchange_method_matches?(_exchange, methods) when methods in [nil, [], ""], do: true
@@ -1264,42 +1278,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
     String.contains?(String.downcase(query_params), params_filter_lc)
   end
 
-  # all_filter_lc is already lowercased (or nil if empty)
-  defp exchange_all_matches?(_exchange, nil), do: true
-
-  defp exchange_all_matches?(exchange, all_filter_lc) do
-    exchange_all_matches_non_body?(exchange, all_filter_lc) or
-      exchange_all_matches_body?(exchange, all_filter_lc)
-  end
-
-  defp exchange_all_matches_non_body?(exchange, filter_lower) do
-    fields = [
-      Map.get(exchange, :url) || "",
-      map_to_search_string(Map.get(exchange, :request_headers)),
-      map_to_search_string(Map.get(exchange, :response_headers)),
-      map_to_search_string(Map.get(exchange, :query_params))
-    ]
-
-    Enum.any?(fields, &String.contains?(String.downcase(&1), filter_lower))
-  end
-
-  defp exchange_all_matches_body?(exchange, filter_lower) do
-    # Use full body if available (from DB), otherwise fall back to preview (from broadcast)
-    request_body =
-      Map.get(exchange, :request_text_body) || Map.get(exchange, :request_body_preview)
-
-    response_body =
-      Map.get(exchange, :response_text_body) || Map.get(exchange, :response_body_preview)
-
-    # If body data is not available, let it pass (can't determine match)
-    if is_nil(request_body) and is_nil(response_body) do
-      true
-    else
-      field_contains?(request_body, filter_lower) or
-        field_contains?(response_body, filter_lower)
-    end
-  end
-
   defp field_contains?(nil, _filter), do: false
   defp field_contains?(value, filter), do: String.contains?(String.downcase(value), filter)
 
@@ -1351,7 +1329,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
       body: downcase_if_present(filters["body"]),
       headers: downcase_if_present(filters["headers"]),
       query_params: downcase_if_present(filters["query_params"]),
-      all: downcase_if_present(filters["all"]),
       protocol: downcase_if_present(filters["protocol"]),
       client_protocol: downcase_if_present(filters["client_protocol"])
     }
@@ -1399,7 +1376,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
   defp empty?(nil), do: true
   defp empty?(_), do: false
 
-  @text_input_filter_fields ~w(all id url query_params headers body status
+  @text_input_filter_fields ~w(id url query_params headers body status
                                response_time_min response_time_max
                                request_body_size response_body_size)
 
@@ -1517,6 +1494,22 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
         end
       end)
     end
+  end
+
+  defp put_time_range_params(params, socket) do
+    time_range = socket.assigns.recorded_time_range
+
+    params
+    |> Map.put("time_range", to_string(time_range))
+    |> then(fn p ->
+      if time_range == :custom do
+        p
+        |> Map.put("date_from", socket.assigns.date_from)
+        |> Map.put("date_to", socket.assigns.date_to)
+      else
+        p
+      end
+    end)
   end
 
   defp calculate_date_range(socket, timezone) do
@@ -1696,7 +1689,9 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
       :protocol_negotiated,
       :alpn_protocol,
       :http2_stream_id,
-      :http2_multiplexed
+      :http2_multiplexed,
+      :inbound_connection_id,
+      :outbound_connection_id
     ]
   end
 
@@ -1724,7 +1719,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
     |> apply_exchange_body_content_filter(filters)
     |> apply_exchange_headers_filter(filters)
     |> apply_exchange_query_params_filter(filters)
-    |> apply_exchange_all_filter(filters)
+    |> apply_exchange_connection_id_filter(filters)
   end
 
   defp apply_exchange_method_filter(query, filters) do
@@ -1914,35 +1909,31 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
     end
   end
 
-  defp apply_exchange_all_filter(query, filters) do
-    case filters["all"] do
-      all when is_binary(all) and all != "" ->
-        # Search across URL, headers, query_params, and body (escape LIKE wildcards)
-        escaped_all = QueryBuilder.escape_like_pattern(all)
+  defp apply_exchange_connection_id_filter(query, filters) do
+    query
+    |> maybe_filter_inbound_connection_id(filters)
+    |> maybe_filter_outbound_connection_id(filters)
+  end
 
-        Ash.Query.filter(
-          query,
-          fragment(
-            "? ILIKE ? OR ?::text ILIKE ? OR ?::text ILIKE ? OR ?::text ILIKE ? OR ? ILIKE ? OR ? ILIKE ?",
-            url,
-            ^"%#{escaped_all}%",
-            request_headers,
-            ^"%#{escaped_all}%",
-            response_headers,
-            ^"%#{escaped_all}%",
-            query_params,
-            ^"%#{escaped_all}%",
-            request_text_body,
-            ^"%#{escaped_all}%",
-            response_text_body,
-            ^"%#{escaped_all}%"
-          )
-        )
-
-      _ ->
-        query
+  defp maybe_filter_inbound_connection_id(query, %{"inbound_connection_id" => id})
+       when is_binary(id) and id != "" do
+    case Ecto.UUID.cast(id) do
+      {:ok, _} -> Ash.Query.filter(query, inbound_connection_id == ^id)
+      :error -> query
     end
   end
+
+  defp maybe_filter_inbound_connection_id(query, _), do: query
+
+  defp maybe_filter_outbound_connection_id(query, %{"outbound_connection_id" => id})
+       when is_binary(id) and id != "" do
+    case Ecto.UUID.cast(id) do
+      {:ok, _} -> Ash.Query.filter(query, outbound_connection_id == ^id)
+      :error -> query
+    end
+  end
+
+  defp maybe_filter_outbound_connection_id(query, _), do: query
 
   defp parse_size_filter(size_str) do
     # Match patterns like ">100KB", "<=1MB", "50KB", etc.

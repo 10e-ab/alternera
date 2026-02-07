@@ -14,10 +14,10 @@ defmodule ReactiveProxyWeb.Filters.ReactiveFilterTextInput do
 
       # With default empty string
       <.reactive_filter_text_input
-        label="All"
-        name="filters[all]"
-        value={@filters["all"] || ""}
-        placeholder="Search everything... (use | for OR)"
+        label="Body"
+        name="filters[body]"
+        value={@filters["body"] || ""}
+        placeholder="Search body... (use | for OR)"
       />
 
       # Custom styling

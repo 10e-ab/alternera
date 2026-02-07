@@ -116,7 +116,13 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
       },
       # Track active H2StreamWriter PIDs for forwarding WINDOW_UPDATEs
       # stream_id => writer_pid
-      active_writers: %{}
+      active_writers: %{},
+      # Caller process to send stats to on termination
+      caller_pid: nil,
+      # Inbound connection stats
+      request_count: 0,
+      bytes_received: 0,
+      bytes_sent: 0
     ]
   end
 
@@ -263,7 +269,8 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
       send_hpack_state: HPAX.new(initial_table_size),
       recv_hpack_state: HPAX.new(initial_table_size),
       settings_sent: settings_sent,
-      initial_request: initial_request
+      initial_request: initial_request,
+      caller_pid: self()
     }
 
     # Start GenServer for this connection
@@ -284,19 +291,39 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     # Keep the calling process alive while the GenServer handles the connection
     ref = Process.monitor(pid)
 
-    receive do
-      {:DOWN, ^ref, :process, ^pid, reason} ->
-        case reason do
-          :normal ->
-            Logger.debug("[HTTP/2] Connection #{connection_id} closed normally")
+    # Collect stats sent by terminate/2 before the DOWN message
+    stats = receive_h2_stats_and_down(ref, pid, connection_id)
+    stats
+  end
 
-          other ->
-            Logger.error(
-              "[HTTP/2] Connection #{connection_id} closed with reason: #{inspect(other)}"
-            )
+  defp receive_h2_stats_and_down(ref, pid, connection_id) do
+    receive do
+      {:h2_connection_stats, stats} ->
+        # Got stats, now wait for DOWN
+        receive do
+          {:DOWN, ^ref, :process, ^pid, reason} ->
+            log_h2_close(connection_id, reason)
+        end
+
+        stats
+
+      {:DOWN, ^ref, :process, ^pid, reason} ->
+        log_h2_close(connection_id, reason)
+        # Stats message may have arrived just before DOWN
+        receive do
+          {:h2_connection_stats, stats} -> stats
+        after
+          0 -> %{request_count: 0, bytes_received: 0, bytes_sent: 0}
         end
     end
   end
+
+  defp log_h2_close(connection_id, :normal),
+    do: Logger.debug("[HTTP/2] Connection #{connection_id} closed normally")
+
+  defp log_h2_close(connection_id, reason),
+    do:
+      Logger.error("[HTTP/2] Connection #{connection_id} closed with reason: #{inspect(reason)}")
 
   ## GenServer Callbacks
 
@@ -689,6 +716,19 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   @impl GenServer
   def terminate(reason, state) do
     Logger.debug("[HTTP/2] Connection #{state.connection_id} terminating: #{inspect(reason)}")
+
+    # Send stats to caller process for inbound connection recording
+    if state.caller_pid && Process.alive?(state.caller_pid) do
+      send(
+        state.caller_pid,
+        {:h2_connection_stats,
+         %{
+           request_count: state.request_count,
+           bytes_received: state.bytes_received,
+           bytes_sent: state.bytes_sent
+         }}
+      )
+    end
 
     # Clean up HPAXWriterAgent
     HPAXWriterAgent.stop(state.connection_id)
@@ -1825,12 +1865,17 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
       response_headers: task_metadata[:response_headers]
     }
 
+    # Update inbound connection stats (bytes_sent = response bytes to client)
+    response_bytes = task_metadata[:bytes_sent] || 0
+
     # Clean up stream state (ETS entry already cleaned by H2DirectWriter.write_end_stream)
     state_with_deleted_stream = %{
       state
       | streams: Map.delete(state.streams, stream_id),
         streaming_responses: Map.delete(state.streaming_responses, stream_id),
-        active_writers: Map.delete(state.active_writers, stream_id)
+        active_writers: Map.delete(state.active_writers, stream_id),
+        request_count: state.request_count + 1,
+        bytes_sent: state.bytes_sent + response_bytes
     }
 
     # Extract tenant_id for telemetry

@@ -141,7 +141,9 @@ defmodule ReactiveProxy.Partition.Manager do
       :test_executions,
       :passthrough_stats,
       :certificate_errors,
-      :performance_metrics
+      :performance_metrics,
+      :inbound_connections,
+      :outbound_connections
     ]
 
     Map.new(table_types, fn table_type ->

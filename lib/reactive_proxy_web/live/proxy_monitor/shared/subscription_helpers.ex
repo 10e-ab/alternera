@@ -69,4 +69,10 @@ defmodule ReactiveProxyWeb.ProxyMonitor.Shared.SubscriptionHelpers do
 
   defp stream_for_base(:pool_stats, tenant_id),
     do: StreamTypes.pool_stats(tenant_id)
+
+  defp stream_for_base(:inbound_connections, tenant_id),
+    do: StreamTypes.inbound_connections(tenant_id)
+
+  defp stream_for_base(:outbound_connections, tenant_id),
+    do: StreamTypes.outbound_connections(tenant_id)
 end

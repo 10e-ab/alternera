@@ -111,6 +111,7 @@ defmodule ReactiveProxy.Proxy.CertificateError do
       accept [
         :tenant_id,
         :http_exchange_id,
+        :inbound_connection_id,
         :host,
         :port,
         :error_direction,
@@ -280,6 +281,11 @@ defmodule ReactiveProxy.Proxy.CertificateError do
     end
 
     belongs_to :http_exchange, ReactiveProxy.Proxy.HttpExchange do
+      allow_nil? true
+      attribute_writable? true
+    end
+
+    belongs_to :inbound_connection, ReactiveProxy.Proxy.InboundConnection do
       allow_nil? true
       attribute_writable? true
     end

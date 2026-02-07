@@ -77,7 +77,8 @@ defmodule ReactiveProxy.Proxy.WebSocketSession do
         :protocol,
         :headers,
         :metadata,
-        :connected_at
+        :connected_at,
+        :inbound_connection_id
       ]
 
       change set_attribute(:status, "connecting")
@@ -308,6 +309,12 @@ defmodule ReactiveProxy.Proxy.WebSocketSession do
       allow_nil? false
       description "The tenant this WebSocket session belongs to"
       public? true
+    end
+
+    belongs_to :inbound_connection, ReactiveProxy.Proxy.InboundConnection do
+      attribute_type :uuid
+      allow_nil? true
+      attribute_writable? true
     end
 
     has_many :messages, ReactiveProxy.Proxy.WebSocketMessage do

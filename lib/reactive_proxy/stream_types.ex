@@ -29,6 +29,8 @@ defmodule ReactiveProxy.StreamTypes do
     rate_limit_stats
     metrics_snapshots
     pool_stats
+    inbound_connections
+    outbound_connections
   )a
 
   # Stream type functions - expect normalized string tenant_id
@@ -78,6 +80,16 @@ defmodule ReactiveProxy.StreamTypes do
     String.to_atom("pool_stats_tenant_#{tenant_id_str}")
   end
 
+  @doc "Returns the inbound_connections stream atom for a tenant."
+  def inbound_connections(tenant_id_str) when is_binary(tenant_id_str) do
+    String.to_atom("inbound_connections_tenant_#{tenant_id_str}")
+  end
+
+  @doc "Returns the outbound_connections stream atom for a tenant."
+  def outbound_connections(tenant_id_str) when is_binary(tenant_id_str) do
+    String.to_atom("outbound_connections_tenant_#{tenant_id_str}")
+  end
+
   # Utility functions
 
   @doc """
@@ -116,6 +128,7 @@ defmodule ReactiveProxy.StreamTypes do
       "applied_rules" -> [:rule_executions]
       "passthrough" -> [:passthrough_stats]
       "metrics" -> [:metrics_snapshots, :pool_stats]
+      "connections" -> [:inbound_connections, :outbound_connections]
       _ -> []
     end
   end
@@ -156,4 +169,10 @@ defmodule ReactiveProxy.StreamTypes do
   defp stream_for_base(:rate_limit_stats, tenant_id_str), do: rate_limit_stats(tenant_id_str)
   defp stream_for_base(:metrics_snapshots, tenant_id_str), do: metrics_snapshots(tenant_id_str)
   defp stream_for_base(:pool_stats, tenant_id_str), do: pool_stats(tenant_id_str)
+
+  defp stream_for_base(:inbound_connections, tenant_id_str),
+    do: inbound_connections(tenant_id_str)
+
+  defp stream_for_base(:outbound_connections, tenant_id_str),
+    do: outbound_connections(tenant_id_str)
 end

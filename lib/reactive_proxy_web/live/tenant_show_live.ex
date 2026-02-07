@@ -384,38 +384,45 @@ defmodule ReactiveProxyWeb.TenantShowLive do
     ]
 
     # Run all count queries in parallel for better performance
-    resources
-    |> Task.async_stream(
-      fn {key, module, retention_days, timestamp_field, retention_weeks} ->
-        result =
-          count_resource_stats_async(
-            module,
-            tenant,
-            retention_days,
-            timestamp_field,
-            current_user
-          )
+    ash_stats =
+      resources
+      |> Task.async_stream(
+        fn {key, module, retention_days, timestamp_field, retention_weeks} ->
+          result =
+            count_resource_stats_async(
+              module,
+              tenant,
+              retention_days,
+              timestamp_field,
+              current_user
+            )
 
-        result =
-          if retention_weeks do
-            Map.put(result, :retention_weeks, retention_weeks)
-          else
-            result
-          end
+          result =
+            if retention_weeks do
+              Map.put(result, :retention_weeks, retention_weeks)
+            else
+              result
+            end
 
-        {key, result}
-      end,
-      max_concurrency: 7,
-      timeout: 30_000,
-      on_timeout: :kill_task
-    )
-    |> Enum.reduce(%{}, fn
-      {:ok, {key, result}}, acc ->
-        Map.put(acc, key, result)
+          {key, result}
+        end,
+        max_concurrency: 7,
+        timeout: 30_000,
+        on_timeout: :kill_task
+      )
+      |> Enum.reduce(%{}, fn
+        {:ok, {key, result}}, acc ->
+          Map.put(acc, key, result)
 
-      {:exit, _reason}, acc ->
-        acc
-    end)
+        {:exit, _reason}, acc ->
+          acc
+      end)
+
+    # Add connection stats via raw SQL (not Ash resources)
+    connection_stats =
+      count_connection_stats(tenant)
+
+    Map.merge(ash_stats, connection_stats)
   rescue
     error ->
       Logger.error("Failed to load data stats async: #{inspect(error)}")
@@ -482,6 +489,54 @@ defmodule ReactiveProxyWeb.TenantShowLive do
       )
 
       %{total: 0, old: 0, retention_days: retention_days}
+  end
+
+  defp count_connection_stats(tenant) do
+    import Ecto.Query
+    tenant_uuid = Ecto.UUID.dump!(tenant.id)
+
+    connection_tables = [
+      {:inbound_connections, :connected_at, tenant.inbound_connections_retention_weeks},
+      {:outbound_connections, :connected_at, tenant.outbound_connections_retention_weeks}
+    ]
+
+    connection_tables
+    |> Enum.reduce(%{}, fn {table_type, timestamp_col, retention_weeks}, acc ->
+      table_name = Atom.to_string(table_type)
+
+      total =
+        from(c in table_name, where: c.tenant_id == ^tenant_uuid, select: count())
+        |> ReactiveProxy.TrafficRepo.one()
+
+      old =
+        if retention_weeks && retention_weeks > 0 do
+          cutoff =
+            Date.utc_today()
+            |> Date.add(-(retention_weeks * 7))
+            |> DateTime.new!(~T[00:00:00])
+
+          from(c in table_name,
+            where: c.tenant_id == ^tenant_uuid and field(c, ^timestamp_col) < ^cutoff,
+            select: count()
+          )
+          |> ReactiveProxy.TrafficRepo.one()
+        else
+          0
+        end
+
+      Map.put(acc, table_type, %{
+        total: total || 0,
+        old: old || 0,
+        retention_weeks: retention_weeks
+      })
+    end)
+  rescue
+    error ->
+      Logger.warning(
+        "Failed to count connection stats for tenant #{tenant.id}: #{inspect(error)}"
+      )
+
+      %{}
   end
 
   defp fetch_environments_and_variables(tenant_id, current_user) do

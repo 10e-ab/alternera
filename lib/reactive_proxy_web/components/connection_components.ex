@@ -24,7 +24,7 @@ defmodule ReactiveProxyWeb.Components.ConnectionComponents do
       timezone={@timezone}
     >
       <:col label="Connected" class="w-44" type="datetime" field={:connected_at}></:col>
-      <:col :let={conn} label="Type" class="w-24">
+      <:col :let={conn} label="Type" class="w-32">
         <.connection_type_badge type={conn.connection_type} />
       </:col>
       <:col :let={conn} label="Client IP" class="w-36">
@@ -49,112 +49,150 @@ defmodule ReactiveProxyWeb.Components.ConnectionComponents do
         />
       </:col>
       <:expanded :let={conn}>
-        <.details_grid>
-          <.details_section title="Connection Details">
-            <.details_field label="Connection ID" value={conn.connection_id} monospace />
-            <.details_field
-              label="Client"
-              value={"#{conn.client_ip}:#{conn.client_port || "?"}"}
-              monospace
-            />
-            <.details_field
-              :if={conn.target_host}
-              label="Target"
-              value={"#{conn.target_host}:#{conn.target_port || "?"}"}
-              monospace
-            />
-            <.details_field label="Type">
-              <.connection_type_badge type={conn.connection_type} />
-            </.details_field>
-            <.details_field
-              :if={conn.close_reason}
-              label="Close Reason"
-              value={format_close_reason(conn.close_reason)}
-            />
-          </.details_section>
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
+          <div class="space-y-6">
+            <.details_section title="Connection Details">
+              <.details_field label="Connection ID" value={conn.connection_id} monospace />
+              <.details_field
+                label="Client"
+                value={"#{conn.client_ip}:#{conn.client_port || "?"}"}
+                monospace
+              />
+              <.details_field
+                :if={conn.target_host}
+                label="Target"
+                value={"#{conn.target_host}:#{conn.target_port || "?"}"}
+                monospace
+              />
+              <.details_field label="Type">
+                <.connection_type_badge type={conn.connection_type} />
+              </.details_field>
+              <.details_field
+                :if={conn.auth_method}
+                label="Auth Method"
+                value={String.upcase(to_string(conn.auth_method))}
+              />
+              <.details_field
+                :if={conn.close_reason}
+                label="Close Reason"
+                value={format_close_reason(conn.close_reason)}
+              />
+              <.details_field
+                :if={(conn[:total_request_count] || 0) > 0}
+                label="Requests"
+                value={to_string(conn.total_request_count)}
+              />
+              <.details_field
+                :if={(conn[:bytes_received] || 0) > 0}
+                label="Bytes Received"
+                value={format_bytes(conn.bytes_received)}
+              />
+              <.details_field
+                :if={(conn[:bytes_sent] || 0) > 0}
+                label="Bytes Sent"
+                value={format_bytes(conn.bytes_sent)}
+              />
+            </.details_section>
+          </div>
 
-          <.details_section title="TLS Details">
-            <%= if conn.tls_version do %>
-              <.details_field label="TLS Version" value={conn.tls_version} />
-              <.details_field
-                :if={conn.cipher_suite}
-                label="Cipher Suite"
-                value={conn.cipher_suite}
-                monospace
-              />
-              <.details_field
-                :if={conn.alpn_protocol}
-                label="ALPN Protocol"
-                value={conn.alpn_protocol}
-              />
-              <.details_field
-                :if={conn.sni_hostname}
-                label="SNI Hostname"
-                value={conn.sni_hostname}
-                monospace
-              />
-              <.details_field
-                :if={conn.handshake_duration_us}
-                label="Handshake Duration"
-                value={"#{format_microseconds(conn.handshake_duration_us)}"}
-              />
-              <.details_field
-                :if={conn.proxy_cert_subject}
-                label="Proxy Cert Subject"
-                value={conn.proxy_cert_subject}
-              />
-              <.details_field
-                :if={conn.proxy_cert_fingerprint}
-                label="Proxy Cert Fingerprint"
-                value={conn.proxy_cert_fingerprint}
-                monospace
-              />
-            <% else %>
-              <.details_empty message="No TLS (plain HTTP connection)" icon="hero-lock-open" />
-            <% end %>
-          </.details_section>
+          <div class="space-y-6">
+            <.details_section title="TLS Details">
+              <%= if conn.tls_version do %>
+                <.details_field label="TLS Version" value={conn.tls_version} />
+                <.details_field
+                  :if={conn.cipher_suite}
+                  label="Cipher Suite"
+                  value={conn.cipher_suite}
+                  monospace
+                />
+                <.details_field
+                  :if={conn.alpn_protocol}
+                  label="ALPN Protocol"
+                  value={conn.alpn_protocol}
+                />
+                <.details_field
+                  :if={conn.sni_hostname}
+                  label="SNI Hostname"
+                  value={conn.sni_hostname}
+                  monospace
+                />
+                <.details_field
+                  :if={conn.handshake_duration_us}
+                  label="Handshake Duration"
+                  value={"#{format_microseconds(conn.handshake_duration_us)}"}
+                />
+                <.details_field
+                  :if={conn.proxy_cert_subject}
+                  label="Proxy Cert Subject"
+                  value={conn.proxy_cert_subject}
+                />
+                <.details_field
+                  :if={conn.proxy_cert_fingerprint}
+                  label="Proxy Cert Fingerprint"
+                  value={conn.proxy_cert_fingerprint}
+                  monospace
+                />
+                <.details_field
+                  :if={conn.server_cert_subject}
+                  label="Server Cert Subject"
+                  value={conn.server_cert_subject}
+                />
+                <.details_field
+                  :if={conn.server_cert_issuer}
+                  label="Server Cert Issuer"
+                  value={conn.server_cert_issuer}
+                />
+                <.details_field
+                  :if={conn.server_cert_fingerprint}
+                  label="Server Cert Fingerprint"
+                  value={conn.server_cert_fingerprint}
+                  monospace
+                />
+              <% else %>
+                <.details_empty message="No TLS (plain HTTP connection)" icon="hero-lock-open" />
+              <% end %>
+            </.details_section>
+          </div>
+        </div>
 
-          <.details_section title="Show Traffic">
-            <div class="flex gap-2 flex-wrap">
-              <button
-                type="button"
-                phx-click="show_traffic"
-                phx-target={@target}
-                phx-value-connection-id={conn.id}
-                phx-value-type="inbound"
-                phx-value-tab="recorded"
-                class="inline-flex items-center px-3 py-1.5 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-md shadow-sm"
-                data-no-expand="true"
-              >
-                <.icon name="hero-document-text" class="w-4 h-4 mr-1" /> Recorded Traffic
-              </button>
-              <button
-                type="button"
-                phx-click="show_traffic"
-                phx-target={@target}
-                phx-value-connection-id={conn.id}
-                phx-value-type="inbound"
-                phx-value-tab="websocket"
-                class="inline-flex items-center px-3 py-1.5 text-xs font-medium text-white bg-purple-600 hover:bg-purple-700 rounded-md shadow-sm"
-                data-no-expand="true"
-              >
-                <.icon name="hero-arrows-right-left" class="w-4 h-4 mr-1" /> WebSocket Sessions
-              </button>
-              <button
-                type="button"
-                phx-click="show_traffic"
-                phx-target={@target}
-                phx-value-connection-id={conn.id}
-                phx-value-type="inbound"
-                phx-value-tab="ssl_errors"
-                class="inline-flex items-center px-3 py-1.5 text-xs font-medium text-white bg-red-600 hover:bg-red-700 rounded-md shadow-sm"
-                data-no-expand="true"
-              >
-                <.icon name="hero-shield-exclamation" class="w-4 h-4 mr-1" /> SSL Errors
-              </button>
-            </div>
-          </.details_section>
-        </.details_grid>
+        <div :if={conn.connection_type != "passthrough"} class="flex gap-2 flex-wrap mt-4">
+          <button
+            type="button"
+            phx-click="show_traffic"
+            phx-target={@target}
+            phx-value-connection-id={conn.id}
+            phx-value-type="inbound"
+            phx-value-tab="recorded"
+            class="inline-flex items-center px-3 py-1.5 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-md shadow-sm"
+            data-no-expand="true"
+          >
+            <.icon name="hero-document-text" class="w-4 h-4 mr-1" /> Recorded Traffic
+          </button>
+          <button
+            type="button"
+            phx-click="show_traffic"
+            phx-target={@target}
+            phx-value-connection-id={conn.id}
+            phx-value-type="inbound"
+            phx-value-tab="websocket"
+            class="inline-flex items-center px-3 py-1.5 text-xs font-medium text-white bg-purple-600 hover:bg-purple-700 rounded-md shadow-sm"
+            data-no-expand="true"
+          >
+            <.icon name="hero-arrows-right-left" class="w-4 h-4 mr-1" /> WebSocket Sessions
+          </button>
+          <button
+            type="button"
+            phx-click="show_traffic"
+            phx-target={@target}
+            phx-value-connection-id={conn.id}
+            phx-value-type="inbound"
+            phx-value-tab="ssl_errors"
+            class="inline-flex items-center px-3 py-1.5 text-xs font-medium text-white bg-red-600 hover:bg-red-700 rounded-md shadow-sm"
+            data-no-expand="true"
+          >
+            <.icon name="hero-shield-exclamation" class="w-4 h-4 mr-1" /> SSL Errors
+          </button>
+        </div>
       </:expanded>
     </.reactive_expandable_table>
     """
@@ -202,87 +240,119 @@ defmodule ReactiveProxyWeb.Components.ConnectionComponents do
         />
       </:col>
       <:expanded :let={conn}>
-        <.details_grid>
-          <.details_section title="Connection Details">
-            <.details_field label="Host" value={"#{conn.host}:#{conn.port}"} monospace />
-            <.details_field label="Scheme" value={to_string(conn.scheme)} />
-            <.details_field label="Pool Type">
-              <.pool_type_badge type={conn.pool_type} />
-            </.details_field>
-            <.details_field
-              :if={conn.max_concurrent_streams}
-              label="Max Concurrent Streams"
-              value={to_string(conn.max_concurrent_streams)}
-            />
-            <.details_field
-              :if={conn.close_reason}
-              label="Close Reason"
-              value={format_close_reason(conn.close_reason)}
-            />
-          </.details_section>
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
+          <div class="space-y-6">
+            <.details_section title="Connection Details">
+              <.details_field label="Host" value={"#{conn.host}:#{conn.port}"} monospace />
+              <.details_field label="Scheme" value={to_string(conn.scheme)} />
+              <.details_field label="Pool Type">
+                <.pool_type_badge type={conn.pool_type} />
+              </.details_field>
+              <.details_field
+                :if={conn.max_concurrent_streams}
+                label="Max Concurrent Streams"
+                value={to_string(conn.max_concurrent_streams)}
+              />
+              <.details_field
+                :if={conn[:initial_window_size]}
+                label="Initial Window Size"
+                value={format_bytes(conn.initial_window_size)}
+              />
+              <.details_field
+                :if={conn.close_reason}
+                label="Close Reason"
+                value={format_close_reason(conn.close_reason)}
+              />
+              <.details_field
+                :if={(conn[:total_request_count] || 0) > 0}
+                label="Requests"
+                value={to_string(conn.total_request_count)}
+              />
+              <.details_field
+                :if={(conn[:connection_reuse_count] || 0) > 0}
+                label="Connection Reuses"
+                value={to_string(conn.connection_reuse_count)}
+              />
+              <.details_field
+                :if={(conn[:bytes_received] || 0) > 0}
+                label="Bytes Received"
+                value={format_bytes(conn.bytes_received)}
+              />
+              <.details_field
+                :if={(conn[:bytes_sent] || 0) > 0}
+                label="Bytes Sent"
+                value={format_bytes(conn.bytes_sent)}
+              />
+            </.details_section>
+          </div>
 
-          <.details_section title="TLS Details">
-            <%= if conn.tls_version do %>
-              <.details_field label="TLS Version" value={conn.tls_version} />
-              <.details_field
-                :if={conn.cipher_suite}
-                label="Cipher Suite"
-                value={conn.cipher_suite}
-                monospace
-              />
-              <.details_field
-                :if={conn.alpn_protocol}
-                label="ALPN Protocol"
-                value={conn.alpn_protocol}
-              />
-              <.details_field
-                :if={conn.handshake_duration_us}
-                label="Handshake Duration"
-                value={"#{format_microseconds(conn.handshake_duration_us)}"}
-              />
-              <.details_field
-                :if={conn.server_cert_subject}
-                label="Server Cert Subject"
-                value={conn.server_cert_subject}
-              />
-              <.details_field
-                :if={conn.server_cert_issuer}
-                label="Server Cert Issuer"
-                value={conn.server_cert_issuer}
-              />
-              <.details_field
-                :if={conn.server_cert_fingerprint}
-                label="Server Cert Fingerprint"
-                value={conn.server_cert_fingerprint}
-                monospace
-              />
-              <.details_field
-                :if={conn.server_cert_key_type}
-                label="Key"
-                value={"#{conn.server_cert_key_type} #{conn.server_cert_key_size || ""}"}
-              />
-            <% else %>
-              <.details_empty message="No TLS (plain HTTP connection)" icon="hero-lock-open" />
-            <% end %>
-          </.details_section>
+          <div class="space-y-6">
+            <.details_section title="TLS Details">
+              <%= if conn.tls_version do %>
+                <.details_field label="TLS Version" value={conn.tls_version} />
+                <.details_field
+                  :if={conn.cipher_suite}
+                  label="Cipher Suite"
+                  value={conn.cipher_suite}
+                  monospace
+                />
+                <.details_field
+                  :if={conn.alpn_protocol}
+                  label="ALPN Protocol"
+                  value={conn.alpn_protocol}
+                />
+                <.details_field
+                  :if={conn.handshake_duration_us}
+                  label="Handshake Duration"
+                  value={"#{format_microseconds(conn.handshake_duration_us)}"}
+                />
+                <.details_field
+                  :if={conn.server_cert_subject}
+                  label="Server Cert Subject"
+                  value={conn.server_cert_subject}
+                />
+                <.details_field
+                  :if={conn.server_cert_issuer}
+                  label="Server Cert Issuer"
+                  value={conn.server_cert_issuer}
+                />
+                <.details_field
+                  :if={conn.server_cert_fingerprint}
+                  label="Server Cert Fingerprint"
+                  value={conn.server_cert_fingerprint}
+                  monospace
+                />
+                <.details_field
+                  :if={conn[:server_cert_san]}
+                  label="Subject Alt Names"
+                  value={conn.server_cert_san}
+                />
+                <.details_field
+                  :if={conn.server_cert_key_type}
+                  label="Key"
+                  value={"#{conn.server_cert_key_type} #{conn.server_cert_key_size || ""}"}
+                />
+              <% else %>
+                <.details_empty message="No TLS (plain HTTP connection)" icon="hero-lock-open" />
+              <% end %>
+            </.details_section>
+          </div>
+        </div>
 
-          <.details_section title="Show Traffic">
-            <div class="flex gap-2">
-              <button
-                type="button"
-                phx-click="show_traffic"
-                phx-target={@target}
-                phx-value-connection-id={conn.id}
-                phx-value-type="outbound"
-                phx-value-tab="recorded"
-                class="inline-flex items-center px-3 py-1.5 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-md shadow-sm"
-                data-no-expand="true"
-              >
-                <.icon name="hero-document-text" class="w-4 h-4 mr-1" /> Recorded Traffic
-              </button>
-            </div>
-          </.details_section>
-        </.details_grid>
+        <div class="flex gap-2 mt-4">
+          <button
+            type="button"
+            phx-click="show_traffic"
+            phx-target={@target}
+            phx-value-connection-id={conn.id}
+            phx-value-type="outbound"
+            phx-value-tab="recorded"
+            class="inline-flex items-center px-3 py-1.5 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-md shadow-sm"
+            data-no-expand="true"
+          >
+            <.icon name="hero-document-text" class="w-4 h-4 mr-1" /> Recorded Traffic
+          </button>
+        </div>
       </:expanded>
     </.reactive_expandable_table>
     """
@@ -304,6 +374,7 @@ defmodule ReactiveProxyWeb.Components.ConnectionComponents do
         "http2" -> "bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200"
         "http" -> "bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-300"
         "websocket" -> "bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200"
+        "passthrough" -> "bg-amber-100 text-amber-800 dark:bg-amber-900 dark:text-amber-200"
         _ -> "bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-300"
       end
     ]}>
@@ -406,6 +477,20 @@ defmodule ReactiveProxyWeb.Components.ConnectionComponents do
   end
 
   defp format_microseconds(_), do: "-"
+
+  defp format_bytes(nil), do: "-"
+  defp format_bytes(bytes) when is_integer(bytes) and bytes < 0, do: "0 B"
+
+  defp format_bytes(bytes) when is_integer(bytes) do
+    cond do
+      bytes < 1_024 -> "#{bytes} B"
+      bytes < 1_048_576 -> "#{Float.round(bytes / 1_024, 1)} KB"
+      bytes < 1_073_741_824 -> "#{Float.round(bytes / 1_048_576, 1)} MB"
+      true -> "#{Float.round(bytes / 1_073_741_824, 2)} GB"
+    end
+  end
+
+  defp format_bytes(_), do: "-"
 
   defp format_close_reason(nil), do: "-"
 

@@ -261,26 +261,6 @@
           options={["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS", "HEAD", "CONNECT"]}
           selected={@filters["methods"] || []}
         />
-        <%!-- All Filter --%>
-        <div>
-          <label class="flex items-center gap-1 text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-            <span>All</span>
-            <span
-              class="text-gray-400 dark:text-gray-500 cursor-help"
-              title="Real-time filtering uses first 1KB of body. Refresh for full search."
-            >
-              <.icon name="hero-information-circle" class="w-3.5 h-3.5" />
-            </span>
-          </label>
-          <input
-            type="text"
-            name="filters[all]"
-            value={@filters["all"] || ""}
-            placeholder="Search everything... (use | for OR)"
-            id="all-filter"
-            class="w-full h-[38px] px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-          />
-        </div>
         <%!-- ID Filter --%>
         <.reactive_filter_text_input
           label="Exchange ID"
@@ -445,6 +425,24 @@
             {Map.get(@filter_errors, :response_body_size)}
           </p>
         </div>
+
+        <%!-- Inbound Connection ID --%>
+        <.reactive_filter_text_input
+          label="Inbound Conn ID"
+          name="filters[inbound_connection_id]"
+          value={@filters["inbound_connection_id"] || ""}
+          placeholder="UUID..."
+          id="inbound-connection-id-filter"
+        />
+
+        <%!-- Outbound Connection ID --%>
+        <.reactive_filter_text_input
+          label="Outbound Conn ID"
+          name="filters[outbound_connection_id]"
+          value={@filters["outbound_connection_id"] || ""}
+          placeholder="UUID..."
+          id="outbound-connection-id-filter"
+        />
 
         <%!-- Time Range --%>
         <.reactive_filter_select

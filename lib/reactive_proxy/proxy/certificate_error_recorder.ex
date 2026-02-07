@@ -55,6 +55,7 @@ defmodule ReactiveProxy.Proxy.CertificateErrorRecorder do
     |> Map.put_new(:server_certificate_pem, nil)
     |> Map.put_new(:server_certificate_chain, [])
     |> Map.put_new(:http_exchange_id, nil)
+    |> Map.put_new(:inbound_connection_id, nil)
   end
 
   # Convert attrs map to a database-ready record for TrafficRepo.insert_all
@@ -65,6 +66,7 @@ defmodule ReactiveProxy.Proxy.CertificateErrorRecorder do
     |> Map.put(:updated_at, now)
     |> Map.update(:tenant_id, nil, &dump_uuid/1)
     |> Map.update(:http_exchange_id, nil, &dump_uuid/1)
+    |> Map.update(:inbound_connection_id, nil, &dump_uuid/1)
     |> Map.update(:error_direction, nil, &atom_to_string/1)
     |> Map.update(:error_type, nil, &atom_to_string/1)
     |> ensure_defaults()

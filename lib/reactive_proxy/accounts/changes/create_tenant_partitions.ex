@@ -25,7 +25,9 @@ defmodule ReactiveProxy.Accounts.Changes.CreateTenantPartitions do
     :test_executions,
     :passthrough_stats,
     :certificate_errors,
-    :performance_metrics
+    :performance_metrics,
+    :inbound_connections,
+    :outbound_connections
   ]
 
   @weeks_ahead 4

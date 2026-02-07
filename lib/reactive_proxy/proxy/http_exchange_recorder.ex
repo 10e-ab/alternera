@@ -145,7 +145,9 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       # Flag to control whether to save rule execution records
       record_execution: Map.get(request_data, :record_execution, false),
       # Original body size (for streaming uploads where body is a placeholder)
-      original_body_size: original_body_size
+      original_body_size: original_body_size,
+      # Connection tracking - passed explicitly via auth_info
+      inbound_connection_id: Map.get(auth_info, :inbound_connection_id)
     }
   end
 
@@ -859,7 +861,9 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       # Test execution tracking (for spy tests)
       test_executed: has_test_execution?(prepared_request),
       executed_test_id: get_executed_test_id(prepared_request),
-      test_execution_id: get_test_execution_id(prepared_request)
+      test_execution_id: get_test_execution_id(prepared_request),
+      # Connection tracking (captured eagerly in broadcast_request)
+      inbound_connection_id: Map.get(prepared_request, :inbound_connection_id)
     }
     |> Map.merge(protocol_info)
     |> Map.merge(convert_request_storage(request_storage))
@@ -906,7 +910,9 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       # Test execution tracking (for spy tests)
       test_executed: has_test_execution?(prepared_request),
       executed_test_id: get_executed_test_id(prepared_request),
-      test_execution_id: get_test_execution_id(prepared_request)
+      test_execution_id: get_test_execution_id(prepared_request),
+      # Connection tracking (captured eagerly in broadcast_request)
+      inbound_connection_id: Map.get(prepared_request, :inbound_connection_id)
     }
     |> Map.merge(convert_request_storage(request_storage))
     |> Map.merge(convert_response_storage(error_storage))
@@ -1110,7 +1116,8 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       protocol_negotiated: Map.get(private, :protocol_negotiated) || false,
       alpn_protocol: Map.get(private, :alpn_protocol),
       http2_stream_id: Map.get(private, :http2_stream_id),
-      http2_multiplexed: Map.get(private, :http2_multiplexed) || false
+      http2_multiplexed: Map.get(private, :http2_multiplexed) || false,
+      outbound_connection_id: Map.get(private, :outbound_connection_id)
     }
   end
 
@@ -1121,7 +1128,8 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       protocol_negotiated: false,
       alpn_protocol: nil,
       http2_stream_id: nil,
-      http2_multiplexed: false
+      http2_multiplexed: false,
+      outbound_connection_id: nil
     }
   end
 
@@ -1244,6 +1252,8 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
     |> Map.update(:proxy_user_id, nil, &dump_uuid/1)
     |> Map.update(:executed_test_id, nil, &dump_uuid/1)
     |> Map.update(:test_execution_id, nil, &dump_uuid/1)
+    |> Map.update(:inbound_connection_id, nil, &dump_uuid/1)
+    |> Map.update(:outbound_connection_id, nil, &dump_uuid/1)
     |> Map.update(:applied_rule_ids, [], &dump_uuid_list/1)
     |> Map.update(:rule_evaluation_mode, nil, &atom_to_string/1)
     |> Map.update(:request_storage_type, nil, &atom_to_string/1)
@@ -1278,6 +1288,8 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
     |> Map.put_new(:http2_stream_id, nil)
     |> Map.put_new(:http2_multiplexed, false)
     |> Map.put_new(:test_assertion_failed, false)
+    |> Map.put_new(:inbound_connection_id, nil)
+    |> Map.put_new(:outbound_connection_id, nil)
   end
 
   defp dump_uuid(nil), do: nil

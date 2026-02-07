@@ -365,7 +365,6 @@ defmodule ReactiveProxyWeb.SearchLive do
 
   def handle_event("clear_filters", _params, socket) do
     initial_filters = %{
-      "all" => "",
       "id" => "",
       "methods" => [],
       "status" => "",
@@ -1217,11 +1216,7 @@ defmodule ReactiveProxyWeb.SearchLive do
           description: description,
           query_structure: socket.assigns.query_structure,
           search_mode: socket.assigns.search_mode,
-          simple_query:
-            if(socket.assigns.search_mode == "simple",
-              do: socket.assigns.filters["all"],
-              else: nil
-            ),
+          simple_query: nil,
           shared: shared
         }
 
@@ -1235,11 +1230,7 @@ defmodule ReactiveProxyWeb.SearchLive do
           description: description,
           query_structure: socket.assigns.query_structure,
           search_mode: socket.assigns.search_mode,
-          simple_query:
-            if(socket.assigns.search_mode == "simple",
-              do: socket.assigns.filters["all"],
-              else: nil
-            ),
+          simple_query: nil,
           tenant_id: tenant_id,
           user_id: user_id,
           shared: shared
@@ -2184,7 +2175,6 @@ defmodule ReactiveProxyWeb.SearchLive do
     |> QueryBuilder.apply_headers_filter(filters["headers"])
     |> QueryBuilder.apply_query_params_filter(filters["query_params"])
     |> QueryBuilder.apply_body_filter(filters["body"])
-    |> QueryBuilder.apply_all_filter(filters["all"])
   end
 
   # Now we only need minimal in-memory filtering for edge cases
@@ -2197,8 +2187,7 @@ defmodule ReactiveProxyWeb.SearchLive do
   defp needs_extra_fields_for_filters?(filters) do
     filters["headers"] not in [nil, ""] or
       filters["query_params"] not in [nil, ""] or
-      filters["body"] not in [nil, ""] or
-      filters["all"] not in [nil, ""]
+      filters["body"] not in [nil, ""]
   end
 
   defp get_proxy_user_name(exchange) do
@@ -2433,7 +2422,6 @@ defmodule ReactiveProxyWeb.SearchLive do
   # Load filters from URL params
   defp load_filters_from_params(params, default_filters) do
     %{
-      "all" => get_filter(params, default_filters, "all"),
       "id" => get_filter(params, default_filters, "id"),
       "methods" => parse_methods_filter(params, default_filters),
       "status" => get_filter(params, default_filters, "status"),
@@ -2813,30 +2801,6 @@ defmodule ReactiveProxyWeb.SearchLive do
         :error -> q
       end
     end)
-    |> apply_if(filters["all"], fn q, all ->
-      # Search across multiple fields (escape LIKE wildcards)
-      escaped_all = QueryBuilder.escape_like_pattern(all)
-
-      where(
-        q,
-        [e],
-        ilike(e.url, ^"%#{escaped_all}%") or
-          fragment(
-            "? ::text ILIKE ? OR ? ::text ILIKE ?",
-            e.request_headers,
-            ^"%#{escaped_all}%",
-            e.response_headers,
-            ^"%#{escaped_all}%"
-          ) or
-          fragment(
-            "? ILIKE ? OR ? ILIKE ?",
-            e.request_text_body,
-            ^"%#{escaped_all}%",
-            e.response_text_body,
-            ^"%#{escaped_all}%"
-          )
-      )
-    end)
   end
 
   defp apply_if(query, nil, _fun), do: query
@@ -2929,7 +2893,6 @@ defmodule ReactiveProxyWeb.SearchLive do
   # Mount helper functions
 
   @default_filters %{
-    "all" => "",
     "id" => "",
     "methods" => [],
     "status" => "",

@@ -182,6 +182,26 @@ defmodule ReactiveProxy.Settings.Defaults do
     get_retention_config(:performance_metrics_default_weeks, retention_default_weeks())
   end
 
+  @doc """
+  Get default retention weeks for inbound connections for new tenants.
+  Falls back to RETENTION_DEFAULT_WEEKS if not set.
+  Default: 4 weeks
+  """
+  @spec inbound_connections_retention_default_weeks() :: pos_integer()
+  def inbound_connections_retention_default_weeks do
+    get_retention_config(:inbound_connections_default_weeks, retention_default_weeks())
+  end
+
+  @doc """
+  Get default retention weeks for outbound connections for new tenants.
+  Falls back to RETENTION_DEFAULT_WEEKS if not set.
+  Default: 4 weeks
+  """
+  @spec outbound_connections_retention_default_weeks() :: pos_integer()
+  def outbound_connections_retention_default_weeks do
+    get_retention_config(:outbound_connections_default_weeks, retention_default_weeks())
+  end
+
   defp get_retention_config(key, default) do
     case Application.get_env(:reactive_proxy, :retention) do
       nil -> default
@@ -225,6 +245,8 @@ defmodule ReactiveProxy.Settings.Defaults do
       passthrough_stats_retention_weeks: passthrough_stats_retention_default_weeks(),
       certificate_errors_retention_weeks: certificate_errors_retention_default_weeks(),
       performance_metrics_retention_weeks: performance_metrics_retention_default_weeks(),
+      inbound_connections_retention_weeks: inbound_connections_retention_default_weeks(),
+      outbound_connections_retention_weeks: outbound_connections_retention_default_weeks(),
       cleanup_interval_hours: cleanup_interval_hours()
     }
   end

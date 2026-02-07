@@ -130,7 +130,10 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
         :protocol_negotiated,
         :alpn_protocol,
         :http2_stream_id,
-        :http2_multiplexed
+        :http2_multiplexed,
+        # Connection tracking
+        :inbound_connection_id,
+        :outbound_connection_id
       ]
     end
 
@@ -735,6 +738,17 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
     attribute :test_assertion_failed, :boolean do
       default false
       description "Whether mock request assertions failed for this exchange"
+    end
+
+    # Connection tracking
+    attribute :inbound_connection_id, :uuid do
+      allow_nil? true
+      description "The inbound client connection this exchange arrived on"
+    end
+
+    attribute :outbound_connection_id, :uuid do
+      allow_nil? true
+      description "The outbound upstream connection this exchange was sent over"
     end
 
     create_timestamp :created_at, public?: true

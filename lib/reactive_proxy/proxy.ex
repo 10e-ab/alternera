@@ -13,6 +13,8 @@ defmodule ReactiveProxy.Proxy do
 
   resources do
     resource ReactiveProxy.Proxy.HttpExchange
+    resource ReactiveProxy.Proxy.InboundConnection
+    resource ReactiveProxy.Proxy.OutboundConnection
     resource ReactiveProxy.Proxy.Settings
     resource ReactiveProxy.Proxy.CertificateError
     resource ReactiveProxy.RateLimiting.RateLimitEvent

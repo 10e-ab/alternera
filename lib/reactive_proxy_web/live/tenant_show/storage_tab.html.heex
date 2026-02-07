@@ -275,6 +275,38 @@
                     )
                   }
                 />
+
+                <.reactive_input
+                  label="Inbound Connections (weeks)"
+                  type="number"
+                  name="inbound_connections_retention_weeks"
+                  min={@retention_min_weeks}
+                  max={@retention_max_weeks}
+                  help={"#{@retention_min_weeks}-#{@retention_max_weeks} weeks. Partitions older than this are dropped."}
+                  value={
+                    Map.get(
+                      @form_data,
+                      "inbound_connections_retention_weeks",
+                      @tenant.inbound_connections_retention_weeks
+                    )
+                  }
+                />
+
+                <.reactive_input
+                  label="Outbound Connections (weeks)"
+                  type="number"
+                  name="outbound_connections_retention_weeks"
+                  min={@retention_min_weeks}
+                  max={@retention_max_weeks}
+                  help={"#{@retention_min_weeks}-#{@retention_max_weeks} weeks. Partitions older than this are dropped."}
+                  value={
+                    Map.get(
+                      @form_data,
+                      "outbound_connections_retention_weeks",
+                      @tenant.outbound_connections_retention_weeks
+                    )
+                  }
+                />
               </div>
 
               <div class="flex items-center gap-3 pt-4">
@@ -374,6 +406,24 @@
                 </dt>
                 <dd class="text-sm text-gray-900 dark:text-white">
                   {@tenant.test_executions_retention_weeks} week(s)
+                </dd>
+              </div>
+
+              <div>
+                <dt class="text-xs font-medium text-gray-500 dark:text-gray-400">
+                  Inbound Connections
+                </dt>
+                <dd class="text-sm text-gray-900 dark:text-white">
+                  {@tenant.inbound_connections_retention_weeks} week(s)
+                </dd>
+              </div>
+
+              <div>
+                <dt class="text-xs font-medium text-gray-500 dark:text-gray-400">
+                  Outbound Connections
+                </dt>
+                <dd class="text-sm text-gray-900 dark:text-white">
+                  {@tenant.outbound_connections_retention_weeks} week(s)
                 </dd>
               </div>
             </dl>
@@ -850,6 +900,122 @@
           class="px-4 py-2 text-sm font-medium text-white bg-red-600 hover:bg-red-700 rounded-md focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-red-500"
         >
           <.icon name="hero-trash" class="w-4 h-4 inline mr-1.5" /> Delete All Executions
+        </button>
+      </div>
+    </div>
+
+    <%!-- Inbound Connections Section --%>
+    <div class="bg-white dark:bg-gray-800 shadow rounded-lg">
+      <div class="px-4 py-5 sm:p-6">
+        <h3 class="text-lg font-medium text-gray-900 dark:text-white mb-4">
+          Inbound Connections
+        </h3>
+
+        <%= if @data_stats && @data_stats[:inbound_connections] do %>
+          <% stats = @data_stats.inbound_connections %>
+          <div class="mb-4 bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-md p-3">
+            <div class="flex items-start">
+              <div class="flex-shrink-0">
+                <.icon name="hero-information-circle" class="h-5 w-5 text-blue-400" />
+              </div>
+              <div class="ml-3 space-y-1">
+                <p class="text-sm text-blue-700 dark:text-blue-300">
+                  <strong>{stats.total}</strong>
+                  total {if stats.total == 1, do: "connection", else: "connections"}
+                </p>
+                <%= if stats.retention_weeks && stats.retention_weeks > 0 do %>
+                  <p class="text-sm text-blue-700 dark:text-blue-300">
+                    <%= if stats.old == 0 do %>
+                      <strong>0</strong>
+                      connections older than {stats.retention_weeks} {if stats.retention_weeks ==
+                                                                           1,
+                                                                         do: "week",
+                                                                         else: "weeks"}.
+                    <% else %>
+                      <strong>{stats.old}</strong> {if stats.old == 1,
+                        do: "connection is",
+                        else: "connections are"} older than {stats.retention_weeks} {if stats.retention_weeks ==
+                                                                                          1,
+                                                                                        do:
+                                                                                          "week",
+                                                                                        else:
+                                                                                          "weeks"}.
+                    <% end %>
+                  </p>
+                <% end %>
+              </div>
+            </div>
+          </div>
+        <% end %>
+
+        <p class="text-sm text-gray-500 dark:text-gray-400 mb-4">
+          Delete all inbound connection records for this tenant. This action cannot be undone.
+        </p>
+        <button
+          type="button"
+          phx-click="delete_all_inbound_connections"
+          phx-target={@myself}
+          class="px-4 py-2 text-sm font-medium text-white bg-red-600 hover:bg-red-700 rounded-md focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-red-500"
+        >
+          <.icon name="hero-trash" class="w-4 h-4 inline mr-1.5" /> Delete All Connections
+        </button>
+      </div>
+    </div>
+
+    <%!-- Outbound Connections Section --%>
+    <div class="bg-white dark:bg-gray-800 shadow rounded-lg">
+      <div class="px-4 py-5 sm:p-6">
+        <h3 class="text-lg font-medium text-gray-900 dark:text-white mb-4">
+          Outbound Connections
+        </h3>
+
+        <%= if @data_stats && @data_stats[:outbound_connections] do %>
+          <% stats = @data_stats.outbound_connections %>
+          <div class="mb-4 bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-md p-3">
+            <div class="flex items-start">
+              <div class="flex-shrink-0">
+                <.icon name="hero-information-circle" class="h-5 w-5 text-blue-400" />
+              </div>
+              <div class="ml-3 space-y-1">
+                <p class="text-sm text-blue-700 dark:text-blue-300">
+                  <strong>{stats.total}</strong>
+                  total {if stats.total == 1, do: "connection", else: "connections"}
+                </p>
+                <%= if stats.retention_weeks && stats.retention_weeks > 0 do %>
+                  <p class="text-sm text-blue-700 dark:text-blue-300">
+                    <%= if stats.old == 0 do %>
+                      <strong>0</strong>
+                      connections older than {stats.retention_weeks} {if stats.retention_weeks ==
+                                                                           1,
+                                                                         do: "week",
+                                                                         else: "weeks"}.
+                    <% else %>
+                      <strong>{stats.old}</strong> {if stats.old == 1,
+                        do: "connection is",
+                        else: "connections are"} older than {stats.retention_weeks} {if stats.retention_weeks ==
+                                                                                          1,
+                                                                                        do:
+                                                                                          "week",
+                                                                                        else:
+                                                                                          "weeks"}.
+                    <% end %>
+                  </p>
+                <% end %>
+              </div>
+            </div>
+          </div>
+        <% end %>
+
+        <p class="text-sm text-gray-500 dark:text-gray-400 mb-4">
+          Delete all outbound connection records for this tenant. This action cannot be undone.
+        </p>
+        <button
+          type="button"
+          phx-click="delete_all_outbound_connections"
+          phx-target={@myself}
+          class="px-4 py-2 text-sm font-medium text-white bg-red-600 hover:bg-red-700 rounded-md focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-red-500"
+        >
+          <.icon name="hero-trash" class="w-4 h-4 inline mr-1.5" /> Delete All Connections
         </button>
       </div>
     </div>

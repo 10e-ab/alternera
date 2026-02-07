@@ -512,6 +512,16 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
             tenant_id={@tenant_id}
             return_to={@return_to}
           />
+
+          <.connection_info
+            :if={
+              Map.get(@full_exchange, :inbound_connection_id) ||
+                Map.get(@full_exchange, :outbound_connection_id)
+            }
+            inbound_connection_id={Map.get(@full_exchange, :inbound_connection_id)}
+            outbound_connection_id={Map.get(@full_exchange, :outbound_connection_id)}
+            target={@target}
+          />
           
     <!-- Applied Rules Section with Metrics -->
           <% rules_applied = Map.get(@full_exchange, :rules_applied, false)
@@ -1639,6 +1649,68 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
         </div>
       </div>
     <% end %>
+    """
+  end
+
+  @doc """
+  Renders connection info links in the expanded details view.
+  Shows inbound/outbound connection IDs with clickable links to the Connections tab.
+  """
+  attr :inbound_connection_id, :string, default: nil
+  attr :outbound_connection_id, :string, default: nil
+  attr :target, :any, default: nil
+
+  def connection_info(assigns) do
+    ~H"""
+    <div class="border-t border-gray-200 dark:border-gray-700 pt-3 mt-3">
+      <span class="text-sm font-medium text-gray-700 dark:text-gray-300 flex items-center mb-2">
+        <.icon name="hero-link" class="w-4 h-4 mr-1 text-cyan-600 dark:text-cyan-400" /> Connections
+      </span>
+      <div class="bg-cyan-50 dark:bg-cyan-900/20 rounded-lg p-3 space-y-2">
+        <div :if={@inbound_connection_id} class="flex items-center justify-between">
+          <div>
+            <span class="text-xs font-medium text-gray-600 dark:text-gray-400">Inbound:</span>
+            <code class="ml-1 text-xs text-gray-700 dark:text-gray-300 font-mono">
+              {String.slice(@inbound_connection_id, 0, 8)}...
+            </code>
+          </div>
+          <button
+            type="button"
+            phx-click={
+              push_event_with_target(
+                "show_connection",
+                %{"connection-id": @inbound_connection_id, type: "inbound"},
+                @target
+              )
+            }
+            class="text-xs text-cyan-600 hover:text-cyan-800 dark:text-cyan-400 dark:hover:text-cyan-300"
+          >
+            Show →
+          </button>
+        </div>
+        <div :if={@outbound_connection_id} class="flex items-center justify-between">
+          <div>
+            <span class="text-xs font-medium text-gray-600 dark:text-gray-400">Outbound:</span>
+            <code class="ml-1 text-xs text-gray-700 dark:text-gray-300 font-mono">
+              {String.slice(@outbound_connection_id, 0, 8)}...
+            </code>
+          </div>
+          <button
+            type="button"
+            phx-click={
+              push_event_with_target(
+                "show_connection",
+                %{"connection-id": @outbound_connection_id, type: "outbound"},
+                @target
+              )
+            }
+            class="text-xs text-cyan-600 hover:text-cyan-800 dark:text-cyan-400 dark:hover:text-cyan-300"
+          >
+            Show →
+          </button>
+        </div>
+      </div>
+    </div>
     """
   end
 

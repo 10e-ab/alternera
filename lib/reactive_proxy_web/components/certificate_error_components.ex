@@ -173,6 +173,29 @@ defmodule ReactiveProxyWeb.CertificateErrorComponents do
             />
           </.details_section>
         </.details_grid>
+
+        <%!-- Connection Info --%>
+        <div :if={Map.get(error, :inbound_connection_id)} class="mt-4">
+          <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+            Connection
+          </h4>
+          <div class="flex items-center gap-2">
+            <span class="text-xs text-gray-500 dark:text-gray-400">Inbound:</span>
+            <code class="text-xs font-mono text-gray-700 dark:text-gray-300">
+              {error.inbound_connection_id}
+            </code>
+            <button
+              type="button"
+              data-no-expand
+              phx-click="show_connection"
+              phx-target={@target}
+              phx-value-connection-id={error.inbound_connection_id}
+              class="inline-flex items-center px-2 py-0.5 text-xs font-medium text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 hover:underline"
+            >
+              Show <.icon name="hero-arrow-right" class="w-3 h-3 ml-0.5" />
+            </button>
+          </div>
+        </div>
       </:expanded>
     </.reactive_expandable_table>
     """

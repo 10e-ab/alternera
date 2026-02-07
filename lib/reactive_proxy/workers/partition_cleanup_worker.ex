@@ -49,7 +49,9 @@ defmodule ReactiveProxy.Workers.PartitionCleanupWorker do
     :test_executions,
     :passthrough_stats,
     :certificate_errors,
-    :performance_metrics
+    :performance_metrics,
+    :inbound_connections,
+    :outbound_connections
   ]
 
   @impl Oban.Worker
@@ -162,6 +164,14 @@ defmodule ReactiveProxy.Workers.PartitionCleanupWorker do
 
   defp get_retention_weeks(:performance_metrics, tenant) do
     tenant.performance_metrics_retention_weeks
+  end
+
+  defp get_retention_weeks(:inbound_connections, tenant) do
+    tenant.inbound_connections_retention_weeks
+  end
+
+  defp get_retention_weeks(:outbound_connections, tenant) do
+    tenant.outbound_connections_retention_weeks
   end
 
   defp cleanup_partitions(table_type, tenant_id, expired_partitions) do

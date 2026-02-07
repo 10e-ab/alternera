@@ -1,0 +1,281 @@
+defmodule ReactiveProxy.Proxy.InboundConnection do
+  @moduledoc """
+  Represents a client TCP connection to the proxy (inbound).
+
+  Created when a client connects, updated with TLS info after SSL handshake,
+  and closed when the client disconnects. One inbound connection may serve
+  many HTTP exchanges via keep-alive or HTTP/2 multiplexing.
+  """
+
+  use Ash.Resource,
+    domain: ReactiveProxy.Proxy,
+    data_layer: AshPostgres.DataLayer,
+    authorizers: [Ash.Policy.Authorizer]
+
+  postgres do
+    table "inbound_connections"
+    repo ReactiveProxy.Repo
+
+    references do
+      reference :tenant, on_delete: :delete
+    end
+  end
+
+  code_interface do
+    define :create
+    define :read
+    define :close, args: [:disconnected_at, :close_reason]
+    define :update_tls_info
+    define :for_tenant, args: [:tenant_id]
+  end
+
+  actions do
+    defaults [:read]
+
+    create :create do
+      primary? true
+
+      accept [
+        :connection_id,
+        :connection_type,
+        :client_ip,
+        :client_port,
+        :target_host,
+        :target_port,
+        :connected_at,
+        :handshake_duration_us,
+        :tenant_id,
+        :server_cert_fingerprint,
+        :server_cert_subject,
+        :server_cert_issuer,
+        :auth_method
+      ]
+    end
+
+    update :update_tls_info do
+      accept [
+        :tls_version,
+        :cipher_suite,
+        :alpn_protocol,
+        :sni_hostname,
+        :proxy_cert_fingerprint,
+        :proxy_cert_subject,
+        :proxy_cert_valid_until,
+        :handshake_duration_us,
+        :connection_type,
+        :server_cert_fingerprint,
+        :server_cert_subject,
+        :server_cert_issuer
+      ]
+    end
+
+    update :close do
+      accept [:total_request_count, :bytes_sent, :bytes_received]
+
+      argument :disconnected_at, :utc_datetime_usec do
+        allow_nil? false
+      end
+
+      argument :close_reason, :atom do
+        allow_nil? true
+
+        constraints one_of: [
+                      :normal,
+                      :idle_timeout,
+                      :client_closed,
+                      :error,
+                      :killed,
+                      :handshake_error,
+                      :upstream_connection_failed
+                    ]
+      end
+
+      change set_attribute(:disconnected_at, arg(:disconnected_at))
+      change set_attribute(:close_reason, arg(:close_reason))
+    end
+
+    read :for_tenant do
+      argument :tenant_id, :uuid do
+        allow_nil? false
+      end
+
+      filter expr(tenant_id == ^arg(:tenant_id))
+
+      prepare fn query, _context ->
+        Ash.Query.sort(query, connected_at: :desc)
+      end
+    end
+  end
+
+  policies do
+    bypass actor_attribute_equals(:system, true) do
+      authorize_if always()
+    end
+
+    bypass actor_attribute_equals(:is_super_admin, true) do
+      authorize_if always()
+    end
+
+    policy action_type(:read) do
+      authorize_if expr(exists(tenant.memberships, user_id == ^actor(:id)))
+    end
+
+    policy action_type([:create, :update]) do
+      forbid_if always()
+    end
+  end
+
+  multitenancy do
+    strategy :attribute
+    attribute :tenant_id
+  end
+
+  attributes do
+    uuid_primary_key :id
+
+    attribute :connection_id, :string do
+      description "Internal connection ID from ConnectionTracker"
+      allow_nil? false
+    end
+
+    attribute :connection_type, :atom do
+      description "Detected protocol type"
+      constraints one_of: [:http, :https, :http2, :websocket, :passthrough]
+      allow_nil? false
+    end
+
+    attribute :client_ip, :string do
+      description "Client IP address"
+      allow_nil? false
+    end
+
+    attribute :client_port, :integer do
+      description "Client port number"
+    end
+
+    attribute :target_host, :string do
+      description "Target hostname (for CONNECT tunnels / HTTPS)"
+    end
+
+    attribute :target_port, :integer do
+      description "Target port (for CONNECT tunnels / HTTPS)"
+    end
+
+    # TLS info (client <-> proxy handshake)
+    attribute :tls_version, :string do
+      description "TLS version negotiated with client (e.g. 'TLS 1.3')"
+    end
+
+    attribute :cipher_suite, :string do
+      description "Cipher suite negotiated with client"
+    end
+
+    attribute :alpn_protocol, :string do
+      description "ALPN negotiated protocol (e.g. 'h2', 'http/1.1')"
+    end
+
+    attribute :sni_hostname, :string do
+      description "SNI hostname from client TLS ClientHello"
+    end
+
+    # Proxy certificate served to client
+    attribute :proxy_cert_fingerprint, :string do
+      description "SHA-256 fingerprint of cert served to client"
+    end
+
+    attribute :proxy_cert_subject, :string do
+      description "Subject of the proxy certificate served"
+    end
+
+    attribute :proxy_cert_valid_until, :utc_datetime do
+      description "Expiry of the proxy certificate served"
+    end
+
+    # Upstream server certificate (passthrough connections only)
+    attribute :server_cert_fingerprint, :string do
+      description "SHA-256 fingerprint of upstream server certificate (passthrough only)"
+    end
+
+    attribute :server_cert_subject, :string do
+      description "Subject of upstream server certificate (passthrough only)"
+    end
+
+    attribute :server_cert_issuer, :string do
+      description "Issuer of upstream server certificate (passthrough only)"
+    end
+
+    # Lifecycle
+    attribute :connected_at, :utc_datetime_usec do
+      allow_nil? false
+      default &DateTime.utc_now/0
+      description "When the client connected"
+    end
+
+    attribute :disconnected_at, :utc_datetime_usec do
+      description "When the client disconnected"
+    end
+
+    attribute :close_reason, :atom do
+      description "Why the connection closed"
+
+      constraints one_of: [
+                    :normal,
+                    :idle_timeout,
+                    :client_closed,
+                    :error,
+                    :killed,
+                    :handshake_error,
+                    :upstream_connection_failed
+                  ]
+    end
+
+    attribute :handshake_duration_us, :integer do
+      description "Client TLS handshake duration in microseconds"
+    end
+
+    attribute :auth_method, :string do
+      description "Authentication method used (e.g. 'basic', 'bearer')"
+    end
+
+    attribute :total_request_count, :integer do
+      description "Total number of requests served on this connection"
+      default 0
+    end
+
+    attribute :bytes_sent, :integer do
+      description "Total bytes sent to the client"
+      default 0
+    end
+
+    attribute :bytes_received, :integer do
+      description "Total bytes received from the client"
+      default 0
+    end
+
+    create_timestamp :inserted_at
+    update_timestamp :updated_at
+  end
+
+  relationships do
+    belongs_to :tenant, ReactiveProxy.Accounts.Tenant do
+      allow_nil? false
+      attribute_writable? true
+    end
+
+    has_many :http_exchanges, ReactiveProxy.Proxy.HttpExchange do
+      destination_attribute :inbound_connection_id
+    end
+
+    has_many :websocket_sessions, ReactiveProxy.Proxy.WebSocketSession do
+      destination_attribute :inbound_connection_id
+    end
+
+    has_many :certificate_errors, ReactiveProxy.Proxy.CertificateError do
+      destination_attribute :inbound_connection_id
+    end
+  end
+
+  aggregates do
+    count :request_count, :http_exchanges
+  end
+end

@@ -44,7 +44,9 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorker do
     :test_executions,
     :passthrough_stats,
     :certificate_errors,
-    :performance_metrics
+    :performance_metrics,
+    :inbound_connections,
+    :outbound_connections
   ]
 
   @impl Oban.Worker
@@ -196,6 +198,8 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorker do
   defp timestamp_column_for(:passthrough_stats), do: "period_start"
   defp timestamp_column_for(:certificate_errors), do: "occurred_at"
   defp timestamp_column_for(:performance_metrics), do: "snapshot_at"
+  defp timestamp_column_for(:inbound_connections), do: "connected_at"
+  defp timestamp_column_for(:outbound_connections), do: "connected_at"
 
   # Private helpers
 

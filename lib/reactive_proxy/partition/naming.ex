@@ -11,6 +11,8 @@ defmodule ReactiveProxy.Partition.Naming do
   - `:passthrough_stats` - Passthrough statistics
   - `:certificate_errors` - SSL certificate errors
   - `:performance_metrics` - Performance metric snapshots
+  - `:inbound_connections` - Inbound client connections
+  - `:outbound_connections` - Outbound upstream connections
 
   Partition names follow the format:
   - Tenant partition: `{prefix}_tenant_{short_id}`
@@ -32,6 +34,8 @@ defmodule ReactiveProxy.Partition.Naming do
           | :passthrough_stats
           | :certificate_errors
           | :performance_metrics
+          | :inbound_connections
+          | :outbound_connections
 
   # Default table for backward compatibility
   @default_table_type :http_exchanges
@@ -85,6 +89,18 @@ defmodule ReactiveProxy.Partition.Naming do
       prefix: "perf_metrics",
       timestamp_column: :snapshot_at,
       storage_subdir: nil
+    },
+    inbound_connections: %{
+      parent_table: "inbound_connections",
+      prefix: "inbound_conn",
+      timestamp_column: :connected_at,
+      storage_subdir: nil
+    },
+    outbound_connections: %{
+      parent_table: "outbound_connections",
+      prefix: "outbound_conn",
+      timestamp_column: :connected_at,
+      storage_subdir: nil
     }
   }
 
@@ -97,7 +113,9 @@ defmodule ReactiveProxy.Partition.Naming do
     "test_exec" => :test_executions,
     "pass_stats" => :passthrough_stats,
     "cert_errors" => :certificate_errors,
-    "perf_metrics" => :performance_metrics
+    "perf_metrics" => :performance_metrics,
+    "inbound_conn" => :inbound_connections,
+    "outbound_conn" => :outbound_connections
   }
 
   # ============================================================================

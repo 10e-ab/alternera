@@ -1,0 +1,271 @@
+defmodule ReactiveProxy.Proxy.OutboundConnection do
+  @moduledoc """
+  Represents an upstream connection from the proxy's connection pool (outbound).
+
+  Created when a pool establishes a new connection to an upstream server,
+  updated when the connection is closed or evicted. One outbound connection
+  may serve many HTTP exchanges via pool reuse and HTTP/2 multiplexing.
+  """
+
+  use Ash.Resource,
+    domain: ReactiveProxy.Proxy,
+    data_layer: AshPostgres.DataLayer,
+    authorizers: [Ash.Policy.Authorizer]
+
+  postgres do
+    table "outbound_connections"
+    repo ReactiveProxy.Repo
+
+    references do
+      reference :tenant, on_delete: :delete
+    end
+  end
+
+  code_interface do
+    define :create
+    define :read
+    define :close, args: [:disconnected_at, :close_reason]
+    define :for_tenant, args: [:tenant_id]
+  end
+
+  actions do
+    defaults [:read]
+
+    create :create do
+      primary? true
+
+      accept [
+        :pool_type,
+        :host,
+        :port,
+        :scheme,
+        :tls_version,
+        :cipher_suite,
+        :alpn_protocol,
+        :server_cert_fingerprint,
+        :server_cert_subject,
+        :server_cert_issuer,
+        :server_cert_valid_from,
+        :server_cert_valid_until,
+        :server_cert_key_type,
+        :server_cert_key_size,
+        :connected_at,
+        :handshake_duration_us,
+        :max_concurrent_streams,
+        :tenant_id,
+        :initial_window_size,
+        :server_cert_san
+      ]
+    end
+
+    update :close do
+      accept [:total_request_count, :bytes_sent, :bytes_received, :connection_reuse_count]
+
+      argument :disconnected_at, :utc_datetime_usec do
+        allow_nil? false
+      end
+
+      argument :close_reason, :atom do
+        allow_nil? true
+
+        constraints one_of: [
+                      :normal,
+                      :idle_timeout,
+                      :pool_eviction,
+                      :upstream_closed,
+                      :error,
+                      :http1_fallback,
+                      :disconnected,
+                      :request_failed
+                    ]
+      end
+
+      change set_attribute(:disconnected_at, arg(:disconnected_at))
+      change set_attribute(:close_reason, arg(:close_reason))
+    end
+
+    read :for_tenant do
+      argument :tenant_id, :uuid do
+        allow_nil? false
+      end
+
+      filter expr(tenant_id == ^arg(:tenant_id))
+
+      prepare fn query, _context ->
+        Ash.Query.sort(query, connected_at: :desc)
+      end
+    end
+  end
+
+  policies do
+    bypass actor_attribute_equals(:system, true) do
+      authorize_if always()
+    end
+
+    bypass actor_attribute_equals(:is_super_admin, true) do
+      authorize_if always()
+    end
+
+    policy action_type(:read) do
+      authorize_if expr(exists(tenant.memberships, user_id == ^actor(:id)))
+    end
+
+    policy action_type([:create, :update]) do
+      forbid_if always()
+    end
+  end
+
+  multitenancy do
+    strategy :attribute
+    attribute :tenant_id
+  end
+
+  attributes do
+    uuid_primary_key :id
+
+    attribute :pool_type, :atom do
+      description "Which pool manages this connection"
+      constraints one_of: [:http1, :http2]
+      allow_nil? false
+    end
+
+    attribute :host, :string do
+      description "Upstream hostname"
+      allow_nil? false
+    end
+
+    attribute :port, :integer do
+      description "Upstream port"
+      allow_nil? false
+    end
+
+    attribute :scheme, :atom do
+      description "Connection scheme"
+      constraints one_of: [:http, :https]
+      allow_nil? false
+    end
+
+    # Upstream TLS info
+    attribute :tls_version, :string do
+      description "TLS version negotiated with upstream (e.g. 'TLS 1.3')"
+    end
+
+    attribute :cipher_suite, :string do
+      description "Cipher suite negotiated with upstream"
+    end
+
+    attribute :alpn_protocol, :string do
+      description "ALPN negotiated protocol with upstream"
+    end
+
+    # Upstream server certificate
+    attribute :server_cert_fingerprint, :string do
+      description "SHA-256 fingerprint of upstream server cert"
+    end
+
+    attribute :server_cert_subject, :string do
+      description "Subject of the upstream server certificate (e.g. CN=example.com)"
+    end
+
+    attribute :server_cert_issuer, :string do
+      description "Issuer of the upstream server certificate"
+    end
+
+    attribute :server_cert_valid_from, :utc_datetime do
+      description "Start of upstream certificate validity period"
+    end
+
+    attribute :server_cert_valid_until, :utc_datetime do
+      description "End of upstream certificate validity period"
+    end
+
+    attribute :server_cert_key_type, :string do
+      description "Key type: rsa, ec, etc."
+    end
+
+    attribute :server_cert_key_size, :integer do
+      description "Key size in bits"
+    end
+
+    # Lifecycle
+    attribute :connected_at, :utc_datetime_usec do
+      allow_nil? false
+      default &DateTime.utc_now/0
+      description "When the upstream connection was established"
+    end
+
+    attribute :disconnected_at, :utc_datetime_usec do
+      description "When the upstream connection was closed"
+    end
+
+    attribute :close_reason, :atom do
+      description "Why the connection closed"
+
+      constraints one_of: [
+                    :normal,
+                    :idle_timeout,
+                    :pool_eviction,
+                    :upstream_closed,
+                    :error,
+                    :http1_fallback,
+                    :disconnected,
+                    :request_failed
+                  ]
+    end
+
+    attribute :handshake_duration_us, :integer do
+      description "Upstream TLS handshake duration in microseconds"
+    end
+
+    # HTTP/2 specific
+    attribute :max_concurrent_streams, :integer do
+      description "Negotiated max concurrent streams (HTTP/2 only)"
+    end
+
+    attribute :initial_window_size, :integer do
+      description "HTTP/2 initial window size from server settings"
+    end
+
+    attribute :server_cert_san, :string do
+      description "Subject Alternative Names from upstream server certificate"
+    end
+
+    attribute :connection_reuse_count, :integer do
+      description "Number of times this connection was reused (HTTP/1 keep-alive)"
+      default 0
+    end
+
+    attribute :total_request_count, :integer do
+      description "Total number of requests served on this connection"
+      default 0
+    end
+
+    attribute :bytes_sent, :integer do
+      description "Total bytes sent to the upstream server"
+      default 0
+    end
+
+    attribute :bytes_received, :integer do
+      description "Total bytes received from the upstream server"
+      default 0
+    end
+
+    create_timestamp :inserted_at
+    update_timestamp :updated_at
+  end
+
+  relationships do
+    belongs_to :tenant, ReactiveProxy.Accounts.Tenant do
+      allow_nil? false
+      attribute_writable? true
+    end
+
+    has_many :http_exchanges, ReactiveProxy.Proxy.HttpExchange do
+      destination_attribute :outbound_connection_id
+    end
+  end
+
+  aggregates do
+    count :request_count, :http_exchanges
+  end
+end

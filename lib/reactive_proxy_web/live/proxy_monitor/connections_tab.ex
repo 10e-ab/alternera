@@ -162,6 +162,13 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
       |> assign(:new_conn_count, 0)
       |> load_connections()
 
+    notify_parent({:url_params_changed, %{"connection_subtab" => subtab}})
+
+    {:noreply, socket}
+  end
+
+  def handle_event("toggle_filters", _params, socket) do
+    notify_parent({:toggle_filters, nil})
     {:noreply, socket}
   end
 
@@ -406,6 +413,9 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
           {event, conn_data} when event in [:inbound_open, :outbound_open] ->
             handle_new_connection(acc_socket, conn_data)
 
+          {event, close_data} when event in [:inbound_close, :outbound_close] ->
+            handle_connection_close(acc_socket, close_data)
+
           _ ->
             acc_socket
         end
@@ -426,6 +436,94 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
         update(socket, :new_conn_count, &(&1 + 1))
       end
     end
+  end
+
+  defp handle_connection_close(socket, %{id: id}) do
+    case fetch_connection_by_id(socket.assigns.subtab, id) do
+      nil ->
+        socket
+
+      conn ->
+        stream_insert(socket, :connections, conn)
+    end
+  rescue
+    error ->
+      Logger.error("Failed to handle connection close for #{id}: #{inspect(error)}")
+      socket
+  end
+
+  defp fetch_connection_by_id("inbound", id) do
+    from(c in "inbound_connections",
+      where: c.id == type(^id, :binary_id),
+      select: %{
+        id: type(c.id, :string),
+        connection_id: c.connection_id,
+        connection_type: c.connection_type,
+        client_ip: c.client_ip,
+        client_port: c.client_port,
+        target_host: c.target_host,
+        target_port: c.target_port,
+        tls_version: c.tls_version,
+        cipher_suite: c.cipher_suite,
+        alpn_protocol: c.alpn_protocol,
+        sni_hostname: c.sni_hostname,
+        proxy_cert_fingerprint: c.proxy_cert_fingerprint,
+        proxy_cert_subject: c.proxy_cert_subject,
+        server_cert_fingerprint: c.server_cert_fingerprint,
+        server_cert_subject: c.server_cert_subject,
+        server_cert_issuer: c.server_cert_issuer,
+        handshake_duration_us: c.handshake_duration_us,
+        connected_at: c.connected_at,
+        disconnected_at: c.disconnected_at,
+        close_reason: c.close_reason,
+        auth_method: c.auth_method,
+        total_request_count: c.total_request_count,
+        bytes_sent: c.bytes_sent,
+        bytes_received: c.bytes_received
+      }
+    )
+    |> Repo.one()
+    |> then(fn
+      nil -> nil
+      conn -> normalize_datetimes(conn)
+    end)
+  end
+
+  defp fetch_connection_by_id("outbound", id) do
+    from(c in "outbound_connections",
+      where: c.id == type(^id, :binary_id),
+      select: %{
+        id: type(c.id, :string),
+        pool_type: c.pool_type,
+        host: c.host,
+        port: c.port,
+        scheme: c.scheme,
+        tls_version: c.tls_version,
+        cipher_suite: c.cipher_suite,
+        alpn_protocol: c.alpn_protocol,
+        server_cert_fingerprint: c.server_cert_fingerprint,
+        server_cert_subject: c.server_cert_subject,
+        server_cert_issuer: c.server_cert_issuer,
+        server_cert_key_type: c.server_cert_key_type,
+        server_cert_key_size: c.server_cert_key_size,
+        server_cert_san: c.server_cert_san,
+        handshake_duration_us: c.handshake_duration_us,
+        max_concurrent_streams: c.max_concurrent_streams,
+        initial_window_size: c.initial_window_size,
+        connected_at: c.connected_at,
+        disconnected_at: c.disconnected_at,
+        close_reason: c.close_reason,
+        total_request_count: c.total_request_count,
+        connection_reuse_count: c.connection_reuse_count,
+        bytes_sent: c.bytes_sent,
+        bytes_received: c.bytes_received
+      }
+    )
+    |> Repo.one()
+    |> then(fn
+      nil -> nil
+      conn -> normalize_datetimes(conn)
+    end)
   end
 
   defp count_active_filters(filters) do
@@ -460,10 +558,17 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
       sni_hostname: c.sni_hostname,
       proxy_cert_fingerprint: c.proxy_cert_fingerprint,
       proxy_cert_subject: c.proxy_cert_subject,
+      server_cert_fingerprint: c.server_cert_fingerprint,
+      server_cert_subject: c.server_cert_subject,
+      server_cert_issuer: c.server_cert_issuer,
       handshake_duration_us: c.handshake_duration_us,
       connected_at: c.connected_at,
       disconnected_at: c.disconnected_at,
-      close_reason: c.close_reason
+      close_reason: c.close_reason,
+      auth_method: c.auth_method,
+      total_request_count: c.total_request_count,
+      bytes_sent: c.bytes_sent,
+      bytes_received: c.bytes_received
     })
     |> Repo.all()
     |> Enum.map(&normalize_datetimes/1)
@@ -497,11 +602,17 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
       server_cert_issuer: c.server_cert_issuer,
       server_cert_key_type: c.server_cert_key_type,
       server_cert_key_size: c.server_cert_key_size,
+      server_cert_san: c.server_cert_san,
       handshake_duration_us: c.handshake_duration_us,
       max_concurrent_streams: c.max_concurrent_streams,
+      initial_window_size: c.initial_window_size,
       connected_at: c.connected_at,
       disconnected_at: c.disconnected_at,
-      close_reason: c.close_reason
+      close_reason: c.close_reason,
+      total_request_count: c.total_request_count,
+      connection_reuse_count: c.connection_reuse_count,
+      bytes_sent: c.bytes_sent,
+      bytes_received: c.bytes_received
     })
     |> Repo.all()
     |> Enum.map(&normalize_datetimes/1)

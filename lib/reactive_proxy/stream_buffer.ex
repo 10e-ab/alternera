@@ -184,7 +184,9 @@ defmodule ReactiveProxy.StreamBuffer do
     :passthrough_stats,
     :rate_limit_stats,
     :metrics_snapshots,
-    :pool_stats
+    :pool_stats,
+    :inbound_connections,
+    :outbound_connections
   ]
 
   # Default server name
@@ -1141,6 +1143,7 @@ defmodule ReactiveProxy.StreamBuffer do
       "ssl_errors" => ["certificate_errors"],
       "applied_rules" => ["rule_executions"],
       "passthrough" => ["passthrough_stats"],
+      "connections" => ["inbound_connections", "outbound_connections"],
       "metrics" => ["metrics_snapshots", "pool_stats"]
     }
 

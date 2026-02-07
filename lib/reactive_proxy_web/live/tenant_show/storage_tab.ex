@@ -121,6 +121,10 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
         parse_integer_field(params["certificate_errors_retention_weeks"]),
       performance_metrics_retention_weeks:
         parse_integer_field(params["performance_metrics_retention_weeks"]),
+      inbound_connections_retention_weeks:
+        parse_integer_field(params["inbound_connections_retention_weeks"]),
+      outbound_connections_retention_weeks:
+        parse_integer_field(params["outbound_connections_retention_weeks"]),
       cleanup_interval_hours: parse_integer_field(params["cleanup_interval_hours"])
     }
 
@@ -480,6 +484,62 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
     end
   end
 
+  def handle_event("delete_all_inbound_connections", _params, socket) do
+    tenant = socket.assigns.tenant
+    current_user = socket.assigns.current_user
+
+    if current_user.is_super_admin do
+      import Ecto.Query
+      tenant_uuid = Ecto.UUID.dump!(tenant.id)
+
+      {count, _} =
+        from(c in "inbound_connections", where: c.tenant_id == ^tenant_uuid)
+        |> ReactiveProxy.TrafficRepo.delete_all()
+
+      Logger.info("Deleted #{count} inbound connections for tenant #{tenant.id}")
+      send(self(), {:load_storage_tab_data, tenant.id})
+      socket = socket |> assign(:data_stats, nil) |> assign(:data_stats_loading, true)
+      notify_parent({:success, "Deleted #{count} inbound connections"})
+      {:noreply, socket}
+    else
+      notify_parent({:error, "You must be a super admin to delete inbound connections"})
+      {:noreply, socket}
+    end
+  rescue
+    error ->
+      Logger.error("Failed to delete inbound connections: #{inspect(error)}")
+      notify_parent({:error, "Failed to delete inbound connections"})
+      {:noreply, socket}
+  end
+
+  def handle_event("delete_all_outbound_connections", _params, socket) do
+    tenant = socket.assigns.tenant
+    current_user = socket.assigns.current_user
+
+    if current_user.is_super_admin do
+      import Ecto.Query
+      tenant_uuid = Ecto.UUID.dump!(tenant.id)
+
+      {count, _} =
+        from(c in "outbound_connections", where: c.tenant_id == ^tenant_uuid)
+        |> ReactiveProxy.TrafficRepo.delete_all()
+
+      Logger.info("Deleted #{count} outbound connections for tenant #{tenant.id}")
+      send(self(), {:load_storage_tab_data, tenant.id})
+      socket = socket |> assign(:data_stats, nil) |> assign(:data_stats_loading, true)
+      notify_parent({:success, "Deleted #{count} outbound connections"})
+      {:noreply, socket}
+    else
+      notify_parent({:error, "You must be a super admin to delete outbound connections"})
+      {:noreply, socket}
+    end
+  rescue
+    error ->
+      Logger.error("Failed to delete outbound connections: #{inspect(error)}")
+      notify_parent({:error, "Failed to delete outbound connections"})
+      {:noreply, socket}
+  end
+
   # Private helpers
 
   defp notify_parent(msg) do
@@ -501,6 +561,10 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
         to_string(tenant.certificate_errors_retention_weeks || ""),
       "performance_metrics_retention_weeks" =>
         to_string(tenant.performance_metrics_retention_weeks || ""),
+      "inbound_connections_retention_weeks" =>
+        to_string(tenant.inbound_connections_retention_weeks || ""),
+      "outbound_connections_retention_weeks" =>
+        to_string(tenant.outbound_connections_retention_weeks || ""),
       "cleanup_interval_hours" => to_string(tenant.cleanup_interval_hours || "")
     }
   end

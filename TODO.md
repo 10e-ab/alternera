@@ -2,6 +2,10 @@
 - [ ] Not happy with the Metrics implementation, we need to rethink it
 - [ ] When i use the proxy in maven it fails with downloading, not sure what goes wrong
 - [ ] Should we record the connections in the proxy? So we can store ssl info, track connection reuse etc.
+- [ ] Should we record pass through connections? So a third type of connections
+
+
+- [ ] Use the same terms for type/scheme/protocol everywhere in the code and UI. We also have icons/badges for the different types, use em 
 
 
 ## UI/Frontend
@@ -82,6 +86,7 @@ Ideas and features that might be worth exploring but aren't committed yet:
 
 
 # Completed Items
+- [x] SSL errors now linked to inbound connections — `record_client_handshake_error` records an inbound connection before the cert error, and upstream cert errors already flow via `auth_info`
 - [x] Does our mock support http/https and http/2? - Yes
 - [x] Add visual indicator when expanding rows in tables, some times its slow to load the details
 - [x] In mocks we have Methods twice, one in the top and one in the conditions
