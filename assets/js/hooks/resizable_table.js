@@ -246,8 +246,6 @@ const ResizableTable = {
       localStorage.removeItem(this.storageKey);
       this.columnWidths = {};
       this.styleElement.textContent = '';
-      // Reload to get default flex layout back
-      window.location.reload();
     } catch (e) {
       console.warn('ResizableTable: Failed to reset widths', e);
     }
