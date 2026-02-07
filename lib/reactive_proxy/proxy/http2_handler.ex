@@ -2706,8 +2706,11 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
           "[HTTP/2] ✅ Mock matched! Returning mocked response: #{response.status} for stream #{stream.id}"
         )
 
-        # Record the mocked exchange
-        if should_record do
+        # Record the mocked exchange inline only when no stream_callback is set.
+        # When stream_callback is present (H2StreamWriter/GenServer path), the writer
+        # already has prepared_request and will record via the completion handler.
+        # Recording here too would cause a duplicate key violation.
+        if should_record && stream_callback == nil do
           HttpExchangeRecorder.record_exchange_async(
             prepared_request,
             response,

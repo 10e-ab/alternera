@@ -419,25 +419,39 @@ defmodule ReactiveProxy.Proxy.ExchangeBuffer do
     max_buffer_latency = Enum.max(buffer_latencies, fn -> 0 end)
 
     # Bulk insert
-    case TrafficRepo.insert_all("http_exchanges", db_records) do
-      {inserted, _} when inserted > 0 ->
-        duration = System.monotonic_time(:microsecond) - start_time
+    try do
+      case TrafficRepo.insert_all("http_exchanges", db_records) do
+        {inserted, _} when inserted > 0 ->
+          duration = System.monotonic_time(:microsecond) - start_time
 
-        # Remove from buffer and handle post-insert for each
-        Enum.each(batch, fn {id, {_db_record, exchange, opts, _ts}} ->
-          :ets.delete(@buffer_table, id)
-          handle_post_insert(exchange, opts)
-        end)
+          # Remove from buffer and handle post-insert for each
+          Enum.each(batch, fn {id, {_db_record, exchange, opts, _ts}} ->
+            :ets.delete(@buffer_table, id)
+            handle_post_insert(exchange, opts)
+          end)
 
-        emit_insert_telemetry(:bulk, inserted, duration)
-        emit_flush_telemetry(inserted, avg_buffer_latency, max_buffer_latency)
+          emit_insert_telemetry(:bulk, inserted, duration)
+          emit_flush_telemetry(inserted, avg_buffer_latency, max_buffer_latency)
 
-        state = %{state | stats: Map.update!(state.stats, :flushes, &(&1 + 1))}
-        {inserted, state}
+          state = %{state | stats: Map.update!(state.stats, :flushes, &(&1 + 1))}
+          {inserted, state}
 
-      error ->
-        Logger.error("[ExchangeBuffer] Bulk insert failed: #{inspect(error)}")
-        emit_error_telemetry(:bulk_insert_failed)
+        error ->
+          Logger.error("[ExchangeBuffer] Bulk insert failed: #{inspect(error)}")
+          emit_error_telemetry(:bulk_insert_failed)
+          # Clean from buffer to avoid retrying failed records
+          Enum.each(batch, fn {id, _} -> :ets.delete(@buffer_table, id) end)
+          {0, state}
+      end
+    rescue
+      e in Postgrex.Error ->
+        Logger.warning(
+          "[ExchangeBuffer] Bulk insert rejected (#{batch_size} records): #{inspect(e.postgres.code)}"
+        )
+
+        emit_error_telemetry(:bulk_insert_rejected)
+        # Clean from buffer to avoid retrying rejected records indefinitely
+        Enum.each(batch, fn {id, _} -> :ets.delete(@buffer_table, id) end)
         {0, state}
     end
   end
