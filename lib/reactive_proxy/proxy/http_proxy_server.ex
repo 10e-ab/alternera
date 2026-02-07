@@ -5316,6 +5316,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   end
 
   # Send chunked data directly (for inline mode)
+  # Guard against empty data to prevent premature chunked termination
+  defp send_chunked_data_inline(_socket, _socket_type, data) when byte_size(data) == 0, do: :ok
+
   defp send_chunked_data_inline(socket, socket_type, data) do
     chunk_size = byte_size(data)
     # Format: <size in hex>\r\n<data>\r\n
@@ -5487,8 +5490,10 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
   # Safely send chunked data, returning :ok or {:error, reason}
   defp send_chunked_data_safe(socket, data) do
-    send_chunked_data(socket, data)
-    :ok
+    case send_chunked_data(socket, data) do
+      :ok -> :ok
+      {:error, reason} -> {:error, reason}
+    end
   rescue
     e -> {:error, e}
   catch
@@ -5815,6 +5820,11 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   end
 
   # Send a data chunk in chunked transfer encoding format
+  # Guard against empty data: a 0-byte chunk would send "0\r\n\r\n" which is the
+  # chunked encoding terminator, prematurely ending the response and corrupting
+  # keep-alive connections.
+  defp send_chunked_data(_socket, data) when byte_size(data) == 0, do: :ok
+
   defp send_chunked_data(socket, data) do
     chunk_size = byte_size(data)
 
