@@ -355,24 +355,31 @@ defmodule ReactiveProxy.Proxy.ExchangeBuffer do
     start_time = System.monotonic_time(:microsecond)
 
     result =
-      case TrafficRepo.insert_all("http_exchanges", [db_record]) do
-        {1, _} ->
-          duration = System.monotonic_time(:microsecond) - start_time
-          emit_insert_telemetry(:direct, 1, duration)
+      try do
+        case TrafficRepo.insert_all("http_exchanges", [db_record]) do
+          {1, _} ->
+            duration = System.monotonic_time(:microsecond) - start_time
+            emit_insert_telemetry(:direct, 1, duration)
 
-          # Broadcast and handle post-insert tasks
-          handle_post_insert(exchange, opts)
-          :ok
+            # Broadcast and handle post-insert tasks
+            handle_post_insert(exchange, opts)
+            :ok
 
-        {0, _} ->
-          Logger.error("[ExchangeBuffer] Single insert returned 0 rows")
-          emit_error_telemetry(:no_rows_inserted)
-          {:error, :no_rows_inserted}
+          {0, _} ->
+            Logger.error("[ExchangeBuffer] Single insert returned 0 rows")
+            emit_error_telemetry(:no_rows_inserted)
+            {:error, :no_rows_inserted}
 
-        error ->
-          Logger.error("[ExchangeBuffer] Single insert failed: #{inspect(error)}")
-          emit_error_telemetry(:insert_failed)
-          {:error, error}
+          error ->
+            Logger.error("[ExchangeBuffer] Single insert failed: #{inspect(error)}")
+            emit_error_telemetry(:insert_failed)
+            {:error, error}
+        end
+      rescue
+        e in Postgrex.Error ->
+          Logger.warning("[ExchangeBuffer] Single insert rejected: #{inspect(e.postgres.code)}")
+          emit_error_telemetry(:insert_rejected)
+          {:error, :duplicate_key}
       end
 
     result

@@ -80,6 +80,9 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
       :auth_info,
       # Initial request from h2c upgrade (treated as stream 1)
       :initial_request,
+      # Outbound flow control (for sending response DATA to client)
+      # Connection-level window shared by all streams via :atomics
+      :outbound_window,
       streams: %{},
       # Server initiated streams use even numbers
       next_stream_id: 2,
@@ -110,7 +113,10 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
         connection_buffer_size: 0,
         # Emergency backpressure - stop ALL acknowledgments
         connection_alarmed: false
-      }
+      },
+      # Track active H2StreamWriter PIDs for forwarding WINDOW_UPDATEs
+      # stream_id => writer_pid
+      active_writers: %{}
     ]
   end
 
@@ -307,6 +313,12 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
       state
       | settings: %{state.settings | max_concurrent_streams: max_concurrent_streams}
     }
+
+    # Initialize outbound flow control atomics for connection-level window
+    # RFC 7540 Section 6.9.2: initial connection window is 65,535 bytes
+    outbound_window = :atomics.new(1, signed: true)
+    :atomics.put(outbound_window, 1, 65_535)
+    state = %{state | outbound_window: outbound_window}
 
     # DON'T set socket to active mode yet - we don't own the socket until
     # controlling_process is called. We'll do it in handle_cast(:start_processing)
@@ -668,6 +680,12 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     {:noreply, state}
   end
 
+  # Register H2StreamWriter PID for WINDOW_UPDATE forwarding
+  @impl GenServer
+  def handle_info({:register_writer, stream_id, writer_pid}, state) do
+    {:noreply, %{state | active_writers: Map.put(state.active_writers, stream_id, writer_pid)}}
+  end
+
   @impl GenServer
   def terminate(reason, state) do
     Logger.debug("[HTTP/2] Connection #{state.connection_id} terminating: #{inspect(reason)}")
@@ -883,6 +901,33 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
               | peer_settings: Map.merge(state.peer_settings, settings),
                 send_hpack_state: send_hpack_state
             }
+        end
+
+      # Handle initial_window_size change (RFC 7540 Section 6.9.2)
+      # When the client changes initial_window_size, adjust all active stream windows
+      # Use state.peer_settings (before merge) to compute the delta
+      new_state =
+        case Map.get(settings, :initial_window_size) do
+          nil ->
+            new_state
+
+          new_initial_window_size ->
+            old_initial_window_size =
+              Map.get(state.peer_settings, :initial_window_size, 65_535)
+
+            delta = new_initial_window_size - old_initial_window_size
+
+            if delta != 0 do
+              Logger.debug(
+                "[HTTP/2] initial_window_size changed by #{delta} (#{old_initial_window_size} -> #{new_initial_window_size}), adjusting active writer windows"
+              )
+
+              for {_sid, writer_pid} <- new_state.active_writers do
+                send(writer_pid, {:stream_window_update, delta})
+              end
+            end
+
+            new_state
         end
 
       {:continue, new_state}
@@ -1349,14 +1394,61 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     end
   end
 
+  defp handle_window_update_frame(
+         %{stream_id: stream_id, payload: <<_r::1, increment::31>>},
+         state
+       )
+       when increment > 0 do
+    if stream_id == 0 do
+      # Connection-level WINDOW_UPDATE
+      old_window = :atomics.add_get(state.outbound_window, 1, increment)
+
+      Logger.debug(
+        "[HTTP/2] Connection WINDOW_UPDATE +#{increment} (was #{old_window - increment}, now #{old_window}), #{map_size(state.active_writers)} writers"
+      )
+
+      # Notify all active writers that connection window increased
+      for {_sid, writer_pid} <- state.active_writers do
+        send(writer_pid, {:connection_window_update, increment})
+      end
+
+      {:continue, state}
+    else
+      # Stream-level WINDOW_UPDATE
+      Logger.debug("[HTTP/2] Stream #{stream_id} WINDOW_UPDATE +#{increment}")
+
+      case Map.get(state.active_writers, stream_id) do
+        nil ->
+          # No active writer for this stream (may have already completed)
+          {:continue, state}
+
+        writer_pid ->
+          send(writer_pid, {:stream_window_update, increment})
+          {:continue, state}
+      end
+    end
+  end
+
+  defp handle_window_update_frame(%{stream_id: _stream_id, payload: <<_r::1, 0::31>>}, _state) do
+    # RFC 7540 Section 6.9: increment of 0 is a PROTOCOL_ERROR
+    {:error, @protocol_error, "WINDOW_UPDATE with zero increment"}
+  end
+
   defp handle_window_update_frame(_frame, state) do
-    Logger.debug("[HTTP/2] Received WINDOW_UPDATE frame")
+    # Malformed WINDOW_UPDATE (wrong payload size) - just ignore
+    Logger.warning("[HTTP/2] Received malformed WINDOW_UPDATE frame")
     {:continue, state}
   end
 
   defp handle_rst_stream_frame(%{stream_id: stream_id}, state) do
     Logger.debug("[HTTP/2] Stream #{stream_id} reset by client")
-    {:continue, %{state | streams: Map.delete(state.streams, stream_id)}}
+
+    {:continue,
+     %{
+       state
+       | streams: Map.delete(state.streams, stream_id),
+         active_writers: Map.delete(state.active_writers, stream_id)
+     }}
   end
 
   # Extract header fragment from HEADERS frame payload based on flags
@@ -1672,12 +1764,13 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     # Clean up direct streaming ETS entry
     H2DirectWriter.disable_direct_streaming(state.connection_id, stream_id)
 
-    # Clean up both streams and streaming_responses maps to free the stream slot
+    # Clean up streams, streaming_responses, and active_writers to free the stream slot
     # This is essential for max_concurrent_streams enforcement
     state_with_deleted_stream = %{
       state
       | streams: Map.delete(state.streams, stream_id),
-        streaming_responses: Map.delete(state.streaming_responses, stream_id)
+        streaming_responses: Map.delete(state.streaming_responses, stream_id),
+        active_writers: Map.delete(state.active_writers, stream_id)
     }
 
     case result do
@@ -1736,7 +1829,8 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     state_with_deleted_stream = %{
       state
       | streams: Map.delete(state.streams, stream_id),
-        streaming_responses: Map.delete(state.streaming_responses, stream_id)
+        streaming_responses: Map.delete(state.streaming_responses, stream_id),
+        active_writers: Map.delete(state.active_writers, stream_id)
     }
 
     # Extract tenant_id for telemetry
@@ -2157,7 +2251,8 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
         user_id,
         auth_info,
         tenant_id,
-        stream
+        stream,
+        state
       )
     else
       # Fallback to GenServer path (when HPAXWriterAgent not available)
@@ -2171,12 +2266,14 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
         auth_info,
         stream
       )
-    end
 
-    state
+      state
+    end
   end
 
   # Writer handles all socket writes; Task just forwards messages
+  # Creates the writer synchronously in the handler's process to ensure it's
+  # registered in active_writers BEFORE any WINDOW_UPDATE frames can arrive.
   defp process_http2_request_with_writer(
          parent_pid,
          client_ip,
@@ -2186,7 +2283,8 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
          user_id,
          auth_info,
          tenant_id,
-         stream
+         stream,
+         state
        ) do
     # Get tenant's decompression setting and file storage domains
     decompression_enabled =
@@ -2195,25 +2293,34 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     save_large_payload_domains =
       ReactiveProxy.Settings.get_save_large_payload_to_file_domains(tenant_id)
 
+    outbound_window = state.outbound_window
+    peer_initial_window_size = Map.get(state.peer_settings, :initial_window_size, 65_535)
+
+    # Create writer synchronously so it's registered BEFORE any data flows.
+    # This prevents the race where WINDOW_UPDATEs arrive before registration.
+    {:ok, writer_pid} =
+      H2StreamWriter.start_link(
+        parent_pid: parent_pid,
+        connection_id: connection_id,
+        stream_id: stream.id,
+        socket: socket,
+        socket_type: socket_type,
+        tenant_id: tenant_id,
+        decompression_enabled: decompression_enabled,
+        process_start_time: stream.process_start_time,
+        request_host: stream.authority,
+        save_large_payload_domains: save_large_payload_domains,
+        outbound_window: outbound_window,
+        stream_window: peer_initial_window_size
+      )
+
+    # Register writer immediately in handler state (synchronous, no race)
+    state = %{state | active_writers: Map.put(state.active_writers, stream.id, writer_pid)}
+
     Task.start(fn ->
       Logger.debug(
         "[HTTP/2 Task] Started task for stream #{stream.id} to #{stream.authority} (stream writer)"
       )
-
-      # Start writer BEFORE making upstream request
-      {:ok, writer_pid} =
-        H2StreamWriter.start_link(
-          parent_pid: parent_pid,
-          connection_id: connection_id,
-          stream_id: stream.id,
-          socket: socket,
-          socket_type: socket_type,
-          tenant_id: tenant_id,
-          decompression_enabled: decompression_enabled,
-          process_start_time: stream.process_start_time,
-          request_host: stream.authority,
-          save_large_payload_domains: save_large_payload_domains
-        )
 
       # Simple callback - just forward to writer
       stream_callback = H2StreamWriter.build_callback(writer_pid)
@@ -2229,6 +2336,8 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
       # and non-streaming (HTTP/1.1 fallback where response is in result) cases
       send(writer_pid, {:upstream, {:done, result}})
     end)
+
+    state
   end
 
   # Fallback GenServer path (when HPAXWriterAgent not available)

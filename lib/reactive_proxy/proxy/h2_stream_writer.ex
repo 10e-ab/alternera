@@ -59,6 +59,9 @@ defmodule ReactiveProxy.Proxy.H2StreamWriter do
     :process_start_time,
     :request_host,
     :save_large_payload_domains,
+    # Outbound HTTP/2 flow control (to client)
+    # Connection-level window shared via :atomics (all streams on this connection)
+    :outbound_window,
     # Pool info - received via callback from MintHttp2Pool
     pool_pid: nil,
     upstream_ref: nil,
@@ -79,7 +82,9 @@ defmodule ReactiveProxy.Proxy.H2StreamWriter do
     # Cached config values (avoid Application.get_env on every chunk)
     high_watermark_bytes: 524_288,
     low_watermark_bytes: 65_536,
-    batch_threshold_bytes: 65_536
+    batch_threshold_bytes: 65_536,
+    # Stream-level window (local to this writer)
+    stream_window: 65_535
   ]
 
   @doc """
@@ -119,6 +124,8 @@ defmodule ReactiveProxy.Proxy.H2StreamWriter do
     process_start_time = Keyword.get(opts, :process_start_time)
     request_host = Keyword.get(opts, :request_host)
     save_large_payload_domains = Keyword.get(opts, :save_large_payload_domains, [])
+    outbound_window = Keyword.fetch!(opts, :outbound_window)
+    stream_window = Keyword.get(opts, :stream_window, 65_535)
 
     # Cache config values at startup to avoid Application.get_env on every chunk
     flow_config = FlowControlConfig.config()
@@ -137,11 +144,13 @@ defmodule ReactiveProxy.Proxy.H2StreamWriter do
       save_large_payload_domains: save_large_payload_domains,
       high_watermark_bytes: Map.get(flow_config, :writer_high_watermark_bytes, 524_288),
       low_watermark_bytes: Map.get(flow_config, :writer_low_watermark_bytes, 65_536),
-      batch_threshold_bytes: Map.get(flow_config, :write_batch_threshold_bytes, 65_536)
+      batch_threshold_bytes: Map.get(flow_config, :write_batch_threshold_bytes, 65_536),
+      outbound_window: outbound_window,
+      stream_window: stream_window
     }
 
     pid =
-      spawn_link(fn ->
+      spawn(fn ->
         # Monitor the HTTP/2 handler so we can exit early if connection closes
         Process.monitor(parent_pid)
         loop(state)
@@ -373,9 +382,13 @@ defmodule ReactiveProxy.Proxy.H2StreamWriter do
     data = state.write_buffer |> Enum.reverse() |> IO.iodata_to_binary()
     bytes_to_send = state.write_buffer_size
 
-    case write_data_frames(state, data) do
-      :ok ->
-        # Signal pool that data was sent - allows buffer tracking for backpressure
+    # Clear write buffer first (we own the data now)
+    state = %{state | write_buffer: [], write_buffer_size: 0}
+
+    # Write with flow control - may split data across multiple WINDOW_UPDATE cycles
+    case do_write_data(state, data) do
+      {:ok, state} ->
+        # Signal pool that data was sent
         if state.pool_pid && state.upstream_ref do
           send(
             state.pool_pid,
@@ -385,23 +398,17 @@ defmodule ReactiveProxy.Proxy.H2StreamWriter do
 
         %{
           state
-          | write_buffer: [],
-            write_buffer_size: 0,
-            buffer_bytes: max(0, state.buffer_bytes - bytes_to_send),
+          | buffer_bytes: max(0, state.buffer_bytes - bytes_to_send),
             bytes_sent: state.bytes_sent + bytes_to_send
         }
 
-      {:error, reason} ->
+      {:error, reason, state} ->
         Logger.error(
-          "[H2StreamWriter] Data write failed for #{state.stream_id}: #{inspect(reason)}"
+          "[H2StreamWriter] Data write failed for stream #{state.stream_id}: #{inspect(reason)}, " <>
+            "failed_bytes=#{bytes_to_send}, bytes_sent_so_far=#{state.bytes_sent}"
         )
 
-        %{
-          state
-          | write_buffer: [],
-            write_buffer_size: 0,
-            write_error: reason
-        }
+        %{state | write_error: reason}
     end
   end
 
@@ -481,7 +488,7 @@ defmodule ReactiveProxy.Proxy.H2StreamWriter do
         state = %{state | max_frame_size: max_frame_size}
 
         # Handle different body types: binary, stream_file tuple, or empty
-        {collector, bytes_sent, write_error} =
+        {state, collector, bytes_sent, write_error} =
           case response.body do
             {:stream_file, file_path, size} ->
               # File-backed body - stream file in chunks
@@ -494,23 +501,30 @@ defmodule ReactiveProxy.Proxy.H2StreamWriter do
             binary when is_binary(binary) and byte_size(binary) > 0 ->
               updated_collector = update_collector(collector, binary)
 
-              case write_data_frames(state, binary) do
-                :ok ->
-                  {updated_collector, byte_size(binary), nil}
+              case do_write_data(state, binary) do
+                {:ok, updated_state} ->
+                  {updated_state, updated_collector, byte_size(binary), nil}
 
-                {:error, reason} ->
+                {:error, reason, updated_state} ->
                   Logger.error("[H2StreamWriter] Data write failed: #{inspect(reason)}")
-                  {updated_collector, 0, reason}
+                  {updated_state, updated_collector, 0, reason}
               end
 
             _ ->
               # Empty or nil body
-              {collector, 0, nil}
+              {state, collector, 0, nil}
           end
 
         # Write END_STREAM
         if write_error == nil do
           write_end_stream(state)
+        else
+          Logger.warning(
+            "[H2StreamWriter] write_full_response stream #{state.stream_id} had write_error=#{inspect(write_error)}, " <>
+              "sending RST_STREAM instead of END_STREAM"
+          )
+
+          write_rst_stream(state, 0x02)
         end
 
         %{
@@ -617,33 +631,38 @@ defmodule ReactiveProxy.Proxy.H2StreamWriter do
 
       {:error, reason} ->
         Logger.error("[H2StreamWriter] Failed to open file #{file_path}: #{inspect(reason)}")
-        {collector, 0, {:file_open_failed, reason}}
+        {state, collector, 0, {:file_open_failed, reason}}
     end
   end
 
   defp do_stream_file_chunks(state, collector, file, bytes_sent) do
     case IO.binread(file, @file_stream_chunk_size) do
       :eof ->
-        {collector, bytes_sent, nil}
+        {state, collector, bytes_sent, nil}
 
       {:error, reason} ->
         Logger.error("[H2StreamWriter] File read error: #{inspect(reason)}")
-        {collector, bytes_sent, {:file_read_failed, reason}}
+        {state, collector, bytes_sent, {:file_read_failed, reason}}
 
       chunk when is_binary(chunk) ->
         chunk_size = byte_size(chunk)
         updated_collector = update_collector(collector, chunk)
 
-        case write_data_frames(state, chunk) do
-          :ok ->
-            do_stream_file_chunks(state, updated_collector, file, bytes_sent + chunk_size)
+        case do_write_data(state, chunk) do
+          {:ok, updated_state} ->
+            do_stream_file_chunks(
+              updated_state,
+              updated_collector,
+              file,
+              bytes_sent + chunk_size
+            )
 
-          {:error, reason} ->
+          {:error, reason, updated_state} ->
             Logger.error(
               "[H2StreamWriter] Data write failed during file stream: #{inspect(reason)}"
             )
 
-            {updated_collector, bytes_sent, reason}
+            {updated_state, updated_collector, bytes_sent, reason}
         end
     end
   end
@@ -723,6 +742,151 @@ defmodule ReactiveProxy.Proxy.H2StreamWriter do
       status,
       headers
     )
+  end
+
+  # Write DATA with HTTP/2 outbound flow control
+  # Respects both connection-level (atomics) and stream-level windows
+  # Returns {:ok, updated_state} or {:error, reason, updated_state}
+  defp do_write_data(%{write_error: error} = state, _data) when error != nil do
+    {:error, error, state}
+  end
+
+  defp do_write_data(state, data) when byte_size(data) == 0, do: {:ok, state}
+
+  defp do_write_data(state, data) do
+    data_size = byte_size(data)
+
+    # Check stream window first (local to this writer, no race)
+    if state.stream_window <= 0 do
+      state = wait_for_window_update(state)
+
+      if state.write_error do
+        {:error, state.write_error, state}
+      else
+        do_write_data(state, data)
+      end
+    else
+      # Try to atomically consume connection window
+      # Use min of stream window and data size as the desired amount
+      want = min(data_size, state.stream_window)
+      got = consume_connection_window(state.outbound_window, want)
+
+      cond do
+        got >= data_size ->
+          # Enough window for all data
+          state = %{state | stream_window: state.stream_window - data_size}
+
+          case write_data_frames(state, data) do
+            :ok -> {:ok, state}
+            {:error, reason} -> {:error, reason, state}
+          end
+
+        got > 0 ->
+          # Partial window - send what fits, wait for more
+          to_send = binary_part(data, 0, got)
+          remaining = binary_part(data, got, data_size - got)
+          state = %{state | stream_window: state.stream_window - got}
+
+          case write_data_frames(state, to_send) do
+            :ok ->
+              state = wait_for_window_update(state)
+
+              if state.write_error do
+                {:error, state.write_error, state}
+              else
+                do_write_data(state, remaining)
+              end
+
+            {:error, reason} ->
+              {:error, reason, state}
+          end
+
+        true ->
+          # No connection window available - wait for WINDOW_UPDATE
+          state = wait_for_window_update(state)
+
+          if state.write_error do
+            {:error, state.write_error, state}
+          else
+            do_write_data(state, data)
+          end
+      end
+    end
+  end
+
+  # Atomically consume connection window bytes.
+  # Returns the number of bytes actually consumed (may be less than requested, or 0).
+  defp consume_connection_window(outbound_window, requested) when requested > 0 do
+    # Optimistic subtract - atomic operation
+    new_val = :atomics.sub_get(outbound_window, 1, requested)
+
+    if new_val >= 0 do
+      # Success - we got the full amount
+      requested
+    else
+      # Over-consumed due to concurrent writers - roll back
+      :atomics.add(outbound_window, 1, requested)
+
+      # Try with whatever is currently available
+      current = :atomics.get(outbound_window, 1)
+
+      if current > 0 do
+        actual = min(current, requested)
+        new_val2 = :atomics.sub_get(outbound_window, 1, actual)
+
+        if new_val2 >= 0 do
+          actual
+        else
+          # Still contended - roll back and report 0
+          :atomics.add(outbound_window, 1, actual)
+          0
+        end
+      else
+        0
+      end
+    end
+  end
+
+  defp consume_connection_window(_outbound_window, _requested), do: 0
+
+  # Wait for a WINDOW_UPDATE from the Http2Handler
+  @flow_control_timeout 10_000
+
+  defp wait_for_window_update(state) do
+    receive do
+      {:connection_window_update, _increment} ->
+        # Connection window already updated via atomics by the handler
+        # Drain any additional pending updates before returning
+        drain_window_updates(state)
+
+      {:stream_window_update, increment} ->
+        state = %{state | stream_window: state.stream_window + increment}
+        drain_window_updates(state)
+
+      {:DOWN, _ref, :process, parent_pid, _reason} when parent_pid == state.parent_pid ->
+        %{state | write_error: :connection_closed}
+    after
+      @flow_control_timeout ->
+        Logger.warning(
+          "[H2StreamWriter] Flow control timeout on stream #{state.stream_id} " <>
+            "(conn_window=#{:atomics.get(state.outbound_window, 1)}, stream_window=#{state.stream_window})"
+        )
+
+        %{state | write_error: :flow_control_timeout}
+    end
+  end
+
+  # Drain any additional pending WINDOW_UPDATE messages from the mailbox
+  defp drain_window_updates(state) do
+    receive do
+      {:connection_window_update, _increment} ->
+        drain_window_updates(state)
+
+      {:stream_window_update, increment} ->
+        drain_window_updates(%{state | stream_window: state.stream_window + increment})
+    after
+      0 -> state
+    end
   end
 
   # Write DATA frames (may split into multiple frames based on max_frame_size)
