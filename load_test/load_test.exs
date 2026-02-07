@@ -1671,6 +1671,9 @@ defmodule LoadTest.Runner do
               :https,
               :http2,
               :https1_https2,
+              :http1_http2,
+              :http2_http1,
+              :https2_https1,
               :http_passthrough,
               :https_passthrough
             ] do
@@ -1678,6 +1681,9 @@ defmodule LoadTest.Runner do
     client_protocol =
       case protocol do
         :https1_https2 -> :https
+        :http1_http2 -> :http
+        :http2_http1 -> :http
+        :https2_https1 -> :https
         :http_passthrough -> :http
         :https_passthrough -> :https
         other -> other

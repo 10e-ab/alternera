@@ -13,7 +13,17 @@ defmodule LoadTest.Http2Client do
 
   @proxy_port 8888
 
-  def run_scenario(concurrency, requests_per_iteration, iterations, mode, ports, delay_ms \\ 0, http_methods \\ [:get], payload_mode \\ :small, scheme \\ :https) do
+  def run_scenario(
+        concurrency,
+        requests_per_iteration,
+        iterations,
+        mode,
+        ports,
+        delay_ms \\ 0,
+        http_methods \\ [:get],
+        payload_mode \\ :small,
+        scheme \\ :https
+      ) do
     # Reset telemetry counters before this scenario
     Tracker.reset()
 
@@ -72,7 +82,7 @@ defmodule LoadTest.Http2Client do
          delay_ms,
          http_methods,
          payload_mode,
-         scheme \\ :https
+         scheme
        ) do
     # Assign this worker to a specific port (round-robin by worker_id)
     assigned_port = Enum.at(ports, rem(worker_id - 1, length(ports)))
@@ -144,7 +154,7 @@ defmodule LoadTest.Http2Client do
 
   # Run multiple requests on an existing connection using HTTP/2 multiplexing
   # Returns {results, updated_conn} for connection reuse
-  defp run_multiplexed_on_connection(conn, requests, worker_id, port, mode, delay_ms, scheme \\ :https) do
+  defp run_multiplexed_on_connection(conn, requests, worker_id, port, mode, delay_ms, scheme) do
     # Check if connection is still open, reconnect if needed
     conn =
       if Mint.HTTP.open?(conn) do
@@ -183,13 +193,15 @@ defmodule LoadTest.Http2Client do
       # Send requests with optional pacing (non-blocking), collecting refs
       {conn, pending_requests, send_errors} =
         Enum.with_index(requests)
-        |> Enum.reduce({conn, [], []}, fn {{_port, method, path, body, i}, idx}, {conn, pending, errors} ->
+        |> Enum.reduce({conn, [], []}, fn {{_port, method, path, body, i}, idx},
+                                          {conn, pending, errors} ->
           # Apply pacing delay between requests (except the first)
           if delay_ms > 0 and idx > 0, do: Process.sleep(delay_ms)
 
           # Build headers based on whether we have a body
           # For h2c forward proxy, add Host header with target
           h2c_target_port = Process.get(:h2c_target_port)
+
           base_headers =
             if h2c_target_port do
               # h2c forward proxy: include Host header pointing to target
@@ -226,6 +238,7 @@ defmodule LoadTest.Http2Client do
                 request_id: i,
                 mode: mode
               }
+
               {conn, pending, [error_result | errors]}
           end
         end)
@@ -346,7 +359,8 @@ defmodule LoadTest.Http2Client do
 
   # Try to send one chunk for each pending body (non-blocking, respects flow control)
   # Also takes pending_responses to check if request is still active
-  defp try_send_body_chunks(conn, pending_bodies, _pending_responses) when map_size(pending_bodies) == 0 do
+  defp try_send_body_chunks(conn, pending_bodies, _pending_responses)
+       when map_size(pending_bodies) == 0 do
     {conn, pending_bodies}
   end
 
@@ -460,7 +474,8 @@ defmodule LoadTest.Http2Client do
     end
   end
 
-  defp start_request(conn, method, path, headers, body) when byte_size(body) <= @flow_control_threshold do
+  defp start_request(conn, method, path, headers, body)
+       when byte_size(body) <= @flow_control_threshold do
     # Small body - send directly
     case Mint.HTTP.request(conn, method, path, headers, body) do
       {:ok, conn, ref} -> {:ok, conn, ref, nil}
@@ -511,16 +526,17 @@ defmodule LoadTest.Http2Client do
     end
   end
 
-  defp connect(mode, port, scheme \\ :https)
+  defp connect(mode, port, scheme)
 
   defp connect(:direct, port, scheme) do
     local_ip = LoadTest.Setup.load_test_ip_tuple()
 
-    transport_opts = if scheme == :https do
-      [ip: local_ip, verify: :verify_none]
-    else
-      [ip: local_ip]
-    end
+    transport_opts =
+      if scheme == :https do
+        [ip: local_ip, verify: :verify_none]
+      else
+        [ip: local_ip]
+      end
 
     case Mint.HTTP.connect(scheme, "localhost", port,
            mode: :active,
@@ -535,7 +551,9 @@ defmodule LoadTest.Http2Client do
         else
           {:ok, conn}
         end
-      error -> error
+
+      error ->
+        error
     end
   end
 
@@ -544,10 +562,13 @@ defmodule LoadTest.Http2Client do
     local_ip = LoadTest.Setup.load_test_ip_tuple()
 
     if scheme == :https do
-      # For HTTPS targets: use HTTPS proxy connection to get HTTP/2 via ALPN
-      proxy = {:https, "127.0.0.1", @proxy_port, [
-        transport_opts: [ip: local_ip, verify: :verify_none]
-      ]}
+      # For HTTPS targets: use HTTP CONNECT to proxy, then TLS/HTTP/2 inside tunnel
+      # The proxy listens on plaintext HTTP/1.1 port 8888
+      proxy =
+        {:http, "127.0.0.1", @proxy_port,
+         [
+           transport_opts: [ip: local_ip]
+         ]}
 
       case Mint.HTTP.connect(:https, "localhost", port,
              mode: :active,
@@ -619,77 +640,90 @@ defmodule LoadTest.Http2Client do
     configs = []
 
     # GET endpoints - vary based on payload mode
-    configs = if :get in http_methods do
-      case payload_mode do
-        :small ->
-          # Small: fast endpoints with minimal responses
-          configs ++ [
-            {"GET", "/fast", nil},
-            {"GET", "/json", nil},
-            {"GET", "/health", nil}
-          ]
-        :medium ->
-          # Medium: ~73KB response bodies
-          configs ++ [
-            {"GET", "/medium", nil},
-            {"GET", "/medium", nil},
-            {"GET", "/json", nil}
-          ]
+    configs =
+      if :get in http_methods do
+        case payload_mode do
+          :small ->
+            # Small: fast endpoints with minimal responses
+            configs ++
+              [
+                {"GET", "/fast", nil},
+                {"GET", "/json", nil},
+                {"GET", "/health", nil}
+              ]
+
+          :medium ->
+            # Medium: ~73KB response bodies
+            configs ++
+              [
+                {"GET", "/medium", nil},
+                {"GET", "/medium", nil},
+                {"GET", "/json", nil}
+              ]
+        end
+      else
+        configs
       end
-    else
-      configs
-    end
 
     # POST endpoints - vary based on payload mode
-    configs = if :post in http_methods do
-      case payload_mode do
-        :small ->
-          # Small: small request bodies
-          configs ++ [
-            {"POST", "/small", small_json_body()},
-            {"POST", "/small", small_json_body()}
-          ]
-        :medium ->
-          # Medium: ~73KB request bodies
-          configs ++ [
-            {"POST", "/medium", medium_json_body()},
-            {"POST", "/medium", medium_json_body()}
-          ]
+    configs =
+      if :post in http_methods do
+        case payload_mode do
+          :small ->
+            # Small: small request bodies
+            configs ++
+              [
+                {"POST", "/small", small_json_body()},
+                {"POST", "/small", small_json_body()}
+              ]
+
+          :medium ->
+            # Medium: ~73KB request bodies
+            configs ++
+              [
+                {"POST", "/medium", medium_json_body()},
+                {"POST", "/medium", medium_json_body()}
+              ]
+        end
+      else
+        configs
       end
-    else
-      configs
-    end
 
     # PUT endpoints - vary based on payload mode
-    configs = if :put in http_methods do
-      case payload_mode do
-        :small ->
-          configs ++ [{"PUT", "/small/#{request_index}", update_json_body(request_index)}]
-        :medium ->
-          configs ++ [{"PUT", "/medium/#{request_index}", medium_json_body()}]
+    configs =
+      if :put in http_methods do
+        case payload_mode do
+          :small ->
+            configs ++ [{"PUT", "/small/#{request_index}", update_json_body(request_index)}]
+
+          :medium ->
+            configs ++ [{"PUT", "/medium/#{request_index}", medium_json_body()}]
+        end
+      else
+        configs
       end
-    else
-      configs
-    end
 
     # PATCH endpoints - vary based on payload mode
-    configs = if :patch in http_methods do
-      case payload_mode do
-        :small ->
-          configs ++ [{"PATCH", "/small/#{request_index}", patch_json_body()}]
-        :medium ->
-          configs ++ [{"PATCH", "/medium/#{request_index}", medium_json_body()}]
+    configs =
+      if :patch in http_methods do
+        case payload_mode do
+          :small ->
+            configs ++ [{"PATCH", "/small/#{request_index}", patch_json_body()}]
+
+          :medium ->
+            configs ++ [{"PATCH", "/medium/#{request_index}", medium_json_body()}]
+        end
+      else
+        configs
       end
-    else
-      configs
-    end
 
     # DELETE endpoint (always small - delete doesn't have a body)
-    configs = if :delete in http_methods do
-      configs ++ [{"DELETE", "/small/#{request_index}", nil}]
-    else
-      configs
-    end
+    configs =
+      if :delete in http_methods do
+        configs ++ [{"DELETE", "/small/#{request_index}", nil}]
+      else
+        configs
+      end
 
     # Fallback to GET if no methods matched
     if configs == [] do
@@ -711,9 +745,10 @@ defmodule LoadTest.Http2Client do
   # Medium JSON body for POST/PUT/PATCH requests (~73KB)
   defp medium_json_body do
     Jason.encode!(%{
-      data: Enum.map(1..100, fn i ->
-        %{id: i, content: String.duplicate("x", 700)}
-      end)
+      data:
+        Enum.map(1..100, fn i ->
+          %{id: i, content: String.duplicate("x", 700)}
+        end)
     })
   end
 
