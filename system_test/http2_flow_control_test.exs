@@ -406,6 +406,314 @@ defmodule ReactiveProxy.SystemTest.HTTP2FlowControlTest do
   end
 
   # ===========================================================================
+  # Outbound Flow Control Tests (Payloads > 64KB Initial Window)
+  # ===========================================================================
+
+  describe "outbound flow control with payloads exceeding 64KB window" do
+    # These tests specifically target the outbound HTTP/2 flow control implementation.
+    # The HTTP/2 initial window size is 65,535 bytes (64KB). Payloads larger than this
+    # require the proxy's H2StreamWriter to:
+    # 1. Track stream-level and connection-level windows
+    # 2. Wait for WINDOW_UPDATE frames from the client
+    # 3. Use atomic CAS for connection-level window consumption (concurrent writers)
+
+    test "100KB response (just over 64KB window) with SHA256 verification", %{tenant: _tenant} do
+      payload_size = 100_000
+      payload = String.duplicate("A", payload_size)
+      expected_hash = IntegrityHelpers.sha256(payload)
+      test_id = "h2-fc-100k-#{System.unique_integer([:positive])}"
+
+      TestServer.add("/outbound-100k",
+        via: :get,
+        to: fn conn ->
+          Plug.Conn.send_resp(conn, 200, payload)
+        end
+      )
+
+      uri = URI.parse(TestServer.url("/outbound-100k"))
+
+      {:ok, conn} =
+        Mint.HTTP2.connect(:http, @proxy_host, @proxy_port, transport_opts: [ip: @client_ip])
+
+      path = "#{uri.scheme}://#{uri.host}:#{uri.port}#{uri.path}"
+
+      headers = [
+        {"host", "#{uri.host}:#{uri.port}"},
+        {"x-test-request-id", test_id}
+      ]
+
+      {:ok, conn, req_ref} = Mint.HTTP2.request(conn, "GET", path, headers, nil)
+      {:ok, _conn, responses} = receive_responses(conn, req_ref, 15_000)
+
+      assert Enum.any?(responses, &match?({:status, ^req_ref, 200}, &1))
+      assert Enum.any?(responses, &match?({:done, ^req_ref}, &1))
+
+      body = extract_body(responses, req_ref)
+
+      assert byte_size(body) == payload_size,
+             "Expected #{payload_size} bytes, got #{byte_size(body)}"
+
+      actual_hash = IntegrityHelpers.sha256(body)
+      assert actual_hash == expected_hash, "SHA256 mismatch on 100KB transfer"
+
+      Logger.info(
+        "[100KB Outbound FC] Integrity verified for payload crossing 64KB window boundary"
+      )
+    end
+
+    test "256KB response requires multiple WINDOW_UPDATEs with SHA256 verification", %{
+      tenant: _tenant
+    } do
+      payload_size = 256_000
+      payload = String.duplicate("B", payload_size)
+      expected_hash = IntegrityHelpers.sha256(payload)
+      test_id = "h2-fc-256k-#{System.unique_integer([:positive])}"
+
+      TestServer.add("/outbound-256k",
+        via: :get,
+        to: fn conn ->
+          Plug.Conn.send_resp(conn, 200, payload)
+        end
+      )
+
+      uri = URI.parse(TestServer.url("/outbound-256k"))
+
+      {:ok, conn} =
+        Mint.HTTP2.connect(:http, @proxy_host, @proxy_port, transport_opts: [ip: @client_ip])
+
+      path = "#{uri.scheme}://#{uri.host}:#{uri.port}#{uri.path}"
+
+      headers = [
+        {"host", "#{uri.host}:#{uri.port}"},
+        {"x-test-request-id", test_id}
+      ]
+
+      {:ok, conn, req_ref} = Mint.HTTP2.request(conn, "GET", path, headers, nil)
+      {:ok, _conn, responses} = receive_responses(conn, req_ref, 15_000)
+
+      assert Enum.any?(responses, &match?({:status, ^req_ref, 200}, &1))
+      assert Enum.any?(responses, &match?({:done, ^req_ref}, &1))
+
+      body = extract_body(responses, req_ref)
+      assert byte_size(body) == payload_size
+      assert IntegrityHelpers.sha256(body) == expected_hash, "SHA256 mismatch on 256KB transfer"
+
+      Logger.info("[256KB Outbound FC] Integrity verified (~4x the 64KB window)")
+    end
+
+    test "512KB response with SHA256 verification", %{tenant: _tenant} do
+      payload_size = 512_000
+      payload = String.duplicate("C", payload_size)
+      expected_hash = IntegrityHelpers.sha256(payload)
+      test_id = "h2-fc-512k-#{System.unique_integer([:positive])}"
+
+      TestServer.add("/outbound-512k",
+        via: :get,
+        to: fn conn ->
+          Plug.Conn.send_resp(conn, 200, payload)
+        end
+      )
+
+      uri = URI.parse(TestServer.url("/outbound-512k"))
+
+      {:ok, conn} =
+        Mint.HTTP2.connect(:http, @proxy_host, @proxy_port, transport_opts: [ip: @client_ip])
+
+      path = "#{uri.scheme}://#{uri.host}:#{uri.port}#{uri.path}"
+
+      headers = [
+        {"host", "#{uri.host}:#{uri.port}"},
+        {"x-test-request-id", test_id}
+      ]
+
+      {:ok, conn, req_ref} = Mint.HTTP2.request(conn, "GET", path, headers, nil)
+      {:ok, _conn, responses} = receive_responses(conn, req_ref, 15_000)
+
+      assert Enum.any?(responses, &match?({:status, ^req_ref, 200}, &1))
+      assert Enum.any?(responses, &match?({:done, ^req_ref}, &1))
+
+      body = extract_body(responses, req_ref)
+      assert byte_size(body) == payload_size
+      assert IntegrityHelpers.sha256(body) == expected_hash, "SHA256 mismatch on 512KB transfer"
+
+      Logger.info("[512KB Outbound FC] Integrity verified (~8x the 64KB window)")
+    end
+
+    test "5 concurrent 256KB streams stress connection-level window sharing", %{tenant: _tenant} do
+      # This specifically tests the atomic CAS pattern in consume_connection_window/2.
+      # 5 concurrent writers competing for the shared connection window.
+      payload_size = 256_000
+      concurrent_count = 5
+      payload = String.duplicate("D", payload_size)
+      expected_hash = IntegrityHelpers.sha256(payload)
+      test_id = "h2-fc-conc-256k-#{System.unique_integer([:positive])}"
+
+      for _i <- 1..concurrent_count do
+        TestServer.add("/concurrent-256k",
+          via: :get,
+          to: fn conn ->
+            Process.sleep(10)
+            Plug.Conn.send_resp(conn, 200, payload)
+          end
+        )
+      end
+
+      uri = URI.parse(TestServer.url("/concurrent-256k"))
+
+      {:ok, conn} =
+        Mint.HTTP2.connect(:http, @proxy_host, @proxy_port, transport_opts: [ip: @client_ip])
+
+      path = "#{uri.scheme}://#{uri.host}:#{uri.port}#{uri.path}"
+
+      {conn, refs} =
+        Enum.reduce(1..concurrent_count, {conn, []}, fn i, {conn, refs} ->
+          headers = [
+            {"host", "#{uri.host}:#{uri.port}"},
+            {"x-test-request-id", "#{test_id}-#{i}"}
+          ]
+
+          {:ok, conn, req_ref} = Mint.HTTP2.request(conn, "GET", path, headers, nil)
+          {conn, [req_ref | refs]}
+        end)
+
+      {_conn, all_responses} = collect_all_responses(conn, refs, 30_000)
+
+      for req_ref <- refs do
+        assert Enum.any?(all_responses, &match?({:status, ^req_ref, 200}, &1)),
+               "All concurrent 256KB requests should succeed"
+
+        assert Enum.any?(all_responses, &match?({:done, ^req_ref}, &1)),
+               "All concurrent 256KB requests should complete"
+
+        body = extract_body(all_responses, req_ref)
+        assert byte_size(body) == payload_size, "Each response should be #{payload_size} bytes"
+
+        assert IntegrityHelpers.sha256(body) == expected_hash,
+               "SHA256 mismatch in concurrent stream"
+      end
+
+      Logger.info(
+        "[Concurrent 256KB] #{concurrent_count} streams verified, total #{concurrent_count * payload_size} bytes"
+      )
+    end
+
+    test "5 concurrent 1MB streams stress atomic CAS window consumption", %{tenant: _tenant} do
+      # The primary scenario that exposed the bug: multiple large concurrent streams
+      # where H2StreamWriters race to consume the shared connection-level window.
+      payload_size = 1_000_000
+      concurrent_count = 5
+      payload = String.duplicate("E", payload_size)
+      expected_hash = IntegrityHelpers.sha256(payload)
+      test_id = "h2-fc-conc-1m-#{System.unique_integer([:positive])}"
+
+      for _i <- 1..concurrent_count do
+        TestServer.add("/concurrent-1m",
+          via: :get,
+          to: fn conn ->
+            Process.sleep(10)
+            Plug.Conn.send_resp(conn, 200, payload)
+          end
+        )
+      end
+
+      uri = URI.parse(TestServer.url("/concurrent-1m"))
+
+      {:ok, conn} =
+        Mint.HTTP2.connect(:http, @proxy_host, @proxy_port, transport_opts: [ip: @client_ip])
+
+      path = "#{uri.scheme}://#{uri.host}:#{uri.port}#{uri.path}"
+
+      {conn, refs} =
+        Enum.reduce(1..concurrent_count, {conn, []}, fn i, {conn, refs} ->
+          headers = [
+            {"host", "#{uri.host}:#{uri.port}"},
+            {"x-test-request-id", "#{test_id}-#{i}"}
+          ]
+
+          {:ok, conn, req_ref} = Mint.HTTP2.request(conn, "GET", path, headers, nil)
+          {conn, [req_ref | refs]}
+        end)
+
+      {_conn, all_responses} = collect_all_responses(conn, refs, 60_000)
+
+      for req_ref <- refs do
+        assert Enum.any?(all_responses, &match?({:status, ^req_ref, 200}, &1)),
+               "All concurrent 1MB requests should succeed"
+
+        assert Enum.any?(all_responses, &match?({:done, ^req_ref}, &1)),
+               "All concurrent 1MB requests should complete"
+
+        body = extract_body(all_responses, req_ref)
+        assert byte_size(body) == payload_size, "Each response should be #{payload_size} bytes"
+
+        assert IntegrityHelpers.sha256(body) == expected_hash,
+               "SHA256 mismatch in concurrent 1MB stream"
+      end
+
+      Logger.info(
+        "[Concurrent 1MB] #{concurrent_count} streams verified, total #{concurrent_count}MB"
+      )
+    end
+
+    test "sequential large responses (256KB each) replenish window correctly", %{tenant: _tenant} do
+      # Sequential requests on the same connection. Each 256KB response exhausts the
+      # 64KB window ~4 times. The connection-level window must be replenished between streams.
+      payload_size = 256_000
+      request_count = 8
+      payload = String.duplicate("F", payload_size)
+      expected_hash = IntegrityHelpers.sha256(payload)
+      test_id = "h2-fc-seq-256k-#{System.unique_integer([:positive])}"
+
+      for _i <- 1..request_count do
+        TestServer.add("/seq-256k",
+          via: :get,
+          to: fn conn ->
+            Plug.Conn.send_resp(conn, 200, payload)
+          end
+        )
+      end
+
+      uri = URI.parse(TestServer.url("/seq-256k"))
+
+      {:ok, conn} =
+        Mint.HTTP2.connect(:http, @proxy_host, @proxy_port, transport_opts: [ip: @client_ip])
+
+      path = "#{uri.scheme}://#{uri.host}:#{uri.port}#{uri.path}"
+
+      conn =
+        Enum.reduce(1..request_count, conn, fn i, conn ->
+          headers = [
+            {"host", "#{uri.host}:#{uri.port}"},
+            {"x-test-request-id", "#{test_id}-#{i}"}
+          ]
+
+          {:ok, conn, req_ref} = Mint.HTTP2.request(conn, "GET", path, headers, nil)
+          {:ok, conn, responses} = receive_responses(conn, req_ref, 15_000)
+
+          assert Enum.any?(responses, &match?({:status, ^req_ref, 200}, &1)),
+                 "Sequential request #{i} should succeed"
+
+          assert Enum.any?(responses, &match?({:done, ^req_ref}, &1)),
+                 "Sequential request #{i} should complete"
+
+          body = extract_body(responses, req_ref)
+          assert byte_size(body) == payload_size, "Request #{i}: expected #{payload_size} bytes"
+
+          assert IntegrityHelpers.sha256(body) == expected_hash,
+                 "SHA256 mismatch on sequential request #{i}"
+
+          conn
+        end)
+
+      Mint.HTTP2.close(conn)
+
+      Logger.info(
+        "[Sequential 256KB] #{request_count} requests verified, total #{request_count * payload_size} bytes"
+      )
+    end
+  end
+
+  # ===========================================================================
   # Slow Client Tests (Triggers Backpressure)
   # ===========================================================================
 
