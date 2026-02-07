@@ -10,7 +10,7 @@
 - [-] Rename "Monitoring" to "Live" or "Live Monitor"
   - Renamed the label only
 - [ ] Can we support choosing columns to display in tables? (Per user setting)
-- [ ] Add visual indicator when expanding rows in tables, some times its slow to load the details
+  - If we do this we also need to change the query's for the tables to only select the columns we need to display, otherwise we are fetching a lot of data we dont need
 
 ### High Priority
 ### Search & Monitoring
@@ -82,6 +82,9 @@ Ideas and features that might be worth exploring but aren't committed yet:
 
 
 # Completed Items
+- [x] Does our mock support http/https and http/2? - Yes
+- [x] Add visual indicator when expanding rows in tables, some times its slow to load the details
+- [x] In mocks we have Methods twice, one in the top and one in the conditions
 - [-] Should Processes such as StreamBuffer,RoutingRuleEngine be per tenant? - see docs/PER_TENANT_PROCESS_ANALYSIS.md
   - StreamBuffer already per-tenant via dynamic buffers
   - RoutingRuleEngine uses ETS key scoping, hot path bypasses GenServer
