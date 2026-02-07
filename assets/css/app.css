@@ -337,3 +337,17 @@
   @apply bg-blue-500/80 w-2;
 }
 
+/* Fast pulse animation for loading rows */
+@keyframes pulse-fast {
+  0%, 100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.5;
+  }
+}
+
+.animate-pulse-fast {
+  animation: pulse-fast 0.75s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+}
+

@@ -371,8 +371,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
 
     socket = assign(socket, :expanded_rows, updated_rows)
 
-    # When expanding, try to fetch full details from database
-    # For pending rows, the data is already in the stream from build_pending_exchange
+    # When expanding, fetch full details from database
     # When collapsing, re-insert into stream to force DOM update
     socket =
       if is_expanding do

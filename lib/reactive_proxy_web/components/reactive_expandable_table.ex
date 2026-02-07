@@ -228,8 +228,12 @@ defmodule ReactiveProxyWeb.Components.ReactiveExpandableTable do
                   <div
                     id={dom_id || "row-#{row_unique_id}"}
                     data-row-id={row_unique_id}
+                    phx-click={server_side_expansion && @expand_event}
+                    phx-target={server_side_expansion && @expand_target}
+                    phx-value-id={server_side_expansion && row_unique_id}
                     class={[
-                      "group transition-all duration-150 border-l-2",
+                      "group transition-all duration-150 border-l-2 cursor-pointer",
+                      "phx-click-loading:bg-blue-100 phx-click-loading:dark:bg-blue-900/50 phx-click-loading:opacity-75",
                       if(is_expanded,
                         do: "bg-gray-50 dark:bg-gray-700 border-gray-300 dark:border-gray-600",
                         else:
@@ -237,16 +241,36 @@ defmodule ReactiveProxyWeb.Components.ReactiveExpandableTable do
                       )
                     ]}
                   >
-                    <%!-- Main row content - clickable to expand --%>
-                    <div
-                      class={[
-                        "main-row-content flex items-center w-full cursor-pointer",
-                        @resizable && "pr-6"
-                      ]}
-                      phx-click={server_side_expansion && @expand_event}
-                      phx-target={server_side_expansion && @expand_target}
-                      phx-value-id={server_side_expansion && row_unique_id}
-                    >
+                    <%!-- Main row content --%>
+                    <div class={[
+                      "main-row-content flex items-center w-full relative",
+                      @resizable && "pr-6"
+                    ]}>
+                      <%!-- Loading spinner - right side over the row --%>
+                      <div class="hidden phx-click-loading:flex absolute inset-0 items-start justify-end pr-0.5 pt-0.5 z-10">
+                        <svg
+                          class="animate-spin h-4 w-4 text-blue-600 dark:text-blue-400"
+                          xmlns="http://www.w3.org/2000/svg"
+                          fill="none"
+                          viewBox="0 0 24 24"
+                        >
+                          <circle
+                            class="opacity-25"
+                            cx="12"
+                            cy="12"
+                            r="10"
+                            stroke="currentColor"
+                            stroke-width="4"
+                          >
+                          </circle>
+                          <path
+                            class="opacity-75"
+                            fill="currentColor"
+                            d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
+                          >
+                          </path>
+                        </svg>
+                      </div>
                       <div
                         :for={col <- @col}
                         data-col-id={slugify_col_id(col.label)}
