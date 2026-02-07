@@ -59,6 +59,11 @@ defmodule ReactiveProxy.SystemTest.RateLimitingTest do
     # Clean up any existing exchanges for this tenant
     SystemTestHelper.cleanup_tenant_exchanges(tenant.id)
 
+    # Reset rate limit mode before each test to ensure clean state
+    # (on_exit from previous test may not have fully propagated yet)
+    reset_rate_limit_mode(tenant.id)
+    Process.sleep(100)
+
     # Store original rate limit settings to restore later
     original_settings = get_rate_limit_settings(tenant.id)
 
