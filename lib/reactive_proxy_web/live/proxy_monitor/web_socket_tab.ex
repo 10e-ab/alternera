@@ -186,7 +186,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
        %{
          "url" => "",
          "status" => "",
-         "upstream_host" => ""
+         "upstream_host" => "",
+         "inbound_connection_id" => ""
        }}
     )
 
@@ -283,6 +284,19 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
     {:noreply, socket}
   end
 
+  def handle_event("show_connection", %{"connection-id" => conn_id}, socket) do
+    filter_params =
+      %{
+        "monitor_tab" => "connections",
+        "connection_id" => conn_id,
+        "connection_subtab" => "inbound"
+      }
+      |> put_time_range_params(socket)
+
+    notify_parent({:url_params_changed, filter_params})
+    {:noreply, socket}
+  end
+
   # Apply debounced filters (called from parent's handle_info)
   def apply_debounced_filters(socket, filters) do
     apply_filters_immediately(socket, filters)
@@ -303,7 +317,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
     %{
       "url" => "",
       "status" => "all",
-      "upstream_host" => ""
+      "upstream_host" => "",
+      "inbound_connection_id" => ""
     }
   end
 
@@ -330,8 +345,9 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
     url_match = session_url_matches?(session, filters["url"])
     status_match = session_status_matches?(session, filters["status"])
     host_match = session_host_matches?(session, filters["upstream_host"])
+    conn_match = session_connection_matches?(session, filters["inbound_connection_id"])
 
-    url_match and status_match and host_match
+    url_match and status_match and host_match and conn_match
   end
 
   defp session_url_matches?(_session, nil), do: true
@@ -364,6 +380,13 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
   defp session_host_matches?(session, host_filter) do
     upstream_host = Map.get(session, :upstream_host) || ""
     String.contains?(String.downcase(upstream_host), String.downcase(host_filter))
+  end
+
+  defp session_connection_matches?(_session, nil), do: true
+  defp session_connection_matches?(_session, ""), do: true
+
+  defp session_connection_matches?(session, conn_id) do
+    to_string(Map.get(session, :inbound_connection_id) || "") == conn_id
   end
 
   defp handle_date_range_change(socket, date_from, date_to) do
@@ -447,6 +470,22 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
 
   defp notify_parent(msg) do
     send(self(), {:websocket_tab, msg})
+  end
+
+  defp put_time_range_params(params, socket) do
+    time_range = socket.assigns.ws_time_range
+
+    params
+    |> Map.put("time_range", to_string(time_range))
+    |> then(fn p ->
+      if time_range == :custom do
+        p
+        |> Map.put("date_from", socket.assigns.date_from)
+        |> Map.put("date_to", socket.assigns.date_to)
+      else
+        p
+      end
+    end)
   end
 
   # Data loading functions
@@ -537,6 +576,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
     |> apply_url_filter(filters["url"])
     |> apply_status_filter(filters["status"])
     |> apply_upstream_host_filter(filters["upstream_host"])
+    |> apply_inbound_connection_id_filter(filters["inbound_connection_id"])
   end
 
   defp apply_url_filter(query, nil), do: query
@@ -566,6 +606,13 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
 
   defp apply_upstream_host_filter(query, host_filter) do
     Ash.Query.filter(query, contains(upstream_host, ^host_filter))
+  end
+
+  defp apply_inbound_connection_id_filter(query, nil), do: query
+  defp apply_inbound_connection_id_filter(query, ""), do: query
+
+  defp apply_inbound_connection_id_filter(query, conn_id) do
+    Ash.Query.filter(query, inbound_connection_id == ^conn_id)
   end
 
   defp calculate_stats_from_db(tenant_id, from_date, to_date, filters) do
@@ -719,7 +766,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
       :close_code,
       :close_reason,
       :headers,
-      :metadata
+      :metadata,
+      :inbound_connection_id
     ]
   end
 

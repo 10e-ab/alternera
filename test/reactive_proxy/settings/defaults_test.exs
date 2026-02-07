@@ -165,8 +165,10 @@ defmodule ReactiveProxy.Settings.DefaultsTest do
       assert Map.has_key?(section, :rule_executions_retention_weeks)
       assert Map.has_key?(section, :test_executions_retention_weeks)
       assert Map.has_key?(section, :performance_metrics_retention_weeks)
+      assert Map.has_key?(section, :inbound_connections_retention_weeks)
+      assert Map.has_key?(section, :outbound_connections_retention_weeks)
       assert Map.has_key?(section, :cleanup_interval_hours)
-      assert length(Map.keys(section)) == 8
+      assert length(Map.keys(section)) == 10
     end
 
     test ":network returns map with network fields" do

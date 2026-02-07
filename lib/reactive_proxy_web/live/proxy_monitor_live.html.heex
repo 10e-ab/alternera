@@ -50,6 +50,7 @@
         <:tab id="websocket" label="WebSocket Sessions" />
         <:tab id="websocket_messages" label="WebSocket Messages" />
         <:tab id="ssl_errors" label="SSL Errors" />
+        <:tab id="connections" label="Connections" />
       </.reactive_tabs>
     </div>
 
@@ -143,7 +144,11 @@
       timezone={@timezone}
       stats_collapsed={@stats_collapsed}
       filters_collapsed={@filters_collapsed}
-      initial_ws_session_filters={@ws_session_filters}
+      initial_ws_session_filters={
+        Map.merge(@ws_session_filters, %{
+          "inbound_connection_id" => Map.get(@url_params, "inbound_connection_id", "")
+        })
+      }
       initial_time_range={@time_range}
       initial_date_from={@date_from}
       initial_date_to={@date_to}
@@ -183,13 +188,32 @@
         Map.get(@url_params, "error_filters", %{
           "host" => Map.get(@url_params, "error_host", ""),
           "message" => Map.get(@url_params, "error_message", ""),
-          "direction" => Map.get(@url_params, "error_direction", "")
+          "direction" => Map.get(@url_params, "error_direction", ""),
+          "inbound_connection_id" => Map.get(@url_params, "inbound_connection_id", "")
         })
       }
       initial_time_range={@time_range}
       initial_date_from={@date_from}
       initial_date_to={@date_to}
       initial_paused={@paused}
+      pending_updates={@pending_updates}
+    />
+
+    <%!-- Connections Tab --%>
+    <.live_component
+      :if={@active_tab == "connections"}
+      module={ReactiveProxyWeb.ProxyMonitor.ConnectionsTab}
+      id="connections-tab"
+      tenant_id={@current_tenant_id}
+      current_user={@current_user}
+      timezone={@timezone}
+      filters_collapsed={@filters_collapsed}
+      initial_time_range={@time_range}
+      initial_date_from={@date_from}
+      initial_date_to={@date_to}
+      initial_paused={@paused}
+      initial_connection_id={Map.get(@url_params, "connection_id", "")}
+      initial_subtab={Map.get(@url_params, "connection_subtab", "inbound")}
       pending_updates={@pending_updates}
     />
   </div>

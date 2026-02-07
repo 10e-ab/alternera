@@ -447,8 +447,28 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
   # Consolidated simple URL params handlers - just merge and push_patch
   def handle_info({tab, {:url_params_changed, params}}, socket)
-      when tab in [:ssl_errors_tab, :passthrough_tab, :applied_rules_tab, :metrics_tab] do
+      when tab in [
+             :passthrough_tab,
+             :applied_rules_tab,
+             :metrics_tab
+           ] do
     url_params = Map.merge(socket.assigns.url_params, params)
+    {:noreply, push_patch(socket, to: build_current_uri(url_params))}
+  end
+
+  # Connections tab URL params handler - cleans connection-specific params on cross-tab navigation
+  # Also clears the target tab's filter keys (except time_range) so "Show Traffic"
+  # navigates to a clean view filtered only by connection ID
+  def handle_info({:connections_tab, {:url_params_changed, params}}, socket) do
+    keys_to_clear = filter_keys_for_target_tab(params["monitor_tab"])
+
+    url_params =
+      socket.assigns.url_params
+      |> Map.delete("connection_id")
+      |> Map.delete("connection_subtab")
+      |> Map.drop(keys_to_clear)
+      |> Map.merge(params)
+
     {:noreply, push_patch(socket, to: build_current_uri(url_params))}
   end
 
@@ -464,7 +484,8 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     :passthrough_pause_changed,
     :applied_rules_pause_changed,
     :websocket_pause_changed,
-    :websocket_messages_pause_changed
+    :websocket_messages_pause_changed,
+    :connections_pause_changed
   ]
 
   def handle_info({event, paused}, socket) when event in @pause_events do
@@ -515,11 +536,14 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
   # Complex URL params handlers - filter specific keys before merging
   @tab_filter_keys %{
-    websocket_tab: ~w(url status upstream_host time_range date_from date_to),
+    websocket_tab:
+      ~w(url status upstream_host inbound_connection_id time_range date_from date_to),
     websocket_messages_tab:
       ~w(session_id url direction message_type payload size_min size_max row_limit),
     recorded_tab:
-      ~w(all id methods status protocol client_protocol url query_params headers body response_time_min response_time_max request_body_size response_body_size time_range date_from date_to)
+      ~w(id methods status protocol client_protocol url query_params headers body response_time_min response_time_max request_body_size response_body_size inbound_connection_id outbound_connection_id time_range date_from date_to),
+    ssl_errors_tab:
+      ~w(error_host error_message error_direction inbound_connection_id time_range date_from date_to)
   }
 
   def handle_info({tab, {:url_params_changed, params}}, socket)
@@ -638,6 +662,26 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
      |> assign(:rate_limit_stats, rate_limit_stats)
      |> assign(:message_count, 0)
      |> assign(:last_health_check_time, now)}
+  end
+
+  @time_range_keys ~w(time_range date_from date_to)
+
+  # Returns filter keys (excluding time_range) for a target tab name.
+  # Used by "Show Traffic" navigation to clear stale filters before switching tabs.
+  defp filter_keys_for_target_tab(tab_name) do
+    tab_atom =
+      case tab_name do
+        "recorded" -> :recorded_tab
+        "websocket" -> :websocket_tab
+        "ssl_errors" -> :ssl_errors_tab
+        _ -> nil
+      end
+
+    if tab_atom do
+      @tab_filter_keys |> Map.get(tab_atom, []) |> Enum.reject(&(&1 in @time_range_keys))
+    else
+      []
+    end
   end
 
   defp schedule_next_health_check(socket) do
@@ -827,7 +871,8 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     "websocket" => {ReactiveProxyWeb.ProxyMonitor.WebSocketTab, "websocket-tab"},
     "websocket_messages" =>
       {ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab, "websocket-messages-tab"},
-    "ssl_errors" => {ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab, "ssl-errors-tab"}
+    "ssl_errors" => {ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab, "ssl-errors-tab"},
+    "connections" => {ReactiveProxyWeb.ProxyMonitor.ConnectionsTab, "connections-tab"}
   }
 
   # Tab component mapping for all tabs (including passthrough)
@@ -839,7 +884,8 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     "ssl_errors" => {ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab, "ssl-errors-tab"},
     "applied_rules" => {ReactiveProxyWeb.ProxyMonitor.AppliedRulesTab, "applied-rules-tab"},
     "passthrough" => {ReactiveProxyWeb.ProxyMonitor.PassthroughTab, "passthrough-tab"},
-    "metrics" => {ReactiveProxyWeb.ProxyMonitor.MetricsTab, "metrics-tab"}
+    "metrics" => {ReactiveProxyWeb.ProxyMonitor.MetricsTab, "metrics-tab"},
+    "connections" => {ReactiveProxyWeb.ProxyMonitor.ConnectionsTab, "connections-tab"}
   }
 
   # Consolidated row/rule expansion handlers
@@ -1248,6 +1294,28 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
             :ok
         end
       end)
+    end
+
+    socket
+  end
+
+  defp process_stream_batch_by_type(socket, :inbound_connections, batch) do
+    if socket.assigns.active_tab == "connections" do
+      send_update(ReactiveProxyWeb.ProxyMonitor.ConnectionsTab,
+        id: "connections-tab",
+        inbound_batch: batch
+      )
+    end
+
+    socket
+  end
+
+  defp process_stream_batch_by_type(socket, :outbound_connections, batch) do
+    if socket.assigns.active_tab == "connections" do
+      send_update(ReactiveProxyWeb.ProxyMonitor.ConnectionsTab,
+        id: "connections-tab",
+        outbound_batch: batch
+      )
     end
 
     socket

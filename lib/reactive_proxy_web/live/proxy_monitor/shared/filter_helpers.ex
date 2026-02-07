@@ -8,8 +8,9 @@ defmodule ReactiveProxyWeb.ProxyMonitor.FilterHelpers do
   """
 
   # HTTP filter fields with their default values (empty string unless specified)
-  @http_filter_fields ~w(all id status protocol client_protocol url query_params headers body
-                         response_time_min response_time_max request_body_size response_body_size)
+  @http_filter_fields ~w(id status protocol client_protocol url query_params headers body
+                         response_time_min response_time_max request_body_size response_body_size
+                         inbound_connection_id outbound_connection_id)
 
   @doc """
   Cleans filter params by trimming strings and normalizing empty values.
@@ -222,7 +223,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.FilterHelpers do
   """
   def default_http_filters do
     %{
-      "all" => "",
       "id" => "",
       "methods" => [],
       "status" => "",
@@ -236,6 +236,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.FilterHelpers do
       "response_time_max" => "",
       "request_body_size" => "",
       "response_body_size" => "",
+      "inbound_connection_id" => "",
+      "outbound_connection_id" => "",
       "row_limit" => "10"
     }
   end
@@ -247,7 +249,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.FilterHelpers do
     %{
       "url" => "",
       "status" => "all",
-      "upstream_host" => ""
+      "upstream_host" => "",
+      "inbound_connection_id" => ""
     }
   end
 

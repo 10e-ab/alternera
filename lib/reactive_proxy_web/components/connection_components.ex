@@ -1,0 +1,418 @@
+defmodule ReactiveProxyWeb.Components.ConnectionComponents do
+  @moduledoc """
+  Components for displaying inbound and outbound connections in the Monitor UI.
+  """
+  use Phoenix.Component
+  import ReactiveProxyWeb.CoreComponents, only: [icon: 1]
+  import ReactiveProxyWeb.Components.ReactiveExpandableTable
+  import ReactiveProxyWeb.Components.ReactiveDetailsView
+
+  # --- Inbound connection table ---
+
+  attr :stream, :any, required: true
+  attr :timezone, :string, default: "UTC"
+  attr :displayed_count, :integer, default: 0
+  attr :target, :any, default: nil
+
+  def inbound_connection_table(assigns) do
+    ~H"""
+    <.reactive_expandable_table
+      id="inbound-connections"
+      rows={@stream}
+      row_id={fn conn -> conn.id end}
+      empty_message="No inbound connections found."
+      timezone={@timezone}
+    >
+      <:col label="Connected" class="w-44" type="datetime" field={:connected_at}></:col>
+      <:col :let={conn} label="Type" class="w-24">
+        <.connection_type_badge type={conn.connection_type} />
+      </:col>
+      <:col :let={conn} label="Client IP" class="w-36">
+        <span class="font-mono text-xs">{conn.client_ip}</span>
+      </:col>
+      <:col :let={conn} label="Target Host">
+        <span class="font-mono text-xs truncate">
+          {conn.target_host}{if conn.target_port, do: ":#{conn.target_port}", else: ""}
+        </span>
+      </:col>
+      <:col :let={conn} label="TLS" class="hidden md:block w-24">
+        {conn.tls_version || "-"}
+      </:col>
+      <:col :let={conn} label="Duration" class="hidden sm:block w-28">
+        {format_duration(conn.connected_at, conn.disconnected_at)}
+      </:col>
+      <:col :let={conn} label="Status" class="w-28">
+        <.connection_status_badge
+          connected_at={conn.connected_at}
+          disconnected_at={conn.disconnected_at}
+          close_reason={conn.close_reason}
+        />
+      </:col>
+      <:expanded :let={conn}>
+        <.details_grid>
+          <.details_section title="Connection Details">
+            <.details_field label="Connection ID" value={conn.connection_id} monospace />
+            <.details_field
+              label="Client"
+              value={"#{conn.client_ip}:#{conn.client_port || "?"}"}
+              monospace
+            />
+            <.details_field
+              :if={conn.target_host}
+              label="Target"
+              value={"#{conn.target_host}:#{conn.target_port || "?"}"}
+              monospace
+            />
+            <.details_field label="Type">
+              <.connection_type_badge type={conn.connection_type} />
+            </.details_field>
+            <.details_field
+              :if={conn.close_reason}
+              label="Close Reason"
+              value={format_close_reason(conn.close_reason)}
+            />
+          </.details_section>
+
+          <.details_section title="TLS Details">
+            <%= if conn.tls_version do %>
+              <.details_field label="TLS Version" value={conn.tls_version} />
+              <.details_field
+                :if={conn.cipher_suite}
+                label="Cipher Suite"
+                value={conn.cipher_suite}
+                monospace
+              />
+              <.details_field
+                :if={conn.alpn_protocol}
+                label="ALPN Protocol"
+                value={conn.alpn_protocol}
+              />
+              <.details_field
+                :if={conn.sni_hostname}
+                label="SNI Hostname"
+                value={conn.sni_hostname}
+                monospace
+              />
+              <.details_field
+                :if={conn.handshake_duration_us}
+                label="Handshake Duration"
+                value={"#{format_microseconds(conn.handshake_duration_us)}"}
+              />
+              <.details_field
+                :if={conn.proxy_cert_subject}
+                label="Proxy Cert Subject"
+                value={conn.proxy_cert_subject}
+              />
+              <.details_field
+                :if={conn.proxy_cert_fingerprint}
+                label="Proxy Cert Fingerprint"
+                value={conn.proxy_cert_fingerprint}
+                monospace
+              />
+            <% else %>
+              <.details_empty message="No TLS (plain HTTP connection)" icon="hero-lock-open" />
+            <% end %>
+          </.details_section>
+
+          <.details_section title="Show Traffic">
+            <div class="flex gap-2 flex-wrap">
+              <button
+                type="button"
+                phx-click="show_traffic"
+                phx-target={@target}
+                phx-value-connection-id={conn.id}
+                phx-value-type="inbound"
+                phx-value-tab="recorded"
+                class="inline-flex items-center px-3 py-1.5 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-md shadow-sm"
+                data-no-expand="true"
+              >
+                <.icon name="hero-document-text" class="w-4 h-4 mr-1" /> Recorded Traffic
+              </button>
+              <button
+                type="button"
+                phx-click="show_traffic"
+                phx-target={@target}
+                phx-value-connection-id={conn.id}
+                phx-value-type="inbound"
+                phx-value-tab="websocket"
+                class="inline-flex items-center px-3 py-1.5 text-xs font-medium text-white bg-purple-600 hover:bg-purple-700 rounded-md shadow-sm"
+                data-no-expand="true"
+              >
+                <.icon name="hero-arrows-right-left" class="w-4 h-4 mr-1" /> WebSocket Sessions
+              </button>
+              <button
+                type="button"
+                phx-click="show_traffic"
+                phx-target={@target}
+                phx-value-connection-id={conn.id}
+                phx-value-type="inbound"
+                phx-value-tab="ssl_errors"
+                class="inline-flex items-center px-3 py-1.5 text-xs font-medium text-white bg-red-600 hover:bg-red-700 rounded-md shadow-sm"
+                data-no-expand="true"
+              >
+                <.icon name="hero-shield-exclamation" class="w-4 h-4 mr-1" /> SSL Errors
+              </button>
+            </div>
+          </.details_section>
+        </.details_grid>
+      </:expanded>
+    </.reactive_expandable_table>
+    """
+  end
+
+  # --- Outbound connection table ---
+
+  attr :stream, :any, required: true
+  attr :timezone, :string, default: "UTC"
+  attr :displayed_count, :integer, default: 0
+  attr :target, :any, default: nil
+
+  def outbound_connection_table(assigns) do
+    ~H"""
+    <.reactive_expandable_table
+      id="outbound-connections"
+      rows={@stream}
+      row_id={fn conn -> conn.id end}
+      empty_message="No outbound connections found."
+      timezone={@timezone}
+    >
+      <:col label="Connected" class="w-44" type="datetime" field={:connected_at}></:col>
+      <:col :let={conn} label="Pool" class="w-24">
+        <.pool_type_badge type={conn.pool_type} />
+      </:col>
+      <:col :let={conn} label="Host">
+        <span class="font-mono text-xs truncate">
+          {conn.host}:{conn.port}
+        </span>
+      </:col>
+      <:col :let={conn} label="Scheme" class="w-24">
+        <.scheme_badge scheme={conn.scheme} />
+      </:col>
+      <:col :let={conn} label="TLS" class="hidden md:block w-24">
+        {conn.tls_version || "-"}
+      </:col>
+      <:col :let={conn} label="Duration" class="hidden sm:block w-28">
+        {format_duration(conn.connected_at, conn.disconnected_at)}
+      </:col>
+      <:col :let={conn} label="Status" class="w-28">
+        <.connection_status_badge
+          connected_at={conn.connected_at}
+          disconnected_at={conn.disconnected_at}
+          close_reason={conn.close_reason}
+        />
+      </:col>
+      <:expanded :let={conn}>
+        <.details_grid>
+          <.details_section title="Connection Details">
+            <.details_field label="Host" value={"#{conn.host}:#{conn.port}"} monospace />
+            <.details_field label="Scheme" value={to_string(conn.scheme)} />
+            <.details_field label="Pool Type">
+              <.pool_type_badge type={conn.pool_type} />
+            </.details_field>
+            <.details_field
+              :if={conn.max_concurrent_streams}
+              label="Max Concurrent Streams"
+              value={to_string(conn.max_concurrent_streams)}
+            />
+            <.details_field
+              :if={conn.close_reason}
+              label="Close Reason"
+              value={format_close_reason(conn.close_reason)}
+            />
+          </.details_section>
+
+          <.details_section title="TLS Details">
+            <%= if conn.tls_version do %>
+              <.details_field label="TLS Version" value={conn.tls_version} />
+              <.details_field
+                :if={conn.cipher_suite}
+                label="Cipher Suite"
+                value={conn.cipher_suite}
+                monospace
+              />
+              <.details_field
+                :if={conn.alpn_protocol}
+                label="ALPN Protocol"
+                value={conn.alpn_protocol}
+              />
+              <.details_field
+                :if={conn.handshake_duration_us}
+                label="Handshake Duration"
+                value={"#{format_microseconds(conn.handshake_duration_us)}"}
+              />
+              <.details_field
+                :if={conn.server_cert_subject}
+                label="Server Cert Subject"
+                value={conn.server_cert_subject}
+              />
+              <.details_field
+                :if={conn.server_cert_issuer}
+                label="Server Cert Issuer"
+                value={conn.server_cert_issuer}
+              />
+              <.details_field
+                :if={conn.server_cert_fingerprint}
+                label="Server Cert Fingerprint"
+                value={conn.server_cert_fingerprint}
+                monospace
+              />
+              <.details_field
+                :if={conn.server_cert_key_type}
+                label="Key"
+                value={"#{conn.server_cert_key_type} #{conn.server_cert_key_size || ""}"}
+              />
+            <% else %>
+              <.details_empty message="No TLS (plain HTTP connection)" icon="hero-lock-open" />
+            <% end %>
+          </.details_section>
+
+          <.details_section title="Show Traffic">
+            <div class="flex gap-2">
+              <button
+                type="button"
+                phx-click="show_traffic"
+                phx-target={@target}
+                phx-value-connection-id={conn.id}
+                phx-value-type="outbound"
+                phx-value-tab="recorded"
+                class="inline-flex items-center px-3 py-1.5 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-md shadow-sm"
+                data-no-expand="true"
+              >
+                <.icon name="hero-document-text" class="w-4 h-4 mr-1" /> Recorded Traffic
+              </button>
+            </div>
+          </.details_section>
+        </.details_grid>
+      </:expanded>
+    </.reactive_expandable_table>
+    """
+  end
+
+  # --- Badge components ---
+
+  attr :type, :any, required: true
+
+  def connection_type_badge(assigns) do
+    type_str = to_string(assigns.type)
+    assigns = assign(assigns, :type_str, type_str)
+
+    ~H"""
+    <span class={[
+      "inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium",
+      case @type_str do
+        "https" -> "bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200"
+        "http2" -> "bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200"
+        "http" -> "bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-300"
+        "websocket" -> "bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200"
+        _ -> "bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-300"
+      end
+    ]}>
+      {String.upcase(@type_str)}
+    </span>
+    """
+  end
+
+  attr :type, :any, required: true
+
+  def pool_type_badge(assigns) do
+    type_str = to_string(assigns.type)
+    assigns = assign(assigns, :type_str, type_str)
+
+    ~H"""
+    <span class={[
+      "inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium",
+      case @type_str do
+        "http2" -> "bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200"
+        "http1" -> "bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-300"
+        _ -> "bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-300"
+      end
+    ]}>
+      {String.upcase(@type_str)}
+    </span>
+    """
+  end
+
+  attr :scheme, :any, required: true
+
+  def scheme_badge(assigns) do
+    scheme_str = to_string(assigns.scheme)
+    assigns = assign(assigns, :scheme_str, scheme_str)
+
+    ~H"""
+    <span class={[
+      "inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium",
+      case @scheme_str do
+        "https" -> "bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200"
+        "http" -> "bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-300"
+        _ -> "bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-300"
+      end
+    ]}>
+      {String.upcase(@scheme_str)}
+    </span>
+    """
+  end
+
+  attr :connected_at, :any, required: true
+  attr :disconnected_at, :any, default: nil
+  attr :close_reason, :any, default: nil
+
+  def connection_status_badge(assigns) do
+    ~H"""
+    <%= if @disconnected_at do %>
+      <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-400">
+        Closed
+      </span>
+    <% else %>
+      <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200">
+        <span class="w-1.5 h-1.5 mr-1.5 rounded-full bg-green-500 animate-pulse"></span> Active
+      </span>
+    <% end %>
+    """
+  end
+
+  # --- Helpers ---
+
+  defp format_duration(_connected_at, nil), do: "-"
+
+  defp format_duration(connected_at, disconnected_at) do
+    diff_seconds = DateTime.diff(disconnected_at, connected_at, :second)
+
+    cond do
+      diff_seconds < 1 ->
+        ms = DateTime.diff(disconnected_at, connected_at, :millisecond)
+        "#{ms}ms"
+
+      diff_seconds < 60 ->
+        "#{diff_seconds}s"
+
+      diff_seconds < 3600 ->
+        minutes = div(diff_seconds, 60)
+        secs = rem(diff_seconds, 60)
+        "#{minutes}m #{secs}s"
+
+      true ->
+        hours = div(diff_seconds, 3600)
+        minutes = div(rem(diff_seconds, 3600), 60)
+        "#{hours}h #{minutes}m"
+    end
+  end
+
+  defp format_microseconds(us) when is_integer(us) do
+    cond do
+      us < 1_000 -> "#{us}us"
+      us < 1_000_000 -> "#{Float.round(us / 1_000, 1)}ms"
+      true -> "#{Float.round(us / 1_000_000, 2)}s"
+    end
+  end
+
+  defp format_microseconds(_), do: "-"
+
+  defp format_close_reason(nil), do: "-"
+
+  defp format_close_reason(reason) when is_atom(reason),
+    do: reason |> to_string() |> format_close_reason()
+
+  defp format_close_reason(reason) when is_binary(reason) do
+    reason |> String.replace("_", " ") |> String.capitalize()
+  end
+end

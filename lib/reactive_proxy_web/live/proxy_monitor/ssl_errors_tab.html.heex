@@ -52,6 +52,17 @@
       />
     </div>
 
+    <%!-- Inbound Connection ID Filter --%>
+    <div>
+      <.reactive_filter_text_input
+        label="Inbound Conn ID"
+        name="error_filters[inbound_connection_id]"
+        value={@error_filters["inbound_connection_id"] || ""}
+        placeholder="UUID..."
+        id="error-inbound-connection-id"
+      />
+    </div>
+
     <%!-- Time Range Filter --%>
     <div>
       <.reactive_filter_select

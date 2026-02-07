@@ -166,6 +166,19 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
     {:noreply, socket}
   end
 
+  def handle_event("show_connection", %{"connection-id" => conn_id}, socket) do
+    filter_params =
+      %{
+        "monitor_tab" => "connections",
+        "connection_id" => conn_id,
+        "connection_subtab" => "inbound"
+      }
+      |> put_time_range_params(socket)
+
+    notify_parent({:url_params_changed, filter_params})
+    {:noreply, socket}
+  end
+
   def handle_event("change_errors_time_range", %{"time_range" => "custom"}, socket) do
     socket =
       socket
@@ -353,7 +366,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
     %{
       "host" => "",
       "message" => "",
-      "direction" => ""
+      "direction" => "",
+      "inbound_connection_id" => ""
     }
   end
 
@@ -462,7 +476,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
     passes_time_range?(error, time_range) and
       matches_host_filter?(error, filters["host"]) and
       matches_message_filter?(error, filters["message"]) and
-      matches_direction_filter?(error, filters["direction"])
+      matches_direction_filter?(error, filters["direction"]) and
+      matches_connection_filter?(error, filters["inbound_connection_id"])
   end
 
   defp passes_time_range?(error, time_range) do
@@ -480,6 +495,13 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
 
   defp matches_direction_filter?(_error, ""), do: true
   defp matches_direction_filter?(error, dir), do: to_string(error.error_direction) == dir
+
+  defp matches_connection_filter?(_error, nil), do: true
+  defp matches_connection_filter?(_error, ""), do: true
+
+  defp matches_connection_filter?(error, conn_id) do
+    to_string(Map.get(error, :inbound_connection_id) || "") == conn_id
+  end
 
   defp reload_errors(socket, action_description, host) do
     errors = load_error_list(socket, [])
@@ -548,6 +570,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
     |> apply_error_host_filter(filters)
     |> apply_error_message_filter(filters)
     |> apply_error_direction_filter(filters)
+    |> apply_inbound_connection_id_filter(filters)
     |> apply_error_tenant_context(current_user)
   end
 
@@ -563,7 +586,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
       :error_message,
       :server_certificate_pem,
       :server_certificate_chain,
-      :occurred_at
+      :occurred_at,
+      :inbound_connection_id
     ]
   end
 
@@ -587,6 +611,13 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
       "upstream" -> Ash.Query.filter(query, error_direction == :upstream)
       "client_handshake" -> Ash.Query.filter(query, error_direction == :client_handshake)
       _ -> query
+    end
+  end
+
+  defp apply_inbound_connection_id_filter(query, filters) do
+    case Map.get(filters, "inbound_connection_id", "") do
+      "" -> query
+      conn_id -> Ash.Query.filter(query, inbound_connection_id == ^conn_id)
     end
   end
 
@@ -715,5 +746,21 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
 
   defp notify_parent(msg) do
     send(self(), {:ssl_errors_tab, msg})
+  end
+
+  defp put_time_range_params(params, socket) do
+    time_range = socket.assigns.errors_time_range
+
+    params
+    |> Map.put("time_range", to_string(time_range))
+    |> then(fn p ->
+      if time_range == :custom do
+        p
+        |> Map.put("date_from", socket.assigns.date_from)
+        |> Map.put("date_to", socket.assigns.date_to)
+      else
+        p
+      end
+    end)
   end
 end

@@ -1,0 +1,665 @@
+defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
+  @moduledoc """
+  LiveComponent for the Connections tab in the Proxy Monitor.
+
+  Displays inbound and outbound proxy connections with filtering,
+  pagination, and real-time updates via StreamBuffer.
+  """
+
+  use ReactiveProxyWeb, :live_component
+  require Logger
+
+  import Ecto.Query, except: [update: 3]
+  import ReactiveProxyWeb.Components.ConnectionComponents
+
+  alias ReactiveProxy.Repo
+
+  @page_size 20
+
+  @impl true
+  def mount(socket) do
+    {:ok,
+     socket
+     |> assign(:initialized, false)
+     |> assign(:subtab, "inbound")
+     |> assign(:conn_page, 1)
+     |> assign(:conn_per_page, @page_size)
+     |> assign(:conn_paused, false)
+     |> assign(:conn_pending_updates, 0)
+     |> assign(:conn_time_range, 60)
+     |> assign(:conn_custom_range, false)
+     |> assign(:conn_filters, default_filters())
+     |> assign(:conn_filter_form, to_form(default_filters()))
+     |> assign(:conn_active_filter_count, 0)
+     |> assign(:conn_total_count, 0)
+     |> assign(:conn_displayed_count, 0)
+     |> assign(:new_conn_count, 0)
+     |> assign(:date_from, "")
+     |> assign(:date_to, "")
+     |> assign(:expanded_rows, MapSet.new())
+     |> stream(:connections, [])}
+  end
+
+  @impl true
+  def update(%{inbound_batch: batch}, socket) do
+    socket = process_connection_batch(socket, batch, "inbound")
+    {:ok, socket}
+  end
+
+  def update(%{outbound_batch: batch}, socket) do
+    socket = process_connection_batch(socket, batch, "outbound")
+    {:ok, socket}
+  end
+
+  def update(%{expand_row: row_id}, socket) do
+    expanded_rows = MapSet.put(socket.assigns.expanded_rows, row_id)
+    {:ok, assign(socket, :expanded_rows, expanded_rows)}
+  end
+
+  def update(%{collapse_row: row_id}, socket) do
+    expanded_rows = MapSet.delete(socket.assigns.expanded_rows, row_id)
+    {:ok, assign(socket, :expanded_rows, expanded_rows)}
+  end
+
+  def update(%{refresh: true}, socket) do
+    has_expanded = MapSet.size(socket.assigns.expanded_rows) > 0
+
+    if socket.assigns.conn_page == 1 and not has_expanded do
+      {:ok, load_connections(socket)}
+    else
+      {:ok, socket}
+    end
+  end
+
+  def update(assigns, socket) do
+    socket =
+      socket
+      |> assign(:tenant_id, assigns.tenant_id)
+      |> assign(:current_user, assigns.current_user)
+      |> assign(:timezone, assigns[:timezone] || "UTC")
+      |> assign(:filters_collapsed, assigns[:filters_collapsed] || false)
+      |> assign(:conn_paused, assigns[:initial_paused] || false)
+      |> assign(:conn_pending_updates, assigns[:pending_updates] || 0)
+      |> maybe_initialize(assigns)
+      |> maybe_apply_cross_tab_filter(assigns)
+
+    {:ok, socket}
+  end
+
+  defp maybe_initialize(socket, assigns) do
+    if socket.assigns.initialized do
+      socket
+    else
+      initial_time_range = assigns[:initial_time_range] || 60
+      initial_date_from = assigns[:initial_date_from] || ""
+      initial_date_to = assigns[:initial_date_to] || ""
+      initial_connection_id = assigns[:initial_connection_id] || ""
+      initial_subtab = assigns[:initial_subtab] || "inbound"
+
+      # If a connection_id filter is provided, apply it
+      filters =
+        if initial_connection_id != "" do
+          Map.put(default_filters(), "connection_id", initial_connection_id)
+        else
+          default_filters()
+        end
+
+      socket
+      |> assign(:initialized, true)
+      |> assign(:subtab, initial_subtab)
+      |> assign(:conn_time_range, initial_time_range)
+      |> assign(:conn_custom_range, initial_time_range == :custom)
+      |> assign(:date_from, initial_date_from)
+      |> assign(:date_to, initial_date_to)
+      |> assign(:conn_filters, filters)
+      |> assign(:conn_filter_form, to_form(filters))
+      |> assign(:conn_active_filter_count, count_active_filters(filters))
+      |> load_connections()
+    end
+  end
+
+  # Apply cross-tab filter when already initialized and connection_id changes via URL
+  defp maybe_apply_cross_tab_filter(socket, assigns) do
+    if not socket.assigns.initialized do
+      socket
+    else
+      new_connection_id = assigns[:initial_connection_id] || ""
+      current_connection_id = socket.assigns.conn_filters["connection_id"] || ""
+
+      new_subtab = assigns[:initial_subtab]
+
+      socket =
+        if new_subtab && new_subtab != socket.assigns.subtab do
+          assign(socket, :subtab, new_subtab)
+        else
+          socket
+        end
+
+      if new_connection_id != "" and new_connection_id != current_connection_id do
+        filters = Map.put(socket.assigns.conn_filters, "connection_id", new_connection_id)
+
+        socket
+        |> assign(:conn_filters, filters)
+        |> assign(:conn_filter_form, to_form(filters))
+        |> assign(:conn_active_filter_count, count_active_filters(filters))
+        |> assign(:conn_page, 1)
+        |> load_connections()
+      else
+        socket
+      end
+    end
+  end
+
+  # --- Event handlers ---
+
+  @impl true
+  def handle_event("switch_subtab", %{"subtab" => subtab}, socket)
+      when subtab in ["inbound", "outbound"] do
+    socket =
+      socket
+      |> assign(:subtab, subtab)
+      |> assign(:conn_page, 1)
+      |> assign(:new_conn_count, 0)
+      |> load_connections()
+
+    {:noreply, socket}
+  end
+
+  def handle_event("toggle_conn_pause", _params, socket) do
+    new_paused = !socket.assigns.conn_paused
+
+    socket =
+      if new_paused do
+        assign(socket, :conn_paused, true)
+      else
+        socket
+        |> assign(:conn_paused, false)
+        |> assign(:conn_pending_updates, 0)
+        |> load_connections()
+      end
+
+    send(self(), {:connections_pause_changed, new_paused})
+
+    {:noreply, socket}
+  end
+
+  def handle_event("conn_page_change", %{"page" => page_str}, socket) do
+    page = SafeParams.to_page(page_str)
+    connections = load_connection_list(socket, page: page)
+
+    socket =
+      socket
+      |> assign(:conn_page, page)
+      |> stream(:connections, connections, reset: true)
+      |> assign(:conn_displayed_count, length(connections))
+      |> then(fn s ->
+        if page == 1, do: assign(s, :new_conn_count, 0), else: s
+      end)
+
+    {:noreply, socket}
+  end
+
+  def handle_event("refresh", _params, socket) do
+    socket =
+      socket
+      |> assign(:conn_page, 1)
+      |> load_connections()
+
+    {:noreply, socket}
+  end
+
+  def handle_event("change_conn_time_range", %{"time_range" => "custom"}, socket) do
+    socket =
+      socket
+      |> assign(:conn_time_range, :custom)
+      |> assign(:conn_custom_range, true)
+
+    notify_parent({:url_params_changed, %{"time_range" => "custom"}})
+
+    {:noreply, socket}
+  end
+
+  def handle_event("change_conn_time_range", %{"time_range" => time_range_str}, socket) do
+    time_range = SafeParams.to_time_range(time_range_str)
+
+    total_count = count_connections(socket, time_range)
+    connections = load_connection_list(socket, time_range: time_range, page: 1)
+
+    socket =
+      socket
+      |> assign(:conn_time_range, time_range)
+      |> assign(:conn_custom_range, false)
+      |> assign(:conn_page, 1)
+      |> assign(:conn_total_count, total_count)
+      |> stream(:connections, connections, reset: true)
+      |> assign(:conn_displayed_count, length(connections))
+
+    notify_parent({:url_params_changed, %{"time_range" => time_range_str}})
+
+    {:noreply, socket}
+  end
+
+  def handle_event("change_conn_date_range", %{"conn_date_from" => date_from}, socket) do
+    handle_date_range_change(socket, date_from, socket.assigns.date_to)
+  end
+
+  def handle_event("change_conn_date_range", %{"conn_date_to" => date_to}, socket) do
+    handle_date_range_change(socket, socket.assigns.date_from, date_to)
+  end
+
+  def handle_event("update_conn_filters", %{"conn_filters" => filters}, socket) do
+    active_count = count_active_filters(filters)
+    time_range = get_effective_time_range(socket)
+
+    total_count = count_connections(socket, time_range, filters)
+    connections = load_connection_list(socket, time_range: time_range, filters: filters, page: 1)
+
+    socket =
+      socket
+      |> assign(:conn_filters, filters)
+      |> assign(:conn_filter_form, to_form(filters))
+      |> assign(:conn_active_filter_count, active_count)
+      |> assign(:conn_page, 1)
+      |> assign(:conn_total_count, total_count)
+      |> stream(:connections, connections, reset: true)
+      |> assign(:conn_displayed_count, length(connections))
+
+    {:noreply, socket}
+  end
+
+  # Navigate to a traffic tab filtered by this connection's traffic
+  def handle_event("show_traffic", %{"connection-id" => conn_id, "type" => type} = params, socket) do
+    target_tab = Map.get(params, "tab", "recorded")
+
+    filter_key =
+      case type do
+        "inbound" -> "inbound_connection_id"
+        "outbound" -> "outbound_connection_id"
+        _ -> "inbound_connection_id"
+      end
+
+    monitor_tab =
+      case target_tab do
+        "websocket" -> "websocket"
+        "ssl_errors" -> "ssl_errors"
+        _ -> "recorded"
+      end
+
+    filter_params =
+      %{
+        "monitor_tab" => monitor_tab,
+        filter_key => conn_id
+      }
+      |> put_time_range_params(socket)
+
+    notify_parent({:url_params_changed, filter_params})
+    {:noreply, socket}
+  end
+
+  def handle_event("clear_conn_filters", _params, socket) do
+    filters = default_filters()
+    time_range = get_effective_time_range(socket)
+
+    total_count = count_connections(socket, time_range, filters)
+    connections = load_connection_list(socket, time_range: time_range, filters: filters, page: 1)
+
+    socket =
+      socket
+      |> assign(:conn_filters, filters)
+      |> assign(:conn_filter_form, to_form(filters))
+      |> assign(:conn_active_filter_count, 0)
+      |> assign(:conn_page, 1)
+      |> assign(:conn_total_count, total_count)
+      |> stream(:connections, connections, reset: true)
+      |> assign(:conn_displayed_count, length(connections))
+
+    {:noreply, socket}
+  end
+
+  # --- Private functions ---
+
+  defp default_filters do
+    %{
+      "host" => "",
+      "connection_type" => "",
+      "status" => "",
+      "connection_id" => ""
+    }
+  end
+
+  defp load_connections(socket) do
+    time_range = get_effective_time_range(socket)
+    filters = socket.assigns.conn_filters
+
+    total_count = count_connections(socket, time_range, filters)
+    connections = load_connection_list(socket, time_range: time_range, filters: filters, page: 1)
+
+    socket
+    |> assign(:conn_total_count, total_count)
+    |> assign(:conn_page, 1)
+    |> stream(:connections, connections, reset: true)
+    |> assign(:conn_displayed_count, length(connections))
+  end
+
+  defp load_connection_list(socket, opts) do
+    time_range = Keyword.get(opts, :time_range, get_effective_time_range(socket))
+    filters = Keyword.get(opts, :filters, socket.assigns.conn_filters)
+    page = Keyword.get(opts, :page, socket.assigns.conn_page)
+    per_page = socket.assigns.conn_per_page
+    offset = (page - 1) * per_page
+
+    query_connections(socket.assigns.subtab, socket.assigns.tenant_id, time_range, filters,
+      limit: per_page,
+      offset: offset
+    )
+  end
+
+  defp count_connections(socket, time_range, filters \\ nil) do
+    filters = filters || socket.assigns.conn_filters
+    count_connection_query(socket.assigns.subtab, socket.assigns.tenant_id, time_range, filters)
+  end
+
+  defp get_effective_time_range(socket) do
+    case socket.assigns.conn_time_range do
+      :custom ->
+        get_time_range_from_dates(
+          socket.assigns.date_from,
+          socket.assigns.date_to
+        )
+
+      minutes when is_integer(minutes) ->
+        minutes
+    end
+  end
+
+  defp get_time_range_from_dates(date_from, date_to) do
+    with {:ok, from_dt, _} <- DateTime.from_iso8601(date_from),
+         {:ok, to_dt, _} <- DateTime.from_iso8601(date_to) do
+      DateTime.diff(to_dt, from_dt, :minute)
+    else
+      _ -> 60
+    end
+  end
+
+  defp handle_date_range_change(socket, date_from, date_to) do
+    socket =
+      socket
+      |> assign(:date_from, date_from)
+      |> assign(:date_to, date_to)
+
+    if date_from != "" and date_to != "" do
+      socket = load_connections(socket)
+      notify_parent({:url_params_changed, %{"date_from" => date_from, "date_to" => date_to}})
+      {:noreply, socket}
+    else
+      {:noreply, socket}
+    end
+  end
+
+  defp process_connection_batch(socket, batch, source_subtab) do
+    # Only process if the batch matches the currently viewed subtab
+    if socket.assigns.subtab != source_subtab do
+      socket
+    else
+      Enum.reduce(batch.messages, socket, fn message, acc_socket ->
+        case message do
+          {event, conn_data} when event in [:inbound_open, :outbound_open] ->
+            handle_new_connection(acc_socket, conn_data)
+
+          _ ->
+            acc_socket
+        end
+      end)
+    end
+  end
+
+  defp handle_new_connection(socket, conn_data) do
+    if socket.assigns.conn_paused do
+      assign(socket, :conn_pending_updates, socket.assigns.conn_pending_updates + 1)
+    else
+      if socket.assigns.conn_page == 1 do
+        socket
+        |> stream_insert(:connections, conn_data, at: 0, limit: @page_size)
+        |> update(:conn_displayed_count, &min(&1 + 1, @page_size))
+        |> update(:conn_total_count, &(&1 + 1))
+      else
+        update(socket, :new_conn_count, &(&1 + 1))
+      end
+    end
+  end
+
+  defp count_active_filters(filters) do
+    Enum.count(filters, fn {_key, value} ->
+      value != "" and value != nil
+    end)
+  end
+
+  # --- Database query functions ---
+
+  defp query_connections("inbound", tenant_id, time_range, filters, opts) do
+    limit = Keyword.get(opts, :limit, @page_size)
+    offset = Keyword.get(opts, :offset, 0)
+
+    "inbound_connections"
+    |> base_inbound_query(tenant_id, time_range)
+    |> apply_inbound_filters(filters)
+    |> order_by([c], desc: c.connected_at)
+    |> limit(^limit)
+    |> offset(^offset)
+    |> select([c], %{
+      id: type(c.id, :string),
+      connection_id: c.connection_id,
+      connection_type: c.connection_type,
+      client_ip: c.client_ip,
+      client_port: c.client_port,
+      target_host: c.target_host,
+      target_port: c.target_port,
+      tls_version: c.tls_version,
+      cipher_suite: c.cipher_suite,
+      alpn_protocol: c.alpn_protocol,
+      sni_hostname: c.sni_hostname,
+      proxy_cert_fingerprint: c.proxy_cert_fingerprint,
+      proxy_cert_subject: c.proxy_cert_subject,
+      handshake_duration_us: c.handshake_duration_us,
+      connected_at: c.connected_at,
+      disconnected_at: c.disconnected_at,
+      close_reason: c.close_reason
+    })
+    |> Repo.all()
+    |> Enum.map(&normalize_datetimes/1)
+  rescue
+    error ->
+      Logger.error("Failed to query inbound connections: #{inspect(error)}")
+      []
+  end
+
+  defp query_connections("outbound", tenant_id, time_range, filters, opts) do
+    limit = Keyword.get(opts, :limit, @page_size)
+    offset = Keyword.get(opts, :offset, 0)
+
+    "outbound_connections"
+    |> base_outbound_query(tenant_id, time_range)
+    |> apply_outbound_filters(filters)
+    |> order_by([c], desc: c.connected_at)
+    |> limit(^limit)
+    |> offset(^offset)
+    |> select([c], %{
+      id: type(c.id, :string),
+      pool_type: c.pool_type,
+      host: c.host,
+      port: c.port,
+      scheme: c.scheme,
+      tls_version: c.tls_version,
+      cipher_suite: c.cipher_suite,
+      alpn_protocol: c.alpn_protocol,
+      server_cert_fingerprint: c.server_cert_fingerprint,
+      server_cert_subject: c.server_cert_subject,
+      server_cert_issuer: c.server_cert_issuer,
+      server_cert_key_type: c.server_cert_key_type,
+      server_cert_key_size: c.server_cert_key_size,
+      handshake_duration_us: c.handshake_duration_us,
+      max_concurrent_streams: c.max_concurrent_streams,
+      connected_at: c.connected_at,
+      disconnected_at: c.disconnected_at,
+      close_reason: c.close_reason
+    })
+    |> Repo.all()
+    |> Enum.map(&normalize_datetimes/1)
+  rescue
+    error ->
+      Logger.error("Failed to query outbound connections: #{inspect(error)}")
+      []
+  end
+
+  defp count_connection_query("inbound", tenant_id, time_range, filters) do
+    "inbound_connections"
+    |> base_inbound_query(tenant_id, time_range)
+    |> apply_inbound_filters(filters)
+    |> Repo.aggregate(:count)
+  rescue
+    error ->
+      Logger.error("Failed to count inbound connections: #{inspect(error)}")
+      0
+  end
+
+  defp count_connection_query("outbound", tenant_id, time_range, filters) do
+    "outbound_connections"
+    |> base_outbound_query(tenant_id, time_range)
+    |> apply_outbound_filters(filters)
+    |> Repo.aggregate(:count)
+  rescue
+    error ->
+      Logger.error("Failed to count outbound connections: #{inspect(error)}")
+      0
+  end
+
+  defp base_inbound_query(table, tenant_id, time_range) do
+    query = from(c in table, where: c.tenant_id == type(^tenant_id, :binary_id))
+
+    if is_integer(time_range) and time_range > 0 do
+      cutoff = DateTime.add(DateTime.utc_now(), -time_range, :minute)
+      where(query, [c], c.connected_at >= ^cutoff)
+    else
+      query
+    end
+  end
+
+  defp base_outbound_query(table, tenant_id, time_range) do
+    query = from(c in table, where: c.tenant_id == type(^tenant_id, :binary_id))
+
+    if is_integer(time_range) and time_range > 0 do
+      cutoff = DateTime.add(DateTime.utc_now(), -time_range, :minute)
+      where(query, [c], c.connected_at >= ^cutoff)
+    else
+      query
+    end
+  end
+
+  defp apply_inbound_filters(query, filters) do
+    query
+    |> maybe_filter_host(filters, :target_host)
+    |> maybe_filter_connection_type(filters)
+    |> maybe_filter_status(filters)
+    |> maybe_filter_connection_id(filters)
+  end
+
+  defp apply_outbound_filters(query, filters) do
+    query
+    |> maybe_filter_host(filters, :host)
+    |> maybe_filter_pool_type(filters)
+    |> maybe_filter_status(filters)
+    |> maybe_filter_connection_id(filters)
+  end
+
+  defp maybe_filter_host(query, %{"host" => ""}, _field), do: query
+  defp maybe_filter_host(query, %{"host" => nil}, _field), do: query
+
+  defp maybe_filter_host(query, %{"host" => pattern}, field) do
+    pattern = "%#{pattern}%"
+
+    case field do
+      :target_host -> where(query, [c], ilike(c.target_host, ^pattern))
+      :host -> where(query, [c], ilike(c.host, ^pattern))
+    end
+  end
+
+  defp maybe_filter_host(query, _filters, _field), do: query
+
+  defp maybe_filter_connection_type(query, %{"connection_type" => ""}), do: query
+  defp maybe_filter_connection_type(query, %{"connection_type" => nil}), do: query
+
+  defp maybe_filter_connection_type(query, %{"connection_type" => type}) do
+    where(query, [c], c.connection_type == ^type)
+  end
+
+  defp maybe_filter_connection_type(query, _), do: query
+
+  defp maybe_filter_pool_type(query, %{"connection_type" => ""}), do: query
+  defp maybe_filter_pool_type(query, %{"connection_type" => nil}), do: query
+
+  defp maybe_filter_pool_type(query, %{"connection_type" => type}) do
+    where(query, [c], c.pool_type == ^type)
+  end
+
+  defp maybe_filter_pool_type(query, _), do: query
+
+  defp maybe_filter_status(query, %{"status" => ""}), do: query
+  defp maybe_filter_status(query, %{"status" => nil}), do: query
+
+  defp maybe_filter_status(query, %{"status" => "active"}) do
+    where(query, [c], is_nil(c.disconnected_at))
+  end
+
+  defp maybe_filter_status(query, %{"status" => "closed"}) do
+    where(query, [c], not is_nil(c.disconnected_at))
+  end
+
+  defp maybe_filter_status(query, _), do: query
+
+  defp maybe_filter_connection_id(query, %{"connection_id" => ""}), do: query
+  defp maybe_filter_connection_id(query, %{"connection_id" => nil}), do: query
+
+  defp maybe_filter_connection_id(query, %{"connection_id" => id}) do
+    case Ecto.UUID.cast(id) do
+      {:ok, _uuid} -> where(query, [c], c.id == type(^id, :binary_id))
+      :error -> where(query, [c], false)
+    end
+  end
+
+  defp maybe_filter_connection_id(query, _), do: query
+
+  defp put_time_range_params(params, socket) do
+    time_range = socket.assigns.conn_time_range
+
+    params
+    |> Map.put("time_range", to_string(time_range))
+    |> then(fn p ->
+      if time_range == :custom do
+        p
+        |> Map.put("date_from", socket.assigns.date_from)
+        |> Map.put("date_to", socket.assigns.date_to)
+      else
+        p
+      end
+    end)
+  end
+
+  # Raw Ecto queries against string table names return NaiveDateTime.
+  # The expandable table component needs DateTime for shift_zone/3.
+  defp normalize_datetimes(row) do
+    row
+    |> maybe_to_utc_datetime(:connected_at)
+    |> maybe_to_utc_datetime(:disconnected_at)
+  end
+
+  defp maybe_to_utc_datetime(row, key) do
+    case Map.get(row, key) do
+      %NaiveDateTime{} = ndt -> Map.put(row, key, DateTime.from_naive!(ndt, "Etc/UTC"))
+      _ -> row
+    end
+  end
+
+  defp notify_parent(msg) do
+    send(self(), {:connections_tab, msg})
+  end
+end
