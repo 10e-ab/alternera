@@ -92,6 +92,22 @@ proxy_overrides =
     ),
     if(env = System.get_env("REACTIVE_PROXY_MAX_TOTAL_CONNECTIONS"),
       do: {:max_total_connections, String.to_integer(env)}
+    ),
+    # Security hardening settings
+    if(env = System.get_env("REACTIVE_PROXY_MAX_CONNECTIONS_PER_IP"),
+      do: {:max_connections_per_ip, String.to_integer(env)}
+    ),
+    if(env = System.get_env("REACTIVE_PROXY_MAX_HEADER_COUNT"),
+      do: {:max_header_count, String.to_integer(env)}
+    ),
+    if(env = System.get_env("REACTIVE_PROXY_MAX_HEADER_SIZE_BYTES"),
+      do: {:max_header_size_bytes, String.to_integer(env)}
+    ),
+    if(env = System.get_env("REACTIVE_PROXY_FAILED_AUTH_MAX_ATTEMPTS"),
+      do: {:failed_auth_max_attempts, String.to_integer(env)}
+    ),
+    if(env = System.get_env("REACTIVE_PROXY_FAILED_AUTH_BLOCK_DURATION_MS"),
+      do: {:failed_auth_block_duration_ms, String.to_integer(env)}
     )
   ]
   |> Enum.reject(&is_nil/1)

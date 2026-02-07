@@ -27,11 +27,16 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
 
   @default_max_pending_handshakes 500
   @default_max_total_connections 10_000
+  @default_max_connections_per_ip 50
 
   # ETS table for tenant connection counts
   @tenant_connections_table :tenant_connection_counts
   # ETS table for tracking which PIDs have claimed which tenant slots
   @tenant_pid_table :tenant_connection_pids
+  # ETS table for per-IP connection counts (pre-auth flood protection)
+  @ip_connection_counts_table :ip_connection_counts
+  # ETS table for tracking which PIDs have claimed which IP slots
+  @ip_pid_table :ip_connection_pids
 
   # Client API
 
@@ -76,6 +81,101 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
     GenServer.call(__MODULE__, :stats, 1000)
   catch
     :exit, _ -> %{pending_handshakes: 0, total_admitted: 0, total_rejected: 0}
+  end
+
+  # Pre-auth per-IP connection limiting
+
+  @doc """
+  Request admission for a connection from a specific IP address.
+  This is called AFTER request_admission() succeeds, to enforce per-IP limits.
+
+  Returns :ok if admitted, {:error, :ip_limit_exceeded} if the IP has too many connections.
+
+  The calling process is monitored - when it dies, the IP slot is automatically released.
+  """
+  @spec request_admission_for_ip(tuple() | binary()) :: :ok | {:error, :ip_limit_exceeded}
+  def request_admission_for_ip(client_ip) do
+    request_admission_for_ip(client_ip, self())
+  end
+
+  @doc """
+  Request admission for a connection from a specific IP on behalf of a process.
+  """
+  @spec request_admission_for_ip(tuple() | binary(), pid()) :: :ok | {:error, :ip_limit_exceeded}
+  def request_admission_for_ip(client_ip, pid) when is_pid(pid) do
+    ip_key = normalize_ip(client_ip)
+    max_per_ip = get_config(:max_connections_per_ip)
+
+    current = get_ip_connection_count(ip_key)
+
+    if current >= max_per_ip do
+      Logger.warning(
+        "[ConnectionAdmission] Per-IP limit exceeded for #{ip_key}: #{current}/#{max_per_ip}"
+      )
+
+      emit_ip_rejection_telemetry(ip_key, current, max_per_ip)
+      {:error, :ip_limit_exceeded}
+    else
+      increment_ip_count(ip_key)
+      register_ip_pid(ip_key, pid)
+      :ok
+    end
+  end
+
+  @doc """
+  Release an IP connection slot. Call this when connection closes.
+  Note: This is also called automatically when the process dies.
+  """
+  @spec release_ip_slot(tuple() | binary()) :: :ok
+  def release_ip_slot(client_ip) do
+    release_ip_slot(client_ip, self())
+  end
+
+  @doc """
+  Release an IP connection slot for a specific process.
+  """
+  @spec release_ip_slot(tuple() | binary(), pid()) :: :ok
+  def release_ip_slot(client_ip, pid) when is_pid(pid) do
+    ip_key = normalize_ip(client_ip)
+
+    if unregister_ip_pid(ip_key, pid) do
+      decrement_ip_count(ip_key)
+    end
+
+    :ok
+  end
+
+  @doc """
+  Get current connection count for an IP address.
+  """
+  @spec get_ip_connection_count(binary()) :: non_neg_integer()
+  def get_ip_connection_count(ip_key) when is_binary(ip_key) do
+    if ip_table_exists?() do
+      case :ets.lookup(@ip_connection_counts_table, ip_key) do
+        [{^ip_key, count}] -> count
+        [] -> 0
+      end
+    else
+      0
+    end
+  rescue
+    ArgumentError -> 0
+  end
+
+  @doc """
+  Reset connection count for an IP. Use for testing.
+  """
+  @spec reset_ip_connection_count(tuple() | binary()) :: :ok
+  def reset_ip_connection_count(client_ip) do
+    ip_key = normalize_ip(client_ip)
+
+    if ip_table_exists?() do
+      :ets.delete(@ip_connection_counts_table, ip_key)
+    end
+
+    :ok
+  rescue
+    ArgumentError -> :ok
   end
 
   # Phase 2: Per-tenant connection quota functions
@@ -234,9 +334,30 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
       {:read_concurrency, true}
     ])
 
+    # Create ETS table for per-IP connection counts (pre-auth flood protection)
+    :ets.new(@ip_connection_counts_table, [
+      :named_table,
+      :set,
+      :public,
+      {:write_concurrency, true},
+      {:read_concurrency, true}
+    ])
+
+    # Create ETS table for tracking PIDs that have claimed IP slots
+    # Key: {ip_key, pid}, Value: monitor_ref
+    :ets.new(@ip_pid_table, [
+      :named_table,
+      :set,
+      :public,
+      {:write_concurrency, true},
+      {:read_concurrency, true}
+    ])
+
+    max_per_ip = get_config(:max_connections_per_ip)
+
     Logger.info(
       "[ConnectionAdmission] Started with max_pending_handshakes=#{max_pending}, " <>
-        "max_total_connections=#{max_total}"
+        "max_total_connections=#{max_total}, max_connections_per_ip=#{max_per_ip}"
     )
 
     state = %{
@@ -343,6 +464,9 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
     # Also check if this was a tenant slot monitor
     release_tenant_slot_by_monitor(ref, pid)
 
+    # Also check if this was an IP slot monitor
+    release_ip_slot_by_monitor(ref, pid)
+
     {:noreply,
      %{state | pending_handshakes: new_pending, total_released: state.total_released + released}}
   end
@@ -367,6 +491,13 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
           proxy_config,
           :max_total_connections,
           Keyword.get(proxy_defaults, :max_total_connections, @default_max_total_connections)
+        )
+
+      :max_connections_per_ip ->
+        Keyword.get(
+          proxy_config,
+          :max_connections_per_ip,
+          Keyword.get(proxy_defaults, :max_connections_per_ip, @default_max_connections_per_ip)
         )
     end
   end
@@ -505,5 +636,113 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
     :ets.whereis(@tenant_pid_table) != :undefined
   rescue
     _ -> false
+  end
+
+  # IP connection tracking helpers
+
+  # Normalize IP to string for consistent keys
+  defp normalize_ip(ip) when is_tuple(ip) do
+    ip |> Tuple.to_list() |> Enum.join(".")
+  end
+
+  defp normalize_ip(ip) when is_binary(ip), do: ip
+
+  # Check if IP connections ETS table exists
+  defp ip_table_exists? do
+    :ets.whereis(@ip_connection_counts_table) != :undefined
+  rescue
+    _ -> false
+  end
+
+  # Check if IP PID table exists
+  defp ip_pid_table_exists? do
+    :ets.whereis(@ip_pid_table) != :undefined
+  rescue
+    _ -> false
+  end
+
+  # Atomically increment IP connection count
+  defp increment_ip_count(ip_key) do
+    if ip_table_exists?() do
+      :ets.update_counter(@ip_connection_counts_table, ip_key, {2, 1}, {ip_key, 0})
+    end
+  rescue
+    ArgumentError -> :ok
+  end
+
+  # Atomically decrement IP connection count (minimum 0)
+  defp decrement_ip_count(ip_key) do
+    if ip_table_exists?() do
+      try do
+        :ets.update_counter(@ip_connection_counts_table, ip_key, {2, -1, 0, 0})
+      rescue
+        ArgumentError -> :ok
+      end
+    end
+  rescue
+    ArgumentError -> :ok
+  end
+
+  # Register a PID as having claimed an IP slot
+  defp register_ip_pid(ip_key, pid) do
+    if ip_pid_table_exists?() do
+      case :ets.lookup(@ip_pid_table, {ip_key, pid}) do
+        [] ->
+          ref = GenServer.call(__MODULE__, {:monitor_tenant_pid, pid}, 5000)
+          :ets.insert(@ip_pid_table, {{ip_key, pid}, ref})
+
+        _ ->
+          :ok
+      end
+    end
+  rescue
+    _ -> :ok
+  catch
+    :exit, _ -> :ok
+  end
+
+  # Unregister a PID from having an IP slot
+  defp unregister_ip_pid(ip_key, pid) do
+    if ip_pid_table_exists?() do
+      case :ets.lookup(@ip_pid_table, {ip_key, pid}) do
+        [{{^ip_key, ^pid}, ref}] ->
+          :ets.delete(@ip_pid_table, {ip_key, pid})
+          Process.demonitor(ref, [:flush])
+          true
+
+        [] ->
+          false
+      end
+    else
+      false
+    end
+  rescue
+    _ -> false
+  end
+
+  # Release IP slot when a monitored process dies
+  defp release_ip_slot_by_monitor(ref, pid) do
+    if ip_pid_table_exists?() do
+      case :ets.match(@ip_pid_table, {{:"$1", pid}, ref}) do
+        [[ip_key]] ->
+          :ets.delete(@ip_pid_table, {ip_key, pid})
+          decrement_ip_count(ip_key)
+
+          Logger.debug("[ConnectionAdmission] Auto-released IP slot for #{ip_key} (process died)")
+
+        _ ->
+          :ok
+      end
+    end
+  rescue
+    _ -> :ok
+  end
+
+  defp emit_ip_rejection_telemetry(ip_key, current, limit) do
+    :telemetry.execute(
+      [:reactive_proxy, :connection_admission, :ip_limit_exceeded],
+      %{count: 1},
+      %{ip: ip_key, current: current, limit: limit}
+    )
   end
 end

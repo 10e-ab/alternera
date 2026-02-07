@@ -7,6 +7,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   require Logger
   alias ReactiveProxy.Proxy.AcceptWorkerSupervisor
   alias ReactiveProxy.Proxy.Authenticator
+  alias ReactiveProxy.Proxy.AuthRateLimiter
   alias ReactiveProxy.Proxy.CertificateError
   alias ReactiveProxy.Proxy.CertificateErrorRecorder
   alias ReactiveProxy.Proxy.ConnectionAdmission
@@ -64,6 +65,15 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     defaults_key = :"outbound_#{key}"
 
     Keyword.get(outbound_config, key, Keyword.get(proxy_defaults, defaults_key, default))
+  end
+
+  # Helper to get security configuration (pre-auth flood protection)
+  # Precedence: :proxy (env var overrides) -> :proxy_defaults (config.exs)
+  defp get_security_config(key, default) do
+    proxy_config = Application.get_env(:reactive_proxy, :proxy, [])
+    proxy_defaults = Application.get_env(:reactive_proxy, :proxy_defaults, [])
+
+    Keyword.get(proxy_config, key, Keyword.get(proxy_defaults, key, default))
   end
 
   # Client API
@@ -224,9 +234,28 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     case :inet.setopts(socket, [{:packet, :raw}, {:active, false}, {:mode, :binary}]) do
       :ok ->
         real_client_ip = resolve_client_ip(socket)
-        result = ConnectionProtocolDetector.detect_protocol(socket, connection_id)
-        release_admission_token(admission_token)
-        handle_protocol_result(result, socket, connection_id, real_client_ip)
+
+        # Per-IP connection limiting (pre-auth flood protection)
+        case ConnectionAdmission.request_admission_for_ip(real_client_ip) do
+          :ok ->
+            # IP admitted, continue with protocol detection
+            result = ConnectionProtocolDetector.detect_protocol(socket, connection_id)
+            release_admission_token(admission_token)
+            handle_protocol_result(result, socket, connection_id, real_client_ip)
+
+          {:error, :ip_limit_exceeded} ->
+            # Too many connections from this IP - reject immediately
+            release_admission_token(admission_token)
+            Logger.warning("Connection rejected: per-IP limit exceeded for #{real_client_ip}")
+
+            send_error_response(
+              socket,
+              503,
+              "Service Unavailable - Too many connections from your IP"
+            )
+
+            close_socket(socket)
+        end
 
       {:error, reason} ->
         release_admission_token(admission_token)
@@ -369,6 +398,28 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           socket,
           408,
           "Request Timeout - Client took too long to send request body"
+        )
+
+        :gen_tcp.close(socket)
+
+      {:error, :too_many_headers} ->
+        Logger.warning("Request rejected: too many headers")
+
+        send_error_response(
+          socket,
+          431,
+          "Request Header Fields Too Large - Too many headers"
+        )
+
+        :gen_tcp.close(socket)
+
+      {:error, :header_too_large} ->
+        Logger.warning("Request rejected: header value too large")
+
+        send_error_response(
+          socket,
+          431,
+          "Request Header Fields Too Large - Header value exceeds size limit"
         )
 
         :gen_tcp.close(socket)
@@ -524,6 +575,10 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         # Return the remaining buffer (likely contains body data)
         {:ok, headers, remaining_buffer}
 
+      {:error, reason} ->
+        # Header parsing failed (too many headers, header too large, etc.)
+        {:error, reason}
+
       {:need_more_data, _partial_headers} ->
         # Need to read more from socket
         case read_remaining_headers(socket, connection_id) do
@@ -534,24 +589,45 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   end
 
   defp parse_headers_from_buffer(buffer) do
+    max_header_count = get_security_config(:max_header_count, 100)
+    max_header_size = get_security_config(:max_header_size_bytes, 8192)
+
     case String.split(buffer, "\r\n\r\n", parts: 2) do
       [headers_str, rest] ->
-        headers = parse_header_lines(String.split(headers_str, "\r\n"))
-        {:ok, headers, rest}
+        lines = String.split(headers_str, "\r\n")
+
+        case parse_header_lines_with_limits(lines, max_header_count, max_header_size) do
+          {:ok, headers} -> {:ok, headers, rest}
+          {:error, reason} -> {:error, reason}
+        end
 
       _ ->
         {:need_more_data, buffer}
     end
   end
 
-  defp parse_header_lines(lines) do
-    lines
-    |> Enum.reduce(%{}, fn line, acc ->
-      case String.split(line, ": ", parts: 2) do
-        [key, value] -> Map.put(acc, key, value)
-        _ -> acc
-      end
-    end)
+  defp parse_header_lines_with_limits(lines, max_count, max_size) do
+    # Filter out empty lines and count valid headers
+    header_lines = Enum.filter(lines, fn line -> String.contains?(line, ": ") end)
+
+    cond do
+      length(header_lines) > max_count ->
+        {:error, :too_many_headers}
+
+      Enum.any?(header_lines, fn line -> byte_size(line) > max_size end) ->
+        {:error, :header_too_large}
+
+      true ->
+        headers =
+          Enum.reduce(header_lines, %{}, fn line, acc ->
+            case String.split(line, ": ", parts: 2) do
+              [key, value] -> Map.put(acc, key, value)
+              _ -> acc
+            end
+          end)
+
+        {:ok, headers}
+    end
   end
 
   defp read_remaining_headers(socket, connection_id) do
@@ -583,35 +659,60 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   # end
 
   defp read_headers(socket, connection_id) do
-    read_headers_acc(socket, %{}, connection_id)
+    max_header_count = get_security_config(:max_header_count, 100)
+    max_header_size = get_security_config(:max_header_size_bytes, 8192)
+    read_headers_acc(socket, %{}, connection_id, 0, max_header_count, max_header_size)
   end
 
-  defp read_headers_acc(socket, headers, connection_id) do
+  defp read_headers_acc(socket, headers, connection_id, count, max_count, max_size) do
     headers_timeout = get_inbound_timeout(:headers_timeout_ms, 10_000)
 
-    case :gen_tcp.recv(socket, 0, headers_timeout) do
-      {:ok, {:http_header, _, field, _, value}} ->
-        field_str =
-          case field do
-            atom when is_atom(atom) -> Atom.to_string(atom)
-            binary when is_binary(binary) -> binary
-            other -> to_string(other)
+    # Check if we've exceeded the header count limit
+    if count >= max_count do
+      Logger.warning("[Conn #{connection_id}] Too many headers: #{count} >= #{max_count}")
+      {:error, :too_many_headers}
+    else
+      case :gen_tcp.recv(socket, 0, headers_timeout) do
+        {:ok, {:http_header, _, field, _, value}} ->
+          field_str =
+            case field do
+              atom when is_atom(atom) -> Atom.to_string(atom)
+              binary when is_binary(binary) -> binary
+              other -> to_string(other)
+            end
+
+          value_str = to_string(value)
+
+          # Check if this individual header is too large
+          if byte_size(value_str) > max_size do
+            Logger.warning(
+              "[Conn #{connection_id}] Header too large: #{field_str} = #{byte_size(value_str)} bytes > #{max_size}"
+            )
+
+            {:error, :header_too_large}
+          else
+            read_headers_acc(
+              socket,
+              Map.put(headers, field_str, value_str),
+              connection_id,
+              count + 1,
+              max_count,
+              max_size
+            )
           end
 
-        value_str = to_string(value)
-        read_headers_acc(socket, Map.put(headers, field_str, value_str), connection_id)
+        {:ok, :http_eoh} ->
+          {:ok, headers}
 
-      {:ok, :http_eoh} ->
-        {:ok, headers}
+        {:ok, {:http_error, data}} ->
+          # This can happen if the client sends malformed headers or
+          # if we're trying to read HTTP headers from a PROXY protocol stream
+          Logger.warning("HTTP parsing error: #{inspect(data)}")
+          {:error, {:http_error, data}}
 
-      {:ok, {:http_error, data}} ->
-        # This can happen if the client sends malformed headers or
-        # if we're trying to read HTTP headers from a PROXY protocol stream
-        Logger.warning("HTTP parsing error: #{inspect(data)}")
-        {:error, {:http_error, data}}
-
-      {:error, reason} ->
-        {:error, reason}
+        {:error, reason} ->
+          {:error, reason}
+      end
     end
   end
 
@@ -1403,6 +1504,17 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     # Store process_start_time in request_data so it flows through all handlers
     request_data = Map.put(request_data, :process_start_time, process_start_time)
 
+    # Check if IP is blocked due to too many failed auth attempts
+    if AuthRateLimiter.is_blocked?(request_data.client_ip) do
+      Logger.warning("Request from blocked IP #{request_data.client_ip} (rate limited)")
+      send_error_response(socket, 429, "Too Many Requests - Please try again later")
+      close_socket(socket)
+    else
+      process_request_with_auth(socket, request_data, connection_id)
+    end
+  end
+
+  defp process_request_with_auth(socket, request_data, connection_id) do
     # Check authentication (pass client IP for IP-based auth)
     case Authenticator.authenticate(
            request_data.headers,
@@ -1425,6 +1537,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
             case request_data.method do
               "CONNECT" ->
                 # Emit connect_setup telemetry (auth + pre-processing time)
+                process_start_time =
+                  Map.get(request_data, :process_start_time, System.monotonic_time(:microsecond))
+
                 setup_duration = System.monotonic_time(:microsecond) - process_start_time
 
                 :telemetry.execute(
@@ -1467,6 +1582,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         Logger.warning(
           "Authentication failed for IP #{request_data.client_ip}: #{inspect(reason)}"
         )
+
+        # Record failed auth attempt for rate limiting
+        AuthRateLimiter.record_failure(request_data.client_ip)
 
         # Send 407 Proxy Authentication Required and close
         response = Authenticator.build_auth_required_response()

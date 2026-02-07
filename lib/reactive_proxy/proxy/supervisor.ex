@@ -88,6 +88,8 @@ defmodule ReactiveProxy.Proxy.Supervisor do
           # Connection admission controller for overload protection
           # Limits concurrent handshakes to prevent CPU exhaustion under load
           ReactiveProxy.Proxy.ConnectionAdmission,
+          # Auth rate limiter for blocking IPs with too many failed auth attempts
+          ReactiveProxy.Proxy.AuthRateLimiter,
           # Accept worker supervisor - manages the pool of accept workers
           # Must start before HttpProxyServer so it's ready to receive workers
           ReactiveProxy.Proxy.AcceptWorkerSupervisor

@@ -155,7 +155,18 @@ config :reactive_proxy,
 
     # Shared outbound read timeout - timeout between receiving data chunks
     # 60s aligns with NGINX proxy_read_timeout / Apache ProxyTimeout defaults
-    outbound_read_timeout_ms: 60_000
+    outbound_read_timeout_ms: 60_000,
+
+    # Security hardening (pre-authentication protection)
+    # Per-IP connection limit before authentication (prevents single-IP flood)
+    max_connections_per_ip: 1000,
+    # Maximum number of headers per request (Apache default: 100)
+    max_header_count: 100,
+    # Maximum size of a single header value in bytes (8KB)
+    max_header_size_bytes: 8192,
+    # Failed authentication rate limiting
+    failed_auth_max_attempts: 10,
+    failed_auth_block_duration_ms: 60_000
   ],
   # TLS configuration
   tls: [
