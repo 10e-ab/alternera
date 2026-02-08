@@ -43,7 +43,7 @@
         <:col :let={cert} label="Type" class="w-28 hidden md:block">
           <span class="text-sm">{String.capitalize(to_string(cert.cert_type))}</span>
         </:col>
-        <:col :let={cert} label="Valid Until" class="w-36 hidden md:block">
+        <:col :let={cert} label="Valid Until" class="w-44 hidden md:block">
           <span class="text-sm text-gray-500 dark:text-gray-400">
             <%= if cert.valid_until do %>
               {Calendar.strftime(cert.valid_until, "%B %d, %Y")}
@@ -60,7 +60,7 @@
             {if cert.active, do: "Active", else: "Inactive"}
           </.reactive_badge>
         </:col>
-        <:col :let={cert} label="Actions" class="w-44">
+        <:col :let={cert} label="Actions" class="w-26">
           <div class="flex items-center space-x-1">
             <button
               phx-click="view_cert_details"
@@ -238,7 +238,7 @@
           <:col :let={cert} label="Created" class="w-48">
             {format_file_datetime(cert.created_at)}
           </:col>
-          <:col :let={cert} label="Actions" class="w-32">
+          <:col :let={cert} label="Actions" class="w-26">
             <div class="flex items-center space-x-2">
               <button
                 phx-click="download_domain_cert"

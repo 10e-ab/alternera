@@ -89,7 +89,7 @@
           {Calendar.strftime(membership.joined_at, "%b %d, %Y")}
         </span>
       </:col>
-      <:col :let={membership} label="Actions" class="w-40">
+      <:col :let={membership} label="Actions" class="w-30">
         <%= if membership.user_id != @current_user.id do %>
           <div class="flex items-center space-x-1">
             <%= if !membership.user.confirmed_at do %>
