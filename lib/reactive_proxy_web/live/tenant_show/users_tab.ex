@@ -9,12 +9,17 @@ defmodule ReactiveProxyWeb.TenantShow.UsersTab do
 
   alias ReactiveProxy.Accounts.{User, UserTenantMembership}
 
+  @per_page 10
+
   @impl true
   def mount(socket) do
     socket =
       socket
-      |> stream(:members, [])
-      |> assign(:members_empty?, true)
+      |> assign(:all_members, [])
+      |> assign(:members, [])
+      |> assign(:members_page, 1)
+      |> assign(:members_total_pages, 1)
+      |> assign(:members_total_count, 0)
       |> assign(:editing_member_id, nil)
       |> assign(:editing_member_role, nil)
       |> assign(:show_add_member_modal, false)
@@ -33,7 +38,7 @@ defmodule ReactiveProxyWeb.TenantShow.UsersTab do
 
     # Load members if not already loaded or if tenant changed
     socket =
-      if socket.assigns[:members_empty?] == true ||
+      if socket.assigns[:all_members] == [] ||
            Map.get(socket.assigns, :tenant_id) != tenant.id do
         socket
         |> assign(:tenant_id, tenant.id)
@@ -97,6 +102,11 @@ defmodule ReactiveProxyWeb.TenantShow.UsersTab do
         socket = assign(socket, :add_member_error, reason)
         {:noreply, socket}
     end
+  end
+
+  def handle_event("members_page", %{"page" => page}, socket) do
+    page = page |> String.to_integer() |> max(1) |> min(socket.assigns.members_total_pages)
+    {:noreply, paginate_members(socket, page)}
   end
 
   def handle_event("edit_member_role", %{"member-id" => member_id}, socket) do
@@ -265,8 +275,22 @@ defmodule ReactiveProxyWeb.TenantShow.UsersTab do
       end
 
     socket
-    |> stream(:members, members, reset: true)
-    |> assign(:members_empty?, members == [])
+    |> assign(:all_members, members)
+    |> paginate_members(socket.assigns.members_page)
+  end
+
+  defp paginate_members(socket, page) do
+    all = socket.assigns.all_members
+    total = length(all)
+    total_pages = if total > 0, do: ceil(total / @per_page), else: 1
+    page = min(page, total_pages)
+    page_items = all |> Enum.drop((page - 1) * @per_page) |> Enum.take(@per_page)
+
+    socket
+    |> assign(:members, page_items)
+    |> assign(:members_page, page)
+    |> assign(:members_total_pages, total_pages)
+    |> assign(:members_total_count, total)
   end
 
   defp get_membership(member_id, current_user) do

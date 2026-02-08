@@ -9,11 +9,17 @@ defmodule ReactiveProxyWeb.TenantShow.ApiTab do
 
   alias ReactiveProxy.Accounts.ApiKey
 
+  @per_page 10
+
   @impl true
   def mount(socket) do
     socket =
       socket
+      |> assign(:all_api_keys, [])
       |> assign(:api_keys, [])
+      |> assign(:api_keys_page, 1)
+      |> assign(:api_keys_total_pages, 1)
+      |> assign(:api_keys_total_count, 0)
       |> assign(:show_add_api_key_modal, false)
       |> assign(:add_api_key_form, %{"name" => "", "expires_in_days" => "30"})
       |> assign(:add_api_key_error, nil)
@@ -31,7 +37,7 @@ defmodule ReactiveProxyWeb.TenantShow.ApiTab do
 
     # Load API keys if not already loaded or if tenant changed
     socket =
-      if socket.assigns[:api_keys] == [] ||
+      if socket.assigns[:all_api_keys] == [] ||
            Map.get(socket.assigns, :tenant_id) != tenant.id do
         socket
         |> assign(:tenant_id, tenant.id)
@@ -104,8 +110,13 @@ defmodule ReactiveProxyWeb.TenantShow.ApiTab do
     end
   end
 
+  def handle_event("api_keys_page", %{"page" => page}, socket) do
+    page = page |> String.to_integer() |> max(1) |> min(socket.assigns.api_keys_total_pages)
+    {:noreply, paginate_api_keys(socket, page)}
+  end
+
   def handle_event("delete_api_key", %{"api-key-id" => api_key_id}, socket) do
-    api_key = Enum.find(socket.assigns.api_keys, &(&1.id == api_key_id))
+    api_key = Enum.find(socket.assigns.all_api_keys, &(&1.id == api_key_id))
     current_user = socket.assigns.current_user
     tenant = socket.assigns.tenant
 
@@ -151,7 +162,23 @@ defmodule ReactiveProxyWeb.TenantShow.ApiTab do
           []
       end
 
-    assign(socket, :api_keys, api_keys)
+    socket
+    |> assign(:all_api_keys, api_keys)
+    |> paginate_api_keys(socket.assigns.api_keys_page)
+  end
+
+  defp paginate_api_keys(socket, page) do
+    all = socket.assigns.all_api_keys
+    total = length(all)
+    total_pages = if total > 0, do: ceil(total / @per_page), else: 1
+    page = min(page, total_pages)
+    page_items = all |> Enum.drop((page - 1) * @per_page) |> Enum.take(@per_page)
+
+    socket
+    |> assign(:api_keys, page_items)
+    |> assign(:api_keys_page, page)
+    |> assign(:api_keys_total_pages, total_pages)
+    |> assign(:api_keys_total_count, total)
   end
 
   defp format_changeset_errors(%Ash.Changeset{errors: errors}) when errors != [] do

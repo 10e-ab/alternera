@@ -330,6 +330,10 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
     default: true,
     doc: "whether columns can be resized by dragging"
 
+  attr :bordered, :boolean,
+    default: false,
+    doc: "whether to show borders between columns and around the table"
+
   slot :col, required: true do
     attr :label, :string, required: true
     attr :class, :string, doc: "additional CSS classes for the column (th and td)"
@@ -345,7 +349,10 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
         id={"resizable-table-#{@id}"}
         phx-hook={@resizable && "ResizableTable"}
         data-table-id={@id}
-        class="bg-white dark:bg-gray-800 shadow-sm rounded-lg overflow-hidden"
+        class={[
+          "bg-white dark:bg-gray-800 shadow-sm rounded-lg overflow-hidden",
+          @bordered && "border border-gray-200 dark:border-gray-600"
+        ]}
       >
         <div class="overflow-x-auto">
           <%!-- Flexbox-based table for responsive column hiding --%>

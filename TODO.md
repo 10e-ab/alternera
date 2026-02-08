@@ -1,13 +1,9 @@
 # TODO List
 - [ ] Not happy with the Metrics implementation, we need to rethink it
 - [ ] When i use the proxy in maven it fails with downloading, not sure what goes wrong
-- [ ] The Edit mock ui redraws and focus jumps
 - [ ] Should we support a MCP user that is super admin and can access all tenants?
 - [ ] Rename recorded trafic to "HTTP"
- - Did just the UI tab
-- [ ] Add support for generating certificates for domains. That is to do it in the UI before receiving a request for that domain. Support *.domain.com
-- [x] Verify that generated certificates use the same expiration date as its root certificate
-  - Domain certs now inherit their signing CA's expiry date instead of hardcoded 365 days
+  - [-] Did just the UI tab
 - [ ] Add notification for when root certificate is about to expire
   - We might have to introduce persistent notifications for this, since the user might not be on the UI when the notification is relevant 
 
@@ -48,6 +44,7 @@
 
 Ideas and features that might be worth exploring but aren't committed yet:
 
+- [ ] Should spies have request assertions?
 - [ ] Move Applied rules to "Rules" tab?
 - [-] Implement HTTP/2 CONNECT method support (RFC 7540 Section 8.3) - see docs/HTTP2_CONNECT_IMPLEMENTATION_PLAN.md
   - In progress on branch `feature/http2-connect`
@@ -90,6 +87,10 @@ Ideas and features that might be worth exploring but aren't committed yet:
 
 
 # Completed Items
+- [x] The Edit mock ui redraws and focus jumps
+- [x] Add support for generating certificates for domains. That is to do it in the UI before receiving a request for that domain. Support *.domain.com
+- [x] Verify that generated certificates use the same expiration date as its root certificate
+  - Domain certs now inherit their signing CA's expiry date instead of hardcoded 365 days
 - [x] Add support per proxy user to select version of the rules and tests to use, so we can have different versions of the rules/tests for different users
 - [x] Use the same terms for type/scheme/protocol everywhere in connections. We also have icons/badges for the different types, use em 
 - [x] Should we record the connections in the proxy? So we can store ssl info, track connection reuse etc.

@@ -12,11 +12,17 @@ defmodule ReactiveProxyWeb.TenantShow.SslVerificationTab do
   alias ReactiveProxy.Settings
   alias ReactiveProxy.SSL.{CertificateExtractor, UpstreamCaCertificate}
 
+  @per_page 10
+
   @impl true
   def mount(socket) do
     socket =
       socket
+      |> assign(:all_ca_certificates, [])
       |> assign(:ca_certificates, [])
+      |> assign(:ca_certificates_page, 1)
+      |> assign(:ca_certificates_total_pages, 1)
+      |> assign(:ca_certificates_total_count, 0)
       |> assign(:selected_ca_cert, nil)
       |> assign(:show_extracted_cert_review, false)
       |> assign(:extracted_cert_info, nil)
@@ -34,7 +40,7 @@ defmodule ReactiveProxyWeb.TenantShow.SslVerificationTab do
 
     # Load CA certificates if not already loaded or if tenant changed
     socket =
-      if socket.assigns[:ca_certificates] == [] ||
+      if socket.assigns[:all_ca_certificates] == [] ||
            Map.get(socket.assigns, :tenant_id) != tenant.id do
         socket
         |> assign(:tenant_id, tenant.id)
@@ -177,8 +183,15 @@ defmodule ReactiveProxyWeb.TenantShow.SslVerificationTab do
     {:noreply, socket}
   end
 
+  def handle_event("ca_certificates_page", %{"page" => page}, socket) do
+    page =
+      page |> String.to_integer() |> max(1) |> min(socket.assigns.ca_certificates_total_pages)
+
+    {:noreply, paginate_ca_certificates(socket, page)}
+  end
+
   def handle_event("view_ca_cert_details", %{"id" => id}, socket) do
-    cert = Enum.find(socket.assigns.ca_certificates, &(&1.id == id))
+    cert = Enum.find(socket.assigns.all_ca_certificates, &(&1.id == id))
     {:noreply, assign(socket, :selected_ca_cert, cert)}
   end
 
@@ -187,7 +200,7 @@ defmodule ReactiveProxyWeb.TenantShow.SslVerificationTab do
   end
 
   def handle_event("download_ca_cert", %{"id" => id}, socket) do
-    cert = Enum.find(socket.assigns.ca_certificates, &(&1.id == id))
+    cert = Enum.find(socket.assigns.all_ca_certificates, &(&1.id == id))
 
     if cert && cert.cert_pem do
       content_base64 = Base.encode64(cert.cert_pem)
@@ -208,7 +221,7 @@ defmodule ReactiveProxyWeb.TenantShow.SslVerificationTab do
   end
 
   def handle_event("delete_ca_cert", %{"id" => id}, socket) do
-    cert = Enum.find(socket.assigns.ca_certificates, &(&1.id == id))
+    cert = Enum.find(socket.assigns.all_ca_certificates, &(&1.id == id))
     current_user = socket.assigns.current_user
 
     if cert do
@@ -261,7 +274,23 @@ defmodule ReactiveProxyWeb.TenantShow.SslVerificationTab do
           []
       end
 
-    assign(socket, :ca_certificates, ca_certificates)
+    socket
+    |> assign(:all_ca_certificates, ca_certificates)
+    |> paginate_ca_certificates(socket.assigns.ca_certificates_page)
+  end
+
+  defp paginate_ca_certificates(socket, page) do
+    all = socket.assigns.all_ca_certificates
+    total = length(all)
+    total_pages = if total > 0, do: ceil(total / @per_page), else: 1
+    page = min(page, total_pages)
+    page_items = all |> Enum.drop((page - 1) * @per_page) |> Enum.take(@per_page)
+
+    socket
+    |> assign(:ca_certificates, page_items)
+    |> assign(:ca_certificates_page, page)
+    |> assign(:ca_certificates_total_pages, total_pages)
+    |> assign(:ca_certificates_total_count, total)
   end
 
   defp upload_ca_certificate(params, tenant_id, current_user) do
