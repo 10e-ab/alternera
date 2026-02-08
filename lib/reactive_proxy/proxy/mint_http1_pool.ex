@@ -1049,7 +1049,7 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
         pool_type: :http1,
         host: host,
         port: port,
-        scheme: scheme,
+        connection_type: scheme,
         tenant_id: tenant_id,
         handshake_duration_us: handshake_duration_us
       })

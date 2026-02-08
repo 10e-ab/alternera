@@ -38,7 +38,7 @@ defmodule ReactiveProxy.Proxy.OutboundConnection do
         :pool_type,
         :host,
         :port,
-        :scheme,
+        :connection_type,
         :tls_version,
         :cipher_suite,
         :alpn_protocol,
@@ -139,8 +139,8 @@ defmodule ReactiveProxy.Proxy.OutboundConnection do
       allow_nil? false
     end
 
-    attribute :scheme, :atom do
-      description "Connection scheme"
+    attribute :connection_type, :atom do
+      description "Connection type"
       constraints one_of: [:http, :https]
       allow_nil? false
     end

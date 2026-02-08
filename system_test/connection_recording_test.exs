@@ -120,7 +120,7 @@ defmodule ReactiveProxy.SystemTest.ConnectionRecordingTest do
           pool_type: c.pool_type,
           host: c.host,
           port: c.port,
-          scheme: c.scheme,
+          connection_type: c.connection_type,
           tls_version: c.tls_version,
           cipher_suite: c.cipher_suite,
           alpn_protocol: c.alpn_protocol,
@@ -359,7 +359,7 @@ defmodule ReactiveProxy.SystemTest.ConnectionRecordingTest do
       assert outbound.pool_type in ["http1", "http2"]
       assert outbound.host == test_server_uri.host
       assert outbound.port == test_server_uri.port
-      assert outbound.scheme in ["http", "https"]
+      assert outbound.connection_type in ["http", "https"]
       assert outbound.connected_at != nil
       assert outbound.tenant_id == tenant.id
     end
@@ -540,7 +540,8 @@ defmodule ReactiveProxy.SystemTest.ConnectionRecordingTest do
       # bytes_sent = response body to client (should include the 500-byte response body)
       assert conn_with_stats.bytes_sent > 0, "bytes_sent should be > 0 (response was 500 bytes)"
       # bytes_received = request body from client (should include the 300-byte request body)
-      assert conn_with_stats.bytes_received > 0, "bytes_received should be > 0 (request was 300 bytes)"
+      assert conn_with_stats.bytes_received > 0,
+             "bytes_received should be > 0 (request was 300 bytes)"
     end
 
     test "records stats for error responses too", %{tenant: tenant} do
@@ -548,9 +549,7 @@ defmodule ReactiveProxy.SystemTest.ConnectionRecordingTest do
 
       # Request to a non-existent host will fail with 502
       {response, _test_id} =
-        SystemTestHelper.make_proxy_request(
-          to: "http://this-host-does-not-exist.invalid/test"
-        )
+        SystemTestHelper.make_proxy_request(to: "http://this-host-does-not-exist.invalid/test")
 
       # Should get an error response (502 or similar)
       assert response.status >= 400
@@ -630,7 +629,7 @@ defmodule ReactiveProxy.SystemTest.ConnectionRecordingTest do
     end
 
     test "records initial_window_size for HTTP/2 outbound connections", %{tenant: tenant} do
-      before = DateTime.utc_now()
+      before = NaiveDateTime.utc_now()
 
       {:ok, https_instance} = TestServer.start(scheme: :https)
       {:ok, _} = SystemTestHelper.update_tenant_ssl_skip_hosts(tenant, ["localhost"])
@@ -653,7 +652,7 @@ defmodule ReactiveProxy.SystemTest.ConnectionRecordingTest do
           fn c ->
             c.host == "localhost" and
               c.connected_at != nil and
-              DateTime.compare(c.connected_at, before) != :lt
+              NaiveDateTime.compare(c.connected_at, before) != :lt
           end,
           since: before,
           timeout: 5000
@@ -675,7 +674,7 @@ defmodule ReactiveProxy.SystemTest.ConnectionRecordingTest do
       tenant: tenant,
       proxy_user: proxy_user
     } do
-      before = DateTime.utc_now()
+      before = NaiveDateTime.utc_now()
 
       {:ok, https_instance} = TestServer.start(scheme: :https)
       {:ok, _} = SystemTestHelper.update_tenant_ssl_skip_hosts(tenant, ["localhost"])
@@ -690,7 +689,7 @@ defmodule ReactiveProxy.SystemTest.ConnectionRecordingTest do
       {response, _test_id} =
         SystemTestHelper.make_proxy_request(
           to: url,
-          auth: {proxy_user.username, proxy_user.password}
+          auth: "Basic " <> Base.encode64("#{proxy_user.username}:changeme123")
         )
 
       assert response.status == 200
@@ -703,7 +702,7 @@ defmodule ReactiveProxy.SystemTest.ConnectionRecordingTest do
           fn c ->
             c.auth_method != nil and
               c.connected_at != nil and
-              DateTime.compare(c.connected_at, before) != :lt
+              NaiveDateTime.compare(c.connected_at, before) != :lt
           end,
           since: before,
           timeout: 5000

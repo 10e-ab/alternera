@@ -2671,7 +2671,7 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
         pool_type: :http2,
         host: host,
         port: port,
-        scheme: scheme,
+        connection_type: scheme,
         tenant_id: tenant_id,
         handshake_duration_us: handshake_duration_us,
         max_concurrent_streams: max_streams,
