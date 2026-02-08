@@ -6,7 +6,10 @@
 - [ ] Rename recorded trafic to "HTTP"
  - Did just the UI tab
 - [ ] Add support for generating certificates for domains. That is to do it in the UI before receiving a request for that domain. Support *.domain.com
-- [ ] Verify that generated certificates use the same expiration date as its root certificate
+- [x] Verify that generated certificates use the same expiration date as its root certificate
+  - Domain certs now inherit their signing CA's expiry date instead of hardcoded 365 days
+- [ ] Add notification for when root certificate is about to expire
+  - We might have to introduce persistent notifications for this, since the user might not be on the UI when the notification is relevant 
 
 
 ## UI/Frontend

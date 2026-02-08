@@ -1039,6 +1039,8 @@ defmodule ReactiveProxy.SSL.CertificateManager do
   end
 
   defp build_sign_args(csr_file, ca_cert, ca_key, cert_file, config_file, serial_args) do
+    validity_days = ca_remaining_validity_days(ca_cert)
+
     [
       "x509",
       "-req",
@@ -1054,12 +1056,78 @@ defmodule ReactiveProxy.SSL.CertificateManager do
         "-out",
         cert_file,
         "-days",
-        to_string(@cert_validity_days),
+        to_string(validity_days),
         "-extensions",
         "v3_req",
         "-extfile",
         config_file
       ]
+  end
+
+  defp ca_remaining_validity_days(ca_cert_file) do
+    case System.cmd("openssl", ["x509", "-in", ca_cert_file, "-noout", "-enddate"],
+           stderr_to_stdout: true
+         ) do
+      {output, 0} ->
+        parse_remaining_days(output)
+
+      _ ->
+        Logger.warning(
+          "Could not read CA expiry date, falling back to #{@cert_validity_days} days"
+        )
+
+        @cert_validity_days
+    end
+  end
+
+  defp parse_remaining_days(enddate_output) do
+    # Output format: "notAfter=Sep 11 10:45:00 2035 GMT\n"
+    case Regex.run(~r/notAfter=(.+)/, String.trim(enddate_output)) do
+      [_, date_str] ->
+        case parse_openssl_date(date_str) do
+          {:ok, expiry} ->
+            days = Date.diff(expiry, Date.utc_today())
+            max(days, 1)
+
+          :error ->
+            @cert_validity_days
+        end
+
+      _ ->
+        @cert_validity_days
+    end
+  end
+
+  defp parse_openssl_date(date_str) do
+    # Parse "Sep 11 10:45:00 2035 GMT" or "Sep  1 10:45:00 2035 GMT"
+    months = %{
+      "Jan" => 1,
+      "Feb" => 2,
+      "Mar" => 3,
+      "Apr" => 4,
+      "May" => 5,
+      "Jun" => 6,
+      "Jul" => 7,
+      "Aug" => 8,
+      "Sep" => 9,
+      "Oct" => 10,
+      "Nov" => 11,
+      "Dec" => 12
+    }
+
+    case Regex.run(~r/(\w{3})\s+(\d{1,2})\s+\S+\s+(\d{4})/, date_str) do
+      [_, month_str, day_str, year_str] ->
+        with month when month != nil <- Map.get(months, month_str),
+             {day, ""} <- Integer.parse(day_str),
+             {year, ""} <- Integer.parse(year_str) do
+          Date.new(year, month, day)
+        else
+          _ -> :error
+        end
+
+      _ ->
+        :error
+    end
   end
 
   defp retry_sign_certificate(csr_file, cert_file, config_file, serial_args) do
