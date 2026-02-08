@@ -43,14 +43,14 @@
         on_change="switch_tab"
         class="border-none mb-0"
       >
-        <:tab id="recorded" label="Recorded Traffic" />
-        <:tab id="passthrough" label="Passthrough" />
-        <:tab :if={@performance_metrics_enabled} id="metrics" label="Metrics" />
-        <:tab id="applied_rules" label="Applied Rules" />
+        <:tab id="recorded" label="HTTP" />
         <:tab id="websocket" label="WebSocket Sessions" />
         <:tab id="websocket_messages" label="WebSocket Messages" />
-        <:tab id="ssl_errors" label="SSL Errors" />
         <:tab id="connections" label="Connections" />
+        <:tab id="passthrough" label="Passthrough" />
+        <:tab id="applied_rules" label="Applied Rules" />
+        <:tab id="ssl_errors" label="SSL Errors" />
+        <:tab :if={@performance_metrics_enabled} id="metrics" label="Metrics" />
       </.reactive_tabs>
     </div>
 
@@ -208,6 +208,7 @@
       current_user={@current_user}
       timezone={@timezone}
       filters_collapsed={@filters_collapsed}
+      stats_collapsed={@stats_collapsed}
       initial_time_range={@time_range}
       initial_date_from={@date_from}
       initial_date_to={@date_to}
