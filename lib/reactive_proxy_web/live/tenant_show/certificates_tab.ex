@@ -9,6 +9,8 @@ defmodule ReactiveProxyWeb.TenantShow.CertificatesTab do
 
   alias ReactiveProxy.SSL.{CertificateHelper, CertificateManager, TenantCertificate}
 
+  @domain_certs_per_page 10
+
   @impl true
   def mount(socket) do
     socket =
@@ -18,6 +20,15 @@ defmodule ReactiveProxyWeb.TenantShow.CertificatesTab do
       |> assign(:show_generate_cert_form, false)
       |> assign(:show_upload_cert_form, false)
       |> assign(:selected_certificate, nil)
+      |> assign(:selected_domain_cert_id, nil)
+      |> assign(:all_domain_certificates, [])
+      |> assign(:domain_certificates, [])
+      |> assign(:domain_cert_page, 1)
+      |> assign(:domain_cert_total_pages, 1)
+      |> assign(:domain_cert_total_count, 0)
+      |> assign(:show_domain_cert_form, false)
+      |> assign(:domain_certs_per_page, @domain_certs_per_page)
+      |> assign(:domain_cert_form, to_form(%{"domain" => ""}))
 
     {:ok, socket}
   end
@@ -36,6 +47,7 @@ defmodule ReactiveProxyWeb.TenantShow.CertificatesTab do
         socket
         |> assign(:tenant_id, tenant.id)
         |> load_certificates()
+        |> load_domain_cert_state()
       else
         socket
       end
@@ -134,7 +146,11 @@ defmodule ReactiveProxyWeb.TenantShow.CertificatesTab do
           # Update filesystem and clear cache
           CertificateManager.activate_tenant_certificate(tenant_id, cert.id)
 
-          socket = load_certificates(socket)
+          socket =
+            socket
+            |> load_certificates()
+            |> load_domain_cert_state()
+
           notify_parent({:success, "Certificate activated successfully"})
           {:noreply, socket}
 
@@ -157,7 +173,11 @@ defmodule ReactiveProxyWeb.TenantShow.CertificatesTab do
           # Clean up certificate files and cache
           CertificateManager.deactivate_tenant_certificate(socket.assigns.tenant.id)
 
-          socket = load_certificates(socket)
+          socket =
+            socket
+            |> load_certificates()
+            |> load_domain_cert_state()
+
           notify_parent({:success, "Certificate deactivated"})
           {:noreply, socket}
 
@@ -215,6 +235,122 @@ defmodule ReactiveProxyWeb.TenantShow.CertificatesTab do
       {:noreply, socket}
     else
       notify_parent({:error, "Certificate not found"})
+      {:noreply, socket}
+    end
+  end
+
+  def handle_event("show_domain_cert_form", _params, socket) do
+    {:noreply, assign(socket, :show_domain_cert_form, true)}
+  end
+
+  def handle_event("hide_domain_cert_form", _params, socket) do
+    {:noreply,
+     socket
+     |> assign(:show_domain_cert_form, false)
+     |> assign(:domain_cert_form, to_form(%{"domain" => ""}))}
+  end
+
+  def handle_event("select_domain_cert", %{"cert_id" => cert_id}, socket) do
+    tenant_id = socket.assigns.tenant.id
+
+    all_domain_certificates =
+      CertificateManager.list_generated_domain_certificates(tenant_id, cert_id)
+
+    socket =
+      socket
+      |> assign(:selected_domain_cert_id, cert_id)
+      |> assign(:all_domain_certificates, all_domain_certificates)
+      |> paginate_domain_certs(1)
+
+    {:noreply, socket}
+  end
+
+  def handle_event("generate_domain_cert", %{"domain" => domain}, socket) do
+    domain = String.trim(domain)
+    tenant_id = socket.assigns.tenant.id
+    cert_id = socket.assigns.selected_domain_cert_id
+
+    if domain == "" do
+      notify_parent({:error, "Domain name cannot be empty"})
+      {:noreply, socket}
+    else
+      case CertificateManager.get_certificate_for_domain_with_cert(domain, tenant_id, cert_id) do
+        {:ok, _cert_file, _key_file} ->
+          all_domain_certificates =
+            CertificateManager.list_generated_domain_certificates(tenant_id, cert_id)
+
+          socket =
+            socket
+            |> assign(:all_domain_certificates, all_domain_certificates)
+            |> paginate_domain_certs(1)
+            |> assign(:show_domain_cert_form, false)
+            |> assign(:domain_cert_form, to_form(%{"domain" => ""}))
+
+          notify_parent({:success, "Domain certificate generated for #{domain}"})
+          {:noreply, socket}
+
+        {:error, reason} ->
+          Logger.error("Failed to generate domain certificate for #{domain}: #{inspect(reason)}")
+
+          notify_parent({:error, "Failed to generate certificate: #{inspect(reason)}"})
+          {:noreply, socket}
+      end
+    end
+  end
+
+  def handle_event("delete_domain_cert", %{"domain" => domain}, socket) do
+    tenant_id = socket.assigns.tenant.id
+    cert_id = socket.assigns.selected_domain_cert_id
+
+    case CertificateManager.delete_domain_certificate(domain, tenant_id, cert_id) do
+      :ok ->
+        all_domain_certificates =
+          CertificateManager.list_generated_domain_certificates(tenant_id, cert_id)
+
+        socket =
+          socket
+          |> assign(:all_domain_certificates, all_domain_certificates)
+          |> paginate_domain_certs(socket.assigns.domain_cert_page)
+
+        notify_parent({:success, "Domain certificate deleted for #{domain}"})
+        {:noreply, socket}
+
+      {:error, :not_found} ->
+        notify_parent({:error, "Certificate not found"})
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("domain_cert_page", %{"page" => page}, socket) do
+    page = page |> String.to_integer() |> max(1) |> min(socket.assigns.domain_cert_total_pages)
+    {:noreply, paginate_domain_certs(socket, page)}
+  end
+
+  def handle_event("download_domain_cert", %{"domain" => domain}, socket) do
+    tenant_id = socket.assigns.tenant.id
+    cert_id = socket.assigns.selected_domain_cert_id
+    cert = Enum.find(socket.assigns.all_domain_certificates, &(&1.domain == domain))
+
+    if cert && File.exists?(cert.cert_path) do
+      content = File.read!(cert.cert_path)
+      content_base64 = Base.encode64(content)
+
+      safe_domain = String.replace(domain, "*", "wildcard")
+
+      socket =
+        push_event(socket, "download", %{
+          content: content_base64,
+          filename: "#{safe_domain}.pem",
+          content_type: "application/x-pem-file"
+        })
+
+      {:noreply, socket}
+    else
+      Logger.error(
+        "Domain cert file not found for #{domain}, tenant #{tenant_id}, cert #{cert_id}"
+      )
+
+      notify_parent({:error, "Certificate file not found"})
       {:noreply, socket}
     end
   end
@@ -277,8 +413,7 @@ defmodule ReactiveProxyWeb.TenantShow.CertificatesTab do
             organization: params["organization"],
             common_name: gen_params.common_name,
             valid_from: metadata.valid_from,
-            valid_until: metadata.valid_until,
-            active: false
+            valid_until: metadata.valid_until
           },
           actor: current_user,
           tenant: tenant_id
@@ -325,12 +460,70 @@ defmodule ReactiveProxyWeb.TenantShow.CertificatesTab do
           organization: organization,
           common_name: common_name,
           valid_from: metadata.valid_from,
-          valid_until: metadata.valid_until,
-          active: false
+          valid_until: metadata.valid_until
         },
         actor: current_user,
         tenant: tenant_id
       )
     end
+  end
+
+  defp load_domain_cert_state(socket) do
+    tenant_id = socket.assigns.tenant.id
+    certificates = socket.assigns.certificates
+
+    # Default to the currently selected cert, or active cert, or first cert
+    selected_id =
+      socket.assigns[:selected_domain_cert_id] ||
+        find_default_cert_id(certificates)
+
+    all_domain_certificates =
+      if selected_id do
+        CertificateManager.list_generated_domain_certificates(tenant_id, selected_id)
+      else
+        []
+      end
+
+    socket
+    |> assign(:selected_domain_cert_id, selected_id)
+    |> assign(:all_domain_certificates, all_domain_certificates)
+    |> paginate_domain_certs(1)
+  end
+
+  defp paginate_domain_certs(socket, page) do
+    all = socket.assigns.all_domain_certificates
+    total = length(all)
+    total_pages = if total > 0, do: ceil(total / @domain_certs_per_page), else: 1
+    page = min(page, total_pages)
+
+    page_items =
+      all
+      |> Enum.drop((page - 1) * @domain_certs_per_page)
+      |> Enum.take(@domain_certs_per_page)
+
+    socket
+    |> assign(:domain_certificates, page_items)
+    |> assign(:domain_cert_page, page)
+    |> assign(:domain_cert_total_pages, total_pages)
+    |> assign(:domain_cert_total_count, total)
+  end
+
+  defp find_default_cert_id(certificates) do
+    case Enum.find(certificates, & &1.active) do
+      %{id: id} -> id
+      nil -> if cert = List.first(certificates), do: cert.id, else: nil
+    end
+  end
+
+  defp format_file_datetime(nil), do: "-"
+
+  defp format_file_datetime({{year, month, day}, {hour, min, _sec}}) do
+    month_str =
+      Enum.at(
+        ~w(Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec),
+        month - 1
+      )
+
+    "#{month_str} #{day}, #{year} #{String.pad_leading(to_string(hour), 2, "0")}:#{String.pad_leading(to_string(min), 2, "0")}"
   end
 end

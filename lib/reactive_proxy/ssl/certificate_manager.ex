@@ -207,6 +207,21 @@ defmodule ReactiveProxy.SSL.CertificateManager do
     {:reply, {:error, :invalid_hostname}, state}
   end
 
+  # Generate a domain certificate using a specific CA certificate (not necessarily active)
+  def handle_call({:get_certificate_for_cert, hostname, tenant_id, cert_id}, _from, state)
+      when is_binary(hostname) and hostname != "" do
+    if valid_hostname?(hostname) do
+      result = get_or_generate_certificate_for_cert(hostname, tenant_id, cert_id, state)
+      {:reply, result, state}
+    else
+      {:reply, {:error, :invalid_hostname}, state}
+    end
+  end
+
+  def handle_call({:get_certificate_for_cert, _hostname, _tenant_id, _cert_id}, _from, state) do
+    {:reply, {:error, :invalid_hostname}, state}
+  end
+
   defp valid_hostname?(hostname) do
     if String.starts_with?(hostname, "*.") do
       rest = String.slice(hostname, 2..-1//1)
@@ -245,6 +260,114 @@ defmodule ReactiveProxy.SSL.CertificateManager do
   defp build_tenant_cert_directory(tenant_id, cert_id) do
     ssl_base_dir = Path.dirname(storage_paths()[:ca_cert_file] || "priv/ssl/ca-cert.pem")
     Path.join([ssl_base_dir, "tenants", tenant_id, "certificates", "cert-#{cert_id}", "domains"])
+  end
+
+  defp get_or_generate_certificate_for_cert(hostname, tenant_id, cert_id, _state) do
+    cert_name = get_cert_name_for_host(hostname)
+    cert_dir = build_tenant_cert_directory(tenant_id, cert_id)
+    File.mkdir_p!(cert_dir)
+
+    safe_cert_name = sanitize_filename(cert_name)
+    cert_file = Path.join(cert_dir, "#{safe_cert_name}.pem")
+    key_file = Path.join(cert_dir, "#{safe_cert_name}-key.pem")
+
+    if File.exists?(cert_file) and File.exists?(key_file) do
+      {:ok, cert_file, key_file}
+    else
+      # Build CA paths directly from cert_id
+      ssl_base_dir = Path.dirname(storage_paths()[:ca_cert_file] || "priv/ssl/ca-cert.pem")
+
+      ca_dir =
+        Path.join([ssl_base_dir, "tenants", tenant_id, "certificates", "cert-#{cert_id}"])
+
+      ca_cert_path = Path.join(ca_dir, "ca.pem")
+      ca_key_path = Path.join(ca_dir, "ca-key.pem")
+
+      # Write CA files on demand if they don't exist (cert may not be activated yet)
+      if not (File.exists?(ca_cert_path) and File.exists?(ca_key_path)) do
+        ensure_ca_files_on_disk(ca_dir, ca_cert_path, ca_key_path, cert_id, tenant_id)
+      end
+
+      if File.exists?(ca_cert_path) and File.exists?(ca_key_path) do
+        try do
+          san_entries = build_san_entries(safe_cert_name, hostname)
+          cn = build_cn(safe_cert_name, hostname)
+
+          key_file_out = Path.join(cert_dir, "#{safe_cert_name}-key.pem")
+          cert_file_out = Path.join(cert_dir, "#{safe_cert_name}.pem")
+          csr_file = Path.join(cert_dir, "#{safe_cert_name}.csr")
+          config_file = Path.join(cert_dir, "#{safe_cert_name}.conf")
+
+          write_cert_config(config_file, san_entries)
+          generate_private_key(key_file_out)
+          generate_csr(key_file_out, csr_file, cn)
+
+          serial_file_path = Path.join(ca_dir, "ca-cert.srl")
+          ensure_serial_file_exists(serial_file_path)
+
+          sign_certificate(
+            csr_file,
+            ca_cert_path,
+            ca_key_path,
+            cert_file_out,
+            config_file,
+            serial_file_path
+          )
+
+          File.rm(csr_file)
+          File.rm(config_file)
+
+          {:ok, cert_file_out, key_file_out}
+        rescue
+          e ->
+            Logger.error("Failed to generate domain certificate for #{hostname}: #{inspect(e)}")
+
+            {:error, {:generation_failed, e}}
+        end
+      else
+        {:error, :ca_files_not_found}
+      end
+    end
+  end
+
+  defp ensure_ca_files_on_disk(ca_dir, ca_cert_path, ca_key_path, cert_id, tenant_id) do
+    case TenantCertificate.get_by_id(%{id: cert_id},
+           actor: ReactiveProxy.SystemActor.new(),
+           tenant: tenant_id
+         ) do
+      {:ok, tenant_cert} when not is_nil(tenant_cert) ->
+        File.mkdir_p!(ca_dir)
+        File.write!(ca_cert_path, tenant_cert.ca_cert_pem)
+
+        case CertificateHelper.decrypt_private_key(
+               tenant_cert.ca_key_pem_encrypted,
+               tenant_id
+             ) do
+          {:ok, decrypted_key} ->
+            File.write!(ca_key_path, decrypted_key)
+            File.chmod!(ca_key_path, 0o600)
+
+            serial_file = Path.join(ca_dir, "ca-cert.srl")
+
+            if not File.exists?(serial_file) do
+              File.write!(serial_file, "01\n")
+            end
+
+            :ok
+
+          {:error, reason} ->
+            Logger.error("Failed to decrypt CA key for cert #{cert_id}: #{inspect(reason)}")
+            :error
+        end
+
+      _ ->
+        Logger.error("CA certificate #{cert_id} not found in database")
+        :error
+    end
+  rescue
+    e ->
+      Logger.error("Failed to write CA files for cert #{cert_id}: #{inspect(e)}")
+      :error
   end
 
   defp generate_certificate_files(hostname, safe_cert_name, tenant_id, state) do
@@ -505,6 +628,83 @@ defmodule ReactiveProxy.SSL.CertificateManager do
   # Removed unused atomic_write_serial function
 
   @doc """
+  List generated domain certificates for a specific CA certificate.
+  Returns a list of maps with domain name, file paths, and creation time.
+  """
+  def list_generated_domain_certificates(tenant_id, cert_id) do
+    cert_dir = build_tenant_cert_directory(tenant_id, cert_id)
+
+    if File.dir?(cert_dir) do
+      cert_dir
+      |> Path.join("*.pem")
+      |> Path.wildcard()
+      |> Enum.reject(&String.ends_with?(&1, "-key.pem"))
+      |> Enum.map(fn cert_path ->
+        basename = Path.basename(cert_path, ".pem")
+        key_path = Path.join(cert_dir, "#{basename}-key.pem")
+
+        # Convert filename back to display name (wildcard.example.com → *.example.com)
+        display_name =
+          if String.starts_with?(basename, "wildcard.") do
+            "*." <> String.replace_prefix(basename, "wildcard.", "")
+          else
+            basename
+          end
+
+        created_at =
+          case File.stat(cert_path) do
+            {:ok, %{ctime: ctime}} -> ctime
+            _ -> nil
+          end
+
+        %{
+          domain: display_name,
+          filename: basename,
+          cert_path: cert_path,
+          key_path: key_path,
+          created_at: created_at
+        }
+      end)
+      |> Enum.sort_by(& &1.domain)
+    else
+      []
+    end
+  end
+
+  @doc """
+  Delete a domain certificate for a specific CA certificate and clear ETS cache entries.
+  Takes the display name (e.g., `*.example.com`) and converts to filename format.
+  """
+  def delete_domain_certificate(domain, tenant_id, cert_id) do
+    cert_name = get_cert_name_for_host(domain)
+    safe_name = sanitize_filename(cert_name)
+    cert_dir = build_tenant_cert_directory(tenant_id, cert_id)
+
+    cert_file = Path.join(cert_dir, "#{safe_name}.pem")
+    key_file = Path.join(cert_dir, "#{safe_name}-key.pem")
+
+    if File.exists?(cert_file) do
+      File.rm(cert_file)
+      File.rm(key_file)
+
+      # Clear ETS cache entries that reference this cert file
+      :ets.match_delete(@cert_cache_table, {:_, cert_file, :_})
+
+      :ok
+    else
+      {:error, :not_found}
+    end
+  end
+
+  @doc """
+  Generate or retrieve a domain certificate using a specific CA certificate (by cert_id).
+  Unlike `get_certificate_for_domain/2`, this does not require the CA to be active.
+  """
+  def get_certificate_for_domain_with_cert(hostname, tenant_id, cert_id) do
+    GenServer.call(__MODULE__, {:get_certificate_for_cert, hostname, tenant_id, cert_id}, 30_000)
+  end
+
+  @doc """
   Activates a tenant certificate by creating/updating the active symlink.
   This is called when a certificate is activated via the UI.
   """
@@ -518,7 +718,8 @@ defmodule ReactiveProxy.SSL.CertificateManager do
 
     # First, get the certificate from the database to write its files
     case TenantCertificate.get_by_id(%{id: certificate_id},
-           actor: ReactiveProxy.SystemActor.new()
+           actor: ReactiveProxy.SystemActor.new(),
+           tenant: tenant_id
          ) do
       {:ok, tenant_cert} when not is_nil(tenant_cert) ->
         # Ensure certificate directory exists and write files

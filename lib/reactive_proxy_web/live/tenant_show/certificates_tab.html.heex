@@ -165,6 +165,143 @@
     </div>
   </div>
 
+  <%!-- Domain Certificates Section - shown when tenant has any CA certs --%>
+  <%= if @has_certificates do %>
+    <div class="mt-6 bg-white dark:bg-gray-800 shadow rounded-lg">
+      <div class="px-4 py-5 sm:p-6">
+        <div class="flex justify-between items-center mb-6">
+          <div>
+            <h2 class="text-lg font-medium text-gray-900 dark:text-gray-100">
+              Domain Certificates
+            </h2>
+            <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
+              Pre-generate domain certificates so they're ready instantly when the proxy receives HTTPS requests.
+            </p>
+          </div>
+          <div class="flex items-center space-x-3">
+            <form phx-change="select_domain_cert" phx-target={@myself}>
+              <select
+                name="cert_id"
+                class="block px-3 py-2 border border-gray-300 rounded-md shadow-sm text-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+              >
+                <%= for cert <- @certificates do %>
+                  <option value={cert.id} selected={cert.id == @selected_domain_cert_id}>
+                    {cert.name}{if cert.active, do: " (active)", else: ""}
+                  </option>
+                <% end %>
+              </select>
+            </form>
+            <button
+              phx-click="show_domain_cert_form"
+              phx-target={@myself}
+              class="inline-flex items-center px-4 py-2 border border-transparent text-sm font-medium rounded-md shadow-sm text-white bg-blue-600 hover:bg-blue-700"
+            >
+              Generate Domain Cert
+            </button>
+          </div>
+        </div>
+
+        <%!-- Generate Domain Certificate Form --%>
+        <%= if @show_domain_cert_form do %>
+          <div class="mb-6 p-4 bg-gray-50 dark:bg-gray-700 rounded-lg">
+            <h3 class="text-sm font-medium text-gray-900 dark:text-white mb-3">
+              Generate Domain Certificate
+            </h3>
+            <form
+              phx-submit="generate_domain_cert"
+              phx-target={@myself}
+              id="domain-cert-form"
+              class="space-y-3"
+            >
+              <div>
+                <label
+                  for="domain_cert_domain"
+                  class="block text-sm font-medium text-gray-700 dark:text-gray-300"
+                >
+                  Domain
+                </label>
+                <input
+                  type="text"
+                  id="domain_cert_domain"
+                  name="domain"
+                  value={@domain_cert_form[:domain].value}
+                  required
+                  placeholder="*.example.com or example.com"
+                  class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500 dark:bg-gray-600 dark:border-gray-500 dark:text-white"
+                />
+                <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                  Use *.domain.com for wildcard certificates that cover all subdomains.
+                </p>
+              </div>
+              <div class="flex justify-end space-x-3">
+                <button
+                  type="button"
+                  phx-click="hide_domain_cert_form"
+                  phx-target={@myself}
+                  class="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  class="px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-md hover:bg-blue-700"
+                >
+                  Generate
+                </button>
+              </div>
+            </form>
+          </div>
+        <% end %>
+
+        <%!-- Domain Certificates Table --%>
+        <.reactive_simple_table
+          id="domain-certs-table"
+          rows={@domain_certificates}
+          empty_message="No domain certificates. Generate domain certificates to have them ready before any HTTPS request arrives."
+          resizable={false}
+        >
+          <:col :let={cert} label="Domain" class="flex-1 min-w-0">
+            <span class="font-mono">{cert.domain}</span>
+          </:col>
+          <:col :let={cert} label="Created" class="w-48">
+            {format_file_datetime(cert.created_at)}
+          </:col>
+          <:col :let={cert} label="Actions" class="w-32">
+            <div class="flex items-center space-x-2">
+              <button
+                phx-click="download_domain_cert"
+                phx-value-domain={cert.domain}
+                phx-target={@myself}
+                class="inline-flex items-center text-gray-600 hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-200"
+              >
+                <.icon name="hero-arrow-down-tray" class="w-4 h-4" />
+              </button>
+              <button
+                phx-click="delete_domain_cert"
+                phx-value-domain={cert.domain}
+                phx-target={@myself}
+                data-confirm={"Are you sure you want to delete the certificate for #{cert.domain}?"}
+                class="text-red-600 hover:text-red-900 dark:text-red-400 dark:hover:text-red-300"
+              >
+                <.icon name="hero-trash" class="w-4 h-4" />
+              </button>
+            </div>
+          </:col>
+        </.reactive_simple_table>
+
+        <.reactive_pagination
+          :if={@domain_cert_total_count > @domain_certs_per_page}
+          current_page={@domain_cert_page}
+          total_pages={@domain_cert_total_pages}
+          total_count={@domain_cert_total_count}
+          per_page={@domain_certs_per_page}
+          page_event="domain_cert_page"
+          target={@myself}
+        />
+      </div>
+    </div>
+  <% end %>
+
   <%!-- Generate Certificate Modal --%>
   <.reactive_modal
     id="generate-cert-modal"

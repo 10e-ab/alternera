@@ -111,7 +111,7 @@ defmodule ReactiveProxyWeb.Router do
       live "/monitor", ProxyMonitorLive, :index
       live "/search", SearchLive, :index
       live "/settings", SettingsLive, :index
-      live "/certificates", CertificatesLive, :index
+
       live "/admin", AdminLive, :index
       live "/tenants/:id", TenantShowLive, :show
       live "/users/:id", UserShowLive, :show
