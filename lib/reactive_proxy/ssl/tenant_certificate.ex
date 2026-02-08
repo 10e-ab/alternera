@@ -63,7 +63,7 @@ defmodule ReactiveProxy.SSL.TenantCertificate do
 
         changeset
         |> Ash.Changeset.change_attribute(:tenant_id, tenant_id)
-        |> Ash.Changeset.change_attribute(:active, false)
+        |> Ash.Changeset.force_change_attribute(:active, false)
       end
     end
 

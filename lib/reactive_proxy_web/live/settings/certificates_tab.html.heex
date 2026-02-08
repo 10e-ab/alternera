@@ -38,7 +38,9 @@
                 Valid Until: {Calendar.strftime(@app_ca_info.valid_until, "%Y-%m-%d")}
               </div>
               <div class="font-mono break-all">
-                Fingerprint: {String.slice(@app_ca_info.fingerprint, 0..31)}...
+                Fingerprint: {if @app_ca_info.fingerprint,
+                  do: String.slice(@app_ca_info.fingerprint, 0..31) <> "...",
+                  else: "N/A"}
               </div>
             </div>
           <% end %>
@@ -91,7 +93,9 @@
                     )}
                   </div>
                   <div class="font-mono break-all">
-                    Fingerprint: {String.slice(cert.fingerprint, 0..31)}...
+                    Fingerprint: {if cert.fingerprint,
+                      do: String.slice(cert.fingerprint, 0..31) <> "...",
+                      else: "N/A"}
                   </div>
                 </div>
               </div>
