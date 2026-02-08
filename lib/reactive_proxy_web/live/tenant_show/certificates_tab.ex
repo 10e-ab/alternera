@@ -9,13 +9,18 @@ defmodule ReactiveProxyWeb.TenantShow.CertificatesTab do
 
   alias ReactiveProxy.SSL.{CertificateHelper, CertificateManager, TenantCertificate}
 
+  @per_page 10
   @domain_certs_per_page 10
 
   @impl true
   def mount(socket) do
     socket =
       socket
+      |> assign(:all_certificates, [])
       |> assign(:certificates, [])
+      |> assign(:certificates_page, 1)
+      |> assign(:certificates_total_pages, 1)
+      |> assign(:certificates_total_count, 0)
       |> assign(:has_certificates, false)
       |> assign(:show_generate_cert_form, false)
       |> assign(:show_upload_cert_form, false)
@@ -42,7 +47,7 @@ defmodule ReactiveProxyWeb.TenantShow.CertificatesTab do
 
     # Load certificates if not already loaded or if tenant changed
     socket =
-      if socket.assigns[:certificates] == [] ||
+      if socket.assigns[:all_certificates] == [] ||
            Map.get(socket.assigns, :tenant_id) != tenant.id do
         socket
         |> assign(:tenant_id, tenant.id)
@@ -73,7 +78,7 @@ defmodule ReactiveProxyWeb.TenantShow.CertificatesTab do
   end
 
   def handle_event("view_cert_details", %{"id" => id}, socket) do
-    cert = Enum.find(socket.assigns.certificates, &(&1.id == id))
+    cert = Enum.find(socket.assigns.all_certificates, &(&1.id == id))
     {:noreply, assign(socket, :selected_certificate, cert)}
   end
 
@@ -127,14 +132,14 @@ defmodule ReactiveProxyWeb.TenantShow.CertificatesTab do
   end
 
   def handle_event("activate_cert", %{"id" => id}, socket) do
-    cert = Enum.find(socket.assigns.certificates, &(&1.id == id))
+    cert = Enum.find(socket.assigns.all_certificates, &(&1.id == id))
     tenant_id = socket.assigns.tenant.id
 
     if cert do
       current_user = socket.assigns.current_user
 
       # Deactivate any currently active certificates
-      Enum.each(socket.assigns.certificates, fn c ->
+      Enum.each(socket.assigns.all_certificates, fn c ->
         if c.active && c.id != cert.id do
           TenantCertificate.deactivate(c, actor: current_user)
         end
@@ -165,7 +170,7 @@ defmodule ReactiveProxyWeb.TenantShow.CertificatesTab do
   end
 
   def handle_event("deactivate_cert", %{"id" => id}, socket) do
-    cert = Enum.find(socket.assigns.certificates, &(&1.id == id))
+    cert = Enum.find(socket.assigns.all_certificates, &(&1.id == id))
 
     if cert do
       case TenantCertificate.deactivate(cert, actor: socket.assigns.current_user) do
@@ -192,7 +197,7 @@ defmodule ReactiveProxyWeb.TenantShow.CertificatesTab do
   end
 
   def handle_event("delete_cert", %{"id" => id}, socket) do
-    cert = Enum.find(socket.assigns.certificates, &(&1.id == id))
+    cert = Enum.find(socket.assigns.all_certificates, &(&1.id == id))
 
     if cert do
       case TenantCertificate.destroy(cert, actor: socket.assigns.current_user) do
@@ -218,7 +223,7 @@ defmodule ReactiveProxyWeb.TenantShow.CertificatesTab do
   end
 
   def handle_event("download_cert", %{"id" => id}, socket) do
-    cert = Enum.find(socket.assigns.certificates, &(&1.id == id))
+    cert = Enum.find(socket.assigns.all_certificates, &(&1.id == id))
 
     if cert && cert.ca_cert_pem do
       # Base64 encode the certificate content for the DownloadHook
@@ -321,6 +326,11 @@ defmodule ReactiveProxyWeb.TenantShow.CertificatesTab do
     end
   end
 
+  def handle_event("certificates_page", %{"page" => page}, socket) do
+    page = page |> String.to_integer() |> max(1) |> min(socket.assigns.certificates_total_pages)
+    {:noreply, paginate_certificates(socket, page)}
+  end
+
   def handle_event("domain_cert_page", %{"page" => page}, socket) do
     page = page |> String.to_integer() |> max(1) |> min(socket.assigns.domain_cert_total_pages)
     {:noreply, paginate_domain_certs(socket, page)}
@@ -377,8 +387,23 @@ defmodule ReactiveProxyWeb.TenantShow.CertificatesTab do
       end
 
     socket
-    |> assign(:certificates, certificates)
+    |> assign(:all_certificates, certificates)
     |> assign(:has_certificates, certificates != [])
+    |> paginate_certificates(socket.assigns.certificates_page)
+  end
+
+  defp paginate_certificates(socket, page) do
+    all = socket.assigns.all_certificates
+    total = length(all)
+    total_pages = if total > 0, do: ceil(total / @per_page), else: 1
+    page = min(page, total_pages)
+    page_items = all |> Enum.drop((page - 1) * @per_page) |> Enum.take(@per_page)
+
+    socket
+    |> assign(:certificates, page_items)
+    |> assign(:certificates_page, page)
+    |> assign(:certificates_total_pages, total_pages)
+    |> assign(:certificates_total_count, total)
   end
 
   defp generate_and_save_certificate(params, tenant_id, current_user) do
@@ -470,7 +495,7 @@ defmodule ReactiveProxyWeb.TenantShow.CertificatesTab do
 
   defp load_domain_cert_state(socket) do
     tenant_id = socket.assigns.tenant.id
-    certificates = socket.assigns.certificates
+    certificates = socket.assigns.all_certificates
 
     # Default to the currently selected cert, or active cert, or first cert
     selected_id =
