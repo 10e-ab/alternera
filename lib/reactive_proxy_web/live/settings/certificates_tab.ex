@@ -6,7 +6,7 @@ defmodule ReactiveProxyWeb.Settings.CertificatesTab do
   """
   use ReactiveProxyWeb, :live_component
   require Logger
-  alias ReactiveProxy.SSL.{CertificateBundleBuilder, TenantCertificate}
+  alias ReactiveProxy.SSL.{CertificateBundleBuilder, CertificateManager, TenantCertificate}
 
   @impl true
   def mount(socket) do
@@ -31,22 +31,38 @@ defmodule ReactiveProxyWeb.Settings.CertificatesTab do
       current_tenant = socket.assigns.current_tenant
       current_user = socket.assigns.current_user
 
-      {tenant_certificates, app_ca_info, domain_certificates} =
+      {tenant_certificates, app_ca_info} =
         if current_tenant do
           {
             load_tenant_certificates(current_tenant.id, current_user),
-            load_app_ca_info(),
-            CertificateBundleBuilder.list_domain_certificates(current_tenant.id)
+            load_app_ca_info()
           }
         else
-          {[], nil, []}
+          {[], nil}
+        end
+
+      # Count domain certs for the app CA
+      app_ca_domain_count = length(CertificateBundleBuilder.list_app_domain_certificates())
+
+      # Build a map of cert_id -> domain cert count for each tenant certificate
+      cert_domain_counts =
+        if current_tenant do
+          Map.new(tenant_certificates, fn cert ->
+            domains =
+              CertificateManager.list_generated_domain_certificates(current_tenant.id, cert.id)
+
+            {cert.id, length(domains)}
+          end)
+        else
+          %{}
         end
 
       socket
       |> assign(:initialized, true)
       |> assign(:tenant_certificates, tenant_certificates)
       |> assign(:app_ca_info, app_ca_info)
-      |> assign(:domain_certificates, domain_certificates)
+      |> assign(:app_ca_domain_count, app_ca_domain_count)
+      |> assign(:cert_domain_counts, cert_domain_counts)
     end
   end
 
