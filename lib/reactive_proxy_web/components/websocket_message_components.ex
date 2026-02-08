@@ -65,7 +65,7 @@ defmodule ReactiveProxyWeb.Components.WebSocketMessageComponents do
           {short_session_id(message.session_id)}
         </span>
       </:col>
-      <:col :let={message} label="Seq" class="hidden xl:block w-16">
+      <:col :let={message} label="Seq" class="hidden xl:block w-20">
         #{message.sequence_number}
       </:col>
       <:col :let={message} label="Payload Preview">

@@ -1,8 +1,12 @@
 # TODO List
 - [ ] Not happy with the Metrics implementation, we need to rethink it
 - [ ] When i use the proxy in maven it fails with downloading, not sure what goes wrong
-- [ ] Add support per proxy user to select version of the rules and tests to use, so we can have different versions of the rules/tests for different users
-- [ ]  Should we support a MCP user that is super admin and can access all tenants?
+- [ ] The Edit mock ui redraws and focus jumps
+- [ ] Should we support a MCP user that is super admin and can access all tenants?
+- [ ] Rename recorded trafic to "HTTP"
+ - Did just the UI tab
+- [ ] Add support for generating certificates for domains. That is to do it in the UI before receiving a request for that domain. Support *.domain.com
+- [ ] Verify that generated certificates use the same expiration date as its root certificate
 
 
 ## UI/Frontend
@@ -83,6 +87,7 @@ Ideas and features that might be worth exploring but aren't committed yet:
 
 
 # Completed Items
+- [x] Add support per proxy user to select version of the rules and tests to use, so we can have different versions of the rules/tests for different users
 - [x] Use the same terms for type/scheme/protocol everywhere in connections. We also have icons/badges for the different types, use em 
 - [x] Should we record the connections in the proxy? So we can store ssl info, track connection reuse etc.
 - [x] Should we record pass through connections? So a third type of connections
