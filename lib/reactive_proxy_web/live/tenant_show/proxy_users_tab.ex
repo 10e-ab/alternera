@@ -576,6 +576,7 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
       ProxyIpAddress
       |> Ash.Query.filter(proxy_user_id == ^proxy_user_id)
       |> Ash.Query.select([:id, :ip_address, :description, :active, :tenant_id])
+      |> Ash.Query.load([:total_requests, :last_used_at])
 
     case Ash.read(query, actor: current_user, tenant: tenant_id) do
       {:ok, addresses} -> addresses
