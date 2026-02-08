@@ -164,6 +164,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
       |> assign(:return_to, assigns[:return_to])
       # Settings passed from parent
       |> assign(:recording_mode, assigns[:recording_mode] || :record_all)
+      |> assign_new(:probes_enabled, fn -> ReactiveProxy.Features.probes_enabled?() end)
       |> assign(:masking_enabled, assigns[:masking_enabled] || false)
       |> assign(:mask_headers, assigns[:mask_headers] || [])
       |> assign(:mask_query_params, assigns[:mask_query_params] || [])

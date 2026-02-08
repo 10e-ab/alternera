@@ -102,6 +102,7 @@ defmodule ReactiveProxyWeb.SearchLive do
       |> assign(:mask_headers, mask_headers)
       |> assign(:mask_query_params, mask_query_params)
       |> assign(:recording_mode, recording_mode)
+      |> assign(:probes_enabled, ReactiveProxy.Features.probes_enabled?())
       |> assign(:query_structure, query_structure)
       |> assign(:saved_searches, saved_searches)
       |> assign(:current_saved_search, nil)

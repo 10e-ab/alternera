@@ -26,6 +26,8 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   attr :recording_mode, :atom, default: :record_all
   attr :id_prefix, :string, default: "actions"
 
+  attr :probes_enabled, :boolean, default: false
+
   attr :target, :any,
     default: nil,
     doc: "Target for phx-click events (e.g., @myself for LiveComponent)"
@@ -79,11 +81,11 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               name="hero-clipboard-document-check"
               class="w-4 h-4 mr-2 text-blue-600 dark:text-blue-400"
             />
-            <span>Create Assertion</span>
+            <span>Create Spy</span>
           </button>
 
           <button
-            :if={Map.get(@exchange, :status_code)}
+            :if={@probes_enabled && Map.get(@exchange, :status_code)}
             type="button"
             phx-click={
               push_event_with_target("create_probe", %{request_id: @exchange.id}, @target)
@@ -236,6 +238,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   attr :show_test_details, :boolean, default: true
   attr :show_filter_buttons, :boolean, default: true
   attr :return_to, :string, default: nil
+  attr :probes_enabled, :boolean, default: false
   attr :sort_field, :atom, default: :requested_at
   attr :sort_direction, :atom, default: :desc
   attr :sort_event, :string, default: nil
@@ -361,6 +364,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           mask_query_params={@mask_query_params}
           tenant_id={@tenant_id}
           return_to={@return_to}
+          probes_enabled={@probes_enabled}
           target={@target}
         />
       </:expanded>
@@ -382,6 +386,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   attr :tenant_id, :string, default: nil
   attr :return_to, :string, default: nil
   attr :show_filter_buttons, :boolean, default: true
+  attr :probes_enabled, :boolean, default: false
 
   attr :target, :any,
     default: nil,
@@ -416,6 +421,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               show_ignore_buttons={@show_ignore_buttons}
               show_ssl_skip_buttons={@show_ssl_skip_buttons}
               recording_mode={@recording_mode}
+              probes_enabled={@probes_enabled}
               id_prefix="detail"
               target={@target}
             />
