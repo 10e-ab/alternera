@@ -1,4 +1,48 @@
 <div id="connections-tab" class="space-y-6">
+  <%!-- Statistics Cards --%>
+  <.statistics_panel
+    id="connection_stats"
+    title="Connection Statistics"
+    subtitle={
+      if @subtab == "inbound",
+        do: "Inbound connection metrics",
+        else: "Outbound connection metrics"
+    }
+    collapsed={@stats_collapsed}
+    grid_cols="4"
+  >
+    <:stat>
+      <.reactive_stat_card
+        label="Active"
+        value={@conn_stats.active}
+        unit="open connections"
+        color={
+          cond do
+            @conn_stats.active > 1000 -> "red"
+            @conn_stats.active > 100 -> "amber"
+            @conn_stats.active > 0 -> "green"
+            true -> "default"
+          end
+        }
+      />
+    </:stat>
+    <:stat>
+      <.reactive_stat_card label="Requests" unit="total requests">
+        {format_number(@conn_stats.total_requests)}
+      </.reactive_stat_card>
+    </:stat>
+    <:stat>
+      <.reactive_stat_card label="Data Transferred" unit="sent + received">
+        {FormatHelpers.format_bytes(@conn_stats.total_bytes)}
+      </.reactive_stat_card>
+    </:stat>
+    <:stat>
+      <.reactive_stat_card label="Avg Handshake" unit="TLS negotiation">
+        {format_handshake(@conn_stats.avg_handshake_us)}
+      </.reactive_stat_card>
+    </:stat>
+  </.statistics_panel>
+
   <%!-- Filter Panel (Search-style with Inbound/Outbound tabs) --%>
   <div class={[
     "mb-6 bg-white dark:bg-gray-800 shadow-sm rounded-lg transition-all",

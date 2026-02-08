@@ -13,6 +13,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
   import ReactiveProxyWeb.Components.ConnectionComponents
 
   alias ReactiveProxy.Repo
+  alias ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers
 
   @page_size 20
 
@@ -37,6 +38,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
      |> assign(:date_from, "")
      |> assign(:date_to, "")
      |> assign(:expanded_rows, MapSet.new())
+     |> assign(:stats_collapsed, false)
+     |> assign(:conn_stats, default_stats())
      |> stream(:connections, [])}
   end
 
@@ -78,6 +81,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
       |> assign(:current_user, assigns.current_user)
       |> assign(:timezone, assigns[:timezone] || "UTC")
       |> assign(:filters_collapsed, assigns[:filters_collapsed] || false)
+      |> assign(:stats_collapsed, assigns[:stats_collapsed] || false)
       |> assign(:conn_paused, assigns[:initial_paused] || false)
       |> assign(:conn_pending_updates, assigns[:pending_updates] || 0)
       |> maybe_initialize(assigns)
@@ -238,9 +242,13 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
 
   def handle_event("change_conn_time_range", %{"time_range" => time_range_str}, socket) do
     time_range = SafeParams.to_time_range(time_range_str)
+    filters = socket.assigns.conn_filters
 
     total_count = count_connections(socket, time_range)
     connections = load_connection_list(socket, time_range: time_range, page: 1)
+
+    stats =
+      load_connection_stats(socket.assigns.subtab, socket.assigns.tenant_id, time_range, filters)
 
     socket =
       socket
@@ -248,6 +256,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
       |> assign(:conn_custom_range, false)
       |> assign(:conn_page, 1)
       |> assign(:conn_total_count, total_count)
+      |> assign(:conn_stats, stats)
       |> stream(:connections, connections, reset: true)
       |> assign(:conn_displayed_count, length(connections))
 
@@ -271,6 +280,9 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
     total_count = count_connections(socket, time_range, filters)
     connections = load_connection_list(socket, time_range: time_range, filters: filters, page: 1)
 
+    stats =
+      load_connection_stats(socket.assigns.subtab, socket.assigns.tenant_id, time_range, filters)
+
     socket =
       socket
       |> assign(:conn_filters, filters)
@@ -278,6 +290,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
       |> assign(:conn_active_filter_count, active_count)
       |> assign(:conn_page, 1)
       |> assign(:conn_total_count, total_count)
+      |> assign(:conn_stats, stats)
       |> stream(:connections, connections, reset: true)
       |> assign(:conn_displayed_count, length(connections))
 
@@ -320,6 +333,9 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
     total_count = count_connections(socket, time_range, filters)
     connections = load_connection_list(socket, time_range: time_range, filters: filters, page: 1)
 
+    stats =
+      load_connection_stats(socket.assigns.subtab, socket.assigns.tenant_id, time_range, filters)
+
     socket =
       socket
       |> assign(:conn_filters, filters)
@@ -327,6 +343,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
       |> assign(:conn_active_filter_count, 0)
       |> assign(:conn_page, 1)
       |> assign(:conn_total_count, total_count)
+      |> assign(:conn_stats, stats)
       |> stream(:connections, connections, reset: true)
       |> assign(:conn_displayed_count, length(connections))
 
@@ -351,9 +368,13 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
     total_count = count_connections(socket, time_range, filters)
     connections = load_connection_list(socket, time_range: time_range, filters: filters, page: 1)
 
+    stats =
+      load_connection_stats(socket.assigns.subtab, socket.assigns.tenant_id, time_range, filters)
+
     socket
     |> assign(:conn_total_count, total_count)
     |> assign(:conn_page, 1)
+    |> assign(:conn_stats, stats)
     |> stream(:connections, connections, reset: true)
     |> assign(:conn_displayed_count, length(connections))
   end
@@ -764,6 +785,77 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
       end
     end)
   end
+
+  defp default_stats do
+    %{
+      active: 0,
+      total_requests: 0,
+      total_bytes: 0,
+      avg_handshake_us: nil
+    }
+  end
+
+  defp load_connection_stats(subtab, tenant_id, time_range, filters) do
+    {table, base_fn, filter_fn} =
+      case subtab do
+        "inbound" -> {"inbound_connections", &base_inbound_query/3, &apply_inbound_filters/2}
+        "outbound" -> {"outbound_connections", &base_outbound_query/3, &apply_outbound_filters/2}
+      end
+
+    base = base_fn.(table, tenant_id, time_range) |> filter_fn.(filters)
+
+    stats =
+      base
+      |> select([c], %{
+        active: count(fragment("CASE WHEN ? IS NULL THEN 1 END", c.disconnected_at)),
+        total_requests: coalesce(sum(c.total_request_count), 0),
+        total_bytes:
+          fragment(
+            "COALESCE(SUM(?), 0) + COALESCE(SUM(?), 0)",
+            c.bytes_sent,
+            c.bytes_received
+          ),
+        avg_handshake_us: avg(c.handshake_duration_us)
+      })
+      |> Repo.one()
+
+    if stats do
+      %{
+        active: stats.active,
+        total_requests: decimal_to_integer(stats.total_requests),
+        total_bytes: decimal_to_integer(stats.total_bytes),
+        avg_handshake_us: stats.avg_handshake_us
+      }
+    else
+      default_stats()
+    end
+  rescue
+    error ->
+      Logger.error("Failed to load connection stats: #{inspect(error)}")
+      default_stats()
+  end
+
+  defp format_handshake(nil), do: "-"
+
+  defp format_handshake(avg_us) do
+    ms = Decimal.to_float(avg_us) / 1000
+    "#{Float.round(ms, 1)} ms"
+  end
+
+  defp decimal_to_integer(%Decimal{} = d), do: Decimal.to_integer(d)
+  defp decimal_to_integer(val) when is_integer(val), do: val
+  defp decimal_to_integer(_), do: 0
+
+  defp format_number(num) when is_integer(num) and num >= 1_000_000 do
+    "#{Float.round(num / 1_000_000, 1)}M"
+  end
+
+  defp format_number(num) when is_integer(num) and num >= 1_000 do
+    "#{Float.round(num / 1_000, 1)}K"
+  end
+
+  defp format_number(num) when is_integer(num), do: Integer.to_string(num)
+  defp format_number(_), do: "0"
 
   # Raw Ecto queries against string table names return NaiveDateTime.
   # The expandable table component needs DateTime for shift_zone/3.
