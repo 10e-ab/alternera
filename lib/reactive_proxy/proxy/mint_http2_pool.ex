@@ -2611,7 +2611,7 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
         Map.update(acc, key_lower, [value], fn existing -> existing ++ [value] end)
       end)
 
-    %Response{
+    response = %Response{
       status: Map.get(meta, :status, 200),
       headers: headers_map,
       # Empty body for streaming - body was sent via callback
@@ -2624,10 +2624,13 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
         http2_multiplexed: protocol == "HTTP/2",
         # Include streaming metadata
         streaming: true,
-        bytes_received: bytes_received,
         outbound_connection_id: outbound_connection_id
       }
     }
+
+    # Put bytes_received at the top level so inbound_response_body_size can find it.
+    # (It was previously only inside private, which doesn't match the pattern.)
+    Map.put(response, :bytes_received, bytes_received)
   end
 
   # --- Connection stats ---

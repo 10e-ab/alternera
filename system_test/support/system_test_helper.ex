@@ -1017,23 +1017,38 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
 
     # For HTTPS, we need to skip certificate verification for test servers with self-signed certs
     # These transport_opts are for the TLS connection to the upstream server
-    connect_opts =
+    #
+    # For HTTPS CONNECT tunnels, proxy-authorization must be sent during the CONNECT
+    # phase (via :proxy_headers), not to the upstream server. Sending it to the upstream
+    # violates RFC 9113 §8.2.2 when the upstream negotiates HTTP/2.
+    {connect_opts, upstream_headers} =
       if scheme == :https do
-        [
+        # Extract proxy-authorization for the CONNECT request
+        {proxy_auth_headers, upstream_only_headers} =
+          Enum.split_with(all_headers, fn {k, _v} ->
+            String.downcase(k) == "proxy-authorization"
+          end)
+
+        opts = [
           mode: :passive,
           proxy: {:http, "127.0.0.1", @proxy_port, [transport_opts: proxy_transport_opts]},
+          proxy_headers: proxy_auth_headers,
           transport_opts: [verify: :verify_none]
         ]
+
+        {opts, upstream_only_headers}
       else
-        [
+        opts = [
           mode: :passive,
           proxy: {:http, "127.0.0.1", @proxy_port, [transport_opts: proxy_transport_opts]}
         ]
+
+        {opts, all_headers}
       end
 
     case Mint.HTTP.connect(scheme, host, port, connect_opts) do
       {:ok, conn} ->
-        response = do_mint_request(conn, method, path, all_headers, body)
+        response = do_mint_request(conn, method, path, upstream_headers, body)
         {response, test_id}
 
       {:error, reason} ->

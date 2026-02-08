@@ -990,7 +990,7 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
         Map.update(acc, key_lower, [value], fn existing -> existing ++ [value] end)
       end)
 
-    %Response{
+    result = %Response{
       status: response.status,
       headers: headers_map,
       body: response.body,
@@ -1003,6 +1003,15 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
         outbound_connection_id: outbound_connection_id
       }
     }
+
+    # Preserve bytes_received from streaming callback responses (body is "" but
+    # bytes_received tracks the actual size). Without this, inbound connection
+    # stats cannot determine the response size for streamed responses.
+    if Map.has_key?(response, :bytes_received) do
+      Map.put(result, :bytes_received, response.bytes_received)
+    else
+      result
+    end
   end
 
   # --- Connection stats tracking ---

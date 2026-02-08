@@ -6,7 +6,7 @@
   - [-] Did just the UI tab
 - [ ] Add notification for when root certificate is about to expire
   - We might have to introduce persistent notifications for this, since the user might not be on the UI when the notification is relevant 
-
+- [ ] In connections tab can we show a "fake timer" that shows how long the connection has been open? We only update the timer when the connection is closed
 
 ## UI/Frontend
 - [ ] Show in the scenario view that the verify steps is async(We also need to change back to use async verify steps)

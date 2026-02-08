@@ -4523,6 +4523,10 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     final_response = resolve_and_cleanup_body_capture(final_response)
 
     send_passthrough_response(socket, final_response, was_streamed)
+
+    # Track inbound connection stats (passthrough responses count too)
+    conn_stats = accumulate_inbound_stats(conn_stats, request_data, final_response)
+
     handle_http_connection_loop(socket, request_data, conn_stats)
   end
 
@@ -4530,7 +4534,16 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     Logger.error("Failed to make passthrough request: #{inspect(reason)}")
     emit_passthrough_telemetry(tracking_ctx, request_data, nil, nil, :error)
     maybe_record_upstream_certificate_error(reason, request_data, nil)
-    send_error_response(socket, 502, "Bad Gateway", request_data.headers, reason)
+
+    {status_code, status_text} = determine_error_status(reason)
+    {_content_type, format} = determine_error_content_type(request_data.headers)
+    error_body = format_error_body(status_code, status_text, reason, format)
+
+    send_error_response(socket, status_code, status_text, request_data.headers, reason)
+
+    # Track inbound connection stats (passthrough error responses count too)
+    conn_stats = accumulate_inbound_stats(conn_stats, request_data, %{body: error_body})
+
     handle_http_connection_loop(socket, request_data, conn_stats)
   end
 
@@ -5401,6 +5414,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     do: size
 
   defp inbound_response_body_size(%{bytes_received: n}) when is_integer(n), do: n
+  defp inbound_response_body_size(%{streamed_bytes: n}) when is_integer(n) and n > 0, do: n
   defp inbound_response_body_size(_), do: 0
 
   defp auth_method_to_string(nil), do: nil

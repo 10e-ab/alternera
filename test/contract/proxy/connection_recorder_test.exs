@@ -5,9 +5,11 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorderTest do
   Tests recording of inbound/outbound connections with stats, auth_method,
   initial_window_size, server_cert_san, and close_reason values.
 
-  Uses async: false and auto sandbox mode because ConnectionRecorder
-  spawns Tasks that write to TrafficRepo, which needs to see tenant
-  partitions created via Repo.
+  Uses async: false because setup_all changes global sandbox mode for DDL
+  (partition creation), which would interfere with other async test modules.
+  Per-test sandbox checkout with $callers propagation ensures Task.start
+  processes spawned by ConnectionRecorder inherit the sandbox connection,
+  giving test-to-test isolation within this module.
   """
   use ExUnit.Case, async: false
 
@@ -15,16 +17,19 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorderTest do
   alias ReactiveProxy.TrafficRepo
 
   import Ecto.Query
+  import ReactiveProxy.TestHelpers, only: [assert_eventually: 1]
 
   setup_all do
-    # Use auto mode so both Repo and TrafficRepo see the same committed data.
+    # Auto mode for DDL operations (tenant + partition creation).
+    # These are committed immediately and visible to all transactions.
     Ecto.Adapters.SQL.Sandbox.mode(ReactiveProxy.Repo, :auto)
     Ecto.Adapters.SQL.Sandbox.mode(TrafficRepo, :auto)
 
-    tenant = ReactiveProxy.TestHelpers.create_tenant()
+    tenant =
+      ReactiveProxy.TestHelpers.create_tenant(%{
+        name: "ConnRecorder #{Ecto.UUID.generate()}"
+      })
 
-    # CreateTenantPartitions skips partition creation in test environment
-    # (sandbox pool detected), so we create them manually here.
     alias ReactiveProxy.Partition.Manager
 
     for table_type <- [:inbound_connections, :outbound_connections] do
@@ -32,6 +37,10 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorderTest do
       Manager.create_default_partition(table_type, tenant.id)
       Manager.ensure_future_partitions(table_type, tenant.id, 1)
     end
+
+    # Reset to manual so per-test sandbox checkout works
+    Ecto.Adapters.SQL.Sandbox.mode(ReactiveProxy.Repo, :manual)
+    Ecto.Adapters.SQL.Sandbox.mode(TrafficRepo, :manual)
 
     on_exit(fn ->
       Ecto.Adapters.SQL.Sandbox.mode(ReactiveProxy.Repo, :auto)
@@ -41,7 +50,12 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorderTest do
       TrafficRepo.query!("DELETE FROM inbound_connections WHERE tenant_id = $1", [dumped_id])
       TrafficRepo.query!("DELETE FROM outbound_connections WHERE tenant_id = $1", [dumped_id])
 
-      # Reset sandbox modes
+      try do
+        Ash.destroy!(tenant, authorize?: false)
+      rescue
+        _ -> :ok
+      end
+
       Ecto.Adapters.SQL.Sandbox.mode(ReactiveProxy.Repo, :manual)
       Ecto.Adapters.SQL.Sandbox.mode(TrafficRepo, :manual)
     end)
@@ -49,8 +63,19 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorderTest do
     %{tenant: tenant}
   end
 
-  # Helper to wait for async Task.start to complete
-  defp wait_for_async(timeout \\ 300), do: Process.sleep(timeout)
+  setup do
+    # Per-test sandbox checkout. Task.start propagates $callers, so spawned
+    # tasks automatically inherit this sandbox connection.
+    pid1 = Ecto.Adapters.SQL.Sandbox.start_owner!(ReactiveProxy.Repo)
+    pid2 = Ecto.Adapters.SQL.Sandbox.start_owner!(TrafficRepo)
+
+    on_exit(fn ->
+      Ecto.Adapters.SQL.Sandbox.stop_owner(pid1)
+      Ecto.Adapters.SQL.Sandbox.stop_owner(pid2)
+    end)
+
+    :ok
+  end
 
   defp get_inbound(id) do
     from(c in "inbound_connections",
@@ -87,7 +112,7 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorderTest do
         pool_type: c.pool_type,
         host: c.host,
         port: c.port,
-        scheme: c.scheme,
+        connection_type: c.connection_type,
         connected_at: c.connected_at,
         disconnected_at: c.disconnected_at,
         close_reason: c.close_reason,
@@ -120,19 +145,20 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorderTest do
       assert is_binary(id)
       assert {:ok, _} = Ecto.UUID.cast(id)
 
-      wait_for_async()
-      conn = get_inbound(id)
-
-      assert conn.id == id
-      assert conn.connection_id == "12345"
-      assert conn.connection_type == "https"
-      assert conn.client_ip == "192.168.1.100"
-      assert conn.client_port == 54321
-      assert conn.target_host == "example.com"
-      assert conn.target_port == 443
-      assert conn.connected_at != nil
-      assert conn.disconnected_at == nil
-      assert conn.close_reason == nil
+      assert_eventually(fn ->
+        conn = get_inbound(id)
+        assert conn != nil
+        assert conn.id == id
+        assert conn.connection_id == "12345"
+        assert conn.connection_type == "https"
+        assert conn.client_ip == "192.168.1.100"
+        assert conn.client_port == 54321
+        assert conn.target_host == "example.com"
+        assert conn.target_port == 443
+        assert conn.connected_at != nil
+        assert conn.disconnected_at == nil
+        assert conn.close_reason == nil
+      end)
     end
 
     test "records auth_method when provided", %{tenant: tenant} do
@@ -148,9 +174,11 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorderTest do
           auth_method: "basic"
         })
 
-      wait_for_async()
-      conn = get_inbound(id)
-      assert conn.auth_method == "basic"
+      assert_eventually(fn ->
+        conn = get_inbound(id)
+        assert conn != nil
+        assert conn.auth_method == "basic"
+      end)
     end
 
     test "records TLS info when provided", %{tenant: tenant} do
@@ -169,12 +197,14 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorderTest do
           sni_hostname: "secure.example.com"
         })
 
-      wait_for_async()
-      conn = get_inbound(id)
-      assert conn.tls_version == "TLSv1.3"
-      assert conn.cipher_suite == "TLS_AES_256_GCM_SHA384"
-      assert conn.alpn_protocol == "h2"
-      assert conn.sni_hostname == "secure.example.com"
+      assert_eventually(fn ->
+        conn = get_inbound(id)
+        assert conn != nil
+        assert conn.tls_version == "TLSv1.3"
+        assert conn.cipher_suite == "TLS_AES_256_GCM_SHA384"
+        assert conn.alpn_protocol == "h2"
+        assert conn.sni_hostname == "secure.example.com"
+      end)
     end
 
     test "omits nil optional fields", %{tenant: tenant} do
@@ -189,11 +219,13 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorderTest do
           tenant_id: tenant.id
         })
 
-      wait_for_async()
-      conn = get_inbound(id)
-      assert conn.auth_method == nil
-      assert conn.tls_version == nil
-      assert conn.cipher_suite == nil
+      assert_eventually(fn ->
+        conn = get_inbound(id)
+        assert conn != nil
+        assert conn.auth_method == nil
+        assert conn.tls_version == nil
+        assert conn.cipher_suite == nil
+      end)
     end
   end
 
@@ -210,14 +242,15 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorderTest do
           tenant_id: tenant.id
         })
 
-      wait_for_async()
+      assert_eventually(fn -> assert get_inbound(id) end)
 
       ConnectionRecorder.record_inbound_close(id, :normal)
-      wait_for_async()
 
-      conn = get_inbound(id)
-      assert conn.disconnected_at != nil
-      assert conn.close_reason == "normal"
+      assert_eventually(fn ->
+        conn = get_inbound(id)
+        assert conn.disconnected_at != nil
+        assert conn.close_reason == "normal"
+      end)
     end
 
     test "records stats at close time", %{tenant: tenant} do
@@ -232,7 +265,7 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorderTest do
           tenant_id: tenant.id
         })
 
-      wait_for_async()
+      assert_eventually(fn -> assert get_inbound(id) end)
 
       ConnectionRecorder.record_inbound_close(id, :normal, %{
         request_count: 42,
@@ -240,12 +273,12 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorderTest do
         bytes_received: 524_288
       })
 
-      wait_for_async()
-
-      conn = get_inbound(id)
-      assert conn.total_request_count == 42
-      assert conn.bytes_sent == 1_048_576
-      assert conn.bytes_received == 524_288
+      assert_eventually(fn ->
+        conn = get_inbound(id)
+        assert conn.total_request_count == 42
+        assert conn.bytes_sent == 1_048_576
+        assert conn.bytes_received == 524_288
+      end)
     end
 
     test "skips zero stats (DB defaults are already 0)", %{tenant: tenant} do
@@ -260,7 +293,7 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorderTest do
           tenant_id: tenant.id
         })
 
-      wait_for_async()
+      assert_eventually(fn -> assert get_inbound(id) end)
 
       ConnectionRecorder.record_inbound_close(id, :idle_timeout, %{
         request_count: 0,
@@ -268,13 +301,13 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorderTest do
         bytes_received: 0
       })
 
-      wait_for_async()
-
-      conn = get_inbound(id)
-      assert conn.close_reason == "idle_timeout"
-      assert conn.total_request_count == 0
-      assert conn.bytes_sent == 0
-      assert conn.bytes_received == 0
+      assert_eventually(fn ->
+        conn = get_inbound(id)
+        assert conn.close_reason == "idle_timeout"
+        assert conn.total_request_count == 0
+        assert conn.bytes_sent == 0
+        assert conn.bytes_received == 0
+      end)
     end
 
     test "supports various close_reason values", %{tenant: tenant} do
@@ -299,12 +332,13 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorderTest do
             tenant_id: tenant.id
           })
 
-        wait_for_async()
+        assert_eventually(fn -> assert get_inbound(id) end)
         ConnectionRecorder.record_inbound_close(id, reason)
-        wait_for_async()
 
-        conn = get_inbound(id)
-        assert conn.close_reason == to_string(reason), "Expected close_reason #{reason}"
+        assert_eventually(fn ->
+          conn = get_inbound(id)
+          assert conn.close_reason == to_string(reason), "Expected close_reason #{reason}"
+        end)
       end
     end
   end
@@ -316,24 +350,25 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorderTest do
           pool_type: :http2,
           host: "upstream.example.com",
           port: 443,
-          scheme: :https,
+          connection_type: :https,
           tenant_id: tenant.id
         })
 
       assert is_binary(id)
       assert {:ok, _} = Ecto.UUID.cast(id)
 
-      wait_for_async()
-      conn = get_outbound(id)
-
-      assert conn.id == id
-      assert conn.pool_type == "http2"
-      assert conn.host == "upstream.example.com"
-      assert conn.port == 443
-      assert conn.scheme == "https"
-      assert conn.connected_at != nil
-      assert conn.disconnected_at == nil
-      assert conn.close_reason == nil
+      assert_eventually(fn ->
+        conn = get_outbound(id)
+        assert conn != nil
+        assert conn.id == id
+        assert conn.pool_type == "http2"
+        assert conn.host == "upstream.example.com"
+        assert conn.port == 443
+        assert conn.connection_type == "https"
+        assert conn.connected_at != nil
+        assert conn.disconnected_at == nil
+        assert conn.close_reason == nil
+      end)
     end
 
     test "records initial_window_size for HTTP/2", %{tenant: tenant} do
@@ -342,14 +377,16 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorderTest do
           pool_type: :http2,
           host: "h2.example.com",
           port: 443,
-          scheme: :https,
+          connection_type: :https,
           tenant_id: tenant.id,
           initial_window_size: 65535
         })
 
-      wait_for_async()
-      conn = get_outbound(id)
-      assert conn.initial_window_size == 65535
+      assert_eventually(fn ->
+        conn = get_outbound(id)
+        assert conn != nil
+        assert conn.initial_window_size == 65535
+      end)
     end
 
     test "records server_cert_san", %{tenant: tenant} do
@@ -358,14 +395,16 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorderTest do
           pool_type: :http2,
           host: "san.example.com",
           port: 443,
-          scheme: :https,
+          connection_type: :https,
           tenant_id: tenant.id,
           server_cert_san: "san.example.com, *.san.example.com"
         })
 
-      wait_for_async()
-      conn = get_outbound(id)
-      assert conn.server_cert_san == "san.example.com, *.san.example.com"
+      assert_eventually(fn ->
+        conn = get_outbound(id)
+        assert conn != nil
+        assert conn.server_cert_san == "san.example.com, *.san.example.com"
+      end)
     end
 
     test "records TLS info and max_concurrent_streams", %{tenant: tenant} do
@@ -374,16 +413,18 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorderTest do
           pool_type: :http2,
           host: "tls.example.com",
           port: 443,
-          scheme: :https,
+          connection_type: :https,
           tenant_id: tenant.id,
           tls_version: "TLSv1.3",
           max_concurrent_streams: 100
         })
 
-      wait_for_async()
-      conn = get_outbound(id)
-      assert conn.tls_version == "TLSv1.3"
-      assert conn.max_concurrent_streams == 100
+      assert_eventually(fn ->
+        conn = get_outbound(id)
+        assert conn != nil
+        assert conn.tls_version == "TLSv1.3"
+        assert conn.max_concurrent_streams == 100
+      end)
     end
   end
 
@@ -394,18 +435,19 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorderTest do
           pool_type: :http1,
           host: "close-out.example.com",
           port: 80,
-          scheme: :http,
+          connection_type: :http,
           tenant_id: tenant.id
         })
 
-      wait_for_async()
+      assert_eventually(fn -> assert get_outbound(id) end)
 
       ConnectionRecorder.record_outbound_close(id, :normal)
-      wait_for_async()
 
-      conn = get_outbound(id)
-      assert conn.disconnected_at != nil
-      assert conn.close_reason == "normal"
+      assert_eventually(fn ->
+        conn = get_outbound(id)
+        assert conn.disconnected_at != nil
+        assert conn.close_reason == "normal"
+      end)
     end
 
     test "records stats and connection_reuse_count at close time", %{tenant: tenant} do
@@ -414,11 +456,11 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorderTest do
           pool_type: :http1,
           host: "stats-out.example.com",
           port: 443,
-          scheme: :https,
+          connection_type: :https,
           tenant_id: tenant.id
         })
 
-      wait_for_async()
+      assert_eventually(fn -> assert get_outbound(id) end)
 
       ConnectionRecorder.record_outbound_close(id, :idle_timeout, %{
         request_count: 15,
@@ -427,13 +469,13 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorderTest do
         connection_reuse_count: 14
       })
 
-      wait_for_async()
-
-      conn = get_outbound(id)
-      assert conn.total_request_count == 15
-      assert conn.bytes_sent == 2_097_152
-      assert conn.bytes_received == 4_194_304
-      assert conn.connection_reuse_count == 14
+      assert_eventually(fn ->
+        conn = get_outbound(id)
+        assert conn.total_request_count == 15
+        assert conn.bytes_sent == 2_097_152
+        assert conn.bytes_received == 4_194_304
+        assert conn.connection_reuse_count == 14
+      end)
     end
 
     test "supports various close_reason values", %{tenant: tenant} do
@@ -445,16 +487,17 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorderTest do
             pool_type: :http1,
             host: "reason-out.example.com",
             port: 80,
-            scheme: :http,
+            connection_type: :http,
             tenant_id: tenant.id
           })
 
-        wait_for_async()
+        assert_eventually(fn -> assert get_outbound(id) end)
         ConnectionRecorder.record_outbound_close(id, reason)
-        wait_for_async()
 
-        conn = get_outbound(id)
-        assert conn.close_reason == to_string(reason), "Expected close_reason #{reason}"
+        assert_eventually(fn ->
+          conn = get_outbound(id)
+          assert conn.close_reason == to_string(reason), "Expected close_reason #{reason}"
+        end)
       end
     end
   end
@@ -472,7 +515,7 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorderTest do
           tenant_id: tenant.id
         })
 
-      wait_for_async()
+      assert_eventually(fn -> assert get_inbound(id) end)
 
       # Only request_count is non-zero
       ConnectionRecorder.record_inbound_close(id, :normal, %{
@@ -481,12 +524,12 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorderTest do
         bytes_received: nil
       })
 
-      wait_for_async()
-
-      conn = get_inbound(id)
-      assert conn.total_request_count == 5
-      assert conn.bytes_sent == 0
-      assert conn.bytes_received == 0
+      assert_eventually(fn ->
+        conn = get_inbound(id)
+        assert conn.total_request_count == 5
+        assert conn.bytes_sent == 0
+        assert conn.bytes_received == 0
+      end)
     end
   end
 
@@ -497,11 +540,11 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorderTest do
           pool_type: :http2,
           host: "partial-out.com",
           port: 443,
-          scheme: :https,
+          connection_type: :https,
           tenant_id: tenant.id
         })
 
-      wait_for_async()
+      assert_eventually(fn -> assert get_outbound(id) end)
 
       # Only bytes_received is non-zero
       ConnectionRecorder.record_outbound_close(id, :normal, %{
@@ -511,13 +554,13 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorderTest do
         connection_reuse_count: 0
       })
 
-      wait_for_async()
-
-      conn = get_outbound(id)
-      assert conn.total_request_count == 0
-      assert conn.bytes_sent == 0
-      assert conn.bytes_received == 1024
-      assert conn.connection_reuse_count == 0
+      assert_eventually(fn ->
+        conn = get_outbound(id)
+        assert conn.total_request_count == 0
+        assert conn.bytes_sent == 0
+        assert conn.bytes_received == 1024
+        assert conn.connection_reuse_count == 0
+      end)
     end
   end
 end
