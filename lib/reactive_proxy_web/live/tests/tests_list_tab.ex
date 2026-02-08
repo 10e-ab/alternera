@@ -316,7 +316,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
         {:ok, updated_test} ->
           socket =
             socket
-            |> load_tests()
+            |> force_restream_test(test_id)
 
           send(
             self(),
