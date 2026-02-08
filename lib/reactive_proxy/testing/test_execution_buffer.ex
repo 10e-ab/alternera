@@ -141,25 +141,32 @@ defmodule ReactiveProxy.Testing.TestExecutionBuffer do
     db_records =
       Enum.map(batch, fn {_id, {db_record, _data, _broadcast_fn, _ts}} -> db_record end)
 
-    case TrafficRepo.insert_all("test_executions", db_records) do
-      {n, _} when n > 0 ->
-        Enum.each(batch, fn {record_id, {_db_record, execution_data, broadcast_fn, _ts}} ->
-          :ets.delete(@buffer_table, record_id)
+    try do
+      case TrafficRepo.insert_all("test_executions", db_records) do
+        {n, _} when n > 0 ->
+          Enum.each(batch, fn {record_id, {_db_record, execution_data, broadcast_fn, _ts}} ->
+            :ets.delete(@buffer_table, record_id)
 
-          try do
-            broadcast_fn.(record_id, execution_data)
-          rescue
-            error ->
-              Logger.error("[TestExecutionBuffer] Broadcast failed: #{inspect(error)}")
-          end
-        end)
+            try do
+              broadcast_fn.(record_id, execution_data)
+            rescue
+              error ->
+                Logger.error("[TestExecutionBuffer] Broadcast failed: #{inspect(error)}")
+            end
+          end)
 
-        state = put_in(state, [:stats, :flushed], state.stats.flushed + n)
-        state = put_in(state, [:stats, :flushes], state.stats.flushes + 1)
-        {n, state}
+          state = put_in(state, [:stats, :flushed], state.stats.flushed + n)
+          state = put_in(state, [:stats, :flushes], state.stats.flushes + 1)
+          {n, state}
 
-      error ->
-        Logger.error("[TestExecutionBuffer] Bulk insert failed: #{inspect(error)}")
+        error ->
+          Logger.error("[TestExecutionBuffer] Bulk insert failed: #{inspect(error)}")
+          {0, state}
+      end
+    rescue
+      e in Postgrex.Error ->
+        Logger.error("[TestExecutionBuffer] DB error, discarding batch: #{inspect(e)}")
+        Enum.each(batch, fn {record_id, _} -> :ets.delete(@buffer_table, record_id) end)
         {0, state}
     end
   end
