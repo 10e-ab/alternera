@@ -70,7 +70,7 @@ defmodule ReactiveProxy.Accounts.ProxyUser do
 
     create :create do
       primary? true
-      accept [:tenant_id, :display_name, :active, :auth_mode]
+      accept [:tenant_id, :display_name, :active, :auth_mode, :mock_version, :spy_version]
 
       change fn changeset, _context ->
         auth_mode = Ash.Changeset.get_attribute(changeset, :auth_mode)
@@ -122,7 +122,7 @@ defmodule ReactiveProxy.Accounts.ProxyUser do
 
     update :update do
       primary? true
-      accept [:display_name, :active, :auth_mode]
+      accept [:display_name, :active, :auth_mode, :mock_version, :spy_version]
     end
 
     update :regenerate do
@@ -230,6 +230,20 @@ defmodule ReactiveProxy.Accounts.ProxyUser do
       public? true
       constraints one_of: [:basic, :ip, :both]
       description "Authentication mode: basic (password), ip (IP address), or both"
+    end
+
+    attribute :mock_version, :integer do
+      allow_nil? true
+      public? true
+
+      description "Override compiled mock version: nil=tenant default, 0=interpreted, N=specific version"
+    end
+
+    attribute :spy_version, :integer do
+      allow_nil? true
+      public? true
+
+      description "Override compiled spy version: nil=tenant default, 0=interpreted, N=specific version"
     end
 
     timestamps()

@@ -246,8 +246,8 @@ defmodule ReactiveProxyWeb.Components.ReactiveExpandableTable do
                       "main-row-content flex items-center w-full relative",
                       @resizable && "pr-6"
                     ]}>
-                      <%!-- Loading spinner - right side over the row --%>
-                      <div class="hidden phx-click-loading:flex absolute inset-0 items-start justify-end pr-0.5 pt-0.5 z-10">
+                      <%!-- Loading spinner in first column --%>
+                      <div class="hidden phx-click-loading:flex absolute left-0.5 top-1/2 -translate-y-1/2 z-10">
                         <svg
                           class="animate-spin h-3 w-3 text-blue-600 dark:text-blue-400"
                           xmlns="http://www.w3.org/2000/svg"

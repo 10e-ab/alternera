@@ -62,9 +62,9 @@ defmodule ReactiveProxy.Testing.TestMatcher do
         :ok
 
       _ ->
-        # Delete all entries for this tenant
+        # Delete all entries for this tenant (cache key is {tenant_id, host, version})
         match_spec = [
-          {{{:"$1", :_}, :_}, [{:==, :"$1", tenant_id}], [true]}
+          {{{:"$1", :_, :_}, :_}, [{:==, :"$1", tenant_id}], [true]}
         ]
 
         :ets.select_delete(@no_match_cache, match_spec)
@@ -73,13 +73,15 @@ defmodule ReactiveProxy.Testing.TestMatcher do
   end
 
   # Check if host is cached as "no tests match"
-  defp check_host_no_match_cache(tenant_id, host) when is_binary(host) do
+  # effective_version is included in the key so users with different version overrides
+  # don't share cache entries
+  defp check_host_no_match_cache(tenant_id, host, effective_version) when is_binary(host) do
     case :ets.info(@no_match_cache) do
       :undefined ->
         :not_cached
 
       _ ->
-        cache_key = {tenant_id, host}
+        cache_key = {tenant_id, host, effective_version}
 
         case :ets.lookup(@no_match_cache, cache_key) do
           [{^cache_key, true}] -> :no_match
@@ -88,22 +90,22 @@ defmodule ReactiveProxy.Testing.TestMatcher do
     end
   end
 
-  defp check_host_no_match_cache(_tenant_id, _host), do: :not_cached
+  defp check_host_no_match_cache(_tenant_id, _host, _effective_version), do: :not_cached
 
   # Cache that a host has no matching tests
-  defp cache_host_no_match(tenant_id, host) when is_binary(host) do
+  defp cache_host_no_match(tenant_id, host, effective_version) when is_binary(host) do
     case :ets.info(@no_match_cache) do
       :undefined ->
         :ok
 
       _ ->
-        cache_key = {tenant_id, host}
+        cache_key = {tenant_id, host, effective_version}
         :ets.insert(@no_match_cache, {cache_key, true})
         :ok
     end
   end
 
-  defp cache_host_no_match(_tenant_id, _host), do: :ok
+  defp cache_host_no_match(_tenant_id, _host, _effective_version), do: :ok
 
   @doc """
   Invalidates the test list cache for a tenant.
@@ -226,23 +228,36 @@ defmodule ReactiveProxy.Testing.TestMatcher do
   def find_matching_test(request, tenant_id) do
     host = request[:host] || ""
 
+    # Extract version overrides from auth_info (if present)
+    auth_info = request[:auth_info] || %{}
+
+    version_overrides =
+      case {Map.get(auth_info, :mock_version), Map.get(auth_info, :spy_version)} do
+        {nil, nil} -> nil
+        {mv, sv} -> %{mock: mv, spy: sv}
+      end
+
+    # Include effective version in cache key so different users don't share cache
+    effective_mock_version =
+      if version_overrides, do: version_overrides[:mock], else: :default
+
     # Check host no-match cache first
-    case check_host_no_match_cache(tenant_id, host) do
+    case check_host_no_match_cache(tenant_id, host, effective_mock_version) do
       :no_match ->
         # Host is cached as having no matching tests
         {:error, :no_match}
 
       :not_cached ->
         # Not cached, do full evaluation
-        do_find_matching_test(request, tenant_id, host)
+        do_find_matching_test(request, tenant_id, host, version_overrides, effective_mock_version)
     end
   end
 
-  defp do_find_matching_test(request, tenant_id, host) do
+  defp do_find_matching_test(request, tenant_id, host, version_overrides, effective_mock_version) do
     Logger.debug("[TestMatcher] Finding matching test for request")
 
     # Try compiled tests first if enabled
-    case TestsRuntime.execute_match(tenant_id, request) do
+    case TestsRuntime.execute_match(tenant_id, request, version_overrides) do
       {:ok, test_data, match_info} when is_map(test_data) ->
         # Check if we have inline response data (mock with status_code)
         # If so, use it directly without database lookup
@@ -261,7 +276,7 @@ defmodule ReactiveProxy.Testing.TestMatcher do
       {:error, :no_match} ->
         # No compiled match - cache the host as no-match
         Logger.debug("[TestMatcher] No compiled test match")
-        cache_host_no_match(tenant_id, host)
+        cache_host_no_match(tenant_id, host, effective_mock_version)
         {:error, :no_match}
 
       {:fallback, :interpreted} ->
@@ -272,10 +287,10 @@ defmodule ReactiveProxy.Testing.TestMatcher do
         # Cache if no match found
         case result do
           {:error, :no_match} ->
-            cache_host_no_match(tenant_id, host)
+            cache_host_no_match(tenant_id, host, effective_mock_version)
 
           {:error, :no_tests} ->
-            cache_host_no_match(tenant_id, host)
+            cache_host_no_match(tenant_id, host, effective_mock_version)
 
           _ ->
             :ok

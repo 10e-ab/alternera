@@ -83,6 +83,17 @@ defmodule ReactiveProxy.Testing.TestsRuntime do
   end
 
   @doc """
+  Gets a module for a specific version (not necessarily the active one).
+
+  Looks up loaded_modules first, then tries on-demand loading from DB.
+  Returns the module name if found/loaded, or nil.
+  """
+  @spec get_module_for_version(binary(), atom(), integer()) :: atom() | nil
+  def get_module_for_version(tenant_id, test_type, version) do
+    GenServer.call(__MODULE__, {:get_module_for_version, tenant_id, test_type, version}, 30_000)
+  end
+
+  @doc """
   Checks if a compiled module should be used for a tenant and test type.
 
   Returns true if:
@@ -118,27 +129,43 @@ defmodule ReactiveProxy.Testing.TestsRuntime do
   ## Parameters
   - `tenant_id` - Tenant UUID
   - `request` - Request map with method, path, host, headers, etc.
+  - `version_override` - nil (tenant default), 0 (force interpreted), or N (specific version)
 
   ## Returns
   - `{:ok, test, match_info}` - Mock matched
   - `{:error, :no_match}` - No mock matched
   - `{:fallback, :interpreted}` - Should use interpreted matching
   """
-  @spec execute_mock_match(binary(), map()) ::
+  @spec execute_mock_match(binary(), map(), integer() | nil) ::
           {:ok, map(), map()} | {:error, :no_match} | {:fallback, :interpreted}
-  def execute_mock_match(tenant_id, request) do
-    case TestsStorage.compiled_enabled?(tenant_id) do
-      {:ok, true} ->
-        case get_active_module(tenant_id, :mock) do
-          nil ->
-            {:fallback, :interpreted}
+  def execute_mock_match(tenant_id, request, version_override \\ nil) do
+    case version_override do
+      0 ->
+        # User explicitly wants interpreted
+        {:fallback, :interpreted}
 
-          module_name ->
-            execute_compiled_match(tenant_id, module_name, :mock, request)
+      version when is_integer(version) ->
+        # User wants a specific compiled version
+        case get_module_for_version(tenant_id, :mock, version) do
+          nil -> {:fallback, :interpreted}
+          module_name -> execute_compiled_match(tenant_id, module_name, :mock, request)
         end
 
-      _ ->
-        {:fallback, :interpreted}
+      nil ->
+        # No override — use tenant default (current behavior)
+        case TestsStorage.compiled_enabled?(tenant_id) do
+          {:ok, true} ->
+            case get_active_module(tenant_id, :mock) do
+              nil ->
+                {:fallback, :interpreted}
+
+              module_name ->
+                execute_compiled_match(tenant_id, module_name, :mock, request)
+            end
+
+          _ ->
+            {:fallback, :interpreted}
+        end
     end
   end
 
@@ -150,21 +177,33 @@ defmodule ReactiveProxy.Testing.TestsRuntime do
   - `{:error, :no_match}` - No spy matched
   - `{:fallback, :interpreted}` - Should use interpreted matching
   """
-  @spec execute_spy_match(binary(), map()) ::
+  @spec execute_spy_match(binary(), map(), integer() | nil) ::
           {:ok, map(), map()} | {:error, :no_match} | {:fallback, :interpreted}
-  def execute_spy_match(tenant_id, request) do
-    case TestsStorage.compiled_enabled?(tenant_id) do
-      {:ok, true} ->
-        case get_active_module(tenant_id, :spy) do
-          nil ->
-            {:fallback, :interpreted}
+  def execute_spy_match(tenant_id, request, version_override \\ nil) do
+    case version_override do
+      0 ->
+        {:fallback, :interpreted}
 
-          module_name ->
-            execute_compiled_match(tenant_id, module_name, :spy, request)
+      version when is_integer(version) ->
+        case get_module_for_version(tenant_id, :spy, version) do
+          nil -> {:fallback, :interpreted}
+          module_name -> execute_compiled_match(tenant_id, module_name, :spy, request)
         end
 
-      _ ->
-        {:fallback, :interpreted}
+      nil ->
+        case TestsStorage.compiled_enabled?(tenant_id) do
+          {:ok, true} ->
+            case get_active_module(tenant_id, :spy) do
+              nil ->
+                {:fallback, :interpreted}
+
+              module_name ->
+                execute_compiled_match(tenant_id, module_name, :spy, request)
+            end
+
+          _ ->
+            {:fallback, :interpreted}
+        end
     end
   end
 
@@ -173,21 +212,29 @@ defmodule ReactiveProxy.Testing.TestsRuntime do
 
   Tries mocks first, then spies. Falls back to interpreted if neither has compiled modules.
 
+  ## Parameters
+  - `tenant_id` - Tenant UUID
+  - `request` - Request map
+  - `version_overrides` - Optional map with :mock and :spy version overrides
+
   ## Returns
   - `{:ok, test, match_info}` - Test matched
   - `{:error, :no_match}` - No test matched
   - `{:fallback, :interpreted}` - Should use interpreted matching
   """
-  @spec execute_match(binary(), map()) ::
+  @spec execute_match(binary(), map(), map() | nil) ::
           {:ok, map(), map()} | {:error, :no_match} | {:fallback, :interpreted}
-  def execute_match(tenant_id, request) do
-    case execute_mock_match(tenant_id, request) do
+  def execute_match(tenant_id, request, version_overrides \\ nil) do
+    mock_override = if version_overrides, do: version_overrides[:mock], else: nil
+    spy_override = if version_overrides, do: version_overrides[:spy], else: nil
+
+    case execute_mock_match(tenant_id, request, mock_override) do
       {:ok, mock_data, match_info} ->
         {:ok, mock_data, Map.put(match_info, :test_type, :mock)}
 
       {:error, :no_match} ->
         # No mock matched, try spies
-        case execute_spy_match(tenant_id, request) do
+        case execute_spy_match(tenant_id, request, spy_override) do
           {:ok, spy_data, match_info} ->
             {:ok, spy_data, Map.put(match_info, :test_type, :spy)}
 
@@ -197,7 +244,7 @@ defmodule ReactiveProxy.Testing.TestsRuntime do
 
       {:fallback, :interpreted} ->
         # Try spies in case they have compiled versions
-        case execute_spy_match(tenant_id, request) do
+        case execute_spy_match(tenant_id, request, spy_override) do
           {:ok, spy_data, match_info} ->
             {:ok, spy_data, Map.put(match_info, :test_type, :spy)}
 
@@ -333,6 +380,29 @@ defmodule ReactiveProxy.Testing.TestsRuntime do
     tenant_active = Map.get(state.active_modules, tenant_id, %{})
     module_name = Map.get(tenant_active, test_type)
     {:reply, module_name, state}
+  end
+
+  @impl GenServer
+  def handle_call({:get_module_for_version, tenant_id, test_type, version}, _from, state) do
+    tenant_loaded = Map.get(state.loaded_modules, tenant_id, %{})
+    type_loaded = Map.get(tenant_loaded, test_type, %{})
+
+    case Map.get(type_loaded, version) do
+      nil ->
+        # Not loaded yet - try to load on-demand
+        module_name = TestsCompiler.module_name_for_tenant(tenant_id, version, test_type)
+
+        case do_load_module(tenant_id, test_type, version, module_name, false, state) do
+          {:ok, new_state} ->
+            {:reply, module_name, new_state}
+
+          {:error, _reason} ->
+            {:reply, nil, state}
+        end
+
+      module_name ->
+        {:reply, module_name, state}
+    end
   end
 
   @impl GenServer

@@ -1,7 +1,7 @@
 <div>
   <%!-- Loading indicator --%>
   <%= if @loading do %>
-    <div class="bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-lg p-4 mb-6">
+    <div class="bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-lg p-4 mb-6 -ml-1">
       <div class="flex items-center">
         <svg
           class="animate-spin h-5 w-5 text-blue-500 mr-3"
@@ -162,6 +162,67 @@
                       None configured - proxy access disabled
                     <% end %>
                   </p>
+                <% end %>
+                <%!-- Version selectors (only show when compiled versions exist) --%>
+                <%= if has_any_versions?(@available_versions) do %>
+                  <div class="flex items-center gap-3 mt-1.5 ml-1">
+                    <%= if Map.get(@available_versions, "mock", []) != [] do %>
+                      <div class="flex items-center gap-1">
+                        <label class="text-xs text-gray-500 dark:text-gray-400">Mock:</label>
+                        <select
+                          phx-change="update_user_version"
+                          phx-target={@myself}
+                          name="version"
+                          phx-value-user-id={user.id}
+                          phx-value-type="mock"
+                          class="text-xs py-0.5 px-1.5 border border-gray-300 dark:border-gray-600 rounded bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-300"
+                        >
+                          <option value="" selected={user.mock_version == nil}>
+                            Tenant Default {if(active_v = Map.get(@active_versions, "mock"),
+                              do: " (v#{active_v})",
+                              else: ""
+                            )}
+                          </option>
+                          <option value="0" selected={user.mock_version == 0}>
+                            Interpreted
+                          </option>
+                          <%= for v <- Map.get(@available_versions, "mock", []) do %>
+                            <option value={v} selected={user.mock_version == v}>
+                              v{v}
+                            </option>
+                          <% end %>
+                        </select>
+                      </div>
+                    <% end %>
+                    <%= if Map.get(@available_versions, "spy", []) != [] do %>
+                      <div class="flex items-center gap-1">
+                        <label class="text-xs text-gray-500 dark:text-gray-400">Spy:</label>
+                        <select
+                          phx-change="update_user_version"
+                          phx-target={@myself}
+                          name="version"
+                          phx-value-user-id={user.id}
+                          phx-value-type="spy"
+                          class="text-xs py-0.5 px-1.5 border border-gray-300 dark:border-gray-600 rounded bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-300"
+                        >
+                          <option value="" selected={user.spy_version == nil}>
+                            Tenant Default {if(active_v = Map.get(@active_versions, "spy"),
+                              do: " (v#{active_v})",
+                              else: ""
+                            )}
+                          </option>
+                          <option value="0" selected={user.spy_version == 0}>
+                            Interpreted
+                          </option>
+                          <%= for v <- Map.get(@available_versions, "spy", []) do %>
+                            <option value={v} selected={user.spy_version == v}>
+                              v{v}
+                            </option>
+                          <% end %>
+                        </select>
+                      </div>
+                    <% end %>
+                  </div>
                 <% end %>
               </div>
               <div class="flex items-center gap-2">

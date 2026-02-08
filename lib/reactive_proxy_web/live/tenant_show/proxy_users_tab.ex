@@ -9,6 +9,7 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
   require Ash.Query
 
   alias ReactiveProxy.Accounts.{ProxyIpAddress, ProxyUser}
+  alias ReactiveProxy.Testing.{TestsRuntime, TestsStorage}
 
   @impl true
   def mount(socket) do
@@ -26,6 +27,8 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
       |> assign(:managing_ip_user, nil)
       |> assign(:managing_ip_addresses, [])
       |> assign(:ip_error, nil)
+      |> assign(:available_versions, %{})
+      |> assign(:active_versions, %{})
 
     {:ok, socket}
   end
@@ -56,6 +59,7 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
         socket
         |> assign(:tenant_id, tenant.id)
         |> assign(:loading, true)
+        |> load_version_data(tenant.id)
         |> load_proxy_users_async()
       else
         socket
@@ -245,6 +249,54 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
     end
   end
 
+  def handle_event(
+        "update_user_version",
+        %{"user-id" => user_id, "type" => type, "version" => version_str},
+        socket
+      ) do
+    tenant_id = socket.assigns.tenant.id
+    current_user = socket.assigns.current_user
+
+    # Parse version: "" -> nil, "0" -> 0, "N" -> N
+    version =
+      case version_str do
+        "" -> nil
+        v -> String.to_integer(v)
+      end
+
+    attr_key = if type == "mock", do: :mock_version, else: :spy_version
+
+    case get_proxy_user(user_id, tenant_id, current_user) do
+      {:ok, proxy_user} ->
+        case ProxyUser.update(proxy_user, %{attr_key => version},
+               actor: current_user,
+               tenant: tenant_id
+             ) do
+          {:ok, _updated} ->
+            # Invalidate auth caches so next request picks up the change
+            ReactiveProxy.Proxy.Authenticator.invalidate_proxy_user_cache(user_id)
+
+            # Eagerly load the module if a specific version was selected
+            if is_integer(version) and version > 0 do
+              test_type = String.to_existing_atom(type)
+              TestsRuntime.load_module(tenant_id, test_type, version)
+            end
+
+            socket = load_proxy_users_async(socket)
+            notify_parent({:success, "#{String.capitalize(type)} version updated"})
+            {:noreply, socket}
+
+          {:error, error} ->
+            Logger.error("Failed to update user version: #{inspect(error)}")
+            notify_parent({:error, "Failed to update version"})
+            {:noreply, socket}
+        end
+
+      _ ->
+        {:noreply, socket}
+    end
+  end
+
   def handle_event("manage_ip_addresses", %{"id" => proxy_user_id}, socket) do
     case get_proxy_user(proxy_user_id, socket.assigns.tenant.id, socket.assigns.current_user) do
       {:ok, proxy_user} ->
@@ -404,6 +456,23 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
     send(self(), {:proxy_users_tab_notify, msg})
   end
 
+  defp load_version_data(socket, tenant_id) do
+    {available_versions, active_versions} =
+      case TestsStorage.get_compilation_status(tenant_id) do
+        {:ok, status} ->
+          available = status.available_versions_by_type || %{}
+          active = status.active_versions || %{}
+          {available, active}
+
+        _ ->
+          {%{}, %{}}
+      end
+
+    socket
+    |> assign(:available_versions, available_versions)
+    |> assign(:active_versions, active_versions)
+  end
+
   # Async loading using send_update to avoid blocking UI
   defp load_proxy_users_async(socket) do
     component_module = __MODULE__
@@ -431,7 +500,15 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
     query =
       ProxyUser
       |> Ash.Query.filter(tenant_id == ^tenant.id)
-      |> Ash.Query.select([:id, :display_name, :username, :active, :auth_mode])
+      |> Ash.Query.select([
+        :id,
+        :display_name,
+        :username,
+        :active,
+        :auth_mode,
+        :mock_version,
+        :spy_version
+      ])
       |> Ash.Query.load(ip_addresses: Ash.Query.select(ProxyIpAddress, [:id, :ip_address]))
 
     case Ash.read(query, actor: current_user, tenant: tenant.id) do
@@ -554,4 +631,10 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
   defp format_auth_mode(:ip), do: "IP Only"
   defp format_auth_mode(:both), do: "Password + IP"
   defp format_auth_mode(_), do: "Unknown"
+
+  defp has_any_versions?(available_versions) when is_map(available_versions) do
+    Enum.any?(available_versions, fn {_type, versions} -> versions != [] end)
+  end
+
+  defp has_any_versions?(_), do: false
 end

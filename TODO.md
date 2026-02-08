@@ -1,11 +1,8 @@
 # TODO List
 - [ ] Not happy with the Metrics implementation, we need to rethink it
 - [ ] When i use the proxy in maven it fails with downloading, not sure what goes wrong
-- [ ] Should we record the connections in the proxy? So we can store ssl info, track connection reuse etc.
-- [ ] Should we record pass through connections? So a third type of connections
-
-
-- [ ] Use the same terms for type/scheme/protocol everywhere in the code and UI. We also have icons/badges for the different types, use em 
+- [ ] Add support per proxy user to select version of the rules and tests to use, so we can have different versions of the rules/tests for different users
+- [ ]  Should we support a MCP user that is super admin and can access all tenants?
 
 
 ## UI/Frontend
@@ -86,6 +83,10 @@ Ideas and features that might be worth exploring but aren't committed yet:
 
 
 # Completed Items
+- [x] Use the same terms for type/scheme/protocol everywhere in connections. We also have icons/badges for the different types, use em 
+- [x] Should we record the connections in the proxy? So we can store ssl info, track connection reuse etc.
+- [x] Should we record pass through connections? So a third type of connections
+
 - [x] SSL errors now linked to inbound connections — `record_client_handshake_error` records an inbound connection before the cert error, and upstream cert errors already flow via `auth_info`
 - [x] Does our mock support http/https and http/2? - Yes
 - [x] Add visual indicator when expanding rows in tables, some times its slow to load the details
