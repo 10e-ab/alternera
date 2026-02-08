@@ -215,6 +215,10 @@
       initial_paused={@paused}
       initial_connection_id={Map.get(@url_params, "connection_id", "")}
       initial_subtab={Map.get(@url_params, "connection_subtab", "inbound")}
+      conn_type={Map.get(@url_params, "conn_type", "")}
+      pool_type={Map.get(@url_params, "pool_type", "")}
+      host={Map.get(@url_params, "host", "")}
+      status={Map.get(@url_params, "status", "")}
       pending_updates={@pending_updates}
     />
   </div>

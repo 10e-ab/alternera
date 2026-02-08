@@ -159,27 +159,32 @@
           id="conn-filter-form"
         >
           <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4 items-end">
-            <%!-- Type Filter --%>
-            <.reactive_filter_select
-              label={if(@subtab == "inbound", do: "Type", else: "Pool Type")}
-              name="conn_filters[connection_type]"
-              value={@conn_filters["connection_type"] || ""}
-              options={
-                if @subtab == "inbound" do
-                  [
-                    {"All", ""},
-                    {"HTTP", "http"},
-                    {"HTTPS", "https"},
-                    {"HTTP/2", "http2"},
-                    {"WebSocket", "websocket"},
-                    {"Passthrough", "passthrough"}
-                  ]
-                else
-                  [{"All", ""}, {"HTTP/1", "http1"}, {"HTTP/2", "http2"}]
-                end
-              }
-              id="conn-type-filter"
-            />
+            <%!-- Type Filter (inbound) / Pool Type Filter (outbound) --%>
+            <%= if @subtab == "inbound" do %>
+              <.reactive_filter_select
+                label="Type"
+                name="conn_filters[connection_type]"
+                value={@conn_filters["connection_type"] || ""}
+                options={[
+                  {"All", ""},
+                  {"All HTTP", "all_http"},
+                  {"HTTP", "http"},
+                  {"HTTPS", "https"},
+                  {"HTTP/2", "http2"},
+                  {"WebSocket", "websocket"},
+                  {"Passthrough", "passthrough"}
+                ]}
+                id="conn-type-filter"
+              />
+            <% else %>
+              <.reactive_filter_select
+                label="Pool Type"
+                name="conn_filters[pool_type]"
+                value={@conn_filters["pool_type"] || ""}
+                options={[{"All", ""}, {"HTTP/1", "http1"}, {"HTTP/2", "http2"}]}
+                id="conn-pool-type-filter"
+              />
+            <% end %>
             <%!-- Host Filter --%>
             <.reactive_filter_text_input
               label={if(@subtab == "inbound", do: "Target Host", else: "Host")}

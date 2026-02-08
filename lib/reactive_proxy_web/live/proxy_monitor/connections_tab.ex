@@ -100,13 +100,14 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
       initial_connection_id = assigns[:initial_connection_id] || ""
       initial_subtab = assigns[:initial_subtab] || "inbound"
 
-      # If a connection_id filter is provided, apply it
       filters =
-        if initial_connection_id != "" do
-          Map.put(default_filters(), "connection_id", initial_connection_id)
-        else
-          default_filters()
-        end
+        %{
+          "host" => assigns[:host] || "",
+          "connection_type" => assigns[:conn_type] || "",
+          "pool_type" => assigns[:pool_type] || "",
+          "status" => assigns[:status] || "",
+          "connection_id" => initial_connection_id
+        }
 
       socket
       |> assign(:initialized, true)
@@ -117,7 +118,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
       |> assign(:date_to, initial_date_to)
       |> assign(:conn_filters, filters)
       |> assign(:conn_filter_form, to_form(filters))
-      |> assign(:conn_active_filter_count, count_active_filters(filters))
+      |> assign(:conn_active_filter_count, count_active_filters(filters, initial_subtab))
       |> load_connections()
     end
   end
@@ -148,7 +149,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
         socket
         |> assign(:conn_filters, filters)
         |> assign(:conn_filter_form, to_form(filters))
-        |> assign(:conn_active_filter_count, count_active_filters(filters))
+        |> assign(:conn_active_filter_count, count_active_filters(filters, socket.assigns.subtab))
         |> assign(:conn_page, 1)
         |> load_connections()
       else
@@ -172,6 +173,10 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
     socket =
       socket
       |> assign(:subtab, subtab)
+      |> assign(
+        :conn_active_filter_count,
+        count_active_filters(socket.assigns.conn_filters, subtab)
+      )
       |> assign(:conn_page, 1)
       |> assign(:new_conn_count, 0)
       |> load_connections()
@@ -273,8 +278,10 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
     handle_date_range_change(socket, socket.assigns.date_from, date_to)
   end
 
-  def handle_event("update_conn_filters", %{"conn_filters" => filters}, socket) do
-    active_count = count_active_filters(filters)
+  def handle_event("update_conn_filters", %{"conn_filters" => incoming_filters}, socket) do
+    # Merge with existing filters to preserve values from the other subtab's hidden inputs
+    filters = Map.merge(socket.assigns.conn_filters, incoming_filters)
+    active_count = count_active_filters(filters, socket.assigns.subtab)
     time_range = get_effective_time_range(socket)
 
     total_count = count_connections(socket, time_range, filters)
@@ -293,6 +300,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
       |> assign(:conn_stats, stats)
       |> stream(:connections, connections, reset: true)
       |> assign(:conn_displayed_count, length(connections))
+
+    notify_parent({:url_params_changed, conn_filters_to_url_params(filters)})
 
     {:noreply, socket}
   end
@@ -347,6 +356,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
       |> stream(:connections, connections, reset: true)
       |> assign(:conn_displayed_count, length(connections))
 
+    notify_parent({:url_params_changed, conn_filters_to_url_params(filters)})
+
     {:noreply, socket}
   end
 
@@ -356,6 +367,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
     %{
       "host" => "",
       "connection_type" => "",
+      "pool_type" => "",
       "status" => "",
       "connection_id" => ""
     }
@@ -458,13 +470,17 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
     if socket.assigns.conn_paused do
       assign(socket, :conn_pending_updates, socket.assigns.conn_pending_updates + 1)
     else
-      if socket.assigns.conn_page == 1 do
-        socket
-        |> stream_insert(:connections, conn_data, at: 0, limit: @page_size)
-        |> update(:conn_displayed_count, &min(&1 + 1, @page_size))
-        |> update(:conn_total_count, &(&1 + 1))
+      if connection_passes_filters?(conn_data, socket.assigns.subtab, socket.assigns.conn_filters) do
+        if socket.assigns.conn_page == 1 do
+          socket
+          |> stream_insert(:connections, conn_data, at: 0, limit: @page_size)
+          |> update(:conn_displayed_count, &min(&1 + 1, @page_size))
+          |> update(:conn_total_count, &(&1 + 1))
+        else
+          update(socket, :new_conn_count, &(&1 + 1))
+        end
       else
-        update(socket, :new_conn_count, &(&1 + 1))
+        socket
       end
     end
   end
@@ -481,6 +497,65 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
     error ->
       Logger.error("Failed to handle connection close for #{id}: #{inspect(error)}")
       socket
+  end
+
+  defp connection_passes_filters?(conn, subtab, filters) do
+    # Only apply connection_type for inbound, pool_type for outbound
+    type_ok =
+      case subtab do
+        "inbound" -> type_match?(conn, filters["connection_type"])
+        "outbound" -> pool_type_match?(conn, filters["pool_type"])
+      end
+
+    type_ok and
+      host_match?(conn, subtab, filters["host"]) and
+      status_match?(conn, filters["status"]) and
+      connection_id_match?(conn, filters["connection_id"])
+  end
+
+  defp type_match?(_conn, nil), do: true
+  defp type_match?(_conn, ""), do: true
+
+  defp type_match?(conn, "all_http") do
+    Map.get(conn, :connection_type) in ["http", "https", "http2"]
+  end
+
+  defp type_match?(conn, type) do
+    Map.get(conn, :connection_type) == type
+  end
+
+  defp pool_type_match?(_conn, nil), do: true
+  defp pool_type_match?(_conn, ""), do: true
+
+  defp pool_type_match?(conn, type) do
+    Map.get(conn, :pool_type) == type
+  end
+
+  defp host_match?(_conn, _subtab, nil), do: true
+  defp host_match?(_conn, _subtab, ""), do: true
+
+  defp host_match?(conn, subtab, pattern) do
+    host =
+      case subtab do
+        "inbound" -> Map.get(conn, :target_host) || ""
+        "outbound" -> Map.get(conn, :host) || ""
+      end
+
+    String.contains?(String.downcase(host), String.downcase(pattern))
+  end
+
+  defp status_match?(_conn, nil), do: true
+  defp status_match?(_conn, ""), do: true
+
+  defp status_match?(conn, "active"), do: is_nil(Map.get(conn, :disconnected_at))
+  defp status_match?(conn, "closed"), do: not is_nil(Map.get(conn, :disconnected_at))
+  defp status_match?(_conn, _), do: true
+
+  defp connection_id_match?(_conn, nil), do: true
+  defp connection_id_match?(_conn, ""), do: true
+
+  defp connection_id_match?(conn, id) do
+    Map.get(conn, :id) == id
   end
 
   defp fetch_connection_by_id("inbound", id) do
@@ -557,9 +632,12 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
     end)
   end
 
-  defp count_active_filters(filters) do
-    Enum.count(filters, fn {_key, value} ->
-      value != "" and value != nil
+  defp count_active_filters(filters, subtab) do
+    # Only count filters that apply to the current subtab
+    skip_key = if subtab == "inbound", do: "pool_type", else: "connection_type"
+
+    Enum.count(filters, fn {key, value} ->
+      key != skip_key and value != "" and value != nil
     end)
   end
 
@@ -730,16 +808,20 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
   defp maybe_filter_connection_type(query, %{"connection_type" => ""}), do: query
   defp maybe_filter_connection_type(query, %{"connection_type" => nil}), do: query
 
+  defp maybe_filter_connection_type(query, %{"connection_type" => "all_http"}) do
+    where(query, [c], c.connection_type in ["http", "https", "http2"])
+  end
+
   defp maybe_filter_connection_type(query, %{"connection_type" => type}) do
     where(query, [c], c.connection_type == ^type)
   end
 
   defp maybe_filter_connection_type(query, _), do: query
 
-  defp maybe_filter_pool_type(query, %{"connection_type" => ""}), do: query
-  defp maybe_filter_pool_type(query, %{"connection_type" => nil}), do: query
+  defp maybe_filter_pool_type(query, %{"pool_type" => ""}), do: query
+  defp maybe_filter_pool_type(query, %{"pool_type" => nil}), do: query
 
-  defp maybe_filter_pool_type(query, %{"connection_type" => type}) do
+  defp maybe_filter_pool_type(query, %{"pool_type" => type}) do
     where(query, [c], c.pool_type == ^type)
   end
 
@@ -869,6 +951,23 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
     case Map.get(row, key) do
       %NaiveDateTime{} = ndt -> Map.put(row, key, DateTime.from_naive!(ndt, "Etc/UTC"))
       _ -> row
+    end
+  end
+
+  # Map internal filter keys to URL param keys
+  @conn_filter_url_keys %{
+    "connection_type" => "conn_type",
+    "pool_type" => "pool_type",
+    "host" => "host",
+    "status" => "status",
+    "connection_id" => "connection_id"
+  }
+
+  defp conn_filters_to_url_params(filters) do
+    for {filter_key, url_key} <- @conn_filter_url_keys,
+        value = Map.get(filters, filter_key, ""),
+        into: %{} do
+      {url_key, value}
     end
   end
 
