@@ -2190,7 +2190,17 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         auth_info = Map.put(auth_info, :inbound_connection_id, inbound_id)
 
         :ssl.setopts(ssl_socket, [{:packet, :http_bin}, {:active, false}])
-        handle_ssl_requests(ssl_socket, host, port, request_data.client_ip, user_id, auth_info)
+        conn_stats = %{request_count: 0, bytes_sent: 0, bytes_received: 0}
+
+        handle_ssl_requests(
+          ssl_socket,
+          host,
+          port,
+          request_data.client_ip,
+          user_id,
+          auth_info,
+          conn_stats
+        )
 
       {:error, reason} ->
         Logger.error("[CONNECT] SSL handshake failed: #{inspect(reason)}")
@@ -2479,7 +2489,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
   # Perform the actual SSL server handshake with multiple approaches
 
-  defp handle_ssl_requests(ssl_socket, host, port, client_ip, user_id, auth_info) do
+  defp handle_ssl_requests(ssl_socket, host, port, client_ip, user_id, auth_info, conn_stats) do
     # Update last activity timestamp for this connection
     touch_connection_activity()
 
@@ -2487,8 +2497,19 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     Logger.debug("[SSL] ALPN negotiated: #{inspect(negotiated_protocol)} for #{host}")
 
     case negotiated_protocol do
-      {:ok, "h2"} -> handle_http2_negotiated(ssl_socket, host, client_ip, user_id, auth_info)
-      _ -> handle_http1_ssl_request(ssl_socket, host, port, client_ip, user_id, auth_info)
+      {:ok, "h2"} ->
+        handle_http2_negotiated(ssl_socket, host, client_ip, user_id, auth_info)
+
+      _ ->
+        handle_http1_ssl_request(
+          ssl_socket,
+          host,
+          port,
+          client_ip,
+          user_id,
+          auth_info,
+          conn_stats
+        )
     end
   end
 
@@ -2539,7 +2560,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     end
   end
 
-  defp handle_http1_ssl_request(ssl_socket, host, port, client_ip, user_id, auth_info) do
+  defp handle_http1_ssl_request(ssl_socket, host, port, client_ip, user_id, auth_info, conn_stats) do
     Logger.debug("[SSL] No HTTP/2 ALPN negotiated for #{host}, parsing as HTTP/1.1")
     :ssl.setopts(ssl_socket, [{:packet, :http_bin}, {:active, false}])
 
@@ -2564,18 +2585,19 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           client_ip,
           user_id,
           auth_info,
-          tenant_id
+          tenant_id,
+          conn_stats
         )
 
       {:error, :closed} ->
         Logger.debug("SSL connection closed by client for #{host}")
         inbound_id = if auth_info, do: Map.get(auth_info, :inbound_connection_id)
-        close_connection(ssl_socket, inbound_id, :normal)
+        close_connection(ssl_socket, inbound_id, :normal, conn_stats)
 
       {:error, :timeout} ->
         Logger.debug("SSL connection idle timeout for #{host} (browser connection pool)")
         inbound_id = if auth_info, do: Map.get(auth_info, :inbound_connection_id)
-        close_connection(ssl_socket, inbound_id, :idle_timeout)
+        close_connection(ssl_socket, inbound_id, :idle_timeout, conn_stats)
 
       {:error, {:invalid_request, raw_data}} ->
         sample = String.slice(raw_data || "", 0, 200)
@@ -2586,13 +2608,13 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
         send_ssl_error_response(ssl_socket, 400, "Bad Request - Invalid HTTP Format")
         inbound_id = if auth_info, do: Map.get(auth_info, :inbound_connection_id)
-        close_connection(ssl_socket, inbound_id, :normal)
+        close_connection(ssl_socket, inbound_id, :normal, conn_stats)
 
       {:error, reason} ->
         Logger.error("Failed to parse SSL request for #{host}: #{inspect(reason)}")
         send_ssl_error_response(ssl_socket, 400, "Bad Request")
         inbound_id = if auth_info, do: Map.get(auth_info, :inbound_connection_id)
-        close_connection(ssl_socket, inbound_id, :normal)
+        close_connection(ssl_socket, inbound_id, :normal, conn_stats)
     end
   end
 
@@ -2615,7 +2637,8 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
          client_ip,
          user_id,
          auth_info,
-         tenant_id
+         tenant_id,
+         conn_stats
        ) do
     Logger.debug("[SSL] Processing as HTTP/1.1 for #{host}")
     start_time = System.monotonic_time(:millisecond)
@@ -2640,7 +2663,8 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           client_ip,
           user_id,
           auth_info,
-          tenant_id
+          tenant_id,
+          conn_stats
         )
 
       {:spy_and_continue, assert_info} ->
@@ -2657,7 +2681,8 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           port,
           client_ip,
           user_id,
-          auth_info
+          auth_info,
+          conn_stats
         )
 
       {:error, reason} ->
@@ -2670,7 +2695,8 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           port,
           client_ip,
           user_id,
-          auth_info
+          auth_info,
+          conn_stats
         )
     end
   end
@@ -2685,7 +2711,8 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
          client_ip,
          user_id,
          auth_info,
-         tenant_id
+         tenant_id,
+         conn_stats
        ) do
     response_time_ms = System.monotonic_time(:millisecond) - start_time
     response = TestExecutor.create_response(mock_response)
@@ -2707,7 +2734,8 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       auth_info
     )
 
-    handle_ssl_requests(ssl_socket, host, port, client_ip, user_id, auth_info)
+    conn_stats = accumulate_inbound_stats(conn_stats, request_data, response)
+    handle_ssl_requests(ssl_socket, host, port, client_ip, user_id, auth_info, conn_stats)
   end
 
   defp handle_fully_mocked_ssl_requests(
@@ -2944,7 +2972,8 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
          port,
          client_ip,
          user_id,
-         auth_info
+         auth_info,
+         conn_stats
        ) do
     tenant_id = Map.get(auth_info, :tenant_id)
 
@@ -2960,7 +2989,8 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         client_ip,
         user_id,
         auth_info,
-        tenant_id
+        tenant_id,
+        conn_stats
       )
     end
   end
@@ -2973,7 +3003,8 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
          client_ip,
          user_id,
          auth_info,
-         tenant_id
+         tenant_id,
+         conn_stats
        ) do
     # Start timing request preparation (before upstream request)
     prep_start = System.monotonic_time(:microsecond)
@@ -3033,7 +3064,8 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       port,
       client_ip,
       user_id,
-      auth_info
+      auth_info,
+      conn_stats
     )
   end
 
@@ -3139,7 +3171,8 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
          port,
          client_ip,
          user_id,
-         auth_info
+         auth_info,
+         conn_stats
        ) do
     handle_successful_ssl_response(
       ssl_socket,
@@ -3154,7 +3187,8 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       port,
       client_ip,
       user_id,
-      auth_info
+      auth_info,
+      conn_stats
     )
   end
 
@@ -3171,7 +3205,8 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
          port,
          client_ip,
          user_id,
-         auth_info
+         auth_info,
+         conn_stats
        ) do
     handle_failed_ssl_response(
       ssl_socket,
@@ -3185,7 +3220,8 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       port,
       client_ip,
       user_id,
-      auth_info
+      auth_info,
+      conn_stats
     )
   end
 
@@ -3345,7 +3381,8 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
          port,
          client_ip,
          user_id,
-         auth_info
+         auth_info,
+         conn_stats
        ) do
     response_time = System.monotonic_time(:millisecond) - request_start_time
 
@@ -3480,8 +3517,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       emit_request_complete_telemetry(request_data_with_rules, host, port, response.status)
     end
 
-    # Continue handling more requests on this SSL connection
-    handle_ssl_requests(ssl_socket, host, port, client_ip, user_id, auth_info)
+    # Accumulate inbound stats and continue handling more requests on this SSL connection
+    conn_stats = accumulate_inbound_stats(conn_stats, request_data_with_rules, final_response)
+    handle_ssl_requests(ssl_socket, host, port, client_ip, user_id, auth_info, conn_stats)
   end
 
   # Helper to record exchange with assertion info
@@ -3597,7 +3635,8 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
          port,
          client_ip,
          user_id,
-         auth_info
+         auth_info,
+         conn_stats
        ) do
     response_time = System.monotonic_time(:millisecond) - request_start_time
 
@@ -3659,8 +3698,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       )
     end
 
-    # Continue handling more requests on this SSL connection
-    handle_ssl_requests(ssl_socket, host, port, client_ip, user_id, auth_info)
+    # Accumulate inbound stats and continue handling more requests on this SSL connection
+    conn_stats = accumulate_inbound_stats(conn_stats, request_data, error_response)
+    handle_ssl_requests(ssl_socket, host, port, client_ip, user_id, auth_info, conn_stats)
   end
 
   defp handle_normal_http_request(socket, request_data, conn_stats) do
@@ -5354,7 +5394,12 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
   defp inbound_request_body_size(_), do: 0
 
-  defp inbound_response_body_size(%{body: body}) when is_binary(body), do: byte_size(body)
+  defp inbound_response_body_size(%{body: body}) when is_binary(body) and byte_size(body) > 0,
+    do: byte_size(body)
+
+  defp inbound_response_body_size(%{body_capture_result: %{size: size}}) when is_integer(size),
+    do: size
+
   defp inbound_response_body_size(%{bytes_received: n}) when is_integer(n), do: n
   defp inbound_response_body_size(_), do: 0
 
