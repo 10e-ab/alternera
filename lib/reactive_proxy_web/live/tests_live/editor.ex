@@ -709,17 +709,23 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     test = prepare_test_for_display(test, current_test, should_update_test)
     socket = update_socket_for_test(socket, assigns, test, local_test, should_update_test)
 
-    exchange_data =
-      get_exchange_data(socket.assigns.test, assigns.tenant_id, assigns.current_user)
-
-    condition_match_status =
-      build_condition_match_status(socket, exchange_data, should_update_test)
-
-    # Load variables for autocomplete
-    available_variables = load_available_variables(assigns.tenant_id, test, assigns.current_user)
-
-    # Load available environments for the environment selector
-    available_environments = load_available_environments(assigns.tenant_id, assigns.current_user)
+    # Only fetch DB data when the test actually changed (e.g., different test selected).
+    # When should_update_test is false, the update was triggered by a local edit
+    # (e.g., typing in a condition input) and re-fetching would cause unnecessary
+    # re-renders that steal focus from the active input.
+    {exchange_data, condition_match_status, available_variables, available_environments} =
+      if should_update_test do
+        ed = get_exchange_data(socket.assigns.test, assigns.tenant_id, assigns.current_user)
+        cms = build_condition_match_status(socket, ed, should_update_test)
+        av = load_available_variables(assigns.tenant_id, test, assigns.current_user)
+        ae = load_available_environments(assigns.tenant_id, assigns.current_user)
+        {ed, cms, av, ae}
+      else
+        {socket.assigns[:exchange_data] || empty_exchange_data(),
+         socket.assigns[:condition_match_status] || %{},
+         socket.assigns[:available_variables] || [],
+         socket.assigns[:available_environments] || []}
+      end
 
     socket =
       socket
@@ -3227,6 +3233,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       >
         <div
           :for={{key, header} <- Map.get(@test, :response_headers, %{}) |> Enum.sort()}
+          id={"response-header-#{key}"}
           class={[
             "p-2 rounded border transition-all duration-200",
             if(Map.get(header, "enabled", true),
@@ -3268,6 +3275,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
             <input
               type="text"
+              id={"response-header-name-#{key}"}
               value={Map.get(header, "name", "")}
               phx-blur="update_response_header"
               phx-value-key={key}
