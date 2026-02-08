@@ -2590,8 +2590,14 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
       port = HttpUtils.extract_port_from_request(request_for_rules)
       request_for_rules = Map.put(request_for_rules, :port, port)
 
+      # Apply routing rules (with per-user version override if set)
+      rule_version_override = get_in(request_data, [:auth_info, :rule_version])
+
+      rule_opts =
+        if rule_version_override, do: [rule_version_override: rule_version_override], else: []
+
       {:ok, transformed, matching_rules} =
-        RoutingRuleEngine.apply_rules(request_for_rules, tenant_id)
+        RoutingRuleEngine.apply_rules(request_for_rules, tenant_id, rule_opts)
 
       rule_overrides = extract_rule_overrides(matching_rules)
 

@@ -164,7 +164,7 @@
                   </p>
                 <% end %>
                 <%!-- Version selectors (only show when compiled versions exist) --%>
-                <%= if has_any_versions?(@available_versions) do %>
+                <%= if has_any_versions?(@available_versions, @rule_available_versions) do %>
                   <div class="flex items-center gap-3 mt-1.5 ml-1">
                     <%= if Map.get(@available_versions, "mock", []) != [] do %>
                       <div class="flex items-center gap-1">
@@ -216,6 +216,34 @@
                           </option>
                           <%= for v <- Map.get(@available_versions, "spy", []) do %>
                             <option value={v} selected={user.spy_version == v}>
+                              v{v}
+                            </option>
+                          <% end %>
+                        </select>
+                      </div>
+                    <% end %>
+                    <%= if @rule_available_versions != [] do %>
+                      <div class="flex items-center gap-1">
+                        <label class="text-xs text-gray-500 dark:text-gray-400">Rule:</label>
+                        <select
+                          phx-change="update_user_version"
+                          phx-target={@myself}
+                          name="version"
+                          phx-value-user-id={user.id}
+                          phx-value-type="rule"
+                          class="text-xs py-0.5 px-1.5 border border-gray-300 dark:border-gray-600 rounded bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-300"
+                        >
+                          <option value="" selected={user.rule_version == nil}>
+                            Tenant Default {if(@rule_active_version,
+                              do: " (v#{@rule_active_version})",
+                              else: ""
+                            )}
+                          </option>
+                          <option value="0" selected={user.rule_version == 0}>
+                            Interpreted
+                          </option>
+                          <%= for v <- @rule_available_versions do %>
+                            <option value={v} selected={user.rule_version == v}>
                               v{v}
                             </option>
                           <% end %>

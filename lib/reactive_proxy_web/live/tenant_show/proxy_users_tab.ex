@@ -29,6 +29,8 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
       |> assign(:ip_error, nil)
       |> assign(:available_versions, %{})
       |> assign(:active_versions, %{})
+      |> assign(:rule_available_versions, [])
+      |> assign(:rule_active_version, nil)
 
     {:ok, socket}
   end
@@ -264,7 +266,12 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
         v -> String.to_integer(v)
       end
 
-    attr_key = if type == "mock", do: :mock_version, else: :spy_version
+    attr_key =
+      case type do
+        "mock" -> :mock_version
+        "spy" -> :spy_version
+        "rule" -> :rule_version
+      end
 
     case get_proxy_user(user_id, tenant_id, current_user) do
       {:ok, proxy_user} ->
@@ -278,8 +285,12 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
 
             # Eagerly load the module if a specific version was selected
             if is_integer(version) and version > 0 do
-              test_type = String.to_existing_atom(type)
-              TestsRuntime.load_module(tenant_id, test_type, version)
+              if type == "rule" do
+                ReactiveProxy.RoutingRules.Runtime.load_module(tenant_id, version)
+              else
+                test_type = String.to_existing_atom(type)
+                TestsRuntime.load_module(tenant_id, test_type, version)
+              end
             end
 
             socket = load_proxy_users_async(socket)
@@ -468,9 +479,22 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
           {%{}, %{}}
       end
 
+    {rule_available_versions, rule_active_version} =
+      case ReactiveProxy.RoutingRules.get_compilation_status_by_tenant(tenant_id,
+             actor: ReactiveProxy.SystemActor.new()
+           ) do
+        {:ok, [status | _]} ->
+          {status.available_versions || [], status.active_version}
+
+        _ ->
+          {[], nil}
+      end
+
     socket
     |> assign(:available_versions, available_versions)
     |> assign(:active_versions, active_versions)
+    |> assign(:rule_available_versions, rule_available_versions)
+    |> assign(:rule_active_version, rule_active_version)
   end
 
   # Async loading using send_update to avoid blocking UI
@@ -507,7 +531,8 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
         :active,
         :auth_mode,
         :mock_version,
-        :spy_version
+        :spy_version,
+        :rule_version
       ])
       |> Ash.Query.load(ip_addresses: Ash.Query.select(ProxyIpAddress, [:id, :ip_address]))
 
@@ -633,9 +658,11 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
   defp format_auth_mode(:both), do: "Password + IP"
   defp format_auth_mode(_), do: "Unknown"
 
-  defp has_any_versions?(available_versions) when is_map(available_versions) do
-    Enum.any?(available_versions, fn {_type, versions} -> versions != [] end)
+  defp has_any_versions?(available_versions, rule_available_versions)
+       when is_map(available_versions) do
+    Enum.any?(available_versions, fn {_type, versions} -> versions != [] end) or
+      rule_available_versions != []
   end
 
-  defp has_any_versions?(_), do: false
+  defp has_any_versions?(_, rule_available_versions), do: rule_available_versions != []
 end

@@ -8893,8 +8893,14 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     # Add port with proper default based on scheme
     request = Map.put(base_request, :port, HttpUtils.extract_port_from_request(base_request))
 
-    # Apply routing rules through the engine
-    {:ok, transformed, matching_rules} = RoutingRuleEngine.apply_rules(request, tenant_id)
+    # Apply routing rules through the engine (with per-user version override if set)
+    rule_version_override = get_in(request_data, [:auth_info, :rule_version])
+
+    rule_opts =
+      if rule_version_override, do: [rule_version_override: rule_version_override], else: []
+
+    {:ok, transformed, matching_rules} =
+      RoutingRuleEngine.apply_rules(request, tenant_id, rule_opts)
 
     # Extract configuration overrides from first matching rule
     rule_overrides = extract_rule_overrides(matching_rules)

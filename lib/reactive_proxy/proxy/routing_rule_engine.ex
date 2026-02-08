@@ -114,7 +114,7 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
   Fast path: checks if any rule's host_pattern matches this host before evaluating.
   This avoids rule evaluation for hosts that don't match any rule's host_pattern.
   """
-  def apply_rules(request, tenant_id) do
+  def apply_rules(request, tenant_id, opts \\ []) do
     host = request[:host]
     start_time = System.monotonic_time(:microsecond)
 
@@ -139,7 +139,7 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
         # There are rules for this host - evaluate directly
         # HTTP/2 pools have their own backpressure (queue wait, retry logic)
         # so we don't need admission control here
-        do_apply_rules_direct(request, tenant_id, start_time)
+        do_apply_rules_direct(request, tenant_id, start_time, opts)
     end
   end
 
@@ -168,7 +168,7 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
 
   # Direct rule evaluation without GenServer serialization
   # This is the hot path - must be fast and concurrent
-  defp do_apply_rules_direct(request, tenant_id, start_time) do
+  defp do_apply_rules_direct(request, tenant_id, start_time, opts) do
     metadata = %{
       tenant_id: tenant_id,
       request_method: request[:method],
@@ -198,7 +198,7 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
     GenServer.cast(server_name(), {:update_cache_stats, cache_hit?})
 
     # Find matching rules and apply transformations
-    case process_request_direct(request, rules, tenant_id, start_time) do
+    case process_request_direct(request, rules, tenant_id, start_time, opts) do
       {:ok, transformed_request, applied_rules} ->
         # Calculate total duration
         total_duration = System.monotonic_time(:microsecond) - start_time
@@ -266,8 +266,8 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
   end
 
   # Process request directly (same logic as do_apply_rules but without state)
-  defp process_request_direct(request, rules, tenant_id, start_time) do
-    case RuleEvaluator.evaluate(request, tenant_id, rules) do
+  defp process_request_direct(request, rules, tenant_id, start_time, opts) do
+    case RuleEvaluator.evaluate(request, tenant_id, rules, opts) do
       {:ok, transformed_request, applied_rules} ->
         execution_time_ms = (System.monotonic_time(:microsecond) - start_time) / 1000
 

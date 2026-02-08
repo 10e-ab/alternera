@@ -16,12 +16,17 @@ defmodule ReactiveProxy.RoutingRules.RuleEvaluator do
   @doc """
   Evaluates routing rules for a request, using compiled modules when available.
   Returns {:ok, transformed_request, applied_rules} or {:ok, request, []} if no rules apply.
+
+  Options:
+    - `rule_version_override` - Override the tenant's active rule version.
+      nil = use tenant default, 0 = force interpreted, N = use specific compiled version.
   """
-  def evaluate(request, tenant_id, rules \\ nil) do
+  def evaluate(request, tenant_id, rules \\ nil, opts \\ []) do
     start_time = System.monotonic_time(:microsecond)
+    rule_version_override = Keyword.get(opts, :rule_version_override)
 
     # Check if we should use compiled rules
-    case get_evaluation_mode(tenant_id) do
+    case get_evaluation_mode(tenant_id, rule_version_override) do
       {:compiled, module_name, version} ->
         evaluate_compiled(request, tenant_id, module_name, version, rules, start_time)
 
@@ -34,8 +39,15 @@ defmodule ReactiveProxy.RoutingRules.RuleEvaluator do
   Gets the evaluation mode for a tenant (compiled vs interpreted).
   Returns {:compiled, module_name, version} or :interpreted.
   Uses caching to avoid database queries on every request.
+
+  When `rule_version_override` is provided:
+    - nil: use tenant default (cached)
+    - 0: force interpreted mode
+    - N (positive integer): use specific compiled version
   """
-  def get_evaluation_mode(tenant_id) do
+  def get_evaluation_mode(tenant_id, rule_version_override \\ nil)
+
+  def get_evaluation_mode(tenant_id, nil) do
     cache_key = {tenant_id, :eval_mode}
     now = System.monotonic_time(:millisecond)
 
@@ -50,6 +62,30 @@ defmodule ReactiveProxy.RoutingRules.RuleEvaluator do
         mode = fetch_evaluation_mode(tenant_id)
         :ets.insert(:routing_rules_cache, {cache_key, {mode, now}})
         mode
+    end
+  end
+
+  def get_evaluation_mode(_tenant_id, 0), do: :interpreted
+
+  def get_evaluation_mode(tenant_id, version) when is_integer(version) and version > 0 do
+    module_name = RulesCompiler.module_name_for_tenant(tenant_id, version)
+
+    case Code.ensure_loaded(module_name) do
+      {:module, ^module_name} ->
+        {:compiled, module_name, version}
+
+      {:error, _} ->
+        case Runtime.load_module(tenant_id, version) do
+          :ok ->
+            {:compiled, module_name, version}
+
+          {:error, reason} ->
+            Logger.warning(
+              "Failed to load compiled rule module for tenant #{tenant_id} version #{version} (per-user override): #{inspect(reason)}"
+            )
+
+            :interpreted
+        end
     end
   end
 
