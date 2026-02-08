@@ -462,12 +462,18 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   def handle_info({:connections_tab, {:url_params_changed, params}}, socket) do
     keys_to_clear = filter_keys_for_target_tab(params["monitor_tab"])
 
+    # Only clear connection-specific params when navigating to a different monitor tab
     url_params =
-      socket.assigns.url_params
-      |> Map.delete("connection_id")
-      |> Map.delete("connection_subtab")
-      |> Map.drop(keys_to_clear)
-      |> Map.merge(params)
+      if params["monitor_tab"] do
+        socket.assigns.url_params
+        |> Map.delete("connection_id")
+        |> Map.delete("connection_subtab")
+        |> Map.drop(keys_to_clear)
+        |> Map.merge(params)
+      else
+        socket.assigns.url_params
+        |> Map.merge(params)
+      end
 
     {:noreply, push_patch(socket, to: build_current_uri(url_params))}
   end

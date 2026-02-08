@@ -118,24 +118,27 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
     end
   end
 
-  # Apply cross-tab filter when already initialized and connection_id changes via URL
+  # Apply cross-tab filter when already initialized and connection_id or subtab changes via URL
   defp maybe_apply_cross_tab_filter(socket, assigns) do
     if not socket.assigns.initialized do
       socket
     else
       new_connection_id = assigns[:initial_connection_id] || ""
       current_connection_id = socket.assigns.conn_filters["connection_id"] || ""
-
       new_subtab = assigns[:initial_subtab]
+      subtab_changed = new_subtab && new_subtab != socket.assigns.subtab
 
       socket =
-        if new_subtab && new_subtab != socket.assigns.subtab do
+        if subtab_changed do
           assign(socket, :subtab, new_subtab)
         else
           socket
         end
 
-      if new_connection_id != "" and new_connection_id != current_connection_id do
+      connection_id_changed =
+        new_connection_id != "" and new_connection_id != current_connection_id
+
+      if connection_id_changed do
         filters = Map.put(socket.assigns.conn_filters, "connection_id", new_connection_id)
 
         socket
@@ -145,7 +148,14 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
         |> assign(:conn_page, 1)
         |> load_connections()
       else
-        socket
+        if subtab_changed do
+          socket
+          |> assign(:conn_page, 1)
+          |> assign(:new_conn_count, 0)
+          |> load_connections()
+        else
+          socket
+        end
       end
     end
   end
@@ -497,7 +507,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
         pool_type: c.pool_type,
         host: c.host,
         port: c.port,
-        scheme: c.scheme,
+        connection_type: c.connection_type,
         tls_version: c.tls_version,
         cipher_suite: c.cipher_suite,
         alpn_protocol: c.alpn_protocol,
@@ -593,7 +603,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
       pool_type: c.pool_type,
       host: c.host,
       port: c.port,
-      scheme: c.scheme,
+      connection_type: c.connection_type,
       tls_version: c.tls_version,
       cipher_suite: c.cipher_suite,
       alpn_protocol: c.alpn_protocol,

@@ -17,7 +17,7 @@ defmodule ReactiveProxyWeb.Components.ConnectionComponents do
   def inbound_connection_table(assigns) do
     ~H"""
     <.reactive_expandable_table
-      id="inbound-connections"
+      id="connections-stream"
       rows={@stream}
       row_id={fn conn -> conn.id end}
       empty_message="No inbound connections found."
@@ -37,6 +37,9 @@ defmodule ReactiveProxyWeb.Components.ConnectionComponents do
       </:col>
       <:col :let={conn} label="TLS" class="hidden md:block w-24">
         {conn.tls_version || "-"}
+      </:col>
+      <:col :let={conn} label="Handshake" class="hidden lg:block w-28">
+        {format_microseconds(conn.handshake_duration_us)}
       </:col>
       <:col :let={conn} label="Duration" class="hidden sm:block w-28">
         {format_duration(conn.connected_at, conn.disconnected_at)}
@@ -208,7 +211,7 @@ defmodule ReactiveProxyWeb.Components.ConnectionComponents do
   def outbound_connection_table(assigns) do
     ~H"""
     <.reactive_expandable_table
-      id="outbound-connections"
+      id="connections-stream"
       rows={@stream}
       row_id={fn conn -> conn.id end}
       empty_message="No outbound connections found."
@@ -223,11 +226,14 @@ defmodule ReactiveProxyWeb.Components.ConnectionComponents do
           {conn.host}:{conn.port}
         </span>
       </:col>
-      <:col :let={conn} label="Scheme" class="w-24">
-        <.scheme_badge scheme={conn.scheme} />
+      <:col :let={conn} label="Type" class="w-24">
+        <.connection_type_badge type={conn.connection_type} />
       </:col>
       <:col :let={conn} label="TLS" class="hidden md:block w-24">
         {conn.tls_version || "-"}
+      </:col>
+      <:col :let={conn} label="Handshake" class="hidden lg:block w-28">
+        {format_microseconds(conn.handshake_duration_us)}
       </:col>
       <:col :let={conn} label="Duration" class="hidden sm:block w-28">
         {format_duration(conn.connected_at, conn.disconnected_at)}
@@ -244,7 +250,7 @@ defmodule ReactiveProxyWeb.Components.ConnectionComponents do
           <div class="space-y-6">
             <.details_section title="Connection Details">
               <.details_field label="Host" value={"#{conn.host}:#{conn.port}"} monospace />
-              <.details_field label="Scheme" value={to_string(conn.scheme)} />
+              <.details_field label="Type" value={to_string(conn.connection_type)} />
               <.details_field label="Pool Type">
                 <.pool_type_badge type={conn.pool_type} />
               </.details_field>
@@ -328,7 +334,7 @@ defmodule ReactiveProxyWeb.Components.ConnectionComponents do
                   value={conn.server_cert_san}
                 />
                 <.details_field
-                  :if={conn.server_cert_key_type}
+                  :if={conn.server_cert_key_type && conn.server_cert_key_type != "unknown"}
                   label="Key"
                   value={"#{conn.server_cert_key_type} #{conn.server_cert_key_size || ""}"}
                 />
@@ -399,26 +405,6 @@ defmodule ReactiveProxyWeb.Components.ConnectionComponents do
       end
     ]}>
       {String.upcase(@type_str)}
-    </span>
-    """
-  end
-
-  attr :scheme, :any, required: true
-
-  def scheme_badge(assigns) do
-    scheme_str = to_string(assigns.scheme)
-    assigns = assign(assigns, :scheme_str, scheme_str)
-
-    ~H"""
-    <span class={[
-      "inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium",
-      case @scheme_str do
-        "https" -> "bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200"
-        "http" -> "bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-300"
-        _ -> "bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-300"
-      end
-    ]}>
-      {String.upcase(@scheme_str)}
     </span>
     """
   end
