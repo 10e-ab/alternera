@@ -8,7 +8,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.EditorTest do
   describe "routing rule editor conditions" do
     setup %{conn: conn} do
       # Create test tenant and user
-      tenant = create_tenant(%{name: "Test Tenant"})
+      tenant = create_tenant()
 
       user =
         create_user(%{

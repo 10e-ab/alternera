@@ -8,11 +8,10 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.TestTest do
   describe "routing rule test component" do
     setup %{conn: conn} do
       # Create test tenant and user
-      tenant = create_tenant(%{name: "Test Tenant"})
+      tenant = create_tenant()
 
       user =
         create_user(%{
-          email: "test_#{System.unique_integer([:positive])}@example.com",
           password: "Password123!",
           password_confirmation: "Password123!",
           current_tenant_id: tenant.id
@@ -191,7 +190,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.TestTest do
 
     test "handles errors gracefully", %{conn: conn} do
       # Create a rule with minimal config
-      tenant = create_tenant(%{name: "Error Test Tenant"})
+      tenant = create_tenant()
 
       user =
         create_user(%{
@@ -240,7 +239,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.TestTest do
 
   describe "test component integration" do
     setup %{conn: conn} do
-      tenant = create_tenant(%{name: "Integration Test Tenant"})
+      tenant = create_tenant()
 
       user =
         create_user(%{

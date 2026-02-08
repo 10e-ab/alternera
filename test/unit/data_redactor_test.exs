@@ -13,7 +13,6 @@ defmodule ReactiveProxy.DataRedactorTest do
     # Create a test tenant with default settings embedded
     tenant =
       create_tenant(%{
-        name: "Test Tenant",
         redaction_enabled: false,
         redact_headers: [],
         redact_query_params: [],
@@ -277,14 +276,12 @@ defmodule ReactiveProxy.DataRedactorTest do
       # Create tenants with different redaction settings
       tenant1 =
         create_tenant(%{
-          name: "Tenant 1",
           redaction_enabled: true,
           redact_headers: ["authorization"]
         })
 
       tenant2 =
         create_tenant(%{
-          name: "Tenant 2",
           redaction_enabled: true,
           redact_headers: ["x-api-key"]
         })

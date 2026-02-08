@@ -57,7 +57,7 @@ defmodule ReactiveProxy.Contract.WebSocketMessageTenantIdTest do
   describe "WebSocketMessage create with tenant_id" do
     setup do
       # Create a test tenant using the helper
-      tenant = create_tenant(%{name: "Test Tenant for WebSocket"})
+      tenant = create_tenant()
 
       # Create a session for that tenant with proper tenant context
       {:ok, session} =
@@ -116,8 +116,8 @@ defmodule ReactiveProxy.Contract.WebSocketMessageTenantIdTest do
   describe "WebSocketMessage query by tenant_id" do
     setup do
       # Create two tenants using the helper
-      tenant1 = create_tenant(%{name: "Tenant 1"})
-      tenant2 = create_tenant(%{name: "Tenant 2"})
+      tenant1 = create_tenant()
+      tenant2 = create_tenant()
 
       # Create sessions for each tenant with proper tenant context
       {:ok, session1} =

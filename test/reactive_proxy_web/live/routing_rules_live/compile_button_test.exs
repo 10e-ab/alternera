@@ -269,7 +269,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.CompileButtonTest do
 
   describe "compile button permission handling" do
     setup %{conn: conn} do
-      tenant = create_tenant(%{name: "Test Tenant"})
+      tenant = create_tenant()
 
       regular_user =
         create_user(%{

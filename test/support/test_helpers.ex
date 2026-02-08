@@ -64,7 +64,7 @@ defmodule ReactiveProxy.TestHelpers do
   """
   def create_tenant(attrs \\ %{}) do
     default_attrs = %{
-      name: "Tenant #{System.unique_integer([:positive])}",
+      name: "Tenant #{Ecto.UUID.generate()}",
       disabled: false
     }
 

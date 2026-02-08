@@ -387,8 +387,8 @@ defmodule ReactiveProxyWeb.AdminLiveTest do
 
     test "searches tenants", %{conn: conn, admin_user: admin_user} do
       # Create additional tenants
-      create_tenant(%{name: "Alpha Corp"})
-      create_tenant(%{name: "Beta LLC"})
+      create_tenant(%{name: "Alpha Corp #{System.unique_integer([:positive])}"})
+      create_tenant(%{name: "Beta LLC #{System.unique_integer([:positive])}"})
 
       conn = log_in_user(conn, admin_user)
 

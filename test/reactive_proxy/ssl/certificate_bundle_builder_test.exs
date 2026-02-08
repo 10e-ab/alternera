@@ -71,14 +71,14 @@ defmodule ReactiveProxy.SSL.CertificateBundleBuilderTest do
 
   describe "build_bundle_for_recorded_hosts/1" do
     test "returns error when tenant has no recorded hosts" do
-      tenant = create_tenant(%{name: "Test Tenant"})
+      tenant = create_tenant()
 
       assert {:error, :no_recorded_hosts} =
                CertificateBundleBuilder.build_bundle_for_recorded_hosts(tenant.id)
     end
 
     test "builds bundle for tenant with recorded hosts" do
-      tenant = create_tenant(%{name: "Test Tenant"})
+      tenant = create_tenant()
 
       # Add recorded hosts
       tenant = update_recorded_hosts(tenant, ["example.com", "api.example.com"])
@@ -101,7 +101,7 @@ defmodule ReactiveProxy.SSL.CertificateBundleBuilderTest do
 
   describe "build_bundle_for_domains/2" do
     test "builds bundle for specific domains" do
-      tenant = create_tenant(%{name: "Test Tenant"})
+      tenant = create_tenant()
       domains = ["test1.com", "test2.com"]
 
       assert {:ok, bundle} = CertificateBundleBuilder.build_bundle_for_domains(tenant.id, domains)
@@ -129,7 +129,7 @@ defmodule ReactiveProxy.SSL.CertificateBundleBuilderTest do
 
   describe "get_domain_certificate/2" do
     test "returns certificate for domain in recorded_hosts" do
-      tenant = create_tenant(%{name: "Test Tenant"})
+      tenant = create_tenant()
       domain = "secure.example.com"
 
       # Add to recorded hosts
@@ -143,7 +143,7 @@ defmodule ReactiveProxy.SSL.CertificateBundleBuilderTest do
     end
 
     test "returns error for domain not in recorded_hosts" do
-      tenant = create_tenant(%{name: "Test Tenant"})
+      tenant = create_tenant()
 
       _tenant = update_recorded_hosts(tenant, ["allowed.com"])
 
@@ -152,7 +152,7 @@ defmodule ReactiveProxy.SSL.CertificateBundleBuilderTest do
     end
 
     test "returns error when tenant has no recorded hosts" do
-      tenant = create_tenant(%{name: "Test Tenant"})
+      tenant = create_tenant()
 
       assert {:error, :not_recorded} =
                CertificateBundleBuilder.get_domain_certificate(tenant.id, "any.com")

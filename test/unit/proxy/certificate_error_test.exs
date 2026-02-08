@@ -92,7 +92,7 @@ defmodule ReactiveProxy.Proxy.CertificateErrorTest do
       {:ok, tenant} =
         Tenant.create(
           %{
-            name: "Test Tenant for SSL Errors"
+            name: "Test Tenant for SSL Errors #{System.unique_integer([:positive])}"
           },
           authorize?: false
         )
@@ -154,7 +154,7 @@ defmodule ReactiveProxy.Proxy.CertificateErrorTest do
       {:ok, tenant} =
         Tenant.create(
           %{
-            name: "Test Tenant for Remediation"
+            name: "Test Tenant for Remediation #{System.unique_integer([:positive])}"
           },
           authorize?: false
         )
@@ -260,7 +260,7 @@ defmodule ReactiveProxy.Proxy.CertificateErrorTest do
       {:ok, tenant} =
         Tenant.create(
           %{
-            name: "Test Tenant for Skip Verification"
+            name: "Test Tenant for Skip Verification #{System.unique_integer([:positive])}"
           },
           authorize?: false
         )

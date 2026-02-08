@@ -9,7 +9,7 @@ defmodule ReactiveProxy.SSL.CertificateVerifierTest do
     {:ok, tenant} =
       Tenant.create(
         %{
-          name: "Test Tenant SSL",
+          name: "Test Tenant SSL #{System.unique_integer([:positive])}",
           ssl_verification_mode: :verify_peer,
           ssl_skip_verification_hostnames: []
         },

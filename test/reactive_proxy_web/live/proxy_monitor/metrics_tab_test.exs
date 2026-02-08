@@ -12,11 +12,10 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
   setup %{conn: conn} do
     # Create a test user with tenant using TestHelpers
     # Avoid "Metrics" in tenant name to prevent selector confusion
-    tenant = create_tenant(%{name: "Pool Test Org"})
+    tenant = create_tenant()
 
     user =
       create_user(%{
-        email: "metrics_test@example.com",
         current_tenant_id: tenant.id
       })
 

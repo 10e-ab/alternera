@@ -303,7 +303,7 @@ defmodule ReactiveProxy.Proxy.AuthenticatorTest do
     end
 
     test "handles multiple users with different IPs in different tenants", %{tenant: tenant1} do
-      tenant2 = create_tenant(%{name: "Tenant 2"})
+      tenant2 = create_tenant()
 
       # Create users in different tenants with different IPs
       user1 = create_proxy_user(tenant1, %{auth_mode: :ip})

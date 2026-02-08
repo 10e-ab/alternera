@@ -25,11 +25,10 @@ defmodule ReactiveProxyWeb.ProxyMonitorLiveTest do
 
   setup do
     # Create test user and tenant
-    tenant = create_tenant(%{name: "Monitor Test Tenant"})
+    tenant = create_tenant()
 
     user =
       create_user(%{
-        email: "monitor@test.com",
         name: "Monitor User",
         current_tenant_id: tenant.id,
         timezone: "UTC",
@@ -85,7 +84,6 @@ defmodule ReactiveProxyWeb.ProxyMonitorLiveTest do
     test "applies auto-pause setting from user preferences", %{conn: conn, tenant: tenant} do
       user =
         create_user(%{
-          email: "autopause@test.com",
           current_tenant_id: tenant.id,
           auto_pause_on_expand: true
         })

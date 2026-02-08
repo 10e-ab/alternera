@@ -12,12 +12,11 @@ defmodule ReactiveProxyWeb.TenantShow.PoolTuningTest do
 
   setup %{conn: conn} do
     # Create a test tenant
-    tenant = create_tenant(%{name: "Pool Tuning Test Tenant"})
+    tenant = create_tenant()
 
     # Create a test user with admin access
     user =
       create_user(%{
-        email: "pool_tuning_test@example.com",
         current_tenant_id: tenant.id
       })
 

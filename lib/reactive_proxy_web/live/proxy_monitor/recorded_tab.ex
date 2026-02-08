@@ -1279,9 +1279,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
     String.contains?(String.downcase(query_params), params_filter_lc)
   end
 
-  defp field_contains?(nil, _filter), do: false
-  defp field_contains?(value, filter), do: String.contains?(String.downcase(value), filter)
-
   # Convert map to string for text searching (similar to how Postgres casts to text)
   defp map_to_search_string(nil), do: ""
   defp map_to_search_string(map) when is_map(map), do: Jason.encode!(map)
