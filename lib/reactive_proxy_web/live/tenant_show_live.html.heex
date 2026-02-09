@@ -143,6 +143,7 @@
           id="api-tab"
           tenant={@tenant}
           current_user={@current_user}
+          timezone={@timezone}
         />
       <% "users" -> %>
         <.live_component
@@ -150,6 +151,7 @@
           id="users-tab"
           tenant={@tenant}
           current_user={@current_user}
+          timezone={@timezone}
         />
       <% "proxy" -> %>
         <.live_component
@@ -164,6 +166,7 @@
           id="certificates-tab"
           tenant={@tenant}
           current_user={@current_user}
+          timezone={@timezone}
         />
       <% "ssl_verification" -> %>
         <.live_component
@@ -171,6 +174,7 @@
           id="ssl-verification-tab"
           tenant={@tenant}
           current_user={@current_user}
+          timezone={@timezone}
         />
       <% "variables" -> %>
         <.live_component

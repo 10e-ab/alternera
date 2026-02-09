@@ -72,8 +72,20 @@
     </.reactive_section>
 
     <%!-- Global Variables Section --%>
-    <.reactive_section title="Global Variables">
-      <:action>
+    <div>
+      <div class="flex items-center justify-between mb-4">
+        <div>
+          <h3 class="text-lg font-medium text-gray-900 dark:text-white">
+            Global Variables
+          </h3>
+          <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
+            Variables available in all environments. Use the
+            <code class="px-1 py-0.5 bg-gray-100 dark:bg-gray-700 rounded text-purple-600 dark:text-purple-400">
+              {"{{VARIABLE_NAME}}"}
+            </code>
+            syntax in your tests.
+          </p>
+        </div>
         <.reactive_button
           type="button"
           variant="primary"
@@ -83,21 +95,12 @@
         >
           <.icon name="hero-plus" class="w-4 h-4 mr-1" /> New Variable
         </.reactive_button>
-      </:action>
-
-      <p class="text-sm text-gray-500 dark:text-gray-400 -mt-2 mb-4">
-        Variables available in all environments. Use the
-        <code class="px-1 py-0.5 bg-gray-100 dark:bg-gray-700 rounded text-purple-600 dark:text-purple-400">
-          {"{{VARIABLE_NAME}}"}
-        </code>
-        syntax in your tests.
-      </p>
+      </div>
 
       <.reactive_simple_table
         id="global-variables-table"
         rows={@global_variables}
         empty_message="No global variables. Create global variables that are available in all environments."
-        bordered
         resizable={false}
       >
         <:col :let={var} label="Key" class="w-48">
@@ -157,14 +160,20 @@
         page_event="global_variables_page"
         target={@myself}
       />
-    </.reactive_section>
+    </div>
 
     <%!-- Environment Variables Section --%>
     <%= if not @environments_empty? do %>
-      <.reactive_section
-        title="Environment Variables"
-        description="Variables specific to each environment. These override global variables with the same key."
-      >
+      <div>
+        <div class="mb-4">
+          <h3 class="text-lg font-medium text-gray-900 dark:text-white">
+            Environment Variables
+          </h3>
+          <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
+            Variables specific to each environment. These override global variables with the same key.
+          </p>
+        </div>
+
         <%!-- Environment selector tabs --%>
         <div class="border-b border-gray-200 dark:border-gray-700 mb-4">
           <nav class="-mb-px flex space-x-8">
@@ -211,7 +220,6 @@
           id="env-variables-table"
           rows={@env_variables}
           empty_message="No variables in this environment. Add environment-specific variables that override global values."
-          bordered
           resizable={false}
         >
           <:col :let={var} label="Key" class="w-48">
@@ -271,7 +279,7 @@
           page_event="env_variables_page"
           target={@myself}
         />
-      </.reactive_section>
+      </div>
     <% end %>
   </div>
 

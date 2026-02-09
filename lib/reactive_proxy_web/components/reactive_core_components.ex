@@ -584,6 +584,11 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
 
   defp format_table_datetime(nil, _timezone), do: "-"
 
+  defp format_table_datetime({{y, m, d}, {h, min, s}}, timezone) do
+    {:ok, naive} = NaiveDateTime.new(y, m, d, h, min, s)
+    format_table_datetime(DateTime.from_naive!(naive, "Etc/UTC"), timezone)
+  end
+
   defp format_table_datetime(datetime, timezone) do
     case DateTime.shift_zone(datetime, timezone) do
       {:ok, local_time} ->

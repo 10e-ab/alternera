@@ -29,11 +29,12 @@ defmodule ReactiveProxyWeb.TenantShow.ApiTab do
   end
 
   @impl true
-  def update(%{tenant: tenant, current_user: current_user} = _assigns, socket) do
+  def update(%{tenant: tenant, current_user: current_user} = assigns, socket) do
     socket =
       socket
       |> assign(:tenant, tenant)
       |> assign(:current_user, current_user)
+      |> assign(:timezone, assigns[:timezone] || "UTC")
 
     # Load API keys if not already loaded or if tenant changed
     socket =

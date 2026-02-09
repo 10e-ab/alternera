@@ -6,7 +6,6 @@
   - [-] Did just the UI tab
 - [ ] Add notification for when root certificate is about to expire
   - We might have to introduce persistent notifications for this, since the user might not be on the UI when the notification is relevant 
-- [ ] In show tenant we should use the same layout for tables and button as in other places
 - [ ] Should we use the Action button in all tables that have "actions"?
 - [ ] Should we remove "simple search" from search and add support for more "data sources" instead? For example we can have "Search HTTP", "Search WebSockets", "Search SSL Errors", "Search Passthrough Traffic" etc. Each one of them would have the same search form but different data source and maybe some different filters. Can we even support multiple data sources in the same search?
 
@@ -16,9 +15,6 @@
 - [ ] Manually test body transformers
 - [-] Rename "Monitoring" to "Live" or "Live Monitor"
   - Renamed the label only
-- [ ] Can we support choosing columns to display in tables? (Per user setting)
-  - If we do this we also need to change the query's for the tables to only select the columns we need to display, otherwise we are fetching a lot of data we dont need
-
 ### High Priority
 ### Search & Monitoring
 
@@ -46,7 +42,8 @@
 ## Maybe/Future Ideas
 
 Ideas and features that might be worth exploring but aren't committed yet:
-
+- [ ] Can we support choosing columns to display in tables? (Per user setting)
+  - If we do this we also need to change the query's for the tables to only select the columns we need to display, otherwise we are fetching a lot of data we dont need
 - [ ] Should spies have request assertions?
 - [ ] Move Applied rules to "Rules" tab?
 - [-] Implement HTTP/2 CONNECT method support (RFC 7540 Section 8.3) - see docs/HTTP2_CONNECT_IMPLEMENTATION_PLAN.md
@@ -90,6 +87,7 @@ Ideas and features that might be worth exploring but aren't committed yet:
 
 
 # Completed Items
+- [x] In show tenant we should use the same layout for tables and button as in other places
 - [x] In connections tab can we show a "fake timer" that shows how long the connection has been open? We only update the timer when the connection is closed
 - [x] The Edit mock ui redraws and focus jumps
 - [x] Add support for generating certificates for domains. That is to do it in the UI before receiving a request for that domain. Support *.domain.com

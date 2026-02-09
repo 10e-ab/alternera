@@ -150,6 +150,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
     |> assign(:editing_section, nil)
     |> assign(:form_data, %{})
     |> assign(:error, nil)
+    |> assign(:timezone, current_user.timezone || "UTC")
     |> assign(:defaults, Defaults.all())
   end
 

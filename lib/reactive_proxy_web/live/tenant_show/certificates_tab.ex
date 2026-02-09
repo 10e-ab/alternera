@@ -39,11 +39,12 @@ defmodule ReactiveProxyWeb.TenantShow.CertificatesTab do
   end
 
   @impl true
-  def update(%{tenant: tenant, current_user: current_user} = _assigns, socket) do
+  def update(%{tenant: tenant, current_user: current_user} = assigns, socket) do
     socket =
       socket
       |> assign(:tenant, tenant)
       |> assign(:current_user, current_user)
+      |> assign(:timezone, assigns[:timezone] || "UTC")
 
     # Load certificates if not already loaded or if tenant changed
     socket =
@@ -504,7 +505,11 @@ defmodule ReactiveProxyWeb.TenantShow.CertificatesTab do
 
     all_domain_certificates =
       if selected_id do
-        CertificateManager.list_generated_domain_certificates(tenant_id, selected_id)
+        tenant_id
+        |> CertificateManager.list_generated_domain_certificates(selected_id)
+        |> Enum.map(fn cert ->
+          Map.update(cert, :created_at, nil, &erlang_datetime_to_utc/1)
+        end)
       else
         []
       end
@@ -540,15 +545,12 @@ defmodule ReactiveProxyWeb.TenantShow.CertificatesTab do
     end
   end
 
-  defp format_file_datetime(nil), do: "-"
+  defp erlang_datetime_to_utc(nil), do: nil
 
-  defp format_file_datetime({{year, month, day}, {hour, min, _sec}}) do
-    month_str =
-      Enum.at(
-        ~w(Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec),
-        month - 1
-      )
-
-    "#{month_str} #{day}, #{year} #{String.pad_leading(to_string(hour), 2, "0")}:#{String.pad_leading(to_string(min), 2, "0")}"
+  defp erlang_datetime_to_utc({{y, m, d}, {h, min, s}}) do
+    {:ok, naive} = NaiveDateTime.new(y, m, d, h, min, s)
+    DateTime.from_naive!(naive, "Etc/UTC")
   end
+
+  defp erlang_datetime_to_utc(other), do: other
 end
