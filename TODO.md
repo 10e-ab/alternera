@@ -6,7 +6,10 @@
   - [-] Did just the UI tab
 - [ ] Add notification for when root certificate is about to expire
   - We might have to introduce persistent notifications for this, since the user might not be on the UI when the notification is relevant 
-- [ ] In connections tab can we show a "fake timer" that shows how long the connection has been open? We only update the timer when the connection is closed
+- [ ] In show tenant we should use the same layout for tables and button as in other places
+- [ ] Should we use the Action button in all tables that have "actions"?
+- [ ] Should we remove "simple search" from search and add support for more "data sources" instead? For example we can have "Search HTTP", "Search WebSockets", "Search SSL Errors", "Search Passthrough Traffic" etc. Each one of them would have the same search form but different data source and maybe some different filters. Can we even support multiple data sources in the same search?
+
 
 ## UI/Frontend
 - [ ] Show in the scenario view that the verify steps is async(We also need to change back to use async verify steps)
@@ -87,6 +90,7 @@ Ideas and features that might be worth exploring but aren't committed yet:
 
 
 # Completed Items
+- [x] In connections tab can we show a "fake timer" that shows how long the connection has been open? We only update the timer when the connection is closed
 - [x] The Edit mock ui redraws and focus jumps
 - [x] Add support for generating certificates for domains. That is to do it in the UI before receiving a request for that domain. Support *.domain.com
 - [x] Verify that generated certificates use the same expiration date as its root certificate

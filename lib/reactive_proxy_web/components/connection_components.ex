@@ -23,7 +23,7 @@ defmodule ReactiveProxyWeb.Components.ConnectionComponents do
       empty_message="No inbound connections found."
       timezone={@timezone}
     >
-      <:col label="Connected" class="w-44" type="datetime" field={:connected_at}></:col>
+      <:col label="Connected" class="w-48" type="datetime" field={:connected_at}></:col>
       <:col :let={conn} label="Type" class="w-32">
         <.connection_type_badge type={conn.connection_type} />
       </:col>
@@ -42,7 +42,11 @@ defmodule ReactiveProxyWeb.Components.ConnectionComponents do
         {format_microseconds(conn.handshake_duration_us)}
       </:col>
       <:col :let={conn} label="Duration" class="hidden sm:block w-28">
-        {format_duration(conn.connected_at, conn.disconnected_at)}
+        <.connection_duration
+          id={conn.id}
+          connected_at={conn.connected_at}
+          disconnected_at={conn.disconnected_at}
+        />
       </:col>
       <:col :let={conn} label="Status" class="w-28">
         <.connection_status_badge
@@ -217,7 +221,7 @@ defmodule ReactiveProxyWeb.Components.ConnectionComponents do
       empty_message="No outbound connections found."
       timezone={@timezone}
     >
-      <:col label="Connected" class="w-44" type="datetime" field={:connected_at}></:col>
+      <:col label="Connected" class="w-48" type="datetime" field={:connected_at}></:col>
       <:col :let={conn} label="Pool" class="w-24">
         <.pool_type_badge type={conn.pool_type} />
       </:col>
@@ -236,7 +240,11 @@ defmodule ReactiveProxyWeb.Components.ConnectionComponents do
         {format_microseconds(conn.handshake_duration_us)}
       </:col>
       <:col :let={conn} label="Duration" class="hidden sm:block w-28">
-        {format_duration(conn.connected_at, conn.disconnected_at)}
+        <.connection_duration
+          id={conn.id}
+          connected_at={conn.connected_at}
+          disconnected_at={conn.disconnected_at}
+        />
       </:col>
       <:col :let={conn} label="Status" class="w-28">
         <.connection_status_badge
@@ -422,6 +430,29 @@ defmodule ReactiveProxyWeb.Components.ConnectionComponents do
     <% else %>
       <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200">
         <span class="w-1.5 h-1.5 mr-1.5 rounded-full bg-green-500 animate-pulse"></span> Active
+      </span>
+    <% end %>
+    """
+  end
+
+  # --- Duration with client-side timer ---
+
+  attr :id, :any, required: true
+  attr :connected_at, :any, required: true
+  attr :disconnected_at, :any, default: nil
+
+  defp connection_duration(assigns) do
+    ~H"""
+    <%= if @disconnected_at do %>
+      {format_duration(@connected_at, @disconnected_at)}
+    <% else %>
+      <span
+        id={"conn-timer-#{@id}"}
+        phx-hook="ConnectionTimer"
+        data-connected-at={DateTime.to_iso8601(@connected_at)}
+        class="font-mono text-xs text-green-600 dark:text-green-400 italic"
+      >
+        ~0s
       </span>
     <% end %>
     """

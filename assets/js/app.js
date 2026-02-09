@@ -1918,6 +1918,43 @@ const TogglePasswordVisibility = {
   }
 };
 
+// Client-side timer for active connections - counts up from connected_at
+const ConnectionTimer = {
+  mounted() {
+    this.startTimer();
+  },
+  destroyed() {
+    this.stopTimer();
+  },
+  startTimer() {
+    this.stopTimer();
+    const connectedAt = new Date(this.el.dataset.connectedAt).getTime();
+    const tick = () => {
+      const elapsed = Math.floor((Date.now() - connectedAt) / 1000);
+      this.el.textContent = this.formatDuration(elapsed);
+    };
+    tick();
+    this.timer = setInterval(tick, 1000);
+  },
+  stopTimer() {
+    if (this.timer) {
+      clearInterval(this.timer);
+      this.timer = null;
+    }
+  },
+  formatDuration(seconds) {
+    if (seconds < 60) return `~${seconds}s`;
+    if (seconds < 3600) {
+      const m = Math.floor(seconds / 60);
+      const s = seconds % 60;
+      return `~${m}m ${s}s`;
+    }
+    const h = Math.floor(seconds / 3600);
+    const m = Math.floor((seconds % 3600) / 60);
+    return `~${h}h ${m}m`;
+  }
+};
+
 const csrfToken = document
   .querySelector("meta[name='csrf-token']")
   .getAttribute("content");
@@ -1948,6 +1985,7 @@ const liveSocket = new LiveSocket("/live", Socket, {
     TogglePasswordVisibility: TogglePasswordVisibility,
     PageVisibility: PageVisibility,
     ResizableTable: ResizableTable,
+    ConnectionTimer: ConnectionTimer,
   },
 });
 // Show progress bar on live navigation and form submits
