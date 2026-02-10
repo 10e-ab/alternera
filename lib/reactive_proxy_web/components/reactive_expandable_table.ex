@@ -228,12 +228,8 @@ defmodule ReactiveProxyWeb.Components.ReactiveExpandableTable do
                   <div
                     id={dom_id || "row-#{row_unique_id}"}
                     data-row-id={row_unique_id}
-                    phx-click={server_side_expansion && @expand_event}
-                    phx-target={server_side_expansion && @expand_target}
-                    phx-value-id={server_side_expansion && row_unique_id}
                     class={[
-                      "group transition-all duration-150 border-l-2 cursor-pointer",
-                      "phx-click-loading:bg-blue-100 phx-click-loading:dark:bg-blue-900/50 phx-click-loading:opacity-75",
+                      "group transition-all duration-150 border-l-2",
                       if(is_expanded,
                         do: "bg-gray-50 dark:bg-gray-700 border-gray-300 dark:border-gray-600",
                         else:
@@ -241,11 +237,17 @@ defmodule ReactiveProxyWeb.Components.ReactiveExpandableTable do
                       )
                     ]}
                   >
-                    <%!-- Main row content --%>
-                    <div class={[
-                      "main-row-content flex items-center w-full relative",
-                      @resizable && "pr-6"
-                    ]}>
+                    <%!-- Main row content (click to expand/collapse) --%>
+                    <div
+                      phx-click={server_side_expansion && @expand_event}
+                      phx-target={server_side_expansion && @expand_target}
+                      phx-value-id={server_side_expansion && row_unique_id}
+                      class={[
+                        "main-row-content flex items-center w-full relative cursor-pointer",
+                        "phx-click-loading:bg-blue-100 phx-click-loading:dark:bg-blue-900/50 phx-click-loading:opacity-75",
+                        @resizable && "pr-6"
+                      ]}
+                    >
                       <%!-- Loading spinner in first column --%>
                       <div class="hidden phx-click-loading:flex absolute left-0.5 top-1/2 -translate-y-1/2 z-10">
                         <svg
