@@ -1,0 +1,216 @@
+defmodule ReactiveProxy.Accounts.Notification do
+  @moduledoc """
+  Persistent notifications stored in the database.
+
+  Used for certificate expiry warnings and other alerts that must persist
+  across page loads and only disappear when explicitly acknowledged by a user.
+
+  Deduplication is handled via `reference_id` - e.g. `"cert_expiry:tenant_cert:<uuid>"`.
+  """
+
+  use Ash.Resource,
+    domain: ReactiveProxy.Accounts,
+    data_layer: AshPostgres.DataLayer,
+    authorizers: [Ash.Policy.Authorizer]
+
+  postgres do
+    table "notifications"
+    repo ReactiveProxy.Repo
+
+    references do
+      reference :tenant, on_delete: :delete
+      reference :acknowledged_by, on_delete: :nilify
+    end
+  end
+
+  code_interface do
+    define :create
+    define :pending_for_tenant, args: [:tenant_id]
+    define :acknowledge, args: [:acknowledged_by_id]
+    define :resolve_by_reference, args: [:reference_id]
+    define :cleanup_old_acknowledged
+  end
+
+  actions do
+    defaults [:read, :destroy]
+
+    create :create do
+      primary? true
+
+      accept [
+        :tenant_id,
+        :category,
+        :severity,
+        :title,
+        :message,
+        :link,
+        :link_text,
+        :reference_id,
+        :metadata
+      ]
+
+      upsert? true
+      upsert_identity :unique_reference_per_tenant
+      upsert_fields [:severity, :title, :message, :link, :link_text, :metadata, :updated_at]
+      upsert_condition expr(acknowledged == false)
+    end
+
+    read :pending_for_tenant do
+      argument :tenant_id, :uuid, allow_nil?: false
+
+      filter expr(tenant_id == ^arg(:tenant_id) and acknowledged == false)
+
+      prepare fn query, _context ->
+        query
+        |> Ash.Query.sort(severity: :desc, inserted_at: :desc)
+      end
+    end
+
+    update :acknowledge do
+      accept []
+      require_atomic? false
+
+      argument :acknowledged_by_id, :uuid, allow_nil?: false
+
+      change set_attribute(:acknowledged, true)
+      change set_attribute(:acknowledged_at, &DateTime.utc_now/0)
+
+      change fn changeset, _context ->
+        acknowledged_by_id = Ash.Changeset.get_argument(changeset, :acknowledged_by_id)
+        Ash.Changeset.change_attribute(changeset, :acknowledged_by_id, acknowledged_by_id)
+      end
+    end
+
+    destroy :resolve_by_reference do
+      argument :reference_id, :string, allow_nil?: false
+      require_atomic? false
+    end
+
+    action :cleanup_old_acknowledged, :integer do
+      run fn _input, _context ->
+        cutoff = DateTime.utc_now() |> DateTime.add(-30, :day)
+
+        query =
+          __MODULE__
+          |> Ash.Query.filter(expr(acknowledged == true and acknowledged_at < ^cutoff))
+
+        case Ash.bulk_destroy(query, :destroy, %{},
+               actor: ReactiveProxy.SystemActor.new(),
+               return_errors?: true
+             ) do
+          %{errors: []} = result ->
+            {:ok, result.records_count || 0}
+
+          %{errors: errors} ->
+            require Logger
+            Logger.error("Failed to cleanup old notifications: #{inspect(Enum.take(errors, 3))}")
+            {:ok, 0}
+        end
+      end
+    end
+  end
+
+  policies do
+    bypass actor_attribute_equals(:system, true) do
+      authorize_if always()
+    end
+
+    bypass actor_attribute_equals(:is_super_admin, true) do
+      authorize_if always()
+    end
+
+    policy action_type(:read) do
+      authorize_if expr(exists(tenant.memberships, user_id == ^actor(:id)))
+    end
+
+    policy action_type([:update, :destroy]) do
+      authorize_if expr(exists(tenant.memberships, user_id == ^actor(:id)))
+    end
+  end
+
+  multitenancy do
+    strategy :attribute
+    attribute :tenant_id
+  end
+
+  attributes do
+    uuid_primary_key :id
+
+    attribute :category, :atom do
+      allow_nil? false
+      constraints one_of: [:certificate_expiry, :system, :security]
+      description "Notification category for grouping and filtering"
+    end
+
+    attribute :severity, :atom do
+      allow_nil? false
+      constraints one_of: [:info, :warning, :error]
+      description "Notification severity level"
+    end
+
+    attribute :title, :string do
+      allow_nil? false
+      constraints max_length: 255
+    end
+
+    attribute :message, :string do
+      allow_nil? false
+      constraints max_length: 1000
+    end
+
+    attribute :link, :string do
+      constraints max_length: 500
+      description "Optional navigation link"
+    end
+
+    attribute :link_text, :string do
+      constraints max_length: 100
+      description "Optional link display text"
+    end
+
+    attribute :reference_id, :string do
+      allow_nil? false
+      constraints max_length: 255
+      description "Deduplication key, e.g. cert_expiry:tenant_cert:<uuid>"
+    end
+
+    attribute :acknowledged, :boolean do
+      allow_nil? false
+      default false
+    end
+
+    attribute :acknowledged_at, :utc_datetime_usec
+
+    attribute :acknowledged_by_id, :uuid
+
+    attribute :metadata, :map do
+      default %{}
+      description "Optional structured metadata"
+    end
+
+    attribute :tenant_id, :uuid do
+      allow_nil? false
+      public? false
+    end
+
+    create_timestamp :inserted_at
+    update_timestamp :updated_at
+  end
+
+  relationships do
+    belongs_to :tenant, ReactiveProxy.Accounts.Tenant do
+      allow_nil? false
+      attribute_writable? true
+    end
+
+    belongs_to :acknowledged_by, ReactiveProxy.Accounts.User do
+      attribute_writable? true
+      define_attribute? false
+      source_attribute :acknowledged_by_id
+    end
+  end
+
+  identities do
+    identity :unique_reference_per_tenant, [:tenant_id, :reference_id]
+  end
+end

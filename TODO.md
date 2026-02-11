@@ -4,8 +4,6 @@
 - [ ] Should we support a MCP user that is super admin and can access all tenants?
 - [ ] Rename recorded trafic to "HTTP"
   - [-] Did just the UI tab
-- [ ] Add notification for when root certificate is about to expire
-  - We might have to introduce persistent notifications for this, since the user might not be on the UI when the notification is relevant 
 - [ ] Should we use the Action button in all tables that have "actions"?
 - [ ] Should we remove "simple search" from search and add support for more "data sources" instead? For example we can have "Search HTTP", "Search WebSockets", "Search SSL Errors", "Search Passthrough Traffic" etc. Each one of them would have the same search form but different data source and maybe some different filters. Can we even support multiple data sources in the same search?
 
@@ -30,7 +28,14 @@
 - [ ] Can we make the send email part of users a configurable option?
 
 ## Proxy/Backend
-- [ ] Review auth process for all protocols (HTTP/1.1, HTTP/2, CONNECT, WebSocket) - ensure body is never read before authentication
+- [x] Review auth process for all protocols (HTTP/1.1, HTTP/2, CONNECT, WebSocket) - ensure body is never read before authentication
+  - **HTTP/1.1**: SECURE - Body deferred as `{:deferred, body_buffer}`, auth at line 1521, body read at line 1574 (after auth)
+  - **CONNECT**: SECURE - No body in CONNECT request, auth at line 1521, tunnel established after auth
+  - **HTTP/1.1 inside SSL tunnel**: SECURE - Connection already authenticated via CONNECT, body read as part of `parse_ssl_request`
+  - **HTTP/2 via ALPN (h2 over TLS)**: SECURE - Connection-level auth from CONNECT, `user_id`/`auth_info` passed to Http2Handler
+  - **HTTP/2 cleartext prior knowledge (h2c direct)**: Body buffered before auth - `user_id=nil, auth_info=%{}` passed to handler, DATA frames accumulated in memory, auth only at `process_http2_request_sync` (line 2992) after END_STREAM. Mitigated by flow control (65KB initial window per stream)
+  - **HTTP/2 via h2c upgrade**: SECURE - Auth already happened in HTTP/1.1 flow before upgrade
+  - **WebSocket**: SECURE - Uses HTTP/1.1 auth flow, upgrade checked after auth
 
 ### Performance & Scalability
 
@@ -87,6 +92,9 @@ Ideas and features that might be worth exploring but aren't committed yet:
 
 
 # Completed Items
+- [x] Add notification for when root certificate is about to expire
+  - We might have to introduce persistent notifications for this, since the user might not be on the UI when the notification is relevant 
+  - Should we have view in the UI that shows all notifications?
 - [x] In show tenant we should use the same layout for tables and button as in other places
 - [x] In connections tab can we show a "fake timer" that shows how long the connection has been open? We only update the timer when the connection is closed
 - [x] The Edit mock ui redraws and focus jumps

@@ -49,6 +49,10 @@ defmodule ReactiveProxyWeb.Layouts do
     default: false,
     doc: "whether the LiveView process is in hibernation mode (tab hidden)"
 
+  attr :persistent_notifications, :list,
+    default: [],
+    doc: "list of persistent notification records to display as banners"
+
   slot :inner_block, required: true
 
   def app(assigns) do
@@ -209,6 +213,68 @@ defmodule ReactiveProxyWeb.Layouts do
         <% end %>
       </nav>
     </header>
+
+    <div
+      :for={notification <- @persistent_notifications}
+      class={[
+        "px-4 py-3 flex items-center justify-between border-b",
+        notification.severity == :error &&
+          "bg-red-50 dark:bg-red-900/20 border-red-200 dark:border-red-800",
+        notification.severity == :warning &&
+          "bg-amber-50 dark:bg-amber-900/20 border-amber-200 dark:border-amber-800",
+        notification.severity == :info &&
+          "bg-blue-50 dark:bg-blue-900/20 border-blue-200 dark:border-blue-800"
+      ]}
+    >
+      <div class="flex items-center gap-2 min-w-0">
+        <.icon
+          name={notification_icon(notification.severity)}
+          class={[
+            "w-5 h-5 flex-shrink-0",
+            notification.severity == :error && "text-red-600 dark:text-red-400",
+            notification.severity == :warning && "text-amber-600 dark:text-amber-400",
+            notification.severity == :info && "text-blue-600 dark:text-blue-400"
+          ]}
+        />
+        <span class={[
+          "text-sm",
+          notification.severity == :error && "text-red-800 dark:text-red-200",
+          notification.severity == :warning && "text-amber-800 dark:text-amber-200",
+          notification.severity == :info && "text-blue-800 dark:text-blue-200"
+        ]}>
+          <strong>{notification.title}</strong>
+          <span class="hidden sm:inline"> —      {notification.message}</span>
+        </span>
+        <.link
+          :if={notification.link}
+          navigate={notification.link}
+          class={[
+            "text-sm underline flex-shrink-0",
+            notification.severity == :error && "text-red-700 dark:text-red-300",
+            notification.severity == :warning && "text-amber-700 dark:text-amber-300",
+            notification.severity == :info && "text-blue-700 dark:text-blue-300"
+          ]}
+        >
+          {notification.link_text || "View"}
+        </.link>
+      </div>
+      <button
+        phx-click="acknowledge_notification"
+        phx-value-id={notification.id}
+        class={[
+          "ml-2 p-1 rounded-md flex-shrink-0 transition-colors",
+          notification.severity == :error &&
+            "text-red-500 hover:text-red-700 hover:bg-red-100 dark:text-red-400 dark:hover:text-red-200 dark:hover:bg-red-800/50",
+          notification.severity == :warning &&
+            "text-amber-500 hover:text-amber-700 hover:bg-amber-100 dark:text-amber-400 dark:hover:text-amber-200 dark:hover:bg-amber-800/50",
+          notification.severity == :info &&
+            "text-blue-500 hover:text-blue-700 hover:bg-blue-100 dark:text-blue-400 dark:hover:text-blue-200 dark:hover:bg-blue-800/50"
+        ]}
+        title="Dismiss notification"
+      >
+        <.icon name="hero-x-mark" class="w-4 h-4" />
+      </button>
+    </div>
 
     <main class="px-4 py-6 sm:px-6 lg:px-8">
       <div class="mx-auto max-w-none space-y-4">
@@ -392,6 +458,11 @@ defmodule ReactiveProxyWeb.Layouts do
     </div>
     """
   end
+
+  defp notification_icon(:error), do: "hero-exclamation-circle"
+  defp notification_icon(:warning), do: "hero-exclamation-triangle"
+  defp notification_icon(:info), do: "hero-information-circle"
+  defp notification_icon(_), do: "hero-bell"
 
   defp format_role(:tenant_admin), do: "Administrator"
   defp format_role(:test_admin), do: "Test Admin"

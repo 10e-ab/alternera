@@ -449,7 +449,9 @@ config :reactive_proxy, Oban,
        # Check for scheduled probe tests every minute
        {"* * * * *", ReactiveProxy.Workers.ProbeScheduler},
        # Check for scheduled scenarios every minute
-       {"* * * * *", ReactiveProxy.Workers.ScenarioScheduler}
+       {"* * * * *", ReactiveProxy.Workers.ScenarioScheduler},
+       # Check certificate expiry every 4 hours
+       {"0 */4 * * *", ReactiveProxy.Workers.CertificateExpiryChecker}
      ]},
     {Oban.Plugins.Pruner, max_age: 60 * 24 * 3600}
   ],

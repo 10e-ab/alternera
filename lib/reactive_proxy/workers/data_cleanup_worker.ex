@@ -179,7 +179,8 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
          {:ok, stats} <- cleanup_websocket_messages(tenant, stats),
          {:ok, stats} <- cleanup_passthrough_stats(tenant, stats),
          {:ok, stats} <- cleanup_certificate_errors(tenant, stats),
-         {:ok, stats} <- cleanup_performance_metric_snapshots(tenant, stats) do
+         {:ok, stats} <- cleanup_performance_metric_snapshots(tenant, stats),
+         {:ok, stats} <- cleanup_old_notifications(tenant, stats) do
       enforce_storage_limits(tenant, stats)
     end
   end
@@ -467,6 +468,20 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
           )
       end
     end
+  end
+
+  defp cleanup_old_notifications(tenant, stats) do
+    cutoff = DateTime.utc_now() |> DateTime.add(-30, :day)
+
+    total_deleted =
+      delete_in_batches(
+        ReactiveProxy.Accounts.Notification,
+        expr(tenant_id == ^tenant.id and acknowledged == true and acknowledged_at < ^cutoff),
+        tenant.id,
+        "acknowledged notifications"
+      )
+
+    {:ok, Map.put(stats, :notifications_deleted, total_deleted)}
   end
 
   defp enforce_storage_limits(_tenant, stats) do

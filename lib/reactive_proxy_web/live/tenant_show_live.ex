@@ -19,6 +19,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
   alias ReactiveProxyWeb.TenantShow.{
     ApiTab,
     CertificatesTab,
+    NotificationsTab,
     ProxyUsersTab,
     SettingsTab,
     SslVerificationTab,

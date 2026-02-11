@@ -5,15 +5,19 @@ defmodule ReactiveProxyWeb.LiveUserAuth do
   Supports per-tab tenant selection via URL parameter `tenant_id`.
   When a `tenant_id` is present in the URL, that tenant is used for the tab
   instead of the user's default `current_tenant_id` from the database.
+
+  Also loads persistent notifications for the current tenant and attaches hooks
+  for acknowledging and refreshing notifications in real-time.
   """
 
   import Phoenix.Component
+  import Phoenix.LiveView, only: [attach_hook: 4, connected?: 1]
   use ReactiveProxyWeb, :verified_routes
   require Ash.Query
   require Logger
 
   alias AshAuthentication.Phoenix.LiveSession
-  alias ReactiveProxy.Accounts.UserTenantMembership
+  alias ReactiveProxy.Accounts.{Notification, UserTenantMembership}
 
   # This is used for nested liveviews to fetch the current user.
   # To use, place the following at the top of that liveview:
@@ -66,6 +70,9 @@ defmodule ReactiveProxyWeb.LiveUserAuth do
             |> assign(:tenant_from_url, false)
         end
 
+      # Load persistent notifications and subscribe to updates
+      socket = load_and_subscribe_notifications(socket)
+
       {:cont, socket}
     else
       {:halt, Phoenix.LiveView.redirect(socket, to: ~p"/sign-in")}
@@ -116,6 +123,111 @@ defmodule ReactiveProxyWeb.LiveUserAuth do
     user.is_super_admin ||
       Enum.any?(user.tenant_memberships || [], &(&1.tenant_id == tenant_id))
   end
+
+  # Notification loading and hooks
+
+  defp load_and_subscribe_notifications(socket) do
+    tenant_id =
+      socket.assigns[:current_tenant_id] || socket.assigns[:current_user].current_tenant_id
+
+    notifications =
+      if tenant_id do
+        load_pending_notifications(tenant_id)
+      else
+        []
+      end
+
+    socket = assign(socket, :persistent_notifications, notifications)
+
+    if connected?(socket) && tenant_id do
+      Phoenix.PubSub.subscribe(ReactiveProxy.PubSub, "notifications:#{tenant_id}")
+
+      socket
+      |> attach_hook(:notification_events, :handle_event, &handle_notification_event/3)
+      |> attach_hook(:notification_info, :handle_info, &handle_notification_info/2)
+    else
+      socket
+    end
+  end
+
+  defp load_pending_notifications(tenant_id) do
+    actor = ReactiveProxy.SystemActor.new()
+
+    case Ash.read(
+           Notification |> Ash.Query.for_read(:pending_for_tenant, %{tenant_id: tenant_id}),
+           actor: actor,
+           tenant: tenant_id
+         ) do
+      {:ok, notifications} ->
+        notifications
+
+      {:error, error} ->
+        Logger.error("Failed to load notifications for tenant #{tenant_id}: #{inspect(error)}")
+        []
+    end
+  end
+
+  defp handle_notification_event(
+         "acknowledge_notification",
+         %{"id" => notification_id},
+         socket
+       ) do
+    user_id = socket.assigns.current_user.id
+
+    tenant_id =
+      socket.assigns[:current_tenant_id] || socket.assigns[:current_user].current_tenant_id
+
+    actor = ReactiveProxy.SystemActor.new()
+
+    case Ash.get(Notification, notification_id, actor: actor, tenant: tenant_id) do
+      {:ok, notification} ->
+        case Ash.update(notification, %{acknowledged_by_id: user_id},
+               action: :acknowledge,
+               actor: actor,
+               tenant: tenant_id
+             ) do
+          {:ok, _updated} ->
+            # Remove from local list
+            notifications =
+              Enum.reject(socket.assigns.persistent_notifications, &(&1.id == notification_id))
+
+            # Broadcast so other tabs for this tenant also update
+            Phoenix.PubSub.broadcast(
+              ReactiveProxy.PubSub,
+              "notifications:#{tenant_id}",
+              {:notifications_updated, tenant_id}
+            )
+
+            {:halt, assign(socket, :persistent_notifications, notifications)}
+
+          {:error, error} ->
+            Logger.error(
+              "Failed to acknowledge notification #{notification_id}: #{inspect(error)}"
+            )
+
+            {:halt, socket}
+        end
+
+      {:error, error} ->
+        Logger.error("Failed to find notification #{notification_id}: #{inspect(error)}")
+        {:halt, socket}
+    end
+  end
+
+  defp handle_notification_event(_event, _params, socket) do
+    {:cont, socket}
+  end
+
+  defp handle_notification_info({:notifications_updated, tenant_id}, socket) do
+    notifications = load_pending_notifications(tenant_id)
+    {:halt, assign(socket, :persistent_notifications, notifications)}
+  end
+
+  defp handle_notification_info(_msg, socket) do
+    {:cont, socket}
+  end
+
+  # Tenant resolution helpers
 
   defp get_tenant(tenant_id) do
     Ash.get(ReactiveProxy.Accounts.Tenant, tenant_id, actor: ReactiveProxy.SystemActor.new())

@@ -5,6 +5,7 @@
   current_uri={@current_uri}
   navbar_memory={@memory_usage}
   navbar_hibernating={@woke_from_hibernation}
+  persistent_notifications={@persistent_notifications}
 >
   <div phx-hook="PageVisibility" id="page-visibility"></div>
   <div class="max-w-6xl mx-auto">
@@ -124,6 +125,7 @@
         <:tab id="certificates" label="Certificates" />
         <:tab id="ssl_verification" label="SSL Verification" />
         <:tab id="variables" label="Variables" />
+        <:tab id="notifications" label="Notifications" />
         <:tab id="storage" label="Storage" />
       </.reactive_tabs>
     </div>
@@ -182,6 +184,14 @@
           id="variables-tab"
           tenant={@tenant}
           current_user={@current_user}
+        />
+      <% "notifications" -> %>
+        <.live_component
+          module={NotificationsTab}
+          id="notifications-tab"
+          tenant={@tenant}
+          current_user={@current_user}
+          timezone={@timezone}
         />
       <% "storage" -> %>
         <.live_component

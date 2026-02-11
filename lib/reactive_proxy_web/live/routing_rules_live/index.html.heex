@@ -6,6 +6,7 @@
     current_uri={@current_uri}
     navbar_memory={@memory_usage}
     navbar_hibernating={@woke_from_hibernation}
+    persistent_notifications={@persistent_notifications}
   >
     <div phx-hook="PageVisibility" id="page-visibility"></div>
     <div :if={@tenant_id == nil} class="text-center py-12">

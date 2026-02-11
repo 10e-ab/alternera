@@ -25,5 +25,6 @@ defmodule ReactiveProxy.Accounts do
     resource ReactiveProxy.Accounts.ProxyCredential
     resource ReactiveProxy.Accounts.ProxyIpAddress
     resource ReactiveProxy.Accounts.CaCertificate
+    resource ReactiveProxy.Accounts.Notification
   end
 end
