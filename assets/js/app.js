@@ -1955,6 +1955,48 @@ const ConnectionTimer = {
   }
 };
 
+// Client-side timer for pending HTTP exchanges - counts up from requested_at
+const PendingTimer = {
+  mounted() {
+    this.startTimer();
+  },
+  updated() {
+    // If the element is still in DOM but response arrived, hook will be destroyed by LiveView
+    this.startTimer();
+  },
+  destroyed() {
+    this.stopTimer();
+  },
+  startTimer() {
+    this.stopTimer();
+    const requestedAt = new Date(this.el.dataset.requestedAt).getTime();
+    if (isNaN(requestedAt)) return;
+    const tick = () => {
+      const elapsed = Math.floor((Date.now() - requestedAt) / 1000);
+      this.el.textContent = this.formatDuration(elapsed);
+    };
+    tick();
+    this.timer = setInterval(tick, 1000);
+  },
+  stopTimer() {
+    if (this.timer) {
+      clearInterval(this.timer);
+      this.timer = null;
+    }
+  },
+  formatDuration(seconds) {
+    if (seconds < 60) return `~${seconds}s`;
+    if (seconds < 3600) {
+      const m = Math.floor(seconds / 60);
+      const s = seconds % 60;
+      return `~${m}m ${s}s`;
+    }
+    const h = Math.floor(seconds / 3600);
+    const m = Math.floor((seconds % 3600) / 60);
+    return `~${h}h ${m}m`;
+  },
+};
+
 const csrfToken = document
   .querySelector("meta[name='csrf-token']")
   .getAttribute("content");
@@ -1986,6 +2028,7 @@ const liveSocket = new LiveSocket("/live", Socket, {
     PageVisibility: PageVisibility,
     ResizableTable: ResizableTable,
     ConnectionTimer: ConnectionTimer,
+    PendingTimer: PendingTimer,
   },
 });
 // Show progress bar on live navigation and form submits

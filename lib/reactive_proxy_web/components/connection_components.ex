@@ -450,7 +450,7 @@ defmodule ReactiveProxyWeb.Components.ConnectionComponents do
         id={"conn-timer-#{@id}"}
         phx-hook="ConnectionTimer"
         data-connected-at={DateTime.to_iso8601(@connected_at)}
-        class="font-mono text-xs text-green-600 dark:text-green-400 italic"
+        class="font-mono text-xs text-yellow-600 dark:text-yellow-400 italic"
       >
         ~0s
       </span>
