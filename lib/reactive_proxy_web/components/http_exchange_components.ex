@@ -322,16 +322,19 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
         </span>
         <span
           :if={!Map.has_key?(exchange, :response_time_ms) && !exchange.status_code}
-          class="text-yellow-600 dark:text-yellow-400"
+          id={"pending-timer-#{exchange.id}"}
+          phx-hook="PendingTimer"
+          data-requested-at={exchange.requested_at && DateTime.to_iso8601(exchange.requested_at)}
+          class="font-mono text-xs text-yellow-600 dark:text-yellow-400 italic"
         >
-          <span class="inline-block animate-spin">⏳</span>
+          ~0s
         </span>
         <span :if={!Map.get(exchange, :response_time_ms) && exchange.status_code}>
           -
         </span>
       </:col>
-      <:col :let={exchange} label="Size" class="hidden xl:block w-52">
-        {body_sizes_display(exchange)}
+      <:col :let={exchange} label="Size" class="hidden xl:block w-36">
+        <.body_sizes exchange={exchange} />
       </:col>
       <:col :let={exchange} label="Rules" class="hidden xl:flex w-24">
         <.rules_applied_badge
@@ -892,47 +895,44 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
   defp format_evaluation_time(_), do: "-"
 
-  defp body_sizes_display(exchange) do
-    request_display = build_request_size_display(exchange)
-    response_display = build_response_size_display(exchange)
-    combine_size_displays(request_display, response_display)
+  attr :exchange, :map, required: true
+
+  defp body_sizes(assigns) do
+    req_size = Map.get(assigns.exchange, :request_body_size, 0)
+    resp_size = Map.get(assigns.exchange, :response_body_size, 0)
+    status_code = Map.get(assigns.exchange, :status_code)
+
+    assigns =
+      assigns
+      |> assign(:req_size, req_size)
+      |> assign(:req_truncated, Map.get(assigns.exchange, :request_is_truncated, false))
+      |> assign(:req_decompressed, Map.get(assigns.exchange, :request_body_decompressed, false))
+      |> assign(:resp_size, resp_size)
+      |> assign(:resp_truncated, Map.get(assigns.exchange, :response_is_truncated, false))
+      |> assign(
+        :resp_decompressed,
+        Map.get(assigns.exchange, :response_body_decompressed, false)
+      )
+      |> assign(:has_response, status_code != nil && resp_size > 0)
+
+    ~H"""
+    <div :if={@req_size == 0 && !@has_response}>-</div>
+    <div :if={@req_size > 0 || @has_response} class="flex flex-col text-xs leading-tight">
+      <span :if={@req_size > 0}>
+        ⬆️ {format_file_size(@req_size)}<span :if={@req_decompressed == true}> 🗜️</span>
+        <span :if={@req_truncated}>
+          ✂️
+        </span>
+      </span>
+      <span :if={@has_response}>
+        ⬇️ {format_file_size(@resp_size)}<span :if={@resp_decompressed == true}> 🗜️</span>
+        <span :if={@resp_truncated}>
+          ✂️
+        </span>
+      </span>
+    </div>
+    """
   end
-
-  defp build_request_size_display(exchange) do
-    size = Map.get(exchange, :request_body_size, 0)
-    truncated = Map.get(exchange, :request_is_truncated, false)
-    decompressed = Map.get(exchange, :request_body_decompressed, false)
-
-    if size > 0 do
-      build_size_display("⬆️", size, truncated, decompressed)
-    else
-      nil
-    end
-  end
-
-  defp build_response_size_display(exchange) do
-    size = Map.get(exchange, :response_body_size, 0)
-    truncated = Map.get(exchange, :response_is_truncated, false)
-    decompressed = Map.get(exchange, :response_body_decompressed, false)
-    status_code = Map.get(exchange, :status_code)
-
-    if status_code && size > 0 do
-      build_size_display("⬇️", size, truncated, decompressed)
-    else
-      nil
-    end
-  end
-
-  defp build_size_display(prefix, size, truncated, decompressed) do
-    truncated_str = if truncated, do: " ✂️", else: ""
-    decompressed_str = if decompressed == true, do: " 🗜️", else: ""
-    "#{prefix} #{format_file_size(size)}#{decompressed_str}#{truncated_str}"
-  end
-
-  defp combine_size_displays(nil, nil), do: "-"
-  defp combine_size_displays(req, nil), do: req
-  defp combine_size_displays(nil, resp), do: resp
-  defp combine_size_displays(req, resp), do: "#{req} #{resp}"
 
   defp format_file_size(bytes) when is_integer(bytes) do
     cond do
