@@ -1156,7 +1156,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
     end
   end
 
-  defp exchange_passes_filters?(exchange, filters, filters_lc) do
+  @doc false
+  def exchange_passes_filters?(exchange, filters, filters_lc) do
     # Use short-circuit evaluation for efficiency - stop at first non-match
     # Uses precomputed lowercase filter values (filters_lc) for text matching
     exchange_method_matches?(exchange, filters["methods"]) and
@@ -1167,7 +1168,9 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
       exchange_response_time_matches?(exchange, filters) and
       exchange_body_matches?(exchange, filters_lc.body) and
       exchange_headers_matches?(exchange, filters_lc.headers) and
-      exchange_query_params_matches?(exchange, filters_lc.query_params)
+      exchange_query_params_matches?(exchange, filters_lc.query_params) and
+      exchange_request_body_size_matches?(exchange, filters["request_body_size"]) and
+      exchange_response_body_size_matches?(exchange, filters["response_body_size"])
   end
 
   defp exchange_method_matches?(_exchange, methods) when methods in [nil, [], ""], do: true
@@ -1209,7 +1212,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
   defp exchange_protocol_matches?(_exchange, nil), do: true
 
   defp exchange_protocol_matches?(exchange, protocol_filter_lc) do
-    exchange_protocol = Map.get(exchange, :protocol) || ""
+    exchange_protocol = Map.get(exchange, :protocol_version) || ""
     String.downcase(exchange_protocol) == protocol_filter_lc
   end
 
@@ -1224,7 +1227,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
   defp exchange_response_time_matches?(exchange, filters) do
     min_time = parse_integer(filters["response_time_min"])
     max_time = parse_integer(filters["response_time_max"])
-    response_time = Map.get(exchange, :response_time)
+    response_time = Map.get(exchange, :response_time_ms)
 
     cond do
       is_nil(min_time) and is_nil(max_time) -> true
@@ -1247,8 +1250,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
     response_body =
       Map.get(exchange, :response_text_body) || Map.get(exchange, :response_body_preview)
 
+    # If both bodies are nil, this exchange has no body content to match against.
+    # For pending requests (no response yet), we can't know if the response will match,
+    # so we exclude them — they'll be re-evaluated when the full exchange arrives.
     if is_nil(request_body) and is_nil(response_body) do
-      true
+      false
     else
       request_match =
         request_body && String.contains?(String.downcase(request_body), body_filter_lc)
@@ -1256,7 +1262,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
       response_match =
         response_body && String.contains?(String.downcase(response_body), body_filter_lc)
 
-      request_match or response_match
+      request_match || response_match
     end
   end
 
@@ -1278,6 +1284,36 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
     query_params = map_to_search_string(Map.get(exchange, :query_params))
     String.contains?(String.downcase(query_params), params_filter_lc)
   end
+
+  defp exchange_request_body_size_matches?(_exchange, size) when size in [nil, ""], do: true
+
+  defp exchange_request_body_size_matches?(exchange, size_filter) do
+    case parse_size_filter(size_filter) do
+      {:ok, operator, size_bytes} ->
+        compare_size(Map.get(exchange, :request_body_size, 0), operator, size_bytes)
+
+      :error ->
+        true
+    end
+  end
+
+  defp exchange_response_body_size_matches?(_exchange, size) when size in [nil, ""], do: true
+
+  defp exchange_response_body_size_matches?(exchange, size_filter) do
+    case parse_size_filter(size_filter) do
+      {:ok, operator, size_bytes} ->
+        compare_size(Map.get(exchange, :response_body_size, 0), operator, size_bytes)
+
+      :error ->
+        true
+    end
+  end
+
+  defp compare_size(actual, :>=, expected), do: actual >= expected
+  defp compare_size(actual, :<=, expected), do: actual <= expected
+  defp compare_size(actual, :>, expected), do: actual > expected
+  defp compare_size(actual, :<, expected), do: actual < expected
+  defp compare_size(actual, :==, expected), do: actual == expected
 
   # Convert map to string for text searching (similar to how Postgres casts to text)
   defp map_to_search_string(nil), do: ""
@@ -1321,7 +1357,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
 
   # Precompute lowercase versions of text filter values to avoid repeated String.downcase calls
   # during real-time exchange matching. Original filter values remain unchanged for display.
-  defp precompute_lowercase_filters(filters) do
+  @doc false
+  def precompute_lowercase_filters(filters) do
     %{
       url: downcase_if_present(filters["url"]),
       body: downcase_if_present(filters["body"]),
