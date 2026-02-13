@@ -44,7 +44,7 @@
         on_change="switch_tab"
         class="border-none mb-0"
       >
-        <:tab id="recorded" label="HTTP" />
+        <:tab id="http" label="HTTP" />
         <:tab id="websocket" label="WebSocket Sessions" />
         <:tab id="websocket_messages" label="WebSocket Messages" />
         <:tab id="connections" label="Connections" />
@@ -55,11 +55,11 @@
       </.reactive_tabs>
     </div>
 
-    <%!-- Recorded Traffic Tab --%>
+    <%!-- HTTP Traffic Tab --%>
     <.live_component
-      :if={@active_tab == "recorded"}
-      module={ReactiveProxyWeb.ProxyMonitor.RecordedTab}
-      id="recorded-tab"
+      :if={@active_tab == "http"}
+      module={ReactiveProxyWeb.ProxyMonitor.HttpTab}
+      id="http-tab"
       tenant_id={@current_tenant_id}
       current_user={@current_user}
       timezone={@timezone}

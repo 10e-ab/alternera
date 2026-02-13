@@ -38,7 +38,7 @@ defmodule ReactiveProxy.StreamBuffer do
        String.to_atom("http_exchanges_tenant_\#{tenant_id}"),
        String.to_atom("websocket_messages_tenant_\#{tenant_id}")
      ]
-     StreamBuffer.subscribe(tenant_streams, self(), active_tab: :recorded)
+     StreamBuffer.subscribe(tenant_streams, self(), active_tab: :http)
      ```
 
   ## Base Stream Types
@@ -301,7 +301,7 @@ defmodule ReactiveProxy.StreamBuffer do
         String.to_atom("http_exchanges_tenant_\#{tenant_id_str}"),
         String.to_atom("websocket_messages_tenant_\#{tenant_id_str}")
       ]
-      StreamBuffer.subscribe(tenant_streams, self(), active_tab: "recorded", paused: false)
+      StreamBuffer.subscribe(tenant_streams, self(), active_tab: "http", paused: false)
 
   """
   def subscribe(stream_types, pid \\ self(), opts \\ []) do
@@ -1137,7 +1137,7 @@ defmodule ReactiveProxy.StreamBuffer do
   defp filter_streams_by_tab(stream_types, active_tab) do
     # Map tabs to their relevant BASE stream types (using string keys to match LiveView)
     tab_base_streams = %{
-      "recorded" => ["http_exchanges", "rate_limit_stats"],
+      "http" => ["http_exchanges", "rate_limit_stats"],
       "websocket" => ["websocket_messages"],
       "websocket_messages" => ["websocket_messages"],
       "ssl_errors" => ["certificate_errors"],

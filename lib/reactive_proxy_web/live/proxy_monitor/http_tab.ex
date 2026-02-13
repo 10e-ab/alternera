@@ -1,6 +1,6 @@
-defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
+defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   @moduledoc """
-  LiveComponent for the Recorded Traffic tab in the Proxy Monitor.
+  LiveComponent for the HTTP Traffic tab in the Proxy Monitor.
 
   Displays HTTP exchange data with filtering, pagination, statistics, and alerts.
   This is the main monitoring view for captured HTTP traffic.
@@ -38,12 +38,12 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
      |> assign(:filter_errors, %{})
      |> assign(:active_filter_count, 0)
      |> assign(:filter_timer, nil)
-     |> assign(:recorded_time_range, 60)
+     |> assign(:http_time_range, 60)
      |> assign(:date_from, "")
      |> assign(:date_to, "")
-     |> assign(:recorded_page, 1)
-     |> assign(:recorded_per_page, @page_size)
-     |> assign(:recorded_total_count, 0)
+     |> assign(:http_page, 1)
+     |> assign(:http_per_page, @page_size)
+     |> assign(:http_total_count, 0)
      |> assign(:displayed_count, 0)
      |> assign(:new_messages_count, 0)
      |> assign(:paused, false)
@@ -85,11 +85,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
   def update(%{refresh: true}, socket) do
     # Refresh data when tab becomes visible again (after being paused/hidden)
     # Only refresh if on page 1 - if user is browsing history (page > 1), don't disrupt them
-    if socket.assigns.recorded_page == 1 do
+    if socket.assigns.http_page == 1 do
       socket =
         socket
         |> assign(:dropped_messages, 0)
-        |> load_recorded_data()
+        |> load_http_data()
 
       {:ok, socket}
     else
@@ -209,11 +209,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
       |> assign(:filters, initial_filters)
       |> assign(:filter_form, to_form(initial_filters))
       |> assign(:active_filter_count, count_active_filters(initial_filters))
-      |> assign(:recorded_time_range, initial_time_range)
+      |> assign(:http_time_range, initial_time_range)
       |> assign(:date_from, initial_date_from)
       |> assign(:date_to, initial_date_to)
       |> assign(:paused, initial_paused)
-      |> load_recorded_data()
+      |> load_http_data()
     end
   end
 
@@ -246,7 +246,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
 
     if should_debounce do
       # Debounce text inputs by 300ms
-      timer = Process.send_after(self(), {:apply_recorded_filters, __MODULE__, filters}, 300)
+      timer = Process.send_after(self(), {:apply_http_filters, __MODULE__, filters}, 300)
 
       socket =
         socket
@@ -271,8 +271,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
       |> assign(:filter_form, to_form(initial_filters))
       |> assign(:filter_errors, %{})
       |> assign(:active_filter_count, 0)
-      |> assign(:recorded_page, 1)
-      |> load_recorded_data()
+      |> assign(:http_page, 1)
+      |> load_http_data()
 
     # Notify parent to update URL and clear storage
     notify_parent({:url_params_changed, %{}})
@@ -281,21 +281,21 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
     {:noreply, socket}
   end
 
-  def handle_event("change_recorded_time_range", %{"time_range" => "custom"}, socket) do
-    socket = assign(socket, :recorded_time_range, :custom)
+  def handle_event("change_http_time_range", %{"time_range" => "custom"}, socket) do
+    socket = assign(socket, :http_time_range, :custom)
     notify_parent({:url_params_changed, %{"time_range" => "custom"}})
     {:noreply, socket}
   end
 
-  def handle_event("change_recorded_time_range", %{"time_range" => time_range_str}, socket) do
+  def handle_event("change_http_time_range", %{"time_range" => time_range_str}, socket) do
     time_range = SafeParams.to_time_range(time_range_str)
 
     socket =
       socket
-      |> assign(:recorded_time_range, time_range)
-      |> assign(:recorded_page, 1)
+      |> assign(:http_time_range, time_range)
+      |> assign(:http_page, 1)
       |> assign(:expanded_rows, MapSet.new())
-      |> load_recorded_data()
+      |> load_http_data()
 
     notify_parent({:url_params_changed, %{"time_range" => time_range_str}})
     {:noreply, socket}
@@ -309,14 +309,14 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
     handle_date_range_change(socket, socket.assigns.date_from, date_to)
   end
 
-  def handle_event("recorded_page_change", %{"page" => page_str}, socket) do
+  def handle_event("http_page_change", %{"page" => page_str}, socket) do
     page = SafeParams.to_page(page_str)
 
     socket =
       socket
-      |> assign(:recorded_page, page)
+      |> assign(:http_page, page)
       |> assign(:expanded_rows, MapSet.new())
-      |> load_recorded_data()
+      |> load_http_data()
       # Reset counter when navigating to page 1
       |> then(fn socket ->
         if page == 1 do
@@ -339,11 +339,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
         socket
         |> assign(:paused, false)
         # Parent resets pending_updates
-        |> load_recorded_data()
+        |> load_http_data()
       end
 
     # Notify parent to update pause state and pending_updates
-    send(self(), {:recorded_pause_changed, new_paused})
+    send(self(), {:http_pause_changed, new_paused})
 
     {:noreply, socket}
   end
@@ -351,8 +351,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
   def handle_event("refresh", _params, socket) do
     socket =
       socket
-      |> assign(:recorded_page, 1)
-      |> load_recorded_data()
+      |> assign(:http_page, 1)
+      |> load_http_data()
 
     {:noreply, socket}
   end
@@ -385,10 +385,10 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
     if socket.assigns.auto_pause_enabled do
       cond do
         is_expanding and not socket.assigns.paused ->
-          send(self(), {:recorded_tab, {:auto_pause_on_expand, true}})
+          send(self(), {:http_tab, {:auto_pause_on_expand, true}})
 
         not is_expanding and socket.assigns.auto_paused and MapSet.size(updated_rows) == 0 ->
-          send(self(), {:recorded_tab, {:auto_pause_on_expand, false}})
+          send(self(), {:http_tab, {:auto_pause_on_expand, false}})
 
         true ->
           :ok
@@ -941,8 +941,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
     socket =
       if date_from != "" and date_to != "" do
         socket
-        |> assign(:recorded_page, 1)
-        |> load_recorded_data()
+        |> assign(:http_page, 1)
+        |> load_http_data()
       else
         socket
       end
@@ -1067,7 +1067,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
           socket.assigns.filters_lowercase
         )
 
-      if socket.assigns.recorded_page == 1 and passes_filters do
+      if socket.assigns.http_page == 1 and passes_filters do
         # Convert to minimal map and insert directly
         updated_exchange =
           exchange
@@ -1076,7 +1076,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
 
         stream_insert(socket, :http_exchanges, updated_exchange, at: 0, limit: @page_size)
       else
-        if socket.assigns.recorded_page != 1 do
+        if socket.assigns.http_page != 1 do
           update(socket, :new_messages_count, &(&1 + 1))
         else
           socket
@@ -1116,7 +1116,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
     if socket.assigns.paused do
       socket
     else
-      if socket.assigns.recorded_page == 1 do
+      if socket.assigns.http_page == 1 do
         if passes_filters do
           # Update in place - same ID as pending row, so LiveView updates the DOM element
           stream_insert(socket, :http_exchanges, exchange, at: 0, limit: @page_size)
@@ -1137,7 +1137,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
       socket
     else
       # Only stream updates when on page 1 - otherwise just count new messages
-      if socket.assigns.recorded_page == 1 do
+      if socket.assigns.http_page == 1 do
         # Check if exchange passes current filters before inserting
         if exchange_passes_filters?(
              exchange,
@@ -1345,9 +1345,9 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
       |> assign(:filters_lowercase, filters_lowercase)
       |> assign(:filter_form, to_form(filters))
       |> assign(:active_filter_count, active_count)
-      |> assign(:recorded_page, 1)
+      |> assign(:http_page, 1)
       |> assign(:filter_timer, nil)
-      |> load_recorded_data()
+      |> load_http_data()
 
     # Notify parent to update URL
     notify_parent({:url_params_changed, filters_to_url_params(filters)})
@@ -1422,27 +1422,27 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
   end
 
   defp notify_parent(msg) do
-    send(self(), {:recorded_tab, msg})
+    send(self(), {:http_tab, msg})
   end
 
   # Data loading functions
 
-  defp load_recorded_data(socket) do
+  defp load_http_data(socket) do
     tenant_id = socket.assigns.tenant_id
     current_user = socket.assigns.current_user
 
     if tenant_id do
-      do_load_recorded_data(socket, current_user)
+      do_load_http_data(socket, current_user)
     else
-      Logger.warning("No tenant_id available for loading recorded data")
+      Logger.warning("No tenant_id available for loading HTTP data")
       socket
     end
   end
 
-  defp do_load_recorded_data(socket, current_user) do
+  defp do_load_http_data(socket, current_user) do
     filters = socket.assigns.filters
-    page = socket.assigns.recorded_page
-    per_page = socket.assigns.recorded_per_page
+    page = socket.assigns.http_page
+    per_page = socket.assigns.http_per_page
     timezone = socket.assigns.timezone
 
     # Calculate date range
@@ -1460,9 +1460,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
 
     displayed_count = length(exchanges)
 
-    Logger.info(
-      "[Recorded Tab] Loaded #{displayed_count} of #{total_count} exchanges (page #{page})"
-    )
+    Logger.info("[HTTP Tab] Loaded #{displayed_count} of #{total_count} exchanges (page #{page})")
 
     # Clean up expanded_rows to only keep IDs that exist in the loaded exchanges
     # Note: expanded_rows contains string IDs (from phx-value-id), so convert exchange.id to string
@@ -1474,7 +1472,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
       enrich_expanded_exchanges(exchanges, cleaned_expanded_rows, current_user, socket)
 
     socket
-    |> assign(:recorded_total_count, total_count)
+    |> assign(:http_total_count, total_count)
     |> assign(:displayed_count, displayed_count)
     |> assign(:expanded_rows, cleaned_expanded_rows)
     |> stream(:http_exchanges, exchanges_with_details, reset: true)
@@ -1532,7 +1530,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
   end
 
   defp put_time_range_params(params, socket) do
-    time_range = socket.assigns.recorded_time_range
+    time_range = socket.assigns.http_time_range
 
     params
     |> Map.put("time_range", to_string(time_range))
@@ -1548,7 +1546,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
   end
 
   defp calculate_date_range(socket, timezone) do
-    case socket.assigns.recorded_time_range do
+    case socket.assigns.http_time_range do
       :custom ->
         parse_custom_dates(socket.assigns.date_from, socket.assigns.date_to, timezone)
 
@@ -2285,7 +2283,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
 
       {:error, error} ->
         test_type_name = test_type_display_name(test_type, :lowercase)
-        Logger.error("[RecordedTab] Failed to create #{test_type_name}: #{inspect(error)}")
+        Logger.error("[HttpTab] Failed to create #{test_type_name}: #{inspect(error)}")
         socket = notify_error(socket, "Failed to create #{test_type_name}")
         {:noreply, socket}
     end
@@ -2365,7 +2363,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
         notify_test_created_success(socket, updated_test, test_type, conditions)
 
       {:error, update_error} ->
-        Logger.error("[RecordedTab] Failed to update test conditions: #{inspect(update_error)}")
+        Logger.error("[HttpTab] Failed to update test conditions: #{inspect(update_error)}")
 
         test_type_name = test_type_display_name(test_type)
         socket = notify_success(socket, "#{test_type_name} created (without conditions)")
@@ -2577,12 +2575,12 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
     current_user = socket.assigns[:current_user]
     tenant_id = socket.assigns[:tenant_id]
 
-    Logger.debug("[RecordedTab] fetch_or_mark_expanded called with exchange_id=#{exchange_id}")
+    Logger.debug("[HttpTab] fetch_or_mark_expanded called with exchange_id=#{exchange_id}")
 
     # Pending exchanges won't be found in DB (not yet recorded)
     case Ash.get(HttpExchange, exchange_id, actor: current_user, tenant: tenant_id) do
       {:ok, exchange} ->
-        Logger.debug("[RecordedTab] Found exchange in DB, loading details...")
+        Logger.debug("[HttpTab] Found exchange in DB, loading details...")
         # Found in DB - load full details and update stream
         case Ash.load(
                exchange,
@@ -2601,7 +2599,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
              ) do
           {:ok, loaded_exchange} ->
             Logger.debug(
-              "[RecordedTab] Loaded exchange, request_headers=#{inspect(loaded_exchange.request_headers)}"
+              "[HttpTab] Loaded exchange, request_headers=#{inspect(loaded_exchange.request_headers)}"
             )
 
             detailed_exchange =
@@ -2609,18 +2607,18 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTab do
               |> Map.put(:expanded, true)
               |> Map.put(:proxy_user_name, get_proxy_user_name(loaded_exchange))
 
-            Logger.debug("[RecordedTab] Calling stream_insert with id=#{detailed_exchange.id}")
+            Logger.debug("[HttpTab] Calling stream_insert with id=#{detailed_exchange.id}")
             stream_insert(socket, :http_exchanges, detailed_exchange)
 
           {:error, error} ->
             # Load failed - just return socket, JS already shows the row
-            Logger.warning("[RecordedTab] Failed to load exchange: #{inspect(error)}")
+            Logger.warning("[HttpTab] Failed to load exchange: #{inspect(error)}")
             socket
         end
 
       {:error, error} ->
         # Not in DB (pending row) - just return socket
-        Logger.debug("[RecordedTab] Exchange not in DB (pending?): #{inspect(error)}")
+        Logger.debug("[HttpTab] Exchange not in DB (pending?): #{inspect(error)}")
         # The JS hook already shows the details div
         # The headers are already in the data from build_pending_exchange
         socket

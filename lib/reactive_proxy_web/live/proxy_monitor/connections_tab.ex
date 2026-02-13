@@ -308,7 +308,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
 
   # Navigate to a traffic tab filtered by this connection's traffic
   def handle_event("show_traffic", %{"connection-id" => conn_id, "type" => type} = params, socket) do
-    target_tab = Map.get(params, "tab", "recorded")
+    target_tab = Map.get(params, "tab", "http")
 
     filter_key =
       case type do
@@ -321,7 +321,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
       case target_tab do
         "websocket" -> "websocket"
         "ssl_errors" -> "ssl_errors"
-        _ -> "recorded"
+        _ -> "http"
       end
 
     filter_params =

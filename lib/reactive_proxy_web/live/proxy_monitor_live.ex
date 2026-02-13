@@ -79,8 +79,8 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     date_from = Map.get(params, "date_from", "")
     date_to = Map.get(params, "date_to", "")
 
-    # Read active tab from URL params, default to "recorded"
-    active_tab = Map.get(params, "monitor_tab", "recorded")
+    # Read active tab from URL params, default to "http"
+    active_tab = Map.get(params, "monitor_tab", "http")
 
     # Parse collapsed statistics state (applies to all panels)
     stats_collapsed = parse_pause_param(Map.get(params, "stats_collapsed"))
@@ -189,7 +189,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     filters = load_filters_from_params(params, FilterHelpers.default_http_filters())
 
     # Check for tab parameter change
-    new_tab = Map.get(params, "monitor_tab", "recorded")
+    new_tab = Map.get(params, "monitor_tab", "http")
     tab_changed = new_tab != socket.assigns.active_tab
 
     # Check for time_range parameter change
@@ -485,7 +485,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
   # Consolidated pause handler - all tabs use global pause state
   @pause_events [
-    :recorded_pause_changed,
+    :http_pause_changed,
     :ssl_errors_pause_changed,
     :passthrough_pause_changed,
     :applied_rules_pause_changed,
@@ -546,7 +546,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       ~w(url status upstream_host inbound_connection_id time_range date_from date_to),
     websocket_messages_tab:
       ~w(session_id url direction message_type payload size_min size_max row_limit),
-    recorded_tab:
+    http_tab:
       ~w(id methods status protocol client_protocol url query_params headers body response_time_min response_time_max request_body_size response_body_size inbound_connection_id outbound_connection_id time_range date_from date_to),
     ssl_errors_tab:
       ~w(error_host error_message error_direction inbound_connection_id time_range date_from date_to)
@@ -577,13 +577,13 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     {:noreply, elem(handle_event("view_ws_messages", params, socket), 1)}
   end
 
-  def handle_info({:recorded_tab, {:clear_filters_storage, _}}, socket) do
+  def handle_info({:http_tab, {:clear_filters_storage, _}}, socket) do
     {:noreply, push_event(socket, "clear_filters_storage", %{})}
   end
 
   # Auto-pause when expanding rows, auto-resume when all collapsed (user setting)
   def handle_info({tab, {:auto_pause_on_expand, should_pause}}, socket)
-      when tab in [:recorded_tab, :websocket_messages_tab] do
+      when tab in [:http_tab, :websocket_messages_tab] do
     current_paused = socket.assigns.paused
 
     if should_pause != current_paused do
@@ -615,11 +615,11 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     end
   end
 
-  # NOTE: recorded_pause_changed is handled by the consolidated @pause_events handler above
+  # NOTE: http_pause_changed is handled by the consolidated @pause_events handler above
 
   # Consolidated debounced filter forwarding handlers
   @debounced_filter_ids %{
-    apply_recorded_filters: "recorded-tab",
+    apply_http_filters: "http-tab",
     apply_ws_session_filters: "websocket-tab",
     apply_ws_message_filters: "websocket-messages-tab"
   }
@@ -632,7 +632,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   end
 
   # Note: ignore_host, download_body, create_mock_from_exchange, create_spy_from_exchange,
-  # show_response_modal handlers removed - RecordedTab handles these directly
+  # show_response_modal handlers removed - HttpTab handles these directly
 
   def handle_info(:monitor_health, socket) do
     schedule_next_health_check(socket)
@@ -650,7 +650,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     memory_formatted = format_memory(memory)
     active_connections = get_active_connections()
 
-    maybe_notify_recorded_tab(socket, %{
+    maybe_notify_http_tab(socket, %{
       rate: rate,
       buffer_queue_len: buffer_queue_len,
       queue_len: queue_len,
@@ -677,7 +677,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   defp filter_keys_for_target_tab(tab_name) do
     tab_atom =
       case tab_name do
-        "recorded" -> :recorded_tab
+        "http" -> :http_tab
         "websocket" -> :websocket_tab
         "ssl_errors" -> :ssl_errors_tab
         _ -> nil
@@ -773,9 +773,9 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     end
   end
 
-  defp maybe_notify_recorded_tab(%{assigns: %{active_tab: "recorded"}} = socket, stats) do
-    send_update(ReactiveProxyWeb.ProxyMonitor.RecordedTab,
-      id: "recorded-tab",
+  defp maybe_notify_http_tab(%{assigns: %{active_tab: "http"}} = socket, stats) do
+    send_update(ReactiveProxyWeb.ProxyMonitor.HttpTab,
+      id: "http-tab",
       stats_update: %{
         message_rate: stats.rate,
         buffer_queue_len: stats.buffer_queue_len,
@@ -790,7 +790,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     )
   end
 
-  defp maybe_notify_recorded_tab(_socket, _stats), do: :ok
+  defp maybe_notify_http_tab(_socket, _stats), do: :ok
 
   # WebSocket session helpers
   defp should_handle_ws_session?(socket, session) do
@@ -867,12 +867,12 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   end
 
   # Note: Many event handlers have been moved to tab components. Each tab component
-  # (RecordedTab, AppliedRulesTab, PassthroughTab, WebSocketTab, WebSocketMessagesTab, SSLErrorsTab)
+  # (HttpTab, AppliedRulesTab, PassthroughTab, WebSocketTab, WebSocketMessagesTab, SSLErrorsTab)
   # now handles its own filters, pagination, time ranges, and row expansion/collapse.
 
   # Tab component mapping for row expansion events
   @row_expansion_tabs %{
-    "recorded" => {ReactiveProxyWeb.ProxyMonitor.RecordedTab, "recorded-tab"},
+    "http" => {ReactiveProxyWeb.ProxyMonitor.HttpTab, "http-tab"},
     "applied_rules" => {ReactiveProxyWeb.ProxyMonitor.AppliedRulesTab, "applied-rules-tab"},
     "websocket" => {ReactiveProxyWeb.ProxyMonitor.WebSocketTab, "websocket-tab"},
     "websocket_messages" =>
@@ -883,7 +883,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
   # Tab component mapping for all tabs (including passthrough)
   @all_tabs %{
-    "recorded" => {ReactiveProxyWeb.ProxyMonitor.RecordedTab, "recorded-tab"},
+    "http" => {ReactiveProxyWeb.ProxyMonitor.HttpTab, "http-tab"},
     "websocket" => {ReactiveProxyWeb.ProxyMonitor.WebSocketTab, "websocket-tab"},
     "websocket_messages" =>
       {ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab, "websocket-messages-tab"},
@@ -973,11 +973,11 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     {:noreply, socket}
   end
 
-  # add_host_to_ignore and ignore_domain moved to RecordedTab
+  # add_host_to_ignore and ignore_domain moved to HttpTab
 
-  # SSL verification handlers moved to RecordedTab (skip_ssl_verification_host/domain)
+  # SSL verification handlers moved to HttpTab (skip_ssl_verification_host/domain)
   # record_passthrough_host and record_passthrough_domain moved to PassthroughTab
-  # create_mock/assertion/probe events go directly to RecordedTab via target={@myself}
+  # create_mock/assertion/probe events go directly to HttpTab via target={@myself}
 
   # Body display events - these are handled by JavaScript hooks but may bubble up
   # when triggered from dynamic content. Just acknowledge and return.
@@ -1005,13 +1005,13 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     {:noreply, socket}
   end
 
-  # extract_cert_from_exchange moved to RecordedTab
+  # extract_cert_from_exchange moved to HttpTab
   # Test creation helpers (convert_headers_to_structured_list, handle_create_test, etc.)
-  # moved to RecordedTab
+  # moved to HttpTab
 
-  # In-memory filter_by_* functions removed - RecordedTab handles its own filtering
+  # In-memory filter_by_* functions removed - HttpTab handles its own filtering
   # via exchange_passes_filters? function
-  # Note: Size filter parsing/validation functions removed - RecordedTab owns filter validation
+  # Note: Size filter parsing/validation functions removed - HttpTab owns filter validation
 
   # VisibilityHook callbacks for tab visibility changes
   defp on_tab_hidden(socket) do
@@ -1104,7 +1104,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     end
   end
 
-  # SSL skip list helper functions moved to RecordedTab
+  # SSL skip list helper functions moved to HttpTab
 
   # Parse pause param from URL params
   defp parse_pause_param(nil), do: false
@@ -1129,9 +1129,9 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   # Body display helper functions (find_record_by_id_and_type_from_db, extract_body_display_params,
   # extract_body_type_from_id, get_record_displayable_content, get_websocket_payload,
   # check_nested_json, detect_nested_json_for_prettify, build_prettify_event_payload,
-  # expand_nested_json_content) moved to RecordedTab
+  # expand_nested_json_content) moved to HttpTab
 
-  # passes_all_filters removed - RecordedTab handles its own filtering
+  # passes_all_filters removed - HttpTab handles its own filtering
 
   # StreamBuffer batch processing functions (T029)
 
@@ -1150,10 +1150,10 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     if socket.assigns.paused do
       update(socket, :pending_updates, &(&1 + message_count))
     else
-      # Forward batch to RecordedTab if active
-      if socket.assigns.active_tab == "recorded" do
-        send_update(ReactiveProxyWeb.ProxyMonitor.RecordedTab,
-          id: "recorded-tab",
+      # Forward batch to HttpTab if active
+      if socket.assigns.active_tab == "http" do
+        send_update(ReactiveProxyWeb.ProxyMonitor.HttpTab,
+          id: "http-tab",
           http_batch: batch
         )
       end
@@ -1404,8 +1404,8 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   defp apply_http_filters_update(socket, false, _filters, _url_params), do: socket
 
   defp apply_http_filters_update(socket, true, filters, url_params) do
-    # Note: Data loading removed - RecordedTab handles its own data loading
-    # Parent only syncs URL params; RecordedTab owns filter_form, expanded_rows, etc.
+    # Note: Data loading removed - HttpTab handles its own data loading
+    # Parent only syncs URL params; HttpTab owns filter_form, expanded_rows, etc.
     current_uri = build_current_uri(url_params)
 
     socket

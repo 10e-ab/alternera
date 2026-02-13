@@ -169,11 +169,11 @@ defmodule ReactiveProxyWeb.Components.ConnectionComponents do
             phx-target={@target}
             phx-value-connection-id={conn.id}
             phx-value-type="inbound"
-            phx-value-tab="recorded"
+            phx-value-tab="http"
             class="inline-flex items-center px-3 py-1.5 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-md shadow-sm"
             data-no-expand="true"
           >
-            <.icon name="hero-document-text" class="w-4 h-4 mr-1" /> Recorded Traffic
+            <.icon name="hero-document-text" class="w-4 h-4 mr-1" /> HTTP Traffic
           </button>
           <button
             type="button"
@@ -360,11 +360,11 @@ defmodule ReactiveProxyWeb.Components.ConnectionComponents do
             phx-target={@target}
             phx-value-connection-id={conn.id}
             phx-value-type="outbound"
-            phx-value-tab="recorded"
+            phx-value-tab="http"
             class="inline-flex items-center px-3 py-1.5 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-md shadow-sm"
             data-no-expand="true"
           >
-            <.icon name="hero-document-text" class="w-4 h-4 mr-1" /> Recorded Traffic
+            <.icon name="hero-document-text" class="w-4 h-4 mr-1" /> HTTP Traffic
           </button>
         </div>
       </:expanded>

@@ -1,7 +1,7 @@
-defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTabFiltersTest do
+defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabFiltersTest do
   use ExUnit.Case, async: true
 
-  alias ReactiveProxyWeb.ProxyMonitor.RecordedTab
+  alias ReactiveProxyWeb.ProxyMonitor.HttpTab
 
   @empty_filters %{
     "methods" => [],
@@ -42,8 +42,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RecordedTabFiltersTest do
 
   defp passes?(exchange, filters) do
     merged = Map.merge(@empty_filters, filters)
-    filters_lc = RecordedTab.precompute_lowercase_filters(merged)
-    RecordedTab.exchange_passes_filters?(exchange, merged, filters_lc)
+    filters_lc = HttpTab.precompute_lowercase_filters(merged)
+    HttpTab.exchange_passes_filters?(exchange, merged, filters_lc)
   end
 
   describe "no filters" do

@@ -1,7 +1,7 @@
-<div id="recorded-tab" class="space-y-6">
+<div id="http-tab" class="space-y-6">
   <%!-- Statistics Panel --%>
   <.statistics_panel
-    id="recorded_stats"
+    id="http_stats"
     title="System Statistics"
     subtitle="Monitor queue, rate, and protection status"
     collapsed={@stats_collapsed}
@@ -181,7 +181,7 @@
           {@active_filter_count}
         </span>
         <span class="text-sm text-gray-500 dark:text-gray-400">
-          Showing {@displayed_count} of {@recorded_total_count} exchanges
+          Showing {@displayed_count} of {@http_total_count} exchanges
         </span>
       </button>
       <button
@@ -449,19 +449,19 @@
           label="Time Range"
           name="time_range"
           value={
-            if @recorded_time_range == :custom,
+            if @http_time_range == :custom,
               do: "custom",
-              else: to_string(@recorded_time_range)
+              else: to_string(@http_time_range)
           }
           options={FilterHelpers.time_range_options()}
           id="time-range-filter"
-          phx-change="change_recorded_time_range"
+          phx-change="change_http_time_range"
           phx-target={@myself}
         />
 
         <%!-- Custom Date Range Inputs --%>
         <.reactive_filter_text_input
-          :if={@recorded_time_range == :custom}
+          :if={@http_time_range == :custom}
           label="From Date"
           name="date_from"
           value={@date_from}
@@ -470,7 +470,7 @@
           phx-target={@myself}
         />
         <.reactive_filter_text_input
-          :if={@recorded_time_range == :custom}
+          :if={@http_time_range == :custom}
           label="To Date"
           name="date_to"
           value={@date_to}
@@ -490,7 +490,7 @@
         target={@myself}
       >
         <:left_content>
-          Showing {@displayed_count} of {@recorded_total_count} exchanges
+          Showing {@displayed_count} of {@http_total_count} exchanges
         </:left_content>
         <:action>
           <button
@@ -591,7 +591,7 @@
 
     <%!-- New Messages Notification --%>
     <div
-      :if={@recorded_page != 1 && @new_messages_count > 0}
+      :if={@http_page != 1 && @new_messages_count > 0}
       class="bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-lg p-4 mb-4 flex items-center justify-between"
     >
       <div class="flex items-center gap-3">
@@ -613,7 +613,7 @@
       <.reactive_button
         variant="outline"
         size="sm"
-        phx-click="recorded_page_change"
+        phx-click="http_page_change"
         phx-target={@myself}
         phx-value-page="1"
       >
@@ -623,11 +623,11 @@
 
     <%!-- Pagination Controls --%>
     <.reactive_pagination
-      current_page={@recorded_page}
-      total_pages={ceil(@recorded_total_count / @recorded_per_page)}
-      total_count={@recorded_total_count}
-      per_page={@recorded_per_page}
-      page_event="recorded_page_change"
+      current_page={@http_page}
+      total_pages={ceil(@http_total_count / @http_per_page)}
+      total_count={@http_total_count}
+      per_page={@http_per_page}
+      page_event="http_page_change"
       target={@myself}
     />
   </div>

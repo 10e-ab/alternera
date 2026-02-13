@@ -121,7 +121,7 @@ defmodule ReactiveProxy.StreamTypes do
   """
   def base_streams_for_tab(tab) do
     case tab do
-      "recorded" -> [:http_exchanges, :rate_limit_stats]
+      "http" -> [:http_exchanges, :rate_limit_stats]
       "websocket" -> [:websocket_messages]
       "websocket_messages" -> [:websocket_messages]
       "ssl_errors" -> [:certificate_errors]
