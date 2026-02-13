@@ -216,16 +216,9 @@ defmodule ReactiveProxy.Telemetry.PassthroughTenantTest do
         }
       )
 
-      # Verify we receive both events with correct tenant_ids
-      assert_receive {:telemetry_event, _, _, metadata1}
-      assert_receive {:telemetry_event, _, _, metadata2}
-
-      tenant_ids = [metadata1.tenant_id, metadata2.tenant_id]
-      assert tenant1_id in tenant_ids
-      assert tenant2_id in tenant_ids
-
-      # Ensure they're different
-      assert tenant1_id != tenant2_id
+      # Verify we receive events for both specific tenants
+      assert_receive {:telemetry_event, _, _, %{tenant_id: ^tenant1_id}}
+      assert_receive {:telemetry_event, _, _, %{tenant_id: ^tenant2_id}}
     end
 
     test "tenant context propagates through event chain" do
