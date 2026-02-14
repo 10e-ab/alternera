@@ -2,11 +2,8 @@
 - [ ] Not happy with the Metrics implementation, we need to rethink it
 - [ ] When i use the proxy in maven it fails with downloading, not sure what goes wrong
 - [ ] Should we support a MCP user that is super admin and can access all tenants?
-- [ ] Rename recorded trafic to "HTTP"
-  - [-] Did just the UI tab
 - [ ] Should we use the Action button in all tables that have "actions"?
 - [ ] Should we remove "simple search" from search and add support for more "data sources" instead? For example we can have "Search HTTP", "Search WebSockets", "Search SSL Errors", "Search Passthrough Traffic" etc. Each one of them would have the same search form but different data source and maybe some different filters. Can we even support multiple data sources in the same search?
-
 
 ## UI/Frontend
 - [ ] Show in the scenario view that the verify steps is async(We also need to change back to use async verify steps)
@@ -17,7 +14,6 @@
 ### Search & Monitoring
 
 ### Components & Code Quality
-- [ ] Clean up test scripts
 - [ ] Clean up README 
 - [ ] Verify installation steps in README
 
@@ -92,6 +88,9 @@ Ideas and features that might be worth exploring but aren't committed yet:
 
 
 # Completed Items
+- [x] Clean up test scripts
+- [x] Rename recorded trafic to "HTTP"
+  - [-] Did just the UI tab
 - [x] Add notification for when root certificate is about to expire
   - We might have to introduce persistent notifications for this, since the user might not be on the UI when the notification is relevant 
   - Should we have view in the UI that shows all notifications?
