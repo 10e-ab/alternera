@@ -72,7 +72,7 @@ defmodule ReactiveProxy.SSL.CertificateManagerTest do
       {cert_output, 0} =
         System.cmd("openssl", ["x509", "-in", @test_ca_cert, "-noout", "-subject"])
 
-      assert cert_output =~ "CN=ReactiveProxy Root CA"
+      assert cert_output =~ ~r/CN\s?=\s?ReactiveProxy Root CA/
     end
 
     test "reuses existing CA certificate" do
@@ -137,7 +137,7 @@ defmodule ReactiveProxy.SSL.CertificateManagerTest do
 
       # Verify certificate is valid
       {output, 0} = System.cmd("openssl", ["x509", "-in", cert_path, "-noout", "-subject"])
-      assert output =~ "CN=example.com"
+      assert output =~ ~r/CN\s?=\s?example\.com/
     end
 
     test "returns cached certificate for existing domain" do
@@ -161,7 +161,7 @@ defmodule ReactiveProxy.SSL.CertificateManagerTest do
 
       # Verify it's a wildcard cert
       {output, 0} = System.cmd("openssl", ["x509", "-in", cert_path, "-noout", "-subject"])
-      assert output =~ "CN=*.example.com"
+      assert output =~ ~r/CN\s?=\s?\*\.example\.com/
     end
 
     test "handles special characters in domain names" do
