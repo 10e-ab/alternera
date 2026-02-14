@@ -1,0 +1,473 @@
+ReactiveProxy Security Scan Report
+Generated: Sat Feb 14 17:45:45 CET 2026
+========================================
+
+----------------------------------------
+Hex Dependency Audit
+----------------------------------------
+No retired packages found
+
+----------------------------------------
+Hardcoded Secrets Scan
+----------------------------------------
+lib/reactive_proxy_web/components/variable_input.ex:                <span :if={var.is_secret} class="text-xs text-gray-400">
+lib/reactive_proxy_web/live/tests_live/editor.ex:                {"{{API_KEY}}"}
+lib/reactive_proxy_web/live/tenant_show/variables_tab.ex:        "is_secret" => "false",
+lib/reactive_proxy_web/live/tenant_show/variables_tab.ex:        "is_secret" => "false",
+lib/reactive_proxy_web/live/tenant_show/variables_tab.ex:            "is_secret" => to_string(var.is_secret),
+lib/reactive_proxy_web/live/tenant_show/variables_tab.ex:    is_secret = params["is_secret"] == "true"
+lib/reactive_proxy_web/live/tenant_show/variables_tab.ex:      if is_secret and params["value"] == "" do
+lib/reactive_proxy_web/live/tenant_show_live.ex:      "is_secret" => "false",
+lib/reactive_proxy/ssl/certificate_helper.ex:    secret_key_base =
+lib/reactive_proxy/ssl/certificate_helper.ex:    secret_key_base =
+lib/reactive_proxy/data_masker.ex:      iex> body = "grant_type=client_credentials&client_secret=abc123&scope=read"
+lib/reactive_proxy/data_masker.ex:      "grant_type=client_credentials&client_secret=**********&scope=read"
+lib/reactive_proxy/testing/variable.ex:        is_secret = Ash.Changeset.get_attribute(changeset, :is_secret)
+lib/reactive_proxy/testing/variable.ex:        is_secret = Ash.Changeset.get_attribute(changeset, :is_secret)
+lib/reactive_proxy/testing/variable.ex:          is_secret == false && Ash.Changeset.changing_attribute?(changeset, :is_secret) ->
+lib/reactive_proxy/testing/variable.ex:      description "Variable key (e.g., BASE_URL, API_KEY)"
+lib/reactive_proxy/testing/variable_substitutor.ex:  Variable names must be uppercase with underscores and numbers only (e.g., API_KEY, BASE_URL_V2).
+lib/reactive_proxy/testing/variable_substitutor.ex:      iex> mask_secrets("Bearer secret-key-123", %{"API_KEY" => "secret-key-123"}, ["API_KEY"])
+lib/reactive_proxy/testing/variable_substitutor.ex:      "Bearer {{API_KEY}}"
+lib/reactive_proxy/testing/variable_substitutor.ex:    {variables, _secret_keys} = load_variables_with_secrets(tenant_id, environment_id)
+lib/reactive_proxy/testing/variable_substitutor.ex:    {variables, secret_keys} =
+lib/reactive_proxy/testing/variable_substitutor.ex:        new_secrets =
+lib/reactive_proxy/data_redactor.ex:      iex> body = "grant_type=client_credentials&client_secret=abc123&scope=read"
+lib/reactive_proxy/data_redactor.ex:      "grant_type=client_credentials&client_secret=[REDACTED]&scope=read"
+config/runtime.exs:  secret_key_base =
+config/runtime.exs:    System.get_env("SECRET_KEY_BASE") ||
+config/runtime.exs:      environment variable SECRET_KEY_BASE is missing.
+config/runtime.exs:      System.get_env("TOKEN_SIGNING_SECRET") ||
+config/runtime.exs:        raise("Missing environment variable `TOKEN_SIGNING_SECRET`!")
+config/runtime.exs:  #       api_key: System.get_env("MAILGUN_API_KEY"),
+config/runtime.exs:      password: System.get_env("SMTP_PASSWORD"),
+config/dev.exs:  password: System.get_env("DB_PASSWORD") || "postgres",
+config/dev.exs:  password: System.get_env("DB_PASSWORD") || "postgres",
+config/dev.exs:  password: System.get_env("DB_PASSWORD") || "postgres",
+config/config.exs:      ~s(client_secret=[^&\\s]+),
+
+----------------------------------------
+Unsafe Operations Scan
+----------------------------------------
+lib/mix/tasks/test_ssl.ex:          System.cmd("openssl", ["x509", "-noout", "-modulus", "-in", cert_file])
+lib/mix/tasks/test_ssl.ex:        {key_modulus, _} = System.cmd("openssl", ["rsa", "-noout", "-modulus", "-in", key_file])
+lib/reactive_proxy/ssl/certificate_manager.ex:    case System.cmd("openssl", ["x509", "-in", cert_file, "-noout", "-checkend", "0"],
+lib/reactive_proxy/ssl/certificate_manager.ex:    case System.cmd("openssl", ["x509", "-in", cert_file, "-noout", "-serial"],
+lib/reactive_proxy/ssl/certificate_manager.ex:    System.cmd(
+lib/reactive_proxy/ssl/certificate_manager.ex:    System.cmd("openssl", ["genrsa", "-out", key_file, "2048"], stderr_to_stdout: true)
+lib/reactive_proxy/ssl/certificate_manager.ex:    System.cmd("openssl", [
+lib/reactive_proxy/ssl/certificate_manager.ex:    case System.cmd("openssl", sign_args, stderr_to_stdout: true) do
+lib/reactive_proxy/ssl/certificate_manager.ex:    case System.cmd("openssl", ["x509", "-in", ca_cert_file, "-noout", "-enddate"],
+lib/reactive_proxy/ssl/certificate_manager.ex:    case System.cmd("openssl", retry_args, stderr_to_stdout: true) do
+lib/reactive_proxy/ssl/certificate_helper.ex:        System.cmd(
+lib/reactive_proxy/ssl/certificate_helper.ex:        System.cmd(
+lib/reactive_proxy/ssl/certificate_helper.ex:          System.cmd(
+lib/reactive_proxy/ssl/certificate_helper.ex:            System.cmd("openssl", [
+lib/reactive_proxy/ssl/certificate_helper.ex:            System.cmd("openssl", [
+lib/reactive_proxy/ssl/certificate_helper.ex:              System.cmd("openssl", [
+lib/reactive_proxy/ssl/certificate_helper.ex:        System.cmd("openssl", [
+lib/reactive_proxy/ssl/certificate_helper.ex:        System.cmd("openssl", [
+lib/reactive_proxy/ssl/certificate_helper.ex:        System.cmd("openssl", [
+lib/reactive_proxy/ssl/certificate_helper.ex:        System.cmd("openssl", [
+lib/reactive_proxy/ssl/certificate_helper.ex:        System.cmd("openssl", [
+lib/reactive_proxy/release.ex:      Code.eval_file(seed_script)
+
+----------------------------------------
+SQL Injection Risk Scan
+----------------------------------------
+lib/reactive_proxy_web/live/search_live.ex:      where(q, [e], fragment("? ::text ILIKE ?", e.query_params, ^"%#{escaped_params}%"))
+lib/reactive_proxy_web/live/search_live.ex:        fragment(
+lib/reactive_proxy_web/live/search_live.ex:        fragment(
+lib/reactive_proxy_web/live/tenant_show/proxy_users_tab.ex:    case ReactiveProxy.Repo.query(sql, [tenant_uuid_binary]) do
+lib/reactive_proxy_web/live/proxy_monitor/connections_tab.ex:        active: count(fragment("CASE WHEN ? IS NULL THEN 1 END", c.disconnected_at)),
+lib/reactive_proxy_web/live/proxy_monitor/connections_tab.ex:          fragment(
+lib/reactive_proxy_web/live/proxy_monitor/web_socket_tab.ex:        fragment("COUNT(*) FILTER (WHERE status IN (?, ?))", "connecting", "connected"),
+lib/reactive_proxy_web/live/proxy_monitor/web_socket_messages_tab.ex:    Ash.Query.filter(query, fragment("?::text LIKE ?", session_id, ^"%#{escaped_id}%"))
+lib/reactive_proxy_web/live/proxy_monitor/http_tab.ex:              fragment("CAST(? AS TEXT) ILIKE ?", id, ^"%#{escaped_term}%")
+lib/reactive_proxy_web/live/proxy_monitor/http_tab.ex:          fragment(
+lib/reactive_proxy_web/live/proxy_monitor/http_tab.ex:          fragment(
+lib/reactive_proxy_web/live/proxy_monitor/http_tab.ex:          fragment("?::text ILIKE ?", query_params, ^"%#{escaped_params}%")
+lib/reactive_proxy/routing_rules/resources/compiled_module.ex:    calculate :bytecode_size, :integer, expr(fragment("LENGTH(?)", beam_bytecode))
+lib/reactive_proxy/routing_rules/resources/compiled_module.ex:                fragment(
+lib/reactive_proxy/routing_rules/resources/compiled_module.ex:              expr(fragment("EXTRACT(EPOCH FROM (? - ?))/3600", now(), inserted_at))
+lib/reactive_proxy/routing_rules/resources/compilation_status.ex:              expr(fragment("EXTRACT(EPOCH FROM (? - ?))/3600", now(), compiled_at))
+lib/reactive_proxy/routing_rules/rule_execution.ex:    calculate :execution_date, :date, expr(fragment("?::date", inserted_at))
+lib/reactive_proxy/routing_rules/routing_rule.ex:                 fragment("? ~ ?", ^arg(:host), host_pattern)
+lib/reactive_proxy/proxy/http_exchange.ex:      filter(query, fragment("CAST(? AS TEXT) ILIKE ?", query_params, ^pattern))
+lib/reactive_proxy/proxy/http_exchange.ex:        fragment(
+lib/reactive_proxy/proxy/http_exchange.ex:        fragment(
+lib/reactive_proxy/proxy/http2_handler.ex:    fragment = extract_header_fragment(flags, payload)
+lib/reactive_proxy/proxy/http2_handler.ex:  defp extract_header_fragment(flags, payload) do
+lib/reactive_proxy/proxy/websocket_message.ex:                   case ReactiveProxy.Repo.query(
+lib/reactive_proxy/proxy/websocket_recorder.ex:    case TrafficRepo.query(
+lib/reactive_proxy/proxy/websocket_recorder.ex:    case TrafficRepo.query(
+lib/reactive_proxy/proxy/websocket_recorder.ex:    case TrafficRepo.query(
+lib/reactive_proxy/search/timeline_status_codes.ex:                fragment(
+lib/reactive_proxy/search/timeline_status_codes.ex:                fragment(
+lib/reactive_proxy/search/timeline_status_codes.ex:                fragment(
+lib/reactive_proxy/search/timeline_status_codes.ex:                fragment(
+lib/reactive_proxy/search/timeline_status_codes.ex:              status_5xx: fragment("COUNT(*) FILTER (WHERE ? >= 500)", e.status_code)
+lib/reactive_proxy/search/timeline_status_codes.ex:              bucket_start: fragment("date_trunc(?, ?)", ^interval, e.requested_at),
+lib/reactive_proxy/search/timeline_status_codes.ex:                fragment(
+lib/reactive_proxy/search/timeline_status_codes.ex:                fragment(
+lib/reactive_proxy/search/timeline_status_codes.ex:                fragment(
+lib/reactive_proxy/search/timeline_status_codes.ex:              status_5xx: fragment("COUNT(*) FILTER (WHERE ? >= 500)", e.status_code)
+lib/reactive_proxy/search/timeline_status_codes.ex:              fragment(
+lib/reactive_proxy/search/timeline_status_codes.ex:            count(fragment("date_trunc(?, ?)", ^interval, e.requested_at), :distinct)
+lib/reactive_proxy/search/timeline_body_size.ex:                fragment(
+lib/reactive_proxy/search/timeline_body_size.ex:              bucket_start: fragment("date_trunc(?, ?)", ^interval, e.requested_at),
+lib/reactive_proxy/search/timeline_body_size.ex:              fragment(
+lib/reactive_proxy/search/timeline_body_size.ex:            count(fragment("date_trunc(?, ?)", ^interval, e.requested_at), :distinct)
+lib/reactive_proxy/search/query_builder.ex:          fragment("CAST(? AS TEXT) ILIKE ?", ^Ash.Expr.ref(field), ^"%#{escaped_value}%")
+lib/reactive_proxy/search/query_builder.ex:          not fragment("CAST(? AS TEXT) ILIKE ?", ^Ash.Expr.ref(field), ^"%#{escaped_value}%")
+lib/reactive_proxy/search/query_builder.ex:          not fragment("CAST(? AS TEXT) ILIKE ?", ^Ash.Expr.ref(field), ^"%#{escaped_value}%")
+lib/reactive_proxy/search/query_builder.ex:            not fragment(
+lib/reactive_proxy/search/query_builder.ex:            fragment(
+lib/reactive_proxy/search/query_builder.ex:      not (fragment(
+lib/reactive_proxy/search/query_builder.ex:             fragment(
+lib/reactive_proxy/search/query_builder.ex:      fragment(
+lib/reactive_proxy/search/query_builder.ex:        fragment(
+lib/reactive_proxy/search/query_builder.ex:      not (fragment("jsonb_exists((?)::jsonb, ?)", request_headers, ^key) or
+lib/reactive_proxy/search/query_builder.ex:             fragment("jsonb_exists((?)::jsonb, ?)", response_headers, ^key))
+lib/reactive_proxy/search/query_builder.ex:      fragment("jsonb_exists((?)::jsonb, ?)", request_headers, ^key) or
+lib/reactive_proxy/search/query_builder.ex:        fragment("jsonb_exists((?)::jsonb, ?)", response_headers, ^key)
+lib/reactive_proxy/search/query_builder.ex:        not fragment(
+lib/reactive_proxy/search/query_builder.ex:        fragment(
+lib/reactive_proxy/search/query_builder.ex:          filter(query, not fragment("CAST(? AS TEXT) ILIKE ?", query_params, ^pattern))
+lib/reactive_proxy/search/query_builder.ex:          filter(query, fragment("CAST(? AS TEXT) ILIKE ?", query_params, ^pattern))
+lib/reactive_proxy/search/query_builder.ex:      not fragment(
+lib/reactive_proxy/search/query_builder.ex:      fragment(
+lib/reactive_proxy/search/query_builder.ex:    filter(query, not fragment("jsonb_exists((?)::jsonb, ?)", query_params, ^key))
+lib/reactive_proxy/search/query_builder.ex:    filter(query, fragment("jsonb_exists((?)::jsonb, ?)", query_params, ^key))
+lib/reactive_proxy/search/query_builder.ex:    filter(query, not fragment("CAST(? AS TEXT) ILIKE ?", query_params, ^pattern))
+lib/reactive_proxy/search/query_builder.ex:    filter(query, fragment("CAST(? AS TEXT) ILIKE ?", query_params, ^pattern))
+lib/reactive_proxy/search/query_builder.ex:        fragment(
+lib/reactive_proxy/search/query_builder.ex:      filter(acc_query, fragment("CAST(? AS TEXT) ILIKE ?", query_params, ^pattern))
+lib/reactive_proxy/search/query_builder.ex:        fragment(
+lib/reactive_proxy/search/query_builder.ex:          fragment(
+lib/reactive_proxy/search/query_builder.ex:        filter(acc_query, fragment("CAST(? AS TEXT) ILIKE ?", id, ^"%#{escaped_term}%"))
+lib/reactive_proxy/search/timeline.ex:              fragment(
+lib/reactive_proxy/search/timeline.ex:            count(fragment("date_trunc(?, ?)", ^interval, e.requested_at), :distinct)
+lib/reactive_proxy/search/timeline.ex:                fragment(
+lib/reactive_proxy/search/timeline.ex:              bucket_start: fragment("date_trunc(?, ?)", ^interval, e.requested_at),
+lib/reactive_proxy/search/timeline_response_time.ex:                fragment(
+lib/reactive_proxy/search/timeline_response_time.ex:                fragment("PERCENTILE_CONT(0.95) WITHIN GROUP (ORDER BY ?)", e.response_time_ms),
+lib/reactive_proxy/search/timeline_response_time.ex:              bucket_start: fragment("date_trunc(?, ?)", ^interval, e.requested_at),
+lib/reactive_proxy/search/timeline_response_time.ex:                fragment("PERCENTILE_CONT(0.95) WITHIN GROUP (ORDER BY ?)", e.response_time_ms),
+lib/reactive_proxy/search/timeline_response_time.ex:              fragment(
+lib/reactive_proxy/search/timeline_response_time.ex:            count(fragment("date_trunc(?, ?)", ^interval, e.requested_at), :distinct)
+lib/reactive_proxy/testing/resources/test_compilation_status.ex:              expr(fragment("EXTRACT(EPOCH FROM (? - ?))/3600", now(), compiled_at))
+lib/reactive_proxy/testing/resources/compiled_test_module.ex:    calculate :bytecode_size, :integer, expr(fragment("LENGTH(?)", beam_bytecode))
+lib/reactive_proxy/testing/resources/compiled_test_module.ex:                fragment(
+lib/reactive_proxy/testing/resources/compiled_test_module.ex:              expr(fragment("EXTRACT(EPOCH FROM (? - ?))/3600", now(), inserted_at))
+lib/reactive_proxy/accounts/ca_certificate.ex:              expr(fragment("EXTRACT(DAY FROM (? - ?))", valid_until, now())) do
+lib/reactive_proxy/workers/partition_maintenance_worker.ex:    case Repo.query(sql) do
+lib/reactive_proxy/workers/partition_maintenance_worker.ex:    case Repo.query(count_sql, [tenant_uuid_binary, week_start, week_end]) do
+lib/reactive_proxy/workers/partition_maintenance_worker.ex:      case Repo.query(create_staging_sql) do
+lib/reactive_proxy/workers/partition_maintenance_worker.ex:      Repo.query("DROP TABLE IF EXISTS #{staging_table}")
+lib/reactive_proxy/workers/partition_maintenance_worker.ex:      case Repo.query(move_sql, [tenant_uuid_binary, week_start, week_end], timeout: 60_000) do
+lib/reactive_proxy/workers/partition_maintenance_worker.ex:    case Repo.query(insert_sql, [], timeout: 60_000) do
+lib/reactive_proxy/workers/partition_cleanup_worker.ex:    |> where([j], fragment("?->>'tenant_id' = ?", j.args, ^tenant_id))
+lib/reactive_proxy/partition/migration.ex:    with {:ok, %{rows: [[old_count]]}} <- Repo.query(old_count_sql),
+lib/reactive_proxy/partition/migration.ex:         {:ok, %{rows: [[new_count]]}} <- Repo.query(new_count_sql) do
+lib/reactive_proxy/partition/migration.ex:    case Repo.query(sql) do
+lib/reactive_proxy/partition/migration.ex:    case Repo.query(sql, [tenant_uuid_binary]) do
+lib/reactive_proxy/partition/migration.ex:      Repo.query(count_legacy_sql, [tenant_uuid_binary, week_start, week_end])
+lib/reactive_proxy/partition/migration.ex:      Repo.query(count_new_sql, [tenant_uuid_binary, week_start, week_end])
+lib/reactive_proxy/partition/migration.ex:      case Repo.query(sql, [tenant_uuid_binary, week_start, week_end, batch_size, offset]) do
+lib/reactive_proxy/partition/manager.ex:    case Repo.query(sql) do
+lib/reactive_proxy/partition/manager.ex:    case Repo.query(sql) do
+lib/reactive_proxy/partition/manager.ex:    case Repo.query(sql) do
+lib/reactive_proxy/partition/manager.ex:    case Repo.query(sql) do
+lib/reactive_proxy/partition/manager.ex:    case Repo.query(sql) do
+lib/reactive_proxy/partition/manager.ex:    case Repo.query(sql, [tenant_partition, pattern]) do
+lib/reactive_proxy/partition/manager.ex:    case Repo.query(sql, [Naming.parent_table(table_type)]) do
+lib/reactive_proxy/partition/manager.ex:    case Repo.query(sql, [partition_name]) do
+
+----------------------------------------
+Sensitive Data in Logs
+----------------------------------------
+lib/reactive_proxy_web/live/settings/api_tab.ex:        Logger.error("Failed to create API key: #{inspect(error)}")
+lib/reactive_proxy_web/live/settings/api_tab.ex:        Logger.error("Failed to delete API key #{key_id}: #{inspect(error)}")
+lib/reactive_proxy_web/live/settings/api_tab.ex:        Logger.warning("Failed to load API keys for user #{user_id}: #{inspect(error)}")
+lib/reactive_proxy_web/live/settings/security_tab.ex:            Logger.error("Password change error: #{inspect(error)}")
+lib/reactive_proxy_web/live/user_show_live.ex:        Logger.error("Failed to send password reset email: #{inspect(error)}")
+lib/reactive_proxy_web/live/tests_live/editor.ex:    Logger.info("[TestEditor] URL operator - key: #{inspect(key)}, value: #{inspect(value)}")
+lib/reactive_proxy_web/live/tests_live/editor.ex:      Logger.info("[TestEditor] Updated URL operator for condition #{key}: #{value}")
+lib/reactive_proxy_web/live/tenant_show/users_tab.ex:        Logger.info("Sent invite/password setup email to #{user.email}")
+lib/reactive_proxy_web/live/tenant_show/api_tab.ex:        Logger.error("Failed to create API key: #{inspect(error)}")
+lib/reactive_proxy_web/live/tenant_show/api_tab.ex:          Logger.error("Error loading API keys: #{inspect(error)}")
+lib/reactive_proxy_web/live/tenant_show/certificates_tab.ex:        Logger.info("Certificate generated, encrypting key...")
+lib/reactive_proxy_web/live/tenant_show_live.ex:        Logger.error("Failed to load API keys: #{inspect(error)}")
+lib/reactive_proxy_web/live/tenant_show_live.ex:          Logger.info("Bulk disabled #{length(records || [])} API keys for tenant #{tenant_id}")
+lib/reactive_proxy_web/live/tenant_show_live.ex:          Logger.warning("Unexpected bulk update result for API keys: #{inspect(result)}")
+lib/reactive_proxy_web/live/tenant_show_live.ex:    Logger.info("Loading API keys for tenant: #{tenant.id}")
+lib/reactive_proxy_web/live/tenant_show_live.ex:          Logger.info("Found #{length(results)} API keys")
+lib/reactive_proxy_web/live/tenant_show_live.ex:          Logger.error("Error loading API keys: #{inspect(error)}")
+lib/reactive_proxy/routing_rules/changes/set_tenant_from_route.ex:    Logger.debug("SetTenantFromRoute context keys: #{inspect(Map.keys(context))}")
+lib/reactive_proxy/ssl/certificate_extractor.ex:      Logger.debug("Failed to extract key info: #{inspect(error)}")
+lib/reactive_proxy/ssl/certificate_manager.ex:            Logger.error("Failed to decrypt CA key for cert #{cert_id}: #{inspect(reason)}")
+lib/reactive_proxy/proxy/authenticator.ex:          Logger.warning("Invalid password for proxy user: #{username}")
+lib/reactive_proxy/proxy/connection_admission.ex:          Logger.debug("[ConnectionAdmission] Auto-released IP slot for #{ip_key} (process died)")
+lib/reactive_proxy/proxy/http_exchange_recorder.ex:          Logger.warning("Rule without ID found: #{inspect(Map.keys(rule))}")
+lib/reactive_proxy/data_redactor.ex:    # Logger.debug("Normalized redact keys: #{inspect(normalized_redact_keys)}")
+lib/reactive_proxy/data_redactor.ex:          # Logger.debug("Key '#{key_str}' MATCHES redact list - will redact value")
+lib/reactive_proxy/data_redactor.ex:          # Logger.debug("Key '#{key_str}' does not match redact list - keeping original value")
+
+----------------------------------------
+XSS Risk Scan
+----------------------------------------
+lib/reactive_proxy/proxy/http_proxy_server.ex:      parse_http_error_raw(raw_binary, client_ip)
+lib/reactive_proxy/proxy/http_proxy_server.ex:  defp parse_http_error_raw(raw_binary, client_ip) do
+lib/reactive_proxy/proxy/websocket_recorder.ex:      update_session_connected_raw(session, headers)
+lib/reactive_proxy/proxy/websocket_recorder.ex:  defp update_session_connected_raw(session, headers) do
+lib/reactive_proxy/proxy/websocket_recorder.ex:      update_session_stats_raw(session, stats)
+lib/reactive_proxy/proxy/websocket_recorder.ex:  defp update_session_stats_raw(session, stats) do
+lib/reactive_proxy/proxy/websocket_recorder.ex:      close_session_raw(session, attrs)
+lib/reactive_proxy/proxy/websocket_recorder.ex:  defp close_session_raw(session, attrs) do
+
+----------------------------------------
+Credo Static Analysis
+----------------------------------------
+Checking 512 source files (this might take a while) ...
+
+Please report incorrect results: https://github.com/rrrene/credo/issues
+
+Analysis took 5.8 seconds (0.4s to load, 5.4s running 63 checks on 512 files)
+15006 mods/funs, found no issues.
+
+Use `mix credo explain` to explain issues, `mix credo --help` for options.
+
+----------------------------------------
+Production Config Check
+----------------------------------------
+No debug mode in production config
+
+----------------------------------------
+SSL/TLS Configuration
+----------------------------------------
+config/runtime.exs:  ciphers: [
+config/runtime.exs:  ssl_certs_dir:
+config/runtime.exs:      Application.get_env(:reactive_proxy, :storage_paths)[:ssl_certs_dir],
+config/runtime.exs:    # ssl: true,
+config/runtime.exs:  #         cipher_suite: :strong,
+config/runtime.exs:  # The `cipher_suite` is set to `:strong` to support only the
+config/runtime.exs:  # latest and more secure SSL ciphers. This means old browsers
+config/runtime.exs:  # "priv/ssl/server.key". For all supported SSL configuration
+config/runtime.exs:  # We also recommend setting `force_ssl` in your config/prod.exs,
+config/runtime.exs:  #       force_ssl: [hsts: true]
+config/runtime.exs:  # Check `Plug.SSL` for all available options in `force_ssl`.
+config/runtime.exs:      ssl: System.get_env("SMTP_SSL") == "true",
+config/runtime.exs:      tls: if(System.get_env("SMTP_TLS") == "false", do: :never, else: :always),
+config/dev.exs:  tls: [
+config/dev.exs:#       cipher_suite: :strong,
+config/config.exs:    ssl_certs_dir: "priv/ssl/certs",
+config/config.exs:    ca_cert_file: "priv/ssl/ca-cert.pem",
+config/config.exs:    ca_serial_file: "priv/ssl/ca-cert.srl",
+config/config.exs:    ca_serial_backup_file: "priv/ssl/ca-cert.srl.backup",
+config/config.exs:    # Individual tenant CA certs stored at: priv/ssl/tenants/{tenant_id}/ca_certs/
+config/config.exs:    ca_cert_base_dir: "priv/ssl",
+config/config.exs:  tls: [
+config/config.exs:    ssl_skip_verification_hostnames: [],
+lib/reactive_proxy/ssl/certificate_verifier.ex:      {:ok, ssl_opts} = CertificateVerifier.get_ssl_options(tenant_id, "api.example.com")
+lib/reactive_proxy/ssl/certificate_verifier.ex:      Mint.HTTP.connect(:https, "api.example.com", 443, transport_opts: [ssl_opts])
+lib/reactive_proxy/ssl/certificate_verifier.ex:  Returns a keyword list of SSL options suitable for use with :ssl.connect/4,
+lib/reactive_proxy/ssl/certificate_verifier.ex:    * `:cache_ssl_settings?` - (optional, default: true) Cache SSL settings in process memory
+lib/reactive_proxy/ssl/certificate_verifier.ex:      iex> CertificateVerifier.get_ssl_options("tenant-uuid", "api.example.com")
+lib/reactive_proxy/ssl/certificate_verifier.ex:  Returns `{:ok, ssl_opts}` where ssl_opts is a keyword list containing:
+lib/reactive_proxy/ssl/certificate_verifier.ex:  @spec get_ssl_options(String.t(), String.t(), keyword()) :: {:ok, keyword()} | {:error, term()}
+lib/reactive_proxy/ssl/certificate_verifier.ex:  def get_ssl_options(tenant_id, hostname, opts \\ [])
+lib/reactive_proxy/ssl/certificate_verifier.ex:    cache_ssl_settings? = Keyword.get(opts, :cache_ssl_settings?, true)
+lib/reactive_proxy/ssl/certificate_verifier.ex:    with {:ok, ssl_settings} <- load_ssl_settings(tenant_id, cache_ssl_settings?),
+lib/reactive_proxy/ssl/certificate_verifier.ex:         {:ok, ssl_opts} <- build_ssl_options(ssl_settings, hostname, tenant_id) do
+lib/reactive_proxy/ssl/certificate_verifier.ex:      {:ok, ssl_opts}
+lib/reactive_proxy/ssl/certificate_verifier.ex:  defp load_ssl_settings(tenant_id, use_cache?) do
+lib/reactive_proxy/ssl/certificate_verifier.ex:          ssl_settings = %{
+lib/reactive_proxy/ssl/certificate_verifier.ex:            verification_mode: Map.get(settings, :ssl_verification_mode, :verify_peer),
+lib/reactive_proxy/ssl/certificate_verifier.ex:                Map.get(settings, :ssl_verification_mode, :verify_peer)
+lib/reactive_proxy/ssl/certificate_verifier.ex:            verification_skip_hosts: Map.get(settings, :ssl_skip_verification_hostnames, []),
+lib/reactive_proxy/ssl/certificate_verifier.ex:          {:ok, ssl_settings}
+lib/reactive_proxy/ssl/certificate_verifier.ex:          fetch_ssl_settings(tenant_id)
+lib/reactive_proxy/ssl/certificate_verifier.ex:      fetch_ssl_settings(tenant_id)
+lib/reactive_proxy/ssl/certificate_verifier.ex:  defp fetch_ssl_settings(tenant_id) do
+lib/reactive_proxy/ssl/certificate_verifier.ex:          verification_mode: tenant.ssl_verification_mode || :verify_peer,
+lib/reactive_proxy/ssl/certificate_verifier.ex:          trust_store_source: determine_trust_store_source(tenant.ssl_verification_mode),
+lib/reactive_proxy/ssl/certificate_verifier.ex:          verification_skip_hosts: tenant.ssl_skip_verification_hostnames || [],
+lib/reactive_proxy/ssl/certificate_verifier.ex:  defp build_ssl_options(ssl_settings, hostname, tenant_id) do
+lib/reactive_proxy/ssl/certificate_verifier.ex:    skip_verification? = HostnameMatcher.matches?(hostname, ssl_settings.verification_skip_hosts)
+lib/reactive_proxy/ssl/certificate_verifier.ex:      "Building SSL options for #{hostname}, tenant #{tenant_id}, mode: #{ssl_settings.verification_mode}, trust_store: #{ssl_settings.trust_store_source}, skip: #{skip_verification?}"
+lib/reactive_proxy/ssl/certificate_verifier.ex:        ssl_settings.verification_mode in [:verify_peer, :verify_peer_custom_ca] ->
+lib/reactive_proxy/ssl/certificate_verifier.ex:    ssl_opts = [
+lib/reactive_proxy/ssl/certificate_verifier.ex:      depth: ssl_settings.max_chain_depth,
+lib/reactive_proxy/ssl/certificate_verifier.ex:      fail_if_no_peer_cert: ssl_settings.fail_if_no_peer_cert
+lib/reactive_proxy/ssl/certificate_verifier.ex:    ssl_opts =
+lib/reactive_proxy/ssl/certificate_verifier.ex:        ssl_opts ++
+lib/reactive_proxy/ssl/certificate_verifier.ex:          trust_store_options(ssl_settings.trust_store_source, tenant_id) ++
+lib/reactive_proxy/ssl/certificate_verifier.ex:          hostname_verification_options(ssl_settings.verify_hostname, hostname)
+lib/reactive_proxy/ssl/certificate_verifier.ex:        ssl_opts
+lib/reactive_proxy/ssl/certificate_verifier.ex:      "Final SSL options for #{hostname}: verify=#{verification_mode}, has_cacerts=#{Keyword.has_key?(ssl_opts, :cacerts)}"
+lib/reactive_proxy/ssl/certificate_verifier.ex:    {:ok, ssl_opts}
+lib/reactive_proxy/ssl/certificate_extractor.ex:  is not available through :ssl.peercert/1.
+lib/reactive_proxy/ssl/certificate_extractor.ex:    ssl_opts = [
+lib/reactive_proxy/ssl/certificate_extractor.ex:    case :ssl.connect(host_charlist, port, ssl_opts, timeout) do
+lib/reactive_proxy/ssl/certificate_extractor.ex:        result = :ssl.peercert(socket)
+lib/reactive_proxy/ssl/certificate_extractor.ex:        :ssl.close(socket)
+lib/reactive_proxy/ssl/certificate_extractor.ex:  defp format_connection_error({:tls_alert, {:handshake_failure, _}}),
+lib/reactive_proxy/ssl/certificate_extractor.ex:  defp format_connection_error({:tls_alert, alert}), do: "TLS alert: #{inspect(alert)}"
+lib/reactive_proxy/ssl/debug_helper.ex:  def enable_ssl_debug do
+lib/reactive_proxy/ssl/debug_helper.ex:    :application.set_env(:ssl, :debug, true)
+lib/reactive_proxy/ssl/debug_helper.ex:    :application.set_env(:ssl, :log_level, :all)
+lib/reactive_proxy/ssl/debug_helper.ex:    :sys.trace(:ssl_manager, true)
+lib/reactive_proxy/ssl/debug_helper.ex:    :dbg.tpl(:ssl, :x)
+lib/reactive_proxy/ssl/debug_helper.ex:    :dbg.tpl(:ssl_connection, :x)
+lib/reactive_proxy/ssl/debug_helper.ex:    :dbg.tpl(:ssl_handshake, :x)
+lib/reactive_proxy/ssl/debug_helper.ex:    :dbg.tpl(:tls_connection, :x)
+lib/reactive_proxy/ssl/debug_helper.ex:    :dbg.tpl(:tls_handshake, :x)
+lib/reactive_proxy/ssl/debug_helper.ex:    :dbg.tpl(:ssl_cipher, :x)
+lib/reactive_proxy/ssl/debug_helper.ex:    :dbg.tpl(:ssl_record, :x)
+lib/reactive_proxy/ssl/debug_helper.ex:  def disable_ssl_debug do
+lib/reactive_proxy/ssl/debug_helper.ex:  def trace_ssl_function(module \\ :ssl, function \\ :connect) do
+lib/reactive_proxy/ssl/debug_helper.ex:    with {:ok, info} <- :ssl.connection_information(socket),
+lib/reactive_proxy/ssl/debug_helper.ex:         {:ok, peername} <- :ssl.peername(socket),
+lib/reactive_proxy/ssl/debug_helper.ex:         {:ok, sockname} <- :ssl.sockname(socket) do
+lib/reactive_proxy/ssl/debug_helper.ex:        cipher_suite: info[:cipher_suite],
+lib/reactive_proxy/ssl/debug_helper.ex:    ssl_opts = [
+lib/reactive_proxy/ssl/debug_helper.ex:      versions: [:"tlsv1.3", :"tlsv1.2"],
+lib/reactive_proxy/ssl/debug_helper.ex:    case :ssl.connect(String.to_charlist(host), port, ssl_opts, 5000) do
+lib/reactive_proxy/ssl/debug_helper.ex:        :ssl.close(socket)
+lib/reactive_proxy/ssl/debug_helper.ex:    :dbg.tpl(:ssl, :handshake, :cx)
+lib/reactive_proxy/ssl/debug_helper.ex:    :dbg.tpl(:ssl_handshake, :hello, :cx)
+lib/reactive_proxy/ssl/debug_helper.ex:    :dbg.tpl(:tls_handshake, :hello, :cx)
+lib/reactive_proxy/ssl/debug_helper.ex:    :dbg.tpl(:ssl_handshake, :certify, :cx)
+lib/reactive_proxy/ssl/debug_helper.ex:    :dbg.tpl(:tls_handshake, :certify, :cx)
+lib/reactive_proxy/ssl/debug_helper.ex:    :dbg.tpl(:ssl_alert, :x)
+lib/reactive_proxy/ssl/debug_helper.ex:    :dbg.tpl(:tls_connection, :handle_alert, :cx)
+lib/reactive_proxy/ssl/debug_helper.ex:    :dbg.tpl(:ssl_connection, :handle_alert, :cx)
+lib/reactive_proxy/ssl/debug_helper.ex:  def show_ssl_env do
+lib/reactive_proxy/ssl/debug_helper.ex:    ssl_env = :application.get_all_env(:ssl)
+lib/reactive_proxy/ssl/debug_helper.ex:    IO.puts("SSL Application Environment: #{inspect(ssl_env, pretty: true)}")
+lib/reactive_proxy/ssl/debug_helper.ex:    ssl_env
+lib/reactive_proxy/ssl/tls_config.ex:  Provides robust cipher suite and protocol configuration for compatibility.
+lib/reactive_proxy/ssl/tls_config.ex:  defp tls_config do
+lib/reactive_proxy/ssl/tls_config.ex:    Application.get_env(:reactive_proxy, :tls, [])
+lib/reactive_proxy/ssl/tls_config.ex:  defp tls_log_level do
+lib/reactive_proxy/ssl/tls_config.ex:    Keyword.get(tls_config(), :log_level, :warning)
+lib/reactive_proxy/ssl/tls_config.ex:  defp tls_log_alert do
+lib/reactive_proxy/ssl/tls_config.ex:    Keyword.get(tls_config(), :log_alert, false)
+lib/reactive_proxy/ssl/tls_config.ex:  # mitmproxy's default cipher list for maximum compatibility
+lib/reactive_proxy/ssl/tls_config.ex:  # Source: https://github.com/mitmproxy/mitmproxy/blob/main/mitmproxy/net/tls.py
+lib/reactive_proxy/ssl/tls_config.ex:  # Removed unused @default_ciphers - using Erlang defaults
+lib/reactive_proxy/ssl/tls_config.ex:  _unused_default_ciphers = [
+lib/reactive_proxy/ssl/tls_config.ex:    # TLS 1.3 ciphers (handled separately by OpenSSL)
+lib/reactive_proxy/ssl/tls_config.ex:    # TLS 1.2 ECDHE ciphers (preferred)
+lib/reactive_proxy/ssl/tls_config.ex:    # DHE ciphers (fallback)
+lib/reactive_proxy/ssl/tls_config.ex:    # Non-PFS ciphers (compatibility fallback)
+lib/reactive_proxy/ssl/tls_config.ex:  def get_server_ssl_options(cert_file, key_file, _hostname \\ nil) do
+lib/reactive_proxy/ssl/tls_config.ex:      versions: [:"tlsv1.3", :"tlsv1.2"],
+lib/reactive_proxy/ssl/tls_config.ex:      # Don't specify ciphers - let Erlang use defaults
+lib/reactive_proxy/ssl/tls_config.ex:      # ciphers: get_cipher_list(hostname),
+lib/reactive_proxy/ssl/tls_config.ex:      # (session ticket workers require ssl:listen/2, not ssl:handshake/3)
+lib/reactive_proxy/ssl/tls_config.ex:      # Logging options - configured via :reactive_proxy, :tls config
+lib/reactive_proxy/ssl/tls_config.ex:      log_level: tls_log_level(),
+lib/reactive_proxy/ssl/tls_config.ex:      log_alert: tls_log_alert()
+lib/reactive_proxy/ssl/tls_config.ex:  def get_client_ssl_options(hostname) do
+lib/reactive_proxy/ssl/tls_config.ex:      versions: [:"tlsv1.3", :"tlsv1.2"],
+lib/reactive_proxy/ssl/tls_config.ex:      # Don't specify ciphers - use defaults
+lib/reactive_proxy/ssl/tls_config.ex:      # Logging options - configured via :reactive_proxy, :tls config
+lib/reactive_proxy/ssl/tls_config.ex:      log_level: tls_log_level(),
+lib/reactive_proxy/ssl/tls_config.ex:      log_alert: tls_log_alert()
+lib/reactive_proxy/ssl/tls_config.ex:  # Removed unused get_cipher_list function
+lib/reactive_proxy/ssl/tls_config.ex:  # Removed unused format_cipher_list function
+lib/reactive_proxy/ssl/tls_config.ex:    case :ssl.connection_information(socket) do
+lib/reactive_proxy/ssl/tls_config.ex:          Cipher: #{inspect(info[:cipher_suite])}
+lib/reactive_proxy/ssl/tls_config.ex:  def handle_tls_error({:tls_alert, {:fatal, :decrypt_error}}, hostname) do
+lib/reactive_proxy/ssl/tls_config.ex:  def handle_tls_error({:tls_alert, {level, description}}, hostname) do
+lib/reactive_proxy/ssl/tls_config.ex:  def handle_tls_error(error, hostname) do
+lib/reactive_proxy/ssl/certificate_bundle_builder.ex:    ssl_base_dir =
+lib/reactive_proxy/ssl/certificate_bundle_builder.ex:          "priv/ssl/ca-cert.pem"
+lib/reactive_proxy/ssl/certificate_bundle_builder.ex:    Path.join([ssl_base_dir, "tenants", tenant_id, "active", "domains"])
+lib/reactive_proxy/ssl/certificate_bundle_builder.ex:    storage_paths[:ssl_certs_dir] || "priv/ssl/certs"
+lib/reactive_proxy/ssl/certificate_bundle_builder.ex:    storage_paths[:ca_cert_file] || "priv/ssl/ca-cert.pem"
+lib/reactive_proxy/ssl/certificate_manager.ex:      Path.dirname(storage_paths()[:ca_cert_file] || "priv/ssl/ca-cert.pem"),
+lib/reactive_proxy/ssl/certificate_manager.ex:    storage_paths()[:ca_cert_file] || "priv/ssl/ca-cert.pem"
+lib/reactive_proxy/ssl/certificate_manager.ex:    storage_paths()[:ssl_certs_dir] || "priv/ssl/certs"
+lib/reactive_proxy/ssl/certificate_manager.ex:    storage_paths()[:ca_serial_file] || "priv/ssl/ca-cert.srl"
+lib/reactive_proxy/ssl/certificate_manager.ex:    storage_paths()[:ca_serial_backup_file] || "priv/ssl/ca-cert.srl.backup"
+lib/reactive_proxy/ssl/certificate_manager.ex:  @cert_cache_table :ssl_cert_path_cache
+lib/reactive_proxy/ssl/certificate_manager.ex:    ssl_dir = Path.dirname(ca_cert_file())
+lib/reactive_proxy/ssl/certificate_manager.ex:    File.mkdir_p!(ssl_dir)
+lib/reactive_proxy/ssl/certificate_manager.ex:      [:reactive_proxy, :ssl, :cert_lookup],
+lib/reactive_proxy/ssl/certificate_manager.ex:    ssl_base_dir = Path.dirname(storage_paths()[:ca_cert_file] || "priv/ssl/ca-cert.pem")
+lib/reactive_proxy/ssl/certificate_manager.ex:    Path.join([ssl_base_dir, "tenants", tenant_id, "certificates", "cert-#{cert_id}", "domains"])
+lib/reactive_proxy/ssl/certificate_manager.ex:      ssl_base_dir = Path.dirname(storage_paths()[:ca_cert_file] || "priv/ssl/ca-cert.pem")
+lib/reactive_proxy/ssl/certificate_manager.ex:        Path.join([ssl_base_dir, "tenants", tenant_id, "certificates", "cert-#{cert_id}"])
+lib/reactive_proxy/ssl/certificate_manager.ex:    case System.cmd("openssl", ["x509", "-in", cert_file, "-noout", "-checkend", "0"],
+lib/reactive_proxy/ssl/certificate_manager.ex:    case System.cmd("openssl", ["x509", "-in", cert_file, "-noout", "-serial"],
+lib/reactive_proxy/ssl/certificate_manager.ex:    ssl_base_dir = Path.dirname(storage_paths()[:ca_cert_file] || "priv/ssl/ca-cert.pem")
+lib/reactive_proxy/ssl/certificate_manager.ex:    tenant_base_dir = Path.join(ssl_base_dir, "tenants/#{tenant_id}")
+lib/reactive_proxy/ssl/certificate_manager.ex:    ssl_base_dir = Path.dirname(storage_paths()[:ca_cert_file] || "priv/ssl/ca-cert.pem")
+lib/reactive_proxy/ssl/certificate_manager.ex:    tenant_base_dir = Path.join(ssl_base_dir, "tenants/#{tenant_id}")
+lib/reactive_proxy/ssl/certificate_manager.ex:    Logger.info("Generating CA certificate using openssl...")
+lib/reactive_proxy/ssl/certificate_manager.ex:    # Use system openssl to generate certificates (more reliable)
+lib/reactive_proxy/ssl/certificate_manager.ex:      "openssl",
+lib/reactive_proxy/ssl/certificate_manager.ex:        ssl_base_dir = Path.dirname(storage_paths()[:ca_cert_file] || "priv/ssl/ca-cert.pem")
+lib/reactive_proxy/ssl/certificate_manager.ex:            ssl_base_dir,
+lib/reactive_proxy/ssl/certificate_manager.ex:    keyUsage = critical, digitalSignature, keyEncipherment, dataEncipherment
+lib/reactive_proxy/ssl/certificate_manager.ex:    System.cmd("openssl", ["genrsa", "-out", key_file, "2048"], stderr_to_stdout: true)
+lib/reactive_proxy/ssl/certificate_manager.ex:    System.cmd("openssl", [
+lib/reactive_proxy/ssl/certificate_manager.ex:        ssl_base_dir = Path.dirname(storage_paths()[:ca_cert_file] || "priv/ssl/ca-cert.pem")
+lib/reactive_proxy/ssl/certificate_manager.ex:            ssl_base_dir,
+lib/reactive_proxy/ssl/certificate_manager.ex:    case System.cmd("openssl", sign_args, stderr_to_stdout: true) do
+lib/reactive_proxy/ssl/certificate_manager.ex:    case System.cmd("openssl", ["x509", "-in", ca_cert_file, "-noout", "-enddate"],
+lib/reactive_proxy/ssl/certificate_manager.ex:        case parse_openssl_date(date_str) do
+lib/reactive_proxy/ssl/certificate_manager.ex:  defp parse_openssl_date(date_str) do
+lib/reactive_proxy/ssl/certificate_manager.ex:    case System.cmd("openssl", retry_args, stderr_to_stdout: true) do
+lib/reactive_proxy/ssl/certificate_manager.ex:      ssl_base_dir = Path.dirname(storage_paths()[:ca_cert_file] || "priv/ssl/ca-cert.pem")
+lib/reactive_proxy/ssl/certificate_manager.ex:          ssl_base_dir,
+lib/reactive_proxy/ssl/certificate_helper.ex:          "openssl",
+lib/reactive_proxy/ssl/certificate_helper.ex:          "openssl",
+lib/reactive_proxy/ssl/certificate_helper.ex:            "openssl",
+lib/reactive_proxy/ssl/certificate_helper.ex:            System.cmd("openssl", [
+lib/reactive_proxy/ssl/certificate_helper.ex:            System.cmd("openssl", [
+lib/reactive_proxy/ssl/certificate_helper.ex:              System.cmd("openssl", [
+lib/reactive_proxy/ssl/certificate_helper.ex:        System.cmd("openssl", [
+lib/reactive_proxy/ssl/certificate_helper.ex:      subject = parse_openssl_dn(subject_output)
+lib/reactive_proxy/ssl/certificate_helper.ex:        System.cmd("openssl", [
+lib/reactive_proxy/ssl/certificate_helper.ex:      issuer = parse_openssl_dn(issuer_output)
+lib/reactive_proxy/ssl/certificate_helper.ex:        System.cmd("openssl", [
+lib/reactive_proxy/ssl/certificate_helper.ex:        System.cmd("openssl", [
+lib/reactive_proxy/ssl/certificate_helper.ex:        System.cmd("openssl", [
+lib/reactive_proxy/ssl/certificate_helper.ex:    {ciphertext, tag} =
+lib/reactive_proxy/ssl/certificate_helper.ex:    # Combine IV, tag, and ciphertext
+lib/reactive_proxy/ssl/certificate_helper.ex:    iv <> tag <> ciphertext
+lib/reactive_proxy/ssl/certificate_helper.ex:    # Extract IV, tag, and ciphertext
+lib/reactive_proxy/ssl/certificate_helper.ex:    <<iv::binary-size(16), tag::binary-size(16), ciphertext::binary>> = encrypted_key
+lib/reactive_proxy/ssl/certificate_helper.ex:           ciphertext,
+lib/reactive_proxy/ssl/certificate_helper.ex:  defp parse_openssl_dn(output) do
+lib/reactive_proxy/ssl/certificate_helper.ex:    case parse_openssl_date(date_str) do
+lib/reactive_proxy/ssl/certificate_helper.ex:  defp parse_openssl_date(date_str) do
+
+----------------------------------------
+Git History Secret Scan (last 100 commits)
+----------------------------------------
+-Result: `GET http://api.backend.com/data?user=john&api_key=secret123&format=json`
+-Request: `GET http://public.api.com/login?user=john&password=123&token=abc`
+-2. **Redacted Values in Probes** - When a probe is created from an HTTP exchange with redacted data (e.g., `client_secret=[REDACTED]`), the probe can't execute without the real value
+-- Query parameter values: `client_secret={{CLIENT_SECRET}}`
+-  "request_text_body": "grant_type=client_credentials&client_id={{CLIENT_ID}}&client_secret={{CLIENT_SECRET}}",
+-- Password-style hidden input when `is_sensitive=true`
+-              <span :if={var.is_secret} class="text-xs text-amber-600 dark:text-amber-400">
+-      patterns = ["api_key=[^\"]*"]
+-      body = ~s(password=mypass&client_secret=mysecret&user=john)
+-      patterns = ["password=[^&]*", "client_secret=[^&]*"]
+-      assert redacted =~ "password=[REDACTED]"
+-      assert redacted =~ "client_secret=[REDACTED]"
+-      input = "#{prefix}password=#{sensitive_value}#{suffix}"
+-      pattern = "password=[^&\\s]*"
+-      assert result =~ "password=\\[REDACTED\\]"
+-api_key =
+-api_keys =
+-      |> Ash.Query.filter(api_key_hash == ^expected_hash)
+-        IO.puts("export API_KEY=\"#{token}\"")
+-api_keys = ApiKey |> Ash.Query.limit(5) |> Ash.read!(authorize?: false)
+
