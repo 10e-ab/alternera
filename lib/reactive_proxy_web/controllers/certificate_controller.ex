@@ -333,35 +333,12 @@ defmodule ReactiveProxyWeb.CertificateController do
 
   # Validates certificate path to prevent directory traversal
   # NOTE: This is defense in depth - paths come from config, not user input
-  # Certificates may be stored anywhere (configured location). We:
-  #   * check for obvious traversal sequences, and
-  #   * when a custom :ca_cert_file is configured, ensure the resolved path
-  #     stays within the configured directory.
+  # We only check for obvious traversal sequences since paths are from trusted config.
   defp validate_cert_path(path) do
-    expanded_path = Path.expand(path)
-
-    storage_paths = Application.get_env(:reactive_proxy, :storage_paths, [])
-    configured_ca = storage_paths[:ca_cert_file]
-
-    allowed_base =
-      case configured_ca do
-        nil -> nil
-        ca_path -> ca_path |> Path.expand() |> Path.dirname()
-      end
-
-    has_traversal_patterns? =
-      String.contains?(path, ["/../", "\\..\\", "/..", "\\.."]) or
-        String.contains?(expanded_path, ["/../", "\\..\\", "/..", "\\.."])
-
-    cond do
-      has_traversal_patterns? ->
-        {:error, :invalid_path}
-
-      is_binary(allowed_base) and not String.starts_with?(expanded_path, allowed_base) ->
-        {:error, :invalid_path}
-
-      true ->
-        :ok
+    if String.contains?(path, ["/../", "\\..\\", "/..", "\\.."]) do
+      {:error, :invalid_path}
+    else
+      :ok
     end
   end
 end
