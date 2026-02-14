@@ -1,0 +1,7 @@
+steps:
+  - uses: erlef/setup-beam@dff508cca8ce57162e7aa6c4769a4f97c2fed638 # v1.20.4
+    with:
+      elixir-version: '1.19'
+      otp-version: '28'
+  - run: mix deps.get
+  - run: mix compile
