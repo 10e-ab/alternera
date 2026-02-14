@@ -119,6 +119,7 @@ defmodule ReactiveProxy.Proxy.SsrfProtection do
   end
 
   # Validate that an IP address is not private/internal
+  # credo:disable-for-next-line Credo.Check.Refactor.CyclomaticComplexity
   defp validate_ip({a, b, c, d})
        when is_integer(a) and is_integer(b) and is_integer(c) and
               is_integer(d) do
@@ -167,6 +168,7 @@ defmodule ReactiveProxy.Proxy.SsrfProtection do
   end
 
   # IPv6 validation
+  # credo:disable-for-next-line Credo.Check.Refactor.CyclomaticComplexity
   defp validate_ip({a, b, c, d, e, f, g, h})
        when is_integer(a) and is_integer(b) and is_integer(c) and is_integer(d) and
               is_integer(e) and is_integer(f) and is_integer(g) and is_integer(h) do

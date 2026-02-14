@@ -24,6 +24,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   alias ReactiveProxy.Proxy.ProtocolDetector
   alias ReactiveProxy.Proxy.Response
   alias ReactiveProxy.Proxy.RoutingRuleEngine
+  alias ReactiveProxy.Proxy.SsrfProtection
   alias ReactiveProxy.Proxy.TlsHandshakeParser
   alias ReactiveProxy.Proxy.TlsInfoExtractor
   alias ReactiveProxy.Proxy.WebSocketHandler
@@ -1815,7 +1816,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     end
 
     # SECURITY: Validate host to prevent SSRF attacks
-    case ReactiveProxy.Proxy.SsrfProtection.validate_connection(host, port) do
+    case SsrfProtection.validate_connection(host, port) do
       :ok ->
         # Host validation passed, proceed with connection
         connect_to_upstream(socket, host, port, request_data, client_ip, tenant_id)
