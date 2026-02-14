@@ -351,6 +351,14 @@ if config_env() == :prod do
       ip: {0, 0, 0, 0, 0, 0, 0, 0},
       port: port
     ],
+    # Force SSL in production - redirect HTTP to HTTPS and set HSTS headers
+    # HSTS (HTTP Strict Transport Security) tells browsers to only use HTTPS
+    # This prevents man-in-the-middle attacks and protocol downgrade attacks
+    force_ssl: [
+      hsts: true,
+      # Rewrite requests that come through a reverse proxy with X-Forwarded-Proto header
+      rewrite_on: [:x_forwarded_proto]
+    ],
     secret_key_base: secret_key_base,
     live_view: [signing_salt: live_view_signing_salt]
 
@@ -361,16 +369,18 @@ if config_env() == :prod do
 
   # ## SSL Support
   #
-  # To get SSL working, you will need to add the `https` key
-  # to your endpoint configuration:
+  # HTTPS/SSL is enforced in production via the `force_ssl` configuration above.
+  # This ensures all HTTP requests are redirected to HTTPS and HSTS headers are set.
+  #
+  # If you need to add custom SSL certificates (not using a reverse proxy),
+  # you can add the `https` key to your endpoint configuration:
   #
   #     config :reactive_proxy, ReactiveProxyWeb.Endpoint,
   #       https: [
-  #         ...,
   #         port: 443,
   #         cipher_suite: :strong,
-  #         keyfile: System.get_env("SOME_APP_SSL_KEY_PATH"),
-  #         certfile: System.get_env("SOME_APP_SSL_CERT_PATH")
+  #         keyfile: System.get_env("SSL_KEY_PATH"),
+  #         certfile: System.get_env("SSL_CERT_PATH")
   #       ]
   #
   # The `cipher_suite` is set to `:strong` to support only the
@@ -378,18 +388,8 @@ if config_env() == :prod do
   # and clients may not be supported. You can set it to
   # `:compatible` for wider support.
   #
-  # `:keyfile` and `:certfile` expect an absolute path to the key
-  # and cert in disk or a relative path inside priv, for example
-  # "priv/ssl/server.key". For all supported SSL configuration
-  # options, see https://hexdocs.pm/plug/Plug.SSL.html#configure/1
-  #
-  # We also recommend setting `force_ssl` in your config/prod.exs,
-  # ensuring no data is ever sent via http, always redirecting to https:
-  #
-  #     config :reactive_proxy, ReactiveProxyWeb.Endpoint,
-  #       force_ssl: [hsts: true]
-  #
-  # Check `Plug.SSL` for all available options in `force_ssl`.
+  # For all supported SSL configuration options, see:
+  # https://hexdocs.pm/plug/Plug.SSL.html#configure/1
 
   # ## Configuring the mailer
   #
