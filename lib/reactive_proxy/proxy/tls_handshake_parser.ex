@@ -314,13 +314,11 @@ defmodule ReactiveProxy.Proxy.TlsHandshakeParser do
   defp format_tls_version(major, minor), do: "TLS #{major - 2}.#{minor}"
 
   defp format_cipher_suite(<<_byte1, _byte2>> = suite_bin) do
-    try do
-      suite_map = :ssl_cipher_format.suite_bin_to_map(suite_bin)
-      :ssl_cipher_format.suite_map_to_str(suite_map) |> to_string()
-    rescue
-      _ -> "0x#{Base.encode16(suite_bin)}"
-    catch
-      _, _ -> "0x#{Base.encode16(suite_bin)}"
-    end
+    suite_map = :ssl_cipher_format.suite_bin_to_map(suite_bin)
+    :ssl_cipher_format.suite_map_to_str(suite_map) |> to_string()
+  rescue
+    _ -> "0x#{Base.encode16(suite_bin)}"
+  catch
+    _, _ -> "0x#{Base.encode16(suite_bin)}"
   end
 end

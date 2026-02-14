@@ -8,6 +8,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
   require Logger
   alias ReactiveProxy.Accounts.ApiKey
   alias ReactiveProxy.Accounts.{ProxyUser, Tenant, UserTenantMembership}
+  alias ReactiveProxy.Partition.Manager, as: PartitionManager
   alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.Settings.Defaults
   alias ReactiveProxy.SSL.{TenantCertificate, UpstreamCaCertificate}
@@ -724,7 +725,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
       # Spawn a task to load data stats asynchronously
       Task.start(fn ->
         stats = load_data_stats_async(tenant, current_user)
-        default_rows = ReactiveProxy.Partition.Manager.count_default_partition_rows(tenant_id)
+        default_rows = PartitionManager.count_default_partition_rows(tenant_id)
         send(liveview_pid, {:storage_tab_data_loaded, tenant_id, stats, default_rows})
       end)
     end

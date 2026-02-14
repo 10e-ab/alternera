@@ -13,6 +13,8 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorderTest do
   """
   use ExUnit.Case, async: false
 
+  alias Ecto.Adapters.SQL.Sandbox
+  alias ReactiveProxy.Partition.Manager
   alias ReactiveProxy.Proxy.ConnectionRecorder
   alias ReactiveProxy.TrafficRepo
 
@@ -22,15 +24,13 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorderTest do
   setup_all do
     # Auto mode for DDL operations (tenant + partition creation).
     # These are committed immediately and visible to all transactions.
-    Ecto.Adapters.SQL.Sandbox.mode(ReactiveProxy.Repo, :auto)
-    Ecto.Adapters.SQL.Sandbox.mode(TrafficRepo, :auto)
+    Sandbox.mode(ReactiveProxy.Repo, :auto)
+    Sandbox.mode(TrafficRepo, :auto)
 
     tenant =
       ReactiveProxy.TestHelpers.create_tenant(%{
         name: "ConnRecorder #{Ecto.UUID.generate()}"
       })
-
-    alias ReactiveProxy.Partition.Manager
 
     for table_type <- [:inbound_connections, :outbound_connections] do
       Manager.create_tenant_partition(table_type, tenant.id)
@@ -39,12 +39,12 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorderTest do
     end
 
     # Reset to manual so per-test sandbox checkout works
-    Ecto.Adapters.SQL.Sandbox.mode(ReactiveProxy.Repo, :manual)
-    Ecto.Adapters.SQL.Sandbox.mode(TrafficRepo, :manual)
+    Sandbox.mode(ReactiveProxy.Repo, :manual)
+    Sandbox.mode(TrafficRepo, :manual)
 
     on_exit(fn ->
-      Ecto.Adapters.SQL.Sandbox.mode(ReactiveProxy.Repo, :auto)
-      Ecto.Adapters.SQL.Sandbox.mode(TrafficRepo, :auto)
+      Sandbox.mode(ReactiveProxy.Repo, :auto)
+      Sandbox.mode(TrafficRepo, :auto)
 
       dumped_id = Ecto.UUID.dump!(tenant.id)
       TrafficRepo.query!("DELETE FROM inbound_connections WHERE tenant_id = $1", [dumped_id])
@@ -56,8 +56,8 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorderTest do
         _ -> :ok
       end
 
-      Ecto.Adapters.SQL.Sandbox.mode(ReactiveProxy.Repo, :manual)
-      Ecto.Adapters.SQL.Sandbox.mode(TrafficRepo, :manual)
+      Sandbox.mode(ReactiveProxy.Repo, :manual)
+      Sandbox.mode(TrafficRepo, :manual)
     end)
 
     %{tenant: tenant}
@@ -66,12 +66,12 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorderTest do
   setup do
     # Per-test sandbox checkout. Task.start propagates $callers, so spawned
     # tasks automatically inherit this sandbox connection.
-    pid1 = Ecto.Adapters.SQL.Sandbox.start_owner!(ReactiveProxy.Repo)
-    pid2 = Ecto.Adapters.SQL.Sandbox.start_owner!(TrafficRepo)
+    pid1 = Sandbox.start_owner!(ReactiveProxy.Repo)
+    pid2 = Sandbox.start_owner!(TrafficRepo)
 
     on_exit(fn ->
-      Ecto.Adapters.SQL.Sandbox.stop_owner(pid1)
-      Ecto.Adapters.SQL.Sandbox.stop_owner(pid2)
+      Sandbox.stop_owner(pid1)
+      Sandbox.stop_owner(pid2)
     end)
 
     :ok
@@ -136,7 +136,7 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorderTest do
           connection_id: "12345",
           connection_type: :https,
           client_ip: "192.168.1.100",
-          client_port: 54321,
+          client_port: 54_321,
           target_host: "example.com",
           target_port: 443,
           tenant_id: tenant.id
@@ -152,7 +152,7 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorderTest do
         assert conn.connection_id == "12345"
         assert conn.connection_type == "https"
         assert conn.client_ip == "192.168.1.100"
-        assert conn.client_port == 54321
+        assert conn.client_port == 54_321
         assert conn.target_host == "example.com"
         assert conn.target_port == 443
         assert conn.connected_at != nil
@@ -326,7 +326,7 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorderTest do
             connection_id: to_string(:erlang.unique_integer([:positive])),
             connection_type: :http,
             client_ip: "10.0.0.20",
-            client_port: :erlang.unique_integer([:positive]) |> rem(60000) |> abs(),
+            client_port: :erlang.unique_integer([:positive]) |> rem(60_000) |> abs(),
             target_host: "reason-test.com",
             target_port: 80,
             tenant_id: tenant.id
@@ -379,13 +379,13 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorderTest do
           port: 443,
           connection_type: :https,
           tenant_id: tenant.id,
-          initial_window_size: 65535
+          initial_window_size: 65_535
         })
 
       assert_eventually(fn ->
         conn = get_outbound(id)
         assert conn != nil
-        assert conn.initial_window_size == 65535
+        assert conn.initial_window_size == 65_535
       end)
     end
 

@@ -37,7 +37,7 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollectorEtsTest do
         end)
 
       # Verify we have entries for this tenant
-      assert length(tenant_entries) > 0, "Should have entries for this tenant"
+      assert tenant_entries != [], "Should have entries for this tenant"
 
       # Verify all this tenant's entries have the correct tenant_id as first key element
       for {{key_tenant_id, _period}, _value} <- tenant_entries do

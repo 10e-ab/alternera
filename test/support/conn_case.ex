@@ -17,6 +17,11 @@ defmodule ReactiveProxyWeb.ConnCase do
 
   use ExUnit.CaseTemplate
 
+  alias ReactiveProxy.Proxy.{Authenticator, RoutingRuleEngine}
+  alias ReactiveProxy.RateLimiting.RateLimitManager
+  alias ReactiveProxy.SettingsCache
+  alias ReactiveProxy.StreamBuffer
+
   using do
     quote do
       # The default endpoint for testing
@@ -37,16 +42,16 @@ defmodule ReactiveProxyWeb.ConnCase do
 
     # For async tests, start isolated instances of singletons
     if tags[:async] do
-      {:ok, cache_pid} = ReactiveProxy.SettingsCache.start_test_instance(self())
-      ReactiveProxy.Proxy.Authenticator.start_test_instance(self())
+      {:ok, cache_pid} = SettingsCache.start_test_instance(self())
+      Authenticator.start_test_instance(self())
 
       {:ok, rate_limit_pid} =
-        ReactiveProxy.RateLimiting.RateLimitManager.start_test_instance(self())
+        RateLimitManager.start_test_instance(self())
 
-      {:ok, stream_buffer_pid} = ReactiveProxy.StreamBuffer.start_test_instance(self())
+      {:ok, stream_buffer_pid} = StreamBuffer.start_test_instance(self())
 
       {:ok, routing_engine_pid} =
-        ReactiveProxy.Proxy.RoutingRuleEngine.start_test_instance(self())
+        RoutingRuleEngine.start_test_instance(self())
 
       on_exit(fn ->
         # Use try/catch to handle race conditions where processes may have

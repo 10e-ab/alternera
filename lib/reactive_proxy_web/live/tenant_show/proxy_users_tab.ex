@@ -9,6 +9,8 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
   require Ash.Query
 
   alias ReactiveProxy.Accounts.{ProxyIpAddress, ProxyUser}
+  alias ReactiveProxy.Proxy.Authenticator
+  alias ReactiveProxy.RoutingRules.Runtime, as: RoutingRulesRuntime
   alias ReactiveProxy.Testing.{TestsRuntime, TestsStorage}
 
   @impl true
@@ -258,50 +260,20 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
       ) do
     tenant_id = socket.assigns.tenant.id
     current_user = socket.assigns.current_user
-
-    # Parse version: "" -> nil, "0" -> 0, "N" -> N
-    version =
-      case version_str do
-        "" -> nil
-        v -> String.to_integer(v)
-      end
-
-    attr_key =
-      case type do
-        "mock" -> :mock_version
-        "spy" -> :spy_version
-        "rule" -> :rule_version
-      end
+    version = parse_version(version_str)
+    attr_key = version_type_to_attr(type)
 
     case get_proxy_user(user_id, tenant_id, current_user) do
       {:ok, proxy_user} ->
-        case ProxyUser.update(proxy_user, %{attr_key => version},
-               actor: current_user,
-               tenant: tenant_id
-             ) do
-          {:ok, _updated} ->
-            # Invalidate auth caches so next request picks up the change
-            ReactiveProxy.Proxy.Authenticator.invalidate_proxy_user_cache(user_id)
-
-            # Eagerly load the module if a specific version was selected
-            if is_integer(version) and version > 0 do
-              if type == "rule" do
-                ReactiveProxy.RoutingRules.Runtime.load_module(tenant_id, version)
-              else
-                test_type = String.to_existing_atom(type)
-                TestsRuntime.load_module(tenant_id, test_type, version)
-              end
-            end
-
-            socket = load_proxy_users_async(socket)
-            notify_parent({:success, "#{String.capitalize(type)} version updated"})
-            {:noreply, socket}
-
-          {:error, error} ->
-            Logger.error("Failed to update user version: #{inspect(error)}")
-            notify_parent({:error, "Failed to update version"})
-            {:noreply, socket}
-        end
+        apply_user_version_update(
+          socket,
+          proxy_user,
+          attr_key,
+          version,
+          type,
+          tenant_id,
+          current_user
+        )
 
       _ ->
         {:noreply, socket}
@@ -581,6 +553,58 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
         Logger.error("Failed to fetch proxy user stats: #{inspect(error)}")
         %{}
     end
+  end
+
+  # Parse version string: "" -> nil, "0" -> 0, "N" -> N
+  defp parse_version(""), do: nil
+  defp parse_version(version_str), do: String.to_integer(version_str)
+
+  # Map version type string to the corresponding proxy user attribute
+  defp version_type_to_attr("mock"), do: :mock_version
+  defp version_type_to_attr("spy"), do: :spy_version
+  defp version_type_to_attr("rule"), do: :rule_version
+
+  # Persist the version update and refresh caches/modules on success
+  defp apply_user_version_update(
+         socket,
+         proxy_user,
+         attr_key,
+         version,
+         type,
+         tenant_id,
+         current_user
+       ) do
+    case ProxyUser.update(proxy_user, %{attr_key => version},
+           actor: current_user,
+           tenant: tenant_id
+         ) do
+      {:ok, _updated} ->
+        Authenticator.invalidate_proxy_user_cache(proxy_user.id)
+        eagerly_load_version_module(type, tenant_id, version)
+
+        socket = load_proxy_users_async(socket)
+        notify_parent({:success, "#{String.capitalize(type)} version updated"})
+        {:noreply, socket}
+
+      {:error, error} ->
+        Logger.error("Failed to update user version: #{inspect(error)}")
+        notify_parent({:error, "Failed to update version"})
+        {:noreply, socket}
+    end
+  end
+
+  # Eagerly load the module if a specific (non-zero) version was selected
+  defp eagerly_load_version_module(_type, _tenant_id, version)
+       when not is_integer(version) or version <= 0,
+       do: :ok
+
+  defp eagerly_load_version_module("rule", tenant_id, version) do
+    RoutingRulesRuntime.load_module(tenant_id, version)
+  end
+
+  defp eagerly_load_version_module(type, tenant_id, version) do
+    test_type = String.to_existing_atom(type)
+    TestsRuntime.load_module(tenant_id, test_type, version)
   end
 
   defp get_proxy_user(proxy_user_id, tenant_id, current_user) do

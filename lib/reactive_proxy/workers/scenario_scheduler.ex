@@ -24,10 +24,7 @@ defmodule ReactiveProxy.Workers.ScenarioScheduler do
   @impl Oban.Worker
   def perform(%Oban.Job{args: args}) do
     # Skip execution if scenarios feature is disabled
-    unless Features.scenarios_enabled?() do
-      Logger.debug("[ScenarioScheduler] Scenarios feature is disabled, skipping")
-      :ok
-    else
+    if Features.scenarios_enabled?() do
       case args do
         %{"action" => "execute", "scenario_id" => scenario_id, "tenant_id" => tenant_id} ->
           execute_scenario(scenario_id, tenant_id)
@@ -35,6 +32,9 @@ defmodule ReactiveProxy.Workers.ScenarioScheduler do
         _ ->
           schedule_due_scenarios()
       end
+    else
+      Logger.debug("[ScenarioScheduler] Scenarios feature is disabled, skipping")
+      :ok
     end
   end
 

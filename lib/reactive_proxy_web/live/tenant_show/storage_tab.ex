@@ -547,26 +547,22 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
   end
 
   defp build_section_form_data("retention_policies", tenant) do
-    %{
-      "http_exchanges_retention_weeks" => to_string(tenant.http_exchanges_retention_weeks || ""),
-      "websocket_sessions_retention_weeks" =>
-        to_string(tenant.websocket_sessions_retention_weeks || ""),
-      "rule_executions_retention_weeks" =>
-        to_string(tenant.rule_executions_retention_weeks || ""),
-      "test_executions_retention_weeks" =>
-        to_string(tenant.test_executions_retention_weeks || ""),
-      "passthrough_stats_retention_weeks" =>
-        to_string(tenant.passthrough_stats_retention_weeks || ""),
-      "certificate_errors_retention_weeks" =>
-        to_string(tenant.certificate_errors_retention_weeks || ""),
-      "performance_metrics_retention_weeks" =>
-        to_string(tenant.performance_metrics_retention_weeks || ""),
-      "inbound_connections_retention_weeks" =>
-        to_string(tenant.inbound_connections_retention_weeks || ""),
-      "outbound_connections_retention_weeks" =>
-        to_string(tenant.outbound_connections_retention_weeks || ""),
-      "cleanup_interval_hours" => to_string(tenant.cleanup_interval_hours || "")
-    }
+    retention_fields = [
+      :http_exchanges_retention_weeks,
+      :websocket_sessions_retention_weeks,
+      :rule_executions_retention_weeks,
+      :test_executions_retention_weeks,
+      :passthrough_stats_retention_weeks,
+      :certificate_errors_retention_weeks,
+      :performance_metrics_retention_weeks,
+      :inbound_connections_retention_weeks,
+      :outbound_connections_retention_weeks,
+      :cleanup_interval_hours
+    ]
+
+    Map.new(retention_fields, fn field ->
+      {to_string(field), to_string(Map.get(tenant, field) || "")}
+    end)
   end
 
   defp build_section_form_data(_section, _tenant), do: %{}

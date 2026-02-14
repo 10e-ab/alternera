@@ -94,40 +94,50 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
     if socket.assigns.initialized do
       socket
     else
-      initial_time_range = assigns[:initial_time_range] || 60
-      initial_date_from = assigns[:initial_date_from] || ""
-      initial_date_to = assigns[:initial_date_to] || ""
-      initial_connection_id = assigns[:initial_connection_id] || ""
-      initial_subtab = assigns[:initial_subtab] || "inbound"
-
-      filters =
-        %{
-          "host" => assigns[:host] || "",
-          "connection_type" => assigns[:conn_type] || "",
-          "pool_type" => assigns[:pool_type] || "",
-          "status" => assigns[:status] || "",
-          "connection_id" => initial_connection_id
-        }
-
-      socket
-      |> assign(:initialized, true)
-      |> assign(:subtab, initial_subtab)
-      |> assign(:conn_time_range, initial_time_range)
-      |> assign(:conn_custom_range, initial_time_range == :custom)
-      |> assign(:date_from, initial_date_from)
-      |> assign(:date_to, initial_date_to)
-      |> assign(:conn_filters, filters)
-      |> assign(:conn_filter_form, to_form(filters))
-      |> assign(:conn_active_filter_count, count_active_filters(filters, initial_subtab))
-      |> load_connections()
+      do_initialize(socket, assigns)
     end
+  end
+
+  defp do_initialize(socket, assigns) do
+    initial_params = extract_initial_params(assigns)
+    filters = build_initial_filters(assigns, initial_params.connection_id)
+
+    socket
+    |> assign(:initialized, true)
+    |> assign(:subtab, initial_params.subtab)
+    |> assign(:conn_time_range, initial_params.time_range)
+    |> assign(:conn_custom_range, initial_params.time_range == :custom)
+    |> assign(:date_from, initial_params.date_from)
+    |> assign(:date_to, initial_params.date_to)
+    |> assign(:conn_filters, filters)
+    |> assign(:conn_filter_form, to_form(filters))
+    |> assign(:conn_active_filter_count, count_active_filters(filters, initial_params.subtab))
+    |> load_connections()
+  end
+
+  defp extract_initial_params(assigns) do
+    %{
+      time_range: assigns[:initial_time_range] || 60,
+      date_from: assigns[:initial_date_from] || "",
+      date_to: assigns[:initial_date_to] || "",
+      connection_id: assigns[:initial_connection_id] || "",
+      subtab: assigns[:initial_subtab] || "inbound"
+    }
+  end
+
+  defp build_initial_filters(assigns, connection_id) do
+    %{
+      "host" => assigns[:host] || "",
+      "connection_type" => assigns[:conn_type] || "",
+      "pool_type" => assigns[:pool_type] || "",
+      "status" => assigns[:status] || "",
+      "connection_id" => connection_id
+    }
   end
 
   # Apply cross-tab filter when already initialized and connection_id or subtab changes via URL
   defp maybe_apply_cross_tab_filter(socket, assigns) do
-    if not socket.assigns.initialized do
-      socket
-    else
+    if socket.assigns.initialized do
       new_connection_id = assigns[:initial_connection_id] || ""
       current_connection_id = socket.assigns.conn_filters["connection_id"] || ""
       new_subtab = assigns[:initial_subtab]
@@ -162,6 +172,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
           socket
         end
       end
+    else
+      socket
     end
   end
 

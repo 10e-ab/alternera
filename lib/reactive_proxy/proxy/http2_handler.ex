@@ -18,6 +18,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   alias ReactiveProxy.Proxy.HttpClientAdapter
   alias ReactiveProxy.Proxy.HttpExchangeRecorder
   alias ReactiveProxy.Proxy.HttpProxyServer
+  alias ReactiveProxy.Proxy.HttpUtils
   alias ReactiveProxy.Proxy.MintPoolHttpClient
   alias ReactiveProxy.Proxy.Response
   alias ReactiveProxy.Proxy.RoutingRuleEngine
@@ -2738,16 +2739,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
 
     # Check for mock/test matches before making upstream request
     # This is the HTTP/2 equivalent of the mock checking in HTTP/1.1 handler
-    is_host_ignored = HttpProxyServer.should_ignore_host?(stream.authority, tenant_id)
-
-    test_result =
-      if is_host_ignored do
-        {:error, :bypassed}
-      else
-        TestExecutor.execute(request_data_with_rules, tenant_id)
-      end
-
-    case test_result do
+    case match_test(stream.authority, request_data_with_rules, tenant_id) do
       {:ok, mock_response} ->
         # Found a matching mock - return mock response
         response_time_ms = System.monotonic_time(:millisecond) - request_start_time
@@ -2823,6 +2815,14 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
           request_start_time,
           effective_callback
         )
+    end
+  end
+
+  defp match_test(authority, request_data_with_rules, tenant_id) do
+    if HttpProxyServer.should_ignore_host?(authority, tenant_id) do
+      {:error, :bypassed}
+    else
+      TestExecutor.execute(request_data_with_rules, tenant_id)
     end
   end
 
@@ -3418,7 +3418,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     if tenant_id && request_data_with_rules[:routing_rules_applied] do
       request_id =
         request_data_with_rules[:request_id] ||
-          ReactiveProxy.Proxy.HttpUtils.generate_request_id()
+          HttpUtils.generate_request_id()
 
       {:ok, transformed_response} =
         RoutingRuleEngine.apply_response_transformations(response, request_id, tenant_id)

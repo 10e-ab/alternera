@@ -15,7 +15,7 @@ defmodule ReactiveProxy.Proxy.AuthRateLimiter do
   ## Usage
 
   Before authentication:
-      if AuthRateLimiter.is_blocked?(client_ip) do
+      if AuthRateLimiter.blocked?(client_ip) do
         send_429_response()
       else
         case authenticate(...) do
@@ -47,8 +47,8 @@ defmodule ReactiveProxy.Proxy.AuthRateLimiter do
   @doc """
   Check if an IP is currently blocked due to too many failed auth attempts.
   """
-  @spec is_blocked?(tuple() | binary()) :: boolean()
-  def is_blocked?(client_ip) do
+  @spec blocked?(tuple() | binary()) :: boolean()
+  def blocked?(client_ip) do
     ip_key = normalize_ip(client_ip)
     now = System.monotonic_time(:millisecond)
 

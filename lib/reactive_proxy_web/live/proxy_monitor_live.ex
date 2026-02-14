@@ -33,9 +33,6 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
   @impl true
   def mount(params, _session, socket) do
-    # Log mount event with connection status
-    _mount_type = if connected?(socket), do: "connected", else: "static"
-
     # Emit telemetry event for mount
     :telemetry.execute(
       @telemetry_prefix ++ [:mount],
@@ -43,139 +40,22 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       %{connected: connected?(socket), pid: self()}
     )
 
-    # Load user settings for auto-pause configuration and timezone
     current_user = socket.assigns.current_user
-    auto_pause_enabled = (current_user && current_user.auto_pause_on_expand) || false
-    # Default to true if not set (pause on focus lost is the default behavior)
-    pause_on_focus_lost =
-      if current_user, do: current_user.pause_on_focus_lost != false, else: true
-
-    timezone = (current_user && current_user.timezone) || "UTC"
-
-    # Load tenant settings for masking/redaction
-    tenant_id = current_user && current_user.current_tenant_id
-
-    # Get recording mode for passthrough traffic UI
-    recording_mode =
-      if tenant_id do
-        Settings.get_recording_mode(tenant_id)
-      else
-        :record_all
-      end
-
-    # Load rate limit stats
-    rate_limit_stats = RateLimitHelpers.load_rate_limit_stats(tenant_id)
-
-    mask_headers = Settings.get_mask_headers(tenant_id)
-    mask_query_params = Settings.get_mask_query_params(tenant_id)
-
-    # Load filters from URL params using shared defaults
-    filters = load_filters_from_params(params, FilterHelpers.default_http_filters())
-
-    # Read time_range from URL, default to 5 minutes
-    time_range = DatetimeHelpers.parse_time_range(Map.get(params, "time_range"), 5)
-
-    # Read custom date range from URL params
-    date_from = Map.get(params, "date_from", "")
-    date_to = Map.get(params, "date_to", "")
-
-    # Read active tab from URL params, default to "http"
-    active_tab = Map.get(params, "monitor_tab", "http")
-
-    # Parse collapsed statistics state (applies to all panels)
-    stats_collapsed = parse_pause_param(Map.get(params, "stats_collapsed"))
-
-    # Parse filters collapsed state
-    filters_collapsed = parse_pause_param(Map.get(params, "monitor_filters_collapsed"))
-
-    # Parse paused state from URL
-    paused = parse_pause_param(Map.get(params, "paused"))
-
-    # Read metric_timeline_graph from URL params, default to "total_overhead"
-    metric_timeline_graph = Map.get(params, "metric_timeline_graph", "total_overhead")
-
-    # Store all URL params for building current_uri
-    url_params =
-      build_url_params(
-        params,
-        active_tab,
-        time_range,
-        stats_collapsed,
-        filters_collapsed,
-        paused,
-        date_from,
-        date_to
-      )
-
-    # Build current_uri from params for navbar link preservation
-    current_uri = build_current_uri(url_params)
+    user_prefs = load_user_preferences(current_user)
+    tenant_settings = load_tenant_settings(current_user)
+    mount_params = parse_mount_params(params)
 
     socket =
       socket
-      |> assign(:page_title, "Live Monitor")
-      |> assign(:current_scope, socket.assigns.current_user)
-      |> assign(:current_tenant_id, tenant_id)
-      |> assign(:recording_mode, recording_mode)
-      |> assign(
-        :performance_metrics_enabled,
-        Application.get_env(:reactive_proxy, :performance_metrics_enabled, true)
-      )
-      |> assign(:rate_limit_stats, rate_limit_stats)
-      |> assign(:current_uri, current_uri)
-      |> assign(:url_params, url_params)
-      |> assign_new(:return_to, fn -> current_uri end)
-      |> assign(:filters, filters)
-      |> assign(:paused, paused)
-      |> assign(:auto_paused, false)
-      |> assign(:pending_updates, 0)
-      |> assign(:auto_pause_enabled, auto_pause_enabled)
-      |> assign(:pause_on_focus_lost, pause_on_focus_lost)
-      |> assign(:timezone, timezone)
-      |> assign(:masking_enabled, true)
-      |> assign(:mask_headers, mask_headers)
-      |> assign(:mask_query_params, mask_query_params)
-      # Time range and date params passed to all tabs for initialization
-      |> assign(:date_from, date_from)
-      |> assign(:date_to, date_to)
-      |> assign(:circuit_breaker_open, false)
-      |> assign(:message_count, 0)
-      |> assign(:mount_time, System.system_time(:millisecond))
-      |> assign(:last_health_check_time, System.system_time(:millisecond))
-      |> assign(:message_rate, 0.0)
-      |> assign(:dropped_messages, 0)
-      # Per-stream ignore flags for drops that accumulated while hidden/inactive
-      |> assign(:ignore_dropped_for_streams, MapSet.new())
-      # Consolidated drop notification state per stream type (replaces dynamic assigns)
-      |> assign(:drop_notification_state, %{})
-      |> assign(:buffer_queue_len, 0)
-      |> assign(:message_queue_len, 0)
-      |> assign(:memory_usage, "0 KB")
-      |> assign(:active_tab, active_tab)
-      |> assign(:stats_collapsed, stats_collapsed)
-      |> assign(:filters_collapsed, filters_collapsed)
-      |> assign(:time_range, time_range)
-      |> assign(:metric_timeline_graph, metric_timeline_graph)
-      |> assign(:rules_filters, FilterHelpers.default_rules_filters())
-      |> assign(:ws_session_filters, FilterHelpers.default_ws_session_filters())
-      |> assign(:ws_message_filters, FilterHelpers.default_ws_message_filters())
+      |> assign_base_settings(current_user, user_prefs, tenant_settings)
+      |> assign_url_state(mount_params)
+      |> assign_stream_state()
       |> VisibilityHook.attach(
         on_hidden: &on_tab_hidden/1,
         on_visible: &on_tab_visible/1,
         restart_timer: {:monitor_health, @health_check_interval}
       )
-
-    socket =
-      if connected?(socket) do
-        reconnect = detect_reconnect(socket)
-        Process.send_after(self(), :monitor_health, @health_check_interval)
-
-        socket
-        |> subscribe_to_streams(tenant_id)
-        |> assign(:mount_count, (socket.assigns[:mount_count] || 0) + 1)
-        |> assign(:is_reconnect, reconnect)
-      else
-        socket
-      end
+      |> maybe_subscribe_on_connect(tenant_settings.tenant_id)
 
     {:ok, socket}
   end
@@ -1331,6 +1211,160 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   defp update_rate_limit_stats(socket, data) do
     updated_stats = RateLimitHelpers.update_stats(socket.assigns.rate_limit_stats, data)
     assign(socket, :rate_limit_stats, updated_stats)
+  end
+
+  # Mount helpers - extracted to reduce mount/3 complexity
+
+  defp load_user_preferences(nil) do
+    %{auto_pause_enabled: false, pause_on_focus_lost: true, timezone: "UTC"}
+  end
+
+  defp load_user_preferences(current_user) do
+    %{
+      auto_pause_enabled: current_user.auto_pause_on_expand || false,
+      pause_on_focus_lost: current_user.pause_on_focus_lost != false,
+      timezone: current_user.timezone || "UTC"
+    }
+  end
+
+  defp load_tenant_settings(nil) do
+    %{
+      tenant_id: nil,
+      recording_mode: :record_all,
+      rate_limit_stats: RateLimitHelpers.load_rate_limit_stats(nil),
+      mask_headers: Settings.get_mask_headers(nil),
+      mask_query_params: Settings.get_mask_query_params(nil)
+    }
+  end
+
+  defp load_tenant_settings(current_user) do
+    tenant_id = current_user.current_tenant_id
+
+    recording_mode =
+      if tenant_id do
+        Settings.get_recording_mode(tenant_id)
+      else
+        :record_all
+      end
+
+    %{
+      tenant_id: tenant_id,
+      recording_mode: recording_mode,
+      rate_limit_stats: RateLimitHelpers.load_rate_limit_stats(tenant_id),
+      mask_headers: Settings.get_mask_headers(tenant_id),
+      mask_query_params: Settings.get_mask_query_params(tenant_id)
+    }
+  end
+
+  defp parse_mount_params(params) do
+    filters = load_filters_from_params(params, FilterHelpers.default_http_filters())
+    time_range = DatetimeHelpers.parse_time_range(Map.get(params, "time_range"), 5)
+    date_from = Map.get(params, "date_from", "")
+    date_to = Map.get(params, "date_to", "")
+    active_tab = Map.get(params, "monitor_tab", "http")
+    stats_collapsed = parse_pause_param(Map.get(params, "stats_collapsed"))
+    filters_collapsed = parse_pause_param(Map.get(params, "monitor_filters_collapsed"))
+    paused = parse_pause_param(Map.get(params, "paused"))
+    metric_timeline_graph = Map.get(params, "metric_timeline_graph", "total_overhead")
+
+    url_params =
+      build_url_params(
+        params,
+        active_tab,
+        time_range,
+        stats_collapsed,
+        filters_collapsed,
+        paused,
+        date_from,
+        date_to
+      )
+
+    current_uri = build_current_uri(url_params)
+
+    %{
+      filters: filters,
+      time_range: time_range,
+      date_from: date_from,
+      date_to: date_to,
+      active_tab: active_tab,
+      stats_collapsed: stats_collapsed,
+      filters_collapsed: filters_collapsed,
+      paused: paused,
+      metric_timeline_graph: metric_timeline_graph,
+      url_params: url_params,
+      current_uri: current_uri
+    }
+  end
+
+  defp assign_base_settings(socket, current_user, user_prefs, tenant_settings) do
+    socket
+    |> assign(:page_title, "Live Monitor")
+    |> assign(:current_scope, current_user)
+    |> assign(:current_tenant_id, tenant_settings.tenant_id)
+    |> assign(:recording_mode, tenant_settings.recording_mode)
+    |> assign(
+      :performance_metrics_enabled,
+      Application.get_env(:reactive_proxy, :performance_metrics_enabled, true)
+    )
+    |> assign(:rate_limit_stats, tenant_settings.rate_limit_stats)
+    |> assign(:auto_pause_enabled, user_prefs.auto_pause_enabled)
+    |> assign(:pause_on_focus_lost, user_prefs.pause_on_focus_lost)
+    |> assign(:timezone, user_prefs.timezone)
+    |> assign(:masking_enabled, true)
+    |> assign(:mask_headers, tenant_settings.mask_headers)
+    |> assign(:mask_query_params, tenant_settings.mask_query_params)
+  end
+
+  defp assign_url_state(socket, mount_params) do
+    socket
+    |> assign(:current_uri, mount_params.current_uri)
+    |> assign(:url_params, mount_params.url_params)
+    |> assign_new(:return_to, fn -> mount_params.current_uri end)
+    |> assign(:filters, mount_params.filters)
+    |> assign(:paused, mount_params.paused)
+    |> assign(:auto_paused, false)
+    |> assign(:pending_updates, 0)
+    |> assign(:date_from, mount_params.date_from)
+    |> assign(:date_to, mount_params.date_to)
+    |> assign(:active_tab, mount_params.active_tab)
+    |> assign(:stats_collapsed, mount_params.stats_collapsed)
+    |> assign(:filters_collapsed, mount_params.filters_collapsed)
+    |> assign(:time_range, mount_params.time_range)
+    |> assign(:metric_timeline_graph, mount_params.metric_timeline_graph)
+    |> assign(:rules_filters, FilterHelpers.default_rules_filters())
+    |> assign(:ws_session_filters, FilterHelpers.default_ws_session_filters())
+    |> assign(:ws_message_filters, FilterHelpers.default_ws_message_filters())
+  end
+
+  defp assign_stream_state(socket) do
+    now = System.system_time(:millisecond)
+
+    socket
+    |> assign(:circuit_breaker_open, false)
+    |> assign(:message_count, 0)
+    |> assign(:mount_time, now)
+    |> assign(:last_health_check_time, now)
+    |> assign(:message_rate, 0.0)
+    |> assign(:dropped_messages, 0)
+    |> assign(:ignore_dropped_for_streams, MapSet.new())
+    |> assign(:drop_notification_state, %{})
+    |> assign(:buffer_queue_len, 0)
+    |> assign(:message_queue_len, 0)
+    |> assign(:memory_usage, "0 KB")
+  end
+
+  defp maybe_subscribe_on_connect(socket, tenant_id) do
+    if connected?(socket) do
+      reconnect = detect_reconnect(socket)
+      Process.send_after(self(), :monitor_health, @health_check_interval)
+
+      socket
+      |> subscribe_to_streams(tenant_id)
+      |> assign(:mount_count, (socket.assigns[:mount_count] || 0) + 1)
+      |> assign(:is_reconnect, reconnect)
+    else
+      socket
+    end
   end
 
   # Handle params helpers - extracted to reduce handle_params complexity

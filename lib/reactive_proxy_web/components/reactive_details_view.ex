@@ -269,15 +269,13 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
   def details_kv_list(assigns) do
     # Default format function for copy
     default_format = fn items ->
-      items
-      |> Enum.map(fn {k, v} ->
+      Enum.map_join(items, "\n", fn {k, v} ->
         if is_list(v) do
-          Enum.map(v, &"#{k}: #{&1}") |> Enum.join("\n")
+          Enum.map_join(v, "\n", &"#{k}: #{&1}")
         else
           "#{k}: #{v}"
         end
       end)
-      |> Enum.join("\n")
     end
 
     format_fn = assigns.format_for_copy || default_format
@@ -847,22 +845,20 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
   defp format_timestamp(%Ash.NotLoaded{}, _timezone, _format), do: "-"
 
   defp format_timestamp(datetime, timezone, format) do
-    try do
-      dt =
-        case datetime do
-          %DateTime{} = dt -> DateTime.shift_zone!(dt, timezone)
-          %NaiveDateTime{} = ndt -> DateTime.from_naive!(ndt, "Etc/UTC")
-          _ -> datetime
-        end
-
-      case format do
-        "date" -> Calendar.strftime(dt, "%Y-%m-%d")
-        "time" -> Calendar.strftime(dt, "%H:%M:%S.%f")
-        _ -> Calendar.strftime(dt, "%Y-%m-%d %H:%M:%S.%f")
+    dt =
+      case datetime do
+        %DateTime{} = dt -> DateTime.shift_zone!(dt, timezone)
+        %NaiveDateTime{} = ndt -> DateTime.from_naive!(ndt, "Etc/UTC")
+        _ -> datetime
       end
-    rescue
-      _ -> inspect(datetime)
+
+    case format do
+      "date" -> Calendar.strftime(dt, "%Y-%m-%d")
+      "time" -> Calendar.strftime(dt, "%H:%M:%S.%f")
+      _ -> Calendar.strftime(dt, "%Y-%m-%d %H:%M:%S.%f")
     end
+  rescue
+    _ -> inspect(datetime)
   end
 
   @doc """

@@ -483,49 +483,13 @@ defmodule ReactiveProxy.Proxy.H2StreamWriter do
 
     case write_headers_frame(state, status, headers) do
       {:ok, :written, max_frame_size} ->
-        # Initialize collector
         collector = init_collector(state, headers)
         state = %{state | max_frame_size: max_frame_size}
 
-        # Handle different body types: binary, stream_file tuple, or empty
         {state, collector, bytes_sent, write_error} =
-          case response.body do
-            {:stream_file, file_path, size} ->
-              # File-backed body - stream file in chunks
-              Logger.debug(
-                "[H2StreamWriter] Streaming file-backed body: #{file_path} (#{size} bytes)"
-              )
+          write_response_body(state, collector, response.body)
 
-              stream_file_to_client(state, collector, file_path)
-
-            binary when is_binary(binary) and byte_size(binary) > 0 ->
-              updated_collector = update_collector(collector, binary)
-
-              case do_write_data(state, binary) do
-                {:ok, updated_state} ->
-                  {updated_state, updated_collector, byte_size(binary), nil}
-
-                {:error, reason, updated_state} ->
-                  Logger.error("[H2StreamWriter] Data write failed: #{inspect(reason)}")
-                  {updated_state, updated_collector, 0, reason}
-              end
-
-            _ ->
-              # Empty or nil body
-              {state, collector, 0, nil}
-          end
-
-        # Write END_STREAM
-        if write_error == nil do
-          write_end_stream(state)
-        else
-          Logger.warning(
-            "[H2StreamWriter] write_full_response stream #{state.stream_id} had write_error=#{inspect(write_error)}, " <>
-              "sending RST_STREAM instead of END_STREAM"
-          )
-
-          write_rst_stream(state, 0x02)
-        end
+        finalize_response_stream(state, write_error)
 
         %{
           state
@@ -538,7 +502,6 @@ defmodule ReactiveProxy.Proxy.H2StreamWriter do
         }
 
       {:error, :agent_not_found} ->
-        # Expected during connection teardown - log at debug level
         Logger.debug(
           "[H2StreamWriter] Fallback response skipped - connection closed for #{state.connection_id}:#{state.stream_id}"
         )
@@ -552,6 +515,39 @@ defmodule ReactiveProxy.Proxy.H2StreamWriter do
 
         %{state | write_error: reason}
     end
+  end
+
+  defp write_response_body(state, collector, {:stream_file, file_path, size}) do
+    Logger.debug("[H2StreamWriter] Streaming file-backed body: #{file_path} (#{size} bytes)")
+
+    stream_file_to_client(state, collector, file_path)
+  end
+
+  defp write_response_body(state, collector, binary)
+       when is_binary(binary) and byte_size(binary) > 0 do
+    updated_collector = update_collector(collector, binary)
+
+    case do_write_data(state, binary) do
+      {:ok, updated_state} ->
+        {updated_state, updated_collector, byte_size(binary), nil}
+
+      {:error, reason, updated_state} ->
+        Logger.error("[H2StreamWriter] Data write failed: #{inspect(reason)}")
+        {updated_state, updated_collector, 0, reason}
+    end
+  end
+
+  defp write_response_body(state, collector, _empty), do: {state, collector, 0, nil}
+
+  defp finalize_response_stream(state, nil), do: write_end_stream(state)
+
+  defp finalize_response_stream(state, write_error) do
+    Logger.warning(
+      "[H2StreamWriter] write_full_response stream #{state.stream_id} had write_error=#{inspect(write_error)}, " <>
+        "sending RST_STREAM instead of END_STREAM"
+    )
+
+    write_rst_stream(state, 0x02)
   end
 
   # Write an error response when no headers have been sent yet
@@ -758,13 +754,7 @@ defmodule ReactiveProxy.Proxy.H2StreamWriter do
 
     # Check stream window first (local to this writer, no race)
     if state.stream_window <= 0 do
-      state = wait_for_window_update(state)
-
-      if state.write_error do
-        {:error, state.write_error, state}
-      else
-        do_write_data(state, data)
-      end
+      wait_and_retry_write(state, data)
     else
       # Try to atomically consume connection window
       # Use min of stream window and data size as the desired amount
@@ -783,34 +773,33 @@ defmodule ReactiveProxy.Proxy.H2StreamWriter do
 
         got > 0 ->
           # Partial window - send what fits, wait for more
-          to_send = binary_part(data, 0, got)
-          remaining = binary_part(data, got, data_size - got)
-          state = %{state | stream_window: state.stream_window - got}
-
-          case write_data_frames(state, to_send) do
-            :ok ->
-              state = wait_for_window_update(state)
-
-              if state.write_error do
-                {:error, state.write_error, state}
-              else
-                do_write_data(state, remaining)
-              end
-
-            {:error, reason} ->
-              {:error, reason, state}
-          end
+          write_partial_and_continue(state, data, data_size, got)
 
         true ->
           # No connection window available - wait for WINDOW_UPDATE
-          state = wait_for_window_update(state)
-
-          if state.write_error do
-            {:error, state.write_error, state}
-          else
-            do_write_data(state, data)
-          end
+          wait_and_retry_write(state, data)
       end
+    end
+  end
+
+  defp wait_and_retry_write(state, data) do
+    state = wait_for_window_update(state)
+
+    if state.write_error do
+      {:error, state.write_error, state}
+    else
+      do_write_data(state, data)
+    end
+  end
+
+  defp write_partial_and_continue(state, data, data_size, got) do
+    to_send = binary_part(data, 0, got)
+    remaining = binary_part(data, got, data_size - got)
+    state = %{state | stream_window: state.stream_window - got}
+
+    case write_data_frames(state, to_send) do
+      :ok -> wait_and_retry_write(state, remaining)
+      {:error, reason} -> {:error, reason, state}
     end
   end
 

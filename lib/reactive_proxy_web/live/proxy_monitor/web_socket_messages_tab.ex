@@ -865,30 +865,29 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
           message_id_str = to_string(message.id)
 
           if MapSet.member?(cleaned_expanded_rows, message_id_str) do
-            case Ash.get(WebSocketMessage, message.id, actor: current_user, tenant: tenant_id) do
-              {:ok, db_message} ->
-                case Ash.load(
-                       db_message,
-                       ws_message_expand_fields() ++ [session: ws_session_expand_fields()],
-                       actor: current_user,
-                       tenant: tenant_id
-                     ) do
-                  {:ok, loaded_message} ->
-                    Map.put(loaded_message, :expanded, true)
-
-                  {:error, _} ->
-                    message
-                end
-
-              {:error, _} ->
-                message
-            end
+            load_expanded_message(message, current_user, tenant_id)
           else
             message
           end
         end)
 
       {enriched_messages, cleaned_expanded_rows}
+    end
+  end
+
+  defp load_expanded_message(message, current_user, tenant_id) do
+    with {:ok, db_message} <-
+           Ash.get(WebSocketMessage, message.id, actor: current_user, tenant: tenant_id),
+         {:ok, loaded_message} <-
+           Ash.load(
+             db_message,
+             ws_message_expand_fields() ++ [session: ws_session_expand_fields()],
+             actor: current_user,
+             tenant: tenant_id
+           ) do
+      Map.put(loaded_message, :expanded, true)
+    else
+      {:error, _} -> message
     end
   end
 
