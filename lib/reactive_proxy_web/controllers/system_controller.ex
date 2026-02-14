@@ -383,6 +383,7 @@ defmodule ReactiveProxyWeb.SystemController do
   end
 
   # Convert known string params to atoms for Ash
+  # SECURITY: Only converts known parameter keys to atoms to prevent atom exhaustion DoS
   defp convert_atom_params(params) do
     atom_fields = [
       "inbound_protocol_preference",
@@ -421,27 +422,49 @@ defmodule ReactiveProxyWeb.SystemController do
       "save_large_payload_to_file_domains"
     ]
 
+    # Combine all allowed fields - only these can be converted to atoms
+    allowed_fields = atom_fields ++ boolean_fields ++ list_fields
+
     params
     |> Enum.reduce(%{}, fn {key, value}, acc ->
-      atom_key = String.to_atom(key)
+      # SECURITY FIX: Only convert key to atom if it's in the allowlist
+      # This prevents atom exhaustion DoS attacks
+      if key in allowed_fields do
+        atom_key = String.to_existing_atom(key)
 
-      converted_value =
-        cond do
-          key in atom_fields and is_binary(value) ->
-            String.to_atom(value)
+        converted_value =
+          cond do
+            key in atom_fields and is_binary(value) ->
+              # SECURITY FIX: Use String.to_existing_atom/1 for predefined atom values
+              # If the value isn't a known atom, this will raise ArgumentError
+              # This is better than creating unlimited new atoms
+              try do
+                String.to_existing_atom(value)
+              rescue
+                ArgumentError ->
+                  # If atom doesn't exist, keep as string and let Ash handle validation
+                  value
+              end
 
-          key in boolean_fields and is_binary(value) ->
-            value in ["true", "1"]
+            key in boolean_fields and is_binary(value) ->
+              value in ["true", "1"]
 
-          key in list_fields ->
-            # List fields are passed through as-is (already arrays from JSON)
-            value
+            key in list_fields ->
+              # List fields are passed through as-is (already arrays from JSON)
+              value
 
-          true ->
-            value
-        end
+            true ->
+              value
+          end
 
-      Map.put(acc, atom_key, converted_value)
+        Map.put(acc, atom_key, converted_value)
+      else
+        # Unknown parameter - skip it to prevent atom creation
+        # Log warning for debugging
+        require Logger
+        Logger.warning("Skipping unknown parameter: #{key}")
+        acc
+      end
     end)
   end
 end

@@ -24,6 +24,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   alias ReactiveProxy.Proxy.ProtocolDetector
   alias ReactiveProxy.Proxy.Response
   alias ReactiveProxy.Proxy.RoutingRuleEngine
+  alias ReactiveProxy.Proxy.SsrfProtection
   alias ReactiveProxy.Proxy.TlsHandshakeParser
   alias ReactiveProxy.Proxy.TlsInfoExtractor
   alias ReactiveProxy.Proxy.WebSocketHandler
@@ -1814,7 +1815,33 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       )
     end
 
-    # Connect to upstream server first
+    # SECURITY: Validate host to prevent SSRF attacks
+    case SsrfProtection.validate_connection(host, port) do
+      :ok ->
+        # Host validation passed, proceed with connection
+        connect_to_upstream(socket, host, port, request_data, client_ip, tenant_id)
+
+      {:error, reason} ->
+        Logger.error(
+          "[CONNECT] ⛔ SSRF protection blocked connection to #{host}:#{port} - reason: #{inspect(reason)}"
+        )
+
+        error_response = """
+        HTTP/1.1 403 Forbidden\r
+        Content-Type: text/plain\r
+        Connection: close\r
+        \r
+        Access to #{host}:#{port} is blocked by SSRF protection (#{reason})
+        """
+
+        send_to_socket(socket, error_response)
+        :gen_tcp.close(socket)
+        :error
+    end
+  end
+
+  # Connect to upstream server (extracted for clarity after SSRF check)
+  defp connect_to_upstream(socket, host, port, request_data, client_ip, tenant_id) do
     case :gen_tcp.connect(String.to_charlist(host), port, [:binary, active: false, packet: :raw]) do
       {:ok, upstream_socket} ->
         # Send 200 Connection established to client

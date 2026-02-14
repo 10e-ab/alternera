@@ -37,6 +37,13 @@
 
 ### Features
 
+## Testing Infrastructure
+- [ ] Add remote server support for system_test and load_test (see docs/REMOTE_TESTING_SUPPORT.md)
+  - Phase 1: Make host/port configurable via environment variables (2-4 hours)
+  - Phase 2-4: Replace IP-based tenant ID with header-based, RPC with HTTP API, direct DB with API calls (1-2 days)
+  - Current blockers: IP-based tenant identification (127.0.0.3/4/5), RPC configuration, direct database access
+  - Decision needed: Just custom ports (Phase 1) or full remote support (Phases 1-4)?
+
 ## Code Quality & Refactoring
 - [ ] Can we start fresh with one migration?
 
