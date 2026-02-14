@@ -10,7 +10,7 @@ defmodule ReactiveProxyWeb.Security.CspHeadersTest do
       csp_header = get_resp_header(conn, "content-security-policy")
 
       # Verify CSP header is present
-      assert length(csp_header) > 0, "CSP header should be present"
+      assert csp_header != [], "CSP header should be present"
 
       csp_value = List.first(csp_header)
 

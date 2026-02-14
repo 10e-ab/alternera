@@ -8,7 +8,7 @@ defmodule ReactiveProxyWeb.Security.AtomExhaustionTest do
 
       # Try to send many requests with unique, unknown parameter keys
       # This should NOT create new atoms
-      for i <- 1..100 do
+      for _i <- 1..100 do
         # These are unknown parameter keys that should be rejected
         _result =
           ReactiveProxyWeb.SystemController.__info__(:functions)

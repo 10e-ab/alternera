@@ -47,14 +47,13 @@ defmodule ReactiveProxy.Proxy.SsrfProtection do
       {:error, :metadata_service}
   """
   def validate_connection(host, port, opts \\ []) do
-    with :ok <- validate_port(port),
-         :ok <- validate_host(host, opts) do
-      :ok
+    with :ok <- validate_port(port) do
+      validate_host(host, opts)
     end
   end
 
   # Validate port is in valid range
-  defp validate_port(port) when is_integer(port) and port > 0 and port <= 65535, do: :ok
+  defp validate_port(port) when is_integer(port) and port > 0 and port <= 65_535, do: :ok
 
   defp validate_port(port) when is_binary(port) do
     case Integer.parse(port) do

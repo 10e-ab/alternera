@@ -13,7 +13,7 @@ defmodule ReactiveProxy.Proxy.SsrfProtectionTest do
       assert :ok = SsrfProtection.validate_connection("example.com", 80)
       assert :ok = SsrfProtection.validate_connection("example.com", 443)
       assert :ok = SsrfProtection.validate_connection("example.com", 8080)
-      assert :ok = SsrfProtection.validate_connection("example.com", 65535)
+      assert :ok = SsrfProtection.validate_connection("example.com", 65_535)
     end
   end
 
@@ -79,7 +79,7 @@ defmodule ReactiveProxy.Proxy.SsrfProtectionTest do
     test "blocks invalid port numbers" do
       assert {:error, :invalid_port} = SsrfProtection.validate_connection("example.com", 0)
       assert {:error, :invalid_port} = SsrfProtection.validate_connection("example.com", -1)
-      assert {:error, :invalid_port} = SsrfProtection.validate_connection("example.com", 65536)
+      assert {:error, :invalid_port} = SsrfProtection.validate_connection("example.com", 65_536)
       assert {:error, :invalid_port} = SsrfProtection.validate_connection("example.com", 100_000)
     end
 
