@@ -243,7 +243,7 @@ defmodule ReactiveProxyWeb.Layouts do
           notification.severity == :info && "text-blue-800 dark:text-blue-200"
         ]}>
           <strong>{notification.title}</strong>
-          <span class="hidden sm:inline"> —             {notification.message}</span>
+          <span class="hidden sm:inline"> —   {notification.message}</span>
         </span>
         <.link
           :if={notification.link}
