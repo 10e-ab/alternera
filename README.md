@@ -159,48 +159,40 @@ The project also includes ExUnit-based integration tests in `test/integration/`.
 mix test --no-start --only integration
 ```
 
-## 📦 Available Commands
+### System Tests
+End-to-end tests that run against a live, externally running proxy server. These test real-world scenarios including protocol handling, body storage, and tenant-specific behavior.
 
 ```bash
-# Development
-make server         # Start Phoenix server
-make run           # Start with IEx console
-make test          # Run unit tests
-make format        # Format code
-make precommit     # Run pre-commit checks
+# Run all system tests
+./system_test/run_system_test.sh
 
-# Database
-make db.setup      # Create and migrate database
-make db.reset      # Reset database
-make db.seed       # Seed with initial data
+# Run a specific test file
+./system_test/run_system_test.sh system_test/body_storage_threshold_test.exs
 
-# Docker
-make docker.up     # Start with Docker Compose
-make docker.down   # Stop services
-make docker.logs   # View logs
-make docker.shell  # Open container shell
-
-# Utilities
-make help          # Show all available commands
-make check         # Check system requirements
+# Run with network setup (for tests requiring loopback aliases)
+./system_test/run_system_test.sh --setup-network
 ```
 
-## 🐳 Docker Development
+**Prerequisites:** Proxy server running on port 8888, Phoenix on port 4000, and system test tenants set up (`mix run system_test/setup_tenants.exs`). See [System Test Documentation](system_test/SYSTEM_TEST.md) for details.
 
-For Docker-based development with hot reload:
+### Load Tests
+Performance tests that measure proxy throughput under various traffic conditions.
 
 ```bash
-# Start development environment (recommended)
-docker-compose -f docker-compose.dev.yml up
+# Start the server with high file descriptor limits
+./scripts/start_server.sh
 
-# Or use the Makefile
-make docker.dev
+# Run load tests by protocol
+./load_test/run_load_test.sh http       # HTTP/1.1
+./load_test/run_load_test.sh https      # HTTPS
+./load_test/run_load_test.sh http2      # HTTP/2
+./load_test/run_load_test.sh websocket  # WebSocket
 
-# For production-like environment
-docker-compose up -d
+# Run a specific scenario (1=light, 2=medium, 3=heavy, 4=peak, 5=overload)
+./load_test/run_load_test.sh http -s 3
 ```
 
-**Note:** The development setup mounts your local code for hot reload, while the production setup builds a complete image.
+See [Load Test Documentation](load_test/LOAD_TEST.md) and [Tuning Guide](load_test/TUNING.md) for details.
 
 ## 🔒 Security Notes
 
@@ -226,10 +218,6 @@ See [Timeout Configuration Documentation](docs/TIMEOUT_CONFIGURATION.md) for det
 
 For the project todo list and upcoming features, see [TODO.md](TODO.md).
 
-## Learn more
+## About
 
-* Official website: https://www.phoenixframework.org/
-* Guides: https://hexdocs.pm/phoenix/overview.html
-* Docs: https://hexdocs.pm/phoenix
-* Forum: https://elixirforum.com/c/phoenix-forum
-* Source: https://github.com/phoenixframework/phoenix
+ReactiveProxy is developed by [10e](https://www.10e.se).
