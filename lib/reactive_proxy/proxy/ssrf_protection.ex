@@ -185,7 +185,7 @@ defmodule ReactiveProxy.Proxy.SsrfProtection do
         {:error, :private_ip}
 
       # Multicast: ff00::/8
-      a == 0xFF00 ->
+      (a &&& 0xFF00) == 0xFF00 ->
         {:error, :multicast_address}
 
       # Allow all other IPv6 addresses
