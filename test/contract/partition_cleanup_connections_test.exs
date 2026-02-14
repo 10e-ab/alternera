@@ -5,26 +5,30 @@ defmodule ReactiveProxy.Contract.PartitionCleanupConnectionsTest do
   """
   use ExUnit.Case, async: true
 
+  alias ReactiveProxy.Accounts.Changes.CreateTenantPartitions
+  alias ReactiveProxy.Settings.Defaults
+  alias ReactiveProxy.Workers.{PartitionCleanupWorker, PartitionMaintenanceWorker}
+
   describe "PartitionCleanupWorker" do
     test "includes :inbound_connections in table types" do
-      table_types = get_module_attribute(ReactiveProxy.Workers.PartitionCleanupWorker)
+      table_types = get_module_attribute(PartitionCleanupWorker)
       assert :inbound_connections in table_types
     end
 
     test "includes :outbound_connections in table types" do
-      table_types = get_module_attribute(ReactiveProxy.Workers.PartitionCleanupWorker)
+      table_types = get_module_attribute(PartitionCleanupWorker)
       assert :outbound_connections in table_types
     end
   end
 
   describe "PartitionMaintenanceWorker" do
     test "includes :inbound_connections in table types" do
-      table_types = get_module_attribute(ReactiveProxy.Workers.PartitionMaintenanceWorker)
+      table_types = get_module_attribute(PartitionMaintenanceWorker)
       assert :inbound_connections in table_types
     end
 
     test "includes :outbound_connections in table types" do
-      table_types = get_module_attribute(ReactiveProxy.Workers.PartitionMaintenanceWorker)
+      table_types = get_module_attribute(PartitionMaintenanceWorker)
       assert :outbound_connections in table_types
     end
   end
@@ -32,14 +36,14 @@ defmodule ReactiveProxy.Contract.PartitionCleanupConnectionsTest do
   describe "CreateTenantPartitions" do
     test "includes :inbound_connections in table types" do
       table_types =
-        get_module_attribute(ReactiveProxy.Accounts.Changes.CreateTenantPartitions)
+        get_module_attribute(CreateTenantPartitions)
 
       assert :inbound_connections in table_types
     end
 
     test "includes :outbound_connections in table types" do
       table_types =
-        get_module_attribute(ReactiveProxy.Accounts.Changes.CreateTenantPartitions)
+        get_module_attribute(CreateTenantPartitions)
 
       assert :outbound_connections in table_types
     end
@@ -47,19 +51,19 @@ defmodule ReactiveProxy.Contract.PartitionCleanupConnectionsTest do
 
   describe "Settings.Defaults" do
     test "provides inbound_connections_retention_default_weeks" do
-      result = ReactiveProxy.Settings.Defaults.inbound_connections_retention_default_weeks()
+      result = Defaults.inbound_connections_retention_default_weeks()
       assert is_integer(result)
       assert result > 0
     end
 
     test "provides outbound_connections_retention_default_weeks" do
-      result = ReactiveProxy.Settings.Defaults.outbound_connections_retention_default_weeks()
+      result = Defaults.outbound_connections_retention_default_weeks()
       assert is_integer(result)
       assert result > 0
     end
 
     test "retention section includes connection defaults" do
-      section = ReactiveProxy.Settings.Defaults.section(:retention)
+      section = Defaults.section(:retention)
       assert Map.has_key?(section, :inbound_connections_retention_weeks)
       assert Map.has_key?(section, :outbound_connections_retention_weeks)
     end

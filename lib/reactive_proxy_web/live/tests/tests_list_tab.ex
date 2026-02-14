@@ -1263,9 +1263,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   defp force_restream_test(socket, test_id) do
     # Guard against the case where the stream isn't initialized yet
     # (e.g., component was just created via send_update after async task completed)
-    unless Map.has_key?(socket.assigns, :streams) do
-      socket
-    else
+    if Map.has_key?(socket.assigns, :streams) do
       tenant_id = socket.assigns.tenant_id
       current_user = socket.assigns.current_user
 
@@ -1297,6 +1295,8 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
         _ ->
           socket
       end
+    else
+      socket
     end
   end
 

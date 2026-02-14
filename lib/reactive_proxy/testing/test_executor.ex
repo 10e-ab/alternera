@@ -16,7 +16,13 @@ defmodule ReactiveProxy.Testing.TestExecutor do
     RequestQueryAssertion
   }
 
-  alias ReactiveProxy.Testing.{Test, TestExecutionRecorder, TestMatcher, VariableSubstitutor}
+  alias ReactiveProxy.Testing.{
+    Test,
+    TestExecutionBuffer,
+    TestExecutionRecorder,
+    TestMatcher,
+    VariableSubstitutor
+  }
 
   # Broadcast test execution result to LiveView
   # Handles both Ash structs and plain maps
@@ -759,7 +765,7 @@ defmodule ReactiveProxy.Testing.TestExecutor do
       end
     else
       # Normal request - batch via buffer to reduce DB pool pressure
-      ReactiveProxy.Testing.TestExecutionBuffer.record_async(execution_data, broadcast_fn)
+      TestExecutionBuffer.record_async(execution_data, broadcast_fn)
     end
   end
 

@@ -49,71 +49,10 @@ defmodule ReactiveProxy.Workers.CertificateExpiryChecker do
     threshold = DateTime.add(now, @warning_threshold_days, :day)
 
     # Collect all certificates expiring within the warning threshold
-    expiring_certs = []
-
-    # 1. Check TenantCertificates (active)
     expiring_certs =
-      case Ash.read(
-             TenantCertificate
-             |> Ash.Query.filter(
-               expr(tenant_id == ^tenant.id and active == true and valid_until <= ^threshold)
-             ),
-             actor: actor,
-             tenant: tenant.id
-           ) do
-        {:ok, certs} ->
-          Enum.reduce(certs, expiring_certs, fn cert, acc ->
-            [{:tenant_cert, cert.id, cert.name, cert.valid_until} | acc]
-          end)
-
-        {:error, error} ->
-          Logger.warning(
-            "[CertificateExpiryChecker] Failed to read tenant certs for #{tenant.id}: #{inspect(error)}"
-          )
-
-          expiring_certs
-      end
-
-    # 2. Check CaCertificates
-    expiring_certs =
-      case Ash.read(
-             CaCertificate
-             |> Ash.Query.filter(expr(tenant_id == ^tenant.id and valid_until <= ^threshold)),
-             actor: actor
-           ) do
-        {:ok, certs} ->
-          Enum.reduce(certs, expiring_certs, fn cert, acc ->
-            [{:ca_cert, cert.id, cert.name, cert.valid_until} | acc]
-          end)
-
-        {:error, error} ->
-          Logger.warning(
-            "[CertificateExpiryChecker] Failed to read CA certs for #{tenant.id}: #{inspect(error)}"
-          )
-
-          expiring_certs
-      end
-
-    # 3. Check UpstreamCaCertificates
-    expiring_certs =
-      case Ash.read(
-             UpstreamCaCertificate
-             |> Ash.Query.filter(expr(tenant_id == ^tenant.id and valid_until <= ^threshold)),
-             actor: actor,
-             tenant: tenant.id
-           ) do
-        {:ok, certs} ->
-          Enum.reduce(certs, expiring_certs, fn cert, acc ->
-            [{:upstream_ca_cert, cert.id, cert.name, cert.valid_until} | acc]
-          end)
-
-        {:error, error} ->
-          Logger.warning(
-            "[CertificateExpiryChecker] Failed to read upstream CA certs for #{tenant.id}: #{inspect(error)}"
-          )
-
-          expiring_certs
-      end
+      find_expiring_tenant_certs(tenant, threshold, actor) ++
+        find_expiring_ca_certs(tenant, threshold, actor) ++
+        find_expiring_upstream_ca_certs(tenant, threshold, actor)
 
     # Create/update notifications for expiring certs
     created =
@@ -136,22 +75,77 @@ defmodule ReactiveProxy.Workers.CertificateExpiryChecker do
     {:ok, %{expiring: length(expiring_certs), created: created, resolved: resolved}}
   end
 
+  defp find_expiring_tenant_certs(tenant, threshold, actor) do
+    case Ash.read(
+           TenantCertificate
+           |> Ash.Query.filter(
+             expr(tenant_id == ^tenant.id and active == true and valid_until <= ^threshold)
+           ),
+           actor: actor,
+           tenant: tenant.id
+         ) do
+      {:ok, certs} ->
+        Enum.map(certs, &{:tenant_cert, &1.id, &1.name, &1.valid_until})
+
+      {:error, error} ->
+        Logger.warning(
+          "[CertificateExpiryChecker] Failed to read tenant certs for #{tenant.id}: #{inspect(error)}"
+        )
+
+        []
+    end
+  end
+
+  defp find_expiring_ca_certs(tenant, threshold, actor) do
+    case Ash.read(
+           CaCertificate
+           |> Ash.Query.filter(expr(tenant_id == ^tenant.id and valid_until <= ^threshold)),
+           actor: actor
+         ) do
+      {:ok, certs} ->
+        Enum.map(certs, &{:ca_cert, &1.id, &1.name, &1.valid_until})
+
+      {:error, error} ->
+        Logger.warning(
+          "[CertificateExpiryChecker] Failed to read CA certs for #{tenant.id}: #{inspect(error)}"
+        )
+
+        []
+    end
+  end
+
+  defp find_expiring_upstream_ca_certs(tenant, threshold, actor) do
+    case Ash.read(
+           UpstreamCaCertificate
+           |> Ash.Query.filter(expr(tenant_id == ^tenant.id and valid_until <= ^threshold)),
+           actor: actor,
+           tenant: tenant.id
+         ) do
+      {:ok, certs} ->
+        Enum.map(certs, &{:upstream_ca_cert, &1.id, &1.name, &1.valid_until})
+
+      {:error, error} ->
+        Logger.warning(
+          "[CertificateExpiryChecker] Failed to read upstream CA certs for #{tenant.id}: #{inspect(error)}"
+        )
+
+        []
+    end
+  end
+
   defp upsert_expiry_notification(tenant_id, type, cert_id, name, valid_until, now, actor) do
     days_until = DateTime.diff(valid_until, now, :day)
 
     severity =
-      cond do
-        days_until < 0 -> :error
-        days_until <= @error_threshold_days -> :error
-        true -> :warning
-      end
+      if days_until <= @error_threshold_days, do: :error, else: :warning
 
     reference_id = "cert_expiry:#{type}:#{cert_id}"
 
     title =
-      cond do
-        days_until < 0 -> "Certificate Expired"
-        true -> "Certificate Expiring"
+      if days_until < 0 do
+        "Certificate Expired"
+      else
+        "Certificate Expiring"
       end
 
     message =

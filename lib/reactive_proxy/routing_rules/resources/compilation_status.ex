@@ -12,6 +12,8 @@ defmodule ReactiveProxy.RoutingRules.CompilationStatus do
   - Available versions for UI display
   """
 
+  alias ReactiveProxy.RoutingRules.RuleEvaluator
+
   use Ash.Resource,
     domain: ReactiveProxy.RoutingRules,
     data_layer: AshPostgres.DataLayer,
@@ -150,7 +152,7 @@ defmodule ReactiveProxy.RoutingRules.CompilationStatus do
       # Invalidate the eval mode cache when active_version changes
       change after_action(fn changeset, result, _context ->
                tenant_id = result.tenant_id
-               ReactiveProxy.RoutingRules.RuleEvaluator.invalidate_eval_mode_cache(tenant_id)
+               RuleEvaluator.invalidate_eval_mode_cache(tenant_id)
                {:ok, result}
              end)
     end

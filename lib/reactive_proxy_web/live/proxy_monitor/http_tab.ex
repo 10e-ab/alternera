@@ -156,41 +156,42 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   def update(assigns, socket) do
     socket =
       socket
-      |> assign(:tenant_id, assigns.tenant_id)
-      |> assign(:current_user, assigns[:current_user])
-      |> assign(:timezone, assigns[:timezone] || "UTC")
-      |> assign(:stats_collapsed, assigns[:stats_collapsed] || false)
-      |> assign(:filters_collapsed, assigns[:filters_collapsed] || false)
-      |> assign(:return_to, assigns[:return_to])
-      # Settings passed from parent
-      |> assign(:recording_mode, assigns[:recording_mode] || :record_all)
-      |> assign_new(:probes_enabled, fn -> ReactiveProxy.Features.probes_enabled?() end)
-      |> assign(:masking_enabled, assigns[:masking_enabled] || false)
-      |> assign(:mask_headers, assigns[:mask_headers] || [])
-      |> assign(:mask_query_params, assigns[:mask_query_params] || [])
-      # Parent tracks pending_updates globally
-      |> assign(:pending_updates, assigns[:pending_updates] || 0)
-      # Auto-pause when expanding rows setting
-      |> assign(:auto_pause_enabled, assigns[:auto_pause_enabled] || false)
-      # Sync paused state from parent (for auto-pause feature)
-      |> then(fn s ->
-        if Map.has_key?(assigns, :paused) do
-          assign(s, :paused, assigns.paused)
-        else
-          s
-        end
-      end)
-      # Track if pause was triggered by auto-pause (vs manual)
-      |> then(fn s ->
-        if Map.has_key?(assigns, :auto_paused) do
-          assign(s, :auto_paused, assigns.auto_paused)
-        else
-          s
-        end
-      end)
+      |> sync_parent_assigns(assigns)
+      |> sync_optional_assigns(assigns)
       |> maybe_initialize(assigns)
 
     {:ok, socket}
+  end
+
+  defp sync_parent_assigns(socket, assigns) do
+    socket
+    |> assign(:tenant_id, assigns.tenant_id)
+    |> assign(:current_user, assigns[:current_user])
+    |> assign(:timezone, assigns[:timezone] || "UTC")
+    |> assign(:stats_collapsed, assigns[:stats_collapsed] || false)
+    |> assign(:filters_collapsed, assigns[:filters_collapsed] || false)
+    |> assign(:return_to, assigns[:return_to])
+    |> assign(:recording_mode, assigns[:recording_mode] || :record_all)
+    |> assign_new(:probes_enabled, fn -> ReactiveProxy.Features.probes_enabled?() end)
+    |> assign(:masking_enabled, assigns[:masking_enabled] || false)
+    |> assign(:mask_headers, assigns[:mask_headers] || [])
+    |> assign(:mask_query_params, assigns[:mask_query_params] || [])
+    |> assign(:pending_updates, assigns[:pending_updates] || 0)
+    |> assign(:auto_pause_enabled, assigns[:auto_pause_enabled] || false)
+  end
+
+  defp sync_optional_assigns(socket, assigns) do
+    socket
+    |> maybe_assign(assigns, :paused)
+    |> maybe_assign(assigns, :auto_paused)
+  end
+
+  defp maybe_assign(socket, assigns, key) do
+    if Map.has_key?(assigns, key) do
+      assign(socket, key, assigns[key])
+    else
+      socket
+    end
   end
 
   defp maybe_initialize(socket, assigns) do
@@ -1160,13 +1161,21 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   def exchange_passes_filters?(exchange, filters, filters_lc) do
     # Use short-circuit evaluation for efficiency - stop at first non-match
     # Uses precomputed lowercase filter values (filters_lc) for text matching
+    exchange_passes_basic_filters?(exchange, filters, filters_lc) and
+      exchange_passes_content_filters?(exchange, filters, filters_lc)
+  end
+
+  defp exchange_passes_basic_filters?(exchange, filters, filters_lc) do
     exchange_method_matches?(exchange, filters["methods"]) and
       exchange_url_matches?(exchange, filters_lc.url) and
       exchange_status_matches?(exchange, filters["status"]) and
       exchange_protocol_matches?(exchange, filters_lc.protocol) and
       exchange_client_protocol_matches?(exchange, filters_lc.client_protocol) and
-      exchange_response_time_matches?(exchange, filters) and
-      exchange_body_matches?(exchange, filters_lc.body) and
+      exchange_response_time_matches?(exchange, filters)
+  end
+
+  defp exchange_passes_content_filters?(exchange, filters, filters_lc) do
+    exchange_body_matches?(exchange, filters_lc.body) and
       exchange_headers_matches?(exchange, filters_lc.headers) and
       exchange_query_params_matches?(exchange, filters_lc.query_params) and
       exchange_request_body_size_matches?(exchange, filters["request_body_size"]) and
@@ -1490,42 +1499,38 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
         exchange_id_str = to_string(exchange.id)
 
         if MapSet.member?(expanded_rows, exchange_id_str) do
-          # Load full details for this expanded exchange
-          # Need to fetch fresh from DB since exchange might be a plain map
-          case Ash.get(HttpExchange, exchange.id, actor: current_user, tenant: tenant_id) do
-            {:ok, db_exchange} ->
-              case Ash.load(
-                     db_exchange,
-                     [
-                       :proxy_user,
-                       :request_text_body,
-                       :request_binary_body,
-                       :response_text_body,
-                       :response_binary_body,
-                       :request_headers,
-                       :response_headers,
-                       :query_params
-                     ],
-                     actor: current_user,
-                     tenant: tenant_id
-                   ) do
-                {:ok, loaded_exchange} ->
-                  loaded_exchange
-                  |> Map.put(:expanded, true)
-                  |> Map.put(:proxy_user_name, get_proxy_user_name(loaded_exchange))
-
-                {:error, _} ->
-                  exchange
-              end
-
-            {:error, _} ->
-              # Not in DB (shouldn't happen for recorded data)
-              exchange
-          end
+          load_expanded_exchange(exchange, current_user, tenant_id)
         else
           exchange
         end
       end)
+    end
+  end
+
+  defp load_expanded_exchange(exchange, current_user, tenant_id) do
+    with {:ok, db_exchange} <-
+           Ash.get(HttpExchange, exchange.id, actor: current_user, tenant: tenant_id),
+         {:ok, loaded_exchange} <-
+           Ash.load(
+             db_exchange,
+             [
+               :proxy_user,
+               :request_text_body,
+               :request_binary_body,
+               :response_text_body,
+               :response_binary_body,
+               :request_headers,
+               :response_headers,
+               :query_params
+             ],
+             actor: current_user,
+             tenant: tenant_id
+           ) do
+      loaded_exchange
+      |> Map.put(:expanded, true)
+      |> Map.put(:proxy_user_name, get_proxy_user_name(loaded_exchange))
+    else
+      {:error, _} -> exchange
     end
   end
 

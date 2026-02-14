@@ -180,8 +180,8 @@ defmodule ReactiveProxyWeb.SystemController do
   across BEAM process boundaries.
   """
   def invalidate_tests_cache(conn, %{"tenant_id" => tenant_id}) do
-    alias ReactiveProxy.Testing.TestsStorage
     alias ReactiveProxy.Testing.TestMatcher
+    alias ReactiveProxy.Testing.TestsStorage
 
     # Invalidate the tests compilation status cache
     TestsStorage.invalidate_cache(tenant_id)
@@ -365,8 +365,8 @@ defmodule ReactiveProxyWeb.SystemController do
 
   # Internal helper for tests cache invalidation
   defp invalidate_tests_cache_internal(tenant_id) do
-    alias ReactiveProxy.Testing.TestsStorage
     alias ReactiveProxy.Testing.TestMatcher
+    alias ReactiveProxy.Testing.TestsStorage
 
     TestsStorage.invalidate_cache(tenant_id)
     TestMatcher.clear_cache()

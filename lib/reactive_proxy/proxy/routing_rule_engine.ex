@@ -7,6 +7,7 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
   use GenServer
   require Logger
 
+  alias Ecto.Adapters.SQL.Sandbox
   alias ReactiveProxy.Proxy.HttpUtils
   alias ReactiveProxy.Proxy.RoutingRuleMatcher
   alias ReactiveProxy.Proxy.RoutingRuleTransformer
@@ -84,8 +85,8 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
     case result do
       {:ok, gen_server_pid} ->
         try do
-          Ecto.Adapters.SQL.Sandbox.allow(ReactiveProxy.Repo, test_pid, gen_server_pid)
-          Ecto.Adapters.SQL.Sandbox.allow(ReactiveProxy.TrafficRepo, test_pid, gen_server_pid)
+          Sandbox.allow(ReactiveProxy.Repo, test_pid, gen_server_pid)
+          Sandbox.allow(ReactiveProxy.TrafficRepo, test_pid, gen_server_pid)
         rescue
           _ -> :ok
         end

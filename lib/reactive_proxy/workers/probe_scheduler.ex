@@ -25,10 +25,7 @@ defmodule ReactiveProxy.Workers.ProbeScheduler do
   @impl Oban.Worker
   def perform(%Oban.Job{args: args}) do
     # Skip execution if probes feature is disabled
-    unless Features.probes_enabled?() do
-      Logger.debug("[ProbeScheduler] Probes feature is disabled, skipping")
-      :ok
-    else
+    if Features.probes_enabled?() do
       case args do
         %{"action" => "execute", "test_id" => test_id, "tenant_id" => tenant_id} ->
           execute_test(test_id, tenant_id)
@@ -36,6 +33,9 @@ defmodule ReactiveProxy.Workers.ProbeScheduler do
         _ ->
           schedule_due_tests()
       end
+    else
+      Logger.debug("[ProbeScheduler] Probes feature is disabled, skipping")
+      :ok
     end
   end
 

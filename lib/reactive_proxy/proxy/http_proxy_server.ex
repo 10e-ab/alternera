@@ -15,8 +15,8 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   alias ReactiveProxy.Proxy.ConnectionRecorder
   alias ReactiveProxy.Proxy.ConnectionTracker
   alias ReactiveProxy.Proxy.Http2Handler
-  alias ReactiveProxy.Proxy.HTTPError
   alias ReactiveProxy.Proxy.HttpClientAdapter
+  alias ReactiveProxy.Proxy.HTTPError
   alias ReactiveProxy.Proxy.HttpExchangeRecorder
   alias ReactiveProxy.Proxy.HttpUtils
   alias ReactiveProxy.Proxy.MintPoolHttpClient
@@ -513,8 +513,8 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     # Handle both atom and string methods (keep-alive requests may return strings)
     with {:ok, {:http_request, method, uri, version}} <-
            :gen_tcp.recv(socket, 0, timeout),
-         {:ok, headers} <- read_headers(socket, connection_id),
-         method_str = if(is_atom(method), do: Atom.to_string(method), else: method) do
+         {:ok, headers} <- read_headers(socket, connection_id) do
+      method_str = if(is_atom(method), do: Atom.to_string(method), else: method)
       # Body reading is deferred until after authentication
       request_data = %{
         method: method_str,
@@ -1507,7 +1507,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     request_data = Map.put(request_data, :process_start_time, process_start_time)
 
     # Check if IP is blocked due to too many failed auth attempts
-    if AuthRateLimiter.is_blocked?(request_data.client_ip) do
+    if AuthRateLimiter.blocked?(request_data.client_ip) do
       Logger.warning("Request from blocked IP #{request_data.client_ip} (rate limited)")
       send_error_response(socket, 429, "Too Many Requests - Please try again later")
       close_socket(socket)
@@ -1536,52 +1536,15 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
               |> Map.put(:user_id, user_id)
               |> Map.put(:auth_info, auth_info)
 
-            case request_data.method do
-              "CONNECT" ->
-                # Emit connect_setup telemetry (auth + pre-processing time)
-                process_start_time =
-                  Map.get(request_data, :process_start_time, System.monotonic_time(:microsecond))
-
-                setup_duration = System.monotonic_time(:microsecond) - process_start_time
-
-                :telemetry.execute(
-                  [:reactive_proxy, :hot_path, :connect_setup],
-                  %{duration: setup_duration},
-                  %{method: "CONNECT", client_ip: request_data.client_ip, tenant_id: tenant_id}
-                )
-
-                # CONNECT has its own combined log line
-                handle_connect_request(socket, request_data_with_user, connection_id)
-
-              _ ->
-                auth_method = Map.get(auth_info, :method, "unknown")
-                auth_ip = Map.get(auth_info, :ip) || request_data.client_ip
-
-                Logger.info("✓ Authenticated - Method: #{auth_method}, IP: #{auth_ip}")
-
-                # Record plain HTTP inbound connection (once per connection)
-                inbound_id = maybe_record_plain_http_connection(socket, request_data, tenant_id)
-
-                # Enrich auth_info so inbound_connection_id flows to exchange recording
-                auth_info = Map.put(auth_info, :inbound_connection_id, inbound_id)
-
-                request_data_with_user =
-                  request_data
-                  |> Map.put(:user_id, user_id)
-                  |> Map.put(:auth_info, auth_info)
-
-                # Now read the body with tenant context (after authentication)
-                case read_deferred_body(socket, request_data_with_user, tenant_id) do
-                  {:ok, request_data_with_body} ->
-                    conn_stats = %{request_count: 0, bytes_sent: 0, bytes_received: 0}
-                    handle_http_request(socket, request_data_with_body, conn_stats)
-
-                  {:error, reason} ->
-                    Logger.error("Failed to read request body: #{inspect(reason)}")
-                    send_error_response(socket, 400, "Bad Request - Failed to read body")
-                    close_connection(socket, inbound_id, :normal)
-                end
-            end
+            dispatch_authenticated_request(
+              socket,
+              request_data,
+              request_data_with_user,
+              user_id,
+              auth_info,
+              tenant_id,
+              connection_id
+            )
 
           {:error, :tenant_quota_exceeded} ->
             Logger.warning(
@@ -1604,6 +1567,68 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         response = Authenticator.build_auth_required_response()
         send_to_socket(socket, response)
         close_socket(socket)
+    end
+  end
+
+  defp dispatch_authenticated_request(
+         socket,
+         %{method: "CONNECT"} = request_data,
+         request_data_with_user,
+         _user_id,
+         _auth_info,
+         tenant_id,
+         connection_id
+       ) do
+    # Emit connect_setup telemetry (auth + pre-processing time)
+    process_start_time =
+      Map.get(request_data, :process_start_time, System.monotonic_time(:microsecond))
+
+    setup_duration = System.monotonic_time(:microsecond) - process_start_time
+
+    :telemetry.execute(
+      [:reactive_proxy, :hot_path, :connect_setup],
+      %{duration: setup_duration},
+      %{method: "CONNECT", client_ip: request_data.client_ip, tenant_id: tenant_id}
+    )
+
+    handle_connect_request(socket, request_data_with_user, connection_id)
+  end
+
+  defp dispatch_authenticated_request(
+         socket,
+         request_data,
+         _request_data_with_user,
+         user_id,
+         auth_info,
+         tenant_id,
+         _connection_id
+       ) do
+    auth_method = Map.get(auth_info, :method, "unknown")
+    auth_ip = Map.get(auth_info, :ip) || request_data.client_ip
+
+    Logger.info("✓ Authenticated - Method: #{auth_method}, IP: #{auth_ip}")
+
+    # Record plain HTTP inbound connection (once per connection)
+    inbound_id = maybe_record_plain_http_connection(socket, request_data, tenant_id)
+
+    # Enrich auth_info so inbound_connection_id flows to exchange recording
+    auth_info = Map.put(auth_info, :inbound_connection_id, inbound_id)
+
+    request_data_with_user =
+      request_data
+      |> Map.put(:user_id, user_id)
+      |> Map.put(:auth_info, auth_info)
+
+    # Now read the body with tenant context (after authentication)
+    case read_deferred_body(socket, request_data_with_user, tenant_id) do
+      {:ok, request_data_with_body} ->
+        conn_stats = %{request_count: 0, bytes_sent: 0, bytes_received: 0}
+        handle_http_request(socket, request_data_with_body, conn_stats)
+
+      {:error, reason} ->
+        Logger.error("Failed to read request body: #{inspect(reason)}")
+        send_error_response(socket, 400, "Bad Request - Failed to read body")
+        close_connection(socket, inbound_id, :normal)
     end
   end
 
@@ -2517,13 +2542,13 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     Logger.debug("[SSL] HTTP/2 negotiated via ALPN for #{host}, validating connection preface")
     :ssl.setopts(ssl_socket, [{:packet, :raw}, {:active, false}])
 
+    inbound_id = if auth_info, do: Map.get(auth_info, :inbound_connection_id)
     expected_preface = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
 
     case :ssl.recv(ssl_socket, 24, 5000) do
       {:ok, ^expected_preface} ->
         Logger.debug("[SSL] HTTP/2 preface validated for #{host}, starting handler")
         connection_id = :erlang.unique_integer([:positive])
-        inbound_id = if auth_info, do: Map.get(auth_info, :inbound_connection_id)
 
         h2_stats =
           Http2Handler.handle_connection(
@@ -2537,27 +2562,27 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
             false
           )
 
-        # Pass H2 stats directly to close_connection
-        h2_stats = h2_stats || %{}
-
-        stats = %{
-          request_count: h2_stats[:request_count] || 0,
-          bytes_sent: h2_stats[:bytes_sent] || 0,
-          bytes_received: h2_stats[:bytes_received] || 0
-        }
-
+        stats = normalize_h2_stats(h2_stats)
         close_connection(ssl_socket, inbound_id, :normal, stats)
 
       {:ok, invalid_preface} ->
         Logger.error("[SSL] Invalid HTTP/2 preface for #{host}: #{inspect(invalid_preface)}")
-        inbound_id = if auth_info, do: Map.get(auth_info, :inbound_connection_id)
         close_connection(ssl_socket, inbound_id, :normal)
 
       {:error, reason} ->
         Logger.error("[SSL] Failed to read HTTP/2 preface for #{host}: #{inspect(reason)}")
-        inbound_id = if auth_info, do: Map.get(auth_info, :inbound_connection_id)
         close_connection(ssl_socket, inbound_id, :normal)
     end
+  end
+
+  defp normalize_h2_stats(nil), do: %{request_count: 0, bytes_sent: 0, bytes_received: 0}
+
+  defp normalize_h2_stats(h2_stats) do
+    %{
+      request_count: h2_stats[:request_count] || 0,
+      bytes_sent: h2_stats[:bytes_sent] || 0,
+      bytes_received: h2_stats[:bytes_received] || 0
+    }
   end
 
   defp handle_http1_ssl_request(ssl_socket, host, port, client_ip, user_id, auth_info, conn_stats) do
@@ -2565,6 +2590,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     :ssl.setopts(ssl_socket, [{:packet, :http_bin}, {:active, false}])
 
     tenant_id = if auth_info, do: Map.get(auth_info, :tenant_id), else: nil
+    inbound_id = if auth_info, do: Map.get(auth_info, :inbound_connection_id)
 
     # Capture process_start_time for tunneled HTTPS requests (before parsing)
     process_start_time = System.monotonic_time(:microsecond)
@@ -2591,29 +2617,23 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
       {:error, :closed} ->
         Logger.debug("SSL connection closed by client for #{host}")
-        inbound_id = if auth_info, do: Map.get(auth_info, :inbound_connection_id)
         close_connection(ssl_socket, inbound_id, :normal, conn_stats)
 
       {:error, :timeout} ->
         Logger.debug("SSL connection idle timeout for #{host} (browser connection pool)")
-        inbound_id = if auth_info, do: Map.get(auth_info, :inbound_connection_id)
         close_connection(ssl_socket, inbound_id, :idle_timeout, conn_stats)
 
       {:error, {:invalid_request, raw_data}} ->
-        sample = String.slice(raw_data || "", 0, 200)
-
         Logger.warning(
-          "Invalid request format for #{host} - appears to be non-HTTP data: #{inspect(sample)}"
+          "Invalid request format for #{host} - appears to be non-HTTP data: #{inspect(String.slice(raw_data || "", 0, 200))}"
         )
 
         send_ssl_error_response(ssl_socket, 400, "Bad Request - Invalid HTTP Format")
-        inbound_id = if auth_info, do: Map.get(auth_info, :inbound_connection_id)
         close_connection(ssl_socket, inbound_id, :normal, conn_stats)
 
       {:error, reason} ->
         Logger.error("Failed to parse SSL request for #{host}: #{inspect(reason)}")
         send_ssl_error_response(ssl_socket, 400, "Bad Request")
-        inbound_id = if auth_info, do: Map.get(auth_info, :inbound_connection_id)
         close_connection(ssl_socket, inbound_id, :normal, conn_stats)
     end
   end
@@ -3051,6 +3071,8 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
     Logger.debug("Upstream request result: #{inspect(upstream_result)}")
 
+    auth_ctx = %{client_ip: client_ip, user_id: user_id, auth_info: auth_info}
+
     handle_ssl_upstream_result(
       upstream_result,
       ssl_socket,
@@ -3062,9 +3084,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       request_start_time,
       host,
       port,
-      client_ip,
-      user_id,
-      auth_info,
+      auth_ctx,
       conn_stats
     )
   end
@@ -3169,9 +3189,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
          request_start_time,
          host,
          port,
-         client_ip,
-         user_id,
-         auth_info,
+         auth_ctx,
          conn_stats
        ) do
     handle_successful_ssl_response(
@@ -3185,9 +3203,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       retry_count,
       host,
       port,
-      client_ip,
-      user_id,
-      auth_info,
+      auth_ctx,
       conn_stats
     )
   end
@@ -3203,9 +3219,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
          request_start_time,
          host,
          port,
-         client_ip,
-         user_id,
-         auth_info,
+         auth_ctx,
          conn_stats
        ) do
     handle_failed_ssl_response(
@@ -3218,9 +3232,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       request_start_time,
       host,
       port,
-      client_ip,
-      user_id,
-      auth_info,
+      auth_ctx,
       conn_stats
     )
   end
@@ -3379,9 +3391,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
          retry_count,
          host,
          port,
-         client_ip,
-         user_id,
-         auth_info,
+         auth_ctx,
          conn_stats
        ) do
     response_time = System.monotonic_time(:millisecond) - request_start_time
@@ -3518,6 +3528,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     end
 
     # Accumulate inbound stats and continue handling more requests on this SSL connection
+    %{client_ip: client_ip, user_id: user_id, auth_info: auth_info} = auth_ctx
     conn_stats = accumulate_inbound_stats(conn_stats, request_data_with_rules, final_response)
     handle_ssl_requests(ssl_socket, host, port, client_ip, user_id, auth_info, conn_stats)
   end
@@ -3633,9 +3644,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
          request_start_time,
          host,
          port,
-         client_ip,
-         user_id,
-         auth_info,
+         auth_ctx,
          conn_stats
        ) do
     response_time = System.monotonic_time(:millisecond) - request_start_time
@@ -3699,6 +3708,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     end
 
     # Accumulate inbound stats and continue handling more requests on this SSL connection
+    %{client_ip: client_ip, user_id: user_id, auth_info: auth_info} = auth_ctx
     conn_stats = accumulate_inbound_stats(conn_stats, request_data, error_response)
     handle_ssl_requests(ssl_socket, host, port, client_ip, user_id, auth_info, conn_stats)
   end
