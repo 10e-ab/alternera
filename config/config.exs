@@ -429,6 +429,22 @@ config :reactive_proxy, :log_rotation,
 # Use Jason for JSON parsing in Phoenix
 config :phoenix, :json_library, Jason
 
+# Configure Content-Security-Policy headers to protect against XSS attacks
+# LiveView requires websockets (connect-src), inline scripts (unsafe-inline), and eval (unsafe-eval)
+# For production, consider using nonces instead of 'unsafe-inline' and 'unsafe-eval'
+config :phoenix, :put_secure_browser_headers, %{
+  "content-security-policy" =>
+    "default-src 'self'; " <>
+      "script-src 'self' 'unsafe-inline' 'unsafe-eval'; " <>
+      "style-src 'self' 'unsafe-inline'; " <>
+      "img-src 'self' data: https:; " <>
+      "font-src 'self' data:; " <>
+      "connect-src 'self' ws: wss:; " <>
+      "frame-ancestors 'none'; " <>
+      "base-uri 'self'; " <>
+      "form-action 'self'"
+}
+
 # Configure timezone database
 config :elixir, :time_zone_database, Tzdata.TimeZoneDatabase
 

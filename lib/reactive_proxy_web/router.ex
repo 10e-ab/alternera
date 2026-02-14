@@ -35,6 +35,7 @@ defmodule ReactiveProxyWeb.Router do
     plug :put_root_layout, html: {ReactiveProxyWeb.Layouts, :root}
     plug :protect_from_forgery
     plug :put_secure_browser_headers
+    plug ReactiveProxyWeb.Plugs.PutCspHeaders
     plug :load_from_session
   end
 
@@ -56,6 +57,7 @@ defmodule ReactiveProxyWeb.Router do
     plug :put_root_layout, html: {ReactiveProxyWeb.Layouts, :root}
     plug :protect_from_forgery
     plug :put_secure_browser_headers
+    plug ReactiveProxyWeb.Plugs.PutCspHeaders
     plug :load_from_session
     plug ReactiveProxyWeb.Plugs.RequireAuthenticatedUser
   end

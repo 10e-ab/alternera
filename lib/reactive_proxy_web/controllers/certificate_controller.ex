@@ -8,7 +8,7 @@ defmodule ReactiveProxyWeb.CertificateController do
   This is the original endpoint for backwards compatibility.
   """
   def download(conn, _params) do
-    # Path to the CA certificate from configuration
+    # Path to the CA certificate from configuration (not user input)
     ca_cert_file =
       Application.get_env(:reactive_proxy, :storage_paths, [])[:ca_cert_file] ||
         "priv/ssl/ca-cert.pem"
@@ -21,19 +21,43 @@ defmodule ReactiveProxyWeb.CertificateController do
         ca_cert_file
       end
 
-    # Check if the certificate file exists
-    if File.exists?(cert_path) do
-      # Send the certificate as a download with a user-friendly filename
-      send_download(conn, {:file, cert_path},
-        filename: "ReactiveProxy-CA.pem",
-        content_type: "application/x-pem-file",
-        disposition: :attachment
-      )
+    # Validate path (defense in depth - path comes from config, not user input)
+    with :ok <- validate_cert_path(cert_path),
+         true <- File.exists?(cert_path) do
+      # For better security, read file into memory instead of using {:file, path}
+      # This prevents any potential file descriptor exhaustion attacks
+      case File.read(cert_path) do
+        {:ok, cert_content} ->
+          send_download(conn, {:binary, cert_content},
+            filename: "ReactiveProxy-CA.pem",
+            content_type: "application/x-pem-file",
+            disposition: :attachment
+          )
+
+        {:error, reason} ->
+          Logger.error("Failed to read CA certificate: #{inspect(reason)}")
+
+          conn
+          |> put_status(:internal_server_error)
+          |> put_flash(:error, "Failed to read certificate file")
+          |> redirect(to: ~p"/settings")
+      end
     else
-      conn
-      |> put_status(:not_found)
-      |> put_flash(:error, "Certificate file not found")
-      |> redirect(to: ~p"/settings")
+      {:error, :invalid_path} ->
+        Logger.error("Invalid certificate path detected: #{cert_path}")
+
+        conn
+        |> put_status(:internal_server_error)
+        |> put_flash(:error, "Invalid certificate path")
+        |> redirect(to: ~p"/settings")
+
+      false ->
+        Logger.warning("Certificate file not found: #{cert_path}")
+
+        conn
+        |> put_status(:not_found)
+        |> put_flash(:error, "Certificate file not found")
+        |> redirect(to: ~p"/settings")
     end
   end
 
@@ -305,5 +329,19 @@ defmodule ReactiveProxyWeb.CertificateController do
     name
     |> String.replace(~r/[^a-zA-Z0-9-_.]/, "-")
     |> String.slice(0..50)
+  end
+
+  # Validates certificate path to prevent directory traversal
+  # NOTE: This is defense in depth - paths come from config, not user input
+  # Certificates may be stored anywhere (configured location), so we only
+  # check for obvious path traversal attempts, not location restrictions
+  defp validate_cert_path(path) do
+    # Check for obvious path traversal attempts
+    # Since path comes from config (not user input), this is defense in depth
+    if String.contains?(path, ["/../", "\\..\\", "/..", "\\.."]) do
+      {:error, :invalid_path}
+    else
+      :ok
+    end
   end
 end
