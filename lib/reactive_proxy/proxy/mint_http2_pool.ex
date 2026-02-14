@@ -2315,7 +2315,7 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
         state
 
       FlowControlConfig.should_acknowledge_connection?(pending_conn) ->
-        case Mint.HTTP2.acknowledge_connection_data(state.conn) do
+        case Mint.HTTP2.acknowledge_connection_data(state.conn, :all) do
           {:ok, conn} ->
             :telemetry.execute(
               [:reactive_proxy, :flow_control, :window_update],
@@ -2409,7 +2409,7 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
     else
       # Use acknowledge_stream_data which ONLY updates stream window (not connection)
       # Connection window was already acknowledged immediately in update_flow_control_buffers
-      case Mint.HTTP2.acknowledge_stream_data(state.conn, ref) do
+      case Mint.HTTP2.acknowledge_stream_data(state.conn, ref, :all) do
         {:ok, conn} ->
           :telemetry.execute(
             [:reactive_proxy, :flow_control, :window_update],
@@ -2473,7 +2473,7 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
           "[FC] Stream DONE - flushing connection pending: #{fc.pending_connection_ack}B"
         )
 
-        case Mint.HTTP2.acknowledge_connection_data(state.conn) do
+        case Mint.HTTP2.acknowledge_connection_data(state.conn, :all) do
           {:ok, conn} ->
             :telemetry.execute(
               [:reactive_proxy, :flow_control, :window_update],
