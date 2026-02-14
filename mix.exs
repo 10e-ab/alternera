@@ -98,7 +98,7 @@ defmodule ReactiveProxy.MixProject do
 
       # Mint HTTP client dependencies for HTTP/2 and WebSocket support
       # Using forked version with flow control support (auto_window_update option)
-      {:mint, path: "../mint", override: true},
+      {:mint, github: "johan-carlsson/mint", branch: "flow-control", override: true},
       # Note: :ssl and :public_key are built-in Erlang modules (OTP 27+)
       # Used for SSL/TLS certificate verification and CA certificate parsing
       {:mint_web_socket, "~> 1.0"},
