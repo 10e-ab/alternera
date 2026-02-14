@@ -27,6 +27,17 @@ This means:
 
 **If you revert without explicit permission, you are violating a critical rule.**
 
+## 🚫 NEVER PUSH WITHOUT PERMISSION 🚫
+**ABSOLUTE RULE: NEVER, EVER push to a remote repository unless EXPLICITLY asked by the user!**
+
+This means:
+- ❌ DO NOT push after committing
+- ❌ DO NOT push as part of creating a PR (let the user push)
+- ❌ DO NOT push "to sync" or "to update the remote"
+- ✅ ONLY push when the user says: "push", "push this", "git push", etc.
+
+**If you push without explicit permission, you are violating a critical rule.**
+
 ## Project guidelines
 
 - Use `mix precommit` alias when you are done with all changes and fix any pending issues
