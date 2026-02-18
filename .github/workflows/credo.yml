@@ -1,39 +1,15 @@
-# This workflow uses actions that are not certified by GitHub.
-# They are provided by a third-party and are governed by
-# separate terms of service, privacy policy, and support
-# documentation.
-
-
-# Credo is a static code analysis tool for the Elixir language with a focus on teaching and code consistency.
-# https://github.com/rrrene/credo
-#
-# To use this workflow, you must have GitHub Advanced Security (GHAS) enabled for your repository.
-#
-# Instructions:
-# 1. Add :credo as a dependency to your project's mix.exs with version ~> 1.7.0-rc.1 - https://github.com/rrrene/credo#installation-and-usage
-# 2. Follow the annotated workflow below and make any necessary modifications then save the workflow to your repository
-#    and review the "Security" tab once the action has run.
-
 name: Credo
 
 on:
-  push:
-    branches: [ "main" ]
   pull_request:
-    # The branches below must be a subset of the branches above
     branches: [ "main" ]
-  schedule:
-    - cron: '24 20 * * 3'
 
 permissions:
   contents: read
+  pull-requests: write
 
 jobs:
-  security-scan:
-    permissions:
-      contents: read # for actions/checkout to fetch code
-      security-events: write # for github/codeql-action/upload-sarif to upload SARIF results
-      actions: read # only required for a private repository by github/codeql-action/upload-sarif to get the Action run status
+  credo:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -47,11 +23,26 @@ jobs:
         run: mix deps.compile
       - name: compile
         run: mix compile
-      - name: credo-scan
-        run: mix credo --format=sarif > credo_output.sarif
-      - name: upload sarif
-        if: always()
-        uses: github/codeql-action/upload-sarif@v3
+      - name: credo
+        id: credo
+        run: |
+          output=$(mix credo --strict 2>&1) || exit_code=$?
+          echo "$output"
+          echo "output<<EOF" >> $GITHUB_OUTPUT
+          echo "$output" >> $GITHUB_OUTPUT
+          echo "EOF" >> $GITHUB_OUTPUT
+          exit ${exit_code:-0}
+      - name: comment on PR
+        if: failure()
+        uses: actions/github-script@v7
+        env:
+          CREDO_OUTPUT: ${{ steps.credo.outputs.output }}
         with:
-          # Path to SARIF file relative to the root of the repository
-          sarif_file: credo_output.sarif
+          script: |
+            const output = process.env.CREDO_OUTPUT;
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              body: `### Credo found issues\n\n\`\`\`\n${output}\n\`\`\``
+            });
