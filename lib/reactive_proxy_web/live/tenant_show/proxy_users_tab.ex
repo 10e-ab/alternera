@@ -611,7 +611,7 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
     query =
       ProxyUser
       |> Ash.Query.filter(id == ^proxy_user_id)
-      |> Ash.Query.select([:id, :display_name, :username, :active, :auth_mode])
+      |> Ash.Query.select([:id, :display_name, :username, :active, :auth_mode, :tenant_id])
 
     case Ash.read_one(query, actor: current_user, tenant: tenant_id) do
       {:ok, nil} -> {:error, :not_found}

@@ -90,12 +90,17 @@
                       class="w-4 h-4"
                     />
                   </button>
-                  <button
-                    onclick={"navigator.clipboard.writeText('#{@new_proxy_user.password}')"}
-                    class="ml-2 text-green-600 hover:text-green-800 dark:text-green-400"
+                  <.clipboard
+                    text={@new_proxy_user.password}
+                    class="ml-2 inline-flex items-center"
+                    status_class="inline ml-1 text-xs text-green-700 dark:text-green-300"
                   >
-                    <.icon name="hero-clipboard-document" class="w-4 h-4" />
-                  </button>
+                    <:trigger>
+                      <span class="text-green-600 hover:text-green-800 dark:text-green-400 cursor-pointer">
+                        <.icon name="hero-clipboard-document" class="w-4 h-4" />
+                      </span>
+                    </:trigger>
+                  </.clipboard>
                 </div>
               <% end %>
             </div>
@@ -361,9 +366,9 @@
               value={@create_proxy_user_form["auth_mode"]}
               class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
             >
-              <option value="basic">Password Only</option>
-              <option value="ip">IP Address Only</option>
-              <option value="both">Password + IP Address</option>
+              <option value="basic" selected={@create_proxy_user_form["auth_mode"] == "basic"}>Password Only</option>
+              <option value="ip" selected={@create_proxy_user_form["auth_mode"] == "ip"}>IP Address Only</option>
+              <option value="both" selected={@create_proxy_user_form["auth_mode"] == "both"}>Password + IP Address</option>
             </select>
             <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
               How this proxy user will authenticate

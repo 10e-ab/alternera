@@ -1222,7 +1222,8 @@ defmodule ReactiveProxyWeb.SearchLive do
         }
 
         SavedSearch.update(socket.assigns.current_saved_search, attrs,
-          actor: socket.assigns.current_user
+          actor: socket.assigns.current_user,
+          tenant: tenant_id
         )
       else
         # Create new search - include tenant_id and user_id
@@ -1237,7 +1238,7 @@ defmodule ReactiveProxyWeb.SearchLive do
           shared: shared
         }
 
-        SavedSearch.create(attrs, actor: socket.assigns.current_user)
+        SavedSearch.create(attrs, actor: socket.assigns.current_user, tenant: tenant_id)
       end
 
     case result do
@@ -1267,7 +1268,10 @@ defmodule ReactiveProxyWeb.SearchLive do
   end
 
   def handle_event("load_search", %{"id" => id}, socket) do
-    case Ash.get(SavedSearch, id, actor: socket.assigns.current_user) do
+    case Ash.get(SavedSearch, id,
+           actor: socket.assigns.current_user,
+           tenant: socket.assigns.current_tenant_id
+         ) do
       {:ok, saved_search} ->
         # Build URL with the loaded search
         url =
@@ -1309,9 +1313,15 @@ defmodule ReactiveProxyWeb.SearchLive do
   def handle_event("delete_search", %{"id" => id}, socket) do
     current_user = socket.assigns.current_user
 
-    case Ash.get(SavedSearch, id, actor: current_user) do
+    case Ash.get(SavedSearch, id,
+           actor: current_user,
+           tenant: socket.assigns.current_tenant_id
+         ) do
       {:ok, saved_search} ->
-        case SavedSearch.destroy(saved_search, actor: current_user) do
+        case SavedSearch.destroy(saved_search,
+               actor: current_user,
+               tenant: socket.assigns.current_tenant_id
+             ) do
           :ok ->
             # Reload saved searches list
             saved_searches =
@@ -2562,7 +2572,7 @@ defmodule ReactiveProxyWeb.SearchLive do
     # 2. Shared searches in this tenant
     |> filter(expr(tenant_id == ^tenant_id and (user_id == ^user_id or shared == true)))
     |> sort(updated_at: :desc)
-    |> Ash.read!(actor: current_user)
+    |> Ash.read!(actor: current_user, tenant: tenant_id)
   rescue
     error ->
       Logger.error("Failed to load saved searches: #{inspect(error)}")
