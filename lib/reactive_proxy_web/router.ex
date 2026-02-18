@@ -62,6 +62,18 @@ defmodule ReactiveProxyWeb.Router do
     plug ReactiveProxyWeb.Plugs.RequireAuthenticatedUser
   end
 
+  pipeline :browser_super_admin do
+    plug :accepts, ["html"]
+    plug :fetch_session
+    plug :fetch_live_flash
+    plug :put_root_layout, html: {ReactiveProxyWeb.Layouts, :root}
+    plug :protect_from_forgery
+    plug :put_secure_browser_headers
+    plug ReactiveProxyWeb.Plugs.PutCspHeaders
+    plug :load_from_session
+    plug ReactiveProxyWeb.Plugs.RequireSuperAdmin
+  end
+
   # Public browser routes (no authentication required)
   scope "/", ReactiveProxyWeb do
     pipe_through :browser
@@ -281,7 +293,7 @@ defmodule ReactiveProxyWeb.Router do
     import Phoenix.LiveDashboard.Router
 
     scope "/dev" do
-      pipe_through :browser
+      pipe_through :browser_super_admin
 
       live_dashboard "/dashboard", metrics: ReactiveProxyWeb.Telemetry
       forward "/mailbox", Plug.Swoosh.MailboxPreview
@@ -292,7 +304,7 @@ defmodule ReactiveProxyWeb.Router do
     import AshAdmin.Router
 
     scope "/admin" do
-      pipe_through :browser
+      pipe_through :browser_super_admin
 
       ash_admin "/", domains: [ReactiveProxy.Accounts, ReactiveProxy.Proxy]
     end
@@ -302,7 +314,7 @@ defmodule ReactiveProxyWeb.Router do
     import Oban.Web.Router
 
     scope "/dev" do
-      pipe_through :browser
+      pipe_through :browser_super_admin
 
       oban_dashboard("/oban")
     end
