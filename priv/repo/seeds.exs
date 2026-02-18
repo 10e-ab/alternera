@@ -50,7 +50,7 @@ if Enum.empty?(existing_users) do
 
   # Seed the admin user using Ash.Seed - this bypasses actions and validations
   # including email sending, while still working within the Ash framework
-  _admin_user =
+  admin_user =
     Ash.Seed.seed!(ReactiveProxy.Accounts.User, %{
       email: email,
       hashed_password: hashed_password,
@@ -58,6 +58,13 @@ if Enum.empty?(existing_users) do
       is_super_admin: true,
       current_tenant_id: default_tenant.id
     })
+
+  # Add admin user as tenant_admin of the default organization
+  Ash.Seed.seed!(ReactiveProxy.Accounts.UserTenantMembership, %{
+    user_id: admin_user.id,
+    tenant_id: default_tenant.id,
+    role: :tenant_admin
+  })
 
   IO.puts("""
 
