@@ -3683,7 +3683,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       %{host: host, port: port, status: 502, tenant_id: tenant_id}
     )
 
-    Logger.error("Upstream HTTPS request failed for #{host}: #{inspect(reason)}")
+    Logger.warning("Upstream HTTPS request failed for #{host}: #{inspect(reason)}")
 
     # Determine appropriate error code based on the error type
     {status_code, status_text} = determine_error_status(reason)

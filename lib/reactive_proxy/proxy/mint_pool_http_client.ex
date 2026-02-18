@@ -423,7 +423,7 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
                 {:ok, add_retry_count_to_response(response, 1)}
 
               {:error, retry_reason} ->
-                Logger.error("HTTP/1.1 request failed after retry: #{inspect(retry_reason)}")
+                Logger.warning("HTTP/1.1 request failed after retry: #{inspect(retry_reason)}")
                 {:error, convert_error(retry_reason)}
             end
           else
@@ -435,7 +435,7 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
           end
 
         {:error, reason} ->
-          Logger.error("HTTP/1.1 request failed: #{inspect(reason)}")
+          Logger.warning("HTTP/1.1 request failed: #{inspect(reason)}")
           {:error, convert_error(reason)}
       end
     catch
@@ -477,7 +477,7 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
             {:ok, add_retry_count_to_response(response, 1)}
 
           {:error, reason} ->
-            Logger.error("HTTP/1.1 request failed after retry: #{inspect(reason)}")
+            Logger.warning("HTTP/1.1 request failed after retry: #{inspect(reason)}")
             {:error, convert_error(reason)}
         end
     end

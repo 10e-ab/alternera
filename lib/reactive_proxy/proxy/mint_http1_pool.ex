@@ -733,11 +733,11 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
         {:ok, response_summary, %{conn | mint: mint}}
 
       {:error, mint, reason} ->
-        Logger.error("Failed to stream responses: #{inspect(reason)}")
+        Logger.warning("Failed to stream responses: #{inspect(reason)}")
         {:error, reason, %{conn | mint: mint}}
 
       {:error, reason} ->
-        Logger.error("Streaming response error: #{inspect(reason)}")
+        Logger.warning("Streaming response error: #{inspect(reason)}")
         {:error, reason, conn}
     end
   end
@@ -878,11 +878,11 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
         handle_streaming_continuation(mint, ref, deadline, callback, new_state, continue?)
 
       {:error, mint, %Mint.TransportError{reason: :timeout}, _responses} ->
-        Logger.error("Response streaming transport timeout")
+        Logger.warning("Response streaming transport timeout")
         {:error, mint, %Mint.TransportError{reason: :timeout}}
 
       {:error, mint, reason, _responses} ->
-        Logger.error("Response streaming error: #{inspect(reason)}")
+        Logger.warning("Response streaming error: #{inspect(reason)}")
         {:error, mint, reason}
     end
   end
