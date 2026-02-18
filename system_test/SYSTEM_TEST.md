@@ -23,6 +23,8 @@ System tests complement unit tests by validating:
 
 ## Quick Start
 
+### Local Testing (Default)
+
 ```bash
 # 1. One-time setup (creates test tenants)
 mix run system_test/setup_tenants.exs
@@ -37,9 +39,28 @@ iex -S mix phx.server
 ./system_test/run_system_test.sh
 ```
 
+### Remote Server Testing
+
+```bash
+# 1. Configure environment variables
+export PROXY_HOST=staging.example.com
+export PROXY_PORT=8888
+export PHOENIX_HOST=staging.example.com
+export PHOENIX_PORT=4000
+export TEST_TENANT_ID=your-test-tenant-id
+export TEST_API_KEY=your-api-key-here
+
+# 2. Run tests against remote server
+./system_test/run_system_test.sh
+```
+
+See `env.test.example` in the project root for all configuration options.
+
 ## Setup Requirements
 
-### 1. Test Tenants
+### Local Testing Setup
+
+#### 1. Test Tenants
 
 Run the setup script to create dedicated test tenants:
 
@@ -54,7 +75,7 @@ This creates:
 | System Test | 127.0.0.3 | Primary tests |
 | System Test 2 | 127.0.0.5 | Multi-tenancy tests |
 
-### 2. Loopback Aliases
+#### 2. Loopback Aliases
 
 System tests use dedicated loopback IPs. Set them up each boot:
 
@@ -68,12 +89,51 @@ sudo ifconfig lo0 alias 127.0.0.99 up
 sudo system_test/support/setup_test_network.sh
 ```
 
-### 3. Running Proxy Server
+#### 3. Running Proxy Server
 
 The proxy must be running on port 8888:
 
 ```bash
 iex -S mix phx.server
+```
+
+### Remote Testing Setup
+
+#### 1. API Key
+
+Create an API key in the Phoenix UI:
+1. Log in to http://your-server:4000
+2. Go to Settings > API Keys
+3. Create a new API key
+4. Save the key value for the `TEST_API_KEY` environment variable
+
+#### 2. Tenant ID
+
+Find your test tenant's UUID:
+1. Go to http://your-server:4000/admin/tenants
+2. Click on your test tenant
+3. Copy the UUID from the URL or tenant details
+4. Use this for the `TEST_TENANT_ID` environment variable
+
+#### 3. Environment Variables
+
+Set the required environment variables:
+
+```bash
+export PROXY_HOST=your-server.com
+export PROXY_PORT=8888
+export PHOENIX_HOST=your-server.com
+export PHOENIX_PORT=4000
+export TEST_TENANT_ID=your-tenant-uuid
+export TEST_API_KEY=your-api-key
+```
+
+Or create a `.env.test` file (copy from `env.test.example`) and source it:
+
+```bash
+cp env.test.example .env.test
+# Edit .env.test with your values
+source .env.test
 ```
 
 ## Running Tests
@@ -142,15 +202,17 @@ Reports include:
 
 ## IP Allocation
 
-Tests use dedicated IPs to avoid conflicts:
+**Local Testing Only** - Tests use dedicated IPs to avoid conflicts:
 
 | IP | Purpose |
 |----|---------|
 | 127.0.0.1 | Production/development (DO NOT USE) |
 | 127.0.0.2 | Legacy integration tests |
-| 127.0.0.3 | System Test tenant |
-| 127.0.0.5 | System Test 2 tenant |
+| 127.0.0.3 | System Test tenant (local only) |
+| 127.0.0.5 | System Test 2 tenant (local only) |
 | 127.0.0.99 | Unauthorized IP (auth rejection tests) |
+
+**Remote Testing** - Uses header-based tenant identification via `X-Test-Tenant-ID` header instead of IP-based authentication.
 
 ## Critical Rules
 

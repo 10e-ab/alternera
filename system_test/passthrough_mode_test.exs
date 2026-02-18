@@ -62,6 +62,9 @@ defmodule ReactiveProxy.SystemTest.PassthroughModeTest do
   setup do
     TestServer.start()
 
+    # Give TestServer time to fully start
+    Process.sleep(100)
+
     # Use the pre-configured system test tenant (127.0.0.3)
     tenant = SystemTestHelper.get_system_test_tenant()
     proxy_user = SystemTestHelper.get_system_test_proxy_user()
@@ -658,6 +661,119 @@ defmodule ReactiveProxy.SystemTest.PassthroughModeTest do
       # Request should succeed even though not recorded
       assert response.status == 200
       assert response.body == "echoed: test data"
+    end
+  end
+
+  describe "HTTPS passthrough (ignored hosts via CONNECT tunnel)" do
+    setup %{tenant: tenant} do
+      {:ok, https_instance} = TestServer.start(scheme: :https)
+      Process.sleep(100)
+
+      https_host = https_instance |> TestServer.url() |> URI.parse() |> Map.get(:host)
+
+      {:ok, _} =
+        SystemTestHelper.update_tenant_recording_settings(tenant, %{
+          recording_mode: :record_all,
+          ignored_hosts: [https_host]
+        })
+
+      Process.sleep(300)
+
+      on_exit(fn ->
+        SystemTestHelper.update_tenant_recording_settings(tenant, %{
+          recording_mode: :record_all,
+          ignored_hosts: []
+        })
+      end)
+
+      %{https_instance: https_instance, https_host: https_host}
+    end
+
+    test "passes HTTPS request through tunnel without recording", %{
+      tenant: tenant,
+      https_instance: https_instance
+    } do
+      TestServer.add(https_instance, "/https-passthrough",
+        via: :get,
+        to: fn conn -> Plug.Conn.send_resp(conn, 200, "passthrough response") end
+      )
+
+      url = TestServer.url(https_instance, "/https-passthrough")
+      {response, test_id} = SystemTestHelper.make_proxy_request(to: url)
+
+      assert response.status == 200
+      assert response.body == "passthrough response"
+
+      result = wait_for_no_exchange(tenant.id, test_id)
+      assert result == :no_exchange_found, "Expected no exchange for HTTPS ignored host"
+    end
+
+    test "response body is correctly forwarded through CONNECT tunnel", %{
+      https_instance: https_instance
+    } do
+      body = String.duplicate("x", 10_000)
+
+      TestServer.add(https_instance, "/https-body",
+        via: :get,
+        to: fn conn -> Plug.Conn.send_resp(conn, 200, body) end
+      )
+
+      url = TestServer.url(https_instance, "/https-body")
+      {response, _test_id} = SystemTestHelper.make_proxy_request(to: url)
+
+      assert response.status == 200
+      assert response.body == body
+    end
+
+    test "POST with body is correctly tunneled without recording", %{
+      tenant: tenant,
+      https_instance: https_instance
+    } do
+      TestServer.add(https_instance, "/https-post",
+        via: :post,
+        to: fn conn ->
+          {:ok, request_body, conn} = Plug.Conn.read_body(conn)
+          Plug.Conn.send_resp(conn, 201, "received: #{request_body}")
+        end
+      )
+
+      url = TestServer.url(https_instance, "/https-post")
+
+      {response, test_id} =
+        SystemTestHelper.make_proxy_request(to: url, method: :post, body: "hello tunnel")
+
+      assert response.status == 201
+      assert response.body == "received: hello tunnel"
+
+      result = wait_for_no_exchange(tenant.id, test_id)
+      assert result == :no_exchange_found, "Expected no exchange for HTTPS ignored host POST"
+    end
+
+    test "multiple sequential HTTPS requests all succeed", %{
+      tenant: tenant,
+      https_instance: https_instance
+    } do
+      for i <- 1..3 do
+        TestServer.add(https_instance, "/https-seq-#{i}",
+          via: :get,
+          to: fn conn -> Plug.Conn.send_resp(conn, 200, "response #{i}") end
+        )
+      end
+
+      urls = for i <- 1..3, do: TestServer.url(https_instance, "/https-seq-#{i}")
+
+      results =
+        for url <- urls do
+          SystemTestHelper.make_proxy_request(to: url)
+        end
+
+      for {{response, test_id}, i} <- Enum.with_index(results, 1) do
+        assert response.status == 200, "Request #{i} failed with status #{response.status}"
+        assert response.body == "response #{i}"
+
+        result = wait_for_no_exchange(tenant.id, test_id, timeout: 500)
+        assert result == :no_exchange_found, "Request #{i} was unexpectedly recorded"
+      end
     end
   end
 

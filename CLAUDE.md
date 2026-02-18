@@ -258,10 +258,36 @@ System tests are **different from integration tests**. They are end-to-end tests
 ```
 
 ### Prerequisites
+
+**Local Testing:**
 1. Proxy server must be running on port 8888: `iex -S mix phx.server`
 2. Phoenix server should be running on port 4000 (for API-based tenant updates)
 3. System test tenants must be set up: `mix run system_test/setup_tenants.exs`
 4. API key must be configured in `.system_test_api_key` file
+
+**Remote Testing:**
+1. Remote proxy server running and accessible
+2. Remote Phoenix server running and accessible
+3. API key created in Phoenix UI
+4. Environment variables configured (see `env.test.example`)
+
+### Remote Server Testing
+
+System tests can run against remote servers using environment variables:
+
+```bash
+# Remote server example
+export PROXY_HOST=staging.example.com
+export PROXY_PORT=8888
+export PHOENIX_HOST=staging.example.com
+export PHOENIX_PORT=4000
+export TEST_TENANT_ID=your-test-tenant-id
+export TEST_API_KEY=your-api-key-here
+
+./system_test/run_system_test.sh
+```
+
+See `env.test.example` for all available configuration options.
 
 ### Test Reports
 Test reports are saved to `system_test/reports/` with timestamps.
@@ -275,6 +301,10 @@ Load tests measure proxy performance under various traffic conditions. They are 
 ```bash
 # Start the Phoenix server with high file descriptor limits first
 ./scripts/start_server.sh
+
+# Set up environment variables for remote testing (if needed)
+export TEST_API_KEY=your-api-key-here
+export LOAD_TEST_TENANT_ID=your-load-test-tenant-id
 
 # Then in a separate terminal, run load tests:
 ./load_test/run_load_test.sh http       # HTTP/1.1 tests
@@ -292,6 +322,23 @@ Load tests measure proxy performance under various traffic conditions. They are 
 ./load_test/run_load_test.sh --help
 ```
 
+### Remote Server Testing
+Load tests can run against remote servers using environment variables:
+
+```bash
+# Remote server example
+export PROXY_HOST=staging.example.com
+export PROXY_PORT=8888
+export PHOENIX_HOST=staging.example.com
+export PHOENIX_PORT=4000
+export TEST_API_KEY=your-api-key-here
+export LOAD_TEST_TENANT_ID=your-load-test-tenant-id
+
+./load_test/run_load_test.sh http
+```
+
+See `env.test.example` for all available configuration options.
+
 ### Load Test Scenarios
 | # | Scenario | Purpose |
 |---|----------|---------|
@@ -302,13 +349,26 @@ Load tests measure proxy performance under various traffic conditions. They are 
 | 5 | Overload | Beyond normal capacity |
 
 ### Prerequisites
+
+**Local Testing:**
 1. Start server with high file descriptor limits: `./scripts/start_server.sh`
-2. Load Test tenant must exist (created by seeds)
+2. Set environment variables: `TEST_API_KEY`, `LOAD_TEST_TENANT_ID`
+3. Load Test tenant must exist (created by seeds)
+
+**Remote Testing:**
+1. Remote proxy server running and accessible
+2. Remote Phoenix server running and accessible
+3. API key created in Phoenix UI
+4. Environment variables configured (see `env.test.example`)
 
 ### Test Reports
 Test reports are saved to `load_test/reports/` with timestamps.
 
-For detailed documentation, see `load_test/LOAD_TEST.md` and `load_test/TUNING.md`.
+For detailed documentation, see:
+- `load_test/LOAD_TEST.md` - Load testing guide
+- `load_test/TUNING.md` - Performance tuning
+- `docs/REMOTE_TESTING_SUPPORT.md` - Remote testing implementation
+- `docs/REMOTE_TESTING_SECURITY.md` - Security considerations for test APIs
 
 <!-- phoenix:elixir-start -->
 ## phoenix:elixir usage

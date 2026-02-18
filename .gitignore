@@ -36,6 +36,7 @@ npm-debug.log
 /assets/node_modules/
 
 priv/ssl
+priv/cert/
 priv/body_storage/
 
 # Log files

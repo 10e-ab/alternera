@@ -64,6 +64,11 @@ defmodule ReactiveProxy.SystemTest.Bootstrap do
     # Load test support files
     Code.require_file("system_test/support/system_test_helper.ex")
 
+    # Reset the system test tenant to known defaults before each test file.
+    # This prevents state from a previous test file (rate limits, protocol settings,
+    # passthrough mode, SSL skip hosts, etc.) from bleeding into the current file.
+    reset_tenant_defaults()
+
     Logger.info("[SystemTest] Bootstrap complete - connected to database")
     :ok
   end
@@ -83,6 +88,21 @@ defmodule ReactiveProxy.SystemTest.Bootstrap do
         {:error, {:already_started, ^app}} -> :ok
         {:error, reason} -> Logger.warning("Could not start #{app}: #{inspect(reason)}")
       end
+    end
+  end
+
+  @system_test_tenant_id "b2512db0-3bef-42ec-a13f-02925c297063"
+  @system_test_2_tenant_id "c3623ec1-4cf0-53fd-b24a-13a36d3a8174"
+
+  defp reset_tenant_defaults do
+    alias ReactiveProxy.SystemTest.SystemTestHelper
+
+    # Reset primary and secondary test tenants to clean baseline state.
+    # This prevents rate limit counters, protocol settings, SSL skip hosts,
+    # passthrough mode, etc. from a previous test file affecting the current one.
+    for tenant_id <- [@system_test_tenant_id, @system_test_2_tenant_id] do
+      SystemTestHelper.reset_tenant_to_defaults(tenant_id)
+      SystemTestHelper.reset_rate_limit_counters(tenant_id)
     end
   end
 

@@ -73,10 +73,13 @@ defmodule ReactiveProxy.SystemTest.ProtocolFeaturesTest do
 
     tenant = SystemTestHelper.get_system_test_tenant()
     {:ok, _} = SystemTestHelper.update_tenant_inbound_protocol(tenant, context.inbound_protocol)
+    # Force HTTP/1.1 for outbound connections since TestServer expects HTTP/1.1
+    {:ok, _} = SystemTestHelper.update_tenant_outbound_protocol(tenant, :http1)
 
     on_exit(fn ->
       tenant = SystemTestHelper.get_system_test_tenant()
       SystemTestHelper.update_tenant_inbound_protocol(tenant, :http1_only)
+      SystemTestHelper.update_tenant_outbound_protocol(tenant, :auto)
       # Clean up any rules/tests we created
       cleanup_test_artifacts(tenant.id)
     end)

@@ -66,6 +66,11 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   # @inadequate_security 0x0C
   # @http_1_1_required 0x0D
 
+  # Number of messages to buffer in active mode before receiving a passive notification.
+  # Balances throughput (batching) with memory safety (bounded buffer).
+  # When the counter reaches 0, we get tcp_passive/ssl_passive and re-enable.
+  @active_message_count 100
+
   # Use shared flow control configuration
   alias ReactiveProxy.Proxy.FlowControl.Config, as: FlowControlConfig
 
@@ -362,13 +367,15 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
 
   @impl GenServer
   def handle_cast(:start_processing, state) do
-    # Now we own the socket, set it to active mode
+    # Set socket to active mode with bounded buffer to prevent unbounded memory growth.
+    # When the counter reaches 0, we get tcp_passive/ssl_passive and re-enable.
+    # This ensures WINDOW_UPDATE frames are sent promptly.
     case state.socket_type do
       :ssl ->
-        :ssl.setopts(state.socket, active: :once)
+        :ssl.setopts(state.socket, active: @active_message_count)
 
       :gen_tcp ->
-        :inet.setopts(state.socket, active: :once)
+        :inet.setopts(state.socket, active: @active_message_count)
     end
 
     # Initialize HPAXWriterAgent for direct HEADERS writes
@@ -439,8 +446,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     # Process all complete frames in buffer
     updated_state = process_buffered_frames(new_state)
 
-    # Re-enable active mode for next packet (flow control)
-    :ssl.setopts(socket, active: :once)
+    # No need to re-enable active mode - using active: true for continuous delivery
 
     {:noreply, updated_state}
   end
@@ -456,8 +462,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     # Process all complete frames in buffer
     updated_state = process_buffered_frames(new_state)
 
-    # Re-enable active mode for next packet (flow control)
-    :inet.setopts(socket, active: :once)
+    # No need to re-enable active mode - using active: true for continuous delivery
 
     {:noreply, updated_state}
   end
@@ -484,6 +489,20 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   def handle_info({:tcp_error, socket, reason}, %{socket: socket} = state) do
     Logger.error("[HTTP/2] TCP error: #{inspect(reason)}")
     {:stop, reason, state}
+  end
+
+  @impl GenServer
+  def handle_info({:ssl_passive, socket}, %{socket: socket, socket_type: :ssl} = state) do
+    # Active counter reached 0, re-enable for next 100 messages
+    :ssl.setopts(socket, active: @active_message_count)
+    {:noreply, state}
+  end
+
+  @impl GenServer
+  def handle_info({:tcp_passive, socket}, %{socket: socket, socket_type: :gen_tcp} = state) do
+    # Active counter reached 0, re-enable for next 100 messages
+    :inet.setopts(socket, active: @active_message_count)
+    {:noreply, state}
   end
 
   @impl GenServer

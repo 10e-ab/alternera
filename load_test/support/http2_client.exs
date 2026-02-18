@@ -11,7 +11,9 @@ defmodule LoadTest.Http2Client do
   alias LoadTest.Common
   alias LoadTest.ConnectionTracker.Http2, as: Tracker
 
-  @proxy_port 8888
+  # Environment variable support for remote testing
+  @proxy_host System.get_env("PROXY_HOST", "127.0.0.1")
+  @proxy_port String.to_integer(System.get_env("PROXY_PORT", "8888"))
 
   def run_scenario(
         concurrency,
@@ -202,12 +204,15 @@ defmodule LoadTest.Http2Client do
           # For h2c forward proxy, add Host header with target
           h2c_target_port = Process.get(:h2c_target_port)
 
+          # Phase 2: Start with test headers for remote testing
+          base_headers = Common.get_test_headers()
+
           base_headers =
             if h2c_target_port do
               # h2c forward proxy: include Host header pointing to target
-              [{"host", "localhost:#{h2c_target_port}"}]
+              [{"host", "localhost:#{h2c_target_port}"} | base_headers]
             else
-              []
+              base_headers
             end
 
           headers =
@@ -565,7 +570,7 @@ defmodule LoadTest.Http2Client do
       # For HTTPS targets: use HTTP CONNECT to proxy, then TLS/HTTP/2 inside tunnel
       # The proxy listens on plaintext HTTP/1.1 port 8888
       proxy =
-        {:http, "127.0.0.1", @proxy_port,
+        {:http, @proxy_host, @proxy_port,
          [
            transport_opts: [ip: local_ip]
          ]}
@@ -593,7 +598,7 @@ defmodule LoadTest.Http2Client do
     else
       # For HTTP targets: use h2c (HTTP/2 cleartext) to proxy
       # Store target info for later use in requests
-      case Mint.HTTP2.connect(:http, "127.0.0.1", @proxy_port,
+      case Mint.HTTP2.connect(:http, @proxy_host, @proxy_port,
              mode: :active,
              transport_opts: [ip: local_ip],
              timeout: 5_000

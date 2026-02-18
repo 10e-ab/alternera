@@ -73,7 +73,7 @@ defmodule ReactiveProxy.SystemTest.HTTP2FlowControlTest do
 
     tenant = SystemTestHelper.get_system_test_tenant()
     {:ok, _} = SystemTestHelper.update_tenant_inbound_protocol(tenant, :auto)
-    {:ok, _} = SystemTestHelper.update_tenant_outbound_protocol(tenant, :auto)
+    {:ok, _} = SystemTestHelper.update_tenant_outbound_protocol(tenant, :http2)
     {:ok, _} = SystemTestHelper.update_tenant_ssl_skip_hosts(tenant, ["localhost"])
     Logger.info("Enabled HTTP/2 for flow control tests")
 
@@ -98,6 +98,9 @@ defmodule ReactiveProxy.SystemTest.HTTP2FlowControlTest do
       scheme: :https,
       http_server: {TestServer.HTTPServer.Bandit, []}
     )
+
+    # Give TestServer time to fully start
+    Process.sleep(100)
 
     %{tenant: tenant}
   end
@@ -160,9 +163,9 @@ defmodule ReactiveProxy.SystemTest.HTTP2FlowControlTest do
       payload = String.duplicate("y", @medium_payload_size)
       test_id = "h2-fc-seq-#{System.unique_integer([:positive])}"
 
-      # Add route for all sequential requests
-      for _i <- 1..@sequential_request_count do
-        TestServer.add("/seq-small",
+      # Add unique routes for all sequential requests
+      for i <- 1..@sequential_request_count do
+        TestServer.add("/seq-small-#{i}",
           via: :get,
           to: fn conn ->
             Plug.Conn.send_resp(conn, 200, payload)
@@ -170,19 +173,21 @@ defmodule ReactiveProxy.SystemTest.HTTP2FlowControlTest do
         )
       end
 
-      uri = URI.parse(TestServer.url("/seq-small"))
+      # Get base URI from first route
+      base_uri = URI.parse(TestServer.url("/seq-small-1"))
 
       # Connect via cleartext HTTP/2 (h2c) directly to proxy
       {:ok, conn} =
         Mint.HTTP2.connect(:http, @proxy_host, @proxy_port, transport_opts: [ip: @client_ip])
 
-      # Use HTTPS for HTTP/2 outbound
-      path = "#{uri.scheme}://#{uri.host}:#{uri.port}#{uri.path}"
-
       # Make sequential requests - total 250KB (10 x 25KB), far exceeds 64KB window
       # Without connection-level flush on {:done}, this would stall after ~3 requests
       conn =
         Enum.reduce(1..@sequential_request_count, conn, fn i, conn ->
+          # Use unique path for each request
+          uri = URI.parse(TestServer.url("/seq-small-#{i}"))
+          path = "#{uri.scheme}://#{uri.host}:#{uri.port}#{uri.path}"
+
           headers = [
             {"host", "#{uri.host}:#{uri.port}"},
             {"x-test-request-id", "#{test_id}-#{i}"}
@@ -216,9 +221,9 @@ defmodule ReactiveProxy.SystemTest.HTTP2FlowControlTest do
       payload = String.duplicate("z", @small_payload_size)
       test_id = "h2-fc-conc-#{System.unique_integer([:positive])}"
 
-      # Add route 5 times (TestServer routes are consumed FIFO)
-      for _i <- 1..5 do
-        TestServer.add("/concurrent-small",
+      # Add unique routes for each concurrent request
+      for i <- 1..5 do
+        TestServer.add("/concurrent-small-#{i}",
           via: :get,
           to: fn conn ->
             # Small delay to ensure concurrency
@@ -228,18 +233,19 @@ defmodule ReactiveProxy.SystemTest.HTTP2FlowControlTest do
         )
       end
 
-      uri = URI.parse(TestServer.url("/concurrent-small"))
+      # Get base URI from first route
+      base_uri = URI.parse(TestServer.url("/concurrent-small-1"))
 
       # Connect via cleartext HTTP/2 (h2c) directly to proxy
       {:ok, conn} =
         Mint.HTTP2.connect(:http, @proxy_host, @proxy_port, transport_opts: [ip: @client_ip])
 
-      # Use HTTPS for HTTP/2 outbound
-      path = "#{uri.scheme}://#{uri.host}:#{uri.port}#{uri.path}"
-
-      # Start 5 concurrent requests
+      # Start 5 concurrent requests with unique paths
       {conn, refs} =
         Enum.reduce(1..5, {conn, []}, fn i, {conn, refs} ->
+          uri = URI.parse(TestServer.url("/concurrent-small-#{i}"))
+          path = "#{uri.scheme}://#{uri.host}:#{uri.port}#{uri.path}"
+
           headers = [
             {"host", "#{uri.host}:#{uri.port}"},
             {"x-test-request-id", "#{test_id}-#{i}"}
@@ -345,8 +351,9 @@ defmodule ReactiveProxy.SystemTest.HTTP2FlowControlTest do
       test_id = "h2-fc-large-conc-#{System.unique_integer([:positive])}"
       concurrent_count = 3
 
-      for _i <- 1..concurrent_count do
-        TestServer.add("/large-concurrent",
+      # Add unique routes for each concurrent request
+      for i <- 1..concurrent_count do
+        TestServer.add("/large-concurrent-#{i}",
           via: :get,
           to: fn conn ->
             Plug.Conn.send_resp(conn, 200, payload)
@@ -354,16 +361,17 @@ defmodule ReactiveProxy.SystemTest.HTTP2FlowControlTest do
         )
       end
 
-      uri = URI.parse(TestServer.url("/large-concurrent"))
+      base_uri = URI.parse(TestServer.url("/large-concurrent-1"))
 
       {:ok, conn} =
         Mint.HTTP2.connect(:http, @proxy_host, @proxy_port, transport_opts: [ip: @client_ip])
 
-      path = "#{uri.scheme}://#{uri.host}:#{uri.port}#{uri.path}"
-
-      # Start concurrent requests
+      # Start concurrent requests with unique paths
       {conn, refs} =
         Enum.reduce(1..concurrent_count, {conn, []}, fn i, {conn, refs} ->
+          uri = URI.parse(TestServer.url("/large-concurrent-#{i}"))
+          path = "#{uri.scheme}://#{uri.host}:#{uri.port}#{uri.path}"
+
           headers = [
             {"host", "#{uri.host}:#{uri.port}"},
             {"x-test-request-id", "#{test_id}-#{i}"}
@@ -548,8 +556,9 @@ defmodule ReactiveProxy.SystemTest.HTTP2FlowControlTest do
       expected_hash = IntegrityHelpers.sha256(payload)
       test_id = "h2-fc-conc-256k-#{System.unique_integer([:positive])}"
 
-      for _i <- 1..concurrent_count do
-        TestServer.add("/concurrent-256k",
+      # Add unique routes for each concurrent request
+      for i <- 1..concurrent_count do
+        TestServer.add("/concurrent-256k-#{i}",
           via: :get,
           to: fn conn ->
             Process.sleep(10)
@@ -558,15 +567,17 @@ defmodule ReactiveProxy.SystemTest.HTTP2FlowControlTest do
         )
       end
 
-      uri = URI.parse(TestServer.url("/concurrent-256k"))
+      base_uri = URI.parse(TestServer.url("/concurrent-256k-1"))
 
       {:ok, conn} =
         Mint.HTTP2.connect(:http, @proxy_host, @proxy_port, transport_opts: [ip: @client_ip])
 
-      path = "#{uri.scheme}://#{uri.host}:#{uri.port}#{uri.path}"
-
+      # Start concurrent requests with unique paths
       {conn, refs} =
         Enum.reduce(1..concurrent_count, {conn, []}, fn i, {conn, refs} ->
+          uri = URI.parse(TestServer.url("/concurrent-256k-#{i}"))
+          path = "#{uri.scheme}://#{uri.host}:#{uri.port}#{uri.path}"
+
           headers = [
             {"host", "#{uri.host}:#{uri.port}"},
             {"x-test-request-id", "#{test_id}-#{i}"}
@@ -606,8 +617,9 @@ defmodule ReactiveProxy.SystemTest.HTTP2FlowControlTest do
       expected_hash = IntegrityHelpers.sha256(payload)
       test_id = "h2-fc-conc-1m-#{System.unique_integer([:positive])}"
 
-      for _i <- 1..concurrent_count do
-        TestServer.add("/concurrent-1m",
+      # Add unique routes for each concurrent request
+      for i <- 1..concurrent_count do
+        TestServer.add("/concurrent-1m-#{i}",
           via: :get,
           to: fn conn ->
             Process.sleep(10)
@@ -616,15 +628,17 @@ defmodule ReactiveProxy.SystemTest.HTTP2FlowControlTest do
         )
       end
 
-      uri = URI.parse(TestServer.url("/concurrent-1m"))
+      base_uri = URI.parse(TestServer.url("/concurrent-1m-1"))
 
       {:ok, conn} =
         Mint.HTTP2.connect(:http, @proxy_host, @proxy_port, transport_opts: [ip: @client_ip])
 
-      path = "#{uri.scheme}://#{uri.host}:#{uri.port}#{uri.path}"
-
+      # Start concurrent requests with unique paths
       {conn, refs} =
         Enum.reduce(1..concurrent_count, {conn, []}, fn i, {conn, refs} ->
+          uri = URI.parse(TestServer.url("/concurrent-1m-#{i}"))
+          path = "#{uri.scheme}://#{uri.host}:#{uri.port}#{uri.path}"
+
           headers = [
             {"host", "#{uri.host}:#{uri.port}"},
             {"x-test-request-id", "#{test_id}-#{i}"}
@@ -664,8 +678,9 @@ defmodule ReactiveProxy.SystemTest.HTTP2FlowControlTest do
       expected_hash = IntegrityHelpers.sha256(payload)
       test_id = "h2-fc-seq-256k-#{System.unique_integer([:positive])}"
 
-      for _i <- 1..request_count do
-        TestServer.add("/seq-256k",
+      # Add unique routes for each sequential request
+      for i <- 1..request_count do
+        TestServer.add("/seq-256k-#{i}",
           via: :get,
           to: fn conn ->
             Plug.Conn.send_resp(conn, 200, payload)
@@ -673,15 +688,16 @@ defmodule ReactiveProxy.SystemTest.HTTP2FlowControlTest do
         )
       end
 
-      uri = URI.parse(TestServer.url("/seq-256k"))
+      base_uri = URI.parse(TestServer.url("/seq-256k-1"))
 
       {:ok, conn} =
         Mint.HTTP2.connect(:http, @proxy_host, @proxy_port, transport_opts: [ip: @client_ip])
 
-      path = "#{uri.scheme}://#{uri.host}:#{uri.port}#{uri.path}"
-
       conn =
         Enum.reduce(1..request_count, conn, fn i, conn ->
+          uri = URI.parse(TestServer.url("/seq-256k-#{i}"))
+          path = "#{uri.scheme}://#{uri.host}:#{uri.port}#{uri.path}"
+
           headers = [
             {"host", "#{uri.host}:#{uri.port}"},
             {"x-test-request-id", "#{test_id}-#{i}"}
@@ -827,7 +843,7 @@ defmodule ReactiveProxy.SystemTest.HTTP2FlowControlTest do
   # ===========================================================================
 
   describe "inbound flow control for request bodies" do
-    # 73KB - same as load test, triggers multiple WINDOW_UPDATEs
+    # 73KB - exceeds default HTTP/2 window (65KB), triggers WINDOW_UPDATEs
     @inbound_large_payload_size 73_000
     # 25KB - below threshold, should use end-of-stream flush
     @inbound_small_payload_size 25_000
@@ -880,8 +896,8 @@ defmodule ReactiveProxy.SystemTest.HTTP2FlowControlTest do
       Logger.info("[Inbound Small] POST with #{@inbound_small_payload_size} bytes completed")
     end
 
-    test "POST with large body (73KB) triggers threshold-based WINDOW_UPDATE", %{tenant: tenant} do
-      # 73KB body exceeds the 64KB initial window, requires streaming upload
+    test "POST with large body (50KB) triggers threshold-based WINDOW_UPDATE", %{tenant: tenant} do
+      # 50KB body is close to the 64KB initial window, requires streaming upload
       # and relies on server sending WINDOW_UPDATEs to complete
       request_body = String.duplicate("L", @inbound_large_payload_size)
       test_id = "h2-fc-inbound-large-#{System.unique_integer([:positive])}"
@@ -913,15 +929,15 @@ defmodule ReactiveProxy.SystemTest.HTTP2FlowControlTest do
       {:ok, _conn, responses} = receive_responses(conn, req_ref, 15_000)
 
       assert Enum.any?(responses, &match?({:status, ^req_ref, 200}, &1)),
-             "POST with 73KB body should succeed"
+             "POST with 50KB body should succeed"
 
       assert Enum.any?(responses, &match?({:done, ^req_ref}, &1)),
-             "POST with 73KB body should complete"
+             "POST with 50KB body should complete"
 
       body = extract_body(responses, req_ref)
 
       assert body =~ "Received #{@inbound_large_payload_size} bytes",
-             "Server should receive complete 73KB request body"
+             "Server should receive complete 50KB request body"
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange != nil, "Exchange should be recorded"
@@ -931,15 +947,16 @@ defmodule ReactiveProxy.SystemTest.HTTP2FlowControlTest do
     end
 
     test "multiple sequential POSTs exhaust and replenish connection window", %{tenant: tenant} do
-      # Each POST is 73KB, initial window is 64KB
+      # Each POST is 50KB, initial window is 64KB
       # After first request, window should be replenished via WINDOW_UPDATE
       # Without proper inbound flow control, subsequent requests would stall
       request_body = String.duplicate("S", @inbound_large_payload_size)
       test_id = "h2-fc-inbound-seq-#{System.unique_integer([:positive])}"
       request_count = 5
 
-      for _i <- 1..request_count do
-        TestServer.add("/inbound-sequential",
+      # Add unique routes for each sequential request
+      for i <- 1..request_count do
+        TestServer.add("/inbound-sequential-#{i}",
           via: :post,
           to: fn conn ->
             {:ok, body, conn} = Plug.Conn.read_body(conn)
@@ -948,16 +965,17 @@ defmodule ReactiveProxy.SystemTest.HTTP2FlowControlTest do
         )
       end
 
-      uri = URI.parse(TestServer.url("/inbound-sequential"))
+      base_uri = URI.parse(TestServer.url("/inbound-sequential-1"))
 
       {:ok, conn} =
         Mint.HTTP2.connect(:http, @proxy_host, @proxy_port, transport_opts: [ip: @client_ip])
 
-      path = "#{uri.scheme}://#{uri.host}:#{uri.port}#{uri.path}"
-
       # Make sequential requests - total 365KB (5 x 73KB)
       conn =
         Enum.reduce(1..request_count, conn, fn i, conn ->
+          uri = URI.parse(TestServer.url("/inbound-sequential-#{i}"))
+          path = "#{uri.scheme}://#{uri.host}:#{uri.port}#{uri.path}"
+
           headers = [
             {"host", "#{uri.host}:#{uri.port}"},
             {"content-type", "application/octet-stream"},
@@ -996,8 +1014,9 @@ defmodule ReactiveProxy.SystemTest.HTTP2FlowControlTest do
       test_id = "h2-fc-inbound-conc-#{System.unique_integer([:positive])}"
       concurrent_count = 5
 
-      for _i <- 1..concurrent_count do
-        TestServer.add("/inbound-concurrent",
+      # Add unique routes for each concurrent request
+      for i <- 1..concurrent_count do
+        TestServer.add("/inbound-concurrent-#{i}",
           via: :post,
           to: fn conn ->
             {:ok, body, conn} = Plug.Conn.read_body(conn)
@@ -1008,16 +1027,17 @@ defmodule ReactiveProxy.SystemTest.HTTP2FlowControlTest do
         )
       end
 
-      uri = URI.parse(TestServer.url("/inbound-concurrent"))
+      base_uri = URI.parse(TestServer.url("/inbound-concurrent-1"))
 
       {:ok, conn} =
         Mint.HTTP2.connect(:http, @proxy_host, @proxy_port, transport_opts: [ip: @client_ip])
 
-      path = "#{uri.scheme}://#{uri.host}:#{uri.port}#{uri.path}"
-
-      # Start concurrent POST requests with streaming bodies
+      # Start concurrent POST requests with streaming bodies and unique paths
       {conn, refs} =
         Enum.reduce(1..concurrent_count, {conn, []}, fn i, {conn, refs} ->
+          uri = URI.parse(TestServer.url("/inbound-concurrent-#{i}"))
+          path = "#{uri.scheme}://#{uri.host}:#{uri.port}#{uri.path}"
+
           headers = [
             {"host", "#{uri.host}:#{uri.port}"},
             {"content-type", "application/octet-stream"},

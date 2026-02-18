@@ -13,6 +13,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   require Logger
   require Ash.Query
 
+  alias ReactiveProxy.Accounts.ProxyUser
   alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.DataMasker
   alias ReactiveProxy.Proxy.HttpExchange
@@ -680,7 +681,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
 
     with {:ok, host} <- extract_host_from_url(url),
          {:ok, tenant_id} <- get_current_tenant_id(current_user),
-         {:ok, tenant} <- Tenant.get_by_id(%{id: tenant_id}, actor: current_user),
+         {:ok, tenant} <- get_tenant_cached(tenant_id, current_user),
          :ok <- check_host_not_in_skip_list(host, tenant),
          {:ok, updated_tenant} <- add_host_to_ssl_skip_list(tenant, host, current_user) do
       Settings.update_tenant_settings(tenant.id, updated_tenant)
@@ -709,7 +710,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     with {:ok, domain} <- extract_domain_from_url(url),
          pattern = "*.#{domain}",
          {:ok, tenant_id} <- get_current_tenant_id(current_user),
-         {:ok, tenant} <- Tenant.get_by_id(%{id: tenant_id}, actor: current_user),
+         {:ok, tenant} <- get_tenant_cached(tenant_id, current_user),
          :ok <- check_pattern_not_in_skip_list(pattern, tenant, domain),
          {:ok, updated_tenant} <- add_pattern_to_ssl_skip_list(tenant, pattern, current_user) do
       Settings.update_tenant_settings(tenant.id, updated_tenant)
@@ -2580,50 +2581,35 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     current_user = socket.assigns[:current_user]
     tenant_id = socket.assigns[:tenant_id]
 
-    Logger.debug("[HttpTab] fetch_or_mark_expanded called with exchange_id=#{exchange_id}")
-
     # Pending exchanges won't be found in DB (not yet recorded)
-    case Ash.get(HttpExchange, exchange_id, actor: current_user, tenant: tenant_id) do
-      {:ok, exchange} ->
-        Logger.debug("[HttpTab] Found exchange in DB, loading details...")
-        # Found in DB - load full details and update stream
-        case Ash.load(
-               exchange,
-               [
-                 :proxy_user,
-                 :request_text_body,
-                 :request_binary_body,
-                 :response_text_body,
-                 :response_binary_body,
-                 :request_headers,
-                 :response_headers,
-                 :query_params
-               ],
-               actor: current_user,
-               tenant: tenant_id
-             ) do
-          {:ok, loaded_exchange} ->
-            Logger.debug(
-              "[HttpTab] Loaded exchange, request_headers=#{inspect(loaded_exchange.request_headers)}"
-            )
+    # Load all required fields in a single query (except proxy_user which we cache separately)
+    case Ash.get(HttpExchange, exchange_id,
+           actor: current_user,
+           tenant: tenant_id,
+           load: [
+             :request_text_body,
+             :request_binary_body,
+             :response_text_body,
+             :response_binary_body,
+             :request_headers,
+             :response_headers,
+             :query_params
+           ]
+         ) do
+      {:ok, loaded_exchange} ->
+        # Load proxy_user with caching to avoid repeated DB queries
+        loaded_exchange_with_user =
+          load_proxy_user_cached(loaded_exchange, current_user, tenant_id)
 
-            detailed_exchange =
-              loaded_exchange
-              |> Map.put(:expanded, true)
-              |> Map.put(:proxy_user_name, get_proxy_user_name(loaded_exchange))
+        detailed_exchange =
+          loaded_exchange_with_user
+          |> Map.put(:expanded, true)
+          |> Map.put(:proxy_user_name, get_proxy_user_name(loaded_exchange_with_user))
 
-            Logger.debug("[HttpTab] Calling stream_insert with id=#{detailed_exchange.id}")
-            stream_insert(socket, :http_exchanges, detailed_exchange)
+        stream_insert(socket, :http_exchanges, detailed_exchange)
 
-          {:error, error} ->
-            # Load failed - just return socket, JS already shows the row
-            Logger.warning("[HttpTab] Failed to load exchange: #{inspect(error)}")
-            socket
-        end
-
-      {:error, error} ->
+      {:error, _error} ->
         # Not in DB (pending row) - just return socket
-        Logger.debug("[HttpTab] Exchange not in DB (pending?): #{inspect(error)}")
         # The JS hook already shows the details div
         # The headers are already in the data from build_pending_exchange
         socket
@@ -2646,6 +2632,55 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   end
 
   # Extract proxy user name from loaded association (only used for expanded rows)
+  # Load proxy_user with process dictionary caching to avoid repeated DB queries
+  defp load_proxy_user_cached(exchange, _current_user, _tenant_id)
+       when is_nil(exchange.proxy_user_id) do
+    exchange
+  end
+
+  defp load_proxy_user_cached(exchange, current_user, tenant_id) do
+    cache_key = {:proxy_user_cache, exchange.proxy_user_id}
+
+    case Process.get(cache_key) do
+      nil ->
+        # Not cached, load from DB
+        case Ash.get(ProxyUser, exchange.proxy_user_id, actor: current_user, tenant: tenant_id) do
+          {:ok, proxy_user} ->
+            Process.put(cache_key, proxy_user)
+            Map.put(exchange, :proxy_user, proxy_user)
+
+          {:error, _} ->
+            exchange
+        end
+
+      cached_proxy_user ->
+        # Use cached proxy_user
+        Map.put(exchange, :proxy_user, cached_proxy_user)
+    end
+  end
+
   defp get_proxy_user_name(%{proxy_user: %{name: name}}) when not is_nil(name), do: name
   defp get_proxy_user_name(_), do: nil
+
+  # Get tenant with process dictionary caching to avoid repeated DB queries
+  defp get_tenant_cached(tenant_id, current_user) do
+    cache_key = {:tenant_full_cache, tenant_id}
+
+    case Process.get(cache_key) do
+      nil ->
+        # Not cached, load from DB
+        case Tenant.get_by_id(%{id: tenant_id}, actor: current_user) do
+          {:ok, tenant} = result ->
+            Process.put(cache_key, result)
+            result
+
+          error ->
+            error
+        end
+
+      cached_result ->
+        # Use cached tenant
+        cached_result
+    end
+  end
 end

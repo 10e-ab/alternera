@@ -59,9 +59,9 @@ defmodule ReactiveProxy.SystemTest.RateLimitingTest do
     # Clean up any existing exchanges for this tenant
     SystemTestHelper.cleanup_tenant_exchanges(tenant.id)
 
-    # Reset rate limit mode before each test to ensure clean state
-    # (on_exit from previous test may not have fully propagated yet)
-    reset_rate_limit_mode(tenant.id)
+    # Reset rate limit counters AND mode before each test to ensure clean state.
+    # Counters from concurrent tests or previous files can trigger throttling.
+    SystemTestHelper.reset_rate_limit_counters(tenant.id)
     Process.sleep(100)
 
     # Store original rate limit settings to restore later
@@ -71,8 +71,8 @@ defmodule ReactiveProxy.SystemTest.RateLimitingTest do
       # Restore original settings
       restore_rate_limit_settings(tenant.id, original_settings)
 
-      # Reset rate limit mode to recording
-      reset_rate_limit_mode(tenant.id)
+      # Reset rate limit counters and mode on exit
+      SystemTestHelper.reset_rate_limit_counters(tenant.id)
 
       # Clean up exchanges
       SystemTestHelper.cleanup_tenant_exchanges(tenant.id)
@@ -110,7 +110,7 @@ defmodule ReactiveProxy.SystemTest.RateLimitingTest do
           {response, _} =
             SystemTestHelper.make_proxy_request(
               to: TestServer.url("/no-limit"),
-              headers: [{"x-test-request-id", test_id}]
+              test_id: test_id
             )
 
           assert response.status == 200
@@ -195,7 +195,7 @@ defmodule ReactiveProxy.SystemTest.RateLimitingTest do
       {response, _} =
         SystemTestHelper.make_proxy_request(
           to: TestServer.url("/rate-minute-test"),
-          headers: [{"x-test-request-id", test_id}]
+          test_id: test_id
         )
 
       assert response.status == 200
@@ -494,7 +494,7 @@ defmodule ReactiveProxy.SystemTest.RateLimitingTest do
           {response, _} =
             SystemTestHelper.make_proxy_request(
               to: TestServer.url("/disabled-rl"),
-              headers: [{"x-test-request-id", test_id}]
+              test_id: test_id
             )
 
           assert response.status == 200

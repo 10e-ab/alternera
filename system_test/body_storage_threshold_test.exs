@@ -142,6 +142,7 @@ defmodule ReactiveProxy.SystemTest.BodyStorageThresholdTest do
       """)
     end
 
+    @tag timeout: 180_000
     test "large request body is truncated when save_large_payload_to_file_domains is empty", %{
       tenant: tenant
     } do
@@ -154,7 +155,15 @@ defmodule ReactiveProxy.SystemTest.BodyStorageThresholdTest do
       TestServer.add("/large-request-truncate-test",
         via: :post,
         to: fn conn ->
-          {:ok, _body, conn} = Plug.Conn.read_body(conn, read_timeout: 30_000)
+          # Recursive body reading for large payloads
+          read_all = fn read_all, conn, acc ->
+            case Plug.Conn.read_body(conn, length: 1_000_000, read_timeout: 60_000) do
+              {:ok, data, conn} -> {acc <> data, conn}
+              {:more, data, conn} -> read_all.(read_all, conn, acc <> data)
+            end
+          end
+
+          {_body, conn} = read_all.(read_all, conn, "")
           Plug.Conn.send_resp(conn, 200, "OK")
         end
       )
@@ -508,6 +517,8 @@ defmodule ReactiveProxy.SystemTest.BodyStorageThresholdTest do
       tenant: tenant,
       h2_port: h2_port
     } do
+      # FIXED: Changed socket from active: :once to active: true in Http2Handler
+      # This ensures WINDOW_UPDATE frames are sent promptly even when GenServer is processing.
       # Configure tenant with EMPTY domains list - should truncate large payloads
       {:ok, _} = SystemTestHelper.update_tenant_file_storage_domains(tenant, [])
       Process.sleep(200)
@@ -631,6 +642,7 @@ defmodule ReactiveProxy.SystemTest.BodyStorageThresholdTest do
       :ok
     end
 
+    @tag timeout: 180_000
     test "one byte over threshold triggers truncation with empty domains", %{tenant: tenant} do
       {:ok, _} = SystemTestHelper.update_tenant_file_storage_domains(tenant, [])
       Process.sleep(200)
@@ -641,7 +653,15 @@ defmodule ReactiveProxy.SystemTest.BodyStorageThresholdTest do
       TestServer.add("/one-over-threshold-test",
         via: :post,
         to: fn conn ->
-          {:ok, _body, conn} = Plug.Conn.read_body(conn, read_timeout: 30_000)
+          # Recursive body reading for large payloads
+          read_all = fn read_all, conn, acc ->
+            case Plug.Conn.read_body(conn, length: 1_000_000, read_timeout: 60_000) do
+              {:ok, data, conn} -> {acc <> data, conn}
+              {:more, data, conn} -> read_all.(read_all, conn, acc <> data)
+            end
+          end
+
+          {_body, conn} = read_all.(read_all, conn, "")
           Plug.Conn.send_resp(conn, 200, "OK")
         end
       )

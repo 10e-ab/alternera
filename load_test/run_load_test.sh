@@ -31,6 +31,44 @@ REPORTS_DIR="$SCRIPT_DIR/reports"
 # Ensure reports directory exists
 mkdir -p "$REPORTS_DIR"
 
+# Environment variable support for remote testing (with defaults)
+PROXY_HOST="${PROXY_HOST:-127.0.0.1}"
+PROXY_PORT="${PROXY_PORT:-8888}"
+PHOENIX_HOST="${PHOENIX_HOST:-127.0.0.1}"
+PHOENIX_PORT="${PHOENIX_PORT:-4000}"
+
+# Phase 3: API-based configuration (replaces RPC)
+# TEST_API_KEY is required for API calls
+# LOAD_TEST_TENANT_ID defaults to the "Load Test" tenant ID (from seeds)
+TEST_API_KEY="${TEST_API_KEY:-}"
+LOAD_TEST_TENANT_ID="${LOAD_TEST_TENANT_ID:-}"
+API_BASE_URL="${API_BASE_URL:-http://${PHOENIX_HOST}:${PHOENIX_PORT}}"
+
+# Helper function for API calls
+api_call() {
+  local method="$1"
+  local endpoint="$2"
+  local data="$3"
+
+  if [ -z "$TEST_API_KEY" ]; then
+    echo "ERROR: TEST_API_KEY environment variable not set"
+    echo "Please create an API key in the Phoenix UI and set TEST_API_KEY"
+    return 1
+  fi
+
+  if [ -n "$data" ]; then
+    curl -s -X "$method" \
+      -H "Authorization: Bearer $TEST_API_KEY" \
+      -H "Content-Type: application/json" \
+      -d "$data" \
+      "${API_BASE_URL}${endpoint}"
+  else
+    curl -s -X "$method" \
+      -H "Authorization: Bearer $TEST_API_KEY" \
+      "${API_BASE_URL}${endpoint}"
+  fi
+}
+
 # Parse arguments
 PROTOCOL=""
 SCENARIO=""
@@ -238,60 +276,48 @@ echo ""
 
 # Reset and enable PerformanceMetrics on the running Phoenix server (unless --no-metrics)
 if [ "$SKIP_METRICS" = false ]; then
-    echo "Enabling PerformanceMetrics..."
-    elixir --name "loadtest_$$@127.0.0.1" --cookie reactive_proxy_secret -e '
-      case Node.connect(:"reactive_proxy@127.0.0.1") do
-        true ->
-          IO.puts("Connected to Phoenix server")
+    echo "Enabling PerformanceMetrics via API..."
 
-          # Reset first to clear any old metrics
-          disable_result = :rpc.call(:"reactive_proxy@127.0.0.1", ReactiveProxy.Telemetry.PerformanceMetrics, :disable, [])
-          IO.puts("Disable result: #{inspect(disable_result)}")
-          Process.sleep(100)
+    # Disable first to clear any old metrics
+    api_call POST "/api/test/metrics/disable" "" > /dev/null
+    sleep 0.1
 
-          enable_result = :rpc.call(:"reactive_proxy@127.0.0.1", ReactiveProxy.Telemetry.PerformanceMetrics, :enable, [])
-          IO.puts("Enable result: #{inspect(enable_result)}")
-
-          # Verify the GenServer is running and handlers are attached
-          pid = :rpc.call(:"reactive_proxy@127.0.0.1", Process, :whereis, [ReactiveProxy.Telemetry.PerformanceMetrics])
-          IO.puts("PerformanceMetrics PID: #{inspect(pid)}")
-
-          # Verify telemetry handlers are attached
-          handlers = :rpc.call(:"reactive_proxy@127.0.0.1", :telemetry, :list_handlers, [[]])
-          perf_handlers = Enum.filter(handlers, fn h ->
-            case h.id do
-              id when is_binary(id) -> String.starts_with?(id, "perf-metrics")
-              _ -> false
-            end
-          end)
-          IO.puts("Attached perf-metrics handlers: #{length(perf_handlers)}")
-
-        false ->
-          IO.puts("ERROR: Could not connect to reactive_proxy@127.0.0.1")
-          System.halt(1)
-      end
-    ' || { echo "Note: Could not connect to Phoenix server for metrics (is it running with --name reactive_proxy@127.0.0.1?)"; exit 1; }
+    # Enable metrics
+    result=$(api_call POST "/api/test/metrics/enable" "")
+    if echo "$result" | grep -q '"success":true'; then
+        echo "✓ PerformanceMetrics enabled"
+    else
+        echo "✗ Failed to enable metrics: $result"
+        exit 1
+    fi
 else
     echo "Skipping PerformanceMetrics (--no-metrics)"
 fi
 
+# Get Load Test tenant ID if not set
+if [ -z "$LOAD_TEST_TENANT_ID" ]; then
+    echo "Looking up Load Test tenant ID..."
+    # This requires direct API access or we use a known ID from seeds
+    # For now, we'll require LOAD_TEST_TENANT_ID to be set
+    echo "ERROR: LOAD_TEST_TENANT_ID environment variable not set"
+    echo "Please set it to your Load Test tenant's UUID"
+    exit 1
+fi
+
 # Reset and configure Load Test tenant
 echo ""
-echo "Resetting Load Test tenant settings..."
-elixir --name "loadtest_reset_$$@127.0.0.1" --cookie reactive_proxy_secret -e "
-  true = Node.connect(:\"reactive_proxy@127.0.0.1\")
-  case :rpc.call(:\"reactive_proxy@127.0.0.1\", ReactiveProxy.Testing.LoadTestSetup, :reset_tenant_settings, []) do
-    {:ok, _tenant} ->
-      IO.puts(\"✓ Tenant settings reset to defaults\")
-    {:error, reason} ->
-      IO.puts(\"✗ Failed to reset tenant: #{inspect(reason)}\")
-      System.halt(1)
-  end
-" || { echo "Failed to reset tenant"; exit 1; }
+echo "Resetting Load Test tenant settings via API..."
+result=$(api_call POST "/api/test/tenants/${LOAD_TEST_TENANT_ID}/reset" "")
+if echo "$result" | grep -q '"success":true'; then
+    echo "✓ Tenant settings reset to defaults"
+else
+    echo "✗ Failed to reset tenant: $result"
+    exit 1
+fi
 
 # Configure Load Test tenant for the protocol
 echo ""
-echo "Configuring Load Test tenant for ${DISPLAY_NAME}..."
+echo "Configuring Load Test tenant for ${DISPLAY_NAME} via API..."
 
 # Determine the underlying protocol for passthrough modes
 UNDERLYING_PROTOCOL="$PROTOCOL"
@@ -301,34 +327,26 @@ elif [[ "$PROTOCOL" == "https_passthrough" ]]; then
     UNDERLYING_PROTOCOL="https"
 fi
 
-elixir --name "loadtest_config_$$@127.0.0.1" --cookie reactive_proxy_secret -e "
-  true = Node.connect(:\"reactive_proxy@127.0.0.1\")
-  protocol = String.to_atom(\"$UNDERLYING_PROTOCOL\")
-  case :rpc.call(:\"reactive_proxy@127.0.0.1\", ReactiveProxy.Testing.LoadTestSetup, :configure_for_protocol, [protocol]) do
-    {:ok, _tenant} ->
-      IO.puts(\"✓ Tenant configured for #{inspect(protocol)}\")
-    {:error, reason} ->
-      IO.puts(\"✗ Failed to configure tenant: #{inspect(reason)}\")
-      System.halt(1)
-  end
-" || { echo "Failed to configure tenant"; exit 1; }
+result=$(api_call POST "/api/test/tenants/${LOAD_TEST_TENANT_ID}/configure" "{\"protocol\":\"${UNDERLYING_PROTOCOL}\"}")
+if echo "$result" | grep -q '"success":true'; then
+    echo "✓ Tenant configured for ${UNDERLYING_PROTOCOL}"
+else
+    echo "✗ Failed to configure tenant: $result"
+    exit 1
+fi
 
 # Configure passthrough hosts if this is a passthrough test
 if [[ "$PROTOCOL" == "http_passthrough" || "$PROTOCOL" == "https_passthrough" ]]; then
     echo ""
-    echo "Configuring passthrough hosts (adding 'localhost' to ignored_hosts)..."
-    elixir --name "loadtest_passthrough_$$@127.0.0.1" --cookie reactive_proxy_secret -e "
-      true = Node.connect(:\"reactive_proxy@127.0.0.1\")
-      protocol = String.to_atom(\"$UNDERLYING_PROTOCOL\")
-      hosts = :rpc.call(:\"reactive_proxy@127.0.0.1\", ReactiveProxy.Testing.LoadTestSetup, :generate_passthrough_hosts, [protocol, 100])
-      case :rpc.call(:\"reactive_proxy@127.0.0.1\", ReactiveProxy.Testing.LoadTestSetup, :configure_passthrough_hosts, [hosts]) do
-        {:ok, _tenant} ->
-          IO.puts(\"✓ Passthrough configured: ignored_hosts = #{inspect(hosts)}\")
-        {:error, reason} ->
-          IO.puts(\"✗ Failed to configure passthrough: #{inspect(reason)}\")
-          System.halt(1)
-      end
-    " || { echo "Failed to configure passthrough"; exit 1; }
+    echo "Configuring passthrough hosts (adding 'localhost' to ignored_hosts) via API..."
+    # For passthrough, we just need localhost
+    result=$(api_call POST "/api/test/tenants/${LOAD_TEST_TENANT_ID}/passthrough" '{"hosts":["localhost"]}')
+    if echo "$result" | grep -q '"success":true'; then
+        echo "✓ Passthrough configured: ignored_hosts = [localhost]"
+    else
+        echo "✗ Failed to configure passthrough: $result"
+        exit 1
+    fi
 fi
 
 echo ""
@@ -381,16 +399,13 @@ elixir --name "loadtest_${$}@127.0.0.1" --cookie reactive_proxy_secret \
 # Clear passthrough hosts if this was a passthrough test
 if [[ "$PROTOCOL" == "http_passthrough" || "$PROTOCOL" == "https_passthrough" ]]; then
     echo ""
-    echo "Clearing passthrough hosts..."
-    elixir --name "loadtest_cleanup_$$@127.0.0.1" --cookie reactive_proxy_secret -e "
-      true = Node.connect(:\"reactive_proxy@127.0.0.1\")
-      case :rpc.call(:\"reactive_proxy@127.0.0.1\", ReactiveProxy.Testing.LoadTestSetup, :clear_passthrough_hosts, []) do
-        {:ok, _tenant} ->
-          IO.puts(\"✓ Passthrough hosts cleared\")
-        {:error, reason} ->
-          IO.puts(\"Note: Could not clear passthrough hosts: #{inspect(reason)}\")
-      end
-    " 2>/dev/null || echo "Note: Could not clear passthrough hosts"
+    echo "Clearing passthrough hosts via API..."
+    result=$(api_call POST "/api/test/tenants/${LOAD_TEST_TENANT_ID}/passthrough/clear" "")
+    if echo "$result" | grep -q '"success":true'; then
+        echo "✓ Passthrough hosts cleared"
+    else
+        echo "Note: Could not clear passthrough hosts: $result"
+    fi
 fi
 
 echo ""

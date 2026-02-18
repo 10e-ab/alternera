@@ -100,7 +100,13 @@ defmodule ReactiveProxy.SystemTest.SettingsConfigTest do
           recorded_hosts: ["127.0.0.1", "localhost"]
         })
 
-      Process.sleep(300)
+      Process.sleep(500)
+
+      # Verify settings were actually saved
+      settings = get_all_settings(tenant.id)
+      assert settings.recording_mode == :record_selected
+      assert "127.0.0.1" in settings.recorded_hosts
+      assert "localhost" in settings.recorded_hosts
 
       # Add route for test
       TestServer.add("/record-selected-test",
@@ -110,13 +116,16 @@ defmodule ReactiveProxy.SystemTest.SettingsConfigTest do
         end
       )
 
+      Process.sleep(100)
+
       # Make request (should be recorded because 127.0.0.1 is in recorded_hosts)
       test_id = "record-selected-#{System.unique_integer([:positive])}"
+      url = TestServer.url("/record-selected-test")
 
       {response, _} =
         SystemTestHelper.make_proxy_request(
-          to: TestServer.url("/record-selected-test"),
-          headers: [{"x-test-request-id", test_id}]
+          to: url,
+          test_id: test_id
         )
 
       assert response.status == 200

@@ -1,0 +1,376 @@
+# Bootstrap system test environment
+Code.require_file("system_test/support/system_test_bootstrap.ex")
+ReactiveProxy.SystemTest.Bootstrap.start()
+
+# Load protocol helpers
+Code.require_file("system_test/support/alpn_simulator.ex")
+Code.require_file("system_test/support/protocol_assertion.ex")
+
+# Start ExUnit before loading test modules
+ExUnit.start(autorun: false)
+
+defmodule ReactiveProxy.SystemTest.AlpnMismatchTest do
+  @moduledoc """
+  System tests for HTTPS upstream ALPN negotiation failures.
+
+  Tests the proxy's behavior when HTTPS upstreams have ALPN mismatches:
+  1. Upstream doesn't advertise h2 in ALPN (HTTP/1.1 only over TLS)
+  2. Upstream advertises h2 but doesn't actually support it
+  3. No common ALPN protocol between proxy and upstream
+
+  ALPN (Application-Layer Protocol Negotiation) is the TLS extension that
+  allows client and server to negotiate which application protocol to use
+  (h2 for HTTP/2, http/1.1 for HTTP/1.1).
+
+  These tests ensure the proxy handles ALPN negotiation failures gracefully
+  and falls back to HTTP/1.1 when HTTP/2 is not actually available.
+
+  Run with: ./system_test/run_system_test.sh system_test/alpn_mismatch_test.exs
+  Requires: Proxy server running on port 8888
+
+  TODO: Bandit 1.10+ auto-configures ALPN from http_1_options/http_2_options.
+  Cannot manually specify alpn_preferred_protocols to create mismatch scenarios.
+  Would need raw TCP/TLS sockets to test ALPN mismatches properly.
+  See: deps/bandit/lib/bandit.ex - ALPN is built from enabled HTTP versions
+  """
+
+  use ExUnit.Case, async: false
+  require Logger
+
+  @moduletag :system_test
+  @moduletag :skip
+
+  alias ReactiveProxy.SystemTest.{SystemTestHelper, AlpnSimulator, ProtocolAssertion}
+  alias ReactiveProxy.Proxy.Authenticator
+
+  setup_all do
+    case SystemTestHelper.ResourceTracker.start_link() do
+      {:ok, _pid} -> :ok
+      {:error, {:already_started, _pid}} -> :ok
+    end
+
+    {proxy_running, _phoenix_running} = SystemTestHelper.verify_services_running()
+
+    unless proxy_running do
+      raise "Proxy server must be running on port 8888 for system tests"
+    end
+
+    Authenticator.init_cache()
+
+    # Ensure test certificates exist
+    case AlpnSimulator.ensure_test_certificate() do
+      {:ok, _cert, _key} ->
+        Logger.info("Test certificates ready")
+
+      {:error, reason} ->
+        Logger.warning("Could not generate test certificates: #{inspect(reason)}")
+        Logger.warning("ALPN tests may fail without certificates")
+    end
+
+    :ok
+  end
+
+  describe "No ALPN support (HTTP/1.1 only over TLS)" do
+    setup do
+      # Start HTTPS server with no ALPN support (legacy server)
+      {:ok, server_pid} = AlpnSimulator.start_scenario(:no_alpn, port: 9443)
+
+      tenant = SystemTestHelper.get_system_test_tenant()
+      {:ok, _} = SystemTestHelper.update_tenant_outbound_protocol(tenant, :http2)
+      {:ok, _} = SystemTestHelper.update_tenant_ssl_skip_hosts(tenant, ["localhost"])
+
+      on_exit(fn ->
+        AlpnSimulator.stop(server_pid)
+        tenant = SystemTestHelper.get_system_test_tenant()
+        SystemTestHelper.update_tenant_outbound_protocol(tenant, :http1)
+        SystemTestHelper.update_tenant_ssl_skip_hosts(tenant, [])
+      end)
+
+      %{tenant: tenant, server_pid: server_pid}
+    end
+
+    test "falls back to HTTP/1.1 when upstream has no ALPN", %{tenant: tenant} do
+      # Make HTTPS request through proxy
+      {response, test_id} =
+        SystemTestHelper.make_proxy_request(
+          to: "https://localhost:9443/test"
+        )
+
+      # Should succeed with HTTP/1.1 (no ALPN, so fallback)
+      assert response.status == 200,
+             "Expected successful fallback to HTTP/1.1, got #{response.status}"
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+
+      # Protocol version should be HTTP/1.1 (no ALPN negotiation)
+      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/1.1", field: :protocol_version)
+
+      Logger.info("""
+      ✓ No ALPN scenario passed:
+        Upstream: No ALPN support
+        Result: Fallback to HTTP/1.1
+        Protocol: #{exchange.protocol_version}
+      """)
+    end
+
+    test "handles POST requests with no ALPN", %{tenant: tenant} do
+      body = "test body"
+
+      {response, test_id} =
+        SystemTestHelper.make_proxy_request(
+          to: "https://localhost:9443/post",
+          method: :post,
+          body: body,
+          headers: [{"content-type", "text/plain"}]
+        )
+
+      assert response.status == 200
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange.method == "POST"
+      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/1.1", field: :protocol_version)
+    end
+  end
+
+  describe "ALPN mismatch (advertises h2 but only supports HTTP/1.1)" do
+    setup do
+      # Start HTTPS server that advertises h2 in ALPN but doesn't actually support it
+      {:ok, server_pid} = AlpnSimulator.start_scenario(:mismatch, port: 9444)
+
+      tenant = SystemTestHelper.get_system_test_tenant()
+      {:ok, _} = SystemTestHelper.update_tenant_outbound_protocol(tenant, :http2)
+      {:ok, _} = SystemTestHelper.update_tenant_ssl_skip_hosts(tenant, ["localhost"])
+
+      on_exit(fn ->
+        AlpnSimulator.stop(server_pid)
+        tenant = SystemTestHelper.get_system_test_tenant()
+        SystemTestHelper.update_tenant_outbound_protocol(tenant, :http1)
+        SystemTestHelper.update_tenant_ssl_skip_hosts(tenant, [])
+      end)
+
+      %{tenant: tenant, server_pid: server_pid}
+    end
+
+    test "handles ALPN mismatch gracefully", %{tenant: tenant} do
+      {response, test_id} =
+        SystemTestHelper.make_proxy_request(
+          to: "https://localhost:9444/test"
+        )
+
+      # Should either:
+      # 1. Successfully use HTTP/1.1 (ALPN negotiated h2 but server forced HTTP/1.1)
+      # 2. Fail with clear error (protocol mismatch detected)
+
+      # For now, we expect it to work (using HTTP/1.1)
+      # If it fails, we check that the error is reasonable
+      if response.status == 200 do
+        exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+        assert exchange != nil
+
+        # Should be HTTP/1.1 (server forced it despite advertising h2)
+        ProtocolAssertion.assert_protocol_used(exchange, "HTTP/1.1", field: :protocol_version)
+
+        Logger.info("""
+        ✓ ALPN mismatch handled:
+          Upstream: Advertised h2, forced HTTP/1.1
+          Result: Successfully used HTTP/1.1
+          Protocol: #{exchange.protocol_version}
+        """)
+      else
+        # If it failed, verify error is reasonable
+        assert response.status in [502, 503],
+               "Expected 502/503 for ALPN mismatch, got #{response.status}"
+
+        Logger.info("""
+        ✓ ALPN mismatch detected and failed gracefully:
+          Status: #{response.status}
+        """)
+      end
+    end
+  end
+
+  describe "HTTP/2-only upstream (only advertises h2)" do
+    setup do
+      # Start HTTPS server that only supports HTTP/2
+      {:ok, server_pid} = AlpnSimulator.start_scenario(:h2_only, port: 9445)
+
+      tenant = SystemTestHelper.get_system_test_tenant()
+      {:ok, _} = SystemTestHelper.update_tenant_outbound_protocol(tenant, :http2)
+      {:ok, _} = SystemTestHelper.update_tenant_ssl_skip_hosts(tenant, ["localhost"])
+
+      on_exit(fn ->
+        AlpnSimulator.stop(server_pid)
+        tenant = SystemTestHelper.get_system_test_tenant()
+        SystemTestHelper.update_tenant_outbound_protocol(tenant, :http1)
+        SystemTestHelper.update_tenant_ssl_skip_hosts(tenant, [])
+      end)
+
+      %{tenant: tenant, server_pid: server_pid}
+    end
+
+    test "successfully uses h2 when upstream only supports it", %{tenant: tenant} do
+      {response, test_id} =
+        SystemTestHelper.make_proxy_request(
+          to: "https://localhost:9445/test"
+        )
+
+      assert response.status == 200,
+             "Expected successful HTTP/2 connection, got #{response.status}"
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+
+      # Should be HTTP/2
+      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :protocol_version)
+
+      Logger.info("""
+      ✓ HTTP/2-only ALPN scenario passed:
+        Upstream: Only h2 advertised
+        Result: Successfully used HTTP/2
+        Protocol: #{exchange.protocol_version}
+      """)
+    end
+
+    test "handles large POST over HTTP/2 with ALPN", %{tenant: tenant} do
+      large_body = String.duplicate("x", 100_000)
+
+      {response, test_id} =
+        SystemTestHelper.make_proxy_request(
+          to: "https://localhost:9445/post",
+          method: :post,
+          body: large_body,
+          headers: [{"content-type", "application/octet-stream"}]
+        )
+
+      assert response.status == 200
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange.method == "POST"
+      assert exchange.request_body_size == 100_000
+      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :protocol_version)
+    end
+  end
+
+  describe "HTTP/1.1-only upstream with ALPN" do
+    setup do
+      # Start HTTPS server that only advertises http/1.1 in ALPN
+      {:ok, server_pid} = AlpnSimulator.start_scenario(:http1_only, port: 9446)
+
+      tenant = SystemTestHelper.get_system_test_tenant()
+      {:ok, _} = SystemTestHelper.update_tenant_outbound_protocol(tenant, :http2)
+      {:ok, _} = SystemTestHelper.update_tenant_ssl_skip_hosts(tenant, ["localhost"])
+
+      on_exit(fn ->
+        AlpnSimulator.stop(server_pid)
+        tenant = SystemTestHelper.get_system_test_tenant()
+        SystemTestHelper.update_tenant_outbound_protocol(tenant, :http1)
+        SystemTestHelper.update_tenant_ssl_skip_hosts(tenant, [])
+      end)
+
+      %{tenant: tenant, server_pid: server_pid}
+    end
+
+    test "uses HTTP/1.1 when only http/1.1 advertised", %{tenant: tenant} do
+      {response, test_id} =
+        SystemTestHelper.make_proxy_request(
+          to: "https://localhost:9446/test"
+        )
+
+      assert response.status == 200
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+
+      # Should be HTTP/1.1
+      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/1.1", field: :protocol_version)
+
+      Logger.info("""
+      ✓ HTTP/1.1-only ALPN scenario passed:
+        Upstream: Only http/1.1 advertised
+        Result: Successfully used HTTP/1.1
+        Protocol: #{exchange.protocol_version}
+      """)
+    end
+  end
+
+  describe "Both protocols supported (proper ALPN)" do
+    setup do
+      # Start HTTPS server that advertises both h2 and http/1.1
+      {:ok, server_pid} = AlpnSimulator.start_scenario(:both, port: 9447)
+
+      tenant = SystemTestHelper.get_system_test_tenant()
+      {:ok, _} = SystemTestHelper.update_tenant_ssl_skip_hosts(tenant, ["localhost"])
+
+      on_exit(fn ->
+        AlpnSimulator.stop(server_pid)
+        tenant = SystemTestHelper.get_system_test_tenant()
+        SystemTestHelper.update_tenant_ssl_skip_hosts(tenant, [])
+      end)
+
+      %{tenant: tenant, server_pid: server_pid}
+    end
+
+    test "prefers HTTP/2 when both available with :auto", %{tenant: tenant} do
+      {:ok, _} = SystemTestHelper.update_tenant_outbound_protocol(tenant, :http2)
+
+      {response, test_id} =
+        SystemTestHelper.make_proxy_request(
+          to: "https://localhost:9447/test"
+        )
+
+      assert response.status == 200
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+
+      # With :auto, should prefer HTTP/2
+      # Note: Actual negotiation depends on ALPN implementation
+      assert exchange.protocol_version in ["HTTP/1.1", "HTTP/2"],
+             "Expected valid protocol, got #{exchange.protocol_version}"
+
+      Logger.info("""
+      ✓ Both protocols ALPN scenario:
+        Upstream: Both h2 and http/1.1 advertised
+        Preference: :auto
+        Result: #{exchange.protocol_version}
+      """)
+    end
+
+    test "uses HTTP/1.1 when forced with :http1", %{tenant: tenant} do
+      {:ok, _} = SystemTestHelper.update_tenant_outbound_protocol(tenant, :http1)
+
+      {response, test_id} =
+        SystemTestHelper.make_proxy_request(
+          to: "https://localhost:9447/test"
+        )
+
+      assert response.status == 200
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+
+      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/1.1", field: :protocol_version)
+    end
+
+    test "uses HTTP/2 when forced with :http2", %{tenant: tenant} do
+      {:ok, _} = SystemTestHelper.update_tenant_outbound_protocol(tenant, :http2)
+
+      {response, test_id} =
+        SystemTestHelper.make_proxy_request(
+          to: "https://localhost:9447/test"
+        )
+
+      assert response.status == 200
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+
+      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :protocol_version)
+    end
+  end
+end
+
+# Run the tests and exit with proper code
+%{failures: failures} = ExUnit.run()
+System.halt(min(failures, 1))

@@ -19,7 +19,9 @@ defmodule LoadTest.LargeFileClient do
   alias LoadTest.ConnectionTracker.Http1, as: Http1Tracker
   alias LoadTest.ConnectionTracker.Http2, as: Http2Tracker
 
-  @proxy_port 8888
+  # Environment variable support for remote testing
+  @proxy_host System.get_env("PROXY_HOST", "127.0.0.1")
+  @proxy_port String.to_integer(System.get_env("PROXY_PORT", "8888"))
 
   @doc """
   Run a large file download scenario.
@@ -332,7 +334,7 @@ defmodule LoadTest.LargeFileClient do
 
     Mint.HTTP.connect(:http, "localhost", port,
       mode: :passive,
-      proxy: {:http, "127.0.0.1", @proxy_port, [transport_opts: [ip: local_ip]]}
+      proxy: {:http, @proxy_host, @proxy_port, [transport_opts: [ip: local_ip]]}
     )
   end
 
@@ -354,7 +356,7 @@ defmodule LoadTest.LargeFileClient do
     Mint.HTTP.connect(:https, "localhost", port,
       mode: :passive,
       protocols: [:http1],
-      proxy: {:http, "127.0.0.1", @proxy_port, [transport_opts: [ip: local_ip]]},
+      proxy: {:http, @proxy_host, @proxy_port, [transport_opts: [ip: local_ip]]},
       transport_opts: [
         verify: :verify_none,
         verify_fun: {fn _, _, state -> {:valid, state} end, []}
@@ -381,7 +383,7 @@ defmodule LoadTest.LargeFileClient do
     Mint.HTTP.connect(:https, "localhost", port,
       mode: :passive,
       protocols: [:http2],
-      proxy: {:http, "127.0.0.1", @proxy_port, [transport_opts: [ip: local_ip]]},
+      proxy: {:http, @proxy_host, @proxy_port, [transport_opts: [ip: local_ip]]},
       transport_opts: [
         verify: :verify_none,
         verify_fun: {fn _, _, state -> {:valid, state} end, []}
@@ -393,10 +395,13 @@ defmodule LoadTest.LargeFileClient do
 
   defp download_file(conn, path, start_time, verify_integrity) do
     # Only include connection header for HTTP/1.x - it's forbidden in HTTP/2
+    # Phase 2: Start with test headers
+    base_headers = Common.get_test_headers()
+
     headers =
       case Mint.HTTP.protocol(conn) do
-        :http1 -> [{"connection", "keep-alive"}]
-        :http2 -> []
+        :http1 -> [{"connection", "keep-alive"} | base_headers]
+        :http2 -> base_headers
       end
 
     case Mint.HTTP.request(conn, "GET", path, headers, nil) do

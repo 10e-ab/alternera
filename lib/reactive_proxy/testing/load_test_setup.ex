@@ -462,4 +462,140 @@ defmodule ReactiveProxy.Testing.LoadTestSetup do
   defp short_id(uuid) when is_binary(uuid) do
     String.slice(uuid, 0, 8) <> "..."
   end
+
+  # ============================================================================
+  # Phase 3: API-compatible functions with tenant_id parameter
+  # ============================================================================
+
+  @doc """
+  Configures a specific tenant for a protocol (API version).
+  Accepts tenant_id as second parameter for remote testing API.
+  """
+  def configure_for_protocol(protocol, tenant_id) when is_binary(tenant_id) do
+    case Ash.get(Tenant, tenant_id, authorize?: false) do
+      {:ok, tenant} when not is_nil(tenant) ->
+        {outbound, inbound} = protocol_settings(protocol)
+        websocket_enabled = protocol == :websocket
+
+        Logger.info(
+          "Configuring tenant #{short_id(tenant_id)} for #{protocol}: outbound=#{outbound}, inbound=#{inbound}"
+        )
+
+        if protocol == :http2 do
+          configure_http2_max_streams(500)
+        end
+
+        result =
+          Tenant.update(
+            tenant,
+            %{
+              outbound_protocol_preference: outbound,
+              inbound_protocol_preference: inbound,
+              websocket_enabled: websocket_enabled
+            },
+            authorize?: false
+          )
+
+        case result do
+          {:ok, updated_tenant} ->
+            ReactiveProxy.SettingsCache.update_tenant_settings_sync(
+              updated_tenant.id,
+              updated_tenant
+            )
+
+            {:ok, updated_tenant}
+
+          error ->
+            error
+        end
+
+      {:ok, nil} ->
+        {:error, :tenant_not_found}
+
+      {:error, reason} ->
+        {:error, reason}
+    end
+  end
+
+  @doc """
+  Resets a specific tenant to default settings (API version).
+  """
+  def reset_tenant_settings(tenant_id) when is_binary(tenant_id) do
+    case Ash.get(Tenant, tenant_id, authorize?: false) do
+      {:ok, tenant} when not is_nil(tenant) ->
+        Logger.info("Resetting tenant #{short_id(tenant_id)} to default settings...")
+
+        result =
+          Tenant.update(
+            tenant,
+            @default_tenant_settings,
+            authorize?: false
+          )
+
+        case result do
+          {:ok, updated_tenant} ->
+            ReactiveProxy.SettingsCache.update_tenant_settings_sync(
+              updated_tenant.id,
+              updated_tenant
+            )
+
+            {:ok, updated_tenant}
+
+          error ->
+            error
+        end
+
+      {:ok, nil} ->
+        {:error, :tenant_not_found}
+
+      {:error, reason} ->
+        {:error, reason}
+    end
+  end
+
+  @doc """
+  Configures passthrough hosts for a specific tenant (API version).
+  """
+  def configure_passthrough_hosts(hosts, tenant_id)
+      when is_list(hosts) and is_binary(tenant_id) do
+    case Ash.get(Tenant, tenant_id, authorize?: false) do
+      {:ok, tenant} when not is_nil(tenant) ->
+        Logger.info(
+          "Configuring passthrough hosts for tenant #{short_id(tenant_id)}: #{inspect(hosts)}"
+        )
+
+        result =
+          Tenant.update(
+            tenant,
+            %{ignored_hosts: hosts},
+            authorize?: false
+          )
+
+        case result do
+          {:ok, updated_tenant} ->
+            ReactiveProxy.SettingsCache.update_tenant_settings_sync(
+              updated_tenant.id,
+              updated_tenant
+            )
+
+            {:ok, updated_tenant}
+
+          error ->
+            error
+        end
+
+      {:ok, nil} ->
+        {:error, :tenant_not_found}
+
+      {:error, reason} ->
+        {:error, reason}
+    end
+  end
+
+  @doc """
+  Clears passthrough hosts for a specific tenant (API version).
+  """
+  def clear_passthrough_hosts(tenant_id) when is_binary(tenant_id) do
+    configure_passthrough_hosts([], tenant_id)
+  end
 end

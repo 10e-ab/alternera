@@ -933,6 +933,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     end
 
     # Refresh active tab data when becoming visible again (only if not manually paused)
+    # This ensures the view is updated with the latest data when the user returns to the tab
     # Each tab will check if on page 1 before actually refreshing
     unless socket.assigns.paused do
       refresh_active_tab(socket.assigns.active_tab)

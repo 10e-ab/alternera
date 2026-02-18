@@ -61,7 +61,7 @@ defmodule ReactiveProxy.MixProject do
       {:ash_ai, "~> 0.2"},
       {:tidewave, "~> 0.3.2", only: [:dev]},
       {:mishka_chelekom, "~> 0.0", only: [:dev]},
-      {:live_debugger, "~> 0.3", only: [:dev]},
+      {:live_debugger, "~> 0.3", only: [:dev], runtime: false},
       # {:kino, "~> 0.14", only: [:dev]},
       {:ash_admin, "~> 0.13"},
       {:ash_authentication_phoenix, "~> 2.0"},
@@ -123,7 +123,12 @@ defmodule ReactiveProxy.MixProject do
       # Test dependencies
       {:ex_machina, "~> 2.7", only: :test},
       {:mox, "~> 1.0", only: :test},
-      {:test_server, "~> 0.1", only: [:test, :dev]},
+      # Using forked version with GenServer timeout fix for large payloads (1MB+)
+      {:test_server,
+       github: "johan-carlsson/test_server",
+       branch: "large-payload-timeout-fix",
+       only: [:test, :dev]},
+      {:plug_cowboy, "~> 2.7", only: [:test, :dev]},
       {:floki, "~> 0.35", only: :test},
       {:excoveralls, "~> 0.17", only: :test},
       {:stream_data, "~> 1.0"},

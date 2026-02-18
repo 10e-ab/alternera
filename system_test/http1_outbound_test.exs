@@ -348,7 +348,7 @@ defmodule ReactiveProxy.SystemTest.HTTP1OutboundTest do
 
     test "handles large response from HTTPS upstream", %{tenant: tenant} do
       # Generate a 50KB response
-      large_body = String.duplicate("s", 50_000)
+      large_body = String.duplicate("s", 100_000)
 
       TestServer.add("/secure-large",
         via: :get,
@@ -361,7 +361,7 @@ defmodule ReactiveProxy.SystemTest.HTTP1OutboundTest do
         SystemTestHelper.make_proxy_request(to: TestServer.url("/secure-large"))
 
       assert response.status == 200
-      assert byte_size(response.body) == 50_000
+      assert byte_size(response.body) == 100_000
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange != nil

@@ -87,8 +87,8 @@ defmodule ReactiveProxy.SystemTest.EdgeCasesTest do
       {response, _} =
         SystemTestHelper.make_proxy_request(
           to: TestServer.url("/duplicate-headers"),
+          test_id: test_id,
           headers: [
-            {"x-test-request-id", test_id},
             {"x-custom-header", "value1"},
             {"x-custom-header", "value2"}
           ]
@@ -124,7 +124,7 @@ defmodule ReactiveProxy.SystemTest.EdgeCasesTest do
       {response, _} =
         SystemTestHelper.make_proxy_request(
           to: TestServer.url("/multi-cookie"),
-          headers: [{"x-test-request-id", test_id}]
+          test_id: test_id
         )
 
       assert response.status == 200
@@ -151,8 +151,8 @@ defmodule ReactiveProxy.SystemTest.EdgeCasesTest do
       {response, _} =
         SystemTestHelper.make_proxy_request(
           to: TestServer.url("/long-header"),
+          test_id: test_id,
           headers: [
-            {"x-test-request-id", test_id},
             {"x-long-header", long_value}
           ]
         )
@@ -185,7 +185,8 @@ defmodule ReactiveProxy.SystemTest.EdgeCasesTest do
       {response, _} =
         SystemTestHelper.make_proxy_request(
           to: TestServer.url("/many-headers"),
-          headers: [{"x-test-request-id", test_id} | many_headers]
+          test_id: test_id,
+          headers: many_headers
         )
 
       assert response.status == 200
@@ -211,7 +212,7 @@ defmodule ReactiveProxy.SystemTest.EdgeCasesTest do
       {response, _} =
         SystemTestHelper.make_proxy_request(
           to: TestServer.url("/unicode/world"),
-          headers: [{"x-test-request-id", test_id}]
+          test_id: test_id
         )
 
       assert response.status == 200
@@ -236,7 +237,7 @@ defmodule ReactiveProxy.SystemTest.EdgeCasesTest do
       {response, _} =
         SystemTestHelper.make_proxy_request(
           to: TestServer.url("/unicode-query?name=%E4%B8%96%E7%95%8C&emoji=%F0%9F%8C%8D"),
-          headers: [{"x-test-request-id", test_id}]
+          test_id: test_id
         )
 
       assert response.status == 200
@@ -261,7 +262,7 @@ defmodule ReactiveProxy.SystemTest.EdgeCasesTest do
       {response, _} =
         SystemTestHelper.make_proxy_request(
           to: TestServer.url("/double-encoded?value=%2520"),
-          headers: [{"x-test-request-id", test_id}]
+          test_id: test_id
         )
 
       assert response.status == 200
@@ -284,7 +285,7 @@ defmodule ReactiveProxy.SystemTest.EdgeCasesTest do
       {response, _} =
         SystemTestHelper.make_proxy_request(
           to: TestServer.url("/special-chars?a=1&b=2&c=%26&d=%3D&e=%3F"),
-          headers: [{"x-test-request-id", test_id}]
+          test_id: test_id
         )
 
       assert response.status == 200
@@ -307,7 +308,7 @@ defmodule ReactiveProxy.SystemTest.EdgeCasesTest do
       {response, _} =
         SystemTestHelper.make_proxy_request(
           to: TestServer.url("/plus-space?name=hello+world&other=hello%20world"),
-          headers: [{"x-test-request-id", test_id}]
+          test_id: test_id
         )
 
       assert response.status == 200
@@ -338,8 +339,8 @@ defmodule ReactiveProxy.SystemTest.EdgeCasesTest do
       {response, _} =
         SystemTestHelper.make_proxy_request(
           to: TestServer.url("/case-header"),
+          test_id: test_id,
           headers: [
-            {"x-test-request-id", test_id},
             {"X-Custom-Test", "MixedCase"},
             {"Content-Type", "text/plain"}
           ]
@@ -377,8 +378,8 @@ defmodule ReactiveProxy.SystemTest.EdgeCasesTest do
       {response, _} =
         SystemTestHelper.make_proxy_request(
           to: TestServer.url("/hop-connection"),
+          test_id: test_id,
           headers: [
-            {"x-test-request-id", test_id},
             {"connection", "keep-alive"}
           ]
         )
@@ -410,7 +411,7 @@ defmodule ReactiveProxy.SystemTest.EdgeCasesTest do
       {response, _} =
         SystemTestHelper.make_proxy_request(
           to: TestServer.url("/hop-proxy-auth"),
-          headers: [{"x-test-request-id", test_id}]
+          test_id: test_id
         )
 
       assert response.status == 200
@@ -440,8 +441,8 @@ defmodule ReactiveProxy.SystemTest.EdgeCasesTest do
       {response, _} =
         SystemTestHelper.make_proxy_request(
           to: TestServer.url("/hop-keepalive"),
+          test_id: test_id,
           headers: [
-            {"x-test-request-id", test_id},
             {"keep-alive", "timeout=30"}
           ]
         )
@@ -472,8 +473,8 @@ defmodule ReactiveProxy.SystemTest.EdgeCasesTest do
         SystemTestHelper.make_proxy_request(
           to: TestServer.url("/cors-resource"),
           method: :options,
+          test_id: test_id,
           headers: [
-            {"x-test-request-id", test_id},
             {"origin", "http://example.com"},
             {"access-control-request-method", "POST"}
           ]
@@ -503,8 +504,8 @@ defmodule ReactiveProxy.SystemTest.EdgeCasesTest do
           to: TestServer.url("/options-with-body"),
           method: :options,
           body: "test body",
+          test_id: test_id,
           headers: [
-            {"x-test-request-id", test_id},
             {"content-type", "text/plain"}
           ]
         )
@@ -532,7 +533,7 @@ defmodule ReactiveProxy.SystemTest.EdgeCasesTest do
         SystemTestHelper.make_proxy_request(
           to: TestServer.url("/trace-test"),
           method: :trace,
-          headers: [{"x-test-request-id", test_id}]
+          test_id: test_id
         )
 
       # TRACE may be blocked (security) or allowed
@@ -560,8 +561,8 @@ defmodule ReactiveProxy.SystemTest.EdgeCasesTest do
         SystemTestHelper.make_proxy_request(
           to: TestServer.url("/cl-zero-get"),
           method: :get,
+          test_id: test_id,
           headers: [
-            {"x-test-request-id", test_id},
             {"content-length", "0"}
           ]
         )
@@ -588,7 +589,7 @@ defmodule ReactiveProxy.SystemTest.EdgeCasesTest do
         SystemTestHelper.make_proxy_request(
           to: TestServer.url("/no-cl-post"),
           method: :post,
-          headers: [{"x-test-request-id", test_id}]
+          test_id: test_id
         )
 
       assert response.status == 200
@@ -775,7 +776,7 @@ defmodule ReactiveProxy.SystemTest.EdgeCasesTest do
       {response, _} =
         SystemTestHelper.make_proxy_request(
           to: TestServer.url("/no-length-response"),
-          headers: [{"x-test-request-id", test_id}]
+          test_id: test_id
         )
 
       assert response.status == 200
@@ -798,7 +799,7 @@ defmodule ReactiveProxy.SystemTest.EdgeCasesTest do
       {response, _} =
         SystemTestHelper.make_proxy_request(
           to: TestServer.url("/info-response"),
-          headers: [{"x-test-request-id", test_id}]
+          test_id: test_id
         )
 
       assert response.status == 200
@@ -821,7 +822,7 @@ defmodule ReactiveProxy.SystemTest.EdgeCasesTest do
         SystemTestHelper.make_proxy_request(
           to: TestServer.url("/no-content"),
           method: :delete,
-          headers: [{"x-test-request-id", test_id}]
+          test_id: test_id
         )
 
       assert response.status == 204
@@ -847,8 +848,8 @@ defmodule ReactiveProxy.SystemTest.EdgeCasesTest do
       {response, _} =
         SystemTestHelper.make_proxy_request(
           to: TestServer.url("/not-modified"),
+          test_id: test_id,
           headers: [
-            {"x-test-request-id", test_id},
             {"if-none-match", "\"abc123\""}
           ]
         )
@@ -877,7 +878,7 @@ defmodule ReactiveProxy.SystemTest.EdgeCasesTest do
         SystemTestHelper.make_proxy_request(
           to: TestServer.url("/method-case"),
           method: :get,
-          headers: [{"x-test-request-id", test_id}]
+          test_id: test_id
         )
 
       assert response.status == 200
@@ -903,7 +904,7 @@ defmodule ReactiveProxy.SystemTest.EdgeCasesTest do
       {response, _} =
         SystemTestHelper.make_proxy_request(
           to: TestServer.url("/"),
-          headers: [{"x-test-request-id", test_id}]
+          test_id: test_id
         )
 
       assert response.status == 200
@@ -928,7 +929,7 @@ defmodule ReactiveProxy.SystemTest.EdgeCasesTest do
       {response, _} =
         SystemTestHelper.make_proxy_request(
           to: TestServer.url("/trailing/"),
-          headers: [{"x-test-request-id", test_id}]
+          test_id: test_id
         )
 
       assert response.status == 200
@@ -952,7 +953,7 @@ defmodule ReactiveProxy.SystemTest.EdgeCasesTest do
       {response, _} =
         SystemTestHelper.make_proxy_request(
           to: TestServer.url("/double//slash"),
-          headers: [{"x-test-request-id", test_id}]
+          test_id: test_id
         )
 
       assert response.status == 200
@@ -975,7 +976,7 @@ defmodule ReactiveProxy.SystemTest.EdgeCasesTest do
       {response, _} =
         SystemTestHelper.make_proxy_request(
           to: TestServer.url("/empty-query?"),
-          headers: [{"x-test-request-id", test_id}]
+          test_id: test_id
         )
 
       assert response.status == 200

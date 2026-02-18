@@ -861,14 +861,6 @@ const BodyDisplay = {
               btn.style.display = 'none';
             }
           });
-        } else {
-          // Unhandled case - log for debugging
-          console.warn("[DEBUG BodyDisplay] Unhandled payload state:", {
-            is_prettified: payload.is_prettified,
-            is_expanded: payload.is_expanded,
-            is_collapsed: payload.is_collapsed,
-            body_id: payload.body_id
-          });
         }
       }
     });
@@ -896,19 +888,8 @@ const BodyDisplay = {
       const currentTextContent = this.el.textContent;
       const contentChanged = this.originalTextContent !== currentTextContent;
 
-      console.log('[BodyDisplay] updated:', {
-        id: this.el.id,
-        isJSON: this.isJSON,
-        isXML: this.isXML,
-        isHTML: this.isHTML,
-        hasColorSpans,
-        contentChanged,
-        textContentLength: currentTextContent.length
-      });
-
       // Apply colorization if we don't have color spans OR if content changed
       if (!hasColorSpans || contentChanged) {
-        console.log('[BodyDisplay] Applying colorization in updated()');
         this.originalTextContent = currentTextContent;
 
         if (this.isJSON) {
@@ -1848,8 +1829,8 @@ const PageVisibility = {
       // Always pause when tab is hidden (switched tabs, minimized)
       if (document.hidden) return true;
 
-      // Optionally pause when window loses focus (user setting)
-      if (this.pauseOnFocusLost && !document.hasFocus()) return true;
+      // Optionally pause when window loses focus (app switching)
+      if (!document.hasFocus() && this.pauseOnFocusLost) return true;
 
       return false;
     };

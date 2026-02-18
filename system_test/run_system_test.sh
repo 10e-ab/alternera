@@ -30,6 +30,12 @@ REPORTS_DIR="$SCRIPT_DIR/reports"
 # Ensure reports directory exists
 mkdir -p "$REPORTS_DIR"
 
+# Environment variable support for remote testing (with defaults)
+PROXY_HOST="${PROXY_HOST:-127.0.0.1}"
+PROXY_PORT="${PROXY_PORT:-8888}"
+PHOENIX_HOST="${PHOENIX_HOST:-127.0.0.1}"
+PHOENIX_PORT="${PHOENIX_PORT:-4000}"
+
 SETUP_NETWORK=false
 CLEANUP_NETWORK=false
 SKIP_LOOPBACK=false
@@ -70,21 +76,21 @@ cd "$PROJECT_DIR"
 
 # Check if proxy is running
 echo "Checking proxy server status..."
-if ! nc -z 127.0.0.1 8888 2>/dev/null; then
-  echo "Error: Proxy server not running on port 8888"
+if ! nc -z "$PROXY_HOST" "$PROXY_PORT" 2>/dev/null; then
+  echo "Error: Proxy server not running on ${PROXY_HOST}:${PROXY_PORT}"
   echo ""
   echo "Please start the server first:"
   echo "  iex -S mix phx.server"
   echo ""
   exit 1
 fi
-echo "✓ Proxy server is running on port 8888"
+echo "✓ Proxy server is running on ${PROXY_HOST}:${PROXY_PORT}"
 
 # Check if Phoenix is running
-if nc -z 127.0.0.1 4000 2>/dev/null; then
-  echo "✓ Phoenix server is running on port 4000"
+if nc -z "$PHOENIX_HOST" "$PHOENIX_PORT" 2>/dev/null; then
+  echo "✓ Phoenix server is running on ${PHOENIX_HOST}:${PHOENIX_PORT}"
 else
-  echo "⚠ Phoenix server not detected on port 4000 (may not be needed for all tests)"
+  echo "⚠ Phoenix server not detected on ${PHOENIX_HOST}:${PHOENIX_PORT} (may not be needed for all tests)"
 fi
 
 # Setup loopback aliases if requested

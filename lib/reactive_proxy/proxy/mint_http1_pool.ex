@@ -902,11 +902,12 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
   end
 
   defp process_single_streaming_response({:status, _ref, status}, acc, cont, callback)
-       when status >= 200 do
+       when status >= 101 do
     callback.({:status, status})
     {%{acc | status: status}, cont}
   end
 
+  # Skip 1xx informational statuses (100 Continue) - they precede the real response
   defp process_single_streaming_response({:status, _ref, _status}, acc, cont, _callback),
     do: {acc, cont}
 
@@ -945,13 +946,12 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
     # Use iodata list for O(n) performance instead of O(n²) binary concatenation
     result =
       Enum.reduce(responses, %{status: nil, headers: [], body: []}, fn
-        {:status, _ref, status}, acc when status >= 200 ->
-          # Only record final status codes (2xx, 3xx, 4xx, 5xx)
-          # Skip informational status codes like 100 Continue
+        {:status, _ref, status}, acc when status >= 101 ->
+          # Record final status codes (101+), skip 100 Continue
           %{acc | status: status}
 
         {:status, _ref, _status}, acc ->
-          # Ignore 1xx informational status codes
+          # Skip 100 Continue
           acc
 
         {:headers, _ref, headers}, acc ->

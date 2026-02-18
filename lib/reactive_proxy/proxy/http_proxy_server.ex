@@ -366,7 +366,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
     # Set socket timeouts
     connection_timeout = get_inbound_timeout(:idle_timeout_ms, 600_000)
-    :inet.setopts(socket, [{:send_timeout, connection_timeout}])
+    :ok = :inet.setopts(socket, [{:send_timeout, connection_timeout}])
 
     # Parse request line and headers ONLY (body reading deferred until after authentication)
     # This allows us to authenticate using Proxy-Authorization header while still having
@@ -433,34 +433,6 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         :gen_tcp.close(socket)
     end
   end
-
-  # Unused functions - kept for potential future use
-  # defp parse_request(socket, connection_id) do
-  #   parse_request_with_client_ip(socket, connection_id, get_client_ip(socket))
-  # end
-
-  # defp parse_request_with_client_ip(socket, connection_id, client_ip) do
-  #   with {:ok, request_line} <- read_request_line(socket, connection_id),
-  #        {:ok, headers} <- read_headers(socket, connection_id) do
-  #     {method, uri, version} = parse_request_line(request_line)
-  #     {:ok, body} = read_body(socket, headers, method)
-  #
-  #     request_data = %{
-  #       method: method,
-  #       uri: uri,
-  #       version: version,
-  #       headers: headers,
-  #       body: body,
-  #       client_ip: client_ip,
-  #       # Default to HTTP/1.1 for non-detected connections
-  #       client_protocol: "HTTP/1.1"
-  #     }
-  #
-  #     {:ok, request_data}
-  #   else
-  #     {:error, reason} -> {:error, reason}
-  #   end
-  # end
 
   # Parse request from already-read data (after protocol detection)
   defp parse_request_from_data(initial_data, socket, connection_id, client_ip) do
@@ -624,8 +596,16 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         headers =
           Enum.reduce(header_lines, %{}, fn line, acc ->
             case String.split(line, ": ", parts: 2) do
-              [key, value] -> Map.put(acc, key, value)
-              _ -> acc
+              [key, value] ->
+                # HTTP/1.1 allows multiple headers with same name
+                # Combine them with comma separator per RFC 7230 Section 3.2.2
+                case Map.get(acc, key) do
+                  nil -> Map.put(acc, key, value)
+                  existing -> Map.put(acc, key, existing <> ", " <> value)
+                end
+
+              _ ->
+                acc
             end
           end)
 
@@ -639,27 +619,6 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     :inet.setopts(socket, [{:packet, :httph_bin}, {:packet_size, 65_536}])
     read_headers(socket, connection_id)
   end
-
-  # Unused function - kept for potential future use
-  # defp read_request_line(socket, connection_id) do
-  #   initial_timeout = get_inbound_timeout(:initial_request_timeout_ms, 30_000)
-  #
-  #   case :gen_tcp.recv(socket, 0, initial_timeout) do
-  #     {:ok, {:http_request, _method, _uri, _version}} = result ->
-  #       # Set socket to read headers
-  #       :inet.setopts(socket, packet: :httph_bin)
-  #       result
-  #
-  #     {:error, :timeout} ->
-  #       timeout_ms = get_inbound_timeout(:initial_request_timeout_ms, 30_000)
-  #       Logger.warning("[Conn #{connection_id}] Request line timeout (#{timeout_ms}ms)")
-  #
-  #       {:error, :timeout}
-  #
-  #     error ->
-  #       error
-  #   end
-  # end
 
   defp read_headers(socket, connection_id) do
     max_header_count = get_security_config(:max_header_count, 100)
@@ -903,10 +862,6 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
          request_host,
          buffer \\ ""
        ) do
-    Logger.warning(
-      "🔴 [BODY CAPTURE] Starting streaming with body capture - size: #{inspect(size_or_chunked)}, buffer: #{byte_size(buffer)} bytes"
-    )
-
     Logger.info(
       "[STREAMING] Starting streaming with body capture - size: #{inspect(size_or_chunked)}"
     )
@@ -1035,15 +990,15 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   def prepare_body_for_recording(body), do: {body, nil}
 
   defp do_prepare_body_for_recording(size_or_chunked, result_pid) do
-    Logger.warning(
-      "🟢 [BODY CAPTURE] Retrieving body capture result from Agent - size: #{inspect(size_or_chunked)}"
+    Logger.debug(
+      "[BODY CAPTURE] Retrieving body capture result from Agent - size: #{inspect(size_or_chunked)}"
     )
 
     # Retrieve storage result from Agent (set by streaming generator at EOF)
     storage_result =
       try do
         result = Agent.get(result_pid, & &1)
-        Logger.warning("🟢 [BODY CAPTURE] Retrieved result from Agent: #{inspect(result)}")
+        Logger.debug("[BODY CAPTURE] Retrieved result from Agent: #{inspect(result)}")
         result
       rescue
         error ->
@@ -1096,7 +1051,11 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         create_tee_chunked_stream(socket, collector, result_pid, read_timeout_ms)
 
       content_length when is_integer(content_length) ->
-        chunk_size = 64 * 1024
+        # Use 16KB chunks to stay within the HTTP/2 default stream window size (65,535 bytes).
+        # 64KB chunks (65,536 bytes) exceed the window by 1 byte, causing the first chunk
+        # to always fail with {:exceeds_window_size, :stream, 65535} - zero data reaches
+        # the upstream, so no WINDOW_UPDATE is ever sent, causing a permanent deadlock.
+        chunk_size = 16_384
 
         # If we have buffered data, yield it first then continue from socket
         if byte_size(buffer) > 0 do
@@ -1125,7 +1084,8 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     end
   end
 
-  # Create tee stream that first yields buffered data, then continues from socket
+  # Create tee stream that first yields buffered data, then continues from socket.
+  # Splits the buffer into chunk_size pieces to respect HTTP/2 flow control windows.
   defp create_tee_fixed_stream_with_buffer(
          socket,
          total_size,
@@ -1137,22 +1097,37 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
          buffer
        ) do
     fn ->
-      Logger.debug("[TEE] Yielding #{byte_size(buffer)} buffered bytes first")
+      buffer_size = byte_size(buffer)
+      actual_chunk_size = min(buffer_size, chunk_size)
+      <<chunk::binary-size(actual_chunk_size), rest::binary>> = buffer
 
-      # Yield the buffer as first chunk (already added to collector in start_streaming_with_collector)
-      # Then continue reading from socket
+      Logger.debug("[TEE] Yielding #{actual_chunk_size}/#{buffer_size} buffered bytes")
+
       next_fn =
-        create_tee_fixed_stream(
-          socket,
-          total_size,
-          bytes_read,
-          chunk_size,
-          collector,
-          result_pid,
-          read_timeout_ms
-        )
+        if byte_size(rest) > 0 do
+          create_tee_fixed_stream_with_buffer(
+            socket,
+            total_size,
+            bytes_read,
+            chunk_size,
+            collector,
+            result_pid,
+            read_timeout_ms,
+            rest
+          )
+        else
+          create_tee_fixed_stream(
+            socket,
+            total_size,
+            bytes_read,
+            chunk_size,
+            collector,
+            result_pid,
+            read_timeout_ms
+          )
+        end
 
-      {:ok, buffer, next_fn}
+      {:ok, chunk, next_fn}
     end
   end
 
@@ -1241,23 +1216,18 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
     case ReactiveProxy.StreamingBodyCollector.finalize(collector) do
       {:ok, result} ->
-        Logger.warning(
-          "[FINALIZE PARTIAL] 🟢 Successfully finalized partial body: #{result.size} bytes, storage_type=#{result.storage_type}, content_type=#{result.content_type}, is_truncated=#{result.is_truncated}"
+        Logger.debug(
+          "[FINALIZE PARTIAL] Successfully finalized partial body: #{result.size} bytes, storage_type=#{result.storage_type}, content_type=#{result.content_type}, is_truncated=#{result.is_truncated}"
         )
 
         Agent.update(result_pid, fn _ -> result end)
-        Logger.warning("[FINALIZE PARTIAL] 🟢 Stored result in Agent #{inspect(result_pid)}")
 
       {:error, reason} ->
         Logger.error(
-          "[FINALIZE PARTIAL] ❌ Failed to finalize partial collector: #{inspect(reason)}, collector was in storage_mode=#{collector.storage_mode} with #{collector.current_size} bytes"
+          "[FINALIZE PARTIAL] Failed to finalize partial collector: #{inspect(reason)}, collector was in storage_mode=#{collector.storage_mode} with #{collector.current_size} bytes"
         )
 
         Agent.update(result_pid, fn _ -> nil end)
-
-        Logger.error(
-          "[FINALIZE PARTIAL] ❌ Stored nil in Agent #{inspect(result_pid)} due to error"
-        )
     end
 
     # Don't stop Agent - let prepare_body_for_recording handle it
@@ -1494,11 +1464,6 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   defp socket_recv(socket, length, timeout, false = _is_ssl),
     do: :gen_tcp.recv(socket, length, timeout)
 
-  # Unused function - kept for potential future use
-  # defp parse_request_line({:http_request, method, uri, version}) do
-  #   {to_string(method), uri, version}
-  # end
-
   defp process_request(socket, request_data, connection_id) do
     # Start timing from the very beginning of request processing (before auth)
     # This is used for request_complete telemetry to capture full proxy overhead
@@ -1667,7 +1632,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   defp parse_connect_target({_scheme, host, port}) when is_integer(port), do: {host, port}
 
   defp parse_connect_target({_scheme, host, port}) when is_binary(port),
-    do: {host, String.to_integer(port)}
+    do: {host, safe_parse_port(port)}
 
   defp parse_connect_target(host_port) when is_binary(host_port),
     do: parse_host_port_string(host_port)
@@ -1677,7 +1642,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   defp parse_host_port_string(host_port) do
     case String.split(host_port, ":") do
       [host, port_str] ->
-        {host, String.to_integer(port_str)}
+        {host, safe_parse_port(port_str)}
 
       [host] ->
         {host, 443}
@@ -1685,6 +1650,13 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       _ ->
         Logger.error("Invalid host:port format: #{host_port}")
         {host_port, 443}
+    end
+  end
+
+  defp safe_parse_port(port_str) do
+    case Integer.parse(port_str) do
+      {port, _} when port > 0 and port <= 65_535 -> port
+      _ -> 443
     end
   end
 
@@ -1831,7 +1803,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         Content-Type: text/plain\r
         Connection: close\r
         \r
-        Access to #{host}:#{port} is blocked by SSRF protection (#{reason})
+        Access denied
         """
 
         send_to_socket(socket, error_response)
@@ -1841,8 +1813,14 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   end
 
   # Connect to upstream server (extracted for clarity after SSRF check)
+  # Note: Initially passive for TLS handshake capture, then switched to active mode for tunnel
   defp connect_to_upstream(socket, host, port, request_data, client_ip, tenant_id) do
-    case :gen_tcp.connect(String.to_charlist(host), port, [:binary, active: false, packet: :raw]) do
+    case :gen_tcp.connect(
+           String.to_charlist(host),
+           port,
+           [:binary, active: false, packet: :raw],
+           30_000
+         ) do
       {:ok, upstream_socket} ->
         # Send 200 Connection established to client
         response = "HTTP/1.1 200 Connection established\r\n\r\n"
@@ -1868,6 +1846,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
                   )
 
                 # Start tunnel for remaining traffic
+                # tunnel_data handles active mode setup and socket control transfer
                 tunnel_data(socket, upstream_socket, tenant_id, host, inbound_id)
 
               {:error, :fatal} ->
@@ -2911,7 +2890,11 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     # Fall back to simple tunneling if SSL termination fails
     Logger.debug("Falling back to simple tunnel for #{host}:#{port}")
 
-    case :gen_tcp.connect(String.to_charlist(host), port, [:binary, active: false]) do
+    # Ensure client socket is in passive mode before tunnel_data takes over
+    # (it may be in active mode from a prior SSL handshake attempt)
+    :inet.setopts(client_socket, [{:active, false}])
+
+    case :gen_tcp.connect(String.to_charlist(host), port, [:binary, active: false], 30_000) do
       {:ok, upstream_socket} ->
         Logger.debug("Connected to upstream #{host}:#{port}, starting tunnel")
         tunnel_data(client_socket, upstream_socket, tenant_id, host, inbound_id)
@@ -3023,8 +3006,10 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
          conn_stats
        ) do
     tenant_id = Map.get(auth_info, :tenant_id)
+    settings = Settings.get_settings(tenant_id)
+    websocket_enabled = Map.get(settings, :websocket_enabled, false)
 
-    if WebSocketHandler.websocket_upgrade?(request_data.headers) do
+    if websocket_enabled and WebSocketHandler.websocket_upgrade?(request_data.headers) do
       request_data_with_auth = Map.merge(request_data, %{auth_info: auth_info, user_id: user_id})
       handle_websocket_upgrade(ssl_socket, request_data_with_auth)
     else
@@ -3293,7 +3278,12 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   end
 
   # Add content-length header if body exists and not already streaming
-  defp add_content_length_header(response) do
+  # For HEAD requests, preserve the upstream Content-Length (RFC 7231 §4.3.2)
+  defp add_content_length_header(response, method \\ "GET")
+
+  defp add_content_length_header(response, "HEAD"), do: response
+
+  defp add_content_length_header(response, _method) do
     if Map.has_key?(response, :body_capture_result_pid) || is_nil(response.body) do
       response
     else
@@ -3440,7 +3430,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     log_response_info(response, host, request_data_with_rules)
 
     # Prepare response: add content-length, apply transformations
-    response_with_content_length = add_content_length_header(response)
+    # For HEAD requests, preserve upstream Content-Length (RFC 7231 §4.3.2)
+    method = Map.get(request_data_with_rules, :method, "GET")
+    response_with_content_length = add_content_length_header(response, method)
 
     final_response =
       maybe_apply_response_transformations(
@@ -3741,15 +3733,17 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   end
 
   defp handle_normal_http_request(socket, request_data, conn_stats) do
-    # Check if this is a WebSocket upgrade request
-    if WebSocketHandler.websocket_upgrade?(request_data.headers) do
+    auth_info = Map.get(request_data, :auth_info, %{})
+    tenant_id = Map.get(auth_info, :tenant_id)
+    settings = Settings.get_settings(tenant_id)
+    websocket_enabled = Map.get(settings, :websocket_enabled, false)
+
+    # Check if this is a WebSocket upgrade request AND websocket is enabled
+    if websocket_enabled and WebSocketHandler.websocket_upgrade?(request_data.headers) do
       handle_websocket_upgrade(socket, request_data)
     else
       # Check if this is an HTTP/2 upgrade request (h2c)
       # and if tenant allows HTTP/2
-      auth_info = Map.get(request_data, :auth_info, %{})
-      tenant_id = Map.get(auth_info, :tenant_id)
-
       if ProtocolDetector.has_h2c_upgrade?(request_data.headers) do
         handle_h2c_upgrade_request(socket, request_data, tenant_id, conn_stats)
       else
@@ -3952,7 +3946,8 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     response = normalize_response_headers(response)
     log_redirect_if_applicable(response, request_data)
 
-    response_with_content_length = add_content_length_to_response(response)
+    method = Map.get(request_data, :method, "GET")
+    response_with_content_length = add_content_length_to_response(response, method)
 
     final_response =
       apply_http_response_transformations(response_with_content_length, request_data, tenant_id)
@@ -4030,9 +4025,15 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
   defp log_redirect_if_applicable(_response, _request_data), do: :ok
 
-  defp add_content_length_to_response(%{body_capture_result_pid: _} = response), do: response
+  # For HEAD requests, preserve the upstream Content-Length (RFC 7231 §4.3.2)
+  defp add_content_length_to_response(response, method \\ "GET")
 
-  defp add_content_length_to_response(%{body: body} = response) when not is_nil(body) do
+  defp add_content_length_to_response(response, "HEAD"), do: response
+
+  defp add_content_length_to_response(%{body_capture_result_pid: _} = response, _method),
+    do: response
+
+  defp add_content_length_to_response(%{body: body} = response, _method) when not is_nil(body) do
     content_length = byte_size(body)
 
     updated_headers =
@@ -4043,7 +4044,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     %{response | headers: updated_headers}
   end
 
-  defp add_content_length_to_response(response), do: response
+  defp add_content_length_to_response(response, _method), do: response
 
   defp apply_http_response_transformations(response, request_data, tenant_id)
        when not is_nil(tenant_id) and is_map_key(request_data, :routing_rules_applied) do
@@ -4221,7 +4222,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
          true
        ) do
     Logger.debug(
-      "Response already streamed to client (#{final_response.streamed_bytes} bytes), skipping send"
+      "[send_http_response_unless_streamed] Response already streamed (status=#{final_response.status}), #{final_response.streamed_bytes} bytes"
     )
   end
 
@@ -4232,6 +4233,10 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
          assertion_result,
          false
        ) do
+    Logger.debug(
+      "[send_http_response_unless_streamed] Sending buffered response (status=#{final_response.status})"
+    )
+
     response_to_send = retrieve_body_from_capture_if_needed(final_response)
 
     Logger.debug(
@@ -4263,13 +4268,26 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         other -> other
       end
 
-    body = extract_body_from_storage_result(storage_result)
+    case extract_body_from_storage_result(storage_result) do
+      {:ok, body} ->
+        # CRITICAL: If body was decompressed for storage, we need to recompress before sending
+        # to client because the Content-Encoding header still indicates compression
+        body = maybe_recompress_body(body, storage_result)
+        %{response | body: body}
 
-    # CRITICAL: If body was decompressed for storage, we need to recompress before sending
-    # to client because the Content-Encoding header still indicates compression
-    body = maybe_recompress_body(body, storage_result)
+      {:error, reason} ->
+        # File read or storage extraction failed - return 500 error
+        Logger.error(
+          "[HTTP Response] CRITICAL: Cannot retrieve body from storage: #{inspect(reason)}"
+        )
 
-    %{response | body: body}
+        %{
+          response
+          | status: 500,
+            body: "Internal Server Error: Failed to retrieve response body from storage",
+            headers: [{"content-type", "text/plain"}]
+        }
+    end
   end
 
   defp retrieve_body_from_capture_if_needed(response) do
@@ -4283,7 +4301,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   defp extract_body_from_storage_result(%{storage_type: :inline_text, content: text_content})
        when is_binary(text_content) do
     Logger.debug("[HTTP Response] Retrieved inline_text body: #{byte_size(text_content)} bytes")
-    text_content
+    {:ok, text_content}
   end
 
   defp extract_body_from_storage_result(%{storage_type: :inline_binary, content: binary_content})
@@ -4292,12 +4310,30 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       "[HTTP Response] Retrieved inline_binary body: #{byte_size(binary_content)} bytes"
     )
 
-    binary_content
+    {:ok, binary_content}
+  end
+
+  defp extract_body_from_storage_result(%{storage_type: :file, file_path: file_path})
+       when is_binary(file_path) do
+    Logger.debug("[HTTP Response] Reading body from file: #{file_path}")
+
+    case File.read(file_path) do
+      {:ok, content} ->
+        Logger.debug("[HTTP Response] Retrieved file body: #{byte_size(content)} bytes")
+        {:ok, content}
+
+      {:error, reason} ->
+        Logger.error(
+          "[HTTP Response] CRITICAL: Failed to read body file #{file_path}: #{inspect(reason)}"
+        )
+
+        {:error, {:file_read_failed, file_path, reason}}
+    end
   end
 
   defp extract_body_from_storage_result(storage_result) do
     Logger.warning("[HTTP Response] Unknown storage result format: #{inspect(storage_result)}")
-    ""
+    {:error, {:unknown_storage_format, storage_result}}
   end
 
   # Recompress body if it was decompressed for storage
@@ -4671,17 +4707,55 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   defp resolve_captured_body(response) do
     if Map.has_key?(response, :body_capture_result) &&
          (is_nil(response.body) || response.body == "") do
-      body =
-        case response.body_capture_result do
-          %{storage_type: :inline_text, content: content} when is_binary(content) -> content
-          %{storage_type: :inline_binary, content: content} when is_binary(content) -> content
-          _ -> ""
-        end
+      Logger.debug(
+        "[Passthrough] Resolving captured body, storage_result: #{inspect(response.body_capture_result)}"
+      )
 
+      body = resolve_storage_result(response.body_capture_result)
       %{response | body: body}
     else
+      Logger.debug(
+        "[Passthrough] No body_capture_result or body already present (#{byte_size(response.body || "")} bytes)"
+      )
+
       response
     end
+  end
+
+  defp resolve_storage_result(%{storage_type: :inline_text, content: content})
+       when is_binary(content) do
+    Logger.debug("[Passthrough] Using inline_text body: #{byte_size(content)} bytes")
+    content
+  end
+
+  defp resolve_storage_result(%{storage_type: :inline_binary, content: content})
+       when is_binary(content) do
+    Logger.debug("[Passthrough] Using inline_binary body: #{byte_size(content)} bytes")
+    content
+  end
+
+  defp resolve_storage_result(%{storage_type: :file, file_path: file_path})
+       when is_binary(file_path) do
+    Logger.debug("[Passthrough] Reading body from file: #{file_path}")
+
+    case File.read(file_path) do
+      {:ok, content} ->
+        Logger.debug("[Passthrough] File body read: #{byte_size(content)} bytes")
+        content
+
+      {:error, reason} ->
+        Logger.error("[Passthrough] Failed to read body file #{file_path}: #{inspect(reason)}")
+
+        ""
+    end
+  end
+
+  defp resolve_storage_result(other) do
+    Logger.warning(
+      "[Passthrough] Unknown storage format, returning empty body: #{inspect(other)}"
+    )
+
+    ""
   end
 
   # Resolve body from capture Agent and stop the Agent
@@ -4823,7 +4897,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           %{tenant_id: tenant_id, reason: inspect(reason)}
         )
 
-        Logger.error("❌ WebSocket upgrade failed: #{inspect(reason)}")
+        Logger.warning("WebSocket upgrade failed: #{inspect(reason)}")
 
         send_error_response(
           socket,
@@ -5708,8 +5782,23 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   ]
 
   defp filter_hop_by_hop_headers(headers) do
+    # Check if this is an upgrade request (WebSocket or other protocols)
+    has_upgrade_header =
+      Enum.any?(headers, fn {key, _} ->
+        String.downcase(key) == "upgrade"
+      end)
+
+    # For upgrade requests, preserve upgrade/connection headers for transparent forwarding
+    headers_to_filter =
+      if has_upgrade_header do
+        # Don't filter upgrade/connection for upgrade requests
+        @hop_by_hop_headers -- ["connection", "upgrade"]
+      else
+        @hop_by_hop_headers
+      end
+
     Enum.reject(headers, fn {key, _value} ->
-      String.downcase(key) in @hop_by_hop_headers
+      String.downcase(key) in headers_to_filter
     end)
   end
 
@@ -5897,6 +5986,8 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
         {:headers, headers} ->
           if inline_mode do
+            Logger.info("[Callback] HTTP/1.1 inline mode - calling handle_inline_headers")
+
             handle_inline_headers(
               streaming_request_id,
               client_socket,
@@ -5904,6 +5995,10 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
               headers
             )
           else
+            Logger.info(
+              "[Callback] HTTP/2 mode - sending headers message to target_pid, content-encoding=#{inspect(get_content_encoding(headers))}"
+            )
+
             send(target_pid, {:streaming_response, streaming_request_id, {:headers, headers}})
           end
 
@@ -5944,7 +6039,10 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   defp handle_inline_headers(streaming_request_id, socket, socket_type, headers) do
     # Get current inline state
     collector = Process.get({:inline_collector, streaming_request_id})
-    status = Process.get({:inline_status, streaming_request_id}, 200)
+    raw_status = Process.get({:inline_status, streaming_request_id})
+
+    # Use raw status directly, defaulting to 200 only when truly nil
+    status = raw_status || 200
 
     # Extract content info for collector
     content_type = get_content_type(headers)
@@ -5974,7 +6072,8 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         headers_sent: true,
         bytes_written: 0,
         collector: updated_collector,
-        response_headers: headers
+        response_headers: headers,
+        status: status
       })
     else
       # Buffer mode - store state but don't send headers yet
@@ -5985,7 +6084,8 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         bytes_written: 0,
         buffer: [],
         collector: updated_collector,
-        response_headers: headers
+        response_headers: headers,
+        status: status
       })
     end
 
@@ -6069,14 +6169,32 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   end
 
   defp execute_upstream_request(method, url, headers, body, opts, streaming_state) do
+    Logger.info("[execute_upstream_request] Called for #{method} #{url}")
     method_atom = MintPoolHttpClient.method_to_atom(method)
 
     # Try async path first for HTTP/2 (enables true streaming)
     # Falls back to sync for HTTP/1.1 or if async setup fails
-    case HttpClientAdapter.request_async(method_atom, url, headers, body, opts) do
+    # IMPORTANT: Pass response_callback so the pool sends data chunks via
+    # {:streaming_response, id, {:data, chunk}} messages to the streaming loop.
+    # Without response_callback, data is buffered in response.body which is truncated at 65536 bytes.
+    async_result = HttpClientAdapter.request_async(method_atom, url, headers, body, opts)
+    Logger.info("[execute_upstream_request] request_async returned: #{inspect(async_result)}")
+
+    case async_result do
       {:ok, caller_ref, :http2} ->
         # Async HTTP/2 - process messages in real-time
-        execute_realtime_streaming_loop(streaming_state, caller_ref, opts)
+        case execute_realtime_streaming_loop(streaming_state, caller_ref, opts) do
+          {:error, %Mint.HTTPError{reason: {:protocol_error, :http1_fallback}}} = error ->
+            # h2c connection failed after establishment - fallback to HTTP/1.1
+            Logger.info(
+              "[execute_upstream_request] h2c streaming failed, falling back to HTTP/1.1: #{inspect(error)}"
+            )
+
+            execute_upstream_request_sync(method_atom, url, headers, body, opts, streaming_state)
+
+          other_result ->
+            other_result
+        end
 
       {:fallback_to_sync, _reason} ->
         # HTTP/1.1 or async not available - use blocking path
@@ -6117,6 +6235,10 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   # Real-time streaming loop for async HTTP/2 requests
   # Processes messages as they arrive instead of buffering them
   defp execute_realtime_streaming_loop(streaming_state, caller_ref, opts) do
+    Logger.info(
+      "[execute_realtime_streaming_loop] Starting for caller_ref=#{inspect(caller_ref)}"
+    )
+
     tenant_id = Keyword.get(opts, :tenant_id, "default")
     timeout = ReactiveProxy.Settings.get_pool_config(tenant_id).read_timeout_ms
 
@@ -6141,6 +6263,10 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     %{streaming_state: state, caller_ref: caller_ref} = loop_state
     current_request_id = state.streaming_request_id
 
+    Logger.info(
+      "[do_realtime_streaming_loop] Waiting for messages, current_request_id=#{inspect(current_request_id)}"
+    )
+
     receive do
       {:streaming_response, ^current_request_id, {:status, status}} ->
         # Store status for use when headers arrive
@@ -6148,54 +6274,38 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         do_realtime_streaming_loop(new_loop_state, timeout)
 
       {:streaming_response, ^current_request_id, {:headers, headers}} ->
+        # Set content_encoding on the collector NOW (before data arrives) so that
+        # when DATA chunks come in, they get decompressed correctly for recording.
+        # This mirrors what finalize_streaming_response does for the sync path.
+        content_encoding = get_content_encoding(headers)
+
+        updated_collector =
+          ReactiveProxy.StreamingBodyCollector.set_content_encoding(
+            loop_state.collector,
+            content_encoding
+          )
+
         # Check if we should stream (chunked or large content-length)
         new_loop_state =
           if should_stream_response?(headers) and not loop_state.headers_sent do
             Logger.info("[Async Streaming] Streaming response, sending headers immediately")
             status = loop_state.status || 200
             send_streaming_response_headers(state.socket, status, headers)
-            %{loop_state | headers_sent: true, response_headers: headers}
+
+            %{
+              loop_state
+              | headers_sent: true,
+                response_headers: headers,
+                collector: updated_collector
+            }
           else
-            %{loop_state | response_headers: headers}
+            %{loop_state | response_headers: headers, collector: updated_collector}
           end
 
         do_realtime_streaming_loop(new_loop_state, timeout)
 
       {:streaming_response, ^current_request_id, {:data, chunk}} ->
-        chunk_size = byte_size(chunk)
-        new_bytes = loop_state.bytes_received + chunk_size
-        new_chunks = loop_state.chunks_count + 1
-
-        # Forward chunk to client if headers were sent
-        new_loop_state =
-          if loop_state.headers_sent do
-            case send_chunked_data_safe(state.socket, chunk) do
-              :ok ->
-                # Also add to collector for recording
-                updated_collector = add_chunk_to_collector(loop_state.collector, chunk)
-
-                %{
-                  loop_state
-                  | collector: updated_collector,
-                    bytes_received: new_bytes,
-                    chunks_count: new_chunks
-                }
-
-              {:error, reason} ->
-                Logger.warning("[Async Streaming] Failed to send chunk: #{inspect(reason)}")
-                %{loop_state | error: reason, bytes_received: new_bytes, chunks_count: new_chunks}
-            end
-          else
-            # Not streaming mode - add to collector for buffered response
-            updated_collector = add_chunk_to_collector(loop_state.collector, chunk)
-
-            %{
-              loop_state
-              | collector: updated_collector,
-                bytes_received: new_bytes,
-                chunks_count: new_chunks
-            }
-          end
+        new_loop_state = handle_streaming_data_chunk(loop_state, chunk)
 
         # Continue unless we hit an error
         if new_loop_state.error do
@@ -6218,11 +6328,178 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     end
   end
 
+  # Handle a data chunk in the streaming loop - either forward to client or buffer
+  defp handle_streaming_data_chunk(loop_state, chunk) do
+    %{streaming_state: state} = loop_state
+    chunk_size = byte_size(chunk)
+    new_bytes = loop_state.bytes_received + chunk_size
+    new_chunks = loop_state.chunks_count + 1
+
+    if loop_state.headers_sent do
+      handle_forwarded_chunk(loop_state, state.socket, chunk, new_bytes, new_chunks)
+    else
+      handle_buffered_chunk(loop_state, chunk, chunk_size, new_bytes, new_chunks)
+    end
+  end
+
+  defp handle_forwarded_chunk(loop_state, socket, chunk, new_bytes, new_chunks) do
+    case send_chunked_data_safe(socket, chunk) do
+      :ok ->
+        updated_collector = add_chunk_to_collector(loop_state.collector, chunk)
+
+        %{
+          loop_state
+          | collector: updated_collector,
+            bytes_received: new_bytes,
+            chunks_count: new_chunks
+        }
+
+      {:error, reason} ->
+        Logger.warning("[Async Streaming] Failed to send chunk: #{inspect(reason)}")
+        %{loop_state | error: reason, bytes_received: new_bytes, chunks_count: new_chunks}
+    end
+  end
+
+  defp handle_buffered_chunk(loop_state, chunk, chunk_size, new_bytes, new_chunks) do
+    %{streaming_state: state} = loop_state
+
+    case add_chunk_to_collector_with_fallback(loop_state.collector, chunk) do
+      {:switch_to_streaming, partial_collector} ->
+        Logger.info(
+          "[Async Streaming] Collector reached size limit (#{partial_collector.current_size} bytes), switching to streaming mode"
+        )
+
+        prev_collector_size = loop_state.collector.current_size
+        bytes_contributed = partial_collector.current_size - prev_collector_size
+        remaining_size = chunk_size - bytes_contributed
+
+        status = loop_state.status || 200
+        send_streaming_response_headers(state.socket, status, loop_state.response_headers)
+
+        {buffered_body_result, updated_collector} = get_collector_body(partial_collector)
+        send_buffered_body(state.socket, buffered_body_result)
+
+        if remaining_size > 0 do
+          remaining = binary_part(chunk, bytes_contributed, remaining_size)
+          send_chunked_data_safe(state.socket, remaining)
+        end
+
+        %{
+          loop_state
+          | headers_sent: true,
+            collector: updated_collector,
+            bytes_received: new_bytes,
+            chunks_count: new_chunks
+        }
+
+      {:ok, updated_collector} ->
+        %{
+          loop_state
+          | collector: updated_collector,
+            bytes_received: new_bytes,
+            chunks_count: new_chunks
+        }
+    end
+  end
+
+  defp send_buffered_body(socket, {:ok, body}) when byte_size(body) > 0 do
+    send_chunked_data_safe(socket, body)
+  end
+
+  defp send_buffered_body(_socket, {:ok, _empty}), do: :ok
+
+  defp send_buffered_body(_socket, {:error, reason}) do
+    Logger.error(
+      "[Async Streaming] Failed to retrieve buffered body during streaming switch: #{inspect(reason)}"
+    )
+
+    :ok
+  end
+
   # Helper to add chunk to collector, handling stop conditions
   defp add_chunk_to_collector(collector, chunk) do
     case ReactiveProxy.StreamingBodyCollector.add_chunk(collector, chunk) do
       {:ok, updated} -> updated
       {:stop_collecting, _reason, partial} -> partial
+    end
+  end
+
+  # Helper to add chunk to collector with fallback to streaming when limit reached
+  defp add_chunk_to_collector_with_fallback(collector, chunk) do
+    case ReactiveProxy.StreamingBodyCollector.add_chunk(collector, chunk) do
+      {:ok, updated} ->
+        {:ok, updated}
+
+      {:stop_collecting, :inline_threshold_reached, partial} ->
+        # Collector hit 64KB inline threshold - switch to streaming
+        {:switch_to_streaming, partial}
+
+      {:stop_collecting, _other_reason, partial} ->
+        # Other stop reasons (like size limit) - keep buffering
+        {:ok, partial}
+    end
+  end
+
+  # Helper to get buffered body from collector
+  # Returns {result, updated_collector} where result is {:ok, body} or {:error, reason}
+  # The updated_collector has the file handle closed if it was in file storage mode
+  defp get_collector_body(collector) do
+    case collector.storage_mode do
+      :memory when collector.buffer != nil ->
+        body = IO.iodata_to_binary(collector.buffer)
+        {{:ok, body}, collector}
+
+      :file when is_binary(collector.temp_file_path) ->
+        # File storage - need to flush and read the file
+        # First, ensure file handle is closed/flushed if open
+        closed_collector =
+          if is_pid(collector.file_handle) and Process.alive?(collector.file_handle) do
+            # Flush delayed_write buffer to disk
+            with :ok <- file_datasync(collector.file_handle),
+                 :ok <- File.close(collector.file_handle) do
+              %{collector | file_handle: nil}
+            else
+              {:error, reason} ->
+                Logger.warning(
+                  "[Collector] Failed to close file handle during streaming switch: #{inspect(reason)}"
+                )
+
+                # Continue anyway - file might have buffered data we can read
+                # Mark handle as nil since we attempted to close it
+                %{collector | file_handle: nil}
+            end
+          else
+            collector
+          end
+
+        # Read the file contents
+        case File.read(closed_collector.temp_file_path) do
+          {:ok, content} ->
+            Logger.debug(
+              "[Collector] Read #{byte_size(content)} bytes from temp file for streaming switch"
+            )
+
+            {{:ok, content}, closed_collector}
+
+          {:error, reason} ->
+            Logger.error(
+              "[Collector] Failed to read temp file #{closed_collector.temp_file_path}: #{inspect(reason)}"
+            )
+
+            {{:error, {:file_read_failed, reason}}, closed_collector}
+        end
+
+      _ ->
+        # No buffer or file - return empty
+        {{:ok, ""}, collector}
+    end
+  end
+
+  # Force delayed_write buffer to flush to disk
+  defp file_datasync(file) when is_pid(file) do
+    case :file.datasync(file) do
+      :ok -> :ok
+      {:error, reason} -> {:error, reason}
     end
   end
 
@@ -6253,21 +6530,33 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           "[Async Streaming] Complete: #{loop_state.bytes_received} bytes in #{loop_state.chunks_count} chunks"
         )
 
+        # CRITICAL: For HTTP/2 async responses, the body is in response.body (not streamed to collector)
+        # We need to add it to the collector with proper decompression before finalizing
+        content_encoding = get_content_encoding(response.headers)
+
+        updated_collector =
+          collector
+          |> ReactiveProxy.StreamingBodyCollector.set_content_encoding(content_encoding)
+          |> add_body_to_collector_if_present(response.body)
+
         # Finalize the collector and store result in Agent
-        finalize_result = ReactiveProxy.StreamingBodyCollector.finalize(collector)
+        finalize_result = ReactiveProxy.StreamingBodyCollector.finalize(updated_collector)
         Agent.update(state.result_pid, fn _ -> finalize_result end)
 
         # Build final response
+        # CRITICAL: Remove response.body since it's now in the collector (for proper decompression)
         final_response =
           if loop_state.headers_sent do
             # Streaming mode - body already sent to client
             response
+            |> Map.put(:body, nil)
             |> Map.put(:streamed_bytes, loop_state.bytes_received)
             |> Map.put(:body_capture_result_pid, state.result_pid)
             |> Map.put(:headers_sent, true)
           else
-            # Buffered mode - leave body as nil so retrieve_body_from_capture handles it
+            # Buffered mode - body is in collector, will be retrieved via body_capture_result_pid
             response
+            |> Map.put(:body, nil)
             |> Map.put(:streamed_bytes, loop_state.bytes_received)
             |> Map.put(:body_capture_result_pid, state.result_pid)
             |> Map.put(:headers_sent, false)
@@ -6283,25 +6572,57 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           send_chunked_terminator(state.socket)
         end
 
-        # Finalize collector on error too
+        # Finalize collector on error too (no content_encoding update needed for errors)
         finalize_result = ReactiveProxy.StreamingBodyCollector.finalize(collector)
         Agent.update(state.result_pid, fn _ -> finalize_result end)
         {:error, reason}
     end
   end
 
+  # Helper to add response body to collector if present (for HTTP/2 async responses)
+  defp add_body_to_collector_if_present(collector, nil), do: collector
+  defp add_body_to_collector_if_present(collector, ""), do: collector
+
+  defp add_body_to_collector_if_present(collector, body) when is_binary(body) do
+    case ReactiveProxy.StreamingBodyCollector.add_chunk(collector, body) do
+      {:ok, updated} -> updated
+      {:stop_collecting, _reason, partial} -> partial
+    end
+  end
+
   defp finalize_streaming_response(response, nil), do: response
 
   defp finalize_streaming_response(response, streaming_state) do
+    Logger.info(
+      "[finalize_streaming_response] Called with response headers: #{inspect(Map.keys(response.headers || %{}))}"
+    )
+
     # Check if HTTP/1.1 inline mode was used
     inline_state = Process.get({:inline_state, streaming_state.streaming_request_id})
+    Logger.info("[finalize_streaming_response] inline_state present: #{inline_state != nil}")
 
     if inline_state != nil do
       # HTTP/1.1 INLINE MODE - data was written directly to socket
       finalize_inline_streaming(response, streaming_state, inline_state)
     else
       # HTTP/2 or buffered mode - process messages from mailbox
-      {final_state, chunks_count} = process_streaming_messages(streaming_state, response)
+      # CRITICAL: Update collector with content_encoding from response headers BEFORE processing messages
+      # This ensures decompression happens correctly for HTTP/2 responses
+      content_encoding = get_content_encoding(response.headers)
+
+      updated_collector =
+        ReactiveProxy.StreamingBodyCollector.set_content_encoding(
+          streaming_state.collector,
+          content_encoding
+        )
+
+      updated_streaming_state = %{streaming_state | collector: updated_collector}
+
+      Logger.info(
+        "[HTTP/2 Sync] Updated collector with content_encoding=#{inspect(content_encoding)} before processing messages"
+      )
+
+      {final_state, chunks_count} = process_streaming_messages(updated_streaming_state, response)
 
       Logger.debug(
         "Response streaming complete: #{final_state.bytes_received} bytes in #{chunks_count} chunks"
@@ -6345,7 +6666,11 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     cleanup_inline_state(streaming_state.streaming_request_id)
 
     # Build final response
+    # Use status from inline_state if available (set during header sending)
+    final_status = Map.get(inline_state, :status) || response.status || 200
+
     response
+    |> Map.put(:status, final_status)
     |> Map.put(:streamed_bytes, total_bytes)
     |> Map.put(:body_capture_result_pid, streaming_state.result_pid)
     |> Map.put(:headers_sent, inline_state.headers_sent)
@@ -6399,12 +6724,16 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
     receive do
       {:streaming_response, ^current_request_id, {:headers, headers}} ->
-        Logger.debug("Received response headers via streaming callback")
+        Logger.info("[HTTP/2 Headers] Received response headers via streaming callback")
 
         # Extract content-type, content-length, and content-encoding from headers for collector
         content_type = get_content_type(headers)
         content_length = get_content_length(headers)
         content_encoding = get_content_encoding(headers)
+
+        Logger.info(
+          "[HTTP/2 Headers] content_encoding=#{inspect(content_encoding)}, about to call set_content_encoding"
+        )
 
         # Update collector with content-type, expected size, and content-encoding for decompression
         updated_collector =
@@ -6550,8 +6879,11 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     # Add Transfer-Encoding: chunked
     send_to_socket(socket, "Transfer-Encoding: chunked\r\n")
 
-    # Add Connection: keep-alive to enable HTTP keep-alive
-    send_to_socket(socket, "Connection: keep-alive\r\n")
+    # Status 101 means protocol switch - connection cannot be reused for HTTP
+    connection_header =
+      if status == 101, do: "Connection: close\r\n", else: "Connection: keep-alive\r\n"
+
+    send_to_socket(socket, connection_header)
 
     # End headers
     send_to_socket(socket, "\r\n")
@@ -6578,71 +6910,78 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   end
 
   defp send_response_to_client(socket, %Response{} = response) do
+    Logger.debug("[send_response_to_client] Called with status=#{response.status}")
+
     # Send status line
     status_line = "HTTP/1.1 #{response.status} #{get_status_text(response.status)}\r\n"
     send_to_socket(socket, status_line)
 
-    # Prepare body - handles both inline binary and streaming file indicator
-    {body_binary, stream_file_path} =
-      case response.body do
-        nil ->
-          {"", nil}
+    {body_binary, stream_file_path} = prepare_response_body(response.body)
+    upstream_content_length = extract_upstream_content_length(response.headers)
 
-        "" ->
-          {"", nil}
+    send_filtered_response_headers(socket, response.headers)
 
-        {:stream_file, file_path, _size} ->
-          # File-backed body - will use chunked transfer encoding
-          {"", file_path}
+    # Status 101 means protocol switch - connection cannot be reused for HTTP
+    connection_header =
+      if response.status == 101, do: "Connection: close\r\n", else: "Connection: keep-alive\r\n"
 
-        binary when is_binary(binary) ->
-          {binary, nil}
+    send_response_body(
+      socket,
+      body_binary,
+      stream_file_path,
+      upstream_content_length,
+      connection_header
+    )
+  end
 
-        other ->
-          {Jason.encode!(other), nil}
-      end
+  defp prepare_response_body(nil), do: {"", nil}
+  defp prepare_response_body(""), do: {"", nil}
+  defp prepare_response_body({:stream_file, file_path, _size}), do: {"", file_path}
+  defp prepare_response_body(binary) when is_binary(binary), do: {binary, nil}
+  defp prepare_response_body(other), do: {Jason.encode!(other), nil}
 
-    # Filter headers - remove hop-by-hop headers and headers we'll set ourselves
-    filtered_headers =
-      response.headers
-      |> Enum.reject(fn {key, _values} ->
-        String.downcase(key) in [
-          "transfer-encoding",
-          "content-length",
-          "connection",
-          "keep-alive",
-          "proxy-authenticate",
-          "proxy-authorization",
-          "trailer",
-          "upgrade",
-          "proxy-connection"
-        ]
-      end)
+  defp extract_upstream_content_length(headers) do
+    case Map.get(headers, "content-length") do
+      [value | _] -> value
+      _ -> nil
+    end
+  end
 
-    # Send filtered headers
-    Enum.each(filtered_headers, fn {key, values} when is_list(values) ->
+  @hop_by_hop_headers ~w(transfer-encoding content-length connection keep-alive
+    proxy-authenticate proxy-authorization trailer upgrade proxy-connection)
+
+  defp send_filtered_response_headers(socket, headers) do
+    headers
+    |> Enum.reject(fn {key, _values} -> String.downcase(key) in @hop_by_hop_headers end)
+    |> Enum.each(fn {key, values} when is_list(values) ->
       Enum.each(values, fn value ->
-        header_line = "#{key}: #{value}\r\n"
-        send_to_socket(socket, header_line)
+        send_to_socket(socket, "#{key}: #{value}\r\n")
       end)
     end)
+  end
 
-    # For streamed files, use chunked transfer encoding
-    # For inline bodies, use Content-Length
-    if stream_file_path do
-      send_to_socket(socket, "Transfer-Encoding: chunked\r\n")
-      send_to_socket(socket, "Connection: keep-alive\r\n")
-      send_to_socket(socket, "\r\n")
-      stream_file_chunked(socket, stream_file_path, &send_to_socket/2)
-    else
-      content_length = byte_size(body_binary)
-      send_to_socket(socket, "Content-Length: #{content_length}\r\n")
-      send_to_socket(socket, "Connection: keep-alive\r\n")
-      send_to_socket(socket, "\r\n")
+  defp send_response_body(socket, _body_binary, stream_file_path, _upstream_cl, connection_header)
+       when is_binary(stream_file_path) do
+    send_to_socket(socket, "Transfer-Encoding: chunked\r\n")
+    send_to_socket(socket, connection_header)
+    send_to_socket(socket, "\r\n")
+    stream_file_chunked(socket, stream_file_path, &send_to_socket/2)
+  end
 
-      if content_length > 0 do
-        send_to_socket(socket, body_binary)
+  defp send_response_body(socket, body_binary, nil, upstream_content_length, connection_header) do
+    content_length =
+      if body_binary == "" && upstream_content_length do
+        upstream_content_length
+      else
+        Integer.to_string(byte_size(body_binary))
       end
+
+    send_to_socket(socket, "Content-Length: #{content_length}\r\n")
+    send_to_socket(socket, connection_header)
+    send_to_socket(socket, "\r\n")
+
+    if body_binary != "" do
+      send_to_socket(socket, body_binary)
     end
   end
 
@@ -6798,6 +7137,16 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         )
       end)
 
+    # Transfer socket control to the tunnel processes so active-mode messages
+    # are delivered to them, not the calling process. Must be called from the
+    # current controlling process (parent) before enabling active mode.
+    tunnel_transfer_control(client_socket, pid1)
+    tunnel_transfer_control(upstream_socket, pid2)
+
+    # Enable active mode after control transfer so messages go to pid1/pid2
+    tunnel_set_active(client_socket)
+    tunnel_set_active(upstream_socket)
+
     # Wait for one of the tunnels to close
     result =
       receive do
@@ -6860,36 +7209,126 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     result
   end
 
+  # Transfer socket controlling process so active-mode messages are delivered to pid
+  defp tunnel_transfer_control(socket, pid) do
+    case socket do
+      s when is_tuple(s) and elem(s, 0) == :sslsocket -> :ssl.controlling_process(s, pid)
+      s when is_port(s) -> :gen_tcp.controlling_process(s, pid)
+    end
+  end
+
+  # Enable active mode on a socket (TCP or SSL)
+  defp tunnel_set_active(socket) do
+    case socket do
+      s when is_tuple(s) and elem(s, 0) == :sslsocket -> :ssl.setopts(s, [{:active, 100}])
+      s when is_port(s) -> :inet.setopts(s, [{:active, 100}])
+    end
+  end
+
   defp tunnel_loop(from_socket, to_socket, parent, direction, stats_table, stats_key) do
     # Use upstream timeout for tunnel idle to match long-running requests
     # Previously 30s caused failures for long HTTPS requests through CONNECT
     tunnel_timeout = get_inbound_timeout(:tunnel_idle_timeout_ms, 600_000)
 
-    case :gen_tcp.recv(from_socket, 0, tunnel_timeout) do
-      {:ok, data} ->
-        # Track bytes - wrapped in try/catch to handle race condition where
-        # ETS table is deleted while we're still processing
-        byte_size = byte_size(data)
+    # Use active socket mode to avoid blocking on recv
+    # This ensures HTTP/2 WINDOW_UPDATE frames are delivered promptly in both directions
+    receive do
+      # Handle TCP socket messages
+      {:tcp, ^from_socket, data} ->
+        tunnel_forward_data(
+          data,
+          to_socket,
+          from_socket,
+          parent,
+          direction,
+          stats_table,
+          stats_key
+        )
 
-        try do
-          :ets.update_counter(stats_table, stats_key, byte_size)
-        catch
-          :error, :badarg ->
-            # ETS table was deleted, tunnel is being torn down
-            :ok
-        end
+      {:tcp_passive, ^from_socket} ->
+        # Socket delivered 100 messages and went passive - re-enable active mode
+        :inet.setopts(from_socket, [{:active, 100}])
+        tunnel_loop(from_socket, to_socket, parent, direction, stats_table, stats_key)
 
-        case :gen_tcp.send(to_socket, data) do
-          :ok ->
-            tunnel_loop(from_socket, to_socket, parent, direction, stats_table, stats_key)
+      {:tcp_closed, ^from_socket} ->
+        Logger.debug("Tunnel closed (#{direction}): connection closed")
+        send(parent, {:tunnel_closed, direction, :normal})
 
-          {:error, reason} ->
-            Logger.debug("Tunnel send failed (#{direction}): #{inspect(reason)}")
-            send(parent, {:tunnel_closed, direction, reason})
-        end
+      {:tcp_error, ^from_socket, reason} ->
+        Logger.debug("Tunnel error (#{direction}): #{inspect(reason)}")
+        send(parent, {:tunnel_closed, direction, reason})
+
+      # Handle SSL socket messages (for client connections over HTTPS)
+      {:ssl, ^from_socket, data} ->
+        tunnel_forward_data(
+          data,
+          to_socket,
+          from_socket,
+          parent,
+          direction,
+          stats_table,
+          stats_key
+        )
+
+      {:ssl_passive, ^from_socket} ->
+        # SSL socket delivered 100 messages and went passive - re-enable active mode
+        :ssl.setopts(from_socket, [{:active, 100}])
+        tunnel_loop(from_socket, to_socket, parent, direction, stats_table, stats_key)
+
+      {:ssl_closed, ^from_socket} ->
+        Logger.debug("Tunnel closed (#{direction}): SSL connection closed")
+        send(parent, {:tunnel_closed, direction, :normal})
+
+      {:ssl_error, ^from_socket, reason} ->
+        Logger.debug("Tunnel error (#{direction}): SSL #{inspect(reason)}")
+        send(parent, {:tunnel_closed, direction, reason})
+    after
+      tunnel_timeout ->
+        Logger.debug("Tunnel timeout (#{direction}): no data for #{tunnel_timeout}ms")
+        send(parent, {:tunnel_closed, direction, :timeout})
+    end
+  end
+
+  # Helper function to forward data in tunnel (handles both TCP and SSL sockets)
+  defp tunnel_forward_data(
+         data,
+         to_socket,
+         from_socket,
+         parent,
+         direction,
+         stats_table,
+         stats_key
+       ) do
+    # Track bytes - wrapped in try/catch to handle race condition where
+    # ETS table is deleted while we're still processing
+    byte_size = byte_size(data)
+
+    try do
+      :ets.update_counter(stats_table, stats_key, byte_size)
+    catch
+      :error, :badarg ->
+        # ETS table was deleted, tunnel is being torn down
+        :ok
+    end
+
+    # Send to destination socket
+    send_result =
+      case to_socket do
+        # SSL socket (tuple)
+        socket when is_tuple(socket) and elem(socket, 0) == :sslsocket ->
+          :ssl.send(socket, data)
+
+        # TCP socket (port)
+        socket when is_port(socket) ->
+          :gen_tcp.send(socket, data)
+      end
+
+    case send_result do
+      :ok ->
+        tunnel_loop(from_socket, to_socket, parent, direction, stats_table, stats_key)
 
       {:error, reason} ->
-        Logger.debug("Tunnel recv failed (#{direction}): #{inspect(reason)}")
+        Logger.debug("Tunnel send failed (#{direction}): #{inspect(reason)}")
         send(parent, {:tunnel_closed, direction, reason})
     end
   end
@@ -7524,7 +7963,17 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     # Parse header line
     case String.split(line, ":", parts: 2) do
       [key, value] ->
-        headers = Map.put(headers, String.trim(key), String.trim(value))
+        key = String.trim(key)
+        value = String.trim(value)
+
+        # HTTP/1.1 allows multiple headers with same name
+        # Combine them with comma separator per RFC 7230 Section 3.2.2
+        headers =
+          case Map.get(headers, key) do
+            nil -> Map.put(headers, key, value)
+            existing -> Map.put(headers, key, existing <> ", " <> value)
+          end
+
         parse_headers_and_body(rest, headers, false)
 
       _ ->
@@ -7765,17 +8214,21 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         end)
       end)
 
+      # Status 101 means protocol switch - connection cannot be reused for HTTP
+      connection_header =
+        if response.status == 101, do: "Connection: close\r\n", else: "Connection: keep-alive\r\n"
+
       # For streamed files, use chunked transfer encoding
       # For inline bodies, use Content-Length
       if stream_file_path do
         :ssl.send(ssl_socket, "Transfer-Encoding: chunked\r\n")
-        :ssl.send(ssl_socket, "Connection: keep-alive\r\n")
+        :ssl.send(ssl_socket, connection_header)
         :ssl.send(ssl_socket, "\r\n")
         stream_file_chunked(ssl_socket, stream_file_path, &:ssl.send/2)
       else
         content_length = byte_size(body_binary)
         :ssl.send(ssl_socket, "Content-Length: #{content_length}\r\n")
-        :ssl.send(ssl_socket, "Connection: keep-alive\r\n")
+        :ssl.send(ssl_socket, connection_header)
         :ssl.send(ssl_socket, "\r\n")
 
         if content_length > 0 do
@@ -7830,6 +8283,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     end
   end
 
+  defp get_status_text(101), do: "Switching Protocols"
   defp get_status_text(200), do: "OK"
   defp get_status_text(201), do: "Created"
   defp get_status_text(202), do: "Accepted"
@@ -8259,7 +8713,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
     if host_header do
       case String.split(host_header, ":") do
-        [h, p] -> {h, String.to_integer(p)}
+        [h, p] -> {h, safe_parse_port(p)}
         [h] -> {h, 443}
       end
     else

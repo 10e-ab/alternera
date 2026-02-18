@@ -51,18 +51,39 @@ Each protocol has 5 load scenarios with increasing intensity:
 
 ## How to Run
 
-### Quick Start
+### Quick Start (Local Testing)
 
 ```bash
 # 1. Start the Phoenix server with high file descriptor limits
 ./scripts/start_server.sh
 
-# 2. In a separate terminal, run load tests
+# 2. Set environment variables
+export TEST_API_KEY=your-api-key-here
+export LOAD_TEST_TENANT_ID=your-load-test-tenant-id
+
+# 3. In a separate terminal, run load tests
 ./load_test/run_load_test.sh http      # HTTP/1.1 tests
 ./load_test/run_load_test.sh https     # HTTPS tests
 ./load_test/run_load_test.sh http2     # HTTP/2 tests
 ./load_test/run_load_test.sh websocket # WebSocket tests
 ```
+
+### Remote Server Testing
+
+```bash
+# 1. Configure environment variables
+export PROXY_HOST=staging.example.com
+export PROXY_PORT=8888
+export PHOENIX_HOST=staging.example.com
+export PHOENIX_PORT=4000
+export TEST_API_KEY=your-api-key-here
+export LOAD_TEST_TENANT_ID=your-load-test-tenant-id
+
+# 2. Run load tests against remote server
+./load_test/run_load_test.sh http
+```
+
+See `env.test.example` in the project root for all configuration options.
 
 ### Command Line Options
 
@@ -112,7 +133,9 @@ elixir load_test/load_test.exs --protocol http2 --multiplier 2.0
 
 ## Setup Requirements
 
-### Automated Setup (Recommended)
+### Local Testing Setup
+
+#### Automated Setup (Recommended)
 
 Run the setup script to configure everything:
 
@@ -126,7 +149,7 @@ This script:
 3. Creates the "Load Test User" proxy user
 4. Configures IP-based authentication for 127.0.0.4
 
-### Manual Setup Steps
+#### Manual Setup Steps
 
 If the automated setup doesn't work or you need manual control:
 
@@ -223,6 +246,49 @@ Alternatively, create the tenant manually:
 2. Create tenant named "Load Test"
 3. Create a proxy user named "Load Test User" with IP auth mode
 4. Add IP address 127.0.0.4 to the proxy user
+
+### Remote Testing Setup
+
+#### 1. API Key
+
+Create an API key in the Phoenix UI:
+1. Log in to http://your-server:4000
+2. Go to Settings > API Keys
+3. Create a new API key with appropriate permissions
+4. Save the key value for the `TEST_API_KEY` environment variable
+
+#### 2. Load Test Tenant
+
+Find or create the Load Test tenant:
+1. Go to http://your-server:4000/admin/tenants
+2. Find or create a tenant for load testing
+3. Copy the UUID for the `LOAD_TEST_TENANT_ID` environment variable
+
+#### 3. Environment Variables
+
+Required environment variables for remote testing:
+
+| Variable | Description | Example |
+|----------|-------------|---------|
+| `PROXY_HOST` | Proxy server hostname/IP | `staging.example.com` |
+| `PROXY_PORT` | Proxy server port | `8888` |
+| `PHOENIX_HOST` | Phoenix web server hostname/IP | `staging.example.com` |
+| `PHOENIX_PORT` | Phoenix web server port | `4000` |
+| `TEST_API_KEY` | API key for configuration | `your-api-key-here` |
+| `LOAD_TEST_TENANT_ID` | Load test tenant UUID | `uuid-here` |
+
+Create a `.env.test` file or export directly:
+
+```bash
+# Copy example file
+cp env.test.example .env.test
+
+# Edit with your values
+nano .env.test
+
+# Source it
+source .env.test
+```
 
 ## Test Reports
 

@@ -106,8 +106,10 @@ defmodule ReactiveProxy.Proxy.Authenticator do
   """
   def authenticate(headers, client_ip \\ nil) do
     start_time = System.monotonic_time(:microsecond)
-    ip_auth_result = if client_ip, do: authenticate_by_ip(client_ip), else: {:error, :no_ip}
-    result = handle_ip_auth_result(ip_auth_result, headers)
+
+    result =
+      do_authenticate(headers, client_ip)
+
     duration = System.monotonic_time(:microsecond) - start_time
 
     :telemetry.execute(
@@ -121,6 +123,11 @@ defmodule ReactiveProxy.Proxy.Authenticator do
     )
 
     result
+  end
+
+  defp do_authenticate(headers, client_ip) do
+    ip_auth_result = if client_ip, do: authenticate_by_ip(client_ip), else: {:error, :no_ip}
+    handle_ip_auth_result(ip_auth_result, headers)
   end
 
   defp extract_auth_method({:ok, _, %{method: method}}), do: method

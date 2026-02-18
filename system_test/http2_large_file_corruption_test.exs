@@ -52,6 +52,7 @@ defmodule ReactiveProxy.SystemTest.HTTP2LargeFileCorruptionTest do
   @size_1mb 1024 * 1024
   @size_5mb 5 * 1024 * 1024
   @size_10mb 10 * 1024 * 1024
+  # 100KB file for corruption testing
   @size_100kb 100 * 1024
   @size_500kb 500 * 1024
 
@@ -76,7 +77,7 @@ defmodule ReactiveProxy.SystemTest.HTTP2LargeFileCorruptionTest do
     original_ssl_skip = tenant.ssl_skip_verification_hostnames || []
 
     {:ok, _} = SystemTestHelper.update_tenant_inbound_protocol(tenant, :auto)
-    {:ok, _} = SystemTestHelper.update_tenant_outbound_protocol(tenant, :auto)
+    {:ok, _} = SystemTestHelper.update_tenant_outbound_protocol(tenant, :http2)
     {:ok, _} = SystemTestHelper.update_tenant_ssl_skip_hosts(tenant, ["localhost"])
 
     Logger.info("Configured tenant for HTTP/2 testing")
@@ -98,6 +99,8 @@ defmodule ReactiveProxy.SystemTest.HTTP2LargeFileCorruptionTest do
 
     # Start ControllableMockServer for these tests
     {:ok, mock_port} = ControllableMockServer.start()
+    # Give the server time to be fully ready before protocol detection fires
+    Process.sleep(100)
     ControllableMockServer.clear_requests()
 
     on_exit(fn ->
@@ -553,6 +556,9 @@ defmodule ReactiveProxy.SystemTest.HTTP2LargeFileCorruptionTest do
     end
 
     test "large POST request body (500KB) with flow control", %{mock_port: mock_port} do
+      # This test uses CONNECT tunneling, so the proxy is in passthrough mode.
+      # The HTTP/2 connection with flow control is between Http2Client and ControllableMockServer.
+      # The proxy just forwards encrypted bytes and is not involved in HTTP/2 flow control.
       test_id = "h2-post-500k-#{System.unique_integer([:positive])}"
 
       # 500KB is well over the 64KB HTTP/2 window, requires proper flow control

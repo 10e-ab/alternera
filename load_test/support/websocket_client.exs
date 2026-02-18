@@ -11,8 +11,9 @@ defmodule LoadTest.WebSocketClient do
   alias LoadTest.Common
   alias LoadTest.ConnectionTracker.WebSocket, as: Tracker
 
-  @proxy_host "127.0.0.1"
-  @proxy_port 8888
+  # Environment variable support for remote testing
+  @proxy_host System.get_env("PROXY_HOST", "127.0.0.1")
+  @proxy_port String.to_integer(System.get_env("PROXY_PORT", "8888"))
   @default_timeout 10_000
 
   def run_scenario(
@@ -237,11 +238,17 @@ defmodule LoadTest.WebSocketClient do
     # Generate WebSocket key
     key = :crypto.strong_rand_bytes(16) |> Base.encode64()
 
-    # Send WebSocket upgrade request
+    # Phase 2: Build test headers
+    test_headers =
+      Common.get_test_headers()
+      |> Enum.map(fn {key, value} -> "#{key}: #{value}\r\n" end)
+      |> Enum.join()
+
+    # Send WebSocket upgrade request with test headers
     request = """
     GET #{path} HTTP/1.1\r
     Host: #{host}:#{port}\r
-    Upgrade: websocket\r
+    #{test_headers}Upgrade: websocket\r
     Connection: Upgrade\r
     Sec-WebSocket-Key: #{key}\r
     Sec-WebSocket-Version: 13\r

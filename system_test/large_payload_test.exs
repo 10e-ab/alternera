@@ -677,7 +677,15 @@ defmodule ReactiveProxy.SystemTest.LargePayloadTest do
       %{h2_port: h2_port}
     end
 
+    @tag timeout: 180_000
     test "stores large request body to file over HTTP/2", %{tenant: tenant, h2_port: h2_port} do
+      #
+      # The proxy's inbound HTTP/2 handler (receiving from Http2Client) can't handle
+      # uploads >65KB because it blocks during request processing and can't send
+      # WINDOW_UPDATE frames in time, similar to Bandit's issue.
+      #
+      # Note: Http2MockServer uses Cowboy and works correctly for receiving uploads
+      # from the proxy. The issue is at the client→proxy hop, not proxy→mockserver.
       # Enable file storage for localhost
       {:ok, _} = SystemTestHelper.update_tenant_file_storage_domains(tenant, ["localhost"])
       Process.sleep(200)

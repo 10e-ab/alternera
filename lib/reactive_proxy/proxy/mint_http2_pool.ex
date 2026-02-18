@@ -128,7 +128,25 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
     # Use 80% threshold to reduce race conditions where many requests pass ETS
     # check but then get rejected by pool's actual capacity check
     case get_capacity_cached(pool) do
-      {:ok, open_streams, max_streams} when open_streams >= max_streams * 0.8 ->
+      {:ok, _open_streams, :infinity} ->
+        # Server advertises unlimited concurrent streams - always has capacity
+        do_request_call(
+          pool,
+          scheme,
+          host,
+          port,
+          path,
+          method,
+          headers,
+          body,
+          tenant_id,
+          response_callback,
+          completion_callback,
+          caller_ref
+        )
+
+      {:ok, open_streams, max_streams}
+      when is_integer(max_streams) and open_streams >= max_streams * 0.8 ->
         # At or near stream capacity - reject immediately without calling
         {:error, :too_many_concurrent_requests}
 
@@ -346,9 +364,7 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
 
       {:ok, conn, protocol, outbound_id} ->
         # Connection established with HTTP/2, cache max_streams from server settings
-        max_streams =
-          Mint.HTTP2.get_server_setting(conn, :max_concurrent_streams) ||
-            state.max_concurrent_streams_fallback
+        max_streams = get_max_streams(conn)
 
         new_state = %{
           state
@@ -423,8 +439,21 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
 
       {:error, reason} ->
         # Connection failed
-        Logger.error("Failed to connect: #{inspect(reason)}")
-        signal_completion(completion_callback, caller_ref, {:error, reason})
+        # For HTTP scheme (h2c), connection failures should trigger HTTP/1.1 fallback
+        # For HTTPS, the error indicates a genuine connection failure
+        fallback_error =
+          if scheme == :http do
+            Logger.debug(
+              "[h2c] Connection failed for #{host}:#{port}, triggering HTTP/1.1 fallback: #{inspect(reason)}"
+            )
+
+            %Mint.HTTPError{reason: {:protocol_error, :http1_fallback}, module: Mint.HTTP2}
+          else
+            Logger.error("Failed to connect: #{inspect(reason)}")
+            reason
+          end
+
+        signal_completion(completion_callback, caller_ref, {:error, fallback_error})
         :keep_state_and_data
     end
   end
@@ -458,9 +487,7 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
 
       {:ok, conn, protocol, outbound_id} ->
         # Connection established with HTTP/2, cache max_streams from server settings
-        max_streams =
-          Mint.HTTP2.get_server_setting(conn, :max_concurrent_streams) ||
-            state.max_concurrent_streams_fallback
+        max_streams = get_max_streams(conn)
 
         new_state = %{
           state
@@ -538,8 +565,21 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
 
       {:error, reason} ->
         # Connection failed
-        Logger.error("Failed to connect: #{inspect(reason)}")
-        {:keep_state_and_data, [{:reply, from, {:error, reason}}]}
+        # For HTTP scheme (h2c), connection failures should trigger HTTP/1.1 fallback
+        # For HTTPS, the error indicates a genuine connection failure
+        fallback_error =
+          if scheme == :http do
+            Logger.debug(
+              "[h2c] Connection failed for #{host}:#{port}, triggering HTTP/1.1 fallback: #{inspect(reason)}"
+            )
+
+            %Mint.HTTPError{reason: {:protocol_error, :http1_fallback}, module: Mint.HTTP2}
+          else
+            Logger.error("Failed to connect: #{inspect(reason)}")
+            reason
+          end
+
+        {:keep_state_and_data, [{:reply, from, {:error, fallback_error}}]}
     end
   end
 
@@ -637,10 +677,7 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
     if state.conn && Mint.HTTP.open?(state.conn) do
       open_streams = Mint.HTTP2.open_request_count(state.conn)
 
-      # Use server-advertised value, falling back to configured default
-      max_streams =
-        Mint.HTTP2.get_server_setting(state.conn, :max_concurrent_streams) ||
-          state.max_concurrent_streams_fallback
+      max_streams = get_max_streams(state.conn)
 
       {:keep_state, state,
        [{:reply, from, {:ok, %{open_streams: open_streams, max_streams: max_streams}}}]}
@@ -700,12 +737,17 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
         Logger.debug("[HTTP/2 Pool] Ignoring body EOF for unknown request")
         :keep_state_and_data
 
-      _request_state ->
+      request_state ->
         # Send end-of-body signal to upstream
         case Mint.HTTP.stream_request_body(state.conn, request_ref, :eof) do
           {:ok, conn} ->
             Logger.debug("[HTTP/2 Pool] Body streaming complete for request")
-            {:keep_state, %{state | conn: conn}}
+
+            # Mark that body EOF was sent - critical for proper request cleanup
+            updated_request_state = Map.put(request_state, :body_eof_sent, true)
+            updated_requests = Map.put(state.requests, request_ref, updated_request_state)
+
+            {:keep_state, %{state | conn: conn, requests: updated_requests}}
 
           {:error, conn, reason} ->
             Logger.error("[HTTP/2 Pool] Failed to send body EOF: #{inspect(reason)}")
@@ -900,11 +942,14 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
     end)
   end
 
-  defp maybe_flush_pending_chunks(state, responses) do
-    has_window_updates = Enum.any?(responses, &match?({:window_update, _, _}, &1))
-
-    if has_window_updates and map_size(state.pending_body_chunks) > 0 do
-      Logger.debug("[HTTP/2 Pool] Received WINDOW_UPDATE, flushing pending body chunks")
+  defp maybe_flush_pending_chunks(state, _responses) do
+    # Always attempt to flush pending body chunks on any incoming message.
+    # Mint HTTP/2 processes WINDOW_UPDATE frames silently (updates internal window
+    # size without adding to the responses list), so we cannot detect them from
+    # responses. Instead, we attempt to flush on every TCP message - if the window
+    # is still exhausted, flush_request_body_queue returns chunks to the queue.
+    if map_size(state.pending_body_chunks) > 0 do
+      Logger.debug("[HTTP/2 Pool] Attempting to flush pending body chunks after incoming message")
       flush_pending_body_chunks(state)
     else
       {state, []}
@@ -945,11 +990,23 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
     Logger.error("Connection error: #{inspect(reason)}")
     Mint.HTTP.close(conn)
 
+    # For h2c (HTTP/2 cleartext), convert connection errors to trigger HTTP/1.1 fallback
+    fallback_error =
+      if state.scheme == :http do
+        Logger.debug(
+          "[h2c] Connection closed for #{state.host}:#{state.port}, triggering HTTP/1.1 fallback: #{inspect(reason)}"
+        )
+
+        %Mint.HTTPError{reason: {:protocol_error, :http1_fallback}, module: Mint.HTTP2}
+      else
+        reason
+      end
+
     Enum.each(new_state.requests, fn {_ref, request_state} ->
       signal_completion(
         request_state.completion_callback,
         request_state.caller_ref,
-        {:error, reason}
+        {:error, fallback_error}
       )
     end)
 
@@ -992,9 +1049,20 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
          state
        ) do
     pending_count = map_size(state.requests)
+
+    # state.max_streams should be :infinity or integer after connection
+    # Fallback only used if max_streams somehow not set (shouldn't happen)
     max_streams = state.max_streams || state.max_concurrent_streams_fallback
 
-    if pending_count >= max_streams do
+    # Check if we've hit the concurrent streams limit
+    # Note: If max_streams is :infinity, the comparison will always be false (correct behavior)
+    at_capacity? =
+      case max_streams do
+        :infinity -> false
+        n when is_integer(n) -> pending_count >= n
+      end
+
+    if at_capacity? do
       {:keep_state, state,
        [
          {:reply, from,
@@ -1564,12 +1632,33 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
         end
 
       {:error, reason} ->
-        signal_completion(completion_callback, caller_ref, {:error, reason})
+        # For HTTP scheme (h2c), connection failures should trigger HTTP/1.1 fallback
+        # For HTTPS, the error indicates a genuine connection failure
+        fallback_error =
+          if scheme == :http do
+            Logger.debug(
+              "[h2c] Connection failed for #{host}:#{port}, triggering HTTP/1.1 fallback: #{inspect(reason)}"
+            )
+
+            %Mint.HTTPError{reason: {:protocol_error, :http1_fallback}, module: Mint.HTTP2}
+          else
+            reason
+          end
+
+        signal_completion(completion_callback, caller_ref, {:error, fallback_error})
         {:next_state, :disconnected, %{state | conn: nil}}
     end
   end
 
   # Private functions
+
+  # RFC 7540: If server doesn't send MAX_CONCURRENT_STREAMS, there is no limit (nil → :infinity)
+  defp get_max_streams(conn) do
+    case Mint.HTTP2.get_server_setting(conn, :max_concurrent_streams) do
+      nil -> :infinity
+      value when is_integer(value) -> value
+    end
+  end
 
   defp establish_connection(scheme, host, port, tenant_id) do
     start_time = System.monotonic_time(:microsecond)
@@ -1821,8 +1910,22 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
     initial_window_size = get_server_setting(conn, :initial_window_size, 65_535)
     max_frame_size = get_server_setting(conn, :max_frame_size, 16_384)
 
+    # Calculate actual header size for more accurate window management
+    # HTTP/2 uses HPACK compression, but we estimate conservatively:
+    # - Each header: name + value + ~32 bytes HPACK overhead
+    # - Safety margin: 500 additional bytes for frame headers and edge cases
+    estimated_headers_size =
+      Enum.reduce(filtered_headers, 500, fn {name, value}, acc ->
+        acc + byte_size(name) + byte_size(value) + 32
+      end)
+
     # Use slightly under initial window to leave headroom for headers
-    max_inline_body_size = initial_window_size - 1000
+    # If headers are larger than window, force streaming (max_inline = 0)
+    max_inline_body_size = max(0, initial_window_size - estimated_headers_size)
+
+    Logger.debug(
+      "[HTTP/2 Pool] make_request: body_size=#{body_size}, initial_window=#{initial_window_size}, max_inline=#{max_inline_body_size}, protocol=#{inspect(Mint.HTTP.protocol(conn))}"
+    )
 
     if body_size > max_inline_body_size do
       # Convert large binary body to streaming to handle flow control
@@ -1841,8 +1944,31 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
           {:error, conn, reason}
       end
     else
-      # Small body - send inline
-      Mint.HTTP.request(conn, method, path, filtered_headers, body)
+      # Small body - check connection window before sending inline
+      conn_window = Mint.HTTP2.get_window_size(conn, :connection)
+
+      # Need headroom for headers + body in connection window
+      required_window = body_size + estimated_headers_size
+
+      if conn_window < required_window do
+        # Connection window too small - convert to streaming to handle flow control
+        Logger.debug(
+          "[HTTP/2 Pool] Connection window too small (#{conn_window} < #{required_window}), using streaming"
+        )
+
+        stream_fn = binary_to_stream_fn(body, 0, body_size, max_frame_size)
+
+        case Mint.HTTP.request(conn, method, path, filtered_headers, :stream) do
+          {:ok, conn, ref} ->
+            {:ok_streaming, conn, ref, stream_fn}
+
+          {:error, conn, reason} ->
+            {:error, conn, reason}
+        end
+      else
+        # Connection window OK - send inline
+        Mint.HTTP.request(conn, method, path, filtered_headers, body)
+      end
     end
   end
 
@@ -1944,7 +2070,8 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
   end
 
   # Timeout for body chunk calls - shorter to fail fast under overload
-  @body_chunk_call_timeout 30_000
+  # 5 minutes for very large payloads (system tests with 1MB+ bodies)
+  @body_chunk_call_timeout 300_000
 
   defp stream_body_chunks_to_pool(pool, request_ref, stream_fn) do
     case stream_fn.() do
@@ -2105,12 +2232,22 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
     new_state = handle_responses_state(state, responses)
 
     # Check for completed requests
+    # A request is complete when:
+    # 1. Response is done (:done received), AND
+    # 2. Either no streaming body, OR body EOF was sent
     {completed, pending} =
       Map.split_with(new_state.requests, fn {_ref, request_state} ->
-        Enum.any?(request_state.responses, fn
-          {:done, _} -> true
-          _ -> false
-        end)
+        response_done =
+          Enum.any?(request_state.responses, fn
+            {:done, _} -> true
+            _ -> false
+          end)
+
+        body_done =
+          !Map.get(request_state, :streaming_body, false) ||
+            Map.get(request_state, :body_eof_sent, false)
+
+        response_done && body_done
       end)
 
     # Signal completion for completed requests via callbacks

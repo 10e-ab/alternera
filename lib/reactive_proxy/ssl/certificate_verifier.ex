@@ -86,6 +86,8 @@ defmodule ReactiveProxy.SSL.CertificateVerifier do
       # Use Settings facade for clean API
       case Settings.get_settings(tenant_id) do
         settings when is_map(settings) and map_size(settings) > 0 ->
+          skip_hosts = Map.get(settings, :ssl_skip_verification_hostnames, [])
+
           # Convert cached settings to SSL settings format
           ssl_settings = %{
             verification_mode: Map.get(settings, :ssl_verification_mode, :verify_peer),
@@ -93,7 +95,7 @@ defmodule ReactiveProxy.SSL.CertificateVerifier do
               determine_trust_store_source(
                 Map.get(settings, :ssl_verification_mode, :verify_peer)
               ),
-            verification_skip_hosts: Map.get(settings, :ssl_skip_verification_hostnames, []),
+            verification_skip_hosts: skip_hosts,
             verify_hostname: true,
             max_chain_depth: 4,
             fail_if_no_peer_cert: false
@@ -102,6 +104,7 @@ defmodule ReactiveProxy.SSL.CertificateVerifier do
           {:ok, ssl_settings}
 
         _ ->
+          Logger.debug("[CertVerifier] ETS cache miss for tenant #{tenant_id}, fetching from DB")
           # Cache miss, fetch from database
           fetch_ssl_settings(tenant_id)
       end

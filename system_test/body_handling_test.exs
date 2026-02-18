@@ -81,7 +81,7 @@ defmodule ReactiveProxy.SystemTest.BodyHandlingTest do
       {response, _} =
         SystemTestHelper.make_proxy_request(
           to: TestServer.url("/gzip-response"),
-          headers: [{"x-test-request-id", test_id}]
+          test_id: test_id
         )
 
       assert response.status == 200
@@ -114,8 +114,8 @@ defmodule ReactiveProxy.SystemTest.BodyHandlingTest do
           to: TestServer.url("/gzip-request"),
           method: :post,
           body: compressed_body,
+          test_id: test_id,
           headers: [
-            {"x-test-request-id", test_id},
             {"content-encoding", "gzip"},
             {"content-type", "text/plain"}
           ]
@@ -157,7 +157,7 @@ defmodule ReactiveProxy.SystemTest.BodyHandlingTest do
       {response, _} =
         SystemTestHelper.make_proxy_request(
           to: TestServer.url("/deflate-response"),
-          headers: [{"x-test-request-id", test_id}]
+          test_id: test_id
         )
 
       assert response.status == 200
@@ -192,7 +192,7 @@ defmodule ReactiveProxy.SystemTest.BodyHandlingTest do
       {response, _} =
         SystemTestHelper.make_proxy_request(
           to: TestServer.url("/chunked-response"),
-          headers: [{"x-test-request-id", test_id}]
+          test_id: test_id
         )
 
       assert response.status == 200
@@ -236,8 +236,8 @@ defmodule ReactiveProxy.SystemTest.BodyHandlingTest do
           to: TestServer.url("/json-detect"),
           method: :post,
           body: json_body,
+          test_id: test_id,
           headers: [
-            {"x-test-request-id", test_id},
             {"content-type", "application/json"}
           ]
         )
@@ -269,8 +269,8 @@ defmodule ReactiveProxy.SystemTest.BodyHandlingTest do
           to: TestServer.url("/xml-detect"),
           method: :post,
           body: xml_body,
+          test_id: test_id,
           headers: [
-            {"x-test-request-id", test_id},
             {"content-type", "application/xml"}
           ]
         )
@@ -300,8 +300,8 @@ defmodule ReactiveProxy.SystemTest.BodyHandlingTest do
           to: TestServer.url("/form-detect"),
           method: :post,
           body: form_body,
+          test_id: test_id,
           headers: [
-            {"x-test-request-id", test_id},
             {"content-type", "application/x-www-form-urlencoded"}
           ]
         )
@@ -333,7 +333,7 @@ defmodule ReactiveProxy.SystemTest.BodyHandlingTest do
       {response, _} =
         SystemTestHelper.make_proxy_request(
           to: TestServer.url("/binary-response"),
-          headers: [{"x-test-request-id", test_id}]
+          test_id: test_id
         )
 
       assert response.status == 200
@@ -365,8 +365,8 @@ defmodule ReactiveProxy.SystemTest.BodyHandlingTest do
           to: TestServer.url("/binary-request"),
           method: :post,
           body: binary_body,
+          test_id: test_id,
           headers: [
-            {"x-test-request-id", test_id},
             {"content-type", "application/octet-stream"}
           ]
         )
@@ -399,7 +399,7 @@ defmodule ReactiveProxy.SystemTest.BodyHandlingTest do
       {response, _} =
         SystemTestHelper.make_proxy_request(
           to: TestServer.url("/image-response"),
-          headers: [{"x-test-request-id", test_id}]
+          test_id: test_id
         )
 
       assert response.status == 200
@@ -424,7 +424,7 @@ defmodule ReactiveProxy.SystemTest.BodyHandlingTest do
       {response, _} =
         SystemTestHelper.make_proxy_request(
           to: TestServer.url("/empty-get"),
-          headers: [{"x-test-request-id", test_id}]
+          test_id: test_id
         )
 
       assert response.status == 204
@@ -453,8 +453,8 @@ defmodule ReactiveProxy.SystemTest.BodyHandlingTest do
           to: TestServer.url("/empty-post"),
           method: :post,
           body: "",
+          test_id: test_id,
           headers: [
-            {"x-test-request-id", test_id},
             {"content-length", "0"}
           ]
         )
@@ -482,7 +482,7 @@ defmodule ReactiveProxy.SystemTest.BodyHandlingTest do
         SystemTestHelper.make_proxy_request(
           to: TestServer.url("/head-test"),
           method: :head,
-          headers: [{"x-test-request-id", test_id}]
+          test_id: test_id
         )
 
       assert response.status == 200
@@ -574,7 +574,7 @@ defmodule ReactiveProxy.SystemTest.BodyHandlingTest do
       {response, _} =
         SystemTestHelper.make_proxy_request(
           to: TestServer.url("/content-length-test"),
-          headers: [{"x-test-request-id", test_id}]
+          test_id: test_id
         )
 
       assert response.status == 200
@@ -605,7 +605,7 @@ defmodule ReactiveProxy.SystemTest.BodyHandlingTest do
       {response, _} =
         SystemTestHelper.make_proxy_request(
           to: TestServer.url("/mismatch-cl"),
-          headers: [{"x-test-request-id", test_id}]
+          test_id: test_id
         )
 
       assert response.status == 200
@@ -634,8 +634,8 @@ defmodule ReactiveProxy.SystemTest.BodyHandlingTest do
           to: TestServer.url("/utf8-test"),
           method: :post,
           body: utf8_body,
+          test_id: test_id,
           headers: [
-            {"x-test-request-id", test_id},
             {"content-type", "text/plain; charset=utf-8"}
           ]
         )
@@ -667,8 +667,8 @@ defmodule ReactiveProxy.SystemTest.BodyHandlingTest do
           to: TestServer.url("/json-special"),
           method: :post,
           body: json_body,
+          test_id: test_id,
           headers: [
-            {"x-test-request-id", test_id},
             {"content-type", "application/json"}
           ]
         )

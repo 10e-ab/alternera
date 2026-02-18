@@ -88,7 +88,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
     tenant_id_str = ReactiveProxy.StreamTypes.normalize_tenant_id(tenant_id)
     stream_type = ReactiveProxy.StreamTypes.http_exchanges(tenant_id_str)
 
-    Logger.debug("[HttpExchangeRecorder] Adding :new_request to StreamBuffer #{stream_type}")
+    Logger.info("[HttpExchangeRecorder] Adding :new_request to StreamBuffer #{stream_type}")
 
     # Measure StreamBuffer.add_message
     stream_start = System.monotonic_time(:microsecond)
@@ -281,7 +281,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
   defp do_mock_direct_insert(db_record, exchange, exchange_data) do
     case TrafficRepo.insert_all("http_exchanges", [db_record]) do
       {1, _} ->
-        Logger.debug("[Mock] Recorded mocked exchange: #{exchange.id}")
+        Logger.info("[Mock] Recorded mocked exchange: #{exchange.id}")
 
         # Build broadcast exchange (without full bodies)
         exchange_for_broadcast = build_exchange_for_broadcast(exchange, exchange_data)
@@ -377,7 +377,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
         end
 
         # Save rule executions now that we have the exchange ID
-        Logger.debug(
+        Logger.info(
           "Checking matching_rules for RuleExecution creation: #{inspect(prepared_request[:matching_rules])}"
         )
 
@@ -516,10 +516,10 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       {1, _} ->
         # Build exchange map for downstream use
         exchange = build_exchange_from_attrs(attrs, record_id, now)
-        Logger.debug("Failed HTTP exchange recorded successfully: #{exchange[:id]}")
+        Logger.info("Failed HTTP exchange recorded successfully: #{exchange[:id]}")
 
         # Save rule executions now that we have the exchange ID
-        Logger.debug(
+        Logger.info(
           "Checking matching_rules for RuleExecution creation: #{inspect(prepared_request[:matching_rules])}"
         )
 
@@ -802,7 +802,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
            false
          ) do
       {:ok, result} ->
-        Logger.debug("Error body storage result: #{inspect(result)}")
+        Logger.info("Error body storage result: #{inspect(result)}")
         result
 
       {:error, error} ->
@@ -1189,7 +1189,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
 
     cond do
       not has_results ->
-        Logger.debug(
+        Logger.info(
           "[HttpExchangeRecorder] No assertion results in spy_test_info, skipping execution creation"
         )
 
@@ -1219,7 +1219,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
 
         case TestExecutionRecorder.create(execution_data) do
           {:ok, execution_id} ->
-            Logger.debug(
+            Logger.info(
               "[HttpExchangeRecorder] Created test execution #{execution_id} for exchange #{exchange_id}"
             )
 

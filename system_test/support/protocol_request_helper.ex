@@ -32,10 +32,25 @@ defmodule ReactiveProxy.SystemTest.ProtocolRequestHelper do
 
   require Logger
 
-  @proxy_host "127.0.0.1"
-  @proxy_port 8888
+  # Bodies larger than this are sent via streaming to handle HTTP/2 flow control
+  @large_body_streaming_threshold 50_000
+
+  # Environment variable support for remote testing
+  @proxy_host System.get_env("PROXY_HOST", "127.0.0.1")
+  @proxy_port String.to_integer(System.get_env("PROXY_PORT", "8888"))
   @system_test_ip {127, 0, 0, 3}
   @test_request_id_header "x-test-request-id"
+
+  # Phase 2: Test tenant ID from environment (for header-based tenant identification)
+  @test_tenant_id System.get_env("TEST_TENANT_ID")
+
+  defp get_test_headers do
+    if @test_tenant_id do
+      [{"x-test-tenant-id", @test_tenant_id}]
+    else
+      []
+    end
+  end
 
   @doc """
   Make a request through the proxy with the specified protocol.
@@ -67,8 +82,8 @@ defmodule ReactiveProxy.SystemTest.ProtocolRequestHelper do
     # Generate test ID for tracking
     test_id = Keyword.get(opts, :test_id, generate_test_id())
 
-    # Add test ID header
-    headers = [{@test_request_id_header, test_id} | headers]
+    # Add test ID header and Phase 2 test tenant ID header
+    headers = [{@test_request_id_header, test_id} | get_test_headers() ++ headers]
 
     uri = URI.parse(url)
 
@@ -207,11 +222,13 @@ defmodule ReactiveProxy.SystemTest.ProtocolRequestHelper do
       },
       # HTTP/1.1 inbound, HTTP/2 outbound (HTTP/1.1 client → h2c upstream)
       # Tests: HTTP/1.1 inbound + h2c outbound support
+      # Note: Must use :http2 explicitly for h2c, not :auto
+      # (:auto defaults to HTTP/1.1 for cleartext HTTP)
       %{
         protocol: :http1_http2,
         protocol_name: "HTTP/1.1 → HTTP/2",
         inbound_protocol: :http1_only,
-        outbound_protocol: :auto,
+        outbound_protocol: :http2,
         upstream_scheme: :h2c,
         expected_client_protocol: "HTTP/1.1",
         expected_protocol_version: "HTTP/2"
@@ -440,12 +457,85 @@ defmodule ReactiveProxy.SystemTest.ProtocolRequestHelper do
         b -> b
       end
 
-    case Mint.HTTP.request(conn, method, path, headers, body) do
+    # For HTTP/2, use streaming for large bodies to handle flow control
+    # Use 4KB chunks - smaller chunks are safer for flow control
+    request_result =
+      if is_binary(body) && byte_size(body) > @large_body_streaming_threshold &&
+           Mint.HTTP.protocol(conn) == :http2 do
+        # Large HTTP/2 body - use streaming with 4KB chunks
+        case Mint.HTTP.request(conn, method, path, headers, :stream) do
+          {:ok, conn, ref} ->
+            send_body_streaming(conn, ref, body, 4_096)
+
+          error ->
+            error
+        end
+      else
+        # Small body, no body, or HTTP/1.1 - send inline
+        Mint.HTTP.request(conn, method, path, headers, body)
+      end
+
+    case request_result do
       {:ok, conn, ref} ->
         collect_response(conn, ref, timeout)
 
       {:error, _conn, reason} ->
         {:error, reason}
+    end
+  end
+
+  # Stream body data in chunks to handle flow control
+  #
+  # WHY THIS IS NEEDED:
+  # - Mint in passive mode (receive_mode: :passive) requires manual WINDOW_UPDATE processing
+  # - Without manual recv() calls, the connection window exhausts and sends block
+  # - Chunking + periodic recv() (see below) allows WINDOW_UPDATE frames to be processed
+  # - This prevents "exceeds_window_size" errors and TestServer timeouts
+  #
+  # ALTERNATIVE: Use active mode (:once or :passive) which auto-processes WINDOW_UPDATEs,
+  # but passive mode gives us more control over timing and is better for tests.
+  defp send_body_streaming(conn, ref, body, chunk_size \\ 512) do
+    # Use small chunks to avoid HTTP/2 flow control issues in passive mode
+    # 512 bytes is very conservative and should always work
+    send_body_chunks(conn, ref, body, 0, byte_size(body), chunk_size)
+  end
+
+  defp send_body_chunks(conn, ref, _body, offset, total, _chunk_size) when offset >= total do
+    # All data sent - send final EOF to signal end of stream
+    case Mint.HTTP.stream_request_body(conn, ref, :eof) do
+      {:ok, conn} -> {:ok, conn, ref}
+      error -> error
+    end
+  end
+
+  defp send_body_chunks(conn, ref, body, offset, total, chunk_size) do
+    # Calculate how much to send (last chunk may be smaller)
+    remaining = total - offset
+    current_chunk_size = min(chunk_size, remaining)
+
+    # Extract and send chunk
+    chunk = binary_part(body, offset, current_chunk_size)
+
+    case Mint.HTTP.stream_request_body(conn, ref, chunk) do
+      {:ok, conn} ->
+        # Process WINDOW_UPDATE frames every 16KB to avoid window exhaustion
+        # This balances performance (not calling recv too often) with flow control
+        conn =
+          if rem(offset + current_chunk_size, 16_384) == 0 do
+            case Mint.HTTP.recv(conn, 0, 10) do
+              {:ok, new_conn, _responses} -> new_conn
+              {:error, _, :timeout} -> conn
+              _ -> conn
+            end
+          else
+            conn
+          end
+
+        # Continue with next chunk
+        send_body_chunks(conn, ref, body, offset + current_chunk_size, total, chunk_size)
+
+      error ->
+        error
     end
   end
 

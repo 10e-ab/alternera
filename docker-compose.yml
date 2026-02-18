@@ -54,6 +54,9 @@ services:
     command: sh -c "mix ecto.migrate && mix run priv/repo/seeds.exs && mix phx.server"
     stdin_open: true
     tty: true
+    # Required for load tests (loopback aliases like 127.0.0.4) and system tests
+    cap_add:
+      - NET_ADMIN
 
 volumes:
   postgres_data:

@@ -17,6 +17,114 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   # @proxy_base_url "http://127.0.0.1:8888" # Unused - kept for reference
   @echo_base_url "http://localhost:9999"
 
+  # Environment variable support for remote testing
+  @phoenix_host System.get_env("PHOENIX_HOST", "127.0.0.1")
+  @phoenix_port String.to_integer(System.get_env("PHOENIX_PORT", "4000"))
+
+  # Phase 2: Test tenant ID from environment (for header-based tenant identification)
+  @test_tenant_id System.get_env("TEST_TENANT_ID")
+
+  # Phase 4: Test API key for exchange queries
+  @test_api_key System.get_env("TEST_API_KEY")
+
+  @doc """
+  Get test headers for remote testing.
+  Adds X-Test-Tenant-ID header when TEST_TENANT_ID is set.
+  """
+  defp get_test_headers do
+    if @test_tenant_id do
+      [{"x-test-tenant-id", @test_tenant_id}]
+    else
+      []
+    end
+  end
+
+  @doc """
+  Query exchanges via API instead of direct database access.
+  Returns list of exchanges matching the filters.
+  """
+  defp api_get_exchanges(tenant_id, test_id) do
+    # Use API if TEST_API_KEY is set, otherwise fall back to database
+    if @test_api_key do
+      api_base_url = System.get_env("API_BASE_URL", "http://#{@phoenix_host}:#{@phoenix_port}")
+      url = "#{api_base_url}/api/test/exchanges?tenant_id=#{tenant_id}&test_id=#{URI.encode(test_id)}&limit=50"
+
+      headers = [
+        {"Authorization", "Bearer #{@test_api_key}"},
+        {"Accept", "application/json"}
+      ]
+
+      case Req.get(url, headers: headers) do
+        {:ok, %{status: 200, body: %{"success" => true, "exchanges" => exchanges}}} ->
+          # Convert JSON exchanges to structs compatible with database format
+          # Tests expect to access fields via dot notation, so we use struct_from_map
+          Enum.map(exchanges, fn ex ->
+            struct_from_map(ex)
+          end)
+
+        {:error, reason} ->
+          Logger.warning("API exchange query failed: #{inspect(reason)}, falling back to database")
+          # Fall back to database
+          database_get_exchanges(tenant_id, test_id)
+
+        other ->
+          Logger.warning("Unexpected API response: #{inspect(other)}, falling back to database")
+          database_get_exchanges(tenant_id, test_id)
+      end
+    else
+      # No API key, use database
+      database_get_exchanges(tenant_id, test_id)
+    end
+  end
+
+  # Convert API response map to a struct-like map that supports dot notation
+  # This makes API responses compatible with tests that expect Ash structs
+  defp struct_from_map(ex) do
+    %{
+      __struct__: ReactiveProxy.Proxy.HttpExchange,
+      id: ex["id"],
+      tenant_id: ex["tenant_id"],
+      proxy_user_id: Map.get(ex, "proxy_user_id"),
+      method: ex["method"],
+      url: ex["url"],
+      status_code: ex["status"],  # API uses 'status', DB uses 'status_code'
+      request_headers: ex["request_headers"] || %{},
+      response_headers: ex["response_headers"] || %{},
+      request_text_body: Map.get(ex, "request_body"),
+      response_text_body: Map.get(ex, "response_body"),
+      request_is_truncated: ex["request_body_truncated"] || false,
+      response_is_truncated: ex["response_body_truncated"] || false,
+      inserted_at: parse_datetime(ex["inserted_at"])
+    }
+  end
+
+  defp parse_datetime(nil), do: nil
+  defp parse_datetime(dt) when is_binary(dt), do: DateTime.from_iso8601(dt) |> elem(1)
+  defp parse_datetime(dt), do: dt
+
+  @doc """
+  Query exchanges via direct database access (fallback).
+  """
+  defp database_get_exchanges(tenant_id, test_id) do
+    case HttpExchange
+         |> Ash.Query.filter(tenant_id == ^tenant_id)
+         |> Ash.Query.sort(requested_at: :desc)
+         |> Ash.Query.limit(50)
+         |> Ash.read(authorize?: false, tenant: tenant_id) do
+      {:ok, exchanges} ->
+        exchanges
+        |> Enum.filter(fn ex ->
+          headers = ex.request_headers || %{}
+          header_value = Map.get(headers, "x-test-request-id", "")
+          # Handle both single value and comma-separated multi-value headers
+          String.contains?(header_value, test_id)
+        end)
+
+      _ ->
+        []
+    end
+  end
+
   # Resource tracking for cleanup
   defmodule ResourceTracker do
     @moduledoc false
@@ -485,6 +593,12 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
     end
   end
 
+  # Catch-all for unsupported inbound protocol values
+  def update_tenant_inbound_protocol(_tenant, preference) do
+    Logger.warning("Unsupported inbound protocol preference: #{inspect(preference)}")
+    {:error, {:unsupported_protocol, preference}}
+  end
+
   @doc """
   Update tenant's outbound protocol preference.
 
@@ -494,7 +608,7 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
 
   Returns the updated tenant.
   """
-  def update_tenant_outbound_protocol(tenant, preference) when preference in [:auto, :http1] do
+  def update_tenant_outbound_protocol(tenant, preference) when preference in [:auto, :http1, :http2] do
     # Use HTTP API to update tenant settings on the running server
     case update_tenant_via_api(tenant.id, %{outbound_protocol_preference: preference}) do
       {:ok, _response} ->
@@ -512,6 +626,12 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
         Logger.error("Failed to update outbound_protocol_preference: #{inspect(error)}")
         {:error, error}
     end
+  end
+
+  # Catch-all for unsupported outbound protocol values
+  def update_tenant_outbound_protocol(_tenant, preference) do
+    Logger.warning("Unsupported outbound protocol preference: #{inspect(preference)}")
+    {:error, {:unsupported_protocol, preference}}
   end
 
   @doc """
@@ -765,11 +885,17 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   def update_tenant_via_api(tenant_id, params) do
     api_key = get_system_test_api_key()
 
-    # Convert atom values to strings for JSON encoding
+    # Convert values for JSON encoding:
+    # - atom values (except nil) → string (e.g. :http2 → "http2")
+    # - nil → kept as nil (JSON null), so integer fields can be cleared
+    # - lists → kept as-is
+    # - other values → kept as-is
     json_params =
       params
-      |> Enum.map(fn {k, v} ->
-        {to_string(k), if(is_atom(v), do: to_string(v), else: v)}
+      |> Enum.map(fn
+        {k, nil} -> {to_string(k), nil}
+        {k, v} when is_atom(v) -> {to_string(k), to_string(v)}
+        {k, v} -> {to_string(k), v}
       end)
       |> Enum.into(%{})
 
@@ -941,7 +1067,11 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   # existing IP auth on 127.0.0.1 (ACME), 127.0.0.2 (integration_test), 127.0.0.4 (Load Test)
   # Requires loopback alias setup: sudo ifconfig lo0 alias 127.0.0.3 up
   @system_test_ip {127, 0, 0, 3}
-  @proxy_port 8888
+  @proxy_port String.to_integer(System.get_env("PROXY_PORT", "8888"))
+  # HTTP/2 default initial flow control window size (RFC 7540)
+  @http2_initial_window_size 65_535
+  # Chunk size for streaming large request bodies
+  @request_chunk_size 16_384
 
   @test_request_id_header "x-test-request-id"
 
@@ -985,10 +1115,11 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
     path = (uri.path || "/") <> if(uri.query, do: "?#{uri.query}", else: "")
 
     # Build headers list - include test ID header for tracking
+    # Phase 2: Add test tenant ID header when configured
     all_headers = [
       {"host", "#{host}:#{port}"},
       {@test_request_id_header, test_id}
-      | headers
+      | get_test_headers() ++ headers
     ]
 
     all_headers =
@@ -999,9 +1130,20 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
       end
 
     # Add Content-Length header for requests with bodies
+    # BUT: Don't add it if transfer-encoding header is already present
+    # (per RFC 7230 §3.3.3, these headers are mutually exclusive)
     all_headers =
       if body && byte_size(body) > 0 do
-        [{"content-length", to_string(byte_size(body))} | all_headers]
+        has_transfer_encoding? =
+          Enum.any?(all_headers, fn {k, _v} ->
+            String.downcase(k) == "transfer-encoding"
+          end)
+
+        if has_transfer_encoding? do
+          all_headers
+        else
+          [{"content-length", to_string(byte_size(body))} | all_headers]
+        end
       else
         all_headers
       end
@@ -1061,25 +1203,141 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   end
 
   defp do_mint_request(conn, method, path, headers, body) do
-    case Mint.HTTP.request(conn, method, path, headers, body) do
+    # For HTTP/2 with large bodies, use streaming to handle flow control.
+    # The initial window is 65,535 bytes; bodies larger than this require
+    # chunked sending with wait-and-retry when the window is exhausted.
+    is_http2 = conn.__struct__ == Mint.HTTP2
+    use_streaming = is_http2 and is_binary(body) and byte_size(body) > @http2_initial_window_size
+
+    if use_streaming do
+      do_streaming_mint_request(conn, method, path, headers, body)
+    else
+      case Mint.HTTP.request(conn, method, path, headers, body) do
+        {:ok, conn, ref} ->
+          result = receive_mint_response(conn, ref, %{status: nil, headers: [], body: []})
+          if Mint.HTTP.open?(conn), do: Mint.HTTP.close(conn)
+
+          %{
+            status: result.status,
+            headers: result.headers,
+            body: IO.iodata_to_binary(Enum.reverse(result.body))
+          }
+
+        {:error, conn, reason} ->
+          if Mint.HTTP.open?(conn), do: Mint.HTTP.close(conn)
+          raise "Request failed: #{inspect(reason)}"
+      end
+    end
+  end
+
+  defp do_streaming_mint_request(conn, method, path, headers, body) do
+    case Mint.HTTP.request(conn, method, path, headers, :stream) do
       {:ok, conn, ref} ->
-        result = receive_mint_response(conn, ref, %{status: nil, headers: [], body: []})
+        deadline = System.monotonic_time(:millisecond) + 180_000
 
-        # Close connection
-        if Mint.HTTP.open?(conn), do: Mint.HTTP.close(conn)
+        # Stream body, accumulating any response frames that arrive early.
+        # (Bandit calls the Plug handler immediately on headers received,
+        # so the upstream may respond before we finish sending the body.)
+        case stream_body_chunks(conn, ref, body, deadline, %{status: nil, headers: [], body: [], done: false}) do
+          {:ok, conn, result} ->
+            # Finish collecting any remaining response frames if not already done
+            result =
+              if result.done do
+                result
+              else
+                receive_mint_response(conn, ref, result)
+              end
 
-        # Build response struct similar to Req
-        %{
-          status: result.status,
-          headers: result.headers,
-          body: IO.iodata_to_binary(Enum.reverse(result.body))
-        }
+            if Mint.HTTP.open?(conn), do: Mint.HTTP.close(conn)
+
+            %{
+              status: result.status,
+              headers: result.headers,
+              body: IO.iodata_to_binary(Enum.reverse(result.body))
+            }
+
+          {:error, reason} ->
+            if Mint.HTTP.open?(conn), do: Mint.HTTP.close(conn)
+            raise "Request failed (body streaming): #{inspect(reason)}"
+        end
 
       {:error, conn, reason} ->
         if Mint.HTTP.open?(conn), do: Mint.HTTP.close(conn)
         raise "Request failed: #{inspect(reason)}"
     end
   end
+
+  defp stream_body_chunks(conn, ref, <<>>, _deadline, result) do
+    case Mint.HTTP.stream_request_body(conn, ref, :eof) do
+      {:ok, conn} -> {:ok, conn, result}
+      {:error, _conn, reason} -> {:error, reason}
+    end
+  end
+
+  defp stream_body_chunks(conn, ref, body, deadline, result) do
+    remaining_time = deadline - System.monotonic_time(:millisecond)
+
+    if remaining_time <= 0 do
+      {:error, :timeout}
+    else
+      chunk_size = min(@request_chunk_size, byte_size(body))
+      <<chunk::binary-size(chunk_size), rest::binary>> = body
+
+      case send_body_chunk_with_flow_control(conn, ref, chunk, deadline, result) do
+        {:ok, conn, result} -> stream_body_chunks(conn, ref, rest, deadline, result)
+        {:error, reason} -> {:error, reason}
+      end
+    end
+  end
+
+  defp send_body_chunk_with_flow_control(conn, ref, chunk, deadline, result) do
+    case Mint.HTTP.stream_request_body(conn, ref, chunk) do
+      {:ok, conn} ->
+        {:ok, conn, result}
+
+      {:error, conn, %Mint.HTTPError{reason: {:exceeds_window_size, _what, _size}}} ->
+        # Window exhausted - wait for WINDOW_UPDATE then retry.
+        # Uses Mint.HTTP.recv (passive mode) to process incoming frames.
+        # Important: accumulate any response frames received during the wait
+        # (server may respond before we finish sending, e.g. Bandit calls Plug
+        # handler immediately on request headers, before END_STREAM).
+        remaining_time = deadline - System.monotonic_time(:millisecond)
+
+        if remaining_time <= 0 do
+          {:error, :timeout}
+        else
+          case Mint.HTTP.recv(conn, 0, min(remaining_time, 5_000)) do
+            {:ok, conn, responses} ->
+              result = accumulate_responses(responses, ref, result)
+              send_body_chunk_with_flow_control(conn, ref, chunk, deadline, result)
+
+            {:error, _conn, reason, _responses} ->
+              {:error, reason}
+          end
+        end
+
+      {:error, _conn, reason} ->
+        {:error, reason}
+    end
+  end
+
+  # Accumulate response frames received while streaming the request body
+  defp accumulate_responses([], _ref, result), do: result
+
+  defp accumulate_responses([{:status, ref, status} | rest], ref, result),
+    do: accumulate_responses(rest, ref, %{result | status: status})
+
+  defp accumulate_responses([{:headers, ref, hdrs} | rest], ref, result),
+    do: accumulate_responses(rest, ref, %{result | headers: result.headers ++ hdrs})
+
+  defp accumulate_responses([{:data, ref, data} | rest], ref, result),
+    do: accumulate_responses(rest, ref, %{result | body: [data | result.body]})
+
+  defp accumulate_responses([{:done, ref} | rest], ref, result),
+    do: accumulate_responses(rest, ref, %{result | done: true})
+
+  defp accumulate_responses([_other | rest], ref, result),
+    do: accumulate_responses(rest, ref, result)
 
   defp receive_mint_response(conn, ref, result, retries \\ 0)
 
@@ -1088,8 +1346,8 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   end
 
   defp receive_mint_response(conn, ref, result, retries) do
-    # 30 second timeout for large payloads
-    case Mint.HTTP.recv(conn, 0, 30_000) do
+    # 3 minute timeout for large payloads with slow HTTP/2 flow control
+    case Mint.HTTP.recv(conn, 0, 180_000) do
       {:ok, conn, []} ->
         receive_mint_response(conn, ref, result, retries + 1)
 
@@ -1233,24 +1491,10 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   end
 
   defp do_wait_for_exchange_by_test_id(tenant_id, test_id, interval, deadline) do
-    # Search for exchange with the test ID in request headers
-    # The header is stored as a map in the request_headers field
-    exchange =
-      case HttpExchange
-           |> Ash.Query.filter(tenant_id == ^tenant_id)
-           |> Ash.Query.sort(requested_at: :desc)
-           |> Ash.Query.limit(50)
-           |> Ash.read(authorize?: false, tenant: tenant_id) do
-        {:ok, exchanges} ->
-          Enum.find(exchanges, fn ex ->
-            headers = ex.request_headers || %{}
-            # Headers are stored lowercase
-            Map.get(headers, "x-test-request-id") == test_id
-          end)
+    # Phase 4: Query exchanges via API if available, otherwise use database
+    exchanges = api_get_exchanges(tenant_id, test_id)
 
-        _ ->
-          nil
-      end
+    exchange = List.first(exchanges)
 
     case exchange do
       nil ->
@@ -1471,5 +1715,93 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
     end
 
     {proxy_running, phoenix_running}
+  end
+
+  @doc """
+  Reset the system test tenant to its known baseline defaults before a test file runs.
+
+  This prevents state from one test file bleeding into another when running the full suite.
+  Called automatically by Bootstrap.start/0 for the primary system test tenant.
+
+  Resets:
+  - outbound_protocol_preference → :http1
+  - ssl_skip_verification_hostnames → []
+  - recording_mode → :record_all, recorded_hosts → [], ignored_hosts → []
+  - save_large_payload_to_file_domains → []
+  - rate_limit_enabled → false, all rate limit thresholds → nil
+  - read_timeout_ms → nil
+
+  Does NOT reset websocket_enabled (system test tenant keeps it true).
+  Does NOT reset inbound_protocol_preference (stays :auto for the test tenant).
+  """
+  def reset_tenant_to_defaults(tenant_id) do
+    params = %{
+      outbound_protocol_preference: :http1,
+      ssl_skip_verification_hostnames: [],
+      recording_mode: :record_all,
+      recorded_hosts: [],
+      ignored_hosts: [],
+      save_large_payload_to_file_domains: [],
+      rate_limit_enabled: false,
+      rate_limit_http_per_second: nil,
+      rate_limit_http_per_minute: nil,
+      rate_limit_http_per_hour: nil,
+      rate_limit_http_per_day: nil,
+      rate_limit_http_per_week: nil,
+      rate_limit_http_per_month: nil,
+      rate_limit_websocket_per_second: nil,
+      rate_limit_websocket_per_minute: nil,
+      rate_limit_websocket_per_hour: nil,
+      rate_limit_websocket_per_day: nil,
+      rate_limit_websocket_per_week: nil,
+      rate_limit_websocket_per_month: nil,
+      read_timeout_ms: nil
+    }
+
+    case update_tenant_via_api(tenant_id, params) do
+      {:ok, _} ->
+        Logger.info("[SystemTest] Reset tenant #{tenant_id} to defaults")
+        :ok
+
+      {:error, error} ->
+        Logger.warning("[SystemTest] Failed to reset tenant to defaults: #{inspect(error)}")
+        :ok
+    end
+  end
+
+  @doc """
+  Reset rate limit counters and mode for a tenant via the Phoenix API.
+
+  This clears accumulated request counts (ETS + DB) and resets passthrough mode
+  back to :recording. Call this before tests that check rate limiting behavior
+  to ensure a clean slate.
+  """
+  def reset_rate_limit_counters(tenant_id) do
+    api_key = get_system_test_api_key()
+
+    body = Jason.encode!(%{"tenant_id" => tenant_id, "reset_mode" => true})
+
+    case Req.post("http://127.0.0.1:4000/api/system/reset-rate-limits",
+           body: body,
+           headers: [
+             {"authorization", "Bearer #{api_key}"},
+             {"content-type", "application/json"}
+           ]
+         ) do
+      {:ok, %{status: 200}} ->
+        Logger.info("[SystemTest] Reset rate limit counters and mode for tenant #{tenant_id}")
+        :ok
+
+      {:ok, %{status: status, body: body}} ->
+        Logger.warning(
+          "[SystemTest] Failed to reset rate limits: status=#{status}, body=#{inspect(body)}"
+        )
+
+        :ok
+
+      {:error, error} ->
+        Logger.warning("[SystemTest] HTTP request failed for rate limit reset: #{inspect(error)}")
+        :ok
+    end
   end
 end

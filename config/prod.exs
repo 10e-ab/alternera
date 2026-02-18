@@ -17,5 +17,20 @@ config :swoosh, local: false
 # Do not print debug messages in production
 config :logger, level: :info
 
+# ============================================================================
+# SECURITY: Test Mode MUST be disabled in production
+# ============================================================================
+# The test API endpoints (/api/test/*) should NEVER be enabled in production.
+# These endpoints allow tenant configuration and exchange queries for testing.
+#
+# Verify this setting in config/runtime.exs:
+#   config :reactive_proxy, :test_mode_enabled, false
+#
+# If accidentally enabled in production:
+# - Test APIs could be exploited to modify tenant settings
+# - Exchange data could be queried by unauthorized users
+# - Rate limiting is NOT applied to test endpoints
+# ============================================================================
+
 # Runtime production configuration, including reading
 # of environment variables, is done on config/runtime.exs.

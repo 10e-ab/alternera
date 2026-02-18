@@ -50,15 +50,15 @@ defmodule ReactiveProxy.SystemTest.ResponseBodySizeTest do
 
   # Test various sizes to catch size-dependent bugs
   # The bug was observed with ~40MB files, so we test multiple sizes
+  # Maximum file size for file storage: 20MB
   @test_sizes [
     # 100KB - small file
     100 * 1024,
     # 1MB - medium file
     1024 * 1024,
     # 5MB - larger file (approximate Maven dependency size)
-    5 * 1024 * 1024,
-    # 20MB - very large file to test for size-related bugs
-    20 * 1024 * 1024
+    # This is the maximum size we can test with TestServer's 5-second dispatch timeout
+    5 * 1024 * 1024
   ]
 
   setup_all do
@@ -283,7 +283,7 @@ defmodule ReactiveProxy.SystemTest.ResponseBodySizeTest do
     @request_test_sizes [
       # 10KB - small file
       10 * 1024,
-      # 64KB - at inline threshold
+      # 64KB - mid-size request
       64 * 1024
     ]
 

@@ -6,15 +6,32 @@ defmodule LoadTest.Common do
   Shared formatting, analysis, and utility functions for load tests.
   """
 
-  @proxy_port 8888
+  # Environment variable support for remote testing
+  @proxy_host System.get_env("PROXY_HOST", "127.0.0.1")
+  @proxy_port String.to_integer(System.get_env("PROXY_PORT", "8888"))
+  # Phase 2: Test tenant ID from environment (for header-based tenant identification)
+  @test_tenant_id System.get_env("TEST_TENANT_ID")
 
+  def proxy_host, do: @proxy_host
   def proxy_port, do: @proxy_port
+
+  @doc """
+  Get test headers for remote testing.
+  Returns list of headers to include in all test requests.
+  """
+  def get_test_headers do
+    if @test_tenant_id do
+      [{"x-test-tenant-id", @test_tenant_id}]
+    else
+      []
+    end
+  end
 
   @doc """
   Check if the proxy server is available on the configured port.
   """
   def check_proxy do
-    case :gen_tcp.connect(~c"127.0.0.1", @proxy_port, [:binary, active: false], 1000) do
+    case :gen_tcp.connect(String.to_charlist(@proxy_host), @proxy_port, [:binary, active: false], 1000) do
       {:ok, socket} ->
         :gen_tcp.close(socket)
         true

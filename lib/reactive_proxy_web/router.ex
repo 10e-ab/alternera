@@ -226,6 +226,29 @@ defmodule ReactiveProxyWeb.Router do
     get "/tenant-connection-stats/:tenant_id", SystemController, :tenant_connection_stats
   end
 
+  # Test API endpoints for remote system testing.
+  # Disabled by default (test_mode_enabled: false). All requests return 403
+  # unless the flag is explicitly set to true. Additionally requires API key auth.
+  # See TestController moduledoc for security details.
+  scope "/api/test", ReactiveProxyWeb do
+    pipe_through [:tenant_api]
+
+    # Tenant configuration
+    post "/tenants/:id/configure", TestController, :configure_tenant
+    post "/tenants/:id/reset", TestController, :reset_tenant
+    post "/tenants/:id/passthrough", TestController, :configure_passthrough
+    post "/tenants/:id/passthrough/clear", TestController, :clear_passthrough
+
+    # Performance metrics
+    post "/metrics/enable", TestController, :enable_metrics
+    post "/metrics/disable", TestController, :disable_metrics
+    get "/metrics/report", TestController, :get_metrics
+
+    # Exchange queries
+    get "/exchanges", TestController, :list_exchanges
+    get "/exchanges/:id", TestController, :get_exchange
+  end
+
   scope "/api" do
     pipe_through [:api]
 

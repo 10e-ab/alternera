@@ -1,9 +1,16 @@
 import Config
 config :ash, policies: [show_policy_breakdowns?: true]
 
+# TestServer timeout configuration for large payloads
+# Needed for system tests that send 500KB+ bodies
+config :test_server,
+  # 2 minutes
+  dispatch_timeout: 120_000
+
 # Development-specific configuration
 # Proxy defaults are in config.exs under :proxy_defaults
 config :reactive_proxy,
+  test_mode_enabled: false,
   # Enable TLS debug logging in development
   tls: [
     log_level: :debug,

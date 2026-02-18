@@ -245,7 +245,7 @@ defmodule ReactiveProxyWeb.RouteProtectionTest do
 
       IO.puts("-----------------------------\n")
 
-      assert length(all_routes) > 0
+      assert all_routes != []
     end
   end
 end

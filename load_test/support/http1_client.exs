@@ -11,7 +11,9 @@ defmodule LoadTest.Http1Client do
   alias LoadTest.Common
   alias LoadTest.ConnectionTracker.Http1, as: Tracker
 
-  @proxy_port 8888
+  # Environment variable support for remote testing
+  @proxy_host System.get_env("PROXY_HOST", "127.0.0.1")
+  @proxy_port String.to_integer(System.get_env("PROXY_PORT", "8888"))
 
   def run_scenario(
         protocol,
@@ -176,7 +178,7 @@ defmodule LoadTest.Http1Client do
 
     Mint.HTTP.connect(:http, "localhost", port,
       mode: :passive,
-      proxy: {:http, "127.0.0.1", @proxy_port, [transport_opts: [ip: local_ip]]}
+      proxy: {:http, @proxy_host, @proxy_port, [transport_opts: [ip: local_ip]]}
     )
   end
 
@@ -201,7 +203,7 @@ defmodule LoadTest.Http1Client do
     Mint.HTTP.connect(:https, "localhost", port,
       mode: :passive,
       protocols: [:http1],
-      proxy: {:http, "127.0.0.1", @proxy_port, [transport_opts: [ip: local_ip]]},
+      proxy: {:http, @proxy_host, @proxy_port, [transport_opts: [ip: local_ip]]},
       transport_opts: [
         verify: :verify_none,
         verify_fun: {fn _, _, state -> {:valid, state} end, []}
@@ -212,7 +214,8 @@ defmodule LoadTest.Http1Client do
   defp make_request(nil, _path, _method, _body), do: {:error, nil, :no_connection}
 
   defp make_request(conn, path, method, body) do
-    headers = [{"connection", "keep-alive"}]
+    # Phase 2: Include test headers for remote testing
+    headers = Common.get_test_headers() ++ [{"connection", "keep-alive"}]
 
     headers =
       if body do

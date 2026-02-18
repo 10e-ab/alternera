@@ -75,6 +75,17 @@ config :reactive_proxy,
   # Enable/disable PerformanceMetrics collection (pool stats, timing, queue pressure)
   # Set to false to reduce CPU usage when not needed
   performance_metrics_enabled: true,
+  # Test mode enables /api/test/* endpoints for remote system testing.
+  #
+  # When false (default): all /api/test/* endpoints return 403 Forbidden.
+  # When true: endpoints are accessible but still require API key auth.
+  #
+  # SECURITY: This flag MUST remain false in production. It allows API key
+  # holders to reconfigure tenant settings, toggle metrics, and query exchanges.
+  # Only enable it temporarily when running system tests against a remote server.
+  #
+  # See TestController for the full list of endpoints exposed.
+  test_mode_enabled: false,
   # Feature flags for experimental/optional features
   # When disabled: tabs hidden, buttons hidden, schedulers don't run
   features: %{
@@ -141,6 +152,17 @@ config :reactive_proxy,
     outbound_http1_idle_timeout_ms: 10_000,
 
     # Outbound HTTP/2 (proxy -> upstream)
+    # Fallback for servers that don't advertise MAX_CONCURRENT_STREAMS
+    #
+    # NOTE: This fallback is rarely used in normal operation:
+    # - When server doesn't send MAX_CONCURRENT_STREAMS → proxy uses :infinity (unlimited)
+    # - When server sends a limit → proxy uses that value
+    # - This fallback only applies if state.max_streams is somehow nil (shouldn't happen)
+    #
+    # RFC 7540: If MAX_CONCURRENT_STREAMS is not advertised, there is no limit.
+    # The proxy correctly interprets nil as :infinity per the spec.
+    #
+    # See: docs/INFINITY_FIX_PROPOSAL.md for implementation details
     outbound_http2_max_concurrent_streams_fallback: 100,
     outbound_http2_max_connections_per_host: 20,
     outbound_http2_busy_threshold: 0.8,
@@ -181,7 +203,7 @@ config :reactive_proxy,
   http2_flow_control: %{
     # WINDOW_UPDATE thresholds (bytes) - only acknowledge when pending bytes exceed threshold
     # MUST be <= initial window size (64KB) to avoid deadlock
-    # 32KB
+    # 32KB gives good batching while staying well under the limit
     connection_window_update_threshold_bytes: 32_768,
     # 32KB
     stream_window_update_threshold_bytes: 32_768,

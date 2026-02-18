@@ -501,10 +501,12 @@ defmodule ReactiveProxy.SystemTest.ConnectionPoolAdvancedTest do
       end
 
       # Launch concurrent requests to all servers
+      # Capture URLs before spawning tasks
       tasks =
         for server <- servers do
+          url = TestServer.url(server, "/multi-host")
           Task.async(fn ->
-            SystemTestHelper.make_proxy_request(to: TestServer.url(server, "/multi-host"))
+            SystemTestHelper.make_proxy_request(to: url)
           end)
         end
 

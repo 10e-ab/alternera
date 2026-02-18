@@ -13,6 +13,8 @@ RUN apt-get update && \
     postgresql-client \
     ca-certificates \
     lsof \
+    netcat-openbsd \
+    iproute2 \
     watchman \
     && rm -rf /var/lib/apt/lists/*
 

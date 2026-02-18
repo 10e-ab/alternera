@@ -229,8 +229,37 @@ defmodule ReactiveProxyWeb.LiveUserAuth do
 
   # Tenant resolution helpers
 
+  # Cache TTL: 5 minutes (in milliseconds)
+  @tenant_cache_ttl_ms 5 * 60 * 1000
+
   defp get_tenant(tenant_id) do
-    Ash.get(ReactiveProxy.Accounts.Tenant, tenant_id, actor: ReactiveProxy.SystemActor.new())
+    # Use process dictionary cache to avoid repeated DB queries during the same LiveView session
+    cache_key = {:tenant_cache, tenant_id}
+
+    case Process.get(cache_key) do
+      {result, cached_at} ->
+        if System.monotonic_time(:millisecond) - cached_at < @tenant_cache_ttl_ms do
+          result
+        else
+          # Cache expired, refetch
+          Process.delete(cache_key)
+          fetch_and_cache_tenant(tenant_id, cache_key)
+        end
+
+      nil ->
+        fetch_and_cache_tenant(tenant_id, cache_key)
+    end
+  end
+
+  defp fetch_and_cache_tenant(tenant_id, cache_key) do
+    case Ash.get(ReactiveProxy.Accounts.Tenant, tenant_id, actor: ReactiveProxy.SystemActor.new()) do
+      {:ok, _tenant} = result ->
+        Process.put(cache_key, {result, System.monotonic_time(:millisecond)})
+        result
+
+      error ->
+        error
+    end
   end
 
   defp load_user_with_tenant(user) do
