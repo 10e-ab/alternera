@@ -59,6 +59,8 @@ const DownloadHook = {
   }
 };
 
+// Alpine.js - vendored locally to satisfy CSP (no external CDN)
+import "../vendor/alpine.min.js";
 import topbar from "../vendor/topbar";
 import MishkaComponents from "../vendor/mishka_components.js";
 
