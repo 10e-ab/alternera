@@ -247,6 +247,25 @@ defmodule ReactiveProxyWeb.Router do
     # Exchange queries
     get "/exchanges", TestController, :list_exchanges
     get "/exchanges/:id", TestController, :get_exchange
+
+    # Routing rules compilation & evaluation
+    post "/routing-rules/compile-and-activate", TestController, :compile_and_activate
+    post "/routing-rules/deactivate-compiled", TestController, :deactivate_compiled
+    get "/routing-rules/evaluation-mode", TestController, :get_evaluation_mode
+    get "/routing-rules/compilation-status", TestController, :get_compilation_status
+    get "/routing-rules/engine-stats", TestController, :get_engine_stats
+
+    # Auth & rate limiting
+    post "/auth/clear-rate-limit", TestController, :clear_auth_rate_limit
+    post "/auth/invalidate-proxy-user-cache", TestController, :invalidate_proxy_user_cache
+    post "/auth/force-refresh-ip-cache", TestController, :force_refresh_ip_cache
+    post "/rate-limiting/pause", TestController, :pause_rate_limiting
+    post "/rate-limiting/resume", TestController, :resume_rate_limiting
+    get "/rate-limiting/stats", TestController, :get_rate_limit_stats
+
+    # Other test utilities
+    post "/passthrough-stats/flush", TestController, :flush_passthrough_stats
+    get "/rule-executions", TestController, :list_rule_executions
   end
 
   scope "/api" do

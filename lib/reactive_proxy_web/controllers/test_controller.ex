@@ -38,6 +38,25 @@ defmodule ReactiveProxyWeb.TestController do
   ### Exchange Queries
   - GET /api/test/exchanges - Query exchanges (scoped to API key's tenant)
   - GET /api/test/exchanges/:id - Get specific exchange (scoped to API key's tenant)
+
+  ### Routing Rules (compilation & evaluation)
+  - POST /api/test/routing-rules/compile-and-activate - Compile and activate rules
+  - POST /api/test/routing-rules/deactivate-compiled - Deactivate compiled mode
+  - GET  /api/test/routing-rules/evaluation-mode - Get current evaluation mode
+  - GET  /api/test/routing-rules/compilation-status - Get compilation status
+  - GET  /api/test/routing-rules/engine-stats - Get routing engine stats
+
+  ### Auth & Rate Limiting
+  - POST /api/test/auth/clear-rate-limit - Clear auth rate limit for an IP
+  - POST /api/test/auth/invalidate-proxy-user-cache - Invalidate proxy user cache
+  - POST /api/test/auth/force-refresh-ip-cache - Force refresh IP auth cache
+  - POST /api/test/rate-limiting/pause - Pause rate limiting
+  - POST /api/test/rate-limiting/resume - Resume rate limiting
+  - GET  /api/test/rate-limiting/stats - Get rate limit stats
+
+  ### Other
+  - POST /api/test/passthrough-stats/flush - Flush passthrough stats to DB
+  - GET  /api/test/rule-executions - List rule executions
   """
 
   use ReactiveProxyWeb, :controller
@@ -364,24 +383,8 @@ defmodule ReactiveProxyWeb.TestController do
   Get current performance metrics report.
   """
   def get_metrics(conn, _params) do
-    case PerformanceMetrics.get_metrics() do
-      {:ok, metrics} ->
-        conn
-        |> put_status(:ok)
-        |> json(%{success: true, metrics: metrics})
-
-      {:error, :not_enabled} ->
-        conn
-        |> put_status(:ok)
-        |> json(%{success: true, enabled: false, metrics: nil})
-
-      {:error, reason} ->
-        Logger.error("Failed to get metrics: #{inspect(reason)}")
-
-        conn
-        |> put_status(:unprocessable_entity)
-        |> json(%{error: "Failed to get metrics"})
-    end
+    metrics = PerformanceMetrics.get_metrics()
+    json(conn, %{success: true, metrics: metrics})
   end
 
   # ============================================================================
@@ -528,6 +531,575 @@ defmodule ReactiveProxyWeb.TestController do
     end
   end
 
+  # ============================================================================
+  # Routing Rules Endpoints
+  # ============================================================================
+
+  @doc """
+  POST /api/test/routing-rules/compile-and-activate
+
+  Compile routing rules for a tenant and activate the compiled version.
+
+  ## Request Body
+  ```json
+  {
+    "tenant_id": "uuid",
+    "compiler_options": {}  // optional
+  }
+  ```
+
+  ## Response
+  ```json
+  {
+    "success": true,
+    "version": 1,
+    "mode": "compiled"
+  }
+  ```
+  """
+  def compile_and_activate(conn, %{"tenant_id" => tenant_id} = params) do
+    alias ReactiveProxy.Proxy.RoutingRuleEngine
+    alias ReactiveProxy.RoutingRules.{CompilationSupervisor, RuleEvaluator, Storage}
+
+    compiler_options = Map.get(params, "compiler_options", %{})
+    opts = if compiler_options == %{}, do: [], else: [options: compiler_options]
+
+    case CompilationSupervisor.compile_tenant(tenant_id, opts) do
+      :ok ->
+        # Get the compilation status to find the version
+        case Storage.get_compilation_status(tenant_id) do
+          {:ok, status} ->
+            version = status.latest_version
+
+            if version do
+              # Activate the compiled version
+              Storage.set_active_version(tenant_id, version)
+
+              # Invalidate caches so the proxy picks up the compiled module
+              RuleEvaluator.invalidate_eval_mode_cache(tenant_id)
+              RuleEvaluator.invalidate_host_rules_cache(tenant_id)
+              RoutingRuleEngine.clear_cache(tenant_id)
+
+              # Check the current evaluation mode
+              mode = RuleEvaluator.get_evaluation_mode(tenant_id, nil)
+
+              mode_str =
+                case mode do
+                  {:compiled, _mod, ver} -> "compiled_v#{ver}"
+                  :interpreted -> "interpreted"
+                end
+
+              json(conn, %{
+                success: true,
+                version: version,
+                mode: mode_str
+              })
+            else
+              Logger.error(
+                "[TestController] Compilation succeeded but no version found for tenant #{tenant_id}"
+              )
+
+              conn
+              |> put_status(:unprocessable_entity)
+              |> json(%{error: "Compilation succeeded but no version found"})
+            end
+
+          {:error, error} ->
+            Logger.error(
+              "[TestController] Failed to get compilation status for tenant #{tenant_id}: #{inspect(error)}"
+            )
+
+            conn
+            |> put_status(:unprocessable_entity)
+            |> json(%{error: "Failed to get compilation status after compilation"})
+        end
+
+      {:error, error} ->
+        Logger.error(
+          "[TestController] Failed to compile rules for tenant #{tenant_id}: #{inspect(error)}"
+        )
+
+        conn
+        |> put_status(:unprocessable_entity)
+        |> json(%{error: "Compilation failed", details: inspect(error)})
+    end
+  end
+
+  def compile_and_activate(conn, _params) do
+    conn
+    |> put_status(:bad_request)
+    |> json(%{error: "Missing required parameter: tenant_id"})
+  end
+
+  @doc """
+  POST /api/test/routing-rules/deactivate-compiled
+
+  Deactivate compiled mode and revert to interpreted mode.
+
+  ## Request Body
+  ```json
+  {
+    "tenant_id": "uuid"
+  }
+  ```
+  """
+  def deactivate_compiled(conn, %{"tenant_id" => tenant_id}) do
+    alias ReactiveProxy.Proxy.RoutingRuleEngine
+    alias ReactiveProxy.RoutingRules.{RuleEvaluator, Storage}
+
+    Storage.set_active_version(tenant_id, nil)
+    RuleEvaluator.invalidate_eval_mode_cache(tenant_id)
+    RuleEvaluator.invalidate_host_rules_cache(tenant_id)
+    RoutingRuleEngine.clear_cache(tenant_id)
+
+    json(conn, %{success: true, mode: "interpreted"})
+  end
+
+  def deactivate_compiled(conn, _params) do
+    conn
+    |> put_status(:bad_request)
+    |> json(%{error: "Missing required parameter: tenant_id"})
+  end
+
+  @doc """
+  GET /api/test/routing-rules/evaluation-mode
+
+  Get the current evaluation mode for a tenant.
+
+  ## Query Parameters
+  - tenant_id: The tenant UUID (required)
+
+  ## Response
+  ```json
+  {
+    "success": true,
+    "mode": "interpreted" | "compiled_v1"
+  }
+  ```
+  """
+  def get_evaluation_mode(conn, %{"tenant_id" => tenant_id}) do
+    alias ReactiveProxy.RoutingRules.RuleEvaluator
+
+    mode = RuleEvaluator.get_evaluation_mode(tenant_id, nil)
+
+    mode_str =
+      case mode do
+        {:compiled, _mod, ver} -> "compiled_v#{ver}"
+        :interpreted -> "interpreted"
+      end
+
+    json(conn, %{success: true, mode: mode_str})
+  end
+
+  def get_evaluation_mode(conn, _params) do
+    conn
+    |> put_status(:bad_request)
+    |> json(%{error: "Missing required parameter: tenant_id"})
+  end
+
+  @doc """
+  GET /api/test/routing-rules/compilation-status
+
+  Get compilation status for a tenant.
+
+  ## Query Parameters
+  - tenant_id: The tenant UUID (required)
+
+  ## Response
+  ```json
+  {
+    "success": true,
+    "status": {
+      "latest_version": 1,
+      "active_version": 1,
+      "last_compiled_at": "...",
+      "compilation_time_ms": 123
+    }
+  }
+  ```
+  """
+  def get_compilation_status(conn, %{"tenant_id" => tenant_id}) do
+    alias ReactiveProxy.RoutingRules.Storage
+
+    case Storage.get_compilation_status(tenant_id) do
+      {:ok, status} ->
+        json(conn, %{
+          success: true,
+          status: %{
+            latest_version: status.latest_version,
+            active_version: status.active_version,
+            last_compiled_at:
+              if(status.last_compiled_at, do: DateTime.to_iso8601(status.last_compiled_at)),
+            compilation_time_ms: status.compilation_time_ms
+          }
+        })
+
+      {:error, error} ->
+        Logger.error(
+          "[TestController] Failed to get compilation status for #{tenant_id}: #{inspect(error)}"
+        )
+
+        conn
+        |> put_status(:not_found)
+        |> json(%{error: "Compilation status not found"})
+    end
+  end
+
+  def get_compilation_status(conn, _params) do
+    conn
+    |> put_status(:bad_request)
+    |> json(%{error: "Missing required parameter: tenant_id"})
+  end
+
+  @doc """
+  GET /api/test/routing-rules/engine-stats
+
+  Get routing engine statistics (cache hits/misses, etc).
+
+  ## Response
+  ```json
+  {
+    "success": true,
+    "stats": {...}
+  }
+  ```
+  """
+  def get_engine_stats(conn, _params) do
+    alias ReactiveProxy.Proxy.RoutingRuleEngine
+
+    stats = RoutingRuleEngine.get_stats()
+    json(conn, %{success: true, stats: stats})
+  end
+
+  # ============================================================================
+  # Auth & Rate Limiting Endpoints
+  # ============================================================================
+
+  @doc """
+  POST /api/test/auth/clear-rate-limit
+
+  Clear authentication rate limit for a specific IP address.
+
+  ## Request Body
+  ```json
+  {
+    "ip": "127.0.0.99"
+  }
+  ```
+  """
+  def clear_auth_rate_limit(conn, %{"ip" => ip}) when is_binary(ip) do
+    alias ReactiveProxy.Proxy.AuthRateLimiter
+
+    AuthRateLimiter.clear(ip)
+    json(conn, %{success: true, message: "Auth rate limit cleared for #{ip}"})
+  end
+
+  def clear_auth_rate_limit(conn, _params) do
+    conn
+    |> put_status(:bad_request)
+    |> json(%{error: "Missing required parameter: ip"})
+  end
+
+  @doc """
+  POST /api/test/auth/invalidate-proxy-user-cache
+
+  Invalidate the proxy user authentication cache.
+
+  ## Request Body
+  ```json
+  {
+    "proxy_user_id": "uuid"  // optional - if omitted, invalidates all
+  }
+  ```
+  """
+  def invalidate_proxy_user_cache(conn, params) do
+    alias ReactiveProxy.Proxy.Authenticator
+
+    proxy_user_id = params["proxy_user_id"]
+
+    if proxy_user_id do
+      Authenticator.invalidate_proxy_user_cache(proxy_user_id)
+    else
+      Authenticator.init_cache()
+    end
+
+    # Also clear ETS refresh_lock and last_refresh if proxy_ip_cache exists
+    try do
+      if :ets.whereis(:proxy_ip_cache) != :undefined do
+        :ets.delete(:proxy_ip_cache, :refresh_lock)
+        :ets.delete(:proxy_ip_cache, :last_refresh)
+      end
+    rescue
+      ArgumentError -> :ok
+    end
+
+    json(conn, %{success: true, message: "Proxy user cache invalidated"})
+  end
+
+  @doc """
+  POST /api/test/auth/force-refresh-ip-cache
+
+  Force clear and optionally re-seed the IP authentication cache.
+
+  ## Request Body
+  ```json
+  {
+    "ip_address": "127.0.0.3",     // optional
+    "proxy_user_id": "uuid",        // optional
+    "tenant_id": "uuid"             // optional
+  }
+  ```
+  """
+  def force_refresh_ip_cache(conn, params) do
+    cache_name = :proxy_ip_cache
+    ip_address = params["ip_address"]
+    proxy_user_id = params["proxy_user_id"]
+    tenant_id = params["tenant_id"]
+
+    try do
+      if :ets.whereis(cache_name) != :undefined do
+        :ets.delete(cache_name, :refresh_lock)
+        :ets.delete(cache_name, :last_refresh)
+        :ets.match_delete(cache_name, {:_, :_, :_, :_, :_, :_})
+
+        if ip_address && proxy_user_id && tenant_id do
+          expiry = System.monotonic_time(:millisecond) + 300_000
+
+          :ets.insert(
+            cache_name,
+            {ip_address, proxy_user_id, :ip, tenant_id, "Test Proxy User", expiry}
+          )
+        end
+
+        json(conn, %{success: true, message: "IP cache refreshed"})
+      else
+        conn
+        |> put_status(:service_unavailable)
+        |> json(%{error: "IP cache table not available"})
+      end
+    rescue
+      e ->
+        Logger.error("[TestController] Failed to refresh IP cache: #{inspect(e)}")
+
+        conn
+        |> put_status(:internal_server_error)
+        |> json(%{error: "Failed to refresh IP cache"})
+    end
+  end
+
+  @doc """
+  POST /api/test/rate-limiting/pause
+
+  Pause rate limiting for a tenant/traffic type.
+
+  ## Request Body
+  ```json
+  {
+    "tenant_id": "uuid",
+    "traffic_type": "http" | "websocket"
+  }
+  ```
+  """
+  def pause_rate_limiting(conn, %{"tenant_id" => tenant_id, "traffic_type" => traffic_type_str}) do
+    alias ReactiveProxy.RateLimiting.RateLimitChecker
+
+    traffic_type = parse_traffic_type(traffic_type_str)
+
+    if traffic_type do
+      RateLimitChecker.manual_pause(tenant_id, traffic_type, nil)
+      json(conn, %{success: true, message: "Rate limiting paused"})
+    else
+      conn
+      |> put_status(:bad_request)
+      |> json(%{error: "Invalid traffic_type. Must be 'http' or 'websocket'"})
+    end
+  end
+
+  def pause_rate_limiting(conn, _params) do
+    conn
+    |> put_status(:bad_request)
+    |> json(%{error: "Missing required parameters: tenant_id, traffic_type"})
+  end
+
+  @doc """
+  POST /api/test/rate-limiting/resume
+
+  Resume rate limiting for a tenant/traffic type.
+
+  ## Request Body
+  ```json
+  {
+    "tenant_id": "uuid",
+    "traffic_type": "http" | "websocket"
+  }
+  ```
+  """
+  def resume_rate_limiting(conn, %{"tenant_id" => tenant_id, "traffic_type" => traffic_type_str}) do
+    alias ReactiveProxy.RateLimiting.RateLimitChecker
+
+    traffic_type = parse_traffic_type(traffic_type_str)
+
+    if traffic_type do
+      RateLimitChecker.manual_resume(tenant_id, traffic_type, nil)
+      json(conn, %{success: true, message: "Rate limiting resumed"})
+    else
+      conn
+      |> put_status(:bad_request)
+      |> json(%{error: "Invalid traffic_type. Must be 'http' or 'websocket'"})
+    end
+  end
+
+  def resume_rate_limiting(conn, _params) do
+    conn
+    |> put_status(:bad_request)
+    |> json(%{error: "Missing required parameters: tenant_id, traffic_type"})
+  end
+
+  @doc """
+  GET /api/test/rate-limiting/stats
+
+  Get current rate limit stats for a tenant/traffic type.
+
+  ## Query Parameters
+  - tenant_id: The tenant UUID (required)
+  - traffic_type: "http" or "websocket" (required)
+
+  ## Response
+  ```json
+  {
+    "success": true,
+    "stats": {...}
+  }
+  ```
+  """
+  def get_rate_limit_stats(conn, %{"tenant_id" => tenant_id, "traffic_type" => traffic_type_str}) do
+    alias ReactiveProxy.RateLimiting.RateLimitChecker
+
+    traffic_type = parse_traffic_type(traffic_type_str)
+
+    if traffic_type do
+      stats = RateLimitChecker.get_current_stats(tenant_id, traffic_type)
+      json(conn, %{success: true, stats: stats})
+    else
+      conn
+      |> put_status(:bad_request)
+      |> json(%{error: "Invalid traffic_type. Must be 'http' or 'websocket'"})
+    end
+  end
+
+  def get_rate_limit_stats(conn, _params) do
+    conn
+    |> put_status(:bad_request)
+    |> json(%{error: "Missing required parameters: tenant_id, traffic_type"})
+  end
+
+  # ============================================================================
+  # Other Endpoints
+  # ============================================================================
+
+  @doc """
+  POST /api/test/passthrough-stats/flush
+
+  Flush passthrough stats collector to database.
+  """
+  def flush_passthrough_stats(conn, _params) do
+    alias ReactiveProxy.Proxy.PassthroughStatsCollector
+
+    case PassthroughStatsCollector.flush_to_database() do
+      :ok ->
+        json(conn, %{success: true, message: "Passthrough stats flushed"})
+
+      {:error, error} ->
+        Logger.error("[TestController] Failed to flush passthrough stats: #{inspect(error)}")
+
+        conn
+        |> put_status(:internal_server_error)
+        |> json(%{error: "Failed to flush passthrough stats"})
+    end
+  end
+
+  @doc """
+  GET /api/test/rule-executions
+
+  List rule executions for a tenant, optionally filtered by routing rule.
+
+  ## Query Parameters
+  - tenant_id: The tenant UUID (required)
+  - routing_rule_id: Filter by routing rule UUID (optional)
+  - limit: Max results (default: 100, max: 500)
+
+  ## Response
+  ```json
+  {
+    "success": true,
+    "executions": [...],
+    "count": 10
+  }
+  ```
+  """
+  def list_rule_executions(conn, %{"tenant_id" => tenant_id} = params) do
+    alias ReactiveProxy.RoutingRules.RuleExecution
+    require Ash.Query
+
+    routing_rule_id = params["routing_rule_id"]
+    limit = min(parse_int(params["limit"], 100), 500)
+
+    query =
+      if routing_rule_id do
+        RuleExecution
+        |> Ash.Query.for_read(:by_rule, %{routing_rule_id: routing_rule_id})
+      else
+        RuleExecution
+        |> Ash.Query.for_read(:by_tenant, %{tenant_id: tenant_id})
+      end
+
+    query = Ash.Query.limit(query, limit)
+
+    case Ash.read(query, authorize?: false, tenant: tenant_id) do
+      {:ok, executions} ->
+        executions_json =
+          Enum.map(executions, fn ex ->
+            %{
+              id: ex.id,
+              tenant_id: ex.tenant_id,
+              routing_rule_id: ex.routing_rule_id,
+              success: ex.success,
+              execution_time_ms: ex.execution_time_ms,
+              request_method: ex.request_method,
+              request_url: ex.request_url,
+              response_status: ex.response_status,
+              error_message: ex.error_message,
+              inserted_at: ex.inserted_at
+            }
+          end)
+
+        json(conn, %{
+          success: true,
+          executions: executions_json,
+          count: length(executions_json)
+        })
+
+      {:error, error} ->
+        Logger.error(
+          "[TestController] Failed to list rule executions for #{tenant_id}: #{inspect(error)}"
+        )
+
+        conn
+        |> put_status(:internal_server_error)
+        |> json(%{error: "Failed to list rule executions"})
+    end
+  end
+
+  def list_rule_executions(conn, _params) do
+    conn
+    |> put_status(:bad_request)
+    |> json(%{error: "Missing required parameter: tenant_id"})
+  end
+
+  # ============================================================================
+  # Private Helpers
+  # ============================================================================
+
   # Safe integer parsing - returns default on invalid input instead of raising
   defp parse_int(nil, default), do: default
 
@@ -539,4 +1111,9 @@ defmodule ReactiveProxyWeb.TestController do
   end
 
   defp parse_int(_, default), do: default
+
+  # Parse traffic type string to atom, only allowing known values
+  defp parse_traffic_type("http"), do: :http
+  defp parse_traffic_type("websocket"), do: :websocket
+  defp parse_traffic_type(_), do: nil
 end

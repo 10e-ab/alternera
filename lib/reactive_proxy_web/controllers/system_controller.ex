@@ -137,8 +137,9 @@ defmodule ReactiveProxyWeb.SystemController do
     # Clear all routing rules caches for this tenant
     RoutingRuleEngine.clear_cache(tenant_id)
 
-    # Also clear the host rules cache
+    # Also clear the host rules cache and eval mode cache
     RuleEvaluator.invalidate_host_rules_cache(tenant_id)
+    RuleEvaluator.invalidate_eval_mode_cache(tenant_id)
 
     # Unload compiled rules module to force use of interpreted rules
     # This is critical for system tests that create rules dynamically
@@ -344,6 +345,7 @@ defmodule ReactiveProxyWeb.SystemController do
 
     RoutingRuleEngine.clear_cache(tenant_id)
     RuleEvaluator.invalidate_host_rules_cache(tenant_id)
+    RuleEvaluator.invalidate_eval_mode_cache(tenant_id)
 
     # Unload compiled rules module to force use of interpreted rules
     # This is critical for system tests that create rules dynamically
