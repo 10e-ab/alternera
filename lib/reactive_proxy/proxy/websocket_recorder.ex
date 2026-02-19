@@ -456,7 +456,8 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
           sequence_number: sequence,
           is_truncated: is_truncated,
           timestamp: now,
-          opcode: opcode
+          opcode: opcode,
+          upstream_url: session.upstream_url
         },
         payload_attrs
       )

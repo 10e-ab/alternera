@@ -57,7 +57,7 @@ defmodule ReactiveProxyWeb.Components.WebSocketMessageComponents do
       <:col :let={message} label="Direction" class="w-42">
         {render_direction_badge(assigns, message.direction)}
       </:col>
-      <:col :let={message} label="Size" class="hidden md:block w-20">
+      <:col :let={message} label="Size" class="hidden md:block w-24">
         {format_bytes(message.payload_size)}
       </:col>
       <:col :let={message} label="Session" class="hidden lg:block w-24">
@@ -235,8 +235,14 @@ defmodule ReactiveProxyWeb.Components.WebSocketMessageComponents do
 
   defp get_session_url(message) do
     case message do
-      %{session: %{upstream_url: url}} when is_binary(url) -> strip_query_params(url)
-      _ -> "N/A"
+      %{session: %{upstream_url: url}} when is_binary(url) ->
+        strip_query_params(url)
+
+      %{_cached_session_url: url} when is_binary(url) ->
+        strip_query_params(url)
+
+      _ ->
+        "N/A"
     end
   end
 

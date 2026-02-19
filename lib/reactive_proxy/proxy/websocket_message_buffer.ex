@@ -457,7 +457,8 @@ defmodule ReactiveProxy.Proxy.WebSocketMessageBuffer do
       is_masked: Map.get(message_attrs, :is_masked, false),
       is_compressed: Map.get(message_attrs, :is_compressed, false),
       is_fragmented: Map.get(message_attrs, :is_fragmented, false),
-      opcode: message_attrs.opcode
+      opcode: message_attrs.opcode,
+      session: %{upstream_url: Map.get(message_attrs, :upstream_url)}
     }
 
     StreamBuffer.add_message(

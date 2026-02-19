@@ -77,7 +77,7 @@ defmodule ReactiveProxy.Proxy.WebSocketHandler do
       {:ok, session}
     else
       {:error, reason} = error ->
-        Logger.error("WebSocket upgrade failed: #{inspect(reason)}")
+        Logger.warning("WebSocket upgrade failed: #{inspect(reason)}")
         error
     end
   end
@@ -218,13 +218,24 @@ defmodule ReactiveProxy.Proxy.WebSocketHandler do
     scheme = if uri.scheme == "wss", do: :https, else: :http
     port = uri.port || if scheme == :https, do: 443, else: 80
 
+    transport_opts =
+      if scheme == :https do
+        [
+          timeout: 15_000,
+          verify: :verify_none,
+          versions: [:"tlsv1.3", :"tlsv1.2"]
+        ]
+      else
+        [timeout: 15_000]
+      end
+
     # Note: We force HTTP/1.1 for WebSocket connections because our current
     # websocket_loop implementation expects raw WebSocket frames, not HTTP/2 frames.
     # To support HTTP/2, we would need to rewrite the loop to use Mint.WebSocket.stream/2
     # instead of receiving raw socket messages. This is a future enhancement.
     HTTP.connect(scheme, uri.host, port,
       protocols: [:http1],
-      transport_opts: [timeout: 15_000]
+      transport_opts: transport_opts
     )
   end
 
