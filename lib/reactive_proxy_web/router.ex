@@ -6,7 +6,7 @@ defmodule ReactiveProxyWeb.Router do
   import AshAuthentication.Plug.Helpers
 
   pipeline :mcp do
-    plug AshAuthentication.Strategy.ApiKey.Plug,
+    plug ReactiveProxyWeb.Plugs.CachedApiKeyAuth,
       resource: ReactiveProxy.Accounts.Tenant,
       strategy: :api_key,
       required?: true
