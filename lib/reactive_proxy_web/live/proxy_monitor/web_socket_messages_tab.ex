@@ -36,6 +36,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
      |> assign(:pending_updates, 0)
      |> assign(:ws_message_filter_timer, nil)
      |> assign(:expanded_rows, MapSet.new())
+     |> assign(:expanded_message_cache, %{})
      |> assign(:auto_pause_enabled, false)
      |> assign(:auto_paused, false)
      |> stream(:ws_messages_stream, [])}
@@ -280,6 +281,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
   def handle_event("toggle_expand", %{"id" => row_id}, socket) do
     expanded_rows = socket.assigns.expanded_rows
     is_expanding = not MapSet.member?(expanded_rows, row_id)
+    Logger.debug("[WS Messages] toggle_expand: id=#{row_id}, expanding=#{is_expanding}")
 
     updated_rows =
       if is_expanding do
@@ -413,7 +415,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
       if socket.assigns.ws_messages_page == 1 do
         # Check if message passes current filters
         if message_passes_filters?(message, socket.assigns.ws_message_filters) do
-          stream_insert(socket, :ws_messages_stream, message, at: 0, limit: @page_size)
+          message = cache_session_url(message)
+
+          socket
+          |> maybe_trim_expanded_state()
+          |> stream_insert(:ws_messages_stream, message, at: 0, limit: @page_size)
         else
           socket
         end
@@ -571,6 +577,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
       socket
       |> assign(:ws_messages_total_count, 0)
       |> assign(:ws_messages_displayed_count, 0)
+      |> assign(:expanded_message_cache, %{})
       |> stream(:ws_messages_stream, [], reset: true)
     else
       # Calculate offset for pagination
@@ -593,6 +600,9 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
 
       Logger.info("[WS Messages] Displaying #{displayed_count} messages (page #{page})")
 
+      # Cache session URLs on each message for resilient display
+      messages = Enum.map(messages, &cache_session_url/1)
+
       # Enrich any already-expanded messages and clean stale expanded IDs
       {messages, cleaned_expanded_rows} =
         enrich_expanded_messages(
@@ -606,6 +616,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
       |> assign(:ws_messages_total_count, total_count)
       |> assign(:ws_messages_displayed_count, displayed_count)
       |> assign(:expanded_rows, cleaned_expanded_rows)
+      |> assign(:expanded_message_cache, %{})
       |> stream(:ws_messages_stream, messages, reset: true)
     end
   end
@@ -802,6 +813,30 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
     [:upstream_url, :query_params, :headers]
   end
 
+  # Clear stale expanded state when it grows beyond the visible stream.
+  defp maybe_trim_expanded_state(socket) do
+    if MapSet.size(socket.assigns.expanded_rows) > @page_size do
+      socket
+      |> assign(:expanded_rows, MapSet.new())
+      |> assign(:expanded_message_cache, %{})
+    else
+      socket
+    end
+  end
+
+  # Cache session URL directly on the message map so it survives stream re-renders.
+  # Falls back gracefully if session is not loaded.
+  defp cache_session_url(message) do
+    url =
+      case message do
+        %{session: %{upstream_url: url}} when is_binary(url) -> url
+        %{_cached_session_url: url} when is_binary(url) -> url
+        _ -> nil
+      end
+
+    if url, do: Map.put(message, :_cached_session_url, url), else: message
+  end
+
   # Fetch full details for a message when expanding
   defp fetch_or_mark_expanded(socket, message_id) do
     current_user = socket.assigns[:current_user]
@@ -816,8 +851,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
                tenant: tenant_id
              ) do
           {:ok, loaded_message} ->
-            detailed_message = Map.put(loaded_message, :expanded, true)
-            stream_insert(socket, :ws_messages_stream, detailed_message)
+            cached = cache_session_url(loaded_message)
+
+            socket
+            |> update(:expanded_message_cache, &Map.put(&1, message_id, cached))
+            |> stream_insert(:ws_messages_stream, Map.put(cached, :expanded, true))
 
           {:error, error} ->
             Logger.warning("[WS Messages] Failed to load message details: #{inspect(error)}")
@@ -830,24 +868,15 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
     end
   end
 
-  # Re-fetch message with base fields and re-insert to force DOM update on collapse
   defp force_restream_message(socket, message_id) do
-    current_user = socket.assigns[:current_user]
-    tenant_id = socket.assigns[:tenant_id]
-
-    case Ash.get(WebSocketMessage, message_id, actor: current_user, tenant: tenant_id) do
-      {:ok, message} ->
-        case Ash.load(message,
-               session: ws_session_fields_for_rows(),
-               actor: current_user,
-               tenant: tenant_id
-             ) do
-          {:ok, loaded} -> stream_insert(socket, :ws_messages_stream, loaded)
-          {:error, _} -> stream_insert(socket, :ws_messages_stream, message)
-        end
-
-      {:error, _} ->
+    case Map.pop(socket.assigns.expanded_message_cache, message_id) do
+      {nil, _cache} ->
         socket
+
+      {message, updated_cache} ->
+        socket
+        |> assign(:expanded_message_cache, updated_cache)
+        |> stream_insert(:ws_messages_stream, message)
     end
   end
 
