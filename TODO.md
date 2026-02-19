@@ -4,6 +4,7 @@
 - [ ] Should we support a MCP user that is super admin and can access all tenants?
 - [ ] Should we use the Action button in all tables that have "actions"?
 - [ ] Should we remove "simple search" from search and add support for more "data sources" instead? For example we can have "Search HTTP", "Search WebSockets", "Search SSL Errors", "Search Passthrough Traffic" etc. Each one of them would have the same search form but different data source and maybe some different filters. Can we even support multiple data sources in the same search?
+- [ ] Add notification when a API key is about to expire
 
 ## UI/Frontend
 - [ ] Show in the scenario view that the verify steps is async(We also need to change back to use async verify steps)
@@ -46,6 +47,14 @@
 
 ## Code Quality & Refactoring
 - [ ] Can we start fresh with one migration?
+
+## Database
+- [ ] Upgrade to PostgreSQL 18 and start using native UUIDv7 (`uuidv7()`) for http_exchanges IDs
+  - PG 18 has built-in `uuidv7()` - time-ordered UUIDs that encode a millisecond timestamp
+  - Enables partitioning directly on the UUID column (PK becomes `(tenant_id, id)` instead of `(tenant_id, requested_at, id)`)
+  - Single ID lookup gives automatic partition pruning (no need for separate `requested_at` filter)
+  - `requested_at` stays as a display column, just not in the partition key
+  - See: https://minervadb.xyz/uuidv7-and-time-based-partitioning-in-postgresql-18/
 
 ## Maybe/Future Ideas
 
