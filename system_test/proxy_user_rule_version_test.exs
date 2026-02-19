@@ -26,7 +26,6 @@ defmodule ReactiveProxy.SystemTest.ProxyUserRuleVersionTest do
   alias ReactiveProxy.SystemTest.SystemTestHelper
 
   @phoenix_base_url "http://localhost:4000/api"
-  @proxy_node :"reactive_proxy@127.0.0.1"
 
   setup_all do
     # Start the resource tracker
@@ -46,16 +45,13 @@ defmodule ReactiveProxy.SystemTest.ProxyUserRuleVersionTest do
       raise "Phoenix server must be running on port 4000 for system tests"
     end
 
-    # Start distributed mode for RPC calls
-    ReactiveProxy.SystemTest.Bootstrap.start_distributed()
-
     # Clean up ALL rules at start to ensure clean state
     tenant = SystemTestHelper.get_system_test_tenant()
     api_key = SystemTestHelper.get_system_test_api_key()
     cleanup_all_rules(tenant.id, api_key)
 
     # Refresh settings cache
-    :rpc.call(@proxy_node, ReactiveProxy.SettingsCache, :refresh, [])
+    SystemTestHelper.refresh_remote_settings_cache()
 
     :ok
   end
@@ -74,12 +70,7 @@ defmodule ReactiveProxy.SystemTest.ProxyUserRuleVersionTest do
     update_proxy_user_rule_version(proxy_user.id, tenant.id, nil)
 
     # Ensure we start in interpreted mode
-    :rpc.call(@proxy_node, ReactiveProxy.RoutingRules.Storage, :set_active_version, [
-      tenant.id,
-      nil
-    ])
-
-    invalidate_all_rule_caches(tenant.id)
+    SystemTestHelper.deactivate_compiled_mode(tenant.id)
 
     on_exit(fn ->
       # Reset proxy user's rule_version
@@ -89,12 +80,7 @@ defmodule ReactiveProxy.SystemTest.ProxyUserRuleVersionTest do
       cleanup_all_test_rules(tenant.id, api_key)
 
       # Reset to interpreted mode
-      :rpc.call(@proxy_node, ReactiveProxy.RoutingRules.Storage, :set_active_version, [
-        tenant.id,
-        nil
-      ])
-
-      invalidate_all_rule_caches(tenant.id)
+      SystemTestHelper.deactivate_compiled_mode(tenant.id)
     end)
 
     %{
@@ -439,88 +425,26 @@ defmodule ReactiveProxy.SystemTest.ProxyUserRuleVersionTest do
   end
 
   defp compile_and_activate(tenant_id) do
-    compile_result =
-      :rpc.call(
-        @proxy_node,
-        ReactiveProxy.RoutingRules.CompilationSupervisor,
-        :compile_tenant,
-        [
-          tenant_id,
-          [async: false, load_after_compile: true, compiler_options: %{record_exchanges: true}]
-        ]
-      )
+    case SystemTestHelper.compile_and_activate_rules(tenant_id) do
+      {:ok, %{"success" => true, "version" => version}} ->
+        {:ok, version}
 
-    case compile_result do
-      :ok ->
-        {:ok, status} =
-          :rpc.call(@proxy_node, ReactiveProxy.RoutingRules.Storage, :get_compilation_status, [
-            tenant_id
-          ])
-
-        version = status.module_version
-
-        case :rpc.call(@proxy_node, ReactiveProxy.RoutingRules.Storage, :set_active_version, [
-               tenant_id,
-               version
-             ]) do
-          {:ok, _} ->
-            invalidate_all_rule_caches(tenant_id)
-
-            mode =
-              :rpc.call(
-                @proxy_node,
-                ReactiveProxy.RoutingRules.RuleEvaluator,
-                :get_evaluation_mode,
-                [tenant_id]
-              )
-
-            case mode do
-              {:compiled, _, ^version} -> {:ok, version}
-              other -> {:error, {:mode_not_compiled, other}}
-            end
-
-          {:error, reason} ->
-            {:error, {:set_active_failed, reason}}
-
-          other ->
-            {:error, {:set_active_unexpected, other}}
-        end
+      {:ok, %{"error" => reason}} ->
+        {:error, reason}
 
       {:error, reason} ->
         {:error, reason}
-
-      other ->
-        {:error, other}
     end
   end
 
   defp deactivate_compiled_mode(tenant_id) do
-    :rpc.call(@proxy_node, ReactiveProxy.RoutingRules.Storage, :set_active_version, [
-      tenant_id,
-      nil
-    ])
-
-    invalidate_all_rule_caches(tenant_id)
+    SystemTestHelper.deactivate_compiled_mode(tenant_id)
     Process.sleep(100)
     :ok
   end
 
   defp invalidate_all_rule_caches(tenant_id) do
-    :rpc.call(
-      @proxy_node,
-      ReactiveProxy.RoutingRules.RuleEvaluator,
-      :invalidate_eval_mode_cache,
-      [tenant_id]
-    )
-
-    :rpc.call(
-      @proxy_node,
-      ReactiveProxy.RoutingRules.RuleEvaluator,
-      :invalidate_host_rules_cache,
-      [tenant_id]
-    )
-
-    :rpc.call(@proxy_node, ReactiveProxy.Proxy.RoutingRuleEngine, :clear_cache, [tenant_id])
+    SystemTestHelper.invalidate_routing_rules_cache(tenant_id)
   end
 
   defp update_proxy_user_rule_version(proxy_user_id, _tenant_id, version) do
@@ -542,13 +466,10 @@ defmodule ReactiveProxy.SystemTest.ProxyUserRuleVersionTest do
     end
 
     # Invalidate auth cache on the proxy server so next request picks up the change
-    :rpc.call(@proxy_node, ReactiveProxy.Proxy.Authenticator, :invalidate_proxy_user_cache, [
-      proxy_user_id
-    ])
+    SystemTestHelper.invalidate_proxy_user_cache_via_api(proxy_user_id)
 
-    # Force the IP cache to refresh on next lookup by clearing the refresh lock
-    :rpc.call(@proxy_node, :ets, :delete, [:proxy_ip_cache, :refresh_lock])
-    :rpc.call(@proxy_node, :ets, :delete, [:proxy_ip_cache, :last_refresh])
+    # Force the IP cache to refresh on next lookup
+    SystemTestHelper.force_refresh_ip_cache_via_api()
 
     # Small delay to let cache invalidation take effect
     Process.sleep(100)

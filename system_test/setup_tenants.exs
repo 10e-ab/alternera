@@ -285,6 +285,6 @@ Next steps:
 
 3. Create API keys for the tenants via the UI:
    - Log in as #{system_test_email}
-   - Create API key for "System Test" tenant
-   - Save to .system_test_api_key
+   - Create API key for "System Test" tenant → save to .system_test_api_key
+   - Create API key for "Load Test" tenant → save to .load_test_api_key
 """)

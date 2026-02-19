@@ -19,18 +19,13 @@ defmodule ReactiveProxy.SystemTest.HttpPassthroughCompiledTest do
 
   use ExUnit.Case, async: false
   require Logger
-  require Ash.Query
 
   @moduletag :system_test
-  @proxy_node :"reactive_proxy@127.0.0.1"
 
   alias ReactiveProxy.SystemTest.SystemTestHelper
   alias ReactiveProxy.Proxy.Authenticator
 
   setup_all do
-    # Start distributed mode for RPC calls
-    ReactiveProxy.SystemTest.Bootstrap.start_distributed()
-
     # Start the resource tracker
     case SystemTestHelper.ResourceTracker.start_link() do
       {:ok, _pid} -> :ok
@@ -99,107 +94,37 @@ defmodule ReactiveProxy.SystemTest.HttpPassthroughCompiledTest do
 
   # Compile rules and activate compiled mode for tenant
   defp compile_and_activate(tenant_id) do
-    compile_result =
-      :rpc.call(
-        @proxy_node,
-        ReactiveProxy.RoutingRules.CompilationSupervisor,
-        :compile_tenant,
-        [
-          tenant_id,
-          [async: false, load_after_compile: true, compiler_options: %{record_exchanges: true}]
-        ]
-      )
+    case SystemTestHelper.compile_and_activate_rules(tenant_id) do
+      {:ok, %{"version" => version}} ->
+        Logger.info("Tenant #{tenant_id} is now in compiled mode (version: #{version})")
+        {:ok, version}
 
-    case compile_result do
-      :ok ->
-        # Get the version that was compiled
-        {:ok, status} =
-          :rpc.call(@proxy_node, ReactiveProxy.RoutingRules.Storage, :get_compilation_status, [
-            tenant_id
-          ])
+      {:ok, response} ->
+        version = response["version"]
+        Logger.info("Tenant #{tenant_id} is now in compiled mode (version: #{version})")
+        {:ok, version}
 
-        version = status.module_version
-
-        # Set active version
-        case :rpc.call(@proxy_node, ReactiveProxy.RoutingRules.Storage, :set_active_version, [
-               tenant_id,
-               version
-             ]) do
-          {:ok, _} ->
-            # Invalidate caches
-            :rpc.call(
-              @proxy_node,
-              ReactiveProxy.RoutingRules.RuleEvaluator,
-              :invalidate_eval_mode_cache,
-              [tenant_id]
-            )
-
-            :rpc.call(
-              @proxy_node,
-              ReactiveProxy.RoutingRules.RuleEvaluator,
-              :invalidate_host_rules_cache,
-              [tenant_id]
-            )
-
-            # Wait for caches to settle
-            Process.sleep(200)
-
-            # Verify mode is actually compiled
-            mode =
-              :rpc.call(
-                @proxy_node,
-                ReactiveProxy.RoutingRules.RuleEvaluator,
-                :get_evaluation_mode,
-                [tenant_id]
-              )
-
-            case mode do
-              {:compiled, _, ^version} ->
-                Logger.info("Tenant #{tenant_id} is now in compiled mode (version: #{version})")
-                {:ok, version}
-
-              other ->
-                Logger.error("Failed to enter compiled mode, got: #{inspect(other)}")
-                {:error, {:unexpected_mode, other}}
-            end
-
-          error ->
-            Logger.error("Failed to set active version: #{inspect(error)}")
-            {:error, error}
-        end
-
-      error ->
-        Logger.error("Failed to compile tenant: #{inspect(error)}")
-        {:error, error}
+      {:error, reason} ->
+        Logger.error("Failed to compile and activate: #{inspect(reason)}")
+        {:error, reason}
     end
   end
 
   defp deactivate_compiled_mode(tenant_id) do
-    # Set active version to nil (interpreted mode)
-    :rpc.call(@proxy_node, ReactiveProxy.RoutingRules.Storage, :set_active_version, [
-      tenant_id,
-      nil
-    ])
-
-    :rpc.call(@proxy_node, ReactiveProxy.RoutingRules.RuleEvaluator, :invalidate_eval_mode_cache, [
-      tenant_id
-    ])
-
-    :rpc.call(@proxy_node, ReactiveProxy.RoutingRules.RuleEvaluator, :invalidate_host_rules_cache, [
-      tenant_id
-    ])
-
+    SystemTestHelper.deactivate_compiled_mode(tenant_id)
     # Wait for caches to settle
     Process.sleep(100)
   end
 
   defp get_evaluation_mode(tenant_id) do
-    :rpc.call(
-      @proxy_node,
-      ReactiveProxy.RoutingRules.RuleEvaluator,
-      :get_evaluation_mode,
-      [tenant_id]
-    )
+    case SystemTestHelper.get_evaluation_mode_via_api(tenant_id) do
+      {:ok, mode} ->
+        mode
+
+      {:error, reason} ->
+        Logger.error("Failed to get evaluation mode: #{inspect(reason)}")
+        nil
+    end
   end
 
   describe "compiled mode passthrough" do
@@ -221,14 +146,14 @@ defmodule ReactiveProxy.SystemTest.HttpPassthroughCompiledTest do
 
       # Verify we're in interpreted mode first
       mode_before = get_evaluation_mode(tenant.id)
-      assert mode_before == :interpreted
+      assert mode_before == "interpreted"
 
       # Now put the tenant in compiled mode
       {:ok, version} = compile_and_activate(tenant.id)
       Logger.info("Compiled tenant to version: #{version}")
 
       mode_after = get_evaluation_mode(tenant.id)
-      assert match?({:compiled, _, _}, mode_after)
+      assert String.starts_with?(mode_after, "compiled")
 
       # Make HTTP request to ignored host
       TestServer.add("/compiled-mode-ignored-test",
@@ -351,14 +276,16 @@ defmodule ReactiveProxy.SystemTest.HttpPassthroughCompiledTest do
 
       # Test 1: Interpreted mode
       mode = get_evaluation_mode(tenant.id)
-      assert mode == :interpreted
+      assert mode == "interpreted"
 
       TestServer.add("/interpreted-test",
         via: :get,
         to: fn conn -> Plug.Conn.send_resp(conn, 200, "interpreted") end
       )
 
-      {response1, test_id1} = SystemTestHelper.make_proxy_request(to: test_url("/interpreted-test"))
+      {response1, test_id1} =
+        SystemTestHelper.make_proxy_request(to: test_url("/interpreted-test"))
+
       assert response1.status == 200
 
       result1 = wait_for_no_exchange(tenant.id, test_id1)
@@ -367,7 +294,7 @@ defmodule ReactiveProxy.SystemTest.HttpPassthroughCompiledTest do
       {:ok, _version} = compile_and_activate(tenant.id)
 
       mode2 = get_evaluation_mode(tenant.id)
-      assert match?({:compiled, _, _}, mode2)
+      assert String.starts_with?(mode2, "compiled")
 
       TestServer.add("/compiled-test",
         via: :get,

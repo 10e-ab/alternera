@@ -47,7 +47,9 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
     # Use API if TEST_API_KEY is set, otherwise fall back to database
     if @test_api_key do
       api_base_url = System.get_env("API_BASE_URL", "http://#{@phoenix_host}:#{@phoenix_port}")
-      url = "#{api_base_url}/api/test/exchanges?tenant_id=#{tenant_id}&test_id=#{URI.encode(test_id)}&limit=50"
+
+      url =
+        "#{api_base_url}/api/test/exchanges?tenant_id=#{tenant_id}&test_id=#{URI.encode(test_id)}&limit=50"
 
       headers = [
         {"Authorization", "Bearer #{@test_api_key}"},
@@ -63,7 +65,10 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
           end)
 
         {:error, reason} ->
-          Logger.warning("API exchange query failed: #{inspect(reason)}, falling back to database")
+          Logger.warning(
+            "API exchange query failed: #{inspect(reason)}, falling back to database"
+          )
+
           # Fall back to database
           database_get_exchanges(tenant_id, test_id)
 
@@ -87,7 +92,8 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
       proxy_user_id: Map.get(ex, "proxy_user_id"),
       method: ex["method"],
       url: ex["url"],
-      status_code: ex["status"],  # API uses 'status', DB uses 'status_code'
+      # API uses 'status', DB uses 'status_code'
+      status_code: ex["status"],
       request_headers: ex["request_headers"] || %{},
       response_headers: ex["response_headers"] || %{},
       request_text_body: Map.get(ex, "request_body"),
@@ -302,6 +308,81 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
     """
   end
 
+  # File path for persisting Load Test API key (not tracked by git)
+  defp load_test_api_key_file do
+    Path.join(File.cwd!(), ".load_test_api_key")
+  end
+
+  @doc """
+  Get the API key for the load test tenant.
+  Returns the raw API key string that can be used in Bearer authentication.
+
+  Checks in order:
+  1. Process dictionary cache
+  2. TEST_API_KEY environment variable (backward compatible)
+  3. .load_test_api_key file in project root
+
+  Raises an error if no API key is found.
+  """
+  def get_load_test_api_key do
+    case Process.get(:load_test_api_key) do
+      nil ->
+        api_key = load_load_test_api_key()
+        Process.put(:load_test_api_key, api_key)
+        api_key
+
+      api_key ->
+        api_key
+    end
+  end
+
+  defp load_load_test_api_key do
+    # First check TEST_API_KEY env var (backward compatible)
+    case System.get_env("TEST_API_KEY") do
+      key when is_binary(key) and key != "" ->
+        Logger.debug("Loaded load test API key from TEST_API_KEY env var")
+        key
+
+      _ ->
+        # Fall back to .load_test_api_key file
+        case File.read(load_test_api_key_file()) do
+          {:ok, content} ->
+            api_key = String.trim(content)
+
+            if String.length(api_key) > 0 do
+              Logger.debug("Loaded load test API key from file")
+              api_key
+            else
+              raise_load_test_api_key_missing_error()
+            end
+
+          {:error, :enoent} ->
+            raise_load_test_api_key_missing_error()
+
+          {:error, reason} ->
+            raise "Failed to read load test API key file #{load_test_api_key_file()}: #{inspect(reason)}"
+        end
+    end
+  end
+
+  defp raise_load_test_api_key_missing_error do
+    raise """
+    Load test API key not found!
+
+    Please provide an API key for the load test tenant via one of:
+    1. Set the TEST_API_KEY environment variable
+    2. Save the API key to: .load_test_api_key
+
+    To create an API key:
+    1. Log in to the application
+    2. Switch to the "Load Test" tenant
+    3. Create a new API key
+    4. Save the API key (e.g., apikey_xxx...) to .load_test_api_key
+
+    The file should contain only the API key token, nothing else.
+    """
+  end
+
   # Test data creation functions
 
   @doc """
@@ -443,8 +524,7 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   Force clear the IP authentication cache and insert the new IP directly.
   This is needed after adding/removing IP addresses to ensure immediate recognition.
 
-  Since system tests run in a separate process from the proxy server, we use RPC
-  to modify the proxy server's ETS cache directly.
+  Uses HTTP API when available, with local ETS fallback for same-VM tests.
   """
   def force_clear_ip_cache do
     force_clear_ip_cache(nil, nil, nil)
@@ -452,26 +532,23 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
 
   @doc """
   Force clear the IP authentication cache and insert the specified IP entry directly.
-  Uses RPC to communicate with the running proxy server.
+  Uses HTTP API to communicate with the running proxy server.
   """
   def force_clear_ip_cache(ip_address, proxy_user_id, tenant_id) do
     cache_name = :proxy_ip_cache
-    proxy_node = :"reactive_proxy@127.0.0.1"
 
-    # Try local ETS first (for same-VM tests), then RPC to proxy server
+    # Try local ETS first (for same-VM tests), then HTTP API
     cond do
       # Local ETS table exists (same VM)
       :ets.whereis(cache_name) != :undefined ->
         clear_local_cache(cache_name, ip_address, proxy_user_id, tenant_id)
 
-      # Try RPC to proxy server
-      Node.ping(proxy_node) == :pong ->
-        clear_remote_cache(proxy_node, cache_name, ip_address, proxy_user_id, tenant_id)
-
-      # Neither available - just log and continue (cache will refresh eventually)
+      # Use HTTP API to clear cache on remote server
       true ->
-        Logger.warning(
-          "Cannot clear IP cache - no local ETS and proxy server not reachable via RPC"
+        force_refresh_ip_cache_via_api(
+          ip_address: ip_address,
+          proxy_user_id: proxy_user_id,
+          tenant_id: tenant_id
         )
     end
   end
@@ -494,30 +571,6 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
       )
     else
       Logger.debug("Cleared local IP authentication cache")
-    end
-  end
-
-  defp clear_remote_cache(proxy_node, cache_name, ip_address, proxy_user_id, tenant_id) do
-    # Clear the cache entries via RPC
-    :rpc.call(proxy_node, :ets, :delete, [cache_name, :refresh_lock])
-    :rpc.call(proxy_node, :ets, :delete, [cache_name, :last_refresh])
-    :rpc.call(proxy_node, :ets, :match_delete, [cache_name, {:_, :_, :_, :_, :_, :_}])
-
-    if ip_address && proxy_user_id && tenant_id do
-      # Get monotonic time from the remote node for correct expiry
-      remote_time = :rpc.call(proxy_node, System, :monotonic_time, [:millisecond])
-      expiry = remote_time + 300_000
-
-      :rpc.call(proxy_node, :ets, :insert, [
-        cache_name,
-        {ip_address, proxy_user_id, :ip, tenant_id, "Test Proxy User", expiry}
-      ])
-
-      Logger.debug(
-        "Cleared remote IP cache and inserted #{ip_address} -> tenant #{String.slice(tenant_id, 0, 8)}"
-      )
-    else
-      Logger.debug("Cleared remote IP authentication cache")
     end
   end
 
@@ -608,7 +661,8 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
 
   Returns the updated tenant.
   """
-  def update_tenant_outbound_protocol(tenant, preference) when preference in [:auto, :http1, :http2] do
+  def update_tenant_outbound_protocol(tenant, preference)
+      when preference in [:auto, :http1, :http2] do
     # Use HTTP API to update tenant settings on the running server
     case update_tenant_via_api(tenant.id, %{outbound_protocol_preference: preference}) do
       {:ok, _response} ->
@@ -984,7 +1038,10 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
         :ok
 
       {:error, error} ->
-        Logger.warning("HTTP request failed for routing rules cache invalidation: #{inspect(error)}")
+        Logger.warning(
+          "HTTP request failed for routing rules cache invalidation: #{inspect(error)}"
+        )
+
         :ok
     end
   end
@@ -1051,9 +1108,7 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
         :ok
 
       {:ok, %{status: status, body: body}} ->
-        Logger.warning(
-          "Failed to invalidate all caches: status=#{status}, body=#{inspect(body)}"
-        )
+        Logger.warning("Failed to invalidate all caches: status=#{status}, body=#{inspect(body)}")
 
         :ok
 
@@ -1238,7 +1293,12 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
         # Stream body, accumulating any response frames that arrive early.
         # (Bandit calls the Plug handler immediately on headers received,
         # so the upstream may respond before we finish sending the body.)
-        case stream_body_chunks(conn, ref, body, deadline, %{status: nil, headers: [], body: [], done: false}) do
+        case stream_body_chunks(conn, ref, body, deadline, %{
+               status: nil,
+               headers: [],
+               body: [],
+               done: false
+             }) do
           {:ok, conn, result} ->
             # Finish collecting any remaining response frames if not already done
             result =
@@ -1664,6 +1724,281 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
 
       _ ->
         Logger.info("No abandoned test tenants found")
+    end
+  end
+
+  # ============================================================================
+  # Test API Helper Functions
+  # ============================================================================
+  # These functions call the TestController endpoints on the running server.
+  # All are behind the test_mode_enabled flag and require API key auth.
+
+  @doc """
+  Base URL for test API calls.
+  """
+  defp test_api_base_url do
+    "http://#{@phoenix_host}:#{@phoenix_port}/api/test"
+  end
+
+  @doc """
+  Make an authenticated POST request to a test API endpoint.
+  """
+  defp test_api_post(path, body \\ %{}) do
+    api_key = get_system_test_api_key()
+    url = "#{test_api_base_url()}#{path}"
+
+    case Req.post(url,
+           json: body,
+           headers: [
+             {"authorization", "Bearer #{api_key}"}
+           ]
+         ) do
+      {:ok, %{status: 200, body: response_body}} ->
+        {:ok, response_body}
+
+      {:ok, %{status: status, body: response_body}} ->
+        Logger.warning(
+          "[TestAPI] POST #{path} failed: status=#{status}, body=#{inspect(response_body)}"
+        )
+
+        {:error, {:api_error, status, response_body}}
+
+      {:error, error} ->
+        Logger.warning("[TestAPI] POST #{path} request failed: #{inspect(error)}")
+        {:error, {:request_failed, error}}
+    end
+  end
+
+  @doc """
+  Make an authenticated GET request to a test API endpoint.
+  """
+  defp test_api_get(path) do
+    api_key = get_system_test_api_key()
+    url = "#{test_api_base_url()}#{path}"
+
+    case Req.get(url,
+           headers: [
+             {"authorization", "Bearer #{api_key}"}
+           ]
+         ) do
+      {:ok, %{status: 200, body: response_body}} ->
+        {:ok, response_body}
+
+      {:ok, %{status: status, body: response_body}} ->
+        Logger.warning(
+          "[TestAPI] GET #{path} failed: status=#{status}, body=#{inspect(response_body)}"
+        )
+
+        {:error, {:api_error, status, response_body}}
+
+      {:error, error} ->
+        Logger.warning("[TestAPI] GET #{path} request failed: #{inspect(error)}")
+        {:error, {:request_failed, error}}
+    end
+  end
+
+  # --- Routing Rules Compilation ---
+
+  @doc """
+  Compile and activate routing rules for a tenant via API.
+
+  Returns `{:ok, %{"version" => version, "mode" => mode_str}}` or `{:error, reason}`.
+  """
+  def compile_and_activate_rules(tenant_id, opts \\ []) do
+    body = %{"tenant_id" => tenant_id}
+
+    body =
+      if opts[:compiler_options] do
+        Map.put(body, "compiler_options", opts[:compiler_options])
+      else
+        body
+      end
+
+    test_api_post("/routing-rules/compile-and-activate", body)
+  end
+
+  @doc """
+  Deactivate compiled mode for a tenant, reverting to interpreted mode.
+
+  Returns `:ok` or `{:error, reason}`.
+  """
+  def deactivate_compiled_mode(tenant_id) do
+    case test_api_post("/routing-rules/deactivate-compiled", %{"tenant_id" => tenant_id}) do
+      {:ok, _} -> :ok
+      error -> error
+    end
+  end
+
+  @doc """
+  Get the current evaluation mode for a tenant via API.
+
+  Returns `"interpreted"` or `"compiled_vN"` string, or `{:error, reason}`.
+  """
+  def get_evaluation_mode_via_api(tenant_id) do
+    case test_api_get("/routing-rules/evaluation-mode?tenant_id=#{tenant_id}") do
+      {:ok, %{"mode" => mode}} -> {:ok, mode}
+      error -> error
+    end
+  end
+
+  @doc """
+  Get compilation status for a tenant via API.
+
+  Returns `{:ok, status_map}` or `{:error, reason}`.
+  """
+  def get_compilation_status_via_api(tenant_id) do
+    case test_api_get("/routing-rules/compilation-status?tenant_id=#{tenant_id}") do
+      {:ok, %{"status" => status}} -> {:ok, status}
+      error -> error
+    end
+  end
+
+  @doc """
+  Get routing engine stats via API.
+
+  Returns `{:ok, stats_map}` or `{:error, reason}`.
+  """
+  def get_routing_engine_stats do
+    case test_api_get("/routing-rules/engine-stats") do
+      {:ok, %{"stats" => stats}} -> {:ok, stats}
+      error -> error
+    end
+  end
+
+  # --- Auth & Rate Limiting ---
+
+  @doc """
+  Clear auth rate limit for a specific IP via API.
+
+  Returns `:ok` or `{:error, reason}`.
+  """
+  def clear_auth_rate_limit(ip_string) do
+    case test_api_post("/auth/clear-rate-limit", %{"ip" => ip_string}) do
+      {:ok, _} -> :ok
+      error -> error
+    end
+  end
+
+  @doc """
+  Invalidate proxy user cache via API.
+
+  Returns `:ok` or `{:error, reason}`.
+  """
+  def invalidate_proxy_user_cache_via_api(proxy_user_id \\ nil) do
+    body = if proxy_user_id, do: %{"proxy_user_id" => proxy_user_id}, else: %{}
+
+    case test_api_post("/auth/invalidate-proxy-user-cache", body) do
+      {:ok, _} -> :ok
+      error -> error
+    end
+  end
+
+  @doc """
+  Force refresh IP cache via API.
+
+  ## Options
+    - `:ip_address` - IP address to seed (optional)
+    - `:proxy_user_id` - Proxy user ID to seed (optional)
+    - `:tenant_id` - Tenant ID to seed (optional)
+
+  Returns `:ok` or `{:error, reason}`.
+  """
+  def force_refresh_ip_cache_via_api(opts \\ []) do
+    body = %{}
+    body = if opts[:ip_address], do: Map.put(body, "ip_address", opts[:ip_address]), else: body
+
+    body =
+      if opts[:proxy_user_id],
+        do: Map.put(body, "proxy_user_id", opts[:proxy_user_id]),
+        else: body
+
+    body = if opts[:tenant_id], do: Map.put(body, "tenant_id", opts[:tenant_id]), else: body
+
+    case test_api_post("/auth/force-refresh-ip-cache", body) do
+      {:ok, _} -> :ok
+      error -> error
+    end
+  end
+
+  @doc """
+  Pause rate limiting for a tenant/traffic type via API.
+
+  Returns `:ok` or `{:error, reason}`.
+  """
+  def pause_rate_limiting(tenant_id, traffic_type) do
+    body = %{"tenant_id" => tenant_id, "traffic_type" => to_string(traffic_type)}
+
+    case test_api_post("/rate-limiting/pause", body) do
+      {:ok, _} -> :ok
+      error -> error
+    end
+  end
+
+  @doc """
+  Resume rate limiting for a tenant/traffic type via API.
+
+  Returns `:ok` or `{:error, reason}`.
+  """
+  def resume_rate_limiting(tenant_id, traffic_type) do
+    body = %{"tenant_id" => tenant_id, "traffic_type" => to_string(traffic_type)}
+
+    case test_api_post("/rate-limiting/resume", body) do
+      {:ok, _} -> :ok
+      error -> error
+    end
+  end
+
+  @doc """
+  Get rate limit stats for a tenant/traffic type via API.
+
+  Returns `{:ok, stats_map}` or `{:error, reason}`.
+  """
+  def get_rate_limit_stats(tenant_id, traffic_type) do
+    path = "/rate-limiting/stats?tenant_id=#{tenant_id}&traffic_type=#{traffic_type}"
+
+    case test_api_get(path) do
+      {:ok, %{"stats" => stats}} -> {:ok, stats}
+      error -> error
+    end
+  end
+
+  # --- Other ---
+
+  @doc """
+  Flush passthrough stats to database via API.
+
+  Returns `:ok` or `{:error, reason}`.
+  """
+  def flush_passthrough_stats do
+    case test_api_post("/passthrough-stats/flush") do
+      {:ok, _} -> :ok
+      error -> error
+    end
+  end
+
+  @doc """
+  List rule executions for a tenant via API.
+
+  ## Options
+    - `:routing_rule_id` - Filter by routing rule (optional)
+    - `:limit` - Max results (optional, default 100)
+
+  Returns `{:ok, executions_list}` or `{:error, reason}`.
+  """
+  def list_rule_executions(tenant_id, opts \\ []) do
+    params = ["tenant_id=#{tenant_id}"]
+
+    params =
+      if opts[:routing_rule_id],
+        do: params ++ ["routing_rule_id=#{opts[:routing_rule_id]}"],
+        else: params
+
+    params = if opts[:limit], do: params ++ ["limit=#{opts[:limit]}"], else: params
+    path = "/rule-executions?#{Enum.join(params, "&")}"
+
+    case test_api_get(path) do
+      {:ok, %{"executions" => executions}} -> {:ok, executions}
+      error -> error
     end
   end
 

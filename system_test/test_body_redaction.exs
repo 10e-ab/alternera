@@ -4,12 +4,10 @@
 # Requires the proxy server to be running on port 8888
 # Uses httpbin.dev for testing (HTTPS POST works reliably through proxy)
 #
-# To run this test when proxy is running with RPC enabled:
-#   elixir --name test@127.0.0.1 --cookie reactive_proxy_secret integration_tests/test_body_redaction.exs
-# Or just run directly (RPC will be skipped if not available):
-#   elixir integration_tests/test_body_redaction.exs
+# Run with:
+#   elixir system_test/test_body_redaction.exs
 
-Mix.install([{:postgrex, "~> 0.19"}])
+Mix.install([{:postgrex, "~> 0.19"}, {:req, "~> 0.5"}])
 
 defmodule RedactionTests do
   # ACME tenant
@@ -22,33 +20,31 @@ defmodule RedactionTests do
     |> Base.decode16!(case: :lower)
   end
 
-  # Refresh the proxy's settings cache via RPC (assumes proxy is running with node name)
+  # Refresh the proxy's settings cache via HTTP API
   defp refresh_proxy_cache do
-    try do
-      # Try to refresh cache via RPC to running proxy instance
-      result =
-        :rpc.call(
-          :"reactive_proxy@127.0.0.1",
-          ReactiveProxy.SettingsCache,
-          :refresh,
-          []
-        )
+    api_key =
+      case File.read(Path.join(File.cwd!(), ".system_test_api_key")) do
+        {:ok, content} -> String.trim(content)
+        _ -> nil
+      end
 
-      case result do
-        :ok ->
+    if api_key && String.length(api_key) > 0 do
+      case Req.post("http://127.0.0.1:4000/api/system/refresh-settings",
+             headers: [
+               {"authorization", "Bearer #{api_key}"},
+               {"content-type", "application/json"}
+             ]
+           ) do
+        {:ok, %{status: 200}} ->
           :ok
 
-        {:badrpc, _reason} ->
-          # Proxy not running with RPC name, sleep instead
-          Process.sleep(1000)
-
         _ ->
+          # Fallback to sleep if API call fails
           Process.sleep(1000)
       end
-    rescue
-      _ ->
-        # Fallback to sleep if RPC fails
-        Process.sleep(1000)
+    else
+      # No API key available, sleep to allow cache to expire
+      Process.sleep(1000)
     end
   end
 

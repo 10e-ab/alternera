@@ -30,7 +30,6 @@ defmodule ReactiveProxy.SystemTest.RoutingConditionsTest do
   alias ReactiveProxy.SystemTest.SystemTestHelper
 
   @phoenix_base_url "http://localhost:4000/api"
-  @proxy_node :"reactive_proxy@127.0.0.1"
 
   setup_all do
     case SystemTestHelper.ResourceTracker.start_link() do
@@ -48,9 +47,6 @@ defmodule ReactiveProxy.SystemTest.RoutingConditionsTest do
       raise "Phoenix server must be running on port 4000 for system tests"
     end
 
-    # Start distributed mode for RPC calls to the proxy (needed for compiled mode tests)
-    ReactiveProxy.SystemTest.Bootstrap.start_distributed()
-
     tenant = SystemTestHelper.get_system_test_tenant()
     api_key = SystemTestHelper.get_system_test_api_key()
     cleanup_all_rules(tenant.id, api_key)
@@ -67,41 +63,12 @@ defmodule ReactiveProxy.SystemTest.RoutingConditionsTest do
     cleanup_all_test_rules(tenant.id, api_key)
 
     # Ensure we start in interpreted mode (not compiled from previous tests)
-    :rpc.call(@proxy_node, ReactiveProxy.RoutingRules.Storage, :set_active_version, [
-      tenant.id,
-      nil
-    ])
-
-    :rpc.call(
-      @proxy_node,
-      ReactiveProxy.RoutingRules.RuleEvaluator,
-      :invalidate_eval_mode_cache,
-      [tenant.id]
-    )
-
-    :rpc.call(
-      @proxy_node,
-      ReactiveProxy.RoutingRules.RuleEvaluator,
-      :invalidate_host_rules_cache,
-      [tenant.id]
-    )
-
-    :rpc.call(@proxy_node, ReactiveProxy.Proxy.RoutingRuleEngine, :clear_cache, [tenant.id])
+    SystemTestHelper.deactivate_compiled_mode(tenant.id)
 
     on_exit(fn ->
       cleanup_all_test_rules(tenant.id, api_key)
       # Reset to interpreted mode after test
-      :rpc.call(@proxy_node, ReactiveProxy.RoutingRules.Storage, :set_active_version, [
-        tenant.id,
-        nil
-      ])
-
-      :rpc.call(
-        @proxy_node,
-        ReactiveProxy.RoutingRules.RuleEvaluator,
-        :invalidate_eval_mode_cache,
-        [tenant.id]
-      )
+      SystemTestHelper.deactivate_compiled_mode(tenant.id)
     end)
 
     %{
@@ -831,66 +798,14 @@ defmodule ReactiveProxy.SystemTest.RoutingConditionsTest do
   # Compilation helpers
 
   defp compile_and_activate_rules(tenant_id) do
-    compile_result =
-      :rpc.call(
-        @proxy_node,
-        ReactiveProxy.RoutingRules.CompilationSupervisor,
-        :compile_tenant,
-        [tenant_id, [async: false, load_after_compile: true]]
-      )
-
-    case compile_result do
-      :ok ->
-        {:ok, status} =
-          :rpc.call(@proxy_node, ReactiveProxy.RoutingRules.Storage, :get_compilation_status, [
-            tenant_id
-          ])
-
-        version = status.module_version
-
-        case :rpc.call(@proxy_node, ReactiveProxy.RoutingRules.Storage, :set_active_version, [
-               tenant_id,
-               version
-             ]) do
-          {:ok, _} ->
-            :rpc.call(
-              @proxy_node,
-              ReactiveProxy.RoutingRules.RuleEvaluator,
-              :invalidate_eval_mode_cache,
-              [tenant_id]
-            )
-
-            :rpc.call(
-              @proxy_node,
-              ReactiveProxy.RoutingRules.RuleEvaluator,
-              :invalidate_host_rules_cache,
-              [tenant_id]
-            )
-
-            mode =
-              :rpc.call(
-                @proxy_node,
-                ReactiveProxy.RoutingRules.RuleEvaluator,
-                :get_evaluation_mode,
-                [tenant_id]
-              )
-
-            Logger.debug("Compiled rules for tenant #{tenant_id}, mode: #{inspect(mode)}")
-
-            Process.sleep(300)
-            :ok
-
-          {:error, reason} ->
-            Logger.error("Failed to set active version: #{inspect(reason)}")
-            {:error, reason}
-        end
+    case SystemTestHelper.compile_and_activate_rules(tenant_id) do
+      {:ok, %{"version" => version, "mode" => mode}} ->
+        Logger.debug("Compiled rules for tenant #{tenant_id}, mode: #{mode}, version: #{version}")
+        Process.sleep(300)
+        :ok
 
       {:error, reason} ->
         Logger.error("Failed to compile rules for tenant #{tenant_id}: #{inspect(reason)}")
-        {:error, reason}
-
-      {:badrpc, reason} ->
-        Logger.error("RPC failed when compiling rules: #{inspect(reason)}")
         {:error, reason}
     end
   end

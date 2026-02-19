@@ -244,12 +244,7 @@ defmodule ReactiveProxy.SystemTest.RateLimitingTest do
   end
 
   describe "manual override" do
-    @tag :skip
-    @tag :requires_rpc
     test "manual pause stops recording", %{tenant: tenant} do
-      # NOTE: This test requires RPC to the proxy server which may not be available
-      # in all test environments. Skipping until RPC connection is verified.
-
       # Enable rate limiting with high limits (won't be exceeded)
       {:ok, _} =
         update_rate_limit_settings(tenant.id, %{
@@ -283,8 +278,8 @@ defmodule ReactiveProxy.SystemTest.RateLimitingTest do
       exchange1 = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id_1)
       assert exchange1 != nil, "First request should be recorded"
 
-      # Manually pause recording via RPC
-      pause_recording(tenant.id, :http)
+      # Manually pause recording via API
+      :ok = SystemTestHelper.pause_rate_limiting(tenant.id, "http")
       Process.sleep(100)
 
       # Second request should NOT be recorded
@@ -305,8 +300,8 @@ defmodule ReactiveProxy.SystemTest.RateLimitingTest do
 
       assert exchange2 == nil, "Second request should NOT be recorded after pause"
 
-      # Resume recording
-      resume_recording(tenant.id, :http)
+      # Resume recording via API
+      :ok = SystemTestHelper.resume_rate_limiting(tenant.id, "http")
       Process.sleep(100)
 
       # Third request should be recorded again
@@ -346,16 +341,7 @@ defmodule ReactiveProxy.SystemTest.RateLimitingTest do
   end
 
   describe "rate limit statistics" do
-    @tag :skip
-    @tag :requires_rpc
     test "counters increment with each request", %{tenant: tenant} do
-      # NOTE: This test requires RPC access to rate limit stats which isn't
-      # reliably available in system tests. Skipping until RPC is verified.
-      #
-      # The rate limit counter functionality is tested implicitly by the
-      # per-second and per-minute rate limiting tests which verify that
-      # requests switch to passthrough mode when limits are exceeded.
-
       # Enable rate limiting
       {:ok, _} =
         update_rate_limit_settings(tenant.id, %{
@@ -375,9 +361,9 @@ defmodule ReactiveProxy.SystemTest.RateLimitingTest do
         )
       end
 
-      # Get initial count
-      initial_stats = get_rate_limit_stats(tenant.id, :http)
-      initial_count = get_in(initial_stats, [:minute, :count]) || 0
+      # Get initial count via API
+      {:ok, initial_stats} = SystemTestHelper.get_rate_limit_stats(tenant.id, "http")
+      initial_count = get_in(initial_stats, ["minute", "count"]) || 0
 
       # Make 3 requests
       for i <- 1..3 do
@@ -393,10 +379,10 @@ defmodule ReactiveProxy.SystemTest.RateLimitingTest do
         Process.sleep(50)
       end
 
-      # Get final count
+      # Get final count via API
       Process.sleep(100)
-      final_stats = get_rate_limit_stats(tenant.id, :http)
-      final_count = get_in(final_stats, [:minute, :count]) || 0
+      {:ok, final_stats} = SystemTestHelper.get_rate_limit_stats(tenant.id, "http")
+      final_count = get_in(final_stats, ["minute", "count"]) || 0
 
       # Count should have increased
       assert final_count >= initial_count + 2,
@@ -542,73 +528,6 @@ defmodule ReactiveProxy.SystemTest.RateLimitingTest do
 
   defp update_rate_limit_settings(tenant_id, settings) do
     SystemTestHelper.update_tenant_via_api(tenant_id, settings)
-  end
-
-  defp reset_rate_limit_mode(tenant_id) do
-    # Try to reset rate limit mode via RPC
-    proxy_node = :"reactive_proxy@127.0.0.1"
-
-    if Node.ping(proxy_node) == :pong do
-      :rpc.call(
-        proxy_node,
-        ReactiveProxy.RateLimiting.RateLimitChecker,
-        :manual_resume,
-        [tenant_id, :http, nil]
-      )
-
-      :rpc.call(
-        proxy_node,
-        ReactiveProxy.RateLimiting.RateLimitChecker,
-        :manual_resume,
-        [tenant_id, :websocket, nil]
-      )
-    end
-  rescue
-    _ -> :ok
-  end
-
-  defp pause_recording(tenant_id, traffic_type) do
-    proxy_node = :"reactive_proxy@127.0.0.1"
-
-    if Node.ping(proxy_node) == :pong do
-      :rpc.call(
-        proxy_node,
-        ReactiveProxy.RateLimiting.RateLimitChecker,
-        :manual_pause,
-        [tenant_id, traffic_type, nil]
-      )
-    end
-  end
-
-  defp resume_recording(tenant_id, traffic_type) do
-    proxy_node = :"reactive_proxy@127.0.0.1"
-
-    if Node.ping(proxy_node) == :pong do
-      :rpc.call(
-        proxy_node,
-        ReactiveProxy.RateLimiting.RateLimitChecker,
-        :manual_resume,
-        [tenant_id, traffic_type, nil]
-      )
-    end
-  end
-
-  defp get_rate_limit_stats(tenant_id, traffic_type) do
-    proxy_node = :"reactive_proxy@127.0.0.1"
-
-    if Node.ping(proxy_node) == :pong do
-      case :rpc.call(
-             proxy_node,
-             ReactiveProxy.RateLimiting.RateLimitChecker,
-             :get_current_stats,
-             [tenant_id, traffic_type]
-           ) do
-        {:badrpc, _} -> %{}
-        stats -> stats
-      end
-    else
-      %{}
-    end
   end
 end
 

@@ -52,35 +52,15 @@ defmodule ReactiveProxy.SystemTest.SecurityHardeningTest do
       raise "Phoenix server must be running on port 4000 for system tests"
     end
 
-    # Start distributed mode for RPC calls to the running proxy
-    ReactiveProxy.SystemTest.Bootstrap.start_distributed()
-
     :ok
   end
 
   setup do
     # Clear rate limiter state for test IP before each test
     # This prevents tests from interfering with each other
-    clear_rate_limiter_via_rpc(@test_ip)
+    ip_key = @test_ip |> Tuple.to_list() |> Enum.join(".")
+    SystemTestHelper.clear_auth_rate_limit(ip_key)
     :ok
-  end
-
-  # Clear rate limiter via RPC to the running proxy server
-  defp clear_rate_limiter_via_rpc(ip) do
-    ip_key = ip |> Tuple.to_list() |> Enum.join(".")
-
-    # Try to call the running server via RPC
-    case :rpc.call(:"reactive_proxy@127.0.0.1", ReactiveProxy.Proxy.AuthRateLimiter, :clear, [ip_key], 5000) do
-      {:badrpc, _reason} ->
-        # Server not running or not distributed, try local
-        try do
-          ReactiveProxy.Proxy.AuthRateLimiter.clear(ip_key)
-        rescue
-          _ -> :ok
-        end
-      :ok -> :ok
-      _ -> :ok
-    end
   end
 
   # Helper to make a raw TCP request through the proxy
@@ -404,6 +384,7 @@ defmodule ReactiveProxy.SystemTest.SecurityHardeningTest do
 
       # Build request manually with body
       uri = URI.parse("http://example.com/test")
+
       request =
         "POST http://example.com/test HTTP/1.1\r\n" <>
           "Host: example.com:80\r\n" <>

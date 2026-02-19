@@ -19,15 +19,12 @@ defmodule ReactiveProxy.SystemTest.PassthroughStatsTest do
   require Ash.Query
 
   @moduletag :system_test
-  @proxy_node :"reactive_proxy@127.0.0.1"
 
   alias ReactiveProxy.SystemTest.SystemTestHelper
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.Proxy.PassthroughStats
 
   setup_all do
-    # Start distributed mode for RPC calls to the proxy
-    ReactiveProxy.SystemTest.Bootstrap.start_distributed()
     # Start the resource tracker
     case SystemTestHelper.ResourceTracker.start_link() do
       {:ok, _pid} -> :ok
@@ -66,7 +63,7 @@ defmodule ReactiveProxy.SystemTest.PassthroughStatsTest do
 
   # Force flush stats on the proxy server to ensure they're written to the database
   defp flush_stats do
-    :rpc.call(@proxy_node, ReactiveProxy.Proxy.PassthroughStatsCollector, :flush_to_database, [])
+    SystemTestHelper.flush_passthrough_stats()
   end
 
   defp wait_for_stats(tenant_id, opts \\ []) do
@@ -180,9 +177,10 @@ defmodule ReactiveProxy.SystemTest.PassthroughStatsTest do
 
       # Enable passthrough mode for localhost by adding it to ignored_hosts
       # This makes requests to localhost NOT recorded, so passthrough stats are collected
-      {:ok, _} = SystemTestHelper.update_tenant_recording_settings(tenant, %{
-        ignored_hosts: ["localhost"]
-      })
+      {:ok, _} =
+        SystemTestHelper.update_tenant_recording_settings(tenant, %{
+          ignored_hosts: ["localhost"]
+        })
 
       # Wait for settings cache to update
       Process.sleep(500)
@@ -208,15 +206,17 @@ defmodule ReactiveProxy.SystemTest.PassthroughStatsTest do
       stats = wait_for_stats(tenant.id)
 
       # Cleanup: remove localhost from ignored_hosts
-      {:ok, _} = SystemTestHelper.update_tenant_recording_settings(tenant, %{
-        ignored_hosts: []
-      })
+      {:ok, _} =
+        SystemTestHelper.update_tenant_recording_settings(tenant, %{
+          ignored_hosts: []
+        })
 
       if length(stats) > 0 do
         # Filter stats to only include those created after our test started
-        recent_stats = Enum.filter(stats, fn s ->
-          DateTime.compare(s.period_start, test_start) != :lt
-        end)
+        recent_stats =
+          Enum.filter(stats, fn s ->
+            DateTime.compare(s.period_start, test_start) != :lt
+          end)
 
         # Find stats with response time data from recent requests
         stats_with_times = Enum.filter(recent_stats, fn s -> s.max_response_time_ms != nil end)
@@ -232,7 +232,9 @@ defmodule ReactiveProxy.SystemTest.PassthroughStatsTest do
                  "Expected max response time >= #{delay_ms}ms, got #{max_time}ms"
         else
           # If no recent stats with response times, the test passes (passthrough might not have worked)
-          Logger.info("No recent stats with response times found - passthrough may not have been triggered")
+          Logger.info(
+            "No recent stats with response times found - passthrough may not have been triggered"
+          )
         end
       end
     end

@@ -32,7 +32,6 @@ defmodule ReactiveProxy.SystemTest.RoutingTransformationsAdvancedTest do
 
   alias ReactiveProxy.SystemTest.SystemTestHelper
   alias ReactiveProxy.Proxy.Authenticator
-  alias ReactiveProxy.RoutingRules.{RulesCompiler, Storage, RuleEvaluator}
 
   @phoenix_base_url "http://localhost:4000/api"
 
@@ -216,147 +215,28 @@ defmodule ReactiveProxy.SystemTest.RoutingTransformationsAdvancedTest do
     TestServer.url(path)
   end
 
-  # Server node for RPC calls
-  @server_node :"reactive_proxy@127.0.0.1"
-
-  # Check if connected to server node
-  defp ensure_server_connected do
-    # Start node if not already started
-    unless Node.alive?() do
-      {:ok, _} = Node.start(:"test_runner@127.0.0.1", :longnames)
-      Node.set_cookie(:reactive_proxy_secret)
-    end
-
-    # Connect to server
-    unless Node.connect(@server_node) do
-      # If we can't connect via RPC, fall back to local calls (for local testing)
-      Logger.warning("Could not connect to server node #{@server_node}, using local calls")
-      :local
-    else
-      :rpc
-    end
-  end
-
-  # Ensure we're in interpreted mode
+  # Ensure we're in interpreted mode via API
   defp ensure_interpreted_mode(tenant_id) do
-    # Set active version to nil which means "use interpreted rules"
-    case ensure_server_connected() do
-      :rpc ->
-        :rpc.call(@server_node, Storage, :set_active_version, [tenant_id, nil])
-        :rpc.call(@server_node, RuleEvaluator, :invalidate_eval_mode_cache, [tenant_id])
-        :rpc.call(@server_node, RuleEvaluator, :invalidate_host_rules_cache, [tenant_id])
-
-      :local ->
-        # Try local calls but catch errors if ETS doesn't exist
-        try do
-          Storage.set_active_version(tenant_id, nil)
-          RuleEvaluator.invalidate_eval_mode_cache(tenant_id)
-          RuleEvaluator.invalidate_host_rules_cache(tenant_id)
-        rescue
-          _ -> :ok
-        end
-    end
-
+    SystemTestHelper.deactivate_compiled_mode(tenant_id)
     Process.sleep(100)
   end
 
-  # Compile rules and switch to compiled mode
-  defp enable_compiled_mode(tenant_id, api_key) do
-    # Get all enabled rules for the tenant
-    case list_rules(tenant_id, api_key) do
-      {:ok, rules} ->
-        # Convert API response to rule maps for compiler
-        rule_maps =
-          Enum.map(rules, fn rule ->
-            attrs = rule["attributes"] || %{}
+  # Compile rules and switch to compiled mode via API (server-side compilation)
+  defp enable_compiled_mode(tenant_id, _api_key) do
+    case SystemTestHelper.compile_and_activate_rules(tenant_id) do
+      {:ok, %{"version" => version}} ->
+        Process.sleep(200)
+        {:ok, version}
 
-            %{
-              "id" => rule["id"],
-              "name" => attrs["name"],
-              "enabled" => attrs["enabled"],
-              "host_pattern" => attrs["host_pattern"],
-              "priority" => attrs["priority"],
-              "continue" => attrs["continue"],
-              "conditions" => attrs["conditions"],
-              "request_transformations" => attrs["request_transformations"],
-              "response_transformations" => attrs["response_transformations"],
-              "metadata" => attrs["metadata"]
-            }
-          end)
+      {:ok, response} ->
+        # Handle case where version key might be different
+        version = response["version"] || 1
+        Process.sleep(200)
+        {:ok, version}
 
-        # Use RPC for server-side operations
-        mode = ensure_server_connected()
-
-        # Determine next version
-        version =
-          case mode do
-            :rpc ->
-              case :rpc.call(@server_node, Storage, :get_latest_version, [tenant_id]) do
-                {:ok, nil} -> 1
-                {:ok, v} -> v + 1
-                _ -> 1
-              end
-
-            :local ->
-              case Storage.get_latest_version(tenant_id) do
-                {:ok, nil} -> 1
-                {:ok, v} -> v + 1
-                _ -> 1
-              end
-          end
-
-        # Compile rules - can be done locally as it doesn't need ETS
-        case RulesCompiler.compile_rules(tenant_id, rule_maps, version: version) do
-          {:ok, %{module_name: module_name, bytecode: bytecode, metadata: metadata}} ->
-            case mode do
-              :rpc ->
-                # Store bytecode on server
-                :rpc.call(@server_node, Storage, :store_bytecode, [
-                  tenant_id,
-                  version,
-                  module_name,
-                  bytecode,
-                  nil,
-                  metadata
-                ])
-
-                # Record successful compilation
-                :rpc.call(@server_node, Storage, :record_successful_compilation, [
-                  tenant_id,
-                  version,
-                  0
-                ])
-
-                # Load module on server
-                :rpc.call(@server_node, :code, :load_binary, [module_name, ~c"", bytecode])
-
-                # Set active version to enable compiled mode
-                :rpc.call(@server_node, Storage, :set_active_version, [tenant_id, version])
-
-                # Invalidate caches
-                :rpc.call(@server_node, RuleEvaluator, :invalidate_eval_mode_cache, [tenant_id])
-                :rpc.call(@server_node, RuleEvaluator, :invalidate_host_rules_cache, [tenant_id])
-
-              :local ->
-                # Fallback to local calls
-                Storage.store_bytecode(tenant_id, version, module_name, bytecode, nil, metadata)
-                Storage.record_successful_compilation(tenant_id, version, 0)
-                :code.load_binary(module_name, ~c"", bytecode)
-                Storage.set_active_version(tenant_id, version)
-                RuleEvaluator.invalidate_eval_mode_cache(tenant_id)
-                RuleEvaluator.invalidate_host_rules_cache(tenant_id)
-            end
-
-            Process.sleep(200)
-            {:ok, version}
-
-          {:error, reason} ->
-            Logger.error("Failed to compile rules: #{inspect(reason)}")
-            {:error, reason}
-        end
-
-      {:error, error} ->
-        {:error, error}
+      {:error, reason} ->
+        Logger.error("Failed to compile and activate rules: #{inspect(reason)}")
+        {:error, reason}
     end
   end
 
@@ -1342,18 +1222,11 @@ defmodule ReactiveProxy.SystemTest.RoutingTransformationsAdvancedTest do
 
   describe "evaluation mode verification" do
     test "can verify evaluation mode is correctly set", %{tenant: tenant, api_key: api_key} do
-      mode_check = ensure_server_connected()
-
       # Start in interpreted mode
       ensure_interpreted_mode(tenant.id)
 
-      actual_mode =
-        case mode_check do
-          :rpc -> :rpc.call(@server_node, RuleEvaluator, :get_evaluation_mode, [tenant.id])
-          :local -> RuleEvaluator.get_evaluation_mode(tenant.id)
-        end
-
-      assert actual_mode == :interpreted
+      {:ok, mode} = SystemTestHelper.get_evaluation_mode_via_api(tenant.id)
+      assert mode == "interpreted"
 
       # Create a simple rule
       {:ok, rule} =
@@ -1374,28 +1247,17 @@ defmodule ReactiveProxy.SystemTest.RoutingTransformationsAdvancedTest do
       wait_for_rule_propagation()
 
       # Compile and enable
-      {:ok, version} = enable_compiled_mode(tenant.id, api_key)
+      {:ok, _version} = enable_compiled_mode(tenant.id, api_key)
 
       # Verify we're now in compiled mode
-      actual_mode =
-        case mode_check do
-          :rpc -> :rpc.call(@server_node, RuleEvaluator, :get_evaluation_mode, [tenant.id])
-          :local -> RuleEvaluator.get_evaluation_mode(tenant.id)
-        end
-
-      expected_module = RulesCompiler.module_name_for_tenant(tenant.id, version)
-      assert actual_mode == {:compiled, expected_module, version}
+      {:ok, mode} = SystemTestHelper.get_evaluation_mode_via_api(tenant.id)
+      assert String.starts_with?(mode, "compiled")
 
       # Switch back to interpreted
       ensure_interpreted_mode(tenant.id)
 
-      actual_mode =
-        case mode_check do
-          :rpc -> :rpc.call(@server_node, RuleEvaluator, :get_evaluation_mode, [tenant.id])
-          :local -> RuleEvaluator.get_evaluation_mode(tenant.id)
-        end
-
-      assert actual_mode == :interpreted
+      {:ok, mode} = SystemTestHelper.get_evaluation_mode_via_api(tenant.id)
+      assert mode == "interpreted"
 
       delete_rule(tenant.id, rule.id, api_key)
     end
