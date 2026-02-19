@@ -39,8 +39,12 @@ PHOENIX_PORT="${PHOENIX_PORT:-4000}"
 
 # Phase 3: API-based configuration (replaces RPC)
 # TEST_API_KEY is required for API calls
-# LOAD_TEST_TENANT_ID defaults to the "Load Test" tenant ID (from seeds)
+# Try .load_test_api_key file if TEST_API_KEY env var is not set
 TEST_API_KEY="${TEST_API_KEY:-}"
+if [ -z "$TEST_API_KEY" ] && [ -f "$PROJECT_DIR/.load_test_api_key" ]; then
+  TEST_API_KEY="$(cat "$PROJECT_DIR/.load_test_api_key" | tr -d '[:space:]')"
+fi
+# LOAD_TEST_TENANT_ID defaults to the "Load Test" tenant ID (from seeds)
 LOAD_TEST_TENANT_ID="${LOAD_TEST_TENANT_ID:-}"
 API_BASE_URL="${API_BASE_URL:-http://${PHOENIX_HOST}:${PHOENIX_PORT}}"
 
