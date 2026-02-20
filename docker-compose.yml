@@ -9,6 +9,8 @@ services:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: postgres
       POSTGRES_DB: reactive_proxy_dev
+    ports:
+      - "5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -25,11 +27,15 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+    # Host networking so the app sees real client IPs (127.0.0.3, 127.0.0.4, etc.)
+    # Required for IP-based tenant identification in load tests and system tests
+    network_mode: host
     environment:
       MIX_ENV: dev
-      # Database configuration - using service name 'postgres' as hostname
-      DATABASE_URL: ecto://postgres:postgres@postgres/reactive_proxy_dev
-      DB_HOST: postgres
+      # Database configuration - localhost since we use host networking
+      # The postgres container exposes port 5432 on the host
+      DATABASE_URL: ecto://postgres:postgres@127.0.0.1:5432/reactive_proxy_dev
+      DB_HOST: 127.0.0.1
       DB_PORT: 5432
       DB_USER: postgres
       DB_PASSWORD: postgres
@@ -40,9 +46,6 @@ services:
       PROXY_PORT: 8888
       SECRET_KEY_BASE: iZEGapmlBLJ5KLn2+CdDJHEHD2FVpG5bhOW4df4AW/0pyY1b3n2skfNApaXaO+oM
       TOKEN_SIGNING_SECRET: aGVsbG93b3JsZGhvd2FyZXlvdXRvZGF5aW1maW5l
-    ports:
-      - "4000:4000"  # Phoenix web interface
-      - "8888:8888"  # HTTP Proxy port
     volumes:
       # Mount source code for hot reload
       - .:/app:cached
@@ -54,9 +57,6 @@ services:
     command: sh -c "mix ecto.migrate && mix run priv/repo/seeds.exs && mix phx.server"
     stdin_open: true
     tty: true
-    # Required for load tests (loopback aliases like 127.0.0.4) and system tests
-    cap_add:
-      - NET_ADMIN
 
 volumes:
   postgres_data:
