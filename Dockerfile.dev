@@ -8,6 +8,7 @@ RUN apt-get update && \
     apt-get install -y --no-install-recommends \
     build-essential \
     git \
+    openssh-client \
     curl \
     inotify-tools \
     postgresql-client \

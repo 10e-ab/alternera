@@ -94,7 +94,8 @@ config :reactive_proxy,
   # When disabled: tabs hidden, buttons hidden, schedulers don't run
   features: %{
     probes_enabled: false,
-    scenarios_enabled: false
+    scenarios_enabled: false,
+    observatory_enabled: false
   },
   ash_domains: [
     ReactiveProxy.Accounts,
@@ -104,7 +105,8 @@ config :reactive_proxy,
     ReactiveProxy.RoutingRules,
     ReactiveProxy.Monitoring,
     ReactiveProxy.Testing,
-    ReactiveProxy.Telemetry
+    ReactiveProxy.Telemetry,
+    ReactiveProxy.Observatory
   ],
   # Show LiveView process memory in the navbar (useful for debugging)
   show_navbar_memory: true,
@@ -493,11 +495,24 @@ config :reactive_proxy, Oban,
        # Check for scheduled scenarios every minute
        {"* * * * *", ReactiveProxy.Workers.ScenarioScheduler},
        # Check certificate expiry every 4 hours
-       {"0 */4 * * *", ReactiveProxy.Workers.CertificateExpiryChecker}
+       {"0 */4 * * *", ReactiveProxy.Workers.CertificateExpiryChecker},
+       # Observatory: configurable via OBSERVATORY_SYSTEM_CRON / OBSERVATORY_LOAD_CRON env vars
+       {System.get_env("OBSERVATORY_SYSTEM_CRON", "0 * * * *"),
+        ReactiveProxy.Observatory.PullWorker, args: %{"test_type" => "system"}},
+       {System.get_env("OBSERVATORY_LOAD_CRON", "0 2 * * *"),
+        ReactiveProxy.Observatory.PullWorker, args: %{"test_type" => "load"}}
      ]},
     {Oban.Plugins.Pruner, max_age: 60 * 24 * 3600}
   ],
-  queues: [default: 10, cleanup: 1, maintenance: 1, staleness_check: 2, probes: 5, scenarios: 3]
+  queues: [
+    default: 10,
+    cleanup: 1,
+    maintenance: 1,
+    staleness_check: 2,
+    probes: 5,
+    scenarios: 3,
+    observatory: 1
+  ]
 
 # Import environment specific config. This must remain at the bottom
 # of this file so it overrides the configuration defined above.

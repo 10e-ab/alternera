@@ -147,6 +147,12 @@ defmodule ReactiveProxyWeb.Router do
       live "/tests", TestsLive, :index
       live "/tests/new", TestsLive, :new
       live "/tests/:id/edit", TestsLive, :edit
+
+      # Observatory
+      live "/observatory", ObservatoryLive, :index
+      live "/observatory/runs/:id", ObservatoryLive.Show, :show
+      live "/observatory/trends", ObservatoryLive.Trends, :index
+      live "/observatory/compare", ObservatoryLive.Compare, :index
     end
   end
 
