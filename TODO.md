@@ -5,6 +5,7 @@
 - [ ] Should we use the Action button in all tables that have "actions"?
 - [ ] Should we remove "simple search" from search and add support for more "data sources" instead? For example we can have "Search HTTP", "Search WebSockets", "Search SSL Errors", "Search Passthrough Traffic" etc. Each one of them would have the same search form but different data source and maybe some different filters. Can we even support multiple data sources in the same search?
 - [ ] Add notification when a API key is about to expire
+- [ ] Add record fields for domain/host action buttons in the tables, similar to "Ignore host" or "Add to mock"
 
 ## UI/Frontend
 - [ ] Show in the scenario view that the verify steps is async(We also need to change back to use async verify steps)
@@ -25,6 +26,7 @@
 - [ ] Can we make the send email part of users a configurable option?
 
 ## Proxy/Backend
+- [ ] Wire TLS certificate verification into all outbound connection paths (see `tasks/prd-tls-verification-wiring.md`)
 - [x] Review auth process for all protocols (HTTP/1.1, HTTP/2, CONNECT, WebSocket) - ensure body is never read before authentication
   - **HTTP/1.1**: SECURE - Body deferred as `{:deferred, body_buffer}`, auth at line 1521, body read at line 1574 (after auth)
   - **CONNECT**: SECURE - No body in CONNECT request, auth at line 1521, tunnel established after auth
