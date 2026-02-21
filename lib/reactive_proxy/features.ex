@@ -34,6 +34,14 @@ defmodule ReactiveProxy.Features do
   end
 
   @doc """
+  Returns true if the observatory feature is enabled.
+  """
+  @spec observatory_enabled?() :: boolean()
+  def observatory_enabled? do
+    get_feature(:observatory_enabled, false)
+  end
+
+  @doc """
   Returns all feature flags as a map.
   """
   @spec all() :: map()

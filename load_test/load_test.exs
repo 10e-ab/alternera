@@ -963,6 +963,9 @@ defmodule LoadTest.Runner do
       display_results(protocol, results, proxy_available, base_port, length(ports), show_summary)
     end
 
+    # Save JSON results alongside text report
+    save_json_results(protocol, results, payload_mode)
+
     # Gracefully stop mock servers to close HTTP/2 connections
     if mock_servers do
       MockServer.stop(mock_servers)
@@ -1734,6 +1737,74 @@ defmodule LoadTest.Runner do
       conn_reuse_rate: 0.0,
       conn_reused: 0,
       conn_new: 0
+    }
+  end
+
+  # =============================================================================
+  # JSON Results Output
+  # =============================================================================
+
+  defp save_json_results(protocol, results, payload_mode) do
+    scenarios =
+      if payload_mode == :large do
+        Enum.map(results, fn {name, file_size_mb, concurrency, num_requests, _num_ports, direct,
+                              proxy} ->
+          %{
+            name: name,
+            concurrency: concurrency,
+            total_requests: num_requests,
+            file_size_mb: file_size_mb,
+            direct: result_to_map(direct),
+            proxy: result_to_map(proxy)
+          }
+        end)
+      else
+        Enum.map(results, fn {name, concurrency, total, _num_ports, direct, proxy} ->
+          %{
+            name: name,
+            concurrency: concurrency,
+            total_requests: total,
+            direct: result_to_map(direct),
+            proxy: result_to_map(proxy)
+          }
+        end)
+      end
+
+    json_data = %{
+      protocol: to_string(protocol),
+      timestamp: DateTime.to_iso8601(DateTime.utc_now()),
+      scenarios: scenarios
+    }
+
+    reports_dir = Path.join([File.cwd!(), "load_test", "reports"])
+    File.mkdir_p!(reports_dir)
+
+    timestamp = Calendar.strftime(DateTime.utc_now(), "%Y%m%d_%H%M%S")
+    json_path = Path.join(reports_dir, "#{protocol}_#{timestamp}.json")
+
+    case Jason.encode(json_data, pretty: true) do
+      {:ok, json} ->
+        File.write!(json_path, json)
+        IO.puts("\n📋 JSON results saved to: #{json_path}")
+
+      {:error, reason} ->
+        IO.puts("\n⚠️  Failed to encode JSON results: #{inspect(reason)}")
+    end
+  end
+
+  defp result_to_map(nil), do: nil
+
+  defp result_to_map(result) when is_map(result) do
+    %{
+      duration_ms: result[:duration] || 0,
+      requests_per_sec: result[:requests_per_sec] || 0.0,
+      success_rate: result[:success_rate] || 0.0,
+      avg_response_ms: result[:avg_response] || 0.0,
+      median_response_ms: result[:median_response] || 0,
+      p95_response_ms: result[:p95_response] || 0,
+      min_response_ms: result[:min_response] || 0,
+      max_response_ms: result[:max_response] || 0,
+      error_count: result[:error_count] || 0
     }
   end
 

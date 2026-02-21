@@ -323,13 +323,9 @@ fi
 echo ""
 echo "Configuring Load Test tenant for ${DISPLAY_NAME} via API..."
 
-# Determine the underlying protocol for passthrough modes
+# Pass the full protocol to the configure API - the server handles
+# mapping combo protocols (e.g., http1_http2) to the correct tenant settings
 UNDERLYING_PROTOCOL="$PROTOCOL"
-if [[ "$PROTOCOL" == "http_passthrough" ]]; then
-    UNDERLYING_PROTOCOL="http"
-elif [[ "$PROTOCOL" == "https_passthrough" ]]; then
-    UNDERLYING_PROTOCOL="https"
-fi
 
 result=$(api_call POST "/api/test/tenants/${LOAD_TEST_TENANT_ID}/configure" "{\"protocol\":\"${UNDERLYING_PROTOCOL}\"}")
 if echo "$result" | grep -q '"success":true'; then

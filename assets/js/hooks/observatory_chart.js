@@ -1,0 +1,133 @@
+/**
+ * ObservatoryChart Hook
+ *
+ * Renders line charts for observatory performance trends using ApexCharts.
+ * Supports multiple series (e.g., p50, p95, p99 on same chart).
+ */
+import ApexCharts from "apexcharts";
+
+const ObservatoryChart = {
+  mounted() {
+    this.handleEvent("observatory:init", (config) => {
+      if (!config.chart_id || config.chart_id === this.el.id) {
+        this.handleInit(config);
+      }
+    });
+    this.handleEvent("observatory:data", (data) => {
+      if (!data.chart_id || data.chart_id === this.el.id) {
+        this.handleData(data);
+      }
+    });
+  },
+
+  destroyed() {
+    if (this._chart) {
+      this._chart.destroy();
+      this._chart = null;
+    }
+  },
+
+  handleInit(config) {
+    if (this._chart) {
+      this._chart.destroy();
+      this._chart = null;
+    }
+
+    const seriesNames = config.series_names || ["Value"];
+    const yLabel = config.y_label || "";
+    const colors = config.colors || ["#3B82F6", "#F59E0B", "#EF4444", "#10B981", "#8B5CF6"];
+
+    const series = seriesNames.map((name) => ({
+      name: name,
+      data: [],
+    }));
+
+    const options = {
+      chart: {
+        type: "line",
+        height: 250,
+        background: "transparent",
+        toolbar: { show: false },
+        zoom: { enabled: false },
+        animations: { enabled: true, speed: 300 },
+      },
+      stroke: {
+        curve: "smooth",
+        width: 2,
+      },
+      xaxis: {
+        type: "datetime",
+        labels: {
+          datetimeUTC: false,
+          style: { colors: "#9CA3AF", fontSize: "10px" },
+        },
+        axisBorder: { show: false },
+        axisTicks: { show: false },
+      },
+      yaxis: {
+        title: { text: yLabel, style: { color: "#9CA3AF", fontSize: "11px" } },
+        labels: {
+          style: { colors: "#9CA3AF", fontSize: "10px" },
+          formatter: (val) => {
+            if (config.y_format === "us") return this.formatMicroseconds(val);
+            if (config.y_format === "ms") return this.formatMilliseconds(val);
+            if (config.y_format === "percent") return val.toFixed(1) + "%";
+            return Math.round(val).toString();
+          },
+        },
+        min: 0,
+      },
+      colors: colors.slice(0, seriesNames.length),
+      dataLabels: { enabled: false },
+      legend: { show: true, position: "top" },
+      tooltip: {
+        x: { format: "MMM dd, HH:mm" },
+        theme: "dark",
+        y: {
+          formatter: (val) => {
+            if (config.y_format === "us") return this.formatMicroseconds(val);
+            if (config.y_format === "ms") return this.formatMilliseconds(val);
+            if (config.y_format === "percent") return val.toFixed(2) + "%";
+            if (config.y_format === "rps") return val.toFixed(1) + " req/s";
+            return val.toFixed(2);
+          },
+        },
+      },
+      grid: {
+        borderColor: "#374151",
+        strokeDashArray: 3,
+        xaxis: { lines: { show: false } },
+        yaxis: { lines: { show: true } },
+      },
+      series: series,
+    };
+
+    this._chart = new ApexCharts(this.el, options);
+    this._chart.render();
+  },
+
+  handleData(data) {
+    if (!this._chart) return;
+
+    // data.series is an array of { name: string, data: [{x: timestamp_ms, y: value}] }
+    if (data.series) {
+      this._chart.updateSeries(data.series);
+    }
+  },
+
+  formatMicroseconds(us) {
+    if (us === 0) return "0μs";
+    if (us < 1000) return Math.round(us) + "μs";
+    if (us < 1000000) return (us / 1000).toFixed(1) + "ms";
+    return (us / 1000000).toFixed(2) + "s";
+  },
+
+  formatMilliseconds(ms) {
+    if (ms === 0) return "0ms";
+    if (ms < 1) return (ms * 1000).toFixed(0) + "μs";
+    if (ms < 1000) return ms.toFixed(1) + "ms";
+    return (ms / 1000).toFixed(2) + "s";
+  },
+};
+
+export default ObservatoryChart;

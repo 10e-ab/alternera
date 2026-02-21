@@ -165,6 +165,15 @@ defmodule ReactiveProxyWeb.Layouts do
           label="Rules"
           shortcut="r"
         />
+        <%= if ReactiveProxy.Features.observatory_enabled?() do %>
+          <.nav_link
+            navigate="/observatory"
+            active={String.starts_with?(@current_path, "/observatory")}
+            icon="hero-chart-bar-square"
+            label="Observatory"
+            shortcut="o"
+          />
+        <% end %>
         <.nav_link
           navigate={"/settings" <> @settings_query}
           active={String.starts_with?(@current_path, "/settings")}

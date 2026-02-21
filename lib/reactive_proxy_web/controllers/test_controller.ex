@@ -173,19 +173,18 @@ defmodule ReactiveProxyWeb.TestController do
   def configure_tenant(conn, %{"id" => tenant_id} = params) do
     protocol_str = params["protocol"] || params[:protocol]
 
+    valid_protocols =
+      ~w(http https http2 websocket http1_http2 http2_http1 https1_https2 https2_https1 http_passthrough https_passthrough)
+
     protocol =
-      case protocol_str do
-        "http" -> :http
-        "https" -> :https
-        "http2" -> :http2
-        "websocket" -> :websocket
-        _ -> nil
+      if protocol_str in valid_protocols do
+        String.to_existing_atom(protocol_str)
       end
 
     if is_nil(protocol) do
       conn
       |> put_status(:bad_request)
-      |> json(%{error: "Invalid protocol. Must be one of: http, https, http2, websocket"})
+      |> json(%{error: "Invalid protocol. Must be one of: #{Enum.join(valid_protocols, ", ")}"})
     else
       case LoadTestSetup.configure_for_protocol(protocol, tenant_id) do
         {:ok, tenant} ->

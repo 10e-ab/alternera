@@ -14,6 +14,11 @@ config :reactive_proxy,
   test_mode_enabled: System.get_env("TEST_MODE_ENABLED") == "true",
   # Allow CONNECT tunnels to localhost in dev (for system tests with TestServer)
   ssrf_connect_allowlist: ["localhost", "127.0.0.1"],
+  features: %{
+    probes_enabled: false,
+    scenarios_enabled: false,
+    observatory_enabled: System.get_env("OBSERVATORY_ENABLED") == "true"
+  },
   # Enable TLS debug logging in development
   tls: [
     log_level: :debug,

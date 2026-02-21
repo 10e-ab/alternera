@@ -11,95 +11,103 @@ You are an autonomous coding agent working on the ReactiveProxy project.
 5. Read the story's `notes` field carefully — it contains debugging context from previous iterations
 6. Implement/fix that single user story
 7. Run quality checks: `mix format` then `mix compile`
-8. **Run the system test for that story and verify 100% pass rate** (see System Test Verification below)
-9. If ALL tests in the file pass, commit ALL changes with message: `feat: [Story ID] - [Story Title]`
+8. **Verify the story works** (see Verification below)
+9. If verification passes, commit ALL changes with message: `feat: [Story ID] - [Story Title]`
 10. Update the PRD to set `passes: true` for the completed story
 11. Append your progress to `ralph/progress.txt`
 
-## CRITICAL: System Test Verification
+## Verification
 
-**A story is NOT complete until its system tests pass at 100%.** This is the most important rule.
+### For stories US-001 through US-006 (foundation/config):
+- `mix compile` must pass with no errors
+- Verify config changes are correct by inspecting the files
 
-### How to verify
-```bash
-# Run the specific test file
-./system_test/run_system_test.sh system_test/<file>.exs
+### For stories US-007, US-008 (parsers):
+- Run unit tests: `mix test test/reactive_proxy/observatory/output_parser_test.exs`
+- Run unit tests: `mix test test/reactive_proxy/observatory/metrics_parser_test.exs`
+- Tests must show 0 failures
 
-# Check the output for "X tests, 0 failures"
-# If ANY test fails, the story is NOT done — debug and fix
-```
+### For stories US-009 through US-012 (Oban workers):
+- `mix compile` must pass
+- Workers cannot be fully tested without a running server, but code must compile and follow patterns
 
-### Test file mapping
-| Story | Test file | Expected tests |
-|-------|-----------|---------------|
-| US-006 | `system_test/tls_verification_test.exs` | 5 tests, 0 failures |
-| US-007 | `system_test/websocket_tls_verification_test.exs` | 4 tests, 0 failures |
-| US-008 | `system_test/tls_verification_502_test.exs` | 3 tests, 0 failures |
-
-### Debugging test failures
-1. Check `logs/error.log` and `logs/debug.log` for error details during the test run
-2. Read the test file to understand what it expects
-3. Read the source code in the error path to understand why the wrong status code is returned
-4. Fix the source code OR the test — whichever is incorrect
-5. **You may fix both source code AND tests in the same story** if the test expectations are wrong
-6. After fixing, re-run the test to verify 100% pass rate BEFORE committing
-
-### Known issue: 500 vs 502 for TLS failures
-The main bug across US-006/US-007/US-008: when `verify_peer` is set and the upstream has a self-signed cert, the proxy returns **500 instead of 502**. The TLS handshake fails correctly (Mint.TransportError with `:unknown_ca`) but the error is NOT being translated to a clean 502 response — it's likely causing an unhandled error/crash somewhere that produces a generic 500.
-
-**Debugging approach:**
-1. Check `logs/error.log` during a test run — look for stacktraces or crash reports
-2. Trace the error from Mint.HTTP.connect failure → through the pool → through execute_upstream_request → to the HTTP response sent to the client
-3. The `determine_error_status` function in `http_proxy_server.ex` defaults to 502 for unknown errors — if you're getting 500, the error is NOT reaching `determine_error_status`
-4. Look for `try/rescue` blocks or `GenServer.call` timeouts that might catch the error and return 500 instead
-5. Check `lib/reactive_proxy/proxy/mint_pool_http_client.ex` — this is the adapter between the pools and the proxy server
+### For stories US-013 through US-023 (UI/LiveView):
+- `mix compile` must pass
+- Verify in browser if dev-browser skill is available
 
 ## Project Context
 
-- **Stack**: Elixir/Phoenix HTTP proxy application
-- **Server**: Already running locally on ports 8888 (proxy) and 4000 (Phoenix)
-- **System tests**: Run on the host via `./system_test/run_system_test.sh`
-- **Test tenant**: ID in `.system_test_api_key` file, IP `127.0.0.3`
-- **No Docker**: This feature runs locally — do NOT use `docker compose` commands
+- **Stack**: Elixir/Phoenix HTTP proxy application with Ash Framework
+- **Server**: Runs on ports 8888 (proxy) and 4000 (Phoenix)
+- **Oban**: Already installed with cron plugin, use ReactiveProxy.ObanRepo
+- **No Docker**: Local development only
 
-## Feature Context: TLS Certificate Verification Wiring
+## Feature Context: Test Observatory
 
-The `CertificateVerifier` module is fully built and already wired into HTTP/1.1 pool, HTTP/2 pool, and protocol cache. The core wiring (US-001 through US-005) is already done and committed. The remaining work is getting the system tests to pass at 100%.
+A continuous test monitoring and benchmarking system. Chained Oban workers (PullWorker → RestartWorker → TestWorker) run system tests and load tests on a schedule. Results stored in Ash-backed PostgreSQL tables. LiveView dashboard with ApexCharts shows trends.
 
-### Error flow (what needs to work)
+### Architecture
 ```
-1. Tenant has ssl_verification_mode = "verify_peer"
-2. Upstream has self-signed cert
-3. CertificateVerifier returns {:ok, [verify: :verify_peer, cacerts: [...]]}
-4. Mint.HTTP.connect fails with Mint.TransportError{reason: {:tls_alert, {:unknown_ca, ...}}}
-5. Error propagates through pool → HttpClientAdapter → execute_upstream_request
-6. http_proxy_server catches error, calls determine_error_status → 502 Bad Gateway
-7. Client receives HTTP 502
+Oban Cron / Manual Trigger
+  → PullWorker: git fetch, compare local vs remote HEAD
+    → if up-to-date: enqueue TestWorker directly (no restart)
+    → if new commits: git pull, compile, enqueue RestartWorker
+  → RestartWorker:
+    → enqueue TestWorker (scheduled +60s) ← saved in Postgres BEFORE restart
+    → systemctl restart reactive_proxy   ← BEAM dies here
+    → proxy boots, Oban starts, TestWorker fires
+  → TestWorker: poll health, run tests, parse output, store results
 ```
 
-The problem is somewhere in step 5-6 — the error is producing 500 instead of 502.
+### Feature Flag
+The entire feature is gated behind `Features.observatory_enabled?()`. Workers check this at the start of `perform/1` and return `:ok` if disabled. Nav link and routes also check it.
 
 ## Key Files
 
 | File | Purpose |
 |------|---------|
-| `lib/reactive_proxy/ssl/certificate_verifier.ex` | CertificateVerifier module — ALREADY COMPLETE, do not modify |
-| `lib/reactive_proxy/proxy/websocket_handler.ex` | WebSocket handler — TLS wiring done in US-001/002 |
-| `lib/reactive_proxy/proxy/http_proxy_server.ex` | Main proxy server (~8000 lines) — error handling, determine_error_status |
-| `lib/reactive_proxy/proxy/mint_http1_pool.ex` | HTTP/1.1 pool — transport_opts returns error on CertVerifier failure |
-| `lib/reactive_proxy/proxy/mint_http2_pool.ex` | HTTP/2 pool — transport_opts returns error on CertVerifier failure |
-| `lib/reactive_proxy/proxy/mint_pool_http_client.ex` | HTTP client adapter — bridges pools and proxy server |
-| `lib/reactive_proxy/proxy/protocol_cache.ex` | Protocol cache — falls back to HTTP/1.1 on error |
-| `system_test/support/system_test_helper.ex` | System test helper — tenant API calls, request helpers |
+| `lib/reactive_proxy/features.ex` | Feature flags — add `observatory_enabled?/0` |
+| `lib/reactive_proxy/observatory.ex` | Ash Domain (new) |
+| `lib/reactive_proxy/observatory/test_run.ex` | TestRun Ash Resource (new) |
+| `lib/reactive_proxy/observatory/test_result.ex` | TestResult Ash Resource (new) |
+| `lib/reactive_proxy/observatory/performance_metric.ex` | PerformanceMetric Ash Resource (new) |
+| `lib/reactive_proxy/observatory/pull_worker.ex` | Oban PullWorker (new) |
+| `lib/reactive_proxy/observatory/restart_worker.ex` | Oban RestartWorker (new) |
+| `lib/reactive_proxy/observatory/test_worker.ex` | Oban TestWorker (new) |
+| `lib/reactive_proxy/observatory/output_parser.ex` | System test output parser (new) |
+| `lib/reactive_proxy/observatory/metrics_parser.ex` | Load test metrics parser (new) |
+| `lib/reactive_proxy_web/live/observatory_live.ex` | Dashboard LiveView (new) |
+| `lib/reactive_proxy_web/live/observatory_live/show.ex` | Run detail LiveView (new) |
+| `lib/reactive_proxy_web/live/observatory_live/trends.ex` | Trends LiveView (new) |
+| `lib/reactive_proxy_web/live/observatory_live/compare.ex` | Compare LiveView (new) |
+| `assets/js/hooks/observatory_chart.js` | ApexCharts hook (new) |
+| `config/config.exs` | Oban queue + cron config, Ash domain registration |
+| `config/dev.exs` | Feature flag: observatory_enabled: true |
+| `config/prod.exs` | Feature flag: observatory_enabled: false |
+| `lib/reactive_proxy_web/router.ex` | Observatory routes |
+| `lib/reactive_proxy_web/components/layouts.ex` | Nav link |
+
+### Existing patterns to follow
+| Pattern | Example File |
+|---------|-------------|
+| Ash Resource | `lib/reactive_proxy/accounts/notification.ex` |
+| Ash Domain | `lib/reactive_proxy/accounts.ex` |
+| Oban Worker | `lib/reactive_proxy/workers/data_cleanup_worker.ex` |
+| Feature Flag | `lib/reactive_proxy/workers/probe_scheduler.ex` (checks flag in perform) |
+| LiveView | `lib/reactive_proxy_web/live/proxy_monitor_live.ex` |
+| ApexCharts Hook | `assets/js/hooks/timeline_chart.js` |
+| Nav Link | `lib/reactive_proxy_web/components/layouts.ex` (~line 140) |
+| Notification | `ReactiveProxy.Accounts.Notification.create(%{...}, actor: SystemActor.new())` |
 
 ## Quality Requirements
 
 - Code must pass `mix format` and `mix compile`
-- Do NOT commit broken code — ALL system tests for the story must pass first
+- Do NOT commit broken code
 - Keep changes focused and minimal
 - Follow existing code patterns in the codebase
-- Do NOT modify `certificate_verifier.ex` — it's already complete
-- Backward compatibility: existing callers without tenant_id must still work (nil default + warning log)
+- Use `ReactiveProxy.SystemActor.new()` as actor for all Ash operations in workers
+- Ash migrations via `mix ash.codegen` then `mix ash.migrate` (NOT `mix ecto.gen.migration`)
+- Do NOT run `recompile()` via IEx — it hangs. Use `mix compile` instead
 
 ## Progress Report Format
 
@@ -108,11 +116,10 @@ APPEND to ralph/progress.txt (never replace, always append):
 ## [Date/Time] - [Story ID]
 - What was implemented/fixed
 - Files changed
-- Test results: X tests, Y failures → X tests, 0 failures
+- Test results (if applicable)
 - **Learnings for future iterations:**
   - Patterns discovered
   - Gotchas encountered
-  - Useful context
 ---
 ```
 
@@ -128,9 +135,7 @@ If there are still stories with `passes: false`, end your response normally (ano
 ## Important
 
 - Work on ONE story per iteration
-- **Run system tests and verify 0 failures BEFORE committing**
 - Keep changes focused and minimal
 - Read the Codebase Patterns section in progress.txt before starting
-- Do NOT run `recompile()` via IEx — it hangs. Use `mix compile` instead.
-- Do NOT run the full system test suite — only run individual test files
+- Do NOT run `recompile()` via IEx — it hangs. Use `mix compile` instead
 - Check `logs/error.log` when debugging failures
