@@ -4842,7 +4842,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     connect_start = System.monotonic_time(:microsecond)
 
     # Attempt WebSocket upgrade BEFORE DB write (DB was causing 412ms blocking!)
-    case WebSocketHandler.upgrade_connection(socket, url, request_data.headers) do
+    case WebSocketHandler.upgrade_connection(socket, url, request_data.headers, nil, tenant_id) do
       {:ok, ws_session} ->
         connect_duration = System.monotonic_time(:microsecond) - connect_start
 

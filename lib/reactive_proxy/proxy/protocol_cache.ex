@@ -238,12 +238,30 @@ defmodule ReactiveProxy.Proxy.ProtocolCache do
   end
 
   defp test_connection_with_alpn(scheme, host, port, tenant_id) do
+    t_opts = transport_opts(scheme, tenant_id, host)
+
+    case t_opts do
+      {:error, _reason} ->
+        # transport_opts/3 already logged the CertificateVerifier error
+        Logger.warning(
+          "Protocol detection skipped for #{scheme}://#{host}:#{port}, falling back to HTTP/1.1"
+        )
+
+        # Safe default for protocol detection — fall back to HTTP/1.1
+        {:ok, :http1}
+
+      {:ok, opts} ->
+        do_test_connection_with_alpn(scheme, host, port, opts)
+    end
+  end
+
+  defp do_test_connection_with_alpn(scheme, host, port, t_opts) do
     # Connection options with ALPN
     conn_opts = [
       mode: :passive,
       # Order matters - prefer HTTP/2
       protocols: [:http2, :http1],
-      transport_opts: transport_opts(scheme, tenant_id, host),
+      transport_opts: t_opts,
       # Add a connection timeout
       connect_timeout: @detection_timeout_ms
     ]
@@ -288,44 +306,46 @@ defmodule ReactiveProxy.Proxy.ProtocolCache do
 
   defp transport_opts(:https, tenant_id, hostname)
        when is_binary(tenant_id) and is_binary(hostname) do
-    # Get SSL options from CertificateVerifier
-    ssl_opts =
-      case CertificateVerifier.get_ssl_options(tenant_id, hostname) do
-        {:ok, opts} ->
-          opts
+    case CertificateVerifier.get_ssl_options(tenant_id, hostname) do
+      {:ok, ssl_opts} ->
+        # Merge with ALPN and protocol detection options
+        {:ok,
+         ssl_opts ++
+           [
+             versions: [:"tlsv1.2", :"tlsv1.3"],
+             # ALPN protocols - this is key for negotiation
+             alpn_advertised_protocols: ["h2", "http/1.1"],
+             # Don't reuse for test connections
+             reuse_sessions: false
+           ]}
 
-        {:error, reason} ->
-          Logger.warning(
-            "Failed to get SSL options for tenant #{tenant_id}, host #{hostname}: #{inspect(reason)}. Using verify_none for protocol detection."
-          )
+      {:error, reason} ->
+        Logger.error(
+          "CertificateVerifier failed for tenant #{tenant_id}, host #{hostname}: #{inspect(reason)}"
+        )
 
-          [verify: :verify_none]
-      end
-
-    # Merge with ALPN and protocol detection options
-    ssl_opts ++
-      [
-        versions: [:"tlsv1.2", :"tlsv1.3"],
-        # ALPN protocols - this is key for negotiation
-        alpn_advertised_protocols: ["h2", "http/1.1"],
-        # Don't reuse for test connections
-        reuse_sessions: false
-      ]
+        {:error, %Mint.TransportError{reason: {:tls_verification_failed, reason}}}
+    end
   end
 
   defp transport_opts(:https, _tenant_id, _hostname) do
+    Logger.warning(
+      "Protocol detection HTTPS connection without tenant TLS settings — falling back to verify_none"
+    )
+
     # Fallback when tenant_id or hostname not available
-    [
-      verify: :verify_none,
-      versions: [:"tlsv1.2", :"tlsv1.3"],
-      # ALPN protocols - this is key for negotiation
-      alpn_advertised_protocols: ["h2", "http/1.1"],
-      # Don't reuse for test connections
-      reuse_sessions: false
-    ]
+    {:ok,
+     [
+       verify: :verify_none,
+       versions: [:"tlsv1.2", :"tlsv1.3"],
+       # ALPN protocols - this is key for negotiation
+       alpn_advertised_protocols: ["h2", "http/1.1"],
+       # Don't reuse for test connections
+       reuse_sessions: false
+     ]}
   end
 
-  defp transport_opts(_scheme, _tenant_id, _hostname), do: []
+  defp transport_opts(_scheme, _tenant_id, _hostname), do: {:ok, []}
 
   defp cache_protocol(host, port, protocol, source) do
     now = System.monotonic_time(:millisecond)

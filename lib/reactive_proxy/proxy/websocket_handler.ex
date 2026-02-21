@@ -8,6 +8,7 @@ defmodule ReactiveProxy.Proxy.WebSocketHandler do
   alias Mint.HTTP
   alias Mint.WebSocket
   alias ReactiveProxy.Proxy.WebSocketRecorder
+  alias ReactiveProxy.SSL.CertificateVerifier
 
   @type conn :: Mint.HTTP.t()
   @type websocket :: Mint.WebSocket.t()
@@ -35,7 +36,13 @@ defmodule ReactiveProxy.Proxy.WebSocketHandler do
   @doc """
   Initiate a WebSocket connection upgrade.
   """
-  def upgrade_connection(client_socket, upstream_url, headers, db_session_id \\ nil) do
+  def upgrade_connection(
+        client_socket,
+        upstream_url,
+        headers,
+        db_session_id \\ nil,
+        tenant_id \\ nil
+      ) do
     session_id = generate_session_id()
 
     Logger.debug("Starting WebSocket upgrade to: #{upstream_url}")
@@ -45,7 +52,7 @@ defmodule ReactiveProxy.Proxy.WebSocketHandler do
 
     with {:ok, uri} <- parse_websocket_url(upstream_url),
          _ = Logger.debug("Parsed URI: #{inspect(uri)}"),
-         {:ok, conn} <- establish_connection(uri),
+         {:ok, conn} <- establish_connection(uri, tenant_id),
          _ = Logger.debug("Mint connection established"),
          {:ok, conn, ref} <- send_upgrade_request(conn, uri, headers),
          _ = Logger.debug("Upgrade request sent, waiting for response..."),
@@ -213,30 +220,57 @@ defmodule ReactiveProxy.Proxy.WebSocketHandler do
 
   # Private functions
 
-  defp establish_connection(uri) do
+  defp establish_connection(uri, tenant_id) do
     # Use Mint to establish connection
     scheme = if uri.scheme == "wss", do: :https, else: :http
     port = uri.port || if scheme == :https, do: 443, else: 80
 
-    transport_opts =
-      if scheme == :https do
-        [
-          timeout: 15_000,
-          verify: :verify_none,
-          versions: [:"tlsv1.3", :"tlsv1.2"]
-        ]
-      else
-        [timeout: 15_000]
-      end
+    with {:ok, t_opts} <- get_transport_opts(scheme, tenant_id, uri.host) do
+      # Note: We force HTTP/1.1 for WebSocket connections because our current
+      # websocket_loop implementation expects raw WebSocket frames, not HTTP/2 frames.
+      HTTP.connect(scheme, uri.host, port,
+        protocols: [:http1],
+        transport_opts: t_opts
+      )
+    end
+  end
 
-    # Note: We force HTTP/1.1 for WebSocket connections because our current
-    # websocket_loop implementation expects raw WebSocket frames, not HTTP/2 frames.
-    # To support HTTP/2, we would need to rewrite the loop to use Mint.WebSocket.stream/2
-    # instead of receiving raw socket messages. This is a future enhancement.
-    HTTP.connect(scheme, uri.host, port,
-      protocols: [:http1],
-      transport_opts: transport_opts
+  defp get_transport_opts(:https, tenant_id, hostname) do
+    get_ssl_transport_opts(tenant_id, hostname)
+  end
+
+  defp get_transport_opts(_scheme, _tenant_id, _hostname) do
+    {:ok, [timeout: 15_000]}
+  end
+
+  defp get_ssl_transport_opts(tenant_id, hostname)
+       when is_binary(tenant_id) and is_binary(hostname) do
+    case CertificateVerifier.get_ssl_options(tenant_id, hostname) do
+      {:ok, ssl_opts} ->
+        {:ok, ssl_opts ++ [{:timeout, 15_000}, {:versions, [:"tlsv1.3", :"tlsv1.2"]}]}
+
+      {:error, reason} ->
+        Logger.error(
+          "WebSocket CertificateVerifier failed for tenant #{tenant_id}, host #{hostname}: #{inspect(reason)}"
+        )
+
+        {:error, reason}
+    end
+  end
+
+  defp get_ssl_transport_opts(tenant_id, hostname) do
+    Logger.error(
+      "WebSocket connection to #{hostname} without tenant TLS settings " <>
+        "(tenant_id=#{inspect(tenant_id)}) — falling back to verify_none. " <>
+        "This bypasses TLS certificate verification."
     )
+
+    {:ok,
+     [
+       timeout: 15_000,
+       verify: :verify_none,
+       versions: [:"tlsv1.3", :"tlsv1.2"]
+     ]}
   end
 
   defp send_upgrade_request(conn, uri, headers) do

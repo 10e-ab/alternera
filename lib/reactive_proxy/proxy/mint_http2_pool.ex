@@ -1742,6 +1742,22 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
 
   # HTTPS connection with ALPN negotiation for HTTP/2
   defp establish_https_connection(host, port, tenant_id, start_time) do
+    t_opts = transport_opts(:https, tenant_id, host)
+
+    case t_opts do
+      {:error, reason} ->
+        Logger.error(
+          "HTTP/2 pool connection aborted for https://#{host}:#{port}: #{inspect(reason)}"
+        )
+
+        {:error, reason}
+
+      {:ok, opts} ->
+        do_establish_https_connection(host, port, opts, start_time)
+    end
+  end
+
+  defp do_establish_https_connection(host, port, t_opts, start_time) do
     conn_opts = [
       mode: :active,
       # Try HTTP/2 with fallback to HTTP/1.1
@@ -1754,7 +1770,7 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
       # Notify us when server sends WINDOW_UPDATE (for outbound flow control)
       # This allows us to flush pending body chunks only when window actually opens
       notify_window_update: true,
-      transport_opts: transport_opts(:https, tenant_id, host)
+      transport_opts: t_opts
     ]
 
     case Mint.HTTP.connect(:https, host, port, conn_opts) do
@@ -1818,56 +1834,56 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
 
   defp transport_opts(:https, tenant_id, hostname)
        when is_binary(tenant_id) and is_binary(hostname) do
-    # Get SSL options from CertificateVerifier
-    ssl_opts =
-      case CertificateVerifier.get_ssl_options(tenant_id, hostname) do
-        {:ok, opts} ->
-          opts
+    case CertificateVerifier.get_ssl_options(tenant_id, hostname) do
+      {:ok, ssl_opts} ->
+        # Merge with HTTP/2-specific TLS options
+        {:ok,
+         ssl_opts ++
+           [
+             # TLS 1.3 preferred - 1-RTT handshake vs 2-RTT for TLS 1.2
+             versions: [:"tlsv1.3", :"tlsv1.2"],
+             # TLS 1.3 session tickets for 0-RTT resumption
+             session_tickets: :auto,
+             # TLS 1.2 session resumption
+             reuse_sessions: true,
+             # ALPN for HTTP/2 negotiation
+             alpn_advertised_protocols: ["h2", "http/1.1"],
+             # Larger buffers for faster TLS handshakes
+             sndbuf: 256 * 1024,
+             recbuf: 256 * 1024,
+             nodelay: true
+           ]}
 
-        {:error, reason} ->
-          Logger.warning(
-            "Failed to get SSL options for tenant #{tenant_id}, host #{hostname}: #{inspect(reason)}. Using verify_none."
-          )
+      {:error, reason} ->
+        Logger.error(
+          "CertificateVerifier failed for tenant #{tenant_id}, host #{hostname}: #{inspect(reason)}"
+        )
 
-          [verify: :verify_none]
-      end
-
-    # Merge with HTTP/2-specific TLS options
-    ssl_opts ++
-      [
-        # TLS 1.3 preferred - 1-RTT handshake vs 2-RTT for TLS 1.2
-        versions: [:"tlsv1.3", :"tlsv1.2"],
-        # TLS 1.3 session tickets for 0-RTT resumption
-        session_tickets: :auto,
-        # TLS 1.2 session resumption
-        reuse_sessions: true,
-        # ALPN for HTTP/2 negotiation
-        alpn_advertised_protocols: ["h2", "http/1.1"],
-        # Larger buffers for faster TLS handshakes
-        sndbuf: 256 * 1024,
-        recbuf: 256 * 1024,
-        nodelay: true
-      ]
+        {:error, %Mint.TransportError{reason: {:tls_verification_failed, reason}}}
+    end
   end
 
   defp transport_opts(:https, _tenant_id, _hostname) do
+    Logger.warning("HTTPS connection without tenant TLS settings — falling back to verify_none")
+
     # Fallback when tenant_id or hostname not available
-    [
-      verify: :verify_none,
-      # TLS 1.3 preferred
-      versions: [:"tlsv1.3", :"tlsv1.2"],
-      # TLS 1.3 session tickets for 0-RTT resumption
-      session_tickets: :auto,
-      # TLS 1.2 session resumption
-      reuse_sessions: true,
-      alpn_advertised_protocols: ["h2", "http/1.1"],
-      sndbuf: 256 * 1024,
-      recbuf: 256 * 1024,
-      nodelay: true
-    ]
+    {:ok,
+     [
+       verify: :verify_none,
+       # TLS 1.3 preferred
+       versions: [:"tlsv1.3", :"tlsv1.2"],
+       # TLS 1.3 session tickets for 0-RTT resumption
+       session_tickets: :auto,
+       # TLS 1.2 session resumption
+       reuse_sessions: true,
+       alpn_advertised_protocols: ["h2", "http/1.1"],
+       sndbuf: 256 * 1024,
+       recbuf: 256 * 1024,
+       nodelay: true
+     ]}
   end
 
-  defp transport_opts(_scheme, _tenant_id, _hostname), do: []
+  defp transport_opts(_scheme, _tenant_id, _hostname), do: {:ok, []}
 
   # List of headers that are forbidden in HTTP/2
   @forbidden_http2_headers [
