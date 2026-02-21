@@ -10,6 +10,7 @@
 #   --cleanup-network  Cleanup loopback aliases after running tests
 #   --all              Run all system tests
 #   --skip-loopback    Skip tests requiring loopback aliases
+#   --ntfy TOPIC       Send ntfy.sh notification when done (or set NTFY_TOPIC env var)
 #   --help             Show this help message
 #
 # Examples:
@@ -40,6 +41,7 @@ SETUP_NETWORK=false
 CLEANUP_NETWORK=false
 SKIP_LOOPBACK=false
 RUN_ALL=false
+NTFY_TOPIC="${NTFY_TOPIC:-}"
 TEST_FILES=()
 
 # Parse arguments
@@ -59,6 +61,14 @@ while [[ $# -gt 0 ]]; do
       ;;
     --skip-loopback)
       SKIP_LOOPBACK=true
+      shift
+      ;;
+    --ntfy)
+      NTFY_TOPIC="$2"
+      shift 2
+      ;;
+    --ntfy=*)
+      NTFY_TOPIC="${1#*=}"
       shift
       ;;
     --help)
@@ -89,6 +99,16 @@ echo "✓ Proxy server is running on ${PROXY_HOST}:${PROXY_PORT}"
 # Check if Phoenix is running
 if nc -z "$PHOENIX_HOST" "$PHOENIX_PORT" 2>/dev/null; then
   echo "✓ Phoenix server is running on ${PHOENIX_HOST}:${PHOENIX_PORT}"
+
+  # Check if test mode is enabled (required for compiled rules, rate limiting, and other test endpoints)
+  # Without auth, test endpoints return 403 (test mode off) or 401 (test mode on, auth needed)
+  TEST_MODE_STATUS=$(curl -s -o /dev/null -w "%{http_code}" "http://${PHOENIX_HOST}:${PHOENIX_PORT}/api/test/exchanges" 2>/dev/null || echo "000")
+  if [ "$TEST_MODE_STATUS" = "403" ]; then
+    echo "⚠ TEST_MODE_ENABLED is not set — tests requiring test API endpoints will fail (compiled rules, rate limiting, etc.)"
+    echo "  Restart the server with: TEST_MODE_ENABLED=true iex -S mix phx.server"
+  else
+    echo "✓ Test mode is enabled"
+  fi
 else
   echo "⚠ Phoenix server not detected on ${PHOENIX_HOST}:${PHOENIX_PORT} (may not be needed for all tests)"
 fi
@@ -264,6 +284,7 @@ if [ ${#FAILED_TESTS[@]} -gt 0 ]; then
   done
   echo ""
   echo "Report saved to: $REPORT_FILE"
+  [ -n "$NTFY_TOPIC" ] && curl -s -H "Title: System Tests Failed" -H "Priority: high" -d "$TOTAL_FAILURES failures in $TOTAL_TESTS tests (${#FAILED_TESTS[@]} files failed)" "https://ntfy.sh/$NTFY_TOPIC" >/dev/null 2>&1 || true
   exit 1
 fi
 
@@ -271,4 +292,5 @@ echo ""
 echo "All tests passed!"
 echo ""
 echo "Report saved to: $REPORT_FILE"
+[ -n "$NTFY_TOPIC" ] && curl -s -H "Title: System Tests Passed" -d "$TOTAL_TESTS tests passed (${#PASSED_TESTS[@]} files)" "https://ntfy.sh/$NTFY_TOPIC" >/dev/null 2>&1 || true
 exit 0

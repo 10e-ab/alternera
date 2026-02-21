@@ -6,22 +6,25 @@ defmodule ReactiveProxy.RoutingRules.Preparations.SetTenantFromRoute do
   """
 
   use Ash.Resource.Preparation
-  require Logger
 
   def prepare(query, _opts, context) do
     # Extract tenant_id from various sources in the context
-    tenant_id =
-      extract_tenant_from_context(context) ||
-        extract_tenant_from_actor(context)
+    # Also check the query's existing tenant (set by Ash.PlugHelpers.set_tenant in AshJsonApiRouter)
+    from_context = extract_tenant_from_context(context)
+    from_query = query.tenant
+    from_actor = extract_tenant_from_actor(context)
+
+    # Priority: context arguments > query tenant (from URL path) > actor's current tenant
+    tenant_id = from_context || from_query || from_actor
 
     case tenant_id do
       nil ->
-        Logger.debug("SetTenantFromRoute: No tenant_id found in context")
         query
 
       tenant_id when is_binary(tenant_id) and tenant_id != "" ->
-        Logger.debug("SetTenantFromRoute: Setting tenant to #{tenant_id}")
-        Ash.Query.set_tenant(query, tenant_id)
+        query
+        |> Ash.Query.set_tenant(tenant_id)
+        |> Ash.Query.set_argument(:tenant_id, tenant_id)
 
       _ ->
         query

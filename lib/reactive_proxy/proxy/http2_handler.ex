@@ -105,6 +105,10 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
       peer_settings: %{},
       buffer: <<>>,
       goaway_sent: false,
+      # Set to true when client closes connection but writers are still active
+      closing: false,
+      # Timer ref for deferred shutdown (prevents duplicate timers)
+      shutdown_timer: nil,
       # HPACK compression/decompression tables (RFC 7541)
       send_hpack_state: nil,
       recv_hpack_state: nil,
@@ -470,13 +474,13 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   @impl GenServer
   def handle_info({:ssl_closed, socket}, %{socket: socket} = state) do
     Logger.debug("[HTTP/2] SSL connection closed by client")
-    {:stop, :normal, state}
+    maybe_defer_shutdown(state, :normal)
   end
 
   @impl GenServer
   def handle_info({:tcp_closed, socket}, %{socket: socket} = state) do
     Logger.debug("[HTTP/2] TCP connection closed by client")
-    {:stop, :normal, state}
+    maybe_defer_shutdown(state, :normal)
   end
 
   @impl GenServer
@@ -696,7 +700,14 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     updated_state =
       handle_stream_complete_direct(state, stream_id, result, writer_result)
 
-    {:noreply, updated_state}
+    # If we're closing and no more active writers, stop now
+    if updated_state.closing && map_size(updated_state.active_writers) == 0 do
+      Logger.debug("[HTTP/2] All writers complete during deferred shutdown, stopping")
+      if updated_state.shutdown_timer, do: Process.cancel_timer(updated_state.shutdown_timer)
+      {:stop, :normal, %{updated_state | shutdown_timer: nil}}
+    else
+      {:noreply, updated_state}
+    end
   end
 
   # H2DirectWriter async writer messages
@@ -725,6 +736,18 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     )
 
     {:noreply, state}
+  end
+
+  # Deferred shutdown timeout - force stop if writers didn't complete in time
+  @impl GenServer
+  def handle_info(:deferred_shutdown_timeout, state) do
+    active_stream_ids = Map.keys(state.active_writers)
+
+    Logger.warning(
+      "[HTTP/2] Deferred shutdown timeout - #{map_size(state.active_writers)} writers still active (streams: #{inspect(active_stream_ids)}), forcing stop"
+    )
+
+    {:stop, :normal, state}
   end
 
   # Register H2StreamWriter PID for WINDOW_UPDATE forwarding
@@ -846,12 +869,25 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
             process_buffered_frames(updated_state)
 
           {:stop, reason} ->
-            # Connection should be closed - terminate GenServer
-            # Note: We can't return {:stop, ...} from a helper function
-            # Just log and mark for closure
+            # Connection should be closed
             Logger.debug("[HTTP/2] Connection closing: #{inspect(reason)}")
             send_goaway(new_state, 0x00, "")
-            new_state
+
+            # Schedule deferred shutdown timeout - for active writers to finish,
+            # or for idle connections to not hang indefinitely waiting for tcp_closed
+            if is_nil(new_state.shutdown_timer) do
+              timer = Process.send_after(self(), :deferred_shutdown_timeout, 5_000)
+
+              if map_size(new_state.active_writers) > 0 do
+                Logger.debug(
+                  "[HTTP/2] Deferring shutdown from GOAWAY - #{map_size(new_state.active_writers)} writers still active"
+                )
+              end
+
+              %{new_state | closing: true, shutdown_timer: timer}
+            else
+              %{new_state | closing: true}
+            end
 
           {:error, error_code, debug_data} ->
             # Protocol error - send GOAWAY
@@ -2202,6 +2238,28 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   end
 
   defp send_window_update(_state, _stream_id, _window_increment), do: :ok
+
+  # Defer shutdown if there are active writers that need to finish recording exchanges.
+  # Without this, closing the connection would drop pending :stream_writer_complete messages,
+  # causing exchanges to not be recorded in the database.
+  defp maybe_defer_shutdown(%{shutdown_timer: timer} = state, _reason)
+       when not is_nil(timer) do
+    # Already deferred, ignore duplicate close notification
+    {:noreply, state}
+  end
+
+  defp maybe_defer_shutdown(state, reason) do
+    if map_size(state.active_writers) > 0 do
+      Logger.debug(
+        "[HTTP/2] Deferring shutdown - #{map_size(state.active_writers)} writers still active"
+      )
+
+      timer = Process.send_after(self(), :deferred_shutdown_timeout, 5_000)
+      {:noreply, %{state | closing: true, shutdown_timer: timer}}
+    else
+      {:stop, reason, state}
+    end
+  end
 
   defp send_goaway(state, error_code, debug_data) when is_binary(debug_data) do
     # We haven't processed any streams successfully yet

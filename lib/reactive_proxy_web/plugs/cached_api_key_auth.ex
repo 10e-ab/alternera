@@ -10,12 +10,14 @@ defmodule ReactiveProxyWeb.Plugs.CachedApiKeyAuth do
 
   @behaviour Plug
 
+  alias AshAuthentication.Strategy.ApiKey.Plug, as: ApiKeyPlug
+
   @table :mcp_api_key_cache
   @ttl_ms 60_000
 
   @impl true
   def init(opts) do
-    inner_opts = AshAuthentication.Strategy.ApiKey.Plug.init(opts)
+    inner_opts = ApiKeyPlug.init(opts)
     %{inner_opts: inner_opts}
   end
 
@@ -32,7 +34,7 @@ defmodule ReactiveProxyWeb.Plugs.CachedApiKeyAuth do
             |> Plug.Conn.assign(inner_opts.assign, subject)
 
           :miss ->
-            conn = AshAuthentication.Strategy.ApiKey.Plug.call(conn, inner_opts)
+            conn = ApiKeyPlug.call(conn, inner_opts)
 
             if not conn.halted and Map.has_key?(conn.assigns, inner_opts.assign) do
               cache_put(api_key, conn.assigns[inner_opts.assign])
@@ -42,7 +44,7 @@ defmodule ReactiveProxyWeb.Plugs.CachedApiKeyAuth do
         end
 
       _ ->
-        AshAuthentication.Strategy.ApiKey.Plug.call(conn, inner_opts)
+        ApiKeyPlug.call(conn, inner_opts)
     end
   end
 

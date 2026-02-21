@@ -71,31 +71,47 @@ defmodule ReactiveProxyWeb.AshJsonApiRouter do
         # No actor set - let the auth middleware handle this
         {:ok, conn}
 
-      user ->
-        # Super admins can access any tenant
-        if user.is_super_admin do
-          {:ok, conn}
-        else
-          # Check for active membership in the tenant
-          # User can read their own memberships per UserTenantMembership policies
-          case UserTenantMembership.by_user_and_tenant(user.id, tenant_id, actor: user) do
-            {:ok, [membership | _]} when not membership.disabled ->
+      actor ->
+        # Check if actor was authenticated via API key
+        # When using API key auth, restrict access to the API key's tenant
+        # regardless of the user's other permissions (including super admin)
+        case Map.get(actor.__metadata__ || %{}, :api_key) do
+          %{tenant_id: api_key_tenant_id} when api_key_tenant_id == tenant_id ->
+            {:ok, conn}
+
+          %{tenant_id: api_key_tenant_id} ->
+            Logger.warning(
+              "[AshJsonApiRouter] API key for tenant #{api_key_tenant_id} attempted to access tenant #{tenant_id}"
+            )
+
+            {:error, :forbidden}
+
+          _ ->
+            # Not via API key - use normal user authorization
+            if Map.get(actor, :is_super_admin, false) do
               {:ok, conn}
+            else
+              # Check for active membership in the tenant
+              # User can read their own memberships per UserTenantMembership policies
+              case UserTenantMembership.by_user_and_tenant(actor.id, tenant_id, actor: actor) do
+                {:ok, [membership | _]} when not membership.disabled ->
+                  {:ok, conn}
 
-            {:ok, _} ->
-              Logger.warning(
-                "[AshJsonApiRouter] User #{user.id} attempted to access tenant #{tenant_id} without membership"
-              )
+                {:ok, _} ->
+                  Logger.warning(
+                    "[AshJsonApiRouter] User #{actor.id} attempted to access tenant #{tenant_id} without membership"
+                  )
 
-              {:error, :forbidden}
+                  {:error, :forbidden}
 
-            {:error, error} ->
-              Logger.error(
-                "[AshJsonApiRouter] Error checking tenant membership: #{inspect(error)}"
-              )
+                {:error, error} ->
+                  Logger.error(
+                    "[AshJsonApiRouter] Error checking tenant membership: #{inspect(error)}"
+                  )
 
-              {:error, :forbidden}
-          end
+                  {:error, :forbidden}
+              end
+            end
         end
     end
   end

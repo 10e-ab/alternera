@@ -7,27 +7,24 @@ defmodule ReactiveProxy.RoutingRules.Changes.SetTenantFromRoute do
 
   use Ash.Resource.Change
   alias Ash.Resource.Info
-  require Logger
 
   def change(changeset, _opts, context) do
-    # Debug: log the full context structure
-    Logger.debug("SetTenantFromRoute context keys: #{inspect(Map.keys(context))}")
-
-    # Extract tenant_id from various sources in the context
+    # Priority: 1) context/conn (URL path, validated by router), 2) changeset tenant (set by router plug),
+    #           3) actor, 4) accepted input (body)
+    # The URL path tenant is the authoritative source — the router validates access before we get here.
+    # Body-supplied tenant_id is used as a last resort when no authoritative source is available,
+    # but is always overwritten by force_change_attribute in maybe_set_tenant_attribute/2 below.
     tenant_id =
       extract_tenant_from_context(context) ||
-        extract_tenant_from_actor(context)
-
-    Logger.debug("SetTenantFromRoute extracted tenant_id: #{inspect(tenant_id)}")
+        changeset.tenant ||
+        extract_tenant_from_actor(context) ||
+        Ash.Changeset.get_attribute(changeset, :tenant_id)
 
     case tenant_id do
       nil ->
-        Logger.debug("SetTenantFromRoute (Change): No tenant_id found in context")
         changeset
 
       tenant_id when is_binary(tenant_id) and tenant_id != "" ->
-        Logger.debug("SetTenantFromRoute (Change): Setting tenant to #{tenant_id}")
-
         # Set tenant on the changeset, in the context, AND as an attribute if applicable
         # Setting in context ensures all queries in this action (including the initial fetch) use the tenant
         changeset
@@ -97,12 +94,11 @@ defmodule ReactiveProxy.RoutingRules.Changes.SetTenantFromRoute do
     end
   end
 
-  # Set tenant_id attribute if the resource has one and it's not already set
+  # Always force-set tenant_id attribute to the authoritative tenant from the URL path.
+  # This prevents a body-supplied tenant_id from surviving past this change,
+  # which would cause the attribute to diverge from the changeset's tenant context.
   defp maybe_set_tenant_attribute(changeset, tenant_id) do
-    resource = changeset.resource
-
-    if has_tenant_id_attribute?(resource) &&
-         is_nil(Ash.Changeset.get_attribute(changeset, :tenant_id)) do
+    if has_tenant_id_attribute?(changeset.resource) do
       Ash.Changeset.force_change_attribute(changeset, :tenant_id, tenant_id)
     else
       changeset

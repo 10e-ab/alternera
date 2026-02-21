@@ -7,7 +7,8 @@ defmodule ReactiveProxy.Contract.WebSocketFileStorageTest do
   - delete_week_files removes websocket directory
   """
 
-  use ReactiveProxy.DataCase, async: true
+  # async: false because the delete_week_files tests override global Application config
+  use ReactiveProxy.DataCase, async: false
 
   alias ReactiveProxy.Partition.FileCleanup
   alias ReactiveProxy.Partition.Naming
@@ -38,11 +39,24 @@ defmodule ReactiveProxy.Contract.WebSocketFileStorageTest do
 
   describe "delete_week_files/4 for table types" do
     setup do
-      storage_dir = FileCleanup.get_storage_dir()
+      # Use a temp directory to avoid permission issues with priv/body_storage
+      tmp_dir =
+        Path.join(System.tmp_dir!(), "file_storage_test_#{System.unique_integer([:positive])}")
+
+      File.mkdir_p!(tmp_dir)
+
+      # Override the storage dir config for this test
+      original_config = Application.get_env(:reactive_proxy, :storage_paths, [])
+
+      Application.put_env(
+        :reactive_proxy,
+        :storage_paths,
+        Keyword.put(original_config, :body_storage_dir, tmp_dir)
+      )
 
       # Create test directories for different table types
-      http_path = Path.join([storage_dir, @tenant_id, "http", "2026w02", "test-record"])
-      websocket_path = Path.join([storage_dir, @tenant_id, "websocket", "2026w02", "test-record"])
+      http_path = Path.join([tmp_dir, @tenant_id, "http", "2026w02", "test-record"])
+      websocket_path = Path.join([tmp_dir, @tenant_id, "websocket", "2026w02", "test-record"])
 
       File.mkdir_p!(http_path)
       File.mkdir_p!(websocket_path)
@@ -52,11 +66,13 @@ defmodule ReactiveProxy.Contract.WebSocketFileStorageTest do
       File.write!(Path.join(websocket_path, "payload.bin"), "websocket content")
 
       on_exit(fn ->
-        # Cleanup parent directories
-        File.rm_rf(Path.join([storage_dir, @tenant_id]))
+        # Restore original config
+        Application.put_env(:reactive_proxy, :storage_paths, original_config)
+        # Cleanup temp directory
+        File.rm_rf(tmp_dir)
       end)
 
-      %{storage_dir: storage_dir}
+      %{storage_dir: tmp_dir}
     end
 
     test "deletes http_exchanges week directory", %{storage_dir: storage_dir} do

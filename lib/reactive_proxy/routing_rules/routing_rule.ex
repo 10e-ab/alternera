@@ -59,11 +59,18 @@ defmodule ReactiveProxy.RoutingRules.RoutingRule do
       change ReactiveProxy.RoutingRules.Changes.SetTenantFromRoute
 
       change fn changeset, context ->
-        # Use Map.get to safely access current_tenant_id (handles both User actors and Tenant actors)
-        current_tenant_id = context.actor && Map.get(context.actor, :current_tenant_id)
+        # Only set tenant_id from actor if not already set from accepted input or SetTenantFromRoute
+        existing_tenant_id = Ash.Changeset.get_attribute(changeset, :tenant_id)
 
-        if current_tenant_id do
-          Ash.Changeset.change_attribute(changeset, :tenant_id, current_tenant_id)
+        if is_nil(existing_tenant_id) do
+          # Use Map.get to safely access current_tenant_id (handles both User actors and Tenant actors)
+          current_tenant_id = context.actor && Map.get(context.actor, :current_tenant_id)
+
+          if current_tenant_id do
+            Ash.Changeset.change_attribute(changeset, :tenant_id, current_tenant_id)
+          else
+            changeset
+          end
         else
           changeset
         end

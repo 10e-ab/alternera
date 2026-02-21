@@ -407,7 +407,38 @@ defmodule ReactiveProxyWeb.SystemController do
       "rate_limit_persist_hour",
       "rate_limit_persist_day",
       "rate_limit_persist_week",
-      "rate_limit_persist_month"
+      "rate_limit_persist_month",
+      "http2_fallback_to_http1"
+    ]
+
+    # Integer/numeric fields that should be passed through as-is (already numbers from JSON)
+    integer_fields = [
+      "rate_limit_http_per_second",
+      "rate_limit_http_per_minute",
+      "rate_limit_http_per_hour",
+      "rate_limit_http_per_day",
+      "rate_limit_http_per_week",
+      "rate_limit_http_per_month",
+      "rate_limit_websocket_per_second",
+      "rate_limit_websocket_per_minute",
+      "rate_limit_websocket_per_hour",
+      "rate_limit_websocket_per_day",
+      "rate_limit_websocket_per_week",
+      "rate_limit_websocket_per_month",
+      "max_concurrent_connections",
+      "body_storage_threshold_bytes",
+      "retention_days",
+      "read_timeout_ms",
+      "http_exchanges_retention_weeks",
+      "websocket_sessions_retention_weeks",
+      "rule_executions_retention_weeks",
+      "max_http_exchanges_storage_mb",
+      "max_websocket_messages_storage_mb",
+      "http1_pool_size",
+      "http1_pool_timeout_ms",
+      "http1_idle_timeout_ms",
+      "http2_max_connections_per_host",
+      "http2_busy_threshold"
     ]
 
     # List fields that should be passed through as-is (already arrays)
@@ -425,7 +456,7 @@ defmodule ReactiveProxyWeb.SystemController do
     ]
 
     # Combine all allowed fields - only these can be converted to atoms
-    allowed_fields = atom_fields ++ boolean_fields ++ list_fields
+    allowed_fields = atom_fields ++ boolean_fields ++ integer_fields ++ list_fields
 
     params
     |> Enum.reduce(%{}, fn {key, value}, acc ->

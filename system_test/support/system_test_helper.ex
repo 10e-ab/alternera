@@ -100,6 +100,7 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
       response_text_body: Map.get(ex, "response_body"),
       request_is_truncated: ex["request_body_truncated"] || false,
       response_is_truncated: ex["response_body_truncated"] || false,
+      rule_evaluation_mode: parse_atom(ex["rule_evaluation_mode"]),
       inserted_at: parse_datetime(ex["inserted_at"])
     }
   end
@@ -107,6 +108,17 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   defp parse_datetime(nil), do: nil
   defp parse_datetime(dt) when is_binary(dt), do: DateTime.from_iso8601(dt) |> elem(1)
   defp parse_datetime(dt), do: dt
+
+  defp parse_atom(nil), do: nil
+  defp parse_atom(val) when is_atom(val), do: val
+
+  defp parse_atom("interpreted"), do: :interpreted
+  defp parse_atom("compiled"), do: :compiled
+
+  defp parse_atom(val) when is_binary(val) do
+    # Fallback for versioned modes like "compiled_v81" — safe since values come from our own API
+    String.to_atom(val)
+  end
 
   @doc """
   Query exchanges via direct database access (fallback).

@@ -699,7 +699,7 @@ defmodule ReactiveProxy.SystemTest.RoutingEngineTest do
 
       # Verify compiled mode is active
       mode = get_evaluation_mode(tenant.id)
-      assert match?({:compiled, _, ^version}, mode)
+      assert mode == "compiled_v#{version}"
 
       # Cleanup
       deactivate_compiled_mode(tenant.id)
@@ -818,7 +818,7 @@ defmodule ReactiveProxy.SystemTest.RoutingEngineTest do
 
       # Start in interpreted mode
       mode = get_evaluation_mode(tenant.id)
-      assert mode == :interpreted
+      assert mode == "interpreted"
 
       TestServer.add("/mode-switch-1",
         via: :get,
@@ -843,7 +843,7 @@ defmodule ReactiveProxy.SystemTest.RoutingEngineTest do
       # Switch to compiled mode
       {:ok, version} = compile_and_activate(tenant.id)
       mode = get_evaluation_mode(tenant.id)
-      assert match?({:compiled, _, ^version}, mode)
+      assert mode == "compiled_v#{version}"
 
       TestServer.add("/mode-switch-2",
         via: :get,
@@ -868,7 +868,7 @@ defmodule ReactiveProxy.SystemTest.RoutingEngineTest do
       # Switch back to interpreted
       deactivate_compiled_mode(tenant.id)
       mode = get_evaluation_mode(tenant.id)
-      assert mode == :interpreted
+      assert mode == "interpreted"
 
       # Cleanup
       delete_rule(tenant.id, rule.id, api_key)

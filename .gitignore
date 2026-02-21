@@ -53,6 +53,9 @@ test/tmp/
 .vscode/
 priv/mock_server_certs/
 
+# Environment configuration (contains secrets)
+.env
+
 # System test API key (created once, reused)
 .system_test_api_key
 

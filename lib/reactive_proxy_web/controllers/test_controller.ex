@@ -444,7 +444,7 @@ defmodule ReactiveProxyWeb.TestController do
 
     query =
       from e in query,
-        order_by: [desc: e.inserted_at],
+        order_by: [desc: e.created_at],
         limit: ^limit,
         offset: ^offset
 
@@ -463,9 +463,12 @@ defmodule ReactiveProxyWeb.TestController do
           status: ex.status_code,
           request_headers: ex.request_headers,
           response_headers: ex.response_headers,
+          request_body: ex.request_text_body || ex.request_binary_body,
+          response_body: ex.response_text_body || ex.response_binary_body,
           request_body_truncated: ex.request_is_truncated,
           response_body_truncated: ex.response_is_truncated,
-          inserted_at: ex.inserted_at
+          rule_evaluation_mode: ex.rule_evaluation_mode,
+          inserted_at: ex.created_at
         }
       end)
 
@@ -518,7 +521,7 @@ defmodule ReactiveProxyWeb.TestController do
             response_body: exchange.response_text_body || exchange.response_binary_body,
             request_body_truncated: exchange.request_is_truncated,
             response_body_truncated: exchange.response_is_truncated,
-            inserted_at: exchange.inserted_at
+            inserted_at: exchange.created_at
           }
         })
 
@@ -562,14 +565,18 @@ defmodule ReactiveProxyWeb.TestController do
     alias ReactiveProxy.RoutingRules.{CompilationSupervisor, RuleEvaluator, Storage}
 
     compiler_options = Map.get(params, "compiler_options", %{})
-    opts = if compiler_options == %{}, do: [], else: [options: compiler_options]
+
+    # Use synchronous compilation so we can reliably get the version and activate it
+    opts =
+      [async: false] ++
+        if(compiler_options == %{}, do: [], else: [compiler_options: compiler_options])
 
     case CompilationSupervisor.compile_tenant(tenant_id, opts) do
       :ok ->
         # Get the compilation status to find the version
         case Storage.get_compilation_status(tenant_id) do
           {:ok, status} ->
-            version = status.latest_version
+            version = status.module_version
 
             if version do
               # Activate the compiled version
@@ -726,10 +733,9 @@ defmodule ReactiveProxyWeb.TestController do
         json(conn, %{
           success: true,
           status: %{
-            latest_version: status.latest_version,
+            latest_version: status.module_version,
             active_version: status.active_version,
-            last_compiled_at:
-              if(status.last_compiled_at, do: DateTime.to_iso8601(status.last_compiled_at)),
+            compiled_at: if(status.compiled_at, do: DateTime.to_iso8601(status.compiled_at)),
             compilation_time_ms: status.compilation_time_ms
           }
         })
@@ -1063,11 +1069,15 @@ defmodule ReactiveProxyWeb.TestController do
               id: ex.id,
               tenant_id: ex.tenant_id,
               routing_rule_id: ex.routing_rule_id,
+              exchange_id: ex.exchange_id,
+              request_id: ex.request_id,
               success: ex.success,
               execution_time_ms: ex.execution_time_ms,
-              request_method: ex.request_method,
-              request_url: ex.request_url,
-              response_status: ex.response_status,
+              method: ex.method,
+              original_url: ex.original_url,
+              transformed_url: ex.transformed_url,
+              conditions_matched: ex.conditions_matched,
+              transformations_applied: ex.transformations_applied,
               error_message: ex.error_message,
               inserted_at: ex.inserted_at
             }

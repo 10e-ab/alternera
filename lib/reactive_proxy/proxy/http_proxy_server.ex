@@ -1788,7 +1788,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     end
 
     # SECURITY: Validate host to prevent SSRF attacks
-    case SsrfProtection.validate_connection(host, port) do
+    ssrf_allowlist = Application.get_env(:reactive_proxy, :ssrf_connect_allowlist, [])
+
+    case SsrfProtection.validate_connection(host, port, allowlist: ssrf_allowlist) do
       :ok ->
         # Host validation passed, proceed with connection
         connect_to_upstream(socket, host, port, request_data, client_ip, tenant_id)
@@ -3279,8 +3281,6 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
   # Add content-length header if body exists and not already streaming
   # For HEAD requests, preserve the upstream Content-Length (RFC 7231 §4.3.2)
-  defp add_content_length_header(response, method \\ "GET")
-
   defp add_content_length_header(response, "HEAD"), do: response
 
   defp add_content_length_header(response, _method) do
@@ -4026,8 +4026,6 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   defp log_redirect_if_applicable(_response, _request_data), do: :ok
 
   # For HEAD requests, preserve the upstream Content-Length (RFC 7231 §4.3.2)
-  defp add_content_length_to_response(response, method \\ "GET")
-
   defp add_content_length_to_response(response, "HEAD"), do: response
 
   defp add_content_length_to_response(%{body_capture_result_pid: _} = response, _method),
@@ -9308,10 +9306,12 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         # We're using compiled rules, check the compiler options
         case get_compiler_options_for_version(tenant_id, version) do
           {:ok, options} ->
-            # Check if record_exchanges is enabled (handle both string and atom keys)
+            # Record exchanges by default in compiled mode, unless explicitly disabled
             result =
-              Map.get(options, "record_exchanges", false) ||
-                Map.get(options, :record_exchanges, false)
+              case Map.fetch(options, "record_exchanges") do
+                {:ok, val} -> !!val
+                :error -> !!Map.get(options, :record_exchanges, true)
+              end
 
             Logger.debug(
               "[should_record_exchange] compiled mode: tenant=#{tenant_id} version=#{version} options=#{inspect(options)} result=#{result}"

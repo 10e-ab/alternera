@@ -86,6 +86,10 @@ config :reactive_proxy,
   #
   # See TestController for the full list of endpoints exposed.
   test_mode_enabled: false,
+  # Allowlist for SSRF protection on CONNECT tunnel passthrough.
+  # Hosts in this list bypass loopback/private IP checks during CONNECT tunneling.
+  # Used in dev/test to allow CONNECT tunnels to localhost TestServer instances.
+  ssrf_connect_allowlist: [],
   # Feature flags for experimental/optional features
   # When disabled: tabs hidden, buttons hidden, schedulers don't run
   features: %{

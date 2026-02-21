@@ -36,6 +36,11 @@ defmodule ReactiveProxy.RateLimiting.RateLimitManager do
   @pdict_counter_table_key :rate_limit_manager_counter_table
   @pdict_mode_table_key :rate_limit_manager_mode_table
 
+  @manual_override_reason "manual_override"
+
+  @doc "Returns the manual override reason string, for use by other modules."
+  def manual_override_reason, do: @manual_override_reason
+
   # Valid values for safe atom conversion from database
   @valid_traffic_types %{
     "http" => :http,
@@ -182,6 +187,28 @@ defmodule ReactiveProxy.RateLimiting.RateLimitManager do
   end
 
   @doc """
+  Get current recording mode and reason for a tenant/traffic_type.
+  Returns {mode, reason} or {:recording, nil} as default.
+  """
+  @spec get_mode_with_reason(Ecto.UUID.t(), :http | :websocket) ::
+          {atom(), String.t() | nil}
+  def get_mode_with_reason(tenant_id, traffic_type) do
+    key = {tenant_id, traffic_type}
+    table = mode_table_name()
+
+    if table_exists?(table) do
+      case :ets.lookup(table, key) do
+        [{^key, mode, reason}] -> {mode, reason}
+        [] -> {:recording, nil}
+      end
+    else
+      {:recording, nil}
+    end
+  rescue
+    ArgumentError -> {:recording, nil}
+  end
+
+  @doc """
   Set recording mode for a tenant/traffic_type.
   """
   @spec set_mode(Ecto.UUID.t(), :http | :websocket, atom(), String.t()) :: :ok
@@ -293,7 +320,7 @@ defmodule ReactiveProxy.RateLimiting.RateLimitManager do
   @impl true
   def handle_call({:manual_override, tenant_id, traffic_type, mode}, _from, state) do
     key = {tenant_id, traffic_type}
-    reason = "manual_override"
+    reason = @manual_override_reason
     :ets.insert(state.mode_table, {key, mode, reason})
 
     Logger.warning(
@@ -485,9 +512,13 @@ defmodule ReactiveProxy.RateLimiting.RateLimitManager do
       :ets.match(mode_table, {:"$1", :passthrough, :"$2"})
       |> Enum.map(fn [key, reason] -> {key, reason} end)
 
-    Enum.each(passthrough_modes, fn {{tenant_id, traffic_type}, _reason} ->
-      # Check if all counters for this tenant/traffic_type are below threshold
-      if all_windows_below_threshold?(tenant_id, traffic_type, state) do
+    Enum.each(passthrough_modes, fn {{tenant_id, traffic_type}, reason} ->
+      # Skip manual overrides — they should only be resumed explicitly
+      if reason == @manual_override_reason do
+        :ok
+      else
+        # Check if all counters for this tenant/traffic_type are below threshold
+        if all_windows_below_threshold?(tenant_id, traffic_type, state) do
         # Auto-resume - update ETS directly to avoid deadlock
         key = {tenant_id, traffic_type}
         :ets.insert(mode_table, {key, :recording, "auto_resumed"})
@@ -514,6 +545,7 @@ defmodule ReactiveProxy.RateLimiting.RateLimitManager do
             timestamp: DateTime.utc_now()
           }
         )
+        end
       end
     end)
   end

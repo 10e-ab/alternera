@@ -2707,7 +2707,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
       nil ->
         # Not cached, load from DB
         case Tenant.get_by_id(%{id: tenant_id}, actor: current_user) do
-          {:ok, tenant} = result ->
+          {:ok, _tenant} = result ->
             Process.put(cache_key, result)
             result
 
