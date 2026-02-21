@@ -559,9 +559,25 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
   defp connect(scheme, host, port, max_idle_time, tenant_id, _opts) do
     Logger.debug("Establishing new HTTP/1.1 connection to #{scheme}://#{host}:#{port}")
 
+    t_opts = transport_opts(scheme, tenant_id, host)
+
+    case t_opts do
+      {:error, reason} ->
+        Logger.error(
+          "HTTP/1.1 pool connection aborted for #{scheme}://#{host}:#{port}: #{inspect(reason)}"
+        )
+
+        {nil, reason}
+
+      {:ok, opts} ->
+        connect_with_opts(scheme, host, port, max_idle_time, tenant_id, opts)
+    end
+  end
+
+  defp connect_with_opts(scheme, host, port, max_idle_time, tenant_id, t_opts) do
     conn_opts = [
       mode: :passive,
-      transport_opts: transport_opts(scheme, tenant_id, host),
+      transport_opts: t_opts,
       # Add connection timeout to prevent hanging on unreachable hosts
       timeout: 30_000,
       # Skip target validation to allow non-RFC-3986-compliant URIs from clients
@@ -620,65 +636,67 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
        when is_binary(tenant_id) and is_binary(hostname) do
     # Get SSL options from CertificateVerifier
     # Settings are cached in SettingsCache GenServer, shared across all processes
-    ssl_opts =
-      case CertificateVerifier.get_ssl_options(tenant_id, hostname) do
-        {:ok, opts} ->
-          opts
+    case CertificateVerifier.get_ssl_options(tenant_id, hostname) do
+      {:ok, ssl_opts} ->
+        # Merge with TLS and TCP optimizations
+        {:ok,
+         ssl_opts ++
+           [
+             # TLS 1.3 preferred - 1-RTT handshake vs 2-RTT for TLS 1.2 (~40% faster)
+             versions: [:"tlsv1.3", :"tlsv1.2"],
+             # TLS 1.3 session tickets for 0-RTT resumption
+             session_tickets: :auto,
+             # TLS 1.2 session resumption via session IDs
+             reuse_sessions: true,
+             # Enable TCP keepalive to prevent server from closing idle connections
+             keepalive: true,
+             # Disable Nagle's algorithm for lower latency
+             nodelay: true,
+             # Larger buffers for faster TLS handshakes
+             sndbuf: 256 * 1024,
+             recbuf: 256 * 1024
+           ]}
 
-        {:error, reason} ->
-          Logger.warning(
-            "Failed to get SSL options for tenant #{tenant_id}, host #{hostname}: #{inspect(reason)}. Using verify_none."
-          )
+      {:error, reason} ->
+        Logger.error(
+          "CertificateVerifier failed for tenant #{tenant_id}, host #{hostname}: #{inspect(reason)}"
+        )
 
-          [verify: :verify_none]
-      end
-
-    # Merge with TLS and TCP optimizations
-    ssl_opts ++
-      [
-        # TLS 1.3 preferred - 1-RTT handshake vs 2-RTT for TLS 1.2 (~40% faster)
-        versions: [:"tlsv1.3", :"tlsv1.2"],
-        # TLS 1.3 session tickets for 0-RTT resumption
-        session_tickets: :auto,
-        # TLS 1.2 session resumption via session IDs
-        reuse_sessions: true,
-        # Enable TCP keepalive to prevent server from closing idle connections
-        keepalive: true,
-        # Disable Nagle's algorithm for lower latency
-        nodelay: true,
-        # Larger buffers for faster TLS handshakes
-        sndbuf: 256 * 1024,
-        recbuf: 256 * 1024
-      ]
+        {:error, %Mint.TransportError{reason: {:tls_verification_failed, reason}}}
+    end
   end
 
   defp transport_opts(:https, _tenant_id, _hostname) do
+    Logger.warning("HTTPS connection without tenant TLS settings — falling back to verify_none")
+
     # Fallback when tenant_id or hostname not available
-    [
-      verify: :verify_none,
-      # TLS 1.3 preferred - 1-RTT handshake vs 2-RTT for TLS 1.2
-      versions: [:"tlsv1.3", :"tlsv1.2"],
-      # TLS 1.3 session tickets for 0-RTT resumption
-      session_tickets: :auto,
-      # TLS 1.2 session resumption
-      reuse_sessions: true,
-      keepalive: true,
-      nodelay: true,
-      sndbuf: 256 * 1024,
-      recbuf: 256 * 1024
-    ]
+    {:ok,
+     [
+       verify: :verify_none,
+       # TLS 1.3 preferred - 1-RTT handshake vs 2-RTT for TLS 1.2
+       versions: [:"tlsv1.3", :"tlsv1.2"],
+       # TLS 1.3 session tickets for 0-RTT resumption
+       session_tickets: :auto,
+       # TLS 1.2 session resumption
+       reuse_sessions: true,
+       keepalive: true,
+       nodelay: true,
+       sndbuf: 256 * 1024,
+       recbuf: 256 * 1024
+     ]}
   end
 
   defp transport_opts(_scheme, _tenant_id, _hostname) do
-    [
-      # Enable TCP keepalive for HTTP connections too
-      keepalive: true,
-      # Disable Nagle's algorithm for lower latency
-      nodelay: true,
-      # Match client-side buffer sizes for consistency
-      sndbuf: 256 * 1024,
-      recbuf: 256 * 1024
-    ]
+    {:ok,
+     [
+       # Enable TCP keepalive for HTTP connections too
+       keepalive: true,
+       # Disable Nagle's algorithm for lower latency
+       nodelay: true,
+       # Match client-side buffer sizes for consistency
+       sndbuf: 256 * 1024,
+       recbuf: 256 * 1024
+     ]}
   end
 
   defp make_request(conn, path, method, headers, body, timeout, response_callback) do
