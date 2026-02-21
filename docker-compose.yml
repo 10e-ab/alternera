@@ -24,12 +24,17 @@ services:
       context: .
       dockerfile: Dockerfile.dev
     container_name: reactive_proxy_app
+    restart: unless-stopped
     depends_on:
       postgres:
         condition: service_healthy
     # Host networking so the app sees real client IPs (127.0.0.3, 127.0.0.4, etc.)
     # Required for IP-based tenant identification in load tests and system tests
     network_mode: host
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 524288
     env_file: .env
     environment:
       MIX_ENV: dev

@@ -519,32 +519,32 @@ defmodule ReactiveProxy.RateLimiting.RateLimitManager do
       else
         # Check if all counters for this tenant/traffic_type are below threshold
         if all_windows_below_threshold?(tenant_id, traffic_type, state) do
-        # Auto-resume - update ETS directly to avoid deadlock
-        key = {tenant_id, traffic_type}
-        :ets.insert(mode_table, {key, :recording, "auto_resumed"})
+          # Auto-resume - update ETS directly to avoid deadlock
+          key = {tenant_id, traffic_type}
+          :ets.insert(mode_table, {key, :recording, "auto_resumed"})
 
-        Logger.info(
-          "[RateLimitManager] Auto-resumed recording for tenant #{tenant_id}/#{traffic_type}"
-        )
+          Logger.info(
+            "[RateLimitManager] Auto-resumed recording for tenant #{tenant_id}/#{traffic_type}"
+          )
 
-        # Log event (async)
-        Task.start(fn ->
-          log_auto_resumed_event(tenant_id, traffic_type)
-        end)
+          # Log event (async)
+          Task.start(fn ->
+            log_auto_resumed_event(tenant_id, traffic_type)
+          end)
 
-        # Broadcast auto-resume to StreamBuffer
-        counters = get_all_counters_for_tenant(tenant_id, traffic_type, state)
+          # Broadcast auto-resume to StreamBuffer
+          counters = get_all_counters_for_tenant(tenant_id, traffic_type, state)
 
-        broadcast_rate_limit_update(
-          tenant_id,
-          :auto_resumed,
-          %{
-            traffic_type: traffic_type,
-            mode: :recording,
-            counters: counters,
-            timestamp: DateTime.utc_now()
-          }
-        )
+          broadcast_rate_limit_update(
+            tenant_id,
+            :auto_resumed,
+            %{
+              traffic_type: traffic_type,
+              mode: :recording,
+              counters: counters,
+              timestamp: DateTime.utc_now()
+            }
+          )
         end
       end
     end)

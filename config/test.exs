@@ -5,7 +5,12 @@ config :reactive_proxy,
   # Enable test mode for testing features
   test_mode_enabled: true,
   # Enable dev routes in test so we can verify they require authentication
-  dev_routes: true
+  dev_routes: true,
+  features: %{
+    probes_enabled: false,
+    scenarios_enabled: false,
+    observatory_enabled: true
+  }
 
 config :bcrypt_elixir, log_rounds: 1
 config :ash, policies: [show_policy_breakdowns?: true], disable_async?: true
