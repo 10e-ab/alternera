@@ -25,6 +25,7 @@ import Sortable from "sortablejs";
 import TimelineChart from "./hooks/timeline_chart";
 import VariableInput from "./hooks/variable_input";
 import ResizableTable from "./hooks/resizable_table";
+import ObservatoryChart from "./hooks/observatory_chart";
 
 // Download hook to handle file downloads from LiveView
 const DownloadHook = {
@@ -2012,6 +2013,7 @@ const liveSocket = new LiveSocket("/live", Socket, {
     ResizableTable: ResizableTable,
     ConnectionTimer: ConnectionTimer,
     PendingTimer: PendingTimer,
+    ObservatoryChart: ObservatoryChart,
   },
 });
 // Show progress bar on live navigation and form submits
