@@ -12,6 +12,7 @@ defmodule ReactiveProxy.Application do
   use Application
   require Logger
 
+  alias ReactiveProxy.Observatory.TestRun, as: ObservatoryTestRun
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.Proxy.H2DirectWriter
   alias ReactiveProxy.Proxy.HPAXWriterAgent
@@ -102,6 +103,11 @@ defmodule ReactiveProxy.Application do
         Task.start(fn ->
           # Use 0 minutes to close any "connected"/"connecting" sessions immediately
           WebSocketSessionCleanup.cleanup_stale_sessions(stale_after_minutes: 0)
+        end)
+
+        # Mark any observatory runs stuck in running/pending as failed
+        Task.start(fn ->
+          ObservatoryTestRun.fail_stuck_runs()
         end)
 
         # Attach telemetry handlers after supervisor starts

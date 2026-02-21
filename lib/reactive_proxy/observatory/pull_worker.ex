@@ -1,0 +1,246 @@
+defmodule ReactiveProxy.Observatory.PullWorker do
+  @moduledoc """
+  Oban worker that checks for new code, pulls if needed, and kicks off the test worker chain.
+
+  Flow:
+  1. `git fetch` to check for new commits
+  2. If no new commits: create TestRun, enqueue TestWorker directly
+  3. If new commits: `git pull`, `mix deps.get`, `mix compile`, enqueue RestartWorker
+
+  Respects the :observatory_enabled feature flag. When disabled, returns :ok immediately.
+  """
+
+  use Oban.Worker,
+    queue: :observatory,
+    max_attempts: 3,
+    unique: [period: 300, states: [:available, :scheduled, :executing]]
+
+  require Logger
+
+  alias ReactiveProxy.Observatory.RestartWorker
+  alias ReactiveProxy.Observatory.TestRun
+  alias ReactiveProxy.Observatory.TestWorker
+
+  @valid_test_types ~w(system load)
+
+  @impl Oban.Worker
+  def perform(%Oban.Job{args: args, attempt: attempt}) do
+    if ReactiveProxy.Features.observatory_enabled?() do
+      do_perform(args, attempt)
+    else
+      :ok
+    end
+  end
+
+  defp do_perform(args, attempt) do
+    test_type = Map.get(args, "test_type", "system")
+    trigger = if Map.get(args, "trigger") == "manual", do: :manual, else: :scheduled
+    project_root = File.cwd!()
+
+    with {:ok, _} <- git_fetch(project_root),
+         {:ok, has_changes} <- check_for_changes(project_root),
+         {:ok, git_info} <- get_git_info(project_root) do
+      if has_changes do
+        handle_new_code(project_root, test_type, trigger, git_info)
+      else
+        handle_no_changes(test_type, trigger, git_info)
+      end
+    else
+      {:error, reason} ->
+        Logger.error("Observatory PullWorker failed: #{inspect(reason)}")
+
+        if attempt >= 3 do
+          create_error_notification(reason)
+        end
+
+        {:error, reason}
+    end
+  end
+
+  defp handle_new_code(project_root, test_type, trigger, _git_info) do
+    Logger.info("Observatory: new commits detected, pulling changes")
+
+    with {:ok, _} <- git_pull(project_root),
+         {:ok, _} <- run_deps_get(project_root),
+         {:ok, _} <- run_compile(project_root),
+         {:ok, updated_git_info} <- get_git_info(project_root),
+         {:ok, run} <- create_test_run(test_type, trigger, updated_git_info) do
+      broadcast_run_created(run.id)
+
+      Logger.info("Observatory: enqueuing RestartWorker for run #{run.id}")
+
+      case %{"run_id" => run.id, "test_type" => test_type}
+           |> RestartWorker.new(scheduled_in: 10)
+           |> Oban.insert() do
+        {:ok, _job} ->
+          :ok
+
+        {:error, error} ->
+          Logger.error(
+            "Observatory PullWorker: failed to enqueue RestartWorker for run #{run.id}: #{inspect(error)}"
+          )
+
+          {:error, error}
+      end
+    else
+      {:error, reason} ->
+        Logger.error("Observatory PullWorker: failed after git pull: #{inspect(reason)}")
+        {:error, reason}
+    end
+  end
+
+  defp handle_no_changes(test_type, trigger, git_info) do
+    Logger.info("Observatory: no new commits, running tests directly")
+
+    case create_test_run(test_type, trigger, git_info) do
+      {:ok, run} ->
+        broadcast_run_created(run.id)
+
+        Logger.info("Observatory: enqueuing TestWorker for run #{run.id}")
+
+        case %{"run_id" => run.id, "test_type" => test_type}
+             |> TestWorker.new()
+             |> Oban.insert() do
+          {:ok, _job} ->
+            :ok
+
+          {:error, error} ->
+            Logger.error(
+              "Observatory PullWorker: failed to enqueue TestWorker for run #{run.id}: #{inspect(error)}"
+            )
+
+            {:error, error}
+        end
+
+      {:error, reason} ->
+        Logger.error("Observatory PullWorker: failed to create test run: #{inspect(reason)}")
+        {:error, reason}
+    end
+  end
+
+  defp create_test_run(test_type, trigger, git_info) when test_type in @valid_test_types do
+    type = String.to_existing_atom(test_type)
+
+    TestRun.create(
+      %{
+        type: type,
+        trigger: trigger,
+        git_sha: git_info.sha,
+        git_branch: git_info.branch,
+        git_commit_message: git_info.message
+      },
+      actor: ReactiveProxy.SystemActor.new()
+    )
+  end
+
+  defp git_fetch(project_root) do
+    case System.cmd("git", ["fetch"], cd: project_root, stderr_to_stdout: true) do
+      {output, 0} -> {:ok, output}
+      {output, code} -> {:error, "git fetch failed (exit #{code}): #{output}"}
+    end
+  end
+
+  defp check_for_changes(project_root) do
+    case System.cmd("git", ["rev-parse", "--abbrev-ref", "HEAD"],
+           cd: project_root,
+           stderr_to_stdout: true
+         ) do
+      {branch, 0} ->
+        branch = String.trim(branch)
+
+        if valid_git_ref?(branch) do
+          compare_local_remote(branch, project_root)
+        else
+          {:error, "invalid branch name: #{inspect(branch)}"}
+        end
+
+      {output, code} ->
+        {:error, "git rev-parse failed (exit #{code}): #{output}"}
+    end
+  end
+
+  defp compare_local_remote(branch, project_root) do
+    local_result =
+      System.cmd("git", ["rev-parse", "HEAD"], cd: project_root, stderr_to_stdout: true)
+
+    remote_result =
+      System.cmd("git", ["rev-parse", "origin/#{branch}"],
+        cd: project_root,
+        stderr_to_stdout: true
+      )
+
+    case {local_result, remote_result} do
+      {{local_sha, 0}, {remote_sha, 0}} ->
+        {:ok, String.trim(local_sha) != String.trim(remote_sha)}
+
+      _ ->
+        # If we can't compare (e.g., no remote tracking), assume no changes
+        {:ok, false}
+    end
+  end
+
+  defp get_git_info(project_root) do
+    with {sha, 0} <-
+           System.cmd("git", ["rev-parse", "HEAD"], cd: project_root, stderr_to_stdout: true),
+         {branch, 0} <-
+           System.cmd("git", ["rev-parse", "--abbrev-ref", "HEAD"],
+             cd: project_root,
+             stderr_to_stdout: true
+           ),
+         {message, 0} <-
+           System.cmd("git", ["log", "-1", "--format=%s"],
+             cd: project_root,
+             stderr_to_stdout: true
+           ) do
+      {:ok,
+       %{
+         sha: String.trim(sha),
+         branch: String.trim(branch),
+         message: String.trim(message)
+       }}
+    else
+      {output, code} -> {:error, "git info failed (exit #{code}): #{output}"}
+    end
+  end
+
+  defp git_pull(project_root) do
+    case System.cmd("git", ["pull"], cd: project_root, stderr_to_stdout: true) do
+      {output, 0} -> {:ok, output}
+      {output, code} -> {:error, "git pull failed (exit #{code}): #{output}"}
+    end
+  end
+
+  defp run_deps_get(project_root) do
+    case System.cmd("mix", ["deps.get"], cd: project_root, stderr_to_stdout: true) do
+      {output, 0} -> {:ok, output}
+      {output, code} -> {:error, "mix deps.get failed (exit #{code}): #{output}"}
+    end
+  end
+
+  defp run_compile(project_root) do
+    case System.cmd("mix", ["compile"], cd: project_root, stderr_to_stdout: true) do
+      {output, 0} -> {:ok, output}
+      {output, code} -> {:error, "mix compile failed (exit #{code}): #{output}"}
+    end
+  end
+
+  defp broadcast_run_created(run_id) do
+    Phoenix.PubSub.broadcast(
+      ReactiveProxy.PubSub,
+      "observatory:runs",
+      {:run_created, run_id}
+    )
+  end
+
+  # Validate git ref names to prevent injection via branch names
+  defp valid_git_ref?(ref) do
+    Regex.match?(~r/\A[a-zA-Z0-9._\-\/]+\z/, ref)
+  end
+
+  defp create_error_notification(reason) do
+    # Log at error level - notifications require tenant_id which observatory doesn't have
+    Logger.error(
+      "Observatory PullWorker FINAL FAILURE (all attempts exhausted): #{inspect(reason)}"
+    )
+  end
+end
