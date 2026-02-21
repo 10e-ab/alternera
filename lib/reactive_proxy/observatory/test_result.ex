@@ -1,0 +1,102 @@
+defmodule ReactiveProxy.Observatory.TestResult do
+  @moduledoc """
+  Stores individual test outcomes per test run.
+  """
+
+  use Ash.Resource,
+    domain: ReactiveProxy.Observatory,
+    data_layer: AshPostgres.DataLayer,
+    authorizers: [Ash.Policy.Authorizer]
+
+  postgres do
+    table "observatory_test_results"
+    repo ReactiveProxy.Repo
+
+    custom_indexes do
+      index [:test_run_id]
+      index [:test_run_id, :status]
+    end
+  end
+
+  code_interface do
+    define :create
+    define :by_run, args: [:test_run_id]
+    define :failures_by_run, args: [:test_run_id]
+  end
+
+  actions do
+    defaults [:read]
+
+    create :create do
+      primary? true
+
+      accept [
+        :test_file,
+        :test_name,
+        :status,
+        :duration_ms,
+        :error_message,
+        :stacktrace,
+        :test_run_id
+      ]
+    end
+
+    read :by_run do
+      argument :test_run_id, :uuid, allow_nil?: false
+
+      filter expr(test_run_id == ^arg(:test_run_id))
+
+      prepare fn query, _context ->
+        Ash.Query.sort(query, [:status, :test_file])
+      end
+    end
+
+    read :failures_by_run do
+      argument :test_run_id, :uuid, allow_nil?: false
+
+      filter expr(test_run_id == ^arg(:test_run_id) and status in [:fail, :error])
+
+      prepare fn query, _context ->
+        Ash.Query.sort(query, [:test_file])
+      end
+    end
+  end
+
+  policies do
+    bypass actor_attribute_equals(:system, true) do
+      authorize_if always()
+    end
+
+    policy action_type(:read) do
+      authorize_if always()
+    end
+  end
+
+  attributes do
+    uuid_primary_key :id
+
+    attribute :test_file, :string do
+      allow_nil? false
+    end
+
+    attribute :test_name, :string
+
+    attribute :status, :atom do
+      allow_nil? false
+      constraints one_of: [:pass, :fail, :skip, :error]
+    end
+
+    attribute :duration_ms, :integer
+    attribute :error_message, :string
+    attribute :stacktrace, :string
+
+    create_timestamp :inserted_at
+  end
+
+  relationships do
+    belongs_to :test_run, ReactiveProxy.Observatory.TestRun do
+      allow_nil? false
+      public? true
+    end
+  end
+end
