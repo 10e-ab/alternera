@@ -46,6 +46,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
        |> assign(
          page_title: "Observatory",
          current_scope: current_user,
+         timezone: current_user.timezone || "UTC",
          total_count: total_count,
          displayed_count: length(runs),
          # Filters
@@ -346,7 +347,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <Layouts.app flash={@flash} current_scope={@current_scope}>
+    <Layouts.app flash={@flash} current_scope={@current_scope} current_user={@current_user}>
       <div class="max-w-7xl mx-auto px-4 py-6">
         <h1 class="text-2xl font-bold mb-6">Test Observatory</h1>
 
@@ -509,6 +510,18 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                   </div>
                 </div>
 
+                <%!-- Response Time Chart --%>
+                <div class="bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700 p-6">
+                  <h2 class="text-lg font-medium mb-4">Avg Response Time (Proxy vs Direct)</h2>
+                  <div
+                    id="response-time-chart"
+                    phx-hook="ObservatoryChart"
+                    phx-update="ignore"
+                    style="min-height: 250px;"
+                  >
+                  </div>
+                </div>
+
                 <%!-- Error Rate Chart --%>
                 <div class="bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700 p-6">
                   <h2 class="text-lg font-medium mb-4">Error Rate</h2>
@@ -647,10 +660,23 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
           </:col>
           <:col :let={run} label="Started">
             <span class="text-gray-500">
-              <%= if run.started_at do %>
-                <.relative_time datetime={run.started_at} />
+              <%= if run.status in [:running, :pending] do %>
+                <%= if run.started_at do %>
+                  <span
+                    id={"run-timer-#{run.id}"}
+                    phx-hook="PendingTimer"
+                    data-requested-at={DateTime.to_iso8601(run.started_at)}
+                    class="font-mono text-xs text-yellow-600 dark:text-yellow-400 italic"
+                  >
+                    ~0s
+                  </span>
+                <% else %>
+                  Pending...
+                <% end %>
               <% else %>
-                <.relative_time datetime={run.inserted_at} />
+                <span title={format_absolute_datetime(run.started_at || run.inserted_at, @timezone)}>
+                  {format_table_datetime(run.started_at || run.inserted_at, @timezone)}
+                </span>
               <% end %>
             </span>
           </:col>
@@ -1062,22 +1088,32 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
 
   defp status_class(_), do: "bg-gray-100 text-gray-600"
 
-  defp relative_time(assigns) do
-    ~H"""
-    <time datetime={DateTime.to_iso8601(@datetime)} title={DateTime.to_string(@datetime)}>
-      {format_relative(@datetime)}
-    </time>
-    """
-  end
+  defp format_table_datetime(nil, _timezone), do: "—"
 
-  defp format_relative(datetime) do
-    diff = DateTime.diff(DateTime.utc_now(), datetime, :second)
+  defp format_table_datetime(datetime, timezone) do
+    diff_seconds = DateTime.diff(DateTime.utc_now(), datetime, :second)
 
     cond do
-      diff < 60 -> "#{diff}s ago"
-      diff < 3600 -> "#{div(diff, 60)}m ago"
-      diff < 86_400 -> "#{div(diff, 3600)}h ago"
-      true -> "#{div(diff, 86_400)}d ago"
+      diff_seconds < 60 -> "#{diff_seconds}s ago"
+      diff_seconds < 3600 -> "#{div(diff_seconds, 60)}m ago"
+      diff_seconds < 86_400 -> "#{div(diff_seconds, 3600)}h ago"
+      true -> format_absolute_datetime(datetime, timezone)
+    end
+  end
+
+  defp format_absolute_datetime(nil, _timezone), do: ""
+
+  defp format_absolute_datetime(datetime, timezone) do
+    case DateTime.shift_zone(datetime, timezone) do
+      {:ok, local_time} ->
+        Calendar.strftime(local_time, "%Y-%m-%d %H:%M:%S")
+
+      {:error, reason} ->
+        Logger.warning(
+          "Observatory: timezone conversion failed for #{timezone}: #{inspect(reason)}"
+        )
+
+        Calendar.strftime(datetime, "%Y-%m-%d %H:%M:%S")
     end
   end
 
@@ -1360,12 +1396,25 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
         %{name: label, data: data}
       end)
 
-    throughput_data = load_metric_trend("throughput", scenario_number, protocol, cutoff, actor)
+    proxy_throughput = load_metric_trend("throughput", scenario_number, protocol, cutoff, actor)
+
+    direct_throughput =
+      load_metric_trend("direct_throughput", scenario_number, protocol, cutoff, actor)
+
+    proxy_avg_latency = load_metric_trend("avg_latency", scenario_number, protocol, cutoff, actor)
+
+    direct_avg_latency =
+      load_metric_trend("direct_avg_latency", scenario_number, protocol, cutoff, actor)
+
     error_data = load_metric_trend("error_rate", scenario_number, protocol, cutoff, actor)
 
     has_data =
       Enum.any?(latency_series, fn s -> s.data != [] end) or
-        throughput_data != [] or error_data != []
+        proxy_throughput != [] or
+        direct_throughput != [] or
+        proxy_avg_latency != [] or
+        direct_avg_latency != [] or
+        error_data != []
 
     socket
     |> assign(load_trend_empty?: not has_data)
@@ -1382,14 +1431,31 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     })
     |> push_event("observatory:init", %{
       chart_id: "throughput-chart",
-      series_names: ["Throughput"],
+      series_names: ["Proxy", "Direct"],
       y_label: "Requests/s",
       y_format: "rps",
-      colors: ["#10B981"]
+      colors: ["#3B82F6", "#10B981"]
     })
     |> push_event("observatory:data", %{
       chart_id: "throughput-chart",
-      series: [%{name: "Throughput", data: throughput_data}]
+      series: [
+        %{name: "Proxy", data: proxy_throughput},
+        %{name: "Direct", data: direct_throughput}
+      ]
+    })
+    |> push_event("observatory:init", %{
+      chart_id: "response-time-chart",
+      series_names: ["Proxy", "Direct"],
+      y_label: "Avg Response Time",
+      y_format: "ms",
+      colors: ["#3B82F6", "#10B981"]
+    })
+    |> push_event("observatory:data", %{
+      chart_id: "response-time-chart",
+      series: [
+        %{name: "Proxy", data: proxy_avg_latency},
+        %{name: "Direct", data: direct_avg_latency}
+      ]
     })
     |> push_event("observatory:init", %{
       chart_id: "error-chart",
@@ -1530,6 +1596,10 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
 
   defp apply_filters(query, filters) do
     query
+    # Always hide parent wrapper rows (load runs with no protocol). These are internal
+    # orchestrator records that group per-protocol child runs — they should never be
+    # surfaced in the UI. Keep in sync with wrapper_run?/1 for PubSub live updates.
+    |> Ash.Query.filter(not (type == :load and (is_nil(protocol) or protocol == "")))
     |> maybe_filter_type(filters["type"])
     |> maybe_filter_status(filters["status"])
   end
@@ -1572,22 +1642,18 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   end
 
   defp run_passes_filters?(run, filters) do
-    type_ok =
-      case filters["type"] do
-        nil -> true
-        "" -> true
-        type -> to_string(run.type) == type
-      end
-
-    status_ok =
-      case filters["status"] do
-        nil -> true
-        "" -> true
-        status -> to_string(run.status) == status
-      end
-
-    type_ok and status_ok
+    not wrapper_run?(run) and
+      filter_matches?(filters["type"], run.type) and
+      filter_matches?(filters["status"], run.status)
   end
+
+  defp wrapper_run?(%{type: :load, protocol: nil}), do: true
+  defp wrapper_run?(%{type: :load, protocol: ""}), do: true
+  defp wrapper_run?(_), do: false
+
+  defp filter_matches?(nil, _value), do: true
+  defp filter_matches?("", _value), do: true
+  defp filter_matches?(filter, value), do: to_string(value) == filter
 
   defp count_filtered_runs(filters, actor) do
     case apply_filters(TestRun, filters) |> Ash.count(actor: actor) do

@@ -394,10 +394,12 @@ defmodule ReactiveProxy.Observatory.TestWorker do
     json_metrics =
       case File.ls(reports_dir) do
         {:ok, files} ->
+          # Match: <protocol>_YYYYMMDD_HHMMSS.json (format must match load_test report output)
+          # This prevents "http2" from matching "http2_http1_*.json"
+          pattern = ~r/^#{Regex.escape(protocol)}_\d{8}_\d{6}\.json$/
+
           files
-          |> Enum.filter(
-            &(String.starts_with?(&1, "#{protocol}_") and String.ends_with?(&1, ".json"))
-          )
+          |> Enum.filter(&String.match?(&1, pattern))
           |> Enum.sort(:desc)
           |> Enum.take(1)
           |> case do

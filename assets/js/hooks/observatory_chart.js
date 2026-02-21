@@ -79,7 +79,14 @@ const ObservatoryChart = {
       },
       colors: colors.slice(0, seriesNames.length),
       dataLabels: { enabled: false },
-      legend: { show: true, position: "top" },
+      legend: {
+        show: true,
+        position: "top",
+        // Color set at init time; dynamic theme changes require page reload
+        labels: {
+          colors: document.documentElement.classList.contains("dark") ? "#9CA3AF" : "#4B5563",
+        },
+      },
       tooltip: {
         x: { format: "MMM dd, HH:mm" },
         theme: "dark",

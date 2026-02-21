@@ -18,6 +18,7 @@ defmodule ReactiveProxy.Proxy.Authenticator do
 
   require Logger
   alias ReactiveProxy.Accounts.ProxyUser
+  alias ReactiveProxy.Proxy.AuthRateLimiter
 
   # Cache TTL: 5 minutes
   @cache_ttl_ms 5 * 60 * 1000
@@ -395,32 +396,95 @@ defmodule ReactiveProxy.Proxy.Authenticator do
     ip_table = ip_table_name()
     current_time = System.monotonic_time(:millisecond)
 
-    # Use :ets.update_counter with a default to atomically check-and-set
-    # This prevents multiple processes from refreshing simultaneously
-    case :ets.lookup(ip_table, :refresh_lock) do
-      [{:refresh_lock, last_refresh}] when current_time - last_refresh < 1000 ->
-        # Recently refreshed, skip
+    # Check if cache was recently refreshed successfully (not just locked)
+    case :ets.lookup(ip_table, :last_refresh) do
+      [{:last_refresh, last_refresh}] when current_time - last_refresh < @cache_ttl_ms ->
+        # Cache is still valid, no refresh needed
         :ok
 
       _ ->
-        # Try to acquire lock atomically
-        # insert_new returns false if key already exists
-        if :ets.insert_new(ip_table, {:refresh_lock, current_time}) do
-          # We got the lock, do the refresh
-          do_refresh_ip_cache()
-        else
-          # Someone else is refreshing, check if it's recent
-          case :ets.lookup(ip_table, :refresh_lock) do
-            [{:refresh_lock, lock_time}] when current_time - lock_time < 1000 ->
-              # Recent refresh in progress or completed, wait briefly
-              Process.sleep(10)
+        # Cache needs refresh - try to acquire lock
+        acquire_refresh_lock_and_refresh(ip_table, current_time)
+    end
+  end
 
-            _ ->
-              # Lock is stale, try to update it
-              :ets.insert(ip_table, {:refresh_lock, current_time})
-              do_refresh_ip_cache()
+  defp acquire_refresh_lock_and_refresh(ip_table, current_time) do
+    # Try to acquire lock atomically
+    if :ets.insert_new(ip_table, {:refresh_lock, current_time}) do
+      # We got the lock, do the refresh
+      do_refresh_ip_cache()
+    else
+      # Lock exists - check if it's from a current refresh or a stale previous one
+      case :ets.lookup(ip_table, :refresh_lock) do
+        [{:refresh_lock, lock_time}] when current_time - lock_time < 5000 ->
+          # Lock is recent - someone is actively refreshing, wait for completion
+          wait_or_refresh_ip_cache(ip_table, current_time)
+
+        _ ->
+          # Lock is stale (>5s old) or gone - try atomic re-acquire.
+          # delete + insert_new prevents multiple processes from all forcing a refresh
+          # when they see the same stale lock simultaneously.
+          :ets.delete(ip_table, :refresh_lock)
+
+          if :ets.insert_new(ip_table, {:refresh_lock, current_time}) do
+            do_refresh_ip_cache()
+          else
+            # Another process won the race — wait for their refresh
+            wait_or_refresh_ip_cache(ip_table, current_time)
           end
+      end
+    end
+  end
+
+  @wait_poll_interval_ms 25
+  @wait_timeout_ms 500
+  @wait_max_iterations div(@wait_timeout_ms, @wait_poll_interval_ms)
+
+  # Wait for an in-progress IP cache refresh to complete, or take over if it stalls.
+  # Polls :last_refresh every 25ms for up to 500ms. On timeout, attempts to re-acquire
+  # the lock via delete+insert_new. This is not fully atomic — under simultaneous
+  # timeouts, more than one process may win and run concurrent refreshes. This is safe
+  # (same DB query, idempotent result) but trades extra DB queries for simplicity.
+  defp wait_or_refresh_ip_cache(ip_table, wait_start) do
+    Enum.reduce_while(1..@wait_max_iterations, :timeout, fn _i, _acc ->
+      Process.sleep(@wait_poll_interval_ms)
+
+      if refresh_completed?(ip_table, wait_start) do
+        {:halt, :ok}
+      else
+        now = System.monotonic_time(:millisecond)
+
+        if now - wait_start >= @wait_timeout_ms do
+          {:halt, handle_wait_timeout(ip_table, wait_start, now)}
+        else
+          {:cont, :timeout}
         end
+      end
+    end)
+  end
+
+  defp refresh_completed?(ip_table, since) do
+    case :ets.lookup(ip_table, :last_refresh) do
+      [{:last_refresh, t}] when t >= since -> true
+      _ -> false
+    end
+  end
+
+  # Timed out waiting — try to re-acquire lock and refresh ourselves.
+  # delete+insert_new is not fully atomic, so multiple waiters may win under load.
+  # Losers return :ok without waiting — the caller's retry_ip_lookup may still
+  # miss if the refresh isn't done yet, which is acceptable (best-effort).
+  defp handle_wait_timeout(ip_table, wait_start, now) do
+    if refresh_completed?(ip_table, wait_start) do
+      :ok
+    else
+      :ets.delete(ip_table, :refresh_lock)
+
+      if :ets.insert_new(ip_table, {:refresh_lock, now}) do
+        do_refresh_ip_cache()
+      end
+
+      :ok
     end
   end
 
@@ -445,32 +509,67 @@ defmodule ReactiveProxy.Proxy.Authenticator do
           rule_version: pu.rule_version
         }
 
-    case ReactiveProxy.Repo.all(query) do
-      ip_addresses when is_list(ip_addresses) ->
-        current_time = System.monotonic_time(:millisecond)
-        expiry = current_time + @cache_ttl_ms
+    # Only true when :last_refresh has never been written (first successful load).
+    # Sampled here (inside the lock) rather than passed from the caller so it
+    # accurately reflects whether this is truly the first successful cache load.
+    #
+    # Note: in edge cases (stale-lock/timeout recovery), multiple processes may
+    # each see cold_start?=true and call AuthRateLimiter.clear/1 — this is safe
+    # because clear/1 is idempotent (just deletes the counter).
+    #
+    # If DB is down and refresh fails (exception or error tuple), :last_refresh
+    # stays absent so this remains cold_start? on retries — but clear/1 is only
+    # called inside the success branch, so rate limits are preserved until the
+    # DB recovers and a refresh actually succeeds.
+    cold_start? = :ets.lookup(ip_table, :last_refresh) == []
 
-        # Clear old IP entries (keep lock and last_refresh markers)
-        :ets.match_delete(ip_table, {:_, :_, :_, :_, :_, :_, :_, :_, :_})
+    try do
+      case ReactiveProxy.Repo.all(query) do
+        ip_addresses when is_list(ip_addresses) ->
+          current_time = System.monotonic_time(:millisecond)
+          expiry = current_time + @cache_ttl_ms
 
-        # Add new entries
-        Enum.each(ip_addresses, fn ip_data ->
-          auth_mode = parse_auth_mode(ip_data.proxy_user_auth_mode)
+          # Clear old IP entries (keep lock and last_refresh markers)
+          :ets.match_delete(ip_table, {:_, :_, :_, :_, :_, :_, :_, :_, :_})
 
-          :ets.insert(
-            ip_table,
-            {ip_data.ip_address, ip_data.proxy_user_id, auth_mode, ip_data.tenant_id,
-             ip_data.proxy_user_display_name, ip_data.mock_version, ip_data.spy_version,
-             ip_data.rule_version, expiry}
-          )
-        end)
+          # Add new entries
+          Enum.each(ip_addresses, fn ip_data ->
+            auth_mode = parse_auth_mode(ip_data.proxy_user_auth_mode)
 
-        # Update last refresh time
-        :ets.insert(ip_table, {:last_refresh, current_time})
-        Logger.info("IP cache refreshed with #{length(ip_addresses)} active IP addresses")
+            :ets.insert(
+              ip_table,
+              {ip_data.ip_address, ip_data.proxy_user_id, auth_mode, ip_data.tenant_id,
+               ip_data.proxy_user_display_name, ip_data.mock_version, ip_data.spy_version,
+               ip_data.rule_version, expiry}
+            )
+          end)
 
-      error ->
-        Logger.error("Failed to refresh IP cache: #{inspect(error)}")
+          # Update last refresh time (signals to waiting processes that refresh is done)
+          :ets.insert(ip_table, {:last_refresh, current_time})
+          Logger.info("IP cache refreshed with #{length(ip_addresses)} active IP addresses")
+
+          # On cold-start only, clear AuthRateLimiter for all IPs now in cache.
+          # This recovers from race-caused blocks where concurrent connections
+          # failed auth before the first cache load completed within this boot.
+          # Note: the rate limiter ETS table is already empty on process restart,
+          # so this only addresses the window between accepting connections and
+          # first successful cache load — not a restart-based bypass vector.
+          # We don't clear on routine refreshes to preserve legitimate rate limits.
+          if cold_start? do
+            Enum.each(ip_addresses, fn ip_data ->
+              AuthRateLimiter.clear(ip_data.ip_address)
+            end)
+          end
+
+        error ->
+          Logger.error("Failed to refresh IP cache: #{inspect(error)}")
+      end
+    rescue
+      e ->
+        Logger.error("IP cache refresh crashed: #{Exception.message(e)}")
+    after
+      # Always release the lock so insert_new works on the next refresh cycle
+      :ets.delete(ip_table, :refresh_lock)
     end
   end
 

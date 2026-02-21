@@ -154,7 +154,12 @@ config :reactive_proxy,
 
     # Outbound HTTP/1.1 (proxy -> upstream)
     outbound_http1_pool_size: 20,
-    outbound_http1_pool_timeout_ms: 5_000,
+    # Pool checkout timeout: how long a caller waits to acquire a pooled connection.
+    # 30s handles HTTP/2→HTTP/1 fan-out where many multiplexed streams compete
+    # for a limited pool of HTTP/1.1 connections to the same upstream.
+    # Trade-off: under sustained pool exhaustion, callers queue for up to 30s each.
+    # Tunable at runtime via REACTIVE_PROXY_OUTBOUND_HTTP1_POOL_TIMEOUT_MS env var.
+    outbound_http1_pool_timeout_ms: 30_000,
     outbound_http1_idle_timeout_ms: 10_000,
 
     # Outbound HTTP/2 (proxy -> upstream)

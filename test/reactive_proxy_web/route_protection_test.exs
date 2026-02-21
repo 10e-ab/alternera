@@ -22,7 +22,10 @@ defmodule ReactiveProxyWeb.RouteProtectionTest do
         "/routing-rules",
         "/routing-rules/new",
         "/tests",
-        "/tests/new"
+        "/tests/new",
+        "/observatory",
+        "/observatory/runs/#{Ecto.UUID.generate()}",
+        "/observatory/compare"
       ]
 
       for path <- live_routes do

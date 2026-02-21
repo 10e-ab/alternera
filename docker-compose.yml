@@ -65,7 +65,7 @@ services:
       - ${SSH_AUTH_SOCK}:/ssh-agent:ro
       # SSH known_hosts for GitHub
       - /home/deploy/.ssh/known_hosts:/root/.ssh/known_hosts:ro
-    command: sh -c "git config --global --add safe.directory /app && mix ecto.migrate && mix run priv/repo/seeds.exs && mix phx.server"
+    command: /app/scripts/docker-entrypoint.sh
     stdin_open: true
     tty: true
 

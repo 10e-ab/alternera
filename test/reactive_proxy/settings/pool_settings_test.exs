@@ -35,9 +35,9 @@ defmodule ReactiveProxy.Settings.PoolSettingsTest do
       assert defaults.http1_pool_size <= 200
     end
 
-    test "http1_pool_timeout_ms has sensible default (5000)" do
+    test "http1_pool_timeout_ms has sensible default (30000)" do
       defaults = Defaults.pool_defaults()
-      assert defaults.http1_pool_timeout_ms == 5_000
+      assert defaults.http1_pool_timeout_ms == 30_000
     end
 
     test "http1_idle_timeout_ms has sensible default (10000)" do
@@ -82,7 +82,7 @@ defmodule ReactiveProxy.Settings.PoolSettingsTest do
     end
 
     test "http1_pool_timeout_ms/0 returns default value" do
-      assert Defaults.http1_pool_timeout_ms() == 5_000
+      assert Defaults.http1_pool_timeout_ms() == 30_000
     end
 
     test "http1_idle_timeout_ms/0 returns default value" do

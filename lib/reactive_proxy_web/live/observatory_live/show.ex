@@ -67,7 +67,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Show do
   @impl true
   def render(assigns) do
     ~H"""
-    <Layouts.app flash={@flash} current_scope={@current_scope}>
+    <Layouts.app flash={@flash} current_scope={@current_scope} current_user={@current_user}>
       <div class="max-w-7xl mx-auto px-4 py-6">
         <.link navigate="/observatory" class="text-sm text-blue-500 hover:underline mb-4 inline-block">
           &larr; Back to Observatory

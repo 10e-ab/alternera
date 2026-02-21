@@ -122,36 +122,8 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Compare do
   end
 
   defp build_load_comparison(run1, run2, actor) do
-    metrics1 =
-      case PerformanceMetric
-           |> Ash.Query.filter(test_run_id == ^run1.id)
-           |> Ash.read(actor: actor) do
-        {:ok, metrics} ->
-          Map.new(metrics, fn m -> {{m.metric_name, m.scenario_number}, m} end)
-
-        {:error, error} ->
-          Logger.error(
-            "Observatory: failed to load metrics for run #{run1.id}: #{inspect(error)}"
-          )
-
-          %{}
-      end
-
-    metrics2 =
-      case PerformanceMetric
-           |> Ash.Query.filter(test_run_id == ^run2.id)
-           |> Ash.read(actor: actor) do
-        {:ok, metrics} ->
-          Map.new(metrics, fn m -> {{m.metric_name, m.scenario_number}, m} end)
-
-        {:error, error} ->
-          Logger.error(
-            "Observatory: failed to load metrics for run #{run2.id}: #{inspect(error)}"
-          )
-
-          %{}
-      end
-
+    metrics1 = load_metrics_map(run1.id, actor)
+    metrics2 = load_metrics_map(run2.id, actor)
     all_keys = MapSet.union(MapSet.new(Map.keys(metrics1)), MapSet.new(Map.keys(metrics2)))
 
     deltas =
@@ -193,6 +165,19 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Compare do
     %{type: :load, deltas: deltas}
   end
 
+  defp load_metrics_map(run_id, actor) do
+    case PerformanceMetric
+         |> Ash.Query.filter(test_run_id == ^run_id)
+         |> Ash.read(actor: actor) do
+      {:ok, metrics} ->
+        Map.new(metrics, fn m -> {{m.metric_name, m.scenario_number}, m} end)
+
+      {:error, error} ->
+        Logger.error("Observatory: failed to load metrics for run #{run_id}: #{inspect(error)}")
+        %{}
+    end
+  end
+
   defp classify_change(nil, _new), do: :added
   defp classify_change(_old, nil), do: :removed
   defp classify_change(old, new) when old == new, do: :unchanged
@@ -232,7 +217,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Compare do
   @impl true
   def render(assigns) do
     ~H"""
-    <Layouts.app flash={@flash} current_scope={@current_scope}>
+    <Layouts.app flash={@flash} current_scope={@current_scope} current_user={@current_user}>
       <div class="max-w-7xl mx-auto px-4 py-6">
         <.link navigate="/observatory" class="text-sm text-blue-500 hover:underline mb-4 inline-block">
           &larr; Back to Observatory
