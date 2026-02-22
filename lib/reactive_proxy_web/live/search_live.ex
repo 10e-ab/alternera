@@ -752,6 +752,68 @@ defmodule ReactiveProxyWeb.SearchLive do
     end
   end
 
+  def handle_event("add_host_to_file_storage", %{"url" => url}, socket) do
+    current_user = socket.assigns[:current_user]
+    current_tenant = socket.assigns[:current_tenant]
+
+    if current_tenant do
+      case Settings.add_host_to_file_storage_domains(current_tenant.id, url, current_user) do
+        {:ok, _tenant, host} ->
+          {:noreply, notify_success(socket, "Added #{host} to file storage domains")}
+
+        {:error, :already_in_list} ->
+          {:noreply, notify_info(socket, "Host is already in the file storage domains list")}
+
+        {:error, :invalid_host} ->
+          {:noreply, notify_error(socket, "Unable to extract host from URL")}
+
+        {:error, reason} ->
+          Logger.error(
+            "[Search] Failed to add host to file storage domains for #{url}: #{inspect(reason)}"
+          )
+
+          {:noreply, notify_error(socket, "Failed to update file storage domains")}
+      end
+    else
+      Logger.error(
+        "[Search] No tenant associated with current user when adding host to file storage domains"
+      )
+
+      {:noreply, notify_error(socket, "No tenant associated with current user")}
+    end
+  end
+
+  def handle_event("add_domain_to_file_storage", %{"url" => url}, socket) do
+    current_user = socket.assigns[:current_user]
+    current_tenant = socket.assigns[:current_tenant]
+
+    if current_tenant do
+      case Settings.add_domain_to_file_storage_domains(current_tenant.id, url, current_user) do
+        {:ok, _tenant, domain} ->
+          {:noreply, notify_success(socket, "Added domain #{domain} to file storage domains")}
+
+        {:error, :already_in_list} ->
+          {:noreply, notify_info(socket, "Domain is already in the file storage domains list")}
+
+        {:error, :invalid_domain} ->
+          {:noreply, notify_error(socket, "Unable to extract domain from URL")}
+
+        {:error, reason} ->
+          Logger.error(
+            "[Search] Failed to add domain to file storage domains for #{url}: #{inspect(reason)}"
+          )
+
+          {:noreply, notify_error(socket, "Failed to update file storage domains")}
+      end
+    else
+      Logger.error(
+        "[Search] No tenant associated with current user when adding domain to file storage domains"
+      )
+
+      {:noreply, notify_error(socket, "No tenant associated with current user")}
+    end
+  end
+
   # Advanced Search Event Handlers
 
   def handle_event("toggle_search_mode", _, socket) do

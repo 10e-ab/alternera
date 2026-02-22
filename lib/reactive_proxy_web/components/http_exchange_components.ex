@@ -23,6 +23,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   attr :exchange, :map, required: true
   attr :show_ignore_buttons, :boolean, default: false
   attr :show_ssl_skip_buttons, :boolean, default: false
+  attr :show_file_storage_buttons, :boolean, default: false
   attr :recording_mode, :atom, default: :record_all
   attr :id_prefix, :string, default: "actions"
 
@@ -154,6 +155,44 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           </button>
         </div>
 
+        <div :if={@show_file_storage_buttons} class="py-1">
+          <button
+            type="button"
+            phx-click={
+              push_event_with_target("add_host_to_file_storage", %{url: @exchange.url}, @target)
+              |> JS.hide(to: "#actions_menu_#{@id_prefix}_#{@exchange.id}")
+            }
+            class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
+            data-confirm="Are you sure you want to add this host to file storage domains? Large payloads will be saved to files instead of being truncated."
+          >
+            <.icon
+              name="hero-document-arrow-down"
+              class="w-4 h-4 mr-2 text-teal-600 dark:text-teal-400"
+            />
+            <span>Store Large Payloads (Host)</span>
+          </button>
+
+          <button
+            type="button"
+            phx-click={
+              push_event_with_target(
+                "add_domain_to_file_storage",
+                %{url: @exchange.url},
+                @target
+              )
+              |> JS.hide(to: "#actions_menu_#{@id_prefix}_#{@exchange.id}")
+            }
+            class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
+            data-confirm="Are you sure you want to add this domain to file storage domains? Large payloads for all subdomains will be saved to files instead of being truncated."
+          >
+            <.icon
+              name="hero-document-arrow-down"
+              class="w-4 h-4 mr-2 text-cyan-600 dark:text-cyan-400"
+            />
+            <span>Store Large Payloads (Domain)</span>
+          </button>
+        </div>
+
         <div :if={@show_ssl_skip_buttons} class="py-1">
           <button
             type="button"
@@ -229,6 +268,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   attr :displayed_count, :integer, default: 0
   attr :show_ignore_buttons, :boolean, default: false
   attr :show_ssl_skip_buttons, :boolean, default: false
+  attr :show_file_storage_buttons, :boolean, default: false
   attr :recording_mode, :atom, default: :record_all
   attr :id, :string, default: "http-exchanges-stream"
   attr :masking_enabled, :boolean, default: true
@@ -361,6 +401,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           timezone={@timezone}
           show_ignore_buttons={@show_ignore_buttons}
           show_ssl_skip_buttons={@show_ssl_skip_buttons}
+          show_file_storage_buttons={@show_file_storage_buttons}
           show_filter_buttons={@show_filter_buttons}
           masking_enabled={@masking_enabled}
           mask_headers={@mask_headers}
@@ -382,6 +423,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   attr :timezone, :string, default: "UTC"
   attr :show_ignore_buttons, :boolean, default: false
   attr :show_ssl_skip_buttons, :boolean, default: false
+  attr :show_file_storage_buttons, :boolean, default: false
   attr :recording_mode, :atom, default: :record_all
   attr :masking_enabled, :boolean, default: true
   attr :mask_headers, :list, default: []
@@ -423,6 +465,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               exchange={@full_exchange}
               show_ignore_buttons={@show_ignore_buttons}
               show_ssl_skip_buttons={@show_ssl_skip_buttons}
+              show_file_storage_buttons={@show_file_storage_buttons}
               recording_mode={@recording_mode}
               probes_enabled={@probes_enabled}
               id_prefix="detail"

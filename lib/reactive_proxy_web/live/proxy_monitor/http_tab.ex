@@ -548,6 +548,68 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     end
   end
 
+  def handle_event("add_host_to_file_storage", %{"url" => url}, socket) do
+    current_user = socket.assigns[:current_user]
+
+    if current_user && current_user.current_tenant_id do
+      case Settings.add_host_to_file_storage_domains(
+             current_user.current_tenant_id,
+             url,
+             current_user
+           ) do
+        {:ok, _tenant, host} ->
+          {:noreply, notify_success(socket, "Added #{host} to file storage domains")}
+
+        {:error, :already_in_list} ->
+          {:noreply, notify_info(socket, "Host is already in the file storage domains list")}
+
+        {:error, :invalid_host} ->
+          {:noreply, notify_error(socket, "Could not extract host from URL")}
+
+        {:error, reason} ->
+          Logger.error(
+            "Failed to add host to file storage domains for #{url}: #{inspect(reason)}"
+          )
+
+          {:noreply, notify_error(socket, "Failed to update file storage domains")}
+      end
+    else
+      Logger.error("No tenant assigned for user when adding host to file storage domains")
+      {:noreply, notify_error(socket, "No tenant assigned")}
+    end
+  end
+
+  def handle_event("add_domain_to_file_storage", %{"url" => url}, socket) do
+    current_user = socket.assigns[:current_user]
+
+    if current_user && current_user.current_tenant_id do
+      case Settings.add_domain_to_file_storage_domains(
+             current_user.current_tenant_id,
+             url,
+             current_user
+           ) do
+        {:ok, _tenant, domain} ->
+          {:noreply, notify_success(socket, "Added domain #{domain} to file storage domains")}
+
+        {:error, :already_in_list} ->
+          {:noreply, notify_info(socket, "Domain is already in the file storage domains list")}
+
+        {:error, :invalid_domain} ->
+          {:noreply, notify_error(socket, "Could not extract domain from URL")}
+
+        {:error, reason} ->
+          Logger.error(
+            "Failed to add domain to file storage domains for #{url}: #{inspect(reason)}"
+          )
+
+          {:noreply, notify_error(socket, "Failed to update file storage domains")}
+      end
+    else
+      Logger.error("No tenant assigned for user when adding domain to file storage domains")
+      {:noreply, notify_error(socket, "No tenant assigned")}
+    end
+  end
+
   def handle_event("stop_recording_host", %{"url" => url}, socket) do
     current_user = socket.assigns[:current_user]
 

@@ -557,4 +557,95 @@ defmodule ReactiveProxy.Settings do
         {:error, :tenant_not_found}
     end
   end
+
+  @doc """
+  Add a host to a tenant's file storage domains list.
+
+  Extracts the hostname from a URL or uses it directly.
+  Hosts in this list will have large payloads (>64KB) saved to files instead of being truncated.
+
+  ## Returns
+
+    - `{:ok, tenant, added_entry}` - Host was added successfully
+    - `{:error, :already_in_list}` - Host is already in the file storage domains list
+    - `{:error, :invalid_host}` - Could not extract host from input
+    - `{:error, :tenant_not_found}` - Tenant could not be loaded
+    - `{:error, reason}` - Update failed
+
+  ## Examples
+
+      Settings.add_host_to_file_storage_domains(tenant_id, "https://api.example.com/path", actor)
+      Settings.add_host_to_file_storage_domains(tenant_id, "api.example.com", actor)
+  """
+  def add_host_to_file_storage_domains(tenant_id, url_or_host, actor) do
+    host = extract_host_from_input(url_or_host)
+
+    if host do
+      add_to_file_storage_domains(tenant_id, host, actor)
+    else
+      {:error, :invalid_host}
+    end
+  end
+
+  @doc """
+  Add a domain (top-level) to a tenant's file storage domains list.
+
+  Extracts the top-level domain from a URL or host. For example,
+  "api.example.com" becomes "example.com".
+  Domains in this list will have large payloads (>64KB) saved to files instead of being truncated.
+
+  ## Returns
+
+    - `{:ok, tenant, added_entry}` - Domain was added successfully
+    - `{:error, :already_in_list}` - Domain is already in the file storage domains list
+    - `{:error, :invalid_domain}` - Could not extract domain from input
+    - `{:error, :tenant_not_found}` - Tenant could not be loaded
+    - `{:error, reason}` - Update failed
+
+  ## Examples
+
+      Settings.add_domain_to_file_storage_domains(tenant_id, "https://api.example.com/path", actor)
+      # Adds "example.com" to file storage domains list
+  """
+  def add_domain_to_file_storage_domains(tenant_id, url_or_host, actor) do
+    host = extract_host_from_input(url_or_host)
+    domain = if host, do: extract_top_domain(host), else: nil
+
+    if domain do
+      add_to_file_storage_domains(tenant_id, domain, actor)
+    else
+      {:error, :invalid_domain}
+    end
+  end
+
+  defp add_to_file_storage_domains(tenant_id, host_or_domain, actor) do
+    case Tenant.get_by_id(%{id: tenant_id}, actor: actor) do
+      {:ok, tenant} ->
+        current_domains = tenant.save_large_payload_to_file_domains || []
+
+        if host_or_domain in current_domains do
+          {:error, :already_in_list}
+        else
+          updated_domains = [host_or_domain | current_domains]
+
+          case Tenant.update(
+                 tenant,
+                 %{save_large_payload_to_file_domains: updated_domains},
+                 actor: actor
+               ) do
+            {:ok, updated_tenant} ->
+              update_tenant_settings(tenant_id, updated_tenant)
+              {:ok, updated_tenant, host_or_domain}
+
+            {:error, error} ->
+              Logger.error("Failed to update file storage domains: #{inspect(error)}")
+              {:error, error}
+          end
+        end
+
+      {:error, error} ->
+        Logger.error("Failed to load tenant #{tenant_id}: #{inspect(error)}")
+        {:error, :tenant_not_found}
+    end
+  end
 end

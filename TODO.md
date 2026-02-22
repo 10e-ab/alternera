@@ -5,7 +5,7 @@
 - [ ] Should we use the Action button in all tables that have "actions"?
 - [ ] Should we remove "simple search" from search and add support for more "data sources" instead? For example we can have "Search HTTP", "Search WebSockets", "Search SSL Errors", "Search Passthrough Traffic" etc. Each one of them would have the same search form but different data source and maybe some different filters. Can we even support multiple data sources in the same search?
 - [ ] Add notification when a API key is about to expire
-- [ ] Add record fields for domain/host action buttons in the tables, similar to "Ignore host" or "Add to mock"
+- [x] Add record fields for domain/host action buttons in the tables, similar to "Ignore host" or "Add to mock"
 
 ## UI/Frontend
 - [ ] Show in the scenario view that the verify steps is async(We also need to change back to use async verify steps)
