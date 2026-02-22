@@ -76,7 +76,7 @@ api_call() {
 # Parse arguments
 PROTOCOL=""
 SCENARIO=""
-MULTIPLIER=""
+MULTIPLIER="${LOAD_TEST_MULTIPLIER:-}"
 WARMUP=""
 DELAY=""
 PAYLOAD=""
