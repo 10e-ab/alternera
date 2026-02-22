@@ -27,7 +27,11 @@ defmodule ReactiveProxy.Observatory.TestRun do
         )
 
         Enum.each(stuck_runs, fn run ->
-          case fail_stuck(run.id, %{}, actor: actor) do
+          case fail_stuck(
+                 run.id,
+                 %{raw_output: "Marked as failed on server restart (was stuck in #{run.status})"},
+                 actor: actor
+               ) do
             {:ok, _} ->
               Logger.info(
                 "Observatory: marked run #{run.id} (#{run.type}/#{run.status}) as failed"
@@ -105,16 +109,23 @@ defmodule ReactiveProxy.Observatory.TestRun do
     end
 
     update :fail_stuck do
-      accept []
+      accept [:raw_output]
       require_atomic? false
 
       change set_attribute(:status, :failed)
       change set_attribute(:finished_at, &DateTime.utc_now/0)
 
-      change set_attribute(
-               :raw_output,
-               "Marked as failed on server restart (was stuck in running/pending)"
-             )
+      change fn changeset, _context ->
+        if Ash.Changeset.get_attribute(changeset, :raw_output) in [nil, ""] do
+          Ash.Changeset.force_change_attribute(
+            changeset,
+            :raw_output,
+            "Marked as failed (was stuck in #{Ash.Changeset.get_data(changeset, :status)})"
+          )
+        else
+          changeset
+        end
+      end
     end
 
     update :complete do

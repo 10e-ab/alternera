@@ -505,7 +505,9 @@ config :reactive_proxy, Oban,
        {System.get_env("OBSERVATORY_SYSTEM_CRON", "0 * * * *"),
         ReactiveProxy.Observatory.PullWorker, args: %{"test_type" => "system"}},
        {System.get_env("OBSERVATORY_LOAD_CRON", "0 2 * * *"),
-        ReactiveProxy.Observatory.PullWorker, args: %{"test_type" => "load"}}
+        ReactiveProxy.Observatory.PullWorker, args: %{"test_type" => "load"}},
+       # Observatory: clean up stuck test runs every 5 minutes
+       {"*/5 * * * *", ReactiveProxy.Observatory.StuckRunCleanupWorker}
      ]},
     {Oban.Plugins.Pruner, max_age: 60 * 24 * 3600}
   ],

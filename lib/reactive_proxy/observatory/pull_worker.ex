@@ -82,6 +82,7 @@ defmodule ReactiveProxy.Observatory.PullWorker do
             "Observatory PullWorker: failed to enqueue RestartWorker for run #{run.id}: #{inspect(error)}"
           )
 
+          fail_run(run.id, "Failed to enqueue RestartWorker: #{inspect(error)}")
           {:error, error}
       end
     else
@@ -111,6 +112,7 @@ defmodule ReactiveProxy.Observatory.PullWorker do
               "Observatory PullWorker: failed to enqueue TestWorker for run #{run.id}: #{inspect(error)}"
             )
 
+            fail_run(run.id, "Failed to enqueue TestWorker: #{inspect(error)}")
             {:error, error}
         end
 
@@ -299,6 +301,18 @@ defmodule ReactiveProxy.Observatory.PullWorker do
                "ssh -i \"#{path}\" -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes"}
             ]
         end
+    end
+  end
+
+  defp fail_run(run_id, reason) do
+    case TestRun.fail_stuck(run_id, %{raw_output: reason}, actor: ReactiveProxy.SystemActor.new()) do
+      {:ok, _} ->
+        Logger.info("Observatory PullWorker: marked run #{run_id} as failed")
+
+      {:error, error} ->
+        Logger.error(
+          "Observatory PullWorker: failed to mark run #{run_id} as failed: #{inspect(error)}"
+        )
     end
   end
 
