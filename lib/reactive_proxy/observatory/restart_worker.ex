@@ -26,7 +26,7 @@ defmodule ReactiveProxy.Observatory.RestartWorker do
     Logger.info("Observatory RestartWorker: enqueuing TestWorker for run #{run_id}")
 
     case %{"run_id" => run_id, "test_type" => test_type}
-         |> TestWorker.new(scheduled_in: 60)
+         |> TestWorker.new(schedule_in: 60)
          |> Oban.insert() do
       {:ok, _job} ->
         # Step 2: Notify connected clients, then halt BEAM with exit code 120.

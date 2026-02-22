@@ -101,7 +101,7 @@ defmodule ReactiveProxy.Observatory.PullWorker do
       Logger.info("Observatory: enqueuing RestartWorker for run #{run.id}")
 
       case %{"run_id" => run.id, "test_type" => test_type}
-           |> RestartWorker.new(scheduled_in: 10)
+           |> RestartWorker.new(schedule_in: 10)
            |> Oban.insert() do
         {:ok, _job} ->
           :ok
