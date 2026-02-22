@@ -27,10 +27,8 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   # Phase 4: Test API key for exchange queries
   @test_api_key System.get_env("TEST_API_KEY")
 
-  @doc """
-  Get test headers for remote testing.
-  Adds X-Test-Tenant-ID header when TEST_TENANT_ID is set.
-  """
+  # Get test headers for remote testing.
+  # Adds X-Test-Tenant-ID header when TEST_TENANT_ID is set.
   defp get_test_headers do
     if @test_tenant_id do
       [{"x-test-tenant-id", @test_tenant_id}]
@@ -39,10 +37,8 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
     end
   end
 
-  @doc """
-  Query exchanges via API instead of direct database access.
-  Returns list of exchanges matching the filters.
-  """
+  # Query exchanges via API instead of direct database access.
+  # Returns list of exchanges matching the filters.
   defp api_get_exchanges(tenant_id, test_id) do
     # Use API if TEST_API_KEY is set, otherwise fall back to database
     if @test_api_key do
@@ -120,9 +116,7 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
     String.to_atom(val)
   end
 
-  @doc """
-  Query exchanges via direct database access (fallback).
-  """
+  # Query exchanges via direct database access (fallback).
   defp database_get_exchanges(tenant_id, test_id) do
     case HttpExchange
          |> Ash.Query.filter(tenant_id == ^tenant_id)
@@ -967,6 +961,10 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
 
     body = Jason.encode!(json_params)
 
+    do_update_tenant_via_api(tenant_id, body, api_key, _retries = 3)
+  end
+
+  defp do_update_tenant_via_api(tenant_id, body, api_key, retries) do
     case Req.patch("http://127.0.0.1:4000/api/system/tenants/#{tenant_id}",
            body: body,
            headers: [
@@ -978,9 +976,28 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
         Logger.debug("Successfully updated tenant #{tenant_id} via API")
         {:ok, response_body}
 
-      {:ok, %{status: status, body: body}} ->
-        Logger.error("Failed to update tenant via API: status=#{status}, body=#{inspect(body)}")
-        {:error, {:api_error, status, body}}
+      {:ok, %{status: 500, body: resp_body}} when retries > 0 ->
+        Logger.warning(
+          "Transient 500 updating tenant via API (#{retries} retries left): #{inspect(String.slice(to_string(resp_body), 0, 200))}"
+        )
+
+        Process.sleep(1000)
+        do_update_tenant_via_api(tenant_id, body, api_key, retries - 1)
+
+      {:ok, %{status: status, body: resp_body}} ->
+        Logger.error(
+          "Failed to update tenant via API (retries_left=#{retries}): status=#{status}, body=#{inspect(resp_body)}"
+        )
+
+        {:error, {:api_error, status, resp_body}}
+
+      {:error, _error} when retries > 0 ->
+        Logger.warning(
+          "HTTP request failed updating tenant via API, retrying (#{retries} left)..."
+        )
+
+        Process.sleep(1000)
+        do_update_tenant_via_api(tenant_id, body, api_key, retries - 1)
 
       {:error, error} ->
         Logger.error("HTTP request failed: #{inspect(error)}")
@@ -1745,16 +1762,12 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   # These functions call the TestController endpoints on the running server.
   # All are behind the test_mode_enabled flag and require API key auth.
 
-  @doc """
-  Base URL for test API calls.
-  """
+  # Base URL for test API calls.
   defp test_api_base_url do
     "http://#{@phoenix_host}:#{@phoenix_port}/api/test"
   end
 
-  @doc """
-  Make an authenticated POST request to a test API endpoint.
-  """
+  # Make an authenticated POST request to a test API endpoint.
   defp test_api_post(path, body \\ %{}) do
     api_key = get_system_test_api_key()
     url = "#{test_api_base_url()}#{path}"
@@ -1781,9 +1794,7 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
     end
   end
 
-  @doc """
-  Make an authenticated GET request to a test API endpoint.
-  """
+  # Make an authenticated GET request to a test API endpoint.
   defp test_api_get(path) do
     api_key = get_system_test_api_key()
     url = "#{test_api_base_url()}#{path}"
