@@ -713,9 +713,9 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
           expanded_ids={@expanded_ids}
           expand_event="toggle_expand"
           expanded_title="Run Details"
-          resizable={false}
+          resizable={true}
         >
-          <:col :let={run} label="Type">
+          <:col :let={run} label="Type" class="w-52">
             <div class="flex items-center gap-2" data-no-expand>
               <input
                 type="checkbox"
@@ -733,40 +733,32 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
           <:col :let={run} label="Status">
             <.obs_status_badge status={run.status} />
           </:col>
-          <:col :let={run} label="SHA">
-            <span class="font-mono text-xs">
-              <%= if run.git_sha do %>
-                {String.slice(run.git_sha, 0, 7)}
-              <% end %>
-            </span>
-          </:col>
           <:col :let={run} label="Branch">
             {run.git_branch}
           </:col>
           <:col :let={run} label="Trigger">
             {run.trigger}
           </:col>
-          <:col :let={run} label="Started">
+          <:col :let={run} label="Started" class="w-44">
             <span class="text-gray-500">
-              <%= if run.status in [:running, :pending] do %>
-                <%= if run.started_at do %>
-                  <span
-                    id={"run-timer-#{run.id}"}
-                    phx-hook="PendingTimer"
-                    data-requested-at={DateTime.to_iso8601(run.started_at)}
-                    class="font-mono text-xs text-yellow-600 dark:text-yellow-400 italic"
-                  >
-                    ~0s
-                  </span>
-                <% else %>
-                  Pending...
-                <% end %>
-              <% else %>
-                <span title={format_absolute_datetime(run.started_at || run.inserted_at, @timezone)}>
-                  {format_table_datetime(run.started_at || run.inserted_at, @timezone)}
-                </span>
-              <% end %>
+              {format_absolute_datetime(run.started_at || run.inserted_at, @timezone)}
             </span>
+          </:col>
+          <:col :let={run} label="Duration" class="w-36">
+            <%= if run.status == :running && run.started_at do %>
+              <span
+                id={"run-timer-#{run.id}"}
+                phx-hook="PendingTimer"
+                data-requested-at={DateTime.to_iso8601(run.started_at)}
+                class="font-mono text-xs text-yellow-600 dark:text-yellow-400 italic"
+              >
+                ~0s
+              </span>
+            <% else %>
+              <span class="text-gray-500">
+                {format_duration(run.started_at, run.finished_at)}
+              </span>
+            <% end %>
           </:col>
           <:col :let={run} label="Pass Rate">
             <%= cond do %>
@@ -1175,19 +1167,6 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     do: "bg-orange-100 text-orange-800 dark:bg-orange-900/30 dark:text-orange-400"
 
   defp status_class(_), do: "bg-gray-100 text-gray-600"
-
-  defp format_table_datetime(nil, _timezone), do: "—"
-
-  defp format_table_datetime(datetime, timezone) do
-    diff_seconds = DateTime.diff(DateTime.utc_now(), datetime, :second)
-
-    cond do
-      diff_seconds < 60 -> "#{diff_seconds}s ago"
-      diff_seconds < 3600 -> "#{div(diff_seconds, 60)}m ago"
-      diff_seconds < 86_400 -> "#{div(diff_seconds, 3600)}h ago"
-      true -> format_absolute_datetime(datetime, timezone)
-    end
-  end
 
   defp format_absolute_datetime(nil, _timezone), do: ""
 

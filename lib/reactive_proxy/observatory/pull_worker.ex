@@ -35,6 +35,35 @@ defmodule ReactiveProxy.Observatory.PullWorker do
   defp do_perform(args, attempt) do
     test_type = Map.get(args, "test_type", "system")
     trigger = if Map.get(args, "trigger") == "manual", do: :manual, else: :scheduled
+
+    if trigger == :manual do
+      do_manual_run(test_type, attempt)
+    else
+      do_scheduled_run(test_type, attempt)
+    end
+  end
+
+  # Manual triggers skip git fetch/pull and run tests directly against current code.
+  defp do_manual_run(test_type, attempt) do
+    project_root = File.cwd!()
+
+    case get_git_info(project_root) do
+      {:ok, git_info} ->
+        handle_no_changes(test_type, :manual, git_info)
+
+      {:error, reason} ->
+        Logger.error("Observatory PullWorker (manual) failed: #{inspect(reason)}")
+
+        if attempt >= 3 do
+          create_error_notification(reason)
+        end
+
+        {:error, reason}
+    end
+  end
+
+  # Scheduled triggers check for new code, pull if needed, then run tests.
+  defp do_scheduled_run(test_type, attempt) do
     project_root = File.cwd!()
     ssh_env = git_ssh_env()
 
@@ -43,9 +72,9 @@ defmodule ReactiveProxy.Observatory.PullWorker do
     with {:ok, has_changes} <- check_for_changes_safe(project_root, fetch_ok),
          {:ok, git_info} <- get_git_info(project_root) do
       if has_changes do
-        handle_new_code(project_root, test_type, trigger, git_info, ssh_env)
+        handle_new_code(project_root, test_type, :scheduled, git_info, ssh_env)
       else
-        handle_no_changes(test_type, trigger, git_info)
+        handle_no_changes(test_type, :scheduled, git_info)
       end
     else
       {:error, reason} ->
