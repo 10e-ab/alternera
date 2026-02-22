@@ -36,12 +36,14 @@ defmodule ReactiveProxy.Observatory.PullWorker do
     test_type = Map.get(args, "test_type", "system")
     trigger = if Map.get(args, "trigger") == "manual", do: :manual, else: :scheduled
     project_root = File.cwd!()
+    ssh_env = git_ssh_env()
 
-    with {:ok, _} <- git_fetch(project_root),
-         {:ok, has_changes} <- check_for_changes(project_root),
+    fetch_ok = git_fetch_safe(project_root, ssh_env)
+
+    with {:ok, has_changes} <- check_for_changes_safe(project_root, fetch_ok),
          {:ok, git_info} <- get_git_info(project_root) do
       if has_changes do
-        handle_new_code(project_root, test_type, trigger, git_info)
+        handle_new_code(project_root, test_type, trigger, git_info, ssh_env)
       else
         handle_no_changes(test_type, trigger, git_info)
       end
@@ -57,10 +59,10 @@ defmodule ReactiveProxy.Observatory.PullWorker do
     end
   end
 
-  defp handle_new_code(project_root, test_type, trigger, _git_info) do
+  defp handle_new_code(project_root, test_type, trigger, _git_info, ssh_env) do
     Logger.info("Observatory: new commits detected, pulling changes")
 
-    with {:ok, _} <- git_pull(project_root),
+    with {:ok, _} <- git_pull(project_root, ssh_env),
          {:ok, _} <- run_deps_get(project_root),
          {:ok, _} <- run_compile(project_root),
          {:ok, updated_git_info} <- get_git_info(project_root),
@@ -133,8 +135,34 @@ defmodule ReactiveProxy.Observatory.PullWorker do
     )
   end
 
-  defp git_fetch(project_root) do
-    case System.cmd("git", ["fetch"], cd: project_root, stderr_to_stdout: true) do
+  # Attempts git fetch but treats failure as non-fatal.
+  # Returns :ok on success, {:error, reason} on failure.
+  # Either way, the job continues - fetch failures just mean we skip change detection.
+  defp git_fetch_safe(project_root, ssh_env) do
+    case git_fetch(project_root, ssh_env) do
+      {:ok, _} ->
+        :ok
+
+      {:error, reason} ->
+        Logger.warning(
+          "Observatory: git fetch failed, proceeding without change detection: #{reason}"
+        )
+
+        {:error, reason}
+    end
+  end
+
+  # If fetch succeeded, check for changes normally.
+  # If fetch failed, assume no changes (we can't compare local vs remote).
+  defp check_for_changes_safe(project_root, :ok), do: check_for_changes(project_root)
+  defp check_for_changes_safe(_project_root, {:error, _}), do: {:ok, false}
+
+  defp git_fetch(project_root, ssh_env) do
+    case System.cmd("git", ["fetch"],
+           cd: project_root,
+           stderr_to_stdout: true,
+           env: ssh_env
+         ) do
       {output, 0} -> {:ok, output}
       {output, code} -> {:error, "git fetch failed (exit #{code}): #{output}"}
     end
@@ -203,8 +231,8 @@ defmodule ReactiveProxy.Observatory.PullWorker do
     end
   end
 
-  defp git_pull(project_root) do
-    case System.cmd("git", ["pull"], cd: project_root, stderr_to_stdout: true) do
+  defp git_pull(project_root, ssh_env) do
+    case System.cmd("git", ["pull"], cd: project_root, stderr_to_stdout: true, env: ssh_env) do
       {output, 0} -> {:ok, output}
       {output, code} -> {:error, "git pull failed (exit #{code}): #{output}"}
     end
@@ -235,6 +263,43 @@ defmodule ReactiveProxy.Observatory.PullWorker do
   # Validate git ref names to prevent injection via branch names
   defp valid_git_ref?(ref) do
     Regex.match?(~r/\A[a-zA-Z0-9._\-\/]+\z/, ref)
+  end
+
+  # Validate SSH key paths to prevent command injection via GIT_SSH_COMMAND.
+  defp valid_ssh_key_path?(path) do
+    Regex.match?(~r/\A[a-zA-Z0-9._\-\/]+\z/, path)
+  end
+
+  # If GIT_SSH_KEY_PATH is set, valid, and the file exists, use it for git operations.
+  # Falls back to default SSH config otherwise.
+  defp git_ssh_env do
+    case System.get_env("GIT_SSH_KEY_PATH") do
+      nil ->
+        []
+
+      path ->
+        cond do
+          not valid_ssh_key_path?(path) ->
+            Logger.warning(
+              "Observatory: GIT_SSH_KEY_PATH contains invalid characters, using default SSH config"
+            )
+
+            []
+
+          not File.exists?(path) ->
+            Logger.warning(
+              "Observatory: GIT_SSH_KEY_PATH=#{path} does not exist, using default SSH config"
+            )
+
+            []
+
+          true ->
+            [
+              {"GIT_SSH_COMMAND",
+               "ssh -i \"#{path}\" -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes"}
+            ]
+        end
+    end
   end
 
   defp create_error_notification(reason) do

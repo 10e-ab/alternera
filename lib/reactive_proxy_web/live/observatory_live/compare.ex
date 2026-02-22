@@ -23,7 +23,9 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Compare do
        run1: nil,
        run2: nil,
        comparison: nil,
-       error: nil
+       error: nil,
+       back_path: "/observatory",
+       current_uri: "/observatory/compare"
      )}
   end
 
@@ -31,6 +33,31 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Compare do
   def handle_params(params, _uri, socket) do
     run1_id = params["run1"]
     run2_id = params["run2"]
+
+    tenant_id = params["tenant_id"]
+
+    back_path =
+      case tenant_id do
+        nil -> "/observatory"
+        "" -> "/observatory"
+        tid -> "/observatory?" <> URI.encode_query(%{"tenant_id" => tid})
+      end
+
+    # Build current_uri preserving run IDs and tenant
+    current_uri_params =
+      %{}
+      |> then(fn q -> if run1_id, do: Map.put(q, "run1", run1_id), else: q end)
+      |> then(fn q -> if run2_id, do: Map.put(q, "run2", run2_id), else: q end)
+      |> then(fn q ->
+        if tenant_id in [nil, ""], do: q, else: Map.put(q, "tenant_id", tenant_id)
+      end)
+
+    current_uri =
+      if map_size(current_uri_params) == 0,
+        do: "/observatory/compare",
+        else: "/observatory/compare?" <> URI.encode_query(current_uri_params)
+
+    socket = assign(socket, back_path: back_path, current_uri: current_uri)
 
     socket =
       if run1_id && run2_id do
@@ -217,9 +244,14 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Compare do
   @impl true
   def render(assigns) do
     ~H"""
-    <Layouts.app flash={@flash} current_scope={@current_scope} current_user={@current_user}>
+    <Layouts.app
+      flash={@flash}
+      current_scope={@current_scope}
+      current_user={@current_user}
+      current_uri={@current_uri}
+    >
       <div class="max-w-7xl mx-auto px-4 py-6">
-        <.link navigate="/observatory" class="text-sm text-blue-500 hover:underline mb-4 inline-block">
+        <.link navigate={@back_path} class="text-sm text-blue-500 hover:underline mb-4 inline-block">
           &larr; Back to Observatory
         </.link>
 

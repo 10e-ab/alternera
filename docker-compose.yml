@@ -50,7 +50,7 @@ services:
       PHX_HOST: localhost
       PORT: 4000
       PROXY_PORT: 8888
-      SSH_AUTH_SOCK: /ssh-agent
+      GIT_SSH_KEY_PATH: /run/secrets/git_deploy_key
       SECRET_KEY_BASE: iZEGapmlBLJ5KLn2+CdDJHEHD2FVpG5bhOW4df4AW/0pyY1b3n2skfNApaXaO+oM
       TOKEN_SIGNING_SECRET: aGVsbG93b3JsZGhvd2FyZXlvdXRvZGF5aW1maW5l
     volumes:
@@ -61,8 +61,8 @@ services:
       - build:/app/_build
       # Named volume for proxy data (certificates, uploaded files)
       - proxy_data:/app/proxy_data
-      # SSH agent for git fetch in Observatory PullWorker
-      - ${SSH_AUTH_SOCK}:/ssh-agent:ro
+      # SSH deploy key for Observatory git fetch/pull (read-only)
+      - ${GIT_SSH_KEY_FILE}:/run/secrets/git_deploy_key:ro
       # SSH known_hosts for GitHub
       - /home/deploy/.ssh/known_hosts:/root/.ssh/known_hosts:ro
     command: /app/scripts/docker-entrypoint.sh

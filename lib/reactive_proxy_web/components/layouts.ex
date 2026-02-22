@@ -65,19 +65,50 @@ defmodule ReactiveProxyWeb.Layouts do
     assigns =
       if assigns[:current_uri] do
         uri = URI.parse(assigns.current_uri)
-        query_string = if uri.query, do: "?" <> uri.query, else: ""
         current_path = uri.path || "/"
 
         # Apply the same query params to all pages - each LiveView will maintain
         # its own current_uri with the params it wants to preserve
+        # Strip page-specific params so they don't leak to other nav links
+        observatory_only_params =
+          ~w(trends_tab time_range protocol scenario trends_collapsed filters_collapsed filter_type filter_status)
+
+        # For observatory nav link, only preserve tenant_id
+        observatory_query =
+          if uri.query do
+            uri.query
+            |> URI.decode_query()
+            |> Map.take(["tenant_id"])
+            |> case do
+              params when map_size(params) > 0 -> "?" <> URI.encode_query(params)
+              _ -> ""
+            end
+          else
+            ""
+          end
+
+        # For other nav links, strip observatory-specific params
+        general_query =
+          if uri.query do
+            cleaned =
+              uri.query
+              |> URI.decode_query()
+              |> Map.drop(observatory_only_params)
+
+            if map_size(cleaned) > 0, do: "?" <> URI.encode_query(cleaned), else: ""
+          else
+            ""
+          end
+
         assigns
-        |> assign(:monitor_query, query_string)
-        |> assign(:search_query, query_string)
-        |> assign(:tests_query, query_string)
-        |> assign(:rules_query, query_string)
-        |> assign(:settings_query, query_string)
-        |> assign(:admin_query, query_string)
-        |> assign(:tenant_query, query_string)
+        |> assign(:monitor_query, general_query)
+        |> assign(:search_query, general_query)
+        |> assign(:tests_query, general_query)
+        |> assign(:rules_query, general_query)
+        |> assign(:settings_query, general_query)
+        |> assign(:admin_query, general_query)
+        |> assign(:tenant_query, general_query)
+        |> assign(:observatory_query, observatory_query)
         |> assign(:current_path, current_path)
       else
         assigns
@@ -88,6 +119,7 @@ defmodule ReactiveProxyWeb.Layouts do
         |> assign_new(:settings_query, fn -> "" end)
         |> assign_new(:admin_query, fn -> "" end)
         |> assign_new(:tenant_query, fn -> "" end)
+        |> assign_new(:observatory_query, fn -> "" end)
         |> assign_new(:current_path, fn -> "/" end)
       end
 
@@ -167,7 +199,7 @@ defmodule ReactiveProxyWeb.Layouts do
         />
         <%= if ReactiveProxy.Features.observatory_enabled?() do %>
           <.nav_link
-            navigate="/observatory"
+            navigate={"/observatory" <> @observatory_query}
             active={String.starts_with?(@current_path, "/observatory")}
             icon="hero-chart-bar-square"
             label="Observatory"

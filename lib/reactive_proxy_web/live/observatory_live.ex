@@ -25,6 +25,24 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
 
   @load_test_protocols ~w(http https http2 http1_http2 http2_http1 https1_https2 https2_https1 websocket http_passthrough https_passthrough)
 
+  # Default values for URL params - params matching these are omitted from the URL
+  @defaults %{
+    "trends_tab" => "system",
+    "time_range" => "30d",
+    "protocol" => "http",
+    "scenario" => "1",
+    "trends_collapsed" => "false",
+    "filters_collapsed" => "true",
+    "filter_type" => "",
+    "filter_status" => ""
+  }
+
+  @valid_trends_tabs ~w(system load)
+  @valid_time_ranges ~w(24h 7d 30d 90d all)
+  @valid_scenarios ~w(1 2 3 4 5)
+  @valid_filter_types ~w(system load)
+  @valid_filter_statuses ~w(passed failed error running pending)
+
   @impl true
   def mount(_params, _session, socket) do
     current_user = socket.assigns[:current_user]
@@ -74,7 +92,10 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
          trends_collapsed: false,
          system_trend_empty?: true,
          load_trend_empty?: true,
-         load_test_protocols: @load_test_protocols
+         load_test_protocols: @load_test_protocols,
+         # URL state
+         url_params: %{},
+         current_uri: "/observatory"
        )}
     else
       {:ok, push_navigate(socket, to: "/")}
@@ -82,59 +103,117 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   end
 
   @impl true
-  def handle_params(_params, _uri, socket) do
-    {:noreply, load_trend_data(socket)}
+  def handle_params(params, _uri, socket) do
+    # Read state from URL params (with defaults, validated)
+    trends_tab =
+      validated_param(params["trends_tab"], @valid_trends_tabs, @defaults["trends_tab"])
+
+    time_range =
+      validated_param(params["time_range"], @valid_time_ranges, @defaults["time_range"])
+
+    protocol = validated_param(params["protocol"], @load_test_protocols, @defaults["protocol"])
+    scenario = validated_param(params["scenario"], @valid_scenarios, @defaults["scenario"])
+    trends_collapsed = (params["trends_collapsed"] || @defaults["trends_collapsed"]) == "true"
+    filters_collapsed = (params["filters_collapsed"] || @defaults["filters_collapsed"]) == "true"
+    filter_type = validated_param(params["filter_type"], @valid_filter_types, "")
+    filter_status = validated_param(params["filter_status"], @valid_filter_statuses, "")
+
+    new_filters = %{"type" => filter_type, "status" => filter_status}
+    old_filters = socket.assigns.filters
+
+    # Build url_params and current_uri
+    url_params =
+      build_url_params(params, %{
+        trends_tab: trends_tab,
+        time_range: time_range,
+        protocol: protocol,
+        scenario: scenario,
+        trends_collapsed: trends_collapsed,
+        filters_collapsed: filters_collapsed,
+        filter_type: filter_type,
+        filter_status: filter_status
+      })
+
+    current_uri = build_observatory_uri(url_params)
+
+    # Check if tab changed (need two-phase render for charts)
+    tab_changed = trends_tab != socket.assigns.trends_tab
+
+    socket =
+      socket
+      |> assign(
+        trends_tab: trends_tab,
+        time_range: time_range,
+        protocol: protocol,
+        scenario: scenario,
+        trends_collapsed: trends_collapsed,
+        filters_collapsed: filters_collapsed,
+        url_params: url_params,
+        current_uri: current_uri
+      )
+
+    # If filters changed, re-fetch runs and reset stream
+    socket =
+      if new_filters != old_filters do
+        actor = ReactiveProxy.SystemActor.new()
+        {runs, total_count} = get_runs_with_count(new_filters, 1, actor)
+        active_count = count_active_filters(new_filters)
+        total_pages = max(ceil(total_count / @page_size), 1)
+
+        socket
+        |> stream(:runs, runs, reset: true)
+        |> assign(
+          filters: new_filters,
+          filter_form: to_form(new_filters, as: :filters),
+          active_filter_count: active_count,
+          total_count: total_count,
+          displayed_count: length(runs),
+          current_page: 1,
+          total_pages: total_pages,
+          expanded_ids: MapSet.new(),
+          expanded_data: %{}
+        )
+      else
+        socket
+      end
+
+    # Load trend data - use two-phase render if tab changed
+    socket =
+      if tab_changed do
+        send(self(), :refresh_trend_charts)
+        socket
+      else
+        load_trend_data(socket)
+      end
+
+    {:noreply, socket}
   end
 
   # Filter events
 
   @impl true
   def handle_event("update_filters", %{"filters" => new_filters}, socket) do
-    actor = ReactiveProxy.SystemActor.new()
-    {runs, total_count} = get_runs_with_count(new_filters, 1, actor)
-    active_count = count_active_filters(new_filters)
-    total_pages = max(ceil(total_count / @page_size), 1)
+    url_params =
+      socket.assigns.url_params
+      |> Map.put("filter_type", new_filters["type"] || "")
+      |> Map.put("filter_status", new_filters["status"] || "")
 
-    {:noreply,
-     socket
-     |> stream(:runs, runs, reset: true)
-     |> assign(
-       filters: new_filters,
-       filter_form: to_form(new_filters, as: :filters),
-       active_filter_count: active_count,
-       total_count: total_count,
-       displayed_count: length(runs),
-       current_page: 1,
-       total_pages: total_pages,
-       expanded_ids: MapSet.new(),
-       expanded_data: %{}
-     )}
+    {:noreply, push_patch(socket, to: build_observatory_uri(url_params))}
   end
 
   def handle_event("clear_filters", _, socket) do
-    filters = %{"type" => "", "status" => ""}
-    actor = ReactiveProxy.SystemActor.new()
-    {runs, total_count} = get_runs_with_count(filters, 1, actor)
-    total_pages = max(ceil(total_count / @page_size), 1)
+    url_params =
+      socket.assigns.url_params
+      |> Map.delete("filter_type")
+      |> Map.delete("filter_status")
 
-    {:noreply,
-     socket
-     |> stream(:runs, runs, reset: true)
-     |> assign(
-       filters: filters,
-       filter_form: to_form(filters, as: :filters),
-       active_filter_count: 0,
-       total_count: total_count,
-       displayed_count: length(runs),
-       current_page: 1,
-       total_pages: total_pages,
-       expanded_ids: MapSet.new(),
-       expanded_data: %{}
-     )}
+    {:noreply, push_patch(socket, to: build_observatory_uri(url_params))}
   end
 
   def handle_event("toggle_filters", _, socket) do
-    {:noreply, assign(socket, filters_collapsed: !socket.assigns.filters_collapsed)}
+    new_val = !socket.assigns.filters_collapsed
+    url_params = Map.put(socket.assigns.url_params, "filters_collapsed", to_string(new_val))
+    {:noreply, push_patch(socket, to: build_observatory_uri(url_params))}
   end
 
   # Trigger events
@@ -225,27 +304,31 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   # Trend events
 
   def handle_event("change_trends_tab", %{"tab" => tab}, socket) do
-    # Assign tab first so DOM renders chart divs, then push data on next tick
-    send(self(), :refresh_trend_charts)
-    {:noreply, assign(socket, trends_tab: tab)}
+    url_params = Map.put(socket.assigns.url_params, "trends_tab", tab)
+    {:noreply, push_patch(socket, to: build_observatory_uri(url_params))}
   end
 
   def handle_event("change_time_range", %{"range" => range}, socket) do
-    {:noreply, socket |> assign(time_range: range) |> load_trend_data()}
+    url_params = Map.put(socket.assigns.url_params, "time_range", range)
+    {:noreply, push_patch(socket, to: build_observatory_uri(url_params))}
   end
 
   def handle_event("change_protocol", %{"protocol" => protocol}, socket) do
-    {:noreply, socket |> assign(protocol: protocol) |> load_trend_data()}
+    url_params = Map.put(socket.assigns.url_params, "protocol", protocol)
+    {:noreply, push_patch(socket, to: build_observatory_uri(url_params))}
   end
 
   def handle_event("change_scenario", %{"scenario" => scenario}, socket) do
-    {:noreply, socket |> assign(scenario: scenario) |> load_trend_data()}
+    url_params = Map.put(socket.assigns.url_params, "scenario", scenario)
+    {:noreply, push_patch(socket, to: build_observatory_uri(url_params))}
   end
 
   # Collapsible sections
 
   def handle_event("toggle_trends", _, socket) do
-    {:noreply, assign(socket, trends_collapsed: !socket.assigns.trends_collapsed)}
+    new_val = !socket.assigns.trends_collapsed
+    url_params = Map.put(socket.assigns.url_params, "trends_collapsed", to_string(new_val))
+    {:noreply, push_patch(socket, to: build_observatory_uri(url_params))}
   end
 
   # Private helpers for trigger events
@@ -347,7 +430,12 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <Layouts.app flash={@flash} current_scope={@current_scope} current_user={@current_user}>
+    <Layouts.app
+      flash={@flash}
+      current_scope={@current_scope}
+      current_user={@current_user}
+      current_uri={@current_uri}
+    >
       <div class="max-w-7xl mx-auto px-4 py-6">
         <h1 class="text-2xl font-bold mb-6">Test Observatory</h1>
 
@@ -575,7 +663,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
           <:action>
             <%= if MapSet.size(@selected_runs) == 2 do %>
               <.link
-                navigate={"/observatory/compare?run1=#{Enum.at(MapSet.to_list(@selected_runs), 0)}&run2=#{Enum.at(MapSet.to_list(@selected_runs), 1)}"}
+                navigate={build_compare_path(@selected_runs, @url_params)}
                 class="h-[38px] px-4 text-sm rounded-md bg-indigo-600 text-white hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-indigo-500 flex items-center"
               >
                 <.icon name="hero-arrows-right-left" class="w-4 h-4 mr-1" /> Compare
@@ -1677,6 +1765,70 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       {:error, error} ->
         Logger.error("Observatory: failed to check active runs: #{inspect(error)}")
         false
+    end
+  end
+
+  # URL state helpers
+
+  defp validated_param(nil, _valid_values, default), do: default
+
+  defp validated_param(val, valid_values, default) do
+    if val in valid_values, do: val, else: default
+  end
+
+  defp build_url_params(params, values) do
+    base = %{
+      "trends_tab" => values.trends_tab,
+      "time_range" => values.time_range,
+      "protocol" => values.protocol,
+      "scenario" => values.scenario,
+      "trends_collapsed" => to_string(values.trends_collapsed),
+      "filters_collapsed" => to_string(values.filters_collapsed),
+      "filter_type" => values.filter_type,
+      "filter_status" => values.filter_status
+    }
+
+    # Preserve tenant_id from URL params if present
+    case params["tenant_id"] do
+      nil -> base
+      "" -> base
+      tid -> Map.put(base, "tenant_id", tid)
+    end
+  end
+
+  defp build_compare_path(selected_runs, url_params) when is_struct(selected_runs, MapSet) do
+    sorted = selected_runs |> MapSet.to_list() |> Enum.sort()
+
+    if length(sorted) < 2 do
+      "/observatory"
+    else
+      [run1, run2 | _] = sorted
+      query = %{"run1" => run1, "run2" => run2}
+
+      query =
+        case Map.get(url_params, "tenant_id") do
+          nil -> query
+          "" -> query
+          tid -> Map.put(query, "tenant_id", tid)
+        end
+
+      "/observatory/compare?" <> URI.encode_query(query)
+    end
+  end
+
+  defp build_observatory_uri(params) when is_map(params) do
+    # Remove params that match defaults to keep URL clean
+    clean_params =
+      params
+      |> Enum.reject(fn {key, val} ->
+        val == "" or is_nil(val) or Map.get(@defaults, key) == val
+      end)
+      |> Enum.into(%{})
+
+    if map_size(clean_params) > 0 do
+      "/observatory?" <> URI.encode_query(clean_params)
+    else
+      "/observatory"
     end
   end
 end

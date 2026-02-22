@@ -28,13 +28,33 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Show do
            run: run,
            test_results: test_results,
            metrics: metrics,
-           show_raw_output: false
+           show_raw_output: false,
+           back_path: "/observatory",
+           current_uri: "/observatory/runs/#{id}"
          )}
 
       {:error, error} ->
         Logger.error("Observatory: failed to load run #{id}: #{inspect(error)}")
         {:ok, push_navigate(socket, to: "/observatory")}
     end
+  end
+
+  @impl true
+  def handle_params(params, _uri, socket) do
+    id = socket.assigns.run.id
+
+    tenant_query =
+      case params["tenant_id"] do
+        nil -> ""
+        "" -> ""
+        tid -> "?" <> URI.encode_query(%{"tenant_id" => tid})
+      end
+
+    {:noreply,
+     assign(socket,
+       back_path: "/observatory" <> tenant_query,
+       current_uri: "/observatory/runs/#{id}" <> tenant_query
+     )}
   end
 
   @impl true
@@ -67,9 +87,14 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Show do
   @impl true
   def render(assigns) do
     ~H"""
-    <Layouts.app flash={@flash} current_scope={@current_scope} current_user={@current_user}>
+    <Layouts.app
+      flash={@flash}
+      current_scope={@current_scope}
+      current_user={@current_user}
+      current_uri={@current_uri}
+    >
       <div class="max-w-7xl mx-auto px-4 py-6">
-        <.link navigate="/observatory" class="text-sm text-blue-500 hover:underline mb-4 inline-block">
+        <.link navigate={@back_path} class="text-sm text-blue-500 hover:underline mb-4 inline-block">
           &larr; Back to Observatory
         </.link>
 
