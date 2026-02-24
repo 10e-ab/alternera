@@ -23,6 +23,9 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.dev
+      args:
+        USER_UID: ${USER_UID:-1000}
+        USER_GID: ${USER_GID:-1000}
     container_name: reactive_proxy_app
     restart: unless-stopped
     depends_on:
@@ -51,8 +54,6 @@ services:
       PORT: 4000
       PROXY_PORT: 8888
       GIT_SSH_KEY_PATH: /run/secrets/git_deploy_key
-      SECRET_KEY_BASE: iZEGapmlBLJ5KLn2+CdDJHEHD2FVpG5bhOW4df4AW/0pyY1b3n2skfNApaXaO+oM
-      TOKEN_SIGNING_SECRET: aGVsbG93b3JsZGhvd2FyZXlvdXRvZGF5aW1maW5l
     volumes:
       # Mount source code for hot reload
       - .:/app:cached
@@ -63,8 +64,8 @@ services:
       - proxy_data:/app/proxy_data
       # SSH deploy key for Observatory git fetch/pull (read-only)
       - ${GIT_SSH_KEY_FILE}:/run/secrets/git_deploy_key:ro
-      # SSH known_hosts for GitHub
-      - /home/deploy/.ssh/known_hosts:/root/.ssh/known_hosts:ro
+      # SSH known_hosts for GitHub (container path uses /etc to avoid coupling to username)
+      - ${SSH_KNOWN_HOSTS:-~/.ssh/known_hosts}:/etc/ssh/ssh_known_hosts:ro
     command: /app/scripts/docker-entrypoint.sh
     stdin_open: true
     tty: true

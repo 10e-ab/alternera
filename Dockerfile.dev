@@ -3,6 +3,10 @@
 
 FROM hexpm/elixir:1.19.5-erlang-28.3.1-debian-bookworm-20260202-slim
 
+# Build args for host UID/GID matching (set via .env or environment)
+ARG USER_UID=1000
+ARG USER_GID=1000
+
 # Install build dependencies and development tools
 RUN apt-get update && \
     apt-get install -y --no-install-recommends \
@@ -21,36 +25,38 @@ RUN apt-get update && \
 
 # Note: Node.js is not required as the project uses standalone esbuild and tailwind binaries
 
-# Set working directory
-WORKDIR /app
+# Create non-root user matching host deploy user
+RUN groupadd --gid $USER_GID deploy && \
+    useradd --uid $USER_UID --gid $USER_GID --create-home deploy
 
-# Install Hex and Rebar
+# Set working directory and give ownership to deploy user
+WORKDIR /app
+RUN mkdir -p deps _build logs proxy_data/ssl/ca proxy_data/ssl/certs proxy_data/uploads && \
+    chown -R deploy:deploy /app
+
+# Switch to non-root user before installing mix tools
+USER deploy
+
+# Install Hex and Rebar as deploy user
 RUN mix local.hex --force && \
     mix local.rebar --force
 
 # Set development environment
 ENV MIX_ENV=dev
 
-# Copy mix files
-COPY mix.exs mix.lock ./
-
-# Install dependencies
+# Copy mix files and install dependencies
+COPY --chown=deploy:deploy mix.exs mix.lock ./
 RUN mix deps.get
 
-# Copy config files
-COPY config config/
-
-# Compile dependencies
+# Copy config files and compile dependencies
+COPY --chown=deploy:deploy config config/
 RUN mix deps.compile
 
 # Copy application code
-COPY . .
+COPY --chown=deploy:deploy . .
 
 # Setup assets
 RUN mix assets.setup
-
-# Create necessary directories
-RUN mkdir -p logs proxy_data/ssl/ca proxy_data/ssl/certs proxy_data/uploads
 
 # Expose ports
 EXPOSE 4000 8888
