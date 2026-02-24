@@ -1,0 +1,24 @@
+# CI image for ReactiveProxy GitHub Actions
+# Pre-baked with system deps and non-root user to avoid per-run setup
+
+FROM hexpm/elixir:1.19.5-erlang-28.3.2-debian-bookworm-20260202-slim
+
+# Install system dependencies
+RUN apt-get update -qq && \
+    apt-get install -yqq --no-install-recommends \
+    git \
+    build-essential \
+    && rm -rf /var/lib/apt/lists/*
+
+# Create non-root CI user
+RUN groupadd --gid 1001 ci && \
+    useradd --uid 1001 --gid 1001 --create-home ci
+
+# Install Hex and Rebar as ci user (build-time only)
+USER ci
+RUN mix local.hex --force && \
+    mix local.rebar --force
+
+# Switch back to root so GitHub Actions can chown the workspace,
+# then the workflow uses runuser to drop to ci for all mix commands.
+USER root

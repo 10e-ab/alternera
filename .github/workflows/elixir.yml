@@ -15,6 +15,7 @@ on:
 permissions:
   contents: read
   pull-requests: write
+  packages: read
 
 jobs:
   build:
@@ -22,7 +23,10 @@ jobs:
     runs-on: self-hosted
 
     container:
-      image: hexpm/elixir:1.19.5-erlang-28.3.2-debian-bookworm-20260202-slim
+      image: ghcr.io/${{ github.repository }}/ci:latest
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
 
     services:
       postgres:
@@ -41,9 +45,9 @@ jobs:
       DATABASE_HOST: postgres
 
     steps:
-    - name: Install system dependencies
-      run: apt-get update -qq && apt-get install -yqq git build-essential
     - uses: actions/checkout@v4
+    - name: Fix workspace ownership
+      run: chown -R ci:ci "$GITHUB_WORKSPACE"
     - name: Restore dependencies cache
       uses: actions/cache@v4
       with:
@@ -52,20 +56,20 @@ jobs:
           _build
         key: mix-${{ hashFiles('**/mix.lock') }}
         restore-keys: mix-
+
+    - name: Fix cache ownership
+      run: chown -R ci:ci deps _build 2>/dev/null || true
     - name: Install dependencies
-      run: |
-        mix local.hex --force
-        mix local.rebar --force
-        mix deps.get
+      run: runuser -u ci -- mix deps.get
     - name: Set up database
-      run: mix ecto.create && mix ecto.migrate
+      run: runuser -u ci -- sh -c "mix ecto.create && mix ecto.migrate"
     - name: Run tests
-      run: mix test
+      run: runuser -u ci -- mix test
     - name: Credo
       id: credo
       if: always() && !cancelled()
       run: |
-        output=$(mix credo --strict 2>&1) || exit_code=$?
+        output=$(runuser -u ci -- mix credo --strict 2>&1) || exit_code=$?
         echo "$output"
         echo "output<<EOF" >> $GITHUB_OUTPUT
         echo "$output" >> $GITHUB_OUTPUT
@@ -89,7 +93,7 @@ jobs:
       id: sobelow
       if: always() && !cancelled()
       run: |
-        output=$(mix sobelow --exit=high -i Config.CSP,Config.HTTPS --compact 2>&1) || exit_code=$?
+        output=$(runuser -u ci -- mix sobelow --exit=high -i Config.CSP,Config.HTTPS --compact 2>&1) || exit_code=$?
         echo "$output"
         echo "output<<EOF" >> $GITHUB_OUTPUT
         echo "$output" >> $GITHUB_OUTPUT
