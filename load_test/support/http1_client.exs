@@ -94,6 +94,7 @@ defmodule LoadTest.Http1Client do
             response_time: 0,
             error: inspect(reason),
             error_type: :connect_failed,
+            bytes_received: 0,
             endpoint: "#{protocol}://localhost:#{assigned_port}",
             worker_id: worker_id,
             request_id: i,
@@ -112,7 +113,7 @@ defmodule LoadTest.Http1Client do
       start_time = System.monotonic_time(:millisecond)
 
       case make_request(conn, path, method, body) do
-        {:ok, conn, status_code} ->
+        {:ok, conn, status_code, bytes_received} ->
           end_time = System.monotonic_time(:millisecond)
           Tracker.increment_reused()
 
@@ -120,6 +121,7 @@ defmodule LoadTest.Http1Client do
             status: :success,
             response_time: end_time - start_time,
             status_code: status_code,
+            bytes_received: bytes_received,
             endpoint: "#{method} #{protocol}://localhost:#{assigned_port}#{path}",
             worker_id: worker_id,
             request_id: i
@@ -135,6 +137,7 @@ defmodule LoadTest.Http1Client do
             response_time: end_time - start_time,
             error: inspect(reason),
             error_type: :request_failed,
+            bytes_received: 0,
             endpoint: "#{method} #{protocol}://localhost:#{assigned_port}#{path}",
             worker_id: worker_id,
             request_id: i,
@@ -233,30 +236,33 @@ defmodule LoadTest.Http1Client do
     end
   end
 
-  defp receive_response(conn, ref, status, retries \\ 0)
+  defp receive_response(conn, ref, status, retries \\ 0, bytes_acc \\ 0)
 
-  defp receive_response(conn, _ref, _status, retries) when retries > 100 do
+  defp receive_response(conn, _ref, _status, retries, _bytes_acc) when retries > 100 do
     {:error, conn, :timeout}
   end
 
-  defp receive_response(conn, ref, status, retries) do
+  defp receive_response(conn, ref, status, retries, bytes_acc) do
     case Mint.HTTP.recv(conn, 0, 5_000) do
       {:ok, conn, []} ->
         # No data yet, retry
-        receive_response(conn, ref, status, retries + 1)
+        receive_response(conn, ref, status, retries + 1, bytes_acc)
 
       {:ok, conn, responses} ->
-        {conn, status, done?} =
-          Enum.reduce(responses, {conn, status, false}, fn
-            {:status, ^ref, new_status}, {conn, _, done?} -> {conn, new_status, done?}
-            {:done, ^ref}, {conn, status, _} -> {conn, status, true}
+        {conn, status, done?, bytes} =
+          Enum.reduce(responses, {conn, status, false, 0}, fn
+            {:status, ^ref, new_status}, {conn, _, done?, bytes} -> {conn, new_status, done?, bytes}
+            {:data, ^ref, data}, {conn, status, done?, bytes} -> {conn, status, done?, bytes + byte_size(data)}
+            {:done, ^ref}, {conn, status, _, bytes} -> {conn, status, true, bytes}
             _, acc -> acc
           end)
 
+        total_bytes = bytes_acc + bytes
+
         if done? do
-          {:ok, conn, status || 200}
+          {:ok, conn, status || 200, total_bytes}
         else
-          receive_response(conn, ref, status, 0)
+          receive_response(conn, ref, status, 0, total_bytes)
         end
 
       {:error, conn, reason, _responses} ->

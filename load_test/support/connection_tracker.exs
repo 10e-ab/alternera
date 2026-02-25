@@ -68,13 +68,13 @@ defmodule LoadTest.ConnectionTracker.Http2 do
 
   def start_link(_opts \\ []) do
     Agent.start_link(
-      fn -> %{connections: 0, requests: 0, request_times: []} end,
+      fn -> %{connections: 0, requests: 0, errors: 0, request_times: []} end,
       name: __MODULE__
     )
   end
 
   def reset do
-    Agent.update(__MODULE__, fn _ -> %{connections: 0, requests: 0, request_times: []} end)
+    Agent.update(__MODULE__, fn _ -> %{connections: 0, requests: 0, errors: 0, request_times: []} end)
   end
 
   def increment_connections do
@@ -83,6 +83,12 @@ defmodule LoadTest.ConnectionTracker.Http2 do
 
   def increment_requests do
     Agent.update(__MODULE__, fn state -> %{state | requests: state.requests + 1} end)
+  end
+
+  def increment_errors do
+    Agent.update(__MODULE__, fn state ->
+      %{state | errors: state.errors + 1}
+    end)
   end
 
   def add_request_time(duration_native) do

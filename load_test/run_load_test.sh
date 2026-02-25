@@ -81,6 +81,7 @@ WARMUP=""
 DELAY=""
 PAYLOAD=""
 METHODS=""
+CORES="${LOAD_TEST_CORES:-}"
 SHOW_SUMMARY=false
 LIST_ONLY=false
 SKIP_METRICS=false
@@ -109,6 +110,9 @@ show_usage() {
     echo "  -P, --payload <mode>      Payload mode: 'small' (default) or 'large' (MB/s throughput)"
     echo "  -M, --methods <methods>   HTTP methods: get, post, put, patch, delete, or 'all'"
     echo "                            Comma-separated for multiple (default: get)"
+    echo "  -c, --cores <n>           Override detected CPU core count for auto-scaling"
+    echo "                            Scenarios are tuned for 10 cores and scale down proportionally."
+    echo "                            Env: LOAD_TEST_CORES"
     echo "  -S, --summary             Show summary/tips at end of test (default: off)"
     echo "  -n, --no-metrics          Skip PerformanceMetrics collection and reporting"
     echo "  -l, --list                List available scenarios and exit"
@@ -173,6 +177,10 @@ while [[ $# -gt 0 ]]; do
             METHODS="$2"
             shift 2
             ;;
+        -c|--cores)
+            CORES="$2"
+            shift 2
+            ;;
         -S|--summary)
             SHOW_SUMMARY=true
             shift
@@ -228,6 +236,10 @@ fi
 
 if [ -n "$METHODS" ]; then
     EXTRA_ARGS="$EXTRA_ARGS --methods $METHODS"
+fi
+
+if [ -n "$CORES" ]; then
+    EXTRA_ARGS="$EXTRA_ARGS --cores $CORES"
 fi
 
 if [ "$SHOW_SUMMARY" = true ]; then
@@ -368,6 +380,9 @@ if [ -n "$PAYLOAD" ]; then
 fi
 if [ -n "$METHODS" ]; then
     echo "  HTTP methods: $METHODS"
+fi
+if [ -n "$CORES" ]; then
+    echo "  CPU cores override: $CORES"
 fi
 echo "=========================================="
 

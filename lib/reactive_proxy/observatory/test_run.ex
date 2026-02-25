@@ -77,6 +77,8 @@ defmodule ReactiveProxy.Observatory.TestRun do
         :type,
         :trigger,
         :protocol,
+        :payload,
+        :config,
         :git_sha,
         :git_branch,
         :git_commit_message
@@ -136,7 +138,8 @@ defmodule ReactiveProxy.Observatory.TestRun do
         :passed_count,
         :failed_count,
         :skipped_count,
-        :raw_output
+        :raw_output,
+        :server_metrics
       ]
 
       require_atomic? false
@@ -174,6 +177,8 @@ defmodule ReactiveProxy.Observatory.TestRun do
     end
 
     attribute :protocol, :string
+    attribute :payload, :string
+    attribute :config, :map
 
     attribute :git_sha, :string
     attribute :git_branch, :string
@@ -188,6 +193,8 @@ defmodule ReactiveProxy.Observatory.TestRun do
     attribute :skipped_count, :integer
 
     attribute :raw_output, :string
+
+    attribute :server_metrics, :map
 
     create_timestamp :inserted_at
     update_timestamp :updated_at
