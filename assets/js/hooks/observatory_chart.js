@@ -3,6 +3,7 @@
  *
  * Renders line charts for observatory performance trends using ApexCharts.
  * Supports multiple series (e.g., p50, p95, p99 on same chart).
+ * Drag-to-zoom updates the time range filter in the filter panel.
  */
 import ApexCharts from "apexcharts";
 
@@ -33,6 +34,7 @@ const ObservatoryChart = {
       this._chart = null;
     }
 
+    const self = this;
     const seriesNames = config.series_names || ["Value"];
     const yLabel = config.y_label || "";
     const colors = config.colors || ["#3B82F6", "#F59E0B", "#EF4444", "#10B981", "#8B5CF6"];
@@ -45,11 +47,26 @@ const ObservatoryChart = {
     const options = {
       chart: {
         type: "line",
-        height: 250,
+        height: config.height || 250,
         background: "transparent",
         toolbar: { show: false },
-        zoom: { enabled: false },
+        zoom: { enabled: true, type: "x", autoScaleYaxis: true, allowMouseWheelZoom: false },
+        selection: {
+          enabled: true,
+          type: "x",
+          fill: { color: "#3B82F6", opacity: 0.1 },
+          stroke: { width: 1, color: "#3B82F6" },
+        },
         animations: { enabled: true, speed: 300 },
+        events: {
+          zoomed: function (_chartContext, { xaxis }) {
+            if (xaxis && xaxis.min && xaxis.max) {
+              const from = new Date(xaxis.min).toISOString();
+              const to = new Date(xaxis.max).toISOString();
+              self.pushEvent("chart_zoomed", { from: from, to: to });
+            }
+          },
+        },
       },
       stroke: {
         curve: "smooth",
@@ -71,6 +88,7 @@ const ObservatoryChart = {
           formatter: (val) => {
             if (config.y_format === "us") return this.formatMicroseconds(val);
             if (config.y_format === "ms") return this.formatMilliseconds(val);
+            if (config.y_format === "mbps") return val.toFixed(2) + " MB/s";
             if (config.y_format === "percent") return val.toFixed(1) + "%";
             return Math.round(val).toString();
           },
@@ -94,6 +112,7 @@ const ObservatoryChart = {
           formatter: (val) => {
             if (config.y_format === "us") return this.formatMicroseconds(val);
             if (config.y_format === "ms") return this.formatMilliseconds(val);
+            if (config.y_format === "mbps") return val.toFixed(2) + " MB/s";
             if (config.y_format === "percent") return val.toFixed(2) + "%";
             if (config.y_format === "rps") return val.toFixed(1) + " req/s";
             return val.toFixed(2);
@@ -123,15 +142,15 @@ const ObservatoryChart = {
   },
 
   formatMicroseconds(us) {
-    if (us === 0) return "0μs";
-    if (us < 1000) return Math.round(us) + "μs";
+    if (us === 0) return "0\u03BCs";
+    if (us < 1000) return Math.round(us) + "\u03BCs";
     if (us < 1000000) return (us / 1000).toFixed(1) + "ms";
     return (us / 1000000).toFixed(2) + "s";
   },
 
   formatMilliseconds(ms) {
     if (ms === 0) return "0ms";
-    if (ms < 1) return (ms * 1000).toFixed(0) + "μs";
+    if (ms < 1) return (ms * 1000).toFixed(0) + "\u03BCs";
     if (ms < 1000) return ms.toFixed(1) + "ms";
     return (ms / 1000).toFixed(2) + "s";
   },

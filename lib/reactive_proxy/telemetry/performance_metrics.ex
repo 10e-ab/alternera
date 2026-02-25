@@ -91,6 +91,13 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     [:reactive_proxy, :hot_path, :h2_task_schedule_delay],
     [:reactive_proxy, :hot_path, :h2_message_queue_delay],
     [:reactive_proxy, :hot_path, :h2_stream_queue_delay],
+    # HPAX encode/decode and upstream call timing
+    [:reactive_proxy, :hot_path, :hpax_direct_headers],
+    [:reactive_proxy, :hot_path, :hpax_decode],
+    [:reactive_proxy, :hot_path, :upstream_call],
+    # HTTP/2 request build and writer metrics
+    [:reactive_proxy, :hot_path, :h2_request_build],
+    [:reactive_proxy, :hot_path, :h2_writer_completion],
     # Routing rules events (already exist in RoutingRuleEngine)
     [:reactive_proxy, :routing_rules, :apply, :stop],
     # Detailed routing rules evaluation events
@@ -112,6 +119,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     [:reactive_proxy, :outbound, :http2, :pool_mailbox],
     [:reactive_proxy, :outbound, :http2, :mailbox_full],
     [:reactive_proxy, :outbound, :http2, :pool_fallback],
+    [:reactive_proxy, :outbound, :http2, :pool_cleanup],
     # ExchangeBuffer adaptive bulk insert events
     [:reactive_proxy, :exchange_buffer, :insert],
     [:reactive_proxy, :exchange_buffer, :flush],
@@ -372,6 +380,13 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       total_samples = extract_values(metrics.total_request)
       report_proxy_overhead(total_samples, outbound_samples)
 
+      # Per-protocol overhead comparison
+      h1_total = extract_values(metrics.total_request_h1)
+      h2_total = extract_values(metrics.total_request_h2)
+      h1_outbound = extract_values(metrics.request_http1)
+      h2_outbound = extract_values(metrics.request_http2)
+      report_per_protocol_overhead(h1_total, h1_outbound, h2_total, h2_outbound)
+
       IO.puts(String.duplicate("=", 70) <> "\n")
       :ok
     else
@@ -449,6 +464,101 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       %{samples: samples, analysis: analysis} ->
         print_queue_pressure_report(samples, analysis)
         :ok
+    end
+  end
+
+  @doc """
+  Returns a structured, JSON-serializable summary of the current accumulated metrics.
+
+  Useful for capturing server-side telemetry at the end of a load test run.
+  The returned map contains pool lifecycle counters, timing percentiles,
+  and database queue time stats.
+
+  Returns `nil` if metrics collection is disabled.
+  """
+  def get_metrics_summary do
+    case ensure_started() do
+      :disabled ->
+        nil
+
+      :ok ->
+        metrics = GenServer.call(@name, :get_metrics)
+        build_metrics_summary(metrics)
+    end
+  end
+
+  defp build_metrics_summary(metrics) do
+    %{
+      "pool" => %{
+        "http2_connections_created" => metrics.http2_connections_created,
+        "http2_connections_exhausted" => metrics.http2_connections_exhausted,
+        "http2_pool_cleanups" => metrics.http2_pool_cleanups,
+        "http2_pool_sparse_indices" => metrics.http2_pool_sparse_indices,
+        "http2_pool_fallback_found" => metrics.http2_pool_fallback_found,
+        "http2_pool_fallback_all_full" => metrics.http2_pool_fallback_all_full,
+        "http2_mailbox_full_count" => metrics.http2_mailbox_full_count,
+        "http2_stream_contention" => metrics.http2_stream_contention_count,
+        "http2_queue_wait_success" => metrics.http2_queue_wait_success,
+        "http2_queue_wait_timeout" => metrics.http2_queue_wait_timeout,
+        "http2_immediate_retry_success" => metrics.http2_immediate_retry_success,
+        "idle_timeout_count" => metrics.idle_timeout_count,
+        "connection_closed_count" => metrics.connection_closed_count,
+        "http2_goaway_count" => metrics.http2_goaway_count,
+        "http2_fallback_reasons" =>
+          Map.new(metrics.http2_fallback_reasons, fn {k, v} -> {to_string(k), v} end)
+      },
+      "timing" => %{
+        "total_request" => summarize_timing(metrics.total_request),
+        "total_request_h1" => summarize_timing(metrics.total_request_h1),
+        "total_request_h2" => summarize_timing(metrics.total_request_h2),
+        "connect_http1" => summarize_timing(metrics.connect_http1),
+        "connect_http2" => summarize_timing(metrics.connect_http2),
+        "request_http1" => summarize_timing(metrics.request_http1),
+        "request_http2" => summarize_timing(metrics.request_http2),
+        "authentication" => summarize_timing(metrics.authentication),
+        "cert_lookup_ets" => summarize_timing(metrics.cert_lookup_ets),
+        "h2_hpax_decode" => summarize_timing(Map.get(metrics, :hpax_decode, [])),
+        "h2_hpax_encode" => summarize_timing(Map.get(metrics, :hpax_direct_headers, [])),
+        "h2_upstream_call" => summarize_timing(Map.get(metrics, :upstream_call, [])),
+        "h2_task_schedule" => summarize_timing(Map.get(metrics, :h2_task_schedule_delay, [])),
+        "h2_writer_completion" => summarize_timing(Map.get(metrics, :h2_writer_completion, [])),
+        "h2_message_queue_delay" =>
+          summarize_timing(Map.get(metrics, :h2_message_queue_delay, []))
+      },
+      "db" => %{
+        "main_queue_time" => summarize_timing(metrics.db_main_queue_time),
+        "main_query_time" => summarize_timing(metrics.db_main_query_time),
+        "traffic_queue_time" => summarize_timing(metrics.db_traffic_queue_time),
+        "traffic_query_time" => summarize_timing(metrics.db_traffic_query_time)
+      }
+    }
+  end
+
+  defp summarize_timing([]), do: nil
+
+  defp summarize_timing(samples) when is_list(samples) do
+    values = extract_values(samples)
+
+    if values == [] do
+      nil
+    else
+      sorted = Enum.sort(values)
+      count = length(sorted)
+      sum = Enum.sum(sorted)
+      avg = sum / count
+      p50 = Enum.at(sorted, div(count, 2)) || 0
+      p95 = Enum.at(sorted, max(round(count * 0.95) - 1, 0)) || 0
+      p99 = Enum.at(sorted, max(round(count * 0.99) - 1, 0)) || 0
+      max_val = List.last(sorted)
+
+      %{
+        "avg" => Float.round(avg / 1.0, 2),
+        "p50" => p50 / 1.0,
+        "p95" => p95 / 1.0,
+        "p99" => p99 / 1.0,
+        "max" => max_val / 1.0,
+        "count" => count
+      }
     end
   end
 
@@ -880,6 +990,8 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       broadcast_stream_buffer: [],
       broadcast_total: [],
       total_request: [],
+      total_request_h1: [],
+      total_request_h2: [],
       # Response processing breakdown
       resp_proc_total: [],
       resp_proc_body_capture: [],
@@ -944,6 +1056,13 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       h2_stream_queue_status: [],
       h2_stream_queue_headers: [],
       h2_stream_queue_data: [],
+      # HPAX encode/decode and upstream call timing
+      hpax_direct_headers: [],
+      hpax_decode: [],
+      upstream_call: [],
+      # HTTP/2 request build and writer metrics
+      h2_request_build: [],
+      h2_writer_completion: [],
       # HTTP/2 connection management counters
       http2_connections_created: 0,
       http2_connections_exhausted: 0,
@@ -964,6 +1083,9 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       http2_mailbox_full_count: 0,
       http2_pool_fallback_found: 0,
       http2_pool_fallback_all_full: 0,
+      # HTTP/2 pool lifecycle
+      http2_pool_cleanups: 0,
+      http2_pool_sparse_indices: 0,
       # ExchangeBuffer adaptive bulk insert metrics
       exchange_buffer_direct_inserts: 0,
       exchange_buffer_bulk_inserts: 0,
@@ -1222,13 +1344,34 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     )
   end
 
-  # Special handler for total_request to also track per-second counts for peak RPS
-  defp record_metric(metrics, [:reactive_proxy, :hot_path, :total_request], %{duration: d}, meta) do
+  # HTTP/2 total_request (protocol: :http2 in metadata) - must come before generic clause
+  defp record_metric(
+         metrics,
+         [:reactive_proxy, :hot_path, :total_request],
+         %{duration: d},
+         %{protocol: :http2} = meta
+       ) do
     tenant_id = meta[:tenant_id]
     current_second = System.system_time(:second)
 
     metrics
     |> update_in([:total_request], &[{tenant_id, d} | &1])
+    |> update_in([:total_request_h2], &[{tenant_id, d} | &1])
+    |> update_in([:rps_buckets], fn buckets ->
+      key = {tenant_id, current_second}
+      Map.update(buckets, key, 1, &(&1 + 1))
+    end)
+  end
+
+  # HTTP/1.1 total_request (no :protocol key or protocol: :http1 in metadata)
+  defp record_metric(metrics, [:reactive_proxy, :hot_path, :total_request], %{duration: d}, meta)
+       when not is_map_key(meta, :protocol) or meta.protocol != :http2 do
+    tenant_id = meta[:tenant_id]
+    current_second = System.system_time(:second)
+
+    metrics
+    |> update_in([:total_request], &[{tenant_id, d} | &1])
+    |> update_in([:total_request_h1], &[{tenant_id, d} | &1])
     |> update_in([:rps_buckets], fn buckets ->
       key = {tenant_id, current_second}
       Map.update(buckets, key, 1, &(&1 + 1))
@@ -1612,6 +1755,27 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
          %{outcome: :all_pools_full}
        ) do
     update_in(metrics, [:http2_pool_fallback_all_full], &(&1 + 1))
+  end
+
+  # HTTP/2 pool cleanup (dead pool removed)
+  defp record_metric(
+         metrics,
+         [:reactive_proxy, :outbound, :http2, :pool_cleanup],
+         _measurements,
+         %{has_gaps: true}
+       ) do
+    metrics
+    |> update_in([:http2_pool_cleanups], &(&1 + 1))
+    |> update_in([:http2_pool_sparse_indices], &(&1 + 1))
+  end
+
+  defp record_metric(
+         metrics,
+         [:reactive_proxy, :outbound, :http2, :pool_cleanup],
+         _measurements,
+         _metadata
+       ) do
+    update_in(metrics, [:http2_pool_cleanups], &(&1 + 1))
   end
 
   # ExchangeBuffer insert events (direct or bulk)
@@ -2849,6 +3013,15 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
         IO.puts("      Found alternative: #{metrics.http2_pool_fallback_found}")
         IO.puts("      All pools full: #{metrics.http2_pool_fallback_all_full}")
       end
+
+      if metrics.http2_pool_cleanups > 0 do
+        IO.puts("    Pool lifecycle:")
+        IO.puts("      Cleanups: #{metrics.http2_pool_cleanups}")
+
+        if metrics.http2_pool_sparse_indices > 0 do
+          IO.puts("      Sparse index events: #{metrics.http2_pool_sparse_indices}")
+        end
+      end
     end
   end
 
@@ -2910,15 +3083,53 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   end
 
   defp report_http2_streaming_metrics(metrics) do
-    if metrics.streaming_headers_total != [] do
+    has_h2_data =
+      metrics.streaming_headers_total != [] or
+        metrics.h2_task_schedule_delay != [] or
+        metrics.h2_message_queue_delay != [] or
+        metrics.hpax_direct_headers != [] or
+        metrics.hpax_decode != [] or
+        metrics.upstream_call != [] or
+        metrics.h2_request_build != [] or
+        metrics.h2_writer_completion != []
+
+    if has_h2_data do
       IO.puts("\n  HTTP/2 STREAMING RESPONSE METRICS (microseconds)")
       IO.puts("  " <> String.duplicate("-", 40))
 
+      report_h2_hot_path_metrics(metrics)
       report_h2_task_delays(metrics)
       report_h2_stream_queue_delays(metrics)
       report_h2_headers_send(metrics)
       report_h2_data_send(metrics)
       report_h2_stream_complete(metrics)
+    end
+  end
+
+  defp report_h2_hot_path_metrics(metrics) do
+    if metrics.hpax_decode != [] do
+      IO.puts("  HPAX Decode (inbound header decompression):")
+      report_timing_metric("    Decode", metrics.hpax_decode)
+    end
+
+    if metrics.h2_request_build != [] do
+      IO.puts("  Request Build (URL, headers, auth in task):")
+      report_timing_metric("    Duration", metrics.h2_request_build)
+    end
+
+    if metrics.upstream_call != [] do
+      IO.puts("  Upstream Call (HttpClientAdapter request → response):")
+      report_timing_metric("    Duration", metrics.upstream_call)
+    end
+
+    if metrics.hpax_direct_headers != [] do
+      IO.puts("  HPAX Direct Headers (outbound encode + socket write):")
+      report_timing_metric("    Duration", metrics.hpax_direct_headers)
+    end
+
+    if metrics.h2_writer_completion != [] do
+      IO.puts("  Writer Completion (flush + END_STREAM/RST_STREAM):")
+      report_timing_metric("    Duration", metrics.h2_writer_completion)
     end
   end
 
@@ -3201,6 +3412,35 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
 
   defp report_proxy_overhead(_, _) do
     IO.puts("\n  PROXY OVERHEAD: Insufficient data (need both total and outbound samples)")
+  end
+
+  defp report_per_protocol_overhead(h1_total, h1_outbound, h2_total, h2_outbound) do
+    IO.puts("\n  PER-PROTOCOL OVERHEAD")
+    IO.puts("  " <> String.duplicate("-", 40))
+
+    case {h1_total, h1_outbound} do
+      {[_ | _], [_ | _]} ->
+        h1_stats = calculate_overhead_stats(h1_total, h1_outbound)
+
+        IO.puts(
+          "  HTTP/1.1: #{length(h1_total)} requests — avg #{format_us(h1_stats.avg)}, p95 #{format_us(h1_stats.p95)}"
+        )
+
+      _ ->
+        IO.puts("  HTTP/1.1: No data")
+    end
+
+    case {h2_total, h2_outbound} do
+      {[_ | _], [_ | _]} ->
+        h2_stats = calculate_overhead_stats(h2_total, h2_outbound)
+
+        IO.puts(
+          "  HTTP/2:   #{length(h2_total)} requests — avg #{format_us(h2_stats.avg)}, p95 #{format_us(h2_stats.p95)}"
+        )
+
+      _ ->
+        IO.puts("  HTTP/2:   No data")
+    end
   end
 
   defp report_timing_metric(name, [_ | _] = raw_samples) do
@@ -3953,6 +4193,17 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       resp_proc_total: filter_samples(metrics.resp_proc_total, tenant_id),
       response_send: filter_samples(metrics.response_send, tenant_id),
       test_matching: filter_samples(metrics.test_matching, tenant_id),
+      # HTTP/2 hot path metrics
+      hpax_decode: filter_samples(Map.get(metrics, :hpax_decode, []), tenant_id),
+      hpax_direct_headers: filter_samples(Map.get(metrics, :hpax_direct_headers, []), tenant_id),
+      upstream_call: filter_samples(Map.get(metrics, :upstream_call, []), tenant_id),
+      h2_request_build: filter_samples(Map.get(metrics, :h2_request_build, []), tenant_id),
+      h2_writer_completion:
+        filter_samples(Map.get(metrics, :h2_writer_completion, []), tenant_id),
+      h2_task_schedule_delay:
+        filter_samples(Map.get(metrics, :h2_task_schedule_delay, []), tenant_id),
+      h2_message_queue_delay:
+        filter_samples(Map.get(metrics, :h2_message_queue_delay, []), tenant_id),
       # Keep global counters as-is
       idle_timeout_count: metrics.idle_timeout_count,
       connection_closed_count: metrics.connection_closed_count,
@@ -4038,6 +4289,15 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       http2_fallbacks: Enum.sum(Enum.map(snapshots, & &1.http2_fallbacks)),
       http2_streams_refused: Enum.sum(Enum.map(snapshots, & &1.http2_streams_refused)),
       http2_goaway: Enum.sum(Enum.map(snapshots, & &1.http2_goaway)),
+      # HTTP/2 pool mailbox metrics (real-time only, not in DB)
+      http2_mailbox_depth_avg: 0.0,
+      http2_mailbox_depth_p95: 0,
+      http2_mailbox_depth_max: 0,
+      http2_mailbox_full_count: 0,
+      http2_pool_fallback_found: 0,
+      http2_pool_fallback_all_full: 0,
+      http2_pool_cleanups: 0,
+      http2_pool_sparse_indices: 0,
       # DB queue time
       db_queue_time_avg: weighted_avg(snapshots, :db_queue_time_avg, :db_queue_time_samples),
       db_queue_time_p95: max_value(snapshots, :db_queue_time_p95),
@@ -4063,6 +4323,28 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       total_overhead_avg: simple_avg(snapshots, :total_overhead_avg),
       total_overhead_p95: max_value(snapshots, :total_overhead_p95),
       total_overhead_max: max_value(snapshots, :total_overhead_max),
+      # Per-protocol overhead
+      h1_overhead_avg: simple_avg(snapshots, :h1_overhead_avg),
+      h1_overhead_p95: max_value(snapshots, :h1_overhead_p95),
+      h1_overhead_max: max_value(snapshots, :h1_overhead_max),
+      h2_overhead_avg: simple_avg(snapshots, :h2_overhead_avg),
+      h2_overhead_p95: max_value(snapshots, :h2_overhead_p95),
+      h2_overhead_max: max_value(snapshots, :h2_overhead_max),
+      h1_response_time_avg: simple_avg(snapshots, :h1_response_time_avg),
+      h1_response_time_p95: max_value(snapshots, :h1_response_time_p95),
+      h2_response_time_avg: simple_avg(snapshots, :h2_response_time_avg),
+      h2_response_time_p95: max_value(snapshots, :h2_response_time_p95),
+      # HTTP/2 hot path metrics
+      h2_hpax_decode_avg: simple_avg(snapshots, :h2_hpax_decode_avg),
+      h2_hpax_decode_p95: max_value(snapshots, :h2_hpax_decode_p95),
+      h2_upstream_call_avg: simple_avg(snapshots, :h2_upstream_call_avg),
+      h2_upstream_call_p95: max_value(snapshots, :h2_upstream_call_p95),
+      h2_hpax_encode_avg: simple_avg(snapshots, :h2_hpax_encode_avg),
+      h2_hpax_encode_p95: max_value(snapshots, :h2_hpax_encode_p95),
+      h2_task_schedule_avg: simple_avg(snapshots, :h2_task_schedule_avg),
+      h2_task_schedule_p95: max_value(snapshots, :h2_task_schedule_p95),
+      h2_writer_completion_avg: simple_avg(snapshots, :h2_writer_completion_avg),
+      h2_writer_completion_p95: max_value(snapshots, :h2_writer_completion_p95),
       # Time range info
       from_time: List.first(snapshots).snapshot_at,
       to_time: List.last(snapshots).snapshot_at,
@@ -4095,8 +4377,29 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     outbound_samples = request_http1 ++ request_http2
     total_overhead_stats = calculate_overhead_stats(total_request, outbound_samples)
 
+    # Per-protocol overhead and latency
+    total_request_h1 = extract_values(Map.get(metrics, :total_request_h1, []))
+    total_request_h2 = extract_values(Map.get(metrics, :total_request_h2, []))
+    h1_overhead_stats = calculate_overhead_stats(total_request_h1, request_http1)
+    h2_overhead_stats = calculate_overhead_stats(total_request_h2, request_http2)
+    h1_response_time_stats = calculate_stats(total_request_h1)
+    h2_response_time_stats = calculate_stats(total_request_h2)
+
     db_queue = metrics.db_main_queue_time ++ metrics.db_traffic_queue_time
     db_queue_stats = calculate_stats(db_queue)
+
+    # HTTP/2 hot path metrics
+    hpax_decode_stats = calculate_stats(extract_values(Map.get(metrics, :hpax_decode, [])))
+    upstream_call_stats = calculate_stats(extract_values(Map.get(metrics, :upstream_call, [])))
+
+    hpax_encode_stats =
+      calculate_stats(extract_values(Map.get(metrics, :hpax_direct_headers, [])))
+
+    h2_task_schedule_stats =
+      calculate_stats(extract_values(Map.get(metrics, :h2_task_schedule_delay, [])))
+
+    h2_writer_completion_stats =
+      calculate_stats(extract_values(Map.get(metrics, :h2_writer_completion, [])))
 
     %{
       total_requests: length(total_request),
@@ -4134,6 +4437,8 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       http2_mailbox_full_count: Map.get(metrics, :http2_mailbox_full_count, 0),
       http2_pool_fallback_found: Map.get(metrics, :http2_pool_fallback_found, 0),
       http2_pool_fallback_all_full: Map.get(metrics, :http2_pool_fallback_all_full, 0),
+      http2_pool_cleanups: Map.get(metrics, :http2_pool_cleanups, 0),
+      http2_pool_sparse_indices: Map.get(metrics, :http2_pool_sparse_indices, 0),
       db_queue_time_avg: db_queue_stats.avg,
       db_queue_time_p95: db_queue_stats.p95,
       db_queue_time_max: db_queue_stats.max,
@@ -4157,6 +4462,28 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       total_overhead_avg: total_overhead_stats.avg,
       total_overhead_p95: total_overhead_stats.p95,
       total_overhead_max: total_overhead_stats.max,
+      # Per-protocol overhead
+      h1_overhead_avg: h1_overhead_stats.avg,
+      h1_overhead_p95: h1_overhead_stats.p95,
+      h1_overhead_max: h1_overhead_stats.max,
+      h2_overhead_avg: h2_overhead_stats.avg,
+      h2_overhead_p95: h2_overhead_stats.p95,
+      h2_overhead_max: h2_overhead_stats.max,
+      h1_response_time_avg: h1_response_time_stats.avg,
+      h1_response_time_p95: h1_response_time_stats.p95,
+      h2_response_time_avg: h2_response_time_stats.avg,
+      h2_response_time_p95: h2_response_time_stats.p95,
+      # HTTP/2 hot path metrics
+      h2_hpax_decode_avg: hpax_decode_stats.avg,
+      h2_hpax_decode_p95: hpax_decode_stats.p95,
+      h2_upstream_call_avg: upstream_call_stats.avg,
+      h2_upstream_call_p95: upstream_call_stats.p95,
+      h2_hpax_encode_avg: hpax_encode_stats.avg,
+      h2_hpax_encode_p95: hpax_encode_stats.p95,
+      h2_task_schedule_avg: h2_task_schedule_stats.avg,
+      h2_task_schedule_p95: h2_task_schedule_stats.p95,
+      h2_writer_completion_avg: h2_writer_completion_stats.avg,
+      h2_writer_completion_p95: h2_writer_completion_stats.p95,
       from_time: nil,
       to_time: nil,
       snapshot_count: 0
@@ -4167,6 +4494,8 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     # Use all samples (global view)
     aggregate_current_metrics(%{
       total_request: metrics.total_request,
+      total_request_h1: metrics.total_request_h1,
+      total_request_h2: metrics.total_request_h2,
       request_http1: metrics.request_http1,
       request_http2: metrics.request_http2,
       checkout_http1: metrics.checkout_http1,
@@ -4194,7 +4523,15 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       http2_pool_mailbox_depths: metrics.http2_pool_mailbox_depths,
       http2_mailbox_full_count: metrics.http2_mailbox_full_count,
       http2_pool_fallback_found: metrics.http2_pool_fallback_found,
-      http2_pool_fallback_all_full: metrics.http2_pool_fallback_all_full
+      http2_pool_fallback_all_full: metrics.http2_pool_fallback_all_full,
+      http2_pool_cleanups: metrics.http2_pool_cleanups,
+      http2_pool_sparse_indices: metrics.http2_pool_sparse_indices,
+      # HTTP/2 hot path metrics
+      hpax_decode: metrics.hpax_decode,
+      upstream_call: metrics.upstream_call,
+      hpax_direct_headers: metrics.hpax_direct_headers,
+      h2_task_schedule_delay: metrics.h2_task_schedule_delay,
+      h2_writer_completion: metrics.h2_writer_completion
     })
   end
 
@@ -4271,6 +4608,12 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
           db_metrics.http2_pool_fallback_found + current_metrics.http2_pool_fallback_found,
         http2_pool_fallback_all_full:
           db_metrics.http2_pool_fallback_all_full + current_metrics.http2_pool_fallback_all_full,
+        http2_pool_cleanups:
+          Map.get(db_metrics, :http2_pool_cleanups, 0) +
+            Map.get(current_metrics, :http2_pool_cleanups, 0),
+        http2_pool_sparse_indices:
+          Map.get(db_metrics, :http2_pool_sparse_indices, 0) +
+            Map.get(current_metrics, :http2_pool_sparse_indices, 0),
         # DB queue time
         db_queue_time_avg:
           weighted_merge_avg(
@@ -4333,6 +4676,81 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
           max(db_metrics.total_overhead_p95, current_metrics.total_overhead_p95),
         total_overhead_max:
           max(db_metrics.total_overhead_max, current_metrics.total_overhead_max),
+        # Per-protocol overhead
+        h1_overhead_avg:
+          avg_of_two(
+            Map.get(db_metrics, :h1_overhead_avg, 0.0),
+            Map.get(current_metrics, :h1_overhead_avg, 0.0)
+          ),
+        h1_overhead_p95:
+          max(
+            Map.get(db_metrics, :h1_overhead_p95, 0.0),
+            Map.get(current_metrics, :h1_overhead_p95, 0.0)
+          ),
+        h1_overhead_max:
+          max(
+            Map.get(db_metrics, :h1_overhead_max, 0.0),
+            Map.get(current_metrics, :h1_overhead_max, 0.0)
+          ),
+        h2_overhead_avg:
+          avg_of_two(
+            Map.get(db_metrics, :h2_overhead_avg, 0.0),
+            Map.get(current_metrics, :h2_overhead_avg, 0.0)
+          ),
+        h2_overhead_p95:
+          max(
+            Map.get(db_metrics, :h2_overhead_p95, 0.0),
+            Map.get(current_metrics, :h2_overhead_p95, 0.0)
+          ),
+        h2_overhead_max:
+          max(
+            Map.get(db_metrics, :h2_overhead_max, 0.0),
+            Map.get(current_metrics, :h2_overhead_max, 0.0)
+          ),
+        h1_response_time_avg:
+          avg_of_two(
+            Map.get(db_metrics, :h1_response_time_avg, 0.0),
+            Map.get(current_metrics, :h1_response_time_avg, 0.0)
+          ),
+        h1_response_time_p95:
+          max(
+            Map.get(db_metrics, :h1_response_time_p95, 0.0),
+            Map.get(current_metrics, :h1_response_time_p95, 0.0)
+          ),
+        h2_response_time_avg:
+          avg_of_two(
+            Map.get(db_metrics, :h2_response_time_avg, 0.0),
+            Map.get(current_metrics, :h2_response_time_avg, 0.0)
+          ),
+        h2_response_time_p95:
+          max(
+            Map.get(db_metrics, :h2_response_time_p95, 0.0),
+            Map.get(current_metrics, :h2_response_time_p95, 0.0)
+          ),
+        # HTTP/2 hot path metrics
+        h2_hpax_decode_avg:
+          avg_of_two(db_metrics.h2_hpax_decode_avg, current_metrics.h2_hpax_decode_avg),
+        h2_hpax_decode_p95:
+          max(db_metrics.h2_hpax_decode_p95, current_metrics.h2_hpax_decode_p95),
+        h2_upstream_call_avg:
+          avg_of_two(db_metrics.h2_upstream_call_avg, current_metrics.h2_upstream_call_avg),
+        h2_upstream_call_p95:
+          max(db_metrics.h2_upstream_call_p95, current_metrics.h2_upstream_call_p95),
+        h2_hpax_encode_avg:
+          avg_of_two(db_metrics.h2_hpax_encode_avg, current_metrics.h2_hpax_encode_avg),
+        h2_hpax_encode_p95:
+          max(db_metrics.h2_hpax_encode_p95, current_metrics.h2_hpax_encode_p95),
+        h2_task_schedule_avg:
+          avg_of_two(db_metrics.h2_task_schedule_avg, current_metrics.h2_task_schedule_avg),
+        h2_task_schedule_p95:
+          max(db_metrics.h2_task_schedule_p95, current_metrics.h2_task_schedule_p95),
+        h2_writer_completion_avg:
+          avg_of_two(
+            db_metrics.h2_writer_completion_avg,
+            current_metrics.h2_writer_completion_avg
+          ),
+        h2_writer_completion_p95:
+          max(db_metrics.h2_writer_completion_p95, current_metrics.h2_writer_completion_p95),
         # Time range
         from_time: db_metrics.from_time,
         to_time: db_metrics.to_time,
@@ -4375,6 +4793,8 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       http2_mailbox_full_count: 0,
       http2_pool_fallback_found: 0,
       http2_pool_fallback_all_full: 0,
+      http2_pool_cleanups: 0,
+      http2_pool_sparse_indices: 0,
       db_queue_time_avg: 0.0,
       db_queue_time_p95: 0.0,
       db_queue_time_max: 0.0,
@@ -4398,6 +4818,28 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       total_overhead_avg: 0.0,
       total_overhead_p95: 0.0,
       total_overhead_max: 0.0,
+      # Per-protocol overhead
+      h1_overhead_avg: 0.0,
+      h1_overhead_p95: 0.0,
+      h1_overhead_max: 0.0,
+      h2_overhead_avg: 0.0,
+      h2_overhead_p95: 0.0,
+      h2_overhead_max: 0.0,
+      h1_response_time_avg: 0.0,
+      h1_response_time_p95: 0.0,
+      h2_response_time_avg: 0.0,
+      h2_response_time_p95: 0.0,
+      # HTTP/2 hot path metrics
+      h2_hpax_decode_avg: 0.0,
+      h2_hpax_decode_p95: 0.0,
+      h2_upstream_call_avg: 0.0,
+      h2_upstream_call_p95: 0.0,
+      h2_hpax_encode_avg: 0.0,
+      h2_hpax_encode_p95: 0.0,
+      h2_task_schedule_avg: 0.0,
+      h2_task_schedule_p95: 0.0,
+      h2_writer_completion_avg: 0.0,
+      h2_writer_completion_p95: 0.0,
       from_time: nil,
       to_time: nil,
       snapshot_count: 0
@@ -4547,6 +4989,16 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       total_overhead_avg: snapshot.total_overhead_avg,
       total_overhead_p95: snapshot.total_overhead_p95,
       total_overhead_max: snapshot.total_overhead_max,
+      h1_overhead_avg: snapshot.h1_overhead_avg,
+      h1_overhead_p95: snapshot.h1_overhead_p95,
+      h1_overhead_max: snapshot.h1_overhead_max,
+      h2_overhead_avg: snapshot.h2_overhead_avg,
+      h2_overhead_p95: snapshot.h2_overhead_p95,
+      h2_overhead_max: snapshot.h2_overhead_max,
+      h1_response_time_avg: snapshot.h1_response_time_avg,
+      h1_response_time_p95: snapshot.h1_response_time_p95,
+      h2_response_time_avg: snapshot.h2_response_time_avg,
+      h2_response_time_p95: snapshot.h2_response_time_p95,
       latency_avg: snapshot.latency_avg,
       latency_p95: snapshot.latency_p95,
       latency_max: snapshot.latency_max,
@@ -4562,6 +5014,16 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       total_overhead_avg: 0.0,
       total_overhead_p95: 0.0,
       total_overhead_max: 0.0,
+      h1_overhead_avg: 0.0,
+      h1_overhead_p95: 0.0,
+      h1_overhead_max: 0.0,
+      h2_overhead_avg: 0.0,
+      h2_overhead_p95: 0.0,
+      h2_overhead_max: 0.0,
+      h1_response_time_avg: 0.0,
+      h1_response_time_p95: 0.0,
+      h2_response_time_avg: 0.0,
+      h2_response_time_p95: 0.0,
       latency_avg: 0.0,
       latency_p95: 0.0,
       latency_max: 0.0,
@@ -4753,9 +5215,30 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     outbound_samples = request_http1 ++ request_http2
     total_overhead_stats = calculate_overhead_stats(total_request, outbound_samples)
 
+    # Per-protocol overhead and latency
+    total_request_h1 = extract_values_for_tenant(metrics.total_request_h1, tenant_id)
+    total_request_h2 = extract_values_for_tenant(metrics.total_request_h2, tenant_id)
+    h1_overhead_stats = calculate_overhead_stats(total_request_h1, request_http1)
+    h2_overhead_stats = calculate_overhead_stats(total_request_h2, request_http2)
+    h1_response_time_stats = calculate_stats(total_request_h1)
+    h2_response_time_stats = calculate_stats(total_request_h2)
+
     # DB queue time (global, not per-tenant)
     db_queue = metrics.db_main_queue_time ++ metrics.db_traffic_queue_time
     db_queue_stats = calculate_stats(db_queue)
+
+    # HTTP/2 hot path metrics
+    hpax_decode = extract_values_for_tenant(metrics.hpax_decode, tenant_id)
+    upstream_call = extract_values_for_tenant(metrics.upstream_call, tenant_id)
+    hpax_encode = extract_values_for_tenant(metrics.hpax_direct_headers, tenant_id)
+    h2_task_schedule = extract_values_for_tenant(metrics.h2_task_schedule_delay, tenant_id)
+    h2_writer_completion = extract_values_for_tenant(metrics.h2_writer_completion, tenant_id)
+
+    hpax_decode_stats = calculate_stats(hpax_decode)
+    upstream_call_stats = calculate_stats(upstream_call)
+    hpax_encode_stats = calculate_stats(hpax_encode)
+    h2_task_schedule_stats = calculate_stats(h2_task_schedule)
+    h2_writer_completion_stats = calculate_stats(h2_writer_completion)
 
     # Calculate max RPS from per-second buckets for this tenant
     max_rps = calculate_max_rps_for_tenant(metrics.rps_buckets, tenant_id)
@@ -4824,6 +5307,28 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       total_overhead_avg: total_overhead_stats.avg,
       total_overhead_p95: total_overhead_stats.p95,
       total_overhead_max: total_overhead_stats.max,
+      # Per-protocol overhead
+      h1_overhead_avg: h1_overhead_stats.avg,
+      h1_overhead_p95: h1_overhead_stats.p95,
+      h1_overhead_max: h1_overhead_stats.max,
+      h2_overhead_avg: h2_overhead_stats.avg,
+      h2_overhead_p95: h2_overhead_stats.p95,
+      h2_overhead_max: h2_overhead_stats.max,
+      h1_response_time_avg: h1_response_time_stats.avg,
+      h1_response_time_p95: h1_response_time_stats.p95,
+      h2_response_time_avg: h2_response_time_stats.avg,
+      h2_response_time_p95: h2_response_time_stats.p95,
+      # HTTP/2 hot path metrics
+      h2_hpax_decode_avg: hpax_decode_stats.avg,
+      h2_hpax_decode_p95: hpax_decode_stats.p95,
+      h2_upstream_call_avg: upstream_call_stats.avg,
+      h2_upstream_call_p95: upstream_call_stats.p95,
+      h2_hpax_encode_avg: hpax_encode_stats.avg,
+      h2_hpax_encode_p95: hpax_encode_stats.p95,
+      h2_task_schedule_avg: h2_task_schedule_stats.avg,
+      h2_task_schedule_p95: h2_task_schedule_stats.p95,
+      h2_writer_completion_avg: h2_writer_completion_stats.avg,
+      h2_writer_completion_p95: h2_writer_completion_stats.p95,
       # Peak RPS (max requests in any single second)
       max_requests_per_second: max_rps
     }

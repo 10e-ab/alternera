@@ -9,7 +9,7 @@ defmodule ReactiveProxy.Settings.PoolSettingsTest do
   alias ReactiveProxy.Settings.Defaults
 
   describe "pool_defaults/0" do
-    test "returns map with all 11 pool settings" do
+    test "returns map with all 12 pool settings" do
       defaults = Defaults.pool_defaults()
 
       assert is_map(defaults)
@@ -18,13 +18,14 @@ defmodule ReactiveProxy.Settings.PoolSettingsTest do
       assert Map.has_key?(defaults, :http1_idle_timeout_ms)
       assert Map.has_key?(defaults, :http2_max_connections_per_host)
       assert Map.has_key?(defaults, :http2_busy_threshold)
+      assert Map.has_key?(defaults, :http2_call_timeout_ms)
       assert Map.has_key?(defaults, :http2_queue_timeout_ms)
       assert Map.has_key?(defaults, :http2_retry_max_attempts)
       assert Map.has_key?(defaults, :http2_retry_wait_increment_ms)
       assert Map.has_key?(defaults, :http2_idle_timeout_ms)
       assert Map.has_key?(defaults, :http2_fallback_to_http1)
       assert Map.has_key?(defaults, :read_timeout_ms)
-      assert map_size(defaults) == 11
+      assert map_size(defaults) == 12
     end
 
     test "http1_pool_size has sensible default" do
@@ -55,9 +56,14 @@ defmodule ReactiveProxy.Settings.PoolSettingsTest do
       assert defaults.http2_busy_threshold == 0.8
     end
 
-    test "http2_queue_timeout_ms has sensible default (5000)" do
+    test "http2_call_timeout_ms has sensible default (30000)" do
       defaults = Defaults.pool_defaults()
-      assert defaults.http2_queue_timeout_ms == 5_000
+      assert defaults.http2_call_timeout_ms == 30_000
+    end
+
+    test "http2_queue_timeout_ms has sensible default (2000)" do
+      defaults = Defaults.pool_defaults()
+      assert defaults.http2_queue_timeout_ms == 2_000
     end
 
     test "read_timeout_ms has sensible default (30000)" do
@@ -97,8 +103,12 @@ defmodule ReactiveProxy.Settings.PoolSettingsTest do
       assert Defaults.http2_busy_threshold() == 0.8
     end
 
+    test "http2_call_timeout_ms/0 returns default value" do
+      assert Defaults.http2_call_timeout_ms() == 30_000
+    end
+
     test "http2_queue_timeout_ms/0 returns default value" do
-      assert Defaults.http2_queue_timeout_ms() == 5_000
+      assert Defaults.http2_queue_timeout_ms() == 2_000
     end
 
     test "read_timeout_ms/0 returns default value" do
@@ -107,7 +117,7 @@ defmodule ReactiveProxy.Settings.PoolSettingsTest do
   end
 
   describe "get_pool_config/1" do
-    test "returns map with all 11 pool settings" do
+    test "returns map with all 12 pool settings" do
       # Using a non-existent tenant should return all defaults
       config = Settings.get_pool_config("non-existent-tenant")
 
@@ -117,13 +127,14 @@ defmodule ReactiveProxy.Settings.PoolSettingsTest do
       assert Map.has_key?(config, :http1_idle_timeout_ms)
       assert Map.has_key?(config, :http2_max_connections_per_host)
       assert Map.has_key?(config, :http2_busy_threshold)
+      assert Map.has_key?(config, :http2_call_timeout_ms)
       assert Map.has_key?(config, :http2_queue_timeout_ms)
       assert Map.has_key?(config, :http2_retry_max_attempts)
       assert Map.has_key?(config, :http2_retry_wait_increment_ms)
       assert Map.has_key?(config, :http2_idle_timeout_ms)
       assert Map.has_key?(config, :http2_fallback_to_http1)
       assert Map.has_key?(config, :read_timeout_ms)
-      assert map_size(config) == 11
+      assert map_size(config) == 12
     end
 
     test "returns global defaults when tenant has no custom settings" do
@@ -164,12 +175,13 @@ defmodule ReactiveProxy.Settings.PoolSettingsTest do
       keys = Settings.pool_setting_keys()
 
       assert is_list(keys)
-      assert length(keys) == 11
+      assert length(keys) == 12
       assert :http1_pool_size in keys
       assert :http1_pool_timeout_ms in keys
       assert :http1_idle_timeout_ms in keys
       assert :http2_max_connections_per_host in keys
       assert :http2_busy_threshold in keys
+      assert :http2_call_timeout_ms in keys
       assert :http2_queue_timeout_ms in keys
       assert :http2_retry_max_attempts in keys
       assert :http2_retry_wait_increment_ms in keys

@@ -5,9 +5,15 @@ defmodule LoadTest.WebSocketMockServer.Handler do
   @moduledoc """
   WebSocket upgrade handler for Bandit.
   Upgrades HTTP connections to WebSocket and handles echo behavior.
+  Supports large payload generation for throughput testing.
   """
 
   @behaviour WebSock
+
+  # Same repeating 16-byte pattern as the HTTP mock server
+  @payload_pattern <<0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15>>
+  # Send large payloads in 1MB binary frames
+  @chunk_size 1_048_576
 
   @doc """
   Plug for handling WebSocket upgrade and health check.
@@ -22,7 +28,7 @@ defmodule LoadTest.WebSocketMockServer.Handler do
       _ ->
         # Upgrade to WebSocket for any path
         conn
-        |> WebSockAdapter.upgrade(__MODULE__, %{}, timeout: 60_000)
+        |> WebSockAdapter.upgrade(__MODULE__, %{}, timeout: 120_000)
         |> handle_upgrade_result()
     end
   end
@@ -44,9 +50,19 @@ defmodule LoadTest.WebSocketMockServer.Handler do
 
   @impl WebSock
   def handle_in({text, [opcode: :text]}, state) do
-    # Echo text messages back
     new_count = state.message_count + 1
-    {:reply, :ok, {:text, text}, %{state | message_count: new_count}}
+
+    case text do
+      "payload:" <> size_str ->
+        # Large payload request: generate and send binary data in 1MB frames
+        size_bytes = String.to_integer(size_str)
+        frames = generate_payload_frames(size_bytes)
+        {:reply, :ok, frames, %{state | message_count: new_count}}
+
+      _ ->
+        # Echo text messages back
+        {:reply, :ok, {:text, text}, %{state | message_count: new_count}}
+    end
   end
 
   @impl WebSock
@@ -54,6 +70,29 @@ defmodule LoadTest.WebSocketMockServer.Handler do
     # Echo binary messages back
     new_count = state.message_count + 1
     {:reply, :ok, {:binary, data}, %{state | message_count: new_count}}
+  end
+
+  # Generate binary payload frames of up to @chunk_size each.
+  # Uses the same repeating 16-byte pattern as the HTTP mock server
+  # for SHA256 integrity verification.
+  defp generate_payload_frames(size_bytes) do
+    chunk = :binary.copy(@payload_pattern, div(@chunk_size, byte_size(@payload_pattern)))
+
+    full_chunks = div(size_bytes, @chunk_size)
+    remaining = rem(size_bytes, @chunk_size)
+
+    frames =
+      if full_chunks > 0 do
+        for _ <- 1..full_chunks, do: {:binary, chunk}
+      else
+        []
+      end
+
+    if remaining > 0 do
+      frames ++ [{:binary, binary_part(chunk, 0, remaining)}]
+    else
+      frames
+    end
   end
 
   @impl WebSock

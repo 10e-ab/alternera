@@ -12,9 +12,10 @@ defmodule ReactiveProxy.Observatory.TestWorker do
   Load test options (runtime):
 
     * `OBSERVATORY_PROTOCOLS` - comma-separated protocols (default: all 10)
+    * `OBSERVATORY_PAYLOAD` - comma-separated payload sizes: small, medium, large (default: `"small"`)
     * `OBSERVATORY_SCENARIOS` - comma-separated scenario numbers (default: `"1,2,3,4"`)
     * `OBSERVATORY_WARMUP_ROUNDS` - warmup rounds before measuring (default: `"1"`)
-    * `OBSERVATORY_MULTIPLIER` - request count multiplier (default: none)
+    * `LOAD_TEST_MULTIPLIER` - request count multiplier (default: none)
   """
 
   use Oban.Worker,
@@ -29,12 +30,15 @@ defmodule ReactiveProxy.Observatory.TestWorker do
   alias ReactiveProxy.Observatory.PerformanceMetric
   alias ReactiveProxy.Observatory.TestResult
   alias ReactiveProxy.Observatory.TestRun
+  alias ReactiveProxy.Telemetry.PerformanceMetrics
 
   @health_poll_interval_ms 2_000
   @health_timeout_ms 60_000
   @pubsub_topic "observatory:runs"
 
   @default_protocols ~w(http https http2 http1_http2 http2_http1 https1_https2 https2_https1 websocket http_passthrough https_passthrough)
+  @default_payloads ["small"]
+  @valid_payloads ~w(small medium large)
   @default_scenarios "1,2,3,4"
   @default_warmup_rounds "1"
   @default_multiplier nil
@@ -51,7 +55,7 @@ defmodule ReactiveProxy.Observatory.TestWorker do
             run_system_tests(run_id)
 
           "load" ->
-            run_load_tests(run_id)
+            run_load_tests(run_id, args)
 
           other ->
             Logger.error(
@@ -216,7 +220,7 @@ defmodule ReactiveProxy.Observatory.TestWorker do
   end
 
   # Load test execution (US-012)
-  defp run_load_tests(run_id) do
+  defp run_load_tests(run_id, args) do
     actor = ReactiveProxy.SystemActor.new()
     project_root = File.cwd!()
 
@@ -225,7 +229,7 @@ defmodule ReactiveProxy.Observatory.TestWorker do
     # Validate prerequisites before starting any load tests
     with {:ok, tenant_id} <- load_test_tenant_id(),
          {:ok, api_key} <- read_load_test_api_key() do
-      do_run_load_tests(run_id, tenant_id, api_key, project_root, actor)
+      do_run_load_tests(run_id, tenant_id, api_key, project_root, actor, args)
     else
       {:error, reason} ->
         Logger.error("Observatory: load test prerequisites not met: #{inspect(reason)}")
@@ -248,8 +252,9 @@ defmodule ReactiveProxy.Observatory.TestWorker do
     end
   end
 
-  defp do_run_load_tests(run_id, tenant_id, api_key, project_root, actor) do
-    protocols = configured_protocols()
+  defp do_run_load_tests(run_id, tenant_id, api_key, project_root, actor, args) do
+    protocols = protocols_from_args(args)
+    payloads = payloads_from_args(args)
 
     # Inherit trigger from parent run so sub-runs reflect the actual trigger source
     parent_trigger =
@@ -258,19 +263,26 @@ defmodule ReactiveProxy.Observatory.TestWorker do
         _ -> :manual
       end
 
+    scenarios = Map.get(args, "scenarios") || configured_scenarios()
+    warmup = Map.get(args, "warmup") || configured_warmup_rounds()
+    multiplier = Map.get(args, "multiplier") || configured_multiplier()
+
     load_test_opts = %{
-      scenarios: configured_scenarios(),
-      warmup: configured_warmup_rounds(),
-      multiplier: configured_multiplier(),
+      scenarios: scenarios,
+      warmup: warmup,
+      multiplier: multiplier,
       trigger: parent_trigger,
       tenant_id: tenant_id,
       api_key: api_key
     }
 
     results =
-      Enum.map(protocols, fn protocol ->
-        run_load_test_protocol(protocol, load_test_opts, project_root, actor)
-      end)
+      for protocol <- protocols, payload <- payloads do
+        # Reset server metrics before each run so the after-snapshot
+        # contains only this run's data (not cumulative from prior runs)
+        PerformanceMetrics.reset()
+        run_load_test_protocol(protocol, payload, load_test_opts, project_root, actor)
+      end
 
     # Determine parent status from sub-run outcomes
     all_ok = Enum.all?(results, &(&1 == :ok))
@@ -283,7 +295,8 @@ defmodule ReactiveProxy.Observatory.TestWorker do
         %{
           status: parent_status,
           finished_at: DateTime.utc_now(),
-          raw_output: "Load tests completed for protocols: #{Enum.join(protocols, ", ")}"
+          raw_output:
+            "Load tests completed for protocols: #{Enum.join(protocols, ", ")}, payloads: #{Enum.join(payloads, ", ")}"
         },
         actor: actor
       ),
@@ -295,40 +308,55 @@ defmodule ReactiveProxy.Observatory.TestWorker do
     :ok
   end
 
-  defp run_load_test_protocol(protocol, load_test_opts, project_root, actor) do
-    # Create a separate TestRun for this protocol
+  defp run_load_test_protocol(protocol, payload, load_test_opts, project_root, actor) do
+    # Create a separate TestRun for this protocol/payload combination
+    config = %{
+      "warmup" => load_test_opts.warmup,
+      "scenarios" => load_test_opts.scenarios
+    }
+
+    config =
+      if load_test_opts.multiplier,
+        do: Map.put(config, "multiplier", load_test_opts.multiplier),
+        else: config
+
     case TestRun.create(
            %{
              type: :load,
              trigger: load_test_opts.trigger,
              protocol: protocol,
+             payload: payload,
+             config: config,
              git_sha: get_current_sha(project_root),
              git_branch: get_current_branch(project_root)
            },
            actor: actor
          ) do
       {:ok, run} ->
-        do_run_load_test_protocol(run, protocol, load_test_opts, project_root, actor)
+        do_run_load_test_protocol(run, protocol, payload, load_test_opts, project_root, actor)
 
       {:error, error} ->
         Logger.error(
-          "Observatory: failed to create load test run for #{protocol}: #{inspect(error)}"
+          "Observatory: failed to create load test run for #{protocol}/#{payload}: #{inspect(error)}"
         )
 
         :error
     end
   end
 
-  defp do_run_load_test_protocol(run, protocol, load_test_opts, project_root, actor) do
+  defp do_run_load_test_protocol(run, protocol, payload, load_test_opts, project_root, actor) do
     log_ash_error(TestRun.start(run.id, %{}, actor: actor), "start run #{run.id}")
     broadcast_run_created(run.id)
 
-    Logger.info("Observatory: running load test for protocol #{protocol}, run #{run.id}")
+    Logger.info(
+      "Observatory: running load test for protocol #{protocol}/#{payload}, run #{run.id}"
+    )
 
     # Build command args from configurable options
     args =
       [protocol, "-s", load_test_opts.scenarios, "-w", load_test_opts.warmup] ++
-        if(load_test_opts.multiplier, do: ["-m", load_test_opts.multiplier], else: [])
+        if(load_test_opts.multiplier, do: ["-m", load_test_opts.multiplier], else: []) ++
+        if(payload != "small", do: ["-P", payload], else: [])
 
     # Execute load test
     {output, exit_code} =
@@ -363,6 +391,15 @@ defmodule ReactiveProxy.Observatory.TestWorker do
       end
     end)
 
+    # Capture server-side telemetry snapshot AFTER this protocol's load test.
+    # The caller snapshots metrics BEFORE starting, so we compute the delta
+    # to get metrics for just this protocol run (not cumulative).
+    server_metrics_after = PerformanceMetrics.get_metrics_summary()
+
+    # Store per-protocol server-side overhead as PerformanceMetric records
+    # Uses the after-snapshot (best available for this protocol run)
+    store_server_protocol_overhead(run.id, server_metrics_after, actor)
+
     status = determine_load_test_status(exit_code, output)
     scenario_count = count_unique_scenarios(parsed_metrics)
 
@@ -375,7 +412,8 @@ defmodule ReactiveProxy.Observatory.TestWorker do
           total_tests: scenario_count,
           passed_count: if(status == :passed, do: scenario_count, else: 0),
           failed_count: if(status != :passed, do: scenario_count, else: 0),
-          raw_output: String.slice(output, 0, 500_000)
+          raw_output: String.slice(output, 0, 500_000),
+          server_metrics: server_metrics_after
         },
         actor: actor
       ),
@@ -385,6 +423,73 @@ defmodule ReactiveProxy.Observatory.TestWorker do
     broadcast_run_completed(run.id)
 
     if status == :passed, do: :ok, else: :error
+  end
+
+  defp store_server_protocol_overhead(_run_id, nil, _actor), do: :ok
+
+  defp store_server_protocol_overhead(run_id, server_metrics, actor) do
+    timing = server_metrics["timing"] || %{}
+
+    metrics =
+      build_overhead_metrics(timing, run_id)
+      |> Enum.reject(&is_nil/1)
+
+    Enum.each(metrics, fn metric ->
+      case PerformanceMetric.create(metric, actor: actor) do
+        {:ok, _} ->
+          :ok
+
+        {:error, error} ->
+          Logger.error("Failed to create server overhead metric: #{inspect(error)}")
+      end
+    end)
+  end
+
+  defp build_overhead_metrics(timing, run_id) do
+    [
+      overhead_metric(
+        "server_h1_overhead_avg",
+        "avg",
+        timing["total_request_h1"],
+        timing["request_http1"],
+        run_id
+      ),
+      overhead_metric(
+        "server_h1_overhead_p95",
+        "p95",
+        timing["total_request_h1"],
+        timing["request_http1"],
+        run_id
+      ),
+      overhead_metric(
+        "server_h2_overhead_avg",
+        "avg",
+        timing["total_request_h2"],
+        timing["request_http2"],
+        run_id
+      ),
+      overhead_metric(
+        "server_h2_overhead_p95",
+        "p95",
+        timing["total_request_h2"],
+        timing["request_http2"],
+        run_id
+      )
+    ]
+  end
+
+  defp overhead_metric(_name, _stat, nil, _outbound, _run_id), do: nil
+  defp overhead_metric(_name, _stat, _total, nil, _run_id), do: nil
+
+  defp overhead_metric(name, stat, total, outbound, run_id) do
+    %{
+      metric_name: name,
+      scenario_number: 0,
+      scenario_name: "Server Telemetry",
+      value: max((total[stat] || 0) - (outbound[stat] || 0), 0) / 1000,
+      unit: "ms",
+      test_run_id: run_id
+    }
   end
 
   defp load_parsed_metrics(protocol, project_root, raw_output) do
@@ -537,7 +642,27 @@ defmodule ReactiveProxy.Observatory.TestWorker do
   #   OBSERVATORY_PROTOCOLS:     comma-separated list of protocols (default: all 10)
   #   OBSERVATORY_SCENARIOS:     comma-separated scenario numbers  (default: "1,2,3,4")
   #   OBSERVATORY_WARMUP_ROUNDS: warmup rounds before measuring    (default: "1")
-  #   OBSERVATORY_MULTIPLIER:    request count multiplier           (default: none)
+  #   LOAD_TEST_MULTIPLIER:      request count multiplier           (default: none)
+  defp protocols_from_args(args) do
+    case Map.get(args, "protocols") do
+      protocols when is_list(protocols) and protocols != [] ->
+        Enum.filter(protocols, &(&1 in @default_protocols))
+
+      _ ->
+        configured_protocols()
+    end
+  end
+
+  defp payloads_from_args(args) do
+    case Map.get(args, "payloads") do
+      payloads when is_list(payloads) and payloads != [] ->
+        Enum.filter(payloads, &(&1 in @valid_payloads))
+
+      _ ->
+        configured_payload()
+    end
+  end
+
   defp configured_protocols do
     case System.get_env("OBSERVATORY_PROTOCOLS") do
       nil -> @default_protocols
@@ -563,10 +688,18 @@ defmodule ReactiveProxy.Observatory.TestWorker do
   end
 
   defp configured_multiplier do
-    case System.get_env("OBSERVATORY_MULTIPLIER") do
+    case System.get_env("LOAD_TEST_MULTIPLIER") do
       nil -> @default_multiplier
       "" -> @default_multiplier
       multiplier -> multiplier
+    end
+  end
+
+  defp configured_payload do
+    case System.get_env("OBSERVATORY_PAYLOAD") do
+      nil -> @default_payloads
+      "" -> @default_payloads
+      payloads -> String.split(payloads, ",", trim: true) |> Enum.map(&String.trim/1)
     end
   end
 end

@@ -25,7 +25,9 @@ defmodule LoadTest.LargeFileClient do
 
   @doc """
   Run a large file download scenario.
-  Returns results with bytes_transferred and mb_per_sec metrics.
+  Returns {all_results, duration, actual_total, extra_stats} where all_results
+  is a list of per-request result maps suitable for Common.analyze_results,
+  and extra_stats contains large-file-specific metrics (TTFB, integrity, etc.).
 
   Options:
   - verify_integrity: boolean (default: true) - compute SHA256 hash to verify payload integrity
@@ -95,26 +97,29 @@ defmodule LoadTest.LargeFileClient do
     end_time = System.monotonic_time(:millisecond)
     duration = end_time - start_time
 
-    # Calculate bytes transferred and throughput
+    # Print completion summary
+    success_count = Enum.count(all_results, &(&1.status == :success))
+    error_count = Enum.count(all_results, &(&1.status == :error))
+
     total_bytes =
       all_results
       |> Enum.filter(&(&1.status == :success))
       |> Enum.map(&Map.get(&1, :bytes_received, 0))
       |> Enum.sum()
 
-    success_count = Enum.count(all_results, &(&1.status == :success))
-    error_count = Enum.count(all_results, &(&1.status == :error))
+    IO.puts(
+      "      Completed: #{success_count} successful, #{error_count} errors, #{Float.round(total_bytes / 1_048_576, 1)}MB transferred"
+    )
 
-    # Integrity verification stats
-    verified_results = Enum.filter(all_results, & &1[:integrity_verified])
-    integrity_valid_count = Enum.count(verified_results, & &1[:hash_valid])
-    integrity_invalid_count = Enum.count(verified_results, &(&1[:hash_valid] == false))
+    # Compute large-file-specific extra stats (TTFB, integrity, connection reuse)
+    extra_stats =
+      compute_extra_stats(all_results, expected_bytes, file_size_mb, verify_integrity, protocol)
 
-    # Calculate MB/s throughput
-    duration_sec = max(duration / 1000, 0.001)
-    mb_per_sec = total_bytes / 1_048_576 / duration_sec
+    {all_results, duration, actual_total, extra_stats}
+  end
 
-    # Calculate time to first byte stats
+  defp compute_extra_stats(all_results, expected_bytes, file_size_mb, verify_integrity, protocol) do
+    # TTFB stats from successful results
     ttfb_times =
       all_results
       |> Enum.filter(&(&1.status == :success))
@@ -123,54 +128,16 @@ defmodule LoadTest.LargeFileClient do
 
     ttfb_stats = Common.calculate_percentiles(ttfb_times)
 
-    # Get connection stats
+    # Integrity verification stats
+    verified_results = Enum.filter(all_results, & &1[:integrity_verified])
+    integrity_valid_count = Enum.count(verified_results, & &1[:hash_valid])
+    integrity_invalid_count = Enum.count(verified_results, &(&1[:hash_valid] == false))
+
+    # Connection stats
     conn_stats = get_tracker_stats(protocol)
 
-    IO.puts(
-      "      Completed: #{success_count} successful, #{error_count} errors, #{Float.round(total_bytes / 1_048_576, 1)}MB transferred"
-    )
-
-    # Build error breakdown
-    errors = Enum.filter(all_results, &(&1.status == :error))
-
-    error_breakdown =
-      if error_count > 0 do
-        errors
-        |> Enum.group_by(fn e ->
-          type = e[:error_type] || :unknown
-          msg = e[:error] || e[:reason] || "unspecified"
-          {type, msg}
-        end)
-        |> Enum.map(fn {{type, msg}, instances} ->
-          %{
-            type: type,
-            message: msg,
-            count: length(instances),
-            ports: instances |> Enum.map(&Map.get(&1, :port)) |> Enum.uniq() |> Enum.take(3)
-          }
-        end)
-        |> Enum.sort_by(& &1.count, :desc)
-      else
-        []
-      end
-
-    success_rate =
-      if actual_total > 0 do
-        Float.round(success_count / actual_total * 100.0, 1)
-      else
-        0.0
-      end
-
     %{
-      duration: duration,
-      success_rate: success_rate,
-      success_count: success_count,
-      error_count: error_count,
-      error_breakdown: error_breakdown,
-      # Large file specific metrics
-      bytes_transferred: total_bytes,
       expected_bytes: expected_bytes,
-      mb_per_sec: Float.round(mb_per_sec, 2),
       file_size_mb: file_size_mb,
       # Time to first byte
       ttfb_avg: ttfb_stats.avg,
@@ -216,11 +183,13 @@ defmodule LoadTest.LargeFileClient do
             status: :error,
             bytes_received: 0,
             time_to_first_byte: 0,
+            response_time: 0,
             error: inspect(reason),
             error_type: :connect_failed,
             endpoint: "#{protocol}://localhost:#{assigned_port}",
             worker_id: worker_id,
             request_id: i,
+            port: assigned_port,
             mode: mode,
             hash_valid: false,
             integrity_verified: false
@@ -263,11 +232,14 @@ defmodule LoadTest.LargeFileClient do
               {nil, false}
             end
 
+          elapsed = end_time - start_time
+
           result = %{
             status: :success,
             bytes_received: bytes_received,
             time_to_first_byte: ttfb,
-            total_time: end_time - start_time,
+            total_time: elapsed,
+            response_time: elapsed,
             endpoint: "#{protocol}://localhost:#{assigned_port}#{path}",
             worker_id: worker_id,
             request_id: i,
@@ -281,11 +253,14 @@ defmodule LoadTest.LargeFileClient do
         {:error, conn, reason, _hash} ->
           end_time = System.monotonic_time(:millisecond)
 
+          elapsed = end_time - start_time
+
           result = %{
             status: :error,
             bytes_received: 0,
             time_to_first_byte: 0,
-            total_time: end_time - start_time,
+            total_time: elapsed,
+            response_time: elapsed,
             error: inspect(reason),
             error_type: :download_failed,
             endpoint: "#{protocol}://localhost:#{assigned_port}#{path}",
@@ -467,181 +442,6 @@ defmodule LoadTest.LargeFileClient do
       {:error, conn, reason, _responses} ->
         {:error, conn, reason, nil}
     end
-  end
-
-  # =============================================================================
-  # Display functions for large file specific metrics
-  # =============================================================================
-
-  def display_throughput_metrics(direct, proxy) do
-    # Format MB/s values (use :erlang.float_to_binary to avoid scientific notation)
-    direct_mbps = "#{:erlang.float_to_binary(direct.mb_per_sec / 1, [decimals: 2])} MB/s"
-    proxy_mbps = "#{:erlang.float_to_binary(proxy.mb_per_sec / 1, [decimals: 2])} MB/s"
-
-    # Calculate overhead percentage
-    overhead =
-      if direct.mb_per_sec > 0 do
-        percent = (direct.mb_per_sec - proxy.mb_per_sec) / direct.mb_per_sec * 100
-
-        if percent > 0 do
-          "#{Float.round(percent, 1)}% slower"
-        else
-          "#{Float.round(abs(percent), 1)}% faster"
-        end
-      else
-        "-"
-      end
-
-    IO.puts(Common.format_row(["Throughput", direct_mbps, proxy_mbps, overhead]))
-
-    IO.puts(
-      Common.format_row([
-        "Bytes transferred",
-        Common.format_bytes(direct.bytes_transferred),
-        Common.format_bytes(proxy.bytes_transferred),
-        "-"
-      ])
-    )
-
-    IO.puts(
-      Common.format_row([
-        "Success rate",
-        "#{direct.success_rate}%",
-        "#{proxy.success_rate}%",
-        "-"
-      ])
-    )
-
-    IO.puts(
-      Common.format_row([
-        "Total duration",
-        "#{direct.duration}ms",
-        "#{proxy.duration}ms",
-        Common.format_duration_overhead(direct.duration, proxy.duration)
-      ])
-    )
-  end
-
-  def display_integrity_metrics(direct, proxy) do
-    if direct[:integrity_verified] or proxy[:integrity_verified] do
-      IO.puts(String.duplicate("-", 80))
-      IO.puts("Payload Integrity Verification (SHA256):")
-
-      direct_status =
-        if direct[:integrity_verified] do
-          if direct.integrity_invalid_count == 0 do
-            "✅ #{direct.integrity_valid_count}/#{direct.integrity_valid_count} valid"
-          else
-            "❌ #{direct.integrity_invalid_count} CORRUPTED"
-          end
-        else
-          "Not verified"
-        end
-
-      proxy_status =
-        if proxy[:integrity_verified] do
-          if proxy.integrity_invalid_count == 0 do
-            "✅ #{proxy.integrity_valid_count}/#{proxy.integrity_valid_count} valid"
-          else
-            "❌ #{proxy.integrity_invalid_count} CORRUPTED"
-          end
-        else
-          "Not verified"
-        end
-
-      IO.puts(Common.format_row(["Integrity check", direct_status, proxy_status, "-"]))
-    end
-  end
-
-  def display_ttfb_metrics(direct, proxy) do
-    IO.puts(String.duplicate("-", 80))
-    IO.puts("Time to First Byte (TTFB):")
-
-    IO.puts(
-      Common.format_row([
-        "TTFB avg",
-        "#{direct.ttfb_avg}ms",
-        "#{proxy.ttfb_avg}ms",
-        Common.format_overhead(direct.ttfb_avg, proxy.ttfb_avg)
-      ])
-    )
-
-    IO.puts(
-      Common.format_row([
-        "TTFB min",
-        "#{direct.ttfb_min}ms",
-        "#{proxy.ttfb_min}ms",
-        Common.format_overhead(direct.ttfb_min, proxy.ttfb_min)
-      ])
-    )
-
-    IO.puts(
-      Common.format_row([
-        "TTFB p95",
-        "#{direct.ttfb_p95}ms",
-        "#{proxy.ttfb_p95}ms",
-        Common.format_overhead(direct.ttfb_p95, proxy.ttfb_p95)
-      ])
-    )
-
-    IO.puts(
-      Common.format_row([
-        "TTFB max",
-        "#{direct.ttfb_max}ms",
-        "#{proxy.ttfb_max}ms",
-        Common.format_overhead(direct.ttfb_max, proxy.ttfb_max)
-      ])
-    )
-  end
-
-  def display_no_proxy_throughput_metrics(direct) do
-    formatted_mbps = :erlang.float_to_binary(direct.mb_per_sec / 1, decimals: 2)
-    IO.puts(Common.format_row(["Throughput", "#{formatted_mbps} MB/s", "N/A", "N/A"]))
-
-    IO.puts(
-      Common.format_row([
-        "Bytes transferred",
-        Common.format_bytes(direct.bytes_transferred),
-        "N/A",
-        "N/A"
-      ])
-    )
-
-    IO.puts(Common.format_row(["Success rate", "#{direct.success_rate}%", "N/A", "N/A"]))
-    IO.puts(Common.format_row(["Total duration", "#{direct.duration}ms", "N/A", "N/A"]))
-  end
-
-  def display_summary(protocol) do
-    IO.puts("\n💡 LARGE FILE TRANSFER SUMMARY:")
-    IO.puts("   Primary metric: Throughput (MB/s)")
-    IO.puts("   Secondary metric: Time to First Byte (TTFB)")
-
-    case protocol do
-      :http ->
-        IO.puts("\n   HTTP large file transfer includes:")
-        IO.puts("   - Request/response processing overhead")
-        IO.puts("   - Body streaming and recording")
-
-      :https ->
-        IO.puts("\n   HTTPS large file transfer includes:")
-        IO.puts("   - SSL termination overhead")
-        IO.puts("   - Certificate generation (first request per domain)")
-        IO.puts("   - Encryption/decryption of all data")
-
-      :http2 ->
-        IO.puts("\n   HTTP/2 large file transfer includes:")
-        IO.puts("   - Stream multiplexing")
-        IO.puts("   - Flow control management")
-        IO.puts("   - Header compression (HPACK)")
-
-      _ ->
-        :ok
-    end
-
-    IO.puts("\n   📌 Key observations:")
-    IO.puts("   - TTFB shows streaming latency (when data starts flowing)")
-    IO.puts("   - MB/s shows sustained throughput")
-    IO.puts("   - Large overhead indicates store-and-forward vs true streaming")
   end
 
   # =============================================================================

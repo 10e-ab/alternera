@@ -375,9 +375,21 @@ defmodule ReactiveProxy.Proxy.H2StreamWriter do
   end
 
   # Flush accumulated write buffer to socket
-  defp flush_write_buffer(%{write_buffer_size: 0} = state), do: state
+  # When called with end_stream: true, returns {state, :flushed | :empty}
+  # so the caller knows whether END_STREAM was included in the flush.
+  defp flush_write_buffer(state, opts \\ [])
 
-  defp flush_write_buffer(state) do
+  defp flush_write_buffer(%{write_buffer_size: 0} = state, opts) do
+    if Keyword.get(opts, :end_stream, false) do
+      {state, :empty}
+    else
+      state
+    end
+  end
+
+  defp flush_write_buffer(state, opts) do
+    end_stream = Keyword.get(opts, :end_stream, false)
+
     # Build single binary from accumulated chunks (reverse to correct order)
     data = state.write_buffer |> Enum.reverse() |> IO.iodata_to_binary()
     bytes_to_send = state.write_buffer_size
@@ -386,7 +398,7 @@ defmodule ReactiveProxy.Proxy.H2StreamWriter do
     state = %{state | write_buffer: [], write_buffer_size: 0}
 
     # Write with flow control - may split data across multiple WINDOW_UPDATE cycles
-    case do_write_data(state, data) do
+    case do_write_data(state, data, end_stream) do
       {:ok, state} ->
         # Signal pool that data was sent
         if state.pool_pid && state.upstream_ref do
@@ -396,11 +408,13 @@ defmodule ReactiveProxy.Proxy.H2StreamWriter do
           )
         end
 
-        %{
+        updated_state = %{
           state
           | buffer_bytes: max(0, state.buffer_bytes - bytes_to_send),
             bytes_sent: state.bytes_sent + bytes_to_send
         }
+
+        if end_stream, do: {updated_state, :flushed}, else: updated_state
 
       {:error, reason, state} ->
         Logger.error(
@@ -408,63 +422,31 @@ defmodule ReactiveProxy.Proxy.H2StreamWriter do
             "failed_bytes=#{bytes_to_send}, bytes_sent_so_far=#{state.bytes_sent}"
         )
 
-        %{state | write_error: reason}
+        error_state = %{state | write_error: reason}
+        if end_stream, do: {error_state, :flushed}, else: error_state
     end
   end
 
   # Handle completion - write END_STREAM, notify parent
   # If headers weren't sent via callback (HTTP/1.1 fallback), write the full response
   defp handle_done(state, upstream_result) do
-    # Flush any remaining buffered data before completion
-    state = flush_write_buffer(state)
+    done_start = System.monotonic_time(:microsecond)
+
+    # Flush any remaining buffered data with END_STREAM flag on the last frame.
+    # Returns {state, :flushed | :empty} so we know if END_STREAM was already sent.
+    {state, flush_result} = flush_write_buffer(state, end_stream: true)
 
     state =
-      case {state.headers_written, upstream_result} do
-        {false, {:ok, %Response{} = response}} ->
-          # HTTP/1.1 fallback case - callback wasn't called, write full response
-          write_full_response(state, response)
+      finalize_stream(state, flush_result, upstream_result)
 
-        {true, {:ok, %Response{body: body} = response}}
-        when is_binary(body) and byte_size(body) > 0 ->
-          # HTTP/1.1 fallback after HTTP/2 partial data - this is a problem!
-          # We've already sent partial HTTP/2 data but HTTP/2 timed out and fell back to HTTP/1.1.
-          # The fallback fetched complete data from upstream, but we can't use it because
-          # we've already sent HTTP/2 headers/data to the client.
-          # Send RST_STREAM to signal an internal error instead of corrupt data.
-          Logger.warning(
-            "[H2StreamWriter] HTTP/1.1 fallback after HTTP/2 partial data for stream #{state.stream_id}. " <>
-              "Sent #{state.bytes_sent} bytes before timeout, fallback has #{byte_size(response.body)} bytes. " <>
-              "Sending RST_STREAM to avoid data corruption."
-          )
+    # Measure completion overhead (flush + END_STREAM/RST_STREAM)
+    done_duration = System.monotonic_time(:microsecond) - done_start
 
-          # Send RST_STREAM with INTERNAL_ERROR (0x2) to abort the stream cleanly
-          write_rst_stream(state, 0x02)
-          %{state | write_error: :http1_fallback_after_partial_data}
-
-        {true, {:ok, %Response{}}} ->
-          # HTTP/2 streaming completed normally (body is empty because it was sent via callback)
-          # Just send END_STREAM
-          if state.write_error == nil do
-            write_end_stream(state)
-          end
-
-          state
-
-        {true, {:error, _reason}} ->
-          # HTTP/2 streaming had an error - already sent partial data
-          # Send RST_STREAM to indicate the stream is incomplete
-          write_rst_stream(state, 0x02)
-          state
-
-        {false, {:error, {status_code, message}}} when is_integer(status_code) ->
-          # Error before headers with status code - send proper error response
-          write_error_response(state, status_code, message)
-
-        {false, {:error, reason}} ->
-          # Generic error before headers - send 502 Bad Gateway
-          error_message = format_error_message(reason)
-          write_error_response(state, 502, error_message)
-      end
+    :telemetry.execute(
+      [:reactive_proxy, :hot_path, :h2_writer_completion],
+      %{duration: done_duration},
+      %{stream_id: state.stream_id, bytes_sent: state.bytes_sent, tenant_id: state.tenant_id}
+    )
 
     # Notify parent of completion with timing
     task_complete_time = System.monotonic_time(:microsecond)
@@ -474,6 +456,90 @@ defmodule ReactiveProxy.Proxy.H2StreamWriter do
       {:stream_writer_complete, state.stream_id, upstream_result, task_complete_time,
        build_result(state)}
     )
+  end
+
+  # Dispatch completion action based on whether headers were already sent and the upstream result.
+  defp finalize_stream(
+         %{headers_written: false} = state,
+         _flush_result,
+         {:ok, %Response{} = response}
+       ) do
+    # HTTP/1.1 fallback case - callback wasn't called, write full response
+    write_full_response(state, response)
+  end
+
+  defp finalize_stream(
+         %{headers_written: true} = state,
+         _flush_result,
+         {:ok, %Response{body: body} = response}
+       )
+       when is_binary(body) and byte_size(body) > 0 do
+    # HTTP/1.1 fallback after HTTP/2 partial data - data corruption risk.
+    # We've already sent HTTP/2 headers/data but timed out and fell back to HTTP/1.1.
+    # Send RST_STREAM to signal an internal error instead of corrupt data.
+    Logger.warning(
+      "[H2StreamWriter] HTTP/1.1 fallback after HTTP/2 partial data for stream #{state.stream_id}. " <>
+        "Sent #{state.bytes_sent} bytes before timeout, fallback has #{byte_size(response.body)} bytes. " <>
+        "Sending RST_STREAM to avoid data corruption."
+    )
+
+    send_rst_stream_logged(state)
+    %{state | write_error: :http1_fallback_after_partial_data}
+  end
+
+  defp finalize_stream(%{headers_written: true} = state, flush_result, {:ok, %Response{}}) do
+    # HTTP/2 streaming completed normally (body empty because it was sent via callback).
+    # END_STREAM was already included in the last DATA frame if buffer was flushed.
+    # Only send separate empty END_STREAM if buffer was empty (no data to piggyback on).
+    if state.write_error == nil and flush_result == :empty do
+      send_end_stream_logged(state)
+    else
+      state
+    end
+  end
+
+  defp finalize_stream(%{headers_written: true} = state, _flush_result, {:error, _reason}) do
+    # HTTP/2 streaming had an error - already sent partial data
+    send_rst_stream_logged(state)
+    state
+  end
+
+  defp finalize_stream(
+         %{headers_written: false} = state,
+         _flush_result,
+         {:error, {status_code, message}}
+       )
+       when is_integer(status_code) do
+    write_error_response(state, status_code, message)
+  end
+
+  defp finalize_stream(%{headers_written: false} = state, _flush_result, {:error, reason}) do
+    error_message = format_error_message(reason)
+    write_error_response(state, 502, error_message)
+  end
+
+  defp send_rst_stream_logged(state) do
+    case write_rst_stream(state, 0x02) do
+      :ok ->
+        :ok
+
+      {:error, reason} ->
+        Logger.error("[H2StreamWriter] RST_STREAM send failed: #{inspect(reason)}")
+    end
+  end
+
+  defp send_end_stream_logged(state) do
+    case write_end_stream(state) do
+      :ok ->
+        state
+
+      {:error, reason} ->
+        Logger.error(
+          "[H2StreamWriter] END_STREAM send failed for stream #{state.stream_id}: #{inspect(reason)}"
+        )
+
+        %{state | write_error: reason}
+    end
   end
 
   # Write a full response (for HTTP/1.1 fallback where streaming callback wasn't used)
@@ -736,25 +802,29 @@ defmodule ReactiveProxy.Proxy.H2StreamWriter do
       state.connection_id,
       state.stream_id,
       status,
-      headers
+      headers,
+      tenant_id: state.tenant_id
     )
   end
 
   # Write DATA with HTTP/2 outbound flow control
   # Respects both connection-level (atomics) and stream-level windows
   # Returns {:ok, updated_state} or {:error, reason, updated_state}
-  defp do_write_data(%{write_error: error} = state, _data) when error != nil do
+  # end_stream flag is passed through to write_data_frames for the final frame
+  defp do_write_data(state, data, end_stream \\ false)
+
+  defp do_write_data(%{write_error: error} = state, _data, _end_stream) when error != nil do
     {:error, error, state}
   end
 
-  defp do_write_data(state, data) when byte_size(data) == 0, do: {:ok, state}
+  defp do_write_data(state, data, _end_stream) when byte_size(data) == 0, do: {:ok, state}
 
-  defp do_write_data(state, data) do
+  defp do_write_data(state, data, end_stream) do
     data_size = byte_size(data)
 
     # Check stream window first (local to this writer, no race)
     if state.stream_window <= 0 do
-      wait_and_retry_write(state, data)
+      wait_and_retry_write(state, data, end_stream)
     else
       # Try to atomically consume connection window
       # Use min of stream window and data size as the desired amount
@@ -763,42 +833,43 @@ defmodule ReactiveProxy.Proxy.H2StreamWriter do
 
       cond do
         got >= data_size ->
-          # Enough window for all data
+          # Enough window for all data - apply end_stream on the last frame
           state = %{state | stream_window: state.stream_window - data_size}
 
-          case write_data_frames(state, data) do
+          case write_data_frames(state, data, end_stream) do
             :ok -> {:ok, state}
             {:error, reason} -> {:error, reason, state}
           end
 
         got > 0 ->
-          # Partial window - send what fits, wait for more
-          write_partial_and_continue(state, data, data_size, got)
+          # Partial window - send what fits without end_stream, retry remaining
+          write_partial_and_continue(state, data, data_size, got, end_stream)
 
         true ->
           # No connection window available - wait for WINDOW_UPDATE
-          wait_and_retry_write(state, data)
+          wait_and_retry_write(state, data, end_stream)
       end
     end
   end
 
-  defp wait_and_retry_write(state, data) do
+  defp wait_and_retry_write(state, data, end_stream) do
     state = wait_for_window_update(state)
 
     if state.write_error do
       {:error, state.write_error, state}
     else
-      do_write_data(state, data)
+      do_write_data(state, data, end_stream)
     end
   end
 
-  defp write_partial_and_continue(state, data, data_size, got) do
+  defp write_partial_and_continue(state, data, data_size, got, end_stream) do
     to_send = binary_part(data, 0, got)
     remaining = binary_part(data, got, data_size - got)
     state = %{state | stream_window: state.stream_window - got}
 
+    # Partial send never carries end_stream - only the final send does
     case write_data_frames(state, to_send) do
-      :ok -> wait_and_retry_write(state, remaining)
+      :ok -> wait_and_retry_write(state, remaining, end_stream)
       {:error, reason} -> {:error, reason, state}
     end
   end
@@ -879,36 +950,35 @@ defmodule ReactiveProxy.Proxy.H2StreamWriter do
   end
 
   # Write DATA frames (may split into multiple frames based on max_frame_size)
-  defp write_data_frames(state, chunk) do
-    chunk_size = byte_size(chunk)
+  # Builds all frames as an iolist, then sends in a single socket call.
+  # end_stream flag is applied to the last frame when true.
+  defp write_data_frames(state, data, end_stream \\ false) do
+    data_size = byte_size(data)
 
-    if chunk_size <= state.max_frame_size do
-      # Single frame
-      frame = build_data_frame(state.stream_id, chunk, false)
+    if data_size <= state.max_frame_size do
+      # Single frame - send directly
+      frame = build_data_frame(state.stream_id, data, end_stream)
       socket_send(state.socket, state.socket_type, frame)
     else
-      # Multiple frames
-      write_chunked_data(state, chunk, 0)
+      # Multiple frames - build iolist of all frames, send once
+      frames = build_chunked_frames(state, data, 0, end_stream, [])
+      socket_send(state.socket, state.socket_type, frames)
     end
   end
 
-  defp write_chunked_data(state, data, offset) do
+  # Build all chunked DATA frames into an iolist (reverse-accumulated, then reversed)
+  defp build_chunked_frames(state, data, offset, end_stream, acc) do
     remaining = byte_size(data) - offset
 
     if remaining <= state.max_frame_size do
-      # Last chunk
+      # Last chunk - apply end_stream flag
       chunk = binary_part(data, offset, remaining)
-      frame = build_data_frame(state.stream_id, chunk, false)
-      socket_send(state.socket, state.socket_type, frame)
+      frame = build_data_frame(state.stream_id, chunk, end_stream)
+      Enum.reverse([frame | acc])
     else
-      # Send one chunk and continue
       chunk = binary_part(data, offset, state.max_frame_size)
       frame = build_data_frame(state.stream_id, chunk, false)
-
-      case socket_send(state.socket, state.socket_type, frame) do
-        :ok -> write_chunked_data(state, data, offset + state.max_frame_size)
-        error -> error
-      end
+      build_chunked_frames(state, data, offset + state.max_frame_size, end_stream, [frame | acc])
     end
   end
 

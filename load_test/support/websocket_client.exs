@@ -420,6 +420,311 @@ defmodule LoadTest.WebSocketClient do
   defp decode_opcode(op, data), do: {:unknown, op, data}
 
   # =============================================================================
+  # Large Payload Testing (throughput - MB/s)
+  # =============================================================================
+
+  # Same repeating 16-byte pattern as the HTTP mock server and WebSocket mock server
+  @payload_pattern <<0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15>>
+
+  @doc """
+  Run a large payload WebSocket scenario.
+  Returns {all_results, duration, actual_total, extra_stats} suitable for
+  Common.analyze_results/4.
+
+  Sends a text command "payload:SIZE_BYTES" to the mock server, which responds
+  with binary frames totaling SIZE_BYTES. Measures throughput, TTFB, and
+  verifies payload integrity via SHA256.
+  """
+  def run_large_scenario(
+        file_size_mb,
+        concurrency,
+        num_requests,
+        num_ports,
+        iterations,
+        mode,
+        ports,
+        delay_ms \\ 0
+      ) do
+    Tracker.reset()
+
+    start_time = System.monotonic_time(:millisecond)
+
+    active_ports = Enum.take(ports, num_ports)
+    requests_per_task = max(1, div(num_requests, concurrency))
+    actual_total = concurrency * requests_per_task * iterations
+    expected_bytes = file_size_mb * 1024 * 1024 * actual_total
+    size_bytes = file_size_mb * 1024 * 1024
+
+    IO.puts(
+      "      Transferring #{file_size_mb}MB payloads, #{actual_total} total transfers (#{concurrency} concurrent)..."
+    )
+
+    # Pre-compute expected hash once for this file size
+    expected_hash = compute_expected_hash(size_bytes)
+
+    all_results =
+      Enum.flat_map(1..iterations, fn iteration ->
+        if iterations > 1 and rem(iteration, 2) == 0 do
+          IO.puts("        Iteration #{iteration}/#{iterations}...")
+        end
+
+        tasks =
+          for i <- 1..concurrency do
+            assigned_port = Enum.at(active_ports, rem(i - 1, length(active_ports)))
+
+            Task.async(fn ->
+              run_large_worker(
+                size_bytes,
+                requests_per_task,
+                i,
+                assigned_port,
+                mode,
+                delay_ms,
+                expected_hash
+              )
+            end)
+          end
+
+        # Longer timeout for large files
+        timeout = max(300_000, file_size_mb * 15_000 * requests_per_task)
+        Enum.flat_map(tasks, &Task.await(&1, timeout))
+      end)
+
+    end_time = System.monotonic_time(:millisecond)
+    duration = end_time - start_time
+
+    success_count = Enum.count(all_results, &(&1.status == :success))
+    error_count = Enum.count(all_results, &(&1.status == :error))
+
+    total_bytes =
+      all_results
+      |> Enum.filter(&(&1.status == :success))
+      |> Enum.map(&Map.get(&1, :bytes_received, 0))
+      |> Enum.sum()
+
+    IO.puts(
+      "      Completed: #{success_count} successful, #{error_count} errors, #{Float.round(total_bytes / 1_048_576, 1)}MB transferred"
+    )
+
+    extra_stats = compute_large_extra_stats(all_results, expected_bytes, file_size_mb)
+
+    {all_results, duration, actual_total, extra_stats}
+  end
+
+  defp run_large_worker(size_bytes, count, worker_id, port, mode, delay_ms, expected_hash) do
+    conn_start = System.monotonic_time(:millisecond)
+
+    case connect(port, mode) do
+      {:ok, conn} ->
+        conn_end = System.monotonic_time(:millisecond)
+        Tracker.add_connect_time((conn_end - conn_start) * 1_000_000)
+        Tracker.increment_connections()
+
+        {results, final_conn} =
+          Enum.reduce(1..count, {[], conn}, fn i, {acc, conn} ->
+            if delay_ms > 0 and i > 1, do: Process.sleep(delay_ms)
+
+            start_time = System.monotonic_time(:millisecond)
+
+            case request_and_receive_payload(conn, size_bytes, start_time) do
+              {:ok, conn, bytes_received, ttfb, actual_hash} ->
+                end_time = System.monotonic_time(:millisecond)
+                elapsed = end_time - start_time
+                Tracker.increment_messages()
+
+                hash_valid = actual_hash == expected_hash
+
+                result = %{
+                  status: :success,
+                  bytes_received: bytes_received,
+                  time_to_first_byte: ttfb,
+                  response_time: elapsed,
+                  endpoint: "ws://localhost:#{port}",
+                  worker_id: worker_id,
+                  request_id: i,
+                  hash_valid: hash_valid,
+                  integrity_verified: true
+                }
+
+                {[result | acc], conn}
+
+              {:error, conn, reason, _hash} ->
+                end_time = System.monotonic_time(:millisecond)
+
+                result = %{
+                  status: :error,
+                  bytes_received: 0,
+                  time_to_first_byte: 0,
+                  response_time: end_time - start_time,
+                  error: inspect(reason),
+                  error_type: :transfer_failed,
+                  endpoint: "ws://localhost:#{port}",
+                  worker_id: worker_id,
+                  request_id: i,
+                  mode: mode,
+                  hash_valid: false,
+                  integrity_verified: false
+                }
+
+                # Try to reconnect if connection was lost
+                conn =
+                  if conn do
+                    conn
+                  else
+                    case connect(port, mode) do
+                      {:ok, new_conn} -> new_conn
+                      {:error, _} -> nil
+                    end
+                  end
+
+                {[result | acc], conn}
+            end
+          end)
+
+        if final_conn, do: close_connection(final_conn)
+        Enum.reverse(results)
+
+      {:error, reason} ->
+        Tracker.increment_failed()
+
+        for i <- 1..count do
+          %{
+            status: :error,
+            bytes_received: 0,
+            time_to_first_byte: 0,
+            response_time: 0,
+            error: inspect(reason),
+            error_type: :connect_failed,
+            endpoint: "ws://localhost:#{port}",
+            worker_id: worker_id,
+            request_id: i,
+            mode: mode,
+            hash_valid: false,
+            integrity_verified: false
+          }
+        end
+    end
+  end
+
+  # Send the payload request command and receive all binary data
+  defp request_and_receive_payload(conn, size_bytes, start_time) do
+    command = "payload:#{size_bytes}"
+    frame = encode_text_frame(command)
+
+    case :gen_tcp.send(conn.socket, frame) do
+      :ok ->
+        receive_large_payload(conn, size_bytes, start_time)
+
+      {:error, reason} ->
+        {:error, conn, reason, nil}
+    end
+  end
+
+  # Receive binary frames until expected_bytes is reached, computing SHA256 hash
+  defp receive_large_payload(conn, expected_bytes, start_time) do
+    hash_state = :crypto.hash_init(:sha256)
+    do_receive_large(conn, expected_bytes, 0, nil, hash_state, start_time)
+  end
+
+  defp do_receive_large(conn, expected_bytes, bytes_received, ttfb, hash_state, _start_time)
+       when bytes_received >= expected_bytes do
+    final_hash = :crypto.hash_final(hash_state)
+    {:ok, conn, bytes_received, ttfb || 0, final_hash}
+  end
+
+  defp do_receive_large(conn, expected_bytes, bytes_received, ttfb, hash_state, start_time) do
+    case receive_frame(conn, 60_000) do
+      {:ok, conn, {:binary, data}} ->
+        new_ttfb = ttfb || System.monotonic_time(:millisecond) - start_time
+        new_hash = :crypto.hash_update(hash_state, data)
+        new_bytes = bytes_received + byte_size(data)
+        do_receive_large(conn, expected_bytes, new_bytes, new_ttfb, new_hash, start_time)
+
+      {:ok, conn, {:text, _}} ->
+        # Skip unexpected text frames
+        do_receive_large(conn, expected_bytes, bytes_received, ttfb, hash_state, start_time)
+
+      {:ok, conn, {:close, _}} ->
+        final_hash = :crypto.hash_final(hash_state)
+        {:error, conn, {:connection_closed, bytes_received, expected_bytes}, final_hash}
+
+      {:error, reason} ->
+        {:error, nil, reason, nil}
+    end
+  end
+
+  # Compute extra stats for large payload scenarios (TTFB, integrity, connection reuse)
+  defp compute_large_extra_stats(all_results, expected_bytes, file_size_mb) do
+    ttfb_times =
+      all_results
+      |> Enum.filter(&(&1.status == :success))
+      |> Enum.map(&Map.get(&1, :time_to_first_byte, 0))
+      |> Enum.sort()
+
+    ttfb_stats = Common.calculate_percentiles(ttfb_times)
+
+    verified_results = Enum.filter(all_results, & &1[:integrity_verified])
+    integrity_valid_count = Enum.count(verified_results, & &1[:hash_valid])
+    integrity_invalid_count = Enum.count(verified_results, &(&1[:hash_valid] == false))
+
+    # Connection reuse: each worker opens one connection, reuses for all requests
+    total_success = Enum.count(all_results, &(&1.status == :success))
+    unique_workers = all_results |> Enum.map(& &1.worker_id) |> Enum.uniq() |> length()
+    conn_reused = max(0, total_success - unique_workers)
+    total_uses = unique_workers + conn_reused
+
+    conn_reuse_rate =
+      if total_uses > 0,
+        do: Float.round(conn_reused / total_uses * 100, 1),
+        else: 0.0
+
+    %{
+      expected_bytes: expected_bytes,
+      file_size_mb: file_size_mb,
+      ttfb_avg: ttfb_stats.avg,
+      ttfb_min: ttfb_stats.min,
+      ttfb_max: ttfb_stats.max,
+      ttfb_p95: ttfb_stats.p95,
+      conn_reuse_rate: conn_reuse_rate,
+      conn_reused: conn_reused,
+      conn_new: unique_workers,
+      integrity_verified: true,
+      integrity_valid_count: integrity_valid_count,
+      integrity_invalid_count: integrity_invalid_count
+    }
+  end
+
+  # Compute expected SHA256 hash for a payload of given size using the repeating 16-byte pattern.
+  # Uses streaming hash to avoid memory issues with large payloads.
+  defp compute_expected_hash(size_bytes) do
+    chunk_size = 64 * 1024
+    pattern_chunk = :binary.copy(@payload_pattern, div(chunk_size, 16))
+
+    num_full_chunks = div(size_bytes, chunk_size)
+    remaining = rem(size_bytes, chunk_size)
+
+    hash_state = :crypto.hash_init(:sha256)
+
+    hash_state =
+      if num_full_chunks > 0 do
+        Enum.reduce(1..num_full_chunks, hash_state, fn _, state ->
+          :crypto.hash_update(state, pattern_chunk)
+        end)
+      else
+        hash_state
+      end
+
+    hash_state =
+      if remaining > 0 do
+        :crypto.hash_update(hash_state, binary_part(pattern_chunk, 0, remaining))
+      else
+        hash_state
+      end
+
+    :crypto.hash_final(hash_state)
+  end
+
+  # =============================================================================
   # Display functions for WebSocket specific metrics
   # =============================================================================
 

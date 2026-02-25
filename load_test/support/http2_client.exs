@@ -144,6 +144,7 @@ defmodule LoadTest.Http2Client do
             response_time: 0,
             error: error_str,
             error_type: :connect_failed,
+            bytes_received: 0,
             port: assigned_port,
             path: "/",
             worker_id: worker_id,
@@ -182,6 +183,7 @@ defmodule LoadTest.Http2Client do
             response_time: 0,
             error: "connection_lost",
             error_type: :mint_error,
+            bytes_received: 0,
             port: port,
             path: "#{method} #{path}",
             worker_id: worker_id,
@@ -192,25 +194,27 @@ defmodule LoadTest.Http2Client do
 
       {results, nil}
     else
-      # Send requests with optional pacing (non-blocking), collecting refs
-      {conn, pending_requests, send_errors} =
+      # Send requests, deferring any that exceed max_concurrent_streams.
+      # Deferred requests are sent inside stream_and_collect as stream slots free up.
+      {conn, pending_requests, send_errors, deferred_requests} =
         Enum.with_index(requests)
-        |> Enum.reduce({conn, [], []}, fn {{_port, method, path, body, i}, idx},
-                                          {conn, pending, errors} ->
+        |> Enum.reduce({conn, [], [], []}, fn {{req_port, method, path, body, i}, idx},
+                                               {conn, pending, errors, deferred} ->
           # Apply pacing delay between requests (except the first)
           if delay_ms > 0 and idx > 0, do: Process.sleep(delay_ms)
 
-          # Build headers based on whether we have a body
-          # For h2c forward proxy, add Host header with target
+          # Build headers - always include Host header with target port
+          # For h2c mode, use the stored target port; for HTTPS/connect modes,
+          # use the assigned port so the proxy routes to the correct backend
           h2c_target_port = Process.get(:h2c_target_port)
+          target_port = h2c_target_port || req_port
 
           # Phase 2: Start with test headers for remote testing
           base_headers = Common.get_test_headers()
 
           base_headers =
-            if h2c_target_port do
-              # h2c forward proxy: include Host header pointing to target
-              [{"host", "localhost:#{h2c_target_port}"} | base_headers]
+            if target_port do
+              [{"host", "localhost:#{target_port}"} | base_headers]
             else
               base_headers
             end
@@ -223,20 +227,28 @@ defmodule LoadTest.Http2Client do
             end
 
           # Start request - for large bodies, just send headers and track body for later
+          req_start = System.monotonic_time(:millisecond)
+
           case start_request(conn, method, path, headers, body) do
             {:ok, conn, ref, pending_body} ->
-              req_start = System.monotonic_time(:millisecond)
               Tracker.increment_requests()
               # pending_body is nil for small bodies (already sent), or {body, 0} for large bodies
-              {conn, [{ref, "#{method} #{path}", i, req_start, pending_body} | pending], errors}
+              {conn, [{ref, "#{method} #{path}", i, req_start, pending_body} | pending],
+               errors, deferred}
+
+            {:error, conn, %Mint.HTTPError{reason: :too_many_concurrent_requests}} ->
+              # Defer for later - will be sent as stream slots free up
+              {conn, pending, errors,
+               [{method, path, headers, body, i} | deferred]}
 
             {:error, conn, reason} ->
-              # Track failed sends as errors instead of silently dropping
+              # Non-retriable error
               error_result = %{
                 status: :error,
                 response_time: 0,
                 error: inspect(reason),
                 error_type: :send_failed,
+                bytes_received: 0,
                 port: port,
                 path: "#{method} #{path}",
                 worker_id: worker_id,
@@ -244,23 +256,33 @@ defmodule LoadTest.Http2Client do
                 mode: mode
               }
 
-              {conn, pending, [error_result | errors]}
+              {conn, pending, [error_result | errors], deferred}
           end
         end)
 
-      # Stream large bodies and collect responses in a unified loop
-      # This is critical - we must handle body streaming and response collection together
-      # because the server may send responses while we're still streaming bodies
-      {conn, results} = stream_and_collect(conn, pending_requests, worker_id, port, mode)
+      # Stream large bodies, send deferred requests, and collect responses.
+      # Deferred requests are sent as stream slots free up (from completed responses
+      # or SETTINGS updates increasing max_concurrent_streams).
+      {conn, results} =
+        stream_and_collect(
+          conn,
+          pending_requests,
+          Enum.reverse(deferred_requests),
+          worker_id,
+          port,
+          mode
+        )
 
       # Include send errors in results
       {results ++ send_errors, conn}
     end
   end
 
-  # Unified loop that streams pending bodies and collects responses
-  # This handles HTTP/2's bidirectional nature properly
-  defp stream_and_collect(conn, pending_requests, worker_id, port, mode) do
+  # Unified loop that streams pending bodies, sends deferred requests, and collects responses.
+  # This handles HTTP/2's bidirectional nature properly.
+  # deferred_requests: requests that couldn't be sent due to max_concurrent_streams limit.
+  #   They'll be sent as stream slots free up (from completed responses or SETTINGS updates).
+  defp stream_and_collect(conn, pending_requests, deferred_requests, worker_id, port, mode) do
     # Build tracking state
     # pending_bodies: %{ref => {body, offset}} for bodies still being sent
     # pending_responses: %{ref => info} for responses not yet complete
@@ -271,18 +293,24 @@ defmodule LoadTest.Http2Client do
 
     pending_responses =
       Map.new(pending_requests, fn {ref, path, i, start, _pending} ->
-        {ref, %{path: path, request_id: i, start_time: start, status: nil, done: false}}
+        {ref, %{path: path, request_id: i, start_time: start, end_time: nil, status: nil, done: false, bytes_received: 0}}
       end)
 
-    deadline = System.monotonic_time(:millisecond) + 30_000
+    deadline = System.monotonic_time(:millisecond) + 60_000
 
-    {final_conn, _final_bodies, final_responses} =
-      stream_and_collect_loop(conn, pending_bodies, pending_responses, deadline)
+    {final_conn, _final_bodies, final_responses, _remaining_deferred} =
+      stream_and_collect_loop(
+        conn,
+        pending_bodies,
+        pending_responses,
+        deferred_requests,
+        deadline
+      )
 
     # Convert to results
     results =
       Enum.map(final_responses, fn {_ref, info} ->
-        end_time = System.monotonic_time(:millisecond)
+        end_time = info.end_time || System.monotonic_time(:millisecond)
 
         if info.done do
           Tracker.increment_requests()
@@ -292,6 +320,7 @@ defmodule LoadTest.Http2Client do
             status: :success,
             response_time: end_time - info.start_time,
             status_code: info.status || 200,
+            bytes_received: info.bytes_received,
             port: port,
             path: info.path,
             worker_id: worker_id,
@@ -303,6 +332,7 @@ defmodule LoadTest.Http2Client do
             response_time: end_time - info.start_time,
             error: "timeout",
             error_type: :mint_error,
+            bytes_received: 0,
             port: port,
             path: info.path,
             worker_id: worker_id,
@@ -315,25 +345,35 @@ defmodule LoadTest.Http2Client do
     {final_conn, results}
   end
 
-  defp stream_and_collect_loop(conn, pending_bodies, pending_responses, deadline) do
+  defp stream_and_collect_loop(conn, pending_bodies, pending_responses, deferred, deadline) do
     now = System.monotonic_time(:millisecond)
     remaining = max(deadline - now, 0)
 
-    # Check if all responses are done
-    all_responses_done = Enum.all?(pending_responses, fn {_ref, info} -> info.done end)
+    # Check if all work is done
+    all_responses_done =
+      deferred == [] and
+        Enum.all?(pending_responses, fn {_ref, info} -> info.done end)
 
     if all_responses_done or remaining <= 0 do
-      {conn, pending_bodies, pending_responses}
+      {conn, pending_bodies, pending_responses, deferred}
     else
       # First, drain ALL pending socket messages to process any WINDOW_UPDATE frames
       {conn, pending_responses} = drain_all_messages(conn, pending_responses)
+
+      # Try to send deferred requests now that stream slots may have freed up
+      # (from completed responses or SETTINGS updates increasing max_concurrent_streams)
+      {conn, pending_bodies, pending_responses, deferred} =
+        try_send_deferred(conn, pending_bodies, pending_responses, deferred)
 
       # Then try to send chunks for pending bodies
       {conn, pending_bodies} = try_send_body_chunks(conn, pending_bodies, pending_responses)
 
       # Wait for new messages (only if we still have work to do)
       bodies_pending? = map_size(pending_bodies) > 0
-      responses_pending? = Enum.any?(pending_responses, fn {_ref, info} -> not info.done end)
+      has_deferred? = deferred != []
+
+      responses_pending? =
+        has_deferred? or Enum.any?(pending_responses, fn {_ref, info} -> not info.done end)
 
       if bodies_pending? or responses_pending? do
         # Wait longer for WINDOW_UPDATE if we have pending bodies
@@ -344,21 +384,78 @@ defmodule LoadTest.Http2Client do
             case Mint.HTTP.stream(conn, msg) do
               {:ok, conn, responses} ->
                 pending_responses = process_responses(pending_responses, responses)
-                stream_and_collect_loop(conn, pending_bodies, pending_responses, deadline)
+
+                stream_and_collect_loop(
+                  conn,
+                  pending_bodies,
+                  pending_responses,
+                  deferred,
+                  deadline
+                )
 
               {:error, conn, _reason, _responses} ->
-                {conn, pending_bodies, pending_responses}
+                {conn, pending_bodies, pending_responses, deferred}
 
               :unknown ->
-                stream_and_collect_loop(conn, pending_bodies, pending_responses, deadline)
+                stream_and_collect_loop(
+                  conn,
+                  pending_bodies,
+                  pending_responses,
+                  deferred,
+                  deadline
+                )
             end
         after
           wait_time ->
-            stream_and_collect_loop(conn, pending_bodies, pending_responses, deadline)
+            stream_and_collect_loop(conn, pending_bodies, pending_responses, deferred, deadline)
         end
       else
-        {conn, pending_bodies, pending_responses}
+        {conn, pending_bodies, pending_responses, deferred}
       end
+    end
+  end
+
+  # Try to send as many deferred requests as possible (until hitting max_concurrent_streams again)
+  defp try_send_deferred(conn, pending_bodies, pending_responses, []), do:
+    {conn, pending_bodies, pending_responses, []}
+
+  defp try_send_deferred(conn, pending_bodies, pending_responses, [req | rest] = deferred) do
+    {method, path, headers, body, i} = req
+
+    case start_request(conn, method, path, headers, body) do
+      {:ok, conn, ref, pending_body} ->
+        req_start = System.monotonic_time(:millisecond)
+        Tracker.increment_requests()
+
+        # Add to pending_responses tracking
+        pending_responses =
+          Map.put(pending_responses, ref, %{
+            path: "#{method} #{path}",
+            request_id: i,
+            start_time: req_start,
+            end_time: nil,
+            status: nil,
+            done: false,
+            bytes_received: 0
+          })
+
+        # Add to pending_bodies if large body
+        pending_bodies =
+          if pending_body, do: Map.put(pending_bodies, ref, pending_body), else: pending_bodies
+
+        # Try to send more
+        try_send_deferred(conn, pending_bodies, pending_responses, rest)
+
+      {:error, conn, %Mint.HTTPError{reason: :too_many_concurrent_requests}} ->
+        # Still at capacity, keep remaining deferred
+        {conn, pending_bodies, pending_responses, deferred}
+
+      {:error, conn, reason} ->
+        # Record error for this request and try the next
+        {_method, _path, _headers, _body, i} = req
+        IO.puts("⚠️  Deferred request ##{i} failed: #{inspect(reason)}")
+        Tracker.increment_errors()
+        try_send_deferred(conn, pending_bodies, pending_responses, rest)
     end
   end
 
@@ -442,8 +539,15 @@ defmodule LoadTest.Http2Client do
         {:status, ref, status} ->
           update_pending_map(acc, ref, fn info -> %{info | status: status} end)
 
+        {:data, ref, data} ->
+          update_pending_map(acc, ref, fn info ->
+            %{info | bytes_received: info.bytes_received + byte_size(data)}
+          end)
+
         {:done, ref} ->
-          update_pending_map(acc, ref, fn info -> %{info | done: true} end)
+          update_pending_map(acc, ref, fn info ->
+            %{info | done: true, end_time: System.monotonic_time(:millisecond)}
+          end)
 
         _ ->
           acc
@@ -787,8 +891,8 @@ defmodule LoadTest.Http2Client do
     IO.puts(
       Common.format_row([
         "H2 connections",
-        "#{direct.h2_connections}",
-        "#{proxy.h2_connections}",
+        h2_field(direct, :h2_connections),
+        h2_field(proxy, :h2_connections),
         "-"
       ])
     )
@@ -796,8 +900,8 @@ defmodule LoadTest.Http2Client do
     IO.puts(
       Common.format_row([
         "H2 streams",
-        "#{direct.h2_requests}",
-        "#{proxy.h2_requests}",
+        h2_field(direct, :h2_requests),
+        h2_field(proxy, :h2_requests),
         "-"
       ])
     )
@@ -805,19 +909,26 @@ defmodule LoadTest.Http2Client do
     IO.puts(
       Common.format_row([
         "Multiplex ratio",
-        "#{direct.h2_multiplex_ratio}x",
-        "#{proxy.h2_multiplex_ratio}x",
+        h2_field(direct, :h2_multiplex_ratio, "x"),
+        h2_field(proxy, :h2_multiplex_ratio, "x"),
         "-"
       ])
     )
   end
 
+  defp h2_field(stats, key, suffix \\ "") do
+    case Map.get(stats, key) do
+      nil -> "N/A"
+      val -> "#{val}#{suffix}"
+    end
+  end
+
   def display_no_proxy_h2_stats(direct) do
     IO.puts(String.duplicate("-", 80))
     IO.puts("📡 HTTP/2 Multiplexing Statistics:")
-    IO.puts(Common.format_row(["H2 connections", "#{direct.h2_connections}", "N/A", "N/A"]))
-    IO.puts(Common.format_row(["H2 streams", "#{direct.h2_requests}", "N/A", "N/A"]))
-    IO.puts(Common.format_row(["Multiplex ratio", "#{direct.h2_multiplex_ratio}x", "N/A", "N/A"]))
+    IO.puts(Common.format_row(["H2 connections", h2_field(direct, :h2_connections), "N/A", "N/A"]))
+    IO.puts(Common.format_row(["H2 streams", h2_field(direct, :h2_requests), "N/A", "N/A"]))
+    IO.puts(Common.format_row(["Multiplex ratio", h2_field(direct, :h2_multiplex_ratio, "x"), "N/A", "N/A"]))
   end
 
   def display_summary(base_port, num_ports) do

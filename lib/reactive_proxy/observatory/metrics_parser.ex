@@ -62,7 +62,9 @@ defmodule ReactiveProxy.Observatory.MetricsParser do
   def parse_json_map(_), do: []
 
   defp extract_metrics_from_json(%{"scenarios" => scenarios}) when is_list(scenarios) do
-    Enum.flat_map(scenarios, &parse_json_scenario/1)
+    scenarios
+    |> Enum.with_index(1)
+    |> Enum.flat_map(fn {scenario, index} -> parse_json_scenario(scenario, index) end)
   end
 
   defp extract_metrics_from_json(data) do
@@ -73,88 +75,127 @@ defmodule ReactiveProxy.Observatory.MetricsParser do
     []
   end
 
-  defp parse_json_scenario(%{"name" => name} = scenario) do
+  defp parse_json_scenario(%{"name" => name} = scenario, fallback_index) do
     {scenario_number, scenario_name} =
       case Map.get(@scenario_names, name) do
         {num, sname} -> {num, sname}
-        nil -> {0, name}
+        nil -> {fallback_index, name}
       end
 
-    concurrency = scenario["concurrency"] || 0
-    total_requests = scenario["total_requests"] || 0
     proxy = scenario["proxy"]
     direct = scenario["direct"]
+    large_payload? = has_ttfb_metrics?(proxy) or has_ttfb_metrics?(direct)
 
-    metrics =
-      if proxy do
-        base = [
-          metric("throughput", get_float(proxy, "requests_per_sec"), "req/s"),
-          metric("p50_latency", get_float(proxy, "median_response_ms"), "ms"),
-          metric("avg_latency", get_float(proxy, "avg_response_ms"), "ms"),
-          metric("p95_latency", get_float(proxy, "p95_response_ms"), "ms"),
-          metric("max_latency", get_float(proxy, "max_response_ms"), "ms"),
-          metric("min_latency", get_float(proxy, "min_response_ms"), "ms"),
-          metric("error_count", get_float(proxy, "error_count"), "errors"),
-          metric("duration", get_float(proxy, "duration_ms"), "ms")
-        ]
-
-        # Only derive error_rate when success_rate is present in JSON
-        base ++ derive_error_rate(proxy, "success_rate", "error_rate")
-      else
-        []
-      end
-
-    direct_metrics =
-      if direct do
-        base = [
-          metric("direct_throughput", get_float(direct, "requests_per_sec"), "req/s"),
-          metric("direct_p50_latency", get_float(direct, "median_response_ms"), "ms"),
-          metric("direct_avg_latency", get_float(direct, "avg_response_ms"), "ms"),
-          metric("direct_p95_latency", get_float(direct, "p95_response_ms"), "ms"),
-          metric("direct_max_latency", get_float(direct, "max_response_ms"), "ms"),
-          metric("direct_min_latency", get_float(direct, "min_response_ms"), "ms"),
-          metric("direct_error_count", get_float(direct, "error_count"), "errors"),
-          metric("direct_duration", get_float(direct, "duration_ms"), "ms")
-        ]
-
-        base ++ derive_error_rate(direct, "direct_success_rate", "direct_error_rate")
-      else
-        []
-      end
-
-    overhead_metric =
-      if proxy && direct do
-        direct_rps = get_float(direct, "requests_per_sec")
-        proxy_rps = get_float(proxy, "requests_per_sec")
-
-        if direct_rps > 0 do
-          pct = Float.round((1.0 - proxy_rps / direct_rps) * 100.0, 1)
-          [metric("proxy_overhead_pct", pct, "%")]
-        else
-          []
-        end
-      else
-        []
-      end
-
-    context_metrics = [
-      metric("concurrency", concurrency * 1.0, "connections"),
-      metric("total_requests", total_requests * 1.0, "requests")
-    ]
-
-    all = metrics ++ direct_metrics ++ overhead_metric ++ context_metrics
+    all =
+      extract_side_metrics(proxy, large_payload?, "", "success_rate", "error_rate") ++
+        extract_side_metrics(
+          direct,
+          large_payload?,
+          "direct_",
+          "direct_success_rate",
+          "direct_error_rate"
+        ) ++
+        compute_overhead_metric(proxy, direct) ++
+        extract_data_throughput(proxy, "") ++
+        extract_data_throughput(direct, "direct_") ++
+        build_context_metrics(scenario)
 
     Enum.map(all, fn m ->
       Map.merge(m, %{scenario_number: scenario_number, scenario_name: scenario_name})
     end)
   end
 
-  defp parse_json_scenario(scenario) do
+  defp parse_json_scenario(scenario, _fallback_index) do
     Logger.warning(
       "Observatory MetricsParser: skipping malformed scenario entry (missing 'name' key): #{inspect(Map.keys(scenario))}"
     )
 
     []
+  end
+
+  defp has_ttfb_metrics?(nil), do: false
+  defp has_ttfb_metrics?(data), do: Map.has_key?(data, "ttfb_avg_ms")
+
+  # Extract metrics for one side (proxy or direct) of a scenario.
+  # prefix is "" for proxy, "direct_" for direct.
+  defp extract_side_metrics(nil, _large_payload?, _prefix, _success_key, _error_key), do: []
+
+  defp extract_side_metrics(data, large_payload?, prefix, success_key, error_key) do
+    base = [
+      metric("#{prefix}throughput", get_float(data, "requests_per_sec"), "req/s"),
+      metric("#{prefix}error_count", get_float(data, "error_count"), "errors"),
+      metric("#{prefix}duration", get_float(data, "duration_ms"), "ms")
+    ]
+
+    response_times = extract_response_times(data, large_payload?, prefix)
+    base ++ response_times ++ derive_error_rate(data, success_key, error_key)
+  end
+
+  defp extract_response_times(data, true, prefix) do
+    [
+      metric("#{prefix}avg_response_time", get_float(data, "ttfb_avg_ms"), "ms"),
+      metric("#{prefix}p95_response_time", get_float(data, "ttfb_p95_ms"), "ms"),
+      metric("#{prefix}max_response_time", get_float(data, "ttfb_max_ms"), "ms"),
+      metric("#{prefix}min_response_time", get_float(data, "ttfb_min_ms"), "ms")
+    ]
+  end
+
+  defp extract_response_times(data, false, prefix) do
+    [
+      metric("#{prefix}p50_response_time", get_float(data, "median_response_ms"), "ms"),
+      metric("#{prefix}avg_response_time", get_float(data, "avg_response_ms"), "ms"),
+      metric("#{prefix}p95_response_time", get_float(data, "p95_response_ms"), "ms"),
+      metric("#{prefix}max_response_time", get_float(data, "max_response_ms"), "ms"),
+      metric("#{prefix}min_response_time", get_float(data, "min_response_ms"), "ms")
+    ]
+  end
+
+  defp compute_overhead_metric(proxy, direct) when not is_nil(proxy) and not is_nil(direct) do
+    direct_rps = get_float(direct, "requests_per_sec")
+    proxy_rps = get_float(proxy, "requests_per_sec")
+
+    if direct_rps > 0 do
+      pct = Float.round((1.0 - proxy_rps / direct_rps) * 100.0, 1)
+      [metric("proxy_overhead_pct", pct, "%")]
+    else
+      []
+    end
+  end
+
+  defp compute_overhead_metric(_proxy, _direct), do: []
+
+  defp extract_data_throughput(nil, _prefix), do: []
+
+  defp extract_data_throughput(data, prefix) do
+    if get_float(data, "mb_per_sec") > 0 do
+      [
+        metric("#{prefix}data_throughput_mbps", get_float(data, "mb_per_sec"), "MB/s"),
+        metric(
+          "#{prefix}bytes_transferred",
+          get_float(data, "bytes_transferred") / 1_048_576,
+          "MB"
+        )
+      ]
+    else
+      []
+    end
+  end
+
+  defp build_context_metrics(scenario) do
+    concurrency = scenario["concurrency"] || 0
+    total_requests = scenario["total_requests"] || 0
+    file_size_mb = scenario["file_size_mb"]
+
+    base = [
+      metric("concurrency", concurrency * 1.0, "connections"),
+      metric("total_requests", total_requests * 1.0, "requests")
+    ]
+
+    if file_size_mb && file_size_mb > 0 do
+      base ++ [metric("file_size", file_size_mb * 1.0, "MB")]
+    else
+      base
+    end
   end
 
   defp get_float(map, key) do
@@ -197,18 +238,16 @@ defmodule ReactiveProxy.Observatory.MetricsParser do
   defp extract_scenario_blocks(output) do
     ~r/###\s+(.+?):\s+(\d+)\s+concurrent,\s+(\d+)\s+requests.*?\n((?:[-|].*\n)+)/
     |> Regex.scan(output)
-    |> Enum.flat_map(fn [_full, scenario_label, concurrency, requests, table] ->
+    |> Enum.with_index(1)
+    |> Enum.map(fn {[_full, scenario_label, concurrency, requests, table], index} ->
       key = String.trim(scenario_label)
 
-      case Map.get(@scenario_names, key) do
-        {number, name} ->
-          [{number, name, table, String.to_integer(concurrency), String.to_integer(requests)}]
+      {number, name} =
+        case Map.get(@scenario_names, key) do
+          {num, sname} -> {num, sname}
+          nil -> {index, key}
+        end
 
-        nil ->
-          []
-      end
-    end)
-    |> Enum.map(fn {number, name, table, concurrency, requests} ->
       {number, name, table <> "\nconcurrency: #{concurrency}\nrequests: #{requests}"}
     end)
   end
@@ -220,22 +259,39 @@ defmodule ReactiveProxy.Observatory.MetricsParser do
       [
         # Proxy metrics
         extract_table_metric(rows, "Successful req/s", "throughput", "req/s", :proxy),
-        extract_table_metric(rows, "Median response", "p50_latency", "ms", :proxy),
-        extract_table_metric(rows, "Avg response", "avg_latency", "ms", :proxy),
-        extract_table_metric(rows, "95th percentile", "p95_latency", "ms", :proxy),
-        extract_table_metric(rows, "Max response", "max_latency", "ms", :proxy),
-        extract_table_metric(rows, "Min response", "min_latency", "ms", :proxy),
+        extract_table_metric(rows, "Median response", "p50_response_time", "ms", :proxy),
+        extract_table_metric(rows, "Avg response", "avg_response_time", "ms", :proxy),
+        extract_table_metric(rows, "95th percentile", "p95_response_time", "ms", :proxy),
+        extract_table_metric(rows, "Max response", "max_response_time", "ms", :proxy),
+        extract_table_metric(rows, "Min response", "min_response_time", "ms", :proxy),
         extract_table_metric(rows, "Success rate", "success_rate", "%", :proxy),
         extract_table_metric(rows, "Total duration", "duration", "ms", :proxy),
         # Direct metrics (same rows, direct column)
         extract_table_metric(rows, "Successful req/s", "direct_throughput", "req/s", :direct),
-        extract_table_metric(rows, "Median response", "direct_p50_latency", "ms", :direct),
-        extract_table_metric(rows, "Avg response", "direct_avg_latency", "ms", :direct),
-        extract_table_metric(rows, "95th percentile", "direct_p95_latency", "ms", :direct),
-        extract_table_metric(rows, "Max response", "direct_max_latency", "ms", :direct),
-        extract_table_metric(rows, "Min response", "direct_min_latency", "ms", :direct),
+        extract_table_metric(rows, "Median response", "direct_p50_response_time", "ms", :direct),
+        extract_table_metric(rows, "Avg response", "direct_avg_response_time", "ms", :direct),
+        extract_table_metric(rows, "95th percentile", "direct_p95_response_time", "ms", :direct),
+        extract_table_metric(rows, "Max response", "direct_max_response_time", "ms", :direct),
+        extract_table_metric(rows, "Min response", "direct_min_response_time", "ms", :direct),
         extract_table_metric(rows, "Success rate", "direct_success_rate", "%", :direct),
         extract_table_metric(rows, "Total duration", "direct_duration", "ms", :direct),
+        # Data throughput metrics
+        extract_table_metric(rows, "Data throughput", "data_throughput_mbps", "MB/s", :proxy),
+        extract_table_metric(
+          rows,
+          "Data throughput",
+          "direct_data_throughput_mbps",
+          "MB/s",
+          :direct
+        ),
+        extract_table_metric(rows, "Bytes transferred", "bytes_transferred", "MB", :proxy),
+        extract_table_metric(
+          rows,
+          "Bytes transferred",
+          "direct_bytes_transferred",
+          "MB",
+          :direct
+        ),
         # Other
         extract_overhead(rows),
         extract_concurrency(table_text),
@@ -331,27 +387,38 @@ defmodule ReactiveProxy.Observatory.MetricsParser do
     end
   end
 
+  # Suffix-to-multiplier mapping for text value parsing.
+  # Order matters: " MB/s" must match before " MB", " KB" before " B".
+  @text_value_suffixes [
+    {" MB/s", 1},
+    {" MB", 1},
+    {" KB", 1 / 1024},
+    {" B", 1 / 1_048_576},
+    {"%", 1},
+    {"ms", 1}
+  ]
+
   defp parse_text_value(str) do
     str = String.trim(str)
 
-    cond do
-      String.ends_with?(str, "%") ->
-        case Float.parse(String.trim_trailing(str, "%")) do
-          {val, _} -> val
-          :error -> nil
-        end
+    case find_suffix_match(str) do
+      {numeric_str, multiplier} -> parse_float_with_multiplier(numeric_str, multiplier)
+      nil -> parse_float_with_multiplier(str, 1)
+    end
+  end
 
-      String.ends_with?(str, "ms") ->
-        case Float.parse(String.trim_trailing(str, "ms")) do
-          {val, _} -> val
-          :error -> nil
-        end
+  defp find_suffix_match(str) do
+    Enum.find_value(@text_value_suffixes, fn {suffix, multiplier} ->
+      if String.ends_with?(str, suffix) do
+        {String.trim_trailing(str, suffix), multiplier}
+      end
+    end)
+  end
 
-      true ->
-        case Float.parse(str) do
-          {val, _} -> val
-          :error -> nil
-        end
+  defp parse_float_with_multiplier(str, multiplier) do
+    case Float.parse(str) do
+      {val, _} -> val * multiplier
+      :error -> nil
     end
   end
 
@@ -377,15 +444,15 @@ defmodule ReactiveProxy.Observatory.MetricsParser do
 
   def parse_metrics_report(metrics_map, _scenario_name, _scenario_number)
       when is_map(metrics_map) do
-    latency_metrics(metrics_map) ++
+    response_time_metrics(metrics_map) ++
       throughput_metrics(metrics_map) ++
       error_metrics(metrics_map) ++
       overhead_metrics(metrics_map) ++
       db_metrics(metrics_map)
   end
 
-  # Latency metrics from total_request samples
-  defp latency_metrics(metrics) do
+  # Response time metrics from total_request samples
+  defp response_time_metrics(metrics) do
     samples = get_samples(metrics, :total_request) || get_samples(metrics, "total_request")
 
     case samples do
@@ -401,11 +468,11 @@ defmodule ReactiveProxy.Observatory.MetricsParser do
 
         # Convert from microseconds to milliseconds to match JSON parser units
         [
-          metric("p50_latency", percentile(sorted, count, 50) / 1000, "ms"),
-          metric("p95_latency", percentile(sorted, count, 95) / 1000, "ms"),
-          metric("p99_latency", percentile(sorted, count, 99) / 1000, "ms"),
-          metric("max_latency", Enum.max(sorted) / 1000, "ms"),
-          metric("avg_latency", Enum.sum(sorted) / count / 1000, "ms")
+          metric("p50_response_time", percentile(sorted, count, 50) / 1000, "ms"),
+          metric("p95_response_time", percentile(sorted, count, 95) / 1000, "ms"),
+          metric("p99_response_time", percentile(sorted, count, 99) / 1000, "ms"),
+          metric("max_response_time", Enum.max(sorted) / 1000, "ms"),
+          metric("avg_response_time", Enum.sum(sorted) / count / 1000, "ms")
         ]
     end
   end

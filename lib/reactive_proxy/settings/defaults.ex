@@ -312,11 +312,17 @@ defmodule ReactiveProxy.Settings.Defaults do
           :http2_busy_threshold,
           Keyword.get(proxy_defaults, :outbound_http2_busy_threshold, 0.8)
         ),
+      http2_call_timeout_ms:
+        Keyword.get(
+          outbound_config,
+          :http2_call_timeout_ms,
+          Keyword.get(proxy_defaults, :outbound_http2_call_timeout_ms, 30_000)
+        ),
       http2_queue_timeout_ms:
         Keyword.get(
           outbound_config,
           :http2_queue_timeout_ms,
-          Keyword.get(proxy_defaults, :outbound_http2_queue_timeout_ms, 5_000)
+          Keyword.get(proxy_defaults, :outbound_http2_queue_timeout_ms, 2_000)
         ),
       http2_retry_max_attempts:
         Keyword.get(
@@ -365,6 +371,9 @@ defmodule ReactiveProxy.Settings.Defaults do
 
   @doc "Get default HTTP/2 busy threshold (0.0-1.0)"
   def http2_busy_threshold, do: pool_defaults().http2_busy_threshold
+
+  @doc "Get default HTTP/2 pool call timeout in ms"
+  def http2_call_timeout_ms, do: pool_defaults().http2_call_timeout_ms
 
   @doc "Get default HTTP/2 queue timeout in ms"
   def http2_queue_timeout_ms, do: pool_defaults().http2_queue_timeout_ms

@@ -17,15 +17,23 @@ defmodule ReactiveProxy.Observatory.RestartWorker do
 
   alias ReactiveProxy.Observatory.TestWorker
 
+  @load_config_keys ~w(protocols payloads warmup scenarios multiplier)
+
   @impl Oban.Worker
   def perform(%Oban.Job{args: args}) do
     run_id = Map.fetch!(args, "run_id")
     test_type = Map.fetch!(args, "test_type")
 
     # Step 1: Enqueue TestWorker scheduled 60 seconds in the future BEFORE halt
+    # Forward all load config keys so they aren't lost across the restart
     Logger.info("Observatory RestartWorker: enqueuing TestWorker for run #{run_id}")
 
-    case %{"run_id" => run_id, "test_type" => test_type}
+    worker_args =
+      args
+      |> Map.take(@load_config_keys)
+      |> Map.merge(%{"run_id" => run_id, "test_type" => test_type})
+
+    case worker_args
          |> TestWorker.new(schedule_in: 60)
          |> Oban.insert() do
       {:ok, _job} ->

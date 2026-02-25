@@ -12,24 +12,24 @@ defmodule ReactiveProxy.Observatory.MetricsParserTest do
       assert MetricsParser.parse_metrics_report(%{}, "Light", 1) == []
     end
 
-    test "extracts latency metrics from total_request samples" do
+    test "extracts response time metrics from total_request samples" do
       metrics = %{
         total_request: [100, 200, 300, 400, 500, 600, 700, 800, 900, 1000]
       }
 
       result = MetricsParser.parse_metrics_report(metrics, "Light", 1)
 
-      assert find_metric(result, "p50_latency") != nil
-      assert find_metric(result, "p95_latency") != nil
-      assert find_metric(result, "p99_latency") != nil
-      assert find_metric(result, "max_latency") != nil
-      assert find_metric(result, "avg_latency") != nil
+      assert find_metric(result, "p50_response_time") != nil
+      assert find_metric(result, "p95_response_time") != nil
+      assert find_metric(result, "p99_response_time") != nil
+      assert find_metric(result, "max_response_time") != nil
+      assert find_metric(result, "avg_response_time") != nil
 
-      avg = find_metric(result, "avg_latency")
+      avg = find_metric(result, "avg_response_time")
       assert avg.value == 0.55
       assert avg.unit == "ms"
 
-      max = find_metric(result, "max_latency")
+      max = find_metric(result, "max_response_time")
       assert max.value == 1.0
     end
 
@@ -40,8 +40,8 @@ defmodule ReactiveProxy.Observatory.MetricsParserTest do
 
       result = MetricsParser.parse_metrics_report(metrics, "Medium", 2)
 
-      assert find_metric(result, "p50_latency") != nil
-      assert find_metric(result, "avg_latency").value == 0.3
+      assert find_metric(result, "p50_response_time") != nil
+      assert find_metric(result, "avg_response_time").value == 0.3
     end
 
     test "extracts overhead metrics" do
@@ -113,9 +113,9 @@ defmodule ReactiveProxy.Observatory.MetricsParserTest do
 
       result = MetricsParser.parse_metrics_report(metrics, "Light", 1)
 
-      # Should have overhead_auth but no latency metrics (no total_request)
+      # Should have overhead_auth but no response time metrics (no total_request)
       assert find_metric(result, "overhead_auth") != nil
-      assert find_metric(result, "p50_latency") == nil
+      assert find_metric(result, "p50_response_time") == nil
     end
 
     test "handles single-element sample lists" do
@@ -125,9 +125,9 @@ defmodule ReactiveProxy.Observatory.MetricsParserTest do
 
       result = MetricsParser.parse_metrics_report(metrics, "Light", 1)
 
-      assert find_metric(result, "p50_latency").value == 0.5
-      assert find_metric(result, "avg_latency").value == 0.5
-      assert find_metric(result, "max_latency").value == 0.5
+      assert find_metric(result, "p50_response_time").value == 0.5
+      assert find_metric(result, "avg_response_time").value == 0.5
+      assert find_metric(result, "max_response_time").value == 0.5
     end
 
     test "all values are floats" do

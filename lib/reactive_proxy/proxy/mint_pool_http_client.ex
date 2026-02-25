@@ -55,8 +55,9 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
       http2_max_connections_per_host:
         Keyword.get(proxy_defaults, :outbound_http2_max_connections_per_host, 20),
       http2_busy_threshold: Keyword.get(proxy_defaults, :outbound_http2_busy_threshold, 0.8),
+      http2_call_timeout_ms: Keyword.get(proxy_defaults, :outbound_http2_call_timeout_ms, 30_000),
       http2_queue_timeout_ms:
-        Keyword.get(proxy_defaults, :outbound_http2_queue_timeout_ms, 5_000),
+        Keyword.get(proxy_defaults, :outbound_http2_queue_timeout_ms, 2_000),
       http2_retry_max_attempts:
         Keyword.get(proxy_defaults, :outbound_http2_retry_max_attempts, 3),
       http2_retry_wait_increment_ms:
@@ -103,7 +104,7 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
   # Timeout for waiting in HTTP/2 queue when all connections are busy (ms)
   # Set to 0 to disable queuing and fall back to HTTP/1.1 immediately
   defp default_outbound_http2_queue_timeout do
-    Keyword.get(outbound_config(), :http2_queue_timeout_ms, 5_000)
+    Keyword.get(outbound_config(), :http2_queue_timeout_ms, 2_000)
   end
 
   # Shared outbound settings
@@ -196,7 +197,9 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
       # Supervisor for pool instances
       {DynamicSupervisor, name: @pool_supervisor, strategy: :one_for_one},
       # ETS owner process
-      {ReactiveProxy.Proxy.MintPoolHttpClient.ETSOwner, []}
+      {ReactiveProxy.Proxy.MintPoolHttpClient.ETSOwner, []},
+      # Periodic pool sweeper - cleans up zombie and idle pools
+      {ReactiveProxy.Proxy.MintPoolHttpClient.PoolSweeper, []}
     ]
 
     %{
@@ -226,6 +229,167 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
 
       {:ok, %{}}
     end
+  end
+
+  defmodule PoolSweeper do
+    @moduledoc """
+    Periodic sweeper that cleans up idle and zombie outbound connection pools.
+
+    Handles two categories of pool leak:
+    1. **Zombie pools**: ETS registry entries where the process has died but the
+       entry was not cleaned up (e.g., crash before terminate callback)
+    2. **Idle HTTP/1 pools**: NimblePool processes that have no active connections
+       and haven't served a request in a configurable period. Unlike HTTP/2 pools
+       (which have built-in idle self-termination via gen_statem state_timeout),
+       NimblePool processes live forever.
+
+    Pool activity is tracked via `{:last_used, pool_name}` entries in the shared
+    ETS registry, updated on each HTTP/1 request.
+    """
+    use GenServer
+
+    require Logger
+
+    @pool_registry :mint_tenant_pool_registry
+    @pool_supervisor ReactiveProxy.MintTenantPoolSupervisor
+
+    # Sweep every 2 minutes
+    @sweep_interval_ms 120_000
+    # HTTP/1 pools idle for more than 5 minutes get reaped
+    @http1_idle_threshold_ms 300_000
+
+    def start_link(_opts) do
+      GenServer.start_link(__MODULE__, [], name: __MODULE__)
+    end
+
+    @doc "Trigger a sweep manually (for testing or load test teardown)."
+    def sweep_now do
+      GenServer.call(__MODULE__, :sweep, 30_000)
+    end
+
+    @impl true
+    def init(_) do
+      schedule_sweep()
+      {:ok, %{}}
+    end
+
+    @impl true
+    def handle_info(:sweep, state) do
+      do_sweep()
+      schedule_sweep()
+      {:noreply, state}
+    end
+
+    @impl true
+    def handle_call(:sweep, _from, state) do
+      stats = do_sweep()
+      {:reply, stats, state}
+    end
+
+    defp schedule_sweep do
+      Process.send_after(self(), :sweep, @sweep_interval_ms)
+    end
+
+    defp do_sweep do
+      now = System.monotonic_time(:millisecond)
+
+      # Get all pool entries (excluding metadata: locks, counts, capacity, last_used).
+      # Pool keys always have a binary tenant_id as the first element, while metadata
+      # entries use atoms (:http2_count, :last_used, :capacity, :lock).
+      all_entries =
+        :ets.tab2list(@pool_registry)
+        |> Enum.filter(fn
+          {{tenant, _host, _port, _proto}, _name} when is_binary(tenant) -> true
+          {{tenant, _host, _port, :http2, _idx}, _name} when is_binary(tenant) -> true
+          _ -> false
+        end)
+
+      {zombie_count, idle_http1_count} =
+        Enum.reduce(all_entries, {0, 0}, fn entry, {zombies, idles} ->
+          {key, pool_name} = entry
+
+          case Process.whereis(pool_name) do
+            nil ->
+              # Zombie: process dead, ETS entry alive
+              :ets.delete(@pool_registry, key)
+              :ets.delete(@pool_registry, {:capacity, pool_name})
+              :ets.delete(@pool_registry, {:last_used, pool_name})
+
+              # Clean up http2 count if this was an HTTP/2 pool
+              maybe_cleanup_http2_count(key)
+
+              {zombies + 1, idles}
+
+            pid ->
+              # Process alive - check if it's an idle HTTP/1 pool
+              case key do
+                {_tenant, _host, _port, :http1} ->
+                  if http1_pool_idle?(pool_name, now) do
+                    DynamicSupervisor.terminate_child(@pool_supervisor, pid)
+                    :ets.delete(@pool_registry, key)
+                    :ets.delete(@pool_registry, {:last_used, pool_name})
+                    {zombies, idles + 1}
+                  else
+                    {zombies, idles}
+                  end
+
+                _ ->
+                  {zombies, idles}
+              end
+          end
+        end)
+
+      if zombie_count > 0 or idle_http1_count > 0 do
+        Logger.info(
+          "[PoolSweeper] Cleaned up #{zombie_count} zombie + #{idle_http1_count} idle HTTP/1 pools " <>
+            "(#{length(all_entries)} total scanned)"
+        )
+      end
+
+      %{zombie: zombie_count, idle_http1: idle_http1_count, scanned: length(all_entries)}
+    end
+
+    defp http1_pool_idle?(pool_name, now) do
+      case :ets.lookup(@pool_registry, {:last_used, pool_name}) do
+        [{_, last_used_at}] ->
+          now - last_used_at > @http1_idle_threshold_ms
+
+        [] ->
+          # No last_used entry means pool was never used or predates tracking.
+          # Be conservative: mark as idle (it'll be recreated on demand if needed).
+          true
+      end
+    end
+
+    defp maybe_cleanup_http2_count({tenant_id, host, port, :http2, _index}) do
+      count_key = {:http2_count, tenant_id, host, port}
+
+      case :ets.lookup(@pool_registry, count_key) do
+        [{^count_key, count}] when count > 0 ->
+          # Recalculate from remaining live entries using match_object (avoids full table scan)
+          remaining =
+            :ets.match_object(@pool_registry, {{tenant_id, host, port, :http2, :_}, :_})
+            |> length()
+
+          if remaining == 0 do
+            :ets.delete(@pool_registry, count_key)
+          else
+            :ets.insert(@pool_registry, {count_key, remaining})
+          end
+
+        _ ->
+          :ok
+      end
+    end
+
+    defp maybe_cleanup_http2_count(_non_http2_key), do: :ok
+  end
+
+  @doc """
+  Record that an HTTP/1 pool was just used (for idle pool sweeping).
+  """
+  def touch_http1_pool(pool_name) do
+    :ets.insert(@pool_registry, {{:last_used, pool_name}, System.monotonic_time(:millisecond)})
   end
 
   @doc """
@@ -359,6 +523,7 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
       |> Keyword.put(:completion_callback, completion_callback)
       |> Keyword.put(:caller_ref, caller_ref)
       |> Keyword.put_new(:timeout, tenant_config.read_timeout_ms)
+      |> Keyword.put_new(:call_timeout_ms, tenant_config.http2_call_timeout_ms)
 
     case MintHttp2Pool.request(pool_name, scheme, host, port, path, method, headers, body, opts) do
       {:ok, ^caller_ref} ->
@@ -390,6 +555,7 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
 
   defp make_http1_request(tenant_id, scheme, host, port, path, method, headers, body, opts) do
     pool_name = ensure_http1_pool_exists(tenant_id, host, port, opts)
+    touch_http1_pool(pool_name)
     retry_policy = Keyword.get(opts, :retry_policy, :safe)
 
     # Get per-tenant pool configuration
@@ -542,12 +708,15 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
           opts
         )
 
-      {:error, reason} ->
-        # HTTP/2 request failed - try fallback to HTTP/1.1
-        Logger.warning("[HTTP/2] request_error fallback for #{host}:#{port}: #{inspect(reason)}")
+      {:error, :http2_capacity_exhausted} = error ->
+        # Config says don't fallback - return error to client
+        error
 
+      {:error, reason} ->
+        # HTTP/2 request failed - delegate to fallback handler (respects per-tenant config)
+        Logger.warning("[HTTP/2] request_error for #{host}:#{port}: #{inspect(reason)}")
         emit_http1_fallback_telemetry(host, port, tenant_id, :request_error, reason)
-        make_http1_request(tenant_id, scheme, host, port, path, method, headers, body, opts)
+        http1_fallback_result(tenant_id, scheme, host, port, path, method, headers, body, opts)
     end
   end
 
@@ -593,8 +762,17 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
 
             emit_http1_fallback_telemetry(host, port, tenant_id, :pool_recreation_failed, nil)
 
-            {:http1_fallback_final,
-             make_http1_request(tenant_id, scheme, host, port, path, method, headers, body, opts)}
+            protocol_fallback_result(
+              tenant_id,
+              scheme,
+              host,
+              port,
+              path,
+              method,
+              headers,
+              body,
+              opts
+            )
 
           _pid ->
             # Pool recreated, retry HTTP/2 request
@@ -665,6 +843,7 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
       opts
       |> Keyword.put(:completion_callback, completion_callback)
       |> Keyword.put(:caller_ref, caller_ref)
+      |> Keyword.put_new(:call_timeout_ms, tenant_config.http2_call_timeout_ms)
 
     # Note: Large body streaming is handled dynamically by MintHttp2Pool.make_request
     # based on the actual server-advertised initial_window_size setting
@@ -959,7 +1138,7 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
          body,
          opts
        ) do
-    Logger.warning("[HTTP/2] Transport error #{inspect(reason)}, falling back to HTTP/1.1")
+    Logger.warning("[HTTP/2] Transport error #{inspect(reason)}, attempting HTTP/1.1 fallback")
     emit_http1_fallback_telemetry(host, port, tenant_id, :transport_error, reason)
     http1_fallback_result(tenant_id, scheme, host, port, path, method, headers, body, opts)
   end
@@ -1004,7 +1183,7 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
          body,
          opts
        ) do
-    Logger.warning("HTTP/2 pool died during request, falling back to HTTP/1.1")
+    Logger.warning("HTTP/2 pool died during request, attempting HTTP/1.1 fallback")
     emit_http1_fallback_telemetry(host, port, tenant_id, :pool_died_during_request, nil)
     :ets.delete(@pool_registry, pool_key)
     http1_fallback_result(tenant_id, scheme, host, port, path, method, headers, body, opts)
@@ -1023,7 +1202,7 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
          body,
          opts
        ) do
-    Logger.warning("HTTP/2 pool shutting down, falling back to HTTP/1.1")
+    Logger.warning("HTTP/2 pool shutting down, attempting HTTP/1.1 fallback")
     emit_http1_fallback_telemetry(host, port, tenant_id, :pool_shutdown, nil)
     :ets.delete(@pool_registry, pool_key)
     http1_fallback_result(tenant_id, scheme, host, port, path, method, headers, body, opts)
@@ -1042,7 +1221,7 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
          body,
          opts
        ) do
-    Logger.warning("HTTP/2 pool checkout timed out, falling back to HTTP/1.1")
+    Logger.warning("HTTP/2 pool checkout timed out, attempting HTTP/1.1 fallback")
     emit_http1_fallback_telemetry(host, port, tenant_id, :pool_timeout, reason)
     http1_fallback_result(tenant_id, scheme, host, port, path, method, headers, body, opts)
   end
@@ -1060,7 +1239,7 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
          body,
          opts
        ) do
-    Logger.error("HTTP/2 pool crashed: #{inspect(reason)}, falling back to HTTP/1.1")
+    Logger.error("HTTP/2 pool crashed: #{inspect(reason)}, attempting HTTP/1.1 fallback")
     emit_http1_fallback_telemetry(host, port, tenant_id, :pool_crashed, reason)
     :ets.delete(@pool_registry, pool_key)
     http1_fallback_result(tenant_id, scheme, host, port, path, method, headers, body, opts)
@@ -1079,14 +1258,27 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
          body,
          opts
        ) do
-    Logger.warning("[HTTP/2] Pool #{pool_name} #{reason}, falling back to HTTP/1.1")
+    Logger.warning("[HTTP/2] Pool #{pool_name} #{reason}, attempting fallback to HTTP/1.1")
     emit_http1_fallback_telemetry(host, port, tenant_id, reason, nil)
     http1_fallback_result(tenant_id, scheme, host, port, path, method, headers, body, opts)
   end
 
-  defp http1_fallback_result(tenant_id, scheme, host, port, path, method, headers, body, opts) do
+  # For protocol incompatibility - ALWAYS falls back (server doesn't speak HTTP/2)
+  defp protocol_fallback_result(tenant_id, scheme, host, port, path, method, headers, body, opts) do
     {:http1_fallback_final,
      make_http1_request(tenant_id, scheme, host, port, path, method, headers, body, opts)}
+  end
+
+  # For load/capacity issues - respects tenant config
+  defp http1_fallback_result(tenant_id, scheme, host, port, path, method, headers, body, opts) do
+    tenant_config = get_tenant_pool_config(tenant_id)
+
+    if tenant_config.http2_fallback_to_http1 do
+      {:http1_fallback_final,
+       make_http1_request(tenant_id, scheme, host, port, path, method, headers, body, opts)}
+    else
+      {:error, :http2_capacity_exhausted}
+    end
   end
 
   defp handle_not_connected(
@@ -1136,12 +1328,15 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
           )
 
         :at_max_connections ->
-          Logger.info("[HTTP/2] At max connections, falling back to HTTP/1.1 for #{host}:#{port}")
+          Logger.debug(
+            "[HTTP/2] At max connections, falling back to HTTP/1.1 for #{host}:#{port}"
+          )
+
           emit_http1_fallback_telemetry(host, port, tenant_id, :not_connected_at_max, nil)
           http1_fallback_result(tenant_id, scheme, host, port, path, method, headers, body, opts)
       end
     else
-      Logger.info(
+      Logger.debug(
         "[HTTP/2] Pool not connected and at max, falling back to HTTP/1.1 for #{host}:#{port}"
       )
 
@@ -1175,6 +1370,11 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
         emit_http1_fallback_telemetry(host, port, tenant_id, telemetry_key, detail)
         http1_fallback_result(tenant_id, scheme, host, port, path, method, headers, body, opts)
 
+      {:protocol_fallback, telemetry_key, log_msg} ->
+        Logger.warning(log_msg)
+        emit_http1_fallback_telemetry(host, port, tenant_id, telemetry_key, nil)
+        protocol_fallback_result(tenant_id, scheme, host, port, path, method, headers, body, opts)
+
       {:fatal, error_tuple, log_msg} ->
         Logger.error(log_msg)
         {:error, error_tuple}
@@ -1187,32 +1387,32 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
   end
 
   defp classify_http2_error(:closed),
-    do: {:transient, :closed, "[HTTP/2] Connection closed, falling back to HTTP/1.1"}
+    do: {:transient, :closed, "[HTTP/2] Connection closed, attempting HTTP/1.1 fallback"}
 
   defp classify_http2_error(:closed_for_writing),
     do:
       {:transient, :closed_for_writing,
-       "[HTTP/2] Connection closed for writing, falling back to HTTP/1.1"}
+       "[HTTP/2] Connection closed for writing, attempting HTTP/1.1 fallback"}
 
   defp classify_http2_error(:too_many_concurrent_requests),
     do:
       {:transient, :too_many_concurrent,
-       "[HTTP/2] Too many concurrent requests, falling back to HTTP/1.1"}
+       "[HTTP/2] Too many concurrent requests, attempting HTTP/1.1 fallback"}
 
   defp classify_http2_error(:unprocessed),
     do:
       {:transient, :unprocessed,
-       "[HTTP/2] Request unprocessed by server, safe to retry with HTTP/1.1"}
+       "[HTTP/2] Request unprocessed by server, attempting HTTP/1.1 fallback"}
 
   defp classify_http2_error({:max_header_list_size_exceeded, size, max_size}),
     do:
-      {:transient, :header_size_exceeded,
-       "[HTTP/2] Header list size exceeded (#{size} > #{max_size}), falling back to HTTP/1.1"}
+      {:protocol_fallback, :header_size_exceeded,
+       "[HTTP/2] Header list size exceeded (#{size} > #{max_size}), protocol fallback to HTTP/1.1"}
 
   defp classify_http2_error({:server_closed_connection, error_code, _debug_data}),
     do:
       {:transient_with_detail, :server_closed, error_code,
-       "[HTTP/2] Server closed connection (#{inspect(error_code)}), falling back to HTTP/1.1"}
+       "[HTTP/2] Server closed connection (#{inspect(error_code)}), attempting HTTP/1.1 fallback"}
 
   defp classify_http2_error({:exceeds_window_size, what, window_size}),
     do:
@@ -1326,9 +1526,7 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
         )
 
         emit_http1_fallback_telemetry(host, port, tenant_id, :timeout, nil)
-
-        {:http1_fallback_final,
-         make_http1_request(tenant_id, scheme, host, port, path, method, headers, body, opts)}
+        http1_fallback_result(tenant_id, scheme, host, port, path, method, headers, body, opts)
     end
   end
 
@@ -1352,23 +1550,19 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
         {:ok, response}
 
       {:error, %Mint.HTTPError{reason: {:protocol_error, :http1_fallback}} = error} ->
-        # HTTP/2 not supported, fallback to HTTP/1.1 - mark as final
+        # HTTP/2 not supported, fallback to HTTP/1.1 - always (protocol incompatibility)
         Logger.debug(
           "[handle_http2_result] MATCHED h2c fallback error: #{inspect(error)}, falling back to HTTP/1.1"
         )
 
         emit_http1_fallback_telemetry(host, port, tenant_id, :http2_not_supported, nil)
-
-        {:http1_fallback_final,
-         make_http1_request(tenant_id, scheme, host, port, path, method, headers, body, opts)}
+        protocol_fallback_result(tenant_id, scheme, host, port, path, method, headers, body, opts)
 
       {:error, %Mint.HTTPError{reason: {:protocol_error, proto_error}}} ->
-        # Other protocol error, fallback to HTTP/1.1 - mark as final
+        # Other protocol error, fallback to HTTP/1.1 - always (protocol incompatibility)
         Logger.debug("HTTP/2 protocol error for #{host}, falling back to HTTP/1.1")
         emit_http1_fallback_telemetry(host, port, tenant_id, :protocol_error, proto_error)
-
-        {:http1_fallback_final,
-         make_http1_request(tenant_id, scheme, host, port, path, method, headers, body, opts)}
+        protocol_fallback_result(tenant_id, scheme, host, port, path, method, headers, body, opts)
 
       {:error, %Mint.HTTPError{reason: :too_many_concurrent_requests}} ->
         # Stream limit hit - try to create new connection if under max
@@ -1386,12 +1580,9 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
 
       {:error, reason} ->
         Logger.error("HTTP/2 request failed: #{inspect(reason)}")
-        # For any error, try HTTP/1.1 as fallback - mark as final
-        Logger.debug("Falling back to HTTP/1.1 after error")
+        # Generic HTTP/2 errors from pool - respect fallback config
         emit_http1_fallback_telemetry(host, port, tenant_id, :other_error, reason)
-
-        {:http1_fallback_final,
-         make_http1_request(tenant_id, scheme, host, port, path, method, headers, body, opts)}
+        http1_fallback_result(tenant_id, scheme, host, port, path, method, headers, body, opts)
     end
   end
 
@@ -1421,6 +1612,7 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
       opts
       |> Keyword.put(:completion_callback, completion_callback)
       |> Keyword.put(:caller_ref, caller_ref)
+      |> Keyword.put_new(:call_timeout_ms, tenant_config.http2_call_timeout_ms)
 
     # Send request (call-based - blocks until accepted/rejected)
     case MintHttp2Pool.request(
@@ -1575,12 +1767,21 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
             end
 
           {:error, reason} ->
-            # Other error - fall back to HTTP/1.1 (mark as final)
+            # Other error - respect config before falling back
             Logger.debug("HTTP/2 request failed on new connection: #{inspect(reason)}")
             emit_http1_fallback_telemetry(host, port, tenant_id, :new_connection_error, reason)
 
-            {:http1_fallback_final,
-             make_http1_request(tenant_id, scheme, host, port, path, method, headers, body, opts)}
+            http1_fallback_result(
+              tenant_id,
+              scheme,
+              host,
+              port,
+              path,
+              method,
+              headers,
+              body,
+              opts
+            )
         end
 
       :at_max_connections ->
@@ -1743,22 +1944,10 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
         retry_opts
       )
     else
-      # Queuing disabled - check if fallback is enabled
-      tenant_config = get_tenant_pool_config(tenant_id)
-
-      if tenant_config.http2_fallback_to_http1 do
-        Logger.debug("HTTP/2 all pools at capacity for #{host}:#{port}, falling back to HTTP/1.1")
-        emit_http1_fallback_telemetry(host, port, tenant_id, fallback_reason, nil)
-
-        {:http1_fallback_final,
-         make_http1_request(tenant_id, scheme, host, port, path, method, headers, body, opts)}
-      else
-        Logger.debug(
-          "HTTP/2 all pools at capacity for #{host}:#{port}, fallback disabled - returning error"
-        )
-
-        {:error, :http2_capacity_exhausted}
-      end
+      # Queuing disabled - delegate to fallback handler (respects per-tenant config)
+      Logger.debug("HTTP/2 all pools at capacity for #{host}:#{port}, queuing disabled")
+      emit_http1_fallback_telemetry(host, port, tenant_id, fallback_reason, nil)
+      http1_fallback_result(tenant_id, scheme, host, port, path, method, headers, body, opts)
     end
   end
 
@@ -1971,24 +2160,27 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
 
       :all_busy when current_count < max_connections ->
         # All existing connections are busy, create a new one
-        new_index = current_count
+        # Use next_http2_pool_index to handle sparse indices after pool cleanup
+        new_index = next_http2_pool_index(tenant_id, host, port)
 
         {pool_name, status} =
           create_http2_pool_at_index(tenant_id, host, port, new_index, opts, 0)
 
         if status == :created do
-          # Update connection count only for actually new pools
-          :ets.insert(@pool_registry, {count_key, current_count + 1})
+          new_count = max(current_count, new_index) + 1
+          # Update connection count to max(current, index + 1) for sparse index support
+          :ets.insert(@pool_registry, {count_key, new_count})
 
           # Emit telemetry for new connection
           :telemetry.execute(
             [:reactive_proxy, :outbound, :http2, :connection_created],
-            %{count: 1, total_connections: current_count + 1},
-            %{host: host, port: port, tenant_id: tenant_id, reason: :capacity}
+            %{count: 1, total_connections: new_count},
+            %{host: host, port: port, tenant_id: tenant_id, reason: :capacity, index: new_index}
           )
 
-          Logger.info(
-            "[HTTP/2] Created new connection #{new_index + 1}/#{max_connections} to #{host}:#{port} (existing connections busy)"
+          Logger.debug(
+            "[HTTP/2 Pool] Created connection index=#{new_index} for #{host}:#{port} " <>
+              "(#{new_count}/#{max_connections}, reason=capacity)"
           )
         end
 
@@ -2025,7 +2217,11 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
           :telemetry.execute(
             [:reactive_proxy, :outbound, :http2, :connection_created],
             %{count: 1, total_connections: 1},
-            %{host: host, port: port, tenant_id: tenant_id, reason: :initial}
+            %{host: host, port: port, tenant_id: tenant_id, reason: :initial, index: 0}
+          )
+
+          Logger.debug(
+            "[HTTP/2 Pool] Created connection index=0 for #{host}:#{port} (1/#{max_connections}, reason=initial)"
           )
         end
 
@@ -2033,59 +2229,93 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
     end
   end
 
-  # Find HTTP/2 pool with least load (lowest open_streams)
-  # This distributes requests evenly across connections, reducing contention
-  # Uses ETS-cached capacity for O(1) lookups instead of O(n) GenServer calls
+  # Find HTTP/2 pool with most available capacity using ETS-cached capacity data.
+  # Scans all pools via O(1) ETS lookups (no GenServer calls) and picks the
+  # least-loaded pool below the busy threshold. Returns :all_busy if all pools
+  # are at or above threshold, triggering the queue/wait path.
   defp find_available_http2_pool(_tenant_id, _host, _port, 0, _threshold), do: :no_connections
 
-  defp find_available_http2_pool(tenant_id, host, port, count, _threshold) do
-    # Use direct round-robin across all pool indices for guaranteed even distribution
-    # This avoids race conditions where concurrent requests all see the same "best" pool
-    counter = :erlang.unique_integer([:positive])
-    selected_index = rem(counter, count)
-    pool_name = get_http2_pool_name(tenant_id, host, port, selected_index)
+  defp find_available_http2_pool(tenant_id, host, port, _count, threshold) do
+    # Scan actual registered pools from ETS to handle sparse indices after cleanup.
+    # Previously scanned 0..(count-1) which missed pools at higher indices when
+    # lower-indexed pools died and the count was decremented.
+    pool_entries = registered_http2_pools(tenant_id, host, port)
 
-    # Verify the pool exists and is alive
-    case Process.whereis(pool_name) do
-      nil ->
-        # Selected pool is dead - find any alive pool as fallback
-        find_any_alive_pool(tenant_id, host, port, count, selected_index)
+    case pool_entries do
+      [] ->
+        :no_connections
 
-      _pid ->
-        {:ok, pool_name}
+      entries ->
+        {best_pool, best_ratio, alive_count} =
+          scan_pool_capacity(entries)
+
+        maybe_warn_dead_pools(entries, alive_count, host, port)
+        select_best_pool(best_pool, best_ratio, alive_count, threshold)
     end
   end
 
-  # Find any alive pool, starting from a given index
-  defp find_any_alive_pool(tenant_id, host, port, count, start_index) do
-    # Try each pool in order from start_index
-    {result, dead_count} =
-      Enum.reduce(0..(count - 1), {:all_busy, 0}, fn offset, {_status, dead} = acc ->
-        index = rem(start_index + offset, count)
-        pool_name = get_http2_pool_name(tenant_id, host, port, index)
+  # Scan all registered pools and find the one with most available capacity.
+  defp scan_pool_capacity(pool_entries) do
+    Enum.reduce(pool_entries, {nil, 1.0, 0}, fn {_key, pool_name}, {best, best_r, alive} ->
+      case pool_capacity_ratio(pool_name) do
+        {:alive, ratio} ->
+          if ratio < best_r,
+            do: {pool_name, ratio, alive + 1},
+            else: {best, best_r, alive + 1}
 
-        case Process.whereis(pool_name) do
-          nil ->
-            # This pool is dead, continue searching
-            {elem(acc, 0), dead + 1}
+        :dead ->
+          {best, best_r, alive}
+      end
+    end)
+  end
 
-          _pid ->
-            # Found an alive pool - but we need to stop searching
-            # Return early using throw since reduce doesn't have halt with accumulator
-            throw({:found, {:ok, pool_name}, dead})
-        end
-      end)
+  # Get a pool's load ratio from ETS cache, falling back to liveness check.
+  defp pool_capacity_ratio(pool_name) do
+    case MintHttp2Pool.get_capacity_cached(pool_name) do
+      {:ok, open, max} when max > 0 ->
+        {:alive, open / max}
 
-    if dead_count > 0 and result == :all_busy do
+      _ ->
+        # Pool not in ETS cache — check if alive and treat as empty (fresh pool)
+        if Process.whereis(pool_name), do: {:alive, 0.0}, else: :dead
+    end
+  end
+
+  defp maybe_warn_dead_pools(entries, alive_count, host, port) do
+    registered_count = length(entries)
+
+    if alive_count < registered_count do
+      dead_count = registered_count - alive_count
+
       Logger.warning(
-        "[HTTP/2] All #{count} registered pools dead for #{host}:#{port} " <>
-          "(checked from index #{start_index})"
+        "[HTTP/2 Pool] #{dead_count} dead pool(s) detected for #{host}:#{port} " <>
+          "(#{alive_count}/#{registered_count} alive)"
       )
     end
+  end
 
-    result
-  catch
-    {:found, result, _dead_count} -> result
+  defp select_best_pool(_best_pool, _best_ratio, 0, _threshold), do: :no_connections
+  defp select_best_pool(nil, _best_ratio, _alive, _threshold), do: :no_connections
+
+  defp select_best_pool(best_pool, best_ratio, _alive, threshold) do
+    if best_ratio < threshold, do: {:ok, best_pool}, else: :all_busy
+  end
+
+  # Returns all registered HTTP/2 pool entries from ETS for a tenant/host/port.
+  # Handles sparse indices that occur when pools at lower indices die and are cleaned up.
+  defp registered_http2_pools(tenant_id, host, port) do
+    :ets.match_object(@pool_registry, {{tenant_id, host, port, :http2, :_}, :_})
+  end
+
+  # Returns the next available pool index (max existing + 1, or 0 if none exist).
+  defp next_http2_pool_index(tenant_id, host, port) do
+    case registered_http2_pools(tenant_id, host, port) do
+      [] ->
+        0
+
+      entries ->
+        entries |> Enum.map(fn {{_, _, _, _, i}, _} -> i end) |> Enum.max() |> Kernel.+(1)
+    end
   end
 
   # Wait for HTTP/2 capacity with polling
@@ -2248,11 +2478,13 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
     case DynamicSupervisor.start_child(@pool_supervisor, child_spec) do
       {:ok, _pid} ->
         :ets.insert(@pool_registry, {pool_key, pool_name})
-        Logger.info("Created HTTP/1.1 pool for tenant #{tenant_id}")
+        touch_http1_pool(pool_name)
+        Logger.debug("Created HTTP/1.1 pool for tenant #{tenant_id}")
         pool_name
 
       {:error, {:already_started, _pid}} ->
         :ets.insert(@pool_registry, {pool_key, pool_name})
+        touch_http1_pool(pool_name)
         pool_name
 
       {:error, reason} ->
@@ -2403,18 +2635,56 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
         # Remove capacity cache entry
         :ets.delete(@pool_registry, {:capacity, dead_pool_name})
 
-        # Decrement pool count
+        # Recalculate pool count from actual remaining entries.
+        # Simple decrement created sparse indices where higher-indexed pools
+        # became invisible to the scanner (ghost pool bug).
         count_key = {:http2_count, tenant_id, host, port}
+        remaining = registered_http2_pools(tenant_id, host, port)
 
-        case :ets.lookup(@pool_registry, count_key) do
-          [{^count_key, count}] when count > 0 ->
-            :ets.insert(@pool_registry, {count_key, count - 1})
+        new_count =
+          case remaining do
+            [] ->
+              0
 
-          _ ->
-            :ok
-        end
+            entries ->
+              # Count = max_index + 1 so the scanner covers all surviving indices
+              entries
+              |> Enum.map(fn {{_, _, _, _, i}, _} -> i end)
+              |> Enum.max()
+              |> Kernel.+(1)
+          end
 
-        Logger.debug("Cleaned up dead HTTP/2 pool #{index} for #{host}:#{port}")
+        :ets.insert(@pool_registry, {count_key, new_count})
+
+        remaining_indices =
+          remaining |> Enum.map(fn {{_, _, _, _, i}, _} -> i end) |> Enum.sort()
+
+        has_gaps =
+          remaining_indices != [] and
+            Enum.count(remaining_indices) != List.last(remaining_indices) + 1
+
+        Logger.info(
+          "[HTTP/2 Pool] Cleaned up dead pool index=#{index} for #{host}:#{port} " <>
+            "(remaining=#{inspect(remaining_indices)}, count=#{new_count}" <>
+            if(has_gaps, do: ", SPARSE_INDICES", else: "") <>
+            ")"
+        )
+
+        :telemetry.execute(
+          [:reactive_proxy, :outbound, :http2, :pool_cleanup],
+          %{
+            removed_index: index,
+            remaining_count: length(remaining_indices),
+            count_key_value: new_count
+          },
+          %{
+            host: host,
+            port: port,
+            tenant_id: tenant_id,
+            remaining_indices: remaining_indices,
+            has_gaps: has_gaps
+          }
+        )
 
       nil ->
         # Entry not found, might have been cleaned up already
@@ -2480,6 +2750,9 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
             Logger.info("Removed #{protocol} pool for tenant #{tenant_id}, host #{host}:#{port}")
         end
 
+        # Clean up last_used tracking entry
+        :ets.delete(@pool_registry, {:last_used, pool_name})
+
       # HTTP/2 count keys
       {key = {:http2_count, ^tenant_id, _host, _port}, _count} ->
         :ets.delete(@pool_registry, key)
@@ -2505,6 +2778,8 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
         {{:http2_count, _, _, _}, _} -> true
         # Filter out capacity cache keys
         {{:capacity, _}, _, _} -> true
+        # Filter out last_used tracking keys
+        {{:last_used, _}, _} -> true
         _ -> false
       end)
 

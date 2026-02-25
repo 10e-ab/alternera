@@ -462,7 +462,20 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
         response_send: empty_stats
       },
       # Calculated total overhead (Total - Outbound)
-      total_overhead: %{avg: 0, p95: 0}
+      total_overhead: %{avg: 0, p95: 0},
+      # Per-protocol overhead
+      h1_overhead: %{avg: 0, p95: 0},
+      h2_overhead: %{avg: 0, p95: 0},
+      h1_response_time: %{avg: 0, p95: 0},
+      h2_response_time: %{avg: 0, p95: 0},
+      # HTTP/2 hot path metrics
+      h2_hot_path: %{
+        hpax_decode: %{avg: 0, p95: 0},
+        upstream_call: %{avg: 0, p95: 0},
+        hpax_encode: %{avg: 0, p95: 0},
+        task_schedule: %{avg: 0, p95: 0},
+        writer_completion: %{avg: 0, p95: 0}
+      }
     }
   end
 
@@ -478,111 +491,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
         PerformanceMetrics.get_global_metrics(from: from_time)
       end
 
-    if aggregated.total_requests == 0 do
-      empty_perf_metrics()
-    else
-      %{
-        # Request counts
-        total_requests: aggregated.total_requests,
-        http1_requests: aggregated.http1_requests,
-        http2_requests: aggregated.http2_requests,
-        # Latency stats (already calculated in aggregated)
-        latency: %{
-          avg: round(aggregated.latency_avg),
-          p50: 0,
-          p95: round(aggregated.latency_p95),
-          p99: 0,
-          max: round(aggregated.latency_max),
-          count: aggregated.latency_samples
-        },
-        checkout_latency: %{
-          avg: round(aggregated.checkout_latency_avg),
-          p50: 0,
-          p95: round(aggregated.checkout_latency_p95),
-          p99: 0,
-          max: round(aggregated.checkout_latency_max),
-          count: aggregated.checkout_latency_samples
-        },
-        ssl_handshake: %{
-          avg: round(aggregated.ssl_handshake_avg),
-          p50: 0,
-          p95: round(aggregated.ssl_handshake_p95),
-          p99: 0,
-          max: round(aggregated.ssl_handshake_max),
-          count: aggregated.ssl_handshake_samples
-        },
-        # Connection health
-        idle_timeouts: aggregated.idle_timeouts,
-        connections_closed: aggregated.connections_closed,
-        # HTTP/2 specific
-        http2_connections_created: aggregated.http2_connections_created,
-        http2_connections_exhausted: aggregated.http2_connections_exhausted,
-        http2_stream_contention: aggregated.http2_stream_contention,
-        http2_queue_waits: aggregated.http2_queue_waits,
-        http2_queue_timeouts: aggregated.http2_queue_timeouts,
-        http2_fallbacks: aggregated.http2_fallbacks,
-        http2_streams_refused: aggregated.http2_streams_refused,
-        http2_goaway: aggregated.http2_goaway,
-        # HTTP/2 pool mailbox metrics
-        http2_mailbox_depth: %{
-          avg: aggregated.http2_mailbox_depth_avg,
-          p95: aggregated.http2_mailbox_depth_p95,
-          max: aggregated.http2_mailbox_depth_max
-        },
-        http2_mailbox_full_count: aggregated.http2_mailbox_full_count,
-        http2_pool_fallback_found: aggregated.http2_pool_fallback_found,
-        http2_pool_fallback_all_full: aggregated.http2_pool_fallback_all_full,
-        # Database
-        db_queue_time: %{
-          avg: round(aggregated.db_queue_time_avg),
-          p50: 0,
-          p95: round(aggregated.db_queue_time_p95),
-          p99: 0,
-          max: round(aggregated.db_queue_time_max),
-          count: aggregated.db_queue_time_samples
-        },
-        # Proxy overhead metrics
-        overhead: %{
-          authentication: %{
-            avg: round(aggregated.overhead_auth_avg),
-            p95: round(aggregated.overhead_auth_p95)
-          },
-          test_matching: %{
-            avg: round(aggregated.overhead_test_matching_avg),
-            p95: round(aggregated.overhead_test_matching_p95)
-          },
-          routing_rules: %{
-            avg: round(aggregated.overhead_routing_avg),
-            p95: round(aggregated.overhead_routing_p95)
-          },
-          request_prep: %{
-            avg: round(aggregated.overhead_request_prep_avg),
-            p95: round(aggregated.overhead_request_prep_p95)
-          },
-          connect_setup: %{
-            avg: round(aggregated.overhead_connect_setup_avg),
-            p95: round(aggregated.overhead_connect_setup_p95)
-          },
-          broadcast_total: %{
-            avg: round(aggregated.overhead_broadcast_avg),
-            p95: round(aggregated.overhead_broadcast_p95)
-          },
-          resp_proc_total: %{
-            avg: round(aggregated.overhead_resp_proc_avg),
-            p95: round(aggregated.overhead_resp_proc_p95)
-          },
-          response_send: %{
-            avg: round(aggregated.overhead_response_send_avg),
-            p95: round(aggregated.overhead_response_send_p95)
-          }
-        },
-        # Calculated total overhead
-        total_overhead: %{
-          avg: round(aggregated.total_overhead_avg),
-          p95: round(aggregated.total_overhead_p95)
-        }
-      }
-    end
+    build_perf_metrics_from_aggregated(aggregated)
   rescue
     e ->
       Logger.debug("Failed to load performance metrics: #{inspect(e)}")
@@ -591,6 +500,16 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
 
   # Format raw perf_metrics from broadcast into the structure expected by the template
   defp format_perf_metrics(aggregated) when is_map(aggregated) do
+    build_perf_metrics_from_aggregated(aggregated)
+  end
+
+  defp format_perf_metrics(_), do: empty_perf_metrics()
+
+  # Shared builder: converts aggregated metrics map into the template-expected structure.
+  # Used by both load_performance_metrics (from DB) and format_perf_metrics (from broadcast).
+  defp build_perf_metrics_from_aggregated(nil), do: empty_perf_metrics()
+
+  defp build_perf_metrics_from_aggregated(aggregated) do
     if aggregated.total_requests == 0 do
       empty_perf_metrics()
     else
@@ -693,12 +612,50 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
         total_overhead: %{
           avg: round(aggregated.total_overhead_avg),
           p95: round(aggregated.total_overhead_p95)
+        },
+        # Per-protocol overhead
+        h1_overhead: %{
+          avg: round(Map.get(aggregated, :h1_overhead_avg, 0.0)),
+          p95: round(Map.get(aggregated, :h1_overhead_p95, 0.0))
+        },
+        h2_overhead: %{
+          avg: round(Map.get(aggregated, :h2_overhead_avg, 0.0)),
+          p95: round(Map.get(aggregated, :h2_overhead_p95, 0.0))
+        },
+        h1_response_time: %{
+          avg: round(Map.get(aggregated, :h1_response_time_avg, 0.0)),
+          p95: round(Map.get(aggregated, :h1_response_time_p95, 0.0))
+        },
+        h2_response_time: %{
+          avg: round(Map.get(aggregated, :h2_response_time_avg, 0.0)),
+          p95: round(Map.get(aggregated, :h2_response_time_p95, 0.0))
+        },
+        # HTTP/2 hot path metrics
+        h2_hot_path: %{
+          hpax_decode: %{
+            avg: round(Map.get(aggregated, :h2_hpax_decode_avg, 0.0)),
+            p95: round(Map.get(aggregated, :h2_hpax_decode_p95, 0.0))
+          },
+          upstream_call: %{
+            avg: round(Map.get(aggregated, :h2_upstream_call_avg, 0.0)),
+            p95: round(Map.get(aggregated, :h2_upstream_call_p95, 0.0))
+          },
+          hpax_encode: %{
+            avg: round(Map.get(aggregated, :h2_hpax_encode_avg, 0.0)),
+            p95: round(Map.get(aggregated, :h2_hpax_encode_p95, 0.0))
+          },
+          task_schedule: %{
+            avg: round(Map.get(aggregated, :h2_task_schedule_avg, 0.0)),
+            p95: round(Map.get(aggregated, :h2_task_schedule_p95, 0.0))
+          },
+          writer_completion: %{
+            avg: round(Map.get(aggregated, :h2_writer_completion_avg, 0.0)),
+            p95: round(Map.get(aggregated, :h2_writer_completion_p95, 0.0))
+          }
         }
       }
     end
   end
-
-  defp format_perf_metrics(_), do: empty_perf_metrics()
 
   defp calculate_rps(metrics, prev_count, prev_timestamp) do
     now = System.monotonic_time(:millisecond)

@@ -107,10 +107,13 @@ defmodule ReactiveProxy.Testing.LoadTestSetup do
           "Configuring Load Test tenant for #{protocol}: outbound=#{outbound}, inbound=#{inbound}, websocket=#{websocket_enabled}"
         )
 
-        # For HTTP/2 load testing, increase inbound max_concurrent_streams
-        if protocol == :http2 do
-          configure_http2_max_streams(500)
-        end
+        # Disable HTTP/1.1 fallback for load testing:
+        # - HTTP/2 outbound protocols (:http2, :http1_http2, :https1_https2): fallback wastes
+        #   resources when the server actually supports HTTP/2
+        # - HTTP/1.1 outbound protocols (:http2_http1, :https2_https1): fallback is irrelevant
+        #   since outbound is already HTTP/1.1, but disable to prevent stale cache edge cases
+        disable_fallback =
+          protocol in [:http2, :http1_http2, :http2_http1, :https1_https2, :https2_https1]
 
         result =
           Tenant.update(
@@ -118,7 +121,8 @@ defmodule ReactiveProxy.Testing.LoadTestSetup do
             %{
               outbound_protocol_preference: outbound,
               inbound_protocol_preference: inbound,
-              websocket_enabled: websocket_enabled
+              websocket_enabled: websocket_enabled,
+              http2_fallback_to_http1: !disable_fallback
             },
             authorize?: false
           )
@@ -154,6 +158,25 @@ defmodule ReactiveProxy.Testing.LoadTestSetup do
 
     inbound_config = Application.get_env(:reactive_proxy, :inbound, [])
     updated_config = Keyword.put(inbound_config, :http2_max_concurrent_streams, max_streams)
+    Application.put_env(:reactive_proxy, :inbound, updated_config)
+
+    :ok
+  end
+
+  @doc """
+  Configures the proxy's initial HTTP/2 max_concurrent_streams for all connections.
+  The proxy starts with this conservative value and dynamically increases via SETTINGS
+  update once the upstream's actual capacity is discovered.
+  """
+  def configure_http2_initial_max_streams(max_streams)
+      when is_integer(max_streams) and max_streams > 0 do
+    Logger.info("Setting HTTP/2 initial max_concurrent_streams to #{max_streams}")
+
+    inbound_config = Application.get_env(:reactive_proxy, :inbound, [])
+
+    updated_config =
+      Keyword.put(inbound_config, :http2_initial_max_concurrent_streams, max_streams)
+
     Application.put_env(:reactive_proxy, :inbound, updated_config)
 
     :ok
@@ -481,9 +504,9 @@ defmodule ReactiveProxy.Testing.LoadTestSetup do
           "Configuring tenant #{short_id(tenant_id)} for #{protocol}: outbound=#{outbound}, inbound=#{inbound}"
         )
 
-        if protocol == :http2 do
-          configure_http2_max_streams(500)
-        end
+        # Disable HTTP/1.1 fallback for load testing (see configure_for_protocol/1 for details)
+        disable_fallback =
+          protocol in [:http2, :http1_http2, :http2_http1, :https1_https2, :https2_https1]
 
         result =
           Tenant.update(
@@ -491,7 +514,8 @@ defmodule ReactiveProxy.Testing.LoadTestSetup do
             %{
               outbound_protocol_preference: outbound,
               inbound_protocol_preference: inbound,
-              websocket_enabled: websocket_enabled
+              websocket_enabled: websocket_enabled,
+              http2_fallback_to_http1: !disable_fallback
             },
             authorize?: false
           )

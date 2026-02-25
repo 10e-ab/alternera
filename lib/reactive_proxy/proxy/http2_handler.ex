@@ -19,6 +19,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   alias ReactiveProxy.Proxy.HttpExchangeRecorder
   alias ReactiveProxy.Proxy.HttpProxyServer
   alias ReactiveProxy.Proxy.HttpUtils
+  alias ReactiveProxy.Proxy.MintHttp2Pool
   alias ReactiveProxy.Proxy.MintPoolHttpClient
   alias ReactiveProxy.Proxy.Response
   alias ReactiveProxy.Proxy.RoutingRuleEngine
@@ -129,6 +130,10 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
       active_writers: %{},
       # Caller process to send stats to on termination
       caller_pid: nil,
+      # Minimum upstream HTTP/2 max_concurrent_streams observed (for dynamic mirroring)
+      upstream_max_streams: nil,
+      # One-shot flag: skip repeated :auth_established after first tenant resolution
+      auth_established_done: false,
       # Inbound connection stats
       request_count: 0,
       bytes_received: 0,
@@ -170,28 +175,57 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     ]
   end
 
-  defp get_max_concurrent_streams do
+  # Conservative initial max_concurrent_streams for all HTTP/2 connections.
+  # The proxy starts low and dynamically increases via SETTINGS update once the
+  # upstream's actual capacity is discovered after the first request completes.
+  # Configurable via :reactive_proxy, :inbound, :http2_initial_max_concurrent_streams
+  @http2_initial_max_concurrent_streams_default 10
+
+  defp initial_max_concurrent_streams do
     inbound_config = Application.get_env(:reactive_proxy, :inbound, [])
-    proxy_defaults = Application.get_env(:reactive_proxy, :proxy_defaults, [])
 
     Keyword.get(
       inbound_config,
-      :http2_max_concurrent_streams,
-      Keyword.get(proxy_defaults, :inbound_http2_max_concurrent_streams, 128)
+      :http2_initial_max_concurrent_streams,
+      @http2_initial_max_concurrent_streams_default
     )
   end
 
+  # Compute a smarter initial max_concurrent_streams based on tenant's outbound config.
+  # HTTP/1 outbound tenants can safely start at http1_pool_size (default 20) since we
+  # know the upstream capacity is bounded by the connection pool, not HTTP/2 stream limits.
+  # For HTTP/2 or auto outbound, returns nil to use the conservative default (dynamic
+  # mirroring will increase once upstream capacity is discovered).
+  defp compute_smart_initial_max_streams(%{tenant_id: tenant_id}) when is_binary(tenant_id) do
+    settings = ReactiveProxy.SettingsCache.get_settings(tenant_id)
+
+    case Map.get(settings, :outbound_protocol_preference, :auto) do
+      :http1 ->
+        ReactiveProxy.Settings.get_pool_setting(tenant_id, :http1_pool_size)
+
+      _other ->
+        nil
+    end
+  end
+
+  defp compute_smart_initial_max_streams(_auth_info), do: nil
+
   @doc """
-  Builds an HTTP/2 SETTINGS frame with default server settings.
+  Builds an HTTP/2 SETTINGS frame.
+
+  When `max_concurrent_streams` is nil (default), uses the conservative initial
+  value from config. When a value is provided, uses that directly (e.g., smart
+  initial based on tenant's outbound protocol preference).
+
+  Dynamic mirroring (via `handle_info({:upstream_max_streams, ...})`) further
+  adjusts this once upstream capacity is discovered after the first request.
 
   Returns the binary frame data that can be sent directly to the client.
   Used by h2c upgrade to send SETTINGS immediately after 101 response.
   """
-  def build_settings_frame do
-    max_concurrent_streams = get_max_concurrent_streams()
-
+  def build_settings_frame(max_concurrent_streams \\ nil) do
     settings = %{
-      max_concurrent_streams: max_concurrent_streams,
+      max_concurrent_streams: max_concurrent_streams || initial_max_concurrent_streams(),
       initial_window_size: 65_535,
       max_frame_size: 16_384
     }
@@ -236,6 +270,10 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
       "[HTTP/2] Starting HTTP/2 handler for connection #{connection_id} (socket_type: #{socket_type}, settings_sent: #{settings_sent})"
     )
 
+    # Compute smart initial max_concurrent_streams when tenant is known at connection time
+    # (SSL ALPN or h2c upgrade). For h2c prior-knowledge (auth_info == %{}), this returns nil.
+    smart_max_streams = compute_smart_initial_max_streams(auth_info)
+
     # OPTIMIZATION: Send SETTINGS immediately from calling process before starting GenServer
     # This reduces latency for clients waiting for SETTINGS (e.g., Mint's HTTP.connect)
     # The calling process owns the socket at this point, so we can write directly.
@@ -243,7 +281,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
       if settings_sent do
         true
       else
-        settings_frame = build_settings_frame()
+        settings_frame = build_settings_frame(smart_max_streams)
 
         result =
           case socket_type do
@@ -275,6 +313,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
       client_ip: client_ip,
       user_id: user_id,
       auth_info: auth_info,
+      smart_max_streams: smart_max_streams,
       buffer: remaining_data,
       send_hpack_state: HPAX.new(initial_table_size),
       recv_hpack_state: HPAX.new(initial_table_size),
@@ -339,10 +378,13 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
 
   @impl GenServer
   def init(initial_state) do
-    # Use cached config lookup (avoids Application.get_env on every connection)
-    max_concurrent_streams = get_max_concurrent_streams()
+    # Use smart initial if computed by handle_connection, otherwise fall back to config default.
+    # Smart initial is set for SSL ALPN and h2c upgrade (tenant known at connection time).
+    max_concurrent_streams =
+      initial_state[:smart_max_streams] || initial_max_concurrent_streams()
 
     # Convert initial state map to State struct with configured max_concurrent_streams
+    # (smart_max_streams is not a State field, struct/2 ignores unknown keys)
     state = struct(State, initial_state)
 
     # Update settings with configured max_concurrent_streams
@@ -671,7 +713,17 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     updated_state =
       handle_stream_complete_direct(state, stream_id, result, task_metadata)
 
-    {:noreply, updated_state}
+    # Batch-drain any other pending completions before returning to GenServer loop
+    updated_state = drain_pending_completions(updated_state)
+
+    # Check shutdown after all drained completions are processed
+    if updated_state.closing && map_size(updated_state.active_writers) == 0 do
+      Logger.debug("[HTTP/2] All writers complete during deferred shutdown, stopping")
+      if updated_state.shutdown_timer, do: Process.cancel_timer(updated_state.shutdown_timer)
+      {:stop, :normal, %{updated_state | shutdown_timer: nil}}
+    else
+      {:noreply, updated_state}
+    end
   end
 
   # Handler for H2StreamWriter completion (new ETS-free path)
@@ -700,7 +752,10 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     updated_state =
       handle_stream_complete_direct(state, stream_id, result, writer_result)
 
-    # If we're closing and no more active writers, stop now
+    # Batch-drain any other pending completions before returning to GenServer loop
+    updated_state = drain_pending_completions(updated_state)
+
+    # Check shutdown AFTER all drained completions are processed
     if updated_state.closing && map_size(updated_state.active_writers) == 0 do
       Logger.debug("[HTTP/2] All writers complete during deferred shutdown, stopping")
       if updated_state.shutdown_timer, do: Process.cancel_timer(updated_state.shutdown_timer)
@@ -748,6 +803,69 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     )
 
     {:stop, :normal, state}
+  end
+
+  # Mirror upstream HTTP/2 max_concurrent_streams to client
+  # When an upstream server advertises a lower limit, we update our SETTINGS
+  # to create end-to-end backpressure
+  @impl GenServer
+  def handle_info({:upstream_max_streams, _host, _port, max_streams}, state) do
+    current_advertised = state.settings.max_concurrent_streams
+    prev_upstream = state.upstream_max_streams
+
+    # Compute the new minimum across all reported upstream values
+    new_upstream_min =
+      if prev_upstream, do: min(prev_upstream, max_streams), else: max_streams
+
+    # Send SETTINGS update when the upstream limit differs from currently advertised:
+    # - First discovery (prev_upstream nil): always update (may increase from conservative h2c initial)
+    # - Subsequent discoveries: only reduce (take minimum across upstreams)
+    should_update =
+      new_upstream_min != current_advertised and
+        (prev_upstream == nil or new_upstream_min < current_advertised)
+
+    if should_update do
+      Logger.debug(
+        "[HTTP/2] Mirroring upstream max_concurrent_streams: #{current_advertised} -> #{new_upstream_min}"
+      )
+
+      send_settings_update(state, new_upstream_min)
+
+      updated_settings = %{state.settings | max_concurrent_streams: new_upstream_min}
+      {:noreply, %{state | settings: updated_settings, upstream_max_streams: new_upstream_min}}
+    else
+      {:noreply, %{state | upstream_max_streams: new_upstream_min}}
+    end
+  end
+
+  # For h2c prior-knowledge connections (auth_info == %{} at connection start), the first
+  # per-stream auth success sends :auth_established so we can compute a smart initial
+  # max_concurrent_streams and send a SETTINGS update if it differs from the default.
+  @impl GenServer
+  def handle_info({:auth_established, _tenant_id}, %{auth_established_done: true} = state) do
+    # Already processed auth_established once — skip repeat per-stream messages
+    {:noreply, state}
+  end
+
+  def handle_info({:auth_established, tenant_id}, state) do
+    state = %{state | auth_established_done: true}
+
+    case compute_smart_initial_max_streams(%{tenant_id: tenant_id}) do
+      nil ->
+        {:noreply, state}
+
+      smart_max when smart_max != state.settings.max_concurrent_streams ->
+        Logger.info(
+          "[HTTP/2] Auth established for tenant #{tenant_id}, updating max_concurrent_streams: #{state.settings.max_concurrent_streams} -> #{smart_max}"
+        )
+
+        send_settings_update(state, smart_max)
+        updated_settings = %{state.settings | max_concurrent_streams: smart_max}
+        {:noreply, %{state | settings: updated_settings}}
+
+      _same ->
+        {:noreply, state}
+    end
   end
 
   # Register H2StreamWriter PID for WINDOW_UPDATE forwarding
@@ -855,6 +973,13 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     Logger.debug("[HTTP/2] Sent initial SETTINGS frame")
   end
 
+  # Send a SETTINGS update with only MAX_CONCURRENT_STREAMS (RFC 7540 Section 6.5)
+  defp send_settings_update(state, max_concurrent_streams) do
+    payload = <<@settings_max_concurrent_streams::16, max_concurrent_streams::32>>
+    frame = build_frame(@frame_type_settings, 0x00, 0, payload)
+    socket_send(state, frame)
+  end
+
   # Process all complete frames from buffer
   defp process_buffered_frames(state) do
     case try_parse_frame(state.buffer) do
@@ -891,7 +1016,13 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
 
           {:error, error_code, debug_data} ->
             # Protocol error - send GOAWAY
-            Logger.error("[HTTP/2] Protocol error: #{inspect(debug_data)}")
+            # http1_fallback is expected when clients send HTTP/1.1 to an H2 listener
+            if debug_data == :http1_fallback do
+              Logger.warning("[HTTP/2] Protocol error: #{inspect(debug_data)}")
+            else
+              Logger.error("[HTTP/2] Protocol error: #{inspect(debug_data)}")
+            end
+
             send_goaway(new_state, error_code, debug_data)
             new_state
         end
@@ -1086,8 +1217,22 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     )
 
     # Decode HPACK-compressed headers
+    hpax_decode_start = System.monotonic_time(:microsecond)
+
     case HPAX.decode(fragment, state.recv_hpack_state) do
       {:ok, headers, new_recv_hpack_state} ->
+        hpax_decode_duration = System.monotonic_time(:microsecond) - hpax_decode_start
+
+        :telemetry.execute(
+          [:reactive_proxy, :hot_path, :hpax_decode],
+          %{duration: hpax_decode_duration},
+          %{
+            stream_id: stream_id,
+            header_count: length(headers),
+            tenant_id: get_in(state.auth_info || %{}, [:tenant_id])
+          }
+        )
+
         Logger.debug("[HTTP/2] Decoded headers: #{inspect(headers)}")
 
         # Parse pseudo-headers and regular headers
@@ -1630,8 +1775,11 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     status = get_in(state.streaming_responses, [stream_id, :status]) || 200
 
     # Build response headers (including pseudo-headers)
+    # Use :no_store to keep HPACK dynamic table empty on the GenServer path.
+    # The HPAXWriterAgent (used by H2StreamWriter) also uses :no_store, so both
+    # paths produce frames decodable without shared dynamic table state.
     response_headers = [
-      {:store, ":status", to_string(status)}
+      {:no_store, ":status", to_string(status)}
     ]
 
     # Filter and add regular headers
@@ -1649,7 +1797,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
           "proxy-connection"
         ]
       end)
-      |> Enum.map(fn {key, value} -> {:store, String.downcase(key), value} end)
+      |> Enum.map(fn {key, value} -> {:no_store, String.downcase(key), value} end)
 
     response_headers = response_headers ++ filtered_headers
 
@@ -1889,6 +2037,57 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     end
   end
 
+  # Batch-drain pending completion messages from the mailbox.
+  # After processing one completion, immediately process any others that arrived
+  # rather than re-entering the GenServer loop for each. This reduces queue delay
+  # under burst load (e.g., 10-20 completions processed in one pass).
+  # Capped at @max_drain_per_pass to avoid starving PING, WINDOW_UPDATE, etc.
+  @max_drain_per_pass 20
+
+  defp drain_pending_completions(state, remaining \\ @max_drain_per_pass)
+
+  defp drain_pending_completions(state, 0), do: state
+
+  defp drain_pending_completions(state, remaining) do
+    receive do
+      {:stream_writer_complete, stream_id, result, task_complete_time, writer_result} ->
+        handler_receive_time = System.monotonic_time(:microsecond)
+        queue_delay = handler_receive_time - task_complete_time
+
+        :telemetry.execute(
+          [:reactive_proxy, :hot_path, :h2_message_queue_delay],
+          %{delay: queue_delay},
+          %{
+            stream_id: stream_id,
+            message_type: :stream_writer_complete_drained,
+            protocol: :http2
+          }
+        )
+
+        state = handle_stream_complete_direct(state, stream_id, result, writer_result)
+        drain_pending_completions(state, remaining - 1)
+
+      {:stream_complete_direct, stream_id, result, task_complete_time, task_metadata} ->
+        handler_receive_time = System.monotonic_time(:microsecond)
+        queue_delay = handler_receive_time - task_complete_time
+
+        :telemetry.execute(
+          [:reactive_proxy, :hot_path, :h2_message_queue_delay],
+          %{delay: queue_delay},
+          %{
+            stream_id: stream_id,
+            message_type: :stream_complete_direct_drained,
+            protocol: :http2
+          }
+        )
+
+        state = handle_stream_complete_direct(state, stream_id, result, task_metadata)
+        drain_pending_completions(state, remaining - 1)
+    after
+      0 -> state
+    end
+  end
+
   # Handle direct-write stream completion (END_STREAM already sent by task)
   # Only does cleanup and recording - no socket writes needed
   defp handle_stream_complete_direct(state, stream_id, result, task_metadata) do
@@ -1897,19 +2096,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     # Get stream info for authority (for telemetry)
     stream = Map.get(state.streams, stream_id)
 
-    # Finalize the response body collector if present
-    body_capture_result =
-      case task_metadata[:response_collector] do
-        nil ->
-          nil
-
-        collector ->
-          case ReactiveProxy.StreamingBodyCollector.finalize(collector) do
-            {:ok, storage_result} -> storage_result
-            {:error, _reason} -> nil
-          end
-      end
-
+    # Pass raw collector to the recording Task (finalize runs there, not in GenServer)
     # Build stream_data from task_metadata (since we didn't track it in GenServer)
     stream_data = %{
       prepared_request: task_metadata.prepared_request,
@@ -1917,7 +2104,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
       process_start_time: task_metadata.process_start_time,
       bytes_sent: task_metadata.bytes_sent,
       authority: if(stream, do: stream.authority, else: "unknown"),
-      body_capture_result: body_capture_result,
+      response_collector: task_metadata[:response_collector],
       response_headers: task_metadata[:response_headers]
     }
 
@@ -2052,14 +2239,14 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
        when not is_nil(prepared_request) do
     response_time = calculate_stream_response_time(stream_data)
 
-    # Add body capture result to response if available
+    # Add raw collector to response (finalize happens in the async recording Task)
     response_with_body =
-      case stream_data[:body_capture_result] do
+      case stream_data[:response_collector] do
         nil ->
           response
 
-        body_capture_result ->
-          Map.put(response, :body_capture_result, body_capture_result)
+        collector ->
+          Map.put(response, :response_collector, collector)
       end
 
     HttpExchangeRecorder.record_exchange_async(
@@ -2116,13 +2303,18 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
          response,
          stream_id
        ) do
-    storage_result = finalize_response_collector(stream_data)
     response_time = calculate_stream_response_time(stream_data)
-    response_with_storage = attach_storage_to_response(response, storage_result)
+
+    # Pass raw collector to the async recording Task (finalize happens there, not in GenServer)
+    response_with_collector =
+      case Map.get(stream_data, :response_collector) do
+        nil -> response
+        collector -> Map.put(response, :response_collector, collector)
+      end
 
     HttpExchangeRecorder.record_exchange_async(
       prepared_request,
-      response_with_storage,
+      response_with_collector,
       response_time,
       0
     )
@@ -2131,12 +2323,6 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   end
 
   defp maybe_record_successful_exchange(_stream_data, _response, _stream_id), do: :ok
-
-  defp finalize_response_collector(%{response_collector: collector}) do
-    ReactiveProxy.StreamingBodyCollector.finalize(collector)
-  end
-
-  defp finalize_response_collector(_stream_data), do: {:no_collector, nil}
 
   defp calculate_stream_response_time(%{request_start_time: start_time})
        when not is_nil(start_time) do
@@ -2159,14 +2345,6 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   end
 
   defp emit_request_complete_telemetry(_stream_data, _status), do: :ok
-
-  defp attach_storage_to_response(response, {:ok, storage_info}) do
-    response
-    |> Map.put(:body, storage_info.content)
-    |> Map.put(:body_storage, {:ok, storage_info})
-  end
-
-  defp attach_storage_to_response(response, _storage_result), do: response
 
   defp handle_failed_stream_complete(state, stream_id, stream_data, status_code, message) do
     headers_sent? = Map.get(stream_data, :headers_sent)
@@ -2449,11 +2627,36 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
       stream_callback = H2StreamWriter.build_callback(writer_pid)
 
       # Make upstream request - callback handles all writes for HTTP/2 streaming
-      result = process_http2_request_sync(client_ip, stream, stream_callback, user_id, auth_info)
+      # Pass handler PID for h2c connections (auth_info empty) so auth_established is sent early
+      h2c_handler = if auth_info == %{}, do: parent_pid
+
+      result =
+        process_http2_request_sync(
+          client_ip,
+          stream,
+          stream_callback,
+          user_id,
+          auth_info,
+          h2c_handler
+        )
 
       Logger.debug(
         "[HTTP/2 Task] Completed task for stream #{stream.id}, result: #{elem(result, 0)}"
       )
+
+      # After successful request, notify handler of upstream's max_concurrent_streams.
+      # For h2c (cleartext HTTP/2), tenant_id may be nil at connection init —
+      # resolve from client_ip since per-stream auth has already happened.
+      if match?({:ok, _}, result) do
+        effective_tenant_id = tenant_id || resolve_tenant_id(client_ip)
+
+        notify_upstream_max_streams(
+          parent_pid,
+          effective_tenant_id,
+          stream.authority,
+          stream.scheme
+        )
+      end
 
       # Signal writer to finish - writer handles both streaming (callback sent data)
       # and non-streaming (HTTP/1.1 fallback where response is in result) cases
@@ -2482,18 +2685,45 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
       process_start_time: stream.process_start_time
     }
 
+    tenant_id = Map.get(auth_info, :tenant_id)
+
     Task.start(fn ->
       Logger.debug(
         "[HTTP/2 Task] Started task for stream #{stream.id} to #{stream.authority} (genserver)"
       )
 
       stream_callback = build_genserver_callback(callback_ctx)
-      result = process_http2_request_sync(client_ip, stream, stream_callback, user_id, auth_info)
+      # Pass handler PID for h2c connections (auth_info empty) so auth_established is sent early
+      h2c_handler = if auth_info == %{}, do: parent_pid
+
+      result =
+        process_http2_request_sync(
+          client_ip,
+          stream,
+          stream_callback,
+          user_id,
+          auth_info,
+          h2c_handler
+        )
+
       task_complete_time = System.monotonic_time(:microsecond)
 
       Logger.debug(
         "[HTTP/2 Task] Completed task for stream #{stream.id}, result: #{elem(result, 0)}"
       )
+
+      # After successful request, notify handler of upstream's max_concurrent_streams.
+      # For h2c (cleartext HTTP/2), tenant_id may be nil — resolve from client_ip.
+      if match?({:ok, _}, result) do
+        effective_tenant_id = tenant_id || resolve_tenant_id(client_ip)
+
+        notify_upstream_max_streams(
+          parent_pid,
+          effective_tenant_id,
+          stream.authority,
+          stream.scheme
+        )
+      end
 
       handle_task_completion(:genserver, callback_ctx, result, task_complete_time, stream)
     end)
@@ -2557,6 +2787,98 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   defp handle_task_completion(:genserver, ctx, result, task_complete_time, _stream) do
     send(ctx.parent_pid, {:stream_complete, ctx.stream_id, result, task_complete_time})
   end
+
+  # Resolve tenant_id from client_ip via IP-based authentication (fast ETS lookup).
+  # Used for h2c flows where tenant_id is nil at connection init but per-stream auth succeeds.
+  defp resolve_tenant_id(client_ip) when is_binary(client_ip) or is_tuple(client_ip) do
+    case Authenticator.authenticate([], client_ip) do
+      {:ok, _user_id, %{tenant_id: tenant_id}} -> tenant_id
+      _ -> nil
+    end
+  end
+
+  defp resolve_tenant_id(_), do: nil
+
+  # Query upstream capacity and notify the handler for dynamic max_concurrent_streams mirroring.
+  # For HTTP/2 outbound: reads the minimum max_streams across all pool indices from ETS.
+  # For HTTP/1 outbound: uses the tenant's http1_pool_size as the effective stream limit.
+  defp notify_upstream_max_streams(handler_pid, tenant_id, authority, scheme)
+       when is_binary(authority) do
+    {host, port} = parse_authority(authority, scheme)
+
+    case min_upstream_max_streams(tenant_id, host, port) do
+      {:ok, max_streams} ->
+        send(handler_pid, {:upstream_max_streams, host, port, max_streams})
+
+      :not_found ->
+        # No HTTP/2 pool — check if outbound is HTTP/1 and mirror pool size
+        notify_http1_pool_limit(handler_pid, tenant_id, host, port)
+    end
+  end
+
+  defp notify_upstream_max_streams(_handler_pid, _tenant_id, _authority, _scheme), do: :ok
+
+  # Find the minimum max_streams across all HTTP/2 pool indices for a tenant/host/port.
+  # Scans registered pools from ETS to handle sparse indices (pools 0,2,5 etc).
+  # Returns {:ok, min_max_streams} or :not_found if no pools have capacity data.
+  @pool_registry :mint_tenant_pool_registry
+
+  defp min_upstream_max_streams(tenant_id, host, port) do
+    pool_entries = :ets.match_object(@pool_registry, {{tenant_id, host, port, :http2, :_}, :_})
+
+    pool_entries
+    |> Enum.reduce(:not_found, fn {_key, pool_name}, acc ->
+      case MintHttp2Pool.get_capacity_cached(pool_name) do
+        {:ok, _open, max_streams} when is_integer(max_streams) and max_streams > 0 ->
+          case acc do
+            :not_found -> {:ok, max_streams}
+            {:ok, current_min} -> {:ok, min(current_min, max_streams)}
+          end
+
+        _ ->
+          acc
+      end
+    end)
+  end
+
+  # For HTTP/1 outbound, the effective concurrency per host is the pool size.
+  # Mirror this back to the inbound HTTP/2 client as max_concurrent_streams.
+  defp notify_http1_pool_limit(handler_pid, tenant_id, host, port) do
+    settings = ReactiveProxy.SettingsCache.get_settings(tenant_id)
+
+    if Map.get(settings, :outbound_protocol_preference) == :http1 do
+      pool_size = ReactiveProxy.Settings.get_pool_setting(tenant_id, :http1_pool_size)
+      send(handler_pid, {:upstream_max_streams, host, port, pool_size})
+    end
+  end
+
+  # Parse "host:port" authority into {host, port}, using scheme-based default port.
+  # Handles IPv6 bracket notation (e.g., "[::1]:8080").
+  defp parse_authority("[" <> rest, scheme) do
+    # IPv6 bracket notation: [::1]:port or [::1]
+    case String.split(rest, "]", parts: 2) do
+      [ipv6, ":" <> port_str] -> {ipv6, parse_port(port_str, scheme)}
+      [ipv6, _] -> {ipv6, default_port_for_scheme(scheme)}
+      _ -> {"[" <> rest, default_port_for_scheme(scheme)}
+    end
+  end
+
+  defp parse_authority(authority, scheme) do
+    case String.split(authority, ":", parts: 2) do
+      [host, port_str] -> {host, parse_port(port_str, scheme)}
+      [host] -> {host, default_port_for_scheme(scheme)}
+    end
+  end
+
+  defp parse_port(port_str, scheme) do
+    case Integer.parse(port_str) do
+      {port, ""} -> port
+      _ -> default_port_for_scheme(scheme)
+    end
+  end
+
+  defp default_port_for_scheme("https"), do: 443
+  defp default_port_for_scheme(_), do: 80
 
   # Helper functions for process_http2_request_sync complexity reduction
 
@@ -2929,12 +3251,8 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
       {:ok, response} ->
         response_time = System.monotonic_time(:millisecond) - request_start_time
 
-        # Emit upstream request telemetry (convert ms to microseconds for consistency)
-        :telemetry.execute(
-          [:reactive_proxy, :pool, :request],
-          %{duration: response_time * 1000},
-          %{host: stream.authority, status: response.status, protocol: :http2}
-        )
+        # Note: [:reactive_proxy, :pool, :request] telemetry is emitted by MintHttp2Pool
+        # to avoid double-counting. Only emit total_request here.
 
         # Emit total_request telemetry for consistency with HTTP/1 path
         :telemetry.execute(
@@ -2989,12 +3307,8 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
       {:error, reason} ->
         response_time = System.monotonic_time(:millisecond) - request_start_time
 
-        # Emit upstream request telemetry for errors too
-        :telemetry.execute(
-          [:reactive_proxy, :pool, :request],
-          %{duration: response_time * 1000},
-          %{host: stream.authority, status: 502, protocol: :http2, error: true}
-        )
+        # Note: [:reactive_proxy, :pool, :request] telemetry is emitted by MintHttp2Pool
+        # to avoid double-counting. Only emit total_request here.
 
         # Emit total_request telemetry for errors too
         :telemetry.execute(
@@ -3039,7 +3353,15 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
 
   # Synchronous version for processing within a task
   # Uses connection-level auth if available, otherwise authenticates per-stream (for h2c)
-  defp process_http2_request_sync(client_ip, stream, stream_callback, user_id, auth_info) do
+  # handler_pid is used to notify the GenServer when auth is established for h2c connections
+  defp process_http2_request_sync(
+         client_ip,
+         stream,
+         stream_callback,
+         user_id,
+         auth_info,
+         handler_pid
+       ) do
     # Calculate delay from headers received to task processing start
     task_start_time = System.monotonic_time(:microsecond)
     task_schedule_delay = task_start_time - stream.process_start_time
@@ -3068,6 +3390,24 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     # In this case, authenticate per-stream based on client_ip and headers
     {user_id, auth_info} =
       ensure_authenticated(user_id, auth_info, headers_with_host, client_ip, stream.id)
+
+    # Notify handler when per-stream auth establishes the tenant for h2c connections.
+    # This allows the handler to send a SETTINGS update with smart max_concurrent_streams
+    # before the first request completes (reducing cold-start penalty).
+    if handler_pid && auth_info != %{} do
+      tenant_id = Map.get(auth_info, :tenant_id)
+      if tenant_id, do: send(handler_pid, {:auth_established, tenant_id})
+    end
+
+    # Measure request building time (URL, headers, auth)
+    tenant_id = Map.get(auth_info, :tenant_id)
+    request_build_duration = System.monotonic_time(:microsecond) - task_start_time
+
+    :telemetry.execute(
+      [:reactive_proxy, :hot_path, :h2_request_build],
+      %{duration: request_build_duration},
+      %{stream_id: stream.id, protocol: :http2, tenant_id: tenant_id}
+    )
 
     Logger.debug(
       "[HTTP/2] Processing stream #{stream.id} - method: #{stream.method}, url: #{url}, tenant: #{Map.get(auth_info, :tenant_id)}"
@@ -3123,11 +3463,26 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   # end
 
   defp make_upstream_request(request_data, url, tenant_id, response_callback) do
-    headers = Map.to_list(request_data.headers)
+    {headers, method, opts} =
+      build_upstream_request_params(request_data, tenant_id, response_callback)
 
-    # Remove hop-by-hop headers and accept-encoding to prevent compressed responses
+    method_atom = MintPoolHttpClient.method_to_atom(method)
+    upstream_start = System.monotonic_time(:microsecond)
+
+    result =
+      normalize_upstream_result(
+        HttpClientAdapter.request(method_atom, url, headers, request_data.body, opts)
+      )
+
+    emit_upstream_telemetry(result, upstream_start, method, tenant_id)
+    result
+  end
+
+  defp build_upstream_request_params(request_data, tenant_id, response_callback) do
     headers =
-      Enum.reject(headers, fn {key, _value} ->
+      request_data.headers
+      |> Map.to_list()
+      |> Enum.reject(fn {key, _value} ->
         String.downcase(key) in [
           "connection",
           "proxy-connection",
@@ -3138,21 +3493,9 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
           "accept-encoding"
         ]
       end)
-
-    # Add Content-Length header if we have a body
-    headers =
-      if request_data.body && request_data.body != "" do
-        body_size = byte_size(request_data.body)
-        [{"content-length", Integer.to_string(body_size)} | headers]
-      else
-        headers
-      end
+      |> maybe_add_content_length(request_data.body)
 
     method = String.downcase(request_data.method)
-
-    # Build options - add response_callback if provided for streaming
-    # The timeout is now activity-based: it resets when data is received
-    # So the configured timeout means "timeout if no data received for X ms", not total request time
     effective_tenant_id = tenant_id || "default"
     tenant_timeout = ReactiveProxy.Settings.get_pool_config(effective_tenant_id).read_timeout_ms
 
@@ -3164,37 +3507,41 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     ]
 
     opts =
-      if response_callback do
-        Keyword.put(opts, :response_callback, response_callback)
-      else
-        opts
+      if response_callback,
+        do: Keyword.put(opts, :response_callback, response_callback),
+        else: opts
+
+    {headers, method, opts}
+  end
+
+  defp maybe_add_content_length(headers, body) when is_binary(body) and body != "" do
+    [{"content-length", Integer.to_string(byte_size(body))} | headers]
+  end
+
+  defp maybe_add_content_length(headers, _body), do: headers
+
+  defp normalize_upstream_result({:ok, %Response{} = response}), do: {:ok, response}
+
+  defp normalize_upstream_result({:http1_fallback_final, {:ok, %Response{} = response}}),
+    do: {:ok, response}
+
+  defp normalize_upstream_result({:http1_fallback_final, {:error, reason}}), do: {:error, reason}
+  defp normalize_upstream_result({:error, reason}), do: {:error, reason}
+
+  defp emit_upstream_telemetry(result, upstream_start, method, tenant_id) do
+    upstream_duration = System.monotonic_time(:microsecond) - upstream_start
+
+    status =
+      case result do
+        {:ok, %Response{status: s}} -> s
+        _ -> nil
       end
 
-    # Use HttpClientAdapter to make the request
-    # decode_body: false - keep original compressed response for client forwarding
-    # We'll decompress separately for database storage and broadcasting
-    method_atom = MintPoolHttpClient.method_to_atom(method)
-
-    case HttpClientAdapter.request(
-           method_atom,
-           url,
-           headers,
-           request_data.body,
-           opts
-         ) do
-      {:ok, %Response{} = response} ->
-        {:ok, response}
-
-      # HTTP/2 to HTTP/1.1 fallback - unwrap the response
-      {:http1_fallback_final, {:ok, %Response{} = response}} ->
-        {:ok, response}
-
-      {:http1_fallback_final, {:error, reason}} ->
-        {:error, reason}
-
-      {:error, reason} ->
-        {:error, reason}
-    end
+    :telemetry.execute(
+      [:reactive_proxy, :hot_path, :upstream_call],
+      %{duration: upstream_duration},
+      %{method: method, status: status, tenant_id: tenant_id}
+    )
   end
 
   defp send_http2_response(state, stream_id, %Response{} = response) do
@@ -3212,8 +3559,9 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
       end
 
     # Build response headers (including pseudo-headers)
+    # Use :no_store to match HPAXWriterAgent path (avoids HPACK dynamic table divergence)
     response_headers = [
-      {:store, ":status", to_string(response.status)}
+      {:no_store, ":status", to_string(response.status)}
     ]
 
     # Filter and add regular headers
@@ -3234,10 +3582,10 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
       end)
       |> Enum.flat_map(fn
         {key, values} when is_list(values) ->
-          Enum.map(values, fn value -> {:store, String.downcase(key), value} end)
+          Enum.map(values, fn value -> {:no_store, String.downcase(key), value} end)
 
         {key, value} when is_binary(value) ->
-          [{:store, String.downcase(key), value}]
+          [{:no_store, String.downcase(key), value}]
       end)
 
     # In HTTP/2, content-length is optional and length is determined by DATA frames
@@ -3350,10 +3698,11 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     tenant_id = get_in(stream, [:prepared_request, :tenant_id])
 
     # Encode response headers using HPACK
+    # Use :no_store to match HPAXWriterAgent path (avoids HPACK dynamic table divergence)
     response_headers = [
-      {:store, ":status", to_string(status_code)},
-      {:store, "content-type", content_type},
-      {:store, "content-length", to_string(byte_size(body))}
+      {:no_store, ":status", to_string(status_code)},
+      {:no_store, "content-type", content_type},
+      {:no_store, "content-length", to_string(byte_size(body))}
     ]
 
     # HPAX.encode returns {encoded_headers, new_state} tuple

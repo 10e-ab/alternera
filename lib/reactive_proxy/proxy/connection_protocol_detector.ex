@@ -49,7 +49,10 @@ defmodule ReactiveProxy.Proxy.ConnectionProtocolDetector do
             {:error, :timeout}
 
           {:error, reason} ->
-            Logger.error("[Conn #{connection_id}] Failed to read from socket: #{inspect(reason)}")
+            Logger.warning(
+              "[Conn #{connection_id}] Failed to read from socket: #{inspect(reason)}"
+            )
+
             {:error, reason}
         end
 

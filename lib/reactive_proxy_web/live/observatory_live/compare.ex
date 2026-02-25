@@ -224,17 +224,17 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Compare do
   defp change_priority(:removed), do: 4
   defp change_priority(:unchanged), do: 5
 
-  # For latency metrics, lower is better. For throughput, higher is better.
+  # For response time metrics, lower is better. For throughput, higher is better.
   defp metric_direction(_name, nil), do: :neutral
 
   defp metric_direction(name, delta) when delta > 0 do
-    if String.contains?(name, "latency") or String.contains?(name, "error"),
+    if String.contains?(name, "response_time") or String.contains?(name, "error"),
       do: :regressed,
       else: :improved
   end
 
   defp metric_direction(name, delta) when delta < 0 do
-    if String.contains?(name, "latency") or String.contains?(name, "error"),
+    if String.contains?(name, "response_time") or String.contains?(name, "error"),
       do: :improved,
       else: :regressed
   end

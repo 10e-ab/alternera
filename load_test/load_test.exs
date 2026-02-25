@@ -26,6 +26,7 @@
       delay: :integer,
       payload: :string,
       methods: :string,
+      cores: :integer,
       summary: :boolean,
       list: :boolean,
       help: :boolean
@@ -38,6 +39,7 @@
       d: :delay,
       P: :payload,
       M: :methods,
+      c: :cores,
       S: :summary,
       l: :list,
       h: :help
@@ -66,6 +68,9 @@ if opts[:help] do
                        - large: Large file transfers (1-100MB), tests throughput (MB/s)
     -M, --methods      HTTP methods to test: get, post, put, patch, delete, or "all"
                        Comma-separated for multiple: "get,post,put" (default: get)
+    -c, --cores        Override detected CPU core count for auto-scaling.
+                       Scenarios are tuned for 10 cores and scale down proportionally.
+                       Env: LOAD_TEST_CORES
     -S, --summary      Show summary/tips at end of test (default: false)
     -l, --list         List available scenarios and exit
     -h, --help         Show this help message
@@ -138,6 +143,13 @@ scenario_filter = opts[:scenario]
 request_multiplier = opts[:multiplier] || 1.0
 warmup_rounds = opts[:warmup] || 0
 delay_ms = opts[:delay] || 0
+
+cores_override =
+  opts[:cores] ||
+    case System.get_env("LOAD_TEST_CORES") do
+      nil -> nil
+      val -> String.to_integer(val)
+    end
 
 payload_mode =
   case opts[:payload] do
@@ -358,10 +370,10 @@ defmodule LoadTest.Scenarios do
   def for_protocol(:https) do
     [
       {"Light load", 10, 100, 10},
-      {"Medium load", 25, 500, 10},
+      {"Medium load", 25, 500, 25},
       {"Heavy load", 100, 5000, 50},
-      {"Peak load", 600, 10000, 100},
-      {"Overload", 1000, 10000, 100}
+      {"Peak load", 250, 10000, 100},
+      {"Overload", 600, 10000, 100}
     ]
   end
 
@@ -370,10 +382,10 @@ defmodule LoadTest.Scenarios do
   def for_protocol(:https1_https2) do
     [
       {"Light load", 10, 100, 10},
-      {"Medium load", 25, 500, 10},
-      {"Heavy load", 100, 5000, 50},
-      {"Peak load", 600, 10000, 100},
-      {"Overload", 1000, 10000, 100}
+      {"Medium load", 25, 500, 25},
+      {"Heavy load", 60, 3000, 50},
+      {"Peak load", 250, 10000, 100},
+      {"Overload", 600, 10000, 100}
     ]
   end
 
@@ -391,41 +403,50 @@ defmodule LoadTest.Scenarios do
 
   # HTTP2_HTTP1: HTTP/2 inbound → HTTP/1 outbound
   # Client uses HTTP/2, proxy downgrades to HTTP/1.1 for upstream
+  #
+  # IMPORTANT: Keep req/worker ≤ 100 AND workers/port ≤ 1 for Heavy/Peak/Overload
+  # to avoid inbound HTTP/2 stream saturation on hot ports.
   def for_protocol(:http2_http1) do
     [
       {"Light load", 10, 100, 10},
       {"Medium load", 20, 500, 10},
-      {"Heavy load", 30, 5000, 15},
-      {"Peak load", 100, 10000, 50},
+      {"Heavy load", 35, 3500, 35},
+      {"Peak load", 150, 10000, 75},
       {"Overload", 300, 20000, 100}
     ]
   end
 
   # HTTPS2_HTTPS1: HTTPS/2 inbound → HTTPS/1 outbound
   # Client uses HTTP/2 over TLS, proxy downgrades to HTTP/1.1 for upstream
+  #
+  # IMPORTANT: Keep req/worker ≤ 100 AND workers/port ≤ 1 for Heavy/Peak/Overload
+  # to avoid inbound HTTP/2 stream saturation on hot ports.
   def for_protocol(:https2_https1) do
     [
       {"Light load", 10, 100, 10},
       {"Medium load", 20, 500, 10},
-      {"Heavy load", 30, 5000, 15},
-      {"Peak load", 100, 10000, 50},
-      {"Overload", 300, 20000, 100}
+      {"Heavy load", 25, 2500, 25},
+      {"Peak load", 55, 5500, 28},
+      {"Overload", 150, 15000, 75}
     ]
   end
 
   def for_protocol(:http2) do
-    # HTTP/2 scenarios: workers are assigned to specific ports
+    # HTTP/2 scenarios: workers are assigned to specific ports (round-robin)
     # Each worker creates ONE connection to their assigned port
     # Total connections = concurrency (since each worker → one port)
     # Multiplex ratio = requests / connections
-    # NOTE: Max 500 concurrent streams per connection, so concurrency should scale
-    # with request count to avoid too_many_concurrent_requests errors
+    #
+    # IMPORTANT: Keep req/worker ≤ 100 AND workers/port ≤ 1 for Heavy/Peak/Overload
+    # to avoid outbound HTTP/2 stream saturation. With max_concurrent_streams=128,
+    # 2 workers/port creates 200 concurrent outbound streams on one connection,
+    # causing queue cascading and timeouts on hot ports.
     [
       {"Light load", 10, 100, 10},
       {"Medium load", 20, 500, 10},
-      {"Heavy load", 30, 5000, 15},
-      {"Peak load", 100, 10000, 50},
-      {"Overload", 300, 20000, 100}
+      {"Heavy load", 25, 2500, 25},
+      {"Peak load", 70, 7000, 70},
+      {"Overload", 150, 15000, 100}
     ]
   end
 
@@ -449,18 +470,18 @@ defmodule LoadTest.Scenarios do
       {"Light load", 10, 100, 10},
       {"Medium load", 25, 500, 10},
       {"Heavy load", 100, 5000, 50},
-      {"Peak load", 300, 10000, 100},
-      {"Overload", 1000, 10000, 100}
+      {"Peak load", 1000, 10000, 100},
+      {"Overload", 2000, 10000, 100}
     ]
   end
 
   def for_protocol(:https_passthrough) do
     [
       {"Light load", 10, 100, 10},
-      {"Medium load", 25, 500, 10},
+      {"Medium load", 25, 500, 25},
       {"Heavy load", 100, 5000, 50},
-      {"Peak load", 600, 10000, 100},
-      {"Overload", 1000, 10000, 100}
+      {"Peak load", 2000, 10000, 100},
+      {"Overload", 4000, 10000, 100}
     ]
   end
 
@@ -572,8 +593,10 @@ defmodule LoadTest.Scenarios do
   end
 
   @doc "List all scenarios for a protocol"
-  def list(protocol, payload_mode \\ :small) do
-    scenarios = get_scenarios(protocol, payload_mode)
+  def list(protocol, payload_mode \\ :small, cores_override \\ nil) do
+    scenarios =
+      get_scenarios(protocol, payload_mode)
+      |> scale_for_cores(cores_override, payload_mode)
 
     mode_label =
       case payload_mode do
@@ -672,6 +695,45 @@ defmodule LoadTest.Scenarios do
     end
   end
 
+  @doc """
+  Auto-scale scenarios based on available CPU cores.
+  Scenarios are tuned for 10 cores. Machines with fewer cores get scaled-down scenarios.
+  cores_override replaces System.schedulers_online() detection when set.
+  """
+  @reference_cores 10
+
+  def scale_for_cores(scenarios, cores_override, payload_mode) do
+    current_cores = cores_override || System.schedulers_online()
+    scale = current_cores / @reference_cores
+
+    if scale >= 1.0 do
+      scenarios
+    else
+      IO.puts(
+        "\n\u2699\uFE0F  Auto-scaling for #{current_cores} cores (reference: #{@reference_cores}, factor: #{Float.round(scale, 2)}x)"
+      )
+
+      Enum.map(scenarios, fn scenario ->
+        scale_scenario(scenario, scale, payload_mode)
+      end)
+    end
+  end
+
+  defp scale_scenario({name, concurrency, total, ports}, scale, mode) when mode in [:small, :medium] do
+    scaled_concurrency = max(round(concurrency * scale), 1)
+    scaled_total = max(round(total * scale), scaled_concurrency)
+    scaled_ports = max(round(ports * scale), 1)
+    {name, scaled_concurrency, scaled_total, scaled_ports}
+  end
+
+  defp scale_scenario({name, file_size_mb, concurrency, num_requests, ports}, scale, :large) do
+    scaled_concurrency = max(round(concurrency * scale), 1)
+    scaled_requests = max(round(num_requests * scale), scaled_concurrency)
+    scaled_ports = max(round(ports * scale), 1)
+    # Keep file_size_mb unchanged - we want to test same file sizes, just fewer concurrent transfers
+    {name, file_size_mb, scaled_concurrency, scaled_requests, scaled_ports}
+  end
+
   @doc "Apply multiplier - adds iteration count to scenarios instead of inflating totals"
   def apply_multiplier(scenarios, multiplier, payload_mode \\ :small)
 
@@ -709,7 +771,7 @@ end
 
 # Handle --list option
 if opts[:list] do
-  LoadTest.Scenarios.list(protocol, payload_mode)
+  LoadTest.Scenarios.list(protocol, payload_mode, cores_override)
   System.halt(0)
 end
 
@@ -738,6 +800,7 @@ defmodule LoadTest.Runner do
     payload_mode = Keyword.get(opts, :payload_mode, :small)
     http_methods = Keyword.get(opts, :http_methods, [:get])
     show_summary = Keyword.get(opts, :show_summary, false)
+    cores_override = Keyword.get(opts, :cores_override)
 
     # Check if this is a passthrough test
     is_passthrough = protocol in [:http_passthrough, :https_passthrough]
@@ -808,12 +871,22 @@ defmodule LoadTest.Runner do
     # Configure tenant for this protocol (if proxy is available)
     if proxy_available do
       configure_tenant_for_protocol(protocol)
+
+      # For HTTP/2 inbound + HTTP/1 outbound protocols, set a higher initial
+      # max_concurrent_streams to match the tenant's actual HTTP/1 pool size.
+      # This eliminates the cold-start penalty where clients are throttled to 10
+      # streams until dynamic mirroring kicks in after the first request completes.
+      if protocol in [:http2_http1, :https2_https1] do
+        pool_size = get_tenant_http1_pool_size()
+        if pool_size, do: configure_http2_initial_max_streams(pool_size)
+      end
     end
 
     # Get and filter scenarios based on payload mode
     scenarios =
       Scenarios.get_scenarios(protocol, payload_mode)
       |> Scenarios.filter(scenario_filter)
+      |> Scenarios.scale_for_cores(cores_override, payload_mode)
       |> Scenarios.apply_multiplier(request_multiplier, payload_mode)
 
     if scenarios == [] do
@@ -925,43 +998,19 @@ defmodule LoadTest.Runner do
     end
 
     results =
-      if payload_mode == :large do
-        run_large_payload_scenarios(
-          scenarios,
-          protocol,
-          title,
-          proxy_available,
-          ports,
-          delay_ms,
-          http_methods
-        )
-      else
-        run_small_payload_scenarios(
-          scenarios,
-          protocol,
-          title,
-          proxy_available,
-          ports,
-          delay_ms,
-          http_methods,
-          payload_mode
-        )
-      end
-
-    # Display results
-    if payload_mode == :large do
-      display_large_results(
+      run_scenarios(
+        scenarios,
         protocol,
-        results,
+        title,
         proxy_available,
-        base_port,
-        length(ports),
-        show_summary
+        ports,
+        delay_ms,
+        http_methods,
+        payload_mode
       )
-    else
-      # Small and medium use same display format
-      display_results(protocol, results, proxy_available, base_port, length(ports), show_summary)
-    end
+
+    # Display results (unified for all payload modes)
+    display_results(protocol, results, proxy_available, base_port, length(ports), show_summary, payload_mode)
 
     # Save JSON results alongside text report
     save_json_results(protocol, results, payload_mode)
@@ -1013,6 +1062,75 @@ defmodule LoadTest.Runner do
   rescue
     e ->
       IO.puts("⚠️  Error configuring tenant: #{inspect(e)}")
+  end
+
+  defp get_tenant_http1_pool_size do
+    if Node.alive?() do
+      server_node = :"reactive_proxy@127.0.0.1"
+
+      case Node.connect(server_node) do
+        true ->
+          case :rpc.call(
+                 server_node,
+                 ReactiveProxy.Testing.LoadTestSetup,
+                 :get_tenant,
+                 []
+               ) do
+            {:ok, tenant} when not is_nil(tenant) ->
+              case :rpc.call(
+                     server_node,
+                     ReactiveProxy.Settings,
+                     :get_pool_setting,
+                     [tenant.id, :http1_pool_size]
+                   ) do
+                {:badrpc, _} -> nil
+                pool_size when is_integer(pool_size) -> pool_size
+                _ -> nil
+              end
+
+            _ ->
+              nil
+          end
+
+        _ ->
+          nil
+      end
+    end
+  rescue
+    e ->
+      IO.puts("⚠️  Error getting tenant pool size: #{inspect(e)}")
+      nil
+  end
+
+  defp configure_http2_initial_max_streams(max_streams) do
+    if Node.alive?() do
+      server_node = :"reactive_proxy@127.0.0.1"
+
+      case Node.connect(server_node) do
+        true ->
+          result =
+            :rpc.call(
+              server_node,
+              ReactiveProxy.Testing.LoadTestSetup,
+              :configure_http2_initial_max_streams,
+              [max_streams]
+            )
+
+          case result do
+            :ok ->
+              IO.puts("✅ HTTP/2 initial max_concurrent_streams set to #{max_streams}")
+
+            {:badrpc, reason} ->
+              IO.puts("⚠️  RPC error configuring initial max streams: #{inspect(reason)}")
+          end
+
+        _ ->
+          IO.puts("⚠️  Could not connect to server to configure initial max streams")
+      end
+    end
+  rescue
+    e ->
+      IO.puts("⚠️  Error configuring initial max streams: #{inspect(e)}")
   end
 
   defp reset_tenant_settings do
@@ -1102,6 +1220,9 @@ defmodule LoadTest.Runner do
   end
 
   defp start_tracker(:https2_https1) do
+    # Direct test uses Http1Client (HTTPS/1.1 baseline), proxy test uses Http2Client
+    Http1Tracker.start_link()
+    Http1Tracker.attach_telemetry()
     Http2Tracker.start_link()
     Http2Tracker.attach_telemetry()
   end
@@ -1176,7 +1297,7 @@ defmodule LoadTest.Runner do
   # Scenario Runners
   # =============================================================================
 
-  defp run_small_payload_scenarios(
+  defp run_scenarios(
          scenarios,
          protocol,
          title,
@@ -1186,20 +1307,31 @@ defmodule LoadTest.Runner do
          http_methods,
          payload_mode
        ) do
-    Enum.map(scenarios, fn {name, concurrency, total, num_ports, iterations} ->
+    Enum.map(scenarios, fn scenario ->
+      {name, file_size_mb, concurrency, total, num_ports, iterations} =
+        unpack_scenario(scenario, payload_mode)
+
       effective_total = total * iterations
       iter_info = if iterations > 1, do: " x#{iterations} iterations", else: ""
 
-      IO.puts(
-        "\n🔄 Testing: #{name} (#{concurrency} concurrent, #{total} req/iter#{iter_info} = #{effective_total} total, #{num_ports} ports)"
-      )
+      if payload_mode == :large do
+        total_mb = file_size_mb * effective_total
+
+        IO.puts(
+          "\n🔄 Testing: #{name} (#{file_size_mb}MB files, #{concurrency} concurrent, #{total} req#{iter_info} = #{total_mb}MB total, #{num_ports} ports)"
+        )
+      else
+        IO.puts(
+          "\n🔄 Testing: #{name} (#{concurrency} concurrent, #{total} req/iter#{iter_info} = #{effective_total} total, #{num_ports} ports)"
+        )
+      end
 
       # Run direct test
       direct_label =
         case protocol do
           :http2 -> "Direct HTTP/2"
-          :http2_http1 -> "Direct HTTP/2"
-          :https2_https1 -> "Direct HTTP/2"
+          :http2_http1 -> "Direct HTTP/1.1"
+          :https2_https1 -> "Direct HTTPS/1.1"
           :websocket -> "Direct WebSocket"
           _ -> "Direct #{title}"
         end
@@ -1207,107 +1339,17 @@ defmodule LoadTest.Runner do
       IO.puts("   └─ #{direct_label} connection...")
 
       direct_results =
-        run_scenario(
-          protocol,
-          concurrency,
-          total,
-          num_ports,
-          iterations,
-          :direct,
-          ports,
-          delay_ms,
-          http_methods,
-          payload_mode
-        )
-
-      # Run proxy test if available
-      proxy_results =
-        if proxy_available do
-          proxy_label =
-            case protocol do
-              :http -> "Through proxy..."
-              :https -> "Through proxy (CONNECT tunnel)..."
-              :https1_https2 -> "Through proxy (HTTPS/1 → HTTP/2 outbound)..."
-              :http1_http2 -> "Through proxy (HTTP/1 → HTTP/2 outbound)..."
-              :http2_http1 -> "HTTP/2 through proxy (→ HTTP/1 outbound)..."
-              :https2_https1 -> "HTTP/2 through proxy (HTTPS → HTTP/1 outbound)..."
-              :http2 -> "HTTP/2 through proxy to mock servers..."
-              :websocket -> "WebSocket through proxy (CONNECT tunnel)..."
-              :http_passthrough -> "Through proxy (passthrough, no recording)..."
-              :https_passthrough -> "Through proxy (CONNECT tunnel, passthrough)..."
-            end
-
-          IO.puts("   └─ #{proxy_label}")
-
-          run_scenario(
-            protocol,
-            concurrency,
-            total,
-            num_ports,
-            iterations,
-            :proxy,
-            ports,
-            delay_ms,
-            http_methods,
-            payload_mode
+        if payload_mode == :large do
+          run_large_scenario(
+            protocol, file_size_mb, concurrency, total, num_ports, iterations,
+            :direct, ports, delay_ms, http_methods
           )
         else
-          nil
+          run_scenario(
+            protocol, concurrency, total, num_ports, iterations,
+            :direct, ports, delay_ms, http_methods, payload_mode
+          )
         end
-
-      # Show immediate error summary if any failures
-      show_error_summary(direct_results, proxy_results)
-
-      # Cleanup between scenarios
-      cleanup_between_scenarios(concurrency)
-
-      {name, concurrency, effective_total, num_ports, direct_results, proxy_results}
-    end)
-  end
-
-  defp run_large_payload_scenarios(
-         scenarios,
-         protocol,
-         title,
-         proxy_available,
-         ports,
-         delay_ms,
-         http_methods
-       ) do
-    Enum.map(scenarios, fn {name, file_size_mb, concurrency, num_requests, num_ports, iterations} ->
-      effective_requests = num_requests * iterations
-      total_mb = file_size_mb * effective_requests
-      iter_info = if iterations > 1, do: " x#{iterations} iterations", else: ""
-
-      IO.puts(
-        "\n🔄 Testing: #{name} (#{file_size_mb}MB files, #{concurrency} concurrent, #{num_requests} req#{iter_info} = #{total_mb}MB total, #{num_ports} ports)"
-      )
-
-      # Run direct test
-      direct_label =
-        case protocol do
-          :http2 -> "Direct HTTP/2"
-          :http2_http1 -> "Direct HTTP/2"
-          :https2_https1 -> "Direct HTTP/2"
-          :websocket -> "Direct WebSocket"
-          _ -> "Direct #{title}"
-        end
-
-      IO.puts("   └─ #{direct_label} connection...")
-
-      direct_results =
-        run_large_scenario(
-          protocol,
-          file_size_mb,
-          concurrency,
-          num_requests,
-          num_ports,
-          iterations,
-          :direct,
-          ports,
-          delay_ms,
-          http_methods
-        )
 
       # Run proxy test if available
       proxy_results =
@@ -1328,18 +1370,17 @@ defmodule LoadTest.Runner do
 
           IO.puts("   └─ #{proxy_label}")
 
-          run_large_scenario(
-            protocol,
-            file_size_mb,
-            concurrency,
-            num_requests,
-            num_ports,
-            iterations,
-            :proxy,
-            ports,
-            delay_ms,
-            http_methods
-          )
+          if payload_mode == :large do
+            run_large_scenario(
+              protocol, file_size_mb, concurrency, total, num_ports, iterations,
+              :proxy, ports, delay_ms, http_methods
+            )
+          else
+            run_scenario(
+              protocol, concurrency, total, num_ports, iterations,
+              :proxy, ports, delay_ms, http_methods, payload_mode
+            )
+          end
         else
           nil
         end
@@ -1348,14 +1389,28 @@ defmodule LoadTest.Runner do
       show_error_summary(direct_results, proxy_results)
 
       # Cleanup between scenarios - larger files need more time
-      cleanup_ms = max(3000, concurrency * 20)
-      IO.puts("      Waiting #{div(cleanup_ms, 1000)}s for socket cleanup...")
-      :erlang.garbage_collect()
-      Process.sleep(cleanup_ms)
+      if payload_mode == :large do
+        cleanup_ms = max(3000, concurrency * 20)
+        IO.puts("      Waiting #{div(cleanup_ms, 1000)}s for socket cleanup...")
+        :erlang.garbage_collect()
+        Process.sleep(cleanup_ms)
+      else
+        cleanup_between_scenarios(concurrency)
+      end
 
-      {name, file_size_mb, concurrency, effective_requests, num_ports, direct_results,
-       proxy_results}
+      # Unified 6-element result tuple for all payload modes
+      {name, concurrency, effective_total, num_ports, direct_results, proxy_results}
     end)
+  end
+
+  # Unpack scenario tuples which differ between small/medium and large payload modes
+  defp unpack_scenario({name, concurrency, total, num_ports, iterations}, mode)
+       when mode in [:small, :medium] do
+    {name, nil, concurrency, total, num_ports, iterations}
+  end
+
+  defp unpack_scenario({name, file_size_mb, concurrency, num_requests, num_ports, iterations}, :large) do
+    {name, file_size_mb, concurrency, num_requests, num_ports, iterations}
   end
 
   defp show_error_summary(direct_results, proxy_results) do
@@ -1501,8 +1556,8 @@ defmodule LoadTest.Runner do
   end
 
   # HTTP2_HTTP1: HTTP/2 client to proxy, proxy uses HTTP/1.1 to upstream HTTP servers
-  # Direct test uses HTTP/1.1 (since HTTP/2 can't connect to plain HTTP servers)
-  # Proxy test uses HTTP/2 client via CONNECT tunnel
+  # Direct baseline uses HTTP/1.1 (what a user would get without the proxy)
+  # Proxy test uses HTTP/2 client via h2c to proxy → HTTP/1.1 to upstream
   defp run_scenario(
          :http2_http1,
          concurrency,
@@ -1515,23 +1570,42 @@ defmodule LoadTest.Runner do
          http_methods,
          payload_mode
        ) do
-    active_ports = Enum.take(ports, num_ports)
-    # Direct: HTTP/2 to plain HTTP servers (baseline)
-    # Proxy: HTTP/2 client → proxy → HTTP/1.1 to plain HTTP upstream
-    Http2Client.run_scenario(
-      concurrency,
-      total,
-      iterations,
-      mode,
-      active_ports,
-      delay_ms,
-      http_methods,
-      payload_mode,
-      :http
-    )
+    case mode do
+      :direct ->
+        # Baseline: HTTP/1.1 to HTTP upstream (what user gets without proxy)
+        Http1Client.run_scenario(
+          :http,
+          concurrency,
+          total,
+          num_ports,
+          iterations,
+          mode,
+          ports,
+          delay_ms,
+          http_methods,
+          payload_mode
+        )
+
+      :proxy ->
+        active_ports = Enum.take(ports, num_ports)
+
+        Http2Client.run_scenario(
+          concurrency,
+          total,
+          iterations,
+          mode,
+          active_ports,
+          delay_ms,
+          http_methods,
+          payload_mode,
+          :http
+        )
+    end
   end
 
   # HTTPS2_HTTPS1: HTTP/2 client (over TLS) to proxy, proxy uses HTTP/1.1 to upstream HTTPS servers
+  # Direct baseline uses HTTP/1.1 (what a user would get without the proxy, since upstream is HTTP/1)
+  # Proxy test uses HTTP/2 client → proxy → HTTP/1.1 to upstream
   defp run_scenario(
          :https2_https1,
          concurrency,
@@ -1544,18 +1618,36 @@ defmodule LoadTest.Runner do
          http_methods,
          payload_mode
        ) do
-    active_ports = Enum.take(ports, num_ports)
-    # Client uses HTTP/2 (over HTTPS), upstream is HTTPS with HTTP/1.1
-    Http2Client.run_scenario(
-      concurrency,
-      total,
-      iterations,
-      mode,
-      active_ports,
-      delay_ms,
-      http_methods,
-      payload_mode
-    )
+    case mode do
+      :direct ->
+        # Baseline: HTTP/1.1 to HTTPS upstream (what user gets without proxy)
+        Http1Client.run_scenario(
+          :https,
+          concurrency,
+          total,
+          num_ports,
+          iterations,
+          mode,
+          ports,
+          delay_ms,
+          http_methods,
+          payload_mode
+        )
+
+      :proxy ->
+        active_ports = Enum.take(ports, num_ports)
+
+        Http2Client.run_scenario(
+          concurrency,
+          total,
+          iterations,
+          mode,
+          active_ports,
+          delay_ms,
+          http_methods,
+          payload_mode
+        )
+    end
   end
 
   defp run_scenario(
@@ -1693,82 +1785,68 @@ defmodule LoadTest.Runner do
       end
 
     # Large file scenarios always use GET for downloads
-    LargeFileClient.run_scenario(
-      client_protocol,
-      file_size_mb,
-      concurrency,
-      num_requests,
-      num_ports,
-      iterations,
-      mode,
-      ports,
-      delay_ms
-    )
+    {all_results, duration, total_requests, extra_stats} =
+      LargeFileClient.run_scenario(
+        client_protocol,
+        file_size_mb,
+        concurrency,
+        num_requests,
+        num_ports,
+        iterations,
+        mode,
+        ports,
+        delay_ms
+      )
+
+    Common.analyze_results(all_results, duration, total_requests, extra_stats)
   end
 
   defp run_large_scenario(
          :websocket,
-         _file_size_mb,
-         _concurrency,
-         _num_requests,
-         _num_ports,
-         _iterations,
-         _mode,
-         _ports,
-         _delay_ms,
+         file_size_mb,
+         concurrency,
+         num_requests,
+         num_ports,
+         iterations,
+         mode,
+         ports,
+         delay_ms,
          _http_methods
        ) do
-    IO.puts("      ⚠️  WebSocket large payload testing not yet implemented")
+    {all_results, duration, total_requests, extra_stats} =
+      WebSocketClient.run_large_scenario(
+        file_size_mb,
+        concurrency,
+        num_requests,
+        num_ports,
+        iterations,
+        mode,
+        ports,
+        delay_ms
+      )
 
-    %{
-      duration: 0,
-      success_rate: 0.0,
-      success_count: 0,
-      error_count: 0,
-      error_breakdown: [],
-      bytes_transferred: 0,
-      expected_bytes: 0,
-      mb_per_sec: 0.0,
-      file_size_mb: 0,
-      ttfb_avg: 0,
-      ttfb_min: 0,
-      ttfb_max: 0,
-      ttfb_p95: 0,
-      conn_reuse_rate: 0.0,
-      conn_reused: 0,
-      conn_new: 0
-    }
+    Common.analyze_results(all_results, duration, total_requests, extra_stats)
   end
 
   # =============================================================================
   # JSON Results Output
   # =============================================================================
 
-  defp save_json_results(protocol, results, payload_mode) do
+  defp save_json_results(protocol, results, _payload_mode) do
     scenarios =
-      if payload_mode == :large do
-        Enum.map(results, fn {name, file_size_mb, concurrency, num_requests, _num_ports, direct,
-                              proxy} ->
-          %{
-            name: name,
-            concurrency: concurrency,
-            total_requests: num_requests,
-            file_size_mb: file_size_mb,
-            direct: result_to_map(direct),
-            proxy: result_to_map(proxy)
-          }
-        end)
-      else
-        Enum.map(results, fn {name, concurrency, total, _num_ports, direct, proxy} ->
-          %{
-            name: name,
-            concurrency: concurrency,
-            total_requests: total,
-            direct: result_to_map(direct),
-            proxy: result_to_map(proxy)
-          }
-        end)
-      end
+      Enum.map(results, fn {name, concurrency, total, _num_ports, direct, proxy} ->
+        base = %{
+          name: name,
+          concurrency: concurrency,
+          total_requests: total,
+          direct: result_to_map(direct),
+          proxy: result_to_map(proxy)
+        }
+
+        # Add file_size_mb if present (from large payload extra_stats)
+        file_size_mb = (direct && direct[:file_size_mb]) || (proxy && proxy[:file_size_mb])
+        if file_size_mb, do: Map.put(base, :file_size_mb, file_size_mb), else: base
+      end)
 
     json_data = %{
       protocol: to_string(protocol),
@@ -1795,7 +1873,7 @@ defmodule LoadTest.Runner do
   defp result_to_map(nil), do: nil
 
   defp result_to_map(result) when is_map(result) do
-    %{
+    base = %{
       duration_ms: result[:duration] || 0,
       requests_per_sec: result[:requests_per_sec] || 0.0,
       success_rate: result[:success_rate] || 0.0,
@@ -1806,25 +1884,67 @@ defmodule LoadTest.Runner do
       max_response_ms: result[:max_response] || 0,
       error_count: result[:error_count] || 0
     }
+
+    # Always include bytes/throughput metrics
+    bytes_metrics = %{
+      bytes_transferred: result[:bytes_transferred] || 0,
+      mb_per_sec: result[:mb_per_sec] || 0.0
+    }
+
+    # Large file specific metrics (only present for large payload runs)
+    large = %{}
+    large = if result[:ttfb_avg], do: Map.put(large, :ttfb_avg_ms, result[:ttfb_avg]), else: large
+    large = if result[:ttfb_p95], do: Map.put(large, :ttfb_p95_ms, result[:ttfb_p95]), else: large
+    large = if result[:ttfb_min], do: Map.put(large, :ttfb_min_ms, result[:ttfb_min]), else: large
+    large = if result[:ttfb_max], do: Map.put(large, :ttfb_max_ms, result[:ttfb_max]), else: large
+
+    base |> Map.merge(bytes_metrics) |> Map.merge(large)
   end
 
   # =============================================================================
   # Small Payload Display
   # =============================================================================
 
-  defp display_results(protocol, results, proxy_available, base_port, num_ports, show_summary) do
-    Common.display_header(protocol)
+  defp display_results(protocol, results, proxy_available, base_port, num_ports, show_summary, payload_mode) do
+    if payload_mode == :large do
+      IO.puts("\n" <> String.duplicate("=", 100))
+      title = protocol_title(protocol)
+      IO.puts("  #{title} LARGE FILE TRANSFER RESULTS (#{length(results)} scenarios)")
+      IO.puts(String.duplicate("=", 100))
+    else
+      Common.display_header(protocol)
+    end
 
     Enum.each(results, fn {name, concurrency, total, scenario_num_ports, direct, proxy} ->
-      Common.display_scenario_header(name, concurrency, total, scenario_num_ports)
-      Common.display_table_header(protocol)
+      if payload_mode == :large do
+        file_size_mb = direct[:file_size_mb] || (proxy && proxy[:file_size_mb]) || 0
+        total_mb = file_size_mb * total
+
+        IO.puts(
+          "\n📁 #{name} (#{file_size_mb}MB files × #{total} = #{total_mb}MB, #{concurrency} concurrent, #{scenario_num_ports} ports)"
+        )
+
+        IO.puts(String.duplicate("-", 80))
+        IO.puts(Common.format_row(["Metric", "Direct", "Proxy", "Overhead"]))
+        IO.puts(String.duplicate("-", 80))
+      else
+        Common.display_scenario_header(name, concurrency, total, scenario_num_ports)
+        Common.display_table_header(protocol)
+      end
 
       if proxy_available and proxy do
         Common.display_basic_metrics(direct, proxy)
-        display_protocol_specific_stats(protocol, direct, proxy)
+
+        # Protocol-specific stats only for small/medium (large gets TTFB/integrity via display_basic_metrics)
+        if payload_mode != :large do
+          display_protocol_specific_stats(protocol, direct, proxy)
+        end
       else
         Common.display_no_proxy_metrics(direct)
-        display_no_proxy_protocol_stats(protocol, direct)
+
+        if payload_mode != :large do
+          display_no_proxy_protocol_stats(protocol, direct)
+        end
       end
 
       # Error details
@@ -1859,82 +1979,11 @@ defmodule LoadTest.Runner do
     IO.puts("\n" <> String.duplicate("=", 100))
 
     if proxy_available and show_summary do
-      display_summary(protocol, base_port, num_ports)
-    end
-  end
-
-  # =============================================================================
-  # Large Payload Display
-  # =============================================================================
-
-  defp display_large_results(
-         protocol,
-         results,
-         proxy_available,
-         _base_port,
-         _num_ports,
-         show_summary
-       ) do
-    IO.puts("\n" <> String.duplicate("=", 100))
-    title = protocol_title(protocol)
-    IO.puts("  #{title} LARGE FILE TRANSFER RESULTS (#{length(results)} scenarios)")
-    IO.puts(String.duplicate("=", 100))
-
-    Enum.each(results, fn {name, file_size_mb, concurrency, num_requests, scenario_num_ports,
-                           direct, proxy} ->
-      total_mb = file_size_mb * num_requests
-
-      IO.puts(
-        "\n📁 #{name} (#{file_size_mb}MB files × #{num_requests} = #{total_mb}MB, #{concurrency} concurrent, #{scenario_num_ports} ports)"
-      )
-
-      IO.puts(String.duplicate("-", 80))
-
-      # Table header
-      IO.puts(Common.format_row(["Metric", "Direct", "Proxy", "Overhead"]))
-      IO.puts(String.duplicate("-", 80))
-
-      if proxy_available and proxy do
-        LargeFileClient.display_throughput_metrics(direct, proxy)
-        LargeFileClient.display_ttfb_metrics(direct, proxy)
-        LargeFileClient.display_integrity_metrics(direct, proxy)
+      if payload_mode == :large do
+        Common.display_large_summary(protocol)
       else
-        LargeFileClient.display_no_proxy_throughput_metrics(direct)
+        display_summary(protocol, base_port, num_ports)
       end
-
-      # Error details
-      direct_label =
-        case protocol do
-          :http -> "Direct HTTP"
-          :https -> "Direct HTTPS"
-          :https1_https2 -> "Direct HTTPS"
-          :http1_http2 -> "Direct HTTP"
-          :http2_http1 -> "Direct HTTP/2"
-          :https2_https1 -> "Direct HTTP/2"
-          :http2 -> "Direct HTTP/2"
-          :websocket -> "Direct WebSocket"
-          :http_passthrough -> "Direct HTTP"
-          :https_passthrough -> "Direct HTTPS"
-        end
-
-      Common.display_errors(direct_label, direct)
-
-      if proxy_available and proxy != nil do
-        proxy_label =
-          if protocol in [:http_passthrough, :https_passthrough] do
-            "Proxy (Passthrough)"
-          else
-            "Proxy"
-          end
-
-        Common.display_errors(proxy_label, proxy)
-      end
-    end)
-
-    IO.puts("\n" <> String.duplicate("=", 100))
-
-    if proxy_available and show_summary do
-      LargeFileClient.display_summary(protocol)
     end
   end
 
@@ -2070,7 +2119,8 @@ LoadTest.Runner.run(protocol,
   delay_ms: delay_ms,
   payload_mode: payload_mode,
   http_methods: http_methods,
-  show_summary: show_summary
+  show_summary: show_summary,
+  cores_override: cores_override
 )
 
 # Print server-side performance report

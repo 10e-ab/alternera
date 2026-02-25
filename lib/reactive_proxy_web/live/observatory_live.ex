@@ -11,35 +11,51 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   on_mount {ReactiveProxyWeb.LiveUserAuth, :live_user_required}
 
   alias ReactiveProxy.Observatory.{PerformanceMetric, PullWorker, TestResult, TestRun}
+  alias ReactiveProxyWeb.ProxyMonitor.FilterHelpers
 
   @pubsub_topic "observatory:runs"
   @page_size 25
 
-  @time_ranges %{
-    "24h" => 1,
-    "7d" => 7,
-    "30d" => 30,
-    "90d" => 90,
-    "all" => nil
-  }
-
   @load_test_protocols ~w(http https http2 http1_http2 http2_http1 https1_https2 https2_https1 websocket http_passthrough https_passthrough)
+
+  @scenario_labels %{1 => "Light", 2 => "Medium", 3 => "Heavy", 4 => "Peak", 5 => "Overload"}
+  @valid_scenarios ~w(1 2 3 4 5)
+  @all_scenario_ints Enum.map(@valid_scenarios, &String.to_integer/1)
+
+  @valid_payloads ~w(small medium large)
+  @warmup_options ~w(0 1 2 3)
+
+  @chart_colors [
+    "#3B82F6",
+    "#EF4444",
+    "#10B981",
+    "#F59E0B",
+    "#8B5CF6",
+    "#EC4899",
+    "#14B8A6",
+    "#F97316",
+    "#6366F1",
+    "#84CC16",
+    "#06B6D4",
+    "#E11D48"
+  ]
 
   # Default values for URL params - params matching these are omitted from the URL
   @defaults %{
-    "trends_tab" => "system",
-    "time_range" => "30d",
+    "trends_tab" => "load",
+    "time_range" => "1440",
     "protocol" => "http",
     "scenario" => "1",
+    "payload" => "small",
     "trends_collapsed" => "false",
-    "filters_collapsed" => "true",
+    "filters_collapsed" => "false",
     "filter_type" => "",
-    "filter_status" => ""
+    "filter_status" => "",
+    "filter_payload" => "",
+    "show_direct" => "true"
   }
 
   @valid_trends_tabs ~w(system load)
-  @valid_time_ranges ~w(24h 7d 30d 90d all)
-  @valid_scenarios ~w(1 2 3 4 5)
   @valid_filter_types ~w(system load)
   @valid_filter_statuses ~w(passed failed error running pending)
 
@@ -55,26 +71,25 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       actor = ReactiveProxy.SystemActor.new()
 
       filters = %{"type" => "", "status" => ""}
-      {runs, total_count} = get_runs_with_count(filters, 1, actor)
 
       {:ok,
        socket
        |> stream_configure(:runs, dom_id: &"run-#{&1.id}")
-       |> stream(:runs, runs)
+       |> stream(:runs, [])
        |> assign(
          page_title: "Observatory",
          current_scope: current_user,
          timezone: current_user.timezone || "UTC",
-         total_count: total_count,
-         displayed_count: length(runs),
+         total_count: 0,
+         displayed_count: 0,
          # Filters
          filters: filters,
          filter_form: to_form(filters, as: :filters),
-         filters_collapsed: true,
+         filters_collapsed: false,
          active_filter_count: 0,
          # Pagination
          current_page: 1,
-         total_pages: max(ceil(total_count / @page_size), 1),
+         total_pages: 1,
          per_page: @page_size,
          # Compare selection
          selected_runs: MapSet.new(),
@@ -85,14 +100,29 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
          system_running?: has_active_run?(:system, actor),
          load_running?: has_active_run?(:load, actor),
          # Trends
-         trends_tab: "system",
-         time_range: "30d",
-         protocol: "http",
-         scenario: "1",
+         trends_tab: "load",
+         time_range: "1440",
+         protocols: ["http"],
+         scenarios: [1],
+         payloads: ["small"],
          trends_collapsed: false,
          system_trend_empty?: true,
+         trends_loading?: false,
+         trends_initialized?: false,
          load_trend_empty?: true,
+         show_direct: true,
+         date_from: "",
+         date_to: "",
          load_test_protocols: @load_test_protocols,
+         selected_load_protocols: MapSet.new(@load_test_protocols),
+         selected_payloads: MapSet.new(["small"]),
+         selected_warmup: "1",
+         selected_multiplier: System.get_env("LOAD_TEST_MULTIPLIER") || "1",
+         show_load_selector: false,
+         scenario_labels: @scenario_labels,
+         all_scenario_ints: @all_scenario_ints,
+         valid_payloads: @valid_payloads,
+         warmup_options: @warmup_options,
          # URL state
          url_params: %{},
          current_uri: "/observatory"
@@ -104,89 +134,172 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
 
   @impl true
   def handle_params(params, _uri, socket) do
-    # Read state from URL params (with defaults, validated)
-    trends_tab =
-      validated_param(params["trends_tab"], @valid_trends_tabs, @defaults["trends_tab"])
-
-    time_range =
-      validated_param(params["time_range"], @valid_time_ranges, @defaults["time_range"])
-
-    protocol = validated_param(params["protocol"], @load_test_protocols, @defaults["protocol"])
-    scenario = validated_param(params["scenario"], @valid_scenarios, @defaults["scenario"])
-    trends_collapsed = (params["trends_collapsed"] || @defaults["trends_collapsed"]) == "true"
-    filters_collapsed = (params["filters_collapsed"] || @defaults["filters_collapsed"]) == "true"
-    filter_type = validated_param(params["filter_type"], @valid_filter_types, "")
-    filter_status = validated_param(params["filter_status"], @valid_filter_statuses, "")
-
-    new_filters = %{"type" => filter_type, "status" => filter_status}
+    parsed = parse_url_params(params)
+    new_filters = parsed.filters
     old_filters = socket.assigns.filters
 
-    # Build url_params and current_uri
-    url_params =
-      build_url_params(params, %{
-        trends_tab: trends_tab,
-        time_range: time_range,
-        protocol: protocol,
-        scenario: scenario,
-        trends_collapsed: trends_collapsed,
-        filters_collapsed: filters_collapsed,
-        filter_type: filter_type,
-        filter_status: filter_status
-      })
-
-    current_uri = build_observatory_uri(url_params)
-
-    # Check if tab changed (need two-phase render for charts)
-    tab_changed = trends_tab != socket.assigns.trends_tab
+    # Detect what actually changed (before updating assigns)
+    changes = detect_param_changes(parsed, socket.assigns)
 
     socket =
       socket
       |> assign(
-        trends_tab: trends_tab,
-        time_range: time_range,
-        protocol: protocol,
-        scenario: scenario,
-        trends_collapsed: trends_collapsed,
-        filters_collapsed: filters_collapsed,
-        url_params: url_params,
-        current_uri: current_uri
+        trends_tab: parsed.trends_tab,
+        time_range: parsed.time_range,
+        date_from: parsed.date_from,
+        date_to: parsed.date_to,
+        protocols: parsed.protocols,
+        scenarios: parsed.scenarios,
+        payloads: parsed.payloads,
+        trends_collapsed: parsed.trends_collapsed,
+        filters_collapsed: parsed.filters_collapsed,
+        show_direct: parsed.show_direct,
+        url_params: parsed.url_params,
+        current_uri: parsed.current_uri
       )
-
-    # If filters changed, re-fetch runs and reset stream
-    socket =
-      if new_filters != old_filters do
-        actor = ReactiveProxy.SystemActor.new()
-        {runs, total_count} = get_runs_with_count(new_filters, 1, actor)
-        active_count = count_active_filters(new_filters)
-        total_pages = max(ceil(total_count / @page_size), 1)
-
-        socket
-        |> stream(:runs, runs, reset: true)
-        |> assign(
-          filters: new_filters,
-          filter_form: to_form(new_filters, as: :filters),
-          active_filter_count: active_count,
-          total_count: total_count,
-          displayed_count: length(runs),
-          current_page: 1,
-          total_pages: total_pages,
-          expanded_ids: MapSet.new(),
-          expanded_data: %{}
-        )
-      else
-        socket
-      end
-
-    # Load trend data - use two-phase render if tab changed
-    socket =
-      if tab_changed do
-        send(self(), :refresh_trend_charts)
-        socket
-      else
-        load_trend_data(socket)
-      end
+      |> maybe_reload_runs(changes, new_filters, old_filters)
+      |> maybe_reload_trends(changes)
 
     {:noreply, socket}
+  end
+
+  defp parse_url_params(params) do
+    trends_tab =
+      validated_param(params["trends_tab"], @valid_trends_tabs, @defaults["trends_tab"])
+
+    time_range = params["time_range"] || @defaults["time_range"]
+    {date_from, date_to} = parse_date_range(params, time_range)
+    {protocols, scenarios_str, scenarios, payloads} = parse_multi_select_params(params)
+
+    toggles = parse_toggle_params(params)
+    filters = parse_filter_params(params)
+
+    url_params =
+      build_url_params(params, %{
+        trends_tab: trends_tab,
+        time_range: time_range,
+        date_from: date_from,
+        date_to: date_to,
+        protocol: serialize_multi_select(protocols, @load_test_protocols),
+        scenario: serialize_multi_select(scenarios_str, @valid_scenarios),
+        payload: serialize_multi_select(payloads, @valid_payloads),
+        trends_collapsed: toggles.trends_collapsed,
+        filters_collapsed: toggles.filters_collapsed,
+        filter_type: filters["type"],
+        filter_status: filters["status"],
+        filter_payload: filters["payload"],
+        show_direct: toggles.show_direct
+      })
+
+    %{
+      trends_tab: trends_tab,
+      time_range: time_range,
+      date_from: date_from,
+      date_to: date_to,
+      protocols: protocols,
+      scenarios: scenarios,
+      payloads: payloads,
+      trends_collapsed: toggles.trends_collapsed,
+      filters_collapsed: toggles.filters_collapsed,
+      show_direct: toggles.show_direct,
+      filters: filters,
+      url_params: url_params,
+      current_uri: build_observatory_uri(url_params)
+    }
+  end
+
+  defp parse_date_range(params, "custom"),
+    do: {params["date_from"] || "", params["date_to"] || ""}
+
+  defp parse_date_range(_params, _time_range), do: {"", ""}
+
+  defp parse_multi_select_params(params) do
+    protocols =
+      parse_multi_select(params["protocol"] || @defaults["protocol"], @load_test_protocols)
+
+    scenarios_str =
+      parse_multi_select(params["scenario"] || @defaults["scenario"], @valid_scenarios)
+
+    payloads =
+      parse_multi_select(params["payload"] || @defaults["payload"], @valid_payloads)
+
+    {protocols, scenarios_str, Enum.map(scenarios_str, &String.to_integer/1), payloads}
+  end
+
+  defp parse_toggle_params(params) do
+    %{
+      trends_collapsed: (params["trends_collapsed"] || @defaults["trends_collapsed"]) == "true",
+      filters_collapsed:
+        (params["filters_collapsed"] || @defaults["filters_collapsed"]) == "true",
+      show_direct: (params["show_direct"] || @defaults["show_direct"]) == "true"
+    }
+  end
+
+  defp parse_filter_params(params) do
+    %{
+      "type" => validated_param(params["filter_type"], @valid_filter_types, ""),
+      "status" => validated_param(params["filter_status"], @valid_filter_statuses, ""),
+      "payload" => validated_param(params["filter_payload"], @valid_payloads, "")
+    }
+  end
+
+  defp detect_param_changes(parsed, assigns) do
+    initial_load = not assigns.trends_initialized?
+
+    time_range_changed =
+      parsed.time_range != assigns.time_range or
+        parsed.date_from != assigns.date_from or
+        parsed.date_to != assigns.date_to
+
+    trend_params_changed =
+      parsed.protocols != assigns.protocols or
+        parsed.scenarios != assigns.scenarios or
+        parsed.payloads != assigns.payloads or
+        parsed.show_direct != assigns.show_direct
+
+    tab_changed = parsed.trends_tab != assigns.trends_tab
+
+    %{
+      initial_load: initial_load,
+      time_range_changed: time_range_changed,
+      trends_need_reload:
+        initial_load or tab_changed or time_range_changed or trend_params_changed
+    }
+  end
+
+  defp maybe_reload_runs(socket, changes, new_filters, old_filters) do
+    if changes.initial_load or new_filters != old_filters or changes.time_range_changed do
+      actor = ReactiveProxy.SystemActor.new()
+      bounds = time_range_bounds(socket)
+      {runs, total_count} = get_runs_with_count(new_filters, 1, actor, bounds)
+      active_count = count_active_filters(new_filters)
+      total_pages = max(ceil(total_count / @page_size), 1)
+
+      socket
+      |> stream(:runs, runs, reset: true)
+      |> assign(
+        filters: new_filters,
+        filter_form: to_form(new_filters, as: :filters),
+        active_filter_count: active_count,
+        total_count: total_count,
+        displayed_count: length(runs),
+        current_page: 1,
+        total_pages: total_pages,
+        expanded_ids: MapSet.new(),
+        expanded_data: %{}
+      )
+    else
+      socket
+    end
+  end
+
+  defp maybe_reload_trends(socket, changes) do
+    if changes.trends_need_reload do
+      send(self(), :refresh_trend_charts)
+      assign(socket, trends_loading?: true, trends_initialized?: true)
+    else
+      socket
+    end
   end
 
   # Filter events
@@ -197,6 +310,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       socket.assigns.url_params
       |> Map.put("filter_type", new_filters["type"] || "")
       |> Map.put("filter_status", new_filters["status"] || "")
+      |> Map.put("filter_payload", new_filters["payload"] || "")
 
     {:noreply, push_patch(socket, to: build_observatory_uri(url_params))}
   end
@@ -206,6 +320,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       socket.assigns.url_params
       |> Map.delete("filter_type")
       |> Map.delete("filter_status")
+      |> Map.delete("filter_payload")
 
     {:noreply, push_patch(socket, to: build_observatory_uri(url_params))}
   end
@@ -230,14 +345,62 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   end
 
   def handle_event("trigger_load", _, socket) do
-    case enqueue_pull_worker("load") do
-      {:ok, _job} ->
-        {:noreply, assign(socket, load_running?: true)}
+    protocols = MapSet.to_list(socket.assigns.selected_load_protocols)
+    payloads = MapSet.to_list(socket.assigns.selected_payloads)
 
-      {:error, reason} ->
-        Logger.error("Observatory: failed to enqueue load test: #{inspect(reason)}")
-        {:noreply, put_flash(socket, :error, "Failed to start load tests")}
+    cond do
+      protocols == [] ->
+        {:noreply, put_flash(socket, :error, "Select at least one protocol")}
+
+      payloads == [] ->
+        {:noreply, put_flash(socket, :error, "Select at least one payload size")}
+
+      true ->
+        load_config = %{
+          "protocols" => protocols,
+          "payloads" => payloads,
+          "warmup" => socket.assigns.selected_warmup,
+          "multiplier" => socket.assigns.selected_multiplier
+        }
+
+        case enqueue_pull_worker("load", load_config) do
+          {:ok, _job} ->
+            {:noreply, assign(socket, load_running?: true, show_load_selector: false)}
+
+          {:error, reason} ->
+            Logger.error("Observatory: failed to enqueue load test: #{inspect(reason)}")
+            {:noreply, put_flash(socket, :error, "Failed to start load tests")}
+        end
     end
+  end
+
+  def handle_event("toggle_load_protocol", %{"protocol" => protocol}, socket) do
+    selected = socket.assigns.selected_load_protocols
+
+    selected =
+      if MapSet.member?(selected, protocol) do
+        MapSet.delete(selected, protocol)
+      else
+        MapSet.put(selected, protocol)
+      end
+
+    {:noreply, assign(socket, selected_load_protocols: selected)}
+  end
+
+  def handle_event("select_all_load_protocols", _, socket) do
+    {:noreply, assign(socket, selected_load_protocols: MapSet.new(@load_test_protocols))}
+  end
+
+  def handle_event("deselect_all_load_protocols", _, socket) do
+    {:noreply, assign(socket, selected_load_protocols: MapSet.new())}
+  end
+
+  def handle_event("toggle_load_selector", _, socket) do
+    {:noreply, assign(socket, show_load_selector: !socket.assigns.show_load_selector)}
+  end
+
+  def handle_event("close_load_selector", _, socket) do
+    {:noreply, assign(socket, show_load_selector: false)}
   end
 
   # Compare selection
@@ -308,19 +471,135 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     {:noreply, push_patch(socket, to: build_observatory_uri(url_params))}
   end
 
-  def handle_event("change_time_range", %{"range" => range}, socket) do
-    url_params = Map.put(socket.assigns.url_params, "time_range", range)
+  def handle_event("change_time_range", %{"time_range" => time_range}, socket) do
+    url_params =
+      socket.assigns.url_params
+      |> Map.put("time_range", time_range)
+      |> Map.delete("date_from")
+      |> Map.delete("date_to")
+
     {:noreply, push_patch(socket, to: build_observatory_uri(url_params))}
   end
 
-  def handle_event("change_protocol", %{"protocol" => protocol}, socket) do
-    url_params = Map.put(socket.assigns.url_params, "protocol", protocol)
+  def handle_event("chart_zoomed", %{"from" => from_str, "to" => to_str}, socket) do
+    with {:ok, from, _} <- DateTime.from_iso8601(from_str),
+         {:ok, to, _} <- DateTime.from_iso8601(to_str) do
+      timezone = socket.assigns.timezone
+      from_formatted = format_datetime_local(from, timezone)
+      to_formatted = format_datetime_local(to, timezone)
+
+      url_params =
+        socket.assigns.url_params
+        |> Map.put("time_range", "custom")
+        |> Map.put("date_from", from_formatted)
+        |> Map.put("date_to", to_formatted)
+
+      {:noreply, push_patch(socket, to: build_observatory_uri(url_params))}
+    else
+      _ ->
+        Logger.error("Observatory: invalid zoom timestamps: from=#{from_str}, to=#{to_str}")
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("change_date_range", params, socket) do
+    date_from = params["date_from"] || socket.assigns.date_from
+    date_to = params["date_to"] || socket.assigns.date_to
+
+    url_params =
+      socket.assigns.url_params
+      |> Map.put("time_range", "custom")
+      |> Map.put("date_from", date_from)
+      |> Map.put("date_to", date_to)
+
     {:noreply, push_patch(socket, to: build_observatory_uri(url_params))}
   end
 
-  def handle_event("change_scenario", %{"scenario" => scenario}, socket) do
-    url_params = Map.put(socket.assigns.url_params, "scenario", scenario)
+  def handle_event("change_protocol", %{"protocol" => "all"}, socket) do
+    all_selected? = length(socket.assigns.protocols) == length(@load_test_protocols)
+    new_str = if all_selected?, do: "none", else: "all"
+    url_params = Map.put(socket.assigns.url_params, "protocol", new_str)
     {:noreply, push_patch(socket, to: build_observatory_uri(url_params))}
+  end
+
+  def handle_event("change_protocol", %{"protocol" => proto}, socket) do
+    new_protocols = toggle_in_list(socket.assigns.protocols, proto)
+    str = serialize_multi_select(new_protocols, @load_test_protocols)
+    url_params = Map.put(socket.assigns.url_params, "protocol", str)
+    {:noreply, push_patch(socket, to: build_observatory_uri(url_params))}
+  end
+
+  def handle_event("change_scenario", %{"scenario" => "all"}, socket) do
+    all_selected? = length(socket.assigns.scenarios) == length(@all_scenario_ints)
+    new_str = if all_selected?, do: "none", else: "all"
+    url_params = Map.put(socket.assigns.url_params, "scenario", new_str)
+    {:noreply, push_patch(socket, to: build_observatory_uri(url_params))}
+  end
+
+  def handle_event("change_scenario", %{"scenario" => scenario_str}, socket) do
+    case Integer.parse(scenario_str) do
+      {scenario, ""} ->
+        new_scenarios = toggle_in_list(socket.assigns.scenarios, scenario)
+        str_list = Enum.map(new_scenarios, &to_string/1)
+        str = serialize_multi_select(str_list, @valid_scenarios)
+        url_params = Map.put(socket.assigns.url_params, "scenario", str)
+        {:noreply, push_patch(socket, to: build_observatory_uri(url_params))}
+
+      _ ->
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("toggle_direct", _, socket) do
+    new_val = !socket.assigns.show_direct
+    url_params = Map.put(socket.assigns.url_params, "show_direct", to_string(new_val))
+    {:noreply, push_patch(socket, to: build_observatory_uri(url_params))}
+  end
+
+  # Payload trend filter pills
+
+  def handle_event("change_payload", %{"payload" => "all"}, socket) do
+    all_selected? = length(socket.assigns.payloads) == length(@valid_payloads)
+    new_str = if all_selected?, do: "none", else: "all"
+    url_params = Map.put(socket.assigns.url_params, "payload", new_str)
+    {:noreply, push_patch(socket, to: build_observatory_uri(url_params))}
+  end
+
+  def handle_event("change_payload", %{"payload" => payload}, socket) do
+    new_payloads = toggle_in_list(socket.assigns.payloads, payload)
+    str = serialize_multi_select(new_payloads, @valid_payloads)
+    url_params = Map.put(socket.assigns.url_params, "payload", str)
+    {:noreply, push_patch(socket, to: build_observatory_uri(url_params))}
+  end
+
+  # Load test trigger: payload & warmup selectors
+
+  def handle_event("toggle_load_payload", %{"payload" => payload}, socket) do
+    selected = socket.assigns.selected_payloads
+
+    selected =
+      if MapSet.member?(selected, payload) do
+        MapSet.delete(selected, payload)
+      else
+        MapSet.put(selected, payload)
+      end
+
+    {:noreply, assign(socket, selected_payloads: selected)}
+  end
+
+  def handle_event("change_load_warmup", %{"warmup" => warmup}, socket) do
+    warmup = if warmup in @warmup_options, do: warmup, else: "1"
+    {:noreply, assign(socket, selected_warmup: warmup)}
+  end
+
+  def handle_event("change_load_multiplier", %{"multiplier" => multiplier}, socket) do
+    case Integer.parse(multiplier) do
+      {n, ""} when n >= 1 and n <= 100 ->
+        {:noreply, assign(socket, selected_multiplier: to_string(n))}
+
+      _ ->
+        {:noreply, assign(socket, selected_multiplier: "1")}
+    end
   end
 
   # Collapsible sections
@@ -334,9 +613,13 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   # Private helpers for trigger events
 
   # Enqueue via PullWorker to avoid blocking git commands in the LiveView process
-  defp enqueue_pull_worker(test_type) do
+  defp enqueue_pull_worker(test_type, load_config \\ %{}) do
     if ReactiveProxy.Features.observatory_enabled?() do
-      %{"test_type" => test_type, "trigger" => "manual"}
+      args =
+        load_config
+        |> Map.merge(%{"test_type" => test_type, "trigger" => "manual"})
+
+      args
       |> PullWorker.new()
       |> Oban.insert()
     else
@@ -346,7 +629,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
 
   @impl true
   def handle_info(:refresh_trend_charts, socket) do
-    {:noreply, load_trend_data(socket)}
+    {:noreply, socket |> load_trend_data() |> assign(trends_loading?: false)}
   end
 
   # PubSub
@@ -449,19 +732,6 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
           <div class="flex items-center gap-4 mb-4 border-b border-gray-200 dark:border-gray-700">
             <button
               phx-click="change_trends_tab"
-              phx-value-tab="system"
-              class={[
-                "px-4 py-2 text-sm font-medium border-b-2 -mb-px",
-                if(@trends_tab == "system",
-                  do: "border-blue-500 text-blue-600 dark:text-blue-400",
-                  else: "border-transparent text-gray-500 hover:text-gray-700"
-                )
-              ]}
-            >
-              System Tests
-            </button>
-            <button
-              phx-click="change_trends_tab"
               phx-value-tab="load"
               class={[
                 "px-4 py-2 text-sm font-medium border-b-2 -mb-px",
@@ -473,27 +743,19 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
             >
               Load Tests
             </button>
-          </div>
-
-          <%!-- Time Range Pills --%>
-          <div class="flex items-center gap-2 mb-4">
-            <span class="text-sm text-gray-500">Time range:</span>
-            <%= for range <- ["24h", "7d", "30d", "90d", "all"] do %>
-              <button
-                phx-click="change_time_range"
-                phx-value-range={range}
-                class={[
-                  "px-3 py-1 text-xs rounded-full",
-                  if(@time_range == range,
-                    do: "bg-blue-500 text-white",
-                    else:
-                      "bg-gray-100 text-gray-600 hover:bg-gray-200 dark:bg-gray-700 dark:text-gray-300"
-                  )
-                ]}
-              >
-                {range}
-              </button>
-            <% end %>
+            <button
+              phx-click="change_trends_tab"
+              phx-value-tab="system"
+              class={[
+                "px-4 py-2 text-sm font-medium border-b-2 -mb-px",
+                if(@trends_tab == "system",
+                  do: "border-blue-500 text-blue-600 dark:text-blue-400",
+                  else: "border-transparent text-gray-500 hover:text-gray-700"
+                )
+              ]}
+            >
+              System Tests
+            </button>
           </div>
 
           <%!-- System Test Chart --%>
@@ -521,48 +783,87 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
 
           <%!-- Load Test Charts --%>
           <%= if @trends_tab == "load" do %>
-            <%!-- Protocol / Scenario Filters --%>
+            <%!-- Load Test Filters --%>
             <div class="flex flex-wrap items-center gap-4 mb-4">
-              <div class="flex items-center gap-2">
+              <div class="flex flex-wrap items-center gap-2">
                 <span class="text-sm text-gray-500">Protocol:</span>
+                <.loading_pill
+                  click="change_protocol"
+                  param="protocol"
+                  value="all"
+                  label="All"
+                  selected={length(@protocols) == length(@load_test_protocols)}
+                />
                 <%= for proto <- @load_test_protocols do %>
-                  <button
-                    phx-click="change_protocol"
-                    phx-value-protocol={proto}
-                    class={[
-                      "px-3 py-1 text-xs rounded-full",
-                      if(@protocol == proto,
-                        do: "bg-blue-500 text-white",
-                        else:
-                          "bg-gray-100 text-gray-600 hover:bg-gray-200 dark:bg-gray-700 dark:text-gray-300"
-                      )
-                    ]}
-                  >
-                    {proto}
-                  </button>
+                  <.loading_pill
+                    click="change_protocol"
+                    param="protocol"
+                    value={proto}
+                    label={proto}
+                    selected={proto in @protocols}
+                  />
                 <% end %>
               </div>
-              <div class="flex items-center gap-2">
+              <div class="flex flex-wrap items-center gap-2">
                 <span class="text-sm text-gray-500">Scenario:</span>
-                <%= for {num, label} <- [{"1", "Light"}, {"2", "Medium"}, {"3", "Heavy"}, {"4", "Peak"}, {"5", "Overload"}] do %>
+                <.loading_pill
+                  click="change_scenario"
+                  param="scenario"
+                  value="all"
+                  label="All"
+                  selected={length(@scenarios) == length(@all_scenario_ints)}
+                />
+                <%= for {num, label} <- Enum.sort(@scenario_labels) do %>
+                  <.loading_pill
+                    click="change_scenario"
+                    param="scenario"
+                    value={to_string(num)}
+                    label={label}
+                    selected={num in @scenarios}
+                  />
+                <% end %>
+              </div>
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="text-sm text-gray-500">Payload:</span>
+                <.loading_pill
+                  click="change_payload"
+                  param="payload"
+                  value="all"
+                  label="All"
+                  selected={length(@payloads) == length(@valid_payloads)}
+                />
+                <%= for mode <- @valid_payloads do %>
+                  <.loading_pill
+                    click="change_payload"
+                    param="payload"
+                    value={mode}
+                    label={String.capitalize(mode)}
+                    selected={mode in @payloads}
+                  />
+                <% end %>
+              </div>
+              <div class="flex items-center gap-2 ml-auto">
+                <label class="flex items-center gap-1.5 cursor-pointer select-none">
+                  <span class="text-sm text-gray-500">Show Direct</span>
                   <button
-                    phx-click="change_scenario"
-                    phx-value-scenario={num}
+                    type="button"
+                    phx-click="toggle_direct"
                     class={[
-                      "px-3 py-1 text-xs rounded-full",
-                      if(@scenario == num,
-                        do: "bg-blue-500 text-white",
-                        else:
-                          "bg-gray-100 text-gray-600 hover:bg-gray-200 dark:bg-gray-700 dark:text-gray-300"
+                      "relative inline-flex h-5 w-9 items-center rounded-full transition-colors",
+                      if(@show_direct,
+                        do: "bg-blue-500",
+                        else: "bg-gray-300 dark:bg-gray-600"
                       )
                     ]}
                   >
-                    {label}
+                    <span class={[
+                      "inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform",
+                      if(@show_direct, do: "translate-x-4.5", else: "translate-x-0.5")
+                    ]} />
                   </button>
-                <% end %>
+                </label>
               </div>
             </div>
-
             <%= if @load_trend_empty? do %>
               <div class="bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700 p-6">
                 <div
@@ -574,11 +875,14 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
               </div>
             <% else %>
               <div class="space-y-4">
-                <%!-- Latency Chart --%>
+                <%!-- Proxy Overhead Chart --%>
                 <div class="bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700 p-6">
-                  <h2 class="text-lg font-medium mb-4">Latency Percentiles</h2>
+                  <h2 class="text-lg font-medium mb-1">Proxy Overhead</h2>
+                  <p class="text-sm text-gray-500 dark:text-gray-400 mb-4">
+                    Additional response time added by the proxy (avg - direct avg)
+                  </p>
                   <div
-                    id="latency-chart"
+                    id="overhead-chart"
                     phx-hook="ObservatoryChart"
                     phx-update="ignore"
                     style="min-height: 250px;"
@@ -586,11 +890,14 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                   </div>
                 </div>
 
-                <%!-- Throughput Chart --%>
+                <%!-- Server-Side Protocol Overhead Chart --%>
                 <div class="bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700 p-6">
-                  <h2 class="text-lg font-medium mb-4">Throughput</h2>
+                  <h2 class="text-lg font-medium mb-1">Server-Side Protocol Overhead</h2>
+                  <p class="text-sm text-gray-500 dark:text-gray-400 mb-4">
+                    Server-measured overhead per protocol (total request − outbound)
+                  </p>
                   <div
-                    id="throughput-chart"
+                    id="server-protocol-overhead-chart"
                     phx-hook="ObservatoryChart"
                     phx-update="ignore"
                     style="min-height: 250px;"
@@ -600,7 +907,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
 
                 <%!-- Response Time Chart --%>
                 <div class="bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700 p-6">
-                  <h2 class="text-lg font-medium mb-4">Avg Response Time (Proxy vs Direct)</h2>
+                  <h2 class="text-lg font-medium mb-4">Response Time</h2>
                   <div
                     id="response-time-chart"
                     phx-hook="ObservatoryChart"
@@ -610,9 +917,33 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                   </div>
                 </div>
 
+                <%!-- Throughput Chart --%>
+                <div class="bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700 p-6">
+                  <h2 class="text-lg font-medium mb-4">Throughput (Proxy vs Direct)</h2>
+                  <div
+                    id="throughput-chart"
+                    phx-hook="ObservatoryChart"
+                    phx-update="ignore"
+                    style="min-height: 250px;"
+                  >
+                  </div>
+                </div>
+
+                <%!-- Data Throughput Chart --%>
+                <div class="bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700 p-6">
+                  <h2 class="text-lg font-medium mb-4">Data Throughput (MB/s)</h2>
+                  <div
+                    id="data-throughput-chart"
+                    phx-hook="ObservatoryChart"
+                    phx-update="ignore"
+                    style="min-height: 250px;"
+                  >
+                  </div>
+                </div>
+
                 <%!-- Error Rate Chart --%>
                 <div class="bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700 p-6">
-                  <h2 class="text-lg font-medium mb-4">Error Rate</h2>
+                  <h2 class="text-lg font-medium mb-4">Error Rate (Proxy vs Direct)</h2>
                   <div
                     id="error-chart"
                     phx-hook="ObservatoryChart"
@@ -641,6 +972,29 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
           filter_form={@filter_form}
         >
           <.reactive_filter_select
+            label="Time Range"
+            name="time_range"
+            value={@time_range}
+            options={FilterHelpers.time_range_options()}
+            phx-change="change_time_range"
+          />
+          <.reactive_filter_text_input
+            :if={@time_range == "custom"}
+            label="From Date"
+            name="date_from"
+            value={@date_from}
+            type="datetime-local"
+            phx-change="change_date_range"
+          />
+          <.reactive_filter_text_input
+            :if={@time_range == "custom"}
+            label="To Date"
+            name="date_to"
+            value={@date_to}
+            type="datetime-local"
+            phx-change="change_date_range"
+          />
+          <.reactive_filter_select
             label="Type"
             name="filters[type]"
             value={@filters["type"]}
@@ -657,6 +1011,17 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
               {"Error", "error"},
               {"Running", "running"},
               {"Pending", "pending"}
+            ]}
+          />
+          <.reactive_filter_select
+            label="Size"
+            name="filters[payload]"
+            value={@filters["payload"]}
+            options={[
+              {"All Sizes", ""},
+              {"Small", "small"},
+              {"Medium", "medium"},
+              {"Large", "large"}
             ]}
           />
 
@@ -685,22 +1050,147 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
               <.icon name="hero-play" class="w-4 h-4 mr-1" />
               {if @system_running?, do: "System Running...", else: "Run System"}
             </button>
-            <button
-              type="button"
-              phx-click="trigger_load"
-              disabled={@load_running?}
-              class={[
-                "h-[38px] px-4 text-sm rounded-md focus:outline-none focus:ring-2 focus:ring-green-500 flex items-center",
-                if(@load_running?,
-                  do:
-                    "bg-gray-300 dark:bg-gray-700 text-gray-500 dark:text-gray-400 cursor-not-allowed",
-                  else: "bg-green-600 text-white hover:bg-green-700"
-                )
-              ]}
-            >
-              <.icon name="hero-play" class="w-4 h-4 mr-1" />
-              {if @load_running?, do: "Load Running...", else: "Run Load"}
-            </button>
+            <div class="relative">
+              <button
+                type="button"
+                phx-click="toggle_load_selector"
+                class={[
+                  "h-[38px] px-4 text-sm rounded-md focus:outline-none focus:ring-2 focus:ring-green-500 flex items-center",
+                  if(@load_running?,
+                    do:
+                      "bg-gray-300 dark:bg-gray-700 text-gray-500 dark:text-gray-400 cursor-not-allowed",
+                    else: "bg-green-600 text-white hover:bg-green-700"
+                  )
+                ]}
+                disabled={@load_running?}
+              >
+                <.icon name="hero-play" class="w-4 h-4 mr-1" />
+                {if @load_running?, do: "Load Running...", else: "Run Load"}
+                <.icon name="hero-chevron-down" class="w-3 h-3 ml-1" />
+              </button>
+              <%= if @show_load_selector do %>
+                <div
+                  class="absolute right-0 top-full mt-1 z-50 bg-white dark:bg-[#18181B] border border-gray-200 dark:border-gray-700 rounded-lg shadow-lg"
+                  phx-click-away="close_load_selector"
+                >
+                  <div class="min-w-[220px] p-3">
+                    <div class="flex items-center justify-between mb-2 text-xs">
+                      <span class="font-medium text-gray-700 dark:text-gray-300">Protocols</span>
+                      <div class="flex gap-2">
+                        <button
+                          type="button"
+                          phx-click="select_all_load_protocols"
+                          class="text-blue-600 dark:text-blue-400 hover:underline"
+                        >
+                          All
+                        </button>
+                        <button
+                          type="button"
+                          phx-click="deselect_all_load_protocols"
+                          class="text-blue-600 dark:text-blue-400 hover:underline"
+                        >
+                          None
+                        </button>
+                      </div>
+                    </div>
+                    <div class="space-y-1 max-h-[160px] overflow-y-auto">
+                      <label
+                        :for={protocol <- @load_test_protocols}
+                        class="flex items-center gap-2 px-2 py-1 rounded hover:bg-gray-100 dark:hover:bg-gray-700 cursor-pointer text-sm"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={MapSet.member?(@selected_load_protocols, protocol)}
+                          phx-click="toggle_load_protocol"
+                          phx-value-protocol={protocol}
+                          class="rounded border-gray-300 dark:border-gray-600"
+                        />
+                        <span class="text-gray-800 dark:text-gray-200">{protocol}</span>
+                      </label>
+                    </div>
+                    <div class="mt-2 pt-2 border-t border-gray-200 dark:border-gray-700">
+                      <span class="font-medium text-xs text-gray-700 dark:text-gray-300">
+                        Payload Size
+                      </span>
+                      <div class="flex gap-2 mt-1">
+                        <label
+                          :for={payload <- @valid_payloads}
+                          class="flex items-center gap-1.5 cursor-pointer text-sm"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={MapSet.member?(@selected_payloads, payload)}
+                            phx-click="toggle_load_payload"
+                            phx-value-payload={payload}
+                            class="rounded border-gray-300 dark:border-gray-600"
+                          />
+                          <span class="text-gray-800 dark:text-gray-200">
+                            {String.capitalize(payload)}
+                          </span>
+                        </label>
+                      </div>
+                    </div>
+                    <div class="mt-2 pt-2 border-t border-gray-200 dark:border-gray-700">
+                      <div class="flex items-center justify-between">
+                        <span class="font-medium text-xs text-gray-700 dark:text-gray-300">
+                          Warmup Rounds
+                        </span>
+                        <select
+                          phx-change="change_load_warmup"
+                          name="warmup"
+                          class="text-sm rounded border-gray-300 dark:border-gray-600 dark:bg-gray-800 py-0.5 px-2"
+                        >
+                          <option
+                            :for={w <- @warmup_options}
+                            value={w}
+                            selected={w == @selected_warmup}
+                          >
+                            {w}
+                          </option>
+                        </select>
+                      </div>
+                    </div>
+                    <div class="mt-2 pt-2 border-t border-gray-200 dark:border-gray-700">
+                      <div class="flex items-center justify-between">
+                        <span class="font-medium text-xs text-gray-700 dark:text-gray-300">
+                          Multiplier
+                        </span>
+                        <input
+                          type="number"
+                          name="multiplier"
+                          value={@selected_multiplier}
+                          min="1"
+                          max="100"
+                          phx-change="change_load_multiplier"
+                          class="text-sm rounded border-gray-300 dark:border-gray-600 dark:bg-gray-800 py-0.5 px-2 w-16 text-right"
+                        />
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      phx-click="trigger_load"
+                      disabled={
+                        @load_running? or MapSet.size(@selected_load_protocols) == 0 or
+                          MapSet.size(@selected_payloads) == 0
+                      }
+                      class={[
+                        "mt-2 w-full h-[32px] text-sm rounded-md flex items-center justify-center",
+                        if(
+                          @load_running? or MapSet.size(@selected_load_protocols) == 0 or
+                            MapSet.size(@selected_payloads) == 0,
+                          do:
+                            "bg-gray-300 dark:bg-gray-700 text-gray-500 dark:text-gray-400 cursor-not-allowed",
+                          else: "bg-green-600 text-white hover:bg-green-700"
+                        )
+                      ]}
+                    >
+                      <.icon name="hero-play" class="w-4 h-4 mr-1" />
+                      Run {MapSet.size(@selected_load_protocols) * MapSet.size(@selected_payloads)} Tests
+                    </button>
+                  </div>
+                </div>
+              <% end %>
+            </div>
           </:action>
         </.reactive_filter_panel>
 
@@ -730,14 +1220,14 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
               <% end %>
             </div>
           </:col>
+          <:col :let={run} label="Size">
+            <span class="text-xs text-gray-500">{run.payload || "—"}</span>
+          </:col>
           <:col :let={run} label="Status">
             <.obs_status_badge status={run.status} />
           </:col>
           <:col :let={run} label="Branch">
             {run.git_branch}
-          </:col>
-          <:col :let={run} label="Trigger">
-            {run.trigger}
           </:col>
           <:col :let={run} label="Started" class="w-44">
             <span class="text-gray-500">
@@ -796,6 +1286,34 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   end
 
   # Components
+
+  attr :click, :string, required: true
+  attr :value, :string, required: true
+  attr :label, :string, required: true
+  attr :selected, :boolean, required: true
+  attr :param, :string, required: true
+
+  defp loading_pill(assigns) do
+    ~H"""
+    <button
+      phx-click={@click}
+      {%{("phx-value-" <> @param) => @value}}
+      class={[
+        "group relative px-3 py-1 text-xs rounded-full",
+        if(@selected,
+          do: "bg-blue-500 text-white",
+          else:
+            "bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300 [&:not(.phx-click-loading)]:hover:bg-gray-200 [&:not(.phx-click-loading)]:dark:hover:bg-gray-600"
+        )
+      ]}
+    >
+      <span class="group-[.phx-click-loading]:opacity-30">{@label}</span>
+      <span class="hidden group-[.phx-click-loading]:flex absolute inset-0 items-center justify-center">
+        <span class="size-3 border-2 border-current border-t-transparent rounded-full animate-spin inline-block" />
+      </span>
+    </button>
+    """
+  end
 
   defp collapsible_section(assigns) do
     ~H"""
@@ -920,6 +1438,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       <.details_grid>
         <.details_section title="Run Info">
           <.details_field label="Protocol" value={@run.protocol || "—"} />
+          <.details_field label="Payload" value={@run.payload || "small"} />
           <.details_field label="Git SHA" value={@run.git_sha || "—"} monospace />
           <.details_field label="Branch" value={@run.git_branch || "—"} />
           <.details_field label="Trigger" value={to_string(@run.trigger)} />
@@ -928,8 +1447,13 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
             value={format_duration(@run.started_at, @run.finished_at)}
           />
         </.details_section>
-        <.details_section title="Test Summary">
-          <.details_field label="Scenarios" value={to_string(@run.total_tests || 0)} />
+        <.details_section title="Configuration">
+          <.details_field label="Warmup" value={config_value(@run, "warmup", "1")} />
+          <.details_field label="Scenarios" value={config_value(@run, "scenarios", "1,2,3,4")} />
+          <.details_field
+            label="Multiplier"
+            value={config_value(@run, "multiplier", "1") <> "x"}
+          />
           <.details_field label="Status" value={to_string(@run.status)} />
         </.details_section>
       </.details_grid>
@@ -946,20 +1470,20 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
               <div class="text-xs text-gray-400">req/s</div>
             </div>
           <% end %>
-          <%= if @summary[:p50_latency] do %>
+          <%= if @summary[:max_throughput] do %>
             <div class="bg-gray-50 dark:bg-gray-900/50 rounded-lg p-3 border border-gray-200 dark:border-gray-700">
-              <div class="text-xs text-gray-500 mb-1">P50 Latency</div>
+              <div class="text-xs text-gray-500 mb-1">Max Throughput</div>
               <div class="text-lg font-bold font-mono">
-                {format_metric_value(@summary.p50_latency, "ms")}
+                {format_metric_value(@summary.max_throughput, "req/s")}
               </div>
-              <div class="text-xs text-gray-400">ms (median)</div>
+              <div class="text-xs text-gray-400">req/s (peak)</div>
             </div>
           <% end %>
-          <%= if @summary[:p95_latency] do %>
+          <%= if @summary[:p95_response_time] do %>
             <div class="bg-gray-50 dark:bg-gray-900/50 rounded-lg p-3 border border-gray-200 dark:border-gray-700">
-              <div class="text-xs text-gray-500 mb-1">P95 Latency</div>
+              <div class="text-xs text-gray-500 mb-1">P95 Response Time</div>
               <div class="text-lg font-bold font-mono">
-                {format_metric_value(@summary.p95_latency, "ms")}
+                {format_metric_value(@summary.p95_response_time, "ms")}
               </div>
               <div class="text-xs text-gray-400">ms</div>
             </div>
@@ -1072,11 +1596,289 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
         </div>
       <% end %>
 
+      <%!-- Server Telemetry --%>
+      <%= if @data[:server_metrics] do %>
+        <.details_collapsible
+          title="Server Telemetry"
+          id={"server-telemetry-#{@run.id}"}
+        >
+          <.server_telemetry_section metrics={@data.server_metrics} run_id={@run.id} />
+        </.details_collapsible>
+      <% end %>
+
       <%= if @run.raw_output do %>
         <.details_collapsible title="Raw Output" id={"raw-output-#{@run.id}"}>
           <pre class="text-xs overflow-auto max-h-60 whitespace-pre-wrap">{@run.raw_output}</pre>
         </.details_collapsible>
       <% end %>
+    </div>
+    """
+  end
+
+  defp server_telemetry_section(assigns) do
+    pool = assigns.metrics["pool"] || %{}
+    timing = assigns.metrics["timing"] || %{}
+    db = assigns.metrics["db"] || %{}
+    assigns = assign(assigns, pool: pool, timing: timing, db: db)
+
+    ~H"""
+    <div class="space-y-4">
+      <%!-- Pool Lifecycle & HTTP/2 Flow Control --%>
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div class="bg-gray-50 dark:bg-gray-900/50 rounded-lg p-3 border border-gray-200 dark:border-gray-700">
+          <h5 class="text-xs font-semibold text-gray-500 uppercase mb-2">Pool Lifecycle</h5>
+          <dl class="text-xs space-y-1">
+            <.telemetry_stat label="Connections created" value={@pool["http2_connections_created"]} />
+            <.telemetry_stat
+              label="Connections exhausted"
+              value={@pool["http2_connections_exhausted"]}
+            />
+            <.telemetry_stat label="Pool cleanups" value={@pool["http2_pool_cleanups"]} />
+            <.telemetry_stat label="Sparse indices" value={@pool["http2_pool_sparse_indices"]} />
+            <.telemetry_stat label="GoAway received" value={@pool["http2_goaway_count"]} />
+            <.telemetry_stat label="Idle timeouts" value={@pool["idle_timeout_count"]} />
+            <.telemetry_stat label="Connections closed" value={@pool["connection_closed_count"]} />
+          </dl>
+        </div>
+
+        <div class="bg-gray-50 dark:bg-gray-900/50 rounded-lg p-3 border border-gray-200 dark:border-gray-700">
+          <h5 class="text-xs font-semibold text-gray-500 uppercase mb-2">HTTP/2 Flow Control</h5>
+          <dl class="text-xs space-y-1">
+            <.telemetry_stat
+              label="Fallback found"
+              value={@pool["http2_pool_fallback_found"]}
+            />
+            <.telemetry_stat
+              label="Fallback all full"
+              value={@pool["http2_pool_fallback_all_full"]}
+              warn_above={0}
+            />
+            <.telemetry_stat
+              label="Stream contention"
+              value={@pool["http2_stream_contention"]}
+            />
+            <.telemetry_stat label="Queue wait success" value={@pool["http2_queue_wait_success"]} />
+            <.telemetry_stat
+              label="Queue wait timeout"
+              value={@pool["http2_queue_wait_timeout"]}
+              warn_above={0}
+            />
+            <.telemetry_stat
+              label="Mailbox full"
+              value={@pool["http2_mailbox_full_count"]}
+              warn_above={0}
+            />
+            <.telemetry_stat
+              label="Immediate retry success"
+              value={@pool["http2_immediate_retry_success"]}
+            />
+          </dl>
+          <%= if @pool["http2_fallback_reasons"] && @pool["http2_fallback_reasons"] != %{} do %>
+            <div class="mt-2 pt-2 border-t border-gray-200 dark:border-gray-700">
+              <span class="text-xs text-gray-400">Fallback reasons:</span>
+              <dl class="text-xs space-y-0.5 mt-1">
+                <%= for {reason, count} <- @pool["http2_fallback_reasons"] do %>
+                  <.telemetry_stat label={reason} value={count} />
+                <% end %>
+              </dl>
+            </div>
+          <% end %>
+        </div>
+      </div>
+
+      <%!-- Per-Protocol Overhead Comparison --%>
+      <% h1_timing = @timing["total_request_h1"]
+      h2_timing = @timing["total_request_h2"]
+      h1_outbound = @timing["request_http1"]
+      h2_outbound = @timing["request_http2"] %>
+      <%= if h1_timing || h2_timing do %>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div class="bg-blue-50 dark:bg-blue-900/20 rounded-lg p-3 border border-blue-200 dark:border-blue-800">
+            <h5 class="text-xs font-semibold text-blue-700 dark:text-blue-300 uppercase mb-2">
+              HTTP/1.1 Overhead
+            </h5>
+            <%= if h1_timing do %>
+              <dl class="text-xs space-y-1">
+                <.telemetry_stat label="Requests" value={h1_timing["count"]} />
+                <div class="flex justify-between">
+                  <dt class="text-gray-500">Total Avg</dt>
+                  <dd class="font-mono text-gray-700 dark:text-gray-300">
+                    {format_us_value(h1_timing["avg"])}
+                  </dd>
+                </div>
+                <div class="flex justify-between">
+                  <dt class="text-gray-500">Total P95</dt>
+                  <dd class="font-mono text-gray-700 dark:text-gray-300">
+                    {format_us_value(h1_timing["p95"])}
+                  </dd>
+                </div>
+                <%= if h1_outbound do %>
+                  <div class="flex justify-between pt-1 border-t border-blue-200 dark:border-blue-700">
+                    <dt class="text-blue-600 dark:text-blue-400 font-medium">Overhead Avg</dt>
+                    <dd class="font-mono font-semibold text-blue-800 dark:text-blue-200">
+                      {format_us_value(safe_subtract(h1_timing["avg"], h1_outbound["avg"]))}
+                    </dd>
+                  </div>
+                  <div class="flex justify-between">
+                    <dt class="text-blue-600 dark:text-blue-400 font-medium">Overhead P95</dt>
+                    <dd class="font-mono font-semibold text-blue-800 dark:text-blue-200">
+                      {format_us_value(safe_subtract(h1_timing["p95"], h1_outbound["p95"]))}
+                    </dd>
+                  </div>
+                <% end %>
+              </dl>
+            <% else %>
+              <p class="text-xs text-gray-400">No HTTP/1.1 data</p>
+            <% end %>
+          </div>
+
+          <div class="bg-green-50 dark:bg-green-900/20 rounded-lg p-3 border border-green-200 dark:border-green-800">
+            <h5 class="text-xs font-semibold text-green-700 dark:text-green-300 uppercase mb-2">
+              HTTP/2 Overhead
+            </h5>
+            <%= if h2_timing do %>
+              <dl class="text-xs space-y-1">
+                <.telemetry_stat label="Requests" value={h2_timing["count"]} />
+                <div class="flex justify-between">
+                  <dt class="text-gray-500">Total Avg</dt>
+                  <dd class="font-mono text-gray-700 dark:text-gray-300">
+                    {format_us_value(h2_timing["avg"])}
+                  </dd>
+                </div>
+                <div class="flex justify-between">
+                  <dt class="text-gray-500">Total P95</dt>
+                  <dd class="font-mono text-gray-700 dark:text-gray-300">
+                    {format_us_value(h2_timing["p95"])}
+                  </dd>
+                </div>
+                <%= if h2_outbound do %>
+                  <div class="flex justify-between pt-1 border-t border-green-200 dark:border-green-700">
+                    <dt class="text-green-600 dark:text-green-400 font-medium">Overhead Avg</dt>
+                    <dd class="font-mono font-semibold text-green-800 dark:text-green-200">
+                      {format_us_value(safe_subtract(h2_timing["avg"], h2_outbound["avg"]))}
+                    </dd>
+                  </div>
+                  <div class="flex justify-between">
+                    <dt class="text-green-600 dark:text-green-400 font-medium">Overhead P95</dt>
+                    <dd class="font-mono font-semibold text-green-800 dark:text-green-200">
+                      {format_us_value(safe_subtract(h2_timing["p95"], h2_outbound["p95"]))}
+                    </dd>
+                  </div>
+                <% end %>
+              </dl>
+            <% else %>
+              <p class="text-xs text-gray-400">No HTTP/2 data</p>
+            <% end %>
+          </div>
+        </div>
+      <% end %>
+
+      <%!-- Server-Side Timing --%>
+      <% timing_rows = build_timing_rows(@timing) %>
+      <%= if timing_rows != [] do %>
+        <div class="bg-gray-50 dark:bg-gray-900/50 rounded-lg p-3 border border-gray-200 dark:border-gray-700">
+          <h5 class="text-xs font-semibold text-gray-500 uppercase mb-2">Server-Side Timing</h5>
+          <div class="overflow-x-auto">
+            <table class="w-full text-xs">
+              <thead>
+                <tr class="border-b border-gray-200 dark:border-gray-700">
+                  <th class="text-left py-1 pr-3 text-xs font-medium text-gray-400 uppercase">
+                    Metric
+                  </th>
+                  <th class="text-right py-1 px-2 text-xs font-medium text-gray-400">Count</th>
+                  <th class="text-right py-1 px-2 text-xs font-medium text-gray-400">Avg</th>
+                  <th class="text-right py-1 px-2 text-xs font-medium text-gray-400">P50</th>
+                  <th class="text-right py-1 px-2 text-xs font-medium text-gray-400">P95</th>
+                  <th class="text-right py-1 px-2 text-xs font-medium text-gray-400">P99</th>
+                  <th class="text-right py-1 pl-2 text-xs font-medium text-gray-400">Max</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-gray-100 dark:divide-gray-800">
+                <%= for {label, stats} <- timing_rows do %>
+                  <tr>
+                    <td class="py-1 pr-3 text-gray-500">{label}</td>
+                    <td class="py-1 px-2 text-right font-mono">{stats["count"]}</td>
+                    <td class="py-1 px-2 text-right font-mono">
+                      {format_us_value(stats["avg"])}
+                    </td>
+                    <td class="py-1 px-2 text-right font-mono">
+                      {format_us_value(stats["p50"])}
+                    </td>
+                    <td class="py-1 px-2 text-right font-mono">
+                      {format_us_value(stats["p95"])}
+                    </td>
+                    <td class="py-1 px-2 text-right font-mono">
+                      {format_us_value(stats["p99"])}
+                    </td>
+                    <td class="py-1 pl-2 text-right font-mono">
+                      {format_us_value(stats["max"])}
+                    </td>
+                  </tr>
+                <% end %>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      <% end %>
+
+      <%!-- Database Queue Times --%>
+      <% db_rows = build_timing_rows(@db) %>
+      <%= if db_rows != [] do %>
+        <div class="bg-gray-50 dark:bg-gray-900/50 rounded-lg p-3 border border-gray-200 dark:border-gray-700">
+          <h5 class="text-xs font-semibold text-gray-500 uppercase mb-2">Database</h5>
+          <div class="overflow-x-auto">
+            <table class="w-full text-xs">
+              <thead>
+                <tr class="border-b border-gray-200 dark:border-gray-700">
+                  <th class="text-left py-1 pr-3 text-xs font-medium text-gray-400 uppercase">
+                    Metric
+                  </th>
+                  <th class="text-right py-1 px-2 text-xs font-medium text-gray-400">Count</th>
+                  <th class="text-right py-1 px-2 text-xs font-medium text-gray-400">Avg</th>
+                  <th class="text-right py-1 px-2 text-xs font-medium text-gray-400">P95</th>
+                  <th class="text-right py-1 pl-2 text-xs font-medium text-gray-400">Max</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-gray-100 dark:divide-gray-800">
+                <%= for {label, stats} <- db_rows do %>
+                  <tr>
+                    <td class="py-1 pr-3 text-gray-500">{label}</td>
+                    <td class="py-1 px-2 text-right font-mono">{stats["count"]}</td>
+                    <td class="py-1 px-2 text-right font-mono">
+                      {format_us_value(stats["avg"])}
+                    </td>
+                    <td class="py-1 px-2 text-right font-mono">
+                      {format_us_value(stats["p95"])}
+                    </td>
+                    <td class="py-1 pl-2 text-right font-mono">
+                      {format_us_value(stats["max"])}
+                    </td>
+                  </tr>
+                <% end %>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      <% end %>
+    </div>
+    """
+  end
+
+  defp telemetry_stat(assigns) do
+    assigns = assign_new(assigns, :warn_above, fn -> nil end)
+
+    ~H"""
+    <div class="flex justify-between">
+      <dt class="text-gray-500">{@label}</dt>
+      <dd class={[
+        "font-mono",
+        if(@warn_above && is_number(@value) && @value > @warn_above,
+          do: "text-amber-600 dark:text-amber-400 font-semibold",
+          else: "text-gray-700 dark:text-gray-300"
+        )
+      ]}>
+        {format_counter(@value)}
+      </dd>
     </div>
     """
   end
@@ -1095,7 +1897,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
 
   defp overhead_cell(%{proxy: proxy, direct: direct, unit: unit} = assigns) do
     # For throughput/req/s: higher proxy = better (negative overhead is good)
-    # For latency/ms: higher proxy = worse (positive overhead is bad)
+    # For response time/ms: higher proxy = worse (positive overhead is bad)
     # For rates (%): skip overhead
     assigns =
       cond do
@@ -1105,7 +1907,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
         direct == 0 or direct == 0.0 ->
           assign(assigns, :overhead, nil)
 
-        unit == "req/s" ->
+        unit in ["req/s", "MB/s", "MB"] ->
           pct = Float.round((1.0 - proxy / direct) * 100, 1)
           assign(assigns, :overhead, pct)
 
@@ -1199,16 +2001,15 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
 
   defp group_metrics(metrics) do
     metrics
+    |> Enum.reject(&(&1.scenario_number == 0))
     |> Enum.group_by(& &1.scenario_number)
     |> Enum.sort_by(fn {num, _} -> num end)
   end
 
-  defp scenario_name(1), do: "Scenario 1: Light load"
-  defp scenario_name(2), do: "Scenario 2: Medium load"
-  defp scenario_name(3), do: "Scenario 3: Heavy load"
-  defp scenario_name(4), do: "Scenario 4: Peak load"
-  defp scenario_name(5), do: "Scenario 5: Overload"
-  defp scenario_name(n), do: "Scenario #{n}"
+  defp scenario_name(n) do
+    label = Map.get(@scenario_labels, n, "Unknown")
+    "Scenario #{n}: #{label} load"
+  end
 
   defp format_metric_value(value, "us") when value >= 1_000_000 do
     "#{Float.round(value / 1_000_000, 2)}s"
@@ -1230,6 +2031,14 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     end
   end
 
+  defp format_metric_value(value, "MB/s") do
+    "#{Float.round(value, 2)}"
+  end
+
+  defp format_metric_value(value, "MB") do
+    "#{Float.round(value, 1)}"
+  end
+
   defp format_metric_value(value, _unit) do
     if value == Float.round(value) do
       "#{round(value)}"
@@ -1237,6 +2046,74 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       "#{Float.round(value, 2)}"
     end
   end
+
+  # Server telemetry helpers
+
+  @timing_labels %{
+    "total_request" => "Total Request",
+    "total_request_h1" => "Total Request (HTTP/1.1)",
+    "total_request_h2" => "Total Request (HTTP/2)",
+    "connect_http1" => "Connect (HTTP/1.1)",
+    "connect_http2" => "Connect (HTTP/2)",
+    "request_http1" => "Request (HTTP/1.1)",
+    "request_http2" => "Request (HTTP/2)",
+    "authentication" => "Authentication",
+    "cert_lookup_ets" => "Cert Lookup (ETS)",
+    "h2_hpax_decode" => "H2: HPAX Decode",
+    "h2_hpax_encode" => "H2: HPAX Encode",
+    "h2_upstream_call" => "H2: Upstream Call",
+    "h2_task_schedule" => "H2: Task Schedule",
+    "h2_writer_completion" => "H2: Writer Completion",
+    "h2_message_queue_delay" => "H2: Message Queue Delay"
+  }
+
+  @db_labels %{
+    "main_queue_time" => "Main Repo Queue",
+    "main_query_time" => "Main Repo Query",
+    "traffic_queue_time" => "Traffic Repo Queue",
+    "traffic_query_time" => "Traffic Repo Query"
+  }
+
+  defp build_timing_rows(timing_map) when is_map(timing_map) do
+    label_map =
+      if Map.has_key?(timing_map, "main_queue_time") or
+           Map.has_key?(timing_map, "traffic_queue_time"),
+         do: @db_labels,
+         else: @timing_labels
+
+    timing_map
+    |> Enum.filter(fn {_key, val} -> val != nil end)
+    |> Enum.sort_by(fn {key, _} -> Map.keys(label_map) |> Enum.find_index(&(&1 == key)) || 99 end)
+    |> Enum.map(fn {key, stats} ->
+      {Map.get(label_map, key, key), stats}
+    end)
+  end
+
+  defp build_timing_rows(_), do: []
+
+  defp format_us_value(nil), do: "—"
+
+  defp format_us_value(us) when is_number(us) and us >= 1_000_000,
+    do: "#{Float.round(us / 1_000_000, 2)}s"
+
+  defp format_us_value(us) when is_number(us) and us >= 1000,
+    do: "#{Float.round(us / 1000, 1)}ms"
+
+  defp format_us_value(us) when is_number(us), do: "#{Float.round(us / 1.0, 1)}us"
+  defp format_us_value(_), do: "—"
+
+  defp format_counter(nil), do: "0"
+  defp format_counter(n) when is_number(n), do: to_string(n)
+  defp format_counter(_), do: "—"
+
+  defp safe_subtract(a, b) when is_number(a) and is_number(b), do: max(a - b, 0)
+  defp safe_subtract(_, _), do: nil
+
+  defp config_value(%{config: config}, key, default) when is_map(config) do
+    Map.get(config, key, default)
+  end
+
+  defp config_value(_run, _key, default), do: default
 
   defp load_metric_summary(metrics) when metrics == [], do: %{}
 
@@ -1251,10 +2128,19 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       if vals != [], do: Enum.sum(vals) / length(vals), else: nil
     end
 
+    max_metric = fn name ->
+      vals =
+        metrics
+        |> Enum.filter(&(&1.metric_name == name))
+        |> Enum.map(& &1.value)
+
+      if vals != [], do: Enum.max(vals), else: nil
+    end
+
     %{
       throughput: avg_metric.("throughput"),
-      p50_latency: avg_metric.("p50_latency"),
-      p95_latency: avg_metric.("p95_latency"),
+      max_throughput: max_metric.("throughput"),
+      p95_response_time: avg_metric.("p95_response_time"),
       success_rate: avg_metric.("success_rate"),
       proxy_overhead_pct: avg_metric.("proxy_overhead_pct")
     }
@@ -1265,11 +2151,13 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   # Rows shown side-by-side: {label, proxy_metric_name, direct_metric_name}
   @comparison_rows [
     {"Throughput", "throughput", "direct_throughput", "req/s"},
-    {"P50 Latency", "p50_latency", "direct_p50_latency", "ms"},
-    {"Avg Latency", "avg_latency", "direct_avg_latency", "ms"},
-    {"P95 Latency", "p95_latency", "direct_p95_latency", "ms"},
-    {"Max Latency", "max_latency", "direct_max_latency", "ms"},
-    {"Min Latency", "min_latency", "direct_min_latency", "ms"},
+    {"Data Throughput", "data_throughput_mbps", "direct_data_throughput_mbps", "MB/s"},
+    {"Bytes Transferred", "bytes_transferred", "direct_bytes_transferred", "MB"},
+    {"P50 Response Time", "p50_response_time", "direct_p50_response_time", "ms"},
+    {"Avg Response Time", "avg_response_time", "direct_avg_response_time", "ms"},
+    {"P95 Response Time", "p95_response_time", "direct_p95_response_time", "ms"},
+    {"Max Response Time", "max_response_time", "direct_max_response_time", "ms"},
+    {"Min Response Time", "min_response_time", "direct_min_response_time", "ms"},
     {"Success Rate", "success_rate", "direct_success_rate", "%"},
     {"Error Rate", "error_rate", "direct_error_rate", "%"},
     {"Error Count", "error_count", "direct_error_count", "errors"},
@@ -1300,7 +2188,8 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
 
   defp goto_page(socket, page) do
     actor = ReactiveProxy.SystemActor.new()
-    {runs, total_count} = get_runs_with_count(socket.assigns.filters, page, actor)
+    bounds = time_range_bounds(socket)
+    {runs, total_count} = get_runs_with_count(socket.assigns.filters, page, actor, bounds)
     total_pages = max(ceil(total_count / @page_size), 1)
 
     {:noreply,
@@ -1348,14 +2237,14 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                    |> Ash.Query.sort([:scenario_number, :metric_name])
                    |> Ash.read(actor: actor) do
                 {:ok, metrics} ->
-                  %{metrics: metrics}
+                  %{metrics: metrics, server_metrics: run.server_metrics}
 
                 {:error, error} ->
                   Logger.error(
                     "Observatory: failed to load metrics for run #{run_id}: #{inspect(error)}"
                   )
 
-                  %{metrics: []}
+                  %{metrics: [], server_metrics: run.server_metrics}
               end
           end
 
@@ -1373,8 +2262,10 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   end
 
   defp reload_stream(socket, actor) do
+    bounds = time_range_bounds(socket)
+
     {runs, total_count} =
-      get_runs_with_count(socket.assigns.filters, socket.assigns.current_page, actor)
+      get_runs_with_count(socket.assigns.filters, socket.assigns.current_page, actor, bounds)
 
     total_pages = max(ceil(total_count / @page_size), 1)
 
@@ -1401,12 +2292,12 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
 
   defp load_system_trend(socket) do
     actor = ReactiveProxy.SystemActor.new()
-    cutoff = time_cutoff(socket.assigns.time_range)
+    bounds = time_range_bounds(socket)
 
     runs =
       case TestRun
            |> Ash.Query.filter(type == :system and status in [:passed, :failed])
-           |> maybe_filter_cutoff(cutoff)
+           |> maybe_filter_time_range(bounds, :started_at)
            |> Ash.Query.sort(started_at: :asc)
            |> Ash.read(actor: actor) do
         {:ok, results} ->
@@ -1447,144 +2338,526 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
 
   defp load_load_trend(socket) do
     actor = ReactiveProxy.SystemActor.new()
-    cutoff = time_cutoff(socket.assigns.time_range)
-    protocol = socket.assigns.protocol
-    scenario_number = String.to_integer(socket.assigns.scenario)
+    bounds = time_range_bounds(socket)
+    protocols = socket.assigns.protocols
+    scenarios = socket.assigns.scenarios
+    payloads = socket.assigns.payloads
 
-    latency_metrics = [
-      {"p50_latency", "P50"},
-      {"p95_latency", "P95"},
-      {"avg_latency", "Avg"}
-    ]
+    combos = for p <- protocols, s <- scenarios, pl <- payloads, do: {p, s, pl}
+    multi? = length(combos) > 1
 
-    latency_series =
-      Enum.map(latency_metrics, fn {metric_name, label} ->
-        data = load_metric_trend(metric_name, scenario_number, protocol, cutoff, actor)
-        %{name: label, data: data}
-      end)
+    # Batch fetch all needed metrics in a single query
+    metric_names =
+      ~w(p50_response_time p95_response_time avg_response_time throughput direct_throughput direct_avg_response_time error_rate direct_error_rate proxy_overhead_pct data_throughput_mbps direct_data_throughput_mbps)
 
-    proxy_throughput = load_metric_trend("throughput", scenario_number, protocol, cutoff, actor)
+    all_data = load_all_metric_trends(metric_names, scenarios, protocols, payloads, bounds, actor)
 
-    direct_throughput =
-      load_metric_trend("direct_throughput", scenario_number, protocol, cutoff, actor)
+    show_direct = socket.assigns.show_direct
 
-    proxy_avg_latency = load_metric_trend("avg_latency", scenario_number, protocol, cutoff, actor)
+    # Response time chart: P50/P95/Avg + optional Direct Avg
+    {response_series, response_colors} =
+      build_response_time_chart_data(combos, multi?, all_data, show_direct)
 
-    direct_avg_latency =
-      load_metric_trend("direct_avg_latency", scenario_number, protocol, cutoff, actor)
+    # Throughput chart: Proxy + Direct per combo
+    {throughput_series, throughput_colors} =
+      build_paired_chart_data(
+        combos,
+        multi?,
+        all_data,
+        "throughput",
+        "direct_throughput",
+        show_direct
+      )
 
-    error_data = load_metric_trend("error_rate", scenario_number, protocol, cutoff, actor)
+    # Error chart: Proxy + Direct per combo
+    {error_series, error_colors} =
+      build_paired_chart_data(
+        combos,
+        multi?,
+        all_data,
+        "error_rate",
+        "direct_error_rate",
+        show_direct
+      )
+
+    # Data throughput chart: Proxy + Direct MB/s per combo
+    {data_throughput_series, data_throughput_colors} =
+      build_paired_chart_data(
+        combos,
+        multi?,
+        all_data,
+        "data_throughput_mbps",
+        "direct_data_throughput_mbps",
+        show_direct
+      )
+
+    # Overhead chart: proxy overhead in ms per combo
+    {overhead_series, overhead_colors} = build_overhead_chart_data(combos, multi?, all_data)
+
+    # Server-side per-protocol overhead chart
+    server_overhead_data =
+      load_server_protocol_overhead_trends(protocols, bounds, actor)
+
+    {server_oh_series, server_oh_colors} =
+      build_server_protocol_overhead_chart(server_overhead_data)
 
     has_data =
-      Enum.any?(latency_series, fn s -> s.data != [] end) or
-        proxy_throughput != [] or
-        direct_throughput != [] or
-        proxy_avg_latency != [] or
-        direct_avg_latency != [] or
-        error_data != []
+      Enum.any?(
+        response_series ++
+          throughput_series ++
+          error_series ++
+          data_throughput_series ++
+          overhead_series ++
+          server_oh_series,
+        fn s -> s.data != [] end
+      )
+
+    chart_height = if length(combos) > 4, do: 350, else: 250
 
     socket
     |> assign(load_trend_empty?: not has_data)
     |> push_event("observatory:init", %{
-      chart_id: "latency-chart",
-      series_names: ["P50", "P95", "Avg"],
-      y_label: "Latency (ms)",
+      chart_id: "response-time-chart",
+      series_names: Enum.map(response_series, & &1.name),
+      y_label: "Response Time (ms)",
       y_format: "ms",
-      colors: ["#3B82F6", "#F59E0B", "#EF4444"]
+      colors: response_colors,
+      height: chart_height
     })
     |> push_event("observatory:data", %{
-      chart_id: "latency-chart",
-      series: latency_series
+      chart_id: "response-time-chart",
+      series: response_series
     })
     |> push_event("observatory:init", %{
       chart_id: "throughput-chart",
-      series_names: ["Proxy", "Direct"],
+      series_names: Enum.map(throughput_series, & &1.name),
       y_label: "Requests/s",
       y_format: "rps",
-      colors: ["#3B82F6", "#10B981"]
+      colors: throughput_colors,
+      height: chart_height
     })
-    |> push_event("observatory:data", %{
-      chart_id: "throughput-chart",
-      series: [
-        %{name: "Proxy", data: proxy_throughput},
-        %{name: "Direct", data: direct_throughput}
-      ]
-    })
-    |> push_event("observatory:init", %{
-      chart_id: "response-time-chart",
-      series_names: ["Proxy", "Direct"],
-      y_label: "Avg Response Time",
-      y_format: "ms",
-      colors: ["#3B82F6", "#10B981"]
-    })
-    |> push_event("observatory:data", %{
-      chart_id: "response-time-chart",
-      series: [
-        %{name: "Proxy", data: proxy_avg_latency},
-        %{name: "Direct", data: direct_avg_latency}
-      ]
-    })
+    |> push_event("observatory:data", %{chart_id: "throughput-chart", series: throughput_series})
     |> push_event("observatory:init", %{
       chart_id: "error-chart",
-      series_names: ["Error Rate"],
+      series_names: Enum.map(error_series, & &1.name),
       y_label: "Error Rate (%)",
       y_format: "percent",
-      colors: ["#EF4444"]
+      colors: error_colors,
+      height: chart_height
+    })
+    |> push_event("observatory:data", %{chart_id: "error-chart", series: error_series})
+    |> push_event("observatory:init", %{
+      chart_id: "data-throughput-chart",
+      series_names: Enum.map(data_throughput_series, & &1.name),
+      y_label: "Data Throughput (MB/s)",
+      y_format: "mbps",
+      colors: data_throughput_colors,
+      height: chart_height
     })
     |> push_event("observatory:data", %{
-      chart_id: "error-chart",
-      series: [%{name: "Error Rate", data: error_data}]
+      chart_id: "data-throughput-chart",
+      series: data_throughput_series
+    })
+    |> push_event("observatory:init", %{
+      chart_id: "overhead-chart",
+      series_names: Enum.map(overhead_series, & &1.name),
+      y_label: "Proxy Overhead (ms)",
+      y_format: "ms",
+      colors: overhead_colors,
+      height: chart_height
+    })
+    |> push_event("observatory:data", %{chart_id: "overhead-chart", series: overhead_series})
+    |> push_event("observatory:init", %{
+      chart_id: "server-protocol-overhead-chart",
+      series_names: Enum.map(server_oh_series, & &1.name),
+      y_label: "Server Overhead (ms)",
+      y_format: "ms",
+      colors: server_oh_colors,
+      height: chart_height
+    })
+    |> push_event("observatory:data", %{
+      chart_id: "server-protocol-overhead-chart",
+      series: server_oh_series
     })
   end
 
-  defp load_metric_trend(metric_name, scenario_number, protocol, cutoff, actor) do
-    query =
-      PerformanceMetric
-      |> Ash.Query.filter(
-        metric_name == ^metric_name and
-          scenario_number == ^scenario_number and
-          test_run.protocol == ^protocol
-      )
-      |> Ash.Query.load(:test_run)
-      |> Ash.Query.sort(inserted_at: :asc)
+  # Batch-fetch all metric trends in a single query, grouped by {metric_name, scenario, protocol, payload}
+  defp load_all_metric_trends(metric_names, scenarios, protocols, payloads, bounds, actor) do
+    query = build_metric_trends_query(metric_names, scenarios, protocols, payloads, bounds)
 
-    query =
-      if cutoff do
-        Ash.Query.filter(query, inserted_at >= ^cutoff)
-      else
-        query
-      end
-
-    case query |> Ash.read(actor: actor) do
+    case Ash.read(query, actor: actor) do
       {:ok, metrics} ->
-        Enum.map(metrics, fn m ->
+        group_metrics_into_series(metrics)
+
+      {:error, error} ->
+        Logger.error("Observatory: failed to load metric trend data: #{inspect(error)}")
+        %{}
+    end
+  end
+
+  defp build_metric_trends_query(metric_names, scenarios, protocols, payloads, bounds) do
+    # Older runs have nil payload — treat them as "small"
+    include_nil? = "small" in payloads
+
+    PerformanceMetric
+    |> Ash.Query.filter(
+      metric_name in ^metric_names and
+        scenario_number in ^scenarios and
+        test_run.protocol in ^protocols
+    )
+    |> then(fn q ->
+      if include_nil? do
+        Ash.Query.filter(q, test_run.payload in ^payloads or is_nil(test_run.payload))
+      else
+        Ash.Query.filter(q, test_run.payload in ^payloads)
+      end
+    end)
+    |> Ash.Query.load(:test_run)
+    |> Ash.Query.sort(inserted_at: :asc)
+    |> maybe_filter_time_range(bounds, :test_run_started_at)
+  end
+
+  defp group_metrics_into_series(metrics) do
+    metrics
+    |> Enum.group_by(fn m ->
+      payload = (m.test_run && m.test_run.payload) || "small"
+      {m.metric_name, m.scenario_number, m.test_run && m.test_run.protocol, payload}
+    end)
+    |> Map.new(fn {key, grouped} ->
+      data =
+        Enum.map(grouped, fn m ->
           ts = (m.test_run && m.test_run.started_at) || m.inserted_at
           %{x: DateTime.to_unix(ts, :millisecond), y: m.value}
         end)
 
+      {key, data}
+    end)
+  end
+
+  defp build_response_time_chart_data([], _multi?, _all_data, _show_direct), do: {[], []}
+
+  defp build_response_time_chart_data(
+         [{proto, scenario, payload}],
+         false = _multi?,
+         all_data,
+         show_direct
+       ) do
+    series =
+      [
+        %{
+          name: "P50",
+          data: Map.get(all_data, {"p50_response_time", scenario, proto, payload}, [])
+        },
+        %{
+          name: "P95",
+          data: Map.get(all_data, {"p95_response_time", scenario, proto, payload}, [])
+        },
+        %{
+          name: "Avg",
+          data: Map.get(all_data, {"avg_response_time", scenario, proto, payload}, [])
+        }
+      ] ++
+        if(show_direct,
+          do: [
+            %{
+              name: "Direct Avg",
+              data: Map.get(all_data, {"direct_avg_response_time", scenario, proto, payload}, [])
+            }
+          ],
+          else: []
+        )
+
+    colors =
+      if show_direct,
+        do: ["#3B82F6", "#F59E0B", "#EF4444", "#10B981"],
+        else: ["#3B82F6", "#F59E0B", "#EF4444"]
+
+    {series, colors}
+  end
+
+  defp build_response_time_chart_data(combos, true = _multi?, all_data, show_direct) do
+    series =
+      combos
+      |> Enum.flat_map(fn {proto, scenario, payload} ->
+        label = combo_label(proto, scenario, payload)
+
+        [
+          %{
+            name: "#{label} Avg",
+            data: Map.get(all_data, {"avg_response_time", scenario, proto, payload}, [])
+          }
+        ] ++
+          if(show_direct,
+            do: [
+              %{
+                name: "#{label} Direct",
+                data:
+                  Map.get(all_data, {"direct_avg_response_time", scenario, proto, payload}, [])
+              }
+            ],
+            else: []
+          )
+      end)
+      |> Enum.reject(fn s -> s.data == [] end)
+
+    {series, series_colors(length(series))}
+  end
+
+  defp build_overhead_chart_data([], _multi?, _all_data), do: {[], []}
+
+  defp build_overhead_chart_data([{proto, scenario, payload}], false = _multi?, all_data) do
+    data = compute_overhead_ms(all_data, proto, scenario, payload)
+    series = [%{name: "Overhead", data: data}]
+    {series, ["#8B5CF6"]}
+  end
+
+  defp build_overhead_chart_data(combos, true = _multi?, all_data) do
+    series =
+      combos
+      |> Enum.map(fn {proto, scenario, payload} ->
+        %{
+          name: combo_label(proto, scenario, payload),
+          data: compute_overhead_ms(all_data, proto, scenario, payload)
+        }
+      end)
+      |> Enum.reject(fn s -> s.data == [] end)
+
+    {series, series_colors(length(series))}
+  end
+
+  # Compute proxy overhead in ms: avg_response_time - direct_avg_response_time, matched by timestamp
+  defp compute_overhead_ms(all_data, proto, scenario, payload) do
+    proxy_data = Map.get(all_data, {"avg_response_time", scenario, proto, payload}, [])
+
+    direct_map =
+      Map.new(
+        Map.get(all_data, {"direct_avg_response_time", scenario, proto, payload}, []),
+        &{&1.x, &1.y}
+      )
+
+    proxy_data
+    |> Enum.filter(fn point -> Map.has_key?(direct_map, point.x) end)
+    |> Enum.map(fn point ->
+      %{x: point.x, y: Float.round(point.y - Map.get(direct_map, point.x, 0), 2)}
+    end)
+  end
+
+  # Load server-side per-protocol overhead metrics (scenario 0, not filtered by scenario)
+  defp load_server_protocol_overhead_trends(_protocols, bounds, actor) do
+    metric_names =
+      ~w(server_h1_overhead_avg server_h1_overhead_p95 server_h2_overhead_avg server_h2_overhead_p95)
+
+    query =
+      PerformanceMetric
+      # Server overhead metrics are global (not per-protocol), so don't filter by protocol.
+      # They're attached to whichever protocol run happened to capture them.
+      |> Ash.Query.filter(
+        metric_name in ^metric_names and
+          scenario_number == 0
+      )
+      |> Ash.Query.load(:test_run)
+      |> Ash.Query.sort(inserted_at: :asc)
+      |> maybe_filter_time_range(bounds, :test_run_started_at)
+
+    case Ash.read(query, actor: actor) do
+      {:ok, metrics} ->
+        metrics
+        |> Enum.group_by(& &1.metric_name)
+        |> Map.new(fn {name, grouped} ->
+          data =
+            Enum.map(grouped, fn m ->
+              ts = (m.test_run && m.test_run.started_at) || m.inserted_at
+              %{x: DateTime.to_unix(ts, :millisecond), y: m.value}
+            end)
+
+          {name, data}
+        end)
+
       {:error, error} ->
-        Logger.error("Observatory: failed to load metric trend data: #{inspect(error)}")
-        []
+        Logger.error("Observatory: failed to load server overhead trends: #{inspect(error)}")
+        %{}
     end
   end
 
-  defp time_cutoff(range) do
-    case Map.get(@time_ranges, range) do
-      nil -> nil
-      days -> DateTime.add(DateTime.utc_now(), -days * 86_400, :second)
+  defp build_server_protocol_overhead_chart(data) when data == %{}, do: {[], []}
+
+  defp build_server_protocol_overhead_chart(data) do
+    series =
+      [
+        %{name: "H1 Avg", data: Map.get(data, "server_h1_overhead_avg", [])},
+        %{name: "H1 P95", data: Map.get(data, "server_h1_overhead_p95", [])},
+        %{name: "H2 Avg", data: Map.get(data, "server_h2_overhead_avg", [])},
+        %{name: "H2 P95", data: Map.get(data, "server_h2_overhead_p95", [])}
+      ]
+      |> Enum.reject(fn s -> s.data == [] end)
+
+    # Blue tones for H1, green tones for H2
+    colors = ["#3B82F6", "#93C5FD", "#10B981", "#6EE7B7"]
+    {series, Enum.take(colors, length(series))}
+  end
+
+  defp build_paired_chart_data([], _multi?, _all_data, _primary, _secondary, _show_direct),
+    do: {[], []}
+
+  defp build_paired_chart_data(
+         [{proto, scenario, payload}],
+         false = _multi?,
+         all_data,
+         primary,
+         secondary,
+         show_direct
+       ) do
+    series =
+      [%{name: "Proxy", data: Map.get(all_data, {primary, scenario, proto, payload}, [])}] ++
+        if(show_direct,
+          do: [
+            %{name: "Direct", data: Map.get(all_data, {secondary, scenario, proto, payload}, [])}
+          ],
+          else: []
+        )
+
+    colors = if show_direct, do: ["#3B82F6", "#10B981"], else: ["#3B82F6"]
+    {series, colors}
+  end
+
+  defp build_paired_chart_data(combos, true = _multi?, all_data, primary, secondary, show_direct) do
+    series =
+      combos
+      |> Enum.flat_map(fn {proto, scenario, payload} ->
+        label = combo_label(proto, scenario, payload)
+
+        [
+          %{
+            name: "#{label} Proxy",
+            data: Map.get(all_data, {primary, scenario, proto, payload}, [])
+          }
+        ] ++
+          if(show_direct,
+            do: [
+              %{
+                name: "#{label} Direct",
+                data: Map.get(all_data, {secondary, scenario, proto, payload}, [])
+              }
+            ],
+            else: []
+          )
+      end)
+      |> Enum.reject(fn s -> s.data == [] end)
+
+    {series, series_colors(length(series))}
+  end
+
+  defp combo_label(protocol, scenario_number, payload) do
+    label = Map.get(@scenario_labels, scenario_number, "S#{scenario_number}")
+
+    if payload != "small" do
+      "#{protocol}/#{label}/#{payload}"
+    else
+      "#{protocol}/#{label}"
     end
   end
 
-  defp maybe_filter_cutoff(query, nil), do: query
+  defp series_colors(count) do
+    @chart_colors
+    |> Stream.cycle()
+    |> Enum.take(count)
+  end
 
-  defp maybe_filter_cutoff(query, cutoff) do
-    Ash.Query.filter(query, started_at >= ^cutoff)
+  # Returns {from_cutoff, to_cutoff} for time range filtering
+  # from/to are DateTime or nil (nil means unbounded)
+  defp time_range_bounds(socket) do
+    case socket.assigns.time_range do
+      "custom" ->
+        {parse_datetime_local(socket.assigns.date_from, socket.assigns.timezone),
+         parse_datetime_local(socket.assigns.date_to, socket.assigns.timezone)}
+
+      "" ->
+        {nil, nil}
+
+      nil ->
+        {nil, nil}
+
+      minutes_str ->
+        case Integer.parse(minutes_str) do
+          {minutes, _} -> {DateTime.add(DateTime.utc_now(), -minutes * 60, :second), nil}
+          :error -> {nil, nil}
+        end
+    end
+  end
+
+  defp parse_datetime_local("", _timezone), do: nil
+  defp parse_datetime_local(nil, _timezone), do: nil
+
+  defp parse_datetime_local(dt_str, timezone) do
+    # datetime-local format: "2026-02-23T14:30:00"
+    case NaiveDateTime.from_iso8601(dt_str) do
+      {:ok, naive} ->
+        case DateTime.from_naive(naive, timezone) do
+          {:ok, dt} -> DateTime.shift_zone!(dt, "Etc/UTC")
+          {:ambiguous, dt, _} -> DateTime.shift_zone!(dt, "Etc/UTC")
+          {:gap, _, dt} -> DateTime.shift_zone!(dt, "Etc/UTC")
+          {:error, _} -> nil
+        end
+
+      {:error, _} ->
+        nil
+    end
+  end
+
+  defp format_datetime_local(%DateTime{} = dt, timezone) do
+    local_dt = DateTime.shift_zone!(dt, timezone)
+
+    local_dt
+    |> DateTime.truncate(:second)
+    |> Calendar.strftime("%Y-%m-%dT%H:%M:%S")
+  end
+
+  defp maybe_filter_time_range(query, {nil, nil}, _field), do: query
+
+  defp maybe_filter_time_range(query, {from, nil}, :started_at) do
+    Ash.Query.filter(query, started_at >= ^from)
+  end
+
+  defp maybe_filter_time_range(query, {nil, to}, :started_at) do
+    Ash.Query.filter(query, started_at <= ^to)
+  end
+
+  defp maybe_filter_time_range(query, {from, to}, :started_at) do
+    Ash.Query.filter(query, started_at >= ^from and started_at <= ^to)
+  end
+
+  defp maybe_filter_time_range(query, {from, nil}, :inserted_at) do
+    Ash.Query.filter(query, inserted_at >= ^from)
+  end
+
+  defp maybe_filter_time_range(query, {nil, to}, :inserted_at) do
+    Ash.Query.filter(query, inserted_at <= ^to)
+  end
+
+  defp maybe_filter_time_range(query, {from, to}, :inserted_at) do
+    Ash.Query.filter(query, inserted_at >= ^from and inserted_at <= ^to)
+  end
+
+  # Filter metrics by their parent test_run's started_at (for chart consistency)
+  defp maybe_filter_time_range(query, {from, nil}, :test_run_started_at) do
+    Ash.Query.filter(query, test_run.started_at >= ^from)
+  end
+
+  defp maybe_filter_time_range(query, {nil, to}, :test_run_started_at) do
+    Ash.Query.filter(query, test_run.started_at <= ^to)
+  end
+
+  defp maybe_filter_time_range(query, {from, to}, :test_run_started_at) do
+    Ash.Query.filter(query, test_run.started_at >= ^from and test_run.started_at <= ^to)
   end
 
   # Data queries
 
-  defp get_runs_with_count(filters, page, actor) do
-    base_query = apply_filters(TestRun, filters)
+  defp get_runs_with_count(filters, page, actor, bounds) do
+    base_query =
+      TestRun
+      |> apply_filters(filters)
+      |> maybe_filter_time_range(bounds, :inserted_at)
 
     total =
       case Ash.count(base_query, actor: actor) do
@@ -1669,6 +2942,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     |> Ash.Query.filter(not (type == :load and (is_nil(protocol) or protocol == "")))
     |> maybe_filter_type(filters["type"])
     |> maybe_filter_status(filters["status"])
+    |> maybe_filter_payload(filters["payload"])
   end
 
   defp maybe_filter_type(query, nil), do: query
@@ -1693,6 +2967,15 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
 
   defp maybe_filter_status(query, _status), do: query
 
+  defp maybe_filter_payload(query, nil), do: query
+  defp maybe_filter_payload(query, ""), do: query
+
+  defp maybe_filter_payload(query, payload) when payload in @valid_payloads do
+    Ash.Query.filter(query, payload == ^payload)
+  end
+
+  defp maybe_filter_payload(query, _payload), do: query
+
   defp count_active_filters(filters) do
     Enum.count(filters, fn {_k, v} -> v != "" and not is_nil(v) end)
   end
@@ -1711,7 +2994,8 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   defp run_passes_filters?(run, filters) do
     not wrapper_run?(run) and
       filter_matches?(filters["type"], run.type) and
-      filter_matches?(filters["status"], run.status)
+      filter_matches?(filters["status"], run.status) and
+      filter_matches?(filters["payload"], run.payload)
   end
 
   defp wrapper_run?(%{type: :load, protocol: nil}), do: true
@@ -1755,24 +3039,67 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     if val in valid_values, do: val, else: default
   end
 
+  # Multi-select param parsing: "all" or nil → all values, "none" → empty, "a,b,c" → filtered
+  defp parse_multi_select(nil, _valid_values), do: []
+  defp parse_multi_select("all", valid_values), do: valid_values
+  defp parse_multi_select("none", _valid_values), do: []
+
+  defp parse_multi_select(param, valid_values) do
+    param
+    |> String.split(",")
+    |> Enum.filter(&(&1 in valid_values))
+  end
+
+  # Serialize selected list back to URL param: all → "all", none → "none", subset → "a,b,c"
+  defp serialize_multi_select([], _all_values), do: "none"
+
+  defp serialize_multi_select(selected, all_values) do
+    if Enum.sort(selected) == Enum.sort(all_values) do
+      "all"
+    else
+      Enum.join(selected, ",")
+    end
+  end
+
+  defp toggle_in_list(list, item) do
+    if item in list do
+      case List.delete(list, item) do
+        # Prevent empty selection - at least one must remain
+        [] -> list
+        remaining -> remaining
+      end
+    else
+      list ++ [item]
+    end
+  end
+
+  @observatory_params ~w(trends_tab time_range date_from date_to protocol scenario payload trends_collapsed filters_collapsed filter_type filter_status filter_payload show_direct)
+
   defp build_url_params(params, values) do
-    base = %{
+    observatory = %{
       "trends_tab" => values.trends_tab,
       "time_range" => values.time_range,
+      "date_from" => values.date_from,
+      "date_to" => values.date_to,
       "protocol" => values.protocol,
       "scenario" => values.scenario,
+      "payload" => values.payload,
       "trends_collapsed" => to_string(values.trends_collapsed),
       "filters_collapsed" => to_string(values.filters_collapsed),
       "filter_type" => values.filter_type,
-      "filter_status" => values.filter_status
+      "filter_status" => values.filter_status,
+      "filter_payload" => values.filter_payload,
+      "show_direct" => to_string(values.show_direct)
     }
 
-    # Preserve tenant_id from URL params if present
-    case params["tenant_id"] do
-      nil -> base
-      "" -> base
-      tid -> Map.put(base, "tenant_id", tid)
-    end
+    # Preserve all non-observatory params (tenant_id, etc.) from the URL
+    passthrough =
+      params
+      |> Map.drop(@observatory_params)
+      |> Enum.reject(fn {_k, v} -> is_nil(v) or v == "" end)
+      |> Map.new()
+
+    Map.merge(passthrough, observatory)
   end
 
   defp build_compare_path(selected_runs, url_params) when is_struct(selected_runs, MapSet) do

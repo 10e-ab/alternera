@@ -165,10 +165,54 @@ defmodule ReactiveProxy.Testing.TestExecutionBuffer do
       end
     rescue
       e in Postgrex.Error ->
-        Logger.error("[TestExecutionBuffer] DB error, discarding batch: #{inspect(e)}")
-        Enum.each(batch, fn {record_id, _} -> :ets.delete(@buffer_table, record_id) end)
-        {0, state}
+        Logger.warning(
+          "[TestExecutionBuffer] Batch insert failed, retrying individually: #{inspect(e)}"
+        )
+
+        flush_individually(batch, state)
     end
+  end
+
+  defp flush_individually(batch, state) do
+    Enum.reduce(batch, {0, state}, fn {record_id, {db_record, execution_data, broadcast_fn, _ts}},
+                                      {flushed, acc_state} ->
+      try do
+        case TrafficRepo.insert_all("test_executions", [db_record]) do
+          {1, _} ->
+            :ets.delete(@buffer_table, record_id)
+
+            try do
+              broadcast_fn.(record_id, execution_data)
+            rescue
+              error ->
+                Logger.error("[TestExecutionBuffer] Broadcast failed: #{inspect(error)}")
+            end
+
+            acc_state = put_in(acc_state, [:stats, :flushed], acc_state.stats.flushed + 1)
+            {flushed + 1, acc_state}
+
+          _ ->
+            :ets.delete(@buffer_table, record_id)
+            {flushed, acc_state}
+        end
+      rescue
+        e in Postgrex.Error ->
+          Logger.error(
+            "[TestExecutionBuffer] Discarding record #{record_id}: #{inspect(e.postgres[:detail])}"
+          )
+
+          :ets.delete(@buffer_table, record_id)
+          {flushed, acc_state}
+      end
+    end)
+    |> then(fn {flushed, state} ->
+      if flushed > 0 do
+        put_in(state, [:stats, :flushes], state.stats.flushes + 1)
+      else
+        state
+      end
+      |> then(&{flushed, &1})
+    end)
   end
 
   defp schedule_flush(interval) do

@@ -32,24 +32,27 @@ defmodule ReactiveProxy.Observatory.PullWorker do
     end
   end
 
+  @load_config_keys ~w(protocols payloads warmup scenarios multiplier)
+
   defp do_perform(args, attempt) do
     test_type = Map.get(args, "test_type", "system")
     trigger = if Map.get(args, "trigger") == "manual", do: :manual, else: :scheduled
+    load_config = Map.take(args, @load_config_keys)
 
     if trigger == :manual do
-      do_manual_run(test_type, attempt)
+      do_manual_run(test_type, load_config, attempt)
     else
-      do_scheduled_run(test_type, attempt)
+      do_scheduled_run(test_type, load_config, attempt)
     end
   end
 
   # Manual triggers skip git fetch/pull and run tests directly against current code.
-  defp do_manual_run(test_type, attempt) do
+  defp do_manual_run(test_type, load_config, attempt) do
     project_root = File.cwd!()
 
     case get_git_info(project_root) do
       {:ok, git_info} ->
-        handle_no_changes(test_type, :manual, git_info)
+        handle_no_changes(test_type, :manual, git_info, load_config)
 
       {:error, reason} ->
         Logger.error("Observatory PullWorker (manual) failed: #{inspect(reason)}")
@@ -63,7 +66,7 @@ defmodule ReactiveProxy.Observatory.PullWorker do
   end
 
   # Scheduled triggers check for new code, pull if needed, then run tests.
-  defp do_scheduled_run(test_type, attempt) do
+  defp do_scheduled_run(test_type, load_config, attempt) do
     project_root = File.cwd!()
     ssh_env = git_ssh_env()
 
@@ -72,9 +75,9 @@ defmodule ReactiveProxy.Observatory.PullWorker do
     with {:ok, has_changes} <- check_for_changes_safe(project_root, fetch_ok),
          {:ok, git_info} <- get_git_info(project_root) do
       if has_changes do
-        handle_new_code(project_root, test_type, :scheduled, git_info, ssh_env)
+        handle_new_code(project_root, test_type, :scheduled, git_info, ssh_env, load_config)
       else
-        handle_no_changes(test_type, :scheduled, git_info)
+        handle_no_changes(test_type, :scheduled, git_info, load_config)
       end
     else
       {:error, reason} ->
@@ -88,7 +91,7 @@ defmodule ReactiveProxy.Observatory.PullWorker do
     end
   end
 
-  defp handle_new_code(project_root, test_type, trigger, _git_info, ssh_env) do
+  defp handle_new_code(project_root, test_type, trigger, _git_info, ssh_env, load_config) do
     Logger.info("Observatory: new commits detected, pulling changes")
 
     with {:ok, _} <- git_pull(project_root, ssh_env),
@@ -100,7 +103,10 @@ defmodule ReactiveProxy.Observatory.PullWorker do
 
       Logger.info("Observatory: enqueuing RestartWorker for run #{run.id}")
 
-      case %{"run_id" => run.id, "test_type" => test_type}
+      restart_args =
+        Map.merge(load_config, %{"run_id" => run.id, "test_type" => test_type})
+
+      case restart_args
            |> RestartWorker.new(schedule_in: 10)
            |> Oban.insert() do
         {:ok, _job} ->
@@ -121,7 +127,7 @@ defmodule ReactiveProxy.Observatory.PullWorker do
     end
   end
 
-  defp handle_no_changes(test_type, trigger, git_info) do
+  defp handle_no_changes(test_type, trigger, git_info, load_config) do
     Logger.info("Observatory: no new commits, running tests directly")
 
     case create_test_run(test_type, trigger, git_info) do
@@ -130,7 +136,10 @@ defmodule ReactiveProxy.Observatory.PullWorker do
 
         Logger.info("Observatory: enqueuing TestWorker for run #{run.id}")
 
-        case %{"run_id" => run.id, "test_type" => test_type}
+        worker_args =
+          Map.merge(load_config, %{"run_id" => run.id, "test_type" => test_type})
+
+        case worker_args
              |> TestWorker.new()
              |> Oban.insert() do
           {:ok, _job} ->

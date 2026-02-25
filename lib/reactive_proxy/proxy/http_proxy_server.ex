@@ -318,7 +318,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       %{reason: :protocol_detection_failed, error: reason}
     )
 
-    Logger.error("Protocol detection failed: #{inspect(reason)}")
+    Logger.warning("Protocol detection failed: #{inspect(reason)}")
     :gen_tcp.close(socket)
   end
 
@@ -783,7 +783,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
       # Chunked encoding - delegate to streaming (can't easily use buffer)
       opts[:transfer_encoding] == "chunked" ->
-        Logger.info("Client using chunked transfer encoding, enabling streaming with capture")
+        Logger.debug("Client using chunked transfer encoding, enabling streaming with capture")
         start_streaming_with_collector(socket, :chunked, headers, tenant_id, request_host)
 
       # Has content-length
@@ -820,7 +820,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
       # Large body - use streaming (buffer will be handled by streaming)
       content_length >= @streaming_threshold ->
-        Logger.info(
+        Logger.debug(
           "Large request body detected (#{content_length} bytes), using streaming with capture"
         )
 
@@ -862,7 +862,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
          request_host,
          buffer \\ ""
        ) do
-    Logger.info(
+    Logger.debug(
       "[STREAMING] Starting streaming with body capture - size: #{inspect(size_or_chunked)}"
     )
 
@@ -1572,7 +1572,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     auth_method = Map.get(auth_info, :method, "unknown")
     auth_ip = Map.get(auth_info, :ip) || request_data.client_ip
 
-    Logger.info("✓ Authenticated - Method: #{auth_method}, IP: #{auth_ip}")
+    Logger.debug("✓ Authenticated - Method: #{auth_method}, IP: #{auth_ip}")
 
     # Record plain HTTP inbound connection (once per connection)
     inbound_id = maybe_record_plain_http_connection(socket, request_data, tenant_id)
@@ -1614,7 +1614,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
     # auth_method flows via auth_info to record_inbound_connection_open
 
-    Logger.info(
+    Logger.debug(
       "[CONNECT] #{host}:#{port} ✓ #{auth_method}/#{display_name} (ip: #{client_ip}, user: #{user_display}, tenant: #{tenant_id})"
     )
 
@@ -1709,7 +1709,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     tenant_id = Map.get(auth_info, :tenant_id)
 
     if should_intercept_connect?(tenant_id, host) do
-      Logger.info(
+      Logger.debug(
         "[CONNECT] Intercepting traffic for #{host}:#{port} (routing rules or recording enabled)"
       )
 
@@ -1829,7 +1829,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
         case send_to_socket(socket, response) do
           :ok ->
-            Logger.info("[CONNECT] 🔓 Passthrough tunnel established: #{host}:#{port}")
+            Logger.debug("[CONNECT] 🔓 Passthrough tunnel established: #{host}:#{port}")
             # Set client socket to raw mode for tunneling
             :inet.setopts(socket, [{:packet, :raw}, {:active, false}])
 
@@ -2106,7 +2106,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
       # HTTP method detected
       first_byte in [?G, ?P, ?D, ?H, ?O, ?C, ?T] ->
-        Logger.info(
+        Logger.debug(
           "[CONNECT] Plain HTTP detected (byte #{<<first_byte>>}), processing HTTP requests"
         )
 
@@ -3635,7 +3635,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   end
 
   defp response_body_size(nil), do: 0
-  defp response_body_size(body), do: byte_size(body)
+  defp response_body_size(body) when is_binary(body), do: byte_size(body)
+  defp response_body_size(body) when is_list(body), do: IO.iodata_length(body)
+  defp response_body_size(_body), do: 0
 
   defp emit_request_complete_telemetry(request_data_with_rules, host, port, status) do
     case Map.get(request_data_with_rules, :process_start_time) do
@@ -3843,6 +3845,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   end
 
   defp do_handle_regular_http_request(socket, request_data, url, auth_info, tenant_id, conn_stats) do
+    # Start timing request preparation
+    prep_start = System.monotonic_time(:microsecond)
+
     # Extract host from URL to check if it should be ignored
     host = extract_host_from_url(url)
     is_host_ignored = should_ignore_host?(host, tenant_id)
@@ -3857,18 +3862,28 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         result1 && result2
       end
 
-    Logger.info(
+    Logger.debug(
       "[do_handle_regular_http_request] tenant=#{tenant_id} host=#{host} is_host_ignored=#{is_host_ignored} should_record=#{should_record}"
     )
 
     # Log passthrough stats if host is ignored
     log_passthrough_if_ignored(is_host_ignored, tenant_id, host)
 
-    request_start_time = System.monotonic_time(:millisecond)
     user_id = Map.get(request_data, :user_id)
 
     prepared_request =
       prepare_http_request_for_recording(request_data, url, user_id, auth_info, should_record)
+
+    # Emit request preparation telemetry
+    prep_duration = System.monotonic_time(:microsecond) - prep_start
+
+    :telemetry.execute(
+      [:reactive_proxy, :hot_path, :request_prep],
+      %{duration: prep_duration},
+      %{host: host, recording: should_record, tenant_id: tenant_id}
+    )
+
+    request_start_time = System.monotonic_time(:millisecond)
 
     case make_upstream_request(request_data, url, tenant_id, client_socket: socket) do
       {:ok, {response, retry_count}} ->
@@ -3943,6 +3958,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
          should_record,
          conn_stats
        ) do
+    # Start measuring response processing phase
+    resp_proc_start = System.monotonic_time(:microsecond)
+
     response = normalize_response_headers(response)
     log_redirect_if_applicable(response, request_data)
 
@@ -3952,10 +3970,18 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     final_response =
       apply_http_response_transformations(response_with_content_length, request_data, tenant_id)
 
+    # Measure body capture resolution
+    body_capture_start = System.monotonic_time(:microsecond)
+
     # CRITICAL: Resolve body capture Agent BEFORE passing to async consumers
     final_response = resolve_and_cleanup_body_capture(final_response)
 
+    body_capture_duration = System.monotonic_time(:microsecond) - body_capture_start
+
     was_streamed = Map.get(final_response, :headers_sent, false)
+
+    # Measure spy assertion evaluation
+    spy_eval_start = System.monotonic_time(:microsecond)
 
     assertion_result =
       evaluate_http_spy_assertions(
@@ -3967,7 +3993,12 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         should_record
       )
 
+    spy_eval_duration = System.monotonic_time(:microsecond) - spy_eval_start
+
     response_to_record = maybe_add_assertion_headers(final_response, assertion_result)
+
+    # Measure recording
+    record_start = System.monotonic_time(:microsecond)
 
     record_http_exchange_if_enabled(
       prepared_request,
@@ -3979,6 +4010,8 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       should_record
     )
 
+    record_duration = System.monotonic_time(:microsecond) - record_start
+
     record_passthrough_if_not_recording(
       tenant_id,
       prepared_request,
@@ -3987,6 +4020,29 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       should_record
     )
 
+    # Emit response processing telemetry
+    resp_proc_duration = System.monotonic_time(:microsecond) - resp_proc_start
+    host = extract_host_from_url(build_url(request_data))
+
+    :telemetry.execute(
+      [:reactive_proxy, :hot_path, :response_processing],
+      %{
+        total: resp_proc_duration,
+        body_capture: body_capture_duration,
+        spy_eval: spy_eval_duration,
+        record_async: record_duration
+      },
+      %{
+        host: host,
+        recording: should_record,
+        has_spy: assertion_result != nil,
+        tenant_id: tenant_id
+      }
+    )
+
+    # Measure response send
+    send_start = System.monotonic_time(:microsecond)
+
     send_http_response_unless_streamed(
       socket,
       final_response,
@@ -3994,6 +4050,17 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       assertion_result,
       was_streamed
     )
+
+    unless was_streamed do
+      send_duration = System.monotonic_time(:microsecond) - send_start
+      body_size = response_body_size(final_response.body)
+
+      :telemetry.execute(
+        [:reactive_proxy, :hot_path, :response_send],
+        %{duration: send_duration, body_size: body_size},
+        %{host: host, status: response.status, tenant_id: tenant_id}
+      )
+    end
 
     # Track inbound connection stats
     conn_stats = accumulate_inbound_stats(conn_stats, request_data, final_response)
@@ -4388,7 +4455,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
     {status_code, status_text} = determine_error_status(reason)
     Logger.debug("Error #{inspect(reason)} mapped to #{status_code} #{status_text}")
-    Logger.info("Determined status for error: #{status_code} #{status_text}")
+    Logger.debug("Determined status for error: #{status_code} #{status_text}")
 
     {content_type, format} = determine_error_content_type(request_data.headers)
     error_body = format_error_body(status_code, status_text, reason, format)
@@ -4784,7 +4851,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   defp resolve_and_cleanup_body_capture(response), do: response
 
   defp handle_websocket_upgrade(socket, request_data) do
-    Logger.info("🔌 WebSocket upgrade request detected")
+    Logger.debug("WebSocket upgrade request detected")
     upgrade_start = System.monotonic_time(:microsecond)
 
     is_ssl = ssl_socket?(socket)
@@ -4829,7 +4896,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
          upgrade_start
        ) do
     url = build_websocket_url(request_data, is_ssl)
-    Logger.info("WebSocket upgrade to: #{url}")
+    Logger.debug("WebSocket upgrade to: #{url}")
 
     session_attrs =
       build_websocket_session_attrs(socket, request_data, url, tenant_id, user_id, auth_info)
@@ -4865,7 +4932,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           %{tenant_id: tenant_id, status: :connected}
         )
 
-        Logger.info("✅ WebSocket upgrade successful for session #{session_id}")
+        Logger.debug("WebSocket upgrade successful for session #{session_id}")
 
         # Update connection type to WebSocket
         update_connection_type(:websocket)
@@ -5096,7 +5163,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   end
 
   defp handle_websocket_connection(client_socket, ws_session, session, tenant_id, inbound_id) do
-    Logger.info("Managing WebSocket connection for session #{session.session_id}")
+    Logger.debug("Managing WebSocket connection for session #{session.session_id}")
 
     # Get the upstream socket from Mint connection
     upstream_socket = Mint.HTTP.get_socket(ws_session.upstream_conn)
@@ -5984,7 +6051,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
         {:headers, headers} ->
           if inline_mode do
-            Logger.info("[Callback] HTTP/1.1 inline mode - calling handle_inline_headers")
+            Logger.debug("[Callback] HTTP/1.1 inline mode - calling handle_inline_headers")
 
             handle_inline_headers(
               streaming_request_id,
@@ -5993,7 +6060,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
               headers
             )
           else
-            Logger.info(
+            Logger.debug(
               "[Callback] HTTP/2 mode - sending headers message to target_pid, content-encoding=#{inspect(get_content_encoding(headers))}"
             )
 
@@ -6056,7 +6123,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
     # Decide whether to stream to client immediately
     if should_stream_response?(headers) do
-      Logger.info(
+      Logger.debug(
         "[HTTP/1.1 Inline] Streaming response (chunked or large), sending headers immediately"
       )
 
@@ -6167,7 +6234,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   end
 
   defp execute_upstream_request(method, url, headers, body, opts, streaming_state) do
-    Logger.info("[execute_upstream_request] Called for #{method} #{url}")
+    Logger.debug("[execute_upstream_request] Called for #{method} #{url}")
     method_atom = MintPoolHttpClient.method_to_atom(method)
 
     # Try async path first for HTTP/2 (enables true streaming)
@@ -6176,7 +6243,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     # {:streaming_response, id, {:data, chunk}} messages to the streaming loop.
     # Without response_callback, data is buffered in response.body which is truncated at 65536 bytes.
     async_result = HttpClientAdapter.request_async(method_atom, url, headers, body, opts)
-    Logger.info("[execute_upstream_request] request_async returned: #{inspect(async_result)}")
+    Logger.debug("[execute_upstream_request] request_async returned: #{inspect(async_result)}")
 
     case async_result do
       {:ok, caller_ref, :http2} ->
@@ -6286,7 +6353,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         # Check if we should stream (chunked or large content-length)
         new_loop_state =
           if should_stream_response?(headers) and not loop_state.headers_sent do
-            Logger.info("[Async Streaming] Streaming response, sending headers immediately")
+            Logger.debug("[Async Streaming] Streaming response, sending headers immediately")
             status = loop_state.status || 200
             send_streaming_response_headers(state.socket, status, headers)
 
@@ -6591,13 +6658,13 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   defp finalize_streaming_response(response, nil), do: response
 
   defp finalize_streaming_response(response, streaming_state) do
-    Logger.info(
+    Logger.debug(
       "[finalize_streaming_response] Called with response headers: #{inspect(Map.keys(response.headers || %{}))}"
     )
 
     # Check if HTTP/1.1 inline mode was used
     inline_state = Process.get({:inline_state, streaming_state.streaming_request_id})
-    Logger.info("[finalize_streaming_response] inline_state present: #{inline_state != nil}")
+    Logger.debug("[finalize_streaming_response] inline_state present: #{inline_state != nil}")
 
     if inline_state != nil do
       # HTTP/1.1 INLINE MODE - data was written directly to socket
@@ -6722,7 +6789,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
     receive do
       {:streaming_response, ^current_request_id, {:headers, headers}} ->
-        Logger.info("[HTTP/2 Headers] Received response headers via streaming callback")
+        Logger.debug("[HTTP/2 Headers] Received response headers via streaming callback")
 
         # Extract content-type, content-length, and content-encoding from headers for collector
         content_type = get_content_type(headers)

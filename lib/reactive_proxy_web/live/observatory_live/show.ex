@@ -191,36 +191,85 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Show do
         <%= if @run.type == :load and @metrics != [] do %>
           <div class="space-y-4 mb-6">
             <%= for {scenario_number, scenario_metrics} <- group_metrics(@metrics) do %>
+              <% {proxy_metrics, direct_metrics, context_metrics} = split_metrics(scenario_metrics) %>
               <div class="bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700 overflow-hidden">
                 <div class="px-4 py-3 border-b border-gray-200 dark:border-gray-700">
                   <h2 class="font-medium">{scenario_name(scenario_number)}</h2>
+                  <%= if context_metrics != [] do %>
+                    <div class="text-xs text-gray-500 mt-1">
+                      <%= for m <- context_metrics do %>
+                        <span class="mr-4">
+                          {format_metric_label(m.metric_name)}: {format_metric_value(m.value, m.unit)} {m.unit}
+                        </span>
+                      <% end %>
+                    </div>
+                  <% end %>
                 </div>
-                <table class="min-w-full divide-y divide-gray-200 dark:divide-gray-700">
-                  <thead class="bg-gray-50 dark:bg-gray-900">
-                    <tr>
-                      <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase">
-                        Metric
-                      </th>
-                      <th class="px-4 py-2 text-right text-xs font-medium text-gray-500 uppercase">
-                        Value
-                      </th>
-                      <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase">
-                        Unit
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody class="divide-y divide-gray-200 dark:divide-gray-700">
-                    <%= for metric <- scenario_metrics do %>
+                <%= if direct_metrics != [] do %>
+                  <%!-- Side-by-side Proxy vs Direct layout --%>
+                  <table class="min-w-full divide-y divide-gray-200 dark:divide-gray-700">
+                    <thead class="bg-gray-50 dark:bg-gray-900">
                       <tr>
-                        <td class="px-4 py-2 text-sm">{metric.metric_name}</td>
-                        <td class="px-4 py-2 text-sm text-right font-mono">
-                          {format_metric_value(metric.value, metric.unit)}
-                        </td>
-                        <td class="px-4 py-2 text-sm text-gray-500">{metric.unit}</td>
+                        <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase">
+                          Metric
+                        </th>
+                        <th class="px-4 py-2 text-right text-xs font-medium text-gray-500 uppercase">
+                          Proxy
+                        </th>
+                        <th class="px-4 py-2 text-right text-xs font-medium text-gray-500 uppercase">
+                          Direct
+                        </th>
+                        <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase">
+                          Unit
+                        </th>
                       </tr>
-                    <% end %>
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody class="divide-y divide-gray-200 dark:divide-gray-700">
+                      <%= for {label, proxy_m, direct_m, unit} <- pair_metrics(proxy_metrics, direct_metrics) do %>
+                        <tr>
+                          <td class="px-4 py-2 text-sm">{label}</td>
+                          <td class="px-4 py-2 text-sm text-right font-mono">
+                            {if proxy_m, do: format_metric_value(proxy_m.value, unit), else: "—"}
+                          </td>
+                          <td class="px-4 py-2 text-sm text-right font-mono">
+                            {if direct_m, do: format_metric_value(direct_m.value, unit), else: "—"}
+                          </td>
+                          <td class="px-4 py-2 text-sm text-gray-500">{unit}</td>
+                        </tr>
+                      <% end %>
+                    </tbody>
+                  </table>
+                <% else %>
+                  <%!-- Proxy-only layout --%>
+                  <table class="min-w-full divide-y divide-gray-200 dark:divide-gray-700">
+                    <thead class="bg-gray-50 dark:bg-gray-900">
+                      <tr>
+                        <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase">
+                          Metric
+                        </th>
+                        <th class="px-4 py-2 text-right text-xs font-medium text-gray-500 uppercase">
+                          Value
+                        </th>
+                        <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase">
+                          Unit
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody class="divide-y divide-gray-200 dark:divide-gray-700">
+                      <%= for metric <- proxy_metrics do %>
+                        <tr>
+                          <td class="px-4 py-2 text-sm">
+                            {format_metric_label(metric.metric_name)}
+                          </td>
+                          <td class="px-4 py-2 text-sm text-right font-mono">
+                            {format_metric_value(metric.value, metric.unit)}
+                          </td>
+                          <td class="px-4 py-2 text-sm text-gray-500">{metric.unit}</td>
+                        </tr>
+                      <% end %>
+                    </tbody>
+                  </table>
+                <% end %>
               </div>
             <% end %>
           </div>
@@ -309,6 +358,85 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Show do
   defp scenario_name(4), do: "Scenario 4: Peak load"
   defp scenario_name(5), do: "Scenario 5: Overload"
   defp scenario_name(n), do: "Scenario #{n}"
+
+  # Split metrics into proxy, direct, and context categories
+  defp split_metrics(metrics) do
+    context_names = ~w(concurrency total_requests file_size)
+
+    {context, rest} =
+      Enum.split_with(metrics, fn m -> m.metric_name in context_names end)
+
+    {direct, proxy} =
+      Enum.split_with(rest, fn m -> String.starts_with?(m.metric_name, "direct_") end)
+
+    {proxy, direct, context}
+  end
+
+  # Pair proxy and direct metrics by their base name for side-by-side display
+  defp pair_metrics(proxy_metrics, direct_metrics) do
+    # Build a map of direct metrics by their base name (strip "direct_" prefix)
+    direct_map =
+      Map.new(direct_metrics, fn m ->
+        base = String.replace_prefix(m.metric_name, "direct_", "")
+        {base, m}
+      end)
+
+    # Build ordered list of paired rows from proxy metrics
+    proxy_pairs =
+      Enum.map(proxy_metrics, fn m ->
+        direct_m = Map.get(direct_map, m.metric_name)
+        {format_metric_label(m.metric_name), m, direct_m, m.unit}
+      end)
+
+    # Find any direct-only metrics (no matching proxy metric)
+    proxy_names = MapSet.new(proxy_metrics, & &1.metric_name)
+
+    direct_only =
+      direct_metrics
+      |> Enum.reject(fn m ->
+        base = String.replace_prefix(m.metric_name, "direct_", "")
+        MapSet.member?(proxy_names, base)
+      end)
+      |> Enum.map(fn m ->
+        base = String.replace_prefix(m.metric_name, "direct_", "")
+        {format_metric_label(base), nil, m, m.unit}
+      end)
+
+    proxy_pairs ++ direct_only
+  end
+
+  @metric_labels %{
+    "throughput" => "Throughput",
+    "p50_response_time" => "Median Response Time",
+    "avg_response_time" => "Avg Response Time",
+    "p95_response_time" => "P95 Response Time",
+    "p99_response_time" => "P99 Response Time",
+    "max_response_time" => "Max Response Time",
+    "min_response_time" => "Min Response Time",
+    "error_count" => "Error Count",
+    "error_rate" => "Error Rate",
+    "success_rate" => "Success Rate",
+    "duration" => "Duration",
+    "proxy_overhead_pct" => "Proxy Overhead",
+    "data_throughput_mbps" => "Data Throughput",
+    "bytes_transferred" => "Bytes Transferred",
+    "concurrency" => "Concurrency",
+    "total_requests" => "Total Requests",
+    "file_size" => "File Size",
+    "throughput_rps" => "Throughput",
+    "overhead_auth" => "Auth Overhead",
+    "overhead_routing" => "Routing Overhead",
+    "overhead_connect" => "Connect Overhead",
+    "overhead_broadcast" => "Broadcast Overhead",
+    "overhead_response" => "Response Overhead",
+    "overhead_total" => "Total Overhead",
+    "db_queue_avg" => "DB Queue Avg",
+    "db_queue_p95" => "DB Queue P95"
+  }
+
+  defp format_metric_label(name) do
+    Map.get(@metric_labels, name, name |> String.replace("_", " ") |> String.capitalize())
+  end
 
   defp format_metric_value(value, "us") when value >= 1000 do
     "#{Float.round(value / 1000, 2)} ms"
