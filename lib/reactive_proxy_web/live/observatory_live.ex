@@ -1220,10 +1220,10 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
               <% end %>
             </div>
           </:col>
-          <:col :let={run} label="Size">
+          <:col :let={run} label="Size" class="w-16">
             <span class="text-xs text-gray-500">{run.payload || "—"}</span>
           </:col>
-          <:col :let={run} label="Status">
+          <:col :let={run} label="Status" class="w-24">
             <.obs_status_badge status={run.status} />
           </:col>
           <:col :let={run} label="Branch">
@@ -1234,7 +1234,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
               {format_absolute_datetime(run.started_at || run.inserted_at, @timezone)}
             </span>
           </:col>
-          <:col :let={run} label="Duration" class="w-36">
+          <:col :let={run} label="Duration" class="w-24">
             <%= if run.status == :running && run.started_at do %>
               <span
                 id={"run-timer-#{run.id}"}
@@ -1250,7 +1250,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
               </span>
             <% end %>
           </:col>
-          <:col :let={run} label="Pass Rate">
+          <:col :let={run} label="Pass Rate" class="w-24">
             <%= cond do %>
               <% run.type == :load && Map.get(run, :avg_success_rate) -> %>
                 {Map.get(run, :avg_success_rate)}%
@@ -1258,6 +1258,22 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                 {Float.round(run.passed_count / run.total_tests * 100, 1)}%
               <% true -> %>
                 —
+            <% end %>
+          </:col>
+          <:col :let={run} label="Avg">
+            <%= if tp = Map.get(run, :avg_throughput) do %>
+              <span class="font-mono">{format_metric_value(tp, "req/s")}</span>
+              <span class="text-xs text-gray-400">req/s</span>
+            <% else %>
+              —
+            <% end %>
+          </:col>
+          <:col :let={run} label="Max">
+            <%= if tp = Map.get(run, :max_throughput) do %>
+              <span class="font-mono">{format_metric_value(tp, "req/s")}</span>
+              <span class="text-xs text-gray-400">req/s</span>
+            <% else %>
+              —
             <% end %>
           </:col>
 
@@ -2876,7 +2892,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
            |> Ash.Query.offset((page - 1) * @page_size)
            |> Ash.read(actor: actor) do
         {:ok, results} ->
-          attach_load_success_rates(results)
+          attach_load_stats(results)
 
         {:error, error} ->
           Logger.error("Observatory: failed to load runs: #{inspect(error)}")
@@ -2886,7 +2902,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     {runs, total}
   end
 
-  defp attach_load_success_rates(runs) do
+  defp attach_load_stats(runs) do
     load_run_ids =
       runs
       |> Enum.filter(&(&1.type == :load))
@@ -2895,12 +2911,12 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     if load_run_ids == [] do
       runs
     else
-      rates = compute_avg_success_rates(load_run_ids)
+      stats_by_id = compute_load_run_stats(load_run_ids)
 
       Enum.map(runs, fn run ->
-        case Map.get(rates, run.id) do
+        case Map.get(stats_by_id, run.id) do
           nil -> run
-          rate -> Map.put(run, :avg_success_rate, rate)
+          stats -> Map.merge(run, stats)
         end
       end)
     end
@@ -2909,30 +2925,42 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   # Raw SQL for performance: aggregate query across many run_ids.
   # This bypasses Ash policies but is only used for display-level read access
   # and the run_ids are already filtered through Ash above.
-  defp compute_avg_success_rates(run_ids) do
+  defp compute_load_run_stats(run_ids) do
     # Convert string UUIDs to raw binary for Postgrex
     binary_ids = Enum.map(run_ids, fn id -> Ecto.UUID.dump!(id) end)
     placeholders = Enum.map_join(1..length(binary_ids), ", ", fn i -> "$#{i}" end)
 
     query = """
-    SELECT test_run_id, AVG(value) as avg_rate
+    SELECT test_run_id,
+           AVG(CASE WHEN metric_name = 'success_rate' THEN value END) as avg_success_rate,
+           AVG(CASE WHEN metric_name = 'throughput' THEN value END) as avg_throughput,
+           MAX(CASE WHEN metric_name = 'throughput' THEN value END) as max_throughput
     FROM observatory_performance_metrics
-    WHERE metric_name = 'success_rate'
+    WHERE metric_name IN ('success_rate', 'throughput')
       AND test_run_id IN (#{placeholders})
     GROUP BY test_run_id
     """
 
     case ReactiveProxy.Repo.query(query, binary_ids) do
       {:ok, %{rows: rows}} ->
-        Map.new(rows, fn [id, rate] ->
-          {Ecto.UUID.load!(id), Float.round(rate, 1)}
+        Map.new(rows, fn [id, avg_rate, avg_tp, max_tp] ->
+          stats =
+            %{}
+            |> maybe_put(:avg_success_rate, avg_rate, &Float.round(&1, 1))
+            |> maybe_put(:avg_throughput, avg_tp, &Float.round(&1, 1))
+            |> maybe_put(:max_throughput, max_tp, &Float.round(&1, 1))
+
+          {Ecto.UUID.load!(id), stats}
         end)
 
       {:error, error} ->
-        Logger.error("Failed to compute avg success rates: #{inspect(error)}")
+        Logger.error("Failed to compute load run stats: #{inspect(error)}")
         %{}
     end
   end
+
+  defp maybe_put(map, _key, nil, _formatter), do: map
+  defp maybe_put(map, key, value, formatter), do: Map.put(map, key, formatter.(value))
 
   defp apply_filters(query, filters) do
     query
@@ -2983,7 +3011,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   defp get_run_by_id(id, actor) do
     case Ash.get(TestRun, id, actor: actor) do
       {:ok, run} ->
-        [run] |> attach_load_success_rates() |> List.first()
+        [run] |> attach_load_stats() |> List.first()
 
       {:error, error} ->
         Logger.error("Observatory: failed to get run #{id}: #{inspect(error)}")
