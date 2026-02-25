@@ -14,17 +14,17 @@ defmodule ReactiveProxy.Proxy.ProtocolCacheTest do
       assert ProtocolCache.get_protocol(:http, "example.com", 80) == :http1
     end
 
-    @tag :network
-    test "detects and caches HTTPS protocol" do
-      # First call should detect (makes real network call)
-      protocol = ProtocolCache.get_protocol(:https, "httpbin.org", 443)
-      assert protocol in [:http1, :http2]
+    test "returns :http2 optimistically for HTTPS cache miss" do
+      # No cache entry exists — should optimistically return :http2
+      assert ProtocolCache.get_protocol(:https, "new-host.example.com", 443) == :http2
+    end
 
-      # Second call should be cached (verify by checking stats)
+    test "returns cached protocol on subsequent calls" do
+      # Prime the cache via store_protocol
+      ProtocolCache.store_protocol("cached.example.com", 443, :http1, :detected)
+
       stats_before = ProtocolCache.get_stats()
-      same_protocol = ProtocolCache.get_protocol(:https, "httpbin.org", 443)
-      assert same_protocol == protocol
-
+      assert ProtocolCache.get_protocol(:https, "cached.example.com", 443) == :http1
       stats_after = ProtocolCache.get_stats()
       assert stats_after.hits > stats_before.hits
     end
@@ -39,6 +39,19 @@ defmodule ReactiveProxy.Proxy.ProtocolCacheTest do
       # Check stats show blacklist
       stats = ProtocolCache.get_stats()
       assert stats.blacklists > 0
+    end
+  end
+
+  describe "store_protocol/4" do
+    test "stores protocol in cache for future lookups" do
+      ProtocolCache.store_protocol("store-test.com", 443, :http2, :detected)
+      assert ProtocolCache.get_protocol(:https, "store-test.com", 443) == :http2
+    end
+
+    test "overwrites existing cache entry" do
+      ProtocolCache.store_protocol("overwrite-test.com", 443, :http2, :detected)
+      ProtocolCache.store_protocol("overwrite-test.com", 443, :http1, :detected)
+      assert ProtocolCache.get_protocol(:https, "overwrite-test.com", 443) == :http1
     end
   end
 
@@ -96,13 +109,11 @@ defmodule ReactiveProxy.Proxy.ProtocolCacheTest do
       stats = ProtocolCache.get_stats()
 
       assert is_map(stats)
-      assert Map.has_key?(stats, :detections)
       assert Map.has_key?(stats, :hits)
       assert Map.has_key?(stats, :blacklists)
       assert Map.has_key?(stats, :cache_entries)
 
       # All should be non-negative
-      assert stats.detections >= 0
       assert stats.hits >= 0
       assert stats.blacklists >= 0
       assert stats.cache_entries >= 0

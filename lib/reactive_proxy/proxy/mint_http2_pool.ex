@@ -15,6 +15,7 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
 
   alias ReactiveProxy.Proxy.ConnectionRecorder
   alias ReactiveProxy.Proxy.FlowControl.Config, as: FlowControlConfig
+  alias ReactiveProxy.Proxy.ProtocolCache
   alias ReactiveProxy.Proxy.Response
   alias ReactiveProxy.Proxy.TlsInfoExtractor
   alias ReactiveProxy.SSL.CertificateVerifier
@@ -114,14 +115,16 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
     on success or `{:error, caller_ref, reason}` on failure.
   - `:caller_ref` - Optional reference for correlation (defaults to make_ref())
   """
-  # Call timeout for request acceptance - needs to be long enough for initial connection
-  @call_timeout 10_000
+  # Default call timeout for request acceptance - used when not configured per-tenant
+  @default_call_timeout 30_000
 
   def request(pool, scheme, host, port, path, method, headers, body, opts) do
     caller_ref = Keyword.get(opts, :caller_ref, make_ref())
     tenant_id = Keyword.get(opts, :tenant_id, "default")
     response_callback = Keyword.get(opts, :response_callback)
     completion_callback = Keyword.fetch!(opts, :completion_callback)
+
+    call_timeout = Keyword.get(opts, :call_timeout_ms, @default_call_timeout)
 
     # Pre-check capacity via ETS (fast, non-blocking) before making call
     # This prevents calls from queueing behind :info messages when pool is busy
@@ -142,7 +145,8 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
           tenant_id,
           response_callback,
           completion_callback,
-          caller_ref
+          caller_ref,
+          call_timeout
         )
 
       {:ok, open_streams, max_streams}
@@ -164,7 +168,8 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
           tenant_id,
           response_callback,
           completion_callback,
-          caller_ref
+          caller_ref,
+          call_timeout
         )
     end
   end
@@ -181,13 +186,14 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
          tenant_id,
          response_callback,
          completion_callback,
-         caller_ref
+         caller_ref,
+         call_timeout
        ) do
     :gen_statem.call(
       pool,
       {:request, scheme, host, port, path, method, headers, body, tenant_id, response_callback,
        completion_callback, caller_ref},
-      @call_timeout
+      call_timeout
     )
   catch
     :exit, {:noproc, _} ->
@@ -212,7 +218,7 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
   Use this to check if a connection has room before sending a request.
   """
   def get_capacity(pool) do
-    :gen_statem.call(pool, :get_capacity, @call_timeout)
+    :gen_statem.call(pool, :get_capacity, @default_call_timeout)
   catch
     :exit, _ -> {:error, :not_available}
   end
@@ -321,6 +327,11 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
   # State: disconnected - no connection established
 
   def disconnected(:enter, _old_state, state) do
+    # Set idle timeout so disconnected pools self-terminate instead of leaking.
+    # Without this, pools that lose their connection (e.g., mock server stopped)
+    # would sit in disconnected state forever, accumulating over time.
+    idle_action = [{:state_timeout, get_idle_timeout(state), :idle_check}]
+
     # Record outbound connection close when transitioning to disconnected
     if state.outbound_connection_id do
       maybe_record_outbound_close(
@@ -330,10 +341,28 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
       )
 
       {:keep_state,
-       %{state | outbound_connection_id: nil, request_count: 0, bytes_sent: 0, bytes_received: 0}}
+       %{state | outbound_connection_id: nil, request_count: 0, bytes_sent: 0, bytes_received: 0},
+       idle_action}
     else
-      :keep_state_and_data
+      {:keep_state_and_data, idle_action}
     end
+  end
+
+  def disconnected(:state_timeout, :idle_check, state) do
+    # Disconnected pool has been idle too long - stop to prevent pool leak
+    Logger.debug(
+      "[HTTP/2] Stopping idle disconnected pool for #{state.host}:#{state.port} " <>
+        "after #{get_idle_timeout(state)}ms"
+    )
+
+    :telemetry.execute(
+      [:reactive_proxy, :pool, :connection_closed],
+      %{count: 1},
+      %{host: state.host, port: state.port, reason: :idle_timeout_disconnected, protocol: :http2}
+    )
+
+    remove_ets_capacity(state)
+    {:stop, :normal}
   end
 
   def disconnected(
@@ -1784,6 +1813,11 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
             :http1 -> "HTTP/1.1"
             _ -> "HTTP/1.1"
           end
+
+        # Write the negotiated protocol back to the cache so future requests skip
+        # the optimistic :http2 guess and go directly to the right protocol pool.
+        protocol_atom = if protocol == "HTTP/2", do: :http2, else: :http1
+        ProtocolCache.store_protocol(host, port, protocol_atom, :detected)
 
         # For HTTP/2 in active mode, drain any pending messages (SETTINGS, etc.)
         # that arrived during connection setup. This ensures Mint's state is

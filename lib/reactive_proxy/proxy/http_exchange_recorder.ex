@@ -88,7 +88,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
     tenant_id_str = ReactiveProxy.StreamTypes.normalize_tenant_id(tenant_id)
     stream_type = ReactiveProxy.StreamTypes.http_exchanges(tenant_id_str)
 
-    Logger.info("[HttpExchangeRecorder] Adding :new_request to StreamBuffer #{stream_type}")
+    Logger.debug("[HttpExchangeRecorder] Adding :new_request to StreamBuffer #{stream_type}")
 
     # Measure StreamBuffer.add_message
     stream_start = System.monotonic_time(:microsecond)
@@ -377,7 +377,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
         end
 
         # Save rule executions now that we have the exchange ID
-        Logger.info(
+        Logger.debug(
           "Checking matching_rules for RuleExecution creation: #{inspect(prepared_request[:matching_rules])}"
         )
 
@@ -386,7 +386,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
 
         if should_record && prepared_request[:matching_rules] &&
              prepared_request.matching_rules != [] do
-          Logger.info(
+          Logger.debug(
             "Creating RuleExecution records for #{length(prepared_request.matching_rules)} rules"
           )
 
@@ -470,7 +470,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
          error_body,
          content_type
        ) do
-    Logger.info(
+    Logger.debug(
       "Recording failed exchange with status_code: #{status_code}, error_body: #{inspect(error_body)}"
     )
 
@@ -516,10 +516,10 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       {1, _} ->
         # Build exchange map for downstream use
         exchange = build_exchange_from_attrs(attrs, record_id, now)
-        Logger.info("Failed HTTP exchange recorded successfully: #{exchange[:id]}")
+        Logger.debug("Failed HTTP exchange recorded successfully: #{exchange[:id]}")
 
         # Save rule executions now that we have the exchange ID
-        Logger.info(
+        Logger.debug(
           "Checking matching_rules for RuleExecution creation: #{inspect(prepared_request[:matching_rules])}"
         )
 
@@ -528,7 +528,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
 
         if should_record && prepared_request[:matching_rules] &&
              prepared_request.matching_rules != [] do
-          Logger.info(
+          Logger.debug(
             "Creating RuleExecution records for #{length(prepared_request.matching_rules)} rules"
           )
 
@@ -729,6 +729,22 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
   end
 
   defp handle_response_body_storage(response, storage_context) do
+    # Check for raw collector first (from H2StreamWriter path - finalize in async Task)
+    case Map.get(response, :response_collector) do
+      nil ->
+        # No raw collector - check for pre-finalized body_capture_result
+        handle_body_capture_result(response, storage_context)
+
+      collector ->
+        # Finalize collector here (in async Task, not in GenServer)
+        case ReactiveProxy.StreamingBodyCollector.finalize(collector) do
+          {:ok, storage_result} when is_map(storage_result) -> storage_result
+          {:error, _reason} -> store_regular_response_body(response.body, storage_context)
+        end
+    end
+  end
+
+  defp handle_body_capture_result(response, storage_context) do
     case Map.get(response, :body_capture_result) do
       nil ->
         store_regular_response_body(response.body, storage_context)
@@ -802,7 +818,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
            false
          ) do
       {:ok, result} ->
-        Logger.info("Error body storage result: #{inspect(result)}")
+        Logger.debug("Error body storage result: #{inspect(result)}")
         result
 
       {:error, error} ->
