@@ -65,6 +65,34 @@ config :reactive_proxy, storage_paths: storage_paths
 config :reactive_proxy,
   proxy_protocol_enabled: System.get_env("PROXY_PROTOCOL_ENABLED") == "true"
 
+# Feature flags from environment variables
+# These override the compile-time defaults in dev.exs/prod.exs
+feature_overrides =
+  [
+    if(env = System.get_env("OBSERVATORY_ENABLED"),
+      do: {:observatory_enabled, env == "true"}
+    ),
+    if(env = System.get_env("PROBES_ENABLED"),
+      do: {:probes_enabled, env == "true"}
+    ),
+    if(env = System.get_env("SCENARIOS_ENABLED"),
+      do: {:scenarios_enabled, env == "true"}
+    )
+  ]
+  |> Enum.reject(&is_nil/1)
+  |> Map.new()
+
+if feature_overrides != %{} do
+  existing = Application.get_env(:reactive_proxy, :features, %{})
+  config :reactive_proxy, features: Map.merge(existing, feature_overrides)
+end
+
+# Test mode exposes test API endpoints (/api/test/*)
+# Override compile-time default at runtime via environment variable
+if env = System.get_env("TEST_MODE_ENABLED") do
+  config :reactive_proxy, test_mode_enabled: env == "true"
+end
+
 # Performance metrics collection (pool stats, timing, queue pressure)
 # Set PERFORMANCE_METRICS_ENABLED=false to disable and reduce CPU usage
 # Default: true (enabled for backward compatibility)
@@ -143,6 +171,9 @@ inbound_overrides =
     ),
     if(env = System.get_env("REACTIVE_PROXY_INBOUND_HTTP2_MAX_CONCURRENT_STREAMS"),
       do: {:http2_max_concurrent_streams, String.to_integer(env)}
+    ),
+    if(env = System.get_env("REACTIVE_PROXY_INBOUND_HTTP2_INITIAL_MAX_CONCURRENT_STREAMS"),
+      do: {:http2_initial_max_concurrent_streams, String.to_integer(env)}
     )
   ]
   |> Enum.reject(&is_nil/1)
@@ -276,6 +307,34 @@ else
   config :reactive_proxy, :log_rotation, enabled: false
 end
 
+# Dev/test database and port overrides from environment variables
+# In dev.exs these are read at compile time, so Docker .env values
+# are not picked up on restart. This block applies them at runtime.
+if config_env() in [:dev, :test] do
+  db_overrides =
+    [
+      if(env = System.get_env("DB_USER"), do: {:username, env}),
+      if(env = System.get_env("DB_PASSWORD"), do: {:password, env}),
+      if(env = System.get_env("DB_HOST"), do: {:hostname, env}),
+      if(env = System.get_env("DB_NAME"), do: {:database, env}),
+      if(env = System.get_env("DB_PORT"), do: {:port, String.to_integer(env)})
+    ]
+    |> Enum.reject(&is_nil/1)
+
+  if db_overrides != [] do
+    # Merge into existing config (config/3 replaces, so we must merge manually)
+    for repo <- [ReactiveProxy.Repo, ReactiveProxy.TrafficRepo, ReactiveProxy.ObanRepo] do
+      existing = Application.get_env(:reactive_proxy, repo, [])
+      config :reactive_proxy, repo, Keyword.merge(existing, db_overrides)
+    end
+  end
+
+  if env = System.get_env("PORT") do
+    config :reactive_proxy, ReactiveProxyWeb.Endpoint,
+      http: [ip: {0, 0, 0, 0}, port: String.to_integer(env)]
+  end
+end
+
 if config_env() == :prod do
   database_url =
     System.get_env("DATABASE_URL") ||
@@ -296,9 +355,12 @@ if config_env() == :prod do
 
   # TrafficRepo for high-throughput traffic inserts (synchronous_commit=off)
   # Uses same database but with async commit for faster inserts
+  # Higher queue_target/interval to tolerate bursts under heavy proxy load
   config :reactive_proxy, ReactiveProxy.TrafficRepo,
     url: database_url,
-    pool_size: String.to_integer(System.get_env("TRAFFIC_POOL_SIZE") || "5"),
+    pool_size: String.to_integer(System.get_env("TRAFFIC_POOL_SIZE") || "20"),
+    queue_target: 5_000,
+    queue_interval: 5_000,
     socket_options: maybe_ipv6
 
   # ObanRepo for background jobs (keeps Oban queries out of app metrics)

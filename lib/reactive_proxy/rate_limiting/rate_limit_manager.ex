@@ -787,7 +787,7 @@ defmodule ReactiveProxy.RateLimiting.RateLimitManager do
 
   # Delete persisted counters from database
   defp delete_tenant_counters_from_db(tenant_id) do
-    from(c in "rate_limit_counters", where: c.tenant_id == ^tenant_id)
+    from(c in "rate_limit_counters", where: c.tenant_id == type(^tenant_id, Ecto.UUID))
     |> Repo.delete_all()
   rescue
     e ->

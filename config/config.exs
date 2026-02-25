@@ -151,13 +151,15 @@ config :reactive_proxy,
     inbound_idle_timeout_ms: 600_000,
     inbound_tunnel_idle_timeout_ms: 600_000,
     inbound_http2_max_concurrent_streams: 128,
+    # Conservative initial limit for all HTTP/2 connections. The proxy starts low
+    # and dynamically increases via SETTINGS update once upstream capacity is discovered.
+    inbound_http2_initial_max_concurrent_streams: 10,
 
     # Outbound HTTP/1.1 (proxy -> upstream)
     outbound_http1_pool_size: 20,
     # Pool checkout timeout: how long a caller waits to acquire a pooled connection.
     # 30s handles HTTP/2→HTTP/1 fan-out where many multiplexed streams compete
     # for a limited pool of HTTP/1.1 connections to the same upstream.
-    # Trade-off: under sustained pool exhaustion, callers queue for up to 30s each.
     # Tunable at runtime via REACTIVE_PROXY_OUTBOUND_HTTP1_POOL_TIMEOUT_MS env var.
     outbound_http1_pool_timeout_ms: 30_000,
     outbound_http1_idle_timeout_ms: 10_000,
@@ -177,7 +179,8 @@ config :reactive_proxy,
     outbound_http2_max_concurrent_streams_fallback: 100,
     outbound_http2_max_connections_per_host: 20,
     outbound_http2_busy_threshold: 0.8,
-    outbound_http2_queue_timeout_ms: 5_000,
+    outbound_http2_call_timeout_ms: 30_000,
+    outbound_http2_queue_timeout_ms: 2_000,
     # Retry configuration for HTTP/2 requests after queue wait
     # Uses progressive backoff: 1s, 2s, 3s (total 6s with 3 retries)
     outbound_http2_retry_max_attempts: 3,

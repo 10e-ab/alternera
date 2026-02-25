@@ -77,12 +77,13 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorker do
 
     Logger.info("Starting partition maintenance", tenant_count: length(tenants))
 
+    # Move misrouted rows FIRST - rows in the top-level default partition
+    # block creation of new tenant partitions (PostgreSQL check_violation)
+    move_misrouted_rows()
+
     for tenant <- tenants do
       maintain_tenant(tenant)
     end
-
-    # Move any misrouted rows from default partition
-    move_misrouted_rows()
 
     :ok
   end
@@ -98,20 +99,7 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorker do
     results =
       for table_type <- @table_types do
         if Manager.parent_table_exists?(table_type) do
-          with :ok <- Manager.create_tenant_partition(table_type, tenant_id),
-               :ok <- Manager.create_default_partition(table_type, tenant_id),
-               :ok <- Manager.ensure_future_partitions(table_type, tenant_id, @weeks_ahead) do
-            :ok
-          else
-            {:error, reason} ->
-              Logger.error("Partition maintenance failed for tenant",
-                tenant_id: tenant_id,
-                table_type: table_type,
-                error: inspect(reason)
-              )
-
-              {:error, reason}
-          end
+          maintain_table_for_tenant(table_type, tenant_id)
         else
           :ok
         end
@@ -122,6 +110,54 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorker do
       :ok
     else
       {:error, :partial_failure}
+    end
+  end
+
+  defp maintain_table_for_tenant(table_type, tenant_id) do
+    case Manager.create_tenant_partition(table_type, tenant_id) do
+      :ok ->
+        with :ok <- Manager.create_default_partition(table_type, tenant_id),
+             :ok <- Manager.ensure_future_partitions(table_type, tenant_id, @weeks_ahead) do
+          :ok
+        end
+
+      {:error, %Postgrex.Error{postgres: %{code: :check_violation}}} ->
+        # Rows exist in the top-level default partition for this tenant.
+        # Move them out first, then retry partition creation.
+        Logger.warning(
+          "Default partition has rows for tenant #{tenant_id} in #{table_type}, moving before retry"
+        )
+
+        case move_misrouted_rows_for_table(table_type) do
+          {:ok, _count} ->
+            with :ok <- Manager.create_tenant_partition(table_type, tenant_id),
+                 :ok <- Manager.create_default_partition(table_type, tenant_id),
+                 :ok <- Manager.ensure_future_partitions(table_type, tenant_id, @weeks_ahead) do
+              :ok
+            else
+              {:error, reason} ->
+                Logger.error("Partition maintenance failed for tenant after row migration",
+                  tenant_id: tenant_id,
+                  table_type: table_type,
+                  error: inspect(reason)
+                )
+
+                {:error, reason}
+            end
+
+          {:error, reason} ->
+            Logger.error("Failed to move misrouted rows for #{table_type}: #{inspect(reason)}")
+            {:error, reason}
+        end
+
+      {:error, reason} ->
+        Logger.error("Partition maintenance failed for tenant",
+          tenant_id: tenant_id,
+          table_type: table_type,
+          error: inspect(reason)
+        )
+
+        {:error, reason}
     end
   end
 

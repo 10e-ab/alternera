@@ -190,7 +190,11 @@ defmodule ReactiveProxy.Partition.Naming do
   """
   @spec default_partition(table_type()) :: String.t()
   def default_partition(table_type) when is_atom(table_type) do
-    "#{table_prefix(table_type)}_default"
+    case table_type do
+      # http_exchanges default partition was renamed during cutover migration
+      :http_exchanges -> "http_exchanges_default_partition"
+      _ -> "#{table_prefix(table_type)}_default"
+    end
   end
 
   @doc """

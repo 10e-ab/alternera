@@ -247,6 +247,7 @@ defmodule ReactiveProxy.Settings do
     :http1_idle_timeout_ms,
     :http2_max_connections_per_host,
     :http2_busy_threshold,
+    :http2_call_timeout_ms,
     :http2_queue_timeout_ms,
     :http2_retry_max_attempts,
     :http2_retry_wait_increment_ms,
@@ -275,8 +276,10 @@ defmodule ReactiveProxy.Settings do
     defaults = Defaults.pool_defaults()
 
     Map.new(@pool_setting_keys, fn key ->
-      value = Map.get(tenant_settings, key) || Map.get(defaults, key)
-      {key, value}
+      case Map.get(tenant_settings, key) do
+        nil -> {key, Map.get(defaults, key)}
+        value -> {key, value}
+      end
     end)
   end
 
