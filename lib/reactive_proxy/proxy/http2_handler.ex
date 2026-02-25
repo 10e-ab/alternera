@@ -72,6 +72,14 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   # When the counter reaches 0, we get tcp_passive/ssl_passive and re-enable.
   @active_message_count 100
 
+  # Maximum number of HTTP/2 frames to process before yielding to the GenServer mailbox.
+  # This prevents head-of-line blocking: without yielding, a burst of inbound frames
+  # (e.g. 50+ HEADERS frames from a multiplexed client) blocks the GenServer from
+  # processing stream completion messages, WINDOW_UPDATE forwarding, and other critical
+  # inter-process messages. Each HEADERS frame involves HPACK decoding + Task spawning,
+  # so even a small batch can take several milliseconds.
+  @max_frames_per_yield 8
+
   # Use shared flow control configuration
   alias ReactiveProxy.Proxy.FlowControl.Config, as: FlowControlConfig
 
@@ -489,10 +497,8 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     # Update last activity for this connection
     ConnectionTracker.touch(state.connection_id)
 
-    # Process all complete frames in buffer
+    # Process frames in buffer (yields to mailbox after @max_frames_per_yield)
     updated_state = process_buffered_frames(new_state)
-
-    # No need to re-enable active mode - using active: true for continuous delivery
 
     {:noreply, updated_state}
   end
@@ -505,11 +511,18 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     # Update last activity for this connection
     ConnectionTracker.touch(state.connection_id)
 
-    # Process all complete frames in buffer
+    # Process frames in buffer (yields to mailbox after @max_frames_per_yield)
     updated_state = process_buffered_frames(new_state)
 
-    # No need to re-enable active mode - using active: true for continuous delivery
+    {:noreply, updated_state}
+  end
 
+  # Continue processing buffered frames after yielding to the mailbox.
+  # This allows WINDOW_UPDATE forwarding, stream completions, and other messages
+  # to be processed between frame batches, preventing head-of-line blocking.
+  @impl GenServer
+  def handle_info(:continue_frame_processing, state) do
+    updated_state = process_buffered_frames(state)
     {:noreply, updated_state}
   end
 
@@ -980,8 +993,23 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     socket_send(state, frame)
   end
 
-  # Process all complete frames from buffer
-  defp process_buffered_frames(state) do
+  # Process complete frames from buffer, yielding to the mailbox after @max_frames_per_yield.
+  # This prevents head-of-line blocking under high concurrency: without yielding, a burst of
+  # inbound frames monopolizes the GenServer and delays WINDOW_UPDATE forwarding, stream
+  # completion handling, and other messages that are critical for throughput.
+  defp process_buffered_frames(state, frames_processed \\ 0)
+
+  defp process_buffered_frames(state, frames_processed)
+       when frames_processed >= @max_frames_per_yield do
+    if byte_size(state.buffer) >= 9 do
+      # More frames likely available - yield to mailbox then continue
+      send(self(), :continue_frame_processing)
+    end
+
+    state
+  end
+
+  defp process_buffered_frames(state, frames_processed) do
     case try_parse_frame(state.buffer) do
       {:ok, frame, remaining} ->
         # Got a complete frame - update buffer and handle it
@@ -990,8 +1018,8 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
         # Handle the frame
         case handle_frame(frame, new_state) do
           {:continue, updated_state} ->
-            # Recursively process more frames if buffer has data
-            process_buffered_frames(updated_state)
+            # Continue processing, tracking frame count for yield
+            process_buffered_frames(updated_state, frames_processed + 1)
 
           {:stop, reason} ->
             # Connection should be closed
@@ -1175,12 +1203,9 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     )
 
     # Enforce max_concurrent_streams limit (RFC 7540 Section 5.1.2)
-    # Count active streams (not closed) and reject if at or over limit
-    active_stream_count =
-      state.streams
-      |> Map.values()
-      |> Enum.count(fn stream -> stream.state != :closed end)
-
+    # Streams are deleted from state.streams on completion (never set to :closed),
+    # so map_size is an accurate O(1) count of active streams.
+    active_stream_count = map_size(state.streams)
     max_streams = state.settings.max_concurrent_streams
 
     if active_stream_count >= max_streams do
@@ -1260,20 +1285,17 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
             nil -> "application/octet-stream"
           end
 
-        # Start StreamingBodyCollector for request body capture
-        # Note: We don't have tenant_id yet (requires authentication), so we'll use "unknown" for now
-        # The collector will still work, but domain filtering won't be applied until we know the tenant
-        record_id = Ecto.UUID.generate()
-
+        # Start StreamingBodyCollector for request body capture (only when body expected)
+        # For GET/HEAD/DELETE (end_stream=true), skip collector setup entirely.
         request_collector =
           if end_stream do
             nil
           else
-            # Only start collector if more DATA frames are expected
+            record_id = Ecto.UUID.generate()
+
             collector_opts = [
               content_type: content_type,
               tenant_id: "unknown",
-              # Will be updated after authentication
               request_host: authority
             ]
 
