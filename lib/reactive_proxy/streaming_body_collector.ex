@@ -520,7 +520,7 @@ defmodule ReactiveProxy.StreamingBodyCollector do
             new_buffer = [collector.buffer, chunk_to_add]
             actual_size = collector.current_size + byte_size(chunk_to_add)
 
-            Logger.info(
+            Logger.debug(
               "[COLLECTOR] Host #{collector.request_host} not in save_large_payload_to_file_domains, " <>
                 "captured #{actual_size} bytes (up to inline threshold), stopping collection"
             )
@@ -533,7 +533,7 @@ defmodule ReactiveProxy.StreamingBodyCollector do
             }
           else
             # Already at threshold from previous chunks
-            Logger.info(
+            Logger.debug(
               "[COLLECTOR] Host #{collector.request_host} not in save_large_payload_to_file_domains, " <>
                 "already at #{collector.current_size} bytes (inline threshold), stopping collection"
             )

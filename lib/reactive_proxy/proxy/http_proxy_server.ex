@@ -318,7 +318,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       %{reason: :protocol_detection_failed, error: reason}
     )
 
-    Logger.error("Protocol detection failed: #{inspect(reason)}")
+    Logger.warning("Protocol detection failed: #{inspect(reason)}")
     :gen_tcp.close(socket)
   end
 
@@ -2106,7 +2106,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
       # HTTP method detected
       first_byte in [?G, ?P, ?D, ?H, ?O, ?C, ?T] ->
-        Logger.info(
+        Logger.debug(
           "[CONNECT] Plain HTTP detected (byte #{<<first_byte>>}), processing HTTP requests"
         )
 
@@ -4851,7 +4851,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   defp resolve_and_cleanup_body_capture(response), do: response
 
   defp handle_websocket_upgrade(socket, request_data) do
-    Logger.info("🔌 WebSocket upgrade request detected")
+    Logger.debug("WebSocket upgrade request detected")
     upgrade_start = System.monotonic_time(:microsecond)
 
     is_ssl = ssl_socket?(socket)
@@ -4896,7 +4896,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
          upgrade_start
        ) do
     url = build_websocket_url(request_data, is_ssl)
-    Logger.info("WebSocket upgrade to: #{url}")
+    Logger.debug("WebSocket upgrade to: #{url}")
 
     session_attrs =
       build_websocket_session_attrs(socket, request_data, url, tenant_id, user_id, auth_info)
@@ -4932,7 +4932,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           %{tenant_id: tenant_id, status: :connected}
         )
 
-        Logger.info("✅ WebSocket upgrade successful for session #{session_id}")
+        Logger.debug("WebSocket upgrade successful for session #{session_id}")
 
         # Update connection type to WebSocket
         update_connection_type(:websocket)
@@ -5163,7 +5163,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   end
 
   defp handle_websocket_connection(client_socket, ws_session, session, tenant_id, inbound_id) do
-    Logger.info("Managing WebSocket connection for session #{session.session_id}")
+    Logger.debug("Managing WebSocket connection for session #{session.session_id}")
 
     # Get the upstream socket from Mint connection
     upstream_socket = Mint.HTTP.get_socket(ws_session.upstream_conn)
@@ -6051,7 +6051,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
         {:headers, headers} ->
           if inline_mode do
-            Logger.info("[Callback] HTTP/1.1 inline mode - calling handle_inline_headers")
+            Logger.debug("[Callback] HTTP/1.1 inline mode - calling handle_inline_headers")
 
             handle_inline_headers(
               streaming_request_id,
@@ -6060,7 +6060,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
               headers
             )
           else
-            Logger.info(
+            Logger.debug(
               "[Callback] HTTP/2 mode - sending headers message to target_pid, content-encoding=#{inspect(get_content_encoding(headers))}"
             )
 
@@ -6123,7 +6123,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
     # Decide whether to stream to client immediately
     if should_stream_response?(headers) do
-      Logger.info(
+      Logger.debug(
         "[HTTP/1.1 Inline] Streaming response (chunked or large), sending headers immediately"
       )
 
@@ -6234,7 +6234,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   end
 
   defp execute_upstream_request(method, url, headers, body, opts, streaming_state) do
-    Logger.info("[execute_upstream_request] Called for #{method} #{url}")
+    Logger.debug("[execute_upstream_request] Called for #{method} #{url}")
     method_atom = MintPoolHttpClient.method_to_atom(method)
 
     # Try async path first for HTTP/2 (enables true streaming)
@@ -6243,7 +6243,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     # {:streaming_response, id, {:data, chunk}} messages to the streaming loop.
     # Without response_callback, data is buffered in response.body which is truncated at 65536 bytes.
     async_result = HttpClientAdapter.request_async(method_atom, url, headers, body, opts)
-    Logger.info("[execute_upstream_request] request_async returned: #{inspect(async_result)}")
+    Logger.debug("[execute_upstream_request] request_async returned: #{inspect(async_result)}")
 
     case async_result do
       {:ok, caller_ref, :http2} ->
@@ -6353,7 +6353,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         # Check if we should stream (chunked or large content-length)
         new_loop_state =
           if should_stream_response?(headers) and not loop_state.headers_sent do
-            Logger.info("[Async Streaming] Streaming response, sending headers immediately")
+            Logger.debug("[Async Streaming] Streaming response, sending headers immediately")
             status = loop_state.status || 200
             send_streaming_response_headers(state.socket, status, headers)
 
@@ -6658,13 +6658,13 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   defp finalize_streaming_response(response, nil), do: response
 
   defp finalize_streaming_response(response, streaming_state) do
-    Logger.info(
+    Logger.debug(
       "[finalize_streaming_response] Called with response headers: #{inspect(Map.keys(response.headers || %{}))}"
     )
 
     # Check if HTTP/1.1 inline mode was used
     inline_state = Process.get({:inline_state, streaming_state.streaming_request_id})
-    Logger.info("[finalize_streaming_response] inline_state present: #{inline_state != nil}")
+    Logger.debug("[finalize_streaming_response] inline_state present: #{inline_state != nil}")
 
     if inline_state != nil do
       # HTTP/1.1 INLINE MODE - data was written directly to socket
@@ -6789,7 +6789,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
     receive do
       {:streaming_response, ^current_request_id, {:headers, headers}} ->
-        Logger.info("[HTTP/2 Headers] Received response headers via streaming callback")
+        Logger.debug("[HTTP/2 Headers] Received response headers via streaming callback")
 
         # Extract content-type, content-length, and content-encoding from headers for collector
         content_type = get_content_type(headers)

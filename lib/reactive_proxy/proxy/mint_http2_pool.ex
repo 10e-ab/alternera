@@ -1748,7 +1748,7 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
           %{host: host, port: port, protocol: protocol, scheme: :http, h2c: true}
         )
 
-        Logger.info(
+        Logger.debug(
           "[h2c] Connected to #{host}:#{port} via HTTP/2 cleartext, max_concurrent_streams: #{server_max_streams || "not set"}"
         )
 

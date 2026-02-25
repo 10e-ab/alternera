@@ -825,7 +825,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
         (prev_upstream == nil or new_upstream_min < current_advertised)
 
     if should_update do
-      Logger.info(
+      Logger.debug(
         "[HTTP/2] Mirroring upstream max_concurrent_streams: #{current_advertised} -> #{new_upstream_min}"
       )
 
@@ -1016,7 +1016,13 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
 
           {:error, error_code, debug_data} ->
             # Protocol error - send GOAWAY
-            Logger.error("[HTTP/2] Protocol error: #{inspect(debug_data)}")
+            # http1_fallback is expected when clients send HTTP/1.1 to an H2 listener
+            if debug_data == :http1_fallback do
+              Logger.warning("[HTTP/2] Protocol error: #{inspect(debug_data)}")
+            else
+              Logger.error("[HTTP/2] Protocol error: #{inspect(debug_data)}")
+            end
+
             send_goaway(new_state, error_code, debug_data)
             new_state
         end
@@ -2848,35 +2854,26 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
 
   # Parse "host:port" authority into {host, port}, using scheme-based default port.
   # Handles IPv6 bracket notation (e.g., "[::1]:8080").
+  defp parse_authority("[" <> rest, scheme) do
+    # IPv6 bracket notation: [::1]:port or [::1]
+    case String.split(rest, "]", parts: 2) do
+      [ipv6, ":" <> port_str] -> {ipv6, parse_port(port_str, scheme)}
+      [ipv6, _] -> {ipv6, default_port_for_scheme(scheme)}
+      _ -> {"[" <> rest, default_port_for_scheme(scheme)}
+    end
+  end
+
   defp parse_authority(authority, scheme) do
-    case authority do
-      "[" <> rest ->
-        # IPv6 bracket notation: [::1]:port or [::1]
-        case String.split(rest, "]", parts: 2) do
-          [ipv6, ":" <> port_str] ->
-            case Integer.parse(port_str) do
-              {port, ""} -> {ipv6, port}
-              _ -> {ipv6, default_port_for_scheme(scheme)}
-            end
+    case String.split(authority, ":", parts: 2) do
+      [host, port_str] -> {host, parse_port(port_str, scheme)}
+      [host] -> {host, default_port_for_scheme(scheme)}
+    end
+  end
 
-          [ipv6, _] ->
-            {ipv6, default_port_for_scheme(scheme)}
-
-          _ ->
-            {authority, default_port_for_scheme(scheme)}
-        end
-
-      _ ->
-        case String.split(authority, ":", parts: 2) do
-          [host, port_str] ->
-            case Integer.parse(port_str) do
-              {port, ""} -> {host, port}
-              _ -> {host, default_port_for_scheme(scheme)}
-            end
-
-          [host] ->
-            {host, default_port_for_scheme(scheme)}
-        end
+  defp parse_port(port_str, scheme) do
+    case Integer.parse(port_str) do
+      {port, ""} -> port
+      _ -> default_port_for_scheme(scheme)
     end
   end
 
@@ -3466,11 +3463,26 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   # end
 
   defp make_upstream_request(request_data, url, tenant_id, response_callback) do
-    headers = Map.to_list(request_data.headers)
+    {headers, method, opts} =
+      build_upstream_request_params(request_data, tenant_id, response_callback)
 
-    # Remove hop-by-hop headers and accept-encoding to prevent compressed responses
+    method_atom = MintPoolHttpClient.method_to_atom(method)
+    upstream_start = System.monotonic_time(:microsecond)
+
+    result =
+      normalize_upstream_result(
+        HttpClientAdapter.request(method_atom, url, headers, request_data.body, opts)
+      )
+
+    emit_upstream_telemetry(result, upstream_start, method, tenant_id)
+    result
+  end
+
+  defp build_upstream_request_params(request_data, tenant_id, response_callback) do
     headers =
-      Enum.reject(headers, fn {key, _value} ->
+      request_data.headers
+      |> Map.to_list()
+      |> Enum.reject(fn {key, _value} ->
         String.downcase(key) in [
           "connection",
           "proxy-connection",
@@ -3481,21 +3493,9 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
           "accept-encoding"
         ]
       end)
-
-    # Add Content-Length header if we have a body
-    headers =
-      if request_data.body && request_data.body != "" do
-        body_size = byte_size(request_data.body)
-        [{"content-length", Integer.to_string(body_size)} | headers]
-      else
-        headers
-      end
+      |> maybe_add_content_length(request_data.body)
 
     method = String.downcase(request_data.method)
-
-    # Build options - add response_callback if provided for streaming
-    # The timeout is now activity-based: it resets when data is received
-    # So the configured timeout means "timeout if no data received for X ms", not total request time
     effective_tenant_id = tenant_id || "default"
     tenant_timeout = ReactiveProxy.Settings.get_pool_config(effective_tenant_id).read_timeout_ms
 
@@ -3507,41 +3507,28 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     ]
 
     opts =
-      if response_callback do
-        Keyword.put(opts, :response_callback, response_callback)
-      else
-        opts
-      end
+      if response_callback,
+        do: Keyword.put(opts, :response_callback, response_callback),
+        else: opts
 
-    # Use HttpClientAdapter to make the request
-    # decode_body: false - keep original compressed response for client forwarding
-    # We'll decompress separately for database storage and broadcasting
-    method_atom = MintPoolHttpClient.method_to_atom(method)
+    {headers, method, opts}
+  end
 
-    upstream_start = System.monotonic_time(:microsecond)
+  defp maybe_add_content_length(headers, body) when is_binary(body) and body != "" do
+    [{"content-length", Integer.to_string(byte_size(body))} | headers]
+  end
 
-    result =
-      case HttpClientAdapter.request(
-             method_atom,
-             url,
-             headers,
-             request_data.body,
-             opts
-           ) do
-        {:ok, %Response{} = response} ->
-          {:ok, response}
+  defp maybe_add_content_length(headers, _body), do: headers
 
-        # HTTP/2 to HTTP/1.1 fallback - unwrap the response
-        {:http1_fallback_final, {:ok, %Response{} = response}} ->
-          {:ok, response}
+  defp normalize_upstream_result({:ok, %Response{} = response}), do: {:ok, response}
 
-        {:http1_fallback_final, {:error, reason}} ->
-          {:error, reason}
+  defp normalize_upstream_result({:http1_fallback_final, {:ok, %Response{} = response}}),
+    do: {:ok, response}
 
-        {:error, reason} ->
-          {:error, reason}
-      end
+  defp normalize_upstream_result({:http1_fallback_final, {:error, reason}}), do: {:error, reason}
+  defp normalize_upstream_result({:error, reason}), do: {:error, reason}
 
+  defp emit_upstream_telemetry(result, upstream_start, method, tenant_id) do
     upstream_duration = System.monotonic_time(:microsecond) - upstream_start
 
     status =
@@ -3555,8 +3542,6 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
       %{duration: upstream_duration},
       %{method: method, status: status, tenant_id: tenant_id}
     )
-
-    result
   end
 
   defp send_http2_response(state, stream_id, %Response{} = response) do

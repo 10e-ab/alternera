@@ -437,77 +437,7 @@ defmodule ReactiveProxy.Proxy.H2StreamWriter do
     {state, flush_result} = flush_write_buffer(state, end_stream: true)
 
     state =
-      case {state.headers_written, upstream_result} do
-        {false, {:ok, %Response{} = response}} ->
-          # HTTP/1.1 fallback case - callback wasn't called, write full response
-          write_full_response(state, response)
-
-        {true, {:ok, %Response{body: body} = response}}
-        when is_binary(body) and byte_size(body) > 0 ->
-          # HTTP/1.1 fallback after HTTP/2 partial data - this is a problem!
-          # We've already sent partial HTTP/2 data but HTTP/2 timed out and fell back to HTTP/1.1.
-          # The fallback fetched complete data from upstream, but we can't use it because
-          # we've already sent HTTP/2 headers/data to the client.
-          # Send RST_STREAM to signal an internal error instead of corrupt data.
-          Logger.warning(
-            "[H2StreamWriter] HTTP/1.1 fallback after HTTP/2 partial data for stream #{state.stream_id}. " <>
-              "Sent #{state.bytes_sent} bytes before timeout, fallback has #{byte_size(response.body)} bytes. " <>
-              "Sending RST_STREAM to avoid data corruption."
-          )
-
-          # Send RST_STREAM with INTERNAL_ERROR (0x2) to abort the stream cleanly
-          case write_rst_stream(state, 0x02) do
-            :ok ->
-              :ok
-
-            {:error, reason} ->
-              Logger.error("[H2StreamWriter] RST_STREAM send failed: #{inspect(reason)}")
-          end
-
-          %{state | write_error: :http1_fallback_after_partial_data}
-
-        {true, {:ok, %Response{}}} ->
-          # HTTP/2 streaming completed normally (body is empty because it was sent via callback)
-          # END_STREAM was already included in the last DATA frame if buffer was flushed.
-          # Only send separate empty END_STREAM if buffer was empty (no data to piggyback on).
-          if state.write_error == nil and flush_result == :empty do
-            case write_end_stream(state) do
-              :ok ->
-                state
-
-              {:error, reason} ->
-                Logger.error(
-                  "[H2StreamWriter] END_STREAM send failed for stream #{state.stream_id}: #{inspect(reason)}"
-                )
-
-                %{state | write_error: reason}
-            end
-          else
-            state
-          end
-
-        {true, {:error, _reason}} ->
-          # HTTP/2 streaming had an error - already sent partial data
-          # Send RST_STREAM to indicate the stream is incomplete
-          case write_rst_stream(state, 0x02) do
-            :ok ->
-              :ok
-
-            {:error, reason} ->
-              Logger.error("[H2StreamWriter] RST_STREAM send failed: #{inspect(reason)}")
-          end
-
-          state
-
-        {false, {:error, {status_code, message}}} when is_integer(status_code) ->
-          # Error before headers with status code - send proper error response
-          write_error_response(state, status_code, message)
-
-        {false, {:error, reason}} ->
-          # Generic error before headers - send 502 Bad Gateway
-          error_message = format_error_message(reason)
-          write_error_response(state, 502, error_message)
-      end
+      finalize_stream(state, flush_result, upstream_result)
 
     # Measure completion overhead (flush + END_STREAM/RST_STREAM)
     done_duration = System.monotonic_time(:microsecond) - done_start
@@ -526,6 +456,90 @@ defmodule ReactiveProxy.Proxy.H2StreamWriter do
       {:stream_writer_complete, state.stream_id, upstream_result, task_complete_time,
        build_result(state)}
     )
+  end
+
+  # Dispatch completion action based on whether headers were already sent and the upstream result.
+  defp finalize_stream(
+         %{headers_written: false} = state,
+         _flush_result,
+         {:ok, %Response{} = response}
+       ) do
+    # HTTP/1.1 fallback case - callback wasn't called, write full response
+    write_full_response(state, response)
+  end
+
+  defp finalize_stream(
+         %{headers_written: true} = state,
+         _flush_result,
+         {:ok, %Response{body: body} = response}
+       )
+       when is_binary(body) and byte_size(body) > 0 do
+    # HTTP/1.1 fallback after HTTP/2 partial data - data corruption risk.
+    # We've already sent HTTP/2 headers/data but timed out and fell back to HTTP/1.1.
+    # Send RST_STREAM to signal an internal error instead of corrupt data.
+    Logger.warning(
+      "[H2StreamWriter] HTTP/1.1 fallback after HTTP/2 partial data for stream #{state.stream_id}. " <>
+        "Sent #{state.bytes_sent} bytes before timeout, fallback has #{byte_size(response.body)} bytes. " <>
+        "Sending RST_STREAM to avoid data corruption."
+    )
+
+    send_rst_stream_logged(state)
+    %{state | write_error: :http1_fallback_after_partial_data}
+  end
+
+  defp finalize_stream(%{headers_written: true} = state, flush_result, {:ok, %Response{}}) do
+    # HTTP/2 streaming completed normally (body empty because it was sent via callback).
+    # END_STREAM was already included in the last DATA frame if buffer was flushed.
+    # Only send separate empty END_STREAM if buffer was empty (no data to piggyback on).
+    if state.write_error == nil and flush_result == :empty do
+      send_end_stream_logged(state)
+    else
+      state
+    end
+  end
+
+  defp finalize_stream(%{headers_written: true} = state, _flush_result, {:error, _reason}) do
+    # HTTP/2 streaming had an error - already sent partial data
+    send_rst_stream_logged(state)
+    state
+  end
+
+  defp finalize_stream(
+         %{headers_written: false} = state,
+         _flush_result,
+         {:error, {status_code, message}}
+       )
+       when is_integer(status_code) do
+    write_error_response(state, status_code, message)
+  end
+
+  defp finalize_stream(%{headers_written: false} = state, _flush_result, {:error, reason}) do
+    error_message = format_error_message(reason)
+    write_error_response(state, 502, error_message)
+  end
+
+  defp send_rst_stream_logged(state) do
+    case write_rst_stream(state, 0x02) do
+      :ok ->
+        :ok
+
+      {:error, reason} ->
+        Logger.error("[H2StreamWriter] RST_STREAM send failed: #{inspect(reason)}")
+    end
+  end
+
+  defp send_end_stream_logged(state) do
+    case write_end_stream(state) do
+      :ok ->
+        state
+
+      {:error, reason} ->
+        Logger.error(
+          "[H2StreamWriter] END_STREAM send failed for stream #{state.stream_id}: #{inspect(reason)}"
+        )
+
+        %{state | write_error: reason}
+    end
   end
 
   # Write a full response (for HTTP/1.1 fallback where streaming callback wasn't used)

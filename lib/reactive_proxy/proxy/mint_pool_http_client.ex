@@ -2178,7 +2178,7 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
             %{host: host, port: port, tenant_id: tenant_id, reason: :capacity, index: new_index}
           )
 
-          Logger.info(
+          Logger.debug(
             "[HTTP/2 Pool] Created connection index=#{new_index} for #{host}:#{port} " <>
               "(#{new_count}/#{max_connections}, reason=capacity)"
           )
@@ -2220,7 +2220,7 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
             %{host: host, port: port, tenant_id: tenant_id, reason: :initial, index: 0}
           )
 
-          Logger.info(
+          Logger.debug(
             "[HTTP/2 Pool] Created connection index=0 for #{host}:#{port} (1/#{max_connections}, reason=initial)"
           )
         end
@@ -2241,61 +2241,64 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
     # lower-indexed pools died and the count was decremented.
     pool_entries = registered_http2_pools(tenant_id, host, port)
 
-    if pool_entries == [] do
-      :no_connections
-    else
-      {best_pool, best_ratio, alive_count} =
-        Enum.reduce(pool_entries, {nil, 1.0, 0}, fn {_key, pool_name}, {best, best_r, alive} ->
-          case MintHttp2Pool.get_capacity_cached(pool_name) do
-            {:ok, open, max} when max > 0 ->
-              ratio = open / max
+    case pool_entries do
+      [] ->
+        :no_connections
 
-              if ratio < best_r do
-                {pool_name, ratio, alive + 1}
-              else
-                {best, best_r, alive + 1}
-              end
+      entries ->
+        {best_pool, best_ratio, alive_count} =
+          scan_pool_capacity(entries)
 
-            _ ->
-              # Pool not in ETS cache — check if alive and treat as empty (fresh pool)
-              case Process.whereis(pool_name) do
-                nil ->
-                  {best, best_r, alive}
-
-                _pid ->
-                  if best == nil,
-                    do: {pool_name, 0.0, alive + 1},
-                    else: {best, best_r, alive + 1}
-              end
-          end
-        end)
-
-      registered_count = length(pool_entries)
-
-      if alive_count < registered_count do
-        dead_count = registered_count - alive_count
-
-        Logger.warning(
-          "[HTTP/2 Pool] #{dead_count} dead pool(s) detected for #{host}:#{port} " <>
-            "(#{alive_count}/#{registered_count} alive)"
-        )
-      end
-
-      cond do
-        alive_count == 0 ->
-          :no_connections
-
-        best_pool != nil and best_ratio < threshold ->
-          {:ok, best_pool}
-
-        best_pool != nil ->
-          # All pools at or above threshold — signal busy for queue/wait path
-          :all_busy
-
-        true ->
-          :no_connections
-      end
+        maybe_warn_dead_pools(entries, alive_count, host, port)
+        select_best_pool(best_pool, best_ratio, alive_count, threshold)
     end
+  end
+
+  # Scan all registered pools and find the one with most available capacity.
+  defp scan_pool_capacity(pool_entries) do
+    Enum.reduce(pool_entries, {nil, 1.0, 0}, fn {_key, pool_name}, {best, best_r, alive} ->
+      case pool_capacity_ratio(pool_name) do
+        {:alive, ratio} ->
+          if ratio < best_r,
+            do: {pool_name, ratio, alive + 1},
+            else: {best, best_r, alive + 1}
+
+        :dead ->
+          {best, best_r, alive}
+      end
+    end)
+  end
+
+  # Get a pool's load ratio from ETS cache, falling back to liveness check.
+  defp pool_capacity_ratio(pool_name) do
+    case MintHttp2Pool.get_capacity_cached(pool_name) do
+      {:ok, open, max} when max > 0 ->
+        {:alive, open / max}
+
+      _ ->
+        # Pool not in ETS cache — check if alive and treat as empty (fresh pool)
+        if Process.whereis(pool_name), do: {:alive, 0.0}, else: :dead
+    end
+  end
+
+  defp maybe_warn_dead_pools(entries, alive_count, host, port) do
+    registered_count = length(entries)
+
+    if alive_count < registered_count do
+      dead_count = registered_count - alive_count
+
+      Logger.warning(
+        "[HTTP/2 Pool] #{dead_count} dead pool(s) detected for #{host}:#{port} " <>
+          "(#{alive_count}/#{registered_count} alive)"
+      )
+    end
+  end
+
+  defp select_best_pool(_best_pool, _best_ratio, 0, _threshold), do: :no_connections
+  defp select_best_pool(nil, _best_ratio, _alive, _threshold), do: :no_connections
+
+  defp select_best_pool(best_pool, best_ratio, _alive, threshold) do
+    if best_ratio < threshold, do: {:ok, best_pool}, else: :all_busy
   end
 
   # Returns all registered HTTP/2 pool entries from ETS for a tenant/host/port.
@@ -2476,7 +2479,7 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
       {:ok, _pid} ->
         :ets.insert(@pool_registry, {pool_key, pool_name})
         touch_http1_pool(pool_name)
-        Logger.info("Created HTTP/1.1 pool for tenant #{tenant_id}")
+        Logger.debug("Created HTTP/1.1 pool for tenant #{tenant_id}")
         pool_name
 
       {:error, {:already_started, _pid}} ->
@@ -2657,8 +2660,8 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
           remaining |> Enum.map(fn {{_, _, _, _, i}, _} -> i end) |> Enum.sort()
 
         has_gaps =
-          length(remaining_indices) > 0 and
-            length(remaining_indices) != Enum.max(remaining_indices, fn -> -1 end) + 1
+          remaining_indices != [] and
+            Enum.count(remaining_indices) != List.last(remaining_indices) + 1
 
         Logger.info(
           "[HTTP/2 Pool] Cleaned up dead pool index=#{index} for #{host}:#{port} " <>

@@ -82,142 +82,23 @@ defmodule ReactiveProxy.Observatory.MetricsParser do
         nil -> {fallback_index, name}
       end
 
-    concurrency = scenario["concurrency"] || 0
-    total_requests = scenario["total_requests"] || 0
     proxy = scenario["proxy"]
     direct = scenario["direct"]
-
-    # Detect large payload mode: has ttfb metrics (mb_per_sec is now always present)
-    large_payload? =
-      (proxy && Map.has_key?(proxy, "ttfb_avg_ms")) or
-        (direct && Map.has_key?(direct, "ttfb_avg_ms"))
-
-    metrics =
-      if proxy do
-        # Throughput is always req/s; data throughput (MB/s) is a separate metric
-        base = [
-          metric("throughput", get_float(proxy, "requests_per_sec"), "req/s"),
-          metric("error_count", get_float(proxy, "error_count"), "errors"),
-          metric("duration", get_float(proxy, "duration_ms"), "ms")
-        ]
-
-        response_times =
-          if large_payload? do
-            # Large file metrics: time-to-first-byte
-            [
-              metric("avg_response_time", get_float(proxy, "ttfb_avg_ms"), "ms"),
-              metric("p95_response_time", get_float(proxy, "ttfb_p95_ms"), "ms"),
-              metric("max_response_time", get_float(proxy, "ttfb_max_ms"), "ms"),
-              metric("min_response_time", get_float(proxy, "ttfb_min_ms"), "ms")
-            ]
-          else
-            [
-              metric("p50_response_time", get_float(proxy, "median_response_ms"), "ms"),
-              metric("avg_response_time", get_float(proxy, "avg_response_ms"), "ms"),
-              metric("p95_response_time", get_float(proxy, "p95_response_ms"), "ms"),
-              metric("max_response_time", get_float(proxy, "max_response_ms"), "ms"),
-              metric("min_response_time", get_float(proxy, "min_response_ms"), "ms")
-            ]
-          end
-
-        # Only derive error_rate when success_rate is present in JSON
-        base ++ response_times ++ derive_error_rate(proxy, "success_rate", "error_rate")
-      else
-        []
-      end
-
-    direct_metrics =
-      if direct do
-        base = [
-          metric("direct_throughput", get_float(direct, "requests_per_sec"), "req/s"),
-          metric("direct_error_count", get_float(direct, "error_count"), "errors"),
-          metric("direct_duration", get_float(direct, "duration_ms"), "ms")
-        ]
-
-        response_times =
-          if large_payload? do
-            [
-              metric("direct_avg_response_time", get_float(direct, "ttfb_avg_ms"), "ms"),
-              metric("direct_p95_response_time", get_float(direct, "ttfb_p95_ms"), "ms"),
-              metric("direct_max_response_time", get_float(direct, "ttfb_max_ms"), "ms"),
-              metric("direct_min_response_time", get_float(direct, "ttfb_min_ms"), "ms")
-            ]
-          else
-            [
-              metric("direct_p50_response_time", get_float(direct, "median_response_ms"), "ms"),
-              metric("direct_avg_response_time", get_float(direct, "avg_response_ms"), "ms"),
-              metric("direct_p95_response_time", get_float(direct, "p95_response_ms"), "ms"),
-              metric("direct_max_response_time", get_float(direct, "max_response_ms"), "ms"),
-              metric("direct_min_response_time", get_float(direct, "min_response_ms"), "ms")
-            ]
-          end
-
-        base ++
-          response_times ++ derive_error_rate(direct, "direct_success_rate", "direct_error_rate")
-      else
-        []
-      end
-
-    overhead_metric =
-      if proxy && direct do
-        direct_rps = get_float(direct, "requests_per_sec")
-        proxy_rps = get_float(proxy, "requests_per_sec")
-
-        if direct_rps > 0 do
-          pct = Float.round((1.0 - proxy_rps / direct_rps) * 100.0, 1)
-          [metric("proxy_overhead_pct", pct, "%")]
-        else
-          []
-        end
-      else
-        []
-      end
-
-    # Data throughput metrics (MB/s and total bytes transferred)
-    data_throughput_metrics =
-      if proxy && get_float(proxy, "mb_per_sec") > 0 do
-        [
-          metric("data_throughput_mbps", get_float(proxy, "mb_per_sec"), "MB/s"),
-          metric("bytes_transferred", get_float(proxy, "bytes_transferred") / 1_048_576, "MB")
-        ]
-      else
-        []
-      end
-
-    direct_data_throughput_metrics =
-      if direct && get_float(direct, "mb_per_sec") > 0 do
-        [
-          metric("direct_data_throughput_mbps", get_float(direct, "mb_per_sec"), "MB/s"),
-          metric(
-            "direct_bytes_transferred",
-            get_float(direct, "bytes_transferred") / 1_048_576,
-            "MB"
-          )
-        ]
-      else
-        []
-      end
-
-    file_size_mb = scenario["file_size_mb"]
-
-    context_metrics =
-      [
-        metric("concurrency", concurrency * 1.0, "connections"),
-        metric("total_requests", total_requests * 1.0, "requests")
-      ] ++
-        if file_size_mb && file_size_mb > 0 do
-          [metric("file_size", file_size_mb * 1.0, "MB")]
-        else
-          []
-        end
+    large_payload? = has_ttfb_metrics?(proxy) or has_ttfb_metrics?(direct)
 
     all =
-      metrics ++
-        direct_metrics ++
-        overhead_metric ++
-        data_throughput_metrics ++
-        direct_data_throughput_metrics ++
-        context_metrics
+      extract_side_metrics(proxy, large_payload?, "", "success_rate", "error_rate") ++
+        extract_side_metrics(
+          direct,
+          large_payload?,
+          "direct_",
+          "direct_success_rate",
+          "direct_error_rate"
+        ) ++
+        compute_overhead_metric(proxy, direct) ++
+        extract_data_throughput(proxy, "") ++
+        extract_data_throughput(direct, "direct_") ++
+        build_context_metrics(scenario)
 
     Enum.map(all, fn m ->
       Map.merge(m, %{scenario_number: scenario_number, scenario_name: scenario_name})
@@ -230,6 +111,91 @@ defmodule ReactiveProxy.Observatory.MetricsParser do
     )
 
     []
+  end
+
+  defp has_ttfb_metrics?(nil), do: false
+  defp has_ttfb_metrics?(data), do: Map.has_key?(data, "ttfb_avg_ms")
+
+  # Extract metrics for one side (proxy or direct) of a scenario.
+  # prefix is "" for proxy, "direct_" for direct.
+  defp extract_side_metrics(nil, _large_payload?, _prefix, _success_key, _error_key), do: []
+
+  defp extract_side_metrics(data, large_payload?, prefix, success_key, error_key) do
+    base = [
+      metric("#{prefix}throughput", get_float(data, "requests_per_sec"), "req/s"),
+      metric("#{prefix}error_count", get_float(data, "error_count"), "errors"),
+      metric("#{prefix}duration", get_float(data, "duration_ms"), "ms")
+    ]
+
+    response_times = extract_response_times(data, large_payload?, prefix)
+    base ++ response_times ++ derive_error_rate(data, success_key, error_key)
+  end
+
+  defp extract_response_times(data, true, prefix) do
+    [
+      metric("#{prefix}avg_response_time", get_float(data, "ttfb_avg_ms"), "ms"),
+      metric("#{prefix}p95_response_time", get_float(data, "ttfb_p95_ms"), "ms"),
+      metric("#{prefix}max_response_time", get_float(data, "ttfb_max_ms"), "ms"),
+      metric("#{prefix}min_response_time", get_float(data, "ttfb_min_ms"), "ms")
+    ]
+  end
+
+  defp extract_response_times(data, false, prefix) do
+    [
+      metric("#{prefix}p50_response_time", get_float(data, "median_response_ms"), "ms"),
+      metric("#{prefix}avg_response_time", get_float(data, "avg_response_ms"), "ms"),
+      metric("#{prefix}p95_response_time", get_float(data, "p95_response_ms"), "ms"),
+      metric("#{prefix}max_response_time", get_float(data, "max_response_ms"), "ms"),
+      metric("#{prefix}min_response_time", get_float(data, "min_response_ms"), "ms")
+    ]
+  end
+
+  defp compute_overhead_metric(proxy, direct) when not is_nil(proxy) and not is_nil(direct) do
+    direct_rps = get_float(direct, "requests_per_sec")
+    proxy_rps = get_float(proxy, "requests_per_sec")
+
+    if direct_rps > 0 do
+      pct = Float.round((1.0 - proxy_rps / direct_rps) * 100.0, 1)
+      [metric("proxy_overhead_pct", pct, "%")]
+    else
+      []
+    end
+  end
+
+  defp compute_overhead_metric(_proxy, _direct), do: []
+
+  defp extract_data_throughput(nil, _prefix), do: []
+
+  defp extract_data_throughput(data, prefix) do
+    if get_float(data, "mb_per_sec") > 0 do
+      [
+        metric("#{prefix}data_throughput_mbps", get_float(data, "mb_per_sec"), "MB/s"),
+        metric(
+          "#{prefix}bytes_transferred",
+          get_float(data, "bytes_transferred") / 1_048_576,
+          "MB"
+        )
+      ]
+    else
+      []
+    end
+  end
+
+  defp build_context_metrics(scenario) do
+    concurrency = scenario["concurrency"] || 0
+    total_requests = scenario["total_requests"] || 0
+    file_size_mb = scenario["file_size_mb"]
+
+    base = [
+      metric("concurrency", concurrency * 1.0, "connections"),
+      metric("total_requests", total_requests * 1.0, "requests")
+    ]
+
+    if file_size_mb && file_size_mb > 0 do
+      base ++ [metric("file_size", file_size_mb * 1.0, "MB")]
+    else
+      base
+    end
   end
 
   defp get_float(map, key) do
@@ -421,51 +387,38 @@ defmodule ReactiveProxy.Observatory.MetricsParser do
     end
   end
 
+  # Suffix-to-multiplier mapping for text value parsing.
+  # Order matters: " MB/s" must match before " MB", " KB" before " B".
+  @text_value_suffixes [
+    {" MB/s", 1},
+    {" MB", 1},
+    {" KB", 1 / 1024},
+    {" B", 1 / 1_048_576},
+    {"%", 1},
+    {"ms", 1}
+  ]
+
   defp parse_text_value(str) do
     str = String.trim(str)
 
-    cond do
-      String.ends_with?(str, " MB/s") ->
-        case Float.parse(String.trim_trailing(str, " MB/s")) do
-          {val, _} -> val
-          :error -> nil
-        end
+    case find_suffix_match(str) do
+      {numeric_str, multiplier} -> parse_float_with_multiplier(numeric_str, multiplier)
+      nil -> parse_float_with_multiplier(str, 1)
+    end
+  end
 
-      String.ends_with?(str, " MB") ->
-        case Float.parse(String.trim_trailing(str, " MB")) do
-          {val, _} -> val
-          :error -> nil
-        end
+  defp find_suffix_match(str) do
+    Enum.find_value(@text_value_suffixes, fn {suffix, multiplier} ->
+      if String.ends_with?(str, suffix) do
+        {String.trim_trailing(str, suffix), multiplier}
+      end
+    end)
+  end
 
-      String.ends_with?(str, " KB") ->
-        case Float.parse(String.trim_trailing(str, " KB")) do
-          {val, _} -> val / 1024
-          :error -> nil
-        end
-
-      String.ends_with?(str, " B") ->
-        case Float.parse(String.trim_trailing(str, " B")) do
-          {val, _} -> val / 1_048_576
-          :error -> nil
-        end
-
-      String.ends_with?(str, "%") ->
-        case Float.parse(String.trim_trailing(str, "%")) do
-          {val, _} -> val
-          :error -> nil
-        end
-
-      String.ends_with?(str, "ms") ->
-        case Float.parse(String.trim_trailing(str, "ms")) do
-          {val, _} -> val
-          :error -> nil
-        end
-
-      true ->
-        case Float.parse(str) do
-          {val, _} -> val
-          :error -> nil
-        end
+  defp parse_float_with_multiplier(str, multiplier) do
+    case Float.parse(str) do
+      {val, _} -> val * multiplier
+      :error -> nil
     end
   end
 

@@ -429,54 +429,9 @@ defmodule ReactiveProxy.Observatory.TestWorker do
 
   defp store_server_protocol_overhead(run_id, server_metrics, actor) do
     timing = server_metrics["timing"] || %{}
-    h1_total = timing["total_request_h1"]
-    h2_total = timing["total_request_h2"]
-    h1_outbound = timing["request_http1"]
-    h2_outbound = timing["request_http2"]
 
     metrics =
-      [
-        if(h1_total && h1_outbound,
-          do: %{
-            metric_name: "server_h1_overhead_avg",
-            scenario_number: 0,
-            scenario_name: "Server Telemetry",
-            value: max((h1_total["avg"] || 0) - (h1_outbound["avg"] || 0), 0) / 1000,
-            unit: "ms",
-            test_run_id: run_id
-          }
-        ),
-        if(h1_total && h1_outbound,
-          do: %{
-            metric_name: "server_h1_overhead_p95",
-            scenario_number: 0,
-            scenario_name: "Server Telemetry",
-            value: max((h1_total["p95"] || 0) - (h1_outbound["p95"] || 0), 0) / 1000,
-            unit: "ms",
-            test_run_id: run_id
-          }
-        ),
-        if(h2_total && h2_outbound,
-          do: %{
-            metric_name: "server_h2_overhead_avg",
-            scenario_number: 0,
-            scenario_name: "Server Telemetry",
-            value: max((h2_total["avg"] || 0) - (h2_outbound["avg"] || 0), 0) / 1000,
-            unit: "ms",
-            test_run_id: run_id
-          }
-        ),
-        if(h2_total && h2_outbound,
-          do: %{
-            metric_name: "server_h2_overhead_p95",
-            scenario_number: 0,
-            scenario_name: "Server Telemetry",
-            value: max((h2_total["p95"] || 0) - (h2_outbound["p95"] || 0), 0) / 1000,
-            unit: "ms",
-            test_run_id: run_id
-          }
-        )
-      ]
+      build_overhead_metrics(timing, run_id)
       |> Enum.reject(&is_nil/1)
 
     Enum.each(metrics, fn metric ->
@@ -488,6 +443,53 @@ defmodule ReactiveProxy.Observatory.TestWorker do
           Logger.error("Failed to create server overhead metric: #{inspect(error)}")
       end
     end)
+  end
+
+  defp build_overhead_metrics(timing, run_id) do
+    [
+      overhead_metric(
+        "server_h1_overhead_avg",
+        "avg",
+        timing["total_request_h1"],
+        timing["request_http1"],
+        run_id
+      ),
+      overhead_metric(
+        "server_h1_overhead_p95",
+        "p95",
+        timing["total_request_h1"],
+        timing["request_http1"],
+        run_id
+      ),
+      overhead_metric(
+        "server_h2_overhead_avg",
+        "avg",
+        timing["total_request_h2"],
+        timing["request_http2"],
+        run_id
+      ),
+      overhead_metric(
+        "server_h2_overhead_p95",
+        "p95",
+        timing["total_request_h2"],
+        timing["request_http2"],
+        run_id
+      )
+    ]
+  end
+
+  defp overhead_metric(_name, _stat, nil, _outbound, _run_id), do: nil
+  defp overhead_metric(_name, _stat, _total, nil, _run_id), do: nil
+
+  defp overhead_metric(name, stat, total, outbound, run_id) do
+    %{
+      metric_name: name,
+      scenario_number: 0,
+      scenario_name: "Server Telemetry",
+      value: max((total[stat] || 0) - (outbound[stat] || 0), 0) / 1000,
+      unit: "ms",
+      test_run_id: run_id
+    }
   end
 
   defp load_parsed_metrics(protocol, project_root, raw_output) do

@@ -134,19 +134,86 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
 
   @impl true
   def handle_params(params, _uri, socket) do
-    # Read state from URL params (with defaults, validated)
+    parsed = parse_url_params(params)
+    new_filters = parsed.filters
+    old_filters = socket.assigns.filters
+
+    # Detect what actually changed (before updating assigns)
+    changes = detect_param_changes(parsed, socket.assigns)
+
+    socket =
+      socket
+      |> assign(
+        trends_tab: parsed.trends_tab,
+        time_range: parsed.time_range,
+        date_from: parsed.date_from,
+        date_to: parsed.date_to,
+        protocols: parsed.protocols,
+        scenarios: parsed.scenarios,
+        payloads: parsed.payloads,
+        trends_collapsed: parsed.trends_collapsed,
+        filters_collapsed: parsed.filters_collapsed,
+        show_direct: parsed.show_direct,
+        url_params: parsed.url_params,
+        current_uri: parsed.current_uri
+      )
+      |> maybe_reload_runs(changes, new_filters, old_filters)
+      |> maybe_reload_trends(changes)
+
+    {:noreply, socket}
+  end
+
+  defp parse_url_params(params) do
     trends_tab =
       validated_param(params["trends_tab"], @valid_trends_tabs, @defaults["trends_tab"])
 
     time_range = params["time_range"] || @defaults["time_range"]
-    date_from = params["date_from"] || ""
-    date_to = params["date_to"] || ""
+    {date_from, date_to} = parse_date_range(params, time_range)
+    {protocols, scenarios_str, scenarios, payloads} = parse_multi_select_params(params)
 
-    # Clear date_from/date_to if time_range is not "custom"
-    {date_from, date_to} =
-      if time_range == "custom", do: {date_from, date_to}, else: {"", ""}
+    toggles = parse_toggle_params(params)
+    filters = parse_filter_params(params)
 
-    # Parse multi-select protocol/scenario/payload params (apply defaults before parsing)
+    url_params =
+      build_url_params(params, %{
+        trends_tab: trends_tab,
+        time_range: time_range,
+        date_from: date_from,
+        date_to: date_to,
+        protocol: serialize_multi_select(protocols, @load_test_protocols),
+        scenario: serialize_multi_select(scenarios_str, @valid_scenarios),
+        payload: serialize_multi_select(payloads, @valid_payloads),
+        trends_collapsed: toggles.trends_collapsed,
+        filters_collapsed: toggles.filters_collapsed,
+        filter_type: filters["type"],
+        filter_status: filters["status"],
+        filter_payload: filters["payload"],
+        show_direct: toggles.show_direct
+      })
+
+    %{
+      trends_tab: trends_tab,
+      time_range: time_range,
+      date_from: date_from,
+      date_to: date_to,
+      protocols: protocols,
+      scenarios: scenarios,
+      payloads: payloads,
+      trends_collapsed: toggles.trends_collapsed,
+      filters_collapsed: toggles.filters_collapsed,
+      show_direct: toggles.show_direct,
+      filters: filters,
+      url_params: url_params,
+      current_uri: build_observatory_uri(url_params)
+    }
+  end
+
+  defp parse_date_range(params, "custom"),
+    do: {params["date_from"] || "", params["date_to"] || ""}
+
+  defp parse_date_range(_params, _time_range), do: {"", ""}
+
+  defp parse_multi_select_params(params) do
     protocols =
       parse_multi_select(params["protocol"] || @defaults["protocol"], @load_test_protocols)
 
@@ -156,112 +223,83 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     payloads =
       parse_multi_select(params["payload"] || @defaults["payload"], @valid_payloads)
 
-    scenarios = Enum.map(scenarios_str, &String.to_integer/1)
-    protocol_str = serialize_multi_select(protocols, @load_test_protocols)
-    scenario_str = serialize_multi_select(scenarios_str, @valid_scenarios)
-    payload_str = serialize_multi_select(payloads, @valid_payloads)
+    {protocols, scenarios_str, Enum.map(scenarios_str, &String.to_integer/1), payloads}
+  end
 
-    trends_collapsed = (params["trends_collapsed"] || @defaults["trends_collapsed"]) == "true"
-    filters_collapsed = (params["filters_collapsed"] || @defaults["filters_collapsed"]) == "true"
-    filter_type = validated_param(params["filter_type"], @valid_filter_types, "")
-    filter_status = validated_param(params["filter_status"], @valid_filter_statuses, "")
-    filter_payload = validated_param(params["filter_payload"], @valid_payloads, "")
-    show_direct = (params["show_direct"] || @defaults["show_direct"]) == "true"
+  defp parse_toggle_params(params) do
+    %{
+      trends_collapsed: (params["trends_collapsed"] || @defaults["trends_collapsed"]) == "true",
+      filters_collapsed:
+        (params["filters_collapsed"] || @defaults["filters_collapsed"]) == "true",
+      show_direct: (params["show_direct"] || @defaults["show_direct"]) == "true"
+    }
+  end
 
-    new_filters = %{"type" => filter_type, "status" => filter_status, "payload" => filter_payload}
-    old_filters = socket.assigns.filters
+  defp parse_filter_params(params) do
+    %{
+      "type" => validated_param(params["filter_type"], @valid_filter_types, ""),
+      "status" => validated_param(params["filter_status"], @valid_filter_statuses, ""),
+      "payload" => validated_param(params["filter_payload"], @valid_payloads, "")
+    }
+  end
 
-    # Build url_params and current_uri
-    url_params =
-      build_url_params(params, %{
-        trends_tab: trends_tab,
-        time_range: time_range,
-        date_from: date_from,
-        date_to: date_to,
-        protocol: protocol_str,
-        scenario: scenario_str,
-        payload: payload_str,
-        trends_collapsed: trends_collapsed,
-        filters_collapsed: filters_collapsed,
-        filter_type: filter_type,
-        filter_status: filter_status,
-        filter_payload: filter_payload,
-        show_direct: show_direct
-      })
-
-    current_uri = build_observatory_uri(url_params)
-
-    # Detect what actually changed (before updating assigns)
-    tab_changed = trends_tab != socket.assigns.trends_tab
+  defp detect_param_changes(parsed, assigns) do
+    initial_load = not assigns.trends_initialized?
 
     time_range_changed =
-      time_range != socket.assigns.time_range or
-        date_from != socket.assigns.date_from or
-        date_to != socket.assigns.date_to
+      parsed.time_range != assigns.time_range or
+        parsed.date_from != assigns.date_from or
+        parsed.date_to != assigns.date_to
 
     trend_params_changed =
-      protocols != socket.assigns.protocols or
-        scenarios != socket.assigns.scenarios or
-        payloads != socket.assigns.payloads or
-        show_direct != socket.assigns.show_direct
+      parsed.protocols != assigns.protocols or
+        parsed.scenarios != assigns.scenarios or
+        parsed.payloads != assigns.payloads or
+        parsed.show_direct != assigns.show_direct
 
-    initial_load = not socket.assigns.trends_initialized?
-    trends_need_reload = initial_load or tab_changed or time_range_changed or trend_params_changed
+    tab_changed = parsed.trends_tab != assigns.trends_tab
 
-    socket =
+    %{
+      initial_load: initial_load,
+      time_range_changed: time_range_changed,
+      trends_need_reload:
+        initial_load or tab_changed or time_range_changed or trend_params_changed
+    }
+  end
+
+  defp maybe_reload_runs(socket, changes, new_filters, old_filters) do
+    if changes.initial_load or new_filters != old_filters or changes.time_range_changed do
+      actor = ReactiveProxy.SystemActor.new()
+      bounds = time_range_bounds(socket)
+      {runs, total_count} = get_runs_with_count(new_filters, 1, actor, bounds)
+      active_count = count_active_filters(new_filters)
+      total_pages = max(ceil(total_count / @page_size), 1)
+
       socket
+      |> stream(:runs, runs, reset: true)
       |> assign(
-        trends_tab: trends_tab,
-        time_range: time_range,
-        date_from: date_from,
-        date_to: date_to,
-        protocols: protocols,
-        scenarios: scenarios,
-        payloads: payloads,
-        trends_collapsed: trends_collapsed,
-        filters_collapsed: filters_collapsed,
-        show_direct: show_direct,
-        url_params: url_params,
-        current_uri: current_uri
+        filters: new_filters,
+        filter_form: to_form(new_filters, as: :filters),
+        active_filter_count: active_count,
+        total_count: total_count,
+        displayed_count: length(runs),
+        current_page: 1,
+        total_pages: total_pages,
+        expanded_ids: MapSet.new(),
+        expanded_data: %{}
       )
+    else
+      socket
+    end
+  end
 
-    # Reload runs table on initial load (mount initializes empty stream, handle_params
-    # populates it with proper URL-driven filters and time range), or when params change
-    socket =
-      if initial_load or new_filters != old_filters or time_range_changed do
-        actor = ReactiveProxy.SystemActor.new()
-        bounds = time_range_bounds(socket)
-        {runs, total_count} = get_runs_with_count(new_filters, 1, actor, bounds)
-        active_count = count_active_filters(new_filters)
-        total_pages = max(ceil(total_count / @page_size), 1)
-
-        socket
-        |> stream(:runs, runs, reset: true)
-        |> assign(
-          filters: new_filters,
-          filter_form: to_form(new_filters, as: :filters),
-          active_filter_count: active_count,
-          total_count: total_count,
-          displayed_count: length(runs),
-          current_page: 1,
-          total_pages: total_pages,
-          expanded_ids: MapSet.new(),
-          expanded_data: %{}
-        )
-      else
-        socket
-      end
-
-    # Only reload trend data when relevant params changed
-    socket =
-      if trends_need_reload do
-        send(self(), :refresh_trend_charts)
-        assign(socket, trends_loading?: true, trends_initialized?: true)
-      else
-        socket
-      end
-
-    {:noreply, socket}
+  defp maybe_reload_trends(socket, changes) do
+    if changes.trends_need_reload do
+      send(self(), :refresh_trend_charts)
+      assign(socket, trends_loading?: true, trends_initialized?: true)
+    else
+      socket
+    end
   end
 
   # Filter events
@@ -2445,48 +2483,55 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
 
   # Batch-fetch all metric trends in a single query, grouped by {metric_name, scenario, protocol, payload}
   defp load_all_metric_trends(metric_names, scenarios, protocols, payloads, bounds, actor) do
-    # Older runs have nil payload — treat them as "small"
-    include_nil? = "small" in payloads
-
-    query =
-      PerformanceMetric
-      |> Ash.Query.filter(
-        metric_name in ^metric_names and
-          scenario_number in ^scenarios and
-          test_run.protocol in ^protocols
-      )
-      |> then(fn q ->
-        if include_nil? do
-          Ash.Query.filter(q, test_run.payload in ^payloads or is_nil(test_run.payload))
-        else
-          Ash.Query.filter(q, test_run.payload in ^payloads)
-        end
-      end)
-      |> Ash.Query.load(:test_run)
-      |> Ash.Query.sort(inserted_at: :asc)
-      |> maybe_filter_time_range(bounds, :test_run_started_at)
+    query = build_metric_trends_query(metric_names, scenarios, protocols, payloads, bounds)
 
     case Ash.read(query, actor: actor) do
       {:ok, metrics} ->
-        metrics
-        |> Enum.group_by(fn m ->
-          payload = (m.test_run && m.test_run.payload) || "small"
-          {m.metric_name, m.scenario_number, m.test_run && m.test_run.protocol, payload}
-        end)
-        |> Map.new(fn {key, grouped} ->
-          data =
-            Enum.map(grouped, fn m ->
-              ts = (m.test_run && m.test_run.started_at) || m.inserted_at
-              %{x: DateTime.to_unix(ts, :millisecond), y: m.value}
-            end)
-
-          {key, data}
-        end)
+        group_metrics_into_series(metrics)
 
       {:error, error} ->
         Logger.error("Observatory: failed to load metric trend data: #{inspect(error)}")
         %{}
     end
+  end
+
+  defp build_metric_trends_query(metric_names, scenarios, protocols, payloads, bounds) do
+    # Older runs have nil payload — treat them as "small"
+    include_nil? = "small" in payloads
+
+    PerformanceMetric
+    |> Ash.Query.filter(
+      metric_name in ^metric_names and
+        scenario_number in ^scenarios and
+        test_run.protocol in ^protocols
+    )
+    |> then(fn q ->
+      if include_nil? do
+        Ash.Query.filter(q, test_run.payload in ^payloads or is_nil(test_run.payload))
+      else
+        Ash.Query.filter(q, test_run.payload in ^payloads)
+      end
+    end)
+    |> Ash.Query.load(:test_run)
+    |> Ash.Query.sort(inserted_at: :asc)
+    |> maybe_filter_time_range(bounds, :test_run_started_at)
+  end
+
+  defp group_metrics_into_series(metrics) do
+    metrics
+    |> Enum.group_by(fn m ->
+      payload = (m.test_run && m.test_run.payload) || "small"
+      {m.metric_name, m.scenario_number, m.test_run && m.test_run.protocol, payload}
+    end)
+    |> Map.new(fn {key, grouped} ->
+      data =
+        Enum.map(grouped, fn m ->
+          ts = (m.test_run && m.test_run.started_at) || m.inserted_at
+          %{x: DateTime.to_unix(ts, :millisecond), y: m.value}
+        end)
+
+      {key, data}
+    end)
   end
 
   defp build_response_time_chart_data([], _multi?, _all_data, _show_direct), do: {[], []}

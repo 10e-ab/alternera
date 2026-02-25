@@ -116,9 +116,8 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorker do
   defp maintain_table_for_tenant(table_type, tenant_id) do
     case Manager.create_tenant_partition(table_type, tenant_id) do
       :ok ->
-        with :ok <- Manager.create_default_partition(table_type, tenant_id),
-             :ok <- Manager.ensure_future_partitions(table_type, tenant_id, @weeks_ahead) do
-          :ok
+        with :ok <- Manager.create_default_partition(table_type, tenant_id) do
+          Manager.ensure_future_partitions(table_type, tenant_id, @weeks_ahead)
         end
 
       {:error, %Postgrex.Error{postgres: %{code: :check_violation}}} ->
