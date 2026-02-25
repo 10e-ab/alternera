@@ -99,6 +99,28 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetricSnapshot do
         :total_overhead_avg,
         :total_overhead_p95,
         :total_overhead_max,
+        # Per-protocol overhead
+        :h1_overhead_avg,
+        :h1_overhead_p95,
+        :h1_overhead_max,
+        :h2_overhead_avg,
+        :h2_overhead_p95,
+        :h2_overhead_max,
+        :h1_response_time_avg,
+        :h1_response_time_p95,
+        :h2_response_time_avg,
+        :h2_response_time_p95,
+        # HTTP/2 hot path metrics
+        :h2_hpax_decode_avg,
+        :h2_hpax_decode_p95,
+        :h2_upstream_call_avg,
+        :h2_upstream_call_p95,
+        :h2_hpax_encode_avg,
+        :h2_hpax_encode_p95,
+        :h2_task_schedule_avg,
+        :h2_task_schedule_p95,
+        :h2_writer_completion_avg,
+        :h2_writer_completion_p95,
         # Peak RPS
         :max_requests_per_second
       ]
@@ -227,10 +249,34 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetricSnapshot do
     attribute :overhead_test_matching_avg, :float, default: 0.0, public?: true
     attribute :overhead_test_matching_p95, :float, default: 0.0, public?: true
 
+    # HTTP/2 hot path metrics (microseconds)
+    attribute :h2_hpax_decode_avg, :float, default: 0.0, public?: true
+    attribute :h2_hpax_decode_p95, :float, default: 0.0, public?: true
+    attribute :h2_upstream_call_avg, :float, default: 0.0, public?: true
+    attribute :h2_upstream_call_p95, :float, default: 0.0, public?: true
+    attribute :h2_hpax_encode_avg, :float, default: 0.0, public?: true
+    attribute :h2_hpax_encode_p95, :float, default: 0.0, public?: true
+    attribute :h2_task_schedule_avg, :float, default: 0.0, public?: true
+    attribute :h2_task_schedule_p95, :float, default: 0.0, public?: true
+    attribute :h2_writer_completion_avg, :float, default: 0.0, public?: true
+    attribute :h2_writer_completion_p95, :float, default: 0.0, public?: true
+
     # Total proxy overhead (calculated: total - outbound)
     attribute :total_overhead_avg, :float, default: 0.0, public?: true
     attribute :total_overhead_p95, :float, default: 0.0, public?: true
     attribute :total_overhead_max, :float, default: 0.0, public?: true
+
+    # Per-protocol overhead (microseconds)
+    attribute :h1_overhead_avg, :float, default: 0.0, public?: true
+    attribute :h1_overhead_p95, :float, default: 0.0, public?: true
+    attribute :h1_overhead_max, :float, default: 0.0, public?: true
+    attribute :h2_overhead_avg, :float, default: 0.0, public?: true
+    attribute :h2_overhead_p95, :float, default: 0.0, public?: true
+    attribute :h2_overhead_max, :float, default: 0.0, public?: true
+    attribute :h1_response_time_avg, :float, default: 0.0, public?: true
+    attribute :h1_response_time_p95, :float, default: 0.0, public?: true
+    attribute :h2_response_time_avg, :float, default: 0.0, public?: true
+    attribute :h2_response_time_p95, :float, default: 0.0, public?: true
 
     # Peak RPS (max requests in any single second during the interval)
     attribute :max_requests_per_second, :integer, default: 0, public?: true
