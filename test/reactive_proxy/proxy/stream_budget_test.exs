@@ -1,0 +1,680 @@
+defmodule ReactiveProxy.Proxy.StreamBudgetTest do
+  use ExUnit.Case, async: true
+
+  import ReactiveProxy.TestHelpers, only: [assert_eventually: 2]
+
+  alias ReactiveProxy.Proxy.StreamBudget
+
+  # ETS table names (must match module internals)
+  @stream_counts_table :stream_budget_counts
+  @stream_config_table :stream_budget_config
+
+  # Generates a unique tenant ID for test isolation
+  defp unique_tenant_id, do: Ecto.UUID.generate()
+
+  # Clean up ETS entries for a tenant after test
+  defp cleanup_tenant(tenant_id) do
+    try do
+      :ets.delete(@stream_counts_table, tenant_id)
+    rescue
+      ArgumentError -> :ok
+    end
+
+    try do
+      :ets.delete(@stream_config_table, tenant_id)
+    rescue
+      ArgumentError -> :ok
+    end
+  end
+
+  describe "claim_stream/1" do
+    test "nil tenant_id always returns :ok" do
+      assert :ok = StreamBudget.claim_stream(nil)
+    end
+
+    test "approves claims within budget" do
+      tenant_id = unique_tenant_id()
+
+      on_exit(fn -> cleanup_tenant(tenant_id) end)
+
+      assert :ok = StreamBudget.claim_stream(tenant_id)
+      assert :ok = StreamBudget.claim_stream(tenant_id)
+      assert :ok = StreamBudget.claim_stream(tenant_id)
+
+      {active, _budget} = StreamBudget.get_budget(tenant_id)
+      assert active == 3
+    end
+
+    test "rejects claims when budget exhausted" do
+      tenant_id = unique_tenant_id()
+
+      on_exit(fn -> cleanup_tenant(tenant_id) end)
+
+      # Set a very small budget via ETS
+      :ets.insert(@stream_config_table, {tenant_id, 2})
+
+      assert :ok = StreamBudget.claim_stream(tenant_id)
+      assert :ok = StreamBudget.claim_stream(tenant_id)
+      assert {:error, :budget_exhausted} = StreamBudget.claim_stream(tenant_id)
+    end
+
+    test "rolls back count on exhaustion" do
+      tenant_id = unique_tenant_id()
+
+      on_exit(fn -> cleanup_tenant(tenant_id) end)
+
+      # Set budget to 1
+      :ets.insert(@stream_config_table, {tenant_id, 1})
+
+      assert :ok = StreamBudget.claim_stream(tenant_id)
+      assert {:error, :budget_exhausted} = StreamBudget.claim_stream(tenant_id)
+
+      # Count should still be 1 (rolled back), not 2
+      {active, _budget} = StreamBudget.get_budget(tenant_id)
+      assert active == 1
+    end
+
+    test "emits telemetry on exhaustion" do
+      tenant_id = unique_tenant_id()
+
+      on_exit(fn -> cleanup_tenant(tenant_id) end)
+
+      ref =
+        :telemetry_test.attach_event_handlers(self(), [
+          [:reactive_proxy, :stream_budget, :exhausted]
+        ])
+
+      # Set budget to 1
+      :ets.insert(@stream_config_table, {tenant_id, 1})
+      assert :ok = StreamBudget.claim_stream(tenant_id)
+      assert {:error, :budget_exhausted} = StreamBudget.claim_stream(tenant_id)
+
+      assert_receive {[:reactive_proxy, :stream_budget, :exhausted], ^ref, %{count: 1},
+                      %{tenant_id: ^tenant_id, active: 1, budget: 1}}
+
+      :telemetry.detach({[:reactive_proxy, :stream_budget, :exhausted], ref})
+    end
+
+    test "concurrent claims are atomic" do
+      tenant_id = unique_tenant_id()
+
+      on_exit(fn -> cleanup_tenant(tenant_id) end)
+
+      # Set a budget that can hold all claims
+      n = 50
+      :ets.insert(@stream_config_table, {tenant_id, n})
+
+      # Launch concurrent claims
+      tasks =
+        for _ <- 1..n do
+          Task.async(fn -> StreamBudget.claim_stream(tenant_id) end)
+        end
+
+      results = Task.await_many(tasks)
+
+      # All should succeed
+      assert Enum.all?(results, &(&1 == :ok))
+
+      {active, _budget} = StreamBudget.get_budget(tenant_id)
+      assert active == n
+    end
+
+    test "concurrent claims respect budget limit" do
+      tenant_id = unique_tenant_id()
+
+      on_exit(fn -> cleanup_tenant(tenant_id) end)
+
+      budget = 10
+      attempts = 30
+      :ets.insert(@stream_config_table, {tenant_id, budget})
+
+      tasks =
+        for _ <- 1..attempts do
+          Task.async(fn -> StreamBudget.claim_stream(tenant_id) end)
+        end
+
+      results = Task.await_many(tasks)
+
+      ok_count = Enum.count(results, &(&1 == :ok))
+      error_count = Enum.count(results, &(&1 == {:error, :budget_exhausted}))
+
+      assert ok_count == budget
+      assert error_count == attempts - budget
+
+      {active, _} = StreamBudget.get_budget(tenant_id)
+      assert active == budget
+    end
+  end
+
+  describe "release_stream/1" do
+    test "nil tenant_id returns :ok" do
+      assert :ok = StreamBudget.release_stream(nil)
+    end
+
+    test "decrements active count" do
+      tenant_id = unique_tenant_id()
+
+      on_exit(fn -> cleanup_tenant(tenant_id) end)
+
+      assert :ok = StreamBudget.claim_stream(tenant_id)
+      assert :ok = StreamBudget.claim_stream(tenant_id)
+
+      {active, _} = StreamBudget.get_budget(tenant_id)
+      assert active == 2
+
+      :ok = StreamBudget.release_stream(tenant_id)
+
+      {active, _} = StreamBudget.get_budget(tenant_id)
+      assert active == 1
+    end
+
+    test "floors at zero (release without prior claim)" do
+      tenant_id = unique_tenant_id()
+
+      on_exit(fn -> cleanup_tenant(tenant_id) end)
+
+      # Release without claiming — should not go negative
+      :ok = StreamBudget.release_stream(tenant_id)
+      :ok = StreamBudget.release_stream(tenant_id)
+
+      {active, _} = StreamBudget.get_budget(tenant_id)
+      assert active == 0
+    end
+
+    test "concurrent claim and release returns to zero" do
+      tenant_id = unique_tenant_id()
+
+      on_exit(fn -> cleanup_tenant(tenant_id) end)
+
+      n = 50
+
+      # Claim n streams
+      for _ <- 1..n, do: StreamBudget.claim_stream(tenant_id)
+
+      {active, _} = StreamBudget.get_budget(tenant_id)
+      assert active == n
+
+      # Release all concurrently
+      tasks =
+        for _ <- 1..n do
+          Task.async(fn -> StreamBudget.release_stream(tenant_id) end)
+        end
+
+      Task.await_many(tasks)
+
+      {active, _} = StreamBudget.get_budget(tenant_id)
+      assert active == 0
+    end
+  end
+
+  describe "get_budget/1" do
+    test "returns {0, initial} for new tenant" do
+      tenant_id = unique_tenant_id()
+
+      on_exit(fn -> cleanup_tenant(tenant_id) end)
+
+      {active, budget} = StreamBudget.get_budget(tenant_id)
+      assert active == 0
+      assert budget == StreamBudget.initial_budget()
+    end
+
+    test "reflects active count after claims" do
+      tenant_id = unique_tenant_id()
+
+      on_exit(fn -> cleanup_tenant(tenant_id) end)
+
+      StreamBudget.claim_stream(tenant_id)
+      StreamBudget.claim_stream(tenant_id)
+
+      {active, budget} = StreamBudget.get_budget(tenant_id)
+      assert active == 2
+      assert budget == StreamBudget.initial_budget()
+    end
+  end
+
+  describe "report_timeout/1 (AIMD decrease)" do
+    test "nil returns :ok" do
+      assert :ok = StreamBudget.report_timeout(nil)
+    end
+
+    test "halves budget on timeout" do
+      tenant_id = unique_tenant_id()
+
+      on_exit(fn -> cleanup_tenant(tenant_id) end)
+
+      # Initialize the tenant by claiming (sets budget to initial)
+      StreamBudget.claim_stream(tenant_id)
+      {_active, initial_budget} = StreamBudget.get_budget(tenant_id)
+
+      # Report timeout — cast is async, so use assert_eventually
+      StreamBudget.report_timeout(tenant_id)
+
+      assert_eventually(
+        fn ->
+          {_active, budget} = StreamBudget.get_budget(tenant_id)
+          assert budget == div(initial_budget, 2)
+        end,
+        timeout: 200
+      )
+    end
+
+    test "floors at configured min" do
+      tenant_id = unique_tenant_id()
+
+      on_exit(fn -> cleanup_tenant(tenant_id) end)
+
+      config = StreamBudget.get_config()
+      min_budget = config.min
+
+      # Set budget to just above min so halving will hit the floor
+      :ets.insert(@stream_config_table, {tenant_id, min_budget + 10})
+
+      StreamBudget.report_timeout(tenant_id)
+
+      assert_eventually(
+        fn ->
+          {_active, budget} = StreamBudget.get_budget(tenant_id)
+          assert budget == min_budget
+        end,
+        timeout: 200
+      )
+    end
+
+    test "debounces within tick period" do
+      tenant_id = unique_tenant_id()
+
+      on_exit(fn -> cleanup_tenant(tenant_id) end)
+
+      # Set initial budget to 1000
+      :ets.insert(@stream_config_table, {tenant_id, 1000})
+
+      # First timeout should halve to 500
+      StreamBudget.report_timeout(tenant_id)
+
+      assert_eventually(
+        fn ->
+          {_active, budget} = StreamBudget.get_budget(tenant_id)
+          assert budget == 500
+        end,
+        timeout: 200
+      )
+
+      # Second timeout within same tick should be debounced (stays at 500)
+      StreamBudget.report_timeout(tenant_id)
+      # Give GenServer time to process the cast
+      Process.sleep(20)
+
+      {_active, budget} = StreamBudget.get_budget(tenant_id)
+      assert budget == 500
+    end
+
+    test "emits telemetry on decrease" do
+      tenant_id = unique_tenant_id()
+
+      on_exit(fn -> cleanup_tenant(tenant_id) end)
+
+      ref =
+        :telemetry_test.attach_event_handlers(self(), [
+          [:reactive_proxy, :stream_budget, :decrease]
+        ])
+
+      :ets.insert(@stream_config_table, {tenant_id, 800})
+
+      StreamBudget.report_timeout(tenant_id)
+
+      assert_receive {[:reactive_proxy, :stream_budget, :decrease], ^ref,
+                      %{old_budget: 800, new_budget: 400},
+                      %{tenant_id: ^tenant_id, reason: :timeout}},
+                     200
+
+      :telemetry.detach({[:reactive_proxy, :stream_budget, :decrease], ref})
+    end
+  end
+
+  describe "report_outbound_pressure/1 (gentle decrease)" do
+    test "nil returns :ok" do
+      assert :ok = StreamBudget.report_outbound_pressure(nil)
+    end
+
+    test "reduces budget by 20%" do
+      tenant_id = unique_tenant_id()
+
+      on_exit(fn -> cleanup_tenant(tenant_id) end)
+
+      :ets.insert(@stream_config_table, {tenant_id, 1000})
+
+      StreamBudget.report_outbound_pressure(tenant_id)
+
+      assert_eventually(
+        fn ->
+          {_active, budget} = StreamBudget.get_budget(tenant_id)
+          # 1000 - div(1000, 5) = 1000 - 200 = 800
+          assert budget == 800
+        end,
+        timeout: 200
+      )
+    end
+
+    test "emits telemetry on decrease" do
+      tenant_id = unique_tenant_id()
+
+      on_exit(fn -> cleanup_tenant(tenant_id) end)
+
+      ref =
+        :telemetry_test.attach_event_handlers(self(), [
+          [:reactive_proxy, :stream_budget, :decrease]
+        ])
+
+      :ets.insert(@stream_config_table, {tenant_id, 500})
+
+      StreamBudget.report_outbound_pressure(tenant_id)
+
+      assert_receive {[:reactive_proxy, :stream_budget, :decrease], ^ref,
+                      %{old_budget: 500, new_budget: 400},
+                      %{tenant_id: ^tenant_id, reason: :outbound_pressure}},
+                     200
+
+      :telemetry.detach({[:reactive_proxy, :stream_budget, :decrease], ref})
+    end
+
+    test "independent debounce from timeout (both can fire in same window)" do
+      tenant_id = unique_tenant_id()
+
+      on_exit(fn -> cleanup_tenant(tenant_id) end)
+
+      :ets.insert(@stream_config_table, {tenant_id, 1000})
+
+      # Fire timeout first — halves to 500
+      StreamBudget.report_timeout(tenant_id)
+
+      assert_eventually(
+        fn ->
+          {_active, budget} = StreamBudget.get_budget(tenant_id)
+          assert budget == 500
+        end,
+        timeout: 200
+      )
+
+      # Fire pressure — should also fire (independent debounce), 500 - div(500,5) = 400
+      StreamBudget.report_outbound_pressure(tenant_id)
+
+      assert_eventually(
+        fn ->
+          {_active, budget} = StreamBudget.get_budget(tenant_id)
+          assert budget == 400
+        end,
+        timeout: 200
+      )
+    end
+  end
+
+  describe "get_effective_timeout/2" do
+    test "nil tenant returns base_timeout unchanged" do
+      assert StreamBudget.get_effective_timeout(nil, 30_000) == 30_000
+    end
+
+    test "no pressure returns base_timeout" do
+      tenant_id = unique_tenant_id()
+
+      on_exit(fn -> cleanup_tenant(tenant_id) end)
+
+      # Budget at initial, 0 active — no pressure
+      assert StreamBudget.get_effective_timeout(tenant_id, 30_000) == 30_000
+    end
+
+    test ">=90% utilization caps at 5s" do
+      tenant_id = unique_tenant_id()
+
+      on_exit(fn -> cleanup_tenant(tenant_id) end)
+
+      # Set budget to 10, claim 9 streams (90% utilization)
+      :ets.insert(@stream_config_table, {tenant_id, 10})
+      :ets.insert(@stream_counts_table, {tenant_id, 9})
+
+      assert StreamBudget.get_effective_timeout(tenant_id, 30_000) == 5_000
+    end
+
+    test ">=70% utilization caps at 10s" do
+      tenant_id = unique_tenant_id()
+
+      on_exit(fn -> cleanup_tenant(tenant_id) end)
+
+      # Set budget to 10, claim 7 streams (70% utilization)
+      :ets.insert(@stream_config_table, {tenant_id, 10})
+      :ets.insert(@stream_counts_table, {tenant_id, 7})
+
+      assert StreamBudget.get_effective_timeout(tenant_id, 30_000) == 10_000
+    end
+
+    test "budget_ratio <=20% caps at 5s" do
+      tenant_id = unique_tenant_id()
+      initial = StreamBudget.initial_budget()
+
+      on_exit(fn -> cleanup_tenant(tenant_id) end)
+
+      # Budget reduced to 20% of initial, but low utilization
+      reduced_budget = div(initial, 5)
+      :ets.insert(@stream_config_table, {tenant_id, reduced_budget})
+      :ets.insert(@stream_counts_table, {tenant_id, 1})
+
+      assert StreamBudget.get_effective_timeout(tenant_id, 30_000) == 5_000
+    end
+
+    test "budget_ratio <=50% caps at 10s" do
+      tenant_id = unique_tenant_id()
+      initial = StreamBudget.initial_budget()
+
+      on_exit(fn -> cleanup_tenant(tenant_id) end)
+
+      # Budget reduced to 40% of initial (between 20% and 50%), low utilization
+      reduced_budget = div(initial * 4, 10)
+      :ets.insert(@stream_config_table, {tenant_id, reduced_budget})
+      :ets.insert(@stream_counts_table, {tenant_id, 1})
+
+      assert StreamBudget.get_effective_timeout(tenant_id, 30_000) == 10_000
+    end
+
+    test "never increases timeout above base" do
+      tenant_id = unique_tenant_id()
+
+      on_exit(fn -> cleanup_tenant(tenant_id) end)
+
+      # Even with a small base_timeout, pressure should never increase it
+      :ets.insert(@stream_config_table, {tenant_id, 10})
+      :ets.insert(@stream_counts_table, {tenant_id, 9})
+
+      # Base is 3s, cap is 5s — should return min(3000, 5000) = 3000
+      assert StreamBudget.get_effective_timeout(tenant_id, 3_000) == 3_000
+    end
+  end
+
+  describe "tick handler (additive increase)" do
+    test "idle tenant with reduced budget resets to initial on tick" do
+      tenant_id = unique_tenant_id()
+
+      on_exit(fn -> cleanup_tenant(tenant_id) end)
+
+      config = StreamBudget.get_config()
+
+      # Set a reduced budget with 0 active streams
+      :ets.insert(@stream_config_table, {tenant_id, div(config.initial, 2)})
+      # Ensure count is 0 (idle)
+      :ets.insert(@stream_counts_table, {tenant_id, 0})
+
+      # Trigger tick
+      send(StreamBudget, :tick)
+
+      assert_eventually(
+        fn ->
+          # Idle tenant with reduced budget should be cleaned up (entries deleted)
+          # and budget broadcast with initial value
+          case :ets.lookup(@stream_config_table, tenant_id) do
+            [] ->
+              # Entry was cleaned up — correct behavior
+              :ok
+
+            [{^tenant_id, budget}] ->
+              # If a new claim re-initialized, it should be at initial
+              assert budget == config.initial
+          end
+        end,
+        timeout: 200
+      )
+    end
+
+    test "additive increase when utilization below threshold and budget below initial" do
+      tenant_id = unique_tenant_id()
+
+      on_exit(fn -> cleanup_tenant(tenant_id) end)
+
+      config = StreamBudget.get_config()
+      reduced = div(config.initial, 2)
+
+      # Set reduced budget with some active streams (low utilization)
+      :ets.insert(@stream_config_table, {tenant_id, reduced})
+      :ets.insert(@stream_counts_table, {tenant_id, 1})
+
+      # Trigger tick
+      send(StreamBudget, :tick)
+
+      assert_eventually(
+        fn ->
+          {_active, budget} = StreamBudget.get_budget(tenant_id)
+          assert budget == reduced + config.increase_step
+        end,
+        timeout: 200
+      )
+    end
+
+    test "budget capped at initial (additive increase never exceeds)" do
+      tenant_id = unique_tenant_id()
+
+      on_exit(fn -> cleanup_tenant(tenant_id) end)
+
+      config = StreamBudget.get_config()
+      # Set budget just below initial
+      near_initial = config.initial - 10
+      :ets.insert(@stream_config_table, {tenant_id, near_initial})
+      :ets.insert(@stream_counts_table, {tenant_id, 1})
+
+      send(StreamBudget, :tick)
+
+      assert_eventually(
+        fn ->
+          {_active, budget} = StreamBudget.get_budget(tenant_id)
+          assert budget == config.initial
+        end,
+        timeout: 200
+      )
+    end
+
+    test "idle tenant with full budget is cleaned up" do
+      tenant_id = unique_tenant_id()
+
+      on_exit(fn -> cleanup_tenant(tenant_id) end)
+
+      config = StreamBudget.get_config()
+
+      # Full budget, 0 active
+      :ets.insert(@stream_config_table, {tenant_id, config.initial})
+      :ets.insert(@stream_counts_table, {tenant_id, 0})
+
+      send(StreamBudget, :tick)
+
+      assert_eventually(
+        fn ->
+          # Should be cleaned up
+          assert :ets.lookup(@stream_config_table, tenant_id) == []
+          assert :ets.lookup(@stream_counts_table, tenant_id) == []
+        end,
+        timeout: 200
+      )
+    end
+  end
+
+  describe "stats/0" do
+    test "returns stats for active tenants" do
+      tenant_id = unique_tenant_id()
+
+      on_exit(fn -> cleanup_tenant(tenant_id) end)
+
+      StreamBudget.claim_stream(tenant_id)
+
+      stats = StreamBudget.stats()
+      tenant_stats = Enum.find(stats, &(&1.tenant_id == tenant_id))
+
+      assert tenant_stats != nil
+      assert tenant_stats.active == 1
+      assert tenant_stats.budget == StreamBudget.initial_budget()
+    end
+  end
+
+  describe "crash recovery" do
+    test "release without prior claim floors at 0" do
+      tenant_id = unique_tenant_id()
+
+      on_exit(fn -> cleanup_tenant(tenant_id) end)
+
+      # Simulate crash recovery: release streams that were never claimed in this ETS
+      :ok = StreamBudget.release_stream(tenant_id)
+      :ok = StreamBudget.release_stream(tenant_id)
+
+      {active, _} = StreamBudget.get_budget(tenant_id)
+      assert active == 0
+    end
+
+    test "claim works after ETS entry manually deleted (simulates crash)" do
+      tenant_id = unique_tenant_id()
+
+      on_exit(fn -> cleanup_tenant(tenant_id) end)
+
+      # Claim some streams
+      StreamBudget.claim_stream(tenant_id)
+      StreamBudget.claim_stream(tenant_id)
+
+      # Simulate crash: delete ETS entries
+      :ets.delete(@stream_counts_table, tenant_id)
+      :ets.delete(@stream_config_table, tenant_id)
+
+      # Should work again from fresh state
+      assert :ok = StreamBudget.claim_stream(tenant_id)
+
+      {active, budget} = StreamBudget.get_budget(tenant_id)
+      assert active == 1
+      assert budget == StreamBudget.initial_budget()
+    end
+  end
+
+  describe "config" do
+    test "initial_budget/0 returns configured value" do
+      initial = StreamBudget.initial_budget()
+      assert is_integer(initial)
+      assert initial > 0
+    end
+
+    test "min_per_connection/0 returns configured value" do
+      min_per_conn = StreamBudget.min_per_connection()
+      assert is_integer(min_per_conn)
+      assert min_per_conn > 0
+    end
+
+    test "get_config/0 returns full config map" do
+      config = StreamBudget.get_config()
+
+      assert is_map(config)
+      assert Map.has_key?(config, :initial)
+      assert Map.has_key?(config, :min)
+      assert Map.has_key?(config, :min_per_connection)
+      assert Map.has_key?(config, :increase_step)
+      assert Map.has_key?(config, :tick_ms)
+      assert Map.has_key?(config, :utilization_threshold)
+
+      assert config.initial > 0
+      assert config.min > 0
+      assert config.min <= config.initial
+      assert config.increase_step > 0
+      assert config.tick_ms > 0
+      assert config.utilization_threshold > 0 and config.utilization_threshold < 1
+    end
+  end
+end

@@ -267,7 +267,26 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     {:noreply, socket}
   end
 
-  def handle_info({:DOWN, _ref, :process, _pid, reason}, socket) do
+  def handle_info({:DOWN, ref, :process, _pid, reason}, socket)
+      when reason in [:shutdown, :normal] and ref == socket.assigns.stream_buffer_ref do
+    # StreamBuffer exited cleanly (app shutting down) — do not attempt to resubscribe
+    Logger.info("[ProxyMonitor] StreamBuffer stopped (#{inspect(reason)}), not resubscribing")
+    {:noreply, socket}
+  end
+
+  def handle_info({:DOWN, ref, :process, _pid, {:shutdown, reason}}, socket)
+      when ref == socket.assigns.stream_buffer_ref do
+    # StreamBuffer exited with {:shutdown, reason} tuple — clean shutdown, don't resubscribe
+    Logger.info(
+      "[ProxyMonitor] StreamBuffer stopped ({:shutdown, #{inspect(reason)}}), not resubscribing"
+    )
+
+    {:noreply, socket}
+  end
+
+  # Crash handler — guarded by ref to avoid catching :DOWN from unrelated monitors.
+  def handle_info({:DOWN, ref, :process, _pid, reason}, socket)
+      when ref == socket.assigns.stream_buffer_ref do
     Logger.error("[ProxyMonitor] StreamBuffer crashed: #{inspect(reason)} - resubscribing...")
 
     # Get current tenant_id

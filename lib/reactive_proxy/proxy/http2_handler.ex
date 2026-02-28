@@ -23,6 +23,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   alias ReactiveProxy.Proxy.MintPoolHttpClient
   alias ReactiveProxy.Proxy.Response
   alias ReactiveProxy.Proxy.RoutingRuleEngine
+  alias ReactiveProxy.Proxy.StreamBudget
   alias ReactiveProxy.Testing.TestExecutor
 
   # HTTP/2 Frame Types (RFC 7540)
@@ -179,7 +180,9 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
       # Bytes received but not yet acknowledged via WINDOW_UPDATE
       pending_ack: 0,
       # Total bytes received on this stream (for metrics)
-      total_received: 0
+      total_received: 0,
+      # Tenant ID at time of budget claim (nil if pre-auth h2c stream)
+      budget_tenant_id: nil
     ]
   end
 
@@ -199,24 +202,53 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     )
   end
 
-  # Compute a smarter initial max_concurrent_streams based on tenant's outbound config.
-  # HTTP/1 outbound tenants can safely start at http1_pool_size (default 20) since we
-  # know the upstream capacity is bounded by the connection pool, not HTTP/2 stream limits.
-  # For HTTP/2 or auto outbound, returns nil to use the conservative default (dynamic
-  # mirroring will increase once upstream capacity is discovered).
+  # Compute a smarter initial max_concurrent_streams based on tenant's outbound config
+  # and stream budget. HTTP/1 outbound tenants start at http1_pool_size (default 20).
+  # HTTP/2 or auto outbound tenants start at max_concurrent_streams_fallback (default 100)
+  # since we know the upstream supports HTTP/2 multiplexing.
+  # If the stream budget is pressured, cap to the budget's per-connection fair share.
   defp compute_smart_initial_max_streams(%{tenant_id: tenant_id}) when is_binary(tenant_id) do
     settings = ReactiveProxy.SettingsCache.get_settings(tenant_id)
 
-    case Map.get(settings, :outbound_protocol_preference, :auto) do
-      :http1 ->
-        ReactiveProxy.Settings.get_pool_setting(tenant_id, :http1_pool_size)
+    base =
+      case Map.get(settings, :outbound_protocol_preference, :auto) do
+        :http1 ->
+          ReactiveProxy.Settings.get_pool_setting(tenant_id, :http1_pool_size)
 
-      _other ->
-        nil
-    end
+        _other ->
+          # For HTTP/2 or auto outbound, use the configured fallback as starting point.
+          # This avoids the conservative default of 10 which severely limits throughput.
+          pool_config = Application.get_env(:reactive_proxy, :proxy_defaults, [])
+          Keyword.get(pool_config, :http2_max_concurrent_streams_fallback, 100)
+      end
+
+    # Cap to the stream budget's per-connection fair share
+    min(base, stream_budget_per_connection(tenant_id))
   end
 
   defp compute_smart_initial_max_streams(_auth_info), do: nil
+
+  # Returns the per-connection stream cap from the stream budget.
+  # Always computes the fair share so that auth-time SETTINGS align with the
+  # global budget even when no AIMD decrease has occurred yet.
+  # Called both at init time (before self() is registered) and at auth time
+  # (after registration), so we check whether self() is already in the registry
+  # to avoid an off-by-one in the connection count.
+  defp stream_budget_per_connection(tenant_id) do
+    {_active, budget} = StreamBudget.get_budget(tenant_id)
+    min_per_conn = StreamBudget.min_per_connection()
+
+    # Single pass: count entries and check if self() is already registered.
+    {count, self_found} =
+      Enum.reduce(
+        Registry.lookup(ReactiveProxy.Http2HandlerRegistry, tenant_id),
+        {0, false},
+        fn {pid, _}, {n, found} -> {n + 1, found or pid == self()} end
+      )
+
+    connections = max(1, count + if(self_found, do: 0, else: 1))
+    max(min_per_conn, div(budget, connections))
+  end
 
   @doc """
   Builds an HTTP/2 SETTINGS frame.
@@ -407,6 +439,14 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     :atomics.put(outbound_window, 1, 65_535)
     state = %{state | outbound_window: outbound_window}
 
+    # Register with Http2HandlerRegistry if tenant_id is known at connection time
+    # (SSL ALPN case where auth_info has tenant_id before any streams open)
+    tenant_id = get_in(state.auth_info || %{}, [:tenant_id])
+
+    if tenant_id do
+      Registry.register(ReactiveProxy.Http2HandlerRegistry, tenant_id, :http2_handler)
+    end
+
     # DON'T set socket to active mode yet - we don't own the socket until
     # controlling_process is called. We'll do it in handle_cast(:start_processing)
 
@@ -457,11 +497,9 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     {:noreply, state}
   end
 
-  # Start HPAXWriterAgent for direct HEADERS writes
+  # Register connection in HPAXWriterAgent for direct HEADERS writes
   defp start_hpax_writer_agent(state) do
     max_frame_size = Map.get(state.peer_settings, :max_frame_size, 16_384)
-
-    Logger.debug("[HTTP/2] Starting HPAXWriterAgent for #{state.connection_id}")
 
     case HPAXWriterAgent.start_link(
            state.connection_id,
@@ -471,14 +509,12 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
            max_frame_size
          ) do
       {:ok, _pid} ->
-        Logger.debug("[HTTP/2] Started HPAXWriterAgent for connection #{state.connection_id}")
-
+        Logger.debug("[HTTP/2] Registered HPAXWriterAgent for connection #{state.connection_id}")
         state
 
       {:error, reason} ->
         Logger.warning(
-          "[HTTP/2] Failed to start HPAXWriterAgent for #{state.connection_id}: #{inspect(reason)}. " <>
-            "Falling back to GenServer-based HPACK encoding."
+          "[HTTP/2] Failed to start HPAXWriterAgent for #{state.connection_id}: #{inspect(reason)}"
         )
 
         state
@@ -861,7 +897,29 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   end
 
   def handle_info({:auth_established, tenant_id}, state) do
-    state = %{state | auth_established_done: true}
+    # Update auth_info with tenant_id so subsequent streams and terminate/2
+    # can identify the tenant for stream budget accounting.
+    state = %{
+      state
+      | auth_established_done: true,
+        auth_info: Map.put(state.auth_info || %{}, :tenant_id, tenant_id)
+    }
+
+    # Register with Http2HandlerRegistry for stream budget broadcasts (h2c case).
+    # Guard against double-registration: if the SSL ALPN path already registered
+    # this pid in init/1, registering again would cause broadcast_budget_update to
+    # count 2 connections for 1 and halve the per_connection budget incorrectly.
+    #
+    # Registry.lookup/2 is O(n) in connections but auth_established runs once per
+    # connection lifetime, so this is not a hot-path concern.
+    already_registered =
+      ReactiveProxy.Http2HandlerRegistry
+      |> Registry.lookup(tenant_id)
+      |> Enum.any?(fn {pid, _} -> pid == self() end)
+
+    unless already_registered do
+      Registry.register(ReactiveProxy.Http2HandlerRegistry, tenant_id, :http2_handler)
+    end
 
     case compute_smart_initial_max_streams(%{tenant_id: tenant_id}) do
       nil ->
@@ -881,6 +939,24 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     end
   end
 
+  # Stream budget update - adjust local max_concurrent_streams to match tenant budget
+  @impl GenServer
+  def handle_info({:stream_budget_update, new_max_streams}, state) do
+    current = state.settings.max_concurrent_streams
+
+    if new_max_streams != current do
+      Logger.debug(
+        "[HTTP/2] Stream budget update: max_concurrent_streams #{current} -> #{new_max_streams}"
+      )
+
+      send_settings_update(state, new_max_streams)
+      updated_settings = %{state.settings | max_concurrent_streams: new_max_streams}
+      {:noreply, %{state | settings: updated_settings}}
+    else
+      {:noreply, state}
+    end
+  end
+
   # Register H2StreamWriter PID for WINDOW_UPDATE forwarding
   @impl GenServer
   def handle_info({:register_writer, stream_id, writer_pid}, state) do
@@ -890,6 +966,19 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   @impl GenServer
   def terminate(reason, state) do
     Logger.debug("[HTTP/2] Connection #{state.connection_id} terminating: #{inspect(reason)}")
+
+    # Release stream budget slots for active streams that actually claimed a budget.
+    # Each stream stores the tenant_id used at claim time (budget_tenant_id).
+    # Pre-auth h2c streams have budget_tenant_id=nil and are skipped.
+    #
+    # Note: A stream may have already been released by RST_STREAM or stream_writer_complete
+    # before terminate runs. The ETS counter spec `{2, -1, 0, 0}` floors at 0, so
+    # double-release is harmless — the counter never goes negative.
+    Enum.each(state.streams, fn {_stream_id, stream} ->
+      if stream.budget_tenant_id != nil do
+        StreamBudget.release_stream(stream.budget_tenant_id)
+      end
+    end)
 
     # Send stats to caller process for inbound connection recording
     if state.caller_pid && Process.alive?(state.caller_pid) do
@@ -1043,13 +1132,10 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
             end
 
           {:error, error_code, debug_data} ->
-            # Protocol error - send GOAWAY
-            # http1_fallback is expected when clients send HTTP/1.1 to an H2 listener
-            if debug_data == :http1_fallback do
-              Logger.warning("[HTTP/2] Protocol error: #{inspect(debug_data)}")
-            else
-              Logger.error("[HTTP/2] Protocol error: #{inspect(debug_data)}")
-            end
+            # Protocol error - send GOAWAY. debug_data is always a binary string here;
+            # HTTP/1.1 client detection happens at the TCP layer before this handler
+            # runs, so :http1_fallback is never returned from handle_frame.
+            Logger.error("[HTTP/2] Protocol error: #{inspect(debug_data)}")
 
             send_goaway(new_state, error_code, debug_data)
             new_state
@@ -1229,7 +1315,42 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
       send_rst_stream(state, stream_id, @refused_stream)
       {:continue, state}
     else
-      handle_headers_frame_impl(stream_id, payload, flags, state)
+      # Check per-tenant stream budget (cross-connection limit)
+      # Skip for pre-auth h2c connections (tenant_id nil) - rely on per-connection limit
+      tenant_id = get_in(state.auth_info || %{}, [:tenant_id])
+
+      case StreamBudget.claim_stream(tenant_id) do
+        :ok ->
+          case handle_headers_frame_impl(stream_id, payload, flags, state) do
+            {:error, _, _} = error ->
+              # HPACK decode failure — stream was never added to state.streams,
+              # so terminate/2 won't release it. Release the budget slot here.
+              StreamBudget.release_stream(tenant_id)
+              error
+
+            {:continue, new_state} ->
+              # Stamp the tenant_id that was used for claim onto the stream,
+              # so release paths use the correct tenant (important for h2c where
+              # auth_info starts empty and streams opened pre-auth have nil tenant).
+              new_state =
+                case new_state.streams[stream_id] do
+                  nil ->
+                    # Stream may have been removed by a concurrent RST_STREAM or error
+                    new_state
+
+                  stream ->
+                    put_in(new_state.streams[stream_id], %{stream | budget_tenant_id: tenant_id})
+                end
+
+              {:continue, new_state}
+          end
+
+        {:error, :budget_exhausted} ->
+          Logger.warning("[HTTP/2] Rejecting stream #{stream_id}: tenant stream budget exhausted")
+
+          send_rst_stream(state, stream_id, @refused_stream)
+          {:continue, state}
+      end
     end
   end
 
@@ -1706,6 +1827,12 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   defp handle_rst_stream_frame(%{stream_id: stream_id}, state) do
     Logger.debug("[HTTP/2] Stream #{stream_id} reset by client")
 
+    # Release stream budget slot using the tenant_id from claim time
+    case state.streams[stream_id] do
+      %{budget_tenant_id: tid} when tid != nil -> StreamBudget.release_stream(tid)
+      _ -> :ok
+    end
+
     {:continue,
      %{
        state
@@ -2030,6 +2157,12 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     # Clean up direct streaming ETS entry
     H2DirectWriter.disable_direct_streaming(state.connection_id, stream_id)
 
+    # Release stream budget slot — guard against double-release if RST_STREAM already fired
+    case state.streams[stream_id] do
+      %{budget_tenant_id: tid} when tid != nil -> StreamBudget.release_stream(tid)
+      _ -> :ok
+    end
+
     # Clean up streams, streaming_responses, and active_writers to free the stream slot
     # This is essential for max_concurrent_streams enforcement
     state_with_deleted_stream = %{
@@ -2063,8 +2196,10 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   # After processing one completion, immediately process any others that arrived
   # rather than re-entering the GenServer loop for each. This reduces queue delay
   # under burst load (e.g., 10-20 completions processed in one pass).
-  # Capped at @max_drain_per_pass to avoid starving PING, WINDOW_UPDATE, etc.
-  @max_drain_per_pass 20
+  # Capped at @max_drain_per_pass to leave room for PING, WINDOW_UPDATE, etc.
+  # At 64 there is a narrow margin for scenarios beyond ~60 concurrent streams;
+  # revisit alongside max_concurrent_streams if concurrency grows significantly.
+  @max_drain_per_pass 64
 
   defp drain_pending_completions(state, remaining \\ @max_drain_per_pass)
 
@@ -2132,6 +2267,12 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
 
     # Update inbound connection stats (bytes_sent = response bytes to client)
     response_bytes = task_metadata[:bytes_sent] || 0
+
+    # Release stream budget slot — guard against double-release if RST_STREAM already fired
+    case state.streams[stream_id] do
+      %{budget_tenant_id: tid} when tid != nil -> StreamBudget.release_stream(tid)
+      _ -> :ok
+    end
 
     # Clean up stream state (ETS entry already cleaned by H2DirectWriter.write_end_stream)
     state_with_deleted_stream = %{
@@ -2594,7 +2735,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     end
   end
 
-  # Writer handles all socket writes; Task just forwards messages
+  # Writer handles all socket writes; Task just forwards messages.
   # Creates the writer synchronously in the handler's process to ensure it's
   # registered in active_writers BEFORE any WINDOW_UPDATE frames can arrive.
   defp process_http2_request_with_writer(
@@ -2680,8 +2821,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
         )
       end
 
-      # Signal writer to finish - writer handles both streaming (callback sent data)
-      # and non-streaming (HTTP/1.1 fallback where response is in result) cases
+      # Signal writer to finish
       send(writer_pid, {:upstream, {:done, result}})
     end)
 
@@ -3273,104 +3413,164 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
       {:ok, response} ->
         response_time = System.monotonic_time(:millisecond) - request_start_time
 
-        # Note: [:reactive_proxy, :pool, :request] telemetry is emitted by MintHttp2Pool
-        # to avoid double-counting. Only emit total_request here.
-
-        # Emit total_request telemetry for consistency with HTTP/1 path
-        :telemetry.execute(
-          [:reactive_proxy, :hot_path, :total_request],
-          %{duration: response_time * 1000},
-          %{
-            host: stream.authority,
-            port: 443,
-            status: response.status,
-            protocol: :http2,
-            tenant_id: tenant_id
-          }
+        handle_upstream_http2_success(
+          response,
+          response_time,
+          stream,
+          url,
+          tenant_id,
+          request_data_with_rules,
+          prepared_request,
+          should_record,
+          stream_callback
         )
-
-        Logger.debug(
-          "[HTTP/2] Stream #{stream.id} got response: #{response.status} from #{url} (#{response_time}ms)"
-        )
-
-        # Apply response transformations if routing rules were applied
-        transformed_response =
-          maybe_apply_h2_response_transformations(response, tenant_id, request_data_with_rules)
-
-        # Evaluate spy assertions and add result headers if this was a spy match
-        {final_response, assertion_result} =
-          maybe_evaluate_spy_assertions(
-            transformed_response,
-            request_data_with_rules,
-            prepared_request,
-            response_time,
-            tenant_id
-          )
-
-        if should_record && stream_callback == nil do
-          prepared_request_with_assertion =
-            add_assertion_to_prepared_request_h2(
-              prepared_request,
-              assertion_result,
-              final_response,
-              response_time
-            )
-
-          HttpExchangeRecorder.record_exchange_async(
-            prepared_request_with_assertion,
-            final_response,
-            response_time,
-            0
-          )
-        end
-
-        {:ok, final_response}
 
       {:error, reason} ->
         response_time = System.monotonic_time(:millisecond) - request_start_time
 
-        # Note: [:reactive_proxy, :pool, :request] telemetry is emitted by MintHttp2Pool
-        # to avoid double-counting. Only emit total_request here.
-
-        # Emit total_request telemetry for errors too
-        :telemetry.execute(
-          [:reactive_proxy, :hot_path, :total_request],
-          %{duration: response_time * 1000},
-          %{
-            host: stream.authority,
-            port: 443,
-            status: 502,
-            protocol: :http2,
-            tenant_id: tenant_id
-          }
+        handle_upstream_http2_error(
+          reason,
+          response_time,
+          stream,
+          tenant_id,
+          prepared_request,
+          should_record,
+          stream_callback
         )
-
-        # Use warning for timeouts since they're expected under high load
-        log_level =
-          if match?(%ReactiveProxy.Proxy.TransportError{reason: :pool_checkout_timeout}, reason),
-            do: :warning,
-            else: :error
-
-        Logger.log(
-          log_level,
-          "[HTTP/2] Stream #{stream.id} upstream request failed: #{inspect(reason)} (#{response_time}ms)"
-        )
-
-        error_message = format_transport_error(reason)
-
-        if should_record && stream_callback == nil do
-          HttpExchangeRecorder.record_failed_exchange_async(
-            prepared_request,
-            reason,
-            response_time,
-            502,
-            error_message,
-            "text/plain"
-          )
-        end
-
-        {:error, {502, error_message}}
     end
+  end
+
+  defp handle_upstream_http2_success(
+         response,
+         response_time,
+         stream,
+         url,
+         tenant_id,
+         request_data_with_rules,
+         prepared_request,
+         should_record,
+         stream_callback
+       ) do
+    # Note: [:reactive_proxy, :pool, :request] telemetry is emitted by MintHttp2Pool
+    # to avoid double-counting. Only emit total_request here.
+    :telemetry.execute(
+      [:reactive_proxy, :hot_path, :total_request],
+      %{duration: response_time * 1000},
+      %{
+        host: stream.authority,
+        port: 443,
+        status: response.status,
+        protocol: :http2,
+        tenant_id: tenant_id
+      }
+    )
+
+    Logger.debug(
+      "[HTTP/2] Stream #{stream.id} got response: #{response.status} from #{url} (#{response_time}ms)"
+    )
+
+    transformed_response =
+      maybe_apply_h2_response_transformations(response, tenant_id, request_data_with_rules)
+
+    {final_response, assertion_result} =
+      maybe_evaluate_spy_assertions(
+        transformed_response,
+        request_data_with_rules,
+        prepared_request,
+        response_time,
+        tenant_id
+      )
+
+    if should_record && stream_callback == nil do
+      prepared_request_with_assertion =
+        add_assertion_to_prepared_request_h2(
+          prepared_request,
+          assertion_result,
+          final_response,
+          response_time
+        )
+
+      HttpExchangeRecorder.record_exchange_async(
+        prepared_request_with_assertion,
+        final_response,
+        response_time,
+        0
+      )
+    end
+
+    {:ok, final_response}
+  end
+
+  defp handle_upstream_http2_error(
+         reason,
+         response_time,
+         stream,
+         tenant_id,
+         prepared_request,
+         should_record,
+         stream_callback
+       ) do
+    # Note: [:reactive_proxy, :pool, :request] telemetry is emitted by MintHttp2Pool
+    # to avoid double-counting. Only emit total_request here.
+    :telemetry.execute(
+      [:reactive_proxy, :hot_path, :total_request],
+      %{duration: response_time * 1000},
+      %{
+        host: stream.authority,
+        port: 443,
+        status: 502,
+        protocol: :http2,
+        tenant_id: tenant_id
+      }
+    )
+
+    # Report pressure to stream budget for AIMD adjustment.
+    # Timeouts indicate outbound overload → aggressive halving via report_timeout.
+    # Capacity exhaustion means the inbound budget is working correctly (rejecting
+    # excess streams) → gentle 20% nudge via report_outbound_pressure is sufficient.
+    # Only explicit transport timeouts trigger AIMD halving. The response_time
+    # heuristic (>= 30s) was removed because it misclassifies slow-but-legitimate
+    # error responses — real timeouts surface as TransportError{reason: :timeout}.
+    is_timeout =
+      match?(%ReactiveProxy.Proxy.TransportError{reason: :pool_checkout_timeout}, reason) or
+        match?(%ReactiveProxy.Proxy.TransportError{reason: :timeout}, reason)
+
+    cond do
+      is_timeout ->
+        StreamBudget.report_timeout(tenant_id)
+
+      reason == :http2_capacity_exhausted ->
+        StreamBudget.report_outbound_pressure(tenant_id)
+
+      true ->
+        :ok
+    end
+
+    # Use warning for timeouts since they're expected under high load
+    log_level =
+      if match?(%ReactiveProxy.Proxy.TransportError{reason: :pool_checkout_timeout}, reason),
+        do: :warning,
+        else: :error
+
+    Logger.log(
+      log_level,
+      "[HTTP/2] Stream #{stream.id} upstream request failed: #{inspect(reason)} (#{response_time}ms)"
+    )
+
+    error_message = format_transport_error(reason)
+
+    if should_record && stream_callback == nil do
+      HttpExchangeRecorder.record_failed_exchange_async(
+        prepared_request,
+        reason,
+        response_time,
+        502,
+        error_message,
+        "text/plain"
+      )
+    end
+
+    {:error, {502, error_message}}
   end
 
   # Synchronous version for processing within a task
@@ -3520,6 +3720,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     method = String.downcase(request_data.method)
     effective_tenant_id = tenant_id || "default"
     tenant_timeout = ReactiveProxy.Settings.get_pool_config(effective_tenant_id).read_timeout_ms
+    tenant_timeout = StreamBudget.get_effective_timeout(tenant_id, tenant_timeout)
 
     opts = [
       tenant_id: effective_tenant_id,

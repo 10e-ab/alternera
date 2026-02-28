@@ -201,6 +201,11 @@ defmodule ReactiveProxy.StreamBuffer do
   # How often to check for idle buffers
   @idle_cleanup_interval_ms :timer.minutes(1)
 
+  # Maximum number of pending cast messages allowed in the StreamBuffer mailbox.
+  # If the mailbox exceeds this, add_message drops the message instead of casting,
+  # preventing unbounded mailbox growth that blocks GenServer.call callers.
+  @max_mailbox_size 2000
+
   # Client API
 
   @doc """
@@ -269,7 +274,23 @@ defmodule ReactiveProxy.StreamBuffer do
 
   """
   def add_message(stream_type, message, metadata \\ %{}) do
-    GenServer.cast(server_name(), {:add_message, stream_type, message, metadata})
+    pid = Process.whereis(server_name())
+
+    # TOCTOU: pid may exit between whereis and cast, or mailbox may grow between
+    # the length check and the cast. Both are benign — cast to a dead pid is a
+    # no-op, and slightly exceeding the mailbox limit is harmless (it's a soft cap).
+    if pid && mailbox_below_limit?(pid) do
+      GenServer.cast(pid, {:add_message, stream_type, message, metadata})
+    end
+
+    :ok
+  end
+
+  defp mailbox_below_limit?(pid) do
+    case Process.info(pid, :message_queue_len) do
+      {:message_queue_len, len} -> len < @max_mailbox_size
+      nil -> false
+    end
   end
 
   @doc """

@@ -21,6 +21,9 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   @scenario_labels %{1 => "Light", 2 => "Medium", 3 => "Heavy", 4 => "Peak", 5 => "Overload"}
   @valid_scenarios ~w(1 2 3 4 5)
   @all_scenario_ints Enum.map(@valid_scenarios, &String.to_integer/1)
+  # Scenarios below this number are nominal load; at or above is overload.
+  # Update if load_test/load_test.exs scenario ordering changes.
+  @overload_scenario_threshold 5
 
   @valid_payloads ~w(small medium large)
   @warmup_options ~w(0 1 2 3)
@@ -719,8 +722,8 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       current_user={@current_user}
       current_uri={@current_uri}
     >
-      <div class="max-w-7xl mx-auto px-4 py-6">
-        <h1 class="text-2xl font-bold mb-6">Test Observatory</h1>
+      <div>
+        <h1 class="text-2xl font-bold text-gray-900 dark:text-white mb-6">Test Observatory</h1>
 
         <%!-- Performance Trends (collapsible) --%>
         <.collapsible_section
@@ -1226,7 +1229,28 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
           <:col :let={run} label="Status" class="w-24">
             <.obs_status_badge status={run.status} />
           </:col>
-          <:col :let={run} label="Branch">
+          <:col :let={run} label="Scenarios" class="w-28">
+            <%= if run.type == :load do %>
+              <span class="text-xs font-mono text-gray-600 dark:text-gray-300">
+                {get_in(run.config || %{}, ["scenarios"]) || "—"}
+              </span>
+            <% else %>
+              <span class="text-gray-400">—</span>
+            <% end %>
+          </:col>
+          <:col :let={run} label="Multiplier" class="w-32">
+            <%= if run.type == :load do %>
+              <% mult = get_in(run.config || %{}, ["multiplier"]) %>
+              <%= if mult do %>
+                <span class="text-xs font-mono">{mult}×</span>
+              <% else %>
+                <span class="text-gray-400 text-xs">—</span>
+              <% end %>
+            <% else %>
+              <span class="text-gray-400">—</span>
+            <% end %>
+          </:col>
+          <:col :let={run} label="Branch" class="min-w-40">
             {run.git_branch}
           </:col>
           <:col :let={run} label="Started" class="w-44">
@@ -1234,7 +1258,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
               {format_absolute_datetime(run.started_at || run.inserted_at, @timezone)}
             </span>
           </:col>
-          <:col :let={run} label="Duration" class="w-24">
+          <:col :let={run} label="Duration" class="w-32">
             <%= if run.status == :running && run.started_at do %>
               <span
                 id={"run-timer-#{run.id}"}
@@ -1250,17 +1274,73 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
               </span>
             <% end %>
           </:col>
-          <:col :let={run} label="Pass Rate" class="w-24">
+          <:col :let={run} label="Pass Rate" class="w-48">
             <%= cond do %>
-              <% run.type == :load && Map.get(run, :avg_success_rate) -> %>
-                {Map.get(run, :avg_success_rate)}%
+              <% run.type == :load -> %>
+                <% nominal = Map.get(run, :nominal_success_rate) %>
+                <% overload = Map.get(run, :overload_success_rate) %>
+                <%= cond do %>
+                  <% is_nil(nominal) and is_nil(overload) -> %>
+                    —
+                  <% is_nil(overload) -> %>
+                    <span class={
+                      if nominal == 100.0,
+                        do: "text-sky-700 dark:text-sky-300 font-medium",
+                        else: "text-amber-700 dark:text-amber-400 font-medium"
+                    }>
+                      {if nominal == 100.0, do: "✓", else: "✗"} {nominal}%
+                    </span>
+                  <% is_nil(nominal) -> %>
+                    <span class="text-gray-500 text-sm">{overload}% overload</span>
+                  <% true -> %>
+                    <span class={
+                      if nominal == 100.0,
+                        do: "text-sky-700 dark:text-sky-300 font-medium",
+                        else: "text-amber-700 dark:text-amber-400 font-medium"
+                    }>
+                      {if nominal == 100.0, do: "✓", else: "✗"} {nominal}%
+                    </span>
+                    <span class={[
+                      "text-xs",
+                      if(overload >= 90.0,
+                        do: "text-gray-400",
+                        else: "text-amber-600 dark:text-amber-400"
+                      )
+                    ]}>
+                      ({overload}% OL)
+                    </span>
+                <% end %>
               <% run.type == :system && run.total_tests && run.total_tests > 0 -> %>
-                {Float.round(run.passed_count / run.total_tests * 100, 1)}%
+                {Float.round((run.passed_count || 0) / run.total_tests * 100, 1)}%
               <% true -> %>
                 —
             <% end %>
           </:col>
-          <:col :let={run} label="Avg">
+          <:col :let={run} label="Min Response" class="w-36">
+            <%= if ms = Map.get(run, :min_response_ms) do %>
+              <span class="font-mono">{ms}</span>
+              <span class="text-xs text-gray-400">ms</span>
+            <% else %>
+              —
+            <% end %>
+          </:col>
+          <:col :let={run} label="Avg Response" class="w-36">
+            <%= if ms = Map.get(run, :avg_response_ms) do %>
+              <span class="font-mono">{ms}</span>
+              <span class="text-xs text-gray-400">ms</span>
+            <% else %>
+              —
+            <% end %>
+          </:col>
+          <:col :let={run} label="Max Response" class="w-36">
+            <%= if ms = Map.get(run, :max_response_ms) do %>
+              <span class="font-mono">{ms}</span>
+              <span class="text-xs text-gray-400">ms</span>
+            <% else %>
+              —
+            <% end %>
+          </:col>
+          <:col :let={run} label="Avg" class="w-28">
             <%= if tp = Map.get(run, :avg_throughput) do %>
               <span class="font-mono">{format_metric_value(tp, "req/s")}</span>
               <span class="text-xs text-gray-400">req/s</span>
@@ -1268,7 +1348,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
               —
             <% end %>
           </:col>
-          <:col :let={run} label="Max">
+          <:col :let={run} label="Max" class="w-28">
             <%= if tp = Map.get(run, :max_throughput) do %>
               <span class="font-mono">{format_metric_value(tp, "req/s")}</span>
               <span class="text-xs text-gray-400">req/s</span>
@@ -1508,16 +1588,16 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
             <div class={[
               "rounded-lg p-3 border",
               if(@summary.success_rate >= 99.0,
-                do: "bg-green-50 dark:bg-green-900/10 border-green-200 dark:border-green-800",
-                else: "bg-red-50 dark:bg-red-900/10 border-red-200 dark:border-red-800"
+                do: "bg-sky-50 dark:bg-sky-900/10 border-sky-200 dark:border-sky-800",
+                else: "bg-amber-50 dark:bg-amber-900/10 border-amber-200 dark:border-amber-800"
               )
             ]}>
               <div class="text-xs text-gray-500 mb-1">Success Rate</div>
               <div class={[
                 "text-lg font-bold font-mono",
                 if(@summary.success_rate >= 99.0,
-                  do: "text-green-700 dark:text-green-400",
-                  else: "text-red-700 dark:text-red-400"
+                  do: "text-sky-700 dark:text-sky-300",
+                  else: "text-amber-700 dark:text-amber-400"
                 )
               ]}>
                 {Float.round(@summary.success_rate, 1)}%
@@ -1936,8 +2016,8 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     <%= if @overhead do %>
       <span class={[
         if(@overhead > 5,
-          do: "text-red-500",
-          else: if(@overhead < -5, do: "text-green-500", else: "text-gray-400")
+          do: "text-amber-600 dark:text-amber-400",
+          else: if(@overhead < -5, do: "text-sky-600 dark:text-sky-400", else: "text-gray-400")
         )
       ]}>
         <%= cond do %>
@@ -1967,13 +2047,16 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   end
 
   defp status_class(:passed),
-    do: "bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-400"
+    do: "bg-sky-100 text-sky-800 dark:bg-sky-900/30 dark:text-sky-300"
 
   defp status_class(:pass),
-    do: "bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-400"
+    do: "bg-sky-100 text-sky-800 dark:bg-sky-900/30 dark:text-sky-300"
 
-  defp status_class(:failed), do: "bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-400"
-  defp status_class(:fail), do: "bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-400"
+  defp status_class(:failed),
+    do: "bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-400"
+
+  defp status_class(:fail),
+    do: "bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-400"
 
   defp status_class(:running),
     do: "bg-yellow-100 text-yellow-800 dark:bg-yellow-900/30 dark:text-yellow-400"
@@ -2659,17 +2742,16 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   end
 
   # Load server-side per-protocol overhead metrics (scenario 0, not filtered by scenario)
-  defp load_server_protocol_overhead_trends(_protocols, bounds, actor) do
+  defp load_server_protocol_overhead_trends(protocols, bounds, actor) do
     metric_names =
       ~w(server_h1_overhead_avg server_h1_overhead_p95 server_h2_overhead_avg server_h2_overhead_p95)
 
     query =
       PerformanceMetric
-      # Server overhead metrics are global (not per-protocol), so don't filter by protocol.
-      # They're attached to whichever protocol run happened to capture them.
       |> Ash.Query.filter(
         metric_name in ^metric_names and
-          scenario_number == 0
+          scenario_number == 0 and
+          test_run.protocol in ^protocols
       )
       |> Ash.Query.load(:test_run)
       |> Ash.Query.sort(inserted_at: :asc)
@@ -2928,27 +3010,47 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   defp compute_load_run_stats(run_ids) do
     # Convert string UUIDs to raw binary for Postgrex
     binary_ids = Enum.map(run_ids, fn id -> Ecto.UUID.dump!(id) end)
-    placeholders = Enum.map_join(1..length(binary_ids), ", ", fn i -> "$#{i}" end)
+    # $1 = overload threshold, $2..$N = run IDs
+    id_placeholders = Enum.map_join(1..length(binary_ids), ", ", fn i -> "$#{i + 1}" end)
 
     query = """
     SELECT test_run_id,
-           AVG(CASE WHEN metric_name = 'success_rate' THEN value END) as avg_success_rate,
+           -- MIN = worst-case (floor) pass rate across scenarios in each group.
+           -- A run where scenarios 1-3 hit 100% but scenario 4 hits 95% shows 95%.
+           MIN(CASE WHEN metric_name = 'success_rate' AND scenario_number < $1 THEN value END) as nominal_success_rate,
+           MIN(CASE WHEN metric_name = 'success_rate' AND scenario_number >= $1 THEN value END) as overload_success_rate,
            AVG(CASE WHEN metric_name = 'throughput' THEN value END) as avg_throughput,
-           MAX(CASE WHEN metric_name = 'throughput' THEN value END) as max_throughput
+           MAX(CASE WHEN metric_name = 'throughput' THEN value END) as max_throughput,
+           AVG(CASE WHEN metric_name = 'avg_response_time' THEN value END) as avg_response_ms,
+           MIN(CASE WHEN metric_name = 'min_response_time' THEN value END) as min_response_ms,
+           MAX(CASE WHEN metric_name = 'max_response_time' THEN value END) as max_response_ms
     FROM observatory_performance_metrics
-    WHERE metric_name IN ('success_rate', 'throughput')
-      AND test_run_id IN (#{placeholders})
+    WHERE metric_name IN ('success_rate', 'throughput', 'avg_response_time', 'min_response_time', 'max_response_time')
+      AND test_run_id IN (#{id_placeholders})
     GROUP BY test_run_id
     """
 
-    case ReactiveProxy.Repo.query(query, binary_ids) do
+    case ReactiveProxy.Repo.query(query, [@overload_scenario_threshold | binary_ids]) do
       {:ok, %{rows: rows}} ->
-        Map.new(rows, fn [id, avg_rate, avg_tp, max_tp] ->
+        Map.new(rows, fn [
+                           id,
+                           nominal_rate,
+                           overload_rate,
+                           avg_tp,
+                           max_tp,
+                           avg_resp,
+                           min_resp,
+                           max_resp
+                         ] ->
           stats =
             %{}
-            |> maybe_put(:avg_success_rate, avg_rate, &Float.round(&1, 1))
+            |> maybe_put(:nominal_success_rate, nominal_rate, &Float.round(&1, 1))
+            |> maybe_put(:overload_success_rate, overload_rate, &Float.round(&1, 1))
             |> maybe_put(:avg_throughput, avg_tp, &Float.round(&1, 1))
             |> maybe_put(:max_throughput, max_tp, &Float.round(&1, 1))
+            |> maybe_put(:avg_response_ms, avg_resp, &round/1)
+            |> maybe_put(:min_response_ms, min_resp, &round/1)
+            |> maybe_put(:max_response_ms, max_resp, &round/1)
 
           {Ecto.UUID.load!(id), stats}
         end)

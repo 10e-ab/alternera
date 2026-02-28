@@ -828,13 +828,20 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
 
   def handle_info(:broadcast_pool_stats, state) do
     # Broadcast pool stats for all active tenants
-    # Use try/rescue to ensure we ALWAYS reschedule, even if broadcast fails
+    # Use try/catch (not just try/rescue) to handle both exceptions AND exits.
+    # GenServer.call timeouts raise an :exit signal, not an Elixir exception,
+    # so rescue alone would not catch them — causing PerformanceMetrics to crash.
     try do
       # Pass state.metrics so we can calculate tenant perf_metrics without GenServer.call
       broadcast_pool_stats_for_active_tenants(state.metrics)
     rescue
       error ->
         Logger.error("PerformanceMetrics pool stats broadcast failed: #{inspect(error)}")
+    catch
+      :exit, reason ->
+        Logger.warning(
+          "PerformanceMetrics pool stats broadcast exited (StreamBuffer overloaded?): #{inspect(reason)}"
+        )
     end
 
     # ALWAYS schedule next broadcast, regardless of success or failure

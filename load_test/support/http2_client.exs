@@ -293,7 +293,7 @@ defmodule LoadTest.Http2Client do
 
     pending_responses =
       Map.new(pending_requests, fn {ref, path, i, start, _pending} ->
-        {ref, %{path: path, request_id: i, start_time: start, end_time: nil, status: nil, done: false, bytes_received: 0}}
+        {ref, %{path: path, request_id: i, start_time: start, end_time: nil, status: nil, done: false, bytes_received: 0, stream_error: nil}}
       end)
 
     deadline = System.monotonic_time(:millisecond) + 60_000
@@ -312,33 +312,53 @@ defmodule LoadTest.Http2Client do
       Enum.map(final_responses, fn {_ref, info} ->
         end_time = info.end_time || System.monotonic_time(:millisecond)
 
-        if info.done do
-          Tracker.increment_requests()
-          Tracker.add_request_time((end_time - info.start_time) * 1_000_000)
+        cond do
+          info.done and info.stream_error != nil ->
+            # Stream was reset by server (e.g. RST_STREAM REFUSED_STREAM from budget exhaustion)
+            # This is a fast rejection, not a slow timeout.
+            Tracker.increment_errors()
+            %{
+              status: :error,
+              response_time: end_time - info.start_time,
+              error: inspect(info.stream_error),
+              error_type: :stream_refused,
+              bytes_received: 0,
+              port: port,
+              path: info.path,
+              worker_id: worker_id,
+              request_id: info.request_id,
+              mode: mode
+            }
 
-          %{
-            status: :success,
-            response_time: end_time - info.start_time,
-            status_code: info.status || 200,
-            bytes_received: info.bytes_received,
-            port: port,
-            path: info.path,
-            worker_id: worker_id,
-            request_id: info.request_id
-          }
-        else
-          %{
-            status: :error,
-            response_time: end_time - info.start_time,
-            error: "timeout",
-            error_type: :mint_error,
-            bytes_received: 0,
-            port: port,
-            path: info.path,
-            worker_id: worker_id,
-            request_id: info.request_id,
-            mode: mode
-          }
+          info.done ->
+            Tracker.increment_requests()
+            Tracker.add_request_time((end_time - info.start_time) * 1_000_000)
+
+            %{
+              status: :success,
+              response_time: end_time - info.start_time,
+              status_code: info.status || 200,
+              bytes_received: info.bytes_received,
+              port: port,
+              path: info.path,
+              worker_id: worker_id,
+              request_id: info.request_id
+            }
+
+          true ->
+            # Deadline exceeded without any response or reset — true upstream timeout
+            %{
+              status: :error,
+              response_time: end_time - info.start_time,
+              error: "timeout",
+              error_type: :mint_error,
+              bytes_received: 0,
+              port: port,
+              path: info.path,
+              worker_id: worker_id,
+              request_id: info.request_id,
+              mode: mode
+            }
         end
       end)
 
@@ -436,7 +456,8 @@ defmodule LoadTest.Http2Client do
             end_time: nil,
             status: nil,
             done: false,
-            bytes_received: 0
+            bytes_received: 0,
+            stream_error: nil
           })
 
         # Add to pending_bodies if large body
@@ -547,6 +568,14 @@ defmodule LoadTest.Http2Client do
         {:done, ref} ->
           update_pending_map(acc, ref, fn info ->
             %{info | done: true, end_time: System.monotonic_time(:millisecond)}
+          end)
+
+        {:error, ref, reason} ->
+          # Stream reset by server (RST_STREAM) — mark done with error so we don't
+          # wait the full 60s deadline. This includes REFUSED_STREAM from budget
+          # exhaustion and other stream-level errors.
+          update_pending_map(acc, ref, fn info ->
+            %{info | done: true, stream_error: reason, end_time: System.monotonic_time(:millisecond)}
           end)
 
         _ ->
