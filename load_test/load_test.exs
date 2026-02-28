@@ -719,7 +719,8 @@ defmodule LoadTest.Scenarios do
     end
   end
 
-  defp scale_scenario({name, concurrency, total, ports}, scale, mode) when mode in [:small, :medium] do
+  defp scale_scenario({name, concurrency, total, ports}, scale, mode)
+       when mode in [:small, :medium] do
     scaled_concurrency = max(round(concurrency * scale), 1)
     scaled_total = max(round(total * scale), scaled_concurrency)
     scaled_ports = max(round(ports * scale), 1)
@@ -730,6 +731,7 @@ defmodule LoadTest.Scenarios do
     scaled_concurrency = max(round(concurrency * scale), 1)
     scaled_requests = max(round(num_requests * scale), scaled_concurrency)
     scaled_ports = max(round(ports * scale), 1)
+
     # Keep file_size_mb unchanged - we want to test same file sizes, just fewer concurrent transfers
     {name, file_size_mb, scaled_concurrency, scaled_requests, scaled_ports}
   end
@@ -1010,7 +1012,15 @@ defmodule LoadTest.Runner do
       )
 
     # Display results (unified for all payload modes)
-    display_results(protocol, results, proxy_available, base_port, length(ports), show_summary, payload_mode)
+    display_results(
+      protocol,
+      results,
+      proxy_available,
+      base_port,
+      length(ports),
+      show_summary,
+      payload_mode
+    )
 
     # Save JSON results alongside text report
     save_json_results(protocol, results, payload_mode)
@@ -1341,13 +1351,29 @@ defmodule LoadTest.Runner do
       direct_results =
         if payload_mode == :large do
           run_large_scenario(
-            protocol, file_size_mb, concurrency, total, num_ports, iterations,
-            :direct, ports, delay_ms, http_methods
+            protocol,
+            file_size_mb,
+            concurrency,
+            total,
+            num_ports,
+            iterations,
+            :direct,
+            ports,
+            delay_ms,
+            http_methods
           )
         else
           run_scenario(
-            protocol, concurrency, total, num_ports, iterations,
-            :direct, ports, delay_ms, http_methods, payload_mode
+            protocol,
+            concurrency,
+            total,
+            num_ports,
+            iterations,
+            :direct,
+            ports,
+            delay_ms,
+            http_methods,
+            payload_mode
           )
         end
 
@@ -1372,13 +1398,29 @@ defmodule LoadTest.Runner do
 
           if payload_mode == :large do
             run_large_scenario(
-              protocol, file_size_mb, concurrency, total, num_ports, iterations,
-              :proxy, ports, delay_ms, http_methods
+              protocol,
+              file_size_mb,
+              concurrency,
+              total,
+              num_ports,
+              iterations,
+              :proxy,
+              ports,
+              delay_ms,
+              http_methods
             )
           else
             run_scenario(
-              protocol, concurrency, total, num_ports, iterations,
-              :proxy, ports, delay_ms, http_methods, payload_mode
+              protocol,
+              concurrency,
+              total,
+              num_ports,
+              iterations,
+              :proxy,
+              ports,
+              delay_ms,
+              http_methods,
+              payload_mode
             )
           end
         else
@@ -1409,7 +1451,10 @@ defmodule LoadTest.Runner do
     {name, nil, concurrency, total, num_ports, iterations}
   end
 
-  defp unpack_scenario({name, file_size_mb, concurrency, num_requests, num_ports, iterations}, :large) do
+  defp unpack_scenario(
+         {name, file_size_mb, concurrency, num_requests, num_ports, iterations},
+         :large
+       ) do
     {name, file_size_mb, concurrency, num_requests, num_ports, iterations}
   end
 
@@ -1905,7 +1950,15 @@ defmodule LoadTest.Runner do
   # Small Payload Display
   # =============================================================================
 
-  defp display_results(protocol, results, proxy_available, base_port, num_ports, show_summary, payload_mode) do
+  defp display_results(
+         protocol,
+         results,
+         proxy_available,
+         base_port,
+         num_ports,
+         show_summary,
+         payload_mode
+       ) do
     if payload_mode == :large do
       IO.puts("\n" <> String.duplicate("=", 100))
       title = protocol_title(protocol)
@@ -1975,6 +2028,54 @@ defmodule LoadTest.Runner do
         Common.display_errors(proxy_label, proxy)
       end
     end)
+
+    # Pass rate summary — shown whenever proxy results are available.
+    # Nom%: min pass rate across all non-overload scenarios (must be 100%).
+    # OL%:  min pass rate across overload scenarios (informational).
+    if proxy_available do
+      proxy_results =
+        results
+        |> Enum.filter(fn {_name, _c, _t, _p, _direct, proxy} -> proxy != nil end)
+        |> Enum.map(fn {name, _c, _t, _p, _direct, proxy} ->
+          {name, proxy.success_rate}
+        end)
+
+      # Classify by scenario number (1-indexed). Must stay in sync with
+      # @overload_scenario_threshold in ObservatoryLive (also 5).
+      overload_threshold = 5
+
+      {nominal_rates, overload_rates} =
+        proxy_results
+        |> Enum.with_index(1)
+        |> Enum.reduce({[], []}, fn {{_name, rate}, idx}, {nom, ol} ->
+          if idx < overload_threshold, do: {[rate | nom], ol}, else: {nom, [rate | ol]}
+        end)
+
+      nom_pct = if nominal_rates == [], do: nil, else: Enum.min(nominal_rates)
+      ol_pct = if overload_rates == [], do: nil, else: Enum.min(overload_rates)
+
+      nom_str =
+        case nom_pct do
+          nil -> "n/a"
+          100.0 -> "100.0% ✓"
+          rate -> "#{rate}% ✗"
+        end
+
+      ol_str =
+        case ol_pct do
+          nil -> "n/a"
+          rate -> "#{rate}%"
+        end
+
+      passed = nom_pct == nil or nom_pct == 100.0
+
+      IO.puts("\n" <> String.duplicate("=", 100))
+      IO.puts("  PASS RATE   Nom%: #{nom_str}    OL%: #{ol_str}")
+
+      unless passed do
+        IO.puts("  ✗ FAILED — nominal pass rate below 100%")
+      end
+    end
 
     IO.puts("\n" <> String.duplicate("=", 100))
 
