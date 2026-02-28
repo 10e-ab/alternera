@@ -74,7 +74,7 @@ system_test/reports/*
 !system_test/reports/.gitkeep
 
 # Ralph per-run state (tooling is versioned, state is not)
-ralph/prd.json
-ralph/progress.txt
-ralph/.last-branch
-ralph/archive/
+scripts/ralph/prd.json
+scripts/ralph/progress.txt
+scripts/ralph/.last-branch
+scripts/ralph/archive/

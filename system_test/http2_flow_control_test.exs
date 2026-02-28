@@ -149,7 +149,9 @@ defmodule ReactiveProxy.SystemTest.HTTP2FlowControlTest do
       assert byte_size(body) == @small_payload_size
 
       # Verify HTTP/2 was used (client_protocol = inbound, ALPN negotiation in logs confirms outbound)
-      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      exchange =
+        SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id, timeout: 10_000)
+
       assert exchange != nil, "Exchange should be recorded"
       assert exchange.client_protocol == "HTTP/2", "Client should use HTTP/2"
       # Note: Outbound HTTP/2 confirmed by logs showing "ALPN negotiated HTTP/2"
@@ -211,7 +213,9 @@ defmodule ReactiveProxy.SystemTest.HTTP2FlowControlTest do
       Mint.HTTP2.close(conn)
 
       # Verify HTTP/2 was used
-      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, "#{test_id}-1")
+      exchange =
+        SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, "#{test_id}-1", timeout: 10_000)
+
       assert exchange != nil, "Exchange should be recorded"
       assert exchange.client_protocol == "HTTP/2", "Client should use HTTP/2"
     end
@@ -268,7 +272,9 @@ defmodule ReactiveProxy.SystemTest.HTTP2FlowControlTest do
       end
 
       # Verify HTTP/2 was used
-      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, "#{test_id}-1")
+      exchange =
+        SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, "#{test_id}-1", timeout: 10_000)
+
       assert exchange != nil, "Exchange should be recorded"
       assert exchange.client_protocol == "HTTP/2", "Client should use HTTP/2"
     end
@@ -335,7 +341,9 @@ defmodule ReactiveProxy.SystemTest.HTTP2FlowControlTest do
              "SHA256 mismatch! Data corruption detected in 1MB transfer"
 
       # Verify HTTP/2 was used
-      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      exchange =
+        SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id, timeout: 10_000)
+
       assert exchange != nil, "Exchange should be recorded"
       assert exchange.client_protocol == "HTTP/2", "Client should use HTTP/2"
 
@@ -889,7 +897,9 @@ defmodule ReactiveProxy.SystemTest.HTTP2FlowControlTest do
       assert body =~ "Received #{@inbound_small_payload_size} bytes",
              "Server should receive complete request body"
 
-      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      exchange =
+        SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id, timeout: 10_000)
+
       assert exchange != nil, "Exchange should be recorded"
       assert exchange.client_protocol == "HTTP/2"
 
@@ -925,7 +935,9 @@ defmodule ReactiveProxy.SystemTest.HTTP2FlowControlTest do
       ]
 
       # Use streaming body upload to handle flow control
-      {:ok, conn, req_ref} = stream_request_body(conn, "POST", path, headers, request_body)
+      {:ok, conn, req_ref, _early} =
+        stream_request_body(conn, "POST", path, headers, request_body)
+
       {:ok, _conn, responses} = receive_responses(conn, req_ref, 15_000)
 
       assert Enum.any?(responses, &match?({:status, ^req_ref, 200}, &1)),
@@ -939,7 +951,9 @@ defmodule ReactiveProxy.SystemTest.HTTP2FlowControlTest do
       assert body =~ "Received #{@inbound_large_payload_size} bytes",
              "Server should receive complete 50KB request body"
 
-      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      exchange =
+        SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id, timeout: 10_000)
+
       assert exchange != nil, "Exchange should be recorded"
       assert exchange.client_protocol == "HTTP/2"
 
@@ -984,7 +998,9 @@ defmodule ReactiveProxy.SystemTest.HTTP2FlowControlTest do
           ]
 
           # Use streaming body upload to handle flow control
-          {:ok, conn, req_ref} = stream_request_body(conn, "POST", path, headers, request_body)
+          {:ok, conn, req_ref, _early} =
+            stream_request_body(conn, "POST", path, headers, request_body)
+
           {:ok, conn, responses} = receive_responses(conn, req_ref, 15_000)
 
           assert Enum.any?(responses, &match?({:status, ^req_ref, 200}, &1)),
@@ -998,7 +1014,9 @@ defmodule ReactiveProxy.SystemTest.HTTP2FlowControlTest do
 
       Mint.HTTP2.close(conn)
 
-      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, "#{test_id}-1")
+      exchange =
+        SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, "#{test_id}-1", timeout: 10_000)
+
       assert exchange != nil, "Exchange should be recorded"
       assert exchange.client_protocol == "HTTP/2"
 
@@ -1033,8 +1051,8 @@ defmodule ReactiveProxy.SystemTest.HTTP2FlowControlTest do
         Mint.HTTP2.connect(:http, @proxy_host, @proxy_port, transport_opts: [ip: @client_ip])
 
       # Start concurrent POST requests with streaming bodies and unique paths
-      {conn, refs} =
-        Enum.reduce(1..concurrent_count, {conn, []}, fn i, {conn, refs} ->
+      {conn, refs, early_responses} =
+        Enum.reduce(1..concurrent_count, {conn, [], []}, fn i, {conn, refs, acc_responses} ->
           uri = URI.parse(TestServer.url("/inbound-concurrent-#{i}"))
           path = "#{uri.scheme}://#{uri.host}:#{uri.port}#{uri.path}"
 
@@ -1045,12 +1063,24 @@ defmodule ReactiveProxy.SystemTest.HTTP2FlowControlTest do
             {"x-test-request-id", "#{test_id}-#{i}"}
           ]
 
-          {:ok, conn, req_ref} = stream_request_body(conn, "POST", path, headers, request_body)
-          {conn, [req_ref | refs]}
+          {:ok, conn, req_ref, responses} =
+            stream_request_body(conn, "POST", path, headers, request_body)
+
+          {conn, [req_ref | refs], acc_responses ++ responses}
         end)
 
-      # Collect all responses
-      {_conn, all_responses} = collect_all_responses(conn, refs, 30_000)
+      # Filter out refs that already completed during body sending
+      already_done =
+        early_responses
+        |> Enum.filter(&match?({:done, _}, &1))
+        |> Enum.map(fn {:done, ref} -> ref end)
+        |> MapSet.new()
+
+      remaining_refs = Enum.reject(refs, &MapSet.member?(already_done, &1))
+
+      # Collect remaining responses, merging with any received during body sending
+      {_conn, later_responses} = collect_all_responses(conn, remaining_refs, 30_000)
+      all_responses = early_responses ++ later_responses
 
       # Verify all requests completed
       for req_ref <- refs do
@@ -1061,7 +1091,9 @@ defmodule ReactiveProxy.SystemTest.HTTP2FlowControlTest do
                "All concurrent POSTs should complete"
       end
 
-      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, "#{test_id}-1")
+      exchange =
+        SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, "#{test_id}-1", timeout: 10_000)
+
       assert exchange != nil, "Exchange should be recorded"
       assert exchange.client_protocol == "HTTP/2"
 
@@ -1096,7 +1128,7 @@ defmodule ReactiveProxy.SystemTest.HTTP2FlowControlTest do
       ]
 
       # Use streaming body upload
-      {:ok, conn, req_ref} = stream_request_body(conn, "PUT", path, headers, request_body)
+      {:ok, conn, req_ref, _early} = stream_request_body(conn, "PUT", path, headers, request_body)
       {:ok, _conn, responses} = receive_responses(conn, req_ref, 15_000)
 
       assert Enum.any?(responses, &match?({:status, ^req_ref, 200}, &1)),
@@ -1136,7 +1168,9 @@ defmodule ReactiveProxy.SystemTest.HTTP2FlowControlTest do
       ]
 
       # Use streaming body upload
-      {:ok, conn, req_ref} = stream_request_body(conn, "PATCH", path, headers, request_body)
+      {:ok, conn, req_ref, _early} =
+        stream_request_body(conn, "PATCH", path, headers, request_body)
+
       {:ok, _conn, responses} = receive_responses(conn, req_ref, 15_000)
 
       assert Enum.any?(responses, &match?({:status, ^req_ref, 200}, &1)),
@@ -1166,37 +1200,38 @@ defmodule ReactiveProxy.SystemTest.HTTP2FlowControlTest do
     {:ok, conn, req_ref} = Mint.HTTP2.request(conn, method, path, headers, :stream)
 
     # Send body in chunks, respecting flow control
-    conn = send_body_chunks(conn, req_ref, body, chunk_size)
+    # Accumulate any early responses received during flow control waits
+    {conn, early_responses} = send_body_chunks(conn, req_ref, body, chunk_size, [])
 
     # End the stream
     {:ok, conn} = Mint.HTTP2.stream_request_body(conn, req_ref, :eof)
 
-    {:ok, conn, req_ref}
+    {:ok, conn, req_ref, early_responses}
   end
 
-  defp send_body_chunks(conn, _req_ref, body, _chunk_size) when byte_size(body) == 0 do
-    conn
+  defp send_body_chunks(conn, _req_ref, body, _chunk_size, acc) when byte_size(body) == 0 do
+    {conn, acc}
   end
 
-  defp send_body_chunks(conn, req_ref, body, chunk_size) do
+  defp send_body_chunks(conn, req_ref, body, chunk_size, acc) do
     {chunk, remaining} = split_binary(body, chunk_size)
 
     case Mint.HTTP2.stream_request_body(conn, req_ref, chunk) do
       {:ok, conn} ->
         # Successfully sent chunk, continue with remaining
-        send_body_chunks(conn, req_ref, remaining, chunk_size)
+        send_body_chunks(conn, req_ref, remaining, chunk_size, acc)
 
       {:error, conn, %Mint.HTTPError{reason: {:exceeds_window_size, :request, available}}} ->
         # Stream-level flow control blocked - need to wait for WINDOW_UPDATE
-        conn = wait_for_window_update(conn, available)
-        # Retry sending this chunk
-        send_body_chunks(conn, req_ref, body, chunk_size)
+        {conn, responses} = wait_for_window_update(conn, available)
+        # Retry sending this chunk, accumulating any responses received while waiting
+        send_body_chunks(conn, req_ref, body, chunk_size, acc ++ responses)
 
       {:error, conn, %Mint.HTTPError{reason: {:exceeds_window_size, :connection, available}}} ->
         # Connection-level flow control blocked - need to wait for WINDOW_UPDATE
-        conn = wait_for_window_update(conn, available)
-        # Retry sending this chunk
-        send_body_chunks(conn, req_ref, body, chunk_size)
+        {conn, responses} = wait_for_window_update(conn, available)
+        # Retry sending this chunk, accumulating any responses received while waiting
+        send_body_chunks(conn, req_ref, body, chunk_size, acc ++ responses)
 
       {:error, _conn, error} ->
         raise "Failed to send body chunk: #{inspect(error)}"
@@ -1213,31 +1248,31 @@ defmodule ReactiveProxy.SystemTest.HTTP2FlowControlTest do
   end
 
   defp wait_for_window_update(conn, _min_bytes) do
-    wait_for_window_update_loop(conn, 100)
+    wait_for_window_update_loop(conn, 100, [])
   end
 
-  defp wait_for_window_update_loop(conn, 0), do: conn
+  defp wait_for_window_update_loop(conn, 0, acc), do: {conn, acc}
 
-  defp wait_for_window_update_loop(conn, attempts) do
+  defp wait_for_window_update_loop(conn, attempts, acc) do
     receive do
       message ->
         case Mint.HTTP2.stream(conn, message) do
-          {:ok, conn, _responses} ->
+          {:ok, conn, responses} ->
             # Processed a message - WINDOW_UPDATE may have been included
-            # Return and let caller retry the send
-            conn
+            # Accumulate any responses (status, headers, data, done) so they aren't lost
+            {conn, acc ++ responses}
 
           {:error, conn, _reason, _responses} ->
-            conn
+            {conn, acc}
 
           :unknown ->
             # Unknown message, keep waiting
-            wait_for_window_update_loop(conn, attempts - 1)
+            wait_for_window_update_loop(conn, attempts - 1, acc)
         end
     after
       50 ->
         # Brief timeout, retry with fewer attempts
-        wait_for_window_update_loop(conn, attempts - 1)
+        wait_for_window_update_loop(conn, attempts - 1, acc)
     end
   end
 

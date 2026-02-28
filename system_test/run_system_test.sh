@@ -10,7 +10,8 @@
 #   --cleanup-network  Cleanup loopback aliases after running tests
 #   --all              Run all system tests
 #   --skip-loopback    Skip tests requiring loopback aliases
-#   --ntfy TOPIC       Send ntfy.sh notification when done (or set NTFY_TOPIC env var)
+#   -n, --notify       Enable ntfy.sh notifications when done (requires NTFY_TOPIC env var or --ntfy)
+#   --ntfy TOPIC       Set ntfy.sh topic (implies --notify)
 #   --help             Show this help message
 #
 # Examples:
@@ -41,6 +42,7 @@ SETUP_NETWORK=false
 CLEANUP_NETWORK=false
 SKIP_LOOPBACK=false
 RUN_ALL=false
+NOTIFY=false
 NTFY_TOPIC="${NTFY_TOPIC:-}"
 TEST_FILES=()
 
@@ -63,11 +65,17 @@ while [[ $# -gt 0 ]]; do
       SKIP_LOOPBACK=true
       shift
       ;;
+    -n|--notify)
+      NOTIFY=true
+      shift
+      ;;
     --ntfy)
+      NOTIFY=true
       NTFY_TOPIC="$2"
       shift 2
       ;;
     --ntfy=*)
+      NOTIFY=true
       NTFY_TOPIC="${1#*=}"
       shift
       ;;
@@ -284,7 +292,7 @@ if [ ${#FAILED_TESTS[@]} -gt 0 ]; then
   done
   echo ""
   echo "Report saved to: $REPORT_FILE"
-  [ -n "$NTFY_TOPIC" ] && curl -s -H "Title: System Tests Failed" -H "Priority: high" -d "$TOTAL_FAILURES failures in $TOTAL_TESTS tests (${#FAILED_TESTS[@]} files failed)" "https://ntfy.sh/$NTFY_TOPIC" >/dev/null 2>&1 || true
+  [ "$NOTIFY" = true ] && [ -n "$NTFY_TOPIC" ] && curl -s -H "Title: System Tests Failed" -H "Priority: high" -d "$TOTAL_FAILURES failures in $TOTAL_TESTS tests (${#FAILED_TESTS[@]} files failed)" "https://ntfy.sh/$NTFY_TOPIC" >/dev/null 2>&1 || true
   exit 1
 fi
 
@@ -292,5 +300,5 @@ echo ""
 echo "All tests passed!"
 echo ""
 echo "Report saved to: $REPORT_FILE"
-[ -n "$NTFY_TOPIC" ] && curl -s -H "Title: System Tests Passed" -d "$TOTAL_TESTS tests passed (${#PASSED_TESTS[@]} files)" "https://ntfy.sh/$NTFY_TOPIC" >/dev/null 2>&1 || true
+[ "$NOTIFY" = true ] && [ -n "$NTFY_TOPIC" ] && curl -s -H "Title: System Tests Passed" -d "$TOTAL_TESTS tests passed (${#PASSED_TESTS[@]} files)" "https://ntfy.sh/$NTFY_TOPIC" >/dev/null 2>&1 || true
 exit 0

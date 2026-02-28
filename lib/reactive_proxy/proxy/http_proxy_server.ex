@@ -6734,6 +6734,18 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     # Use status from inline_state if available (set during header sending)
     final_status = Map.get(inline_state, :status) || response.status || 200
 
+    # For buffer mode (headers not sent), reconstruct the body from the raw buffer.
+    # The body_capture_result contains redacted content (DataRedactor applied for storage),
+    # but we must send the original un-redacted body to the client.
+    response =
+      if inline_state.headers_sent do
+        response
+      else
+        buffer = Map.get(inline_state, :buffer, [])
+        body = buffer |> Enum.reverse() |> IO.iodata_to_binary()
+        Map.put(response, :body, body)
+      end
+
     response
     |> Map.put(:status, final_status)
     |> Map.put(:streamed_bytes, total_bytes)
@@ -6904,8 +6916,28 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
       {:error, reason} ->
         Logger.error("[RESPONSE STREAMING] Failed to finalize collector: #{inspect(reason)}")
-        # Store nil to indicate failure
-        Agent.update(result_pid, fn _ -> nil end)
+
+        # Still record body size even when file storage fails (e.g., :eacces permission error)
+        # The collector tracks original_size (wire bytes) regardless of storage success
+        fallback_size =
+          if is_integer(collector.expected_size) and collector.expected_size > 0 do
+            collector.expected_size
+          else
+            collector.original_size
+          end
+
+        fallback_result = %{
+          storage_type: nil,
+          content: nil,
+          file_path: nil,
+          content_type: collector.content_type,
+          size: fallback_size,
+          is_truncated: false,
+          was_decompressed: collector.was_decompressed == true,
+          content_encoding: collector.content_encoding
+        }
+
+        Agent.update(result_pid, fn _ -> fallback_result end)
     end
   end
 
