@@ -63,16 +63,27 @@ defmodule ReactiveProxy.StreamBufferTest do
     end
 
     test "drops message when buffer full" do
-      # Subscribe first
+      # Start a dedicated instance with a very long batch interval so the buffer
+      # won't flush during the burst — guarantees the buffer fills to max_buffer_size.
+      {:ok, slow_pid} = StreamBuffer.start_test_instance(self(), test_batch_interval: 60_000)
+
+      on_exit(fn ->
+        try do
+          if Process.alive?(slow_pid), do: GenServer.stop(slow_pid, :normal, 100)
+        catch
+          :exit, _ -> :ok
+        end
+      end)
+
+      # Subscribe so messages are buffered (not dropped as "no subscribers")
       StreamBuffer.subscribe([:http_exchanges], self())
 
-      # Fill buffer to capacity (max_buffer_size = 500)
-      # Add 501 messages rapidly
-      for i <- 1..501 do
+      # max_buffer_size is 100 — send 150 to guarantee overflow
+      for i <- 1..150 do
         StreamBuffer.add_message(:http_exchanges, {:msg, i})
       end
 
-      # Check that some messages were dropped
+      # get_stats is a GenServer.call — synchronizes after all casts are processed
       stats = StreamBuffer.get_stats(:http_exchanges)
       assert stats.dropped_count > 0
     end
