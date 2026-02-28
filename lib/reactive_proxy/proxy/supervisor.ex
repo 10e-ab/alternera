@@ -85,6 +85,15 @@ defmodule ReactiveProxy.Proxy.Supervisor do
           ReactiveProxy.TempFileCleanup,
           # Rate limit manager for tracking counters and mode state
           ReactiveProxy.RateLimiting.RateLimitManager,
+          # Registry for broadcasting stream budget SETTINGS updates to Http2Handlers
+          {Registry, keys: :duplicate, name: ReactiveProxy.Http2HandlerRegistry},
+          # Per-tenant HTTP/2 stream budget (AIMD adaptive limiting).
+          # Placed before SettingsCache so that under :rest_for_one, a StreamBudget
+          # crash restarts SettingsCache and the proxy server (ensuring clean state),
+          # but does not restart earlier children (WebSocketRecorder, RateLimitManager, etc.).
+          # StreamBudget is designed to be recoverable:
+          # ETS tables are recreated in init, and in-flight streams gracefully degrade.
+          ReactiveProxy.Proxy.StreamBudget,
           # Settings cache MUST come before proxy server (server depends on it)
           ReactiveProxy.SettingsCache,
           # Connection admission controller for overload protection

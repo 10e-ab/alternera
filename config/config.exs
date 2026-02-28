@@ -193,6 +193,19 @@ config :reactive_proxy,
     # 60s aligns with NGINX proxy_read_timeout / Apache ProxyTimeout defaults
     outbound_read_timeout_ms: 60_000,
 
+    # Per-tenant HTTP/2 stream budget (AIMD adaptive limiting)
+    # Total concurrent streams allowed across all connections for one tenant.
+    # stream_budget_initial: starting budget on first burst. AIMD recovers up to this value
+    # after a decrease. Should cover normal peak traffic so RST_STREAM only fires for overload.
+    stream_budget_initial: 3_000,
+    stream_budget_min: 100,
+    # Minimum streams per connection (never starve a connection)
+    stream_budget_min_per_connection: 2,
+    # Additive increase step per tick
+    stream_budget_increase_step: 50,
+    # AIMD tick interval in milliseconds
+    stream_budget_tick_ms: 2_000,
+
     # Security hardening (pre-authentication protection)
     # Per-IP connection limit before authentication (prevents single-IP flood)
     max_connections_per_ip: 1000,

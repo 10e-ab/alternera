@@ -17,6 +17,7 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
   alias ReactiveProxy.Proxy.ProtocolCache
   alias ReactiveProxy.Proxy.ProtocolDetector
   alias ReactiveProxy.Proxy.Response
+  alias ReactiveProxy.Proxy.StreamBudget
 
   @pool_registry :mint_tenant_pool_registry
   @pool_supervisor ReactiveProxy.MintTenantPoolSupervisor
@@ -1808,6 +1809,15 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
             )
 
           _ ->
+            # No available HTTP/2 pools — all connections are at capacity.
+            # This branch is only reached from the :at_max_connections HTTP/2 pool
+            # path, so it won't fire for HTTP/1 tenants.
+            # Signal the inbound stream budget to gently reduce concurrency so
+            # clients back off before we start hitting timeouts. The call is a
+            # GenServer.cast (async) and the server debounces with a half-tick
+            # cooldown (~1s), so redundant casts are discarded without side effects.
+            StreamBudget.report_outbound_pressure(tenant_id)
+
             # No available pools - wait for capacity or fallback
             wait_or_fallback(
               tenant_id,
