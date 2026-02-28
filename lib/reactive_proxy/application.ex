@@ -79,6 +79,8 @@ defmodule ReactiveProxy.Application do
       {Phoenix.PubSub, name: ReactiveProxy.PubSub},
       # Registry to track LiveView pause states
       {Registry, keys: :duplicate, name: ReactiveProxy.LiveViewRegistry},
+      # Task supervisor for LiveView background queries (search, timeline)
+      {Task.Supervisor, name: ReactiveProxy.TaskSupervisor},
       # ProxyMonitor telemetry metrics
       ReactiveProxy.Telemetry.ProxyMonitorMetrics,
 

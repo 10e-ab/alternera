@@ -30,7 +30,14 @@
             {advanced_condition_count}
           </span>
           <span class="text-sm text-gray-500 dark:text-gray-400">
-            Showing {@displayed_count} of {@total_count} results
+            <%= case @total_count do %>
+              <% :loading -> %>
+                Showing {format_integer(@displayed_count)} results (counting...)
+              <% nil -> %>
+                Showing {format_integer(@displayed_count)} results
+              <% count -> %>
+                Showing {format_integer(@displayed_count)} of {format_integer(count)} results
+            <% end %>
           </span>
         </button>
         <button
@@ -46,11 +53,17 @@
         <button
           type="button"
           phx-click="advanced_search"
-          phx-target={@myself}
-          class="px-3 py-1.5 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-md transition-colors flex items-center gap-1"
+          class={[
+            "px-3 py-1.5 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-md transition-colors flex items-center gap-1",
+            @search_loading && "opacity-75"
+          ]}
           aria-label="Search"
         >
-          <.icon name="hero-magnifying-glass" class="w-4 h-4" />
+          <.icon
+            name="hero-arrow-path"
+            class={["animate-spin h-4 w-4", not @search_loading && "hidden"]}
+          />
+          <.icon name="hero-magnifying-glass" class={["w-4 h-4", @search_loading && "hidden"]} />
         </button>
       </div>
     <% else %>
@@ -160,7 +173,6 @@
                         name="filters[time_range]"
                         value={@filters["time_range"] || ""}
                         options={[
-                          {"All Time", ""},
                           {"Last 5 minutes", "5"},
                           {"Last 15 minutes", "15"},
                           {"Last 30 minutes", "30"},
@@ -185,7 +197,14 @@
                   <%!-- Results Count and Action Buttons --%>
                   <div class="flex items-center justify-between flex-wrap gap-2">
                     <span class="text-sm text-gray-600 dark:text-gray-400 whitespace-nowrap">
-                      Showing {@displayed_count} of {@total_count} results
+                      <%= case @total_count do %>
+                        <% :loading -> %>
+                          Showing {format_integer(@displayed_count)} results (counting...)
+                        <% nil -> %>
+                          Showing {format_integer(@displayed_count)} results
+                        <% count -> %>
+                          Showing {format_integer(@displayed_count)} of {format_integer(count)} results
+                      <% end %>
                     </span>
                     <div class="flex items-center gap-2">
                       <button
@@ -197,7 +216,7 @@
                             @query_structure["groups"] == []
                         }
                         class={[
-                          "inline-flex items-center px-3 py-2 rounded-md focus:outline-none focus:ring-2 focus:ring-gray-500",
+                          "inline-flex items-center justify-center min-w-[90px] px-3 py-2 text-sm rounded-md focus:outline-none focus:ring-2 focus:ring-gray-500",
                           if(
                             @query_structure["conditions"] != [] or
                               @query_structure["groups"] != [],
@@ -207,38 +226,41 @@
                           )
                         ]}
                       >
-                        <.icon name="hero-x-mark" class="w-4 h-4" />
-                        <span class="hidden sm:inline ml-1">
-                          Clear
-                        </span>
+                        <.icon name="hero-x-mark" class="w-4 h-4 sm:mr-1" />
+                        <span class="hidden sm:inline">Clear</span>
+                      </button>
+                      <% cancel_active = @timeline_loading or @search_loading %>
+                      <button
+                        type="button"
+                        phx-click={cancel_active && "cancel_search"}
+                        disabled={!cancel_active}
+                        class={[
+                          "inline-flex items-center justify-center min-w-[90px] px-3 py-2 text-sm rounded-md whitespace-nowrap",
+                          if(cancel_active,
+                            do: "bg-gray-600 text-white hover:bg-gray-700",
+                            else:
+                              "bg-gray-300 dark:bg-gray-700 text-gray-500 dark:text-gray-400 cursor-not-allowed"
+                          )
+                        ]}
+                      >
+                        <.icon name="hero-x-mark" class="w-4 h-4 sm:mr-1" />
+                        <span class="hidden sm:inline">Cancel</span>
                       </button>
                       <button
-                        type="submit"
-                        class="inline-flex items-center px-3 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 phx-click-loading:opacity-75 phx-submit-loading:opacity-75"
+                        type="button"
+                        phx-click="advanced_search"
+                        class={[
+                          "inline-flex items-center justify-center min-w-[90px] px-3 py-2 text-sm bg-blue-600 hover:bg-blue-700 text-white rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500",
+                          @search_loading && "opacity-75"
+                        ]}
                       >
-                        <svg
-                          class="hidden phx-click-loading:block phx-submit-loading:block animate-spin h-4 w-4 sm:mr-1"
-                          xmlns="http://www.w3.org/2000/svg"
-                          fill="none"
-                          viewBox="0 0 24 24"
-                        >
-                          <circle
-                            class="opacity-25"
-                            cx="12"
-                            cy="12"
-                            r="10"
-                            stroke="currentColor"
-                            stroke-width="4"
-                          />
-                          <path
-                            class="opacity-75"
-                            fill="currentColor"
-                            d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
-                          />
-                        </svg>
+                        <.icon
+                          name="hero-arrow-path"
+                          class={["animate-spin h-4 w-4 sm:mr-1", not @search_loading && "hidden"]}
+                        />
                         <.icon
                           name="hero-magnifying-glass"
-                          class="w-4 h-4 sm:mr-1 phx-click-loading:hidden phx-submit-loading:hidden"
+                          class={["w-4 h-4 sm:mr-1", @search_loading && "hidden"]}
                         /><span class="hidden sm:inline">Search</span>
                       </button>
                     </div>

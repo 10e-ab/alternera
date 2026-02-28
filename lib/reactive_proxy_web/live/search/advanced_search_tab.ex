@@ -27,6 +27,8 @@ defmodule ReactiveProxyWeb.Search.AdvancedSearchTab do
       |> assign(:timezone, assigns.timezone)
       |> assign(:displayed_count, assigns.displayed_count)
       |> assign(:total_count, assigns.total_count)
+      |> assign(:timeline_loading, assigns.timeline_loading)
+      |> assign(:search_loading, assigns[:search_loading] || false)
       |> assign(:current_saved_search, assigns.current_saved_search)
       |> assign(:query_modified, assigns.query_modified)
       |> assign(:saved_searches, assigns.saved_searches)

@@ -129,7 +129,7 @@ defmodule ReactiveProxyWeb.Filters.ReactiveFilterActionBar do
               phx-target={@target}
               disabled={@active_filter_count == 0}
               class={[
-                "px-3 py-2 rounded-md focus:outline-none focus:ring-2 focus:ring-gray-500 whitespace-nowrap flex items-center",
+                "inline-flex items-center justify-center min-w-[90px] px-3 py-2 text-sm rounded-md whitespace-nowrap focus:outline-none focus:ring-2 focus:ring-gray-500",
                 if(@active_filter_count > 0,
                   do: "bg-gray-600 text-white hover:bg-gray-700",
                   else:
@@ -138,10 +138,8 @@ defmodule ReactiveProxyWeb.Filters.ReactiveFilterActionBar do
               ]}
               title={@clear_label}
             >
-              <.icon name="hero-x-mark" class="w-4 h-4" />
-              <span class="hidden sm:inline ml-1">
-                Clear
-              </span>
+              <.icon name="hero-x-mark" class="w-4 h-4 sm:mr-1" />
+              <span class="hidden sm:inline">Clear</span>
             </button>
           <% end %>
           <%= if @submit_label do %>

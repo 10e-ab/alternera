@@ -29,7 +29,6 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
     * `collapsed` - Whether the timeline is collapsed (default: false)
     * `loading` - Whether data is currently loading (default: false)
     * `has_data` - Whether there is data to display (default: false)
-    * `total_count` - Total number of requests in the time range
     * `resolution` - Current time resolution (e.g., :minutes, :hours)
     * `bucket_duration` - Duration of each bucket in seconds
     * `graph` - Current graph type (default: "requests")
@@ -43,7 +42,6 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
   attr :collapsed, :boolean, default: false
   attr :loading, :boolean, default: false
   attr :has_data, :boolean, default: false
-  attr :total_count, :integer, default: 0
   attr :resolution, :atom, default: :minutes
   attr :bucket_duration, :integer, default: 60
   attr :graph, :string, default: "requests"
@@ -81,7 +79,11 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
               class="w-4 h-4"
             />
           </div>
-          <.icon name="hero-chart-bar" class="w-5 h-5 text-gray-500 dark:text-gray-400" />
+          <%= if @loading do %>
+            <.icon name="hero-arrow-path" class="w-5 h-5 text-blue-500 animate-spin" />
+          <% else %>
+            <.icon name="hero-chart-bar" class="w-5 h-5 text-gray-500 dark:text-gray-400" />
+          <% end %>
           <h3 class="text-sm font-semibold text-gray-900 dark:text-white">
             Timeline
           </h3>
@@ -127,16 +129,6 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
 
       <%!-- Chart Container (only when expanded) --%>
       <div :if={!@collapsed} class="relative">
-        <%!-- Loading Overlay --%>
-        <div
-          :if={@loading}
-          class="absolute inset-0 bg-white/50 dark:bg-gray-800/50 flex items-center justify-center z-10"
-        >
-          <div class="flex items-center gap-2 text-sm text-gray-600 dark:text-gray-400">
-            <.icon name="hero-arrow-path" class="w-4 h-4 animate-spin" /> Loading timeline...
-          </div>
-        </div>
-
         <%!-- Chart Area --%>
         <div class="px-4 py-2">
           <div

@@ -282,6 +282,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   attr :sort_field, :atom, default: :requested_at
   attr :sort_direction, :atom, default: :desc
   attr :sort_event, :string, default: nil
+  attr :sort_restricted, :boolean, default: false
 
   attr :target, :any,
     default: nil,
@@ -303,6 +304,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
       sort_direction={@sort_direction}
       sort_event={@sort_event}
       sort_target={@target}
+      sort_restricted={@sort_restricted}
       expanded_ids={@expanded_rows}
       expand_event="toggle_expand"
       expand_target={@target}

@@ -87,6 +87,10 @@ defmodule ReactiveProxyWeb.Components.ReactiveExpandableTable do
 
   attr :sort_target, :any, default: nil, doc: "phx-target for sort event (e.g., @myself)"
 
+  attr :sort_restricted, :boolean,
+    default: false,
+    doc: "when true, only :requested_at column is sortable (large result set)"
+
   attr :resizable, :boolean,
     default: true,
     doc: "whether columns can be resized by dragging"
@@ -133,21 +137,41 @@ defmodule ReactiveProxyWeb.Components.ReactiveExpandableTable do
             <%!-- Header row --%>
             <div class="bg-gray-100 dark:bg-gray-700/90 border-b-2 border-gray-300 dark:border-gray-500 relative">
               <div class={["flex items-center w-full", @resizable && "pr-6"]}>
+                <%!-- A column is effectively sortable when it's marked sortable AND not blocked by sort_restricted --%>
+                <% col_states =
+                  Enum.map(@col, fn col ->
+                    effectively_sortable =
+                      col[:sortable] && @sort_event &&
+                        (!@sort_restricted || col[:field] == :requested_at)
+
+                    disabled =
+                      col[:sortable] && @sort_event && @sort_restricted &&
+                        col[:field] != :requested_at
+
+                    {col, effectively_sortable, disabled}
+                  end) %>
                 <div
-                  :for={col <- @col}
+                  :for={{col, effectively_sortable, disabled} <- col_states}
                   data-col-id={slugify_col_id(col.label)}
                   class={[
                     "px-4 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider relative overflow-hidden",
-                    col[:sortable] && @sort_event &&
+                    effectively_sortable &&
                       "group cursor-pointer hover:bg-gray-200 dark:hover:bg-gray-600 select-none",
+                    disabled && "cursor-not-allowed",
                     col_class(col[:class])
                   ]}
-                  phx-click={col[:sortable] && @sort_event && @sort_event}
-                  phx-target={col[:sortable] && @sort_event && @sort_target}
-                  phx-value-field={col[:sortable] && @sort_event && col[:field]}
+                  phx-click={effectively_sortable && @sort_event}
+                  phx-target={effectively_sortable && @sort_target}
+                  phx-value-field={effectively_sortable && col[:field]}
                   phx-value-direction={
-                    col[:sortable] && @sort_event &&
+                    effectively_sortable &&
                       toggle_sort_direction(@sort_field, @sort_direction, col[:field])
+                  }
+                  title={
+                    if(disabled,
+                      do: "Sort disabled for large result sets. Narrow your filters or time range.",
+                      else: nil
+                    )
                   }
                 >
                   <span class="inline-flex items-center gap-1 whitespace-nowrap">
@@ -162,6 +186,7 @@ defmodule ReactiveProxyWeb.Components.ReactiveExpandableTable do
                         field={col[:field]}
                         sort_field={@sort_field}
                         sort_direction={@sort_direction}
+                        disabled={disabled}
                       />
                     <% end %>
                   </span>
@@ -359,25 +384,34 @@ defmodule ReactiveProxyWeb.Components.ReactiveExpandableTable do
 
   # Sort indicator component for table headers
   defp sort_indicator(assigns) do
+    assigns = assign_new(assigns, :disabled, fn -> false end)
+
     ~H"""
     <span class="inline-flex items-center">
-      <%= if @field == @sort_field do %>
-        <%= if @sort_direction == :asc do %>
-          <.icon
-            name="hero-chevron-up"
-            class="size-4 text-blue-600 dark:text-blue-400 group-hover:text-blue-700 dark:group-hover:text-blue-300"
-          />
+      <%= if @disabled do %>
+        <.icon
+          name="hero-lock-closed"
+          class="size-3.5 text-gray-300 dark:text-gray-600"
+        />
+      <% else %>
+        <%= if @field == @sort_field do %>
+          <%= if @sort_direction == :asc do %>
+            <.icon
+              name="hero-chevron-up"
+              class="size-4 text-blue-600 dark:text-blue-400 group-hover:text-blue-700 dark:group-hover:text-blue-300"
+            />
+          <% else %>
+            <.icon
+              name="hero-chevron-down"
+              class="size-4 text-blue-600 dark:text-blue-400 group-hover:text-blue-700 dark:group-hover:text-blue-300"
+            />
+          <% end %>
         <% else %>
           <.icon
-            name="hero-chevron-down"
-            class="size-4 text-blue-600 dark:text-blue-400 group-hover:text-blue-700 dark:group-hover:text-blue-300"
+            name="hero-chevron-up-down"
+            class="size-4 text-gray-400 group-hover:text-gray-600 dark:group-hover:text-gray-300"
           />
         <% end %>
-      <% else %>
-        <.icon
-          name="hero-chevron-up-down"
-          class="size-4 text-gray-400 group-hover:text-gray-600 dark:group-hover:text-gray-300"
-        />
       <% end %>
     </span>
     """
