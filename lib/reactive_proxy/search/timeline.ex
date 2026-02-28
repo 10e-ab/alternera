@@ -2,8 +2,18 @@ defmodule ReactiveProxy.Search.Timeline do
   @moduledoc """
   Timeline data aggregation for search visualization.
 
-  Aggregates HTTP exchanges into time buckets for timeline display.
-  Supports dynamic resolution based on time range and progressive loading.
+  Queries one time bucket at a time. Each call to `load_timeline_batch/2` runs
+  a single COUNT query scoped to one bucket window (e.g. one 4-hour slice),
+  then returns the next bucket as the continuation.
+
+  ### Performance trade-off
+
+  The per-bucket approach keeps each query fast regardless of total date range
+  size, but the total chart-fill time scales linearly: N buckets × per-query
+  latency. For `:minutes` resolution on a 2-hour range this is 120 sequential
+  queries (~2.4 s at 20 ms/query P99). The LiveView uses `@timeline_batch_size`
+  to run several buckets per Task and amortise the `send → handle_info`
+  round-trip overhead.
   """
 
   import Ecto.Query
@@ -11,10 +21,14 @@ defmodule ReactiveProxy.Search.Timeline do
 
   alias ReactiveProxy.Repo
 
-  # Query timeout in milliseconds (15 seconds)
   @query_timeout 15_000
-  # Warning threshold for slow queries (500ms)
   @slow_query_threshold_ms 500
+
+  @doc "Ecto query timeout shared by all timeline modules."
+  def query_timeout, do: @query_timeout
+
+  @doc "Slow-query warning threshold (ms) shared by all timeline modules."
+  def slow_query_threshold_ms, do: @slow_query_threshold_ms
 
   @type resolution ::
           :one_second | :seconds | :minutes | :quarter_hours | :hours | :four_hours | :days
@@ -23,27 +37,6 @@ defmodule ReactiveProxy.Search.Timeline do
           bucket_start: DateTime.t(),
           count: non_neg_integer()
         }
-
-  @type timeline_request :: %{
-          tenant_id: Ecto.UUID.t(),
-          from: DateTime.t(),
-          to: DateTime.t(),
-          resolution: resolution() | nil,
-          filters: map() | nil,
-          base_query: Ecto.Query.t() | nil,
-          offset: non_neg_integer(),
-          limit: pos_integer()
-        }
-
-  @type timeline_response :: %{
-          buckets: [timeline_bucket()],
-          resolution: resolution(),
-          total_count: non_neg_integer(),
-          has_more: boolean(),
-          bucket_duration_seconds: pos_integer()
-        }
-
-  @default_limit 50
 
   @doc """
   Returns the bucket duration in seconds for a given resolution.
@@ -59,303 +52,139 @@ defmodule ReactiveProxy.Search.Timeline do
 
   @doc """
   Calculates the appropriate resolution based on time range.
-
-  Returns a resolution that aims for 60-120 data points.
-
-  Resolution thresholds:
-  - < 1 minute: 1-second buckets
-  - 1 - 5 minutes: 10-second buckets
-  - 5 min - 2 hours: 1-minute buckets
-  - 2 - 12 hours: 15-minute buckets
-  - 12 - 48 hours: 1-hour buckets
-  - 2 - 14 days: 4-hour buckets
-  - > 14 days: 1-day buckets
   """
   @spec calculate_resolution(DateTime.t(), DateTime.t()) :: resolution()
   def calculate_resolution(from, to) do
-    # Calculate range in seconds
     range_seconds = DateTime.diff(to, from, :second)
 
     cond do
-      # < 1 minute (60 seconds) -> 1-second buckets
       range_seconds < 60 -> :one_second
-      # 1 - 5 minutes (300 seconds) -> 10-second buckets
       range_seconds < 300 -> :seconds
-      # 5 min - 2 hours (7200 seconds) -> 1-minute buckets
       range_seconds < 7200 -> :minutes
-      # 2 - 12 hours (43200 seconds) -> 15-minute buckets
       range_seconds < 43_200 -> :quarter_hours
-      # 12 - 48 hours (172800 seconds) -> 1-hour buckets
       range_seconds < 172_800 -> :hours
-      # 2 - 14 days (1209600 seconds) -> 4-hour buckets
       range_seconds < 1_209_600 -> :four_hours
-      # > 14 days -> 1-day buckets
       true -> :days
     end
   end
 
   @doc """
-  Gets timeline data for the given request parameters.
+  Loads one time bucket at a time.
 
-  Returns aggregated buckets ordered by time descending (newest first).
+  continuation is the bucket_start DateTime to query (nil = start from the most recent bucket).
+  Returns {:ok, [bucket], next_continuation} where next_continuation is the previous bucket_start,
+  or nil when all buckets have been queried.
   """
-  @spec get_timeline_data(timeline_request()) :: {:ok, timeline_response()} | {:error, term()}
-  def get_timeline_data(request) do
-    resolution = request.resolution || calculate_resolution(request.from, request.to)
-    limit = request.limit || @default_limit
-    offset = request.offset || 0
-
-    try do
-      # Get total count first (for all matching exchanges)
-      total_count = get_total_count(request)
-
-      # Get aggregated buckets
-      buckets = query_timeline_buckets(request, resolution, limit, offset)
-
-      # Check if there are more buckets
-      all_bucket_count = count_total_buckets(request, resolution)
-      has_more = offset + length(buckets) < all_bucket_count
-
-      {:ok,
-       %{
-         buckets: buckets,
-         resolution: resolution,
-         total_count: total_count,
-         has_more: has_more,
-         bucket_duration_seconds: bucket_duration_seconds(resolution)
-       }}
-    rescue
-      e ->
-        Logger.error("Failed to get timeline data: #{inspect(e)}")
-        {:error, "Query failed: #{Exception.message(e)}"}
-    end
-  end
-
-  @doc """
-  Loads a batch of timeline buckets for progressive loading.
-
-  Returns the batch and a continuation token for the next batch.
-  """
-  @spec load_timeline_batch(timeline_request(), term() | nil) ::
+  @spec load_timeline_batch(map(), term() | nil) ::
           {:ok, [timeline_bucket()], term() | nil} | {:error, term()}
   def load_timeline_batch(request, continuation \\ nil) do
-    resolution = request.resolution || calculate_resolution(request.from, request.to)
-    limit = request.limit || @default_limit
-
-    # Continuation is the offset for the next batch
-    offset = continuation || 0
-
-    try do
-      buckets = query_timeline_buckets(request, resolution, limit, offset)
-
-      # Calculate next continuation
-      next_offset = offset + length(buckets)
-      all_bucket_count = count_total_buckets(request, resolution)
-
-      next_continuation =
-        if next_offset < all_bucket_count do
-          next_offset
-        else
-          nil
-        end
-
-      {:ok, buckets, next_continuation}
-    rescue
-      e ->
-        Logger.error("Failed to load timeline batch: #{inspect(e)}")
-        {:error, "Query failed: #{Exception.message(e)}"}
-    end
+    load_one_bucket(request, continuation, fn base_query, bucket_start, bucket_end ->
+      count = query_bucket_count(base_query, bucket_start, bucket_end)
+      %{bucket_start: bucket_start, count: count}
+    end)
   end
 
   @doc """
-  Returns the PostgreSQL date_trunc interval for a resolution.
+  Shared bucket-iteration primitive used by satellite timeline modules.
+
+  `TimelineBodySize`, `TimelineResponseTime`, and `TimelineStatusCodes` call this
+  directly so they can supply their own `bucket_query_fn` while re-using the
+  bucket-boundary calculation and continuation bookkeeping from this module.
+
+  `bucket_query_fn` is called with `(base_query, bucket_start, bucket_end)` and must
+  return a map — typically `%{bucket_start: DateTime.t(), count: non_neg_integer(), ...}`.
   """
-  @spec resolution_to_trunc_interval(resolution()) :: String.t()
-  def resolution_to_trunc_interval(:one_second), do: "second"
-  def resolution_to_trunc_interval(:seconds), do: "second"
-  def resolution_to_trunc_interval(:minutes), do: "minute"
-  def resolution_to_trunc_interval(:quarter_hours), do: "minute"
-  def resolution_to_trunc_interval(:hours), do: "hour"
-  def resolution_to_trunc_interval(:four_hours), do: "hour"
-  def resolution_to_trunc_interval(:days), do: "day"
+  @spec load_one_bucket(map(), term() | nil, (Ecto.Query.t(), DateTime.t(), DateTime.t() -> map())) ::
+          {:ok, [map()], term() | nil} | {:error, term()}
+  def load_one_bucket(request, continuation, bucket_query_fn) do
+    resolution = request.resolution || calculate_resolution(request.from, request.to)
+    bucket_seconds = bucket_duration_seconds(resolution)
 
-  # Private functions
+    bucket_start = bucket_start_for(continuation, request.to, bucket_seconds)
+    bucket_end = DateTime.add(bucket_start, bucket_seconds, :second)
 
-  defp get_total_count(request) do
-    base_query = build_base_query(request)
+    if DateTime.compare(bucket_end, request.from) != :gt do
+      {:ok, [], nil}
+    else
+      base_query = build_base_query(request)
 
-    query =
-      base_query
-      |> select([e], count(e.id))
+      try do
+        bucket = bucket_query_fn.(base_query, bucket_start, bucket_end)
 
-    {time_us, result} =
-      :timer.tc(fn ->
-        Repo.one(query, timeout: @query_timeout)
-      end)
+        prev_start = DateTime.add(bucket_start, -bucket_seconds, :second)
 
-    time_ms = div(time_us, 1000)
+        # != :gt means bucket_start <= request.from — we've reached (or passed) the
+        # beginning of the requested range, so there are no older buckets to query.
+        next_continuation =
+          if DateTime.compare(bucket_start, request.from) != :gt, do: nil, else: prev_start
 
-    if time_ms > @slow_query_threshold_ms do
-      Logger.warning("[Timeline] Slow total count query: #{time_ms}ms")
+        {:ok, [bucket], next_continuation}
+      rescue
+        e ->
+          Logger.error(
+            "[Timeline] Failed to query bucket #{inspect(bucket_start)}: #{inspect(e)}"
+          )
+
+          {:error, "Query failed: #{Exception.message(e)}"}
+      end
     end
-
-    result
   end
 
-  defp count_total_buckets(request, resolution) do
-    # Use the pre-filtered base_query if available, otherwise build from filters
-    base_query = build_base_query(request)
+  defp bucket_start_for(nil, to, bucket_seconds) do
+    to_unix = DateTime.to_unix(to)
+    bucket_unix = div(to_unix, bucket_seconds) * bucket_seconds
 
-    # Remove the select clause from base_query before adding count
-    base_query = exclude(base_query, :select)
+    # When `to` falls exactly on a bucket boundary (e.g. "Last 1 hour" ending at
+    # 10:00:00), bucket_unix == to_unix and the first bucket queried is [to, to+step).
+    # The base query already constrains requested_at <= to, so only the single instant
+    # `to` falls in this bucket — it's effectively empty but costs one extra DB round-trip.
+    case DateTime.from_unix(bucket_unix) do
+      {:ok, dt} -> dt
+      {:error, _} -> to
+    end
+  end
 
-    # Count distinct buckets based on resolution - use count(DISTINCT bucket_expr)
+  defp bucket_start_for(continuation, _to, _bucket_seconds), do: continuation
+
+  defp query_bucket_count(base_query, bucket_start, bucket_end) do
     query =
-      case resolution do
-        r when r in [:seconds, :quarter_hours, :four_hours] ->
-          bucket_seconds = bucket_duration_seconds(resolution)
+      base_query
+      |> exclude(:select)
+      |> exclude(:order_by)
+      |> exclude(:limit)
+      |> exclude(:offset)
+      |> where([e], e.requested_at >= ^bucket_start and e.requested_at < ^bucket_end)
+      |> select([e], count(e.id))
 
-          base_query
-          |> select(
-            [e],
-            count(
-              fragment(
-                "to_timestamp(floor(extract(epoch from ?) / ?) * ?)",
-                e.requested_at,
-                ^bucket_seconds,
-                ^bucket_seconds
-              ),
-              :distinct
-            )
-          )
-
-        _ ->
-          interval = resolution_to_trunc_interval(resolution)
-
-          base_query
-          |> select(
-            [e],
-            count(fragment("date_trunc(?, ?)", ^interval, e.requested_at), :distinct)
-          )
-      end
-
-    {time_us, result} =
-      :timer.tc(fn ->
-        Repo.one(query, timeout: @query_timeout)
-      end)
+    {time_us, result} = :timer.tc(fn -> Repo.one(query, timeout: @query_timeout) end)
 
     time_ms = div(time_us, 1000)
 
     if time_ms > @slow_query_threshold_ms do
-      Logger.warning("[Timeline] Slow bucket count query: #{time_ms}ms")
+      Logger.warning("[Timeline] Slow bucket query: #{time_ms}ms for #{bucket_start}")
     end
 
     result || 0
   end
 
-  defp query_timeline_buckets(request, resolution, limit, offset) do
-    # Use the pre-filtered base_query if available, otherwise build from filters
-    base_query = build_base_query(request)
-
-    # Select only id and requested_at columns needed for aggregation
-    filtered_query =
-      base_query
-      |> exclude(:select)
-      |> select([e], %{id: e.id, requested_at: e.requested_at})
-
-    # Build aggregation query based on resolution using subquery
-    query =
-      case resolution do
-        r when r in [:seconds, :quarter_hours, :four_hours] ->
-          bucket_seconds = bucket_duration_seconds(resolution)
-
-          from(e in subquery(filtered_query),
-            select: %{
-              bucket_start:
-                fragment(
-                  "to_timestamp(floor(extract(epoch from ?) / ?) * ?)",
-                  e.requested_at,
-                  ^bucket_seconds,
-                  ^bucket_seconds
-                ),
-              count: count(e.id)
-            },
-            group_by: 1,
-            order_by: [desc: 1],
-            limit: ^limit,
-            offset: ^offset
-          )
-
-        _ ->
-          interval = resolution_to_trunc_interval(resolution)
-
-          from(e in subquery(filtered_query),
-            select: %{
-              bucket_start: fragment("date_trunc(?, ?)", ^interval, e.requested_at),
-              count: count(e.id)
-            },
-            group_by: 1,
-            order_by: [desc: 1],
-            limit: ^limit,
-            offset: ^offset
-          )
-      end
-
-    {time_us, query_result} =
-      :timer.tc(fn ->
-        Repo.all(query, timeout: @query_timeout)
-      end)
-
-    time_ms = div(time_us, 1000)
-
-    if time_ms > @slow_query_threshold_ms do
-      Logger.warning(
-        "[Timeline] Slow buckets query: #{time_ms}ms (limit=#{limit}, offset=#{offset})"
-      )
-    end
-
-    case query_result do
-      results when is_list(results) ->
-        Enum.map(results, fn result ->
-          %{
-            bucket_start: normalize_timestamp(result.bucket_start),
-            count: result.count
-          }
-        end)
-
-      {:error, error} ->
-        Logger.error("[Timeline] Query failed: #{inspect(error)}")
-        []
-    end
-  end
-
-  # Convert NaiveDateTime from PostgreSQL to DateTime with UTC timezone
-  defp normalize_timestamp(%NaiveDateTime{} = ndt) do
-    DateTime.from_naive!(ndt, "Etc/UTC")
-  end
-
-  defp normalize_timestamp(%DateTime{} = dt), do: dt
-  defp normalize_timestamp(other), do: other
-
   defp build_base_query(request) do
-    # If a pre-filtered query is provided, use it (this ensures timeline matches search results)
     if request[:base_query] do
       request.base_query
     else
-      # Fallback to building query from filters (for backward compatibility)
-      # Convert tenant_id to raw binary UUID if it's a string
+      if request[:filters] do
+        Logger.warning(
+          "[Timeline] build_base_query: filters present but no base_query — filters will be ignored. " <>
+            "Callers must supply base_query for filtered timeline results."
+        )
+      end
+
       tenant_id_binary = ensure_uuid_binary(request.tenant_id)
 
-      # Start with base query for http_exchanges table
-      query =
-        from(e in "http_exchanges",
-          where: e.tenant_id == ^tenant_id_binary,
-          where: e.requested_at >= ^request.from,
-          where: e.requested_at <= ^request.to
-        )
-
-      # Apply additional filters if present
-      apply_filters(query, request.filters)
+      from(e in "http_exchanges",
+        where: e.tenant_id == ^tenant_id_binary,
+        where: e.requested_at >= ^request.from,
+        where: e.requested_at <= ^request.to
+      )
     end
   end
 
@@ -367,50 +196,4 @@ defmodule ReactiveProxy.Search.Timeline do
   end
 
   defp ensure_uuid_binary(uuid), do: uuid
-
-  defp apply_filters(query, nil), do: query
-  defp apply_filters(query, filters) when map_size(filters) == 0, do: query
-
-  defp apply_filters(query, filters) do
-    conditions = Map.get(filters, "conditions", [])
-
-    Enum.reduce(conditions, query, fn condition, acc_query ->
-      apply_filter_condition(acc_query, condition)
-    end)
-  end
-
-  defp apply_filter_condition(query, %{
-         "field" => "status_code",
-         "operator" => op,
-         "value" => value
-       }) do
-    status = parse_integer(value)
-
-    case op do
-      "eq" -> where(query, [e], e.status_code == ^status)
-      "gte" -> where(query, [e], e.status_code >= ^status)
-      "lte" -> where(query, [e], e.status_code <= ^status)
-      "gt" -> where(query, [e], e.status_code > ^status)
-      "lt" -> where(query, [e], e.status_code < ^status)
-      _ -> query
-    end
-  end
-
-  defp apply_filter_condition(query, %{"field" => "method", "operator" => "eq", "value" => value}) do
-    where(query, [e], e.method == ^value)
-  end
-
-  defp apply_filter_condition(query, %{
-         "field" => "url",
-         "operator" => "contains",
-         "value" => value
-       }) do
-    pattern = "%#{value}%"
-    where(query, [e], like(e.url, ^pattern))
-  end
-
-  defp apply_filter_condition(query, _), do: query
-
-  defp parse_integer(value) when is_integer(value), do: value
-  defp parse_integer(value) when is_binary(value), do: String.to_integer(value)
 end
