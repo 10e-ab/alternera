@@ -27,7 +27,14 @@
             {@active_filter_count}
           </span>
           <span class="text-sm text-gray-500 dark:text-gray-400">
-            Showing {@displayed_count} of {@total_count} results
+            <%= case @total_count do %>
+              <% :loading -> %>
+                Showing {format_integer(@displayed_count)} results (counting...)
+              <% nil -> %>
+                Showing {format_integer(@displayed_count)} results
+              <% count -> %>
+                Showing {format_integer(@displayed_count)} of {format_integer(count)} results
+            <% end %>
           </span>
         </button>
         <button
@@ -43,11 +50,17 @@
         <button
           type="button"
           phx-click="search"
-          phx-target={@myself}
-          class="px-3 py-1.5 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-md transition-colors flex items-center gap-1"
+          class={[
+            "px-3 py-1.5 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-md transition-colors flex items-center gap-1",
+            @search_loading && "opacity-75"
+          ]}
           aria-label="Search"
         >
-          <.icon name="hero-magnifying-glass" class="w-4 h-4" />
+          <.icon
+            name="hero-arrow-path"
+            class={["animate-spin h-4 w-4", not @search_loading && "hidden"]}
+          />
+          <.icon name="hero-magnifying-glass" class={["w-4 h-4", @search_loading && "hidden"]} />
         </button>
       </div>
     <% else %>
@@ -230,7 +243,6 @@
               name="filters[time_range]"
               value={@filters["time_range"] || ""}
               options={[
-                {"All Time", ""},
                 {"Last 5 minutes", "5"},
                 {"Last 15 minutes", "15"},
                 {"Last 30 minutes", "30"},
@@ -284,12 +296,54 @@
             active_filter_count={@active_filter_count}
             clear_event="clear_filters"
             target={@myself}
-            submit_label="Search"
-            submit_icon="hero-magnifying-glass"
           >
             <:left_content>
-              Showing {@displayed_count} of {@total_count} results
+              <%= case @total_count do %>
+                <% :loading -> %>
+                  Showing {format_integer(@displayed_count)} results (counting...)
+                <% nil -> %>
+                  Showing {format_integer(@displayed_count)} results
+                <% count -> %>
+                  Showing {format_integer(@displayed_count)} of {format_integer(count)} results
+              <% end %>
             </:left_content>
+            <:action>
+              <% cancel_active = @timeline_loading or @search_loading %>
+              <button
+                type="button"
+                phx-click={cancel_active && "cancel_search"}
+                disabled={!cancel_active}
+                class={[
+                  "inline-flex items-center justify-center min-w-[90px] px-3 py-2 text-sm rounded-md whitespace-nowrap",
+                  if(cancel_active,
+                    do: "bg-gray-600 text-white hover:bg-gray-700",
+                    else:
+                      "bg-gray-300 dark:bg-gray-700 text-gray-500 dark:text-gray-400 cursor-not-allowed"
+                  )
+                ]}
+              >
+                <.icon name="hero-x-mark" class="w-4 h-4 sm:mr-1" />
+                <span class="hidden sm:inline">Cancel</span>
+              </button>
+              <button
+                type="button"
+                phx-click="search"
+                class={[
+                  "inline-flex items-center justify-center min-w-[90px] px-3 py-2 text-sm bg-blue-600 text-white rounded-md hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 whitespace-nowrap",
+                  @search_loading && "opacity-75"
+                ]}
+              >
+                <.icon
+                  name="hero-arrow-path"
+                  class={["animate-spin h-4 w-4 sm:mr-1", not @search_loading && "hidden"]}
+                />
+                <.icon
+                  name="hero-magnifying-glass"
+                  class={["w-4 h-4 sm:mr-1", @search_loading && "hidden"]}
+                />
+                <span class="hidden sm:inline">Search</span>
+              </button>
+            </:action>
           </.reactive_filter_action_bar>
         </.form>
       </div>

@@ -714,9 +714,9 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
 
     attribute :rule_evaluation_mode, :atom do
       allow_nil? true
-      constraints one_of: [:compiled, :interpreted, :no_host_rules]
+      constraints one_of: [:compiled, :interpreted, :interpreted_cached, :no_host_rules]
 
-      description "Whether rules were evaluated in compiled or interpreted mode, or skipped due to no matching host rules"
+      description "Whether rules were evaluated in compiled or interpreted mode (with optional caching), or skipped due to no matching host rules"
     end
 
     # Mock/Test tracking

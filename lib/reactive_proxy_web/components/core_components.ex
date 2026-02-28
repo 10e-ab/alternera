@@ -28,6 +28,7 @@ defmodule ReactiveProxyWeb.CoreComponents do
   """
   use Phoenix.Component
   use Gettext, backend: ReactiveProxyWeb.Gettext
+  require Logger
   alias Phoenix.HTML.Form
 
   alias Phoenix.LiveView.JS
@@ -469,5 +470,43 @@ defmodule ReactiveProxyWeb.CoreComponents do
   """
   def translate_errors(errors, field) when is_list(errors) do
     for {^field, {msg, opts}} <- errors, do: translate_error({msg, opts})
+  end
+
+  @doc """
+  Formats an integer with thousand separators.
+
+  ## Examples
+
+      iex> format_integer(44156)
+      "44,156"
+
+      iex> format_integer(500)
+      "500"
+
+      iex> format_integer(-1234)
+      "-1,234"
+
+      iex> format_integer(nil)
+      ""
+
+      iex> format_integer(:loading)
+      "…"
+  """
+  @integer_format_regex ~r/(\d{3})(?=\d)/
+
+  def format_integer(n) when is_integer(n) do
+    n
+    |> Integer.to_string()
+    |> String.reverse()
+    |> String.replace(@integer_format_regex, "\\1,")
+    |> String.reverse()
+  end
+
+  def format_integer(nil), do: ""
+  def format_integer(:loading), do: "…"
+
+  def format_integer(n) do
+    Logger.warning("format_integer/1 received unexpected value: #{inspect(n)}")
+    ""
   end
 end

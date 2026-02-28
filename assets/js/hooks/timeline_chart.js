@@ -13,7 +13,7 @@ import ApexCharts from "apexcharts";
 const TimelineChart = {
   chart: null,
   config: null,
-  data: [],
+  rawData: {},   // accumulated raw {x, y} points keyed by series index
   graphType: "requests",
 
   // Color schemes for different graph types
@@ -30,6 +30,7 @@ const TimelineChart = {
     // Subscribe to server events
     this.handleEvent("timeline:init", (config) => this.handleInit(config));
     this.handleEvent("timeline:data", (data) => this.handleData(data));
+    // timeline:append is used by metrics_tab (real-time streaming); search uses timeline:data
     this.handleEvent("timeline:append", (data) => this.handleAppend(data));
     this.handleEvent("timeline:loading", (state) => this.handleLoading(state));
     this.handleEvent("timeline:error", (error) => this.handleError(error));
@@ -331,13 +332,14 @@ const TimelineChart = {
     if (this.chart && this.graphType !== graphType) {
       this.chart.destroy();
       this.chart = null;
-      this.data = [];
+      this.rawData = {};
     }
 
     if (!this.chart) {
       this.initChart(graphType);
     } else {
-      // Same graph type - just update x-axis range
+      // Same graph type - clear stale data and update x-axis range for new search
+      this.rawData = {};
       const minTime = new Date(config.from).getTime();
       const maxTime = new Date(config.to).getTime();
 
@@ -350,6 +352,10 @@ const TimelineChart = {
           }
         }
       });
+
+      // Clear the series so old data doesn't flash while new batches load
+      const emptySeries = this.getSeriesConfig(graphType);
+      this.chart.updateSeries(emptySeries, false);
     }
   },
 
@@ -360,13 +366,14 @@ const TimelineChart = {
       this.initChart(graphType);
     }
 
-    // Transform data based on graph type
     const series = this.transformDataForGraphType(graphType, data.buckets, data.mode);
 
-    // Update chart
-    this.chart.updateSeries(series);
+    // Skip animation for intermediate batches to avoid conflicting animations.
+    // Only animate the final batch when has_more is false.
+    this.chart.updateSeries(series, !data.has_more);
   },
 
+  // Used by metrics_tab for real-time streaming updates (not used by search)
   handleAppend(data) {
     // Efficiently append a single data point without reloading everything
     const graphType = data.graph_type || this.graphType || "requests";
@@ -446,181 +453,171 @@ const TimelineChart = {
     }
   },
 
+  // Merge new raw points into an existing raw series and sort ascending by timestamp.
+  // Batches arrive newest→oldest, so the sort is the critical step here.
+  // The Map de-duplication by x is a safety net — each bucket has a unique bucket_start
+  // by construction, so in practice no point is ever overwritten.
+  mergePoints(existing, newPoints) {
+    // x is validated to skip malformed timestamps; y is intentionally allowed to be null
+    // (ApexCharts renders null y as a gap, which is correct for sparse response-time buckets)
+    const map = new Map((existing || []).map(p => [p.x, p.y]));
+    newPoints.forEach(p => { if (p.x != null && !isNaN(p.x)) map.set(p.x, p.y); });
+    return Array.from(map.entries(), ([x, y]) => ({ x, y })).sort((a, b) => a.x - b.x);
+  },
+
   transformRequestsData(buckets, mode, name = "Requests") {
-    const chartData = buckets.map((bucket) => ({
-      x: new Date(bucket.t).getTime(),
-      y: bucket.count
-    }));
-
-    chartData.sort((a, b) => a.x - b.x);
+    const newPoints = buckets.map(b => ({ x: new Date(b.t).getTime(), y: b.count }));
 
     if (mode === "replace") {
-      this.data = this.fillEmptyBuckets(chartData);
-    } else if (mode === "append") {
-      this.data = [...this.data, ...chartData];
-      this.data.sort((a, b) => a.x - b.x);
+      this.rawData = { s0: this.mergePoints([], newPoints) };
+    } else {
+      this.rawData.s0 = this.mergePoints(this.rawData.s0, newPoints);
     }
 
-    return [{ name: name, data: this.data }];
+    return [{ name, data: this.fillEmptyBuckets(this.rawData.s0) }];
   },
 
+  // Used by metrics_tab; not wired to search graph types
   transformRequestsPerSecData(buckets, mode) {
-    const avgData = [];
-    const peakData = [];
-
-    buckets.forEach((bucket) => {
-      const time = new Date(bucket.t).getTime();
-      avgData.push({ x: time, y: bucket.avg || 0 });
-      peakData.push({ x: time, y: bucket.peak || 0 });
+    const s0 = [], s1 = [];
+    buckets.forEach(b => {
+      const t = new Date(b.t).getTime();
+      s0.push({ x: t, y: b.avg || 0 });
+      s1.push({ x: t, y: b.peak || 0 });
     });
 
-    // Sort by time
-    avgData.sort((a, b) => a.x - b.x);
-    peakData.sort((a, b) => a.x - b.x);
-
     if (mode === "replace") {
-      this.data = {
-        avg: this.fillEmptyBuckets(avgData, 0),
-        peak: this.fillEmptyBuckets(peakData, 0)
-      };
+      this.rawData = { s0: this.mergePoints([], s0), s1: this.mergePoints([], s1) };
+    } else {
+      this.rawData.s0 = this.mergePoints(this.rawData.s0, s0);
+      this.rawData.s1 = this.mergePoints(this.rawData.s1, s1);
     }
 
     return [
-      { name: "Avg Req/sec", data: this.data.avg || avgData },
-      { name: "Peak Req/sec", data: this.data.peak || peakData }
-    ];
-  },
-
-  transformTotalOverheadData(buckets, mode) {
-    const avgData = [];
-    const p95Data = [];
-    const maxData = [];
-
-    buckets.forEach((bucket) => {
-      const time = new Date(bucket.t).getTime();
-      avgData.push({ x: time, y: bucket.avg || 0 });
-      p95Data.push({ x: time, y: bucket.p95 || 0 });
-      maxData.push({ x: time, y: bucket.max || 0 });
-    });
-
-    // Sort by time
-    avgData.sort((a, b) => a.x - b.x);
-    p95Data.sort((a, b) => a.x - b.x);
-    maxData.sort((a, b) => a.x - b.x);
-
-    if (mode === "replace") {
-      this.data = {
-        avg: this.fillEmptyBuckets(avgData, 0),
-        p95: this.fillEmptyBuckets(p95Data, 0),
-        max: this.fillEmptyBuckets(maxData, 0)
-      };
-    }
-
-    return [
-      { name: "Average", data: this.data.avg || avgData },
-      { name: "P95", data: this.data.p95 || p95Data },
-      { name: "Max", data: this.data.max || maxData }
+      { name: "Avg Req/sec", data: this.fillEmptyBuckets(this.rawData.s0, 0) },
+      { name: "Peak Req/sec", data: this.fillEmptyBuckets(this.rawData.s1, 0) }
     ];
   },
 
   transformStatusCodesData(buckets, mode) {
-    const data2xx = [];
-    const data3xx = [];
-    const data4xx = [];
-    const data5xx = [];
-
-    buckets.forEach((bucket) => {
-      const time = new Date(bucket.t).getTime();
-      data2xx.push({ x: time, y: bucket.status_2xx || 0 });
-      data3xx.push({ x: time, y: bucket.status_3xx || 0 });
-      data4xx.push({ x: time, y: bucket.status_4xx || 0 });
-      data5xx.push({ x: time, y: bucket.status_5xx || 0 });
+    const s0 = [], s1 = [], s2 = [], s3 = [];
+    buckets.forEach(b => {
+      const t = new Date(b.t).getTime();
+      s0.push({ x: t, y: b.status_2xx || 0 });
+      s1.push({ x: t, y: b.status_3xx || 0 });
+      s2.push({ x: t, y: b.status_4xx || 0 });
+      s3.push({ x: t, y: b.status_5xx || 0 });
     });
 
-    // Sort by time
-    [data2xx, data3xx, data4xx, data5xx].forEach(arr => arr.sort((a, b) => a.x - b.x));
-
     if (mode === "replace") {
-      this.data = {
-        data2xx: this.fillEmptyBuckets(data2xx, 0),
-        data3xx: this.fillEmptyBuckets(data3xx, 0),
-        data4xx: this.fillEmptyBuckets(data4xx, 0),
-        data5xx: this.fillEmptyBuckets(data5xx, 0)
+      this.rawData = {
+        s0: this.mergePoints([], s0),
+        s1: this.mergePoints([], s1),
+        s2: this.mergePoints([], s2),
+        s3: this.mergePoints([], s3)
       };
+    } else {
+      this.rawData.s0 = this.mergePoints(this.rawData.s0, s0);
+      this.rawData.s1 = this.mergePoints(this.rawData.s1, s1);
+      this.rawData.s2 = this.mergePoints(this.rawData.s2, s2);
+      this.rawData.s3 = this.mergePoints(this.rawData.s3, s3);
     }
 
     return [
-      { name: "2xx", data: this.data.data2xx || data2xx },
-      { name: "3xx", data: this.data.data3xx || data3xx },
-      { name: "4xx", data: this.data.data4xx || data4xx },
-      { name: "5xx", data: this.data.data5xx || data5xx }
+      { name: "2xx", data: this.fillEmptyBuckets(this.rawData.s0, 0) },
+      { name: "3xx", data: this.fillEmptyBuckets(this.rawData.s1, 0) },
+      { name: "4xx", data: this.fillEmptyBuckets(this.rawData.s2, 0) },
+      { name: "5xx", data: this.fillEmptyBuckets(this.rawData.s3, 0) }
     ];
   },
 
   transformResponseTimeData(buckets, mode) {
-    const avgData = [];
-    const p95Data = [];
-    const maxData = [];
-
-    // Server sends response times in microseconds (search_live converts ms→μs, monitor already μs)
-    buckets.forEach((bucket) => {
-      const time = new Date(bucket.t).getTime();
-      avgData.push({ x: time, y: bucket.avg || 0 });
-      p95Data.push({ x: time, y: bucket.p95 || 0 });
-      maxData.push({ x: time, y: bucket.max || 0 });
+    const s0 = [], s1 = [], s2 = [];
+    // Server sends response times in microseconds (search_live multiplies ms → μs for formatMicroseconds)
+    buckets.forEach(b => {
+      const t = new Date(b.t).getTime();
+      s0.push({ x: t, y: b.avg || 0 });
+      s1.push({ x: t, y: b.p95 || 0 });
+      s2.push({ x: t, y: b.max || 0 });
     });
 
-    // Sort by time
-    avgData.sort((a, b) => a.x - b.x);
-    p95Data.sort((a, b) => a.x - b.x);
-    maxData.sort((a, b) => a.x - b.x);
-
     if (mode === "replace") {
-      this.data = {
-        avg: this.fillEmptyBuckets(avgData, 0),
-        p95: this.fillEmptyBuckets(p95Data, 0),
-        max: this.fillEmptyBuckets(maxData, 0)
+      this.rawData = {
+        s0: this.mergePoints([], s0),
+        s1: this.mergePoints([], s1),
+        s2: this.mergePoints([], s2)
       };
+    } else {
+      this.rawData.s0 = this.mergePoints(this.rawData.s0, s0);
+      this.rawData.s1 = this.mergePoints(this.rawData.s1, s1);
+      this.rawData.s2 = this.mergePoints(this.rawData.s2, s2);
     }
 
     return [
-      { name: "Average", data: this.data.avg || avgData },
-      { name: "P95", data: this.data.p95 || p95Data },
-      { name: "Max", data: this.data.max || maxData }
+      { name: "Average", data: this.fillEmptyBuckets(this.rawData.s0, 0) },
+      { name: "P95", data: this.fillEmptyBuckets(this.rawData.s1, 0) },
+      { name: "Max", data: this.fillEmptyBuckets(this.rawData.s2, 0) }
+    ];
+  },
+
+  // Used by metrics_tab; not wired to search graph types
+  transformTotalOverheadData(buckets, mode) {
+    const s0 = [], s1 = [], s2 = [];
+    buckets.forEach(b => {
+      const t = new Date(b.t).getTime();
+      s0.push({ x: t, y: b.avg || 0 });
+      s1.push({ x: t, y: b.p95 || 0 });
+      s2.push({ x: t, y: b.max || 0 });
+    });
+
+    if (mode === "replace") {
+      this.rawData = {
+        s0: this.mergePoints([], s0),
+        s1: this.mergePoints([], s1),
+        s2: this.mergePoints([], s2)
+      };
+    } else {
+      this.rawData.s0 = this.mergePoints(this.rawData.s0, s0);
+      this.rawData.s1 = this.mergePoints(this.rawData.s1, s1);
+      this.rawData.s2 = this.mergePoints(this.rawData.s2, s2);
+    }
+
+    return [
+      { name: "Average", data: this.fillEmptyBuckets(this.rawData.s0, 0) },
+      { name: "P95", data: this.fillEmptyBuckets(this.rawData.s1, 0) },
+      { name: "Max", data: this.fillEmptyBuckets(this.rawData.s2, 0) }
     ];
   },
 
   transformBodySizeData(buckets, mode) {
-    const avgRequestData = [];
-    const avgResponseData = [];
-    const maxRequestData = [];
-    const maxResponseData = [];
-
-    buckets.forEach((bucket) => {
-      const time = new Date(bucket.t).getTime();
-      avgRequestData.push({ x: time, y: bucket.request_size || 0 });
-      avgResponseData.push({ x: time, y: bucket.response_size || 0 });
-      maxRequestData.push({ x: time, y: bucket.max_request_size || 0 });
-      maxResponseData.push({ x: time, y: bucket.max_response_size || 0 });
+    const s0 = [], s1 = [], s2 = [], s3 = [];
+    buckets.forEach(b => {
+      const t = new Date(b.t).getTime();
+      s0.push({ x: t, y: b.request_size || 0 });
+      s1.push({ x: t, y: b.response_size || 0 });
+      s2.push({ x: t, y: b.max_request_size || 0 });
+      s3.push({ x: t, y: b.max_response_size || 0 });
     });
 
-    // Sort by time
-    [avgRequestData, avgResponseData, maxRequestData, maxResponseData].forEach(arr => arr.sort((a, b) => a.x - b.x));
-
     if (mode === "replace") {
-      this.data = {
-        avgRequest: this.fillEmptyBuckets(avgRequestData, 0),
-        avgResponse: this.fillEmptyBuckets(avgResponseData, 0),
-        maxRequest: this.fillEmptyBuckets(maxRequestData, 0),
-        maxResponse: this.fillEmptyBuckets(maxResponseData, 0)
+      this.rawData = {
+        s0: this.mergePoints([], s0),
+        s1: this.mergePoints([], s1),
+        s2: this.mergePoints([], s2),
+        s3: this.mergePoints([], s3)
       };
+    } else {
+      this.rawData.s0 = this.mergePoints(this.rawData.s0, s0);
+      this.rawData.s1 = this.mergePoints(this.rawData.s1, s1);
+      this.rawData.s2 = this.mergePoints(this.rawData.s2, s2);
+      this.rawData.s3 = this.mergePoints(this.rawData.s3, s3);
     }
 
     return [
-      { name: "Avg Request", data: this.data.avgRequest || avgRequestData },
-      { name: "Avg Response", data: this.data.avgResponse || avgResponseData },
-      { name: "Max Request", data: this.data.maxRequest || maxRequestData },
-      { name: "Max Response", data: this.data.maxResponse || maxResponseData }
+      { name: "Avg Request", data: this.fillEmptyBuckets(this.rawData.s0, 0) },
+      { name: "Avg Response", data: this.fillEmptyBuckets(this.rawData.s1, 0) },
+      { name: "Max Request", data: this.fillEmptyBuckets(this.rawData.s2, 0) },
+      { name: "Max Response", data: this.fillEmptyBuckets(this.rawData.s3, 0) }
     ];
   },
 

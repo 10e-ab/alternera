@@ -1017,9 +1017,15 @@ defmodule ReactiveProxyWeb.TenantShowLive do
         {_key, nil} -> false
         {_key, _value} -> true
       end)
-      |> Enum.into(%{})
+      |> Enum.flat_map(fn
+        {key, values} when is_list(values) ->
+          Enum.map(values, fn v -> {"#{key}[]", v} end)
 
-    if map_size(query_params) > 0 do
+        {key, value} ->
+          [{key, value}]
+      end)
+
+    if query_params != [] do
       "/tenants/#{tenant_id}?" <> URI.encode_query(query_params)
     else
       "/tenants/#{tenant_id}"

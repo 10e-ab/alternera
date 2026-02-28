@@ -21,6 +21,26 @@ defmodule ReactiveProxyWeb.SearchLive do
   # Memory check interval (5 seconds)
   @memory_check_interval 30_000
 
+  # Search task watchdog — fires if the async DB query hasn't responded in time.
+  # Set slightly above the Ecto query timeout (60s) so the LiveView can surface an
+  # error instead of staying stuck in search_loading: true forever.
+  @search_timeout_ms 65_000
+
+  # Number of time buckets queried per timeline Task (amortises the send→handle_info
+  # round-trip overhead: 5 buckets/task reduces 84 round-trips to ~17 for a 14-day range)
+  @timeline_batch_size 5
+
+  # Timeline loading watchdog: @query_timeout (15s) × @timeline_batch_size (5) = 75s max
+  # per task. Add headroom for DB pool wait time.
+  @timeline_timeout_ms 90_000
+
+  # Row count above which non-PK sorts are restricted. Read at call time so the value
+  # can be changed in config without a recompile.
+  defp sort_row_threshold do
+    Application.get_env(:reactive_proxy, :proxy_defaults, [])
+    |> Keyword.get(:sort_row_threshold, 100_000)
+  end
+
   # Base fields needed for table display (excludes large body/header fields)
   @table_display_fields [
     :id,
@@ -200,9 +220,9 @@ defmodule ReactiveProxyWeb.SearchLive do
       |> assign(:timeline_graph, changes.new_timeline_graph)
       |> assign(:search_filters_collapsed, search_filters_collapsed)
       |> assign(:last_search_timestamp, Map.get(socket.assigns, :search_timestamp))
-      # Clear timeline cache when filters change (data is now stale)
-      |> assign(:timeline_cache, %{})
-      |> assign(:timeline_cache_key, nil)
+      # Always reset sort to requested_at on new search (PK, fast)
+      |> assign(:sort_field, :requested_at)
+      |> assign(:sort_direction, :desc)
       |> maybe_load_data()
 
     {:noreply, socket}
@@ -243,50 +263,23 @@ defmodule ReactiveProxyWeb.SearchLive do
     if socket.assigns.timeline_collapsed do
       socket
     else
-      # Check if we have cached data for this graph type
-      cache = socket.assigns.timeline_cache
-      cached = Map.get(cache, graph_type)
+      tenant_id = socket.assigns.current_tenant_id
+      date_range = calculate_date_range(socket.assigns.filters, socket.assigns.timezone)
 
-      if cached do
-        # Use cached data - push to JS
-        push_cached_timeline_data(socket, graph_type, cached)
+      if tenant_id && date_range do
+        # Rotate the ref before starting so stale Tasks from a previous graph-type load
+        # (same load_ref, different graph_type) are rejected when they complete.
+        socket = assign(socket, :timeline_load_ref, make_ref())
+
+        # Preserve sort_restricted: switching graph types doesn't change the result set
+        # size, so an already-restricted table should stay restricted.
+        load_timeline_data(socket, tenant_id, date_range, graph_type,
+          preserve_sort_restricted: socket.assigns.sort_restricted
+        )
       else
-        # Need to load data for this graph type
-        tenant_id = socket.assigns.current_tenant_id
-        date_range = calculate_date_range(socket.assigns.filters, socket.assigns.timezone)
-
-        if tenant_id && date_range do
-          load_timeline_data(socket, tenant_id, date_range, graph_type)
-        else
-          socket
-        end
+        socket
       end
     end
-  end
-
-  # Push cached timeline data to JavaScript
-  defp push_cached_timeline_data(socket, graph_type, cached) do
-    socket
-    |> push_event("timeline:init", %{
-      graph_type: graph_type,
-      resolution: to_string(cached.resolution),
-      bucket_duration_seconds: cached.bucket_duration_seconds,
-      from: DateTime.to_iso8601(cached.from),
-      to: DateTime.to_iso8601(cached.to),
-      theme: "dark"
-    })
-    |> push_event("timeline:data", %{
-      graph_type: graph_type,
-      buckets: cached.buckets,
-      mode: "replace",
-      has_more: false,
-      total_count: cached.total_count
-    })
-    |> assign(:timeline_has_data, cached.buckets != [])
-    |> assign(:timeline_loading, false)
-    |> assign(:timeline_resolution, cached.resolution)
-    |> assign(:timeline_bucket_duration, cached.bucket_duration_seconds)
-    |> assign(:timeline_total_count, cached.total_count)
   end
 
   defp maybe_load_data(socket) do
@@ -305,8 +298,11 @@ defmodule ReactiveProxyWeb.SearchLive do
     socket =
       socket
       # Clear expanded rows and reset to page 1 on new search
+      # Always reset sort to requested_at (PK, fast) — user can re-sort after count arrives
       |> assign(:expanded_rows, MapSet.new())
       |> assign(:current_page, 1)
+      |> assign(:sort_field, :requested_at)
+      |> assign(:sort_direction, :desc)
       |> assign(:current_uri, path)
       |> assign(:filter_form, to_form(filters))
       |> load_and_filter_data()
@@ -338,10 +334,6 @@ defmodule ReactiveProxyWeb.SearchLive do
     # Update filter count
     active_count = count_active_filters(normalized_filters)
 
-    # Check if page size changed
-    old_page_size = @page_size
-    new_page_size = @page_size
-
     socket =
       socket
       |> assign(:filters, normalized_filters)
@@ -351,14 +343,6 @@ defmodule ReactiveProxyWeb.SearchLive do
         :current_uri,
         build_uri_with_all_params("/search", socket.assigns.url_params, normalized_filters)
       )
-      |> then(fn s ->
-        # Update page size if it changed
-        if old_page_size != new_page_size do
-          s |> assign(:per_page, new_page_size)
-        else
-          s
-        end
-      end)
 
     # Don't auto-search, wait for user to click Search button
     {:noreply, socket}
@@ -390,8 +374,19 @@ defmodule ReactiveProxyWeb.SearchLive do
     url_params = Map.put(socket.assigns.url_params, "search_tab", socket.assigns.search_mode)
     path = build_uri_with_all_params("/search", url_params, initial_filters)
 
+    # Update url_params to remove stale filter params — keep only non-filter params
+    # plus the reset time_range. Without this, handle_params sees no filter change
+    # (assigns already updated), skips url_params update, and subsequent URL-building
+    # operations use the old params as base, resurrecting cleared filters.
+    new_url_params =
+      socket.assigns.url_params
+      |> Map.drop(Map.keys(initial_filters))
+      |> Map.put("time_range", "5")
+      |> Map.put("search_tab", socket.assigns.search_mode)
+
     socket =
       socket
+      |> assign(:url_params, new_url_params)
       |> assign(:filters, initial_filters)
       |> assign(:filter_form, to_form(initial_filters))
       |> assign(:active_filter_count, 0)
@@ -465,42 +460,80 @@ defmodule ReactiveProxyWeb.SearchLive do
   end
 
   def handle_event("next_page", _params, socket) do
-    new_page = min(socket.assigns.current_page + 1, socket.assigns.total_pages)
-
+    # Guard server-side: UI hides the button, but a forged event would otherwise
+    # increment the page counter and hit the DB with a high OFFSET returning empty results.
+    # Note: search_loading stays false here — page changes are synchronous DB queries that
+    # complete within the same handle_event call, so Cancel is correctly disabled.
     socket =
-      socket
-      |> assign(:current_page, new_page)
-      |> load_and_filter_data()
+      if socket.assigns.has_more_pages do
+        socket
+        |> assign(:current_page, socket.assigns.current_page + 1)
+        |> load_and_filter_data(skip_timeline: true)
+      else
+        socket
+      end
 
     {:noreply, socket}
   end
 
   def handle_event("prev_page", _params, socket) do
-    new_page = max(socket.assigns.current_page - 1, 1)
-
+    # max/2 prevents page 0: offset = (0 - 1) * per_page = -20 → PostgreSQL error.
     socket =
       socket
-      |> assign(:current_page, new_page)
-      |> load_and_filter_data()
+      |> assign(:current_page, max(socket.assigns.current_page - 1, 1))
+      |> load_and_filter_data(skip_timeline: true)
 
     {:noreply, socket}
   end
 
-  def handle_event("goto_page", %{"page" => page_str}, socket) do
-    case Integer.parse(page_str) do
-      {page, _} ->
-        new_page = page |> max(1) |> min(socket.assigns.total_pages)
+  # No-op: goto_page was replaced by prev_page/next_page. Handle gracefully so stale
+  # browser sessions don't raise on unhandled events.
+  def handle_event("goto_page", _params, socket), do: {:noreply, socket}
 
-        socket =
-          socket
-          |> assign(:current_page, new_page)
-          |> load_and_filter_data()
-
-        {:noreply, socket}
-
-      _ ->
-        {:noreply, socket}
+  def handle_event("cancel_search", _, socket) do
+    # Terminate in-flight tasks so they release DB connections immediately rather than
+    # running to completion while their results are ignored.
+    if pid = socket.assigns.search_task_pid do
+      Task.Supervisor.terminate_child(ReactiveProxy.TaskSupervisor, pid)
     end
+
+    if pid = socket.assigns.timeline_task_pid do
+      Task.Supervisor.terminate_child(ReactiveProxy.TaskSupervisor, pid)
+    end
+
+    # Preserve total_count and sort_restricted where possible:
+    # - Fully loaded: use the final count and real sort state.
+    # - Still loading but partial data: use accumulated count (better than nil).
+    # - No data loaded yet: reset to nil / conservatively restricted.
+    {total_count, sort_restricted} =
+      cond do
+        is_integer(socket.assigns.total_count) and not socket.assigns.timeline_loading ->
+          {socket.assigns.total_count, sort_restricted?(socket)}
+
+        socket.assigns.timeline_count_accumulator > 0 ->
+          {socket.assigns.timeline_count_accumulator, sort_restricted?(socket)}
+
+        true ->
+          {nil, true}
+      end
+
+    if ref = socket.assigns.search_timeout_ref, do: Process.cancel_timer(ref)
+    if ref = socket.assigns.timeline_timeout_ref, do: Process.cancel_timer(ref)
+
+    {:noreply,
+     socket
+     |> assign(:search_task_pid, nil)
+     |> assign(:timeline_task_pid, nil)
+     |> assign(:timeline_load_ref, make_ref())
+     |> assign(:timeline_loading, false)
+     |> assign(:search_loading, false)
+     |> assign(:search_ref, nil)
+     |> assign(:search_timeout_ref, nil)
+     |> assign(:timeline_timeout_ref, nil)
+     |> assign(:timeline_count_accumulator, 0)
+     |> assign(:sort_row_threshold, sort_row_threshold())
+     |> assign(:sort_restricted, sort_restricted)
+     |> assign(:total_count, total_count)}
   end
 
   def handle_event("sort", %{"field" => field, "direction" => direction}, socket) do
@@ -509,14 +542,24 @@ defmodule ReactiveProxyWeb.SearchLive do
     sort_direction = parse_sort_direction(direction)
     Logger.info("[Search] Parsed sort: field=#{sort_field}, direction=#{sort_direction}")
 
-    socket =
-      socket
-      |> assign(:sort_field, sort_field)
-      |> assign(:sort_direction, sort_direction)
-      |> assign(:current_page, 1)
-      |> load_and_filter_data(skip_timeline: true)
+    if sort_field != :requested_at and sort_restricted?(socket) do
+      Logger.info("[Search] Sort blocked: result set too large for non-PK sort")
 
-    {:noreply, socket}
+      {:noreply,
+       notify_info(
+         socket,
+         "Sort by #{field} is disabled for large result sets. Narrow your filters or time range."
+       )}
+    else
+      socket =
+        socket
+        |> assign(:sort_field, sort_field)
+        |> assign(:sort_direction, sort_direction)
+        |> assign(:current_page, 1)
+        |> load_and_filter_data(skip_timeline: true)
+
+      {:noreply, socket}
+    end
   end
 
   def handle_event("client_collapsed_row", %{"id" => row_id}, socket) do
@@ -1196,17 +1239,11 @@ defmodule ReactiveProxyWeb.SearchLive do
     valid_types = ["requests", "status_codes", "response_time", "body_size"]
 
     if graph_type in valid_types and graph_type != socket.assigns.timeline_graph do
-      # Update URL params with new graph type - don't assign yet, let handle_params do it
-      url_params = Map.put(socket.assigns.url_params, "timeline_graph", graph_type)
-
-      # Build URL manually to include the new graph type
-      query =
-        url_params
-        |> Enum.filter(fn {_k, v} -> v != nil and v != "" end)
-        |> URI.encode_query()
-
-      path = if query == "", do: "/search", else: "/search?#{query}"
-      {:noreply, push_patch(socket, to: path)}
+      # Do NOT pre-assign timeline_graph here — handle_params compares
+      # params["timeline_graph"] against socket.assigns.timeline_graph to detect
+      # the change. Pre-assigning makes them equal and suppresses the reload.
+      {:noreply,
+       push_patch(socket, to: build_search_url(socket, %{"timeline_graph" => graph_type}))}
     else
       {:noreply, socket}
     end
@@ -1503,24 +1540,161 @@ defmodule ReactiveProxyWeb.SearchLive do
   defp parse_sort_direction("desc"), do: :desc
   defp parse_sort_direction(_), do: :desc
 
+  # Read directly from the assign so UI lock icons and sort event enforcement are always
+  # consistent. Deriving from total_count could diverge: when there's no date range,
+  # total_count is inferred from the page sample (≤ 20) which is always below the
+  # threshold, but sort_restricted stays true because the full table size is unknown.
+  defp sort_restricted?(socket), do: socket.assigns.sort_restricted
+
   @impl true
   def handle_info(:load_data, socket) do
     {:noreply, load_and_filter_data(socket)}
   end
 
+  # Handle async search result
+  def handle_info({:search_result, ref, result, query_error, per_page, current_page}, socket) do
+    if ref != socket.assigns.search_ref do
+      # Stale result from a cancelled or superseded search — ignore
+      {:noreply, socket}
+    else
+      # raw_exchanges may contain per_page + 1 rows (sentinel for has_more detection).
+      # Pass the full raw_exchanges to apply_search_results so it can detect has_more;
+      # log only the capped slice to avoid printing the sentinel row.
+      {raw_exchanges, read_error} = result
+      exchanges = Enum.take(raw_exchanges, per_page)
+      log_search_results(exchanges, current_page, socket.assigns)
+
+      if timeout_ref = socket.assigns.search_timeout_ref, do: Process.cancel_timer(timeout_ref)
+
+      {:noreply,
+       socket
+       |> assign(:search_loading, false)
+       |> assign(:search_ref, nil)
+       |> assign(:search_task_pid, nil)
+       |> assign(:search_timeout_ref, nil)
+       |> apply_search_results(raw_exchanges, per_page, current_page)
+       |> handle_search_errors(query_error, read_error)}
+    end
+  end
+
+  # Watchdog for timeline loading — resets loading state if bucket tasks stall past timeout.
+  # Fires after @timeline_timeout_ms; ref check ensures stale watchdogs are ignored.
+  def handle_info({:timeline_load_timeout, ref}, socket) do
+    if ref == socket.assigns.timeline_load_ref and socket.assigns.timeline_loading do
+      Logger.warning("[Timeline] Loading timed out after #{@timeline_timeout_ms}ms")
+
+      # Terminate the in-flight task so it releases its DB connection immediately.
+      if pid = socket.assigns.timeline_task_pid do
+        Task.Supervisor.terminate_child(ReactiveProxy.TaskSupervisor, pid)
+      end
+
+      {:noreply,
+       socket
+       # Rotate ref so any late-arriving results from the terminated task are rejected.
+       |> assign(:timeline_load_ref, make_ref())
+       |> assign(:timeline_loading, false)
+       |> assign(:timeline_task_pid, nil)
+       |> assign(:timeline_timeout_ref, nil)
+       # Use nil rather than the partial accumulator: if timeout fires before any
+       # data-bearing buckets were counted, the accumulator is 0 which would show
+       # "Showing N of 0 results" — a misleading falsehood.
+       |> assign(:total_count, nil)}
+    else
+      {:noreply, socket}
+    end
+  end
+
+  # Watchdog for async search task — resets loading state if the DB query stalls past timeout
+  def handle_info({:search_timeout, ref}, socket) do
+    if ref == socket.assigns.search_ref do
+      Logger.error("[Search] Search timed out after #{@search_timeout_ms}ms")
+
+      # Terminate the stale task so it releases its DB connection immediately.
+      if pid = socket.assigns.search_task_pid do
+        Task.Supervisor.terminate_child(ReactiveProxy.TaskSupervisor, pid)
+      end
+
+      {:noreply,
+       socket
+       |> assign(:search_loading, false)
+       |> assign(:search_task_pid, nil)
+       |> assign(:search_ref, nil)
+       |> notify_error("Search timed out. Try narrowing your filters or time range.")}
+    else
+      # Stale watchdog from a completed or cancelled search
+      {:noreply, socket}
+    end
+  end
+
+  # Async re-query after sort restriction kicks in (avoids blocking timeline batch handler).
+  # search_loading is reset here because the original async task was invalidated (search_ref
+  # rotated) when restriction activated, so its {:search_result, ...} will be rejected and
+  # would never clear the flag on its own.
+  def handle_info(:force_pk_sort_requery, socket) do
+    # Guard: match only the tagged ref set by maybe_activate_sort_restriction.
+    # A user-initiated search (plain make_ref()) arriving in between would not
+    # match {:pk_sort_reset, _}, preventing it from being clobbered.
+    if match?({:pk_sort_reset, _}, socket.assigns.search_ref) do
+      # Runs synchronously in the LiveView process (skip_timeline: true, no new task).
+      # This is intentional: the re-query is always fast (LIMIT 20 with PK sort on an
+      # indexed column) and the 10 s timeout in load_exchanges bounds the worst case.
+      # Running it synchronously avoids the ref-rotation complexity of a second async task
+      # landing while the timeline is still loading.
+      #
+      # search_ref is not updated by load_and_filter_data in the sync path — clear it here
+      # to restore the invariant that search_ref != nil implies a live task is in flight.
+      # search_loading is already false (cleared in maybe_activate_sort_restriction);
+      # the assign below is a no-op kept for clarity.
+      {:noreply,
+       socket
+       |> load_and_filter_data(skip_timeline: true)
+       |> assign(:search_loading, false)
+       |> assign(:search_ref, nil)}
+    else
+      {:noreply, socket}
+    end
+  end
+
   # Handle progressive timeline loading
   def handle_info({:load_timeline_batch, request, continuation, is_first}, socket) do
     graph_type = Map.get(request, :graph_type, "requests")
+    load_ref = Map.get(request, :load_ref)
 
-    # Ignore stale async loads if user has switched to a different graph type
-    if graph_type != socket.assigns.timeline_graph do
-      Logger.debug(
-        "[Timeline] Ignoring stale batch for #{graph_type}, current graph is #{socket.assigns.timeline_graph}"
-      )
+    cond do
+      # Ignore stale loads — a new search was started or cancel was clicked
+      load_ref != nil and load_ref != socket.assigns.timeline_load_ref ->
+        Logger.debug("[Timeline] Ignoring stale batch (ref mismatch) for #{graph_type}")
+        {:noreply, socket}
 
-      {:noreply, socket}
-    else
-      handle_timeline_batch(socket, request, continuation, is_first, graph_type)
+      # Ignore stale async loads if user has switched to a different graph type
+      graph_type != socket.assigns.timeline_graph ->
+        Logger.debug(
+          "[Timeline] Ignoring stale batch for #{graph_type}, current graph is #{socket.assigns.timeline_graph}"
+        )
+
+        {:noreply, socket}
+
+      true ->
+        handle_timeline_batch(socket, request, continuation, is_first, graph_type)
+    end
+  end
+
+  # Handle timeline batch result from background Task — runs in the LiveView process
+  # (fast: just formats data and pushes events), never blocks on DB
+  def handle_info({:timeline_batch_result, result, request, is_first, graph_type}, socket) do
+    load_ref = Map.get(request, :load_ref)
+
+    cond do
+      load_ref != nil and load_ref != socket.assigns.timeline_load_ref ->
+        Logger.debug("[Timeline] Ignoring stale batch result (ref mismatch) for #{graph_type}")
+        {:noreply, socket}
+
+      graph_type != socket.assigns.timeline_graph ->
+        Logger.debug("[Timeline] Ignoring stale batch result for #{graph_type}")
+        {:noreply, socket}
+
+      true ->
+        apply_timeline_batch_result(socket, result, request, is_first, graph_type)
     end
   end
 
@@ -1664,88 +1838,206 @@ defmodule ReactiveProxyWeb.SearchLive do
     {:noreply, socket}
   end
 
+  @impl true
+  def terminate(_reason, socket) do
+    if pid = socket.assigns[:search_task_pid] do
+      Task.Supervisor.terminate_child(ReactiveProxy.TaskSupervisor, pid)
+    end
+
+    if pid = socket.assigns[:timeline_task_pid] do
+      Task.Supervisor.terminate_child(ReactiveProxy.TaskSupervisor, pid)
+    end
+
+    :ok
+  end
+
   defp handle_timeline_batch(socket, request, continuation, is_first, graph_type) do
-    # Route to appropriate data loader based on graph type
-    result = load_timeline_batch_for_graph(graph_type, request, continuation)
+    # Spawn a background Task for DB queries — keeps the LiveView free while batches load.
+    # Each task runs @timeline_batch_size sequential bucket queries to amortise the
+    # send→handle_info round-trip overhead without losing progressive chart updates.
+    lv_pid = self()
+
+    case Task.Supervisor.start_child(ReactiveProxy.TaskSupervisor, fn ->
+           result =
+             try do
+               load_n_timeline_batches(graph_type, request, continuation, @timeline_batch_size)
+             rescue
+               e ->
+                 Logger.error("[Timeline] Task crashed: #{Exception.message(e)}")
+                 {:error, "Task crashed: #{Exception.message(e)}"}
+             end
+
+           send(lv_pid, {:timeline_batch_result, result, request, is_first, graph_type})
+         end) do
+      {:ok, task_pid} ->
+        {:noreply, assign(socket, :timeline_task_pid, task_pid)}
+
+      {:error, reason} ->
+        Logger.error("[Timeline] Failed to start batch task: #{inspect(reason)}")
+        {:noreply, assign(socket, :timeline_loading, false)}
+    end
+  end
+
+  # Query @timeline_batch_size consecutive time buckets in a single Task, accumulating
+  # results into one list. Halts early when the end of the date range is reached (nil
+  # continuation) or on error.
+  defp load_n_timeline_batches(graph_type, request, continuation, n) do
+    # Each batch returns exactly one bucket — prepend it for O(1) cons, then
+    # reverse once at the end to restore chronological order.
+    result =
+      Enum.reduce_while(1..n, {:ok, [], continuation}, fn _i, {:ok, acc_buckets, cont} ->
+        case load_timeline_batch_for_graph(graph_type, request, cont) do
+          {:ok, [], nil} ->
+            {:halt, {:ok, acc_buckets, nil}}
+
+          # Empty bucket with a continuation — shouldn't happen with the current
+          # load_one_bucket implementation, but guard it to avoid a CaseClauseError.
+          {:ok, [], cont} ->
+            Logger.warning(
+              "[Timeline] Unexpected empty bucket with continuation #{inspect(cont)}; halting batch"
+            )
+
+            {:halt, {:ok, acc_buckets, nil}}
+
+          {:ok, [bucket], nil} ->
+            {:halt, {:ok, [bucket | acc_buckets], nil}}
+
+          {:ok, [bucket], next_cont} ->
+            {:cont, {:ok, [bucket | acc_buckets], next_cont}}
+
+          {:error, reason} ->
+            # Error in one bucket terminates this task's window. Buckets already
+            # pushed to the client (from prior tasks) are unaffected; only the
+            # in-progress batch (acc_buckets) is discarded to keep the chart consistent.
+            {:halt, {:error, reason}}
+        end
+      end)
 
     case result do
+      {:ok, buckets, cont} -> {:ok, Enum.reverse(buckets), cont}
+      error -> error
+    end
+  end
+
+  defp apply_timeline_batch_result(socket, result, request, is_first, graph_type) do
+    case result do
       {:ok, buckets, next_continuation} ->
-        resolution =
-          request.resolution || Timeline.calculate_resolution(request.from, request.to)
+        socket = apply_timeline_ok(socket, buckets, next_continuation, is_first, graph_type)
 
-        bucket_duration_seconds = Timeline.bucket_duration_seconds(resolution)
-
-        # Send init event on first batch
-        socket =
-          if is_first do
-            socket
-            |> push_event("timeline:init", %{
-              graph_type: graph_type,
-              resolution: to_string(resolution),
-              bucket_duration_seconds: bucket_duration_seconds,
-              from: DateTime.to_iso8601(request.from),
-              to: DateTime.to_iso8601(request.to),
-              theme: "dark"
-            })
-          else
-            socket
-          end
-
-        # Format buckets for JS based on graph type
-        formatted_buckets = format_timeline_buckets(graph_type, buckets)
-
-        # Send data batch to JS
-        socket =
-          socket
-          |> push_event("timeline:data", %{
-            graph_type: graph_type,
-            buckets: formatted_buckets,
-            mode: if(is_first, do: "replace", else: "append"),
-            has_more: next_continuation != nil,
-            total_count: length(buckets)
-          })
-          |> assign(:timeline_has_data, socket.assigns.timeline_has_data || buckets != [])
-
-        # Load next batch if there's more data
         if next_continuation do
+          # Nil the PID before sending so cancel_search between here and the new task
+          # spawning in handle_timeline_batch doesn't try to terminate a dead process.
           send(self(), {:load_timeline_batch, request, next_continuation, false})
-          {:noreply, socket}
+          {:noreply, assign(socket, :timeline_task_pid, nil)}
         else
-          # Done loading - cache the result
-          total_count = count_timeline_total(graph_type, buckets)
-
-          cache_entry = %{
-            buckets: formatted_buckets,
-            resolution: resolution,
-            bucket_duration_seconds: bucket_duration_seconds,
-            from: request.from,
-            to: request.to,
-            total_count: total_count
-          }
-
-          updated_cache = Map.put(socket.assigns.timeline_cache, graph_type, cache_entry)
+          # Last batch: unconditionally finalize total_count (even if 0 — empty result set).
+          # The :loading guard above prevents "Showing N of 0" flash when recent buckets are
+          # empty; here we must write the real value so the display doesn't stay at :loading.
+          if ref = socket.assigns.timeline_timeout_ref, do: Process.cancel_timer(ref)
 
           {:noreply,
            socket
            |> assign(:timeline_loading, false)
-           |> assign(:timeline_resolution, resolution)
-           |> assign(:timeline_bucket_duration, bucket_duration_seconds)
-           |> assign(:timeline_total_count, total_count)
-           |> assign(:timeline_cache, updated_cache)}
+           |> assign(:timeline_task_pid, nil)
+           |> assign(:timeline_timeout_ref, nil)
+           |> assign(:total_count, socket.assigns.timeline_count_accumulator)}
         end
 
       {:error, error} ->
         Logger.error("[Timeline] Failed to load timeline batch: #{inspect(error)}")
 
+        # Tasks are sequential; no other tasks are in flight when an error is received.
+        # Finalize total_count from whatever was accumulated so far — without this,
+        # total_count stays as :loading (showing "…") indefinitely since timeline_loading
+        # is set to false here, which prevents the watchdog from cleaning it up.
         {:noreply,
          socket
          |> assign(:timeline_loading, false)
+         |> assign(:timeline_task_pid, nil)
          |> assign(:timeline_has_data, false)
+         |> assign(:total_count, socket.assigns.timeline_count_accumulator)
          |> push_event("timeline:error", %{
            graph_type: graph_type,
            message: "Failed to load timeline",
            code: "query_error"
          })}
+    end
+  end
+
+  defp apply_timeline_ok(socket, buckets, next_continuation, is_first, graph_type) do
+    was_restricted = socket.assigns.sort_restricted
+    bucket_count = Enum.sum(Enum.map(buckets, & &1.count))
+    running_count = socket.assigns.timeline_count_accumulator + bucket_count
+    now_restricted = running_count > socket.assigns.sort_row_threshold
+    mode = if is_first, do: "replace", else: "append"
+    formatted = format_timeline_buckets(graph_type, buckets)
+
+    Logger.debug(
+      "[Timeline] batch finished: #{length(buckets)} buckets, has_more=#{next_continuation != nil}"
+    )
+
+    socket
+    |> assign(:timeline_has_data, socket.assigns.timeline_has_data || buckets != [])
+    |> assign(:timeline_count_accumulator, running_count)
+    # Keep :loading until at least one non-empty bucket arrives — avoids flashing
+    # "Showing 5 of 0 results" when the most recent buckets are empty and older
+    # buckets (with the actual data) haven't loaded yet. For a truly empty result
+    # set (0 exchanges), total_count stays :loading (showing "…") throughout all
+    # intermediate batches and is finalized to 0 only when the last batch arrives.
+    |> assign(:total_count, if(running_count > 0, do: running_count, else: :loading))
+    |> assign(:sort_restricted, now_restricted)
+    |> push_event("timeline:data", %{
+      graph_type: graph_type,
+      buckets: formatted,
+      mode: mode,
+      has_more: next_continuation != nil
+    })
+    # If sort just became restricted and we're on a non-PK field, reset to requested_at.
+    # Also rotate search_ref so any in-flight async search task (which was built with
+    # sort_restricted: false in its assigns_snapshot) is rejected when it completes —
+    # otherwise it could overwrite the correctly-sorted re-query results.
+    |> maybe_activate_sort_restriction(was_restricted)
+  end
+
+  # Terminate stale tasks and force re-query when the result set crosses the sort threshold.
+  defp maybe_activate_sort_restriction(socket, was_restricted) do
+    now_restricted = socket.assigns.sort_restricted
+
+    if now_restricted and not was_restricted and socket.assigns.sort_field != :requested_at do
+      running_count = socket.assigns.timeline_count_accumulator
+
+      Logger.info(
+        "[Search] Sort restriction activated (#{running_count} > #{socket.assigns.sort_row_threshold}), resetting to requested_at"
+      )
+
+      if pid = socket.assigns.search_task_pid do
+        Task.Supervisor.terminate_child(ReactiveProxy.TaskSupervisor, pid)
+      end
+
+      # Cancel the stale search watchdog — its ref is about to be rotated, so it
+      # would fire and be ignored anyway, but cancelling avoids mailbox noise.
+      if ref = socket.assigns.search_timeout_ref, do: Process.cancel_timer(ref)
+
+      # Note: timeline_load_ref is intentionally NOT rotated here — the timeline must
+      # continue loading so sort_restricted is eventually finalized. Rotating the ref
+      # would orphan in-flight tasks and leave timeline_loading: true for up to 90s.
+
+      send(self(), :force_pk_sort_requery)
+
+      socket
+      |> assign(:search_task_pid, nil)
+      |> assign(:search_timeout_ref, nil)
+      # timeline_task_pid is nilled by apply_timeline_batch_result immediately after
+      # this function returns (before the next {:load_timeline_batch} send), so a
+      # cancel_search arriving in that window will see nil and skip terminate_child.
+      |> assign(:sort_field, :requested_at)
+      |> assign(:sort_direction, :desc)
+      |> assign(:current_page, 1)
+      |> assign(:search_ref, {:pk_sort_reset, make_ref()})
+      |> assign(:search_loading, false)
+      |> notify_info("Sort reset to Timestamp — result set too large for column sorting.")
+    else
+      socket
     end
   end
 
@@ -1769,9 +2061,8 @@ defmodule ReactiveProxyWeb.SearchLive do
     TimelineBodySize.load_timeline_batch(request, continuation)
   end
 
-  defp load_timeline_batch_for_graph(_unknown, request, continuation) do
-    # Fallback to requests
-    Timeline.load_timeline_batch(request, continuation)
+  defp load_timeline_batch_for_graph(unknown, _request, _continuation) do
+    {:error, "unsupported graph type: #{inspect(unknown)}"}
   end
 
   # Format buckets for JS based on graph type
@@ -1809,10 +2100,12 @@ defmodule ReactiveProxyWeb.SearchLive do
     Enum.map(buckets, fn b ->
       %{
         t: DateTime.to_iso8601(b.bucket_start),
-        request_size: Map.get(b, :avg_request_size, 0),
-        response_size: Map.get(b, :avg_response_size, 0),
-        max_request_size: Map.get(b, :max_request_size, 0),
-        max_response_size: Map.get(b, :max_response_size, 0)
+        # Use || 0 rather than Map.get default — Map.get only falls back when the key is
+        # absent, not when the value is nil. MAX() returns nil for empty buckets.
+        request_size: b.avg_request_size || 0,
+        response_size: b.avg_response_size || 0,
+        max_request_size: b.max_request_size || 0,
+        max_response_size: b.max_response_size || 0
       }
     end)
   end
@@ -1820,20 +2113,6 @@ defmodule ReactiveProxyWeb.SearchLive do
   defp format_timeline_buckets(_unknown, buckets) do
     format_timeline_buckets("requests", buckets)
   end
-
-  # Count total for caching
-  defp count_timeline_total("requests", buckets) do
-    Enum.reduce(buckets, 0, fn b, acc -> acc + Map.get(b, :count, 0) end)
-  end
-
-  defp count_timeline_total("status_codes", buckets) do
-    Enum.reduce(buckets, 0, fn b, acc ->
-      acc + Map.get(b, :status_2xx, 0) + Map.get(b, :status_3xx, 0) +
-        Map.get(b, :status_4xx, 0) + Map.get(b, :status_5xx, 0)
-    end)
-  end
-
-  defp count_timeline_total(_, buckets), do: length(buckets)
 
   # List of illegal/reserved headers that should never be set in tests
   @illegal_headers [
@@ -2022,21 +2301,113 @@ defmodule ReactiveProxyWeb.SearchLive do
     offset = (current_page - 1) * per_page
 
     {query, query_error} = build_search_query(socket.assigns, date_range)
-
     current_user = socket.assigns[:current_user]
     tenant_id = get_tenant_id(socket.assigns)
 
-    {total_count, count_error} = count_query_results(query, current_user, tenant_id)
+    # Fresh timeline ref invalidates any in-flight batches from a prior search.
+    # Only rotate when actually loading the timeline — rotating on skip_timeline: true
+    # would silently discard in-flight batch messages and leave the chart stuck loading.
+    socket =
+      if skip_timeline do
+        socket
+      else
+        assign(socket, :timeline_load_ref, make_ref())
+      end
 
-    {exchanges, read_error} =
-      load_exchanges(query, socket.assigns, current_user, tenant_id, per_page, offset)
+    # Start timeline loading — internally sends {:load_timeline_batch} to self.
+    socket = maybe_load_timeline_data(socket, skip_timeline, tenant_id, date_range)
 
-    log_search_results(exchanges, current_page, total_count, socket.assigns)
+    if skip_timeline do
+      # Sort/page changes — always fast (LIMIT 20 with PK sort), run synchronously.
+      # Use a short timeout so pool exhaustion blocks the LiveView for at most 10 s.
+      {exchanges, read_error} =
+        load_exchanges(query, socket.assigns, current_user, tenant_id, per_page, offset,
+          timeout: 10_000
+        )
 
-    socket
-    |> apply_search_results(exchanges, total_count, per_page, current_page)
-    |> handle_search_errors(query_error, count_error, read_error)
-    |> maybe_load_timeline_data(skip_timeline, tenant_id, date_range)
+      log_search_results(Enum.take(exchanges, per_page), current_page, socket.assigns)
+
+      socket
+      |> apply_search_results(exchanges, per_page, current_page)
+      |> handle_search_errors(query_error, read_error)
+    else
+      if query_error do
+        # Query failed to build — no point running a task; just show the error.
+        # Also clear any in-flight timeline so it doesn't keep updating total_count
+        # while the search itself shows an error toast.
+        socket
+        |> assign(:search_loading, false)
+        |> clear_timeline_data()
+        |> handle_search_errors(query_error, nil)
+      else
+        # Full search — run async so the LiveView stays responsive and cancel works
+        search_ref = make_ref()
+        lv_pid = self()
+
+        # Capture sort/filter state so the async task uses a consistent snapshot.
+        # LiveView assigns can change between task spawn and result delivery (e.g.
+        # sort restriction activating mid-search), so the task uses this frozen copy.
+        # Snapshot must contain every field read by build_paginated_query/4.
+        assigns_snapshot = %{
+          sort_restricted: socket.assigns.sort_restricted,
+          sort_field: socket.assigns.sort_field,
+          sort_direction: socket.assigns.sort_direction
+        }
+
+        # Terminate any stale in-flight search task so it releases its DB connection
+        # immediately rather than waiting up to 60s for the Ecto timeout.
+        # The result would be rejected via search_ref mismatch anyway.
+        if old_pid = socket.assigns.search_task_pid do
+          Task.Supervisor.terminate_child(ReactiveProxy.TaskSupervisor, old_pid)
+        end
+
+        start_result =
+          Task.Supervisor.start_child(ReactiveProxy.TaskSupervisor, fn ->
+            result =
+              try do
+                load_exchanges(query, assigns_snapshot, current_user, tenant_id, per_page, offset)
+              rescue
+                e ->
+                  Logger.error(
+                    "[Search] Task exception: #{Exception.message(e)}\n#{Exception.format_stacktrace(__STACKTRACE__)}"
+                  )
+
+                  {[], Exception.message(e)}
+              end
+
+            send(
+              lv_pid,
+              {:search_result, search_ref, result, query_error, per_page, current_page}
+            )
+          end)
+
+        case start_result do
+          {:ok, task_pid} ->
+            # Watchdog: if the task stalls (e.g. pool exhausted, lock wait beyond Ecto timeout),
+            # wake the LiveView so it can reset loading state instead of staying stuck.
+            # Cancel the previous watchdog first — its search_ref no longer matches anyway,
+            # but cancelling avoids unnecessary process mailbox noise.
+            if ref = socket.assigns.search_timeout_ref, do: Process.cancel_timer(ref)
+
+            search_timeout_ref =
+              Process.send_after(lv_pid, {:search_timeout, search_ref}, @search_timeout_ms)
+
+            socket
+            |> assign(:search_task_pid, task_pid)
+            |> assign(:search_loading, true)
+            |> assign(:search_ref, search_ref)
+            |> assign(:search_timeout_ref, search_timeout_ref)
+            |> assign(:has_more_pages, false)
+
+          {:error, reason} ->
+            Logger.error("[Search] Failed to start search task: #{inspect(reason)}")
+
+            socket
+            |> assign(:search_loading, false)
+            |> notify_error("Search failed to start. Please try again.")
+        end
+      end
+    end
   end
 
   defp build_search_query(assigns, date_range) do
@@ -2081,25 +2452,14 @@ defmodule ReactiveProxyWeb.SearchLive do
   defp get_tenant_id(%{current_tenant: tenant}) when not is_nil(tenant), do: tenant.id
   defp get_tenant_id(_), do: nil
 
-  defp count_query_results(query, current_user, tenant_id) do
-    case Ash.count(query, actor: current_user, tenant: tenant_id, timeout: 30_000) do
-      {:ok, count} ->
-        {count, nil}
+  defp load_exchanges(query, assigns, current_user, tenant_id, per_page, offset, opts \\ []) do
+    # Fetch one extra row to detect whether more pages exist (sentinel row pattern)
+    paginated_query = build_paginated_query(query, assigns, per_page + 1, offset)
+    timeout = Keyword.get(opts, :timeout, 60_000)
 
-      {:error, error} ->
-        Logger.error("[Search] Failed to count results: #{inspect(error)}")
-        {0, error}
-    end
-  end
-
-  defp load_exchanges(query, assigns, current_user, tenant_id, per_page, offset) do
-    paginated_query = build_paginated_query(query, assigns, per_page, offset)
-
-    case Ash.read(paginated_query, actor: current_user, tenant: tenant_id, timeout: 60_000) do
+    case Ash.read(paginated_query, actor: current_user, tenant: tenant_id, timeout: timeout) do
       {:ok, results} ->
-        exchanges = prepare_exchanges(results)
-        filtered = apply_mode_specific_filters(exchanges, assigns)
-        {filtered, nil}
+        {prepare_exchanges(results), nil}
 
       {:error, error} ->
         Logger.error("[Search] Failed to load requests: #{inspect(error)}")
@@ -2108,12 +2468,18 @@ defmodule ReactiveProxyWeb.SearchLive do
   end
 
   defp build_paginated_query(query, assigns, per_page, offset) do
-    Logger.info(
-      "[Search] Applying sort: field=#{assigns.sort_field}, direction=#{assigns.sort_direction}"
-    )
+    # Enforce PK sort when restricted, regardless of what sort_field says
+    {sort_field, sort_direction} =
+      if assigns.sort_restricted and assigns.sort_field != :requested_at do
+        {:requested_at, :desc}
+      else
+        {assigns.sort_field, assigns.sort_direction}
+      end
+
+    Logger.info("[Search] Applying sort: field=#{sort_field}, direction=#{sort_direction}")
 
     query
-    |> Ash.Query.sort([{assigns.sort_field, assigns.sort_direction}, {:id, :desc}])
+    |> Ash.Query.sort([{sort_field, sort_direction}, {:id, :desc}])
     |> Ash.Query.limit(per_page)
     |> Ash.Query.offset(offset)
     |> Ash.Query.load([
@@ -2134,13 +2500,7 @@ defmodule ReactiveProxyWeb.SearchLive do
     end)
   end
 
-  defp apply_mode_specific_filters(exchanges, %{search_mode: "simple", filters: filters}) do
-    apply_complex_filters(exchanges, filters)
-  end
-
-  defp apply_mode_specific_filters(exchanges, _assigns), do: exchanges
-
-  defp log_search_results(exchanges, current_page, total_count, assigns) do
+  defp log_search_results(exchanges, current_page, assigns) do
     first_results =
       exchanges
       |> Enum.take(3)
@@ -2154,36 +2514,37 @@ defmodule ReactiveProxyWeb.SearchLive do
       end)
 
     Logger.info(
-      "[Search] Loaded #{length(exchanges)} exchanges for page #{current_page} (total: #{total_count}), sort: #{assigns.sort_field}/#{assigns.sort_direction}, first 3: #{inspect(first_results)}"
+      "[Search] Loaded #{length(exchanges)} exchanges for page #{current_page}, sort: #{assigns.sort_field}/#{assigns.sort_direction}, first 3: #{inspect(first_results)}"
     )
   end
 
-  defp apply_search_results(socket, exchanges, total_count, per_page, current_page) do
-    total_pages = max(1, div(total_count + per_page - 1, per_page))
-    current_page = min(current_page, total_pages)
+  defp apply_search_results(socket, exchanges, per_page, current_page) do
+    has_more = length(exchanges) > per_page
+    display_exchanges = Enum.take(exchanges, per_page)
 
+    # When no date range is set, total_count stays nil (the timeline never loads).
+    # We leave it nil rather than inferring from the page sample: the sample is capped
+    # at per_page (20) which is always below the sort threshold, so inferring would
+    # unlock non-PK sorts even when the full table has millions of rows. Leaving nil also
+    # avoids showing "Showing 5 of 5 results" with all sort columns locked, which is
+    # confusing — "Showing 5 results" (no total) is less misleading.
     socket
-    |> stream(:http_exchanges, exchanges, reset: true)
-    |> assign(:total_count, total_count)
-    |> assign(:displayed_count, length(exchanges))
+    |> stream(:http_exchanges, display_exchanges, reset: true)
+    |> assign(:displayed_count, length(display_exchanges))
+    |> assign(:has_more_pages, has_more)
     |> assign(:current_page, current_page)
-    |> assign(:total_pages, total_pages)
     |> assign(:per_page, per_page)
   end
 
-  defp handle_search_errors(socket, query_error, count_error, read_error) do
+  defp handle_search_errors(socket, query_error, read_error) do
     cond do
       query_error ->
         Logger.error("[Search] Query build failed, notifying user: #{inspect(query_error)}")
-        notify_error(socket, "Search query failed: #{query_error}")
-
-      count_error ->
-        Logger.error("[Search] Count query failed, notifying user: #{inspect(count_error)}")
-        notify_error(socket, "Failed to count results: #{inspect(count_error)}")
+        notify_error(socket, "Search query is invalid")
 
       read_error ->
-        Logger.error("[Search] Read query failed, notifying user: #{inspect(read_error)}")
-        notify_error(socket, "Failed to load results: #{inspect(read_error)}")
+        Logger.error("[Search] Read query failed: #{inspect(read_error)}")
+        notify_error(socket, "Failed to load results. Please try again.")
 
       true ->
         socket
@@ -2206,8 +2567,24 @@ defmodule ReactiveProxyWeb.SearchLive do
   end
 
   defp clear_timeline_data(socket) do
+    # Terminate the in-flight task (if any) so it releases its DB connection immediately.
+    if pid = socket.assigns.timeline_task_pid do
+      Task.Supervisor.terminate_child(ReactiveProxy.TaskSupervisor, pid)
+    end
+
+    # Cancel the watchdog timer so it doesn't deliver a stale message.
+    if ref = socket.assigns.timeline_timeout_ref, do: Process.cancel_timer(ref)
+
+    # sort_restricted stays true: without a date range we cannot count rows, so we
+    # keep the restriction on conservatively rather than allow a costly full-table sort.
     socket
     |> assign(:timeline_has_data, false)
+    |> assign(:timeline_loading, false)
+    |> assign(:timeline_task_pid, nil)
+    |> assign(:timeline_timeout_ref, nil)
+    |> assign(:timeline_count_accumulator, 0)
+    |> assign(:sort_restricted, true)
+    |> assign(:total_count, nil)
   end
 
   # Build a filtered query with all search filters applied at the database level
@@ -2250,12 +2627,6 @@ defmodule ReactiveProxyWeb.SearchLive do
     |> QueryBuilder.apply_body_filter(filters["body"])
   end
 
-  # Now we only need minimal in-memory filtering for edge cases
-  defp apply_complex_filters(exchanges, _filters) do
-    # All filters are now handled at database level
-    exchanges
-  end
-
   # Check if any filter needs extra fields to be loaded
   defp needs_extra_fields_for_filters?(filters) do
     filters["headers"] not in [nil, ""] or
@@ -2290,10 +2661,21 @@ defmodule ReactiveProxyWeb.SearchLive do
         {nil, nil}
 
       time_range ->
-        # Calculate relative time range
+        # Calculate relative time range; fall back to no-filter for unrecognised values
+        # (e.g. stale bookmarks from a removed "All Time" option).
         now = DateTime.utc_now()
-        from_date = calculate_relative_time(now, time_range)
-        {from_date, now}
+
+        case calculate_relative_time(now, time_range) do
+          nil ->
+            Logger.warning(
+              "[Search] Unrecognised time_range #{inspect(time_range)}, falling back to no date filter"
+            )
+
+            {nil, nil}
+
+          from_date ->
+            {from_date, now}
+        end
     end
   end
 
@@ -2569,14 +2951,14 @@ defmodule ReactiveProxyWeb.SearchLive do
   end
 
   # Build search URL with mode and query structure
-  defp build_search_url(socket) do
+  defp build_search_url(socket, overrides \\ %{}) do
     # Start with existing URL params to preserve them
     existing_params = socket.assigns[:url_params] || %{}
 
     params = %{
       "search_tab" => socket.assigns.search_mode,
       "timeline_collapsed" => to_string(socket.assigns.timeline_collapsed),
-      "timeline_graph" => socket.assigns.timeline_graph,
+      "timeline_graph" => Map.get(overrides, "timeline_graph", socket.assigns.timeline_graph),
       "search_filters_collapsed" => to_string(socket.assigns.search_filters_collapsed)
     }
 
@@ -2673,11 +3055,19 @@ defmodule ReactiveProxyWeb.SearchLive do
     load_timeline_data(socket, tenant_id, {from, to}, graph_type)
   end
 
-  # Load timeline data for a specific graph type
-  defp load_timeline_data(socket, tenant_id, {from, to}, graph_type) do
+  # Load timeline data for a specific graph type.
+  # opts:
+  #   preserve_sort_restricted: boolean — when true, keeps the current sort_restricted value
+  #   instead of resetting to false. Use for graph-type switches where the result set hasn't
+  #   changed and a restriction that is already active should remain active.
+  defp load_timeline_data(socket, tenant_id, {from, to}, graph_type, opts \\ []) do
     # Build an Ecto query with all current filters applied
     # This ensures timeline matches the search results exactly
     base_query = build_timeline_query(socket, tenant_id, from, to)
+
+    # Calculate resolution upfront so we can immediately initialize the chart
+    resolution = Timeline.calculate_resolution(from, to)
+    bucket_duration = Timeline.bucket_duration_seconds(resolution)
 
     # Start async progressive loading - don't block the search results
     # Store the request params for the async handler
@@ -2685,21 +3075,63 @@ defmodule ReactiveProxyWeb.SearchLive do
       tenant_id: tenant_id,
       from: from,
       to: to,
-      resolution: nil,
+      resolution: resolution,
       base_query: base_query,
       graph_type: graph_type,
       # Not needed when base_query is provided
       filters: nil,
-      offset: 0,
-      limit: 50
+      # Used to detect stale loads when a new search starts or cancel is clicked
+      load_ref: socket.assigns.timeline_load_ref
     }
 
     # Send message to self to start loading timeline in background
     send(self(), {:load_timeline_batch, timeline_request, nil, true})
 
+    # Watchdog: if all timeline tasks stall (pool exhaustion, slow query beyond @query_timeout),
+    # reset loading state so total_count and sort restriction don't stay stuck forever.
+    # Cancel the previous watchdog first — its load_ref no longer matches, but cancelling
+    # avoids unnecessary process mailbox noise.
+    if ref = socket.assigns.timeline_timeout_ref, do: Process.cancel_timer(ref)
+    load_ref = socket.assigns.timeline_load_ref
+
+    timeline_timeout_ref =
+      Process.send_after(self(), {:timeline_load_timeout, load_ref}, @timeline_timeout_ms)
+
+    # Terminate any in-flight task from a previous search before starting fresh.
+    # Its result is already rejected by the load_ref rotation in maybe_load_timeline_data,
+    # but terminating immediately releases the DB connection rather than waiting for the
+    # per-query timeout (up to @query_timeout ms).
+    if pid = socket.assigns.timeline_task_pid do
+      Task.Supervisor.terminate_child(ReactiveProxy.TaskSupervisor, pid)
+    end
+
     socket
     |> assign(:timeline_loading, true)
-    |> assign(:timeline_request, timeline_request)
+    |> assign(:timeline_task_pid, nil)
+    |> assign(:timeline_timeout_ref, timeline_timeout_ref)
+    |> assign(:timeline_resolution, resolution)
+    |> assign(:timeline_bucket_duration, bucket_duration)
+    |> assign(:timeline_count_accumulator, 0)
+    # Cache the threshold once per search so it's consistent across all batches and
+    # visible in tests without config manipulation.
+    |> assign(:sort_row_threshold, sort_row_threshold())
+    |> assign(:total_count, :loading)
+    # Start unlocked for new searches — restriction activates via maybe_activate_sort_restriction
+    # only if the running count crosses the threshold. Pre-locking causes unnecessary UX flicker.
+    # When preserve_sort_restricted is true (graph-type switch), keep the current value so an
+    # already-restricted table stays restricted without a brief unlock flash.
+    |> assign(
+      :sort_restricted,
+      Keyword.get(opts, :preserve_sort_restricted, false)
+    )
+    |> push_event("timeline:init", %{
+      graph_type: graph_type,
+      resolution: to_string(resolution),
+      bucket_duration_seconds: bucket_duration,
+      from: DateTime.to_iso8601(from),
+      to: DateTime.to_iso8601(to),
+      theme: "dark"
+    })
   end
 
   defp build_timeline_query(socket, tenant_id, from, to) do
@@ -2720,24 +3152,11 @@ defmodule ReactiveProxyWeb.SearchLive do
   defp build_timeline_base_query(tenant_id_binary, from, to) do
     import Ecto.Query
 
+    # No select clause here — timeline modules always call exclude(:select) before
+    # adding their own lightweight aggregate select (COUNT, AVG, etc.).
     base =
       from(e in "http_exchanges",
-        where: e.tenant_id == ^tenant_id_binary,
-        select: %{
-          id: e.id,
-          requested_at: e.requested_at,
-          method: e.method,
-          url: e.url,
-          status_code: e.status_code,
-          protocol_version: e.protocol_version,
-          client_protocol: e.client_protocol,
-          query_params: e.query_params,
-          request_headers: e.request_headers,
-          response_headers: e.response_headers,
-          request_text_body: e.request_text_body,
-          response_text_body: e.response_text_body,
-          response_time_ms: e.response_time_ms
-        }
+        where: e.tenant_id == ^tenant_id_binary
       )
 
     if from && to do
@@ -2800,7 +3219,10 @@ defmodule ReactiveProxyWeb.SearchLive do
         from(e in ecto_query, where: e.tenant_id == ^tenant_id_binary)
 
       {:error, error} ->
-        Logger.warning("[Timeline] Failed to convert Ash query to Ecto: #{inspect(error)}")
+        # Falling back to base_query (tenant + date range, no filters) means the timeline
+        # count covers ALL exchanges in the window, not the filtered subset. This can cause
+        # sort restriction to activate even when the actual filtered result set is small.
+        Logger.error("[Timeline] Failed to convert Ash query to Ecto: #{inspect(error)}")
         base_query
     end
   end
@@ -2830,50 +3252,86 @@ defmodule ReactiveProxyWeb.SearchLive do
       escaped_params = QueryBuilder.escape_like_pattern(params)
       where(q, [e], fragment("? ::text ILIKE ?", e.query_params, ^"%#{escaped_params}%"))
     end)
-    |> apply_if(filters["headers"], fn q, headers ->
-      # Search in both request and response headers (escape LIKE wildcards)
-      escaped_headers = QueryBuilder.escape_like_pattern(headers)
+    |> apply_if(filters["headers"], &apply_headers_filter/2)
+    |> apply_if(filters["body"], &apply_body_text_filter/2)
+    |> apply_if(filters["response_time_min"], &apply_response_time_min_filter/2)
+    |> apply_if(filters["response_time_max"], &apply_response_time_max_filter/2)
+    |> apply_if(filters["request_body_size"], &apply_request_body_size_filter/2)
+    |> apply_if(filters["response_body_size"], &apply_response_body_size_filter/2)
+  end
 
-      where(
-        q,
-        [e],
-        fragment(
-          "? ::text ILIKE ? OR ? ::text ILIKE ?",
-          e.request_headers,
-          ^"%#{escaped_headers}%",
-          e.response_headers,
-          ^"%#{escaped_headers}%"
-        )
-      )
-    end)
-    |> apply_if(filters["body"], fn q, body ->
-      # Search in both request and response body (escape LIKE wildcards)
-      escaped_body = QueryBuilder.escape_like_pattern(body)
+  defp apply_headers_filter(query, headers) do
+    import Ecto.Query
+    escaped = QueryBuilder.escape_like_pattern(headers)
 
-      where(
-        q,
-        [e],
-        fragment(
-          "? ILIKE ? OR ? ILIKE ?",
-          e.request_text_body,
-          ^"%#{escaped_body}%",
-          e.response_text_body,
-          ^"%#{escaped_body}%"
-        )
+    where(
+      query,
+      [e],
+      fragment(
+        "? ::text ILIKE ? OR ? ::text ILIKE ?",
+        e.request_headers,
+        ^"%#{escaped}%",
+        e.response_headers,
+        ^"%#{escaped}%"
       )
-    end)
-    |> apply_if(filters["response_time_min"], fn q, min ->
-      case Integer.parse(min) do
-        {min_val, _} -> where(q, [e], e.response_time_ms >= ^min_val)
-        :error -> q
-      end
-    end)
-    |> apply_if(filters["response_time_max"], fn q, max ->
-      case Integer.parse(max) do
-        {max_val, _} -> where(q, [e], e.response_time_ms <= ^max_val)
-        :error -> q
-      end
-    end)
+    )
+  end
+
+  defp apply_body_text_filter(query, body) do
+    import Ecto.Query
+    escaped = QueryBuilder.escape_like_pattern(body)
+
+    where(
+      query,
+      [e],
+      fragment(
+        "? ILIKE ? OR ? ILIKE ?",
+        e.request_text_body,
+        ^"%#{escaped}%",
+        e.response_text_body,
+        ^"%#{escaped}%"
+      )
+    )
+  end
+
+  defp apply_response_time_min_filter(query, min) do
+    import Ecto.Query
+
+    case Integer.parse(min) do
+      {min_val, _} -> where(query, [e], e.response_time_ms >= ^min_val)
+      :error -> query
+    end
+  end
+
+  defp apply_response_time_max_filter(query, max) do
+    import Ecto.Query
+
+    case Integer.parse(max) do
+      {max_val, _} -> where(query, [e], e.response_time_ms <= ^max_val)
+      :error -> query
+    end
+  end
+
+  defp apply_request_body_size_filter(query, size_filter) do
+    import Ecto.Query
+
+    case QueryBuilder.parse_body_size(size_filter) do
+      {:ok, :gt, size} -> where(query, [e], e.request_body_size > ^size)
+      {:ok, :lt, size} -> where(query, [e], e.request_body_size < ^size)
+      {:ok, :eq, size} -> where(query, [e], e.request_body_size == ^size)
+      _ -> query
+    end
+  end
+
+  defp apply_response_body_size_filter(query, size_filter) do
+    import Ecto.Query
+
+    case QueryBuilder.parse_body_size(size_filter) do
+      {:ok, :gt, size} -> where(query, [e], e.response_body_size > ^size)
+      {:ok, :lt, size} -> where(query, [e], e.response_body_size < ^size)
+      {:ok, :eq, size} -> where(query, [e], e.response_body_size == ^size)
+      _ -> query
+    end
   end
 
   defp apply_if(query, nil, _fun), do: query
@@ -2898,7 +3356,9 @@ defmodule ReactiveProxyWeb.SearchLive do
 
   defp apply_status_filter(query, "5xx") do
     import Ecto.Query
-    where(query, [e], e.status_code >= 500 and e.status_code < 600)
+    # No upper bound — matches 5xx and non-standard codes ≥ 600 (e.g. CDN codes),
+    # consistent with how TimelineStatusCodes counts status_5xx.
+    where(query, [e], e.status_code >= 500)
   end
 
   defp apply_status_filter(query, code) do
@@ -3079,26 +3539,33 @@ defmodule ReactiveProxyWeb.SearchLive do
     |> assign(:timeline_collapsed, params["timeline_collapsed"] == "true")
     |> assign(:timeline_graph, params["timeline_graph"] || "requests")
     |> assign(:timeline_loading, false)
+    |> assign(:timeline_load_ref, make_ref())
+    |> assign(:timeline_task_pid, nil)
+    |> assign(:timeline_timeout_ref, nil)
     |> assign(:timeline_has_data, false)
-    |> assign(:timeline_total_count, 0)
     |> assign(:timeline_resolution, nil)
     |> assign(:timeline_bucket_duration, 60)
-    # Cache stores computed data per graph type to avoid re-fetching when switching
-    # Format: %{"requests" => %{data: [...], request_hash: "..."}, "status_codes" => nil, ...}
-    |> assign(:timeline_cache, %{})
-    |> assign(:timeline_cache_key, nil)
   end
 
   defp assign_pagination_state(socket) do
     socket
-    |> assign(:total_count, 0)
+    |> assign(:total_count, nil)
+    |> assign(:timeline_count_accumulator, 0)
     |> assign(:displayed_count, 0)
     |> assign(:current_page, 1)
     |> assign(:per_page, @page_size)
-    |> assign(:total_pages, 0)
+    |> assign(:has_more_pages, false)
     |> assign(:expanded_rows, MapSet.new())
     |> assign(:sort_field, :requested_at)
     |> assign(:sort_direction, :desc)
+    # Start unlocked — consistent with the "start unlocked" invariant in load_timeline_data.
+    # The first search activates restriction if the count exceeds sort_row_threshold.
+    |> assign(:sort_restricted, false)
+    |> assign(:sort_row_threshold, sort_row_threshold())
+    |> assign(:search_loading, false)
+    |> assign(:search_ref, nil)
+    |> assign(:search_task_pid, nil)
+    |> assign(:search_timeout_ref, nil)
   end
 
   defp get_memory do

@@ -112,6 +112,8 @@ defmodule ReactiveProxyWeb do
       import ReactiveProxyWeb.Filters.ReactiveFilterCheckboxGroup
       import ReactiveProxyWeb.Filters.ReactiveFilterActionBar
       import ReactiveProxyWeb.Filters.ReactiveFilterPanel
+      # Formatting helpers
+      import ReactiveProxyWeb.CoreComponents, only: [format_integer: 1]
 
       # Common modules used in templates
       alias Phoenix.LiveView.JS

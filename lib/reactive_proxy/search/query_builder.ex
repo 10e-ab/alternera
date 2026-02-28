@@ -1021,8 +1021,11 @@ defmodule ReactiveProxy.Search.QueryBuilder do
 
   Supports:
   - Exact codes: "200", "404"
-  - Ranges: "2xx", "4xx", "5xx"
+  - Ranges: "2xx", "3xx", "4xx", "5xx"
   - Comma-separated: "200,404,500"
+
+  Note: `"5xx"` matches all codes ≥ 500 with no upper bound, including non-standard
+  CDN codes (e.g. 600–999). This is consistent with `TimelineStatusCodes`.
 
   ## Examples
 
@@ -1043,7 +1046,9 @@ defmodule ReactiveProxy.Search.QueryBuilder do
     do: filter(query, status_code >= 400 and status_code < 500)
 
   def apply_status_filter(query, "5xx"),
-    do: filter(query, status_code >= 500 and status_code < 600)
+    # No upper bound — matches 5xx and non-standard codes ≥ 600 (e.g. CDN codes),
+    # consistent with TimelineStatusCodes and search_live.ex apply_status_filter/2.
+    do: filter(query, status_code >= 500)
 
   def apply_status_filter(query, status_filter) do
     status_codes = parse_status_codes(status_filter)

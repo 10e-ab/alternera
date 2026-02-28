@@ -1482,7 +1482,7 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
       {:http2_completion, ^caller_ref, result} ->
         elapsed = System.monotonic_time(:millisecond) - request_start
 
-        if elapsed > 5000 do
+        if elapsed > 10_000 do
           Logger.warning(
             "[HTTP/2] Slow request completed after #{elapsed}ms for #{host}:#{port} path=#{path}"
           )

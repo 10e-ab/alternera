@@ -215,7 +215,11 @@ config :reactive_proxy,
     max_header_size_bytes: 8192,
     # Failed authentication rate limiting
     failed_auth_max_attempts: 10,
-    failed_auth_block_duration_ms: 60_000
+    failed_auth_block_duration_ms: 60_000,
+
+    # Maximum result set size that allows sorting by non-PK fields.
+    # When total_count exceeds this, only requested_at sort is allowed (uses PK index).
+    sort_row_threshold: 100_000
   ],
   # TLS configuration
   tls: [
