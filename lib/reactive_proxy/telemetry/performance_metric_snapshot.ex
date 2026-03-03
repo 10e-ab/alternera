@@ -72,6 +72,10 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetricSnapshot do
         :http2_queue_timeouts,
         :http2_fallbacks,
         :http2_streams_refused,
+        :stream_budget_exhausted,
+        :stream_budget_decreases,
+        :stream_budget_increases,
+        :http2_rst_stream_flow_timeout,
         :http2_goaway,
         # DB queue time
         :db_queue_time_avg,
@@ -223,6 +227,10 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetricSnapshot do
     attribute :http2_queue_timeouts, :integer, default: 0, public?: true
     attribute :http2_fallbacks, :integer, default: 0, public?: true
     attribute :http2_streams_refused, :integer, default: 0, public?: true
+    attribute :stream_budget_exhausted, :integer, default: 0, public?: true
+    attribute :stream_budget_decreases, :integer, default: 0, public?: true
+    attribute :stream_budget_increases, :integer, default: 0, public?: true
+    attribute :http2_rst_stream_flow_timeout, :integer, default: 0, public?: true
     attribute :http2_goaway, :integer, default: 0, public?: true
 
     # DB queue time

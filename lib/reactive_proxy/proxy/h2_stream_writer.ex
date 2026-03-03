@@ -432,6 +432,26 @@ defmodule ReactiveProxy.Proxy.H2StreamWriter do
   defp handle_done(state, upstream_result) do
     done_start = System.monotonic_time(:microsecond)
 
+    # Notify parent BEFORE writing END_STREAM to the socket.
+    #
+    # On low-latency connections (loopback), the client receives END_STREAM and
+    # immediately fires a new HEADERS frame. That TCP data arrives at the handler
+    # before {:stream_writer_complete} does, so drain_pending_completions finds
+    # nothing and the slot still appears occupied — causing a spurious
+    # REFUSED_STREAM at (N/N). Sending the message first ensures the handler
+    # frees the slot before the client can observe stream end and reuse it.
+    #
+    # build_result is called here; bytes_sent may be slightly low when a write
+    # buffer is still pending, but response_collector is already fully populated
+    # (the collector is updated as chunks arrive in handle_data, not at flush time).
+    task_complete_time = System.monotonic_time(:microsecond)
+
+    send(
+      state.parent_pid,
+      {:stream_writer_complete, state.stream_id, upstream_result, task_complete_time,
+       build_result(state)}
+    )
+
     # Flush any remaining buffered data with END_STREAM flag on the last frame.
     # Returns {state, :flushed | :empty} so we know if END_STREAM was already sent.
     {state, flush_result} = flush_write_buffer(state, end_stream: true)
@@ -446,15 +466,6 @@ defmodule ReactiveProxy.Proxy.H2StreamWriter do
       [:reactive_proxy, :hot_path, :h2_writer_completion],
       %{duration: done_duration},
       %{stream_id: state.stream_id, bytes_sent: state.bytes_sent, tenant_id: state.tenant_id}
-    )
-
-    # Notify parent of completion with timing
-    task_complete_time = System.monotonic_time(:microsecond)
-
-    send(
-      state.parent_pid,
-      {:stream_writer_complete, state.stream_id, upstream_result, task_complete_time,
-       build_result(state)}
     )
   end
 
@@ -931,6 +942,24 @@ defmodule ReactiveProxy.Proxy.H2StreamWriter do
           "[H2StreamWriter] Flow control timeout on stream #{state.stream_id} " <>
             "(conn_window=#{:atomics.get(state.outbound_window, 1)}, stream_window=#{state.stream_window})"
         )
+
+        # Send RST_STREAM so the client closes the stream immediately.
+        # Without this the client waits the full stream deadline (typically 60s)
+        # before surfacing a timeout error, because it never receives END_STREAM.
+        # CANCEL (0x08) signals the server is abandoning the stream.
+        case write_rst_stream(state, 0x08) do
+          :ok ->
+            :telemetry.execute(
+              [:reactive_proxy, :inbound, :http2, :rst_stream_flow_timeout],
+              %{count: 1},
+              %{stream_id: state.stream_id, connection_id: state.connection_id}
+            )
+
+          {:error, reason} ->
+            Logger.debug(
+              "[H2StreamWriter] RST_STREAM send failed on flow control timeout: #{inspect(reason)}"
+            )
+        end
 
         %{state | write_error: :flow_control_timeout}
     end

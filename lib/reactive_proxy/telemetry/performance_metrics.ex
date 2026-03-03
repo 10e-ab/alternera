@@ -56,6 +56,8 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   alias ReactiveProxy.Proxy.AcceptWorkerSupervisor
   alias ReactiveProxy.Proxy.ConnectionTracker
   alias ReactiveProxy.Proxy.ExchangeBuffer
+  alias ReactiveProxy.Proxy.FlowControl.Config, as: FlowControlConfig
+  alias ReactiveProxy.Proxy.MemoryPressure
   alias ReactiveProxy.Proxy.MintPoolHttpClient
   alias ReactiveProxy.Settings.Defaults, as: SettingsDefaults
   alias ReactiveProxy.StreamBuffer
@@ -127,6 +129,14 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     [:reactive_proxy, :exchange_buffer, :error],
     # Inbound HTTP/2 max_concurrent_streams enforcement
     [:reactive_proxy, :inbound, :http2, :stream_refused],
+    # Inbound HTTP/2 max_concurrent_streams SETTINGS update from StreamBudget
+    [:reactive_proxy, :inbound, :http2, :max_streams_update],
+    # StreamBudget adaptive concurrency events
+    [:reactive_proxy, :stream_budget, :exhausted],
+    [:reactive_proxy, :stream_budget, :decrease],
+    [:reactive_proxy, :stream_budget, :increase],
+    # H2StreamWriter RST_STREAM on flow control timeout
+    [:reactive_proxy, :inbound, :http2, :rst_stream_flow_timeout],
     # HTTP/1.1 pool connection reuse tracking
     [:reactive_proxy, :pool, :connection_decision],
     # HTTP/1.1 pool checkin tracking
@@ -1105,6 +1115,14 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       exchange_buffer_errors: %{},
       # Inbound HTTP/2 max_concurrent_streams enforcement
       inbound_http2_streams_refused: 0,
+      # StreamBudget adaptive concurrency
+      stream_budget_exhausted: 0,
+      stream_budget_decreases: 0,
+      stream_budget_increases: 0,
+      # H2StreamWriter RST_STREAM on flow control timeout
+      inbound_http2_rst_stream_flow_timeout: 0,
+      # max_concurrent_streams updates from StreamBudget broadcasts
+      inbound_http2_max_streams_updates: [],
       # Per-second request counts for peak RPS calculation
       # Map of {tenant_id, unix_second} => count
       rps_buckets: %{},
@@ -1857,6 +1875,56 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
          _meta
        ) do
     update_in(metrics, [:inbound_http2_streams_refused], &(&1 + count))
+  end
+
+  # StreamBudget exhausted (ETS counter hit budget limit)
+  defp record_metric(
+         metrics,
+         [:reactive_proxy, :stream_budget, :exhausted],
+         %{count: count},
+         _meta
+       ) do
+    update_in(metrics, [:stream_budget_exhausted], &(&1 + count))
+  end
+
+  # StreamBudget AIMD decrease
+  defp record_metric(
+         metrics,
+         [:reactive_proxy, :stream_budget, :decrease],
+         _measurements,
+         _meta
+       ) do
+    update_in(metrics, [:stream_budget_decreases], &(&1 + 1))
+  end
+
+  # StreamBudget additive increase
+  defp record_metric(
+         metrics,
+         [:reactive_proxy, :stream_budget, :increase],
+         _measurements,
+         _meta
+       ) do
+    update_in(metrics, [:stream_budget_increases], &(&1 + 1))
+  end
+
+  # max_concurrent_streams update pushed to handler from StreamBudget broadcast
+  defp record_metric(
+         metrics,
+         [:reactive_proxy, :inbound, :http2, :max_streams_update],
+         %{old_value: old_value, new_value: new_value},
+         _meta
+       ) do
+    update_in(metrics, [:inbound_http2_max_streams_updates], &[{old_value, new_value} | &1])
+  end
+
+  # H2StreamWriter RST_STREAM sent on flow control timeout
+  defp record_metric(
+         metrics,
+         [:reactive_proxy, :inbound, :http2, :rst_stream_flow_timeout],
+         %{count: count},
+         _meta
+       ) do
+    update_in(metrics, [:inbound_http2_rst_stream_flow_timeout], &(&1 + count))
   end
 
   # WebSocket upgrade (with detailed timing breakdown)
@@ -2864,10 +2932,61 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   end
 
   defp report_inbound_http2_stream_limiting(metrics) do
-    if metrics.inbound_http2_streams_refused > 0 do
+    refused = metrics.inbound_http2_streams_refused
+    exhausted = Map.get(metrics, :stream_budget_exhausted, 0)
+    decreases = Map.get(metrics, :stream_budget_decreases, 0)
+    increases = Map.get(metrics, :stream_budget_increases, 0)
+    rst_flow = Map.get(metrics, :inbound_http2_rst_stream_flow_timeout, 0)
+    updates = Map.get(metrics, :inbound_http2_max_streams_updates, [])
+
+    has_data =
+      refused > 0 or exhausted > 0 or decreases > 0 or increases > 0 or rst_flow > 0
+
+    if has_data do
       IO.puts("\n  INBOUND HTTP/2 STREAM LIMITING")
       IO.puts("  " <> String.duplicate("-", 40))
-      IO.puts("  Streams refused (REFUSED_STREAM): #{metrics.inbound_http2_streams_refused}")
+
+      report_stream_refusals(refused, exhausted)
+      report_rst_flow(rst_flow)
+      report_aimd(decreases, increases)
+      report_stream_reductions(updates)
+    end
+  end
+
+  defp report_stream_refusals(refused, exhausted) do
+    if refused > 0, do: IO.puts("  Streams refused (max_concurrent_streams): #{refused}")
+    if exhausted > 0, do: IO.puts("  Streams refused (stream_budget exhausted): #{exhausted}")
+
+    if refused > 0 or exhausted > 0 do
+      IO.puts("  Total streams refused: #{refused + exhausted}")
+    end
+  end
+
+  defp report_rst_flow(0), do: :ok
+
+  defp report_rst_flow(rst_flow) do
+    IO.puts("  RST_STREAM sent (flow control timeout): #{rst_flow}")
+  end
+
+  defp report_aimd(0, 0), do: :ok
+
+  defp report_aimd(decreases, increases) do
+    IO.puts("  StreamBudget AIMD: #{decreases} decrease(s), #{increases} increase(s)")
+  end
+
+  defp report_stream_reductions([]), do: :ok
+
+  defp report_stream_reductions(updates) do
+    reductions = Enum.filter(updates, fn {old, new} -> new < old end)
+
+    if reductions != [] do
+      min_new = reductions |> Enum.map(&elem(&1, 1)) |> Enum.min()
+      max_old = reductions |> Enum.map(&elem(&1, 0)) |> Enum.max()
+
+      IO.puts(
+        "  max_concurrent_streams reductions: #{length(reductions)} " <>
+          "(#{max_old} → #{min_new} min observed)"
+      )
     end
   end
 
@@ -4221,6 +4340,11 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       http2_queue_wait_timeout: metrics.http2_queue_wait_timeout,
       http2_fallback_reasons: metrics.http2_fallback_reasons,
       inbound_http2_streams_refused: metrics.inbound_http2_streams_refused,
+      stream_budget_exhausted: Map.get(metrics, :stream_budget_exhausted, 0),
+      stream_budget_decreases: Map.get(metrics, :stream_budget_decreases, 0),
+      stream_budget_increases: Map.get(metrics, :stream_budget_increases, 0),
+      inbound_http2_rst_stream_flow_timeout:
+        Map.get(metrics, :inbound_http2_rst_stream_flow_timeout, 0),
       http2_goaway_count: Map.get(metrics, :http2_goaway_count, 0),
       # DB queue times are global
       db_main_queue_time: metrics.db_main_queue_time,
@@ -4433,6 +4557,10 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       http2_queue_timeouts: metrics.http2_queue_wait_timeout,
       http2_fallbacks: Enum.sum(Map.values(metrics.http2_fallback_reasons || %{})),
       http2_streams_refused: metrics.inbound_http2_streams_refused,
+      stream_budget_exhausted: Map.get(metrics, :stream_budget_exhausted, 0),
+      stream_budget_decreases: Map.get(metrics, :stream_budget_decreases, 0),
+      stream_budget_increases: Map.get(metrics, :stream_budget_increases, 0),
+      http2_rst_stream_flow_timeout: Map.get(metrics, :inbound_http2_rst_stream_flow_timeout, 0),
       http2_goaway: Map.get(metrics, :http2_goaway_count, 0),
       # HTTP/2 pool mailbox metrics
       http2_mailbox_depth_avg:
@@ -5171,7 +5299,19 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       pools: tenant_pools,
       summary: summary,
       pool_config: pool_config,
-      perf_metrics: perf_metrics
+      perf_metrics: perf_metrics,
+      memory_pressure: build_memory_pressure_stats()
+    }
+  end
+
+  defp build_memory_pressure_stats do
+    {available, total} = MemoryPressure.read_system_memory()
+    window_bytes = FlowControlConfig.effective_window_bytes()
+
+    %{
+      window_bytes: window_bytes,
+      available_bytes: available,
+      total_bytes: total
     }
   end
 
@@ -5287,6 +5427,10 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       http2_queue_timeouts: metrics.http2_queue_wait_timeout,
       http2_fallbacks: Enum.sum(Map.values(metrics.http2_fallback_reasons)),
       http2_streams_refused: metrics.inbound_http2_streams_refused,
+      stream_budget_exhausted: Map.get(metrics, :stream_budget_exhausted, 0),
+      stream_budget_decreases: Map.get(metrics, :stream_budget_decreases, 0),
+      stream_budget_increases: Map.get(metrics, :stream_budget_increases, 0),
+      http2_rst_stream_flow_timeout: Map.get(metrics, :inbound_http2_rst_stream_flow_timeout, 0),
       http2_goaway: Map.get(metrics, :http2_goaway_count, 0),
       # DB queue time
       db_queue_time_avg: db_queue_stats.avg,

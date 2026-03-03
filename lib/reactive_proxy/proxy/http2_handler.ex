@@ -842,14 +842,18 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     {:noreply, state}
   end
 
-  # Deferred shutdown timeout - force stop if writers didn't complete in time
+  # Deferred shutdown timeout - stop the handler, warning only if writers stalled
   @impl GenServer
   def handle_info(:deferred_shutdown_timeout, state) do
-    active_stream_ids = Map.keys(state.active_writers)
+    if map_size(state.active_writers) > 0 do
+      active_stream_ids = Map.keys(state.active_writers)
 
-    Logger.warning(
-      "[HTTP/2] Deferred shutdown timeout - #{map_size(state.active_writers)} writers still active (streams: #{inspect(active_stream_ids)}), forcing stop"
-    )
+      Logger.warning(
+        "[HTTP/2] Deferred shutdown timeout - #{map_size(state.active_writers)} writers still active (streams: #{inspect(active_stream_ids)}), forcing stop"
+      )
+    else
+      Logger.debug("[HTTP/2] Deferred shutdown - clean stop (0 writers)")
+    end
 
     {:stop, :normal, state}
   end
@@ -939,7 +943,10 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     end
   end
 
-  # Stream budget update - adjust local max_concurrent_streams to match tenant budget
+  # Stream budget update - adjust local max_concurrent_streams to match tenant budget.
+  # For H1 outbound tenants the StreamBudget (sized for H2 outbound) is not applicable.
+  # Instead recompute the H1 pool share so each broadcast triggers a rebalance as
+  # the number of active H2 connections changes.
   @impl GenServer
   def handle_info({:stream_budget_update, new_max_streams}, state) do
     current = state.settings.max_concurrent_streams
@@ -947,6 +954,12 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     if new_max_streams != current do
       Logger.debug(
         "[HTTP/2] Stream budget update: max_concurrent_streams #{current} -> #{new_max_streams}"
+      )
+
+      :telemetry.execute(
+        [:reactive_proxy, :inbound, :http2, :max_streams_update],
+        %{old_value: current, new_value: new_max_streams},
+        %{connection_id: state.connection_id}
       )
 
       send_settings_update(state, new_max_streams)
@@ -1115,18 +1128,23 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
             Logger.debug("[HTTP/2] Connection closing: #{inspect(reason)}")
             send_goaway(new_state, 0x00, "")
 
-            # Schedule deferred shutdown timeout - for active writers to finish,
-            # or for idle connections to not hang indefinitely waiting for tcp_closed
             if is_nil(new_state.shutdown_timer) do
-              timer = Process.send_after(self(), :deferred_shutdown_timeout, 5_000)
-
               if map_size(new_state.active_writers) > 0 do
+                # Writers still active — defer so they can finish recording exchanges.
+                # Schedule a safety-net timeout in case writers stall.
+                timer = Process.send_after(self(), :deferred_shutdown_timeout, 5_000)
+
                 Logger.debug(
                   "[HTTP/2] Deferring shutdown from GOAWAY - #{map_size(new_state.active_writers)} writers still active"
                 )
-              end
 
-              %{new_state | closing: true, shutdown_timer: timer}
+                %{new_state | closing: true, shutdown_timer: timer}
+              else
+                # No writers active — trigger immediate stop via message so the
+                # GenServer loop processes any already-queued messages first.
+                send(self(), :deferred_shutdown_timeout)
+                %{new_state | closing: true}
+              end
             else
               %{new_state | closing: true}
             end
@@ -1287,6 +1305,14 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     Logger.debug(
       "[HTTP/2 Inbound] HEADERS stream=#{stream_id} flags=#{flags} active_streams=#{map_size(state.streams)}"
     )
+
+    # Drain any pending stream completion messages before checking the limit.
+    # The H2StreamWriter sends END_STREAM to the socket, then sends
+    # {:stream_writer_complete} to us. On low-latency connections (localhost),
+    # the client receives END_STREAM and fires new HEADERS before the completion
+    # message is processed, causing a spurious (20/20) refusal. Draining here
+    # ensures completed streams are removed from state.streams before we check.
+    state = drain_pending_completions(state)
 
     # Enforce max_concurrent_streams limit (RFC 7540 Section 5.1.2)
     # Streams are deleted from state.streams on completion (never set to :closed),

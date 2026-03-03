@@ -34,10 +34,9 @@ defmodule ReactiveProxy.Proxy.StreamBudget do
 
   # Defaults (overridable via config)
   #
-  # @default_initial: starting budget on first burst for a tenant. AIMD recovers up to
-  # this value after a decrease, then stays flat. Set high enough for normal peak traffic
-  # to avoid RST_STREAM under healthy conditions.
-  @default_initial 3_000
+  # Fallback used only when :stream_budget_initial is absent from Application config.
+  # The authoritative value lives in config/config.exs under :proxy_defaults.
+  @default_initial 10_000
   @default_min 100
   @default_min_per_connection 2
   @default_increase_step 50
@@ -426,23 +425,13 @@ defmodule ReactiveProxy.Proxy.StreamBudget do
                 broadcast_budget_update(tenant_id, new_budget, config.min_per_connection)
                 {ld, lp, lcc}
 
-              # Steady-state rebalancing: when budget is at initial and connections exist,
-              # broadcast the per-connection fair share so new connections that joined since
-              # the last tick get properly reflected across all handlers. Only broadcast
-              # when the connection count has changed to avoid redundant Registry dispatches.
-              # Note: registry_count and broadcast_budget_update's internal length(entries)
-              # may differ if a connection joins/leaves between the two calls. This is
-              # harmless — at worst we send one extra broadcast or skip one; the handler
-              # deduplicates SETTINGS frames when the value hasn't changed.
+              # When budget is at initial (no AIMD pressure), skip rebalancing broadcasts.
+              # New connections call stream_budget_per_connection at auth time and get
+              # the correct fair share. Broadcasting during a burst causes mid-burst
+              # SETTINGS reductions as connection count grows, which creates refused streams.
+              # Only AIMD decrease/increase handlers broadcast when pressure is actually observed.
               current_budget >= config.initial ->
-                conn_count = registry_count(tenant_id)
-                prev_count = Map.get(lcc, tenant_id, 0)
-
-                if conn_count != prev_count do
-                  broadcast_budget_update(tenant_id, current_budget, config.min_per_connection)
-                end
-
-                {ld, lp, Map.put(lcc, tenant_id, conn_count)}
+                {ld, lp, lcc}
 
               true ->
                 {ld, lp, lcc}
@@ -542,12 +531,6 @@ defmodule ReactiveProxy.Proxy.StreamBudget do
     ])
   rescue
     ArgumentError -> :ok
-  end
-
-  defp registry_count(tenant_id) do
-    length(Registry.lookup(ReactiveProxy.Http2HandlerRegistry, tenant_id))
-  rescue
-    _ -> 0
   end
 
   defp broadcast_budget_update(tenant_id, budget, min_per_connection) do

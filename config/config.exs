@@ -195,9 +195,11 @@ config :reactive_proxy,
 
     # Per-tenant HTTP/2 stream budget (AIMD adaptive limiting)
     # Total concurrent streams allowed across all connections for one tenant.
-    # stream_budget_initial: starting budget on first burst. AIMD recovers up to this value
-    # after a decrease. Should cover normal peak traffic so RST_STREAM only fires for overload.
-    stream_budget_initial: 3_000,
+    # stream_budget_initial: starting budget on first burst for a tenant. AIMD recovers up to
+    # this value after a decrease. Should cover normal peak traffic so RST_STREAM only fires
+    # under real overload. With max_concurrent_streams_fallback=100, the division cap only
+    # reduces per-connection SETTINGS below 100 when connections > budget/100.
+    stream_budget_initial: 10_000,
     stream_budget_min: 100,
     # Minimum streams per connection (never starve a connection)
     stream_budget_min_per_connection: 2,
@@ -207,8 +209,12 @@ config :reactive_proxy,
     stream_budget_tick_ms: 2_000,
 
     # Security hardening (pre-authentication protection)
-    # Per-IP connection limit before authentication (prevents single-IP flood)
-    max_connections_per_ip: 1000,
+    # Per-IP connection limit before authentication (prevents single-IP flood).
+    # 5000 is required for HTTP/2 multiplexing where a single IP may legitimately
+    # open many connections (e.g. browser + build tools + CI). The stream_budget
+    # AIMD mechanism provides per-tenant backpressure above this layer.
+    # Override via REACTIVE_PROXY_MAX_CONNECTIONS_PER_IP env var.
+    max_connections_per_ip: 5000,
     # Maximum number of headers per request (Apache default: 100)
     max_header_count: 100,
     # Maximum size of a single header value in bytes (8KB)

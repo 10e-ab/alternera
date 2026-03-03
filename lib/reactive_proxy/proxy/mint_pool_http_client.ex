@@ -555,6 +555,11 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
   defp default_port(:https), do: 443
 
   defp make_http1_request(tenant_id, scheme, host, port, path, method, headers, body, opts) do
+    # Ensure persistent connections are requested — some servers only keep the connection
+    # alive when the client explicitly asks. This header is HTTP/1.1-only (RFC 7540 §8.1.2.2
+    # forbids connection-specific headers in HTTP/2), so it must be injected here rather than
+    # in the protocol-agnostic request-building layer.
+    headers = [{"connection", "keep-alive"} | headers]
     pool_name = ensure_http1_pool_exists(tenant_id, host, port, opts)
     touch_http1_pool(pool_name)
     retry_policy = Keyword.get(opts, :retry_policy, :safe)
