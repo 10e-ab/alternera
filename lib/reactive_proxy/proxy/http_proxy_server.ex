@@ -1710,7 +1710,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
     if should_intercept_connect?(tenant_id, host) do
       Logger.debug(
-        "[CONNECT] Intercepting traffic for #{host}:#{port} (routing rules or recording enabled)"
+        "[CONNECT] Intercepting traffic for #{host}:#{port} (routing rules configured)"
       )
 
       handle_connect_with_protocol_detection(
@@ -1730,9 +1730,13 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   defp should_intercept_connect?(nil, _host), do: false
 
   defp should_intercept_connect?(tenant_id, host) do
-    should_record = not should_ignore_host?(host, tenant_id)
-    has_possible_rules = has_possible_routing_rules?(tenant_id, host)
-    should_record || has_possible_rules
+    # If the host is explicitly ignored (passthrough), skip interception entirely.
+    # Routing rules should not override an explicit passthrough configuration.
+    if should_ignore_host?(host, tenant_id) do
+      false
+    else
+      has_possible_routing_rules?(tenant_id, host)
+    end
   end
 
   defp has_possible_routing_rules?(tenant_id, host) do
@@ -5991,7 +5995,8 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       collector: collector,
       result_pid: result_pid,
       streaming_request_id: streaming_request_id,
-      streaming_atomics: streaming_atomics
+      streaming_atomics: streaming_atomics,
+      pool_info: nil
     }
 
     {Keyword.put(opts, :response_callback, callback), streaming_state}
@@ -6033,10 +6038,18 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       inline_mode = self() == target_pid
 
       case message do
-        # Pool info is sent by HTTP/2 pool for backpressure signaling
-        # In inline mode (HTTP/1.1), we don't need it - backpressure is via direct socket writes
-        # In HTTP/2 mode, the H2StreamWriter handles backpressure separately
-        {:pool_info, _pool_pid, _ref} ->
+        # Pool info is sent by HTTP/2 pool for backpressure signaling.
+        # Forward to the streaming loop so it can send :data_sent confirmations
+        # back to the pool, allowing connection_buffer_size to drain and the
+        # buffer alarm to clear. Without this, the alarm fires at 16MB and
+        # never clears, stalling all HTTP/2 streams on the connection.
+        {:pool_info, pool_pid, ref} ->
+          if inline_mode do
+            Process.put({:inline_pool_info, streaming_request_id}, {pool_pid, ref})
+          else
+            send(target_pid, {:streaming_pool_info, streaming_request_id, pool_pid, ref})
+          end
+
           :ok
 
         {:status, status} ->
@@ -6171,12 +6184,22 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         # STREAMING MODE: Write directly to client socket (BLOCKING = backpressure!)
         case send_chunked_data_inline(socket, socket_type, chunk) do
           :ok ->
+            chunk_size = byte_size(chunk)
+
+            # Notify H2 pool that data was delivered so it can decrement
+            # connection_buffer_size and clear the buffer alarm if needed.
+            # nil connection_id: inline paths have no H2StreamWriter connection_id.
+            case Process.get({:inline_pool_info, streaming_request_id}) do
+              {pool_pid, ref} -> send(pool_pid, {:data_sent, nil, ref, chunk_size})
+              nil -> :ok
+            end
+
             # Update collector for recording
             {updated_collector, _stopped} = update_inline_collector(state.collector, chunk)
 
             Process.put({:inline_state, streaming_request_id}, %{
               state
-              | bytes_written: state.bytes_written + byte_size(chunk),
+              | bytes_written: state.bytes_written + chunk_size,
                 collector: updated_collector
             })
 
@@ -6300,7 +6323,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   # Real-time streaming loop for async HTTP/2 requests
   # Processes messages as they arrive instead of buffering them
   defp execute_realtime_streaming_loop(streaming_state, caller_ref, opts) do
-    Logger.info(
+    Logger.debug(
       "[execute_realtime_streaming_loop] Starting for caller_ref=#{inspect(caller_ref)}"
     )
 
@@ -6317,7 +6340,8 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       headers_sent: false,
       bytes_received: 0,
       chunks_count: 0,
-      error: nil
+      error: nil,
+      pool_info: nil
     }
 
     do_realtime_streaming_loop(loop_state, timeout)
@@ -6328,7 +6352,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     %{streaming_state: state, caller_ref: caller_ref} = loop_state
     current_request_id = state.streaming_request_id
 
-    Logger.info(
+    Logger.debug(
       "[do_realtime_streaming_loop] Waiting for messages, current_request_id=#{inspect(current_request_id)}"
     )
 
@@ -6379,6 +6403,13 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           do_realtime_streaming_loop(new_loop_state, timeout)
         end
 
+      {:streaming_pool_info, ^current_request_id, pool_pid, ref} ->
+        # Store pool info so handle_forwarded_chunk can send :data_sent confirmations,
+        # keeping the H2 pool's connection_buffer_size from accumulating and triggering
+        # the buffer alarm that stalls all streams on the connection.
+        new_loop_state = %{loop_state | pool_info: {pool_pid, ref}}
+        do_realtime_streaming_loop(new_loop_state, timeout)
+
       {:http2_completion, ^caller_ref, {:ok, response}} ->
         # Request complete - finalize
         finalize_realtime_streaming(loop_state, {:ok, response})
@@ -6411,6 +6442,15 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     case send_chunked_data_safe(socket, chunk) do
       :ok ->
         updated_collector = add_chunk_to_collector(loop_state.collector, chunk)
+
+        # Notify the H2 pool that data was delivered to the downstream client so it can
+        # decrement connection_buffer_size and clear the buffer alarm if needed.
+        # Without this, the alarm fires at 16MB and never clears, stalling all streams.
+        # nil connection_id: realtime streaming paths have no H2StreamWriter connection_id.
+        case loop_state.pool_info do
+          {pool_pid, ref} -> send(pool_pid, {:data_sent, nil, ref, byte_size(chunk)})
+          nil -> :ok
+        end
 
         %{
           loop_state
@@ -6781,6 +6821,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     Process.delete({:inline_status, streaming_request_id})
     Process.delete({:inline_collector, streaming_request_id})
     Process.delete({:inline_buffer, streaming_request_id})
+    Process.delete({:inline_pool_info, streaming_request_id})
   end
 
   defp reconstruct_response_body(response, %{headers_sent: true}), do: response
@@ -6867,6 +6908,13 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           if state.headers_sent do
             send_chunked_data(state.socket, chunk)
 
+            # Notify H2 pool that data was delivered so connection_buffer_size can drain.
+            # nil connection_id: sync streaming paths have no H2StreamWriter connection_id.
+            case state.pool_info do
+              {pool_pid, ref} -> send(pool_pid, {:data_sent, nil, ref, byte_size(chunk)})
+              nil -> :ok
+            end
+
             %{
               state
               | bytes_received: state.bytes_received + byte_size(chunk),
@@ -6882,6 +6930,11 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           end
 
         process_streaming_loop(new_state, response, chunks_count + 1)
+
+      {:streaming_pool_info, ^current_request_id, pool_pid, ref} ->
+        # Store pool info so we can send :data_sent confirmations after writing each chunk
+        new_state = %{state | pool_info: {pool_pid, ref}}
+        process_streaming_loop(new_state, response, chunks_count)
 
       {:streaming_response, _stale_request_id, _message} ->
         # Discard messages from stale retry/fallback attempts
@@ -7202,116 +7255,44 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     end
   end
 
+  # Single-process CONNECT tunnel: both sockets owned by the handler process.
+  # No spawning, no socket transfer, no ETS — just a unified receive loop.
+  # At 2000 concurrent tunnels: 2000 processes instead of 6000.
   defp tunnel_data(client_socket, upstream_socket, tenant_id, host, inbound_id) do
-    parent = self()
-
-    # Create shared ETS table for byte tracking (unique per tunnel)
-    stats_table = :ets.new(:tunnel_stats, [:set, :public])
-    :ets.insert(stats_table, {:bytes_sent, 0})
-    :ets.insert(stats_table, {:bytes_received, 0})
-
-    pid1 =
-      spawn_link(fn ->
-        tunnel_loop(
-          client_socket,
-          upstream_socket,
-          parent,
-          :client_to_upstream,
-          stats_table,
-          :bytes_sent
-        )
-      end)
-
-    pid2 =
-      spawn_link(fn ->
-        tunnel_loop(
-          upstream_socket,
-          client_socket,
-          parent,
-          :upstream_to_client,
-          stats_table,
-          :bytes_received
-        )
-      end)
-
-    # Transfer socket control to the tunnel processes so active-mode messages
-    # are delivered to them, not the calling process. Must be called from the
-    # current controlling process (parent) before enabling active mode.
-    tunnel_transfer_control(client_socket, pid1)
-    tunnel_transfer_control(upstream_socket, pid2)
-
-    # Enable active mode after control transfer so messages go to pid1/pid2
+    # Both sockets already controlled by self() — no transfer needed.
     tunnel_set_active(client_socket)
     tunnel_set_active(upstream_socket)
 
-    # Wait for one of the tunnels to close
-    result =
-      receive do
-        {:tunnel_closed, _direction, _reason} ->
-          # Kill both tunnel processes first to prevent ETS race condition
-          Process.exit(pid1, :kill)
-          Process.exit(pid2, :kill)
+    tunnel_timeout = get_inbound_timeout(:tunnel_idle_timeout_ms, 600_000)
 
-          # Get final byte counts before cleanup
-          [{:bytes_sent, bytes_sent}] = :ets.lookup(stats_table, :bytes_sent)
-          [{:bytes_received, bytes_received}] = :ets.lookup(stats_table, :bytes_received)
+    {bytes_sent, bytes_received, reason} =
+      unified_tunnel_loop(client_socket, upstream_socket, tunnel_timeout, 0, 0)
 
-          # Track bytes if we have tenant_id and host
-          if tenant_id && host && (bytes_sent > 0 || bytes_received > 0) do
-            PassthroughStatsCollector.record_passthrough_request(tenant_id, %{
-              type: :https_passthrough,
-              host: host,
-              bytes_sent: bytes_sent,
-              bytes_received: bytes_received
-            })
-          end
-
-          # Record inbound connection close with byte stats
-          if inbound_id do
-            ConnectionRecorder.record_inbound_close(inbound_id, :normal, %{
-              bytes_sent: bytes_sent,
-              bytes_received: bytes_received
-            })
-          end
-
-          # Close both sockets
-          :gen_tcp.close(client_socket)
-          :gen_tcp.close(upstream_socket)
-          :ets.delete(stats_table)
-          :ok
-      after
-        # 5 minute timeout
-        300_000 ->
-          Process.exit(pid1, :kill)
-          Process.exit(pid2, :kill)
-
-          # Get final byte counts before cleanup
-          [{:bytes_sent, bytes_sent}] = :ets.lookup(stats_table, :bytes_sent)
-          [{:bytes_received, bytes_received}] = :ets.lookup(stats_table, :bytes_received)
-
-          # Record inbound connection close (timeout) with byte stats
-          if inbound_id do
-            ConnectionRecorder.record_inbound_close(inbound_id, :idle_timeout, %{
-              bytes_sent: bytes_sent,
-              bytes_received: bytes_received
-            })
-          end
-
-          :gen_tcp.close(client_socket)
-          :gen_tcp.close(upstream_socket)
-          :ets.delete(stats_table)
-          :timeout
-      end
-
-    result
-  end
-
-  # Transfer socket controlling process so active-mode messages are delivered to pid
-  defp tunnel_transfer_control(socket, pid) do
-    case socket do
-      s when is_tuple(s) and elem(s, 0) == :sslsocket -> :ssl.controlling_process(s, pid)
-      s when is_port(s) -> :gen_tcp.controlling_process(s, pid)
+    # Track bytes if we have tenant_id and host
+    if tenant_id && host && (bytes_sent > 0 || bytes_received > 0) do
+      PassthroughStatsCollector.record_passthrough_request(tenant_id, %{
+        type: :https_passthrough,
+        host: host,
+        bytes_sent: bytes_sent,
+        bytes_received: bytes_received
+      })
     end
+
+    # Record inbound connection close with byte stats
+    if inbound_id do
+      close_reason = if reason == :timeout, do: :idle_timeout, else: :normal
+
+      ConnectionRecorder.record_inbound_close(inbound_id, close_reason, %{
+        bytes_sent: bytes_sent,
+        bytes_received: bytes_received
+      })
+    end
+
+    # Close both sockets (handles both TCP and SSL)
+    close_tunnel_socket(client_socket)
+    close_tunnel_socket(upstream_socket)
+
+    if reason == :timeout, do: :timeout, else: :ok
   end
 
   # Enable active mode on a socket (TCP or SSL)
@@ -7322,111 +7303,124 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     end
   end
 
-  defp tunnel_loop(from_socket, to_socket, parent, direction, stats_table, stats_key) do
-    # Use upstream timeout for tunnel idle to match long-running requests
-    # Previously 30s caused failures for long HTTPS requests through CONNECT
-    tunnel_timeout = get_inbound_timeout(:tunnel_idle_timeout_ms, 600_000)
-
-    # Use active socket mode to avoid blocking on recv
-    # This ensures HTTP/2 WINDOW_UPDATE frames are delivered promptly in both directions
+  # Unified tunnel loop: handles messages from both client and upstream sockets
+  # in a single process. Byte counts are simple integer accumulators.
+  defp unified_tunnel_loop(client, upstream, timeout, bytes_sent, bytes_recv) do
     receive do
-      # Handle TCP socket messages
-      {:tcp, ^from_socket, data} ->
-        tunnel_forward_data(
-          data,
-          to_socket,
-          from_socket,
-          parent,
-          direction,
-          stats_table,
-          stats_key
-        )
+      # Client → Upstream (TCP)
+      {:tcp, ^client, data} ->
+        case :gen_tcp.send(upstream, data) do
+          :ok ->
+            unified_tunnel_loop(
+              client,
+              upstream,
+              timeout,
+              bytes_sent + byte_size(data),
+              bytes_recv
+            )
 
-      {:tcp_passive, ^from_socket} ->
-        # Socket delivered 100 messages and went passive - re-enable active mode
-        :inet.setopts(from_socket, [{:active, 100}])
-        tunnel_loop(from_socket, to_socket, parent, direction, stats_table, stats_key)
+          {:error, reason} ->
+            {bytes_sent, bytes_recv, reason}
+        end
 
-      {:tcp_closed, ^from_socket} ->
-        Logger.debug("Tunnel closed (#{direction}): connection closed")
-        send(parent, {:tunnel_closed, direction, :normal})
+      # Upstream → Client (TCP)
+      {:tcp, ^upstream, data} ->
+        case :gen_tcp.send(client, data) do
+          :ok ->
+            unified_tunnel_loop(
+              client,
+              upstream,
+              timeout,
+              bytes_sent,
+              bytes_recv + byte_size(data)
+            )
 
-      {:tcp_error, ^from_socket, reason} ->
-        Logger.debug("Tunnel error (#{direction}): #{inspect(reason)}")
-        send(parent, {:tunnel_closed, direction, reason})
+          {:error, reason} ->
+            {bytes_sent, bytes_recv, reason}
+        end
 
-      # Handle SSL socket messages (for client connections over HTTPS)
-      {:ssl, ^from_socket, data} ->
-        tunnel_forward_data(
-          data,
-          to_socket,
-          from_socket,
-          parent,
-          direction,
-          stats_table,
-          stats_key
-        )
+      # Re-enable active mode when either socket goes passive (TCP)
+      {:tcp_passive, ^client} ->
+        :inet.setopts(client, [{:active, 100}])
+        unified_tunnel_loop(client, upstream, timeout, bytes_sent, bytes_recv)
 
-      {:ssl_passive, ^from_socket} ->
-        # SSL socket delivered 100 messages and went passive - re-enable active mode
-        :ssl.setopts(from_socket, [{:active, 100}])
-        tunnel_loop(from_socket, to_socket, parent, direction, stats_table, stats_key)
+      {:tcp_passive, ^upstream} ->
+        :inet.setopts(upstream, [{:active, 100}])
+        unified_tunnel_loop(client, upstream, timeout, bytes_sent, bytes_recv)
 
-      {:ssl_closed, ^from_socket} ->
-        Logger.debug("Tunnel closed (#{direction}): SSL connection closed")
-        send(parent, {:tunnel_closed, direction, :normal})
+      # Connection closed (TCP)
+      {:tcp_closed, _} ->
+        {bytes_sent, bytes_recv, :normal}
 
-      {:ssl_error, ^from_socket, reason} ->
-        Logger.debug("Tunnel error (#{direction}): SSL #{inspect(reason)}")
-        send(parent, {:tunnel_closed, direction, reason})
+      {:tcp_error, _, reason} ->
+        {bytes_sent, bytes_recv, reason}
+
+      # Client → Upstream (SSL)
+      {:ssl, ^client, data} ->
+        case send_to_tunnel_socket(upstream, data) do
+          :ok ->
+            unified_tunnel_loop(
+              client,
+              upstream,
+              timeout,
+              bytes_sent + byte_size(data),
+              bytes_recv
+            )
+
+          {:error, reason} ->
+            {bytes_sent, bytes_recv, reason}
+        end
+
+      # Upstream → Client (SSL)
+      {:ssl, ^upstream, data} ->
+        case send_to_tunnel_socket(client, data) do
+          :ok ->
+            unified_tunnel_loop(
+              client,
+              upstream,
+              timeout,
+              bytes_sent,
+              bytes_recv + byte_size(data)
+            )
+
+          {:error, reason} ->
+            {bytes_sent, bytes_recv, reason}
+        end
+
+      # Re-enable active mode when either socket goes passive (SSL)
+      {:ssl_passive, ^client} ->
+        :ssl.setopts(client, [{:active, 100}])
+        unified_tunnel_loop(client, upstream, timeout, bytes_sent, bytes_recv)
+
+      {:ssl_passive, ^upstream} ->
+        :ssl.setopts(upstream, [{:active, 100}])
+        unified_tunnel_loop(client, upstream, timeout, bytes_sent, bytes_recv)
+
+      # Connection closed (SSL)
+      {:ssl_closed, _} ->
+        {bytes_sent, bytes_recv, :normal}
+
+      {:ssl_error, _, reason} ->
+        {bytes_sent, bytes_recv, reason}
     after
-      tunnel_timeout ->
-        Logger.debug("Tunnel timeout (#{direction}): no data for #{tunnel_timeout}ms")
-        send(parent, {:tunnel_closed, direction, :timeout})
+      timeout ->
+        {bytes_sent, bytes_recv, :timeout}
     end
   end
 
-  # Helper function to forward data in tunnel (handles both TCP and SSL sockets)
-  defp tunnel_forward_data(
-         data,
-         to_socket,
-         from_socket,
-         parent,
-         direction,
-         stats_table,
-         stats_key
-       ) do
-    # Track bytes - wrapped in try/catch to handle race condition where
-    # ETS table is deleted while we're still processing
-    byte_size = byte_size(data)
-
-    try do
-      :ets.update_counter(stats_table, stats_key, byte_size)
-    catch
-      :error, :badarg ->
-        # ETS table was deleted, tunnel is being torn down
-        :ok
+  # Send data to either a TCP or SSL socket
+  defp send_to_tunnel_socket(socket, data) do
+    case socket do
+      s when is_tuple(s) and elem(s, 0) == :sslsocket -> :ssl.send(s, data)
+      s when is_port(s) -> :gen_tcp.send(s, data)
     end
+  end
 
-    # Send to destination socket
-    send_result =
-      case to_socket do
-        # SSL socket (tuple)
-        socket when is_tuple(socket) and elem(socket, 0) == :sslsocket ->
-          :ssl.send(socket, data)
-
-        # TCP socket (port)
-        socket when is_port(socket) ->
-          :gen_tcp.send(socket, data)
-      end
-
-    case send_result do
-      :ok ->
-        tunnel_loop(from_socket, to_socket, parent, direction, stats_table, stats_key)
-
-      {:error, reason} ->
-        Logger.debug("Tunnel send failed (#{direction}): #{inspect(reason)}")
-        send(parent, {:tunnel_closed, direction, reason})
+  # Close either a TCP or SSL socket
+  defp close_tunnel_socket(socket) do
+    case socket do
+      s when is_tuple(s) and elem(s, 0) == :sslsocket -> :ssl.close(s)
+      s when is_port(s) -> :gen_tcp.close(s)
     end
   end
 
