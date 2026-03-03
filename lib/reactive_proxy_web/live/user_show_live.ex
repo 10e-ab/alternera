@@ -455,16 +455,16 @@ defmodule ReactiveProxyWeb.UserShowLive do
     query_params =
       params
       |> Map.drop(["id"])
-      |> Enum.filter(fn
-        {_key, list} when is_list(list) -> list != []
-        {_key, ""} -> false
-        {_key, nil} -> false
-        {_key, _value} -> true
+      |> Enum.reject(fn
+        {_key, list} when is_list(list) -> list == []
+        {_key, ""} -> true
+        {_key, nil} -> true
+        {_key, _value} -> false
       end)
-      |> Enum.into(%{})
+      |> Map.new()
 
     if map_size(query_params) > 0 do
-      "/users/#{user_id}?" <> URI.encode_query(query_params)
+      "/users/#{user_id}?" <> SafeParams.encode_query(query_params)
     else
       "/users/#{user_id}"
     end

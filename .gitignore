@@ -73,8 +73,18 @@ load_test/reports/*
 system_test/reports/*
 !system_test/reports/.gitkeep
 
+# Download test API key (created once, reused)
+.download_test_api_key
+
+# Download test reports
+download_test/reports/*
+!download_test/reports/.gitkeep
+
+# Download test tmp (generated files, Maven repos)
+download_test/tmp/*
+!download_test/tmp/.gitkeep
+
 # Ralph per-run state (tooling is versioned, state is not)
-scripts/ralph/prd.json
-scripts/ralph/progress.txt
-scripts/ralph/.last-branch
-scripts/ralph/archive/
+ralph/prd.json
+ralph/progress.txt
+ralph/.last-branch

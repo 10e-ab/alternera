@@ -1,0 +1,101 @@
+{
+  "project": "ReactiveProxy",
+  "branchName": "ralph/download-test",
+  "description": "Download Test Suite - Verifies proxy correctness by downloading JRuby Maven dependencies both directly and through the proxy, then SHA-256 comparing all files. Supports HTTP/1.1 and HTTP/2 with tenant setup/restore via the test API.",
+  "userStories": [
+    {
+      "id": "US-001",
+      "title": "Create download_test directory structure and Maven POM",
+      "description": "As a developer, I need the download_test directory with a Maven POM declaring JRuby so Maven will download a large, realistic set of JAR files.",
+      "acceptanceCriteria": [
+        "Create download_test/ directory at the project root",
+        "Create download_test/maven/pom.xml declaring org.jruby:jruby-complete:9.4.5.0 as a dependency",
+        "POM uses Maven Central (https://repo.maven.apache.org/maven2) as the sole repository",
+        "POM is minimal: groupId=com.example, artifactId=download-test, version=1.0, packaging=jar, no plugins",
+        "Create download_test/tmp/ and download_test/reports/ directories (with .gitkeep files)",
+        "Add download_test/tmp/ to .gitignore (reports/ should be committed)",
+        "Typecheck passes"
+      ],
+      "priority": 1,
+      "passes": false,
+      "notes": "Check the project root .gitignore for the right place to add the tmp/ exclusion. The POM needs <repositories> block pointing to Maven Central and <dependencies> block with jruby-complete. No <build> section needed."
+    },
+    {
+      "id": "US-002",
+      "title": "Create Maven settings files for direct and proxy modes",
+      "description": "As a developer, I need Maven settings files that control whether Maven downloads directly or through the proxy, using isolated local repositories under download_test/tmp/.",
+      "acceptanceCriteria": [
+        "Create download_test/maven/settings-direct.xml: no proxy configuration, localRepository set to absolute path placeholder __REPO_PATH__ (shell script substitutes at runtime)",
+        "Create download_test/maven/settings-proxy.xml: HTTP proxy host=127.0.0.1, port=__PROXY_PORT__ (substituted at runtime), active for all protocols, localRepository set to __REPO_PATH__",
+        "Both settings files use <mirrors> block to override all repositories (mirror of *) pointing to the correct URL so they are swappable",
+        "settings-proxy.xml proxy config uses <id>reactive-proxy</id>, <active>true</active>, <protocol>http</protocol>",
+        "Both files are valid Maven settings XML (mvn --version must not error when using them)",
+        "Typecheck passes"
+      ],
+      "priority": 2,
+      "passes": false,
+      "notes": "Maven settings-proxy.xml: the <proxies> section controls HTTP proxy. For HTTP/1.1 tests, the proxy element uses protocol=http and the CONNECT tunnel handles HTTPS. The shell script will use sed or envsubst to replace __REPO_PATH__ and __PROXY_PORT__ placeholders when generating runtime settings files in download_test/tmp/. Do NOT hardcode paths in the template files."
+    },
+    {
+      "id": "US-003",
+      "title": "Create shell script runner with tenant setup and restore",
+      "description": "As a developer, I want a single shell script that configures the Load Test tenant, runs direct and proxy Maven downloads, calls the verify script, and restores tenant settings.",
+      "acceptanceCriteria": [
+        "Create download_test/run_download_test.sh as an executable bash script",
+        "Script accepts: --proxy-port PORT (default: 8888), --protocol http1|http2|both (default: both), --tenant-id ID (or reads LOAD_TEST_TENANT_ID env var), --api-key KEY (or reads .load_test_api_key file), --phoenix-port PORT (default: 4000), --help",
+        "Script validates: mvn on PATH, .load_test_api_key or --api-key present, proxy reachable (curl -s --max-time 3 check)",
+        "Setup phase per protocol run: POST /api/test/tenants/:id/reset then POST /api/test/tenants/:id/configure with {\"protocol\": \"http\"} for http1 or {\"protocol\": \"http2\"} for http2",
+        "Restore phase always runs (use trap EXIT): POST /api/test/tenants/:id/reset",
+        "Direct download: mvn dependency:resolve -s <generated-settings-direct.xml> -f download_test/maven/pom.xml, output to download_test/tmp/direct-<protocol>/",
+        "Proxy download: mvn dependency:resolve -s <generated-settings-proxy.xml> -f download_test/maven/pom.xml, output to download_test/tmp/proxy-<protocol>/",
+        "Each protocol subdirectory is cleared before its run (rm -rf then mkdir -p)",
+        "Timing recorded with date +%s%3N before and after each Maven run, written to download_test/tmp/timing-<protocol>.json as {\"direct_start\": N, \"direct_end\": N, \"proxy_start\": N, \"proxy_end\": N}",
+        "After each protocol's downloads, calls: elixir download_test/verify_downloads.exs --protocol <protocol> --proxy-port 8888",
+        "Prints PASSED or FAILED summary line; exits non-zero if any protocol fails",
+        "Typecheck passes"
+      ],
+      "priority": 3,
+      "passes": false,
+      "notes": "Follow run_load_test.sh pattern exactly. Use sed to substitute __REPO_PATH__ and __PROXY_PORT__ in settings templates, writing generated files to download_test/tmp/settings-direct-<protocol>.xml and download_test/tmp/settings-proxy-<protocol>.xml. The Maven local repo should be download_test/tmp/direct-<protocol>/ for direct and download_test/tmp/proxy-<protocol>/ for proxy - this IS the comparison directory. Maven stores JARs at <localRepository>/<groupId>/<artifactId>/<version>/ so the tree will be identical if proxy is working correctly. Use `trap restore_tenant EXIT` so restore runs even on Ctrl+C or error."
+    },
+    {
+      "id": "US-004",
+      "title": "Create Elixir verification script",
+      "description": "As a developer, I want an Elixir script that SHA-256 compares all files in the direct and proxy download directories and reports any differences.",
+      "acceptanceCriteria": [
+        "Create download_test/verify_downloads.exs as a standalone Elixir script (no Mix project, no external deps)",
+        "Script accepts: --protocol http1|http2 (required), --proxy-port PORT (default: 8888), --phoenix-host HOST (default: 127.0.0.1), --direct-dir PATH (default: download_test/tmp/direct-<protocol>), --proxy-dir PATH (default: download_test/tmp/proxy-<protocol>)",
+        "Recursively walks both directories using File.ls!/1 and Path.wildcard/1",
+        "Computes SHA-256 of each file using :crypto.hash(:sha256, File.read!(path)) |> Base.encode16(case: :lower)",
+        "Compares: files in direct but not proxy (missing), files in proxy but not direct (unexpected), files with hash mismatch",
+        "Reads timing from download_test/tmp/timing-<protocol>.json (if present) and includes in report",
+        "Prints human-readable summary: total files, matching, missing, mismatched, total bytes, direct duration, proxy duration, overhead%",
+        "Writes JSON report to download_test/reports/verify-<YYYY-MM-DD>-<HHmmss>-<protocol>.json",
+        "JSON schema: {timestamp, protocol, proxy_host, proxy_port, result (pass|fail), summary: {total_files, matching_files, missing_files, mismatched_files, total_bytes}, performance: {direct_duration_ms, proxy_duration_ms, overhead_pct}, failures: [{file, reason (missing|hash_mismatch), direct_hash, proxy_hash}]}",
+        "Exits with code 0 only when all files match; exits 1 on any mismatch or missing file",
+        "Typecheck passes"
+      ],
+      "priority": 4,
+      "passes": false,
+      "notes": "Use Path.wildcard(Path.join(dir, \"**/*\")) with Enum.filter(&File.regular?/1) to recursively find all files. Compute relative paths by stripping the base dir prefix for comparison keys. :crypto is always available (part of OTP). Jason is NOT available in standalone scripts - use a simple hand-rolled JSON encoder for the report (just string interpolation is fine for this structured output). The timing JSON from the shell script only has raw millisecond timestamps, so compute duration_ms = end - start in Elixir."
+    },
+    {
+      "id": "US-005",
+      "title": "Create README for the download test suite",
+      "description": "As a developer, I want documentation so I can understand how to run the download tests and what they verify.",
+      "acceptanceCriteria": [
+        "Create download_test/DOWNLOAD_TEST.md",
+        "Documents prerequisites: mvn on PATH, proxy running on port 8888, Load Test tenant set up (reference load_test/setup_load_test.sh), .load_test_api_key file present",
+        "Documents how to run: ./download_test/run_download_test.sh with common flag combinations",
+        "Documents directory structure: what goes in tmp/, what goes in reports/",
+        "Documents the protocol options and what tenant settings each uses (http1 → http1 outbound, http2 → auto outbound)",
+        "Documents the JSON report schema",
+        "Documents how tenant setup/restore works (references the test API)",
+        "Typecheck passes"
+      ],
+      "priority": 5,
+      "passes": false,
+      "notes": "Keep it concise - model after load_test/LOAD_TEST.md. Link to the existing load_test/setup_load_test.sh for tenant prerequisites since download_test reuses the same Load Test tenant."
+    }
+  ]
+}

@@ -20,12 +20,34 @@
               name="time_range"
               class="block rounded-md border-0 py-1.5 pl-3 pr-8 text-sm text-gray-900 ring-1 ring-inset ring-gray-300 focus:ring-2 focus:ring-blue-600 dark:bg-gray-700 dark:ring-gray-600 dark:text-white"
             >
-              <%= for {label, minutes} <- @time_range_options do %>
-                <option value={minutes} selected={@time_range_minutes == minutes}>
-                  Last {label}
+              <%= for {label, value} <- FilterHelpers.time_range_options() do %>
+                <option value={value} selected={to_string(@time_range) == value}>
+                  {label}
                 </option>
               <% end %>
             </select>
+          </form>
+        </div>
+
+        <%!-- Custom Date Range Inputs --%>
+        <div :if={@custom_range} class="flex items-center gap-2">
+          <form phx-change="change_metrics_date_range" phx-target={@myself}>
+            <div class="flex items-center gap-2">
+              <label class="text-sm font-medium text-gray-700 dark:text-gray-300">From</label>
+              <input
+                type="datetime-local"
+                name="metrics_date_from"
+                value={@date_from}
+                class="block rounded-md border-0 py-1.5 pl-3 pr-3 text-sm text-gray-900 ring-1 ring-inset ring-gray-300 focus:ring-2 focus:ring-blue-600 dark:bg-gray-700 dark:ring-gray-600 dark:text-white"
+              />
+              <label class="text-sm font-medium text-gray-700 dark:text-gray-300">To</label>
+              <input
+                type="datetime-local"
+                name="metrics_date_to"
+                value={@date_to}
+                class="block rounded-md border-0 py-1.5 pl-3 pr-3 text-sm text-gray-900 ring-1 ring-inset ring-gray-300 focus:ring-2 focus:ring-blue-600 dark:bg-gray-700 dark:ring-gray-600 dark:text-white"
+              />
+            </div>
           </form>
         </div>
 
@@ -338,6 +360,38 @@
           </div>
         </div>
       </div>
+
+      <%!-- Memory Pressure --%>
+      <%= if @memory_pressure && @memory_pressure.total_bytes > 0 do %>
+        <div class="bg-gradient-to-r from-violet-50 to-violet-100 dark:from-violet-900/20 dark:to-violet-800/20 rounded-lg p-4 border border-violet-200 dark:border-violet-800">
+          <div class="flex items-center gap-2 mb-2">
+            <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-violet-100 text-violet-800 dark:bg-violet-800 dark:text-violet-200">
+              H2 Inbound Window
+            </span>
+            <span class="text-xs text-violet-600 dark:text-violet-400">adaptive</span>
+          </div>
+          <div class="flex items-baseline gap-4">
+            <div>
+              <span class="text-xs text-violet-600 dark:text-violet-400">Window</span>
+              <p class="text-xl font-bold text-violet-900 dark:text-violet-100 font-mono">
+                {format_bytes(@memory_pressure.window_bytes)}
+              </p>
+            </div>
+            <div>
+              <span class="text-xs text-violet-600 dark:text-violet-400">RAM Available</span>
+              <p class="text-xl font-bold text-violet-900 dark:text-violet-100 font-mono">
+                {format_bytes(@memory_pressure.available_bytes)}
+              </p>
+            </div>
+            <div>
+              <span class="text-xs text-violet-600 dark:text-violet-400">Total RAM</span>
+              <p class="text-lg font-semibold text-violet-700 dark:text-violet-300 font-mono">
+                {format_bytes(@memory_pressure.total_bytes)}
+              </p>
+            </div>
+          </div>
+        </div>
+      <% end %>
 
       <p class="text-sm text-gray-500 dark:text-gray-400 mb-4">
         Breakdown by processing stage
@@ -719,6 +773,53 @@
               {@perf_metrics.http2_streams_refused}
             </span>
           </div>
+          <div class="flex items-center justify-between p-3 bg-gray-50 dark:bg-gray-700 rounded-lg">
+            <div class="flex items-center">
+              <.icon name="hero-no-symbol" class="h-5 w-5 text-gray-400 mr-2" />
+              <span class="text-sm text-gray-700 dark:text-gray-300">
+                Stream Budget Exhausted
+              </span>
+            </div>
+            <span class={[
+              "text-lg font-semibold",
+              if(@perf_metrics.stream_budget_exhausted > 0,
+                do: "text-red-600 dark:text-red-400",
+                else: "text-gray-500 dark:text-gray-400"
+              )
+            ]}>
+              {@perf_metrics.stream_budget_exhausted}
+            </span>
+          </div>
+          <%= if @perf_metrics.stream_budget_decreases > 0 or @perf_metrics.stream_budget_increases > 0 do %>
+            <div class="flex items-center justify-between p-3 bg-gray-50 dark:bg-gray-700 rounded-lg">
+              <div class="flex items-center">
+                <.icon name="hero-adjustments-horizontal" class="h-5 w-5 text-gray-400 mr-2" />
+                <span class="text-sm text-gray-700 dark:text-gray-300">Stream Budget AIMD</span>
+              </div>
+              <span class="text-sm font-medium text-gray-600 dark:text-gray-300">
+                {"-#{@perf_metrics.stream_budget_decreases} / +#{@perf_metrics.stream_budget_increases}"}
+              </span>
+            </div>
+          <% end %>
+          <%= if @perf_metrics.http2_rst_stream_flow_timeout > 0 do %>
+            <div class="flex items-center justify-between p-3 bg-gray-50 dark:bg-gray-700 rounded-lg">
+              <div class="flex items-center">
+                <.icon name="hero-clock" class="h-5 w-5 text-gray-400 mr-2" />
+                <span class="text-sm text-gray-700 dark:text-gray-300">
+                  RST_STREAM (flow timeout)
+                </span>
+              </div>
+              <span class={[
+                "text-lg font-semibold",
+                if(@perf_metrics.http2_rst_stream_flow_timeout > 0,
+                  do: "text-orange-600 dark:text-orange-400",
+                  else: "text-gray-500 dark:text-gray-400"
+                )
+              ]}>
+                {@perf_metrics.http2_rst_stream_flow_timeout}
+              </span>
+            </div>
+          <% end %>
           <div class="flex items-center justify-between p-3 bg-gray-50 dark:bg-gray-700 rounded-lg">
             <div class="flex items-center">
               <.icon

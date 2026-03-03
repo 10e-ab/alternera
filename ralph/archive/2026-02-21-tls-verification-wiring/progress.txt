@@ -1,0 +1,27 @@
+# Ralph Progress — Test Observatory
+
+## Current Status
+Starting fresh. 23 user stories, 0 complete.
+
+## Notes
+
+### Architecture
+- Chained Oban workers: PullWorker → RestartWorker → TestWorker
+- RestartWorker enqueues TestWorker BEFORE issuing restart (job safe in Postgres)
+- PullWorker checks git fetch to avoid unnecessary restarts
+- Load tests run sequentially per protocol (http → https → http2) to avoid metric interference
+- Feature flag: Features.observatory_enabled?() gates everything
+
+### Key Patterns
+- Ash resources use ReactiveProxy.SystemActor.new() as actor for worker operations
+- Oban workers check feature flag at start of perform/1, return :ok if disabled
+- Navigation uses <.nav_link> component in layouts.ex
+- Charts use ApexCharts with LiveView hooks (see timeline_chart.js)
+- Notifications created via ReactiveProxy.Accounts.Notification.create with actor: SystemActor.new()
+
+### Codebase Patterns
+- Ash domain registration: config/config.exs ash_domains list
+- Oban config: config/config.exs around line 474
+- Feature flags: lib/reactive_proxy/features.ex
+- Router: lib/reactive_proxy_web/router.ex, routes inside ash_authentication_live_session block
+- Nav links: lib/reactive_proxy_web/components/layouts.ex around line 140

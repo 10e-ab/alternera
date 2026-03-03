@@ -230,7 +230,7 @@ defmodule ReactiveProxyWeb.TestsLive do
               filter_params = Map.delete(params, "id")
 
               if map_size(filter_params) > 0 do
-                "/tests?" <> URI.encode_query(filter_params)
+                "/tests?" <> SafeParams.encode_query(filter_params)
               else
                 nil
               end
@@ -315,7 +315,7 @@ defmodule ReactiveProxyWeb.TestsLive do
     filter_params = Map.delete(params, "type")
 
     if map_size(filter_params) > 0 do
-      "/tests?" <> URI.encode_query(filter_params)
+      "/tests?" <> SafeParams.encode_query(filter_params)
     else
       nil
     end
@@ -1672,7 +1672,7 @@ defmodule ReactiveProxyWeb.TestsLive do
       ])
       |> Map.merge(exec_params)
 
-    path = "/tests?" <> URI.encode_query(url_params)
+    path = "/tests?" <> SafeParams.encode_query(url_params)
     {:noreply, push_patch(socket, to: path, replace: true)}
   end
 

@@ -1,0 +1,429 @@
+{
+  "project": "ReactiveProxy",
+  "branchName": "ralph/test-observatory",
+  "description": "Test Observatory - Continuous test monitoring and benchmarking system with Oban-orchestrated test execution, Ash-backed result storage, and LiveView trend dashboard",
+  "userStories": [
+    {
+      "id": "US-001",
+      "title": "Add observatory_enabled feature flag",
+      "description": "As a developer, I need a feature flag to gate the entire Observatory feature so it can be enabled in dev and disabled in prod.",
+      "acceptanceCriteria": [
+        "Add observatory_enabled?/0 function to lib/reactive_proxy/features.ex following the existing probes_enabled?/scenarios_enabled? pattern",
+        "Add observatory_enabled: true to the :features map in config/dev.exs",
+        "Add observatory_enabled: false to the :features map in config/prod.exs",
+        "Add observatory_enabled: true to the :features map in config/test.exs",
+        "Features.observatory_enabled?() returns true in dev/test, false in prod",
+        "Typecheck passes (mix compile)"
+      ],
+      "priority": 1,
+      "passes": false,
+      "notes": "Look at lib/reactive_proxy/features.ex for the existing pattern. The function uses get_feature/2 private helper. Config is under config :reactive_proxy, :features map."
+    },
+    {
+      "id": "US-002",
+      "title": "Create Observatory Ash domain",
+      "description": "As a developer, I need an Ash domain module to register observatory resources.",
+      "acceptanceCriteria": [
+        "Create lib/reactive_proxy/observatory.ex as an Ash.Domain with use Ash.Domain, otp_app: :reactive_proxy",
+        "Register the domain in config/config.exs under ash_domains list (add ReactiveProxy.Observatory)",
+        "Domain compiles successfully",
+        "Typecheck passes (mix compile)"
+      ],
+      "priority": 2,
+      "passes": false,
+      "notes": "Follow the pattern from lib/reactive_proxy/accounts.ex. The domain should be empty initially (no resources yet). Register it in the ash_domains list in config/config.exs around line 95."
+    },
+    {
+      "id": "US-003",
+      "title": "Create TestRun Ash resource and migration",
+      "description": "As a developer, I need the TestRun Ash resource to store test run metadata.",
+      "acceptanceCriteria": [
+        "Create lib/reactive_proxy/observatory/test_run.ex as an Ash.Resource with domain ReactiveProxy.Observatory and data_layer AshPostgres.DataLayer",
+        "Table name: observatory_test_runs, repo: ReactiveProxy.Repo",
+        "Attributes: id (uuid PK), type (atom, one of [:system, :load]), status (atom, one of [:pending, :running, :passed, :failed, :error], default :pending), trigger (atom, one of [:scheduled, :manual]), protocol (string, allow_nil), git_sha (string), git_branch (string), git_commit_message (string), started_at (utc_datetime_usec), finished_at (utc_datetime_usec, allow_nil), total_tests (integer, allow_nil), passed_count (integer, allow_nil), failed_count (integer, allow_nil), skipped_count (integer, allow_nil), raw_output (string, allow_nil)",
+        "Timestamps: create_timestamp and update_timestamp",
+        "Actions: create (accept all relevant fields), read (default), update :start (sets status to :running and started_at), update :complete (accepts status, finished_at, counts, raw_output)",
+        "Code interface with define for create, read, start, complete",
+        "Policy bypass for actor_attribute_equals(:system, true) to allow Oban workers",
+        "Register resource in ReactiveProxy.Observatory domain",
+        "Generate migration with mix ash.codegen observatory_test_runs",
+        "Run migration with mix ash.migrate",
+        "Typecheck passes (mix compile)"
+      ],
+      "priority": 3,
+      "passes": false,
+      "notes": "Follow patterns from lib/reactive_proxy/accounts/notification.ex for code_interface and policies. Use ReactiveProxy.SystemActor.new() as actor for worker operations. No multitenancy needed."
+    },
+    {
+      "id": "US-004",
+      "title": "Create TestResult Ash resource and migration",
+      "description": "As a developer, I need the TestResult Ash resource to store individual test outcomes per run.",
+      "acceptanceCriteria": [
+        "Create lib/reactive_proxy/observatory/test_result.ex as an Ash.Resource with domain ReactiveProxy.Observatory",
+        "Table name: observatory_test_results, repo: ReactiveProxy.Repo",
+        "Attributes: id (uuid PK), test_file (string, required), test_name (string, allow_nil), status (atom, one of [:pass, :fail, :skip, :error]), duration_ms (integer, allow_nil), error_message (string, allow_nil), stacktrace (string, allow_nil)",
+        "Relationship: belongs_to :test_run, ReactiveProxy.Observatory.TestRun (required)",
+        "Create timestamp",
+        "Actions: create (accept all fields), read :by_run (filter by run_id argument), read :failures_by_run (filter by run_id and status in [:fail, :error])",
+        "Code interface with define for create, by_run, failures_by_run",
+        "Policy bypass for system actor",
+        "Register resource in ReactiveProxy.Observatory domain",
+        "Generate and run migration",
+        "Typecheck passes (mix compile)"
+      ],
+      "priority": 4,
+      "passes": false,
+      "notes": "The belongs_to relationship needs allow_nil? false and public? true. Add index on [:run_id] and [:run_id, :status] in the postgres block."
+    },
+    {
+      "id": "US-005",
+      "title": "Create PerformanceMetric Ash resource and migration",
+      "description": "As a developer, I need the PerformanceMetric Ash resource to store load test metrics per run.",
+      "acceptanceCriteria": [
+        "Create lib/reactive_proxy/observatory/performance_metric.ex as an Ash.Resource with domain ReactiveProxy.Observatory",
+        "Table name: observatory_performance_metrics, repo: ReactiveProxy.Repo",
+        "Attributes: id (uuid PK), scenario_name (string, required), scenario_number (integer, required), metric_name (string, required), value (float, required), unit (string, required)",
+        "Relationship: belongs_to :test_run, ReactiveProxy.Observatory.TestRun (required)",
+        "Create timestamp",
+        "Actions: create (accept all fields), read :by_run (filter by run_id), read :trend (filter by metric_name and scenario_number arguments, join/load test_run for started_at, sorted by test_run.started_at asc)",
+        "Code interface with define for create, by_run, trend",
+        "Policy bypass for system actor",
+        "Register resource in ReactiveProxy.Observatory domain",
+        "Generate and run migration",
+        "Typecheck passes (mix compile)"
+      ],
+      "priority": 5,
+      "passes": false,
+      "notes": "Add indexes on [:run_id] and [:metric_name, :scenario_number] in postgres block. The :trend read action needs to load the test_run relationship so we can access started_at and git_sha for charting."
+    },
+    {
+      "id": "US-006",
+      "title": "Add Oban observatory queue and cron config",
+      "description": "As an operator, I need the Oban queue and cron jobs configured for observatory workers.",
+      "acceptanceCriteria": [
+        "Add observatory: 1 to the Oban queues list in config/config.exs",
+        "Add cron entries for PullWorker: {'0 * * * *', ReactiveProxy.Observatory.PullWorker, args: %{'test_type' => 'system'}} and {'0 2 * * *', ReactiveProxy.Observatory.PullWorker, args: %{'test_type' => 'load'}}",
+        "Cron entries are only added when Features.observatory_enabled?() returns true (use conditional in config or check in worker perform/1)",
+        "Typecheck passes (mix compile)"
+      ],
+      "priority": 6,
+      "passes": false,
+      "notes": "Since config is compile-time and Features is runtime, the simplest approach is to always register the cron jobs but check Features.observatory_enabled?() at the start of PullWorker.perform/1 and return :ok early if disabled (same pattern as ProbeScheduler and ScenarioScheduler workers). Look at lib/reactive_proxy/workers/probe_scheduler.ex for the pattern."
+    },
+    {
+      "id": "US-007",
+      "title": "Create system test output parser",
+      "description": "As a developer, I need a module to parse system test shell script output into structured results.",
+      "acceptanceCriteria": [
+        "Create lib/reactive_proxy/observatory/output_parser.ex module",
+        "Function parse_system_test_output(raw_output) returns {:ok, %{total: int, passed: int, failed: int, skipped: int, file_results: [%{file: string, status: :pass | :fail}]}}",
+        "Parses ExUnit summary line: '(\\d+) tests?, (\\d+) failures?' with optional '(\\d+) skipped'",
+        "Parses per-file results: lines matching 'PASSED: <filename>' and 'FAILED: <filename>'",
+        "Returns {:error, :parse_failed} if summary line not found",
+        "Handles edge cases: empty output, partial output, no file results",
+        "Create test/reactive_proxy/observatory/output_parser_test.exs with tests for all cases",
+        "Tests pass (mix test test/reactive_proxy/observatory/output_parser_test.exs)",
+        "Typecheck passes (mix compile)"
+      ],
+      "priority": 7,
+      "passes": false,
+      "notes": "System test output format from run_system_test.sh: summary has '✓ PASSED: filename' and '✗ FAILED: filename' lines, plus ExUnit summary 'X tests, Y failures'. The checkmark characters are UTF-8. See system_test/run_system_test.sh for the exact format."
+    },
+    {
+      "id": "US-008",
+      "title": "Create load test metrics parser",
+      "description": "As a developer, I need a module to parse the /api/test/metrics/report JSON into structured PerformanceMetric records.",
+      "acceptanceCriteria": [
+        "Create lib/reactive_proxy/observatory/metrics_parser.ex module",
+        "Function parse_metrics_report(json_map, scenario_name, scenario_number) returns list of %{metric_name: string, value: float, unit: string} maps",
+        "Extracts: p50_latency, p95_latency, p99_latency, max_latency, avg_latency (unit: 'us'), throughput_rps (unit: 'req/s'), error_rate (unit: '%'), overhead_total/auth/routing/connect/broadcast/response (unit: 'us'), db_queue_avg/p95 (unit: 'us')",
+        "Gracefully handles missing keys (skips metric if not present in JSON)",
+        "Returns empty list for nil or empty input",
+        "Create test/reactive_proxy/observatory/metrics_parser_test.exs with tests",
+        "Tests pass (mix test test/reactive_proxy/observatory/metrics_parser_test.exs)",
+        "Typecheck passes (mix compile)"
+      ],
+      "priority": 8,
+      "passes": false,
+      "notes": "The /api/test/metrics/report endpoint returns JSON. Check lib/reactive_proxy_web/controllers/test_controller.ex for the report action to understand the JSON structure. The metrics are nested under various keys like 'latency', 'throughput', 'overhead', 'db'."
+    },
+    {
+      "id": "US-009",
+      "title": "Create PullWorker Oban worker",
+      "description": "As an operator, I want the PullWorker to check for new code, pull if needed, and kick off the worker chain.",
+      "acceptanceCriteria": [
+        "Create lib/reactive_proxy/observatory/pull_worker.ex as an Oban.Worker with queue: :observatory, max_attempts: 3",
+        "perform/1 checks Features.observatory_enabled?() first, returns :ok if disabled",
+        "Runs git fetch to check for new commits (compares local HEAD vs origin HEAD)",
+        "If no new commits: creates TestRun record (status: :pending) and enqueues TestWorker directly (no restart needed)",
+        "If new commits: runs git pull, mix deps.get, mix compile via System.cmd",
+        "On success with new code: creates TestRun record, enqueues RestartWorker scheduled +10s in future",
+        "Captures git SHA (git rev-parse HEAD), branch (git rev-parse --abbrev-ref HEAD), commit message (git log -1 --format=%s)",
+        "On final failure (max attempts exhausted): creates Notification via ReactiveProxy.Accounts.Notification.create with category: :system, severity: :error",
+        "Passes run_id and test_type to downstream workers via job args",
+        "Unique job options to prevent concurrent PullWorker runs",
+        "Typecheck passes (mix compile)"
+      ],
+      "priority": 9,
+      "passes": false,
+      "notes": "Use System.cmd('git', ['fetch'], cd: project_root) for git operations. Project root can be obtained from Application.app_dir(:reactive_proxy) or File.cwd!(). For the notification, use actor: ReactiveProxy.SystemActor.new(). The trigger is 'scheduled' by default, 'manual' if args contain 'trigger' => 'manual'. Enqueue next worker with: %{'run_id' => run_id, 'test_type' => test_type} |> RestartWorker.new(scheduled_in: 10) |> Oban.insert()"
+    },
+    {
+      "id": "US-010",
+      "title": "Create RestartWorker Oban worker",
+      "description": "As an operator, I want the RestartWorker to enqueue TestWorker, then restart the proxy.",
+      "acceptanceCriteria": [
+        "Create lib/reactive_proxy/observatory/restart_worker.ex as an Oban.Worker with queue: :observatory, max_attempts: 1",
+        "perform/1 enqueues TestWorker scheduled 60 seconds in the future FIRST (before restart)",
+        "Then executes the restart command via System.cmd (configurable, default: 'systemctl restart reactive_proxy')",
+        "Restart command is read from Application.get_env(:reactive_proxy, :observatory_restart_command, 'systemctl restart reactive_proxy')",
+        "Returns :ok after issuing restart (BEAM will die, but TestWorker job is safely in Postgres)",
+        "max_attempts: 1 since retrying a restart doesn't make sense",
+        "Typecheck passes (mix compile)"
+      ],
+      "priority": 10,
+      "passes": false,
+      "notes": "The key insight: enqueue TestWorker BEFORE issuing restart. The restart kills the BEAM, but since the job is already in Postgres, it will execute when the proxy boots back up. Use TestWorker.new(%{'run_id' => run_id, 'test_type' => test_type}, scheduled_in: 60) |> Oban.insert() before the System.cmd."
+    },
+    {
+      "id": "US-011",
+      "title": "Create TestWorker - health check and system test execution",
+      "description": "As an operator, I want the TestWorker to wait for health, then run system tests and store results.",
+      "acceptanceCriteria": [
+        "Create lib/reactive_proxy/observatory/test_worker.ex as an Oban.Worker with queue: :observatory, max_attempts: 1",
+        "perform/1 first polls health endpoint (GET /api/system/health via Req) until 200, with 2s interval, 60s timeout",
+        "On health timeout: updates TestRun status to :error, creates notification, returns {:error, :health_timeout}",
+        "For test_type 'system': updates TestRun to :running, executes ./system_test/run_system_test.sh via System.cmd",
+        "Captures full stdout/stderr",
+        "Calls OutputParser.parse_system_test_output/1 to get structured results",
+        "Creates TestResult records for each file result",
+        "Updates TestRun with complete action: status (:passed/:failed), finished_at, counts, raw_output",
+        "Broadcasts {:run_completed, run} on 'observatory:runs' PubSub topic",
+        "Typecheck passes (mix compile)"
+      ],
+      "priority": 11,
+      "passes": false,
+      "notes": "Use Req.get for health check (already a dependency). The health endpoint needs an API key - read from Application.get_env(:reactive_proxy, :observatory_api_key). For System.cmd, use cd: project_root and stderr_to_stdout: true. The Oban timeout should be long enough for full test suite execution - set to 30 minutes via timeout option."
+    },
+    {
+      "id": "US-012",
+      "title": "Create TestWorker - load test execution path",
+      "description": "As an operator, I want the TestWorker to run load tests sequentially per protocol and store metrics.",
+      "acceptanceCriteria": [
+        "In test_worker.ex, add load test handling for test_type 'load'",
+        "Runs load tests sequentially: http, then https, then http2",
+        "For each protocol: creates a separate TestRun record (type: :load, protocol: protocol)",
+        "Executes ./load_test/run_load_test.sh <protocol> -w 1 via System.cmd (warmup flag)",
+        "After each protocol run, fetches metrics from /api/test/metrics/report endpoint",
+        "Calls MetricsParser.parse_metrics_report/3 for each of the 5 scenarios",
+        "Creates PerformanceMetric records for all parsed metrics",
+        "Updates each TestRun with complete action",
+        "Broadcasts {:run_completed, run} on 'observatory:runs' PubSub topic after each protocol",
+        "Typecheck passes (mix compile)"
+      ],
+      "priority": 12,
+      "passes": false,
+      "notes": "The load test script already outputs per-scenario results. The metrics API endpoint resets after being read, so call it once per protocol run. Load tests take a long time - set Oban job timeout to 4 hours. Each protocol creates its own TestRun record so they can be tracked independently."
+    },
+    {
+      "id": "US-013",
+      "title": "Add observatory routes and navigation link",
+      "description": "As a developer, I need the routes and nav link to access the observatory pages.",
+      "acceptanceCriteria": [
+        "Add routes inside ash_authentication_live_session in router.ex: live '/observatory', ObservatoryLive, :index and live '/observatory/runs/:id', ObservatoryLive.Show, :show and live '/observatory/trends', ObservatoryLive.Trends, :index and live '/observatory/compare', ObservatoryLive.Compare, :index",
+        "Add Observatory nav link to lib/reactive_proxy_web/components/layouts.ex following existing nav_link pattern",
+        "Nav link is conditional on Features.observatory_enabled?() - only show when enabled",
+        "Use icon hero-chart-bar-square and label 'Observatory' with shortcut 'o'",
+        "Typecheck passes (mix compile)"
+      ],
+      "priority": 13,
+      "passes": false,
+      "notes": "Add routes inside the existing scope '/', ReactiveProxyWeb do ... ash_authentication_live_session block in router.ex around line 117-150. For the nav link, wrap in an if block checking ReactiveProxy.Features.observatory_enabled?(). Look at the existing nav_link components around line 140-198 in layouts.ex."
+    },
+    {
+      "id": "US-014",
+      "title": "Create Observatory dashboard LiveView - latest status",
+      "description": "As a developer, I want to see the latest test run status at a glance.",
+      "acceptanceCriteria": [
+        "Create lib/reactive_proxy_web/live/observatory_live.ex as a Phoenix.LiveView",
+        "Mount checks Features.observatory_enabled?() and redirects to / if disabled",
+        "Queries latest system test run and latest load test runs (per protocol) via Ash",
+        "Displays status cards: type, status badge (green=passed, red=failed, yellow=running, gray=pending), time ago, git SHA (truncated to 7 chars), pass rate",
+        "Quick stats section: total runs today, current system test pass rate",
+        "Subscribe to 'observatory:runs' PubSub topic for real-time updates",
+        "Handle {:run_completed, run} and {:run_created, run} messages to update the view",
+        "Template uses <Layouts.app> wrapper and existing core_components",
+        "Typecheck passes (mix compile)",
+        "Verify in browser using dev-browser skill"
+      ],
+      "priority": 14,
+      "passes": false,
+      "notes": "Follow existing LiveView patterns like lib/reactive_proxy_web/live/proxy_monitor_live.ex. Use Ash.read! with actor: ReactiveProxy.SystemActor.new() for queries. The template should wrap content in <Layouts.app flash={@flash}>. Use <.badge> or custom status components."
+    },
+    {
+      "id": "US-015",
+      "title": "Add test run history table to dashboard",
+      "description": "As a developer, I want to browse historical test runs with filtering.",
+      "acceptanceCriteria": [
+        "Add a history section below the status cards in observatory_live.ex",
+        "List all test runs newest first with pagination (25 per page)",
+        "Columns: type, status badge, git SHA (7 chars), branch, trigger, started_at (relative time), duration, pass rate",
+        "Filter controls: type dropdown (all/system/load), status dropdown (all/passed/failed/error)",
+        "Rows are clickable - navigate to /observatory/runs/:id",
+        "Use <.table> component from core_components or build custom table",
+        "Typecheck passes (mix compile)",
+        "Verify in browser using dev-browser skill"
+      ],
+      "priority": 15,
+      "passes": false,
+      "notes": "Use Ash.read! with the :by_type read action and pass filter params. For pagination, use Ash.Query.page(offset: offset, limit: 25, count: true). Clickable rows via <.link navigate={~p'/observatory/runs/#{run.id}'}> or phx-click event."
+    },
+    {
+      "id": "US-016",
+      "title": "Create test run detail LiveView - system tests",
+      "description": "As a developer, I want to see individual test results when I click into a system test run.",
+      "acceptanceCriteria": [
+        "Create lib/reactive_proxy_web/live/observatory_live/show.ex as a Phoenix.LiveView",
+        "Route: /observatory/runs/:id",
+        "Header: run type, status badge, git SHA + branch + commit message, duration, trigger",
+        "For system test runs: table of all TestResult records with columns: test_file, test_name, status badge, duration_ms",
+        "Failed tests shown first (sorted by status)",
+        "Expandable error_message and stacktrace for failed tests (use details/summary HTML or phx-click toggle)",
+        "Collapsible raw output section at the bottom",
+        "Back link to /observatory",
+        "Typecheck passes (mix compile)",
+        "Verify in browser using dev-browser skill"
+      ],
+      "priority": 16,
+      "passes": false,
+      "notes": "Load the TestRun by id, then load test_results via TestResult.by_run(run.id). Sort results: failures first, then by file name. Use <pre> tag for raw output and stacktraces with overflow-auto styling."
+    },
+    {
+      "id": "US-017",
+      "title": "Add load test metrics display to run detail view",
+      "description": "As a developer, I want to see performance metrics grouped by scenario when viewing a load test run.",
+      "acceptanceCriteria": [
+        "In show.ex, when run type is :load, display performance metrics instead of test results",
+        "Load metrics via PerformanceMetric.by_run(run.id)",
+        "Group metrics by scenario_name (Enum.group_by)",
+        "For each scenario: display a card/section with all metrics in a table (metric_name, value, unit)",
+        "Format latency values from microseconds to readable form (e.g., '1,234 us' or '1.2 ms')",
+        "Also show the raw output section (collapsible) for debugging",
+        "Typecheck passes (mix compile)",
+        "Verify in browser using dev-browser skill"
+      ],
+      "priority": 17,
+      "passes": false,
+      "notes": "The PerformanceMetric records have scenario_name, metric_name, value, unit. Group by scenario_number for consistent ordering (1=Light, 2=Medium, 3=Heavy, 4=Peak, 5=Overload)."
+    },
+    {
+      "id": "US-018",
+      "title": "Create ApexCharts hook for observatory trend charts",
+      "description": "As a developer, I need a JavaScript hook to render line charts for performance trends.",
+      "acceptanceCriteria": [
+        "Create assets/js/hooks/observatory_chart.js following the pattern from timeline_chart.js",
+        "Hook name: ObservatoryChart",
+        "Supports handleEvent('observatory:init', config) to initialize chart with options",
+        "Supports handleEvent('observatory:data', data) to update chart data",
+        "Chart type: line chart with time-based x-axis",
+        "Supports multiple series (e.g., p50, p95, p99 on same chart)",
+        "Proper cleanup in destroyed() callback",
+        "Register hook in assets/js/app.js",
+        "Typecheck passes (mix compile)"
+      ],
+      "priority": 18,
+      "passes": false,
+      "notes": "Look at assets/js/hooks/timeline_chart.js for the exact pattern. The key events are 'observatory:init' (chart config with type, series names, y-axis label) and 'observatory:data' (array of {x: timestamp, y: value} per series). Register in app.js like: ObservatoryChart: ObservatoryChart alongside the existing TimelineChart."
+    },
+    {
+      "id": "US-019",
+      "title": "Create trends LiveView - system test pass rate chart",
+      "description": "As a developer, I want to see system test pass rate over time as a line chart.",
+      "acceptanceCriteria": [
+        "Create lib/reactive_proxy_web/live/observatory_live/trends.ex as a Phoenix.LiveView",
+        "Route: /observatory/trends",
+        "Query TestRun records of type :system, calculate pass rate per run (passed_count / total_tests * 100)",
+        "Time range filter: 24h, 7d, 30d, 90d, all (default 30d)",
+        "Push chart data to ObservatoryChart hook via push_event",
+        "X-axis: run timestamps, Y-axis: pass rate percentage",
+        "Git SHA shown on hover (in tooltip)",
+        "Back link to /observatory",
+        "Typecheck passes (mix compile)",
+        "Verify in browser using dev-browser skill"
+      ],
+      "priority": 19,
+      "passes": false,
+      "notes": "Query runs with Ash, filter by type and date range. The chart data format should be [{x: timestamp_ms, y: pass_rate}] where timestamp_ms is DateTime to unix milliseconds. Pass git_sha as annotation data for tooltips."
+    },
+    {
+      "id": "US-020",
+      "title": "Add load test trend charts to trends page",
+      "description": "As a developer, I want to see load test metrics over time with protocol and scenario filters.",
+      "acceptanceCriteria": [
+        "Add to trends.ex: protocol filter dropdown (http/https/http2) and scenario filter dropdown (1-5)",
+        "Three chart sections: Latency (p50, p95, p99 as separate series), Throughput (req/s), Error Rate (%)",
+        "Each chart uses ObservatoryChart hook with appropriate series",
+        "Query PerformanceMetric.trend for the selected metric/scenario/protocol combination",
+        "Charts update when filters change",
+        "Typecheck passes (mix compile)",
+        "Verify in browser using dev-browser skill"
+      ],
+      "priority": 20,
+      "passes": false,
+      "notes": "The PerformanceMetric :trend read action filters by metric_name and scenario_number. Join on test_run to get protocol and started_at. Three separate chart containers needed, each with its own hook instance and unique DOM id."
+    },
+    {
+      "id": "US-021",
+      "title": "Add manual trigger buttons to dashboard",
+      "description": "As a developer, I want to trigger test runs from the UI without SSH access.",
+      "acceptanceCriteria": [
+        "Add 'Run System Tests' and 'Run Load Tests' buttons to the dashboard status section",
+        "Buttons insert a PullWorker Oban job with trigger: 'manual' and the appropriate test_type",
+        "Button disabled while a run of that type is in progress (check for :pending or :running status)",
+        "Show 'Running...' with spinner when disabled",
+        "Use Oban unique options to prevent duplicate manual triggers",
+        "After triggering, new run appears immediately in history",
+        "Typecheck passes (mix compile)",
+        "Verify in browser using dev-browser skill"
+      ],
+      "priority": 21,
+      "passes": false,
+      "notes": "Handle phx-click event in observatory_live.ex. Insert job: %{'test_type' => 'system', 'trigger' => 'manual'} |> PullWorker.new(unique: [period: 300]) |> Oban.insert(). Check for active runs: query TestRun where status in [:pending, :running] and type matches."
+    },
+    {
+      "id": "US-022",
+      "title": "Create run comparison LiveView",
+      "description": "As a developer, I want to compare two test runs side-by-side to see what changed.",
+      "acceptanceCriteria": [
+        "Create lib/reactive_proxy_web/live/observatory_live/compare.ex as a Phoenix.LiveView",
+        "Route: /observatory/compare?run1=uuid&run2=uuid",
+        "For system tests: show which tests changed status (newly failing, newly passing) between runs",
+        "For load tests: show metric deltas with color coding (green=improved, red=regressed) and percentage change",
+        "Header shows git SHA for both runs",
+        "Back link to /observatory",
+        "Typecheck passes (mix compile)",
+        "Verify in browser using dev-browser skill"
+      ],
+      "priority": 22,
+      "passes": false,
+      "notes": "Load both runs and their results/metrics. For system test comparison: find test_files in run2 that changed status from run1. For load test comparison: zip metrics by metric_name+scenario_number, compute delta and percentage. Green if latency decreased or throughput increased, red for the opposite."
+    },
+    {
+      "id": "US-023",
+      "title": "Add compare selection to run history table",
+      "description": "As a developer, I want to select two runs from the history table and navigate to the comparison view.",
+      "acceptanceCriteria": [
+        "Add checkboxes to each row in the history table",
+        "When exactly 2 runs are selected, show a 'Compare' button",
+        "Compare button navigates to /observatory/compare?run1=id1&run2=id2",
+        "Only allow comparing runs of the same type (both system or both load)",
+        "Show validation message if user selects runs of different types",
+        "Typecheck passes (mix compile)",
+        "Verify in browser using dev-browser skill"
+      ],
+      "priority": 23,
+      "passes": false,
+      "notes": "Track selected run IDs in socket assigns as a MapSet. Use phx-click on checkboxes to toggle selection. The Compare button can be a <.link navigate={...}> that's only rendered when exactly 2 are selected."
+    }
+  ]
+}

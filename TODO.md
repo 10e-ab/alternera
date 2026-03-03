@@ -6,6 +6,10 @@
 - [ ] Should we remove "simple search" from search and add support for more "data sources" instead? For example we can have "Search HTTP", "Search WebSockets", "Search SSL Errors", "Search Passthrough Traffic" etc. Each one of them would have the same search form but different data source and maybe some different filters. Can we even support multiple data sources in the same search?
 - [ ] Record and show system test error in Observatory
 - [ ] Remove keyboard shortcuts for the navigation between tabs/views
+- [ ]  For http2-http1 there is no inbound connection recorded on the exchange
+- [ ] We should show connection reuse count for inbound connections to
+- [ ] Single-process CONNECT tunnel — reduce 3 processes per tunnel to 1 (see `docs/SINGLE_PROCESS_TUNNEL.md`)
+-  - At 2000 concurrent tunnels: 6000 → 2000 processes, expected overhead drop from 43% to ~10-15%
 
 
 ## UI/Frontend

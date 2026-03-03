@@ -6,6 +6,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.UrlHelpers do
   state management via URL parameters, and per-tab tenant support.
   """
 
+  alias ReactiveProxyWeb.SafeParams
+
   @doc """
   Adds tenant_id to a path if present in socket assigns.
 
@@ -33,8 +35,13 @@ defmodule ReactiveProxyWeb.ProxyMonitor.UrlHelpers do
 
     if tenant_id do
       uri = URI.parse(path)
-      query = URI.decode_query(uri.query || "")
-      new_query = Map.put(query, "tenant_id", tenant_id)
+
+      existing =
+        if uri.query,
+          do: uri.query |> URI.query_decoder() |> Enum.reject(fn {k, _} -> k == "tenant_id" end),
+          else: []
+
+      new_query = existing ++ [{"tenant_id", tenant_id}]
       %{uri | query: URI.encode_query(new_query)} |> URI.to_string()
     else
       path
@@ -51,8 +58,13 @@ defmodule ReactiveProxyWeb.ProxyMonitor.UrlHelpers do
   """
   def tenant_switch_path(current_path, new_tenant_id) do
     uri = URI.parse(current_path)
-    query = URI.decode_query(uri.query || "")
-    new_query = Map.put(query, "tenant_id", new_tenant_id)
+
+    existing =
+      if uri.query,
+        do: uri.query |> URI.query_decoder() |> Enum.reject(fn {k, _} -> k == "tenant_id" end),
+        else: []
+
+    new_query = existing ++ [{"tenant_id", new_tenant_id}]
     %{uri | query: URI.encode_query(new_query)} |> URI.to_string()
   end
 
@@ -73,22 +85,20 @@ defmodule ReactiveProxyWeb.ProxyMonitor.UrlHelpers do
     if map_size(params) > 0 do
       normalized_params =
         params
-        |> Enum.map(fn
-          {key, value} when is_list(value) -> {key, Enum.join(value, ",")}
-          {key, value} -> {key, value}
-        end)
         |> Enum.reject(fn
           # Keep these params even when "false"
           {"stats_collapsed", _value} -> false
           {"monitor_filters_collapsed", _value} -> false
           {"paused", _value} -> false
+          # Remove empty lists
+          {_key, list} when is_list(list) -> list == []
           # Remove empty values
           {_key, value} -> value == ""
         end)
-        |> Enum.into(%{})
+        |> Map.new()
 
       if map_size(normalized_params) > 0 do
-        "/monitor?" <> URI.encode_query(normalized_params)
+        "/monitor?" <> SafeParams.encode_query(normalized_params)
       else
         "/monitor"
       end
@@ -192,8 +202,10 @@ defmodule ReactiveProxyWeb.ProxyMonitor.UrlHelpers do
         # Try parsing as date only
         case Date.from_iso8601(date_str) do
           {:ok, date} ->
-            {:ok, datetime} = DateTime.new(date, ~T[00:00:00], timezone)
-            datetime
+            case DateTime.new(date, ~T[00:00:00], timezone) do
+              {:ok, datetime} -> datetime
+              {:error, _} -> nil
+            end
 
           {:error, _} ->
             nil

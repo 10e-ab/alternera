@@ -899,6 +899,7 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
   attr :class, :string, default: nil
 
   slot :inner_block, required: true
+  slot :subtitle
 
   def details_collapsible(assigns) do
     ~H"""
@@ -911,10 +912,15 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
             |> Phoenix.LiveView.JS.toggle(to: "##{@id}-icon-open")
             |> Phoenix.LiveView.JS.toggle(to: "##{@id}-icon-closed")
           }
-          class="flex-1 flex items-center justify-between text-left text-sm font-medium text-gray-700 dark:text-gray-300"
+          class="flex-1 flex items-center justify-between text-left text-sm font-medium text-gray-700 dark:text-gray-300 cursor-pointer"
           data-no-expand="true"
         >
-          <span>{@title}</span>
+          <div class="flex items-center gap-3">
+            <span>{@title}</span>
+            <%= for subtitle <- @subtitle do %>
+              {render_slot(subtitle)}
+            <% end %>
+          </div>
           <span>
             <.icon
               id={"#{@id}-icon-open"}

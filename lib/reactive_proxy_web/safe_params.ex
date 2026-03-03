@@ -31,7 +31,8 @@ defmodule ReactiveProxyWeb.SafeParams do
 
   def to_integer(value, default) when is_binary(value) do
     case Integer.parse(value) do
-      {int, _rest} -> int
+      {int, ""} -> int
+      {_int, _rest} -> default
       :error -> default
     end
   end
@@ -57,8 +58,8 @@ defmodule ReactiveProxyWeb.SafeParams do
 
   def parse_integer(value) when is_binary(value) do
     case Integer.parse(value) do
-      {int, _rest} -> {:ok, int}
-      :error -> {:error, :invalid}
+      {int, ""} -> {:ok, int}
+      _other -> {:error, :invalid}
     end
   end
 
@@ -83,15 +84,15 @@ defmodule ReactiveProxyWeb.SafeParams do
   """
   @spec to_integer_bounded(binary() | nil, keyword()) :: integer()
   def to_integer_bounded(value, opts \\ []) do
-    min = Keyword.get(opts, :min)
-    max = Keyword.get(opts, :max)
-    default = Keyword.get(opts, :default, min || 0)
+    min_val = Keyword.get(opts, :min)
+    max_val = Keyword.get(opts, :max)
+    default = Keyword.get(opts, :default, min_val || 0)
 
     value
     |> to_integer(default)
     |> then(fn int ->
-      int = if min, do: max(int, min), else: int
-      if max, do: min(int, max), else: int
+      int = if min_val, do: max(int, min_val), else: int
+      if max_val, do: min(int, max_val), else: int
     end)
   end
 
@@ -157,5 +158,33 @@ defmodule ReactiveProxyWeb.SafeParams do
   @spec to_index(binary() | nil) :: non_neg_integer()
   def to_index(value) do
     to_integer_bounded(value, min: 0, default: 0)
+  end
+
+  @doc """
+  Safely encodes query params, handling list values by flattening them
+  into `key[]=value` pairs that `URI.encode_query/1` can handle.
+
+  Phoenix decodes `?methods[]=GET&methods[]=POST` into `%{"methods" => ["GET", "POST"]}`,
+  but `URI.encode_query/1` crashes on list values. This function handles that.
+
+  ## Examples
+
+      iex> SafeParams.encode_query(%{"tab" => "user", "methods" => ["GET", "POST"]})
+      "tab=user&methods%5B%5D=GET&methods%5B%5D=POST"
+
+      iex> SafeParams.encode_query(%{"tab" => "user"})
+      "tab=user"
+  """
+  @spec encode_query(Enumerable.t()) :: String.t()
+  def encode_query(params) do
+    params
+    |> Enum.flat_map(fn
+      {key, values} when is_list(values) ->
+        Enum.map(values, fn v -> {"#{key}[]", v} end)
+
+      pair ->
+        [pair]
+    end)
+    |> URI.encode_query()
   end
 end

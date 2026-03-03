@@ -727,6 +727,17 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     {:noreply, push_patch(socket, to: path)}
   end
 
+  # Forward timeline_zoom from JS hook to the MetricsTab component
+  # (pushEvent from hooks always targets the parent LiveView, not the component)
+  def handle_event("timeline_zoom", params, socket) do
+    send_update(ReactiveProxyWeb.ProxyMonitor.MetricsTab,
+      id: "metrics-tab",
+      timeline_zoom: params
+    )
+
+    {:noreply, socket}
+  end
+
   def handle_event("run_gc", _params, socket) do
     :erlang.garbage_collect(self())
     {:memory, memory} = Process.info(self(), :memory)

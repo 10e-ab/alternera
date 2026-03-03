@@ -16,19 +16,12 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
   alias ReactiveProxy.Proxy.MintPoolHttpClient
   alias ReactiveProxy.Settings
   alias ReactiveProxy.Telemetry.PerformanceMetrics
+  alias ReactiveProxyWeb.ProxyMonitor.Shared.DatetimeHelpers
+  alias ReactiveProxyWeb.SafeParams
 
   @default_per_page 10
-
-  # Time range options (same as other tabs)
-  @time_range_options [
-    {"5 min", 5},
-    {"15 min", 15},
-    {"30 min", 30},
-    {"1 hour", 60},
-    {"4 hours", 240},
-    {"24 hours", 1440},
-    {"7 days", 10_080}
-  ]
+  @valid_sort_fields ~w(host port http1_count http1_registered http2_count http2_registered total_pools)a
+  @valid_sort_directions ~w(asc desc)a
 
   @impl true
   def mount(socket) do
@@ -36,6 +29,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
      socket
      |> assign(:initialized, false)
      |> assign(:pool_stats, %{pool_count: 0, pools: []})
+     |> assign(:memory_pressure, nil)
      |> assign(:pool_config, %{})
      |> assign(:tenant_pools, [])
      |> assign(:host_search, "")
@@ -46,8 +40,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
      |> assign(:last_refresh, System.system_time(:second))
      |> assign(:time_now, DateTime.utc_now())
      # Time range filter
+     |> assign(:time_range, 60)
      |> assign(:time_range_minutes, 60)
-     |> assign(:time_range_options, @time_range_options)
+     |> assign(:custom_range, false)
+     |> assign(:date_from, "")
+     |> assign(:date_to, "")
      # Performance metrics
      |> assign(:perf_metrics, empty_perf_metrics())
      |> assign(:perf_metrics_updated_at, nil)
@@ -82,6 +79,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
       |> assign(:pool_stats, %{
         pool_count: stats.summary.total_http1_pools + stats.summary.total_http2_pools
       })
+      |> assign(:memory_pressure, Map.get(stats, :memory_pressure, nil))
       |> assign(:last_refresh, System.system_time(:second))
       |> assign(:time_now, DateTime.utc_now())
 
@@ -154,6 +152,12 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
   end
 
   @impl true
+  def update(%{timeline_zoom: %{"from" => from_iso, "to" => to_iso}}, socket) do
+    # Forwarded from parent LiveView (JS hooks pushEvent to parent, not component)
+    socket = handle_timeline_zoom(socket, from_iso, to_iso)
+    {:ok, socket}
+  end
+
   def update(assigns, socket) do
     socket =
       socket
@@ -172,26 +176,37 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
     if socket.assigns.initialized do
       socket
     else
-      # Use initial values from URL params (passed from parent)
-      # Note: MetricsTab doesn't support custom date ranges, so default to 60 if :custom
-      initial_time_range =
-        case assigns[:initial_time_range] do
-          :custom -> 60
-          nil -> 60
-          value when is_integer(value) -> value
-          _ -> 60
-        end
-
+      initial_time_range = assigns[:initial_time_range] || 60
+      initial_date_from = assigns[:initial_date_from] || ""
+      initial_date_to = assigns[:initial_date_to] || ""
       initial_timeline_graph = assigns[:initial_timeline_graph] || "total_overhead"
+      timezone = assigns[:timezone] || "UTC"
+
+      time_range_minutes =
+        effective_minutes(initial_time_range, initial_date_from, initial_date_to, timezone)
 
       socket
       |> assign(:initialized, true)
-      |> assign(:time_range_minutes, initial_time_range)
+      |> assign(:time_range, initial_time_range)
+      |> assign(:custom_range, initial_time_range == :custom)
+      |> assign(:date_from, initial_date_from)
+      |> assign(:date_to, initial_date_to)
+      |> assign(:time_range_minutes, time_range_minutes)
       |> assign(:timeline_graph, initial_timeline_graph)
       |> load_pool_data()
       |> load_timeline_data()
     end
   end
+
+  defp effective_minutes(:custom, date_from, date_to, timezone) do
+    DatetimeHelpers.get_time_range_minutes(:custom, date_from, date_to, timezone, 60)
+  end
+
+  defp effective_minutes(minutes, _date_from, _date_to, _timezone) when is_integer(minutes) do
+    minutes
+  end
+
+  defp effective_minutes(_, _, _, _), do: 60
 
   defp load_pool_data(socket) do
     tenant_id = socket.assigns.tenant_id
@@ -257,7 +272,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
       |> Enum.sort_by(& &1.total_pools, :desc)
 
     # Get performance metrics for this tenant and time range
-    perf_metrics = load_performance_metrics(tenant_id, socket.assigns.time_range_minutes)
+    {perf_from, perf_to} = get_timeline_date_range(socket)
+    perf_metrics = load_performance_metrics(tenant_id, perf_from, perf_to)
 
     # Calculate requests per second
     {rps, prev_count, prev_ts} =
@@ -307,30 +323,55 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
   end
 
   def handle_event("change_pools_page", %{"page" => page}, socket) do
-    {:noreply, assign(socket, :pools_page, String.to_integer(page))}
+    {:noreply, assign(socket, :pools_page, SafeParams.to_page(page))}
   end
 
   def handle_event("sort_pools", %{"field" => field, "direction" => direction}, socket) do
-    {:noreply,
-     socket
-     |> assign(:sort_field, String.to_existing_atom(field))
-     |> assign(:sort_direction, String.to_existing_atom(direction))}
+    with {:ok, field_atom} <- validate_atom(field, @valid_sort_fields),
+         {:ok, dir_atom} <- validate_atom(direction, @valid_sort_directions) do
+      {:noreply,
+       socket
+       |> assign(:sort_field, field_atom)
+       |> assign(:sort_direction, dir_atom)}
+    else
+      :error -> {:noreply, socket}
+    end
   end
 
-  def handle_event("change_time_range", %{"time_range" => minutes_str}, socket) do
-    minutes = String.to_integer(minutes_str)
+  def handle_event("change_time_range", %{"time_range" => "custom"}, socket) do
+    socket =
+      socket
+      |> assign(:time_range, :custom)
+      |> assign(:custom_range, true)
+
+    notify_parent({:url_params_changed, %{"time_range" => "custom"}})
+
+    {:noreply, socket}
+  end
+
+  def handle_event("change_time_range", %{"time_range" => time_range_str}, socket) do
+    time_range = SafeParams.to_time_range(time_range_str)
 
     socket =
       socket
-      |> assign(:time_range_minutes, minutes)
+      |> assign(:time_range, time_range)
+      |> assign(:time_range_minutes, time_range)
+      |> assign(:custom_range, false)
       |> assign(:timeline_cache, %{})
       |> load_pool_data()
       |> load_timeline_data()
 
-    # Notify parent to update URL params
-    notify_parent({:url_params_changed, %{"time_range" => minutes_str}})
+    notify_parent({:url_params_changed, %{"time_range" => time_range_str}})
 
     {:noreply, socket}
+  end
+
+  def handle_event("change_metrics_date_range", %{"metrics_date_from" => date_from}, socket) do
+    handle_date_range_change(socket, date_from, socket.assigns.date_to)
+  end
+
+  def handle_event("change_metrics_date_range", %{"metrics_date_to" => date_to}, socket) do
+    handle_date_range_change(socket, socket.assigns.date_from, date_to)
   end
 
   # Timeline event handlers
@@ -367,26 +408,79 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
     {:noreply, socket}
   end
 
-  def handle_event("timeline_zoom", %{"from" => from_iso, "to" => to_iso}, socket) do
-    # Handle zoom events from the chart - update time range based on selection
+  defp validate_atom(value, allowlist) do
+    atom = String.to_existing_atom(value)
+    if atom in allowlist, do: {:ok, atom}, else: :error
+  rescue
+    ArgumentError -> :error
+  end
+
+  defp handle_timeline_zoom(socket, from_iso, to_iso) do
     with {:ok, from, _} <- DateTime.from_iso8601(from_iso),
          {:ok, to, _} <- DateTime.from_iso8601(to_iso) do
-      # Calculate the time range in minutes
       diff_seconds = DateTime.diff(to, from, :second)
       minutes = max(1, div(diff_seconds, 60))
 
-      # Update time range and reload
+      # Format as datetime-local strings for the date picker inputs
+      date_from = format_datetime_local(from, socket.assigns.timezone)
+      date_to = format_datetime_local(to, socket.assigns.timezone)
+
       socket =
         socket
+        |> assign(:time_range, :custom)
+        |> assign(:custom_range, true)
+        |> assign(:date_from, date_from)
+        |> assign(:date_to, date_to)
         |> assign(:time_range_minutes, minutes)
         |> assign(:timeline_cache, %{})
         |> load_pool_data()
         |> load_timeline_data()
 
+      notify_parent(
+        {:url_params_changed,
+         %{"time_range" => "custom", "date_from" => date_from, "date_to" => date_to}}
+      )
+
+      socket
+    else
+      _ -> socket
+    end
+  end
+
+  defp handle_date_range_change(socket, date_from, date_to) do
+    socket =
+      socket
+      |> assign(:date_from, date_from)
+      |> assign(:date_to, date_to)
+
+    if date_from != "" and date_to != "" do
+      timezone = socket.assigns.timezone
+      time_range_minutes = effective_minutes(:custom, date_from, date_to, timezone)
+
+      socket =
+        socket
+        |> assign(:time_range_minutes, time_range_minutes)
+        |> assign(:timeline_cache, %{})
+        |> load_pool_data()
+        |> load_timeline_data()
+
+      notify_parent({:url_params_changed, %{"date_from" => date_from, "date_to" => date_to}})
+
       {:noreply, socket}
     else
-      _ -> {:noreply, socket}
+      {:noreply, socket}
     end
+  end
+
+  # Converts a UTC DateTime to a datetime-local string in the user's timezone
+  defp format_datetime_local(%DateTime{} = dt, timezone) do
+    local =
+      case DateTime.shift_zone(dt, timezone) do
+        {:ok, shifted} -> shifted
+        _ -> dt
+      end
+
+    Calendar.strftime(local, "%Y-%m-%dT%H:%M:%S")
   end
 
   # Helper functions for filtering and pagination
@@ -442,6 +536,10 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
       http2_queue_timeouts: 0,
       http2_fallbacks: 0,
       http2_streams_refused: 0,
+      stream_budget_exhausted: 0,
+      stream_budget_decreases: 0,
+      stream_budget_increases: 0,
+      http2_rst_stream_flow_timeout: 0,
       http2_goaway: 0,
       # HTTP/2 pool mailbox metrics
       http2_mailbox_depth: %{avg: 0, p95: 0, max: 0},
@@ -479,22 +577,19 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
     }
   end
 
-  defp load_performance_metrics(tenant_id, time_range_minutes) do
-    # Calculate the from_time based on time range
-    from_time = DateTime.add(DateTime.utc_now(), -time_range_minutes, :minute)
-
+  defp load_performance_metrics(tenant_id, from_time, to_time) do
     # Load tenant-specific metrics (combines DB + in-memory)
     aggregated =
       if tenant_id do
-        PerformanceMetrics.get_metrics_for_tenant(tenant_id, from: from_time)
+        PerformanceMetrics.get_metrics_for_tenant(tenant_id, from: from_time, to: to_time)
       else
-        PerformanceMetrics.get_global_metrics(from: from_time)
+        PerformanceMetrics.get_global_metrics(from: from_time, to: to_time)
       end
 
     build_perf_metrics_from_aggregated(aggregated)
   rescue
     e ->
-      Logger.debug("Failed to load performance metrics: #{inspect(e)}")
+      Logger.error("Failed to load performance metrics: #{inspect(e)}")
       empty_perf_metrics()
   end
 
@@ -554,6 +649,10 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
         http2_queue_timeouts: aggregated.http2_queue_timeouts,
         http2_fallbacks: aggregated.http2_fallbacks,
         http2_streams_refused: aggregated.http2_streams_refused,
+        stream_budget_exhausted: Map.get(aggregated, :stream_budget_exhausted, 0),
+        stream_budget_decreases: Map.get(aggregated, :stream_budget_decreases, 0),
+        stream_budget_increases: Map.get(aggregated, :stream_budget_increases, 0),
+        http2_rst_stream_flow_timeout: Map.get(aggregated, :http2_rst_stream_flow_timeout, 0),
         http2_goaway: aggregated.http2_goaway,
         # HTTP/2 pool mailbox metrics
         http2_mailbox_depth: %{
@@ -705,6 +804,21 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
 
   def format_number(_), do: "0"
 
+  def format_bytes(bytes) when is_integer(bytes) and bytes >= 1_073_741_824 do
+    "#{Float.round(bytes / 1_073_741_824, 1)} GB"
+  end
+
+  def format_bytes(bytes) when is_integer(bytes) and bytes >= 1_048_576 do
+    "#{Float.round(bytes / 1_048_576, 1)} MB"
+  end
+
+  def format_bytes(bytes) when is_integer(bytes) and bytes >= 1_024 do
+    "#{Float.round(bytes / 1_024, 1)} KB"
+  end
+
+  def format_bytes(bytes) when is_integer(bytes), do: "#{bytes} B"
+  def format_bytes(_), do: "-"
+
   def format_time_ago(nil, _now), do: "never"
 
   def format_time_ago(%DateTime{} = dt, %DateTime{} = now) do
@@ -754,10 +868,9 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
     tenant_id = socket.assigns.tenant_id
 
     if tenant_id && connected?(socket) do
-      time_range_minutes = socket.assigns.time_range_minutes
-      to = DateTime.utc_now()
-      from = DateTime.add(to, -time_range_minutes, :minute)
       graph_type = socket.assigns.timeline_graph
+
+      {from, to} = get_timeline_date_range(socket)
 
       # Load snapshots from database
       case load_metric_snapshots(tenant_id, from, to) do
@@ -803,6 +916,30 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
       end
     else
       socket
+    end
+  end
+
+  defp get_timeline_date_range(socket) do
+    case socket.assigns.time_range do
+      :custom ->
+        DatetimeHelpers.calculate_date_range(
+          :custom,
+          socket.assigns.date_from,
+          socket.assigns.date_to,
+          socket.assigns.timezone
+        )
+        |> case do
+          {%DateTime{} = from, %DateTime{} = to} ->
+            {from, to}
+
+          _ ->
+            to = DateTime.utc_now()
+            {DateTime.add(to, -60, :minute), to}
+        end
+
+      _ ->
+        to = DateTime.utc_now()
+        {DateTime.add(to, -socket.assigns.time_range_minutes, :minute), to}
     end
   end
 

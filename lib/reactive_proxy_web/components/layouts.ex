@@ -71,20 +71,22 @@ defmodule ReactiveProxyWeb.Layouts do
         # its own current_uri with the params it wants to preserve
         # Strip page-specific params so they don't leak to other nav links
         observatory_only_params =
-          ~w(trends_tab time_range date_from date_to protocol scenario trends_collapsed filters_collapsed filter_type filter_status)
+          ~w(trends_tab protocol scenario trends_collapsed filters_collapsed filter_type filter_status)
 
         # For observatory nav link, preserve all current params
         observatory_query = if uri.query, do: "?" <> uri.query, else: ""
 
         # For other nav links, strip observatory-specific params
+        # Use URI.query_decoder (not URI.decode_query) to preserve duplicate keys
+        # like methods[]=GET&methods[]=POST (decode_query deduplicates, losing values)
         general_query =
           if uri.query do
             cleaned =
               uri.query
-              |> URI.decode_query()
-              |> Map.drop(observatory_only_params)
+              |> URI.query_decoder()
+              |> Enum.reject(fn {key, _val} -> key in observatory_only_params end)
 
-            if map_size(cleaned) > 0, do: "?" <> URI.encode_query(cleaned), else: ""
+            if cleaned != [], do: "?" <> URI.encode_query(cleaned), else: ""
           else
             ""
           end

@@ -250,16 +250,16 @@ defmodule ReactiveProxyWeb.SettingsLive do
     # Keep all params as settings page doesn't use any routing params
     query_params =
       params
-      |> Enum.filter(fn
-        {_key, list} when is_list(list) -> list != []
-        {_key, ""} -> false
-        {_key, nil} -> false
-        {_key, _value} -> true
+      |> Enum.reject(fn
+        {_key, list} when is_list(list) -> list == []
+        {_key, ""} -> true
+        {_key, nil} -> true
+        {_key, _value} -> false
       end)
-      |> Enum.into(%{})
+      |> Map.new()
 
     if map_size(query_params) > 0 do
-      "/settings?" <> URI.encode_query(query_params)
+      "/settings?" <> SafeParams.encode_query(query_params)
     else
       "/settings"
     end
