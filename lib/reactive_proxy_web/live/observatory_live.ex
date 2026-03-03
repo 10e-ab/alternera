@@ -10,7 +10,15 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
 
   on_mount {ReactiveProxyWeb.LiveUserAuth, :live_user_required}
 
-  alias ReactiveProxy.Observatory.{PerformanceMetric, PullWorker, TestResult, TestRun}
+  alias ReactiveProxy.Observatory.{
+    LiveOutput,
+    PerformanceMetric,
+    PullWorker,
+    TestResult,
+    TestRun,
+    TestWorker
+  }
+
   alias ReactiveProxyWeb.ProxyMonitor.FilterHelpers
 
   @pubsub_topic "observatory:runs"
@@ -100,8 +108,13 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
          expanded_ids: MapSet.new(),
          expanded_data: %{},
          # Trigger buttons
-         system_running?: has_active_run?(:system, actor),
-         load_running?: has_active_run?(:load, actor),
+         system_running?: TestRun.has_active_run?(:system, actor),
+         load_running?: TestRun.has_active_run?(:load, actor),
+         system_test_files: list_system_test_files(),
+         selected_system_test_mode: "all",
+         selected_system_test_files: MapSet.new(),
+         last_failed_files: [],
+         show_system_selector: false,
          # Trends
          trends_tab: "load",
          time_range: "1440",
@@ -126,6 +139,9 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
          all_scenario_ints: @all_scenario_ints,
          valid_payloads: @valid_payloads,
          warmup_options: @warmup_options,
+         # Live output streaming
+         live_output: %{},
+         live_output_subscriptions: MapSet.new(),
          # URL state
          url_params: %{},
          current_uri: "/observatory"
@@ -291,6 +307,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
         expanded_ids: MapSet.new(),
         expanded_data: %{}
       )
+      |> unsubscribe_all_live_output()
     else
       socket
     end
@@ -337,13 +354,54 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   # Trigger events
 
   def handle_event("trigger_system", _, socket) do
-    case enqueue_pull_worker("system") do
-      {:ok, _job} ->
-        {:noreply, assign(socket, system_running?: true)}
+    if TestRun.has_active_run?(:system) do
+      {:noreply, put_flash(socket, :error, "A system test is already running")}
+    else
+      files = resolve_system_test_files(socket.assigns)
 
-      {:error, reason} ->
-        Logger.error("Observatory: failed to enqueue system test: #{inspect(reason)}")
-        {:noreply, put_flash(socket, :error, "Failed to start system tests")}
+      config =
+        case files do
+          :all -> %{}
+          list -> %{"test_files" => list}
+        end
+
+      case enqueue_pull_worker("system", config) do
+        {:ok, _job} ->
+          {:noreply, assign(socket, system_running?: true, show_system_selector: false)}
+
+        {:error, reason} ->
+          Logger.error("Observatory: failed to enqueue system test: #{inspect(reason)}")
+          {:noreply, put_flash(socket, :error, "Failed to start system tests")}
+      end
+    end
+  end
+
+  def handle_event("select_system_test_mode", %{"mode" => mode}, socket) do
+    socket = assign(socket, selected_system_test_mode: mode)
+
+    socket =
+      if mode == "failed" do
+        assign(socket, last_failed_files: last_failed_system_test_files())
+      else
+        socket
+      end
+
+    {:noreply, socket}
+  end
+
+  def handle_event("toggle_system_test_file", %{"file" => file}, socket) do
+    if file in socket.assigns.system_test_files do
+      selected = socket.assigns.selected_system_test_files
+
+      selected =
+        if MapSet.member?(selected, file),
+          do: MapSet.delete(selected, file),
+          else: MapSet.put(selected, file)
+
+      {:noreply,
+       assign(socket, selected_system_test_files: selected, selected_system_test_mode: "pick")}
+    else
+      {:noreply, socket}
     end
   end
 
@@ -357,6 +415,9 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
 
       payloads == [] ->
         {:noreply, put_flash(socket, :error, "Select at least one payload size")}
+
+      TestRun.has_active_run?(:load) ->
+        {:noreply, put_flash(socket, :error, "A load test is already running")}
 
       true ->
         load_config = %{
@@ -378,16 +439,20 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   end
 
   def handle_event("toggle_load_protocol", %{"protocol" => protocol}, socket) do
-    selected = socket.assigns.selected_load_protocols
+    if protocol in @load_test_protocols do
+      selected = socket.assigns.selected_load_protocols
 
-    selected =
-      if MapSet.member?(selected, protocol) do
-        MapSet.delete(selected, protocol)
-      else
-        MapSet.put(selected, protocol)
-      end
+      selected =
+        if MapSet.member?(selected, protocol) do
+          MapSet.delete(selected, protocol)
+        else
+          MapSet.put(selected, protocol)
+        end
 
-    {:noreply, assign(socket, selected_load_protocols: selected)}
+      {:noreply, assign(socket, selected_load_protocols: selected)}
+    else
+      {:noreply, socket}
+    end
   end
 
   def handle_event("select_all_load_protocols", _, socket) do
@@ -396,6 +461,14 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
 
   def handle_event("deselect_all_load_protocols", _, socket) do
     {:noreply, assign(socket, selected_load_protocols: MapSet.new())}
+  end
+
+  def handle_event("toggle_system_selector", _, socket) do
+    {:noreply, assign(socket, show_system_selector: !socket.assigns.show_system_selector)}
+  end
+
+  def handle_event("close_system_selector", _, socket) do
+    {:noreply, assign(socket, show_system_selector: false)}
   end
 
   def handle_event("toggle_load_selector", _, socket) do
@@ -436,9 +509,13 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
 
     socket =
       if is_expanding do
-        load_expanded_data(socket, id)
+        socket
+        |> load_expanded_data(id)
+        |> maybe_subscribe_live_output(id)
       else
-        assign(socket, expanded_data: Map.delete(socket.assigns.expanded_data, id))
+        socket
+        |> assign(expanded_data: Map.delete(socket.assigns.expanded_data, id))
+        |> maybe_unsubscribe_live_output(id)
       end
 
     # Re-insert run into stream to force re-render of the row
@@ -459,7 +536,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
 
   def handle_event("goto_page", %{"page" => page_str}, socket) do
     case Integer.parse(page_str) do
-      {page, _} ->
+      {page, ""} ->
         goto_page(socket, page |> max(1) |> min(socket.assigns.total_pages))
 
       _ ->
@@ -500,7 +577,10 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       {:noreply, push_patch(socket, to: build_observatory_uri(url_params))}
     else
       _ ->
-        Logger.error("Observatory: invalid zoom timestamps: from=#{from_str}, to=#{to_str}")
+        Logger.error(
+          "Observatory: invalid zoom timestamps: from=#{String.slice(from_str, 0, 64)}, to=#{String.slice(to_str, 0, 64)}"
+        )
+
         {:noreply, socket}
     end
   end
@@ -578,16 +658,20 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   # Load test trigger: payload & warmup selectors
 
   def handle_event("toggle_load_payload", %{"payload" => payload}, socket) do
-    selected = socket.assigns.selected_payloads
+    if payload in @valid_payloads do
+      selected = socket.assigns.selected_payloads
 
-    selected =
-      if MapSet.member?(selected, payload) do
-        MapSet.delete(selected, payload)
-      else
-        MapSet.put(selected, payload)
-      end
+      selected =
+        if MapSet.member?(selected, payload) do
+          MapSet.delete(selected, payload)
+        else
+          MapSet.put(selected, payload)
+        end
 
-    {:noreply, assign(socket, selected_payloads: selected)}
+      {:noreply, assign(socket, selected_payloads: selected)}
+    else
+      {:noreply, socket}
+    end
   end
 
   def handle_event("change_load_warmup", %{"warmup" => warmup}, socket) do
@@ -615,8 +699,61 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
 
   # Private helpers for trigger events
 
-  # Enqueue via PullWorker to avoid blocking git commands in the LiveView process
-  defp enqueue_pull_worker(test_type, load_config \\ %{}) do
+  defp resolve_system_test_files(assigns) do
+    case assigns.selected_system_test_mode do
+      "all" ->
+        :all
+
+      "failed" ->
+        case assigns.last_failed_files do
+          [] -> :all
+          files -> files
+        end
+
+      "pick" ->
+        case MapSet.to_list(assigns.selected_system_test_files) do
+          [] -> :all
+          files -> files
+        end
+    end
+  end
+
+  defp last_failed_system_test_files do
+    actor = ReactiveProxy.SystemActor.new()
+
+    with {:ok, [run | _]} <-
+           TestRun
+           |> Ash.Query.filter(type == :system and status in [:failed, :passed])
+           |> Ash.Query.sort(finished_at: :desc)
+           |> Ash.Query.limit(1)
+           |> Ash.read(actor: actor),
+         {:ok, results} <-
+           TestResult
+           |> Ash.Query.filter(test_run_id == ^run.id and status in [:fail, :error])
+           |> Ash.read(actor: actor) do
+      results
+      |> Enum.map(& &1.test_file)
+      |> Enum.uniq()
+      |> Enum.sort()
+    else
+      {:error, error} ->
+        Logger.warning(
+          "Observatory: failed to load last failed system test files: #{inspect(error)}"
+        )
+
+        []
+
+      _ ->
+        []
+    end
+  end
+
+  defp list_system_test_files do
+    TestWorker.list_system_test_files()
+    |> Enum.sort()
+  end
+
+  defp enqueue_pull_worker(test_type, load_config) do
     if ReactiveProxy.Features.observatory_enabled?() do
       args =
         load_config
@@ -643,14 +780,14 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     socket =
       socket
       |> assign(
-        system_running?: has_active_run?(:system, actor),
-        load_running?: has_active_run?(:load, actor)
+        system_running?: TestRun.has_active_run?(:system, actor),
+        load_running?: TestRun.has_active_run?(:load, actor)
       )
 
     # Live insert new run at top if on page 1 and it passes filters
     socket =
       if socket.assigns.current_page == 1 do
-        case run_id && get_run_by_id(run_id, actor) do
+        case get_run_by_id(run_id, actor) do
           nil ->
             reload_stream(socket, actor)
 
@@ -683,20 +820,11 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     {:noreply, socket}
   end
 
-  def handle_info({:run_completed, run_id}, socket) do
+  def handle_info({:run_started, run_id}, socket) do
     actor = ReactiveProxy.SystemActor.new()
 
     socket =
-      socket
-      |> assign(
-        system_running?: has_active_run?(:system, actor),
-        load_running?: has_active_run?(:load, actor)
-      )
-      |> load_trend_data()
-
-    # Update the completed run in-place if it's visible
-    socket =
-      case run_id && get_run_by_id(run_id, actor) do
+      case get_run_by_id(run_id, actor) do
         nil ->
           socket
 
@@ -708,7 +836,67 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
           end
       end
 
+    # Auto-subscribe to live output if this run is expanded
+    socket =
+      if MapSet.member?(socket.assigns.expanded_ids, run_id) do
+        maybe_subscribe_live_output(socket, run_id)
+      else
+        socket
+      end
+
     {:noreply, socket}
+  end
+
+  def handle_info({:run_completed, run_id}, socket) do
+    actor = ReactiveProxy.SystemActor.new()
+
+    # Defer trend data loading to avoid blocking the LiveView process with Ash queries
+    send(self(), :refresh_trend_charts)
+
+    socket =
+      socket
+      |> assign(
+        system_running?: TestRun.has_active_run?(:system, actor),
+        load_running?: TestRun.has_active_run?(:load, actor)
+      )
+      |> maybe_unsubscribe_live_output(run_id)
+
+    # Update the completed run in-place if it's visible
+    socket =
+      case get_run_by_id(run_id, actor) do
+        nil ->
+          socket
+
+        run ->
+          if run_passes_filters?(run, socket.assigns.filters) do
+            # Reload expanded data so the static raw_output is available
+            socket = stream_insert(socket, :runs, run)
+
+            if MapSet.member?(socket.assigns.expanded_ids, run_id) do
+              load_expanded_data(socket, run_id)
+            else
+              socket
+            end
+          else
+            socket
+          end
+      end
+
+    {:noreply, socket}
+  end
+
+  def handle_info({:output_chunk, run_id, chunk}, socket) do
+    if Map.has_key?(socket.assigns.live_output, run_id) do
+      # The <pre> element has phx-update="ignore" so LiveView won't patch it.
+      # The JS LiveOutput hook owns all DOM updates via push_event.
+      {:noreply, push_event(socket, "append_output", %{run_id: run_id, text: chunk})}
+    else
+      {:noreply, socket}
+    end
+  end
+
+  def handle_info({:output_complete, run_id}, socket) do
+    {:noreply, maybe_unsubscribe_live_output(socket, run_id)}
   end
 
   # Render
@@ -1037,22 +1225,108 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                 <.icon name="hero-arrows-right-left" class="w-4 h-4 mr-1" /> Compare
               </.link>
             <% end %>
-            <button
-              type="button"
-              phx-click="trigger_system"
-              disabled={@system_running?}
-              class={[
-                "h-[38px] px-4 text-sm rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 flex items-center",
-                if(@system_running?,
-                  do:
-                    "bg-gray-300 dark:bg-gray-700 text-gray-500 dark:text-gray-400 cursor-not-allowed",
-                  else: "bg-blue-600 text-white hover:bg-blue-700"
-                )
-              ]}
-            >
-              <.icon name="hero-play" class="w-4 h-4 mr-1" />
-              {if @system_running?, do: "System Running...", else: "Run System"}
-            </button>
+            <div class="relative">
+              <button
+                type="button"
+                phx-click="toggle_system_selector"
+                class={[
+                  "h-[38px] px-4 text-sm rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 flex items-center",
+                  if(@system_running?,
+                    do:
+                      "bg-gray-300 dark:bg-gray-700 text-gray-500 dark:text-gray-400 cursor-not-allowed",
+                    else: "bg-blue-600 text-white hover:bg-blue-700"
+                  )
+                ]}
+                disabled={@system_running?}
+              >
+                <.icon name="hero-play" class="w-4 h-4 mr-1" />
+                {if @system_running?, do: "System Running...", else: "Run System"}
+                <.icon name="hero-chevron-down" class="w-3 h-3 ml-1" />
+              </button>
+              <%= if @show_system_selector do %>
+                <div
+                  class="absolute right-0 top-full mt-1 z-50 bg-white dark:bg-[#18181B] border border-gray-200 dark:border-gray-700 rounded-lg shadow-lg"
+                  phx-click-away="close_system_selector"
+                >
+                  <div class="min-w-[260px] p-3">
+                    <div class="flex items-center gap-1 mb-2">
+                      <button
+                        :for={
+                          {mode, label} <- [
+                            {"all", "All"},
+                            {"failed", "Failed"},
+                            {"pick", "Pick"}
+                          ]
+                        }
+                        type="button"
+                        phx-click="select_system_test_mode"
+                        phx-value-mode={mode}
+                        class={[
+                          "px-3 py-1 text-xs rounded-full font-medium",
+                          if(@selected_system_test_mode == mode,
+                            do: "bg-blue-600 text-white",
+                            else:
+                              "bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-600"
+                          )
+                        ]}
+                      >
+                        {label}
+                      </button>
+                    </div>
+                    <%= if @selected_system_test_mode == "failed" do %>
+                      <%= if @last_failed_files == [] do %>
+                        <p class="text-xs text-gray-500 dark:text-gray-400 px-2 py-2">
+                          No failed files in the last run
+                        </p>
+                      <% else %>
+                        <div class="space-y-1 max-h-[240px] overflow-y-auto">
+                          <div
+                            :for={file <- @last_failed_files}
+                            class="flex items-center gap-2 px-2 py-1 text-sm"
+                          >
+                            <.icon
+                              name="hero-x-circle"
+                              class="w-4 h-4 text-red-500 dark:text-red-400 shrink-0"
+                            />
+                            <span class="text-gray-800 dark:text-gray-200">
+                              {file |> Path.basename() |> String.replace_suffix("_test.exs", "")}
+                            </span>
+                          </div>
+                        </div>
+                      <% end %>
+                    <% end %>
+                    <%= if @selected_system_test_mode == "pick" do %>
+                      <div class="space-y-1 max-h-[240px] overflow-y-auto">
+                        <label
+                          :for={file <- @system_test_files}
+                          class="flex items-center gap-2 px-2 py-1 rounded hover:bg-gray-100 dark:hover:bg-gray-700 cursor-pointer text-sm"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={MapSet.member?(@selected_system_test_files, file)}
+                            phx-click="toggle_system_test_file"
+                            phx-value-file={file}
+                            class="rounded border-gray-300 dark:border-gray-600"
+                          />
+                          <span class="text-gray-800 dark:text-gray-200">
+                            {file |> Path.basename() |> String.replace_suffix("_test.exs", "")}
+                          </span>
+                        </label>
+                      </div>
+                    <% end %>
+                    <div class="mt-3 pt-2 border-t border-gray-200 dark:border-gray-700">
+                      <button
+                        type="button"
+                        phx-click="trigger_system"
+                        class="w-full h-[32px] px-3 text-sm rounded-md bg-blue-600 text-white hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 flex items-center justify-center"
+                      >
+                        <.icon name="hero-play" class="w-4 h-4 mr-1" /> Run
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              <% end %>
+            </div>
             <div class="relative">
               <button
                 type="button"
@@ -1226,8 +1500,18 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
           <:col :let={run} label="Size" class="w-16">
             <span class="text-xs text-gray-500">{run.payload || "—"}</span>
           </:col>
-          <:col :let={run} label="Status" class="w-24">
-            <.obs_status_badge status={run.status} />
+          <:col :let={run} label="Status" class="w-52">
+            <div>
+              <.obs_status_badge status={run.status} />
+              <%= if run.failure_summary do %>
+                <div
+                  class="text-xs text-red-600 dark:text-red-400 mt-0.5 truncate"
+                  title={run.failure_summary}
+                >
+                  {run.failure_summary}
+                </div>
+              <% end %>
+            </div>
           </:col>
           <:col :let={run} label="Scenarios" class="w-28">
             <%= if run.type == :load do %>
@@ -1311,7 +1595,14 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                     </span>
                 <% end %>
               <% run.type == :system && run.total_tests && run.total_tests > 0 -> %>
-                {Float.round((run.passed_count || 0) / run.total_tests * 100, 1)}%
+                <span class={
+                  if (run.failed_count || 0) == 0,
+                    do: "text-sky-700 dark:text-sky-300 font-medium",
+                    else: "text-amber-700 dark:text-amber-400 font-medium"
+                }>
+                  {if (run.failed_count || 0) == 0, do: "✓", else: "✗"}
+                  {run.passed_count || 0}/{run.total_tests}
+                </span>
               <% true -> %>
                 —
             <% end %>
@@ -1361,6 +1652,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
             <.expanded_run_details
               run={run}
               data={Map.get(@expanded_data, run.id, %{loading: true})}
+              live_output={Map.get(@live_output, run.id)}
             />
           </:expanded>
         </.reactive_expandable_table>
@@ -1465,14 +1757,14 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       <%= if @data[:test_results] && @data.test_results != [] do %>
         <div class="mt-4">
           <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-            Test Results ({length(@data.test_results)} files)
+            Test Results ({length(@data.test_results)} results)
           </h4>
           <div class="border border-gray-200 dark:border-gray-700 rounded-lg overflow-hidden">
             <table class="min-w-full divide-y divide-gray-200 dark:divide-gray-700 text-sm">
               <thead class="bg-gray-50 dark:bg-gray-900">
                 <tr>
                   <th class="px-3 py-1.5 text-left text-xs font-medium text-gray-500 uppercase">
-                    File
+                    Test
                   </th>
                   <th class="px-3 py-1.5 text-left text-xs font-medium text-gray-500 uppercase">
                     Status
@@ -1485,13 +1777,24 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
               <tbody class="divide-y divide-gray-200 dark:divide-gray-700">
                 <%= for result <- @data.test_results do %>
                   <tr>
-                    <td class="px-3 py-1.5 font-mono text-xs">{result.test_file}</td>
+                    <td class="px-3 py-1.5">
+                      <%= if result.test_name do %>
+                        <div class="text-xs font-medium text-gray-900 dark:text-gray-100">
+                          {result.test_name}
+                        </div>
+                        <div class="font-mono text-xs text-gray-500 dark:text-gray-400">
+                          {result.test_file}
+                        </div>
+                      <% else %>
+                        <div class="font-mono text-xs">{result.test_file}</div>
+                      <% end %>
+                    </td>
                     <td class="px-3 py-1.5">
                       <.obs_status_badge status={result.status} />
                     </td>
                     <td class="px-3 py-1.5 text-right text-gray-500">
                       <%= if result.duration_ms do %>
-                        {result.duration_ms}ms
+                        {format_duration_ms(result.duration_ms)}
                       <% end %>
                     </td>
                   </tr>
@@ -1499,12 +1802,17 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                     <tr>
                       <td colspan="3" class="px-3 py-2 bg-red-50 dark:bg-red-900/10">
                         <details>
-                          <summary class="text-xs text-red-600 cursor-pointer">
+                          <summary class="text-xs font-medium text-red-600 dark:text-red-400 cursor-pointer">
                             Error details
                           </summary>
-                          <pre class="mt-1 text-xs overflow-auto max-h-40 whitespace-pre-wrap">{result.error_message}</pre>
+                          <pre class="mt-2 p-2 text-xs font-mono bg-red-100 dark:bg-red-900/20 rounded overflow-auto max-h-40 whitespace-pre-wrap text-red-800 dark:text-red-300">{result.error_message}</pre>
                           <%= if result.stacktrace do %>
-                            <pre class="mt-1 text-xs overflow-auto max-h-32 text-gray-500 whitespace-pre-wrap">{result.stacktrace}</pre>
+                            <details class="mt-1">
+                              <summary class="text-xs text-gray-500 cursor-pointer">
+                                Stacktrace
+                              </summary>
+                              <pre class="mt-1 p-2 text-xs font-mono bg-gray-100 dark:bg-gray-800 rounded overflow-auto max-h-32 whitespace-pre-wrap text-gray-600 dark:text-gray-400">{result.stacktrace}</pre>
+                            </details>
                           <% end %>
                         </details>
                       </td>
@@ -1517,11 +1825,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
         </div>
       <% end %>
 
-      <%= if @run.raw_output do %>
-        <.details_collapsible title="Raw Output" id={"raw-output-#{@run.id}"}>
-          <pre class="text-xs overflow-auto max-h-60 whitespace-pre-wrap">{@run.raw_output}</pre>
-        </.details_collapsible>
-      <% end %>
+      <.live_or_static_output run={@run} live_output={@live_output} />
     </div>
     """
   end
@@ -1620,11 +1924,30 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
         <div class="space-y-3">
           <%= for {scenario_number, scenario_metrics} <- group_metrics(@data.metrics) do %>
             <% table = build_comparison_table(scenario_metrics) %>
+            <% summary = scenario_summary(scenario_metrics) %>
             <.details_collapsible
               title={scenario_name(scenario_number)}
               id={"scenario-#{@run.id}-#{scenario_number}"}
               expanded={scenario_number == 1}
             >
+              <:subtitle>
+                <span class="flex items-center gap-3 text-xs font-normal text-gray-400">
+                  <%= if summary.throughput do %>
+                    <span class="font-mono">
+                      {format_metric_value(summary.throughput, "req/s")}
+                      <span class="text-gray-500">req/s</span>
+                    </span>
+                  <% end %>
+                  <%= if summary.error_rate do %>
+                    <span class={[
+                      "font-mono",
+                      if(summary.error_rate > 0, do: "text-red-400", else: "text-green-400")
+                    ]}>
+                      {Float.round(summary.error_rate, 2)}% <span class="text-gray-500">errors</span>
+                    </span>
+                  <% end %>
+                </span>
+              </:subtitle>
               <div class="overflow-x-auto">
                 <table class="w-full text-sm">
                   <thead>
@@ -1702,12 +2025,43 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
         </.details_collapsible>
       <% end %>
 
-      <%= if @run.raw_output do %>
-        <.details_collapsible title="Raw Output" id={"raw-output-#{@run.id}"}>
-          <pre class="text-xs overflow-auto max-h-60 whitespace-pre-wrap">{@run.raw_output}</pre>
-        </.details_collapsible>
-      <% end %>
+      <.live_or_static_output run={@run} live_output={@live_output} />
     </div>
+    """
+  end
+
+  defp live_or_static_output(%{live_output: live_output} = assigns) when is_binary(live_output) do
+    ~H"""
+    <div class="border border-blue-200 dark:border-blue-800 rounded">
+      <div class="flex items-center gap-2 p-2 bg-blue-50 dark:bg-blue-900/20">
+        <span class="relative flex h-2 w-2">
+          <span class="animate-ping absolute h-full w-full rounded-full bg-blue-400 opacity-75" />
+          <span class="relative rounded-full h-2 w-2 bg-blue-500" />
+        </span>
+        <span class="text-xs font-medium text-blue-700 dark:text-blue-300">Live Output</span>
+      </div>
+      <pre
+        id={"live-output-#{@run.id}"}
+        phx-hook="LiveOutput"
+        phx-update="ignore"
+        data-run-id={@run.id}
+        class="text-xs overflow-auto max-h-96 whitespace-pre-wrap p-3 bg-gray-900 text-green-400 font-mono"
+      >{@live_output}</pre>
+    </div>
+    """
+  end
+
+  defp live_or_static_output(%{run: %{raw_output: raw_output}} = assigns)
+       when is_binary(raw_output) do
+    ~H"""
+    <.details_collapsible title="Raw Output" id={"raw-output-#{@run.id}"}>
+      <pre class="text-xs overflow-auto max-h-60 whitespace-pre-wrap">{@run.raw_output}</pre>
+    </.details_collapsible>
+    """
+  end
+
+  defp live_or_static_output(assigns) do
+    ~H"""
     """
   end
 
@@ -2098,6 +2452,13 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     end
   end
 
+  defp format_duration_ms(ms) when ms < 1000, do: "#{ms}ms"
+
+  defp format_duration_ms(ms) do
+    seconds = ms / 1000
+    "#{:erlang.float_to_binary(seconds, decimals: 1)}s"
+  end
+
   defp group_metrics(metrics) do
     metrics
     |> Enum.reject(&(&1.scenario_number == 0))
@@ -2108,6 +2469,15 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   defp scenario_name(n) do
     label = Map.get(@scenario_labels, n, "Unknown")
     "Scenario #{n}: #{label} load"
+  end
+
+  defp scenario_summary(scenario_metrics) do
+    by_name = Map.new(scenario_metrics, &{&1.metric_name, &1.value})
+
+    %{
+      throughput: Map.get(by_name, "throughput"),
+      error_rate: Map.get(by_name, "error_rate")
+    }
   end
 
   defp format_metric_value(value, "us") when value >= 1_000_000 do
@@ -2138,6 +2508,8 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     "#{Float.round(value, 1)}"
   end
 
+  defp format_metric_value(value, _unit) when is_integer(value), do: "#{value}"
+
   defp format_metric_value(value, _unit) do
     if value == Float.round(value) do
       "#{round(value)}"
@@ -2166,6 +2538,14 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     "h2_message_queue_delay" => "H2: Message Queue Delay"
   }
 
+  @timing_key_order ~w(
+    total_request total_request_h1 total_request_h2
+    connect_http1 connect_http2 request_http1 request_http2
+    authentication cert_lookup_ets
+    h2_hpax_decode h2_hpax_encode h2_upstream_call h2_task_schedule
+    h2_writer_completion h2_message_queue_delay
+  )
+
   @db_labels %{
     "main_queue_time" => "Main Repo Queue",
     "main_query_time" => "Main Repo Query",
@@ -2173,16 +2553,18 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     "traffic_query_time" => "Traffic Repo Query"
   }
 
+  @db_key_order ~w(main_queue_time main_query_time traffic_queue_time traffic_query_time)
+
   defp build_timing_rows(timing_map) when is_map(timing_map) do
-    label_map =
+    {label_map, key_order} =
       if Map.has_key?(timing_map, "main_queue_time") or
            Map.has_key?(timing_map, "traffic_queue_time"),
-         do: @db_labels,
-         else: @timing_labels
+         do: {@db_labels, @db_key_order},
+         else: {@timing_labels, @timing_key_order}
 
     timing_map
     |> Enum.filter(fn {_key, val} -> val != nil end)
-    |> Enum.sort_by(fn {key, _} -> Map.keys(label_map) |> Enum.find_index(&(&1 == key)) || 99 end)
+    |> Enum.sort_by(fn {key, _} -> Enum.find_index(key_order, &(&1 == key)) || 99 end)
     |> Enum.map(fn {key, stats} ->
       {Map.get(label_map, key, key), stats}
     end)
@@ -2301,7 +2683,8 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
        total_pages: total_pages,
        expanded_ids: MapSet.new(),
        expanded_data: %{}
-     )}
+     )
+     |> unsubscribe_all_live_output()}
   end
 
   defp load_expanded_data(socket, run_id) do
@@ -2360,6 +2743,54 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     end
   end
 
+  # Live output streaming helpers
+
+  defp maybe_subscribe_live_output(socket, run_id) do
+    if LiveOutput.streaming?(run_id) and
+         not MapSet.member?(socket.assigns.live_output_subscriptions, run_id) do
+      # Atomic subscribe + get to prevent duplicate chunks on late join
+      catch_up = LiveOutput.subscribe_and_get(run_id)
+
+      # Re-check streaming? after subscribe: if the run completed during the
+      # subscribe_and_get call, we'd never receive :output_complete and the
+      # "Live Output" indicator would be stuck. Unsubscribe immediately instead.
+      if LiveOutput.streaming?(run_id) do
+        socket
+        |> assign(
+          live_output: Map.put(socket.assigns.live_output, run_id, catch_up),
+          live_output_subscriptions: MapSet.put(socket.assigns.live_output_subscriptions, run_id)
+        )
+      else
+        Phoenix.PubSub.unsubscribe(ReactiveProxy.PubSub, LiveOutput.output_topic(run_id))
+        socket
+      end
+    else
+      socket
+    end
+  end
+
+  defp maybe_unsubscribe_live_output(socket, run_id) do
+    if MapSet.member?(socket.assigns.live_output_subscriptions, run_id) do
+      Phoenix.PubSub.unsubscribe(ReactiveProxy.PubSub, LiveOutput.output_topic(run_id))
+
+      socket
+      |> assign(
+        live_output: Map.delete(socket.assigns.live_output, run_id),
+        live_output_subscriptions: MapSet.delete(socket.assigns.live_output_subscriptions, run_id)
+      )
+    else
+      socket
+    end
+  end
+
+  defp unsubscribe_all_live_output(socket) do
+    Enum.reduce(socket.assigns.live_output_subscriptions, socket, fn run_id, acc ->
+      Phoenix.PubSub.unsubscribe(ReactiveProxy.PubSub, LiveOutput.output_topic(run_id))
+      acc
+    end)
+    |> assign(live_output: %{}, live_output_subscriptions: MapSet.new())
+  end
+
   defp reload_stream(socket, actor) do
     bounds = time_range_bounds(socket)
 
@@ -2377,6 +2808,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       expanded_ids: MapSet.new(),
       expanded_data: %{}
     )
+    |> unsubscribe_all_live_output()
   end
 
   # Trend data loading (from trends.ex)
@@ -3147,20 +3579,6 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     end
   end
 
-  defp has_active_run?(type, actor) do
-    case TestRun
-         |> Ash.Query.filter(type == ^type and status in [:pending, :running])
-         |> Ash.Query.limit(1)
-         |> Ash.read(actor: actor) do
-      {:ok, runs} ->
-        Enum.any?(runs)
-
-      {:error, error} ->
-        Logger.error("Observatory: failed to check active runs: #{inspect(error)}")
-        false
-    end
-  end
-
   # URL state helpers
 
   defp validated_param(nil, _valid_values, default), do: default
@@ -3259,10 +3677,10 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       |> Enum.reject(fn {key, val} ->
         val == "" or is_nil(val) or Map.get(@defaults, key) == val
       end)
-      |> Enum.into(%{})
+      |> Map.new()
 
     if map_size(clean_params) > 0 do
-      "/observatory?" <> URI.encode_query(clean_params)
+      "/observatory?" <> SafeParams.encode_query(clean_params)
     else
       "/observatory"
     end

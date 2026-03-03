@@ -32,17 +32,39 @@ defmodule ReactiveProxy.Observatory.PullWorker do
     end
   end
 
-  @load_config_keys ~w(protocols payloads warmup scenarios multiplier)
+  @load_config_keys ~w(protocols payloads warmup scenarios multiplier test_files)
 
   defp do_perform(args, attempt) do
     test_type = Map.get(args, "test_type", "system")
     trigger = if Map.get(args, "trigger") == "manual", do: :manual, else: :scheduled
     load_config = Map.take(args, @load_config_keys)
 
-    if trigger == :manual do
-      do_manual_run(test_type, load_config, attempt)
-    else
-      do_scheduled_run(test_type, load_config, attempt)
+    type_atom =
+      case test_type do
+        "system" ->
+          :system
+
+        "load" ->
+          :load
+
+        other ->
+          Logger.error("Observatory PullWorker: unknown test type #{inspect(other)}")
+          nil
+      end
+
+    cond do
+      is_nil(type_atom) ->
+        {:error, {:unknown_test_type, test_type}}
+
+      TestRun.has_active_run?(type_atom) ->
+        Logger.info("Observatory PullWorker: skipping #{test_type} - already has an active run")
+        :ok
+
+      trigger == :manual ->
+        do_manual_run(test_type, load_config, attempt)
+
+      true ->
+        do_scheduled_run(test_type, load_config, attempt)
     end
   end
 
@@ -161,7 +183,11 @@ defmodule ReactiveProxy.Observatory.PullWorker do
   end
 
   defp create_test_run(test_type, trigger, git_info) when test_type in @valid_test_types do
-    type = String.to_existing_atom(test_type)
+    type =
+      case test_type do
+        "system" -> :system
+        "load" -> :load
+      end
 
     TestRun.create(
       %{
@@ -346,6 +372,7 @@ defmodule ReactiveProxy.Observatory.PullWorker do
     case TestRun.fail_stuck(run_id, %{raw_output: reason}, actor: ReactiveProxy.SystemActor.new()) do
       {:ok, _} ->
         Logger.info("Observatory PullWorker: marked run #{run_id} as failed")
+        TestRun.broadcast_run_completed(run_id)
 
       {:error, error} ->
         Logger.error(

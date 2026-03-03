@@ -52,6 +52,40 @@ defmodule ReactiveProxy.Observatory.TestRun do
     end
   end
 
+  @pubsub_topic "observatory:runs"
+
+  @doc """
+  Returns true if there is an active (pending or running) run of the given type.
+  """
+  def has_active_run?(type, actor \\ ReactiveProxy.SystemActor.new()) do
+    case __MODULE__
+         |> Ash.Query.filter(type == ^type and status in [:pending, :running])
+         |> Ash.Query.limit(1)
+         |> Ash.read(actor: actor) do
+      {:ok, [_ | _]} ->
+        true
+
+      {:ok, []} ->
+        false
+
+      {:error, error} ->
+        Logger.error("Observatory: failed to check active runs: #{inspect(error)}")
+        # Fail-closed: assume a run is active to prevent concurrent runs on DB error
+        true
+    end
+  end
+
+  @doc """
+  Broadcasts a run completion event via PubSub.
+  """
+  def broadcast_run_completed(run_id) do
+    Phoenix.PubSub.broadcast(
+      ReactiveProxy.PubSub,
+      @pubsub_topic,
+      {:run_completed, run_id}
+    )
+  end
+
   postgres do
     table "observatory_test_runs"
     repo ReactiveProxy.Repo
@@ -118,15 +152,37 @@ defmodule ReactiveProxy.Observatory.TestRun do
       change set_attribute(:finished_at, &DateTime.utc_now/0)
 
       change fn changeset, _context ->
-        if Ash.Changeset.get_attribute(changeset, :raw_output) in [nil, ""] do
-          Ash.Changeset.force_change_attribute(
-            changeset,
-            :raw_output,
-            "Marked as failed (was stuck in #{Ash.Changeset.get_data(changeset, :status)})"
-          )
-        else
-          changeset
-        end
+        status = Ash.Changeset.get_data(changeset, :status)
+
+        changeset =
+          if Ash.Changeset.get_attribute(changeset, :raw_output) in [nil, ""] do
+            Ash.Changeset.force_change_attribute(
+              changeset,
+              :raw_output,
+              "Marked as failed (was stuck in #{status})"
+            )
+          else
+            changeset
+          end
+
+        raw_output = Ash.Changeset.get_attribute(changeset, :raw_output)
+
+        summary =
+          cond do
+            String.contains?(raw_output, "stuck in running") ->
+              "Timed out (stuck in running)"
+
+            String.contains?(raw_output, "stuck in pending") ->
+              "Timed out (never started)"
+
+            String.contains?(raw_output, "server restart") ->
+              "Interrupted by server restart"
+
+            true ->
+              "Run failed: #{String.slice(raw_output, 0, 80)}"
+          end
+
+        Ash.Changeset.force_change_attribute(changeset, :failure_summary, summary)
       end
     end
 
@@ -139,6 +195,7 @@ defmodule ReactiveProxy.Observatory.TestRun do
         :failed_count,
         :skipped_count,
         :raw_output,
+        :failure_summary,
         :server_metrics
       ]
 
@@ -193,6 +250,7 @@ defmodule ReactiveProxy.Observatory.TestRun do
     attribute :skipped_count, :integer
 
     attribute :raw_output, :string
+    attribute :failure_summary, :string
 
     attribute :server_metrics, :map
 

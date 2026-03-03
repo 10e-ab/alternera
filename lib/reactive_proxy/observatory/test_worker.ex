@@ -25,6 +25,7 @@ defmodule ReactiveProxy.Observatory.TestWorker do
   require Ash.Query
   require Logger
 
+  alias ReactiveProxy.Observatory.LiveOutput
   alias ReactiveProxy.Observatory.MetricsParser
   alias ReactiveProxy.Observatory.OutputParser
   alias ReactiveProxy.Observatory.PerformanceMetric
@@ -52,7 +53,7 @@ defmodule ReactiveProxy.Observatory.TestWorker do
       :ok ->
         case test_type do
           "system" ->
-            run_system_tests(run_id)
+            run_system_tests(run_id, args)
 
           "load" ->
             run_load_tests(run_id, args)
@@ -126,7 +127,8 @@ defmodule ReactiveProxy.Observatory.TestWorker do
         %{
           status: :error,
           finished_at: DateTime.utc_now(),
-          raw_output: message
+          raw_output: message,
+          failure_summary: "Health check failed"
         },
         actor: ReactiveProxy.SystemActor.new()
       ),
@@ -146,54 +148,78 @@ defmodule ReactiveProxy.Observatory.TestWorker do
     do: "Health check failed: #{inspect(reason)}"
 
   # System test execution
-  defp run_system_tests(run_id) do
+  defp run_system_tests(run_id, args) do
     actor = ReactiveProxy.SystemActor.new()
     project_root = File.cwd!()
 
-    Logger.info("Observatory TestWorker: starting system tests for run #{run_id}")
+    test_files = Map.get(args, "test_files", [])
+
+    # Validate test_files against the actual allowlist to prevent path traversal.
+    # Only files matching the system_test/*_test.exs pattern are allowed.
+    allowed_files = list_system_test_files()
+
+    cmd_args =
+      test_files
+      |> Enum.filter(&(&1 in allowed_files))
+
+    Logger.info(
+      "Observatory TestWorker: starting system tests for run #{run_id}" <>
+        if(cmd_args != [], do: " (#{length(cmd_args)} file(s))", else: "")
+    )
 
     # Mark run as running
     log_ash_error(TestRun.start(run_id, %{}, actor: actor), "start run #{run_id}")
+    # Start live output ETS entry before broadcasting, so LiveViews that receive
+    # :run_started can immediately subscribe and find streaming?(run_id) == true
+    LiveOutput.start_run(run_id)
+    broadcast_run_started(run_id)
 
-    # Execute system tests
+    # Execute system tests with streaming output
+    # Subtract 2 seconds to account for potential filesystem/VM clock drift
+    run_started_at = System.os_time(:second) - 2
+
     {output, exit_code} =
-      System.cmd(Path.join(project_root, "system_test/run_system_test.sh"), [],
+      run_command_streaming(
+        run_id,
+        Path.join(project_root, "system_test/run_system_test.sh"),
+        args: cmd_args,
         cd: project_root,
-        stderr_to_stdout: true,
         env: [{"MIX_ENV", "dev"}]
       )
 
-    # Parse output
-    {status, counts} =
-      case OutputParser.parse_system_test_output(output) do
-        {:ok, parsed} ->
-          # Create TestResult records for each file
-          create_file_results(run_id, parsed.file_results, actor)
+    # Try JSON results first, fall back to text parsing
+    {status, counts, failure_summary} =
+      case read_system_test_json(project_root, run_started_at) do
+        {:ok, json_results} ->
+          Logger.info("Observatory: using JSON results for system test run #{run_id}")
+          process_json_system_results(run_id, json_results, exit_code, actor)
 
-          status = if parsed.failed == 0 and exit_code == 0, do: :passed, else: :failed
-          {status, parsed}
+        :error ->
+          Logger.warning(
+            "Observatory: no JSON results found, falling back to text parsing for run #{run_id}"
+          )
 
-        {:error, :parse_failed} ->
-          Logger.warning("Observatory: failed to parse system test output for run #{run_id}")
-          status = if exit_code == 0, do: :passed, else: :failed
-          {status, %{total: 0, passed: 0, failed: 0, skipped: 0}}
+          process_text_system_results(run_id, output, exit_code, actor)
       end
 
     # Complete the run
+    complete_params = %{
+      status: status,
+      finished_at: DateTime.utc_now(),
+      total_tests: counts.total,
+      passed_count: counts.passed,
+      failed_count: counts.failed,
+      skipped_count: counts.skipped,
+      raw_output: String.slice(output, 0, 500_000)
+    }
+
+    complete_params =
+      if failure_summary,
+        do: Map.put(complete_params, :failure_summary, failure_summary),
+        else: complete_params
+
     log_ash_error(
-      TestRun.complete(
-        run_id,
-        %{
-          status: status,
-          finished_at: DateTime.utc_now(),
-          total_tests: counts.total,
-          passed_count: counts.passed,
-          failed_count: counts.failed,
-          skipped_count: counts.skipped,
-          raw_output: String.slice(output, 0, 500_000)
-        },
-        actor: actor
-      ),
+      TestRun.complete(run_id, complete_params, actor: actor),
       "complete run #{run_id}"
     )
 
@@ -203,18 +229,166 @@ defmodule ReactiveProxy.Observatory.TestWorker do
     :ok
   end
 
-  defp create_file_results(run_id, file_results, actor) do
-    Enum.each(file_results, fn %{file: file, status: status} ->
-      case TestResult.create(
-             %{
-               test_run_id: run_id,
-               test_file: file,
-               status: status
-             },
-             actor: actor
-           ) do
-        {:ok, _} -> :ok
-        {:error, error} -> Logger.error("Failed to create test result: #{inspect(error)}")
+  defp read_system_test_json(project_root, run_started_at) do
+    reports_dir = Path.join([project_root, "system_test", "reports"])
+
+    case File.ls(reports_dir) do
+      {:ok, files} ->
+        # Find the most recent system_test_*.json file written after the run started
+        files
+        |> Enum.filter(fn name ->
+          String.match?(name, ~r/^system_test_\d{8}_\d{6}\.json$/) and
+            case File.stat(Path.join(reports_dir, name), time: :posix) do
+              {:ok, %{mtime: mtime}} -> mtime >= run_started_at
+              _ -> false
+            end
+        end)
+        |> Enum.sort(:desc)
+        |> Enum.take(1)
+        |> case do
+          [latest] ->
+            path = Path.join(reports_dir, latest)
+
+            with {:ok, content} <- File.read(path),
+                 {:ok, json} <- Jason.decode(content) do
+              {:ok, json}
+            else
+              error ->
+                Logger.error(
+                  "Observatory: failed to read JSON results #{path}: #{inspect(error)}"
+                )
+
+                :error
+            end
+
+          [] ->
+            :error
+        end
+
+      {:error, _} ->
+        :error
+    end
+  end
+
+  defp process_json_system_results(run_id, json, exit_code, actor) do
+    file_results = parse_json_file_results(json)
+    test_results = parse_json_test_failures(json)
+    create_file_results(run_id, file_results, test_results, actor)
+
+    counts = extract_json_counts(json)
+
+    status =
+      if counts.failed == 0 and json["status"] == "pass" and exit_code == 0,
+        do: :passed,
+        else: :failed
+
+    summary = build_failure_summary(file_results)
+
+    {status, counts, summary}
+  end
+
+  defp parse_json_file_results(json) do
+    Enum.map(json["file_results"] || [], fn fr ->
+      status = if fr["status"] == "pass", do: :pass, else: :fail
+      duration_ms = fr["duration_ms"]
+      duration_ms = if is_integer(duration_ms) and duration_ms > 0, do: duration_ms, else: nil
+      %{file: fr["file"], status: status, duration_ms: duration_ms}
+    end)
+  end
+
+  defp parse_json_test_failures(json) do
+    (json["file_results"] || [])
+    |> Enum.filter(fn fr -> fr["status"] == "fail" and is_binary(fr["output"]) end)
+    |> Enum.flat_map(fn fr -> OutputParser.parse_test_failures(fr["output"]) end)
+  end
+
+  defp extract_json_counts(json) do
+    %{
+      total: json["total"] || 0,
+      passed: json["passed"] || 0,
+      failed: json["failed"] || 0,
+      skipped: json["skipped"] || 0
+    }
+  end
+
+  defp process_text_system_results(run_id, output, exit_code, actor) do
+    case OutputParser.parse_system_test_output(output) do
+      {:ok, parsed} ->
+        create_file_results(run_id, parsed.file_results, parsed.test_results, actor)
+
+        status = if parsed.failed == 0 and exit_code == 0, do: :passed, else: :failed
+        summary = build_failure_summary(parsed.file_results)
+        {status, parsed, summary}
+
+      {:error, :parse_failed} ->
+        Logger.warning("Observatory: failed to parse system test output for run #{run_id}")
+        status = if exit_code == 0, do: :passed, else: :failed
+        {status, %{total: 0, passed: 0, failed: 0, skipped: 0}, nil}
+    end
+  end
+
+  defp create_file_results(run_id, file_results, test_results, actor) do
+    # Group individual test failures by their file (strip line number from "file.exs:123")
+    failures_by_file =
+      test_results
+      |> Enum.group_by(fn result ->
+        result.test_file
+        |> String.split(":")
+        |> List.first()
+      end)
+
+    # Files that have individual failure records
+    files_with_failures = Map.keys(failures_by_file)
+
+    # For passing files, create one TestResult per file
+    # For failing files, create individual TestResult per failure
+    # Build a map of file -> duration_ms from file_results
+    duration_by_file =
+      file_results
+      |> Enum.filter(&Map.has_key?(&1, :duration_ms))
+      |> Map.new(fn fr -> {fr.file, fr.duration_ms} end)
+
+    Enum.each(file_results, fn %{file: file, status: file_status} ->
+      file_duration = Map.get(duration_by_file, file)
+
+      if file_status == :fail and file in files_with_failures do
+        # Create individual records for each failed test in this file
+        failures = Map.get(failures_by_file, file, [])
+
+        Enum.each(failures, fn failure ->
+          attrs = %{
+            test_run_id: run_id,
+            test_file: file,
+            test_name: failure.test_name,
+            status: failure.status,
+            error_message: failure.error_message,
+            stacktrace: failure.stacktrace
+          }
+
+          attrs = if file_duration, do: Map.put(attrs, :duration_ms, file_duration), else: attrs
+
+          case TestResult.create(attrs, actor: actor) do
+            {:ok, _} ->
+              :ok
+
+            {:error, error} ->
+              Logger.error("Failed to create test result for run #{run_id}: #{inspect(error)}")
+          end
+        end)
+      else
+        # Passing file or failed file with no parsed failures — create file-level record
+        attrs = %{
+          test_run_id: run_id,
+          test_file: file,
+          status: file_status
+        }
+
+        attrs = if file_duration, do: Map.put(attrs, :duration_ms, file_duration), else: attrs
+
+        case TestResult.create(attrs, actor: actor) do
+          {:ok, _} -> :ok
+          {:error, error} -> Logger.error("Failed to create test result: #{inspect(error)}")
+        end
       end
     end)
   end
@@ -240,7 +414,8 @@ defmodule ReactiveProxy.Observatory.TestWorker do
             %{
               status: :error,
               finished_at: DateTime.utc_now(),
-              raw_output: "Load test prerequisites not met: #{inspect(reason)}"
+              raw_output: "Load test prerequisites not met: #{inspect(reason)}",
+              failure_summary: "Prerequisites not met"
             },
             actor: actor
           ),
@@ -333,6 +508,7 @@ defmodule ReactiveProxy.Observatory.TestWorker do
            actor: actor
          ) do
       {:ok, run} ->
+        broadcast_run_created(run.id)
         do_run_load_test_protocol(run, protocol, payload, load_test_opts, project_root, actor)
 
       {:error, error} ->
@@ -346,7 +522,8 @@ defmodule ReactiveProxy.Observatory.TestWorker do
 
   defp do_run_load_test_protocol(run, protocol, payload, load_test_opts, project_root, actor) do
     log_ash_error(TestRun.start(run.id, %{}, actor: actor), "start run #{run.id}")
-    broadcast_run_created(run.id)
+    LiveOutput.start_run(run.id)
+    broadcast_run_started(run.id)
 
     Logger.info(
       "Observatory: running load test for protocol #{protocol}/#{payload}, run #{run.id}"
@@ -358,13 +535,16 @@ defmodule ReactiveProxy.Observatory.TestWorker do
         if(load_test_opts.multiplier, do: ["-m", load_test_opts.multiplier], else: []) ++
         if(payload != "small", do: ["-P", payload], else: [])
 
-    # Execute load test
+    # Record time before running so we can reject stale JSON files from earlier runs
+    test_started_at = System.os_time(:second)
+
+    # Execute load test with streaming output
     {output, exit_code} =
-      System.cmd(
+      run_command_streaming(
+        run.id,
         Path.join(project_root, "load_test/run_load_test.sh"),
-        args,
+        args: args,
         cd: project_root,
-        stderr_to_stdout: true,
         env: [
           {"TEST_API_KEY", load_test_opts.api_key},
           {"LOAD_TEST_TENANT_ID", load_test_opts.tenant_id}
@@ -372,7 +552,7 @@ defmodule ReactiveProxy.Observatory.TestWorker do
       )
 
     # Parse metrics from JSON file (preferred) or fall back to raw output parsing
-    parsed_metrics = load_parsed_metrics(protocol, project_root, output)
+    parsed_metrics = load_parsed_metrics(protocol, project_root, output, test_started_at)
 
     Logger.info(
       "Observatory: parsed #{length(parsed_metrics)} metrics from #{protocol} load test output"
@@ -492,10 +672,12 @@ defmodule ReactiveProxy.Observatory.TestWorker do
     }
   end
 
-  defp load_parsed_metrics(protocol, project_root, raw_output) do
+  defp load_parsed_metrics(protocol, project_root, raw_output, test_started_at) do
     reports_dir = Path.join([project_root, "load_test", "reports"])
 
-    # Find the most recent JSON file for this protocol
+    # Find the most recent JSON file for this protocol written AFTER the test started.
+    # This prevents reading a stale file from a previous run (e.g. when the current
+    # run fails before writing its own report).
     json_metrics =
       case File.ls(reports_dir) do
         {:ok, files} ->
@@ -510,7 +692,24 @@ defmodule ReactiveProxy.Observatory.TestWorker do
           |> case do
             [latest] ->
               path = Path.join(reports_dir, latest)
-              MetricsParser.parse_json_results(path)
+
+              case File.stat(path, time: :posix) do
+                {:ok, %{mtime: mtime}} when mtime >= test_started_at ->
+                  MetricsParser.parse_json_results(path)
+
+                {:ok, %{mtime: mtime}} ->
+                  Logger.warning(
+                    "Observatory: ignoring stale JSON report for #{protocol} " <>
+                      "(file mtime #{mtime} < test started #{test_started_at})"
+                  )
+
+                  []
+
+                {:error, reason} ->
+                  Logger.warning("Observatory: could not stat #{path}: #{inspect(reason)}")
+
+                  []
+              end
 
             [] ->
               []
@@ -541,12 +740,16 @@ defmodule ReactiveProxy.Observatory.TestWorker do
     )
   end
 
-  defp broadcast_run_completed(run_id) do
+  defp broadcast_run_started(run_id) do
     Phoenix.PubSub.broadcast(
       ReactiveProxy.PubSub,
       @pubsub_topic,
-      {:run_completed, run_id}
+      {:run_started, run_id}
     )
+  end
+
+  defp broadcast_run_completed(run_id) do
+    TestRun.broadcast_run_completed(run_id)
   end
 
   defp determine_load_test_status(exit_code, output) do
@@ -566,6 +769,28 @@ defmodule ReactiveProxy.Observatory.TestWorker do
     |> Enum.map(& &1.scenario_number)
     |> Enum.uniq()
     |> length()
+  end
+
+  defp build_failure_summary(file_results) do
+    failed_files =
+      file_results
+      |> Enum.filter(&(&1.status == :fail))
+      |> Enum.map(fn %{file: file} ->
+        file |> Path.basename() |> String.replace_suffix(".exs", "")
+      end)
+
+    case failed_files do
+      [] ->
+        nil
+
+      files when length(files) <= 3 ->
+        "#{length(files)} failed: #{Enum.join(files, ", ")}"
+
+      files ->
+        shown = Enum.take(files, 3)
+        remaining = length(files) - 3
+        "#{length(files)} failed: #{Enum.join(shown, ", ")} ... and #{remaining} more"
+    end
   end
 
   defp log_ash_error({:ok, result}, _context), do: {:ok, result}
@@ -612,6 +837,24 @@ defmodule ReactiveProxy.Observatory.TestWorker do
       {:error, reason} ->
         Logger.error("Observatory: could not read #{filename}: #{inspect(reason)}")
         {:error, {:missing_api_key, filename}}
+    end
+  end
+
+  @doc """
+  Lists available system test files (system_test/*_test.exs).
+  Used for both UI display and path traversal validation.
+  """
+  def list_system_test_files do
+    dir = Path.join(File.cwd!(), "system_test")
+
+    case File.ls(dir) do
+      {:ok, files} ->
+        files
+        |> Enum.filter(&String.ends_with?(&1, "_test.exs"))
+        |> Enum.map(fn f -> "system_test/#{f}" end)
+
+      {:error, _} ->
+        []
     end
   end
 
@@ -665,9 +908,17 @@ defmodule ReactiveProxy.Observatory.TestWorker do
 
   defp configured_protocols do
     case System.get_env("OBSERVATORY_PROTOCOLS") do
-      nil -> @default_protocols
-      "" -> @default_protocols
-      protocols -> String.split(protocols, ",", trim: true) |> Enum.map(&String.trim/1)
+      nil ->
+        @default_protocols
+
+      "" ->
+        @default_protocols
+
+      protocols ->
+        protocols
+        |> String.split(",", trim: true)
+        |> Enum.map(&String.trim/1)
+        |> Enum.filter(&(&1 in @default_protocols))
     end
   end
 
@@ -697,9 +948,189 @@ defmodule ReactiveProxy.Observatory.TestWorker do
 
   defp configured_payload do
     case System.get_env("OBSERVATORY_PAYLOAD") do
-      nil -> @default_payloads
-      "" -> @default_payloads
-      payloads -> String.split(payloads, ",", trim: true) |> Enum.map(&String.trim/1)
+      nil ->
+        @default_payloads
+
+      "" ->
+        @default_payloads
+
+      payloads ->
+        payloads
+        |> String.split(",", trim: true)
+        |> Enum.map(&String.trim/1)
+        |> Enum.filter(&(&1 in @valid_payloads))
     end
+  end
+
+  # Streaming command execution via Port.open
+  # Output arrives incrementally and is broadcast via LiveOutput for real-time UI updates.
+
+  defp run_command_streaming(run_id, executable, opts) do
+    cd = Keyword.get(opts, :cd, File.cwd!())
+    args = Keyword.get(opts, :args, [])
+    env = Keyword.get(opts, :env, [])
+
+    port_env =
+      Enum.map(env, fn {k, v} ->
+        {String.to_charlist(k), String.to_charlist(v)}
+      end)
+
+    # Use setsid (Linux) to start the process in its own session/process group.
+    # This ensures kill_port_process can reliably kill the entire process tree
+    # via negative PID, rather than inheriting the BEAM's process group.
+    # On macOS, setsid is unavailable — fall back to running the command directly.
+    # Kill-by-process-group won't work on timeout/cancel, but normal runs are unaffected.
+    case System.find_executable("setsid") do
+      nil ->
+        Logger.warning(
+          "Observatory: setsid not found in PATH, running without process group isolation (macOS?)"
+        )
+
+        run_command_with_port(run_id, nil, executable, args, cd, port_env)
+
+      setsid ->
+        run_command_with_port(run_id, setsid, executable, args, cd, port_env)
+    end
+  end
+
+  defp run_command_with_port(run_id, setsid, executable, args, cd, port_env) do
+    {spawn_executable, spawn_args} =
+      if setsid do
+        # --wait: parent waits for child and propagates its exit code.
+        # Without --wait, setsid forks (child is a process group leader), the
+        # parent exits immediately with 0, and the Port gets the wrong exit code.
+        {to_charlist(setsid),
+         [~c"--wait", to_charlist(executable) | Enum.map(args, &to_charlist/1)]}
+      else
+        {to_charlist(executable), Enum.map(args, &to_charlist/1)}
+      end
+
+    port =
+      Port.open({:spawn_executable, spawn_executable}, [
+        :binary,
+        :exit_status,
+        :stderr_to_stdout,
+        {:args, spawn_args},
+        {:cd, to_charlist(cd)},
+        {:env, port_env}
+      ])
+
+    collect_port_output(run_id, port, [])
+  after
+    LiveOutput.finish_run(run_id)
+  end
+
+  # 70 minutes — generous enough for any test run, prevents indefinite blocking
+  @port_timeout_ms 70 * 60 * 1_000
+  # Cap in-process accumulator at 500KB to match LiveOutput's @max_ets_bytes
+  @max_acc_bytes 500_000
+  # Sentinel pattern emitted by run_load_test.sh / run_system_test.sh as the
+  # last line before `exit`.  On macOS, BEAM helper processes (inet_gethost,
+  # erl_child_setup) can keep the Port pipe's write-end open after the main
+  # shell exits, so {:exit_status} never arrives.  Detecting the sentinel lets
+  # us return immediately without waiting for the pipe to close.
+  @exit_code_sentinel ~r/LOAD_TEST_EXIT_CODE:(\d+)/
+  # Keep enough bytes from the previous chunk to handle the sentinel being
+  # split across two TCP deliveries (sentinel is ~22 bytes).
+  @sentinel_overlap 50
+
+  defp collect_port_output(run_id, port, acc, acc_size \\ 0, prev_tail \\ "") do
+    receive do
+      {^port, {:data, chunk}} ->
+        LiveOutput.append_output(run_id, chunk)
+
+        # Match against prev_tail <> chunk so a sentinel split across two
+        # consecutive chunks is still detected.
+        match_buf = prev_tail <> chunk
+
+        case Regex.run(@exit_code_sentinel, match_buf) do
+          [_, code_str] ->
+            Logger.info(
+              "Observatory: detected exit sentinel (code #{code_str}) for run #{run_id}, closing port"
+            )
+
+            kill_port_process(port)
+            output = [chunk | acc] |> Enum.reverse() |> IO.iodata_to_binary()
+            {output, String.to_integer(code_str)}
+
+          nil ->
+            new_tail =
+              binary_slice(chunk, max(byte_size(chunk) - @sentinel_overlap, 0), @sentinel_overlap)
+
+            new_size = acc_size + byte_size(chunk)
+
+            if new_size <= @max_acc_bytes do
+              collect_port_output(run_id, port, [chunk | acc], new_size, new_tail)
+            else
+              # Soft cap: stop growing the in-process accumulator but keep streaming
+              # to LiveOutput ETS. Pass @max_acc_bytes so no future chunks sneak in.
+              truncation_marker = "\n\n[OUTPUT TRUNCATED at #{div(@max_acc_bytes, 1000)}KB]\n"
+
+              collect_port_output(
+                run_id,
+                port,
+                [truncation_marker | acc],
+                @max_acc_bytes,
+                new_tail
+              )
+            end
+        end
+
+      {^port, {:exit_status, status}} ->
+        # Port is auto-closed by the Erlang runtime after delivering {:exit_status},
+        # so calling Port.close here would raise ArgumentError.
+        {acc |> Enum.reverse() |> IO.iodata_to_binary(), status}
+
+      other ->
+        Logger.debug(
+          "Observatory TestWorker: draining unexpected message in port receive for run #{run_id}: #{inspect(other)}"
+        )
+
+        collect_port_output(run_id, port, acc, acc_size, prev_tail)
+    after
+      @port_timeout_ms ->
+        Logger.error(
+          "Observatory TestWorker: port timed out after #{@port_timeout_ms}ms for run #{run_id}, killing process"
+        )
+
+        kill_port_process(port)
+        output = acc |> Enum.reverse() |> IO.iodata_to_binary()
+
+        {output <>
+           "\n[TIMEOUT: test script did not complete within #{div(@port_timeout_ms, 60_000)} minutes]",
+         1}
+    end
+  end
+
+  defp kill_port_process(port) do
+    case Port.info(port, :os_pid) do
+      {:os_pid, os_pid} ->
+        # Negative PID kills the entire process group, ensuring child processes
+        # spawned by the shell script are also terminated
+        pgid = "-" <> Integer.to_string(os_pid)
+
+        case System.cmd("kill", ["-TERM", pgid], stderr_to_stdout: true) do
+          {_, 0} ->
+            :ok
+
+          {output, code} ->
+            Logger.warning("Observatory: SIGTERM to PGID #{pgid} returned #{code}: #{output}")
+        end
+
+        # Fire-and-forget: SIGKILL after grace period so we don't block the Oban worker
+        Task.start(fn ->
+          Process.sleep(5_000)
+
+          case System.cmd("kill", ["-KILL", pgid], stderr_to_stdout: true) do
+            {_, 0} -> :ok
+            {_, _} -> :ok
+          end
+        end)
+
+      nil ->
+        :ok
+    end
+
+    if Port.info(port) != nil, do: Port.close(port)
   end
 end

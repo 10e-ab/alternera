@@ -2014,6 +2014,26 @@ const liveSocket = new LiveSocket("/live", Socket, {
     ConnectionTimer: ConnectionTimer,
     PendingTimer: PendingTimer,
     ObservatoryChart: ObservatoryChart,
+    LiveOutput: {
+      mounted() {
+        this._userScrolled = false;
+        this.el.addEventListener("scroll", () => {
+          const atBottom =
+            this.el.scrollHeight - this.el.scrollTop - this.el.clientHeight < 30;
+          this._userScrolled = !atBottom;
+        });
+        this.handleEvent("append_output", ({ run_id, text }) => {
+          if (this.el.dataset.runId === run_id) {
+            this.el.insertAdjacentText("beforeend", text);
+            if (!this._userScrolled) {
+              this.el.scrollTop = this.el.scrollHeight;
+            }
+          }
+        });
+        // Auto-scroll to bottom on mount
+        this.el.scrollTop = this.el.scrollHeight;
+      },
+    },
   },
 });
 // Show progress bar on live navigation and form submits

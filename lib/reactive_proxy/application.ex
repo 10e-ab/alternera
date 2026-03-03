@@ -12,6 +12,7 @@ defmodule ReactiveProxy.Application do
   use Application
   require Logger
 
+  alias ReactiveProxy.Observatory.LiveOutput
   alias ReactiveProxy.Observatory.TestRun, as: ObservatoryTestRun
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.Proxy.H2DirectWriter
@@ -60,6 +61,9 @@ defmodule ReactiveProxy.Application do
 
     # Initialize HPAX writer registry for per-connection HPACK encoding agents
     HPAXWriterAgent.start_registry()
+
+    # Initialize Observatory live output ETS table for streaming test output
+    LiveOutput.init()
 
     # Setup file logging with rotation using Erlang's built-in :logger_std_h
     setup_file_logging()
