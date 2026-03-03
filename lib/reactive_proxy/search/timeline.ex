@@ -21,7 +21,7 @@ defmodule ReactiveProxy.Search.Timeline do
 
   alias ReactiveProxy.Repo
 
-  @query_timeout 15_000
+  @query_timeout 30_000
   @slow_query_threshold_ms 500
 
   @doc "Ecto query timeout shared by all timeline modules."

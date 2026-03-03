@@ -155,11 +155,11 @@ defmodule ReactiveProxy.Partition.Manager do
   defp count_default_rows_for_table(table_type, tenant_id) do
     default_name = Naming.tenant_default_partition_name(table_type, tenant_id)
 
-    sql = "SELECT COUNT(*) FROM #{default_name}"
+    sql = "SELECT GREATEST(reltuples, 0)::bigint FROM pg_class WHERE relname = $1"
 
-    case Repo.query(sql) do
+    case Repo.query(sql, [default_name]) do
       {:ok, %{rows: [[count]]}} -> count
-      {:error, %Postgrex.Error{postgres: %{code: :undefined_table}}} -> 0
+      {:ok, %{rows: []}} -> 0
       {:error, _reason} -> 0
     end
   end

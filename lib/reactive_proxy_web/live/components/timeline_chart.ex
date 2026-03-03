@@ -80,7 +80,16 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
             />
           </div>
           <%= if @loading do %>
-            <.icon name="hero-arrow-path" class="w-5 h-5 text-blue-500 animate-spin" />
+            <button
+              type="button"
+              phx-click="cancel_search"
+              phx-target={@target}
+              class="inline-flex items-center gap-1 px-1.5 py-0.5 text-xs font-medium text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-900/30 hover:bg-blue-100 dark:hover:bg-blue-900/50 rounded-full transition-colors"
+              title="Cancel loading"
+            >
+              <.icon name="hero-arrow-path" class="w-4 h-4 animate-spin" />
+              <.icon name="hero-x-mark" class="w-4 h-4" />
+            </button>
           <% else %>
             <.icon name="hero-chart-bar" class="w-5 h-5 text-gray-500 dark:text-gray-400" />
           <% end %>

@@ -9,12 +9,10 @@ defmodule ReactiveProxyWeb.TenantShowLive do
   alias ReactiveProxy.Accounts.ApiKey
   alias ReactiveProxy.Accounts.{ProxyUser, Tenant, UserTenantMembership}
   alias ReactiveProxy.Partition.Manager, as: PartitionManager
-  alias ReactiveProxy.Proxy.HttpExchange
+
   alias ReactiveProxy.Settings.Defaults
-  alias ReactiveProxy.SSL.{TenantCertificate, UpstreamCaCertificate}
-  alias ReactiveProxy.Testing.Environment
+
   alias ReactiveProxy.Testing.Test
-  alias ReactiveProxy.Testing.Variable
 
   # Tab components
   alias ReactiveProxyWeb.TenantShow.{
@@ -226,11 +224,8 @@ defmodule ReactiveProxyWeb.TenantShowLive do
     |> assign(:members, [])
     |> assign(:api_keys, [])
     |> assign(:stats, %{member_count: 0, proxy_user_count: 0, exchange_count: 0, mock_count: 0})
-    |> assign(:environments, [])
-    |> assign(:global_variables, [])
-    |> assign(:env_variables, [])
-    |> assign(:selected_env_id, nil)
     |> assign(:tenant_data_loading, true)
+    |> assign(:pending_loads, 0)
     |> assign(:default_partition_rows, nil)
   end
 
@@ -263,318 +258,119 @@ defmodule ReactiveProxyWeb.TenantShowLive do
     end
   end
 
-  defp fetch_api_keys(tenant, current_user) do
-    query =
-      ApiKey
-      |> Ash.Query.filter(tenant_id == ^tenant.id)
-      |> Ash.Query.select([
-        :id,
-        :tenant_id,
-        :user_id,
-        :name,
-        :disabled,
-        :expires_at,
-        :inserted_at
-      ])
-      |> Ash.Query.load(user: Ash.Query.select(ReactiveProxy.Accounts.User, [:id, :email, :name]))
-      |> Ash.Query.sort(inserted_at: :desc)
+  # Async data stats loading for storage tab - uses pg_class estimated counts + disk sizes
+  defp load_data_stats_async(tenant, _current_user, analyze?) do
+    alias ReactiveProxy.Partition.Naming
 
-    case Ash.read(query, actor: current_user, tenant: tenant.id) do
-      {:ok, results} ->
-        results
+    short_id = Naming.short_tenant_id(tenant.id)
 
-      {:error, error} ->
-        Logger.error("Failed to load API keys: #{inspect(error)}")
-        []
-    end
-  end
-
-  defp fetch_certificates(tenant, current_user) do
-    query =
-      TenantCertificate
-      |> Ash.Query.for_read(:read)
-      |> Ash.Query.sort(inserted_at: :desc)
-
-    case Ash.read(query, actor: current_user, tenant: tenant.id) do
-      {:ok, certs} ->
-        certs
-
-      {:error, error} ->
-        Logger.error("Failed to load certificates: #{inspect(error)}")
-        []
-    end
-  end
-
-  defp fetch_ca_certificates(tenant, current_user) do
-    query =
-      UpstreamCaCertificate
-      |> Ash.Query.filter(tenant_id == ^tenant.id)
-      |> Ash.Query.sort(inserted_at: :desc)
-
-    case Ash.read(query,
-           domain: ReactiveProxy.SSL,
-           actor: current_user,
-           tenant: tenant.id
-         ) do
-      {:ok, certs} ->
-        certs
-
-      {:error, error} ->
-        Logger.error("Failed to load CA certificates: #{inspect(error)}")
-        []
-    end
-  end
-
-  defp fetch_storage_stats(tenant) do
-    {:ok, stats} = ReactiveProxy.BodyStorage.get_tenant_storage_stats(tenant.id)
-    stats
-  end
-
-  # Async data stats loading for storage tab - runs count queries in parallel
-  defp load_data_stats_async(tenant, current_user) do
-    alias ReactiveProxy.Proxy.CertificateError
-    alias ReactiveProxy.Proxy.PassthroughStats
-    alias ReactiveProxy.Proxy.WebSocketMessage
-    alias ReactiveProxy.Proxy.WebSocketSession
-    alias ReactiveProxy.RoutingRules.RuleExecution
-    alias ReactiveProxy.Testing.TestExecution
-    import Ash.Expr
-
-    # Define all resources to count with their configurations
-    http_exchanges_retention_days =
-      if tenant.http_exchanges_retention_weeks,
-        do: tenant.http_exchanges_retention_weeks * 7,
-        else: nil
-
-    websocket_retention_days =
-      if tenant.websocket_sessions_retention_weeks,
-        do: tenant.websocket_sessions_retention_weeks * 7,
-        else: nil
-
-    rule_executions_retention_days =
-      if tenant.rule_executions_retention_weeks,
-        do: tenant.rule_executions_retention_weeks * 7,
-        else: nil
-
-    passthrough_stats_retention_days =
-      if tenant.passthrough_stats_retention_weeks,
-        do: tenant.passthrough_stats_retention_weeks * 7,
-        else: nil
-
-    certificate_errors_retention_days =
-      if tenant.certificate_errors_retention_weeks,
-        do: tenant.certificate_errors_retention_weeks * 7,
-        else: nil
-
-    resources = [
-      {:http_exchanges, HttpExchange, http_exchanges_retention_days, :requested_at,
+    # Map from table type atom to {prefix, retention_weeks}
+    table_configs = [
+      {:http_exchanges, Naming.table_prefix(:http_exchanges),
        tenant.http_exchanges_retention_weeks},
-      {:websocket_sessions, WebSocketSession, websocket_retention_days, :connected_at,
+      {:websocket_sessions, Naming.table_prefix(:websocket_sessions),
        tenant.websocket_sessions_retention_weeks},
-      {:websocket_messages, WebSocketMessage, websocket_retention_days, :timestamp,
+      {:websocket_messages, Naming.table_prefix(:websocket_messages),
        tenant.websocket_sessions_retention_weeks},
-      {:rule_executions, RuleExecution, rule_executions_retention_days, :inserted_at,
+      {:rule_executions, Naming.table_prefix(:rule_executions),
        tenant.rule_executions_retention_weeks},
-      {:passthrough_stats, PassthroughStats, passthrough_stats_retention_days, :period_start,
+      {:passthrough_stats, Naming.table_prefix(:passthrough_stats),
        tenant.passthrough_stats_retention_weeks},
-      {:certificate_errors, CertificateError, certificate_errors_retention_days, :occurred_at,
+      {:certificate_errors, Naming.table_prefix(:certificate_errors),
        tenant.certificate_errors_retention_weeks},
-      {:test_executions, TestExecution,
-       if(tenant.test_executions_retention_weeks,
-         do: tenant.test_executions_retention_weeks * 7,
-         else: nil
-       ), :inserted_at, tenant.test_executions_retention_weeks}
+      {:test_executions, Naming.table_prefix(:test_executions),
+       tenant.test_executions_retention_weeks},
+      {:inbound_connections, Naming.table_prefix(:inbound_connections),
+       tenant.inbound_connections_retention_weeks},
+      {:outbound_connections, Naming.table_prefix(:outbound_connections),
+       tenant.outbound_connections_retention_weeks}
     ]
 
-    # Run all count queries in parallel for better performance
-    ash_stats =
-      resources
-      |> Task.async_stream(
-        fn {key, module, retention_days, timestamp_field, retention_weeks} ->
-          result =
-            count_resource_stats_async(
-              module,
-              tenant,
-              retention_days,
-              timestamp_field,
-              current_user
-            )
+    # Single query: get estimated row counts + disk sizes for ALL tenant partitions
+    pattern = "%_tenant_#{short_id}%"
 
-          result =
-            if retention_weeks do
-              Map.put(result, :retention_weeks, retention_weeks)
-            else
-              result
-            end
+    # After bulk deletes, run ANALYZE so pg_class.reltuples reflects the actual row count
+    if analyze? do
+      analyze_tenant_partitions(pattern)
+    end
 
-          {key, result}
-        end,
-        max_concurrency: 7,
-        timeout: 30_000,
-        on_timeout: :kill_task
-      )
-      |> Enum.reduce(%{}, fn
-        {:ok, {key, result}}, acc ->
-          Map.put(acc, key, result)
+    sql = """
+    SELECT c.relname,
+           GREATEST(c.reltuples, 0)::bigint AS estimated_rows,
+           pg_total_relation_size(c.oid) AS total_bytes
+    FROM pg_class c
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE c.relname LIKE $1
+      AND c.relkind = 'r'
+      AND n.nspname = 'public'
+    """
 
-        {:exit, _reason}, acc ->
-          acc
-      end)
+    partition_data =
+      case ReactiveProxy.Repo.query(sql, [pattern]) do
+        {:ok, %{rows: rows}} ->
+          rows
 
-    # Add connection stats via raw SQL (not Ash resources)
-    connection_stats =
-      count_connection_stats(tenant)
+        {:error, error} ->
+          Logger.warning("Failed to query pg_class for storage stats: #{inspect(error)}")
+          []
+      end
 
-    Map.merge(ash_stats, connection_stats)
+    # Group partition data by table type prefix
+    table_configs
+    |> Enum.reduce(%{}, fn {key, prefix, retention_weeks}, acc ->
+      tenant_prefix = "#{prefix}_tenant_#{short_id}"
+
+      {total_rows, total_bytes} =
+        Enum.reduce(partition_data, {0, 0}, fn [relname, rows, bytes], {r_acc, b_acc} ->
+          if String.starts_with?(relname, tenant_prefix) do
+            {r_acc + rows, b_acc + bytes}
+          else
+            {r_acc, b_acc}
+          end
+        end)
+
+      retention_days =
+        if retention_weeks, do: retention_weeks * 7, else: nil
+
+      entry = %{
+        total: total_rows,
+        old: 0,
+        retention_days: retention_days,
+        total_bytes: total_bytes
+      }
+
+      entry =
+        if retention_weeks, do: Map.put(entry, :retention_weeks, retention_weeks), else: entry
+
+      Map.put(acc, key, entry)
+    end)
   rescue
     error ->
       Logger.error("Failed to load data stats async: #{inspect(error)}")
       %{}
   end
 
-  defp count_resource_stats_async(
-         resource_module,
-         tenant,
-         retention_days,
-         timestamp_field,
-         current_user
-       ) do
-    alias ReactiveProxy.Proxy.WebSocketMessage
-    import Ash.Expr
+  defp analyze_tenant_partitions(pattern) do
+    sql = """
+    SELECT format('ANALYZE %I', c.relname)
+    FROM pg_class c
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE c.relname LIKE $1 AND c.relkind = 'r' AND n.nspname = 'public'
+    """
 
-    is_websocket_message = resource_module == WebSocketMessage
+    case ReactiveProxy.Repo.query(sql, [pattern]) do
+      {:ok, %{rows: rows}} ->
+        Enum.each(rows, fn [stmt] ->
+          ReactiveProxy.Repo.query(stmt, [])
+        end)
 
-    total_query =
-      if is_websocket_message do
-        resource_module
-        |> Ash.Query.filter(expr(session.tenant_id == ^tenant.id))
-      else
-        resource_module |> Ash.Query.new()
-      end
-
-    total_count =
-      if is_websocket_message do
-        Ash.count!(total_query, actor: current_user)
-      else
-        Ash.count!(total_query, actor: current_user, tenant: tenant.id)
-      end
-
-    old_count =
-      if is_nil(retention_days) || retention_days == 0 do
-        0
-      else
-        cutoff_date =
-          Date.utc_today() |> Date.add(-retention_days) |> DateTime.new!(~T[00:00:00])
-
-        old_query =
-          if is_websocket_message do
-            resource_module
-            |> Ash.Query.filter(
-              expr(session.tenant_id == ^tenant.id and ^ref(timestamp_field) < ^cutoff_date)
-            )
-          else
-            resource_module
-            |> Ash.Query.filter(expr(^ref(timestamp_field) < ^cutoff_date))
-          end
-
-        if is_websocket_message do
-          Ash.count!(old_query, actor: current_user)
-        else
-          Ash.count!(old_query, actor: current_user, tenant: tenant.id)
-        end
-      end
-
-    %{total: total_count, old: old_count, retention_days: retention_days}
-  rescue
-    error ->
-      Logger.warning(
-        "Failed to count #{inspect(resource_module)} for tenant #{tenant.id}: #{inspect(error)}"
-      )
-
-      %{total: 0, old: 0, retention_days: retention_days}
-  end
-
-  defp count_connection_stats(tenant) do
-    import Ecto.Query
-    tenant_uuid = Ecto.UUID.dump!(tenant.id)
-
-    connection_tables = [
-      {:inbound_connections, :connected_at, tenant.inbound_connections_retention_weeks},
-      {:outbound_connections, :connected_at, tenant.outbound_connections_retention_weeks}
-    ]
-
-    connection_tables
-    |> Enum.reduce(%{}, fn {table_type, timestamp_col, retention_weeks}, acc ->
-      table_name = Atom.to_string(table_type)
-
-      total =
-        from(c in table_name, where: c.tenant_id == ^tenant_uuid, select: count())
-        |> ReactiveProxy.TrafficRepo.one()
-
-      old =
-        if retention_weeks && retention_weeks > 0 do
-          cutoff =
-            Date.utc_today()
-            |> Date.add(-(retention_weeks * 7))
-            |> DateTime.new!(~T[00:00:00])
-
-          from(c in table_name,
-            where: c.tenant_id == ^tenant_uuid and field(c, ^timestamp_col) < ^cutoff,
-            select: count()
-          )
-          |> ReactiveProxy.TrafficRepo.one()
-        else
-          0
-        end
-
-      Map.put(acc, table_type, %{
-        total: total || 0,
-        old: old || 0,
-        retention_weeks: retention_weeks
-      })
-    end)
-  rescue
-    error ->
-      Logger.warning(
-        "Failed to count connection stats for tenant #{tenant.id}: #{inspect(error)}"
-      )
-
-      %{}
-  end
-
-  defp fetch_environments_and_variables(tenant_id, current_user) do
-    environments = load_environments(tenant_id, current_user)
-    global_variables = load_global_variables(tenant_id, current_user)
-
-    selected_env_id =
-      case environments do
-        [first | _] -> first.id
-        _ -> nil
-      end
-
-    env_variables =
-      if selected_env_id,
-        do: load_env_variables(tenant_id, selected_env_id, current_user),
-        else: []
-
-    %{
-      environments: environments,
-      global_variables: global_variables,
-      env_variables: env_variables,
-      selected_env_id: selected_env_id
-    }
+      {:error, error} ->
+        Logger.warning("Failed to ANALYZE tenant partitions: #{inspect(error)}")
+    end
   end
 
   defp fetch_tenant_stats(tenant, current_user) do
-    exchange_count =
-      try do
-        HttpExchange
-        |> Ash.Query.new()
-        |> Ash.count!(actor: current_user, tenant: tenant.id)
-      rescue
-        _ -> 0
-      end
-
+    # Small tables — exact counts are fast
     mock_count =
       try do
         Test
@@ -593,10 +389,12 @@ defmodule ReactiveProxyWeb.TenantShowLive do
         _ -> 0
       end
 
+    # exchange_count starts at 0; updated when storage tab data loads
+    # to ensure stat card and storage tab always show the same number
     %{
       member_count: 0,
       proxy_user_count: proxy_user_count,
-      exchange_count: exchange_count,
+      exchange_count: 0,
       mock_count: mock_count
     }
   end
@@ -636,46 +434,49 @@ defmodule ReactiveProxyWeb.TenantShowLive do
   # parallel counting. Do NOT load them here synchronously.
   defp maybe_load_storage_stats(socket, _active_tab), do: socket
 
-  # Async data loading handler - loads tenant data in parallel after mount
+  # Async data loading handler - fires off non-blocking tasks for members and stats
   @impl true
   def handle_info({:load_tenant_data, tenant, _active_tab}, socket) do
-    # Spawn parallel tasks for fast data fetches only
-    tenant_id = tenant.id
+    liveview_pid = self()
     current_user = socket.assigns.current_user
 
-    tasks = %{
-      members: Task.async(fn -> fetch_tenant_users(tenant, current_user) end),
-      api_keys: Task.async(fn -> fetch_api_keys(tenant, current_user) end),
-      certificates: Task.async(fn -> fetch_certificates(tenant, current_user) end),
-      ca_certificates: Task.async(fn -> fetch_ca_certificates(tenant, current_user) end),
-      storage_stats: Task.async(fn -> fetch_storage_stats(tenant) end),
-      env_data: Task.async(fn -> fetch_environments_and_variables(tenant_id, current_user) end),
-      stats_base: Task.async(fn -> fetch_tenant_stats(tenant, current_user) end)
-    }
+    # Only fetch data the parent template actually uses: members + stats
+    Task.start(fn ->
+      result = fetch_tenant_users(tenant, current_user)
+      send(liveview_pid, {:tenant_data_loaded, :members, result})
+    end)
 
-    # Await all tasks with timeout
-    results =
-      Map.new(tasks, fn {key, task} ->
-        {key, Task.await(task, 10_000)}
-      end)
+    Task.start(fn ->
+      result = fetch_tenant_stats(tenant, current_user)
+      send(liveview_pid, {:tenant_data_loaded, :stats, result})
+    end)
 
-    # Update stats with loaded counts
-    stats = %{results.stats_base | member_count: length(results.members)}
+    {:noreply, assign(socket, :pending_loads, 2)}
+  end
+
+  def handle_info({:tenant_data_loaded, :members, members}, socket) do
+    pending = socket.assigns.pending_loads - 1
+    stats = %{socket.assigns.stats | member_count: length(members)}
 
     socket =
       socket
-      |> assign(:members, results.members)
-      |> assign(:api_keys, results.api_keys)
-      |> assign(:certificates, results.certificates)
-      |> assign(:has_certificates, results.certificates != [])
-      |> assign(:ca_certificates, results.ca_certificates)
-      |> assign(:storage_stats, results.storage_stats)
-      |> assign(:environments, results.env_data.environments)
-      |> assign(:global_variables, results.env_data.global_variables)
-      |> assign(:env_variables, results.env_data.env_variables)
-      |> assign(:selected_env_id, results.env_data.selected_env_id)
+      |> assign(:members, members)
       |> assign(:stats, stats)
-      |> assign(:tenant_data_loading, false)
+      |> assign(:pending_loads, pending)
+      |> then(fn s -> if pending <= 0, do: assign(s, :tenant_data_loading, false), else: s end)
+
+    {:noreply, socket}
+  end
+
+  def handle_info({:tenant_data_loaded, :stats, stats_base}, socket) do
+    pending = socket.assigns.pending_loads - 1
+    stats = %{stats_base | member_count: length(socket.assigns.members)}
+
+    socket =
+      socket
+      |> assign(:stats, stats)
+      |> assign(:pending_loads, pending)
+      |> then(fn s -> if pending <= 0, do: assign(s, :tenant_data_loading, false), else: s end)
 
     {:noreply, socket}
   end
@@ -715,31 +516,29 @@ defmodule ReactiveProxyWeb.TenantShowLive do
 
   # Async storage tab data loading - runs count queries in parallel
   def handle_info({:load_storage_tab_data, tenant_id}, socket) do
-    # Verify we're still on the same tenant
-    if socket.assigns.tenant.id == tenant_id do
-      # Capture the LiveView PID before spawning the task
-      liveview_pid = self()
-      tenant = socket.assigns.tenant
-      current_user = socket.assigns.current_user
+    load_storage_tab_data(socket, tenant_id, analyze: false)
+  end
 
-      # Spawn a task to load data stats asynchronously
-      Task.start(fn ->
-        stats = load_data_stats_async(tenant, current_user)
-        default_rows = PartitionManager.count_default_partition_rows(tenant_id)
-        send(liveview_pid, {:storage_tab_data_loaded, tenant_id, stats, default_rows})
-      end)
-    end
-
-    {:noreply, socket}
+  def handle_info({:load_storage_tab_data, tenant_id, opts}, socket) do
+    load_storage_tab_data(socket, tenant_id, opts)
   end
 
   def handle_info({:storage_tab_data_loaded, tenant_id, stats, default_rows}, socket) do
     # Verify we're still on the same tenant before updating
     if socket.assigns.tenant.id == tenant_id do
+      # Sync exchange_count in stat card from storage tab data
+      # so both always show the same number
+      exchange_count =
+        case Map.get(stats, :http_exchanges) do
+          %{total: total} when is_integer(total) -> total
+          _ -> socket.assigns.stats.exchange_count
+        end
+
       {:noreply,
        socket
        |> assign(:data_stats, stats)
-       |> assign(:default_partition_rows, default_rows)}
+       |> assign(:default_partition_rows, default_rows)
+       |> assign(:stats, %{socket.assigns.stats | exchange_count: exchange_count})}
     else
       {:noreply, socket}
     end
@@ -760,6 +559,23 @@ defmodule ReactiveProxyWeb.TenantShowLive do
     Logger.error(
       "[TenantShowLive] Received unexpected message: #{inspect(unexpected_msg, limit: 200)}"
     )
+
+    {:noreply, socket}
+  end
+
+  defp load_storage_tab_data(socket, tenant_id, opts) do
+    if socket.assigns.tenant.id == tenant_id do
+      liveview_pid = self()
+      tenant = socket.assigns.tenant
+      current_user = socket.assigns.current_user
+      analyze? = Keyword.get(opts, :analyze, false)
+
+      Task.start(fn ->
+        stats = load_data_stats_async(tenant, current_user, analyze?)
+        default_rows = PartitionManager.count_default_partition_rows(tenant_id)
+        send(liveview_pid, {:storage_tab_data_loaded, tenant_id, stats, default_rows})
+      end)
+    end
 
     {:noreply, socket}
   end
@@ -1039,52 +855,6 @@ defmodule ReactiveProxyWeb.TenantShowLive do
   end
 
   defp get_query_string(_), do: ""
-
-  # Environment and Variable loading helpers (used by async fetch)
-  defp load_environments(tenant_id, current_user) do
-    case Environment.by_tenant(tenant_id,
-           tenant: tenant_id,
-           actor: current_user
-         ) do
-      {:ok, environments} ->
-        environments
-
-      {:error, error} ->
-        Logger.warning("Failed to load environments for tenant #{tenant_id}: #{inspect(error)}")
-        []
-    end
-  end
-
-  defp load_global_variables(tenant_id, current_user) do
-    case Variable.by_tenant(tenant_id, tenant: tenant_id, actor: current_user) do
-      {:ok, variables} ->
-        Enum.filter(variables, & &1.is_global)
-
-      {:error, error} ->
-        Logger.warning(
-          "Failed to load global variables for tenant #{tenant_id}: #{inspect(error)}"
-        )
-
-        []
-    end
-  end
-
-  defp load_env_variables(tenant_id, environment_id, current_user) do
-    case Variable.list_by_environment(environment_id,
-           tenant: tenant_id,
-           actor: current_user
-         ) do
-      {:ok, variables} ->
-        variables
-
-      {:error, error} ->
-        Logger.warning(
-          "Failed to load environment variables for env #{environment_id}: #{inspect(error)}"
-        )
-
-        []
-    end
-  end
 
   defp get_memory do
     {:memory, memory} = Process.info(self(), :memory)

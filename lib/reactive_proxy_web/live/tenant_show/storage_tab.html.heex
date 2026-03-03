@@ -466,7 +466,7 @@
                 Total Bytes
               </dt>
               <dd class="text-2xl font-semibold text-gray-900 dark:text-white">
-                {format_bytes(Map.get(@storage_stats, :total_size_bytes, 0))}
+                {format_number(Map.get(@storage_stats, :total_size_bytes, 0))}
               </dd>
             </div>
           </dl>
@@ -499,526 +499,165 @@
       </div>
     </div>
 
-    <%!-- HTTP Exchanges Section --%>
-    <div class="bg-white dark:bg-gray-800 shadow rounded-lg">
-      <div class="px-4 py-5 sm:p-6">
-        <h3 class="text-lg font-medium text-gray-900 dark:text-white mb-4">
-          HTTP Exchanges
-        </h3>
-
-        <%= if @data_stats && @data_stats[:http_exchanges] do %>
-          <% stats = @data_stats.http_exchanges %>
-          <div class="mb-4 bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-md p-3">
-            <div class="flex items-start">
-              <div class="flex-shrink-0">
-                <.icon name="hero-information-circle" class="h-5 w-5 text-blue-400" />
-              </div>
-              <div class="ml-3 space-y-1">
-                <p class="text-sm text-blue-700 dark:text-blue-300">
-                  <strong>{stats.total}</strong>
-                  total {if stats.total == 1, do: "exchange", else: "exchanges"}
-                </p>
-                <%= if stats.retention_weeks && stats.retention_weeks > 0 do %>
-                  <p class="text-sm text-blue-700 dark:text-blue-300">
-                    <%= if stats.old == 0 do %>
-                      <strong>0</strong>
-                      exchanges older than {stats.retention_weeks} {if stats.retention_weeks == 1,
-                        do: "week",
-                        else: "weeks"}.
-                    <% else %>
-                      <strong>{stats.old}</strong> {if stats.old == 1,
-                        do: "exchange is",
-                        else: "exchanges are"} older than {stats.retention_weeks} {if stats.retention_weeks ==
-                                                                                        1,
-                                                                                      do: "week",
-                                                                                      else:
-                                                                                        "weeks"}.
-                    <% end %>
-                  </p>
-                <% else %>
-                  <p class="text-sm text-blue-700 dark:text-blue-300">
-                    No retention policy configured.
-                  </p>
-                <% end %>
-              </div>
-            </div>
+    <%!-- Database Storage --%>
+    <%= if @data_stats && @data_stats != %{} do %>
+      <div class="bg-white dark:bg-gray-800 shadow rounded-lg">
+        <div class="px-4 py-5 sm:p-6">
+          <div class="flex items-center justify-between mb-4">
+            <h3 class="text-lg font-medium text-gray-900 dark:text-white">
+              Database Storage
+            </h3>
+            <span class="text-xs text-gray-400 dark:text-gray-500">
+              Estimated counts from PostgreSQL catalog
+            </span>
           </div>
-        <% end %>
 
-        <p class="text-sm text-gray-500 dark:text-gray-400 mb-4">
-          Delete all HTTP exchange records for this tenant. This will remove all request and response data including metadata.
-          This action cannot be undone.
-        </p>
-        <button
-          type="button"
-          phx-click="show_delete_exchanges_modal"
-          phx-target={@myself}
-          class="px-4 py-2 text-sm font-medium text-white bg-red-600 hover:bg-red-700 rounded-md focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-red-500"
-        >
-          <.icon name="hero-trash" class="w-4 h-4 inline mr-1.5" /> Delete All Exchanges
-        </button>
-      </div>
-    </div>
+          <% db_total_rows =
+            @data_stats
+            |> Enum.reduce(0, fn {_key, stats}, acc ->
+              acc + (Map.get(stats, :total, 0) || 0)
+            end) %>
+          <% db_total_bytes =
+            @data_stats
+            |> Enum.reduce(0, fn {_key, stats}, acc ->
+              acc + (Map.get(stats, :total_bytes, 0) || 0)
+            end) %>
 
-    <%!-- WebSocket Sessions Section --%>
-    <div class="bg-white dark:bg-gray-800 shadow rounded-lg">
-      <div class="px-4 py-5 sm:p-6">
-        <h3 class="text-lg font-medium text-gray-900 dark:text-white mb-4">
-          WebSocket Data - Sessions
-        </h3>
-
-        <%= if @data_stats && @data_stats[:websocket_sessions] do %>
-          <% stats = @data_stats.websocket_sessions %>
-          <div class="mb-4 bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-md p-3">
-            <div class="flex items-start">
-              <div class="flex-shrink-0">
-                <.icon name="hero-information-circle" class="h-5 w-5 text-blue-400" />
-              </div>
-              <div class="ml-3 space-y-1">
-                <p class="text-sm text-blue-700 dark:text-blue-300">
-                  <strong>{stats.total}</strong>
-                  total {if stats.total == 1, do: "session", else: "sessions"}
-                </p>
-                <%= if stats.retention_weeks && stats.retention_weeks > 0 do %>
-                  <p class="text-sm text-blue-700 dark:text-blue-300">
-                    <%= if stats.old == 0 do %>
-                      <strong>0</strong>
-                      sessions older than {stats.retention_weeks} {if stats.retention_weeks == 1,
-                        do: "week",
-                        else: "weeks"}.
-                    <% else %>
-                      <strong>{stats.old}</strong> {if stats.old == 1,
-                        do: "session is",
-                        else: "sessions are"} older than {stats.retention_weeks} {if stats.retention_weeks ==
-                                                                                       1,
-                                                                                     do: "week",
-                                                                                     else: "weeks"}.
-                    <% end %>
-                  </p>
-                <% end %>
-              </div>
+          <dl class="grid grid-cols-1 gap-4 sm:grid-cols-3 p-4 bg-gray-50 dark:bg-gray-700 rounded-md mb-4">
+            <div>
+              <dt class="text-xs font-medium text-gray-500 dark:text-gray-400">
+                Total Rows (est.)
+              </dt>
+              <dd class="text-2xl font-semibold text-gray-900 dark:text-white">
+                ~{format_number(db_total_rows)}
+              </dd>
             </div>
-          </div>
-        <% end %>
-
-        <p class="text-sm text-gray-500 dark:text-gray-400 mb-4">
-          Delete all WebSocket session records for this tenant. This action cannot be undone.
-        </p>
-        <button
-          type="button"
-          phx-click="delete_all_websocket_sessions"
-          phx-target={@myself}
-          class="px-4 py-2 text-sm font-medium text-white bg-red-600 hover:bg-red-700 rounded-md focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-red-500"
-        >
-          <.icon name="hero-trash" class="w-4 h-4 inline mr-1.5" /> Delete All Sessions
-        </button>
-      </div>
-    </div>
-
-    <%!-- WebSocket Messages Section --%>
-    <div class="bg-white dark:bg-gray-800 shadow rounded-lg">
-      <div class="px-4 py-5 sm:p-6">
-        <h3 class="text-lg font-medium text-gray-900 dark:text-white mb-4">
-          WebSocket Data - Messages
-        </h3>
-
-        <%= if @data_stats && @data_stats[:websocket_messages] do %>
-          <% stats = @data_stats.websocket_messages %>
-          <div class="mb-4 bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-md p-3">
-            <div class="flex items-start">
-              <div class="flex-shrink-0">
-                <.icon name="hero-information-circle" class="h-5 w-5 text-blue-400" />
-              </div>
-              <div class="ml-3 space-y-1">
-                <p class="text-sm text-blue-700 dark:text-blue-300">
-                  <strong>{stats.total}</strong>
-                  total {if stats.total == 1, do: "message", else: "messages"}
-                </p>
-                <%= if stats.retention_weeks && stats.retention_weeks > 0 do %>
-                  <p class="text-sm text-blue-700 dark:text-blue-300">
-                    <%= if stats.old == 0 do %>
-                      <strong>0</strong>
-                      messages older than {stats.retention_weeks} {if stats.retention_weeks == 1,
-                        do: "week",
-                        else: "weeks"}.
-                    <% else %>
-                      <strong>{stats.old}</strong> {if stats.old == 1,
-                        do: "message is",
-                        else: "messages are"} older than {stats.retention_weeks} {if stats.retention_weeks ==
-                                                                                       1,
-                                                                                     do: "week",
-                                                                                     else: "weeks"}.
-                    <% end %>
-                  </p>
-                <% end %>
-              </div>
+            <div>
+              <dt class="text-xs font-medium text-gray-500 dark:text-gray-400">Database Size</dt>
+              <dd class="text-2xl font-semibold text-gray-900 dark:text-white">
+                {format_disk_size(db_total_bytes)}
+              </dd>
             </div>
-          </div>
-        <% end %>
-
-        <p class="text-sm text-gray-500 dark:text-gray-400 mb-4">
-          Delete all WebSocket message records for this tenant. This action cannot be undone.
-        </p>
-        <button
-          type="button"
-          phx-click="delete_all_websocket_messages"
-          phx-target={@myself}
-          class="px-4 py-2 text-sm font-medium text-white bg-red-600 hover:bg-red-700 rounded-md focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-red-500"
-        >
-          <.icon name="hero-trash" class="w-4 h-4 inline mr-1.5" /> Delete All Messages
-        </button>
-      </div>
-    </div>
-
-    <%!-- Rule Executions Section --%>
-    <div class="bg-white dark:bg-gray-800 shadow rounded-lg">
-      <div class="px-4 py-5 sm:p-6">
-        <h3 class="text-lg font-medium text-gray-900 dark:text-white mb-4">
-          Rule Executions
-        </h3>
-
-        <%= if @data_stats && @data_stats[:rule_executions] do %>
-          <% stats = @data_stats.rule_executions %>
-          <div class="mb-4 bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-md p-3">
-            <div class="flex items-start">
-              <div class="flex-shrink-0">
-                <.icon name="hero-information-circle" class="h-5 w-5 text-blue-400" />
-              </div>
-              <div class="ml-3 space-y-1">
-                <p class="text-sm text-blue-700 dark:text-blue-300">
-                  <strong>{stats.total}</strong>
-                  total {if stats.total == 1, do: "execution", else: "executions"}
-                </p>
-                <%= if stats.retention_weeks && stats.retention_weeks > 0 do %>
-                  <p class="text-sm text-blue-700 dark:text-blue-300">
-                    <%= if stats.old == 0 do %>
-                      <strong>0</strong>
-                      executions older than {stats.retention_weeks} {if stats.retention_weeks == 1,
-                        do: "week",
-                        else: "weeks"}.
-                    <% else %>
-                      <strong>{stats.old}</strong> {if stats.old == 1,
-                        do: "execution is",
-                        else: "executions are"} older than {stats.retention_weeks} {if stats.retention_weeks ==
-                                                                                         1,
-                                                                                       do: "week",
-                                                                                       else:
-                                                                                         "weeks"}.
-                    <% end %>
-                  </p>
-                <% else %>
-                  <p class="text-sm text-blue-700 dark:text-blue-300">
-                    No retention policy configured.
-                  </p>
-                <% end %>
-              </div>
+            <div>
+              <dt class="text-xs font-medium text-gray-500 dark:text-gray-400">
+                Tables with Data
+              </dt>
+              <dd class="text-2xl font-semibold text-gray-900 dark:text-white">
+                {Enum.count(@data_stats, fn {_key, stats} -> Map.get(stats, :total, 0) > 0 end)}
+              </dd>
             </div>
-          </div>
-        <% end %>
+          </dl>
 
-        <p class="text-sm text-gray-500 dark:text-gray-400 mb-4">
-          Delete all rule execution records for this tenant. This action cannot be undone.
-        </p>
-        <button
-          type="button"
-          phx-click="delete_all_rule_executions"
-          phx-target={@myself}
-          class="px-4 py-2 text-sm font-medium text-white bg-red-600 hover:bg-red-700 rounded-md focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-red-500"
-        >
-          <.icon name="hero-trash" class="w-4 h-4 inline mr-1.5" /> Delete All Executions
-        </button>
-      </div>
-    </div>
+          <% table_config = [
+            {:http_exchanges, "HTTP Exchanges", "show_delete_exchanges_modal"},
+            {:websocket_sessions, "WebSocket Sessions", "delete_all_websocket_sessions"},
+            {:websocket_messages, "WebSocket Messages", "delete_all_websocket_messages"},
+            {:rule_executions, "Rule Executions", "delete_all_rule_executions"},
+            {:passthrough_stats, "Passthrough Stats", "delete_all_passthrough_stats"},
+            {:certificate_errors, "Certificate Errors", "delete_all_certificate_errors"},
+            {:test_executions, "Test Executions", "delete_all_test_executions"},
+            {:inbound_connections, "Inbound Connections", "delete_all_inbound_connections"},
+            {:outbound_connections, "Outbound Connections", "delete_all_outbound_connections"}
+          ] %>
 
-    <%!-- Passthrough Stats Section --%>
-    <div class="bg-white dark:bg-gray-800 shadow rounded-lg">
-      <div class="px-4 py-5 sm:p-6">
-        <h3 class="text-lg font-medium text-gray-900 dark:text-white mb-4">
-          Passthrough Statistics
-        </h3>
-
-        <%= if @data_stats && @data_stats[:passthrough_stats] do %>
-          <% stats = @data_stats.passthrough_stats %>
-          <div class="mb-4 bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-md p-3">
-            <div class="flex items-start">
-              <div class="flex-shrink-0">
-                <.icon name="hero-information-circle" class="h-5 w-5 text-blue-400" />
-              </div>
-              <div class="ml-3 space-y-1">
-                <p class="text-sm text-blue-700 dark:text-blue-300">
-                  <strong>{stats.total}</strong>
-                  total {if stats.total == 1, do: "record", else: "records"}
-                </p>
-                <%= if stats.retention_weeks && stats.retention_weeks > 0 do %>
-                  <p class="text-sm text-blue-700 dark:text-blue-300">
-                    <%= if stats.old == 0 do %>
-                      <strong>0</strong>
-                      records older than {stats.retention_weeks} {if stats.retention_weeks == 1,
-                        do: "week",
-                        else: "weeks"}.
-                    <% else %>
-                      <strong>{stats.old}</strong> {if stats.old == 1,
-                        do: "record is",
-                        else: "records are"} older than {stats.retention_weeks} {if stats.retention_weeks ==
-                                                                                      1,
-                                                                                    do: "week",
-                                                                                    else: "weeks"}.
-                    <% end %>
-                  </p>
-                <% else %>
-                  <p class="text-sm text-blue-700 dark:text-blue-300">
-                    No retention policy configured.
-                  </p>
+          <div class="overflow-x-auto">
+            <table class="min-w-full text-sm">
+              <thead>
+                <tr class="border-b border-gray-200 dark:border-gray-600">
+                  <th class="text-left py-2 px-3 text-xs font-medium text-gray-500 dark:text-gray-400">
+                    Table
+                  </th>
+                  <th class="text-right py-2 px-3 text-xs font-medium text-gray-500 dark:text-gray-400">
+                    Rows (est.)
+                  </th>
+                  <th class="text-right py-2 px-3 text-xs font-medium text-gray-500 dark:text-gray-400">
+                    Disk Size
+                  </th>
+                  <th class="text-right py-2 px-3 text-xs font-medium text-gray-500 dark:text-gray-400">
+                    Retention
+                  </th>
+                  <th class="text-right py-2 px-3 text-xs font-medium text-gray-500 dark:text-gray-400">
+                    Beyond Retention
+                  </th>
+                  <th class="text-right py-2 px-3 text-xs font-medium text-gray-500 dark:text-gray-400">
+                  </th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
+                <%= for {key, label, delete_event} <- table_config do %>
+                  <% stats = Map.get(@data_stats, key, %{total: 0, old: 0, total_bytes: 0}) %>
+                  <tr>
+                    <td class="py-2 px-3 text-gray-900 dark:text-white">
+                      {label}
+                    </td>
+                    <td class="py-2 px-3 text-right text-gray-700 dark:text-gray-300 tabular-nums">
+                      ~{format_number(stats.total)}
+                    </td>
+                    <td class="py-2 px-3 text-right text-gray-700 dark:text-gray-300 tabular-nums">
+                      {format_disk_size(Map.get(stats, :total_bytes, 0))}
+                    </td>
+                    <td class="py-2 px-3 text-right text-gray-700 dark:text-gray-300">
+                      <%= if stats[:retention_weeks] && stats.retention_weeks > 0 do %>
+                        {stats.retention_weeks} {if stats.retention_weeks == 1,
+                          do: "week",
+                          else: "weeks"}
+                      <% else %>
+                        <span class="text-gray-400">—</span>
+                      <% end %>
+                    </td>
+                    <td class="py-2 px-3 text-right text-gray-700 dark:text-gray-300 tabular-nums">
+                      <%= if stats[:retention_weeks] && stats.retention_weeks > 0 do %>
+                        {format_number(stats.old)}
+                      <% else %>
+                        <span class="text-gray-400">—</span>
+                      <% end %>
+                    </td>
+                    <td class="py-2 px-3 text-right">
+                      <%= if delete_event == "show_delete_exchanges_modal" do %>
+                        <button
+                          type="button"
+                          phx-click={delete_event}
+                          phx-target={@myself}
+                          class="text-xs text-red-600 hover:text-red-800 dark:text-red-400 dark:hover:text-red-300"
+                          title="Delete all"
+                        >
+                          <.icon name="hero-trash" class="w-3.5 h-3.5" />
+                        </button>
+                      <% else %>
+                        <button
+                          type="button"
+                          phx-click={delete_event}
+                          phx-target={@myself}
+                          data-confirm="Are you sure? This action cannot be undone."
+                          class="text-xs text-red-600 hover:text-red-800 dark:text-red-400 dark:hover:text-red-300"
+                          title="Delete all"
+                        >
+                          <.icon name="hero-trash" class="w-3.5 h-3.5" />
+                        </button>
+                      <% end %>
+                    </td>
+                  </tr>
                 <% end %>
-              </div>
-            </div>
+              </tbody>
+              <tfoot>
+                <tr class="border-t border-gray-300 dark:border-gray-500 font-semibold">
+                  <td class="py-2 px-3 text-gray-900 dark:text-white">Total</td>
+                  <td class="py-2 px-3 text-right text-gray-900 dark:text-white tabular-nums">
+                    ~{format_number(db_total_rows)}
+                  </td>
+                  <td class="py-2 px-3 text-right text-gray-900 dark:text-white tabular-nums">
+                    {format_disk_size(db_total_bytes)}
+                  </td>
+                  <td class="py-2 px-3"></td>
+                  <td class="py-2 px-3"></td>
+                  <td class="py-2 px-3"></td>
+                </tr>
+              </tfoot>
+            </table>
           </div>
-        <% end %>
-
-        <p class="text-sm text-gray-500 dark:text-gray-400 mb-4">
-          Delete all passthrough statistics records for this tenant. This action cannot be undone.
-        </p>
-        <button
-          type="button"
-          phx-click="delete_all_passthrough_stats"
-          phx-target={@myself}
-          class="px-4 py-2 text-sm font-medium text-white bg-red-600 hover:bg-red-700 rounded-md focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-red-500"
-        >
-          <.icon name="hero-trash" class="w-4 h-4 inline mr-1.5" /> Delete All Stats
-        </button>
+        </div>
       </div>
-    </div>
-
-    <%!-- Certificate Errors Section --%>
-    <div class="bg-white dark:bg-gray-800 shadow rounded-lg">
-      <div class="px-4 py-5 sm:p-6">
-        <h3 class="text-lg font-medium text-gray-900 dark:text-white mb-4">
-          Certificate Errors
-        </h3>
-
-        <%= if @data_stats && @data_stats[:certificate_errors] do %>
-          <% stats = @data_stats.certificate_errors %>
-          <div class="mb-4 bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-md p-3">
-            <div class="flex items-start">
-              <div class="flex-shrink-0">
-                <.icon name="hero-information-circle" class="h-5 w-5 text-blue-400" />
-              </div>
-              <div class="ml-3 space-y-1">
-                <p class="text-sm text-blue-700 dark:text-blue-300">
-                  <strong>{stats.total}</strong>
-                  total {if stats.total == 1, do: "error", else: "errors"}
-                </p>
-                <%= if stats.retention_weeks && stats.retention_weeks > 0 do %>
-                  <p class="text-sm text-blue-700 dark:text-blue-300">
-                    <%= if stats.old == 0 do %>
-                      <strong>0</strong>
-                      errors older than {stats.retention_weeks} {if stats.retention_weeks == 1,
-                        do: "week",
-                        else: "weeks"}.
-                    <% else %>
-                      <strong>{stats.old}</strong> {if stats.old == 1,
-                        do: "error is",
-                        else: "errors are"} older than {stats.retention_weeks} {if stats.retention_weeks ==
-                                                                                     1,
-                                                                                   do: "week",
-                                                                                   else: "weeks"}.
-                    <% end %>
-                  </p>
-                <% else %>
-                  <p class="text-sm text-blue-700 dark:text-blue-300">
-                    No retention policy configured.
-                  </p>
-                <% end %>
-              </div>
-            </div>
-          </div>
-        <% end %>
-
-        <p class="text-sm text-gray-500 dark:text-gray-400 mb-4">
-          Delete all certificate error records for this tenant. This action cannot be undone.
-        </p>
-        <button
-          type="button"
-          phx-click="delete_all_certificate_errors"
-          phx-target={@myself}
-          class="px-4 py-2 text-sm font-medium text-white bg-red-600 hover:bg-red-700 rounded-md focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-red-500"
-        >
-          <.icon name="hero-trash" class="w-4 h-4 inline mr-1.5" /> Delete All Errors
-        </button>
-      </div>
-    </div>
-
-    <%!-- Test Executions Section --%>
-    <div class="bg-white dark:bg-gray-800 shadow rounded-lg overflow-hidden">
-      <div class="px-4 py-5 sm:p-6">
-        <h3 class="text-lg font-medium text-gray-900 dark:text-white mb-4">
-          Test Executions
-        </h3>
-
-        <%= if @data_stats && @data_stats[:test_executions] do %>
-          <% stats = @data_stats.test_executions %>
-          <div class="mb-4 bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-md p-3">
-            <div class="flex items-start">
-              <div class="flex-shrink-0">
-                <.icon name="hero-information-circle" class="h-5 w-5 text-blue-400" />
-              </div>
-              <div class="ml-3 space-y-1">
-                <p class="text-sm text-blue-700 dark:text-blue-300">
-                  <strong>{stats.total}</strong>
-                  total {if stats.total == 1, do: "execution", else: "executions"}
-                </p>
-                <%= if stats.retention_weeks && stats.retention_weeks > 0 do %>
-                  <p class="text-sm text-blue-700 dark:text-blue-300">
-                    <%= if stats.old == 0 do %>
-                      <strong>0</strong>
-                      executions older than {stats.retention_weeks} {if stats.retention_weeks == 1,
-                        do: "week",
-                        else: "weeks"}.
-                    <% else %>
-                      <strong>{stats.old}</strong> {if stats.old == 1,
-                        do: "execution is",
-                        else: "executions are"} older than {stats.retention_weeks} {if stats.retention_weeks ==
-                                                                                         1,
-                                                                                       do: "week",
-                                                                                       else:
-                                                                                         "weeks"}.
-                    <% end %>
-                  </p>
-                <% end %>
-              </div>
-            </div>
-          </div>
-        <% end %>
-
-        <p class="text-sm text-gray-500 dark:text-gray-400 mb-4">
-          Delete all test execution records for this tenant. This action cannot be undone.
-        </p>
-        <button
-          type="button"
-          phx-click="delete_all_test_executions"
-          phx-target={@myself}
-          class="px-4 py-2 text-sm font-medium text-white bg-red-600 hover:bg-red-700 rounded-md focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-red-500"
-        >
-          <.icon name="hero-trash" class="w-4 h-4 inline mr-1.5" /> Delete All Executions
-        </button>
-      </div>
-    </div>
-
-    <%!-- Inbound Connections Section --%>
-    <div class="bg-white dark:bg-gray-800 shadow rounded-lg">
-      <div class="px-4 py-5 sm:p-6">
-        <h3 class="text-lg font-medium text-gray-900 dark:text-white mb-4">
-          Inbound Connections
-        </h3>
-
-        <%= if @data_stats && @data_stats[:inbound_connections] do %>
-          <% stats = @data_stats.inbound_connections %>
-          <div class="mb-4 bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-md p-3">
-            <div class="flex items-start">
-              <div class="flex-shrink-0">
-                <.icon name="hero-information-circle" class="h-5 w-5 text-blue-400" />
-              </div>
-              <div class="ml-3 space-y-1">
-                <p class="text-sm text-blue-700 dark:text-blue-300">
-                  <strong>{stats.total}</strong>
-                  total {if stats.total == 1, do: "connection", else: "connections"}
-                </p>
-                <%= if stats.retention_weeks && stats.retention_weeks > 0 do %>
-                  <p class="text-sm text-blue-700 dark:text-blue-300">
-                    <%= if stats.old == 0 do %>
-                      <strong>0</strong>
-                      connections older than {stats.retention_weeks} {if stats.retention_weeks ==
-                                                                           1,
-                                                                         do: "week",
-                                                                         else: "weeks"}.
-                    <% else %>
-                      <strong>{stats.old}</strong> {if stats.old == 1,
-                        do: "connection is",
-                        else: "connections are"} older than {stats.retention_weeks} {if stats.retention_weeks ==
-                                                                                          1,
-                                                                                        do:
-                                                                                          "week",
-                                                                                        else:
-                                                                                          "weeks"}.
-                    <% end %>
-                  </p>
-                <% end %>
-              </div>
-            </div>
-          </div>
-        <% end %>
-
-        <p class="text-sm text-gray-500 dark:text-gray-400 mb-4">
-          Delete all inbound connection records for this tenant. This action cannot be undone.
-        </p>
-        <button
-          type="button"
-          phx-click="delete_all_inbound_connections"
-          phx-target={@myself}
-          class="px-4 py-2 text-sm font-medium text-white bg-red-600 hover:bg-red-700 rounded-md focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-red-500"
-        >
-          <.icon name="hero-trash" class="w-4 h-4 inline mr-1.5" /> Delete All Connections
-        </button>
-      </div>
-    </div>
-
-    <%!-- Outbound Connections Section --%>
-    <div class="bg-white dark:bg-gray-800 shadow rounded-lg">
-      <div class="px-4 py-5 sm:p-6">
-        <h3 class="text-lg font-medium text-gray-900 dark:text-white mb-4">
-          Outbound Connections
-        </h3>
-
-        <%= if @data_stats && @data_stats[:outbound_connections] do %>
-          <% stats = @data_stats.outbound_connections %>
-          <div class="mb-4 bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-md p-3">
-            <div class="flex items-start">
-              <div class="flex-shrink-0">
-                <.icon name="hero-information-circle" class="h-5 w-5 text-blue-400" />
-              </div>
-              <div class="ml-3 space-y-1">
-                <p class="text-sm text-blue-700 dark:text-blue-300">
-                  <strong>{stats.total}</strong>
-                  total {if stats.total == 1, do: "connection", else: "connections"}
-                </p>
-                <%= if stats.retention_weeks && stats.retention_weeks > 0 do %>
-                  <p class="text-sm text-blue-700 dark:text-blue-300">
-                    <%= if stats.old == 0 do %>
-                      <strong>0</strong>
-                      connections older than {stats.retention_weeks} {if stats.retention_weeks ==
-                                                                           1,
-                                                                         do: "week",
-                                                                         else: "weeks"}.
-                    <% else %>
-                      <strong>{stats.old}</strong> {if stats.old == 1,
-                        do: "connection is",
-                        else: "connections are"} older than {stats.retention_weeks} {if stats.retention_weeks ==
-                                                                                          1,
-                                                                                        do:
-                                                                                          "week",
-                                                                                        else:
-                                                                                          "weeks"}.
-                    <% end %>
-                  </p>
-                <% end %>
-              </div>
-            </div>
-          </div>
-        <% end %>
-
-        <p class="text-sm text-gray-500 dark:text-gray-400 mb-4">
-          Delete all outbound connection records for this tenant. This action cannot be undone.
-        </p>
-        <button
-          type="button"
-          phx-click="delete_all_outbound_connections"
-          phx-target={@myself}
-          class="px-4 py-2 text-sm font-medium text-white bg-red-600 hover:bg-red-700 rounded-md focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-red-500"
-        >
-          <.icon name="hero-trash" class="w-4 h-4 inline mr-1.5" /> Delete All Connections
-        </button>
-      </div>
-    </div>
+    <% end %>
   </div>
 
   <%!-- Storage Cleanup Confirmation Modal --%>

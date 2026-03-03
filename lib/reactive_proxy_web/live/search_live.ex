@@ -1956,6 +1956,7 @@ defmodule ReactiveProxyWeb.SearchLive do
          |> assign(:timeline_task_pid, nil)
          |> assign(:timeline_has_data, false)
          |> assign(:total_count, socket.assigns.timeline_count_accumulator)
+         |> notify_warning("Timeline query failed.")
          |> push_event("timeline:error", %{
            graph_type: graph_type,
            message: "Failed to load timeline",
@@ -3232,9 +3233,14 @@ defmodule ReactiveProxyWeb.SearchLive do
 
     query
     |> apply_if(filters["id"], fn q, id ->
-      # Support OR filter with | separator
-      ids = String.split(id, "|") |> Enum.map(&String.trim/1)
-      where(q, [e], e.id in ^ids)
+      # Support OR filter with | separator; validate UUIDs to prevent Postgrex errors
+      ids =
+        id
+        |> String.split("|")
+        |> Enum.map(&String.trim/1)
+        |> Enum.filter(&valid_uuid?/1)
+
+      if ids == [], do: q, else: where(q, [e], e.id in ^ids)
     end)
     |> apply_if(filters["url"], fn q, url ->
       # Escape LIKE wildcards to prevent pattern injection
@@ -3338,6 +3344,10 @@ defmodule ReactiveProxyWeb.SearchLive do
   defp apply_if(query, "", _fun), do: query
   defp apply_if(query, [], _fun), do: query
   defp apply_if(query, value, fun), do: fun.(query, value)
+
+  defp valid_uuid?(str) do
+    match?({:ok, _}, Ecto.UUID.cast(str))
+  end
 
   defp apply_status_filter(query, "2xx") do
     import Ecto.Query

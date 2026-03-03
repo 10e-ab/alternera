@@ -269,15 +269,13 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
         %Ash.BulkResult{status: :success} ->
           Logger.info("Successfully deleted exchanges for tenant #{tenant.id}")
 
-          # Trigger async stats refresh
-          send(self(), {:load_storage_tab_data, tenant.id})
+          send(self(), {:load_storage_tab_data, tenant.id, analyze: true})
 
           socket =
             socket
             |> assign(:show_delete_exchanges_modal, false)
             |> assign(:exchanges_count, 0)
-            |> assign(:data_stats, nil)
-            |> assign(:data_stats_loading, true)
+            |> zero_data_stats_for(:http_exchanges)
 
           notify_parent({:success, "All HTTP exchanges have been deleted successfully"})
           {:noreply, socket}
@@ -310,9 +308,8 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
            ) do
         %Ash.BulkResult{status: :success} ->
           Logger.info("Successfully deleted WebSocket sessions for tenant #{tenant.id}")
-          # Trigger async stats refresh
-          send(self(), {:load_storage_tab_data, tenant.id})
-          socket = socket |> assign(:data_stats, nil) |> assign(:data_stats_loading, true)
+          send(self(), {:load_storage_tab_data, tenant.id, analyze: true})
+          socket = zero_data_stats_for(socket, :websocket_sessions)
           notify_parent({:success, "All WebSocket sessions have been deleted successfully"})
           {:noreply, socket}
 
@@ -344,8 +341,8 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
            ) do
         %Ash.BulkResult{status: :success} ->
           Logger.info("Successfully deleted WebSocket messages for tenant #{tenant.id}")
-          send(self(), {:load_storage_tab_data, tenant.id})
-          socket = socket |> assign(:data_stats, nil) |> assign(:data_stats_loading, true)
+          send(self(), {:load_storage_tab_data, tenant.id, analyze: true})
+          socket = zero_data_stats_for(socket, :websocket_messages)
           notify_parent({:success, "All WebSocket messages have been deleted successfully"})
           {:noreply, socket}
 
@@ -375,8 +372,8 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
            ) do
         %Ash.BulkResult{status: :success} ->
           Logger.info("Successfully deleted rule executions for tenant #{tenant.id}")
-          send(self(), {:load_storage_tab_data, tenant.id})
-          socket = socket |> assign(:data_stats, nil) |> assign(:data_stats_loading, true)
+          send(self(), {:load_storage_tab_data, tenant.id, analyze: true})
+          socket = zero_data_stats_for(socket, :rule_executions)
           notify_parent({:success, "All rule executions have been deleted successfully"})
           {:noreply, socket}
 
@@ -406,8 +403,8 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
            ) do
         %Ash.BulkResult{status: :success} ->
           Logger.info("Successfully deleted passthrough stats for tenant #{tenant.id}")
-          send(self(), {:load_storage_tab_data, tenant.id})
-          socket = socket |> assign(:data_stats, nil) |> assign(:data_stats_loading, true)
+          send(self(), {:load_storage_tab_data, tenant.id, analyze: true})
+          socket = zero_data_stats_for(socket, :passthrough_stats)
           notify_parent({:success, "All passthrough statistics have been deleted successfully"})
           {:noreply, socket}
 
@@ -437,8 +434,8 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
            ) do
         %Ash.BulkResult{status: :success} ->
           Logger.info("Successfully deleted certificate errors for tenant #{tenant.id}")
-          send(self(), {:load_storage_tab_data, tenant.id})
-          socket = socket |> assign(:data_stats, nil) |> assign(:data_stats_loading, true)
+          send(self(), {:load_storage_tab_data, tenant.id, analyze: true})
+          socket = zero_data_stats_for(socket, :certificate_errors)
           notify_parent({:success, "All certificate errors have been deleted successfully"})
           {:noreply, socket}
 
@@ -468,8 +465,8 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
            ) do
         %Ash.BulkResult{status: :success} ->
           Logger.info("Successfully deleted test executions for tenant #{tenant.id}")
-          send(self(), {:load_storage_tab_data, tenant.id})
-          socket = socket |> assign(:data_stats, nil) |> assign(:data_stats_loading, true)
+          send(self(), {:load_storage_tab_data, tenant.id, analyze: true})
+          socket = zero_data_stats_for(socket, :test_executions)
           notify_parent({:success, "All test executions have been deleted successfully"})
           {:noreply, socket}
 
@@ -497,8 +494,8 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
         |> ReactiveProxy.TrafficRepo.delete_all()
 
       Logger.info("Deleted #{count} inbound connections for tenant #{tenant.id}")
-      send(self(), {:load_storage_tab_data, tenant.id})
-      socket = socket |> assign(:data_stats, nil) |> assign(:data_stats_loading, true)
+      send(self(), {:load_storage_tab_data, tenant.id, analyze: true})
+      socket = zero_data_stats_for(socket, :inbound_connections)
       notify_parent({:success, "Deleted #{count} inbound connections"})
       {:noreply, socket}
     else
@@ -525,8 +522,8 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
         |> ReactiveProxy.TrafficRepo.delete_all()
 
       Logger.info("Deleted #{count} outbound connections for tenant #{tenant.id}")
-      send(self(), {:load_storage_tab_data, tenant.id})
-      socket = socket |> assign(:data_stats, nil) |> assign(:data_stats_loading, true)
+      send(self(), {:load_storage_tab_data, tenant.id, analyze: true})
+      socket = zero_data_stats_for(socket, :outbound_connections)
       notify_parent({:success, "Deleted #{count} outbound connections"})
       {:noreply, socket}
     else
@@ -597,12 +594,11 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
 
   defp format_changeset_errors(_), do: "Unknown error"
 
-  defp format_bytes(bytes) when is_integer(bytes) do
-    # Use Number.Delimit pattern - single pass with recursion
-    bytes |> Integer.to_string() |> insert_commas()
+  defp format_number(n) when is_integer(n) do
+    n |> Integer.to_string() |> insert_commas()
   end
 
-  defp format_bytes(_), do: "0"
+  defp format_number(_), do: "0"
 
   # Insert commas into a number string (e.g., "1234567" -> "1,234,567")
   defp insert_commas(str) when byte_size(str) <= 3, do: str
@@ -621,4 +617,30 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
 
   defp do_insert_commas(<<chunk::binary-size(3), rest::binary>>),
     do: "," <> chunk <> do_insert_commas(rest)
+
+  defp zero_data_stats_for(socket, key) do
+    case socket.assigns[:data_stats] do
+      nil ->
+        socket
+
+      data_stats when is_map(data_stats) ->
+        updated =
+          case Map.get(data_stats, key) do
+            nil -> data_stats
+            entry -> Map.put(data_stats, key, %{entry | total: 0, old: 0, total_bytes: 0})
+          end
+
+        assign(socket, :data_stats, updated)
+    end
+  end
+
+  defp format_disk_size(nil), do: "—"
+  defp format_disk_size(bytes) when not is_integer(bytes), do: "—"
+  defp format_disk_size(bytes) when bytes < 1024, do: "#{bytes} B"
+  defp format_disk_size(bytes) when bytes < 1_048_576, do: "#{Float.round(bytes / 1024, 1)} KB"
+
+  defp format_disk_size(bytes) when bytes < 1_073_741_824,
+    do: "#{Float.round(bytes / 1_048_576, 1)} MB"
+
+  defp format_disk_size(bytes), do: "#{Float.round(bytes / 1_073_741_824, 2)} GB"
 end
