@@ -50,7 +50,23 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
       # True when buffer limit exceeded - additional safety limit
       connection_alarmed: false,
       # Per-stream flow control: %{ref => %{pending_ack: int, buffer_size: int, paused: bool}}
-      streams: %{}
+      streams: %{},
+      # Tracks inbound window expansion. Connection and stream windows are handled
+      # independently: the connection window uses a Mint-internal field (one-shot,
+      # re-sending would accumulate), while stream windows use put_settings (safe to
+      # retry). inbound_windows_expanded gates the fast-path early return; only set
+      # true once both expansions have succeeded.
+      inbound_connection_expanded: false,
+      inbound_windows_expanded: false,
+      # Monotonic timestamp (ms) before which we skip the expansion check when the
+      # memory pressure tier is at the H2 default. Prevents reading persistent_term
+      # on every {:data_sent} under high throughput on memory-constrained hosts.
+      inbound_expansion_retry_after: 0,
+      # Last-read value of effective_window_bytes(), cached so update_flow_control_buffers
+      # (called on every incoming DATA frame) does not hit :persistent_term on the hot path.
+      # Refreshed by maybe_expand_inbound_windows, which runs on the much-less-frequent
+      # {:data_sent} events.
+      cached_window_bytes: FlowControlConfig.get(:max_inbound_window_bytes)
     },
     # Pending body chunk senders - blocked callers waiting for WINDOW_UPDATE
     # %{request_ref => :queue.queue() of {from, chunk}}
@@ -898,6 +914,10 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
 
       # Check if buffer alarm should be cleared
       state = check_buffer_alarm(state)
+
+      # Grow inbound receive windows once data is confirmed flowing to client.
+      # Deferred from connect time so only connections with real traffic are expanded.
+      state = maybe_expand_inbound_windows(state)
 
       {:keep_state, state}
     else
@@ -2060,8 +2080,8 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
     end
   end
 
-  # Drain any pending socket messages from the mailbox after connection setup
-  # This is important for HTTP/2 in active mode to process SETTINGS frames
+  # Drain any pending socket messages from the mailbox after connection setup.
+  # This is important for HTTP/2 in active mode to process SETTINGS frames.
   # IMPORTANT: Only match socket messages, NOT gen_statem cast messages!
   defp drain_pending_messages(conn) do
     receive do
@@ -2459,6 +2479,149 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
   end
 
   # ============================================================================
+  # Inbound Window Expansion
+  # ============================================================================
+
+  # The HTTP/2 default receive window is 64KB for both connection and stream levels.
+  # At 20ms RTT this caps throughput at ~3 MB/s, far below what the link supports.
+  #
+  # We defer expansion until the first {:data_sent} confirmation, meaning data is
+  # genuinely flowing to the downstream client and the upstream is worth unthrottling.
+  #
+  # Two complementary mechanisms:
+  #   - Connection window: inject extra bytes into Mint's pending counter before the
+  #     next WINDOW_UPDATE flush. Mint's public API caps acknowledgments at received
+  #     bytes, so we write the struct field directly to send a proactive increment.
+  #   - Stream windows: put_settings/2 (proper Mint API) tells the server to raise
+  #     its initial_window_size, immediately adjusting all currently open streams.
+  # Once expanded, cached_window_bytes is frozen at the tier active during expansion.
+  # If memory pressure increases later, the soft backpressure threshold won't tighten —
+  # the 16 MB connection alarm (check_buffer_alarm) is the intended hard safety fallback.
+  # Retroactive window shrinking is not possible in HTTP/2 (RFC 7540 §6.9.2).
+  defp maybe_expand_inbound_windows(%{flow_control: %{inbound_windows_expanded: true}} = state) do
+    state
+  end
+
+  defp maybe_expand_inbound_windows(state) do
+    target = FlowControlConfig.effective_window_bytes()
+    # Refresh cached_window_bytes so update_flow_control_buffers uses an up-to-date value
+    # without reading persistent_term on every incoming DATA frame.
+    state = %{state | flow_control: %{state.flow_control | cached_window_bytes: target}}
+    # RFC 7540 mandated initial window size
+    h2_default = 65_535
+
+    # Skip if memory pressure is at the lowest tier — nothing to expand.
+    # When the tier is at the H2 default, rate-limit the retry_after struct update to
+    # once per 30 s. The persistent_term read (effective_window_bytes) already happened
+    # above; this guard only avoids the struct copy on most ticks.
+    now = System.monotonic_time(:millisecond)
+
+    if target <= h2_default do
+      if now >= state.flow_control.inbound_expansion_retry_after do
+        new_fc = %{state.flow_control | inbound_expansion_retry_after: now + 30_000}
+        %{state | flow_control: new_fc}
+      else
+        state
+      end
+    else
+      growth = target - h2_default
+      # Note: target is a snapshot of the adaptive window at expansion time.
+      # Once inbound_windows_expanded is set, cached_window_bytes is frozen at the
+      # tier that was active during expansion (the guard clause fast-returns without
+      # refreshing the cache). If the memory-pressure tier drops afterwards, the soft
+      # backpressure check in update_flow_control_buffers/3 won't tighten — the 16 MB
+      # connection alarm (check_buffer_alarm) remains the hard safety limit.
+      # Retroactive window shrinking is not possible in HTTP/2 (RFC 7540 §6.9.2).
+      # Conversely, if the tier increases after expansion, existing connections keep
+      # the smaller window; only new or not-yet-expanded connections use the higher tier.
+
+      # Grow the connection-level receive window by injecting extra pending bytes and
+      # immediately flushing them as a WINDOW_UPDATE (stream_id=0).
+      # On error: discard Mint's returned conn (which may carry injected bytes) and
+      # retain state.conn (pre-mutation) so growth bytes are not accumulated. The flag
+      # stays false, allowing a retry on the next {:data_sent}.
+      # Defensive: Mint's :pending_connection_window_update is an internal struct
+      # field. Guard against renames/removals to avoid crashing on a Mint update.
+      # Mint fork: {:mint, github: "johan-carlsson/mint", branch: "flow-control"} (mix.exs).
+      # If the field disappears after a Mint upgrade, remove this block entirely; stream
+      # windows via put_settings/2 below still provide meaningful expansion on their own.
+      {conn, connection_expanded} =
+        if state.flow_control.inbound_connection_expanded do
+          {state.conn, true}
+        else
+          if is_map_key(state.conn, :pending_connection_window_update) do
+            updated = %{
+              state.conn
+              | pending_connection_window_update:
+                  state.conn.pending_connection_window_update + growth
+            }
+
+            case Mint.HTTP2.acknowledge_connection_data(updated, :all) do
+              {:ok, c} ->
+                :telemetry.execute(
+                  [:reactive_proxy, :flow_control, :window_expand],
+                  %{bytes: growth},
+                  %{level: :connection, host: state.host, port: state.port}
+                )
+
+                {c, true}
+
+              {:error, _c, reason} ->
+                Logger.warning(
+                  "[HTTP/2 Pool] Failed to expand connection receive window: #{inspect(reason)}"
+                )
+
+                # Discard the mutated conn — return the pre-mutation state.conn so growth
+                # bytes are not retained. Safe to retry on the next {:data_sent}.
+                {state.conn, false}
+            end
+          else
+            Logger.warning(
+              "[HTTP/2 Pool] Skipping connection window expansion: Mint internal field " <>
+                ":pending_connection_window_update not found — update Mint or remove this workaround"
+            )
+
+            # false: field absent in this Mint build, intentionally allow retry on future
+            # {:data_sent} ticks (e.g. after a Mint hot-reload). The warning above has
+            # already been emitted; stream-level expansion via put_settings still proceeds.
+            {state.conn, false}
+          end
+        end
+
+      # Grow stream-level receive windows via SETTINGS(initial_window_size).
+      # The server applies this to all currently open streams immediately.
+      # Safe to retry on failure (put_settings is idempotent in terms of window state).
+      # inbound_windows_expanded is only set true when both expansions have succeeded.
+      {conn, stream_expanded} =
+        case Mint.HTTP2.put_settings(conn, initial_window_size: target) do
+          {:ok, c} ->
+            :telemetry.execute(
+              [:reactive_proxy, :flow_control, :window_expand],
+              %{bytes: target},
+              %{level: :stream, host: state.host, port: state.port}
+            )
+
+            {c, true}
+
+          {:error, c, reason} ->
+            Logger.warning(
+              "[HTTP/2 Pool] Failed to expand stream receive windows: #{inspect(reason)}"
+            )
+
+            {c, false}
+        end
+
+      new_fc = %{
+        state.flow_control
+        | inbound_connection_expanded: connection_expanded,
+          inbound_windows_expanded: connection_expanded && stream_expanded
+      }
+
+      %{state | conn: conn, flow_control: new_fc}
+    end
+  end
+
+  # ============================================================================
   # Flow Control Helpers (Cowboy-inspired threshold-based WINDOW_UPDATE)
   # ============================================================================
 
@@ -2495,10 +2658,19 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
 
     # Acknowledge connection window at threshold (batched for efficiency)
     # This keeps connection window large so fast streams aren't blocked by slow ones
-    # BUT skip if buffer alarm is active (emergency backpressure)
+    # BUT skip if buffer alarm is active or buffer has reached the inbound window size.
+    # The inbound window check provides proportional backpressure: once the unforwarded
+    # buffer equals one full window's worth, we stop granting more credit. The upstream
+    # naturally slows as its window drains, capping in-memory data to ~2x the window
+    # size (one window buffered + one window in flight) rather than the 16MB alarm limit.
     cond do
       state.flow_control.connection_alarmed ->
         # Buffer alarm active - withhold ALL acknowledgments to apply maximum backpressure
+        state
+
+      state.flow_control.connection_buffer_size >=
+          state.flow_control.cached_window_bytes ->
+        # Buffer has grown to a full window's worth — let it drain before granting more credit
         state
 
       FlowControlConfig.should_acknowledge_connection?(pending_conn) ->

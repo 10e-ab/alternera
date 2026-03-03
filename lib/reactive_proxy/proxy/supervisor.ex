@@ -27,11 +27,12 @@ defmodule ReactiveProxy.Proxy.Supervisor do
   12. WebSocketSessionCleanupWorker - cleans up stale sessions
   13. TempFileCleanup - removes orphaned temp files
   14. RateLimitManager - manages rate limiting counters and mode state
-  15. SettingsCache - caches tenant settings
-  16. AcceptWorkerSupervisor - DynamicSupervisor for accept workers
-  17. HttpProxyServer - LAST (depends on all of the above)
+  15. MemoryPressure - adaptive H2 inbound window based on system RAM
+  16. SettingsCache - caches tenant settings
+  17. AcceptWorkerSupervisor - DynamicSupervisor for accept workers
+  18. HttpProxyServer - LAST (depends on all of the above)
 
-  If any child from 1-15 crashes and restarts, children 16+ (including the proxy server)
+  If any child from 1-16 crashes and restarts, children 17+ (including the proxy server)
   will also restart, ensuring they never operate with stale or missing dependencies.
   """
   use Supervisor
@@ -87,6 +88,10 @@ defmodule ReactiveProxy.Proxy.Supervisor do
           ReactiveProxy.RateLimiting.RateLimitManager,
           # Registry for broadcasting stream budget SETTINGS updates to Http2Handlers
           {Registry, keys: :duplicate, name: ReactiveProxy.Http2HandlerRegistry},
+          # Adaptive H2 inbound window based on system RAM pressure.
+          # Placed before StreamBudget so the persistent_term key is populated before
+          # any H2 connection expansion logic runs.
+          ReactiveProxy.Proxy.MemoryPressure,
           # Per-tenant HTTP/2 stream budget (AIMD adaptive limiting).
           # Placed before SettingsCache so that under :rest_for_one, a StreamBudget
           # crash restarts SettingsCache and the proxy server (ensuring clean state),

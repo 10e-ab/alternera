@@ -1,4 +1,6 @@
 defmodule ReactiveProxy.Proxy.FlowControl.Config do
+  alias ReactiveProxy.Proxy.MemoryPressure
+
   @moduledoc """
   Configuration for HTTP/2 flow control.
 
@@ -26,6 +28,7 @@ defmodule ReactiveProxy.Proxy.FlowControl.Config do
   | Per-stream            | max_stream_buffer_size_bytes        | 8MB     |
   | Writer buffer         | writer_high_watermark_bytes   | 512KB   |
   | Write batch           | write_batch_threshold_bytes         | 64KB    |
+  | Inbound window target | max_inbound_window_bytes            | 1MB     |
 
   ## Threshold-Based WINDOW_UPDATE
 
@@ -50,6 +53,13 @@ defmodule ReactiveProxy.Proxy.FlowControl.Config do
     # 8MB per stream
     max_stream_buffer_size_bytes: 8_000_000,
 
+    # Max inbound receive window for both connection and stream level.
+    # Grown dynamically once data starts flowing, not at connect time.
+    # Must be well below max_connection_buffer_size_bytes to avoid triggering
+    # the buffer alarm (16MB). 1MB gives ~16x headroom.
+    # 1MB
+    max_inbound_window_bytes: 1_048_576,
+
     # Writer watermarks (bytes)
     # Signal pause to pool when buffer exceeds high watermark
     # 512KB
@@ -73,7 +83,7 @@ defmodule ReactiveProxy.Proxy.FlowControl.Config do
   ## Examples
 
       iex> Config.get(:stream_window_update_threshold_bytes)
-      163_840
+      32_768
   """
   @spec get(atom()) :: term()
   def get(key) when is_atom(key) do
@@ -105,6 +115,21 @@ defmodule ReactiveProxy.Proxy.FlowControl.Config do
   """
   @spec defaults() :: map()
   def defaults, do: @defaults
+
+  @doc """
+  Get the current adaptive inbound window size.
+
+  Reads the value written by `ReactiveProxy.Proxy.MemoryPressure` via `:persistent_term`.
+  Falls back to the static `max_inbound_window_bytes` config if `MemoryPressure` has not
+  started yet (safe during startup ordering).
+  """
+  @spec effective_window_bytes() :: non_neg_integer()
+  def effective_window_bytes do
+    :persistent_term.get(
+      MemoryPressure.term_key(),
+      get(:max_inbound_window_bytes)
+    )
+  end
 
   @doc """
   Check if connection buffer is alarmed (exceeded limit).
