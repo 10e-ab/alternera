@@ -480,8 +480,8 @@ defmodule LoadTest.Scenarios do
       {"Light load", 10, 100, 10},
       {"Medium load", 25, 500, 25},
       {"Heavy load", 100, 5000, 50},
-      {"Peak load", 2000, 10000, 100},
-      {"Overload", 4000, 10000, 100}
+      {"Peak load", 1000, 10000, 100},
+      {"Overload", 2000, 10000, 100}
     ]
   end
 

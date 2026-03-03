@@ -140,7 +140,7 @@ defmodule LoadTest.WebSocketMockServer do
   """
 
   @default_num_ports 100
-  @default_base_port 9800
+  @default_base_port 19800
 
   def start(opts \\ []) do
     base_port = opts[:base_port] || @default_base_port

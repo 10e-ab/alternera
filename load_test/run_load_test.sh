@@ -85,6 +85,8 @@ CORES="${LOAD_TEST_CORES:-}"
 SHOW_SUMMARY=false
 LIST_ONLY=false
 SKIP_METRICS=false
+SETUP_NETWORK=false
+CLEANUP_NETWORK=false
 EXTRA_ARGS=""
 
 show_usage() {
@@ -116,6 +118,8 @@ show_usage() {
     echo "  -S, --summary             Show summary/tips at end of test (default: off)"
     echo "  -n, --no-metrics          Skip PerformanceMetrics collection and reporting"
     echo "  -l, --list                List available scenarios and exit"
+    echo "  --setup-network           Add loopback alias 127.0.0.4 (Load Test tenant IP) before running"
+    echo "  --cleanup-network         Remove the loopback alias after the test completes"
     echo "  -h, --help                Show this help message"
     echo ""
     echo "Scenarios (1-5):"
@@ -191,6 +195,14 @@ while [[ $# -gt 0 ]]; do
             ;;
         -n|--no-metrics)
             SKIP_METRICS=true
+            shift
+            ;;
+        --setup-network)
+            SETUP_NETWORK=true
+            shift
+            ;;
+        --cleanup-network)
+            CLEANUP_NETWORK=true
             shift
             ;;
         -h|--help)
@@ -289,6 +301,36 @@ echo ""
 echo "Note: Ensure Phoenix server was started with:"
 echo "  ./scripts/start_server.sh"
 echo ""
+
+# Setup loopback alias for Load Test tenant (127.0.0.4) if requested
+if [ "$SETUP_NETWORK" = true ]; then
+    echo "Setting up loopback alias for Load Test tenant (127.0.0.4)..."
+    NETWORK_SCRIPT="$PROJECT_DIR/system_test/support/setup_test_network.sh"
+    if [ -f "$NETWORK_SCRIPT" ]; then
+        sudo bash "$NETWORK_SCRIPT"
+        echo "✓ Loopback alias configured"
+    else
+        echo "ERROR: Network setup script not found at $NETWORK_SCRIPT"
+        exit 1
+    fi
+fi
+
+# Verify 127.0.0.4 is reachable — Load Test tenant traffic must arrive on this IP
+# Use bash /dev/tcp as primary check (works in containers without ping installed),
+# fall back to ping if /dev/tcp is unavailable.
+LOAD_TEST_IP="127.0.0.4"
+if (echo >/dev/tcp/$LOAD_TEST_IP/$PROXY_PORT) 2>/dev/null; then
+    : # reachable via TCP — proxy is listening on this IP
+elif command -v ping >/dev/null 2>&1 && ping -c 1 -W 1 $LOAD_TEST_IP > /dev/null 2>&1; then
+    : # reachable via ICMP
+else
+    echo "ERROR: $LOAD_TEST_IP is not reachable."
+    echo "The Load Test tenant is mapped to $LOAD_TEST_IP in proxy_ip_addresses."
+    echo "Add the loopback alias first:"
+    echo "  $0 --setup-network $PROTOCOL"
+    echo "  # or manually: sudo ifconfig lo0 alias $LOAD_TEST_IP up"
+    exit 1
+fi
 
 # Reset and enable PerformanceMetrics on the running Phoenix server (unless --no-metrics)
 if [ "$SKIP_METRICS" = false ]; then
@@ -408,8 +450,30 @@ if [ "$SKIP_METRICS" = true ]; then
 fi
 
 # Always start with distribution enabled so we can connect to Phoenix for tenant configuration
-elixir --name "loadtest_${$}@127.0.0.1" --cookie reactive_proxy_secret \
-    load_test/load_test.exs --protocol "$PROTOCOL" $EXTRA_ARGS 2>&1 | tee "$REPORT_FILE"
+#
+# Platform-specific output handling:
+# - Linux: `tee` works correctly — pipe closes when elixir exits.
+# - macOS: BEAM helper processes (inet_gethost, erl_child_setup) inherit the
+#   pipe's write-end and keep it open after elixir exits, causing `tee` to hang
+#   indefinitely. Work around by writing to file + `tail -f` for live display.
+if [[ "$(uname)" == "Darwin" ]]; then
+    touch "$REPORT_FILE"
+    elixir --name "loadtest_${$}@127.0.0.1" --cookie reactive_proxy_secret \
+        load_test/load_test.exs --protocol "$PROTOCOL" $EXTRA_ARGS >> "$REPORT_FILE" 2>&1 &
+    ELIXIR_PID=$!
+    tail -f "$REPORT_FILE" &
+    TAIL_PID=$!
+    wait "$ELIXIR_PID"
+    LOAD_TEST_EXIT=$?
+    # Give tail one poll cycle (~1s on macOS) to flush final output before killing it
+    sleep 1
+    kill "$TAIL_PID" 2>/dev/null
+    wait "$TAIL_PID" 2>/dev/null || true
+else
+    elixir --name "loadtest_${$}@127.0.0.1" --cookie reactive_proxy_secret \
+        load_test/load_test.exs --protocol "$PROTOCOL" $EXTRA_ARGS 2>&1 | tee "$REPORT_FILE"
+    LOAD_TEST_EXIT=${PIPESTATUS[0]}
+fi
 
 # Clear passthrough hosts if this was a passthrough test
 if [[ "$PROTOCOL" == "http_passthrough" || "$PROTOCOL" == "https_passthrough" ]]; then
@@ -426,3 +490,10 @@ fi
 echo ""
 echo "Test complete"
 echo "Report saved to: $REPORT_FILE"
+
+# Sentinel marker: Observatory's collect_port_output watches for this to detect
+# completion, since Erlang Port {:exit_status} can be delayed on macOS when
+# orphan BEAM helper processes keep the pipe's write-end open.
+echo "LOAD_TEST_EXIT_CODE:$LOAD_TEST_EXIT"
+
+exit "$LOAD_TEST_EXIT"

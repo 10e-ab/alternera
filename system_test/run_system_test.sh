@@ -192,8 +192,13 @@ PASSED_TESTS=()
 
 # Counters for individual tests
 TOTAL_TESTS=0
+TOTAL_PASSED=0
 TOTAL_FAILURES=0
 TOTAL_SKIPPED=0
+
+# Temp dir for per-file results (used to build JSON report)
+JSON_TMPDIR=$(mktemp -d)
+JSON_FILE_INDEX=0
 
 # Disable exit on error for the test loop so we can track failures
 set +e
@@ -224,6 +229,9 @@ for test_file in "${TEST_FILES[@]}"; do
   echo "$TEST_OUTPUT"
 
   # Parse test counts from output (e.g., "20 tests, 0 failures, 1 skipped" or "20 tests, 0 failures")
+  FILE_TESTS=0
+  FILE_FAILURES=0
+  FILE_SKIPPED=0
   if [[ "$TEST_OUTPUT" =~ ([0-9]+)\ tests?,\ ([0-9]+)\ failures? ]]; then
     FILE_TESTS="${BASH_REMATCH[1]}"
     FILE_FAILURES="${BASH_REMATCH[2]}"
@@ -240,17 +248,40 @@ for test_file in "${TEST_FILES[@]}"; do
     if [[ "$TEST_OUTPUT" =~ ([0-9]+)\ invalid ]]; then
       FILE_INVALID="${BASH_REMATCH[1]}"
       # Count invalid tests as failures for reporting purposes
+      FILE_FAILURES=$((FILE_FAILURES + FILE_INVALID))
       TOTAL_FAILURES=$((TOTAL_FAILURES + FILE_INVALID))
     fi
+  fi
+
+  # Parse duration from ExUnit output (e.g., "Finished in 1.3 seconds")
+  FILE_DURATION_MS=0
+  if [[ "$TEST_OUTPUT" =~ Finished\ in\ ([0-9]+\.[0-9]+)\ seconds ]]; then
+    # Convert seconds to milliseconds using awk (bash can't do float math)
+    FILE_DURATION_MS=$(awk "BEGIN {printf \"%d\", ${BASH_REMATCH[1]} * 1000}")
   fi
 
   if [ $TEST_EXIT_CODE -eq 0 ]; then
     PASSED_TESTS+=("$test_file")
     echo "✓ PASSED: $test_file"
+    FILE_STATUS="pass"
   else
     FAILED_TESTS+=("$test_file")
     echo "✗ FAILED: $test_file"
+    FILE_STATUS="fail"
   fi
+
+  # Save per-file result to temp dir for JSON assembly
+  # For failed files, save raw output so TestWorker can extract failure details
+  printf '%s\n' "$FILE_STATUS" > "$JSON_TMPDIR/${JSON_FILE_INDEX}_status"
+  printf '%s\n' "$test_file" > "$JSON_TMPDIR/${JSON_FILE_INDEX}_file"
+  printf '%s\n' "$FILE_TESTS" > "$JSON_TMPDIR/${JSON_FILE_INDEX}_tests"
+  printf '%s\n' "$FILE_FAILURES" > "$JSON_TMPDIR/${JSON_FILE_INDEX}_failures"
+  printf '%s\n' "$FILE_SKIPPED" > "$JSON_TMPDIR/${JSON_FILE_INDEX}_skipped"
+  printf '%s\n' "$FILE_DURATION_MS" > "$JSON_TMPDIR/${JSON_FILE_INDEX}_duration_ms"
+  if [ "$FILE_STATUS" = "fail" ]; then
+    printf '%s' "$TEST_OUTPUT" > "$JSON_TMPDIR/${JSON_FILE_INDEX}_output"
+  fi
+  JSON_FILE_INDEX=$((JSON_FILE_INDEX + 1))
 done
 
 # Re-enable exit on error
@@ -283,6 +314,62 @@ echo "Test Files:"
 echo "  Passed:  ${#PASSED_TESTS[@]}"
 echo "  Failed:  ${#FAILED_TESTS[@]}"
 echo "  Total:   $((${#PASSED_TESTS[@]} + ${#FAILED_TESTS[@]}))"
+
+# Write JSON results file using Elixir (handles escaping reliably, no jq dependency)
+JSON_REPORT_FILE="${REPORT_FILE%.log}.json"
+OVERALL_STATUS="pass"
+[ ${#FAILED_TESTS[@]} -gt 0 ] && OVERALL_STATUS="fail"
+
+# Write a temp Elixir script to assemble JSON from per-file temp files
+# NOTE: Uses Elixir 1.18+ stdlib JSON module (no Mix deps needed)
+JSON_SCRIPT="$JSON_TMPDIR/_build_json.exs"
+cat > "$JSON_SCRIPT" << 'ELIXIR_EOF'
+[tmpdir, count_str, output_path, total_s, passed_s, failed_s, skipped_s, status] = System.argv()
+count = String.to_integer(count_str)
+
+file_results =
+  if count == 0 do
+    []
+  else
+    Enum.map(0..(count - 1), fn i ->
+      read = fn name -> File.read!(Path.join(tmpdir, "#{i}_#{name}")) |> String.trim() end
+      result = %{
+        file: read.("file"),
+        status: read.("status"),
+        tests: String.to_integer(read.("tests")),
+        failures: String.to_integer(read.("failures")),
+        skipped: String.to_integer(read.("skipped")),
+        duration_ms: String.to_integer(read.("duration_ms"))
+      }
+      output_file = Path.join(tmpdir, "#{i}_output")
+      if File.exists?(output_file), do: Map.put(result, :output, File.read!(output_file)), else: result
+    end)
+  end
+
+data = %{
+  status: status,
+  timestamp: DateTime.to_iso8601(DateTime.utc_now()),
+  total: String.to_integer(total_s),
+  passed: String.to_integer(passed_s),
+  failed: String.to_integer(failed_s),
+  skipped: String.to_integer(skipped_s),
+  file_results: file_results
+}
+
+File.write!(output_path, JSON.encode!(data))
+ELIXIR_EOF
+
+elixir "$JSON_SCRIPT" "$JSON_TMPDIR" "$JSON_FILE_INDEX" "$JSON_REPORT_FILE" \
+  "$TOTAL_TESTS" "$TOTAL_PASSED" "$TOTAL_FAILURES" "$TOTAL_SKIPPED" "$OVERALL_STATUS"
+
+# Clean up temp dir
+rm -rf "$JSON_TMPDIR"
+
+if [ -s "$JSON_REPORT_FILE" ]; then
+  echo "JSON results saved to: $JSON_REPORT_FILE"
+else
+  echo "Warning: failed to write JSON results"
+fi
 
 if [ ${#FAILED_TESTS[@]} -gt 0 ]; then
   echo ""

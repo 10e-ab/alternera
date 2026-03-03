@@ -367,7 +367,7 @@ load_test/
 | HTTP | 9999 | 100 ports (9999-10098) |
 | HTTPS | 9443 | 100 ports (9443-9542) |
 | HTTP/2 | 9443 | 100 ports (9443-9542) |
-| WebSocket | 9800 | 100 ports (9800-9899) |
+| WebSocket | 19800 | 100 ports (19800-19899) |
 
 ## Troubleshooting
 

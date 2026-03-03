@@ -14,9 +14,10 @@ NC='\033[0m' # No Color
 # Test IP addresses to use (different from 127.0.0.1)
 TEST_IP_LEGACY="127.0.0.2"      # Legacy integration tests
 TEST_IP_SYSTEM_1="127.0.0.3"    # System Test tenant 1 (primary)
+TEST_IP_LOAD_TEST="127.0.0.4"   # Load Test tenant
 TEST_IP_SYSTEM_2="127.0.0.5"    # System Test tenant 2 (multitenancy tests)
 TEST_IP_UNAUTHORIZED="127.0.0.99"  # Unauthorized IP (no tenant mapped)
-TEST_IPS=("$TEST_IP_LEGACY" "$TEST_IP_SYSTEM_1" "$TEST_IP_SYSTEM_2" "$TEST_IP_UNAUTHORIZED")
+TEST_IPS=("$TEST_IP_LEGACY" "$TEST_IP_SYSTEM_1" "$TEST_IP_LOAD_TEST" "$TEST_IP_SYSTEM_2" "$TEST_IP_UNAUTHORIZED")
 
 echo -e "${GREEN}ReactiveProxy Integration Test Network Setup${NC}"
 echo "=========================================="
@@ -157,6 +158,7 @@ main() {
     echo "  • 127.0.0.1 - Default (production/development)"
     echo "  • 127.0.0.2 - Legacy integration tests"
     echo "  • 127.0.0.3 - System Test tenant 1 (primary)"
+    echo "  • 127.0.0.4 - Load Test tenant"
     echo "  • 127.0.0.5 - System Test tenant 2 (multitenancy tests)"
     echo "  • 127.0.0.99 - Unauthorized IP (auth rejection tests)"
     echo ""
