@@ -1,23 +1,10 @@
 # TODO List
-- [ ] Not happy with the Metrics implementation, we need to rethink it
-- [ ] When i use the proxy in maven it fails with downloading, not sure what goes wrong
 - [ ] Should we support a MCP user that is super admin and can access all tenants?
-- [ ] Should we use the Action button in all tables that have "actions"?
-- [ ] Should we remove "simple search" from search and add support for more "data sources" instead? For example we can have "Search HTTP", "Search WebSockets", "Search SSL Errors", "Search Passthrough Traffic" etc. Each one of them would have the same search form but different data source and maybe some different filters. Can we even support multiple data sources in the same search?
-- [ ] Record and show system test error in Observatory
-- [ ] Remove keyboard shortcuts for the navigation between tabs/views
-- [ ]  For http2-http1 there is no inbound connection recorded on the exchange
-- [ ] We should show connection reuse count for inbound connections to
-- [ ] Single-process CONNECT tunnel — reduce 3 processes per tunnel to 1 (see `docs/SINGLE_PROCESS_TUNNEL.md`)
--  - At 2000 concurrent tunnels: 6000 → 2000 processes, expected overhead drop from 43% to ~10-15%
-
 
 ## UI/Frontend
-- [ ] Show in the scenario view that the verify steps is async(We also need to change back to use async verify steps)
 - [ ] Manually test body transformers
-- [-] Rename "Monitoring" to "Live" or "Live Monitor"
-  - Renamed the label only
 ### High Priority
+
 ### Search & Monitoring
 
 ### Components & Code Quality
@@ -31,26 +18,12 @@
 - [ ] Can we make the send email part of users a configurable option?
 
 ## Proxy/Backend
-- [ ] Wire TLS certificate verification into all outbound connection paths (see `tasks/prd-tls-verification-wiring.md`)
-- [x] Review auth process for all protocols (HTTP/1.1, HTTP/2, CONNECT, WebSocket) - ensure body is never read before authentication
-  - **HTTP/1.1**: SECURE - Body deferred as `{:deferred, body_buffer}`, auth at line 1521, body read at line 1574 (after auth)
-  - **CONNECT**: SECURE - No body in CONNECT request, auth at line 1521, tunnel established after auth
-  - **HTTP/1.1 inside SSL tunnel**: SECURE - Connection already authenticated via CONNECT, body read as part of `parse_ssl_request`
-  - **HTTP/2 via ALPN (h2 over TLS)**: SECURE - Connection-level auth from CONNECT, `user_id`/`auth_info` passed to Http2Handler
-  - **HTTP/2 cleartext prior knowledge (h2c direct)**: Body buffered before auth - `user_id=nil, auth_info=%{}` passed to handler, DATA frames accumulated in memory, auth only at `process_http2_request_sync` (line 2992) after END_STREAM. Mitigated by flow control (65KB initial window per stream)
-  - **HTTP/2 via h2c upgrade**: SECURE - Auth already happened in HTTP/1.1 flow before upgrade
-  - **WebSocket**: SECURE - Uses HTTP/1.1 auth flow, upgrade checked after auth
 
 ### Performance & Scalability
 
 ### Features
 
 ## Testing Infrastructure
-- [ ] Add remote server support for system_test and load_test (see docs/REMOTE_TESTING_SUPPORT.md)
-  - Phase 1: Make host/port configurable via environment variables (2-4 hours)
-  - Phase 2-4: Replace IP-based tenant ID with header-based, RPC with HTTP API, direct DB with API calls (1-2 days)
-  - Current blockers: IP-based tenant identification (127.0.0.3/4/5), RPC configuration, direct database access
-  - Decision needed: Just custom ports (Phase 1) or full remote support (Phases 1-4)?
 
 ## Code Quality & Refactoring
 - [ ] Can we start fresh with one migration?
@@ -64,8 +37,13 @@
   - See: https://minervadb.xyz/uuidv7-and-time-based-partitioning-in-postgresql-18/
 
 ## Maybe/Future Ideas
-
 Ideas and features that might be worth exploring but aren't committed yet:
+
+- [ ] Find solid solution for keyboard shortcuts, how we can use the UI without a mouse
+- [ ] Show in the scenario view that the verify steps is async(We also need to change back to use async verify steps)
+- [ ] Should we remove "simple search" from search and add support for more "data sources" instead? For example we can have "Search HTTP", "Search WebSockets", "Search SSL Errors", "Search Passthrough Traffic" etc. Each one of them would have the same search form but different data source and maybe some different filters. Can we even support multiple data sources in the same search?
+- [ ] Not happy with the Metrics implementation, we need to rethink it
+- [ ] Should we use the Action button in all tables that have "actions"?
 - [ ] Can we support choosing columns to display in tables? (Per user setting)
   - If we do this we also need to change the query's for the tables to only select the columns we need to display, otherwise we are fetching a lot of data we dont need
 - [ ] Should spies have request assertions?
@@ -111,6 +89,29 @@ Ideas and features that might be worth exploring but aren't committed yet:
 
 
 # Completed Items
+- [x] Add remote server support for system_test and load_test (see docs/REMOTE_TESTING_SUPPORT.md)
+  - Phase 1: Make host/port configurable via environment variables (2-4 hours)
+  - Phase 2-4: Replace IP-based tenant ID with header-based, RPC with HTTP API, direct DB with API calls (1-2 days)
+  - Current blockers: IP-based tenant identification (127.0.0.3/4/5), RPC configuration, direct database access
+  - Decision needed: Just custom ports (Phase 1) or full remote support (Phases 1-4)?
+- [x] Rename "Monitoring" to "Live" or "Live Monitor", renamed to Live but only the tab name
+- [x] Single-process CONNECT tunnel — reduce 3 processes per tunnel to 1 (see `docs/SINGLE_PROCESS_TUNNEL.md`)
+-  - At 2000 concurrent tunnels: 6000 → 2000 processes, expected overhead drop from 43% to ~10-15%
+- [x] Remove keyboard shortcuts for the navigation between tabs/views
+- [x] Wire TLS certificate verification into all outbound connection paths (see `tasks/prd-tls-verification-wiring.md`)
+  - WebSocket handler, HTTP/1.1 pool, HTTP/2 pool all use CertificateVerifier; fallbacks return 502
+  - System tests: websocket_tls_verification_test.exs, tls_verification_test.exs, tls_verification_502_test.exs
+- [x] Review auth process for all protocols (HTTP/1.1, HTTP/2, CONNECT, WebSocket) - ensure body is never read before authentication
+  - **HTTP/1.1**: SECURE - Body deferred as `{:deferred, body_buffer}`, auth at line 1521, body read at line 1574 (after auth)
+  - **CONNECT**: SECURE - No body in CONNECT request, auth at line 1521, tunnel established after auth
+  - **HTTP/1.1 inside SSL tunnel**: SECURE - Connection already authenticated via CONNECT, body read as part of `parse_ssl_request`
+  - **HTTP/2 via ALPN (h2 over TLS)**: SECURE - Connection-level auth from CONNECT, `user_id`/`auth_info` passed to Http2Handler
+  - **HTTP/2 cleartext prior knowledge (h2c direct)**: Body buffered before auth - `user_id=nil, auth_info=%{}` passed to handler, DATA frames accumulated in memory, auth only at `process_http2_request_sync` (line 2992) after END_STREAM. Mitigated by flow control (65KB initial window per stream)
+  - **HTTP/2 via h2c upgrade**: SECURE - Auth already happened in HTTP/1.1 flow before upgrade
+  - **WebSocket**: SECURE - Uses HTTP/1.1 auth flow, upgrade checked after auth
+- [x]  For http2-http1 there is no inbound connection recorded on the exchange
+- [x] Record and show system test error in Observatory
+- [x] When i use the proxy in maven it fails with downloading, not sure what goes wrong
 - [x] Add notification when a API key is about to expire
 - [x] Add record fields for domain/host action buttons in the tables, similar to "Ignore host" or "Add to mock"
 - [x] Clean up test scripts

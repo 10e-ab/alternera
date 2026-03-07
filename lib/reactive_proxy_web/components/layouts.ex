@@ -165,28 +165,24 @@ defmodule ReactiveProxyWeb.Layouts do
           active={String.starts_with?(@current_path, "/monitor")}
           icon="hero-eye"
           label="Live"
-          shortcut="l"
         />
         <.nav_link
           navigate={"/search" <> @search_query}
           active={String.starts_with?(@current_path, "/search")}
           icon="hero-magnifying-glass"
           label="Search"
-          shortcut="s"
         />
         <.nav_link
           navigate={"/tests" <> @tests_query}
           active={String.starts_with?(@current_path, "/tests")}
           icon="hero-beaker"
           label="Tests"
-          shortcut="m"
         />
         <.nav_link
           navigate={"/routing-rules" <> @rules_query}
           active={String.starts_with?(@current_path, "/routing-rules")}
           icon="hero-share"
           label="Rules"
-          shortcut="r"
         />
         <%= if ReactiveProxy.Features.observatory_enabled?() do %>
           <.nav_link
@@ -194,7 +190,6 @@ defmodule ReactiveProxyWeb.Layouts do
             active={String.starts_with?(@current_path, "/observatory")}
             icon="hero-chart-bar-square"
             label="Observatory"
-            shortcut="o"
           />
         <% end %>
         <.nav_link
@@ -202,7 +197,6 @@ defmodule ReactiveProxyWeb.Layouts do
           active={String.starts_with?(@current_path, "/settings")}
           icon="hero-cog-6-tooth"
           label="Settings"
-          shortcut="p"
         />
         <%= if @current_user do %>
           <%= cond do %>
@@ -215,7 +209,6 @@ defmodule ReactiveProxyWeb.Layouts do
                 }
                 icon="hero-shield-check"
                 label="Admin"
-                shortcut="a"
               />
             <% @current_user.current_tenant_id -> %>
               <.nav_link
@@ -226,7 +219,6 @@ defmodule ReactiveProxyWeb.Layouts do
                 }
                 icon="hero-shield-check"
                 label="Admin"
-                shortcut="a"
               />
             <% true -> %>
           <% end %>
@@ -509,7 +501,6 @@ defmodule ReactiveProxyWeb.Layouts do
   attr :active, :boolean, default: false
   attr :icon, :string, required: true
   attr :label, :string, required: true
-  attr :shortcut, :string, default: nil
 
   def nav_link(assigns) do
     ~H"""
@@ -525,12 +516,6 @@ defmodule ReactiveProxyWeb.Layouts do
     >
       <.icon name={@icon} class="w-4 h-4" />
       <span class="hidden lg:inline ml-1">{@label}</span>
-      <kbd
-        :if={@shortcut}
-        class="hidden xl:inline ml-2 px-1.5 py-0.5 text-xs border border-gray-300 dark:border-gray-600 rounded bg-gray-50 dark:bg-gray-800"
-      >
-        {@shortcut}
-      </kbd>
     </.link>
     """
   end
@@ -542,7 +527,6 @@ defmodule ReactiveProxyWeb.Layouts do
   attr :active, :boolean, default: false
   attr :icon, :string, required: true
   attr :label, :string, required: true
-  attr :shortcut, :string, default: nil
 
   def nav_dropdown_link(assigns) do
     ~H"""
@@ -557,12 +541,6 @@ defmodule ReactiveProxyWeb.Layouts do
     >
       <.icon name={@icon} class="w-4 h-4" />
       {@label}
-      <kbd
-        :if={@shortcut}
-        class="ml-auto px-1.5 py-0.5 text-xs border border-gray-300 dark:border-gray-600 rounded bg-gray-50 dark:bg-gray-800"
-      >
-        {@shortcut}
-      </kbd>
     </.link>
     """
   end
