@@ -318,7 +318,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
         sortable
       >
       </:col>
-      <:col :let={exchange} label="URL" field={:url} sortable>
+      <:col :let={exchange} label="URL" class="flex-[4] min-w-0" field={:url} sortable>
         <div class="truncate font-mono">
           <span class="cursor-help" title={exchange.url}>
             {exchange.url}

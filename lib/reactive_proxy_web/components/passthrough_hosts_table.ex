@@ -408,7 +408,7 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
         <:col
           :let={host}
           label="Last Accessed"
-          class="hidden sm:block w-48"
+          class="hidden sm:block w-60"
           field={:last_accessed}
           sortable={true}
         >

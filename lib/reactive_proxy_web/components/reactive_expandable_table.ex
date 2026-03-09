@@ -379,7 +379,8 @@ defmodule ReactiveProxyWeb.Components.ReactiveExpandableTable do
         "#{class} flex-shrink-0"
       end
     else
-      "#{class} flex-1 min-w-0"
+      has_flex = Regex.match?(~r/(?<![a-z-])flex-/, class)
+      if has_flex, do: class, else: "#{class} flex-1 min-w-0"
     end
   end
 
