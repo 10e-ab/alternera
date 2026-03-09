@@ -11,6 +11,8 @@
           variant="primary"
           phx-click="show_create_environment_modal"
           phx-target={@myself}
+          data-palette-section="Actions"
+          data-palette-action
         >
           <.icon name="hero-plus" class="w-4 h-4 mr-1" /> New Environment
         </.reactive_button>
@@ -90,6 +92,8 @@
           type="button"
           variant="primary"
           phx-click="show_create_variable_modal"
+          data-palette-section="Actions"
+          data-palette-action
           phx-value-is-global="true"
           phx-target={@myself}
         >

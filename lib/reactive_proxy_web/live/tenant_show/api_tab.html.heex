@@ -8,6 +8,8 @@
       variant="primary"
       phx-click="show_add_api_key_modal"
       phx-target={@myself}
+      data-palette-section="Actions"
+      data-palette-action
     >
       <.icon name="hero-plus" class="w-4 h-4 mr-1" /> Generate API Key
     </.reactive_button>
@@ -38,7 +40,7 @@
         <.copy_button
           id={"copy-client-id-#{api_key.id}"}
           text={api_key.id}
-          title="Copy Client ID"
+          title={"Copy Client ID for #{api_key.name || "Unnamed Key"}"}
         />
       </div>
     </:col>

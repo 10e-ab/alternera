@@ -81,6 +81,8 @@
               type="button"
               phx-click="trigger_cleanup_job"
               phx-target={@myself}
+              data-palette-section="Actions"
+              data-palette-action
               class="px-4 py-2 text-sm font-medium text-white bg-indigo-600 hover:bg-indigo-700 rounded-md focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500"
             >
               <.icon name="hero-play" class="w-4 h-4 inline mr-1.5" /> Run Cleanup Now
@@ -89,6 +91,8 @@
               type="button"
               phx-click="refresh_data_stats"
               phx-target={@myself}
+              data-palette-section="Actions"
+              data-palette-action
               class="px-4 py-2 text-sm font-medium text-gray-700 dark:text-gray-200 bg-white dark:bg-gray-700 border border-gray-300 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-600 rounded-md focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500"
             >
               <.icon name="hero-arrow-path" class="w-4 h-4 inline mr-1.5" /> Refresh Stats
@@ -121,9 +125,11 @@
                 phx-click="edit_section"
                 phx-value-section="retention_policies"
                 phx-target={@myself}
+                data-palette-section="Actions"
+                data-palette-action
                 class="text-sm text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-200"
               >
-                <.icon name="hero-pencil" class="w-4 h-4 inline mr-1" /> Edit
+                <.icon name="hero-pencil" class="w-4 h-4 inline mr-1" /> Edit Retention Policies
               </button>
             <% end %>
           </div>
@@ -482,6 +488,8 @@
             type="button"
             phx-click="show_cleanup_confirmation"
             phx-target={@myself}
+            data-palette-section="Actions"
+            data-palette-action
             class="px-4 py-2 text-sm font-medium text-white bg-red-600 hover:bg-red-700 rounded-md focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-red-500"
           >
             <.icon name="hero-trash" class="w-4 h-4 inline mr-1.5" /> Clean Up Storage
@@ -491,6 +499,8 @@
             type="button"
             phx-click="refresh_storage_stats"
             phx-target={@myself}
+            data-palette-section="Actions"
+            data-palette-action
             class="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600"
           >
             <.icon name="hero-arrow-path" class="w-4 h-4 inline mr-1.5" /> Refresh Stats
@@ -618,6 +628,8 @@
                           type="button"
                           phx-click={delete_event}
                           phx-target={@myself}
+                          aria-label={"Delete all #{label}"}
+                          data-palette-section="Actions"
                           class="text-xs text-red-600 hover:text-red-800 dark:text-red-400 dark:hover:text-red-300"
                           title="Delete all"
                         >
@@ -628,6 +640,8 @@
                           type="button"
                           phx-click={delete_event}
                           phx-target={@myself}
+                          aria-label={"Delete all #{label}"}
+                          data-palette-section="Actions"
                           data-confirm="Are you sure? This action cannot be undone."
                           class="text-xs text-red-600 hover:text-red-800 dark:text-red-400 dark:hover:text-red-300"
                           title="Delete all"
