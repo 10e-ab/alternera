@@ -1560,7 +1560,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
             <:col
               :let={run}
               label={if(@active_tab == "load", do: "Protocol", else: "Run")}
-              class="w-52"
+              class="w-64"
             >
               <div class="flex items-center gap-2" data-no-expand>
                 <input
@@ -1580,7 +1580,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                 <% end %>
               </div>
             </:col>
-            <:col :let={run} label="Status" class="w-52">
+            <:col :let={run} label="Status" class="w-20">
               <div>
                 <.obs_status_badge status={run.status} />
                 <%= if run.failure_summary do %>
@@ -1593,28 +1593,52 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                 <% end %>
               </div>
             </:col>
-            <:col :let={run} :if={@active_tab == "load"} label="Scenarios" class="w-28">
-              <span class="text-xs font-mono text-gray-600 dark:text-gray-300">
-                {get_in(run.config || %{}, ["scenarios"]) || "—"}
-              </span>
-            </:col>
-            <:col :let={run} :if={@active_tab == "load"} label="Multiplier" class="w-32">
-              <% mult = get_in(run.config || %{}, ["multiplier"]) %>
-              <%= if mult do %>
-                <span class="text-xs font-mono">{mult}×</span>
-              <% else %>
-                <span class="text-gray-400 text-xs">—</span>
-              <% end %>
-            </:col>
-            <:col :let={run} label="Branch" class="min-w-40">
-              {run.git_branch}
-            </:col>
             <:col :let={run} label="Started" class="w-44">
               <span class="text-gray-500">
                 {format_absolute_datetime(run.started_at || run.inserted_at, @timezone)}
               </span>
             </:col>
-            <:col :let={run} label="Duration" class="w-32">
+            <:col :let={run} :if={@active_tab == "load"} label="Min Res" class="w-24">
+              <%= if ms = Map.get(run, :min_response_ms) do %>
+                <span class="font-mono">{ms}</span>
+                <span class="text-xs text-gray-400">ms</span>
+              <% else %>
+                —
+              <% end %>
+            </:col>
+            <:col :let={run} :if={@active_tab == "load"} label="Avg Res" class="w-24">
+              <%= if ms = Map.get(run, :avg_response_ms) do %>
+                <span class="font-mono">{ms}</span>
+                <span class="text-xs text-gray-400">ms</span>
+              <% else %>
+                —
+              <% end %>
+            </:col>
+            <:col :let={run} :if={@active_tab == "load"} label="Max Res" class="w-24">
+              <%= if ms = Map.get(run, :max_response_ms) do %>
+                <span class="font-mono">{ms}</span>
+                <span class="text-xs text-gray-400">ms</span>
+              <% else %>
+                —
+              <% end %>
+            </:col>
+            <:col :let={run} :if={@active_tab == "load"} label="Avg" class="w-28">
+              <%= if tp = Map.get(run, :avg_throughput) do %>
+                <span class="font-mono">{format_metric_value(tp, "req/s")}</span>
+                <span class="text-xs text-gray-400">req/s</span>
+              <% else %>
+                —
+              <% end %>
+            </:col>
+            <:col :let={run} :if={@active_tab == "load"} label="Max" class="w-28">
+              <%= if tp = Map.get(run, :max_throughput) do %>
+                <span class="font-mono">{format_metric_value(tp, "req/s")}</span>
+                <span class="text-xs text-gray-400">req/s</span>
+              <% else %>
+                —
+              <% end %>
+            </:col>
+            <:col :let={run} label="Dur" class="w-20">
               <%= if run.status == :running && run.started_at do %>
                 <span
                   id={"run-timer-#{run.id}"}
@@ -1630,7 +1654,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                 </span>
               <% end %>
             </:col>
-            <:col :let={run} label="Pass Rate" class="w-48">
+            <:col :let={run} label="Pass Rate" class="w-44">
               <%= cond do %>
                 <% run.type == :load -> %>
                   <% nominal = Map.get(run, :nominal_success_rate) %>
@@ -1683,45 +1707,21 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                   —
               <% end %>
             </:col>
-            <:col :let={run} :if={@active_tab == "load"} label="Min Response" class="w-36">
-              <%= if ms = Map.get(run, :min_response_ms) do %>
-                <span class="font-mono">{ms}</span>
-                <span class="text-xs text-gray-400">ms</span>
+            <:col :let={run} :if={@active_tab == "load"} label="Scenarios" class="w-28">
+              <span class="text-xs font-mono text-gray-600 dark:text-gray-300">
+                {get_in(run.config || %{}, ["scenarios"]) || "—"}
+              </span>
+            </:col>
+            <:col :let={run} :if={@active_tab == "load"} label="Mul" class="w-16">
+              <% mult = get_in(run.config || %{}, ["multiplier"]) %>
+              <%= if mult do %>
+                <span class="text-xs font-mono">{mult}×</span>
               <% else %>
-                —
+                <span class="text-gray-400 text-xs">—</span>
               <% end %>
             </:col>
-            <:col :let={run} :if={@active_tab == "load"} label="Avg Response" class="w-36">
-              <%= if ms = Map.get(run, :avg_response_ms) do %>
-                <span class="font-mono">{ms}</span>
-                <span class="text-xs text-gray-400">ms</span>
-              <% else %>
-                —
-              <% end %>
-            </:col>
-            <:col :let={run} :if={@active_tab == "load"} label="Max Response" class="w-36">
-              <%= if ms = Map.get(run, :max_response_ms) do %>
-                <span class="font-mono">{ms}</span>
-                <span class="text-xs text-gray-400">ms</span>
-              <% else %>
-                —
-              <% end %>
-            </:col>
-            <:col :let={run} :if={@active_tab == "load"} label="Avg" class="w-28">
-              <%= if tp = Map.get(run, :avg_throughput) do %>
-                <span class="font-mono">{format_metric_value(tp, "req/s")}</span>
-                <span class="text-xs text-gray-400">req/s</span>
-              <% else %>
-                —
-              <% end %>
-            </:col>
-            <:col :let={run} :if={@active_tab == "load"} label="Max" class="w-28">
-              <%= if tp = Map.get(run, :max_throughput) do %>
-                <span class="font-mono">{format_metric_value(tp, "req/s")}</span>
-                <span class="text-xs text-gray-400">req/s</span>
-              <% else %>
-                —
-              <% end %>
+            <:col :let={run} label="Branch" class="min-w-40">
+              {run.git_branch}
             </:col>
 
             <:expanded :let={run}>
