@@ -764,7 +764,7 @@ defmodule ReactiveProxy.BodyStorage do
       "identity" ->
         {body, false}
 
-      encoding when encoding in ["gzip", "x-gzip", "deflate", "br"] ->
+      encoding when encoding in ["gzip", "x-gzip", "deflate", "br", "zstd"] ->
         case ReactiveProxy.Compression.decompress(body, encoding) do
           {:ok, decompressed} ->
             {decompressed, true}

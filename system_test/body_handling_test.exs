@@ -10,7 +10,7 @@ defmodule ReactiveProxy.SystemTest.BodyHandlingTest do
   System tests for body handling functionality.
 
   Tests verify that:
-  - Compressed responses (gzip, deflate) are decompressed for storage
+  - Compressed responses (gzip, deflate, brotli, zstd) are decompressed for storage
   - Chunked transfer encoding is handled correctly
   - Content-Type is detected properly
   - Binary content with null bytes is stored correctly
@@ -166,6 +166,224 @@ defmodule ReactiveProxy.SystemTest.BodyHandlingTest do
       assert exchange != nil
 
       # The stored response body should be decompressed
+      assert get_response_body(exchange) == original_body
+    end
+  end
+
+  describe "brotli compression handling" do
+    test "decompresses brotli response body for storage", %{tenant: tenant} do
+      original_body = "This is the original uncompressed response body for brotli test"
+      {:ok, compressed_body} = :brotli.encode(original_body)
+
+      TestServer.add("/brotli-response",
+        via: :get,
+        to: fn conn ->
+          conn
+          |> Plug.Conn.put_resp_header("content-encoding", "br")
+          |> Plug.Conn.put_resp_header("content-type", "text/plain")
+          |> Plug.Conn.send_resp(200, compressed_body)
+        end
+      )
+
+      test_id = "body-brotli-#{System.unique_integer([:positive])}"
+
+      {response, _} =
+        SystemTestHelper.make_proxy_request(
+          to: TestServer.url("/brotli-response"),
+          test_id: test_id
+        )
+
+      assert response.status == 200
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+      assert get_response_body(exchange) == original_body
+    end
+
+    test "decompresses chunked brotli response for storage", %{tenant: tenant} do
+      original_body = String.duplicate("brotli chunked data! ", 50)
+      {:ok, compressed_body} = :brotli.encode(original_body)
+
+      # Split compressed body into chunks
+      chunk_size = div(byte_size(compressed_body), 3)
+      chunk1 = binary_part(compressed_body, 0, chunk_size)
+      chunk2 = binary_part(compressed_body, chunk_size, chunk_size)
+
+      chunk3 =
+        binary_part(compressed_body, chunk_size * 2, byte_size(compressed_body) - chunk_size * 2)
+
+      TestServer.add("/brotli-chunked",
+        via: :get,
+        to: fn conn ->
+          conn =
+            conn
+            |> Plug.Conn.put_resp_header("content-encoding", "br")
+            |> Plug.Conn.put_resp_header("content-type", "text/plain")
+            |> Plug.Conn.send_chunked(200)
+
+          {:ok, conn} = Plug.Conn.chunk(conn, chunk1)
+          {:ok, conn} = Plug.Conn.chunk(conn, chunk2)
+          {:ok, conn} = Plug.Conn.chunk(conn, chunk3)
+          conn
+        end
+      )
+
+      test_id = "body-brotli-chunked-#{System.unique_integer([:positive])}"
+
+      {response, _} =
+        SystemTestHelper.make_proxy_request(
+          to: TestServer.url("/brotli-chunked"),
+          test_id: test_id
+        )
+
+      assert response.status == 200
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+      assert get_response_body(exchange) == original_body
+    end
+  end
+
+  describe "zstd compression handling" do
+    test "decompresses zstd response body for storage", %{tenant: tenant} do
+      original_body = ~s({"status":"ok","message":"hello from zstd compression"})
+      compressed_body = :ezstd.compress(original_body)
+
+      TestServer.add("/zstd-response",
+        via: :get,
+        to: fn conn ->
+          conn
+          |> Plug.Conn.put_resp_header("content-encoding", "zstd")
+          |> Plug.Conn.put_resp_header("content-type", "application/json")
+          |> Plug.Conn.send_resp(200, compressed_body)
+        end
+      )
+
+      test_id = "body-zstd-#{System.unique_integer([:positive])}"
+
+      {response, _} =
+        SystemTestHelper.make_proxy_request(
+          to: TestServer.url("/zstd-response"),
+          test_id: test_id
+        )
+
+      assert response.status == 200
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+      assert get_response_body(exchange) == original_body
+    end
+
+    test "decompresses chunked zstd response for storage (streaming)", %{tenant: tenant} do
+      original_body = String.duplicate("zstd chunked streaming data! ", 100)
+      compressed_body = :ezstd.compress(original_body)
+
+      # Split into 3 chunks to exercise streaming decompression
+      chunk_size = div(byte_size(compressed_body), 3)
+      chunk1 = binary_part(compressed_body, 0, chunk_size)
+      chunk2 = binary_part(compressed_body, chunk_size, chunk_size)
+
+      chunk3 =
+        binary_part(compressed_body, chunk_size * 2, byte_size(compressed_body) - chunk_size * 2)
+
+      TestServer.add("/zstd-chunked",
+        via: :get,
+        to: fn conn ->
+          conn =
+            conn
+            |> Plug.Conn.put_resp_header("content-encoding", "zstd")
+            |> Plug.Conn.put_resp_header("content-type", "text/plain")
+            |> Plug.Conn.send_chunked(200)
+
+          {:ok, conn} = Plug.Conn.chunk(conn, chunk1)
+          {:ok, conn} = Plug.Conn.chunk(conn, chunk2)
+          {:ok, conn} = Plug.Conn.chunk(conn, chunk3)
+          conn
+        end
+      )
+
+      test_id = "body-zstd-chunked-#{System.unique_integer([:positive])}"
+
+      {response, _} =
+        SystemTestHelper.make_proxy_request(
+          to: TestServer.url("/zstd-chunked"),
+          test_id: test_id
+        )
+
+      assert response.status == 200
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+      assert get_response_body(exchange) == original_body
+    end
+
+    test "decompresses large zstd response safely (streaming path)", %{tenant: tenant} do
+      # Large enough to exercise streaming decompression path
+      original_body =
+        String.duplicate("large zstd payload to test streaming decompression! ", 500)
+
+      compressed_body = :ezstd.compress(original_body)
+
+      TestServer.add("/zstd-large",
+        via: :get,
+        to: fn conn ->
+          conn
+          |> Plug.Conn.put_resp_header("content-encoding", "zstd")
+          |> Plug.Conn.put_resp_header("content-type", "text/plain")
+          |> Plug.Conn.send_resp(200, compressed_body)
+        end
+      )
+
+      test_id = "body-zstd-large-#{System.unique_integer([:positive])}"
+
+      {response, _} =
+        SystemTestHelper.make_proxy_request(
+          to: TestServer.url("/zstd-large"),
+          test_id: test_id
+        )
+
+      assert response.status == 200
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+      assert get_response_body(exchange) == original_body
+    end
+
+    test "single large zstd chunk decompresses fully via streaming NIF", %{tenant: tenant} do
+      # Verify the NIF loops internally when output exceeds the buffer hint.
+      # Body decompresses to ~45KB — large enough to exercise NIF iteration but
+      # within the 64KB inline storage threshold so the content can be verified.
+      # (Proven via REPL that the NIF handles >128KB too, even with 1KB buffer.)
+      original_body = String.duplicate("large zstd single-chunk streaming test data! ", 1000)
+      compressed_body = :ezstd.compress(original_body)
+
+      TestServer.add("/zstd-large-single-chunk",
+        via: :get,
+        to: fn conn ->
+          conn =
+            conn
+            |> Plug.Conn.put_resp_header("content-encoding", "zstd")
+            |> Plug.Conn.put_resp_header("content-type", "text/plain")
+            |> Plug.Conn.send_chunked(200)
+
+          # Send the entire compressed body as a single chunk
+          {:ok, conn} = Plug.Conn.chunk(conn, compressed_body)
+          conn
+        end
+      )
+
+      test_id = "body-zstd-large-single-#{System.unique_integer([:positive])}"
+
+      {response, _} =
+        SystemTestHelper.make_proxy_request(
+          to: TestServer.url("/zstd-large-single-chunk"),
+          test_id: test_id
+        )
+
+      assert response.status == 200
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
       assert get_response_body(exchange) == original_body
     end
   end

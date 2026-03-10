@@ -13,6 +13,7 @@ defmodule ReactiveProxy.StreamingBodyCollector do
 
   require Logger
 
+  alias ReactiveProxy.Compression
   alias ReactiveProxy.Partition.Naming
   alias ReactiveProxy.Settings.Defaults
 
@@ -67,7 +68,7 @@ defmodule ReactiveProxy.StreamingBodyCollector do
           file_handle: File.io_device() | nil,
           temp_file_path: String.t() | nil,
           first_chunk_analyzed: boolean(),
-          z_stream: reference() | nil,
+          z_stream: {:brotli, reference()} | {:zstd, reference()} | reference() | nil,
           was_decompressed: boolean(),
           requested_at: DateTime.t() | nil,
           max_body_size: non_neg_integer(),
@@ -162,9 +163,31 @@ defmodule ReactiveProxy.StreamingBodyCollector do
   end
 
   defp init_decompression_stream("br") do
-    # Brotli streaming decompression using brotli_decoder NIF
-    decoder = :brotli_decoder.new()
-    {{:brotli, decoder}, true}
+    case Compression.streaming_decompress_init("br") do
+      {:ok, state} ->
+        {state, true}
+
+      {:error, error} ->
+        Logger.warning(
+          "[COLLECTOR] Failed to create brotli decompression context: #{inspect(error)}, storing raw data"
+        )
+
+        {nil, false}
+    end
+  end
+
+  defp init_decompression_stream("zstd") do
+    case Compression.streaming_decompress_init("zstd") do
+      {:ok, state} ->
+        {state, true}
+
+      {:error, error} ->
+        Logger.warning(
+          "[COLLECTOR] Failed to create zstd decompression context: #{inspect(error)}, storing raw data"
+        )
+
+        {nil, false}
+    end
   end
 
   defp init_decompression_stream(encoding) do
@@ -268,30 +291,27 @@ defmodule ReactiveProxy.StreamingBodyCollector do
     {chunk, collector}
   end
 
-  # Brotli decompression
-  defp maybe_decompress_chunk(%{z_stream: {:brotli, decoder}} = collector, chunk) do
-    case :brotli_decoder.stream(decoder, chunk) do
-      {:ok, decompressed} ->
-        {IO.iodata_to_binary(decompressed), collector}
-
-      {:more, decompressed} ->
-        # More data needed, but we have partial output
-        {IO.iodata_to_binary(decompressed), collector}
+  # Brotli and zstd decompression via Compression module streaming API
+  defp maybe_decompress_chunk(%{z_stream: {encoding, _} = state} = collector, chunk)
+       when encoding in [:brotli, :zstd] do
+    case Compression.streaming_decompress_chunk(state, chunk) do
+      {:ok, decompressed, new_state} ->
+        {decompressed, %{collector | z_stream: new_state}}
 
       {:error, reason} ->
         Logger.warning(
-          "[COLLECTOR] Brotli decompression failed: #{inspect(reason)}, storing raw data"
+          "[COLLECTOR] #{encoding} decompression failed: #{inspect(reason)}, storing raw data"
         )
 
+        # Trade-off: chunks already written to buffer/file are in decompressed
+        # form; this and subsequent chunks will be stored raw. The stored body
+        # is a mix of decompressed and compressed data and is effectively
+        # unusable. was_decompressed: false signals finalize not to re-encode,
+        # but does not fully describe what happened. This is consistent with the
+        # zlib error path — a mid-stream NIF failure is unrecoverable without
+        # buffering the entire response.
         {chunk, %{collector | z_stream: nil, was_decompressed: false}}
     end
-  rescue
-    error ->
-      Logger.warning(
-        "[COLLECTOR] Brotli decompression error: #{inspect(error)}, storing raw data"
-      )
-
-      {chunk, %{collector | z_stream: nil, was_decompressed: false}}
   end
 
   # zlib (gzip/deflate) decompression
@@ -302,7 +322,7 @@ defmodule ReactiveProxy.StreamingBodyCollector do
     error ->
       Logger.warning("[COLLECTOR] Decompression failed: #{inspect(error)}, storing raw data")
       # Close the zlib stream and disable decompression for remaining chunks
-      cleanup_zlib_stream(z)
+      cleanup_decompression_stream(z)
       {chunk, %{collector | z_stream: nil, was_decompressed: false}}
   end
 
@@ -315,7 +335,7 @@ defmodule ReactiveProxy.StreamingBodyCollector do
         %__MODULE__{storage_mode: :memory, buffer: buffer, tenant_id: tenant_id} = collector
       ) do
     # Clean up zlib stream if present
-    cleanup_zlib_stream(collector.z_stream)
+    cleanup_decompression_stream(collector.z_stream)
 
     content = IO.iodata_to_binary(buffer)
 
@@ -366,7 +386,7 @@ defmodule ReactiveProxy.StreamingBodyCollector do
 
   def finalize(%__MODULE__{storage_mode: :file, temp_file_path: temp_path} = collector) do
     # Clean up zlib stream if present
-    cleanup_zlib_stream(collector.z_stream)
+    cleanup_decompression_stream(collector.z_stream)
 
     # PERFORMANCE: Don't read the file into memory and write it again
     # Instead, move the temp file directly to the final storage location
@@ -397,7 +417,7 @@ defmodule ReactiveProxy.StreamingBodyCollector do
 
   def finalize(%__MODULE__{} = collector) do
     # Clean up any resources
-    cleanup_zlib_stream(collector.z_stream)
+    cleanup_decompression_stream(collector.z_stream)
     close_file(collector)
     if collector.temp_file_path, do: File.rm(collector.temp_file_path)
     {:error, :invalid_state}
@@ -429,20 +449,21 @@ defmodule ReactiveProxy.StreamingBodyCollector do
   """
   @spec cancel(t()) :: :ok
   def cancel(%__MODULE__{} = collector) do
-    cleanup_zlib_stream(collector.z_stream)
+    cleanup_decompression_stream(collector.z_stream)
     close_file(collector)
     if collector.temp_file_path, do: File.rm(collector.temp_file_path)
     :ok
   end
 
   # Clean up decompression stream resources
-  defp cleanup_zlib_stream(nil), do: :ok
+  defp cleanup_decompression_stream(nil), do: :ok
 
-  # Brotli decoder - no explicit cleanup needed (NIF handles it)
-  defp cleanup_zlib_stream({:brotli, _decoder}), do: :ok
+  defp cleanup_decompression_stream({encoding, _} = state) when encoding in [:brotli, :zstd] do
+    Compression.streaming_decompress_finish(state)
+  end
 
   # zlib stream
-  defp cleanup_zlib_stream(z) do
+  defp cleanup_decompression_stream(z) do
     :zlib.inflateEnd(z)
     :zlib.close(z)
   rescue

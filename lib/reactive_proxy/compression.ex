@@ -6,11 +6,17 @@ defmodule ReactiveProxy.Compression do
   - gzip / x-gzip
   - deflate
   - br (Brotli)
+  - zstd (Zstandard)
   - identity (passthrough)
 
   Used to:
   1. Decompress response bodies for storage/inspection
   2. Recompress bodies before sending to clients
+
+  Streaming decompression is supported for gzip, deflate, brotli, and zstd via
+  `streaming_decompress_init/1`, `streaming_decompress_chunk/2`, and
+  `streaming_decompress_finish/1`. Streaming compression is supported for gzip
+  and deflate only.
   """
 
   require Logger
@@ -19,7 +25,12 @@ defmodule ReactiveProxy.Compression do
   @type compress_result :: {:ok, binary()} | {:error, term()}
   @type decompress_result :: {:ok, binary()} | {:error, term()}
 
-  @supported_encodings ["gzip", "x-gzip", "deflate", "br"]
+  @supported_encodings ["gzip", "x-gzip", "deflate", "br", "zstd"]
+
+  # Output buffer per NIF call for ezstd streaming decompression.
+  # The NIF iterates internally if a chunk decompresses to more than this,
+  # so this is a performance tuning value, not a correctness limit. 128 KB.
+  @zstd_decompress_buf_size 131_072
 
   @doc """
   Returns list of supported compression encodings.
@@ -53,7 +64,7 @@ defmodule ReactiveProxy.Compression do
       iex> ReactiveProxy.Compression.compress("hello", "unknown")
       {:error, :unsupported_encoding}
   """
-  @spec compress(binary(), encoding()) :: compress_result()
+  @spec compress(iodata(), encoding()) :: compress_result()
   def compress(data, encoding) when is_binary(data) do
     do_compress(data, normalize_encoding(encoding))
   end
@@ -66,6 +77,7 @@ defmodule ReactiveProxy.Compression do
   defp do_compress(data, "x-gzip"), do: {:ok, :zlib.gzip(data)}
   defp do_compress(data, "deflate"), do: compress_deflate(data)
   defp do_compress(data, "br"), do: compress_brotli(data)
+  defp do_compress(data, "zstd"), do: compress_zstd(data)
   defp do_compress(_data, "identity"), do: {:error, :identity_no_compression}
   defp do_compress(_data, _encoding), do: {:error, :unsupported_encoding}
 
@@ -92,6 +104,29 @@ defmodule ReactiveProxy.Compression do
     end
   end
 
+  defp compress_zstd(data) do
+    # ezstd.compress/1 returns binary on success or {:error, reason} on failure
+    # (e.g. {:error, :badarg} for non-binary input). It does NOT raise — rescue
+    # is a belt-and-suspenders guard for unexpected NIF behaviour only.
+    case :ezstd.compress(data) do
+      compressed when is_binary(compressed) ->
+        {:ok, compressed}
+
+      {:error, reason} ->
+        Logger.warning("[Compression] zstd compress error: #{inspect(reason)}")
+        {:error, {:zstd_error, reason}}
+
+      # Defensive catch-all — not reachable in unit tests without NIF mocking
+      other ->
+        Logger.warning("[Compression] zstd compress unexpected result: #{inspect(other)}")
+        {:error, {:zstd_unexpected_result, other}}
+    end
+  rescue
+    e ->
+      Logger.error("[Compression] zstd compress error: #{inspect(e)}")
+      {:error, {:zstd_nif_crash, e}}
+  end
+
   # =============================================================================
   # Decompression
   # =============================================================================
@@ -114,6 +149,7 @@ defmodule ReactiveProxy.Compression do
   defp do_decompress(data, "x-gzip"), do: safe_gunzip(data)
   defp do_decompress(data, "deflate"), do: decompress_deflate(data)
   defp do_decompress(data, "br"), do: decompress_brotli(data)
+  defp do_decompress(data, "zstd"), do: decompress_zstd(data)
   defp do_decompress(data, "identity"), do: {:ok, data}
   defp do_decompress(_data, _encoding), do: {:error, :unsupported_encoding}
 
@@ -146,6 +182,30 @@ defmodule ReactiveProxy.Compression do
     end
   end
 
+  defp decompress_zstd(data) do
+    # ezstd.decompress/1 returns binary on success or {:error, reason} on failure
+    # (e.g. {:error, "invalid ZSTD frame"} for corrupt data). It does NOT raise.
+    # Note: ezstd.decompress_streaming/2 (used in StreamingBodyCollector) also
+    # returns {:error, binary()} on failure — both are consistent.
+    case :ezstd.decompress(data) do
+      decompressed when is_binary(decompressed) ->
+        {:ok, decompressed}
+
+      {:error, reason} ->
+        Logger.warning("[Compression] zstd decompress error: #{inspect(reason)}")
+        {:error, {:zstd_error, reason}}
+
+      # Defensive catch-all — not reachable in unit tests without NIF mocking
+      other ->
+        Logger.warning("[Compression] zstd decompress unexpected result: #{inspect(other)}")
+        {:error, {:zstd_unexpected_result, other}}
+    end
+  rescue
+    e ->
+      Logger.error("[Compression] zstd decompress error: #{inspect(e)}")
+      {:error, {:zstd_nif_crash, e}}
+  end
+
   # =============================================================================
   # Streaming Compression
   # =============================================================================
@@ -169,6 +229,7 @@ defmodule ReactiveProxy.Compression do
       "x-gzip" -> init_gzip_compress_stream()
       "deflate" -> init_deflate_compress_stream()
       "br" -> {:error, :brotli_streaming_not_supported}
+      "zstd" -> {:error, :zstd_streaming_not_supported}
       "identity" -> {:ok, {:identity, nil}}
       _ -> {:error, :unsupported_encoding}
     end
@@ -247,7 +308,8 @@ defmodule ReactiveProxy.Compression do
       "gzip" -> init_gzip_decompress_stream()
       "x-gzip" -> init_gzip_decompress_stream()
       "deflate" -> init_deflate_decompress_stream()
-      "br" -> {:error, :brotli_streaming_not_supported}
+      "br" -> init_brotli_decompress_stream()
+      "zstd" -> init_zstd_decompress_stream()
       "identity" -> {:ok, {:identity, nil}}
       _ -> {:error, :unsupported_encoding}
     end
@@ -266,6 +328,18 @@ defmodule ReactiveProxy.Compression do
     {:ok, {:deflate, z}}
   end
 
+  defp init_brotli_decompress_stream do
+    {:ok, {:brotli, :brotli_decoder.new()}}
+  rescue
+    e -> {:error, {:brotli_context_error, e}}
+  end
+
+  defp init_zstd_decompress_stream do
+    {:ok, {:zstd, :ezstd.create_decompression_context(@zstd_decompress_buf_size)}}
+  rescue
+    e -> {:error, {:zstd_context_error, e}}
+  end
+
   @doc """
   Decompresses a chunk of data in a streaming context.
 
@@ -281,6 +355,44 @@ defmodule ReactiveProxy.Compression do
     {:ok, IO.iodata_to_binary(decompressed), {encoding, z}}
   rescue
     e -> {:error, {:decompress_chunk_error, e}}
+  end
+
+  def streaming_decompress_chunk({:brotli, decoder}, data) do
+    case :brotli_decoder.stream(decoder, data) do
+      # :ok means done, :more means more input expected — both return partial output
+      {status, decompressed} when status in [:ok, :more] ->
+        {:ok, IO.iodata_to_binary(decompressed), {:brotli, decoder}}
+
+      {:error, reason} ->
+        Logger.warning("[Compression] brotli decompress_chunk error: #{inspect(reason)}")
+        {:error, {:brotli_error, reason}}
+    end
+  rescue
+    e ->
+      Logger.warning("[Compression] brotli decompress_chunk error: #{inspect(e)}")
+      {:error, {:brotli_chunk_error, e}}
+  end
+
+  def streaming_decompress_chunk({:zstd, ctx}, data) do
+    case :ezstd.decompress_streaming(ctx, data) do
+      {:error, reason} ->
+        Logger.warning("[Compression] zstd decompress_chunk error: #{inspect(reason)}")
+        {:error, {:zstd_error, reason}}
+
+      decompressed when is_list(decompressed) ->
+        {:ok, IO.iodata_to_binary(decompressed), {:zstd, ctx}}
+
+      decompressed when is_binary(decompressed) ->
+        {:ok, decompressed, {:zstd, ctx}}
+
+      other ->
+        Logger.warning("[Compression] zstd decompress_chunk unexpected result: #{inspect(other)}")
+        {:error, {:zstd_unexpected_result, other}}
+    end
+  rescue
+    e ->
+      Logger.warning("[Compression] zstd decompress_chunk error: #{inspect(e)}")
+      {:error, {:zstd_chunk_error, e}}
   end
 
   def streaming_decompress_chunk(_, _data) do
@@ -304,6 +416,10 @@ defmodule ReactiveProxy.Compression do
   rescue
     e -> {:error, {:decompress_finish_error, e}}
   end
+
+  # NIF resources are garbage-collected when the reference is dropped
+  def streaming_decompress_finish({:brotli, _decoder}), do: :ok
+  def streaming_decompress_finish({:zstd, _ctx}), do: :ok
 
   def streaming_decompress_finish(_) do
     {:error, :invalid_stream_state}

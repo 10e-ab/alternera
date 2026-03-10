@@ -1,0 +1,86 @@
+defmodule ReactiveProxy.CompressionTest do
+  use ExUnit.Case, async: true
+
+  alias ReactiveProxy.Compression
+
+  describe "zstd compress/decompress" do
+    test "compresses and decompresses a binary" do
+      data = "hello from zstd compression test"
+      assert {:ok, compressed} = Compression.compress(data, "zstd")
+      assert is_binary(compressed)
+      assert byte_size(compressed) > 0
+      assert {:ok, ^data} = Compression.decompress(compressed, "zstd")
+    end
+
+    test "compress accepts iodata list input" do
+      data = ["hello ", "from ", "zstd"]
+      assert {:ok, compressed} = Compression.compress(data, "zstd")
+      assert is_binary(compressed)
+      assert {:ok, "hello from zstd"} = Compression.decompress(compressed, "zstd")
+    end
+
+    test "decompress returns error for corrupted data" do
+      assert {:error, {:zstd_error, _}} = Compression.decompress(<<"not zstd data">>, "zstd")
+    end
+
+    test "decompress returns error for truncated zstd frame" do
+      {:ok, compressed} = Compression.compress(String.duplicate("x", 100), "zstd")
+      truncated = binary_part(compressed, 0, div(byte_size(compressed), 2))
+      assert {:error, {:zstd_error, _}} = Compression.decompress(truncated, "zstd")
+    end
+
+    test "listed as a supported encoding" do
+      assert "zstd" in Compression.supported_encodings()
+      assert Compression.supported?("zstd")
+    end
+  end
+
+  describe "streaming_compress_init/streaming_decompress_init for zstd" do
+    test "streaming_compress_init returns not_supported for zstd" do
+      assert {:error, :zstd_streaming_not_supported} =
+               Compression.streaming_compress_init("zstd")
+    end
+
+    test "streaming_decompress_init returns a context for zstd" do
+      assert {:ok, {:zstd, _ctx}} = Compression.streaming_decompress_init("zstd")
+    end
+
+    test "streaming_decompress_init returns a context for brotli" do
+      assert {:ok, {:brotli, _decoder}} = Compression.streaming_decompress_init("br")
+    end
+
+    test "zstd streaming decompress round-trip" do
+      data = String.duplicate("hello zstd streaming ", 100)
+      {:ok, compressed} = Compression.compress(data, "zstd")
+
+      {:ok, state} = Compression.streaming_decompress_init("zstd")
+
+      # Feed as two chunks
+      mid = div(byte_size(compressed), 2)
+      chunk1 = binary_part(compressed, 0, mid)
+      chunk2 = binary_part(compressed, mid, byte_size(compressed) - mid)
+
+      {:ok, part1, state} = Compression.streaming_decompress_chunk(state, chunk1)
+      {:ok, part2, state} = Compression.streaming_decompress_chunk(state, chunk2)
+
+      assert part1 <> part2 == data
+      assert :ok = Compression.streaming_decompress_finish(state)
+    end
+
+    test "zstd streaming decompress returns error for corrupted data" do
+      {:ok, state} = Compression.streaming_decompress_init("zstd")
+
+      assert {:error, {:zstd_error, _}} =
+               Compression.streaming_decompress_chunk(state, <<"not zstd data">>)
+    end
+
+    test "zstd streaming decompress returns empty output for truncated frame (waits for more data)" do
+      {:ok, compressed} = Compression.compress(String.duplicate("x", 100), "zstd")
+      truncated = binary_part(compressed, 0, div(byte_size(compressed), 2))
+
+      # Streaming NIF treats incomplete frames as partial input, not an error
+      {:ok, state} = Compression.streaming_decompress_init("zstd")
+      assert {:ok, _, _state} = Compression.streaming_decompress_chunk(state, truncated)
+    end
+  end
+end
