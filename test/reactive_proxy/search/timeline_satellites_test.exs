@@ -222,7 +222,7 @@ defmodule ReactiveProxy.Search.TimelineSatellitesTest do
     end
   end
 
-  defp create_exchange(tenant, requested_at, attrs \\ []) do
+  defp create_exchange(tenant, requested_at, attrs) do
     base = %{
       tenant_id: tenant.id,
       method: "GET",

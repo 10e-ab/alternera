@@ -73,31 +73,33 @@ defmodule ReactiveProxy.RateLimiting.RateLimitManagerResetTenantTest do
       ReactiveProxy.SettingsCache.update_tenant_settings_sync(other_tenant.id, other_tenant)
 
       # Increment counters for both
-      RateLimitManager.increment_counter(tenant.id, :http, :second)
-      RateLimitManager.increment_counter(other_tenant.id, :http, :second)
+      # Use :minute window (not :second) to avoid flaky expiration on slow CI runners
+      RateLimitManager.increment_counter(tenant.id, :http, :minute)
+      RateLimitManager.increment_counter(other_tenant.id, :http, :minute)
       :sys.get_state(server)
 
       # Reset only first tenant
       :ok = RateLimitManager.reset_tenant_counters(tenant.id)
 
       # First tenant counters reset
-      assert RateLimitManager.get_counter(tenant.id, :http, :second) == 0
+      assert RateLimitManager.get_counter(tenant.id, :http, :minute) == 0
 
       # Other tenant counters preserved
-      assert RateLimitManager.get_counter(other_tenant.id, :http, :second) == 1
+      assert RateLimitManager.get_counter(other_tenant.id, :http, :minute) == 1
     end
   end
 
   describe "reset_tenant_all/1" do
     test "clears counters and resets mode to recording", %{tenant: tenant, server: server} do
       # Set up counters and passthrough mode
-      RateLimitManager.increment_counter(tenant.id, :http, :second)
+      # Use :minute window (not :second) to avoid flaky expiration on slow CI runners
+      RateLimitManager.increment_counter(tenant.id, :http, :minute)
       :sys.get_state(server)
       RateLimitManager.set_mode(tenant.id, :http, :passthrough, "test limit")
       RateLimitManager.set_mode(tenant.id, :websocket, :passthrough, "ws limit")
 
       # Verify state
-      assert RateLimitManager.get_counter(tenant.id, :http, :second) == 1
+      assert RateLimitManager.get_counter(tenant.id, :http, :minute) == 1
       assert RateLimitManager.get_mode(tenant.id, :http) == :passthrough
       assert RateLimitManager.get_mode(tenant.id, :websocket) == :passthrough
 
@@ -105,7 +107,7 @@ defmodule ReactiveProxy.RateLimiting.RateLimitManagerResetTenantTest do
       :ok = RateLimitManager.reset_tenant_all(tenant.id)
 
       # Counters reset
-      assert RateLimitManager.get_counter(tenant.id, :http, :second) == 0
+      assert RateLimitManager.get_counter(tenant.id, :http, :minute) == 0
 
       # Modes reset to recording
       assert RateLimitManager.get_mode(tenant.id, :http) == :recording
