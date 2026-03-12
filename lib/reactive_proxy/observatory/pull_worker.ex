@@ -71,8 +71,9 @@ defmodule ReactiveProxy.Observatory.PullWorker do
   # Manual triggers skip git fetch/pull and run tests directly against current code.
   defp do_manual_run(test_type, load_config, attempt) do
     project_root = File.cwd!()
+    dirty? = git_has_uncommitted_changes?(project_root)
 
-    case get_git_info(project_root) do
+    case get_git_info(project_root, dirty?) do
       {:ok, git_info} ->
         handle_no_changes(test_type, :manual, git_info, load_config)
 
@@ -91,13 +92,14 @@ defmodule ReactiveProxy.Observatory.PullWorker do
   defp do_scheduled_run(test_type, load_config, attempt) do
     project_root = File.cwd!()
     ssh_env = git_ssh_env()
+    dirty? = git_has_uncommitted_changes?(project_root)
 
     fetch_ok = git_fetch_safe(project_root, ssh_env)
 
     with {:ok, has_changes} <- check_for_changes_safe(project_root, fetch_ok),
-         {:ok, git_info} <- get_git_info(project_root) do
+         {:ok, git_info} <- get_git_info(project_root, dirty?) do
       if has_changes do
-        handle_new_code(project_root, test_type, :scheduled, git_info, ssh_env, load_config)
+        handle_new_code(project_root, test_type, :scheduled, git_info, ssh_env, load_config, dirty?)
       else
         handle_no_changes(test_type, :scheduled, git_info, load_config)
       end
@@ -113,13 +115,13 @@ defmodule ReactiveProxy.Observatory.PullWorker do
     end
   end
 
-  defp handle_new_code(project_root, test_type, trigger, _git_info, ssh_env, load_config) do
+  defp handle_new_code(project_root, test_type, trigger, _git_info, ssh_env, load_config, dirty?) do
     Logger.info("Observatory: new commits detected, pulling changes")
 
     with {:ok, _} <- git_pull(project_root, ssh_env),
          {:ok, _} <- run_deps_get(project_root),
          {:ok, _} <- run_compile(project_root),
-         {:ok, updated_git_info} <- get_git_info(project_root),
+         {:ok, updated_git_info} <- get_git_info(project_root, dirty?),
          {:ok, run} <- create_test_run(test_type, trigger, updated_git_info) do
       broadcast_run_created(run.id)
 
@@ -273,7 +275,7 @@ defmodule ReactiveProxy.Observatory.PullWorker do
     end
   end
 
-  defp get_git_info(project_root) do
+  defp get_git_info(project_root, dirty?) do
     with {sha, 0} <-
            System.cmd("git", ["rev-parse", "HEAD"], cd: project_root, stderr_to_stdout: true),
          {branch, 0} <-
@@ -286,14 +288,24 @@ defmodule ReactiveProxy.Observatory.PullWorker do
              cd: project_root,
              stderr_to_stdout: true
            ) do
+      branch_name = String.trim(branch)
+      branch_name = if dirty?, do: "#{branch_name} (dirty)", else: branch_name
+
       {:ok,
        %{
          sha: String.trim(sha),
-         branch: String.trim(branch),
+         branch: branch_name,
          message: String.trim(message)
        }}
     else
       {output, code} -> {:error, "git info failed (exit #{code}): #{output}"}
+    end
+  end
+
+  defp git_has_uncommitted_changes?(project_root) do
+    case System.cmd("git", ["status", "--porcelain"], cd: project_root, stderr_to_stdout: true) do
+      {output, 0} -> String.trim(output) != ""
+      _ -> false
     end
   end
 
