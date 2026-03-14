@@ -96,6 +96,39 @@
             <% end %>
           </select>
         </form>
+        <form
+          :if={@conn_time_range == :custom}
+          phx-change="change_conn_date_range"
+          phx-target={@myself}
+          class="flex items-center gap-2"
+        >
+          <label class="text-xs text-gray-500 dark:text-gray-400 whitespace-nowrap">From</label>
+          <input
+            type="datetime-local"
+            name="conn_date_from"
+            value={@date_from}
+            class={[
+              "text-xs border rounded px-2 py-1 bg-white dark:bg-gray-700 dark:text-gray-300 focus:outline-none focus:ring-1",
+              if(Map.get(@filter_errors, :date_from),
+                do: "border-red-500 dark:border-red-500 focus:ring-red-500",
+                else: "border-gray-300 dark:border-gray-600 focus:ring-blue-500"
+              )
+            ]}
+          />
+          <label class="text-xs text-gray-500 dark:text-gray-400 whitespace-nowrap">To</label>
+          <input
+            type="datetime-local"
+            name="conn_date_to"
+            value={@date_to}
+            class={[
+              "text-xs border rounded px-2 py-1 bg-white dark:bg-gray-700 dark:text-gray-300 focus:outline-none focus:ring-1",
+              if(Map.get(@filter_errors, :date_to),
+                do: "border-red-500 dark:border-red-500 focus:ring-red-500",
+                else: "border-gray-300 dark:border-gray-600 focus:ring-blue-500"
+              )
+            ]}
+          />
+        </form>
         <span class="text-sm text-gray-500 dark:text-gray-400 whitespace-nowrap">
           <%= if @loading do %>
             Loading...
@@ -201,6 +234,33 @@
           id="conn-filter-form"
         >
           <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4 items-end">
+            <%!-- Host Filter --%>
+            <.reactive_filter_text_input
+              label={if(@subtab == "inbound", do: "Target Host", else: "Host")}
+              name="conn_filters[host]"
+              value={@conn_filters["host"] || ""}
+              placeholder="google|api"
+            />
+            <%!-- Connection ID Filter --%>
+            <div class="relative">
+              <.reactive_filter_text_input
+                label="Connection ID"
+                name="conn_filters[connection_id]"
+                value={@conn_filters["connection_id"] || ""}
+                placeholder="UUID..."
+                id="conn-id-filter"
+                class={
+                  if Map.has_key?(@filter_errors, :connection_id),
+                    do: "border-red-500 dark:border-red-500",
+                    else: ""
+                }
+              />
+              <%= if Map.has_key?(@filter_errors, :connection_id) do %>
+                <p class="absolute top-full left-0 z-10 mt-0.5 text-xs text-red-600 dark:text-red-400 bg-white dark:bg-gray-800 border border-red-200 dark:border-red-700 rounded px-1.5 py-0.5 whitespace-nowrap">
+                  {@filter_errors[:connection_id]}
+                </p>
+              <% end %>
+            </div>
             <%!-- Type Filter (inbound) / Pool Type Filter (outbound) --%>
             <%= if @subtab == "inbound" do %>
               <.reactive_filter_select
@@ -227,13 +287,6 @@
                 id="conn-pool-type-filter"
               />
             <% end %>
-            <%!-- Host Filter --%>
-            <.reactive_filter_text_input
-              label={if(@subtab == "inbound", do: "Target Host", else: "Host")}
-              name="conn_filters[host]"
-              value={@conn_filters["host"] || ""}
-              placeholder="Search host..."
-            />
             <%!-- Status Filter --%>
             <.reactive_filter_select
               label="Status"
@@ -241,14 +294,6 @@
               value={@conn_filters["status"] || ""}
               options={[{"All", ""}, {"Active", "active"}, {"Closed", "closed"}]}
               id="conn-status-filter"
-            />
-            <%!-- Connection ID Filter --%>
-            <.reactive_filter_text_input
-              label="Connection ID"
-              name="conn_filters[connection_id]"
-              value={@conn_filters["connection_id"] || ""}
-              placeholder="UUID..."
-              id="conn-id-filter"
             />
             <%!-- Time Range Filter --%>
             <.reactive_filter_select
@@ -258,15 +303,17 @@
               options={FilterHelpers.time_range_options()}
               id="conn-time-range-filter"
               phx-change="change_conn_time_range"
+              phx-target={@myself}
             />
-            <%!-- Custom Date Range Inputs --%>
             <.reactive_filter_text_input
               :if={@conn_time_range == :custom}
               label="From"
               name="conn_date_from"
               value={@date_from}
               type="datetime-local"
+              error={Map.get(@filter_errors, :date_from)}
               phx-change="change_conn_date_range"
+              phx-target={@myself}
             />
             <.reactive_filter_text_input
               :if={@conn_time_range == :custom}
@@ -274,7 +321,9 @@
               name="conn_date_to"
               value={@date_to}
               type="datetime-local"
+              error={Map.get(@filter_errors, :date_to)}
               phx-change="change_conn_date_range"
+              phx-target={@myself}
             />
           </div>
 
@@ -331,11 +380,19 @@
                 type="button"
                 phx-click="refresh"
                 phx-target={@myself}
+                disabled={map_size(@filter_errors) > 0}
                 class={[
-                  "h-[38px] px-3 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 whitespace-nowrap flex items-center phx-change-loading:opacity-75",
-                  @loading && "opacity-75"
+                  "h-[38px] px-3 py-2 text-white rounded-md focus:outline-none focus:ring-2 whitespace-nowrap flex items-center phx-click-loading:opacity-75",
+                  if(map_size(@filter_errors) > 0,
+                    do: "bg-gray-400 dark:bg-gray-600 cursor-not-allowed",
+                    else: "bg-blue-600 hover:bg-blue-700 focus:ring-blue-500"
+                  )
                 ]}
-                title="Refresh"
+                title={
+                  if map_size(@filter_errors) > 0,
+                    do: "Fix validation errors first",
+                    else: "Refresh"
+                }
               >
                 <.icon
                   name="hero-arrow-path"

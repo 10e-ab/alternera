@@ -9422,6 +9422,17 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   defp to_binary(val) when is_binary(val), do: val
   defp to_binary(val) when is_list(val), do: IO.iodata_to_binary(val)
   defp to_binary(nil), do: ""
+  # Streaming body tuples {:stream, :chunked, ...} cannot be converted to string
+  defp to_binary({:stream, _, _}), do: ""
+
+  defp to_binary(val) when is_tuple(val) do
+    Logger.warning(
+      "to_binary: unexpected tuple value, returning empty string: #{inspect(val, limit: 5)}"
+    )
+
+    ""
+  end
+
   defp to_binary(val), do: to_string(val)
 
   # Redirect loop detection using ETS for tracking

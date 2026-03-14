@@ -206,6 +206,39 @@
           <% end %>
         </select>
       </form>
+      <form
+        :if={@http_time_range == :custom}
+        phx-change="change_date_range"
+        phx-target={@myself}
+        class="flex items-center gap-2"
+      >
+        <label class="text-xs text-gray-500 dark:text-gray-400 whitespace-nowrap">From</label>
+        <input
+          type="datetime-local"
+          name="date_from"
+          value={@date_from}
+          class={[
+            "text-xs border rounded px-2 py-1 bg-white dark:bg-gray-700 dark:text-gray-300 focus:outline-none focus:ring-1",
+            if(Map.get(@filter_errors, :date_from),
+              do: "border-red-500 dark:border-red-500 focus:ring-red-500",
+              else: "border-gray-300 dark:border-gray-600 focus:ring-blue-500"
+            )
+          ]}
+        />
+        <label class="text-xs text-gray-500 dark:text-gray-400 whitespace-nowrap">To</label>
+        <input
+          type="datetime-local"
+          name="date_to"
+          value={@date_to}
+          class={[
+            "text-xs border rounded px-2 py-1 bg-white dark:bg-gray-700 dark:text-gray-300 focus:outline-none focus:ring-1",
+            if(Map.get(@filter_errors, :date_to),
+              do: "border-red-500 dark:border-red-500 focus:ring-red-500",
+              else: "border-gray-300 dark:border-gray-600 focus:ring-blue-500"
+            )
+          ]}
+        />
+      </form>
       <span class="text-sm text-gray-500 dark:text-gray-400 whitespace-nowrap">
         <%= if @loading do %>
           Loading...
@@ -250,11 +283,18 @@
           type="button"
           phx-click="refresh"
           phx-target={@myself}
+          disabled={map_size(@filter_errors) > 0}
           class={[
-            "p-1.5 text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/30 rounded transition-colors",
-            @loading && "opacity-75"
+            "p-1.5 rounded transition-colors",
+            if(map_size(@filter_errors) > 0,
+              do: "text-gray-300 dark:text-gray-600 cursor-not-allowed",
+              else:
+                "text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/30"
+            )
           ]}
-          title="Refresh"
+          title={
+            if(map_size(@filter_errors) > 0, do: "Fix validation errors first", else: "Refresh")
+          }
           aria-label="Refresh"
         >
           <.icon
@@ -300,37 +340,13 @@
           options={["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS", "HEAD", "CONNECT"]}
           selected={@filters["methods"] || []}
         />
-        <%!-- ID Filter --%>
-        <.reactive_filter_text_input
-          label="Exchange ID"
-          name="filters[id]"
-          value={@filters["id"] || ""}
-          placeholder="Search by ID... (use | for OR)"
-          id="id-filter"
-        />
         <%!-- URL Filter --%>
         <.reactive_filter_text_input
           label="URL"
           name="filters[url]"
           value={@filters["url"] || ""}
-          placeholder="Search URL... (use | for OR: google|microsoft)"
+          placeholder="google|microsoft"
           id="url-filter"
-        />
-        <%!-- Query Params Filter --%>
-        <.reactive_filter_text_input
-          label="Query Params"
-          name="filters[query_params]"
-          value={@filters["query_params"] || ""}
-          placeholder="Search params... (use | for OR: user_id|api_key)"
-          id="query-params-filter"
-        />
-        <%!-- Headers Filter --%>
-        <.reactive_filter_text_input
-          label="Headers"
-          name="filters[headers]"
-          value={@filters["headers"] || ""}
-          placeholder="Search headers... (use | for OR: json|xml|yaml)"
-          id="headers-filter"
         />
         <%!-- Body Filter --%>
         <div>
@@ -347,17 +363,33 @@
             type="text"
             name="filters[body]"
             value={@filters["body"] || ""}
-            placeholder="Search body... (use | for OR: error|success)"
+            placeholder="error|success"
             id="body-filter"
             class="w-full h-[38px] px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
           />
         </div>
+        <%!-- Headers Filter --%>
+        <.reactive_filter_text_input
+          label="Headers"
+          name="filters[headers]"
+          value={@filters["headers"] || ""}
+          placeholder="json|xml"
+          id="headers-filter"
+        />
+        <%!-- Query Params Filter --%>
+        <.reactive_filter_text_input
+          label="Query Params"
+          name="filters[query_params]"
+          value={@filters["query_params"] || ""}
+          placeholder="user_id|api_key"
+          id="query-params-filter"
+        />
         <%!-- Status Filter --%>
         <.reactive_filter_text_input
           label="Status"
           name="filters[status]"
           value={@filters["status"] || ""}
-          placeholder="e.g., 200, 404, 500"
+          placeholder="200|404|5xx"
           id="status-filter"
         />
         <%!-- Protocol Filter (Server) --%>
@@ -408,7 +440,7 @@
         />
 
         <%!-- Request Body Size Filter --%>
-        <div>
+        <div class="relative">
           <label class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-2 whitespace-nowrap h-5 block">
             Request Size
           </label>
@@ -417,7 +449,7 @@
             name="filters[request_body_size]"
             id="request-body-size-filter"
             value={@filters["request_body_size"] || ""}
-            placeholder=">100KB, <1MB, 500KB"
+            placeholder=">100&<1MB"
             class={[
               "w-full h-[38px] px-3 py-2 text-sm border rounded-md focus:outline-none focus:ring-2",
               if Map.get(@filter_errors, :request_body_size) do
@@ -430,14 +462,14 @@
           />
           <p
             :if={Map.get(@filter_errors, :request_body_size)}
-            class="mt-1 text-xs text-red-600 dark:text-red-400"
+            class="absolute top-full left-0 mt-0.5 text-xs text-red-600 dark:text-red-400 whitespace-nowrap"
           >
             {Map.get(@filter_errors, :request_body_size)}
           </p>
         </div>
 
         <%!-- Response Body Size Filter --%>
-        <div>
+        <div class="relative">
           <label class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-2 whitespace-nowrap h-5 block">
             Response Size
           </label>
@@ -446,7 +478,7 @@
             name="filters[response_body_size]"
             id="response-body-size-filter"
             value={@filters["response_body_size"] || ""}
-            placeholder=">100KB, <1MB, 500KB"
+            placeholder=">100&<1MB"
             class={[
               "w-full h-[38px] px-3 py-2 text-sm border rounded-md focus:outline-none focus:ring-2",
               if Map.get(@filter_errors, :response_body_size) do
@@ -459,29 +491,69 @@
           />
           <p
             :if={Map.get(@filter_errors, :response_body_size)}
-            class="mt-1 text-xs text-red-600 dark:text-red-400"
+            class="absolute top-full left-0 mt-0.5 text-xs text-red-600 dark:text-red-400 whitespace-nowrap"
           >
             {Map.get(@filter_errors, :response_body_size)}
           </p>
         </div>
 
-        <%!-- Inbound Connection ID --%>
-        <.reactive_filter_text_input
-          label="Inbound Conn ID"
-          name="filters[inbound_connection_id]"
-          value={@filters["inbound_connection_id"] || ""}
-          placeholder="UUID..."
-          id="inbound-connection-id-filter"
-        />
+        <%!-- Exchange ID Filter --%>
+        <div class="relative">
+          <label class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-2 whitespace-nowrap h-5 block">
+            Exchange ID
+          </label>
+          <input
+            type="text"
+            name="filters[id]"
+            id="id-filter"
+            value={@filters["id"] || ""}
+            placeholder="UUID..."
+            class={[
+              "w-full h-[38px] px-3 py-2 text-sm border rounded-md focus:outline-none focus:ring-2",
+              if Map.get(@filter_errors, :id) do
+                "border-red-500 dark:border-red-500 focus:ring-red-500"
+              else
+                "border-gray-300 dark:border-gray-600 focus:ring-blue-500"
+              end,
+              "dark:bg-gray-700 dark:text-white"
+            ]}
+          />
+          <p
+            :if={Map.get(@filter_errors, :id)}
+            class="absolute top-full left-0 mt-0.5 text-xs text-red-600 dark:text-red-400 whitespace-nowrap"
+          >
+            {Map.get(@filter_errors, :id)}
+          </p>
+        </div>
 
-        <%!-- Outbound Connection ID --%>
-        <.reactive_filter_text_input
-          label="Outbound Conn ID"
-          name="filters[outbound_connection_id]"
-          value={@filters["outbound_connection_id"] || ""}
-          placeholder="UUID..."
-          id="outbound-connection-id-filter"
-        />
+        <%!-- Connection ID --%>
+        <div class="relative">
+          <label class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-2 whitespace-nowrap h-5 block">
+            Connection ID
+          </label>
+          <input
+            type="text"
+            name="filters[connection_id]"
+            id="connection-id-filter"
+            value={@filters["connection_id"] || ""}
+            placeholder="UUID..."
+            class={[
+              "w-full h-[38px] px-3 py-2 text-sm border rounded-md focus:outline-none focus:ring-2",
+              if Map.get(@filter_errors, :connection_id) do
+                "border-red-500 dark:border-red-500 focus:ring-red-500"
+              else
+                "border-gray-300 dark:border-gray-600 focus:ring-blue-500"
+              end,
+              "dark:bg-gray-700 dark:text-white"
+            ]}
+          />
+          <p
+            :if={Map.get(@filter_errors, :connection_id)}
+            class="absolute top-full left-0 mt-0.5 text-xs text-red-600 dark:text-red-400 whitespace-nowrap"
+          >
+            {Map.get(@filter_errors, :connection_id)}
+          </p>
+        </div>
 
         <%!-- Time Range --%>
         <.reactive_filter_select
@@ -498,13 +570,13 @@
           phx-target={@myself}
         />
 
-        <%!-- Custom Date Range Inputs --%>
         <.reactive_filter_text_input
           :if={@http_time_range == :custom}
           label="From Date"
           name="date_from"
           value={@date_from}
           type="datetime-local"
+          error={Map.get(@filter_errors, :date_from)}
           phx-change="change_date_range"
           phx-target={@myself}
         />
@@ -514,6 +586,7 @@
           name="date_to"
           value={@date_to}
           type="datetime-local"
+          error={Map.get(@filter_errors, :date_to)}
           phx-change="change_date_range"
           phx-target={@myself}
         />
@@ -580,9 +653,15 @@
             type="button"
             phx-click="refresh"
             phx-target={@myself}
+            disabled={map_size(@filter_errors) > 0}
+            title={if(map_size(@filter_errors) > 0, do: "Fix validation errors first", else: nil)}
             class={[
-              "px-3 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 whitespace-nowrap flex items-center",
-              @loading && "opacity-75"
+              "px-3 py-2 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 whitespace-nowrap flex items-center phx-click-loading:opacity-75",
+              if(map_size(@filter_errors) > 0,
+                do:
+                  "bg-gray-300 dark:bg-gray-700 text-gray-500 dark:text-gray-400 cursor-not-allowed",
+                else: "bg-blue-600 text-white hover:bg-blue-700"
+              )
             ]}
           >
             <.icon

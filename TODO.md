@@ -1,8 +1,21 @@
 # TODO List
+
+## ⚠️ PENDING BREAKING SCHEMA CHANGES (ralph/api-key-roles)
+These changes are deferred because we share the database with other sessions.
+Must be done before the feature is complete:
+- [ ] Remove required `tenant_id` from `ApiKey` (currently kept to avoid breaking shared DB)
+- [ ] Make `user_id` required on `ApiKey` (currently optional)
+- [ ] Run one-off migration script `scripts/migrate_tenant_api_keys.exs` per installation
 - [ ] Should we support a MCP user that is super admin and can access all tenants?
+- [x] The or filter | and , in the filter does not work for all columns. Should we drop the support, since we now have Advanced Search
+- [x] Unify the location of time range 
+- [ ] The proxy overhead seams to high for my local tenant
+- [ ] Add support for Roles for the API and the MCP users
+
 
 ## UI/Frontend
 - [ ] Manually test body transformers
+- [ ] Unify style for hover over collapsed views
 ### High Priority
 
 ### Search & Monitoring

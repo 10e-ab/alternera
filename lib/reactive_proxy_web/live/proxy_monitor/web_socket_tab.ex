@@ -13,10 +13,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
   require Ash.Query
 
   import ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers
-  import Ecto.Query, only: [from: 2, select: 3]
+  import Ecto.Query, only: [dynamic: 1, dynamic: 2, from: 2, select: 3]
 
   alias ReactiveProxy.Proxy.WebSocketSession
   alias ReactiveProxy.Repo
+  alias ReactiveProxy.Search.QueryBuilder
   alias ReactiveProxyWeb.ProxyMonitor.PaginationHelpers
   alias ReactiveProxyWeb.ProxyMonitor.Shared.ScanCap
 
@@ -44,6 +45,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
      |> assign(:ws_session_filter_timer, nil)
      |> assign(:ws_session_filter_ref, nil)
      |> assign(:loading, false)
+     |> assign(:filter_errors, %{})
      |> assign(:expanded_rows, MapSet.new())
      |> assign(:scan_capped_from, nil)
      |> assign(:scan_cap_limit, nil)
@@ -98,7 +100,27 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
   end
 
   def update(%{set_time_range: :custom}, socket) do
-    {:ok, assign(socket, :ws_time_range, :custom)}
+    filter_errors =
+      FilterHelpers.validate_date_range_fields(
+        socket.assigns.filter_errors,
+        socket.assigns.date_from,
+        socket.assigns.date_to
+      )
+
+    socket =
+      socket
+      |> assign(:ws_time_range, :custom)
+      |> assign(:filter_errors, filter_errors)
+      |> assign(:ws_page, 1)
+
+    socket =
+      if map_size(filter_errors) == 0 do
+        load_websocket_data(socket)
+      else
+        socket
+      end
+
+    {:ok, socket}
   end
 
   def update(%{set_time_range: time_range}, socket) do
@@ -107,6 +129,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
       |> assign(:ws_time_range, time_range)
       |> assign(:date_from, "")
       |> assign(:date_to, "")
+      |> assign(:filter_errors, %{})
       |> assign(:ws_page, 1)
       |> load_websocket_data()
 
@@ -139,11 +162,33 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
       initial_date_from = assigns[:initial_date_from] || ""
       initial_date_to = assigns[:initial_date_to] || ""
 
+      {initial_date_from, initial_date_to} =
+        if initial_time_range == :custom do
+          FilterHelpers.default_custom_date_range(
+            initial_date_from,
+            initial_date_to,
+            assigns[:timezone] || "UTC"
+          )
+        else
+          {initial_date_from, initial_date_to}
+        end
+
+      initial_filter_errors =
+        validate_ws_filters(initial_filters)
+        |> then(fn errors ->
+          if initial_time_range == :custom do
+            FilterHelpers.validate_date_range_fields(errors, initial_date_from, initial_date_to)
+          else
+            errors
+          end
+        end)
+
       socket
       |> assign(:initialized, true)
       |> assign(:ws_session_filters, initial_filters)
       |> assign(:ws_session_filter_form, to_form(initial_filters))
       |> assign(:ws_session_active_filter_count, count_active_filters(initial_filters))
+      |> assign(:filter_errors, initial_filter_errors)
       |> assign(:ws_time_range, initial_time_range)
       |> assign(:date_from, initial_date_from)
       |> assign(:date_to, initial_date_to)
@@ -194,6 +239,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
         |> assign(:ws_session_filter_timer, timer)
         |> assign(:ws_session_filter_ref, ref)
         |> assign(:loading, true)
+        |> assign(:filter_errors, validate_ws_filters(filters))
 
       {:noreply, socket}
     else
@@ -213,14 +259,28 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
   end
 
   def handle_event("change_ws_time_range", %{"time_range" => "custom"}, socket) do
-    socket = assign(socket, :ws_time_range, :custom)
+    timezone = socket.assigns.timezone
+
+    {date_from, date_to} =
+      FilterHelpers.default_custom_date_range(
+        socket.assigns.date_from,
+        socket.assigns.date_to,
+        timezone
+      )
+
+    socket =
+      socket
+      |> assign(:ws_time_range, :custom)
+      |> assign(:date_from, date_from)
+      |> assign(:date_to, date_to)
+      |> assign(:filter_errors, %{})
 
     notify_parent(
       {:url_params_changed,
        %{
          "time_range" => "custom",
-         "date_from" => socket.assigns.date_from,
-         "date_to" => socket.assigns.date_to
+         "date_from" => date_from,
+         "date_to" => date_to
        }}
     )
 
@@ -233,6 +293,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
     socket =
       socket
       |> assign(:ws_time_range, time_range)
+      |> assign(:filter_errors, %{})
       |> assign(:ws_page, 1)
       |> load_websocket_data()
 
@@ -339,6 +400,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
     |> assign(:ws_session_filters, initial_filters)
     |> assign(:ws_session_filter_form, to_form(initial_filters))
     |> assign(:ws_session_active_filter_count, 0)
+    |> assign(:filter_errors, %{})
     |> assign(:ws_page, 1)
     |> load_websocket_data()
   end
@@ -393,8 +455,9 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
   defp session_url_matches?(_session, ""), do: true
 
   defp session_url_matches?(session, url_filter) do
-    upstream_url = Map.get(session, :upstream_url) || ""
-    String.contains?(String.downcase(upstream_url), String.downcase(url_filter))
+    terms = QueryBuilder.parse_or_terms(url_filter)
+    value = String.downcase(Map.get(session, :upstream_url) || "")
+    Enum.any?(terms, fn term -> String.contains?(value, String.downcase(term)) end)
   end
 
   defp session_status_matches?(_session, nil), do: true
@@ -417,8 +480,9 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
   defp session_host_matches?(_session, ""), do: true
 
   defp session_host_matches?(session, host_filter) do
-    upstream_host = Map.get(session, :upstream_host) || ""
-    String.contains?(String.downcase(upstream_host), String.downcase(host_filter))
+    terms = QueryBuilder.parse_or_terms(host_filter)
+    value = String.downcase(Map.get(session, :upstream_host) || "")
+    Enum.any?(terms, fn term -> String.contains?(value, String.downcase(term)) end)
   end
 
   defp session_connection_matches?(_session, nil), do: true
@@ -429,48 +493,90 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
   end
 
   defp handle_date_range_change(socket, date_from, date_to) do
+    filter_errors =
+      FilterHelpers.validate_date_range_fields(socket.assigns.filter_errors, date_from, date_to)
+
     socket =
       socket
       |> assign(:ws_time_range, :custom)
       |> assign(:date_from, date_from)
       |> assign(:date_to, date_to)
+      |> assign(:filter_errors, filter_errors)
       |> assign(:ws_page, 1)
 
-    # Reload if we have both dates
     socket =
-      if date_from != "" and date_to != "" do
+      if map_size(filter_errors) == 0 do
         load_websocket_data(socket)
       else
         socket
       end
 
-    notify_parent(
-      {:url_params_changed,
-       %{
-         "time_range" => "custom",
-         "date_from" => date_from,
-         "date_to" => date_to
-       }}
-    )
+    url_params =
+      socket.assigns.ws_session_filters
+      |> filters_to_url_params()
+      |> Map.merge(%{
+        "time_range" => "custom",
+        "date_from" => date_from,
+        "date_to" => date_to
+      })
+
+    notify_parent({:url_params_changed, url_params})
 
     {:noreply, socket}
   end
 
   defp apply_filters_immediately(socket, filters) do
-    # Calculate active filter count
+    filter_errors =
+      validate_ws_filters(filters)
+      |> then(fn errors ->
+        if socket.assigns.ws_time_range == :custom do
+          FilterHelpers.validate_date_range_fields(
+            errors,
+            socket.assigns.date_from,
+            socket.assigns.date_to
+          )
+        else
+          errors
+        end
+      end)
+
     active_count = count_active_filters(filters)
 
-    # Update assigns and reload data
-    socket
-    |> assign(:ws_session_filters, filters)
-    |> assign(:ws_session_filter_form, to_form(filters))
-    |> assign(:ws_session_active_filter_count, active_count)
-    |> assign(:ws_page, 1)
-    |> assign(:ws_session_filter_timer, nil)
-    |> load_websocket_data()
-    |> tap(fn _socket ->
-      # Notify parent to update URL
-      notify_parent({:url_params_changed, filters_to_url_params(filters)})
+    socket =
+      socket
+      |> assign(:ws_session_filters, filters)
+      |> assign(:ws_session_filter_form, to_form(filters))
+      |> assign(:ws_session_active_filter_count, active_count)
+      |> assign(:ws_page, 1)
+      |> assign(:ws_session_filter_timer, nil)
+      |> assign(:filter_errors, filter_errors)
+
+    notify_parent({:url_params_changed, filters_with_time_range(filters, socket)})
+
+    if map_size(filter_errors) == 0 do
+      load_websocket_data(socket)
+    else
+      socket
+    end
+  end
+
+  defp filters_with_time_range(filters, socket) do
+    time_range_str =
+      case socket.assigns.ws_time_range do
+        :custom -> "custom"
+        n -> to_string(n)
+      end
+
+    filters_to_url_params(filters)
+    |> Map.put("time_range", time_range_str)
+    |> then(fn p ->
+      if socket.assigns.ws_time_range == :custom do
+        p
+        |> Map.put("date_from", socket.assigns.date_from)
+        |> Map.put("date_to", socket.assigns.date_to)
+      else
+        p
+      end
     end)
   end
 
@@ -506,6 +612,24 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
     old_filters["url"] != new_filters["url"] or
       old_filters["upstream_host"] != new_filters["upstream_host"] or
       old_filters["inbound_connection_id"] != new_filters["inbound_connection_id"]
+  end
+
+  defp validate_ws_filters(filters) do
+    %{}
+    |> validate_ws_uuid_field(filters, "inbound_connection_id", :inbound_connection_id)
+  end
+
+  defp validate_ws_uuid_field(errors, filters, key, atom_key) do
+    case filters[key] do
+      value when is_binary(value) and value != "" ->
+        case QueryBuilder.validate_uuid_filter(value) do
+          {:error, msg} -> Map.put(errors, atom_key, msg)
+          :ok -> errors
+        end
+
+      _ ->
+        errors
+    end
   end
 
   defp notify_parent(msg) do
@@ -634,7 +758,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
   defp apply_url_filter(query, ""), do: query
 
   defp apply_url_filter(query, url) do
-    Ash.Query.filter(query, contains(upstream_url, ^url))
+    QueryBuilder.apply_or_ilike_filter(query, QueryBuilder.parse_or_terms(url), :upstream_url)
   end
 
   defp apply_status_filter(query, nil), do: query
@@ -656,7 +780,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
   defp apply_upstream_host_filter(query, ""), do: query
 
   defp apply_upstream_host_filter(query, host_filter) do
-    Ash.Query.filter(query, contains(upstream_host, ^host_filter))
+    QueryBuilder.apply_or_ilike_filter(
+      query,
+      QueryBuilder.parse_or_terms(host_filter),
+      :upstream_host
+    )
   end
 
   defp apply_inbound_connection_id_filter(query, nil), do: query
@@ -773,7 +901,28 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
   end
 
   defp filter_by_upstream_host(query, host) when is_binary(host) and host != "" do
-    from ws in query, where: ilike(ws.upstream_host, ^"%#{host}%")
+    terms = QueryBuilder.parse_or_terms(host)
+
+    case terms do
+      [] ->
+        query
+
+      [single] ->
+        pattern = "%#{QueryBuilder.escape_like_pattern(single)}%"
+        from ws in query, where: ilike(ws.upstream_host, ^pattern)
+
+      multiple ->
+        conditions =
+          Enum.map(multiple, fn term ->
+            pattern = "%#{QueryBuilder.escape_like_pattern(term)}%"
+            dynamic([ws], ilike(ws.upstream_host, ^pattern))
+          end)
+
+        combined =
+          Enum.reduce(conditions, dynamic(false), fn cond, acc -> dynamic(^acc or ^cond) end)
+
+        from ws in query, where: ^combined
+    end
   end
 
   defp filter_by_upstream_host(query, _), do: query
@@ -794,7 +943,28 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
   defp filter_by_session_status(query, _), do: query
 
   defp filter_by_url(query, url) when is_binary(url) and url != "" do
-    from ws in query, where: ilike(ws.upstream_url, ^"%#{url}%")
+    terms = QueryBuilder.parse_or_terms(url)
+
+    case terms do
+      [] ->
+        query
+
+      [single] ->
+        pattern = "%#{QueryBuilder.escape_like_pattern(single)}%"
+        from ws in query, where: ilike(ws.upstream_url, ^pattern)
+
+      multiple ->
+        conditions =
+          Enum.map(multiple, fn term ->
+            pattern = "%#{QueryBuilder.escape_like_pattern(term)}%"
+            dynamic([ws], ilike(ws.upstream_url, ^pattern))
+          end)
+
+        combined =
+          Enum.reduce(conditions, dynamic(false), fn cond, acc -> dynamic(^acc or ^cond) end)
+
+        from ws in query, where: ^combined
+    end
   end
 
   defp filter_by_url(query, _), do: query

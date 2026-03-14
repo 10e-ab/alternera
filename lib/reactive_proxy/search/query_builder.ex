@@ -8,6 +8,7 @@ defmodule ReactiveProxy.Search.QueryBuilder do
   """
 
   import Ash.Query
+  import Ash.Expr
   require Logger
 
   @doc """
@@ -336,13 +337,16 @@ defmodule ReactiveProxy.Search.QueryBuilder do
   defp apply_string_field(query, field, operator, value, negate) do
     case {operator, negate} do
       {"contains", false} ->
-        filter(query, ilike(^Ash.Expr.ref(field), ^"%#{value}%"))
+        pattern = "%#{escape_like_pattern(value)}%"
+        filter(query, ilike(^Ash.Expr.ref(field), ^pattern))
 
       {"contains", true} ->
-        filter(query, not ilike(^Ash.Expr.ref(field), ^"%#{value}%"))
+        pattern = "%#{escape_like_pattern(value)}%"
+        filter(query, not ilike(^Ash.Expr.ref(field), ^pattern))
 
       {"not_contains", _} ->
-        filter(query, not ilike(^Ash.Expr.ref(field), ^"%#{value}%"))
+        pattern = "%#{escape_like_pattern(value)}%"
+        filter(query, not ilike(^Ash.Expr.ref(field), ^pattern))
 
       {"eq", false} ->
         filter(query, ^Ash.Expr.ref(field) == ^value)
@@ -439,7 +443,7 @@ defmodule ReactiveProxy.Search.QueryBuilder do
 
   # Body field handler (request_body, response_body)
   defp apply_body_field(query, field, operator, value, negate) do
-    pattern = "%#{value}%"
+    pattern = "%#{escape_like_pattern(value)}%"
 
     case {operator, negate} do
       {"contains", false} ->
@@ -509,46 +513,65 @@ defmodule ReactiveProxy.Search.QueryBuilder do
   defp apply_proxy_user_filter(query, _operator, _value, _negate), do: query
 
   # Test result field handler
-  defp apply_test_result_field(query, operator, value, negate) do
-    case operator do
-      "eq" ->
-        result_atom = String.to_existing_atom(value)
-
-        if negate do
-          query
-          |> Ash.Query.load(:test_execution)
-          |> filter(test_execution.execution_result != ^result_atom)
-        else
-          query
-          |> Ash.Query.load(:test_execution)
-          |> filter(test_execution.execution_result == ^result_atom)
-        end
-
-      "not_eq" ->
-        result_atom = String.to_existing_atom(value)
-
-        query
-        |> Ash.Query.load(:test_execution)
-        |> filter(test_execution.execution_result != ^result_atom)
-
-      op when op in ["in", "not_in"] ->
-        results = parse_list_value(value)
-        result_atoms = Enum.map(results, &String.to_existing_atom/1)
-        should_negate = op == "not_in" or negate
-
-        if should_negate do
-          query
-          |> Ash.Query.load(:test_execution)
-          |> filter(test_execution.execution_result not in ^result_atoms)
-        else
-          query
-          |> Ash.Query.load(:test_execution)
-          |> filter(test_execution.execution_result in ^result_atoms)
-        end
-
-      _ ->
-        query
+  defp apply_test_result_field(query, "eq", value, negate) do
+    case safe_to_existing_atom(value) do
+      {:ok, result_atom} -> apply_test_result_eq(query, result_atom, negate)
+      :error -> log_unknown_test_result(query, value)
     end
+  end
+
+  defp apply_test_result_field(query, "not_eq", value, negate) do
+    case safe_to_existing_atom(value) do
+      # Flip negate: not_eq with negate=false → != (negate=true for eq)
+      # not_eq with negate=true → double-negation becomes == (negate=false for eq)
+      {:ok, result_atom} -> apply_test_result_eq(query, result_atom, !negate)
+      :error -> log_unknown_test_result(query, value)
+    end
+  end
+
+  defp apply_test_result_field(query, op, value, negate) when op in ["in", "not_in"] do
+    result_atoms =
+      value
+      |> parse_list_value()
+      |> Enum.flat_map(fn v ->
+        case safe_to_existing_atom(v) do
+          {:ok, atom} -> [atom]
+          :error -> []
+        end
+      end)
+
+    apply_test_result_list(query, result_atoms, op == "not_in" or negate)
+  end
+
+  defp apply_test_result_field(query, _operator, _value, _negate), do: query
+
+  defp apply_test_result_eq(query, result_atom, false) do
+    query
+    |> Ash.Query.load(:test_execution)
+    |> filter(test_execution.execution_result == ^result_atom)
+  end
+
+  defp apply_test_result_eq(query, result_atom, true) do
+    query
+    |> Ash.Query.load(:test_execution)
+    |> filter(test_execution.execution_result != ^result_atom)
+  end
+
+  defp apply_test_result_list(query, result_atoms, false) do
+    query
+    |> Ash.Query.load(:test_execution)
+    |> filter(test_execution.execution_result in ^result_atoms)
+  end
+
+  defp apply_test_result_list(query, result_atoms, true) do
+    query
+    |> Ash.Query.load(:test_execution)
+    |> filter(test_execution.execution_result not in ^result_atoms)
+  end
+
+  defp log_unknown_test_result(query, value) do
+    Logger.warning("Unknown test result value: #{inspect(value)}")
+    query
   end
 
   # Headers field handler - complex JSONB operations
@@ -793,6 +816,12 @@ defmodule ReactiveProxy.Search.QueryBuilder do
   defp parse_boolean(_), do: false
 
   # Helper to parse list values
+  defp safe_to_existing_atom(value) when is_binary(value) do
+    {:ok, String.to_existing_atom(value)}
+  rescue
+    ArgumentError -> :error
+  end
+
   defp parse_list_value(value) when is_list(value), do: value
 
   defp parse_list_value(value) when is_binary(value) do
@@ -804,7 +833,13 @@ defmodule ReactiveProxy.Search.QueryBuilder do
 
   # Helper to parse integer values
   defp parse_integer(value) when is_integer(value), do: value
-  defp parse_integer(value) when is_binary(value), do: String.to_integer(value)
+
+  defp parse_integer(value) when is_binary(value) do
+    case Integer.parse(value) do
+      {int, ""} -> int
+      _ -> raise ArgumentError, "expected integer, got: #{inspect(value)}"
+    end
+  end
 
   # Validate a single condition
   defp validate_condition(condition) do
@@ -835,6 +870,7 @@ defmodule ReactiveProxy.Search.QueryBuilder do
   defp valid_field?(field) do
     field in [
       "id",
+      "exchange_id",
       "url",
       "method",
       "status_code",
@@ -995,6 +1031,7 @@ defmodule ReactiveProxy.Search.QueryBuilder do
       apply_method_filter(query, nil)  # no-op
   """
   def apply_method_filter(query, nil), do: query
+  def apply_method_filter(query, ""), do: query
   def apply_method_filter(query, []), do: query
 
   def apply_method_filter(query, methods) when is_list(methods) do
@@ -1004,76 +1041,88 @@ defmodule ReactiveProxy.Search.QueryBuilder do
   @doc """
   Filter by URL content (case-insensitive partial match).
 
+  Supports OR operator with `|` separator.
+
   ## Examples
 
-      apply_url_filter(query, "api.example.com")
-      apply_url_filter(query, nil)  # no-op
+      apply_url_filter(query, "example.com")
+      apply_url_filter(query, "google|microsoft")
   """
   def apply_url_filter(query, nil), do: query
   def apply_url_filter(query, ""), do: query
 
   def apply_url_filter(query, url_filter) do
-    filter(query, ilike(url, ^"%#{url_filter}%"))
+    terms = parse_or_terms(url_filter)
+    apply_or_ilike_filter(query, terms, :url)
   end
 
   @doc """
   Filter by status code or range.
 
-  Supports:
+  Supports `|` for OR between multiple terms.
+
   - Exact codes: "200", "404"
   - Ranges: "2xx", "3xx", "4xx", "5xx"
-  - Comma-separated: "200,404,500"
+  - OR: "200|404", "2xx|500"
 
-  Note: `"5xx"` matches all codes ≥ 500 with no upper bound, including non-standard
-  CDN codes (e.g. 600–999). This is consistent with `TimelineStatusCodes`.
+  Note: `"5xx"` matches all codes ≥ 500 with no upper bound.
 
   ## Examples
 
       apply_status_filter(query, "200")
       apply_status_filter(query, "2xx")
-      apply_status_filter(query, "200,404")
+      apply_status_filter(query, "200|404|5xx")
   """
   def apply_status_filter(query, nil), do: query
   def apply_status_filter(query, ""), do: query
 
-  def apply_status_filter(query, "2xx"),
-    do: filter(query, status_code >= 200 and status_code < 300)
-
-  def apply_status_filter(query, "3xx"),
-    do: filter(query, status_code >= 300 and status_code < 400)
-
-  def apply_status_filter(query, "4xx"),
-    do: filter(query, status_code >= 400 and status_code < 500)
-
-  def apply_status_filter(query, "5xx"),
-    # No upper bound — matches 5xx and non-standard codes ≥ 600 (e.g. CDN codes),
-    # consistent with TimelineStatusCodes and search_live.ex apply_status_filter/2.
-    do: filter(query, status_code >= 500)
-
   def apply_status_filter(query, status_filter) do
-    status_codes = parse_status_codes(status_filter)
-    apply_status_codes_filter(query, status_codes)
-  end
+    terms =
+      status_filter
+      |> String.split("|")
+      |> Enum.map(&String.trim/1)
+      |> Enum.reject(&(&1 == ""))
 
-  defp parse_status_codes(status_filter) do
-    status_filter
-    |> String.split(",")
-    |> Enum.map(&String.trim/1)
-    |> Enum.reject(&(&1 == ""))
-    |> Enum.map(&parse_single_status_code/1)
-    |> Enum.reject(&is_nil/1)
-  end
+    case terms do
+      [] ->
+        query
 
-  defp parse_single_status_code(s) do
-    case Integer.parse(s) do
-      {code, ""} -> code
-      _ -> nil
+      [single] ->
+        apply_single_status_term(query, single)
+
+      terms ->
+        [first | rest] = terms
+        initial = build_status_term_expr(first)
+
+        combined =
+          Enum.reduce(rest, initial, fn term, acc ->
+            term_expr = build_status_term_expr(term)
+            expr(^acc or ^term_expr)
+          end)
+
+        filter(query, ^combined)
     end
   end
 
-  defp apply_status_codes_filter(query, []), do: query
-  defp apply_status_codes_filter(query, [code]), do: filter(query, status_code == ^code)
-  defp apply_status_codes_filter(query, codes), do: filter(query, status_code in ^codes)
+  defp apply_single_status_term(query, code) do
+    filter(query, ^build_status_term_expr(code))
+  end
+
+  defp build_status_term_expr("2xx"), do: expr(status_code >= 200 and status_code < 300)
+  defp build_status_term_expr("3xx"), do: expr(status_code >= 300 and status_code < 400)
+  defp build_status_term_expr("4xx"), do: expr(status_code >= 400 and status_code < 500)
+  defp build_status_term_expr("5xx"), do: expr(status_code >= 500)
+
+  defp build_status_term_expr(code) do
+    case Integer.parse(code) do
+      {code_int, ""} ->
+        expr(status_code == ^code_int)
+
+      _ ->
+        Logger.warning("[QueryBuilder] Invalid status filter term, skipping: #{inspect(code)}")
+        expr(false)
+    end
+  end
 
   @doc """
   Filter by header content (searches both request and response headers).
@@ -1089,22 +1138,42 @@ defmodule ReactiveProxy.Search.QueryBuilder do
   def apply_headers_filter(query, ""), do: query
 
   def apply_headers_filter(query, search_str) do
-    search_terms = parse_or_terms(search_str)
+    case parse_or_terms(search_str) do
+      [] ->
+        query
 
-    Enum.reduce(search_terms, query, fn term, acc_query ->
-      pattern = "%#{String.downcase(term)}%"
+      [first | rest] ->
+        fp = "%#{String.downcase(escape_like_pattern(first))}%"
 
-      filter(
-        acc_query,
-        fragment(
-          "(CAST(? AS TEXT) ILIKE ? OR CAST(? AS TEXT) ILIKE ?)",
-          request_headers,
-          ^pattern,
-          response_headers,
-          ^pattern
-        )
-      )
-    end)
+        initial =
+          expr(
+            fragment(
+              "(CAST(? AS TEXT) ILIKE ? OR CAST(? AS TEXT) ILIKE ?)",
+              request_headers,
+              ^fp,
+              response_headers,
+              ^fp
+            )
+          )
+
+        combined =
+          Enum.reduce(rest, initial, fn term, acc ->
+            p = "%#{String.downcase(escape_like_pattern(term))}%"
+
+            expr(
+              ^acc or
+                fragment(
+                  "(CAST(? AS TEXT) ILIKE ? OR CAST(? AS TEXT) ILIKE ?)",
+                  request_headers,
+                  ^p,
+                  response_headers,
+                  ^p
+                )
+            )
+          end)
+
+        filter(query, ^combined)
+    end
   end
 
   @doc """
@@ -1121,12 +1190,22 @@ defmodule ReactiveProxy.Search.QueryBuilder do
   def apply_query_params_filter(query, ""), do: query
 
   def apply_query_params_filter(query, search_str) do
-    search_terms = parse_or_terms(search_str)
+    case parse_or_terms(search_str) do
+      [] ->
+        query
 
-    Enum.reduce(search_terms, query, fn term, acc_query ->
-      pattern = "%#{String.downcase(term)}%"
-      filter(acc_query, fragment("CAST(? AS TEXT) ILIKE ?", query_params, ^pattern))
-    end)
+      [first | rest] ->
+        fp = "%#{String.downcase(escape_like_pattern(first))}%"
+        initial = expr(fragment("CAST(? AS TEXT) ILIKE ?", query_params, ^fp))
+
+        combined =
+          Enum.reduce(rest, initial, fn term, acc ->
+            p = "%#{String.downcase(escape_like_pattern(term))}%"
+            expr(^acc or fragment("CAST(? AS TEXT) ILIKE ?", query_params, ^p))
+          end)
+
+        filter(query, ^combined)
+    end
   end
 
   @doc """
@@ -1143,22 +1222,42 @@ defmodule ReactiveProxy.Search.QueryBuilder do
   def apply_body_filter(query, ""), do: query
 
   def apply_body_filter(query, search_str) do
-    search_terms = parse_or_terms(search_str)
+    case parse_or_terms(search_str) do
+      [] ->
+        query
 
-    Enum.reduce(search_terms, query, fn term, acc_query ->
-      pattern = "%#{term}%"
+      [first | rest] ->
+        fp = "%#{escape_like_pattern(first)}%"
 
-      filter(
-        acc_query,
-        fragment(
-          "(? ILIKE ? OR ? ILIKE ?)",
-          request_text_body,
-          ^pattern,
-          response_text_body,
-          ^pattern
-        )
-      )
-    end)
+        initial =
+          expr(
+            fragment(
+              "(? ILIKE ? OR ? ILIKE ?)",
+              request_text_body,
+              ^fp,
+              response_text_body,
+              ^fp
+            )
+          )
+
+        combined =
+          Enum.reduce(rest, initial, fn term, acc ->
+            p = "%#{escape_like_pattern(term)}%"
+
+            expr(
+              ^acc or
+                fragment(
+                  "(? ILIKE ? OR ? ILIKE ?)",
+                  request_text_body,
+                  ^p,
+                  response_text_body,
+                  ^p
+                )
+            )
+          end)
+
+        filter(query, ^combined)
+    end
   end
 
   @doc """
@@ -1175,33 +1274,57 @@ defmodule ReactiveProxy.Search.QueryBuilder do
   def apply_all_filter(query, ""), do: query
 
   def apply_all_filter(query, search_str) do
-    search_terms = parse_or_terms(search_str)
+    case parse_or_terms(search_str) do
+      [] ->
+        query
 
-    if search_terms != [] do
-      Enum.reduce(search_terms, query, fn term, acc_query ->
-        pattern = "%#{term}%"
+      [first | rest] ->
+        fp = "%#{escape_like_pattern(first)}%"
 
-        filter(
-          acc_query,
-          fragment(
-            "(? ILIKE ? OR ? ILIKE ? OR CAST(? AS TEXT) ILIKE ? OR CAST(? AS TEXT) ILIKE ? OR ? ILIKE ? OR ? ILIKE ?)",
-            method,
-            ^pattern,
-            url,
-            ^pattern,
-            request_headers,
-            ^pattern,
-            response_headers,
-            ^pattern,
-            request_text_body,
-            ^pattern,
-            response_text_body,
-            ^pattern
+        initial =
+          expr(
+            fragment(
+              "(? ILIKE ? OR ? ILIKE ? OR CAST(? AS TEXT) ILIKE ? OR CAST(? AS TEXT) ILIKE ? OR ? ILIKE ? OR ? ILIKE ?)",
+              method,
+              ^fp,
+              url,
+              ^fp,
+              request_headers,
+              ^fp,
+              response_headers,
+              ^fp,
+              request_text_body,
+              ^fp,
+              response_text_body,
+              ^fp
+            )
           )
-        )
-      end)
-    else
-      query
+
+        combined =
+          Enum.reduce(rest, initial, fn term, acc ->
+            p = "%#{escape_like_pattern(term)}%"
+
+            expr(
+              ^acc or
+                fragment(
+                  "(? ILIKE ? OR ? ILIKE ? OR CAST(? AS TEXT) ILIKE ? OR CAST(? AS TEXT) ILIKE ? OR ? ILIKE ? OR ? ILIKE ?)",
+                  method,
+                  ^p,
+                  url,
+                  ^p,
+                  request_headers,
+                  ^p,
+                  response_headers,
+                  ^p,
+                  request_text_body,
+                  ^p,
+                  response_text_body,
+                  ^p
+                )
+            )
+          end)
+
+        filter(query, ^combined)
     end
   end
 
@@ -1236,33 +1359,59 @@ defmodule ReactiveProxy.Search.QueryBuilder do
   end
 
   @doc """
-  Filter by body size for a specific field.
+  Filter by request or response body size.
+
+  Supports `&` for AND (range queries) and `>=`/`<=` operators.
 
   ## Examples
 
       apply_body_size_filter(query, :request_body_size, ">100KB")
-      apply_body_size_filter(query, :response_body_size, "<1MB")
+      apply_body_size_filter(query, :response_body_size, ">=1MB")
+      apply_body_size_filter(query, :request_body_size, ">100KB&<1MB")
   """
   def apply_body_size_filter(query, _field, nil), do: query
   def apply_body_size_filter(query, _field, ""), do: query
 
   def apply_body_size_filter(query, field, size_filter) do
-    case parse_body_size(size_filter) do
-      {:ok, operator, size} ->
-        case {field, operator} do
-          {:request_body_size, :gt} -> filter(query, request_body_size > ^size)
-          {:request_body_size, :lt} -> filter(query, request_body_size < ^size)
-          {:request_body_size, :eq} -> filter(query, request_body_size == ^size)
-          {:response_body_size, :gt} -> filter(query, response_body_size > ^size)
-          {:response_body_size, :lt} -> filter(query, response_body_size < ^size)
-          {:response_body_size, :eq} -> filter(query, response_body_size == ^size)
-          _ -> query
-        end
+    conditions = parse_size_conditions(size_filter)
 
-      _ ->
-        query
-    end
+    Enum.reduce(conditions, query, fn
+      {:ok, operator, size}, q -> apply_size_comparison(q, field, operator, size)
+      :error, q -> q
+    end)
   end
+
+  defp apply_size_comparison(query, :request_body_size, :gt, size),
+    do: filter(query, request_body_size > ^size)
+
+  defp apply_size_comparison(query, :request_body_size, :gte, size),
+    do: filter(query, request_body_size >= ^size)
+
+  defp apply_size_comparison(query, :request_body_size, :lt, size),
+    do: filter(query, request_body_size < ^size)
+
+  defp apply_size_comparison(query, :request_body_size, :lte, size),
+    do: filter(query, request_body_size <= ^size)
+
+  defp apply_size_comparison(query, :request_body_size, :eq, size),
+    do: filter(query, request_body_size == ^size)
+
+  defp apply_size_comparison(query, :response_body_size, :gt, size),
+    do: filter(query, response_body_size > ^size)
+
+  defp apply_size_comparison(query, :response_body_size, :gte, size),
+    do: filter(query, response_body_size >= ^size)
+
+  defp apply_size_comparison(query, :response_body_size, :lt, size),
+    do: filter(query, response_body_size < ^size)
+
+  defp apply_size_comparison(query, :response_body_size, :lte, size),
+    do: filter(query, response_body_size <= ^size)
+
+  defp apply_size_comparison(query, :response_body_size, :eq, size),
+    do: filter(query, response_body_size == ^size)
+
+  defp apply_size_comparison(query, _field, _op, _size), do: query
 
   @doc """
   Filter by date range.
@@ -1363,14 +1512,105 @@ defmodule ReactiveProxy.Search.QueryBuilder do
       |> Enum.map(&String.trim/1)
       |> Enum.reject(&(&1 == ""))
 
-    if Enum.empty?(id_terms) do
-      query
-    else
-      Enum.reduce(id_terms, query, fn term, acc_query ->
-        escaped_term = escape_like_pattern(term)
-        filter(acc_query, fragment("CAST(? AS TEXT) ILIKE ?", id, ^"%#{escaped_term}%"))
-      end)
+    case id_terms do
+      [] ->
+        query
+
+      [first | rest] ->
+        fp = "%#{escape_like_pattern(first)}%"
+        initial = expr(fragment("CAST(? AS TEXT) ILIKE ?", id, ^fp))
+
+        combined =
+          Enum.reduce(rest, initial, fn term, acc ->
+            p = "%#{escape_like_pattern(term)}%"
+            expr(^acc or fragment("CAST(? AS TEXT) ILIKE ?", id, ^p))
+          end)
+
+        filter(query, ^combined)
     end
+  end
+
+  @doc """
+  Filter by inbound connection ID (UUID).
+
+  Silently ignores invalid UUIDs to prevent database errors.
+
+  ## Examples
+
+      apply_inbound_connection_id_filter(query, "550e8400-e29b-41d4-a716-446655440000")
+  """
+  def apply_inbound_connection_id_filter(query, nil), do: query
+  def apply_inbound_connection_id_filter(query, ""), do: query
+
+  def apply_inbound_connection_id_filter(query, id) do
+    case Ecto.UUID.cast(id) do
+      {:ok, _} -> filter(query, inbound_connection_id == ^id)
+      :error -> query
+    end
+  end
+
+  @doc """
+  Filter by connection ID — matches either inbound or outbound connection ID (UUID).
+
+  ## Examples
+
+      apply_connection_id_filter(query, "550e8400-e29b-41d4-a716-446655440000")
+  """
+  def apply_connection_id_filter(query, nil), do: query
+  def apply_connection_id_filter(query, ""), do: query
+
+  def apply_connection_id_filter(query, id) do
+    case Ecto.UUID.cast(id) do
+      {:ok, _} -> filter(query, inbound_connection_id == ^id or outbound_connection_id == ^id)
+      :error -> query
+    end
+  end
+
+  @doc """
+  Filter by outbound connection ID (UUID).
+
+  Silently ignores invalid UUIDs to prevent database errors.
+
+  ## Examples
+
+      apply_outbound_connection_id_filter(query, "550e8400-e29b-41d4-a716-446655440000")
+  """
+  def apply_outbound_connection_id_filter(query, nil), do: query
+  def apply_outbound_connection_id_filter(query, ""), do: query
+
+  def apply_outbound_connection_id_filter(query, id) do
+    case Ecto.UUID.cast(id) do
+      {:ok, _} -> filter(query, outbound_connection_id == ^id)
+      :error -> query
+    end
+  end
+
+  @doc """
+  Apply OR ILIKE filter for pre-parsed terms against an Ash field atom.
+
+  Terms are escaped to prevent `%` and `_` from acting as wildcards in user input.
+  Multiple terms are combined with OR logic.
+
+  ## Examples
+
+      apply_or_ilike_filter(query, ["foo", "bar"], :url)
+  """
+  def apply_or_ilike_filter(query, [], _field), do: query
+
+  def apply_or_ilike_filter(query, [term], field) do
+    pattern = "%#{escape_like_pattern(term)}%"
+    filter(query, ilike(^ref(field), ^pattern))
+  end
+
+  def apply_or_ilike_filter(query, [first | rest], field) do
+    initial = expr(ilike(^ref(field), ^"%#{escape_like_pattern(first)}%"))
+
+    combined =
+      Enum.reduce(rest, initial, fn term, acc ->
+        expr(^acc or ilike(^ref(field), ^"%#{escape_like_pattern(term)}%"))
+      end)
+
+    filter(query, ^combined)
   end
 
   # ============================================================================
@@ -1399,8 +1639,9 @@ defmodule ReactiveProxy.Search.QueryBuilder do
   def parse_body_size(""), do: :error
 
   def parse_body_size(size_str) do
-    case Regex.run(~r/^([<>]?)(\d+(?:\.\d+)?)\s*(B|KB|MB|GB)?$/i, String.trim(size_str)) do
+    case Regex.run(~r/^([<>]=?|=?)(\d+(?:\.\d+)?)\s*(B|KB|MB|GB)?$/i, String.trim(size_str)) do
       [_, op, num_str, unit] -> parse_body_size_components(op, num_str, unit)
+      [_, op, num_str] -> parse_body_size_components(op, num_str, "")
       _ -> :error
     end
   end
@@ -1408,7 +1649,8 @@ defmodule ReactiveProxy.Search.QueryBuilder do
   defp parse_body_size_components(op, num_str, unit) do
     case Float.parse(num_str) do
       {num, _} ->
-        multiplier = Map.get(@size_multipliers, String.upcase(unit || "B"), 1)
+        unit_key = if unit == "" or is_nil(unit), do: "B", else: String.upcase(unit)
+        multiplier = Map.get(@size_multipliers, unit_key, 1)
         {:ok, parse_size_operator(op), round(num * multiplier)}
 
       _ ->
@@ -1416,7 +1658,9 @@ defmodule ReactiveProxy.Search.QueryBuilder do
     end
   end
 
+  defp parse_size_operator(">="), do: :gte
   defp parse_size_operator(">"), do: :gt
+  defp parse_size_operator("<="), do: :lte
   defp parse_size_operator("<"), do: :lt
   defp parse_size_operator(_), do: :eq
 
@@ -1436,6 +1680,69 @@ defmodule ReactiveProxy.Search.QueryBuilder do
     |> String.split("|")
     |> Enum.map(&String.trim/1)
     |> Enum.reject(&(&1 == ""))
+  end
+
+  @doc """
+  Parse a size filter string that may contain multiple AND conditions separated by `&`.
+
+  Returns a list of `{:ok, operator, size_in_bytes}` tuples, or `[:error]` if any part fails.
+
+  ## Examples
+
+      parse_size_conditions(">100KB&<1MB")  # [{:ok, :gt, 102400}, {:ok, :lt, 1048576}]
+      parse_size_conditions(">500KB")       # [{:ok, :gt, 512000}]
+      parse_size_conditions("bad")          # [:error]
+  """
+  def parse_size_conditions(nil), do: []
+  def parse_size_conditions(""), do: []
+
+  def parse_size_conditions(size_str) do
+    size_str
+    |> String.split("&")
+    |> Enum.map(&String.trim/1)
+    |> Enum.reject(&(&1 == ""))
+    |> Enum.map(&parse_body_size/1)
+  end
+
+  @doc """
+  Validate a size filter string. Returns `:ok` or `{:error, message}`.
+
+  ## Examples
+
+      validate_size_filter(">100KB")      # :ok
+      validate_size_filter(">100KB&<1MB") # :ok
+      validate_size_filter("bad")         # {:error, "Invalid format. Use: >100KB, >=1MB, <500KB, >100KB&<1MB"}
+  """
+  def validate_size_filter(nil), do: :ok
+  def validate_size_filter(""), do: :ok
+
+  def validate_size_filter(size_str) do
+    conditions = parse_size_conditions(size_str)
+
+    if conditions == [] or Enum.any?(conditions, &(&1 == :error)) do
+      {:error, "Invalid format. Use: >100 (bytes), >100KB, >=1MB, <500KB, >100&<1MB"}
+    else
+      :ok
+    end
+  end
+
+  @doc """
+  Validate a UUID filter string. Returns `:ok` or `{:error, message}`.
+
+  ## Examples
+
+      validate_uuid_filter("550e8400-e29b-41d4-a716-446655440000") # :ok
+      validate_uuid_filter("")                                       # :ok
+      validate_uuid_filter("not-a-uuid")                            # {:error, "Must be a valid UUID"}
+  """
+  def validate_uuid_filter(nil), do: :ok
+  def validate_uuid_filter(""), do: :ok
+
+  def validate_uuid_filter(id) do
+    case Ecto.UUID.cast(id) do
+      {:ok, _} -> :ok
+      :error -> {:error, "Must be a valid UUID"}
+    end
   end
 
   @doc """

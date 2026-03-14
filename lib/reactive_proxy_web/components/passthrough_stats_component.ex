@@ -23,6 +23,7 @@ defmodule ReactiveProxyWeb.Components.PassthroughStatsComponent do
   attr :timezone, :string, default: "UTC"
   attr :stats_collapsed, :boolean, required: true
   attr :filters_collapsed, :boolean, default: false
+  attr :filter_errors, :map, default: %{}
   attr :target, :any, default: nil
 
   def passthrough_stats_component(assigns) do
@@ -152,6 +153,7 @@ defmodule ReactiveProxyWeb.Components.PassthroughStatsComponent do
         recording_mode={@recording_mode}
         timezone={@timezone}
         filters_collapsed={@filters_collapsed}
+        filter_errors={@filter_errors}
         target={@target}
       />
     </div>

@@ -30,6 +30,7 @@ defmodule ReactiveProxyWeb.Search.SimpleSearchTab do
       |> assign(:rows_scanned, assigns[:rows_scanned] || 0)
       |> assign(:accumulated_count, assigns[:accumulated_count] || 0)
       |> assign(:scan_complete, assigns[:scan_complete] || false)
+      |> assign(:filter_errors, assigns[:filter_errors] || %{})
       |> assign(:initialized, true)
 
     {:ok, socket}
@@ -43,12 +44,16 @@ defmodule ReactiveProxyWeb.Search.SimpleSearchTab do
 
   @impl true
   def handle_event("update_filters", %{"filters" => filters}, socket) do
+    # Merge into existing filters so partial forms (e.g. collapsed date form) don't lose other
+    # filter values like time_range.
+    merged = Map.merge(socket.assigns.filters, filters)
+
     # Normalize methods: if it's an empty string from hidden input, convert to empty list
     normalized_filters =
-      case filters["methods"] do
-        "" -> Map.put(filters, "methods", [])
-        methods when is_binary(methods) -> Map.put(filters, "methods", [])
-        _ -> filters
+      case merged["methods"] do
+        "" -> Map.put(merged, "methods", [])
+        methods when is_binary(methods) -> Map.put(merged, "methods", [])
+        _ -> merged
       end
 
     send(self(), {:update_simple_filters, normalized_filters})
@@ -88,7 +93,22 @@ defmodule ReactiveProxyWeb.Search.SimpleSearchTab do
         |> Map.put("date_from", "")
         |> Map.put("date_to", "")
       else
+        now = DateTime.utc_now()
+        timezone = socket.assigns.timezone
+
+        date_from =
+          if updated_filters["date_from"] in ["", nil],
+            do: FilterHelpers.format_datetime_local(DateTime.add(now, -10, :hour), timezone),
+            else: updated_filters["date_from"]
+
+        date_to =
+          if updated_filters["date_to"] in ["", nil],
+            do: FilterHelpers.format_datetime_local(now, timezone),
+            else: updated_filters["date_to"]
+
         updated_filters
+        |> Map.put("date_from", date_from)
+        |> Map.put("date_to", date_to)
       end
 
     send(self(), {:update_simple_filters, updated_filters})

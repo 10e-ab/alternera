@@ -50,6 +50,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
      |> assign(:custom_range, false)
      |> assign(:date_from, "")
      |> assign(:date_to, "")
+     |> assign(:filter_errors, %{})
      # Performance metrics
      |> assign(:perf_metrics, empty_perf_metrics())
      |> assign(:perf_metrics_updated_at, nil)
@@ -170,6 +171,33 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
     {:ok, socket}
   end
 
+  def update(%{set_time_range: :custom}, socket) do
+    filter_errors =
+      FilterHelpers.validate_date_range_fields(
+        socket.assigns.filter_errors,
+        socket.assigns.date_from,
+        socket.assigns.date_to
+      )
+
+    socket =
+      socket
+      |> assign(:time_range, :custom)
+      |> assign(:custom_range, true)
+      |> assign(:filter_errors, filter_errors)
+
+    socket =
+      if map_size(filter_errors) == 0 do
+        socket
+        |> assign(:timeline_cache, %{})
+        |> load_pool_data()
+        |> load_timeline_data()
+      else
+        socket
+      end
+
+    {:ok, socket}
+  end
+
   def update(assigns, socket) do
     socket =
       socket
@@ -194,6 +222,20 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
       initial_timeline_graph = assigns[:initial_timeline_graph] || "total_overhead"
       timezone = assigns[:timezone] || "UTC"
 
+      {initial_date_from, initial_date_to} =
+        if initial_time_range == :custom do
+          FilterHelpers.default_custom_date_range(initial_date_from, initial_date_to, timezone)
+        else
+          {initial_date_from, initial_date_to}
+        end
+
+      initial_filter_errors =
+        if initial_time_range == :custom do
+          FilterHelpers.validate_date_range_fields(%{}, initial_date_from, initial_date_to)
+        else
+          %{}
+        end
+
       time_range_minutes =
         effective_minutes(initial_time_range, initial_date_from, initial_date_to, timezone)
 
@@ -203,6 +245,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
       |> assign(:custom_range, initial_time_range == :custom)
       |> assign(:date_from, initial_date_from)
       |> assign(:date_to, initial_date_to)
+      |> assign(:filter_errors, initial_filter_errors)
       |> assign(:time_range_minutes, time_range_minutes)
       |> assign(:timeline_graph, initial_timeline_graph)
       |> load_pool_data()
@@ -351,12 +394,27 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
   end
 
   def handle_event("change_time_range", %{"time_range" => "custom"}, socket) do
+    timezone = socket.assigns.timezone
+
+    {date_from, date_to} =
+      FilterHelpers.default_custom_date_range(
+        socket.assigns.date_from,
+        socket.assigns.date_to,
+        timezone
+      )
+
     socket =
       socket
       |> assign(:time_range, :custom)
       |> assign(:custom_range, true)
+      |> assign(:date_from, date_from)
+      |> assign(:date_to, date_to)
+      |> assign(:filter_errors, %{})
 
-    notify_parent({:url_params_changed, %{"time_range" => "custom"}})
+    notify_parent(
+      {:url_params_changed,
+       %{"time_range" => "custom", "date_from" => date_from, "date_to" => date_to}}
+    )
 
     {:noreply, socket}
   end
@@ -434,8 +492,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
       minutes = max(1, div(diff_seconds, 60))
 
       # Format as datetime-local strings for the date picker inputs
-      date_from = format_datetime_local(from, socket.assigns.timezone)
-      date_to = format_datetime_local(to, socket.assigns.timezone)
+      date_from = FilterHelpers.format_datetime_local(from, socket.assigns.timezone)
+      date_to = FilterHelpers.format_datetime_local(to, socket.assigns.timezone)
 
       socket =
         socket
@@ -460,12 +518,16 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
   end
 
   defp handle_date_range_change(socket, date_from, date_to) do
+    filter_errors =
+      FilterHelpers.validate_date_range_fields(socket.assigns.filter_errors, date_from, date_to)
+
     socket =
       socket
       |> assign(:date_from, date_from)
       |> assign(:date_to, date_to)
+      |> assign(:filter_errors, filter_errors)
 
-    if date_from != "" and date_to != "" do
+    if map_size(filter_errors) == 0 do
       timezone = socket.assigns.timezone
       time_range_minutes = effective_minutes(:custom, date_from, date_to, timezone)
 
@@ -485,16 +547,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
   end
 
   # Converts a UTC DateTime to a datetime-local string in the user's timezone
-  defp format_datetime_local(%DateTime{} = dt, timezone) do
-    local =
-      case DateTime.shift_zone(dt, timezone) do
-        {:ok, shifted} -> shifted
-        _ -> dt
-      end
-
-    Calendar.strftime(local, "%Y-%m-%dT%H:%M:%S")
-  end
-
   # Helper functions for filtering and pagination
 
   def filtered_pools(tenant_pools, host_search) do

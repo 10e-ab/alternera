@@ -14,6 +14,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTab do
 
   alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.Proxy.PassthroughStatsCollector
+  alias ReactiveProxy.Search.QueryBuilder
   alias ReactiveProxy.Settings
 
   import ReactiveProxyWeb.Components.PassthroughStatsComponent
@@ -42,6 +43,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTab do
      |> assign(:date_to, "")
      |> assign(:paused, false)
      |> assign(:pending_updates, 0)
+     |> assign(:filter_errors, %{})
      |> assign(:passthrough_hosts_map, %{})
      |> stream(:passthrough_hosts, [])}
   end
@@ -64,6 +66,30 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTab do
 
   def update(%{clear_filters: true}, socket) do
     {:ok, do_clear_passthrough_filters(socket)}
+  end
+
+  def update(%{set_time_range: :custom}, socket) do
+    filter_errors =
+      FilterHelpers.validate_date_range_fields(
+        socket.assigns.filter_errors,
+        socket.assigns.date_from,
+        socket.assigns.date_to
+      )
+
+    socket =
+      socket
+      |> assign(:time_range, :custom)
+      |> assign(:filter_errors, filter_errors)
+      |> assign(:hosts_page, 1)
+
+    socket =
+      if map_size(filter_errors) == 0 do
+        load_passthrough_data(socket)
+      else
+        socket
+      end
+
+    {:ok, socket}
   end
 
   def update(%{refresh: true}, socket) do
@@ -89,28 +115,46 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTab do
   end
 
   defp maybe_initialize(socket, assigns) do
-    if socket.assigns.initialized do
-      socket
-    else
-      # Load initial values from parent (URL params)
-      initial_host_filter = assigns[:initial_host_filter] || ""
-      initial_protocol_filter = assigns[:initial_protocol_filter] || ""
-      initial_reason_filter = assigns[:initial_reason_filter] || ""
-      initial_time_range = assigns[:initial_time_range] || 60
-      initial_date_from = assigns[:initial_date_from] || ""
-      initial_date_to = assigns[:initial_date_to] || ""
+    if socket.assigns.initialized, do: socket, else: do_initialize(socket, assigns)
+  end
 
+  defp do_initialize(socket, assigns) do
+    initial_time_range = assigns[:initial_time_range] || 60
+    timezone = assigns[:timezone] || "UTC"
+    raw_date_from = assigns[:initial_date_from] || ""
+    raw_date_to = assigns[:initial_date_to] || ""
+
+    {initial_date_from, initial_date_to} =
+      initial_dates(raw_date_from, raw_date_to, initial_time_range, timezone)
+
+    initial_filter_errors =
+      initial_date_errors(initial_time_range, initial_date_from, initial_date_to)
+
+    socket =
       socket
       |> assign(:initialized, true)
-      |> assign(:host_filter, initial_host_filter)
-      |> assign(:protocol_filter, initial_protocol_filter)
-      |> assign(:reason_filter, initial_reason_filter)
+      |> assign(:host_filter, assigns[:initial_host_filter] || "")
+      |> assign(:protocol_filter, assigns[:initial_protocol_filter] || "")
+      |> assign(:reason_filter, assigns[:initial_reason_filter] || "")
       |> assign(:time_range, initial_time_range)
       |> assign(:date_from, initial_date_from)
       |> assign(:date_to, initial_date_to)
-      |> load_passthrough_data()
-    end
+      |> assign(:filter_errors, initial_filter_errors)
+
+    if map_size(initial_filter_errors) == 0, do: load_passthrough_data(socket), else: socket
   end
+
+  defp initial_dates(date_from, date_to, :custom, timezone) do
+    FilterHelpers.default_custom_date_range(date_from, date_to, timezone)
+  end
+
+  defp initial_dates(date_from, date_to, _time_range, _timezone), do: {date_from, date_to}
+
+  defp initial_date_errors(:custom, date_from, date_to) do
+    FilterHelpers.validate_date_range_fields(%{}, date_from, date_to)
+  end
+
+  defp initial_date_errors(_time_range, _date_from, _date_to), do: %{}
 
   # Event handlers - component owns all event handling
 
@@ -153,14 +197,33 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTab do
     protocol_filter = Map.get(params, "protocol_filter", "")
     reason_filter = Map.get(params, "reason_filter", "")
 
+    filter_errors =
+      if socket.assigns.time_range == :custom do
+        FilterHelpers.validate_date_range_fields(
+          %{},
+          socket.assigns.date_from,
+          socket.assigns.date_to
+        )
+      else
+        %{}
+      end
+
     socket =
       socket
       |> assign(:host_filter, host_filter)
       |> assign(:protocol_filter, protocol_filter)
       |> assign(:reason_filter, reason_filter)
+      |> assign(:filter_errors, filter_errors)
       |> assign(:hosts_page, 1)
-      |> assign(:hosts_loading, true)
-      |> load_hosts_data()
+
+    socket =
+      if map_size(filter_errors) == 0 do
+        socket
+        |> assign(:hosts_loading, true)
+        |> load_hosts_data()
+      else
+        socket
+      end
 
     notify_parent(
       {:url_params_changed,
@@ -209,9 +272,26 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTab do
   end
 
   def handle_event("change_time_range", %{"time_range" => "custom"}, socket) do
-    socket = assign(socket, :time_range, :custom)
+    timezone = socket.assigns.timezone
 
-    notify_parent({:url_params_changed, %{"time_range" => "custom"}})
+    {date_from, date_to} =
+      FilterHelpers.default_custom_date_range(
+        socket.assigns.date_from,
+        socket.assigns.date_to,
+        timezone
+      )
+
+    socket =
+      socket
+      |> assign(:time_range, :custom)
+      |> assign(:date_from, date_from)
+      |> assign(:date_to, date_to)
+      |> assign(:filter_errors, %{})
+
+    notify_parent(
+      {:url_params_changed,
+       %{"time_range" => "custom", "date_from" => date_from, "date_to" => date_to}}
+    )
 
     {:noreply, socket}
   end
@@ -441,14 +521,17 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTab do
   end
 
   defp handle_date_range_change(socket, date_from, date_to) do
+    filter_errors =
+      FilterHelpers.validate_date_range_fields(socket.assigns.filter_errors, date_from, date_to)
+
     socket =
       socket
       |> assign(:date_from, date_from)
       |> assign(:date_to, date_to)
+      |> assign(:filter_errors, filter_errors)
 
-    # Reload if we have both dates
     socket =
-      if date_from != "" and date_to != "" do
+      if map_size(filter_errors) == 0 do
         socket
         |> assign(:hosts_page, 1)
         |> assign(:hosts_loading, true)
@@ -457,13 +540,15 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTab do
         socket
       end
 
-    notify_parent(
-      {:url_params_changed,
-       %{
-         "date_from" => date_from,
-         "date_to" => date_to
-       }}
-    )
+    url_params = %{
+      "host" => socket.assigns.host_filter,
+      "protocol" => socket.assigns.protocol_filter,
+      "reason" => socket.assigns.reason_filter,
+      "date_from" => date_from,
+      "date_to" => date_to
+    }
+
+    notify_parent({:url_params_changed, url_params})
 
     {:noreply, socket}
   end
@@ -560,8 +645,10 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTab do
   defp host_matches?(_host, nil), do: true
 
   defp host_matches?(host, filter) do
-    host_name = Map.get(host, :host, "")
-    String.contains?(String.downcase(host_name), String.downcase(filter))
+    host_lower = String.downcase(Map.get(host, :host, ""))
+
+    QueryBuilder.parse_or_terms(filter)
+    |> Enum.any?(fn term -> String.contains?(host_lower, String.downcase(term)) end)
   end
 
   defp protocol_matches?(_host, ""), do: true

@@ -77,12 +77,30 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabFiltersTest do
       assert passes?(make_exchange(%{status_code: 200}), %{"status" => "200"})
     end
 
-    test "matches comma-separated status codes" do
-      assert passes?(make_exchange(%{status_code: 404}), %{"status" => "200, 404"})
+    test "matches pipe-separated status codes" do
+      assert passes?(make_exchange(%{status_code: 404}), %{"status" => "200|404"})
     end
 
-    test "rejects non-matching status code" do
-      refute passes?(make_exchange(%{status_code: 500}), %{"status" => "200, 404"})
+    test "rejects non-matching status code with pipe OR" do
+      refute passes?(make_exchange(%{status_code: 500}), %{"status" => "200|404"})
+    end
+  end
+
+  describe "url filter with OR" do
+    test "matches first term" do
+      assert passes?(make_exchange(%{url: "https://google.com/api"}), %{
+               "url" => "google|microsoft"
+             })
+    end
+
+    test "matches second term" do
+      assert passes?(make_exchange(%{url: "https://microsoft.com/api"}), %{
+               "url" => "google|microsoft"
+             })
+    end
+
+    test "rejects when neither term matches" do
+      refute passes?(make_exchange(%{url: "https://other.com"}), %{"url" => "google|microsoft"})
     end
   end
 
@@ -246,6 +264,52 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabFiltersTest do
     test "rejects when size is below threshold" do
       refute passes?(make_exchange(%{response_body_size: 500}), %{
                "response_body_size" => ">1MB"
+             })
+    end
+  end
+
+  describe "body filter with OR" do
+    test "matches first OR term" do
+      assert passes?(
+               make_exchange(%{request_body_preview: ~s({"status": "error"})}),
+               %{"body" => "error|success"}
+             )
+    end
+
+    test "matches second OR term" do
+      assert passes?(
+               make_exchange(%{response_body_preview: "operation success"}),
+               %{"body" => "error|success"}
+             )
+    end
+
+    test "rejects when neither term matches" do
+      refute passes?(
+               make_exchange(%{
+                 request_body_preview: "pending",
+                 response_body_preview: "waiting"
+               }),
+               %{"body" => "error|success"}
+             )
+    end
+  end
+
+  describe "request_body_size filter with AND range" do
+    test "matches value within range" do
+      assert passes?(make_exchange(%{request_body_size: 512_000}), %{
+               "request_body_size" => ">100KB&<1MB"
+             })
+    end
+
+    test "rejects value below range" do
+      refute passes?(make_exchange(%{request_body_size: 50_000}), %{
+               "request_body_size" => ">100KB&<1MB"
+             })
+    end
+
+    test "rejects value above range" do
+      refute passes?(make_exchange(%{request_body_size: 2_000_000}), %{
+               "request_body_size" => ">100KB&<1MB"
              })
     end
   end

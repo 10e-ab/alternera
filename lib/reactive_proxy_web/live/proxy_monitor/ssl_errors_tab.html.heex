@@ -12,11 +12,12 @@
     filter_event="update_error_filters"
     filter_form={@error_filter_form}
     target={@myself}
-    grid_class="grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6"
+    grid_class="grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5"
     paused={@errors_paused}
     pause_event="toggle_pause"
     refresh_event="refresh"
     loading={@loading}
+    filter_errors={@filter_errors}
   >
     <:collapsed_extra>
       <form phx-change="change_errors_time_range" phx-target={@myself}>
@@ -32,7 +33,88 @@
           <% end %>
         </select>
       </form>
+      <form
+        :if={@errors_time_range == :custom}
+        phx-change="change_errors_date_range"
+        phx-target={@myself}
+        class="flex items-center gap-2"
+      >
+        <label class="text-xs text-gray-500 dark:text-gray-400 whitespace-nowrap">From</label>
+        <input
+          type="datetime-local"
+          name="errors_date_from"
+          value={@date_from}
+          class={[
+            "text-xs border rounded px-2 py-1 bg-white dark:bg-gray-700 dark:text-gray-300 focus:outline-none focus:ring-1",
+            if(Map.get(@filter_errors, :date_from),
+              do: "border-red-500 dark:border-red-500 focus:ring-red-500",
+              else: "border-gray-300 dark:border-gray-600 focus:ring-blue-500"
+            )
+          ]}
+        />
+        <label class="text-xs text-gray-500 dark:text-gray-400 whitespace-nowrap">To</label>
+        <input
+          type="datetime-local"
+          name="errors_date_to"
+          value={@date_to}
+          class={[
+            "text-xs border rounded px-2 py-1 bg-white dark:bg-gray-700 dark:text-gray-300 focus:outline-none focus:ring-1",
+            if(Map.get(@filter_errors, :date_to),
+              do: "border-red-500 dark:border-red-500 focus:ring-red-500",
+              else: "border-gray-300 dark:border-gray-600 focus:ring-blue-500"
+            )
+          ]}
+        />
+      </form>
     </:collapsed_extra>
+    <%!-- Host Filter --%>
+    <div>
+      <.reactive_filter_text_input
+        label="Host"
+        name="error_filters[host]"
+        value={@error_filters["host"] || ""}
+        placeholder="google|microsoft"
+      />
+    </div>
+
+    <%!-- Error Message Filter --%>
+    <div>
+      <.reactive_filter_text_input
+        label="Error Message"
+        name="error_filters[message]"
+        value={@error_filters["message"] || ""}
+        placeholder="timeout|expired"
+      />
+    </div>
+
+    <%!-- Inbound Connection ID Filter --%>
+    <div class="relative">
+      <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+        Inbound Conn ID
+      </label>
+      <input
+        type="text"
+        name="error_filters[inbound_connection_id]"
+        value={@error_filters["inbound_connection_id"] || ""}
+        placeholder="UUID..."
+        class={[
+          "w-full h-[38px] px-3 py-2 text-sm border rounded-md focus:outline-none focus:ring-2",
+          if Map.get(@filter_errors, :inbound_connection_id) do
+            "border-red-500 dark:border-red-500 focus:ring-red-500"
+          else
+            "border-gray-300 dark:border-gray-600 focus:ring-blue-500"
+          end,
+          "dark:bg-gray-700 dark:text-white"
+        ]}
+      />
+      <p
+        :if={Map.get(@filter_errors, :inbound_connection_id)}
+        class="absolute top-full left-0 mt-0.5 text-xs text-red-600 dark:text-red-400 whitespace-nowrap"
+      >
+        {Map.get(@filter_errors, :inbound_connection_id)}
+      </p>
+    </div>
+
     <%!-- Direction Filter --%>
     <div>
       <.reactive_filter_select
@@ -48,37 +130,6 @@
       />
     </div>
 
-    <%!-- Host Filter --%>
-    <div>
-      <.reactive_filter_text_input
-        label="Host"
-        name="error_filters[host]"
-        value={@error_filters["host"] || ""}
-        placeholder="Search host..."
-      />
-    </div>
-
-    <%!-- Error Message Filter --%>
-    <div>
-      <.reactive_filter_text_input
-        label="Error Message"
-        name="error_filters[message]"
-        value={@error_filters["message"] || ""}
-        placeholder="Search error message..."
-      />
-    </div>
-
-    <%!-- Inbound Connection ID Filter --%>
-    <div>
-      <.reactive_filter_text_input
-        label="Inbound Conn ID"
-        name="error_filters[inbound_connection_id]"
-        value={@error_filters["inbound_connection_id"] || ""}
-        placeholder="UUID..."
-        id="error-inbound-connection-id"
-      />
-    </div>
-
     <%!-- Time Range Filter --%>
     <div>
       <.reactive_filter_select
@@ -88,28 +139,30 @@
         options={FilterHelpers.time_range_options()}
         id="error-time-range-filter"
         phx-change="change_errors_time_range"
+        phx-target={@myself}
       />
     </div>
 
-    <%!-- Custom Date Range Inputs --%>
-    <div :if={@errors_time_range == :custom}>
-      <.reactive_filter_text_input
-        label="From"
-        name="errors_date_from"
-        value={@date_from}
-        type="datetime-local"
-        phx-change="change_errors_date_range"
-      />
-    </div>
-    <div :if={@errors_time_range == :custom}>
-      <.reactive_filter_text_input
-        label="To"
-        name="errors_date_to"
-        value={@date_to}
-        type="datetime-local"
-        phx-change="change_errors_date_range"
-      />
-    </div>
+    <.reactive_filter_text_input
+      :if={@errors_time_range == :custom}
+      label="From"
+      name="errors_date_from"
+      value={@date_from}
+      error={Map.get(@filter_errors, :date_from)}
+      type="datetime-local"
+      phx-change="change_errors_date_range"
+      phx-target={@myself}
+    />
+    <.reactive_filter_text_input
+      :if={@errors_time_range == :custom}
+      label="To"
+      name="errors_date_to"
+      value={@date_to}
+      error={Map.get(@filter_errors, :date_to)}
+      type="datetime-local"
+      phx-change="change_errors_date_range"
+      phx-target={@myself}
+    />
 
     <:action>
       <span
@@ -160,11 +213,18 @@
         type="button"
         phx-click="refresh"
         phx-target={@myself}
+        disabled={map_size(@filter_errors) > 0}
+        title={
+          if(map_size(@filter_errors) > 0, do: "Fix validation errors first", else: "Refresh")
+        }
         class={[
-          "h-[38px] px-3 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 whitespace-nowrap flex items-center",
-          @loading && "opacity-75"
+          "h-[38px] px-3 py-2 rounded-md focus:outline-none focus:ring-2 whitespace-nowrap flex items-center phx-click-loading:opacity-75",
+          if(map_size(@filter_errors) > 0,
+            do:
+              "bg-gray-300 dark:bg-gray-700 text-gray-500 dark:text-gray-400 cursor-not-allowed",
+            else: "bg-blue-600 text-white hover:bg-blue-700 focus:ring-blue-500"
+          )
         ]}
-        title="Refresh"
       >
         <.icon name="hero-arrow-path" class={["w-4 h-4", @loading && "animate-spin"]} />
         <span class="hidden sm:inline ml-1">Refresh</span>

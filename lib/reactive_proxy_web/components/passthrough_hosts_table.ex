@@ -111,6 +111,7 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
   attr :recording_mode, :atom, default: :record_all
   attr :timezone, :string, default: "UTC"
   attr :filters_collapsed, :boolean, default: false
+  attr :filter_errors, :map, default: %{}
   attr :target, :any, default: nil
 
   def passthrough_hosts_table(assigns) do
@@ -239,13 +240,13 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
       </button>
 
       <form :if={!@filters_collapsed} phx-change="filter_hosts" phx-target={@target}>
-        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-6 gap-4">
+        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
           <%!-- Host Filter --%>
           <.reactive_filter_text_input
             label="Host"
             name="host_filter"
             value={Map.get(@hosts_data || %{}, :host_filter, "")}
-            placeholder="Search host..."
+            placeholder="google|api"
             id="host-filter"
             phx-debounce="300"
           />
@@ -292,6 +293,7 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
             type="datetime-local"
             value={@date_from}
             id="passthrough-date-from"
+            error={Map.get(@filter_errors, :date_from)}
             phx-change="change_passthrough_date_range"
             phx-target={@target}
           />
@@ -302,6 +304,7 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
             type="datetime-local"
             value={@date_to}
             id="passthrough-date-to"
+            error={Map.get(@filter_errors, :date_to)}
             phx-change="change_passthrough_date_range"
             phx-target={@target}
           />
@@ -371,8 +374,19 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
               type="button"
               phx-click="refresh"
               phx-target={@target}
-              class="px-3 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 whitespace-nowrap flex items-center phx-click-loading:opacity-75"
-              title="Refresh"
+              disabled={map_size(@filter_errors) > 0}
+              class={[
+                "px-3 py-2 text-white rounded-md focus:outline-none focus:ring-2 whitespace-nowrap flex items-center phx-click-loading:opacity-75",
+                if(map_size(@filter_errors) > 0,
+                  do: "bg-gray-400 dark:bg-gray-600 cursor-not-allowed",
+                  else: "bg-blue-600 hover:bg-blue-700 focus:ring-blue-500"
+                )
+              ]}
+              title={
+                if map_size(@filter_errors) > 0,
+                  do: "Fix validation errors first",
+                  else: "Refresh"
+              }
             >
               <.icon name="hero-arrow-path" class="w-4 h-4 phx-click-loading:animate-spin" />
               <span class="hidden sm:inline ml-1">Refresh</span>

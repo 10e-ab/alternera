@@ -100,7 +100,34 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   end
 
   def update(%{set_time_range: :custom}, socket) do
-    {:ok, assign(socket, :http_time_range, :custom)}
+    timezone = socket.assigns.timezone
+
+    # Only fill defaults when both dates are absent (fresh switch to custom mode).
+    # When one date is already set, preserve current values so that user-cleared
+    # dates (which trigger a parent re-send of set_time_range) aren't overwritten.
+    {date_from, date_to} =
+      if socket.assigns.date_from == "" and socket.assigns.date_to == "" do
+        FilterHelpers.default_custom_date_range("", "", timezone)
+      else
+        {socket.assigns.date_from, socket.assigns.date_to}
+      end
+
+    filter_errors =
+      FilterHelpers.validate_date_range_fields(socket.assigns.filter_errors, date_from, date_to)
+
+    socket =
+      socket
+      |> assign(:http_time_range, :custom)
+      |> assign(:date_from, date_from)
+      |> assign(:date_to, date_to)
+      |> assign(:filter_errors, filter_errors)
+      |> assign(:http_page, 1)
+      |> assign(:expanded_rows, MapSet.new())
+      |> assign(:last_expanded_exchange_id, nil)
+      |> assign(:expanded_exchange_cache, %{})
+
+    socket = if map_size(filter_errors) == 0, do: load_http_data(socket), else: socket
+    {:ok, socket}
   end
 
   def update(%{set_time_range: time_range}, socket) do
@@ -193,7 +220,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
 
             {:error, reason} ->
               Logger.error("Failed to read body file #{file_path}: #{inspect(reason)}")
-              socket
+              notify_error(socket, "Failed to download body: file not available")
           end
 
         _ ->
@@ -256,6 +283,16 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
       initial_date_to = assigns[:initial_date_to] || ""
       initial_paused = assigns[:initial_paused] || false
 
+      initial_filter_errors =
+        validate_filters(initial_filters)
+        |> then(fn errors ->
+          if initial_time_range == :custom do
+            FilterHelpers.validate_date_range_fields(errors, initial_date_from, initial_date_to)
+          else
+            errors
+          end
+        end)
+
       socket
       |> assign(:initialized, true)
       |> assign(:filters, initial_filters)
@@ -264,8 +301,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
       |> assign(:http_time_range, initial_time_range)
       |> assign(:date_from, initial_date_from)
       |> assign(:date_to, initial_date_to)
+      |> assign(:filter_errors, initial_filter_errors)
       |> assign(:paused, initial_paused)
-      |> load_http_data()
+      |> then(fn socket ->
+        if map_size(initial_filter_errors) == 0, do: load_http_data(socket), else: socket
+      end)
     end
   end
 
@@ -308,6 +348,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
         |> assign(:filter_timer, timer)
         |> assign(:filter_ref, ref)
         |> assign(:loading, true)
+        |> assign(:filter_errors, validate_filters(filters))
 
       {:noreply, socket}
     else
@@ -1097,14 +1138,17 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   end
 
   defp handle_date_range_change(socket, date_from, date_to) do
+    filter_errors =
+      FilterHelpers.validate_date_range_fields(socket.assigns.filter_errors, date_from, date_to)
+
     socket =
       socket
       |> assign(:date_from, date_from)
       |> assign(:date_to, date_to)
+      |> assign(:filter_errors, filter_errors)
 
-    # Reload if we have both dates
     socket =
-      if date_from != "" and date_to != "" do
+      if map_size(filter_errors) == 0 do
         socket
         |> assign(:http_page, 1)
         |> load_http_data()
@@ -1112,13 +1156,12 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
         socket
       end
 
-    notify_parent(
-      {:url_params_changed,
-       %{
-         "date_from" => date_from,
-         "date_to" => date_to
-       }}
-    )
+    url_params =
+      socket.assigns.filters
+      |> filters_to_url_params()
+      |> Map.merge(%{"date_from" => date_from, "date_to" => date_to})
+
+    notify_parent({:url_params_changed, url_params})
 
     {:noreply, socket}
   end
@@ -1337,7 +1380,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
 
   defp exchange_passes_basic_filters?(exchange, filters, filters_lc) do
     exchange_method_matches?(exchange, filters["methods"]) and
-      exchange_url_matches?(exchange, filters_lc.url) and
+      exchange_url_matches?(exchange, filters_lc.url_terms) and
       exchange_status_matches?(exchange, filters["status"]) and
       exchange_protocol_matches?(exchange, filters_lc.protocol) and
       exchange_client_protocol_matches?(exchange, filters_lc.client_protocol) and
@@ -1345,9 +1388,9 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   end
 
   defp exchange_passes_content_filters?(exchange, filters, filters_lc) do
-    exchange_body_matches?(exchange, filters_lc.body) and
-      exchange_headers_matches?(exchange, filters_lc.headers) and
-      exchange_query_params_matches?(exchange, filters_lc.query_params) and
+    exchange_body_matches?(exchange, filters_lc.body_terms) and
+      exchange_headers_matches?(exchange, filters_lc.headers_terms) and
+      exchange_query_params_matches?(exchange, filters_lc.query_params_terms) and
       exchange_request_body_size_matches?(exchange, filters["request_body_size"]) and
       exchange_response_body_size_matches?(exchange, filters["response_body_size"])
   end
@@ -1360,31 +1403,34 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
 
   defp exchange_method_matches?(_exchange, _methods), do: true
 
-  # url_filter_lc is already lowercased (or nil if empty)
+  # url_terms is a pre-parsed list of OR terms (or nil if no filter)
   defp exchange_url_matches?(_exchange, nil), do: true
 
-  defp exchange_url_matches?(exchange, url_filter_lc) do
-    exchange_url = exchange.url || ""
-    String.contains?(String.downcase(exchange_url), url_filter_lc)
+  defp exchange_url_matches?(exchange, url_terms) do
+    exchange_url = String.downcase(exchange.url || "")
+    Enum.any?(url_terms, &String.contains?(exchange_url, &1))
   end
 
   defp exchange_status_matches?(_exchange, status) when status in [nil, ""], do: true
 
   defp exchange_status_matches?(exchange, status_filter) do
-    status_codes = parse_status_codes(status_filter)
-    if status_codes == [], do: true, else: exchange.status_code in status_codes
+    status_filter
+    |> String.split("|")
+    |> Enum.map(&String.trim/1)
+    |> Enum.reject(&(&1 == ""))
+    |> Enum.any?(&status_code_matches?(exchange.status_code, &1))
   end
 
-  defp parse_status_codes(status_string) do
-    status_string
-    |> String.split(",")
-    |> Enum.map(&String.trim/1)
-    |> Enum.flat_map(fn code ->
-      case Integer.parse(code) do
-        {int, ""} -> [int]
-        _ -> []
-      end
-    end)
+  defp status_code_matches?(code, "2xx"), do: code >= 200 and code < 300
+  defp status_code_matches?(code, "3xx"), do: code >= 300 and code < 400
+  defp status_code_matches?(code, "4xx"), do: code >= 400 and code < 500
+  defp status_code_matches?(code, "5xx"), do: code >= 500
+
+  defp status_code_matches?(code, term) do
+    case Integer.parse(term) do
+      {int, ""} -> code == int
+      _ -> false
+    end
   end
 
   # protocol_filter_lc is already lowercased (or nil if empty)
@@ -1417,10 +1463,10 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     end
   end
 
-  # body_filter_lc is already lowercased (or nil if empty)
+  # body_terms is a pre-parsed list of OR terms (or nil if no filter)
   defp exchange_body_matches?(_exchange, nil), do: true
 
-  defp exchange_body_matches?(exchange, body_filter_lc) do
+  defp exchange_body_matches?(exchange, body_terms) do
     # Use full body if available (from DB), otherwise fall back to preview (from broadcast).
     # Preview is first 1KB - sufficient for most filter use cases.
     request_body =
@@ -1435,64 +1481,68 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     if is_nil(request_body) and is_nil(response_body) do
       false
     else
-      request_match =
-        request_body && String.contains?(String.downcase(request_body), body_filter_lc)
-
-      response_match =
-        response_body && String.contains?(String.downcase(response_body), body_filter_lc)
-
-      request_match || response_match
+      Enum.any?(body_terms, fn term ->
+        request_match = request_body && String.contains?(String.downcase(request_body), term)
+        response_match = response_body && String.contains?(String.downcase(response_body), term)
+        request_match || response_match
+      end)
     end
   end
 
-  # headers_filter_lc is already lowercased (or nil if empty)
+  # headers_terms is a pre-parsed list of OR terms (or nil if no filter)
   defp exchange_headers_matches?(_exchange, nil), do: true
 
-  defp exchange_headers_matches?(exchange, headers_filter_lc) do
+  defp exchange_headers_matches?(exchange, headers_terms) do
     request_headers = map_to_search_string(Map.get(exchange, :request_headers))
     response_headers = map_to_search_string(Map.get(exchange, :response_headers))
 
-    String.contains?(String.downcase(request_headers), headers_filter_lc) or
-      String.contains?(String.downcase(response_headers), headers_filter_lc)
+    Enum.any?(headers_terms, fn term ->
+      String.contains?(String.downcase(request_headers), term) or
+        String.contains?(String.downcase(response_headers), term)
+    end)
   end
 
-  # params_filter_lc is already lowercased (or nil if empty)
+  # query_params_terms is a pre-parsed list of OR terms (or nil if no filter)
   defp exchange_query_params_matches?(_exchange, nil), do: true
 
-  defp exchange_query_params_matches?(exchange, params_filter_lc) do
+  defp exchange_query_params_matches?(exchange, query_params_terms) do
     query_params = map_to_search_string(Map.get(exchange, :query_params))
-    String.contains?(String.downcase(query_params), params_filter_lc)
+    Enum.any?(query_params_terms, &String.contains?(String.downcase(query_params), &1))
   end
 
   defp exchange_request_body_size_matches?(_exchange, size) when size in [nil, ""], do: true
 
   defp exchange_request_body_size_matches?(exchange, size_filter) do
-    case parse_size_filter(size_filter) do
+    conditions = QueryBuilder.parse_size_conditions(size_filter)
+
+    Enum.all?(conditions, fn
       {:ok, operator, size_bytes} ->
         compare_size(Map.get(exchange, :request_body_size, 0), operator, size_bytes)
 
       :error ->
         true
-    end
+    end)
   end
 
   defp exchange_response_body_size_matches?(_exchange, size) when size in [nil, ""], do: true
 
   defp exchange_response_body_size_matches?(exchange, size_filter) do
-    case parse_size_filter(size_filter) do
+    conditions = QueryBuilder.parse_size_conditions(size_filter)
+
+    Enum.all?(conditions, fn
       {:ok, operator, size_bytes} ->
         compare_size(Map.get(exchange, :response_body_size, 0), operator, size_bytes)
 
       :error ->
         true
-    end
+    end)
   end
 
-  defp compare_size(actual, :>=, expected), do: actual >= expected
-  defp compare_size(actual, :<=, expected), do: actual <= expected
-  defp compare_size(actual, :>, expected), do: actual > expected
-  defp compare_size(actual, :<, expected), do: actual < expected
-  defp compare_size(actual, :==, expected), do: actual == expected
+  defp compare_size(actual, :gte, expected), do: actual >= expected
+  defp compare_size(actual, :lte, expected), do: actual <= expected
+  defp compare_size(actual, :gt, expected), do: actual > expected
+  defp compare_size(actual, :lt, expected), do: actual < expected
+  defp compare_size(actual, :eq, expected), do: actual == expected
 
   # Convert map to string for text searching (similar to how Postgres casts to text)
   defp map_to_search_string(nil), do: ""
@@ -1512,11 +1562,33 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   defp parse_integer(value) when is_integer(value), do: value
   defp parse_integer(_), do: nil
 
+  defp validate_filters(filters) do
+    %{}
+    |> FilterHelpers.validate_size_field(filters, "request_body_size", :request_body_size)
+    |> FilterHelpers.validate_size_field(filters, "response_body_size", :response_body_size)
+    |> FilterHelpers.validate_uuid_field(filters, "id", :id)
+    |> FilterHelpers.validate_uuid_field(filters, "connection_id", :connection_id)
+  end
+
   defp apply_filters_immediately(socket, filters) do
     # Calculate active filter count
     active_count = count_active_filters(filters)
     # Precompute lowercase filter values for efficient real-time matching
     filters_lowercase = precompute_lowercase_filters(filters)
+
+    filter_errors =
+      validate_filters(filters)
+      |> then(fn errors ->
+        if socket.assigns.http_time_range == :custom do
+          FilterHelpers.validate_date_range_fields(
+            errors,
+            socket.assigns.date_from,
+            socket.assigns.date_to
+          )
+        else
+          errors
+        end
+      end)
 
     socket =
       socket
@@ -1524,9 +1596,16 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
       |> assign(:filters_lowercase, filters_lowercase)
       |> assign(:filter_form, to_form(filters))
       |> assign(:active_filter_count, active_count)
+      |> assign(:filter_errors, filter_errors)
       |> assign(:http_page, 1)
       |> assign(:filter_timer, nil)
-      |> load_http_data()
+
+    socket =
+      if map_size(filter_errors) == 0 do
+        load_http_data(socket)
+      else
+        socket
+      end
 
     # Notify parent to update URL
     notify_parent({:url_params_changed, filters_to_url_params(filters)})
@@ -1538,11 +1617,20 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   # during real-time exchange matching. Original filter values remain unchanged for display.
   @doc false
   def precompute_lowercase_filters(filters) do
+    url_lc = downcase_if_present(filters["url"])
+    body_lc = downcase_if_present(filters["body"])
+    headers_lc = downcase_if_present(filters["headers"])
+    params_lc = downcase_if_present(filters["query_params"])
+
     %{
-      url: downcase_if_present(filters["url"]),
-      body: downcase_if_present(filters["body"]),
-      headers: downcase_if_present(filters["headers"]),
-      query_params: downcase_if_present(filters["query_params"]),
+      url: url_lc,
+      url_terms: if(url_lc, do: QueryBuilder.parse_or_terms(url_lc)),
+      body: body_lc,
+      body_terms: if(body_lc, do: QueryBuilder.parse_or_terms(body_lc)),
+      headers: headers_lc,
+      headers_terms: if(headers_lc, do: QueryBuilder.parse_or_terms(headers_lc)),
+      query_params: params_lc,
+      query_params_terms: if(params_lc, do: QueryBuilder.parse_or_terms(params_lc)),
       protocol: downcase_if_present(filters["protocol"]),
       client_protocol: downcase_if_present(filters["client_protocol"])
     }
@@ -1902,289 +1990,22 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
 
   defp apply_exchange_filters(query, filters) do
     query
-    |> apply_exchange_method_filter(filters)
-    |> apply_exchange_url_filter(filters)
-    |> apply_exchange_id_filter(filters)
-    |> apply_exchange_status_filter(filters)
-    |> apply_exchange_protocol_filter(filters)
-    |> apply_exchange_client_protocol_filter(filters)
-    |> apply_exchange_response_time_filters(filters)
-    |> apply_exchange_request_body_size_filter(filters)
-    |> apply_exchange_response_body_size_filter(filters)
-    |> apply_exchange_body_content_filter(filters)
-    |> apply_exchange_headers_filter(filters)
-    |> apply_exchange_query_params_filter(filters)
-    |> apply_exchange_connection_id_filter(filters)
-  end
-
-  defp apply_exchange_method_filter(query, filters) do
-    case filters["methods"] do
-      methods when is_list(methods) and methods != [] ->
-        Ash.Query.filter(query, method in ^methods)
-
-      _ ->
-        query
-    end
-  end
-
-  defp apply_exchange_url_filter(query, filters) do
-    case filters["url"] do
-      url when is_binary(url) and url != "" ->
-        Ash.Query.filter(query, contains(url, ^url))
-
-      _ ->
-        query
-    end
-  end
-
-  defp apply_exchange_id_filter(query, filters) do
-    case filters["id"] do
-      id_filter when is_binary(id_filter) and id_filter != "" ->
-        id_terms =
-          id_filter
-          |> String.split("|")
-          |> Enum.map(&String.trim/1)
-          |> Enum.reject(&(&1 == ""))
-
-        if Enum.empty?(id_terms) do
-          query
-        else
-          Enum.reduce(id_terms, query, fn term, acc_query ->
-            escaped_term = QueryBuilder.escape_like_pattern(term)
-
-            Ash.Query.filter(
-              acc_query,
-              fragment("CAST(? AS TEXT) ILIKE ?", id, ^"%#{escaped_term}%")
-            )
-          end)
-        end
-
-      _ ->
-        query
-    end
-  end
-
-  defp apply_exchange_status_filter(query, filters) do
-    case filters["status"] do
-      status when is_binary(status) and status != "" ->
-        status_codes = parse_status_codes(status)
-
-        if status_codes == [],
-          do: query,
-          else: Ash.Query.filter(query, status_code in ^status_codes)
-
-      _ ->
-        query
-    end
-  end
-
-  defp apply_exchange_protocol_filter(query, filters) do
-    case filters["protocol"] do
-      "http1" -> Ash.Query.filter(query, protocol_version in ["HTTP/1.0", "HTTP/1.1"])
-      "http2" -> Ash.Query.filter(query, protocol_version == "HTTP/2")
-      "none" -> Ash.Query.filter(query, is_nil(protocol_version) or protocol_version == "")
-      _ -> query
-    end
-  end
-
-  defp apply_exchange_client_protocol_filter(query, filters) do
-    case filters["client_protocol"] do
-      "http1" -> Ash.Query.filter(query, client_protocol in ["HTTP/1.0", "HTTP/1.1"])
-      "http2" -> Ash.Query.filter(query, client_protocol in ["HTTP/2", "HTTP/2.0"])
-      "none" -> Ash.Query.filter(query, is_nil(client_protocol) or client_protocol == "")
-      _ -> query
-    end
-  end
-
-  defp apply_exchange_response_time_filters(query, filters) do
-    query
-    |> apply_exchange_response_time_min(filters)
-    |> apply_exchange_response_time_max(filters)
-  end
-
-  defp apply_exchange_response_time_min(query, filters) do
-    case filters["response_time_min"] do
-      min when is_binary(min) and min != "" ->
-        case Integer.parse(min) do
-          {min_ms, ""} -> Ash.Query.filter(query, response_time_ms >= ^min_ms)
-          _ -> query
-        end
-
-      _ ->
-        query
-    end
-  end
-
-  defp apply_exchange_response_time_max(query, filters) do
-    case filters["response_time_max"] do
-      max when is_binary(max) and max != "" ->
-        case Integer.parse(max) do
-          {max_ms, ""} -> Ash.Query.filter(query, response_time_ms <= ^max_ms)
-          _ -> query
-        end
-
-      _ ->
-        query
-    end
-  end
-
-  defp apply_exchange_request_body_size_filter(query, filters) do
-    apply_size_filter(query, filters["request_body_size"], :request_body_size)
-  end
-
-  defp apply_exchange_response_body_size_filter(query, filters) do
-    apply_size_filter(query, filters["response_body_size"], :response_body_size)
-  end
-
-  defp apply_size_filter(query, size, field) when is_binary(size) and size != "" do
-    case parse_size_filter(size) do
-      {:ok, operator, size_bytes} ->
-        apply_size_comparison(query, field, operator, size_bytes)
-
-      :error ->
-        query
-    end
-  end
-
-  defp apply_size_filter(query, _, _), do: query
-
-  defp apply_exchange_body_content_filter(query, filters) do
-    case filters["body"] do
-      body when is_binary(body) and body != "" ->
-        # Search in both request and response text body using ILIKE
-        Ash.Query.filter(
-          query,
-          fragment(
-            "? ILIKE ? OR ? ILIKE ?",
-            request_text_body,
-            ^"%#{body}%",
-            response_text_body,
-            ^"%#{body}%"
-          )
-        )
-
-      _ ->
-        query
-    end
-  end
-
-  defp apply_exchange_headers_filter(query, filters) do
-    case filters["headers"] do
-      headers when is_binary(headers) and headers != "" ->
-        # Search in both request and response headers (JSONB cast to text)
-        Ash.Query.filter(
-          query,
-          fragment(
-            "?::text ILIKE ? OR ?::text ILIKE ?",
-            request_headers,
-            ^"%#{headers}%",
-            response_headers,
-            ^"%#{headers}%"
-          )
-        )
-
-      _ ->
-        query
-    end
-  end
-
-  defp apply_exchange_query_params_filter(query, filters) do
-    case filters["query_params"] do
-      params when is_binary(params) and params != "" ->
-        # Search in JSONB query_params (cast to text, escape LIKE wildcards)
-        escaped_params = QueryBuilder.escape_like_pattern(params)
-
-        Ash.Query.filter(
-          query,
-          fragment("?::text ILIKE ?", query_params, ^"%#{escaped_params}%")
-        )
-
-      _ ->
-        query
-    end
-  end
-
-  defp apply_exchange_connection_id_filter(query, filters) do
-    query
-    |> maybe_filter_inbound_connection_id(filters)
-    |> maybe_filter_outbound_connection_id(filters)
-  end
-
-  defp maybe_filter_inbound_connection_id(query, %{"inbound_connection_id" => id})
-       when is_binary(id) and id != "" do
-    case Ecto.UUID.cast(id) do
-      {:ok, _} -> Ash.Query.filter(query, inbound_connection_id == ^id)
-      :error -> query
-    end
-  end
-
-  defp maybe_filter_inbound_connection_id(query, _), do: query
-
-  defp maybe_filter_outbound_connection_id(query, %{"outbound_connection_id" => id})
-       when is_binary(id) and id != "" do
-    case Ecto.UUID.cast(id) do
-      {:ok, _} -> Ash.Query.filter(query, outbound_connection_id == ^id)
-      :error -> query
-    end
-  end
-
-  defp maybe_filter_outbound_connection_id(query, _), do: query
-
-  defp parse_size_filter(size_str) do
-    # Match patterns like ">100KB", "<=1MB", "50KB", etc.
-    regex = ~r/^([<>]=?|=?)?\s*(\d+(?:\.\d+)?)\s*(B|KB|MB|GB)?$/i
-
-    case Regex.run(regex, String.trim(size_str)) do
-      [_, operator, number, unit] ->
-        {num, _} = Float.parse(number)
-        multiplier = unit_to_bytes(String.upcase(unit || "B"))
-        size_bytes = round(num * multiplier)
-        op = parse_operator(operator)
-        {:ok, op, size_bytes}
-
-      [_, "", number, ""] ->
-        case Integer.parse(number) do
-          {bytes, ""} -> {:ok, :>=, bytes}
-          _ -> :error
-        end
-
-      _ ->
-        :error
-    end
-  end
-
-  defp unit_to_bytes("B"), do: 1
-  defp unit_to_bytes("KB"), do: 1024
-  defp unit_to_bytes("MB"), do: 1024 * 1024
-  defp unit_to_bytes("GB"), do: 1024 * 1024 * 1024
-  defp unit_to_bytes(_), do: 1
-
-  defp parse_operator(">="), do: :>=
-  defp parse_operator(">"), do: :>
-  defp parse_operator("<="), do: :<=
-  defp parse_operator("<"), do: :<
-  defp parse_operator("="), do: :==
-  defp parse_operator(""), do: :>=
-  defp parse_operator(nil), do: :>=
-
-  defp apply_size_comparison(query, :request_body_size, operator, size_bytes) do
-    case operator do
-      :>= -> Ash.Query.filter(query, request_body_size >= ^size_bytes)
-      :<= -> Ash.Query.filter(query, request_body_size <= ^size_bytes)
-      :> -> Ash.Query.filter(query, request_body_size > ^size_bytes)
-      :< -> Ash.Query.filter(query, request_body_size < ^size_bytes)
-      :== -> Ash.Query.filter(query, request_body_size == ^size_bytes)
-    end
-  end
-
-  defp apply_size_comparison(query, :response_body_size, operator, size_bytes) do
-    case operator do
-      :>= -> Ash.Query.filter(query, response_body_size >= ^size_bytes)
-      :<= -> Ash.Query.filter(query, response_body_size <= ^size_bytes)
-      :> -> Ash.Query.filter(query, response_body_size > ^size_bytes)
-      :< -> Ash.Query.filter(query, response_body_size < ^size_bytes)
-      :== -> Ash.Query.filter(query, response_body_size == ^size_bytes)
-    end
+    |> QueryBuilder.apply_method_filter(filters["methods"])
+    |> QueryBuilder.apply_url_filter(filters["url"])
+    |> QueryBuilder.apply_id_filter(filters["id"])
+    |> QueryBuilder.apply_status_filter(filters["status"])
+    |> QueryBuilder.apply_protocol_filter(filters["protocol"])
+    |> QueryBuilder.apply_client_protocol_filter(filters["client_protocol"])
+    |> QueryBuilder.apply_response_time_filter(
+      filters["response_time_min"],
+      filters["response_time_max"]
+    )
+    |> QueryBuilder.apply_body_size_filter(:request_body_size, filters["request_body_size"])
+    |> QueryBuilder.apply_body_size_filter(:response_body_size, filters["response_body_size"])
+    |> QueryBuilder.apply_body_filter(filters["body"])
+    |> QueryBuilder.apply_headers_filter(filters["headers"])
+    |> QueryBuilder.apply_query_params_filter(filters["query_params"])
+    |> QueryBuilder.apply_connection_id_filter(filters["connection_id"])
   end
 
   defp apply_tenant_context(query, nil), do: query

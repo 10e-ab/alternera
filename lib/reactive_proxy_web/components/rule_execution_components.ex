@@ -40,6 +40,7 @@ defmodule ReactiveProxyWeb.Components.RuleExecutionComponents do
   attr :rules_active_filter_count, :integer, default: 0
   attr :return_to, :string, default: nil
   attr :filters_collapsed, :boolean, default: false
+  attr :filter_errors, :map, default: %{}
   attr :target, :any, default: nil
   attr :loading, :boolean, default: false
   attr :scan_capped_from, :any, default: nil
@@ -117,11 +118,18 @@ defmodule ReactiveProxyWeb.Components.RuleExecutionComponents do
             type="button"
             phx-click="refresh"
             phx-target={@target}
+            disabled={map_size(@filter_errors) > 0}
+            title={
+              if(map_size(@filter_errors) > 0, do: "Fix validation errors first", else: "Refresh")
+            }
             class={[
-              "p-1.5 text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/30 rounded transition-colors",
-              @loading && "opacity-75"
+              "p-1.5 rounded transition-colors",
+              if(map_size(@filter_errors) > 0,
+                do: "text-gray-300 dark:text-gray-600 cursor-not-allowed",
+                else:
+                  "text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/30"
+              )
             ]}
-            title="Refresh"
           >
             <.icon name="hero-arrow-path" class={["w-4 h-4", @loading && "animate-spin"]} />
           </button>
@@ -163,7 +171,7 @@ defmodule ReactiveProxyWeb.Components.RuleExecutionComponents do
                 type="text"
                 name="rules_filters[rule_name]"
                 value={Map.get(assigns, :rules_filters, %{}) |> Map.get("rule_name", "")}
-                placeholder="Search rule..."
+                placeholder="rule1|rule2"
                 class="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
               />
             </div>
@@ -177,7 +185,21 @@ defmodule ReactiveProxyWeb.Components.RuleExecutionComponents do
                 type="text"
                 name="rules_filters[host]"
                 value={Map.get(assigns, :rules_filters, %{}) |> Map.get("host", "")}
-                placeholder="example.com"
+                placeholder="google|api"
+                class="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+              />
+            </div>
+
+            <%!-- Path Search --%>
+            <div>
+              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                Path
+              </label>
+              <input
+                type="text"
+                name="rules_filters[path]"
+                value={Map.get(assigns, :rules_filters, %{}) |> Map.get("path", "")}
+                placeholder="/api|/users"
                 class="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
               />
             </div>
@@ -282,20 +304,6 @@ defmodule ReactiveProxyWeb.Components.RuleExecutionComponents do
               </select>
             </div>
 
-            <%!-- Path Search --%>
-            <div>
-              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                Path
-              </label>
-              <input
-                type="text"
-                name="rules_filters[path]"
-                value={Map.get(assigns, :rules_filters, %{}) |> Map.get("path", "")}
-                placeholder="/api/..."
-                class="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-              />
-            </div>
-
             <%!-- Time Range --%>
             <div>
               <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
@@ -322,14 +330,8 @@ defmodule ReactiveProxyWeb.Components.RuleExecutionComponents do
                 <% end %>
               </select>
             </div>
-          </div>
-
-          <%!-- Custom Date Range Inputs --%>
-          <div
-            :if={@time_range == :custom or @time_range == "custom"}
-            class="grid grid-cols-1 md:grid-cols-2 gap-4 mt-4"
-          >
-            <div>
+            <%!-- Custom Date Range Inputs --%>
+            <div :if={@time_range == :custom or @time_range == "custom"}>
               <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
                 From
               </label>
@@ -339,10 +341,22 @@ defmodule ReactiveProxyWeb.Components.RuleExecutionComponents do
                 value={@date_from}
                 phx-change="change_rules_date_range"
                 phx-target={@target}
-                class="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                class={[
+                  "w-full px-3 py-2 text-sm border rounded-md focus:outline-none focus:ring-2 dark:bg-gray-700 dark:text-white",
+                  if(Map.get(@filter_errors, :date_from),
+                    do: "border-red-500 focus:ring-red-500 dark:border-red-500",
+                    else: "border-gray-300 focus:ring-blue-500 dark:border-gray-600"
+                  )
+                ]}
               />
+              <p
+                :if={Map.get(@filter_errors, :date_from)}
+                class="mt-1 text-xs text-red-600 dark:text-red-400"
+              >
+                {Map.get(@filter_errors, :date_from)}
+              </p>
             </div>
-            <div>
+            <div :if={@time_range == :custom or @time_range == "custom"}>
               <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
                 To
               </label>
@@ -352,8 +366,20 @@ defmodule ReactiveProxyWeb.Components.RuleExecutionComponents do
                 value={@date_to}
                 phx-change="change_rules_date_range"
                 phx-target={@target}
-                class="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                class={[
+                  "w-full px-3 py-2 text-sm border rounded-md focus:outline-none focus:ring-2 dark:bg-gray-700 dark:text-white",
+                  if(Map.get(@filter_errors, :date_to),
+                    do: "border-red-500 focus:ring-red-500 dark:border-red-500",
+                    else: "border-gray-300 focus:ring-blue-500 dark:border-gray-600"
+                  )
+                ]}
               />
+              <p
+                :if={Map.get(@filter_errors, :date_to)}
+                class="mt-1 text-xs text-red-600 dark:text-red-400"
+              >
+                {Map.get(@filter_errors, :date_to)}
+              </p>
             </div>
           </div>
 
@@ -428,11 +454,21 @@ defmodule ReactiveProxyWeb.Components.RuleExecutionComponents do
                 type="button"
                 phx-click="refresh"
                 phx-target={@target}
+                disabled={map_size(@filter_errors) > 0}
+                title={
+                  if(map_size(@filter_errors) > 0,
+                    do: "Fix validation errors first",
+                    else: "Refresh"
+                  )
+                }
                 class={[
-                  "px-3 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 whitespace-nowrap text-sm flex items-center",
-                  @loading && "opacity-75"
+                  "px-3 py-2 rounded-md focus:outline-none focus:ring-2 whitespace-nowrap text-sm flex items-center phx-click-loading:opacity-75",
+                  if(map_size(@filter_errors) > 0,
+                    do:
+                      "bg-gray-300 dark:bg-gray-700 text-gray-500 dark:text-gray-400 cursor-not-allowed",
+                    else: "bg-blue-600 text-white hover:bg-blue-700 focus:ring-blue-500"
+                  )
                 ]}
-                title="Refresh"
               >
                 <.icon
                   name="hero-arrow-path"

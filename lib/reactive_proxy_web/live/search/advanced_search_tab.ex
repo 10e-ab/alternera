@@ -38,6 +38,7 @@ defmodule ReactiveProxyWeb.Search.AdvancedSearchTab do
       |> assign(:save_form, assigns.save_form)
       |> assign(:current_user, assigns.current_user)
       |> assign(:current_tenant_id, assigns.current_tenant_id)
+      |> assign(:filter_errors, assigns[:filter_errors] || %{})
       |> assign(:chunked_search_active, assigns[:chunked_search_active] || false)
       |> assign(:rows_scanned, assigns[:rows_scanned] || 0)
       |> assign(:accumulated_count, assigns[:accumulated_count] || 0)
@@ -238,12 +239,15 @@ defmodule ReactiveProxyWeb.Search.AdvancedSearchTab do
   # Filter form events
   @impl true
   def handle_event("update_filters", %{"filters" => filters}, socket) do
-    send(self(), {:update_advanced_filters, filters})
+    # Merge into existing filters so partial forms (e.g. collapsed date form) don't lose other
+    # filter values like time_range.
+    merged = Map.merge(socket.assigns.filters, filters)
+    send(self(), {:update_advanced_filters, merged})
 
     {:noreply,
      socket
-     |> assign(:filters, filters)
-     |> assign(:filter_form, to_form(filters))}
+     |> assign(:filters, merged)
+     |> assign(:filter_form, to_form(merged))}
   end
 
   @impl true
@@ -257,7 +261,22 @@ defmodule ReactiveProxyWeb.Search.AdvancedSearchTab do
         |> Map.put("date_from", "")
         |> Map.put("date_to", "")
       else
+        now = DateTime.utc_now()
+        timezone = socket.assigns.timezone
+
+        date_from =
+          if updated_filters["date_from"] in ["", nil],
+            do: FilterHelpers.format_datetime_local(DateTime.add(now, -10, :hour), timezone),
+            else: updated_filters["date_from"]
+
+        date_to =
+          if updated_filters["date_to"] in ["", nil],
+            do: FilterHelpers.format_datetime_local(now, timezone),
+            else: updated_filters["date_to"]
+
         updated_filters
+        |> Map.put("date_from", date_from)
+        |> Map.put("date_to", date_to)
       end
 
     send(self(), {:update_advanced_filters, updated_filters})

@@ -7,10 +7,12 @@ defmodule ReactiveProxyWeb.ProxyMonitor.FilterHelpers do
   counting active filters.
   """
 
+  alias ReactiveProxy.Search.QueryBuilder
+
   # HTTP filter fields with their default values (empty string unless specified)
   @http_filter_fields ~w(id status protocol client_protocol url query_params headers body
                          response_time_min response_time_max request_body_size response_body_size
-                         inbound_connection_id outbound_connection_id)
+                         connection_id)
 
   @doc """
   Cleans filter params by trimming strings and normalizing empty values.
@@ -236,8 +238,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.FilterHelpers do
       "response_time_max" => "",
       "request_body_size" => "",
       "response_body_size" => "",
-      "inbound_connection_id" => "",
-      "outbound_connection_id" => "",
+      "connection_id" => "",
       "row_limit" => "10"
     }
   end
@@ -334,5 +335,81 @@ defmodule ReactiveProxyWeb.ProxyMonitor.FilterHelpers do
       "" -> nil
       str -> Map.get(@time_range_labels, str, str)
     end
+  end
+
+  def validate_size_field(errors, filters, key, atom_key) do
+    case filters[key] do
+      value when is_binary(value) and value != "" ->
+        case QueryBuilder.validate_size_filter(value) do
+          {:error, msg} -> Map.put(errors, atom_key, msg)
+          :ok -> errors
+        end
+
+      _ ->
+        errors
+    end
+  end
+
+  @doc """
+  Validates that both date_from and date_to are present for custom date ranges.
+  Returns an updated filter_errors map with :date_from and :date_to keys set or cleared.
+  """
+  def validate_date_range_fields(filter_errors, date_from, date_to) do
+    filter_errors
+    |> Map.drop([:date_from, :date_to])
+    |> then(fn e ->
+      if date_from == "" or is_nil(date_from),
+        do: Map.put(e, :date_from, "From date is required"),
+        else: e
+    end)
+    |> then(fn e ->
+      if date_to == "" or is_nil(date_to),
+        do: Map.put(e, :date_to, "To date is required"),
+        else: e
+    end)
+    |> then(fn e ->
+      both_present = date_from not in ["", nil] and date_to not in ["", nil]
+
+      # Lexicographic comparison works correctly here because datetime-local inputs
+      # always produce ISO 8601 strings (e.g. "2026-03-14T10:00") in the same timezone,
+      # which sort the same way as their chronological order.
+      if both_present and date_from >= date_to,
+        do: Map.put(e, :date_from, "From date must be before To date"),
+        else: e
+    end)
+  end
+
+  def validate_uuid_field(errors, filters, key, atom_key) do
+    case filters[key] do
+      value when is_binary(value) and value != "" ->
+        case QueryBuilder.validate_uuid_filter(value) do
+          {:error, msg} -> Map.put(errors, atom_key, msg)
+          :ok -> errors
+        end
+
+      _ ->
+        errors
+    end
+  end
+
+  def default_custom_date_range(date_from, date_to, timezone) do
+    now = DateTime.utc_now()
+
+    date_from =
+      if date_from == "" or is_nil(date_from),
+        do: format_datetime_local(DateTime.add(now, -10, :hour), timezone),
+        else: date_from
+
+    date_to =
+      if date_to == "" or is_nil(date_to),
+        do: format_datetime_local(now, timezone),
+        else: date_to
+
+    {date_from, date_to}
+  end
+
+  def format_datetime_local(%DateTime{} = dt, timezone) do
+    local_dt = DateTime.shift_zone!(dt, timezone)
+    local_dt |> DateTime.truncate(:second) |> Calendar.strftime("%Y-%m-%dT%H:%M")
   end
 end

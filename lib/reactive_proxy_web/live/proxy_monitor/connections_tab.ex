@@ -13,6 +13,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
   import ReactiveProxyWeb.Components.ConnectionComponents
 
   alias ReactiveProxy.Repo
+  alias ReactiveProxy.Search.QueryBuilder
   alias ReactiveProxyWeb.ProxyMonitor.PaginationHelpers
   alias ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers
 
@@ -36,6 +37,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
      |> assign(:has_next_page, false)
      |> assign(:conn_displayed_count, 0)
      |> assign(:new_conn_count, 0)
+     |> assign(:filter_errors, %{})
      |> assign(:date_from, "")
      |> assign(:date_to, "")
      |> assign(:loading, false)
@@ -68,6 +70,41 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
 
   def update(%{clear_filters: true}, socket) do
     {:ok, do_clear_conn_filters(socket)}
+  end
+
+  def update(%{set_time_range: time_range}, socket) when is_integer(time_range) do
+    {:ok,
+     socket
+     |> assign(:conn_time_range, time_range)
+     |> assign(:conn_custom_range, false)
+     |> assign(:filter_errors, %{})
+     |> assign(:conn_page, 1)
+     |> load_connections()}
+  end
+
+  def update(%{set_time_range: :custom}, socket) do
+    filter_errors =
+      FilterHelpers.validate_date_range_fields(
+        socket.assigns.filter_errors,
+        socket.assigns.date_from,
+        socket.assigns.date_to
+      )
+
+    socket =
+      socket
+      |> assign(:conn_time_range, :custom)
+      |> assign(:conn_custom_range, true)
+      |> assign(:filter_errors, filter_errors)
+      |> assign(:conn_page, 1)
+
+    socket =
+      if map_size(filter_errors) == 0 do
+        load_connections(socket)
+      else
+        socket
+      end
+
+    {:ok, socket}
   end
 
   def update(%{refresh: true}, socket) do
@@ -107,18 +144,44 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
   defp do_initialize(socket, assigns) do
     initial_params = extract_initial_params(assigns)
     filters = build_initial_filters(assigns, initial_params.connection_id)
+    timezone = assigns[:timezone] || "UTC"
 
-    socket
-    |> assign(:initialized, true)
-    |> assign(:subtab, initial_params.subtab)
-    |> assign(:conn_time_range, initial_params.time_range)
-    |> assign(:conn_custom_range, initial_params.time_range == :custom)
-    |> assign(:date_from, initial_params.date_from)
-    |> assign(:date_to, initial_params.date_to)
-    |> assign(:conn_filters, filters)
-    |> assign(:conn_filter_form, to_form(filters))
-    |> assign(:conn_active_filter_count, count_active_filters(filters, initial_params.subtab))
-    |> load_connections()
+    {date_from, date_to} =
+      if initial_params.time_range == :custom do
+        FilterHelpers.default_custom_date_range(
+          initial_params.date_from,
+          initial_params.date_to,
+          timezone
+        )
+      else
+        {initial_params.date_from, initial_params.date_to}
+      end
+
+    initial_filter_errors =
+      if initial_params.time_range == :custom do
+        FilterHelpers.validate_date_range_fields(%{}, date_from, date_to)
+      else
+        %{}
+      end
+
+    socket =
+      socket
+      |> assign(:initialized, true)
+      |> assign(:subtab, initial_params.subtab)
+      |> assign(:conn_time_range, initial_params.time_range)
+      |> assign(:conn_custom_range, initial_params.time_range == :custom)
+      |> assign(:date_from, date_from)
+      |> assign(:date_to, date_to)
+      |> assign(:conn_filters, filters)
+      |> assign(:conn_filter_form, to_form(filters))
+      |> assign(:conn_active_filter_count, count_active_filters(filters, initial_params.subtab))
+      |> assign(:filter_errors, initial_filter_errors)
+
+    if map_size(initial_filter_errors) == 0 do
+      load_connections(socket)
+    else
+      socket
+    end
   end
 
   defp extract_initial_params(assigns) do
@@ -254,12 +317,27 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
   end
 
   def handle_event("change_conn_time_range", %{"time_range" => "custom"}, socket) do
+    timezone = socket.assigns.timezone
+
+    {date_from, date_to} =
+      FilterHelpers.default_custom_date_range(
+        socket.assigns.date_from,
+        socket.assigns.date_to,
+        timezone
+      )
+
     socket =
       socket
       |> assign(:conn_time_range, :custom)
       |> assign(:conn_custom_range, true)
+      |> assign(:date_from, date_from)
+      |> assign(:date_to, date_to)
+      |> assign(:filter_errors, %{})
 
-    notify_parent({:url_params_changed, %{"time_range" => "custom"}})
+    notify_parent(
+      {:url_params_changed,
+       %{"time_range" => "custom", "date_from" => date_from, "date_to" => date_to}}
+    )
 
     {:noreply, socket}
   end
@@ -277,6 +355,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
       socket
       |> assign(:conn_time_range, time_range)
       |> assign(:conn_custom_range, false)
+      |> assign(:filter_errors, %{})
       |> assign(:conn_page, 1)
       |> assign(:has_next_page, has_next_page)
       |> assign(:conn_stats, stats)
@@ -300,24 +379,52 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
     # Merge with existing filters to preserve values from the other subtab's hidden inputs
     filters = Map.merge(socket.assigns.conn_filters, incoming_filters)
     active_count = count_active_filters(filters, socket.assigns.subtab)
-    time_range = get_effective_time_range(socket)
 
-    {connections, has_next_page} =
-      load_connection_list(socket, time_range: time_range, filters: filters, page: 1)
-
-    stats =
-      load_connection_stats(socket.assigns.subtab, socket.assigns.tenant_id, time_range, filters)
+    filter_errors =
+      validate_conn_filters(filters)
+      |> then(fn errors ->
+        if socket.assigns.conn_time_range == :custom do
+          FilterHelpers.validate_date_range_fields(
+            errors,
+            socket.assigns.date_from,
+            socket.assigns.date_to
+          )
+        else
+          errors
+        end
+      end)
 
     socket =
       socket
       |> assign(:conn_filters, filters)
       |> assign(:conn_filter_form, to_form(filters))
       |> assign(:conn_active_filter_count, active_count)
-      |> assign(:conn_page, 1)
-      |> assign(:has_next_page, has_next_page)
-      |> assign(:conn_stats, stats)
-      |> stream(:connections, connections, reset: true)
-      |> assign(:conn_displayed_count, length(connections))
+      |> assign(:filter_errors, filter_errors)
+
+    socket =
+      if map_size(filter_errors) == 0 do
+        time_range = get_effective_time_range(socket)
+
+        {connections, has_next_page} =
+          load_connection_list(socket, time_range: time_range, filters: filters, page: 1)
+
+        stats =
+          load_connection_stats(
+            socket.assigns.subtab,
+            socket.assigns.tenant_id,
+            time_range,
+            filters
+          )
+
+        socket
+        |> assign(:conn_page, 1)
+        |> assign(:has_next_page, has_next_page)
+        |> assign(:conn_stats, stats)
+        |> stream(:connections, connections, reset: true)
+        |> assign(:conn_displayed_count, length(connections))
+      else
+        socket
+      end
 
     notify_parent({:url_params_changed, conn_filters_to_url_params(filters)})
 
@@ -325,21 +432,22 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
   end
 
   # Navigate to a traffic tab filtered by this connection's traffic
-  def handle_event("show_traffic", %{"connection-id" => conn_id, "type" => type} = params, socket) do
+  def handle_event("show_traffic", %{"connection-id" => conn_id} = params, socket) do
     target_tab = Map.get(params, "tab", "http")
-
-    filter_key =
-      case type do
-        "inbound" -> "inbound_connection_id"
-        "outbound" -> "outbound_connection_id"
-        _ -> "inbound_connection_id"
-      end
 
     monitor_tab =
       case target_tab do
         "websocket" -> "websocket"
         "ssl_errors" -> "ssl_errors"
         _ -> "http"
+      end
+
+    # HTTP tab uses a merged connection_id field (matches both inbound and outbound)
+    # WebSocket and SSL Error tabs still use inbound_connection_id
+    filter_key =
+      case monitor_tab do
+        "http" -> "connection_id"
+        _ -> "inbound_connection_id"
       end
 
     filter_params =
@@ -355,6 +463,20 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
 
   def handle_event("clear_conn_filters", _params, socket) do
     {:noreply, do_clear_conn_filters(socket)}
+  end
+
+  defp validate_conn_filters(filters) do
+    %{}
+    |> validate_conn_uuid_field(:connection_id, filters["connection_id"])
+  end
+
+  defp validate_conn_uuid_field(errors, _key, value) when value in [nil, ""], do: errors
+
+  defp validate_conn_uuid_field(errors, key, value) do
+    case QueryBuilder.validate_uuid_filter(value) do
+      :ok -> errors
+      {:error, msg} -> Map.put(errors, key, msg)
+    end
   end
 
   defp do_clear_conn_filters(socket) do
@@ -373,6 +495,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
     |> assign(:conn_filters, filters)
     |> assign(:conn_filter_form, to_form(filters))
     |> assign(:conn_active_filter_count, 0)
+    |> assign(:filter_errors, %{})
     |> assign(:conn_page, 1)
     |> assign(:has_next_page, has_next_page)
     |> assign(:conn_stats, stats)
@@ -452,14 +575,24 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
   end
 
   defp handle_date_range_change(socket, date_from, date_to) do
+    filter_errors =
+      FilterHelpers.validate_date_range_fields(socket.assigns.filter_errors, date_from, date_to)
+
     socket =
       socket
       |> assign(:date_from, date_from)
       |> assign(:date_to, date_to)
+      |> assign(:filter_errors, filter_errors)
 
-    if date_from != "" and date_to != "" do
+    if map_size(filter_errors) == 0 do
       socket = load_connections(socket)
-      notify_parent({:url_params_changed, %{"date_from" => date_from, "date_to" => date_to}})
+
+      url_params =
+        socket.assigns.conn_filters
+        |> conn_filters_to_url_params()
+        |> Map.merge(%{"date_from" => date_from, "date_to" => date_to})
+
+      notify_parent({:url_params_changed, url_params})
       {:noreply, socket}
     else
       {:noreply, socket}
@@ -560,7 +693,10 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
         "outbound" -> Map.get(conn, :host) || ""
       end
 
-    String.contains?(String.downcase(host), String.downcase(pattern))
+    host_lower = String.downcase(host)
+
+    QueryBuilder.parse_or_terms(pattern)
+    |> Enum.any?(fn term -> String.contains?(host_lower, String.downcase(term)) end)
   end
 
   defp status_match?(_conn, nil), do: true
@@ -792,11 +928,32 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
   defp maybe_filter_host(query, %{"host" => nil}, _field), do: query
 
   defp maybe_filter_host(query, %{"host" => pattern}, field) do
-    pattern = "%#{pattern}%"
+    terms = QueryBuilder.parse_or_terms(pattern)
 
-    case field do
-      :target_host -> where(query, [c], ilike(c.target_host, ^pattern))
-      :host -> where(query, [c], ilike(c.host, ^pattern))
+    case terms do
+      [] ->
+        query
+
+      [single] ->
+        p = "%#{QueryBuilder.escape_like_pattern(single)}%"
+
+        case field do
+          :target_host -> where(query, [c], ilike(c.target_host, ^p))
+          :host -> where(query, [c], ilike(c.host, ^p))
+        end
+
+      multiple ->
+        condition =
+          Enum.reduce(multiple, dynamic(false), fn term, acc ->
+            p = "%#{QueryBuilder.escape_like_pattern(term)}%"
+
+            case field do
+              :target_host -> dynamic([c], ^acc or ilike(c.target_host, ^p))
+              :host -> dynamic([c], ^acc or ilike(c.host, ^p))
+            end
+          end)
+
+        where(query, [c], ^condition)
     end
   end
 

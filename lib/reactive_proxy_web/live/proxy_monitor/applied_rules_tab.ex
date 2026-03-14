@@ -10,8 +10,10 @@ defmodule ReactiveProxyWeb.ProxyMonitor.AppliedRulesTab do
   use ReactiveProxyWeb, :live_component
   require Logger
   require Ash.Query
+  import Ash.Expr
 
   alias ReactiveProxy.RoutingRules.RuleExecution
+  alias ReactiveProxy.Search.QueryBuilder
   alias ReactiveProxyWeb.ProxyMonitor.PaginationHelpers
   alias ReactiveProxyWeb.ProxyMonitor.Shared.ScanCap
 
@@ -36,6 +38,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.AppliedRulesTab do
      |> assign(:filter_form, to_form(default_filters()))
      |> assign(:rules_active_filter_count, 0)
      |> assign(:loading, false)
+     |> assign(:filter_errors, %{})
      |> assign(:expanded_rows, MapSet.new())
      |> assign(:date_from, "")
      |> assign(:date_to, "")
@@ -128,11 +131,19 @@ defmodule ReactiveProxyWeb.ProxyMonitor.AppliedRulesTab do
       initial_date_from = assigns[:initial_date_from] || ""
       initial_date_to = assigns[:initial_date_to] || ""
 
+      initial_filter_errors =
+        if initial_time_range == :custom do
+          FilterHelpers.validate_date_range_fields(%{}, initial_date_from, initial_date_to)
+        else
+          %{}
+        end
+
       socket
       |> assign(:initialized, true)
       |> assign(:rules_filters, initial_filters)
       |> assign(:filter_form, to_form(initial_filters))
       |> assign(:rules_active_filter_count, count_active_filters(initial_filters))
+      |> assign(:filter_errors, initial_filter_errors)
       |> assign(:rules_time_range, initial_time_range)
       |> assign(:rules_custom_range, initial_time_range == :custom)
       |> assign(:date_from, initial_date_from)
@@ -283,6 +294,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.AppliedRulesTab do
     |> assign(:rules_filters, initial_filters)
     |> assign(:filter_form, to_form(initial_filters))
     |> assign(:rules_active_filter_count, 0)
+    |> assign(:filter_errors, %{})
     |> assign(:rules_page, 1)
     |> load_rule_executions()
   end
@@ -317,14 +329,17 @@ defmodule ReactiveProxyWeb.ProxyMonitor.AppliedRulesTab do
   end
 
   defp handle_date_range_change(socket, date_from, date_to) do
+    filter_errors =
+      FilterHelpers.validate_date_range_fields(socket.assigns.filter_errors, date_from, date_to)
+
     socket =
       socket
       |> assign(:date_from, date_from)
       |> assign(:date_to, date_to)
+      |> assign(:filter_errors, filter_errors)
 
-    # Only reload if we have both dates
     socket =
-      if date_from != "" and date_to != "" do
+      if map_size(filter_errors) == 0 do
         socket
         |> assign(:rules_page, 1)
         |> load_rule_executions()
@@ -332,13 +347,12 @@ defmodule ReactiveProxyWeb.ProxyMonitor.AppliedRulesTab do
         socket
       end
 
-    notify_parent(
-      {:url_params_changed,
-       %{
-         "rules_date_from" => date_from,
-         "rules_date_to" => date_to
-       }}
-    )
+    url_params =
+      socket.assigns.rules_filters
+      |> filters_to_url_params()
+      |> Map.merge(%{"rules_date_from" => date_from, "rules_date_to" => date_to})
+
+    notify_parent({:url_params_changed, url_params})
 
     {:noreply, socket}
   end
@@ -409,29 +423,35 @@ defmodule ReactiveProxyWeb.ProxyMonitor.AppliedRulesTab do
 
   # Check if a rule execution passes all current filters (for real-time updates)
   defp execution_passes_filters?(execution, filters) do
-    rule_name_match?(execution, filters["rule_name"]) and
-      host_match?(execution, filters["host"]) and
+    rule_name_terms = QueryBuilder.parse_or_terms(filters["rule_name"])
+    host_terms = QueryBuilder.parse_or_terms(filters["host"])
+    path_terms = QueryBuilder.parse_or_terms(filters["path"])
+
+    rule_name_match?(execution, rule_name_terms) and
+      host_match?(execution, host_terms) and
       method_match?(execution, filters["method"]) and
       status_match?(execution, filters["status"]) and
-      path_match?(execution, filters["path"])
+      path_match?(execution, path_terms)
   end
 
-  defp rule_name_match?(_execution, nil), do: true
-  defp rule_name_match?(_execution, ""), do: true
+  defp rule_name_match?(_execution, []), do: true
 
-  defp rule_name_match?(execution, rule_name) do
+  defp rule_name_match?(execution, terms) do
     case execution.routing_rule do
-      nil -> false
-      rule -> String.contains?(String.downcase(rule.name || ""), String.downcase(rule_name))
+      nil ->
+        false
+
+      rule ->
+        value = String.downcase(rule.name || "")
+        Enum.any?(terms, fn term -> String.contains?(value, String.downcase(term)) end)
     end
   end
 
-  defp host_match?(_execution, nil), do: true
-  defp host_match?(_execution, ""), do: true
+  defp host_match?(_execution, []), do: true
 
-  defp host_match?(execution, host) do
-    url = execution.original_url || ""
-    String.contains?(String.downcase(url), String.downcase(host))
+  defp host_match?(execution, terms) do
+    value = String.downcase(execution.original_url || "")
+    Enum.any?(terms, fn term -> String.contains?(value, String.downcase(term)) end)
   end
 
   defp method_match?(_execution, nil), do: true
@@ -448,12 +468,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.AppliedRulesTab do
   defp status_match?(execution, "success"), do: execution.success == true
   defp status_match?(execution, "failure"), do: execution.success == false
 
-  defp path_match?(_execution, nil), do: true
-  defp path_match?(_execution, ""), do: true
+  defp path_match?(_execution, []), do: true
 
-  defp path_match?(execution, path) do
-    url = execution.original_url || ""
-    String.contains?(String.downcase(url), String.downcase(path))
+  defp path_match?(execution, terms) do
+    value = String.downcase(execution.original_url || "")
+    Enum.any?(terms, fn term -> String.contains?(value, String.downcase(term)) end)
   end
 
   defp notify_parent(msg) do
@@ -603,14 +622,35 @@ defmodule ReactiveProxyWeb.ProxyMonitor.AppliedRulesTab do
   defp apply_rule_name_filter(query, ""), do: query
 
   defp apply_rule_name_filter(query, rule_name) do
-    Ash.Query.filter(query, exists(routing_rule, contains(name, ^rule_name)))
+    terms = QueryBuilder.parse_or_terms(rule_name)
+
+    case terms do
+      [] ->
+        query
+
+      [term] ->
+        escaped = QueryBuilder.escape_like_pattern(term)
+        Ash.Query.filter(query, exists(routing_rule, ilike(name, ^"%#{escaped}%")))
+
+      [first | rest] ->
+        escaped_first = QueryBuilder.escape_like_pattern(first)
+        initial = expr(exists(routing_rule, ilike(name, ^"%#{escaped_first}%")))
+
+        combined =
+          Enum.reduce(rest, initial, fn term, acc ->
+            escaped = QueryBuilder.escape_like_pattern(term)
+            expr(^acc or exists(routing_rule, ilike(name, ^"%#{escaped}%")))
+          end)
+
+        Ash.Query.filter(query, ^combined)
+    end
   end
 
   defp apply_host_filter(query, nil), do: query
   defp apply_host_filter(query, ""), do: query
 
   defp apply_host_filter(query, host) do
-    Ash.Query.filter(query, contains(original_url, ^host))
+    QueryBuilder.apply_or_ilike_filter(query, QueryBuilder.parse_or_terms(host), :original_url)
   end
 
   defp apply_method_filter(query, nil), do: query
@@ -633,7 +673,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.AppliedRulesTab do
   defp apply_path_filter(query, ""), do: query
 
   defp apply_path_filter(query, path) do
-    Ash.Query.filter(query, contains(original_url, ^path))
+    QueryBuilder.apply_or_ilike_filter(query, QueryBuilder.parse_or_terms(path), :original_url)
   end
 
   # Time range helpers

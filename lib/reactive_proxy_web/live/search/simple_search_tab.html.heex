@@ -42,6 +42,39 @@
             <% end %>
           </select>
         </form>
+        <form
+          :if={@filters["time_range"] == "custom"}
+          phx-change="update_filters"
+          phx-target={@myself}
+          class="flex items-center gap-2"
+        >
+          <label class="text-xs text-gray-500 dark:text-gray-400 whitespace-nowrap">From</label>
+          <input
+            type="datetime-local"
+            name="filters[date_from]"
+            value={@filters["date_from"] || ""}
+            class={[
+              "text-xs border rounded px-2 py-1 bg-white dark:bg-gray-700 dark:text-gray-300 focus:outline-none focus:ring-1",
+              if(Map.get(@filter_errors, :date_from),
+                do: "border-red-500 dark:border-red-500 focus:ring-red-500",
+                else: "border-gray-300 dark:border-gray-600 focus:ring-blue-500"
+              )
+            ]}
+          />
+          <label class="text-xs text-gray-500 dark:text-gray-400 whitespace-nowrap">To</label>
+          <input
+            type="datetime-local"
+            name="filters[date_to]"
+            value={@filters["date_to"] || ""}
+            class={[
+              "text-xs border rounded px-2 py-1 bg-white dark:bg-gray-700 dark:text-gray-300 focus:outline-none focus:ring-1",
+              if(Map.get(@filter_errors, :date_to),
+                do: "border-red-500 dark:border-red-500 focus:ring-red-500",
+                else: "border-gray-300 dark:border-gray-600 focus:ring-blue-500"
+              )
+            ]}
+          />
+        </form>
         <span class="text-sm text-gray-500 dark:text-gray-400 whitespace-nowrap">
           <%= if @chunked_search_active do %>
             <%= if @search_loading do %>
@@ -93,11 +126,19 @@
             type="button"
             phx-click="search"
             phx-target={@myself}
+            disabled={map_size(@filter_errors) > 0}
             class={[
-              "p-1.5 text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/30 rounded transition-colors",
+              "p-1.5 rounded transition-colors",
+              if(map_size(@filter_errors) > 0,
+                do: "text-gray-300 dark:text-gray-600 cursor-not-allowed",
+                else:
+                  "text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/30"
+              ),
               @search_loading && "opacity-75"
             ]}
-            title="Search"
+            title={
+              if(map_size(@filter_errors) > 0, do: "Fix validation errors first", else: "Search")
+            }
             aria-label="Search"
           >
             <.icon
@@ -174,26 +215,40 @@
               ]}
               selected={@filters["methods"] || []}
             />
-            <%!-- ID Filter --%>
-            <.reactive_filter_text_input
-              label="Exchange ID"
-              name="filters[id]"
-              value={@filters["id"] || ""}
-              placeholder="Search by ID... (use | for OR)"
-            />
             <%!-- URL Filter --%>
             <.reactive_filter_text_input
               label="URL"
               name="filters[url]"
               value={@filters["url"] || ""}
-              placeholder="Search URL..."
+              placeholder="google|microsoft"
+            />
+            <%!-- Body Filter --%>
+            <.reactive_filter_text_input
+              label="Body"
+              name="filters[body]"
+              value={@filters["body"] || ""}
+              placeholder="error|success"
+            />
+            <%!-- Headers Filter --%>
+            <.reactive_filter_text_input
+              label="Headers"
+              name="filters[headers]"
+              value={@filters["headers"] || ""}
+              placeholder="json|xml"
+            />
+            <%!-- Query Params Filter --%>
+            <.reactive_filter_text_input
+              label="Query Params"
+              name="filters[query_params]"
+              value={@filters["query_params"] || ""}
+              placeholder="user_id|api_key"
             />
             <%!-- Status Filter --%>
             <.reactive_filter_text_input
               label="Status"
               name="filters[status]"
               value={@filters["status"] || ""}
-              placeholder="e.g., 200, 404, 500"
+              placeholder="200|404|5xx"
             />
             <%!-- Protocol (Server) Filter --%>
             <.reactive_filter_select
@@ -221,28 +276,6 @@
               ]}
               id="client-protocol-filter"
             />
-            <%!-- Query Params Filter --%>
-            <.reactive_filter_text_input
-              label="Query Params"
-              name="filters[query_params]"
-              value={@filters["query_params"] || ""}
-              placeholder="e.g., param=value"
-            />
-            <%!-- Headers Filter --%>
-            <.reactive_filter_text_input
-              label="Headers"
-              name="filters[headers]"
-              value={@filters["headers"] || ""}
-              placeholder="e.g., Content-Type"
-            />
-            <%!-- Body Filter --%>
-            <.reactive_filter_text_input
-              label="Body"
-              name="filters[body]"
-              value={@filters["body"] || ""}
-              placeholder="Search in body..."
-            />
-
             <%!-- Response Time Min --%>
             <.reactive_filter_text_input
               label="Min Time (ms)"
@@ -260,37 +293,114 @@
               type="number"
             />
             <%!-- Request Body Size --%>
-            <.reactive_filter_text_input
-              label="Req Size"
-              name="filters[request_body_size]"
-              value={@filters["request_body_size"] || ""}
-              placeholder="e.g., >1KB"
-            />
+            <div class="relative">
+              <label class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-2 whitespace-nowrap h-5 block">
+                Req Size
+              </label>
+              <input
+                type="text"
+                name="filters[request_body_size]"
+                value={@filters["request_body_size"] || ""}
+                placeholder=">100&<1MB"
+                class={[
+                  "w-full h-[38px] px-3 py-2 text-sm border rounded-md focus:outline-none focus:ring-2",
+                  if Map.get(@filter_errors, :request_body_size) do
+                    "border-red-500 dark:border-red-500 focus:ring-red-500"
+                  else
+                    "border-gray-300 dark:border-gray-600 focus:ring-blue-500"
+                  end,
+                  "dark:bg-gray-700 dark:text-white"
+                ]}
+              />
+              <p
+                :if={Map.get(@filter_errors, :request_body_size)}
+                class="absolute top-full left-0 mt-0.5 text-xs text-red-600 dark:text-red-400 whitespace-nowrap"
+              >
+                {Map.get(@filter_errors, :request_body_size)}
+              </p>
+            </div>
             <%!-- Response Body Size --%>
-            <.reactive_filter_text_input
-              label="Resp Size"
-              name="filters[response_body_size]"
-              value={@filters["response_body_size"] || ""}
-              placeholder="e.g., <100KB"
-            />
-            <%!-- Page Size --%>
-            <.reactive_filter_select
-              label="Page Size"
-              name="filters[row_limit]"
-              value={@filters["row_limit"] || "100"}
-              options={[
-                {"20", "20"},
-                {"50", "50"},
-                {"100", "100"},
-                {"200", "200"},
-                {"500", "500"}
-              ]}
-            />
-          </div>
-
-          <%!-- Date Range Filters - Second Row --%>
-          <div class="mt-4 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-6 gap-4">
-            <%!-- Time Range Selector --%>
+            <div class="relative">
+              <label class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-2 whitespace-nowrap h-5 block">
+                Resp Size
+              </label>
+              <input
+                type="text"
+                name="filters[response_body_size]"
+                value={@filters["response_body_size"] || ""}
+                placeholder=">100&<1MB"
+                class={[
+                  "w-full h-[38px] px-3 py-2 text-sm border rounded-md focus:outline-none focus:ring-2",
+                  if Map.get(@filter_errors, :response_body_size) do
+                    "border-red-500 dark:border-red-500 focus:ring-red-500"
+                  else
+                    "border-gray-300 dark:border-gray-600 focus:ring-blue-500"
+                  end,
+                  "dark:bg-gray-700 dark:text-white"
+                ]}
+              />
+              <p
+                :if={Map.get(@filter_errors, :response_body_size)}
+                class="absolute top-full left-0 mt-0.5 text-xs text-red-600 dark:text-red-400 whitespace-nowrap"
+              >
+                {Map.get(@filter_errors, :response_body_size)}
+              </p>
+            </div>
+            <%!-- ID Filter --%>
+            <div class="relative">
+              <label class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-2 whitespace-nowrap h-5 block">
+                Exchange ID
+              </label>
+              <input
+                type="text"
+                name="filters[id]"
+                value={@filters["id"] || ""}
+                placeholder="UUID..."
+                class={[
+                  "w-full h-[38px] px-3 py-2 text-sm border rounded-md focus:outline-none focus:ring-2",
+                  if Map.get(@filter_errors, :id) do
+                    "border-red-500 dark:border-red-500 focus:ring-red-500"
+                  else
+                    "border-gray-300 dark:border-gray-600 focus:ring-blue-500"
+                  end,
+                  "dark:bg-gray-700 dark:text-white"
+                ]}
+              />
+              <p
+                :if={Map.get(@filter_errors, :id)}
+                class="absolute top-full left-0 mt-0.5 text-xs text-red-600 dark:text-red-400 whitespace-nowrap"
+              >
+                {Map.get(@filter_errors, :id)}
+              </p>
+            </div>
+            <%!-- Connection ID --%>
+            <div class="relative">
+              <label class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-2 whitespace-nowrap h-5 block">
+                Connection ID
+              </label>
+              <input
+                type="text"
+                name="filters[connection_id]"
+                value={@filters["connection_id"] || ""}
+                placeholder="UUID..."
+                class={[
+                  "w-full h-[38px] px-3 py-2 text-sm border rounded-md focus:outline-none focus:ring-2",
+                  if Map.get(@filter_errors, :connection_id) do
+                    "border-red-500 dark:border-red-500 focus:ring-red-500"
+                  else
+                    "border-gray-300 dark:border-gray-600 focus:ring-blue-500"
+                  end,
+                  "dark:bg-gray-700 dark:text-white"
+                ]}
+              />
+              <p
+                :if={Map.get(@filter_errors, :connection_id)}
+                class="absolute top-full left-0 mt-0.5 text-xs text-red-600 dark:text-red-400 whitespace-nowrap"
+              >
+                {Map.get(@filter_errors, :connection_id)}
+              </p>
+            </div>
+            <%!-- Time Range --%>
             <.reactive_filter_select
               label="Time Range"
               name="filters[time_range]"
@@ -298,39 +408,22 @@
               options={FilterHelpers.time_range_options()}
               phx-change="time_range_changed"
             />
-
-            <%!-- Custom Time Value (shown when relative time selected) --%>
-            <div
-              :if={@filters["time_range"] not in ["", "custom", nil]}
-              style="display: none;"
-            >
-              <!-- This is a placeholder for alignment when using preset ranges -->
-            </div>
-
-            <%!-- From Date --%>
             <.reactive_filter_text_input
               :if={@filters["time_range"] == "custom"}
               label="From Date"
               name="filters[date_from]"
               value={@filters["date_from"] || ""}
               type="datetime-local"
+              error={Map.get(@filter_errors, :date_from)}
             />
-            <%!-- To Date --%>
             <.reactive_filter_text_input
               :if={@filters["time_range"] == "custom"}
               label="To Date"
               name="filters[date_to]"
               value={@filters["date_to"] || ""}
               type="datetime-local"
+              error={Map.get(@filter_errors, :date_to)}
             />
-
-            <%!-- Timezone Display --%>
-            <div class="col-span-1 lg:col-span-3 flex items-end">
-              <div class="text-sm text-gray-600 dark:text-gray-400">
-                <.icon name="hero-clock" class="w-4 h-4 inline-block mr-1" />
-                Timezone: {@timezone}
-              </div>
-            </div>
           </div>
 
           <.reactive_filter_action_bar
@@ -377,6 +470,9 @@
                     Showing {format_integer(@displayed_count)} of {format_integer(count)} results
                 <% end %>
               <% end %>
+              <span class="ml-3 text-xs text-gray-400 dark:text-gray-500">
+                <.icon name="hero-clock" class="w-3 h-3 inline-block mr-0.5" />{@timezone}
+              </span>
             </:left_content>
             <:action>
               <div data-palette-section="Actions" class="flex items-center gap-2">
@@ -401,8 +497,17 @@
                 <button
                   type="submit"
                   aria-label="Run Search"
+                  disabled={map_size(@filter_errors) > 0}
+                  title={
+                    if(map_size(@filter_errors) > 0, do: "Fix validation errors first", else: nil)
+                  }
                   class={[
-                    "inline-flex items-center justify-center min-w-[90px] px-3 py-2 text-sm bg-blue-600 text-white rounded-md hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 whitespace-nowrap",
+                    "inline-flex items-center justify-center min-w-[90px] px-3 py-2 text-sm rounded-md whitespace-nowrap focus:outline-none focus:ring-2 focus:ring-blue-500",
+                    if(map_size(@filter_errors) > 0,
+                      do:
+                        "bg-gray-300 dark:bg-gray-700 text-gray-500 dark:text-gray-400 cursor-not-allowed",
+                      else: "bg-blue-600 text-white hover:bg-blue-700"
+                    ),
                     @search_loading && "opacity-75"
                   ]}
                 >

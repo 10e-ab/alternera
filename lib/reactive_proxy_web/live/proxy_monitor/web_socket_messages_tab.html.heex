@@ -17,6 +17,7 @@
     pause_event="toggle_pause"
     refresh_event="refresh"
     loading={@loading}
+    filter_errors={@filter_errors}
   >
     <:collapsed_extra>
       <form phx-change="update_ws_message_filters" phx-target={@myself}>
@@ -32,7 +33,98 @@
           <% end %>
         </select>
       </form>
+      <form
+        :if={@ws_message_filters["time_range"] == "custom"}
+        phx-change="update_ws_message_filters"
+        phx-target={@myself}
+        class="flex items-center gap-2"
+      >
+        <label class="text-xs text-gray-500 dark:text-gray-400 whitespace-nowrap">From</label>
+        <input
+          type="datetime-local"
+          name="ws_message_filters[date_from]"
+          value={@ws_message_filters["date_from"] || @date_from}
+          class={[
+            "text-xs border rounded px-2 py-1 bg-white dark:bg-gray-700 dark:text-gray-300 focus:outline-none focus:ring-1",
+            if(Map.get(@filter_errors, :date_from),
+              do: "border-red-500 dark:border-red-500 focus:ring-red-500",
+              else: "border-gray-300 dark:border-gray-600 focus:ring-blue-500"
+            )
+          ]}
+        />
+        <label class="text-xs text-gray-500 dark:text-gray-400 whitespace-nowrap">To</label>
+        <input
+          type="datetime-local"
+          name="ws_message_filters[date_to]"
+          value={@ws_message_filters["date_to"] || @date_to}
+          class={[
+            "text-xs border rounded px-2 py-1 bg-white dark:bg-gray-700 dark:text-gray-300 focus:outline-none focus:ring-1",
+            if(Map.get(@filter_errors, :date_to),
+              do: "border-red-500 dark:border-red-500 focus:ring-red-500",
+              else: "border-gray-300 dark:border-gray-600 focus:ring-blue-500"
+            )
+          ]}
+        />
+      </form>
     </:collapsed_extra>
+    <%!-- URL Filter --%>
+    <div>
+      <.reactive_filter_text_input
+        label="URL"
+        name="ws_message_filters[url]"
+        value={@ws_message_filters["url"] || ""}
+        placeholder="wss://echo|chat"
+      />
+    </div>
+
+    <%!-- Payload Search Filter --%>
+    <div>
+      <.reactive_filter_text_input
+        label="Payload"
+        name="ws_message_filters[payload]"
+        value={@ws_message_filters["payload"] || ""}
+        placeholder="error|success"
+      />
+    </div>
+
+    <%!-- Size Min Filter --%>
+    <.reactive_filter_text_input
+      label="Min Size"
+      name="ws_message_filters[size_min]"
+      value={@ws_message_filters["size_min"] || ""}
+      placeholder=">100KB"
+      error={Map.get(@filter_errors, :size_min)}
+    />
+
+    <%!-- Size Max Filter --%>
+    <.reactive_filter_text_input
+      label="Max Size"
+      name="ws_message_filters[size_max]"
+      value={@ws_message_filters["size_max"] || ""}
+      placeholder=">100KB"
+      error={Map.get(@filter_errors, :size_max)}
+    />
+
+    <%!-- Session ID Filter --%>
+    <div class="relative">
+      <.reactive_filter_text_input
+        label="Session ID"
+        name="ws_message_filters[session_id]"
+        value={@ws_message_filters["session_id"] || ""}
+        placeholder="UUID..."
+        class={
+          if Map.has_key?(@filter_errors, :session_id),
+            do: "border-red-500 dark:border-red-500",
+            else: ""
+        }
+      />
+      <%= if Map.has_key?(@filter_errors, :session_id) do %>
+        <p class="absolute top-full left-0 z-10 mt-0.5 text-xs text-red-600 dark:text-red-400 bg-white dark:bg-gray-800 border border-red-200 dark:border-red-700 rounded px-1.5 py-0.5 whitespace-nowrap">
+          {@filter_errors[:session_id]}
+        </p>
+      <% end %>
+    </div>
+
     <%!-- Direction Filter --%>
     <div>
       <.reactive_filter_select
@@ -64,56 +156,6 @@
       />
     </div>
 
-    <%!-- Session ID Filter --%>
-    <div>
-      <.reactive_filter_text_input
-        label="Session ID"
-        name="ws_message_filters[session_id]"
-        value={@ws_message_filters["session_id"] || ""}
-        placeholder="Search session..."
-      />
-    </div>
-
-    <%!-- URL Filter --%>
-    <div>
-      <.reactive_filter_text_input
-        label="URL"
-        name="ws_message_filters[url]"
-        value={@ws_message_filters["url"] || ""}
-        placeholder="Search URL..."
-      />
-    </div>
-
-    <%!-- Payload Search Filter --%>
-    <div>
-      <.reactive_filter_text_input
-        label="Payload"
-        name="ws_message_filters[payload]"
-        value={@ws_message_filters["payload"] || ""}
-        placeholder="Search payload..."
-      />
-    </div>
-
-    <%!-- Size Min Filter --%>
-    <div>
-      <.reactive_filter_text_input
-        label="Min Size"
-        name="ws_message_filters[size_min]"
-        value={@ws_message_filters["size_min"] || ""}
-        placeholder=">100KB, <1MB"
-      />
-    </div>
-
-    <%!-- Size Max Filter --%>
-    <div>
-      <.reactive_filter_text_input
-        label="Max Size"
-        name="ws_message_filters[size_max]"
-        value={@ws_message_filters["size_max"] || ""}
-        placeholder=">100KB, <1MB"
-      />
-    </div>
-
     <%!-- Time Range Filter --%>
     <div>
       <.reactive_filter_select
@@ -124,13 +166,13 @@
       />
     </div>
 
-    <%!-- Custom Date Range Inputs for WebSocket Messages --%>
     <.reactive_filter_text_input
       :if={@ws_message_filters["time_range"] == "custom"}
       label="From"
       name="ws_message_filters[date_from]"
       value={@ws_message_filters["date_from"] || @date_from}
       type="datetime-local"
+      error={Map.get(@filter_errors, :date_from)}
     />
     <.reactive_filter_text_input
       :if={@ws_message_filters["time_range"] == "custom"}
@@ -138,6 +180,7 @@
       name="ws_message_filters[date_to]"
       value={@ws_message_filters["date_to"] || @date_to}
       type="datetime-local"
+      error={Map.get(@filter_errors, :date_to)}
     />
 
     <:action>
@@ -189,11 +232,17 @@
         type="button"
         phx-click="refresh"
         phx-target={@myself}
+        disabled={map_size(@filter_errors) > 0}
         class={[
-          "h-[38px] px-3 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 whitespace-nowrap flex items-center",
-          @loading && "opacity-75"
+          "h-[38px] px-3 py-2 text-white rounded-md focus:outline-none focus:ring-2 whitespace-nowrap flex items-center phx-click-loading:opacity-75",
+          if(map_size(@filter_errors) > 0,
+            do: "bg-gray-400 dark:bg-gray-600 cursor-not-allowed",
+            else: "bg-blue-600 hover:bg-blue-700 focus:ring-blue-500"
+          )
         ]}
-        title="Refresh"
+        title={
+          if map_size(@filter_errors) > 0, do: "Fix validation errors first", else: "Refresh"
+        }
       >
         <.icon name="hero-arrow-path" class={["w-4 h-4", @loading && "animate-spin"]} />
         <span class="hidden sm:inline ml-1">Refresh</span>

@@ -118,12 +118,20 @@ defmodule ReactiveProxyWeb.Filters.ReactiveFilterPanel do
 
   attr :loading, :boolean, default: false, doc: "Whether data is currently loading"
 
+  attr :filter_errors, :map,
+    default: %{},
+    doc: "Validation errors map — disables the refresh button in collapsed view when non-empty"
+
   slot :inner_block, required: true, doc: "Filter input components"
   slot :action, doc: "Custom action buttons (shown next to clear button in expanded view only)"
 
   slot :collapsed_extra,
     doc:
       "Optional controls rendered on the right side of the collapsed bar (e.g. a compact time range select)."
+
+  slot :footer_extra,
+    doc:
+      "Optional controls rendered below the filter grid, right-aligned (inside the form). Use for time range + date pickers."
 
   def reactive_filter_panel(assigns) do
     ~H"""
@@ -234,13 +242,21 @@ defmodule ReactiveProxyWeb.Filters.ReactiveFilterPanel do
           <button
             :if={@refresh_event}
             type="button"
-            phx-click={@refresh_event}
+            phx-click={if(map_size(@filter_errors) == 0, do: @refresh_event)}
             phx-target={@target}
+            disabled={map_size(@filter_errors) > 0}
             class={[
-              "p-1.5 text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/30 rounded transition-colors",
+              "p-1.5 rounded transition-colors",
+              if(map_size(@filter_errors) > 0,
+                do: "text-gray-300 dark:text-gray-600 cursor-not-allowed",
+                else:
+                  "text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/30"
+              ),
               @loading && "opacity-75"
             ]}
-            title="Refresh"
+            title={
+              if(map_size(@filter_errors) > 0, do: "Fix validation errors first", else: "Refresh")
+            }
             aria-label="Refresh"
           >
             <.icon
@@ -284,6 +300,10 @@ defmodule ReactiveProxyWeb.Filters.ReactiveFilterPanel do
       >
         <div class={["grid gap-4 items-end", @grid_class]}>
           {render_slot(@inner_block)}
+        </div>
+
+        <div :if={@footer_extra != []} class="mt-3 flex justify-end gap-4 items-end">
+          {render_slot(@footer_extra)}
         </div>
 
         <div class="mt-4 flex flex-wrap justify-between items-center gap-2">

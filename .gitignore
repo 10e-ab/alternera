@@ -88,3 +88,6 @@ download_test/tmp/*
 ralph/prd.json
 ralph/progress.txt
 ralph/.last-branch
+
+# Claude scheduled tasks lock file
+.claude/scheduled_tasks.lock

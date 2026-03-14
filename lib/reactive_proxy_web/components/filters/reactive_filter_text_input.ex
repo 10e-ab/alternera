@@ -40,6 +40,7 @@ defmodule ReactiveProxyWeb.Filters.ReactiveFilterTextInput do
   attr :max, :string, default: nil, doc: "Maximum value for number/date inputs"
   attr :step, :string, default: nil, doc: "Step value for number inputs"
   attr :class, :string, default: "", doc: "Additional CSS classes for container"
+  attr :error, :string, default: nil, doc: "Validation error message displayed below the input"
   attr :rest, :global, doc: "Additional HTML attributes"
 
   def reactive_filter_text_input(assigns) do
@@ -48,17 +49,31 @@ defmodule ReactiveProxyWeb.Filters.ReactiveFilterTextInput do
       <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
         {@label}
       </label>
-      <input
-        type={@type}
-        name={@name}
-        value={@value}
-        placeholder={@placeholder}
-        min={@min}
-        max={@max}
-        step={@step}
-        class="w-full h-[38px] px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-        {@rest}
-      />
+      <div class="relative">
+        <input
+          type={@type}
+          name={@name}
+          value={@value}
+          placeholder={@placeholder}
+          min={@min}
+          max={@max}
+          step={@step}
+          class={[
+            "w-full h-[38px] px-3 py-2 text-sm border rounded-md focus:outline-none focus:ring-2 dark:bg-gray-700 dark:text-white",
+            if(@error,
+              do: "border-red-500 focus:ring-red-500 dark:border-red-500",
+              else: "border-gray-300 focus:ring-blue-500 dark:border-gray-600"
+            )
+          ]}
+          {@rest}
+        />
+        <p
+          :if={@error}
+          class="absolute top-full left-0 mt-0.5 text-xs text-red-600 dark:text-red-400 whitespace-nowrap z-10"
+        >
+          {@error}
+        </p>
+      </div>
     </div>
     """
   end

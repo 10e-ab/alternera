@@ -11,6 +11,7 @@ defmodule ReactiveProxyWeb.SearchLive do
   alias ReactiveProxy.Settings
   alias ReactiveProxyWeb.JsonFormatter
   alias ReactiveProxyWeb.Live.Hooks.VisibilityHook
+  alias ReactiveProxyWeb.ProxyMonitor.FilterHelpers
   import ReactiveProxyWeb.NotificationHelpers
   import ReactiveProxyWeb.Components.TimelineChart
 
@@ -98,7 +99,11 @@ defmodule ReactiveProxyWeb.SearchLive do
     # Load settings and filters
     timezone = (current_user && current_user.timezone) || "UTC"
     {mask_headers, mask_query_params, recording_mode} = get_tenant_settings(tenant_id)
-    initial_filters = build_initial_filters(params)
+
+    initial_filters =
+      build_initial_filters(params)
+      |> maybe_fill_custom_date_defaults(timezone)
+
     active_count = count_active_filters(initial_filters)
     query_structure = initialize_query_structure(params)
     saved_searches = load_saved_searches(tenant_id, current_user)
@@ -247,6 +252,7 @@ defmodule ReactiveProxyWeb.SearchLive do
       |> assign(:url_params, params)
       |> assign(:filters, filters)
       |> assign(:filter_form, to_form(filters))
+      |> assign(:filter_errors, validate_search_filters(filters))
       |> assign(:active_filter_count, active_count)
       |> assign(:current_uri, current_uri)
       |> assign(:search_mode, changes.new_search_mode)
@@ -385,6 +391,7 @@ defmodule ReactiveProxyWeb.SearchLive do
       |> assign(:filters, normalized_filters)
       |> assign(:filter_form, to_form(normalized_filters))
       |> assign(:active_filter_count, active_count)
+      |> assign(:filter_errors, validate_search_filters(normalized_filters))
       |> assign(:current_uri, current_uri)
       |> assign(:skip_search, true)
 
@@ -494,7 +501,16 @@ defmodule ReactiveProxyWeb.SearchLive do
         |> Map.put("date_from", "")
         |> Map.put("date_to", "")
       else
+        {date_from, date_to} =
+          FilterHelpers.default_custom_date_range(
+            filters["date_from"],
+            filters["date_to"],
+            socket.assigns.timezone
+          )
+
         filters
+        |> Map.put("date_from", date_from)
+        |> Map.put("date_to", date_to)
       end
 
     current_uri =
@@ -505,6 +521,7 @@ defmodule ReactiveProxyWeb.SearchLive do
       |> assign(:filters, updated_filters)
       |> assign(:filter_form, Phoenix.Component.to_form(%{"filters" => updated_filters}))
       |> assign(:active_filter_count, count_active_filters(updated_filters))
+      |> assign(:filter_errors, validate_search_filters(updated_filters))
       |> assign(:current_uri, current_uri)
       |> assign(:skip_search, true)
 
@@ -1246,8 +1263,8 @@ defmodule ReactiveProxyWeb.SearchLive do
       # Format dates for datetime-local inputs (YYYY-MM-DDTHH:MM:SS format)
       # Convert from UTC to user's timezone since parse_datetime expects local time
       timezone = socket.assigns.timezone
-      from_formatted = format_datetime_local(from, timezone)
-      to_formatted = format_datetime_local(to, timezone)
+      from_formatted = FilterHelpers.format_datetime_local(from, timezone)
+      to_formatted = FilterHelpers.format_datetime_local(to, timezone)
 
       # Update filters and URL but don't auto-search — user must click Search
       existing_params = socket.assigns[:url_params] || %{}
@@ -3242,6 +3259,7 @@ defmodule ReactiveProxyWeb.SearchLive do
     |> QueryBuilder.apply_headers_filter(filters["headers"])
     |> QueryBuilder.apply_query_params_filter(filters["query_params"])
     |> QueryBuilder.apply_body_filter(filters["body"])
+    |> QueryBuilder.apply_connection_id_filter(filters["connection_id"])
   end
 
   # Check if any filter needs extra fields to be loaded
@@ -3263,10 +3281,8 @@ defmodule ReactiveProxyWeb.SearchLive do
   defp calculate_date_range(filters, timezone) do
     case filters["time_range"] do
       "custom" ->
-        # Use custom date range, default missing dates to now
-        now = DateTime.utc_now()
-        from_date = parse_datetime(filters["date_from"], timezone) || now
-        to_date = parse_datetime(filters["date_to"], timezone) || now
+        from_date = parse_datetime(filters["date_from"], timezone)
+        to_date = parse_datetime(filters["date_to"], timezone)
         {from_date, to_date}
 
       "" ->
@@ -3508,6 +3524,7 @@ defmodule ReactiveProxyWeb.SearchLive do
       "response_time_max" => get_filter(params, default_filters, "response_time_max"),
       "request_body_size" => get_filter(params, default_filters, "request_body_size"),
       "response_body_size" => get_filter(params, default_filters, "response_body_size"),
+      "connection_id" => get_filter(params, default_filters, "connection_id"),
       "row_limit" => get_filter(params, default_filters, "row_limit", "100"),
       "time_range" => get_filter(params, default_filters, "time_range"),
       "date_from" => get_filter(params, default_filters, "date_from"),
@@ -3860,9 +3877,22 @@ defmodule ReactiveProxyWeb.SearchLive do
       if ids == [], do: q, else: where(q, [e], e.id in ^ids)
     end)
     |> apply_if(filters["url"], fn q, url ->
-      # Escape LIKE wildcards to prevent pattern injection
-      escaped_url = QueryBuilder.escape_like_pattern(url)
-      where(q, [e], ilike(e.url, ^"%#{escaped_url}%"))
+      import Ecto.Query
+      terms = QueryBuilder.parse_or_terms(url)
+
+      case terms do
+        [] ->
+          q
+
+        terms ->
+          dyn =
+            Enum.reduce(terms, dynamic([e], false), fn term, acc ->
+              escaped = QueryBuilder.escape_like_pattern(term)
+              dynamic([e], ^acc or ilike(e.url, ^"%#{escaped}%"))
+            end)
+
+          where(q, ^dyn)
+      end
     end)
     |> apply_if(filters["methods"], fn q, methods when is_list(methods) and methods != [] ->
       where(q, [e], e.method in ^methods)
@@ -3871,9 +3901,22 @@ defmodule ReactiveProxyWeb.SearchLive do
     |> apply_if(filters["protocol"], &apply_protocol_filter/2)
     |> apply_if(filters["client_protocol"], &apply_client_protocol_filter/2)
     |> apply_if(filters["query_params"], fn q, params ->
-      # Search in JSONB query_params (escape LIKE wildcards)
-      escaped_params = QueryBuilder.escape_like_pattern(params)
-      where(q, [e], fragment("? ::text ILIKE ?", e.query_params, ^"%#{escaped_params}%"))
+      import Ecto.Query
+      terms = QueryBuilder.parse_or_terms(params)
+
+      case terms do
+        [] ->
+          q
+
+        terms ->
+          dyn =
+            Enum.reduce(terms, dynamic([e], false), fn term, acc ->
+              escaped = QueryBuilder.escape_like_pattern(term)
+              dynamic([e], ^acc or fragment("? ::text ILIKE ?", e.query_params, ^"%#{escaped}%"))
+            end)
+
+          where(q, ^dyn)
+      end
     end)
     |> apply_if(filters["headers"], &apply_headers_filter/2)
     |> apply_if(filters["body"], &apply_body_text_filter/2)
@@ -3885,36 +3928,64 @@ defmodule ReactiveProxyWeb.SearchLive do
 
   defp apply_headers_filter(query, headers) do
     import Ecto.Query
-    escaped = QueryBuilder.escape_like_pattern(headers)
 
-    where(
-      query,
-      [e],
-      fragment(
-        "? ::text ILIKE ? OR ? ::text ILIKE ?",
-        e.request_headers,
-        ^"%#{escaped}%",
-        e.response_headers,
-        ^"%#{escaped}%"
-      )
-    )
+    terms = QueryBuilder.parse_or_terms(headers)
+
+    case terms do
+      [] ->
+        query
+
+      terms ->
+        dyn =
+          Enum.reduce(terms, dynamic([e], false), fn term, acc ->
+            escaped = QueryBuilder.escape_like_pattern(term)
+
+            dynamic(
+              [e],
+              ^acc or
+                fragment(
+                  "? ::text ILIKE ? OR ? ::text ILIKE ?",
+                  e.request_headers,
+                  ^"%#{escaped}%",
+                  e.response_headers,
+                  ^"%#{escaped}%"
+                )
+            )
+          end)
+
+        where(query, ^dyn)
+    end
   end
 
   defp apply_body_text_filter(query, body) do
     import Ecto.Query
-    escaped = QueryBuilder.escape_like_pattern(body)
 
-    where(
-      query,
-      [e],
-      fragment(
-        "? ILIKE ? OR ? ILIKE ?",
-        e.request_text_body,
-        ^"%#{escaped}%",
-        e.response_text_body,
-        ^"%#{escaped}%"
-      )
-    )
+    terms = QueryBuilder.parse_or_terms(body)
+
+    case terms do
+      [] ->
+        query
+
+      terms ->
+        dyn =
+          Enum.reduce(terms, dynamic([e], false), fn term, acc ->
+            escaped = QueryBuilder.escape_like_pattern(term)
+
+            dynamic(
+              [e],
+              ^acc or
+                fragment(
+                  "? ILIKE ? OR ? ILIKE ?",
+                  e.request_text_body,
+                  ^"%#{escaped}%",
+                  e.response_text_body,
+                  ^"%#{escaped}%"
+                )
+            )
+          end)
+
+        where(query, ^dyn)
+    end
   end
 
   defp apply_response_time_min_filter(query, min) do
@@ -3938,23 +4009,31 @@ defmodule ReactiveProxyWeb.SearchLive do
   defp apply_request_body_size_filter(query, size_filter) do
     import Ecto.Query
 
-    case QueryBuilder.parse_body_size(size_filter) do
-      {:ok, :gt, size} -> where(query, [e], e.request_body_size > ^size)
-      {:ok, :lt, size} -> where(query, [e], e.request_body_size < ^size)
-      {:ok, :eq, size} -> where(query, [e], e.request_body_size == ^size)
-      _ -> query
-    end
+    conditions = QueryBuilder.parse_size_conditions(size_filter)
+
+    Enum.reduce(conditions, query, fn
+      {:ok, :gt, size}, q -> where(q, [e], e.request_body_size > ^size)
+      {:ok, :gte, size}, q -> where(q, [e], e.request_body_size >= ^size)
+      {:ok, :lt, size}, q -> where(q, [e], e.request_body_size < ^size)
+      {:ok, :lte, size}, q -> where(q, [e], e.request_body_size <= ^size)
+      {:ok, :eq, size}, q -> where(q, [e], e.request_body_size == ^size)
+      :error, q -> q
+    end)
   end
 
   defp apply_response_body_size_filter(query, size_filter) do
     import Ecto.Query
 
-    case QueryBuilder.parse_body_size(size_filter) do
-      {:ok, :gt, size} -> where(query, [e], e.response_body_size > ^size)
-      {:ok, :lt, size} -> where(query, [e], e.response_body_size < ^size)
-      {:ok, :eq, size} -> where(query, [e], e.response_body_size == ^size)
-      _ -> query
-    end
+    conditions = QueryBuilder.parse_size_conditions(size_filter)
+
+    Enum.reduce(conditions, query, fn
+      {:ok, :gt, size}, q -> where(q, [e], e.response_body_size > ^size)
+      {:ok, :gte, size}, q -> where(q, [e], e.response_body_size >= ^size)
+      {:ok, :lt, size}, q -> where(q, [e], e.response_body_size < ^size)
+      {:ok, :lte, size}, q -> where(q, [e], e.response_body_size <= ^size)
+      {:ok, :eq, size}, q -> where(q, [e], e.response_body_size == ^size)
+      :error, q -> q
+    end)
   end
 
   defp apply_if(query, nil, _fun), do: query
@@ -3966,34 +4045,48 @@ defmodule ReactiveProxyWeb.SearchLive do
     match?({:ok, _}, Ecto.UUID.cast(str))
   end
 
-  defp apply_status_filter(query, "2xx") do
+  defp apply_status_filter(query, status_str) do
     import Ecto.Query
-    where(query, [e], e.status_code >= 200 and e.status_code < 300)
+
+    terms =
+      status_str
+      |> String.split("|")
+      |> Enum.map(&String.trim/1)
+      |> Enum.reject(&(&1 == ""))
+
+    case terms do
+      [] ->
+        query
+
+      terms ->
+        dynamic_filter =
+          Enum.reduce(terms, dynamic([e], false), fn term, acc ->
+            term_filter = build_status_term_filter(term)
+            dynamic([e], ^acc or ^term_filter)
+          end)
+
+        where(query, ^dynamic_filter)
+    end
   end
 
-  defp apply_status_filter(query, "3xx") do
+  defp build_status_term_filter(term) do
     import Ecto.Query
-    where(query, [e], e.status_code >= 300 and e.status_code < 400)
+
+    case term do
+      "2xx" -> dynamic([e], e.status_code >= 200 and e.status_code < 300)
+      "3xx" -> dynamic([e], e.status_code >= 300 and e.status_code < 400)
+      "4xx" -> dynamic([e], e.status_code >= 400 and e.status_code < 500)
+      "5xx" -> dynamic([e], e.status_code >= 500)
+      code -> build_exact_status_filter(code)
+    end
   end
 
-  defp apply_status_filter(query, "4xx") do
-    import Ecto.Query
-    where(query, [e], e.status_code >= 400 and e.status_code < 500)
-  end
-
-  defp apply_status_filter(query, "5xx") do
-    import Ecto.Query
-    # No upper bound — matches 5xx and non-standard codes ≥ 600 (e.g. CDN codes),
-    # consistent with how TimelineStatusCodes counts status_5xx.
-    where(query, [e], e.status_code >= 500)
-  end
-
-  defp apply_status_filter(query, code) do
+  defp build_exact_status_filter(code) do
     import Ecto.Query
 
     case Integer.parse(code) do
-      {status_code, _} -> where(query, [e], e.status_code == ^status_code)
-      :error -> query
+      {code_int, ""} -> dynamic([e], e.status_code == ^code_int)
+      _ -> dynamic([e], false)
     end
   end
 
@@ -4019,18 +4112,47 @@ defmodule ReactiveProxyWeb.SearchLive do
     end
   end
 
+  defp validate_search_filters(filters) do
+    base_errors =
+      %{}
+      |> FilterHelpers.validate_size_field(filters, "request_body_size", :request_body_size)
+      |> FilterHelpers.validate_size_field(filters, "response_body_size", :response_body_size)
+      |> FilterHelpers.validate_uuid_field(filters, "id", :id)
+      |> FilterHelpers.validate_uuid_field(filters, "connection_id", :connection_id)
+
+    if filters["time_range"] == "custom" do
+      FilterHelpers.validate_date_range_fields(
+        base_errors,
+        filters["date_from"],
+        filters["date_to"]
+      )
+    else
+      base_errors
+    end
+  end
+
+  defp maybe_fill_custom_date_defaults(filters, timezone) do
+    if filters["time_range"] == "custom" do
+      date_from = filters["date_from"]
+      date_to = filters["date_to"]
+
+      # Only fill defaults when BOTH dates are empty (e.g. user just switched to custom).
+      # If one date is already provided, leave both as-is so validation can show errors.
+      if date_from in ["", nil] and date_to in ["", nil] do
+        {filled_from, filled_to} = FilterHelpers.default_custom_date_range("", "", timezone)
+        filters |> Map.put("date_from", filled_from) |> Map.put("date_to", filled_to)
+      else
+        filters
+      end
+    else
+      filters
+    end
+  end
+
   # Format DateTime for datetime-local HTML input (YYYY-MM-DDTHH:MM:SS)
   # Note: HTML datetime-local input only supports minutes, but we store seconds
   # for precision when zooming on the timeline
   # Converts UTC to local timezone before formatting
-  defp format_datetime_local(%DateTime{} = dt, timezone) do
-    local_dt = DateTime.shift_zone!(dt, timezone)
-
-    local_dt
-    |> DateTime.truncate(:second)
-    |> Calendar.strftime("%Y-%m-%dT%H:%M:%S")
-  end
-
   # Add key to map only if value is not nil or empty
   defp maybe_put(map, _key, nil), do: map
   defp maybe_put(map, _key, ""), do: map
@@ -4066,6 +4188,7 @@ defmodule ReactiveProxyWeb.SearchLive do
     "response_time_max" => "",
     "request_body_size" => "",
     "response_body_size" => "",
+    "connection_id" => "",
     "row_limit" => "100",
     "time_range" => "5",
     "date_from" => "",
@@ -4150,6 +4273,7 @@ defmodule ReactiveProxyWeb.SearchLive do
     socket
     |> assign(:filters, filters)
     |> assign(:filter_form, to_form(filters))
+    |> assign(:filter_errors, validate_search_filters(filters))
     |> assign(:active_filter_count, active_count)
     |> assign(:search_mode, Map.get(params, "search_tab", "simple"))
     |> assign(:search_filters_collapsed, params["search_filters_collapsed"] == "true")

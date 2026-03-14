@@ -39,6 +39,7 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
      )
      |> assign(:filters_collapsed, false)
      |> assign(:active_filter_count, 0)
+     |> assign(:filter_errors, %{})
      |> assign(:time_range, 60)
      |> assign(:date_from, "")
      |> assign(:date_to, "")
@@ -46,13 +47,32 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
   end
 
   def update(%{set_time_range: :custom}, socket) do
-    {:ok, assign(socket, :time_range, :custom)}
+    {date_from, date_to} =
+      FilterHelpers.default_custom_date_range(
+        socket.assigns.date_from,
+        socket.assigns.date_to,
+        socket.assigns.timezone
+      )
+
+    filter_errors =
+      FilterHelpers.validate_date_range_fields(socket.assigns.filter_errors, date_from, date_to)
+
+    socket =
+      socket
+      |> assign(:time_range, :custom)
+      |> assign(:date_from, date_from)
+      |> assign(:date_to, date_to)
+      |> assign(:filter_errors, filter_errors)
+
+    socket = if map_size(filter_errors) == 0, do: load_executions(socket), else: socket
+    {:ok, socket}
   end
 
   def update(%{set_time_range: time_range}, socket) do
     socket =
       socket
       |> assign(:time_range, time_range)
+      |> assign(:filter_errors, %{})
       |> assign(:current_page, 1)
       |> load_executions()
       |> notify_url_params_change()
@@ -75,11 +95,17 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
       if socket.assigns.initialized do
         socket
       else
-        socket
-        |> assign(:initialized, true)
-        |> apply_url_params(assigns[:url_params] || %{})
-        |> subscribe_to_updates()
-        |> load_executions()
+        socket =
+          socket
+          |> assign(:initialized, true)
+          |> apply_url_params(assigns[:url_params] || %{})
+          |> subscribe_to_updates()
+
+        if map_size(socket.assigns.filter_errors) == 0 do
+          load_executions(socket)
+        else
+          socket
+        end
       end
 
     {:ok, socket}
@@ -95,8 +121,25 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
     }
 
     time_range = parse_time_range(params["time_range"])
-    date_from = params["date_from"] || ""
-    date_to = params["date_to"] || ""
+    timezone = socket.assigns.timezone
+
+    {date_from, date_to} =
+      if time_range == :custom do
+        FilterHelpers.default_custom_date_range(
+          params["date_from"] || "",
+          params["date_to"] || "",
+          timezone
+        )
+      else
+        {params["date_from"] || "", params["date_to"] || ""}
+      end
+
+    filter_errors =
+      if time_range == :custom do
+        FilterHelpers.validate_date_range_fields(%{}, date_from, date_to)
+      else
+        %{}
+      end
 
     socket
     |> assign(:filters, filters)
@@ -105,6 +148,8 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
     |> assign(:time_range, time_range)
     |> assign(:date_from, date_from)
     |> assign(:date_to, date_to)
+    |> assign(:filter_errors, filter_errors)
+    |> assign(:filters_collapsed, params["tests_filters_collapsed"] == "true")
   end
 
   defp parse_time_range(nil), do: 60
@@ -288,9 +333,6 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
       |> assign(:filters, filters)
       |> assign(:filter_form, to_form(filters))
       |> assign(:active_filter_count, 0)
-      |> assign(:time_range, 60)
-      |> assign(:date_from, "")
-      |> assign(:date_to, "")
       |> assign(:current_page, 1)
       |> load_executions()
       |> notify_url_params_change()
@@ -299,10 +341,25 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
   end
 
   def handle_event("change_time_range", %{"time_range" => "custom"}, socket) do
+    {date_from, date_to} =
+      FilterHelpers.default_custom_date_range(
+        socket.assigns.date_from,
+        socket.assigns.date_to,
+        socket.assigns.timezone
+      )
+
+    filter_errors =
+      FilterHelpers.validate_date_range_fields(socket.assigns.filter_errors, date_from, date_to)
+
     socket =
       socket
       |> assign(:time_range, :custom)
+      |> assign(:date_from, date_from)
+      |> assign(:date_to, date_to)
+      |> assign(:filter_errors, filter_errors)
       |> notify_url_params_change()
+
+    socket = if map_size(filter_errors) == 0, do: load_executions(socket), else: socket
 
     {:noreply, socket}
   end
@@ -313,6 +370,7 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
     socket =
       socket
       |> assign(:time_range, time_range)
+      |> assign(:filter_errors, %{})
       |> assign(:current_page, 1)
       |> load_executions()
       |> notify_url_params_change()
@@ -380,13 +438,24 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
   # Helper functions
 
   defp handle_date_range_change(socket, date_from, date_to) do
+    filter_errors =
+      FilterHelpers.validate_date_range_fields(socket.assigns.filter_errors, date_from, date_to)
+
     socket =
       socket
       |> assign(:date_from, date_from)
       |> assign(:date_to, date_to)
+      |> assign(:filter_errors, filter_errors)
       |> assign(:current_page, 1)
-      |> load_executions()
-      |> notify_url_params_change()
+
+    socket =
+      if map_size(filter_errors) == 0 do
+        socket
+        |> load_executions()
+        |> notify_url_params_change()
+      else
+        socket
+      end
 
     {:noreply, socket}
   end

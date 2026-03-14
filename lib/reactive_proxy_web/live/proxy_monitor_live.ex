@@ -188,6 +188,12 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     # Check for passthrough filter parameter changes
     socket = apply_passthrough_filters_update(socket, params)
 
+    # Sync WS session filters from URL params (restores filters on page reload / navigate-back)
+    socket = apply_ws_session_filters_update(socket, params)
+
+    # Sync WS message filters from URL params (restores filters on page reload / navigate-back)
+    socket = apply_ws_message_filters_update(socket, params)
+
     # Always keep metric_timeline_graph in sync with URL params
     socket = assign(socket, :metric_timeline_graph, new_metric_timeline_graph)
 
@@ -379,11 +385,6 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     {:noreply, push_patch(socket, to: build_current_uri(url_params))}
   end
 
-  def handle_info({:ssl_errors_tab, {:error_filters_changed, _filters}}, socket) do
-    # Filters are managed by the component, just acknowledge
-    {:noreply, socket}
-  end
-
   # Consolidated pause handler - all tabs use global pause state
   @pause_events [
     :http_pause_changed,
@@ -448,7 +449,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     websocket_messages_tab:
       ~w(session_id url direction message_type payload size_min size_max row_limit),
     http_tab:
-      ~w(id methods status protocol client_protocol url query_params headers body response_time_min response_time_max request_body_size response_body_size inbound_connection_id outbound_connection_id time_range date_from date_to),
+      ~w(id methods status protocol client_protocol url query_params headers body response_time_min response_time_max request_body_size response_body_size connection_id time_range date_from date_to),
     ssl_errors_tab:
       ~w(error_host error_message error_direction inbound_connection_id time_range date_from date_to)
   }
@@ -1575,6 +1576,27 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     |> assign(:rules_filters, rules_filters)
     |> assign(:url_params, url_params)
     |> assign(:current_uri, current_uri)
+  end
+
+  defp apply_ws_session_filters_update(socket, params) do
+    ws_session_filters = %{
+      "url" => Map.get(params, "url", ""),
+      "status" => Map.get(params, "status", "all"),
+      "upstream_host" => Map.get(params, "upstream_host", ""),
+      "inbound_connection_id" => Map.get(params, "inbound_connection_id", "")
+    }
+
+    assign(socket, :ws_session_filters, ws_session_filters)
+  end
+
+  defp apply_ws_message_filters_update(socket, params) do
+    ws_message_filters =
+      FilterHelpers.load_ws_message_filters_from_params(
+        params,
+        FilterHelpers.default_ws_message_filters()
+      )
+
+    assign(socket, :ws_message_filters, ws_message_filters)
   end
 
   # Note: apply_passthrough_filters_update simplified

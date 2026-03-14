@@ -9,6 +9,7 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
   use GenServer
   require Logger
 
+  alias ReactiveProxy.Search.QueryBuilder
   alias ReactiveProxy.Settings.Defaults
   alias ReactiveProxy.TrafficRepo
 
@@ -1236,11 +1237,14 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
   defp apply_host_name_filter(hosts, nil), do: hosts
 
   defp apply_host_name_filter(hosts, host_filter) do
-    filter_term = String.downcase(host_filter)
-    Logger.debug("Filtering by host name: #{inspect(filter_term)}")
+    terms = QueryBuilder.parse_or_terms(host_filter)
+    Logger.debug("Filtering by host name: #{inspect(terms)}")
 
     Enum.filter(hosts, fn host_data ->
-      matches = String.contains?(String.downcase(host_data.host), filter_term)
+      host_lower = String.downcase(host_data.host)
+
+      matches =
+        Enum.any?(terms, fn term -> String.contains?(host_lower, String.downcase(term)) end)
 
       if matches do
         Logger.debug("Host name matched: #{host_data.host}")

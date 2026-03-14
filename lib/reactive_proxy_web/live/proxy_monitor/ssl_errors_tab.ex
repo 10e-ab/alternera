@@ -12,6 +12,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
 
   alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.Proxy.CertificateError
+  alias ReactiveProxy.Search.QueryBuilder
   alias ReactiveProxy.Settings
   alias ReactiveProxy.SSL.CertificateExtractor
   alias ReactiveProxy.SSL.UpstreamCaCertificate
@@ -37,6 +38,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
      |> assign(:error_filters, default_filters())
      |> assign(:error_filter_form, to_form(default_filters()))
      |> assign(:errors_active_filter_count, 0)
+     |> assign(:filter_errors, %{})
      |> assign(:errors_displayed_count, 0)
      |> assign(:has_next_page, false)
      |> assign(:new_errors_count, 0)
@@ -73,10 +75,27 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
   end
 
   def update(%{set_time_range: :custom}, socket) do
-    {:ok,
-     socket
-     |> assign(:errors_time_range, :custom)
-     |> assign(:errors_custom_range, true)}
+    {date_from, date_to} =
+      FilterHelpers.default_custom_date_range(
+        socket.assigns.date_from,
+        socket.assigns.date_to,
+        socket.assigns.timezone
+      )
+
+    filter_errors =
+      FilterHelpers.validate_date_range_fields(socket.assigns.filter_errors, date_from, date_to)
+
+    socket =
+      socket
+      |> assign(:errors_time_range, :custom)
+      |> assign(:errors_custom_range, true)
+      |> assign(:date_from, date_from)
+      |> assign(:date_to, date_to)
+      |> assign(:filter_errors, filter_errors)
+      |> assign(:errors_page, 1)
+
+    socket = if map_size(filter_errors) == 0, do: load_errors(socket), else: socket
+    {:ok, socket}
   end
 
   def update(%{set_time_range: time_range}, socket) do
@@ -86,6 +105,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
      |> assign(:errors_custom_range, false)
      |> assign(:date_from, "")
      |> assign(:date_to, "")
+     |> assign(:filter_errors, %{})
      |> assign(:errors_page, 1)
      |> load_errors()}
   end
@@ -132,16 +152,40 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
       initial_date_from = assigns[:initial_date_from] || ""
       initial_date_to = assigns[:initial_date_to] || ""
 
-      socket
-      |> assign(:initialized, true)
-      |> assign(:error_filters, initial_filters)
-      |> assign(:error_filter_form, to_form(initial_filters))
-      |> assign(:errors_active_filter_count, count_active_filters(initial_filters))
-      |> assign(:errors_time_range, initial_time_range)
-      |> assign(:errors_custom_range, initial_time_range == :custom)
-      |> assign(:date_from, initial_date_from)
-      |> assign(:date_to, initial_date_to)
-      |> load_errors()
+      {date_from, date_to} =
+        if initial_time_range == :custom do
+          FilterHelpers.default_custom_date_range(
+            initial_date_from,
+            initial_date_to,
+            assigns[:timezone] || "UTC"
+          )
+        else
+          {initial_date_from, initial_date_to}
+        end
+
+      initial_filter_errors =
+        validate_error_filters(initial_filters)
+        |> then(fn errors ->
+          if initial_time_range == :custom do
+            FilterHelpers.validate_date_range_fields(errors, date_from, date_to)
+          else
+            errors
+          end
+        end)
+
+      socket =
+        socket
+        |> assign(:initialized, true)
+        |> assign(:error_filters, initial_filters)
+        |> assign(:error_filter_form, to_form(initial_filters))
+        |> assign(:errors_active_filter_count, count_active_filters(initial_filters))
+        |> assign(:filter_errors, initial_filter_errors)
+        |> assign(:errors_time_range, initial_time_range)
+        |> assign(:errors_custom_range, initial_time_range == :custom)
+        |> assign(:date_from, date_from)
+        |> assign(:date_to, date_to)
+
+      if map_size(initial_filter_errors) == 0, do: load_errors(socket), else: socket
     end
   end
 
@@ -204,12 +248,27 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
   end
 
   def handle_event("change_errors_time_range", %{"time_range" => "custom"}, socket) do
+    {date_from, date_to} =
+      FilterHelpers.default_custom_date_range(
+        socket.assigns.date_from,
+        socket.assigns.date_to,
+        socket.assigns.timezone
+      )
+
     socket =
       socket
       |> assign(:errors_time_range, :custom)
       |> assign(:errors_custom_range, true)
+      |> assign(:date_from, date_from)
+      |> assign(:date_to, date_to)
+      |> assign(:filter_errors, %{})
+      |> assign(:errors_page, 1)
+      |> load_errors()
 
-    notify_parent({:url_params_changed, %{"time_range" => "custom"}})
+    notify_parent(
+      {:url_params_changed,
+       %{"time_range" => "custom", "date_from" => date_from, "date_to" => date_to}}
+    )
 
     {:noreply, socket}
   end
@@ -221,6 +280,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
       socket
       |> assign(:errors_time_range, time_range)
       |> assign(:errors_custom_range, false)
+      |> assign(:filter_errors, %{})
       |> assign(:errors_page, 1)
       |> load_errors()
 
@@ -238,6 +298,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
   end
 
   def handle_event("update_error_filters", %{"error_filters" => filters}, socket) do
+    filter_errors = validate_error_filters(filters)
     active_count = count_active_filters(filters)
 
     socket =
@@ -245,10 +306,18 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
       |> assign(:error_filters, filters)
       |> assign(:error_filter_form, to_form(filters))
       |> assign(:errors_active_filter_count, active_count)
-      |> assign(:errors_page, 1)
-      |> load_errors()
+      |> assign(:filter_errors, filter_errors)
 
-    notify_parent({:error_filters_changed, filters})
+    socket =
+      if map_size(filter_errors) == 0 do
+        socket
+        |> assign(:errors_page, 1)
+        |> load_errors()
+      else
+        socket
+      end
+
+    notify_parent({:url_params_changed, filters_to_url_params(filters)})
 
     {:noreply, socket}
   end
@@ -364,12 +433,13 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
   defp do_clear_error_filters(socket) do
     filters = default_filters()
 
-    notify_parent({:error_filters_changed, filters})
+    notify_parent({:url_params_changed, filters_to_url_params(filters)})
 
     socket
     |> assign(:error_filters, filters)
     |> assign(:error_filter_form, to_form(filters))
     |> assign(:errors_active_filter_count, 0)
+    |> assign(:filter_errors, %{})
     |> assign(:errors_page, 1)
     |> load_errors()
   end
@@ -469,13 +539,16 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
   end
 
   defp handle_date_range_change(socket, date_from, date_to) do
+    filter_errors =
+      FilterHelpers.validate_date_range_fields(socket.assigns.filter_errors, date_from, date_to)
+
     socket =
       socket
       |> assign(:date_from, date_from)
       |> assign(:date_to, date_to)
+      |> assign(:filter_errors, filter_errors)
 
-    # Reload with new date range
-    if date_from != "" and date_to != "" do
+    if map_size(filter_errors) == 0 do
       socket = load_errors(socket)
       notify_parent({:url_params_changed, %{"date_from" => date_from, "date_to" => date_to}})
       {:noreply, socket}
@@ -514,10 +587,12 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
   defp passes_filters?(error, socket) do
     filters = socket.assigns.error_filters
     time_range = get_effective_time_range(socket)
+    host_terms = QueryBuilder.parse_or_terms(filters["host"])
+    message_terms = QueryBuilder.parse_or_terms(filters["message"])
 
     passes_time_range?(error, time_range) and
-      matches_host_filter?(error, filters["host"]) and
-      matches_message_filter?(error, filters["message"]) and
+      matches_host_filter?(error, host_terms) and
+      matches_message_filter?(error, message_terms) and
       matches_direction_filter?(error, filters["direction"]) and
       matches_connection_filter?(error, filters["inbound_connection_id"])
   end
@@ -527,13 +602,19 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
     DateTime.compare(error.occurred_at, cutoff) != :lt
   end
 
-  defp matches_host_filter?(_error, ""), do: true
-  defp matches_host_filter?(error, pattern), do: String.contains?(error.host || "", pattern)
+  defp matches_host_filter?(_error, []), do: true
 
-  defp matches_message_filter?(_error, ""), do: true
+  defp matches_host_filter?(error, terms) do
+    value = String.downcase(error.host || "")
+    Enum.any?(terms, fn term -> String.contains?(value, String.downcase(term)) end)
+  end
 
-  defp matches_message_filter?(error, pattern),
-    do: String.contains?(error.error_message || "", pattern)
+  defp matches_message_filter?(_error, []), do: true
+
+  defp matches_message_filter?(error, terms) do
+    value = String.downcase(error.error_message || "")
+    Enum.any?(terms, fn term -> String.contains?(value, String.downcase(term)) end)
+  end
 
   defp matches_direction_filter?(_error, ""), do: true
   defp matches_direction_filter?(error, dir), do: to_string(error.error_direction) == dir
@@ -628,15 +709,25 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
 
   defp apply_error_host_filter(query, filters) do
     case Map.get(filters, "host", "") do
-      "" -> query
-      host_pattern -> Ash.Query.filter(query, contains(host, ^host_pattern))
+      "" ->
+        query
+
+      pattern ->
+        QueryBuilder.apply_or_ilike_filter(query, QueryBuilder.parse_or_terms(pattern), :host)
     end
   end
 
   defp apply_error_message_filter(query, filters) do
     case Map.get(filters, "message", "") do
-      "" -> query
-      msg_pattern -> Ash.Query.filter(query, contains(error_message, ^msg_pattern))
+      "" ->
+        query
+
+      pattern ->
+        QueryBuilder.apply_or_ilike_filter(
+          query,
+          QueryBuilder.parse_or_terms(pattern),
+          :error_message
+        )
     end
   end
 
@@ -784,6 +875,20 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
     }
 
     UpstreamCaCertificate.create(attrs, actor: current_user)
+  end
+
+  defp validate_error_filters(filters) do
+    %{}
+    |> FilterHelpers.validate_uuid_field(filters, "inbound_connection_id", :inbound_connection_id)
+  end
+
+  defp filters_to_url_params(filters) do
+    %{
+      "error_host" => Map.get(filters, "host", ""),
+      "error_message" => Map.get(filters, "message", ""),
+      "error_direction" => Map.get(filters, "direction", ""),
+      "inbound_connection_id" => Map.get(filters, "inbound_connection_id", "")
+    }
   end
 
   defp notify_parent(msg) do
