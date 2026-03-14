@@ -100,6 +100,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
          filter_form: to_form(filters, as: :filters),
          filters_collapsed: false,
          active_filter_count: 0,
+         filter_errors: %{},
          # Pagination
          current_page: 1,
          total_pages: 1,
@@ -161,13 +162,40 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     # Detect what actually changed (before updating assigns)
     changes = detect_param_changes(parsed, socket.assigns)
 
+    {date_from, date_to} =
+      if parsed.time_range == "custom" do
+        timezone = socket.assigns.timezone
+        now = DateTime.utc_now()
+
+        filled_from =
+          if parsed.date_from in ["", nil],
+            do: FilterHelpers.format_datetime_local(DateTime.add(now, -10, :hour), timezone),
+            else: parsed.date_from
+
+        filled_to =
+          if parsed.date_to in ["", nil],
+            do: FilterHelpers.format_datetime_local(now, timezone),
+            else: parsed.date_to
+
+        {filled_from, filled_to}
+      else
+        {parsed.date_from, parsed.date_to}
+      end
+
+    filter_errors =
+      if parsed.time_range == "custom" do
+        FilterHelpers.validate_date_range_fields(%{}, date_from, date_to)
+      else
+        %{}
+      end
+
     socket =
       socket
       |> assign(
         active_tab: parsed.active_tab,
         time_range: parsed.time_range,
-        date_from: parsed.date_from,
-        date_to: parsed.date_to,
+        date_from: date_from,
+        date_to: date_to,
         protocols: parsed.protocols,
         scenarios: parsed.scenarios,
         payloads: parsed.payloads,
@@ -175,7 +203,8 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
         filters_collapsed: parsed.filters_collapsed,
         show_direct: parsed.show_direct,
         url_params: parsed.url_params,
-        current_uri: parsed.current_uri
+        current_uri: parsed.current_uri,
+        filter_errors: filter_errors
       )
 
     # When tab changes, collapse charts and reset trends
@@ -187,9 +216,13 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       end
 
     socket =
-      socket
-      |> maybe_reload_runs(changes, new_filters, old_filters)
-      |> maybe_reload_trends(changes)
+      if map_size(filter_errors) == 0 do
+        socket
+        |> maybe_reload_runs(changes, new_filters, old_filters)
+        |> maybe_reload_trends(changes)
+      else
+        socket
+      end
 
     {:noreply, socket}
   end
@@ -574,6 +607,29 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
 
   # Trend events
 
+  def handle_event("change_time_range", %{"time_range" => "custom"}, socket) do
+    timezone = socket.assigns.timezone
+    now = DateTime.utc_now()
+
+    date_from =
+      if socket.assigns.date_from in ["", nil],
+        do: FilterHelpers.format_datetime_local(DateTime.add(now, -10, :hour), timezone),
+        else: socket.assigns.date_from
+
+    date_to =
+      if socket.assigns.date_to in ["", nil],
+        do: FilterHelpers.format_datetime_local(now, timezone),
+        else: socket.assigns.date_to
+
+    url_params =
+      socket.assigns.url_params
+      |> Map.put("time_range", "custom")
+      |> Map.put("date_from", date_from)
+      |> Map.put("date_to", date_to)
+
+    {:noreply, push_patch(socket, to: build_observatory_uri(url_params))}
+  end
+
   def handle_event("change_time_range", %{"time_range" => time_range}, socket) do
     url_params =
       socket.assigns.url_params
@@ -591,8 +647,8 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     with {:ok, from, _} <- DateTime.from_iso8601(from_str),
          {:ok, to, _} <- DateTime.from_iso8601(to_str) do
       timezone = socket.assigns.timezone
-      from_formatted = format_datetime_local(from, timezone)
-      to_formatted = format_datetime_local(to, timezone)
+      from_formatted = FilterHelpers.format_datetime_local(from, timezone)
+      to_formatted = FilterHelpers.format_datetime_local(to, timezone)
 
       url_params =
         socket.assigns.url_params
@@ -612,16 +668,31 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   end
 
   def handle_event("change_date_range", params, socket) do
-    date_from = params["date_from"] || socket.assigns.date_from
-    date_to = params["date_to"] || socket.assigns.date_to
+    date_from =
+      if Map.has_key?(params, "date_from"),
+        do: params["date_from"],
+        else: socket.assigns.date_from
 
-    url_params =
-      socket.assigns.url_params
-      |> Map.put("time_range", "custom")
-      |> Map.put("date_from", date_from)
-      |> Map.put("date_to", date_to)
+    date_to =
+      if Map.has_key?(params, "date_to"), do: params["date_to"], else: socket.assigns.date_to
 
-    {:noreply, push_patch(socket, to: build_observatory_uri(url_params))}
+    filter_errors = FilterHelpers.validate_date_range_fields(%{}, date_from, date_to)
+
+    if map_size(filter_errors) == 0 do
+      url_params =
+        socket.assigns.url_params
+        |> Map.put("time_range", "custom")
+        |> Map.put("date_from", date_from)
+        |> Map.put("date_to", date_to)
+
+      {:noreply, push_patch(socket, to: build_observatory_uri(url_params))}
+    else
+      {:noreply,
+       socket
+       |> assign(:filter_errors, filter_errors)
+       |> assign(:date_from, date_from)
+       |> assign(:date_to, date_to)}
+    end
   end
 
   def handle_event("change_protocol", %{"protocol" => "all"}, socket) do
@@ -1212,42 +1283,53 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
           clear_event="clear_filters"
           filter_event="update_filters"
           filter_form={@filter_form}
+          filter_errors={@filter_errors}
         >
           <:collapsed_extra>
-            <select
-              phx-change="change_time_range"
-              name="time_range"
-              aria-label="Time Range"
-              class="text-xs border border-gray-300 dark:border-gray-600 rounded px-2 py-1 bg-white dark:bg-gray-700 dark:text-gray-300 focus:outline-none focus:ring-1 focus:ring-blue-500 cursor-pointer"
+            <form phx-change="change_time_range">
+              <select
+                name="time_range"
+                aria-label="Time Range"
+                class="text-xs border border-gray-300 dark:border-gray-600 rounded px-2 py-1 bg-white dark:bg-gray-700 dark:text-gray-300 focus:outline-none focus:ring-1 focus:ring-blue-500 cursor-pointer"
+              >
+                <%= for {label, value} <- FilterHelpers.time_range_options() do %>
+                  <option value={value} selected={@time_range == value}>{label}</option>
+                <% end %>
+              </select>
+            </form>
+            <form
+              :if={@time_range == "custom"}
+              phx-change="change_date_range"
+              class="flex items-center gap-2"
             >
-              <%= for {label, value} <- FilterHelpers.time_range_options() do %>
-                <option value={value} selected={@time_range == value}>{label}</option>
-              <% end %>
-            </select>
+              <label class="text-xs text-gray-500 dark:text-gray-400 whitespace-nowrap">From</label>
+              <input
+                type="datetime-local"
+                name="date_from"
+                value={@date_from}
+                class={[
+                  "text-xs border rounded px-2 py-1 bg-white dark:bg-gray-700 dark:text-gray-300 focus:outline-none focus:ring-1",
+                  if(Map.get(@filter_errors, :date_from),
+                    do: "border-red-500 dark:border-red-500 focus:ring-red-500",
+                    else: "border-gray-300 dark:border-gray-600 focus:ring-blue-500"
+                  )
+                ]}
+              />
+              <label class="text-xs text-gray-500 dark:text-gray-400 whitespace-nowrap">To</label>
+              <input
+                type="datetime-local"
+                name="date_to"
+                value={@date_to}
+                class={[
+                  "text-xs border rounded px-2 py-1 bg-white dark:bg-gray-700 dark:text-gray-300 focus:outline-none focus:ring-1",
+                  if(Map.get(@filter_errors, :date_to),
+                    do: "border-red-500 dark:border-red-500 focus:ring-red-500",
+                    else: "border-gray-300 dark:border-gray-600 focus:ring-blue-500"
+                  )
+                ]}
+              />
+            </form>
           </:collapsed_extra>
-          <.reactive_filter_select
-            label="Time Range"
-            name="time_range"
-            value={@time_range}
-            options={FilterHelpers.time_range_options()}
-            phx-change="change_time_range"
-          />
-          <.reactive_filter_text_input
-            :if={@time_range == "custom"}
-            label="From Date"
-            name="date_from"
-            value={@date_from}
-            type="datetime-local"
-            phx-change="change_date_range"
-          />
-          <.reactive_filter_text_input
-            :if={@time_range == "custom"}
-            label="To Date"
-            name="date_to"
-            value={@date_to}
-            type="datetime-local"
-            phx-change="change_date_range"
-          />
           <.reactive_filter_select
             label="Status"
             name="filters[status]"
@@ -1282,6 +1364,31 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
               [{"All Protocols", ""}] ++
                 Enum.map(@load_test_protocols, fn p -> {p, p} end)
             }
+          />
+          <.reactive_filter_select
+            label="Time Range"
+            name="time_range"
+            value={@time_range}
+            options={FilterHelpers.time_range_options()}
+            phx-change="change_time_range"
+          />
+          <.reactive_filter_text_input
+            :if={@time_range == "custom"}
+            label="From Date"
+            name="date_from"
+            value={@date_from}
+            type="datetime-local"
+            phx-change="change_date_range"
+            error={Map.get(@filter_errors, :date_from)}
+          />
+          <.reactive_filter_text_input
+            :if={@time_range == "custom"}
+            label="To Date"
+            name="date_to"
+            value={@date_to}
+            type="datetime-local"
+            phx-change="change_date_range"
+            error={Map.get(@filter_errors, :date_to)}
           />
 
           <:action>
@@ -3424,14 +3531,6 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       {:error, _} ->
         nil
     end
-  end
-
-  defp format_datetime_local(%DateTime{} = dt, timezone) do
-    local_dt = DateTime.shift_zone!(dt, timezone)
-
-    local_dt
-    |> DateTime.truncate(:second)
-    |> Calendar.strftime("%Y-%m-%dT%H:%M:%S")
   end
 
   defp maybe_filter_time_range(query, {nil, nil}, _field), do: query

@@ -1729,6 +1729,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           </div>
           <button
             type="button"
+            aria-label="Show inbound connection"
             phx-click={
               push_event_with_target(
                 "show_connection",
@@ -1750,6 +1751,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           </div>
           <button
             type="button"
+            aria-label="Show outbound connection"
             phx-click={
               push_event_with_target(
                 "show_connection",

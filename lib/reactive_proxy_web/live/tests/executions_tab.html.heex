@@ -13,19 +13,53 @@
     filter_event="filter_change"
     filter_form={@filter_form}
     target={@myself}
+    filter_errors={@filter_errors}
   >
     <:collapsed_extra>
-      <select
-        phx-change="change_time_range"
+      <form phx-change="change_time_range" phx-target={@myself}>
+        <select
+          name="time_range"
+          aria-label="Time Range"
+          class="text-xs border border-gray-300 dark:border-gray-600 rounded px-2 py-1 bg-white dark:bg-gray-700 dark:text-gray-300 focus:outline-none focus:ring-1 focus:ring-blue-500 cursor-pointer"
+        >
+          <%= for {label, value} <- FilterHelpers.time_range_options() do %>
+            <option value={value} selected={to_string(@time_range) == value}>{label}</option>
+          <% end %>
+        </select>
+      </form>
+      <form
+        :if={@time_range == :custom}
+        phx-change="change_date_range"
         phx-target={@myself}
-        name="time_range"
-        aria-label="Time Range"
-        class="text-xs border border-gray-300 dark:border-gray-600 rounded px-2 py-1 bg-white dark:bg-gray-700 dark:text-gray-300 focus:outline-none focus:ring-1 focus:ring-blue-500 cursor-pointer"
+        class="flex items-center gap-2"
       >
-        <%= for {label, value} <- FilterHelpers.time_range_options() do %>
-          <option value={value} selected={to_string(@time_range) == value}>{label}</option>
-        <% end %>
-      </select>
+        <label class="text-xs text-gray-500 dark:text-gray-400 whitespace-nowrap">From</label>
+        <input
+          type="datetime-local"
+          name="date_from"
+          value={@date_from}
+          class={[
+            "text-xs border rounded px-2 py-1 bg-white dark:bg-gray-700 dark:text-gray-300 focus:outline-none focus:ring-1",
+            if(Map.get(@filter_errors, :date_from),
+              do: "border-red-500 dark:border-red-500 focus:ring-red-500",
+              else: "border-gray-300 dark:border-gray-600 focus:ring-blue-500"
+            )
+          ]}
+        />
+        <label class="text-xs text-gray-500 dark:text-gray-400 whitespace-nowrap">To</label>
+        <input
+          type="datetime-local"
+          name="date_to"
+          value={@date_to}
+          class={[
+            "text-xs border rounded px-2 py-1 bg-white dark:bg-gray-700 dark:text-gray-300 focus:outline-none focus:ring-1",
+            if(Map.get(@filter_errors, :date_to),
+              do: "border-red-500 dark:border-red-500 focus:ring-red-500",
+              else: "border-gray-300 dark:border-gray-600 focus:ring-blue-500"
+            )
+          ]}
+        />
+      </form>
     </:collapsed_extra>
     <%!-- Test Name Filter --%>
     <div>
@@ -92,6 +126,7 @@
       type="datetime-local"
       phx-change="change_date_range"
       phx-target={@myself}
+      error={Map.get(@filter_errors, :date_from)}
     />
     <.reactive_filter_text_input
       :if={@time_range == :custom}
@@ -101,6 +136,7 @@
       type="datetime-local"
       phx-change="change_date_range"
       phx-target={@myself}
+      error={Map.get(@filter_errors, :date_to)}
     />
   </.reactive_filter_panel>
 
