@@ -154,27 +154,21 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsAggregator do
 
   defp cleanup_old_data do
     # Delete data older than 30 days
+    # Use Ecto directly to bypass Ash multitenancy requirement for cross-tenant cleanup
     cutoff_time = DateTime.add(DateTime.utc_now(), -@daily_retention_days * 24 * 60 * 60, :second)
 
-    import Ash.Query
+    import Ecto.Query
 
-    query =
-      PassthroughStats
-      |> filter(period_start < ^cutoff_time)
+    {deleted, _} =
+      from(s in "passthrough_stats", where: s.period_start < ^cutoff_time)
+      |> ReactiveProxy.Repo.delete_all()
 
-    case Ash.bulk_destroy(query, :destroy, %{}, actor: ReactiveProxy.SystemActor.new()) do
-      %{errors: []} ->
-        Logger.info("Cleaned up old passthrough stats")
-
-      %{errors: errors} when errors != [] ->
-        Logger.error("Failed to cleanup some old stats: #{inspect(errors)}")
-
-      {:error, error} ->
-        Logger.error("Failed to cleanup old stats: #{inspect(error)}")
-
-      other ->
-        Logger.warning("Unexpected bulk_destroy result: #{inspect(other)}")
+    if deleted > 0 do
+      Logger.info("Cleaned up #{deleted} old passthrough stats records")
     end
+  rescue
+    error ->
+      Logger.error("Failed to cleanup old passthrough stats: #{inspect(error)}")
   end
 
   defp create_hourly_aggregate(tenant_id, hour_start, stats_type, host, stats) do

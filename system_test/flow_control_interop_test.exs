@@ -318,7 +318,14 @@ defmodule ReactiveProxy.SystemTest.FlowControlInteropTest do
         TestServer.add("/concurrent-upload-#{i}",
           via: :post,
           to: fn conn ->
-            {:ok, body, conn} = Plug.Conn.read_body(conn)
+            read_all = fn read_all, conn, acc ->
+              case Plug.Conn.read_body(conn) do
+                {:ok, data, conn} -> {acc <> data, conn}
+                {:more, data, conn} -> read_all.(read_all, conn, acc <> data)
+              end
+            end
+
+            {body, conn} = read_all.(read_all, conn, "")
             # Small delay to ensure concurrency
             Process.sleep(10)
             Plug.Conn.send_resp(conn, 200, "Size: #{byte_size(body)}")

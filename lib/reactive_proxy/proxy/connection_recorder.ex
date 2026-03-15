@@ -9,6 +9,7 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorder do
   """
 
   require Logger
+  import Ecto.Query
 
   alias ReactiveProxy.StreamTypes
   alias ReactiveProxy.TrafficRepo
@@ -96,25 +97,35 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorder do
 
   @doc """
   Record inbound connection close with optional stats.
+
+  When `tenant_id` is provided in stats (as `:tenant_id`), the SELECT query
+  to look up the tenant is skipped — saving one DB round-trip per close.
+
+  **Note:** `stats[:tenant_id]` must be a string UUID (as returned by
+  `Ecto.UUID.generate/0` or `Ecto.UUID.cast!/1`), not a raw binary UUID.
   """
   @spec record_inbound_close(binary(), atom(), map()) :: :ok
   def record_inbound_close(id, close_reason \\ :normal, stats \\ %{}) when is_binary(id) do
     now = DateTime.utc_now()
     reason_str = stringify_reason(close_reason)
+    # Allow callers to pass tenant_id to skip the SELECT query
+    known_tenant_id = stats[:tenant_id]
 
     Task.start(fn ->
       try do
-        import Ecto.Query
-
         dumped_id = Ecto.UUID.dump!(id)
 
-        # Get tenant_id for broadcasting
+        # Use caller-provided tenant_id if available, otherwise SELECT from DB
         tenant_id =
-          from(c in "inbound_connections",
-            where: c.id == ^dumped_id,
-            select: c.tenant_id
-          )
-          |> TrafficRepo.one()
+          if known_tenant_id do
+            dump_uuid(known_tenant_id)
+          else
+            from(c in "inbound_connections",
+              where: c.id == ^dumped_id,
+              select: c.tenant_id
+            )
+            |> TrafficRepo.one()
+          end
 
         updates =
           [
@@ -131,8 +142,10 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorder do
 
         # Broadcast close event for real-time UI
         if tenant_id do
+          tenant_id_str = ensure_string_uuid(known_tenant_id, tenant_id)
+
           broadcast_inbound_event(
-            Ecto.UUID.cast!(tenant_id),
+            tenant_id_str,
             {:inbound_close,
              %{
                id: id,
@@ -234,25 +247,31 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorder do
 
   @doc """
   Record outbound connection close with optional stats.
+
+  When `tenant_id` is provided in stats (as `:tenant_id`), the SELECT query
+  to look up the tenant is skipped — saving one DB round-trip per close.
   """
   @spec record_outbound_close(binary(), atom(), map()) :: :ok
   def record_outbound_close(id, close_reason \\ :normal, stats \\ %{}) when is_binary(id) do
     now = DateTime.utc_now()
     reason_str = stringify_reason(close_reason)
+    known_tenant_id = stats[:tenant_id]
 
     Task.start(fn ->
       try do
-        import Ecto.Query
-
         dumped_id = Ecto.UUID.dump!(id)
 
-        # Get tenant_id for broadcasting
+        # Use caller-provided tenant_id if available, otherwise SELECT from DB
         tenant_id =
-          from(c in "outbound_connections",
-            where: c.id == ^dumped_id,
-            select: c.tenant_id
-          )
-          |> TrafficRepo.one()
+          if known_tenant_id do
+            dump_uuid(known_tenant_id)
+          else
+            from(c in "outbound_connections",
+              where: c.id == ^dumped_id,
+              select: c.tenant_id
+            )
+            |> TrafficRepo.one()
+          end
 
         updates =
           [
@@ -270,8 +289,10 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorder do
 
         # Broadcast close event for real-time UI
         if tenant_id do
+          tenant_id_str = ensure_string_uuid(known_tenant_id, tenant_id)
+
           broadcast_outbound_event(
-            Ecto.UUID.cast!(tenant_id),
+            tenant_id_str,
             {:outbound_close,
              %{
                id: id,
@@ -299,10 +320,28 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorder do
 
   defp dump_uuid(uuid) when is_binary(uuid) do
     case Ecto.UUID.dump(uuid) do
-      {:ok, dumped} -> dumped
-      :error -> nil
+      {:ok, dumped} ->
+        dumped
+
+      :error ->
+        Logger.error("[ConnectionRecorder] Invalid UUID passed to dump_uuid: #{inspect(uuid)}")
+        nil
     end
   end
+
+  # Converts tenant_id to string UUID for broadcasting.
+  # Two cases:
+  #   known_tenant_id set  → caller passed a string UUID; use it directly.
+  #                          (tenant_id here is the dumped binary from dump_uuid/1,
+  #                          not the original string — so we cannot use it.)
+  #   known_tenant_id nil  → tenant_id is raw binary from the DB; cast it to string.
+  # The byte_size guard additionally rejects accidental 16-byte binary UUIDs from
+  # callers, which would otherwise pass is_binary/1 and silently produce garbage topics.
+  defp ensure_string_uuid(known_tenant_id, _db_tenant_id)
+       when is_binary(known_tenant_id) and byte_size(known_tenant_id) == 36,
+       do: known_tenant_id
+
+  defp ensure_string_uuid(_known, db_tenant_id), do: Ecto.UUID.cast!(db_tenant_id)
 
   defp maybe_put(map, _key, nil), do: map
   defp maybe_put(map, key, value), do: Map.put(map, key, value)

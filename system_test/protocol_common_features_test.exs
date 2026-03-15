@@ -203,7 +203,7 @@ defmodule ReactiveProxy.SystemTest.ProtocolCommonFeaturesTest do
       assert exchange.method == "DELETE"
     end
 
-    test "handles PATCH requests", %{tenant: tenant, protocol: protocol, protocol_name: name} do
+    test "handles PATCH requests", %{tenant: tenant, protocol: protocol, protocol_name: _name} do
       TestServer.add("/patch-test",
         via: :patch,
         to: fn conn ->

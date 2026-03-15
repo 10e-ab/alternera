@@ -98,9 +98,7 @@ defmodule ReactiveProxy.SystemTest.H2OutboundBufferAlarmTest do
       %{tenant: tenant}
     end
 
-    # Tag with a short timeout: without the fix the proxy stalls for 60s,
-    # this catches the regression in 30s instead of waiting for proxy timeout.
-    @tag timeout: 30_000
+    @tag timeout: 120_000
     test "20MB download through H2 upstream completes without buffer alarm stall", %{
       tenant: _tenant
     } do

@@ -667,23 +667,12 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
   end
 
   defp transport_opts(:https, _tenant_id, _hostname) do
-    Logger.warning("HTTPS connection without tenant TLS settings — falling back to verify_none")
+    Logger.error(
+      "HTTPS connection without tenant TLS settings — refusing to connect. " <>
+        "This is a security boundary violation: tenant_id and hostname must be binaries."
+    )
 
-    # Fallback when tenant_id or hostname not available
-    {:ok,
-     [
-       verify: :verify_none,
-       # TLS 1.3 preferred - 1-RTT handshake vs 2-RTT for TLS 1.2
-       versions: [:"tlsv1.3", :"tlsv1.2"],
-       # TLS 1.3 session tickets for 0-RTT resumption
-       session_tickets: :auto,
-       # TLS 1.2 session resumption
-       reuse_sessions: true,
-       keepalive: true,
-       nodelay: true,
-       sndbuf: 256 * 1024,
-       recbuf: 256 * 1024
-     ]}
+    {:error, %Mint.TransportError{reason: :missing_tenant_context}}
   end
 
   defp transport_opts(_scheme, _tenant_id, _hostname) do

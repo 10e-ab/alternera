@@ -528,6 +528,12 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
 
     case MintHttp2Pool.request(pool_name, scheme, host, port, path, method, headers, body, opts) do
       {:ok, ^caller_ref} ->
+        # Fast-fail on pool death is handled by MintHttp2Pool.terminate/3, which calls
+        # signal_error_to_pending_requests — sending {:http2_completion, caller_ref, {:error, ...}}
+        # to all waiting callers. No monitor needed here; a Process.monitor would produce
+        # unmatched {:DOWN, ...} messages in wait_for_http2_completion and leak a monitor
+        # reference per request.
+
         # Return immediately - don't wait for completion!
         {:ok, caller_ref, :http2}
 
@@ -559,7 +565,11 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
     # alive when the client explicitly asks. This header is HTTP/1.1-only (RFC 7540 §8.1.2.2
     # forbids connection-specific headers in HTTP/2), so it must be injected here rather than
     # in the protocol-agnostic request-building layer.
-    headers = [{"connection", "keep-alive"} | headers]
+    # Don't override if the caller already set a Connection header (e.g., "Upgrade" for WebSocket).
+    has_connection =
+      Enum.any?(headers, fn {k, _} -> String.downcase(k) == "connection" end)
+
+    headers = if has_connection, do: headers, else: [{"connection", "keep-alive"} | headers]
     pool_name = ensure_http1_pool_exists(tenant_id, host, port, opts)
     touch_http1_pool(pool_name)
     retry_policy = Keyword.get(opts, :retry_policy, :safe)
@@ -573,101 +583,101 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
       |> Keyword.put_new(:pool_timeout, tenant_config.http1_pool_timeout_ms)
       |> Keyword.put_new(:timeout, tenant_config.read_timeout_ms)
 
-    try do
-      case MintHttp1Pool.request(
-             pool_name,
-             scheme,
-             host,
-             port,
-             path,
-             method,
-             headers,
-             body,
-             opts
-           ) do
+    request_args = {pool_name, scheme, host, port, path, method, headers, body, opts}
+
+    execute_http1_request(
+      tenant_id,
+      host,
+      port,
+      pool_name,
+      request_args,
+      method,
+      retry_policy,
+      opts
+    )
+  end
+
+  defp execute_http1_request(
+         tenant_id,
+         host,
+         port,
+         pool_name,
+         request_args,
+         method,
+         retry_policy,
+         opts
+       ) do
+    case do_http1_pool_request(request_args) do
+      {:ok, response} ->
+        {:ok, add_retry_count_to_response(response, 0)}
+
+      {:error, %Mint.TransportError{reason: :closed} = reason} ->
+        maybe_retry_http1_closed(request_args, reason, method, retry_policy)
+
+      {:error, reason} ->
+        Logger.warning("HTTP/1.1 request failed: #{inspect(reason)}")
+        {:error, convert_error(reason)}
+    end
+  catch
+    :exit, {:timeout, {NimblePool, :checkout, _}} ->
+      timeout_ms = Keyword.get(opts, :pool_timeout, 5_000)
+
+      Logger.warning(
+        "HTTP/1.1 pool checkout timed out for #{host}:#{port} (timeout: #{timeout_ms}ms)"
+      )
+
+      {:error, %ReactiveProxy.Proxy.TransportError{reason: :pool_checkout_timeout}}
+
+    :exit, {:noproc, {NimblePool, :checkout, [^pool_name]}} ->
+      handle_pool_crash_retry(tenant_id, host, port, request_args, opts)
+  end
+
+  defp do_http1_pool_request({pool_name, scheme, host, port, path, method, headers, body, opts}) do
+    MintHttp1Pool.request(pool_name, scheme, host, port, path, method, headers, body, opts)
+  end
+
+  defp maybe_retry_http1_closed(request_args, reason, method, retry_policy) do
+    {_pool, _scheme, host, port, _path, _method, _headers, _body, _opts} = request_args
+
+    if should_retry?(method, :closed, retry_policy) do
+      Logger.info("Retrying #{method} request to #{host}:#{port} after connection closed")
+
+      case do_http1_pool_request(request_args) do
         {:ok, response} ->
-          # Add retry_count to response metadata
-          {:ok, add_retry_count_to_response(response, 0)}
+          Logger.debug("Retry successful for #{method} #{host}:#{port}")
+          {:ok, add_retry_count_to_response(response, 1)}
 
-        {:error, %Mint.TransportError{reason: :closed} = reason} ->
-          # Check if we should retry this request
-          if should_retry?(method, :closed, retry_policy) do
-            Logger.info("Retrying #{method} request to #{host}:#{port} after connection closed")
-
-            # Retry once with a fresh connection
-            case MintHttp1Pool.request(
-                   pool_name,
-                   scheme,
-                   host,
-                   port,
-                   path,
-                   method,
-                   headers,
-                   body,
-                   opts
-                 ) do
-              {:ok, response} ->
-                Logger.debug("Retry successful for #{method} #{host}:#{port}")
-                {:ok, add_retry_count_to_response(response, 1)}
-
-              {:error, retry_reason} ->
-                Logger.warning("HTTP/1.1 request failed after retry: #{inspect(retry_reason)}")
-                {:error, convert_error(retry_reason)}
-            end
-          else
-            Logger.debug(
-              "Not retrying #{method} request to #{host}:#{port} (policy: #{retry_policy})"
-            )
-
-            {:error, convert_error(reason)}
-          end
-
-        {:error, reason} ->
-          Logger.warning("HTTP/1.1 request failed: #{inspect(reason)}")
-          {:error, convert_error(reason)}
+        {:error, retry_reason} ->
+          Logger.warning("HTTP/1.1 request failed after retry: #{inspect(retry_reason)}")
+          {:error, convert_error(retry_reason)}
       end
-    catch
-      :exit, {:timeout, {NimblePool, :checkout, _}} ->
-        # Pool checkout timed out - pool is too busy
-        timeout_ms = Keyword.get(opts, :pool_timeout, 5_000)
+    else
+      Logger.debug("Not retrying #{method} request to #{host}:#{port} (policy: #{retry_policy})")
 
-        Logger.warning(
-          "HTTP/1.1 pool checkout timed out for #{host}:#{port} (timeout: #{timeout_ms}ms)"
-        )
+      {:error, convert_error(reason)}
+    end
+  end
 
-        {:error, %ReactiveProxy.Proxy.TransportError{reason: :pool_checkout_timeout}}
+  defp handle_pool_crash_retry(tenant_id, host, port, request_args, opts) do
+    {pool_name, _scheme, _host, _port, _path, _method, _headers, _body, _opts} = request_args
 
-      :exit, {:noproc, {NimblePool, :checkout, [^pool_name]}} ->
-        # Pool crashed between check and checkout - clean up and retry once
-        Logger.warning(
-          "Pool #{pool_name} crashed between check and checkout, cleaning up and retrying"
-        )
+    Logger.warning(
+      "Pool #{pool_name} crashed between check and checkout, cleaning up and retrying"
+    )
 
-        pool_key = {tenant_id, host, port, :http1}
-        :ets.delete(@pool_registry, pool_key)
+    pool_key = {tenant_id, host, port, :http1}
+    :ets.delete(@pool_registry, pool_key)
 
-        # Retry once with fresh pool
-        pool_name = ensure_http1_pool_exists(tenant_id, host, port, opts)
+    new_pool = ensure_http1_pool_exists(tenant_id, host, port, opts)
+    new_args = put_elem(request_args, 0, new_pool)
 
-        case MintHttp1Pool.request(
-               pool_name,
-               scheme,
-               host,
-               port,
-               path,
-               method,
-               headers,
-               body,
-               opts
-             ) do
-          {:ok, response} ->
-            # Pool crash recovery counts as a retry
-            {:ok, add_retry_count_to_response(response, 1)}
+    case do_http1_pool_request(new_args) do
+      {:ok, response} ->
+        {:ok, add_retry_count_to_response(response, 1)}
 
-          {:error, reason} ->
-            Logger.warning("HTTP/1.1 request failed after retry: #{inspect(reason)}")
-            {:error, convert_error(reason)}
-        end
+      {:error, reason} ->
+        Logger.warning("HTTP/1.1 request failed after retry: #{inspect(reason)}")
+        {:error, convert_error(reason)}
     end
   end
 
@@ -1176,6 +1186,40 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
     )
   end
 
+  # Catch-all for unrecognized error types - prevents FunctionClauseError crashes
+  defp handle_pool_error(
+         reason,
+         pool_name,
+         tenant_id,
+         scheme,
+         host,
+         port,
+         path,
+         method,
+         headers,
+         body,
+         opts
+       ) do
+    Logger.error(
+      "[HTTP/2] Unhandled pool error for #{host}:#{port}: #{inspect(reason)}, " <>
+        "falling back to HTTP/1.1"
+    )
+
+    fallback_to_http1(
+      :unhandled_error,
+      pool_name,
+      tenant_id,
+      scheme,
+      host,
+      port,
+      path,
+      method,
+      headers,
+      body,
+      opts
+    )
+  end
+
   defp handle_pool_exit(
          {:noproc, _},
          pool_key,
@@ -1394,6 +1438,11 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
 
   defp classify_http2_error(:closed),
     do: {:transient, :closed, "[HTTP/2] Connection closed, attempting HTTP/1.1 fallback"}
+
+  defp classify_http2_error(:read_only),
+    do:
+      {:transient, :read_only,
+       "[HTTP/2] Connection in read-only mode (GOAWAY), attempting HTTP/1.1 fallback"}
 
   defp classify_http2_error(:closed_for_writing),
     do:

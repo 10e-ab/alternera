@@ -234,7 +234,15 @@ defmodule ReactiveProxy.SystemTest.HTTP2LargeFileCorruptionTest do
 
     @tag timeout: 600_000
     @tag :slow
-    test "10MB file transfer maintains data integrity", %{mock_port: mock_port} do
+    test "10MB file transfer maintains data integrity", %{mock_port: mock_port, tenant: tenant} do
+      # Increase proxy read timeout for 10MB through MITM chain under memory pressure
+      {:ok, _} = SystemTestHelper.update_tenant_response_timeout(tenant, 300_000)
+
+      on_exit(fn ->
+        tenant = SystemTestHelper.get_system_test_tenant()
+        SystemTestHelper.reset_tenant_response_timeout(tenant)
+      end)
+
       {:ok, response} =
         Http2Client.request_through_proxy(
           host: "localhost",

@@ -11,6 +11,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   require Logger
   import Bitwise
   alias ReactiveProxy.Proxy.Authenticator
+  alias ReactiveProxy.Proxy.ConnectionRecorder
   alias ReactiveProxy.Proxy.ConnectionTracker
   alias ReactiveProxy.Proxy.H2DirectWriter
   alias ReactiveProxy.Proxy.H2StreamWriter
@@ -81,6 +82,15 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   # so even a small batch can take several milliseconds.
   @max_frames_per_yield 8
 
+  # Maximum pending streams waiting for a concurrent stream slot.
+  # When the queue is full, new streams are immediately refused.
+  @max_pending_streams 100
+
+  # How long a pending stream waits for a slot before being refused (ms).
+  # Must be long enough to survive outbound HTTP/1.1 pool checkout + new
+  # connection establishment under peak load (avg ~1.7s for new TLS connections).
+  @pending_stream_timeout_ms 5_000
+
   # Use shared flow control configuration
   alias ReactiveProxy.Proxy.FlowControl.Config, as: FlowControlConfig
 
@@ -143,10 +153,16 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
       upstream_max_streams: nil,
       # One-shot flag: skip repeated :auth_established after first tenant resolution
       auth_established_done: false,
+      # Whether this handler owns inbound connection close (h2c case where we recorded it)
+      owns_inbound_close: false,
       # Inbound connection stats
       request_count: 0,
       bytes_received: 0,
-      bytes_sent: 0
+      bytes_sent: 0,
+      # Pending streams waiting for a concurrent stream slot (decoded headers stored
+      # to maintain HPACK state consistency — HPACK is decoded immediately at queue time)
+      pending_streams: :queue.new(),
+      pending_stream_count: 0
     ]
   end
 
@@ -437,7 +453,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     # RFC 7540 Section 6.9.2: initial connection window is 65,535 bytes
     outbound_window = :atomics.new(1, signed: true)
     :atomics.put(outbound_window, 1, 65_535)
-    state = %{state | outbound_window: outbound_window}
+    state = %{state | outbound_window: outbound_window, pending_streams: :queue.new()}
 
     # Register with Http2HandlerRegistry if tenant_id is known at connection time
     # (SSL ALPN case where auth_info has tenant_id before any streams open)
@@ -765,6 +781,9 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     # Batch-drain any other pending completions before returning to GenServer loop
     updated_state = drain_pending_completions(updated_state)
 
+    # Fill freed slots from the pending stream queue
+    updated_state = maybe_dequeue_pending_streams(updated_state)
+
     # Check shutdown after all drained completions are processed
     if updated_state.closing && map_size(updated_state.active_writers) == 0 do
       Logger.debug("[HTTP/2] All writers complete during deferred shutdown, stopping")
@@ -804,6 +823,9 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     # Batch-drain any other pending completions before returning to GenServer loop
     updated_state = drain_pending_completions(updated_state)
 
+    # Fill freed slots from the pending stream queue
+    updated_state = maybe_dequeue_pending_streams(updated_state)
+
     # Check shutdown AFTER all drained completions are processed
     if updated_state.closing && map_size(updated_state.active_writers) == 0 do
       Logger.debug("[HTTP/2] All writers complete during deferred shutdown, stopping")
@@ -840,6 +862,51 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     )
 
     {:noreply, state}
+  end
+
+  # Pending stream timeout — stream waited too long for a slot, refuse it
+  @impl GenServer
+  def handle_info({:pending_stream_timeout, stream_id}, state) do
+    {timed_out, remaining_queue} =
+      queue_remove_by_stream_id(state.pending_streams, stream_id)
+
+    case timed_out do
+      nil ->
+        # Already dequeued and processed — ignore stale timer
+        {:noreply, state}
+
+      entry ->
+        wait_time = System.monotonic_time(:millisecond) - entry.queued_at
+
+        Logger.warning(
+          "[HTTP/2] Pending stream #{stream_id} timed out after #{wait_time}ms, sending REFUSED_STREAM"
+        )
+
+        :telemetry.execute(
+          [:reactive_proxy, :inbound, :http2, :stream_refused],
+          %{count: 1},
+          %{
+            stream_id: stream_id,
+            active_streams: map_size(state.streams),
+            max_streams: state.settings.max_concurrent_streams,
+            connection_id: state.connection_id,
+            reason: :timeout,
+            wait_ms: wait_time
+          }
+        )
+
+        send_rst_stream(state, stream_id, @refused_stream)
+
+        new_state = %{
+          state
+          | pending_streams: remaining_queue,
+            pending_stream_count: state.pending_stream_count - 1
+        }
+
+        # A timed-out stream frees its slot — dequeue the next waiting stream
+        # so we don't leave available capacity unused until the next event.
+        {:noreply, maybe_dequeue_pending_streams(new_state)}
+    end
   end
 
   # Deferred shutdown timeout - stop the handler, warning only if writers stalled
@@ -901,12 +968,19 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   end
 
   def handle_info({:auth_established, tenant_id}, state) do
-    # Update auth_info with tenant_id so subsequent streams and terminate/2
-    # can identify the tenant for stream budget accounting.
+    {inbound_connection_id, owns_close} =
+      maybe_record_h2c_inbound_connection(state, tenant_id)
+
+    auth_info =
+      (state.auth_info || %{})
+      |> Map.put(:tenant_id, tenant_id)
+      |> Map.put(:inbound_connection_id, inbound_connection_id)
+
     state = %{
       state
       | auth_established_done: true,
-        auth_info: Map.put(state.auth_info || %{}, :tenant_id, tenant_id)
+        auth_info: auth_info,
+        owns_inbound_close: owns_close || state.owns_inbound_close
     }
 
     # Register with Http2HandlerRegistry for stream budget broadcasts (h2c case).
@@ -934,9 +1008,20 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
           "[HTTP/2] Auth established for tenant #{tenant_id}, updating max_concurrent_streams: #{state.settings.max_concurrent_streams} -> #{smart_max}"
         )
 
+        old_max = state.settings.max_concurrent_streams
         send_settings_update(state, smart_max)
         updated_settings = %{state.settings | max_concurrent_streams: smart_max}
-        {:noreply, %{state | settings: updated_settings}}
+        updated_state = %{state | settings: updated_settings}
+
+        # If limit increased, dequeue pending streams that now have room
+        updated_state =
+          if smart_max > old_max do
+            maybe_dequeue_pending_streams(updated_state)
+          else
+            updated_state
+          end
+
+        {:noreply, updated_state}
 
       _same ->
         {:noreply, state}
@@ -964,7 +1049,17 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
 
       send_settings_update(state, new_max_streams)
       updated_settings = %{state.settings | max_concurrent_streams: new_max_streams}
-      {:noreply, %{state | settings: updated_settings}}
+      updated_state = %{state | settings: updated_settings}
+
+      # If limit increased, dequeue pending streams that now have room
+      updated_state =
+        if new_max_streams > current do
+          maybe_dequeue_pending_streams(updated_state)
+        else
+          updated_state
+        end
+
+      {:noreply, updated_state}
     else
       {:noreply, state}
     end
@@ -980,37 +1075,67 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   def terminate(reason, state) do
     Logger.debug("[HTTP/2] Connection #{state.connection_id} terminating: #{inspect(reason)}")
 
-    # Release stream budget slots for active streams that actually claimed a budget.
-    # Each stream stores the tenant_id used at claim time (budget_tenant_id).
-    # Pre-auth h2c streams have budget_tenant_id=nil and are skipped.
-    #
-    # Note: A stream may have already been released by RST_STREAM or stream_writer_complete
-    # before terminate runs. The ETS counter spec `{2, -1, 0, 0}` floors at 0, so
-    # double-release is harmless — the counter never goes negative.
-    Enum.each(state.streams, fn {_stream_id, stream} ->
-      if stream.budget_tenant_id != nil do
-        StreamBudget.release_stream(stream.budget_tenant_id)
-      end
-    end)
-
-    # Send stats to caller process for inbound connection recording
-    if state.caller_pid && Process.alive?(state.caller_pid) do
-      send(
-        state.caller_pid,
-        {:h2_connection_stats,
-         %{
-           request_count: state.request_count,
-           bytes_received: state.bytes_received,
-           bytes_sent: state.bytes_sent
-         }}
+    # Cancel timers for pending streams — don't bother sending RST_STREAM,
+    # the connection is dying and the peer won't receive them.
+    if state.pending_stream_count > 0 do
+      Logger.debug(
+        "[HTTP/2] Cancelling #{state.pending_stream_count} pending stream timers on terminate"
       )
+
+      cancel_pending_stream_timers(state.pending_streams)
     end
+
+    stats = %{
+      request_count: state.request_count,
+      bytes_received: state.bytes_received,
+      bytes_sent: state.bytes_sent
+    }
+
+    release_stream_budgets(state.streams)
+    maybe_notify_caller_stats(state.caller_pid, stats)
+    maybe_record_inbound_close(reason, state, stats)
 
     # Clean up HPAXWriterAgent
     HPAXWriterAgent.stop(state.connection_id)
 
     socket_close(state)
     :ok
+  end
+
+  # Release stream budget slots for all active streams.
+  # Pre-auth h2c streams have budget_tenant_id=nil and are skipped.
+  # Double-release is harmless — ETS counter floors at 0.
+  defp release_stream_budgets(streams) do
+    Enum.each(streams, fn {_stream_id, stream} ->
+      if stream.budget_tenant_id != nil do
+        StreamBudget.release_stream(stream.budget_tenant_id)
+      end
+    end)
+  end
+
+  defp maybe_notify_caller_stats(caller_pid, stats) do
+    if caller_pid && Process.alive?(caller_pid) do
+      send(caller_pid, {:h2_connection_stats, stats})
+    end
+  end
+
+  # Close inbound connection recorded by this handler (h2c prior-knowledge case).
+  # For SSL ALPN, the caller process handles closing via close_connection.
+  defp maybe_record_inbound_close(reason, state, stats) do
+    if state.owns_inbound_close do
+      inbound_id = get_in(state.auth_info || %{}, [:inbound_connection_id])
+
+      if inbound_id do
+        close_reason = classify_close_reason(reason)
+        tenant_id = get_in(state.auth_info || %{}, [:tenant_id])
+
+        ConnectionRecorder.record_inbound_close(
+          inbound_id,
+          close_reason,
+          Map.put(stats, :tenant_id, tenant_id)
+        )
+      end
+    end
   end
 
   ## Private Functions
@@ -1321,25 +1446,9 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     max_streams = state.settings.max_concurrent_streams
 
     if active_stream_count >= max_streams do
-      Logger.warning(
-        "[HTTP/2] Rejecting stream #{stream_id}: at max_concurrent_streams limit (#{active_stream_count}/#{max_streams})"
-      )
-
-      # Emit telemetry for stream rejection
-      :telemetry.execute(
-        [:reactive_proxy, :inbound, :http2, :stream_refused],
-        %{count: 1},
-        %{
-          stream_id: stream_id,
-          active_streams: active_stream_count,
-          max_streams: max_streams,
-          connection_id: state.connection_id
-        }
-      )
-
-      # Send RST_STREAM with REFUSED_STREAM error code
-      send_rst_stream(state, stream_id, @refused_stream)
-      {:continue, state}
+      # At capacity — try to queue instead of immediately refusing.
+      # HPACK must be decoded NOW to keep the dynamic table consistent.
+      maybe_queue_pending_stream(stream_id, payload, flags, state)
     else
       # Check per-tenant stream budget (cross-connection limit)
       # Skip for pre-auth h2c connections (tenant_id nil) - rely on per-connection limit
@@ -1377,6 +1486,222 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
           send_rst_stream(state, stream_id, @refused_stream)
           {:continue, state}
       end
+    end
+  end
+
+  # Try to queue a stream when at max_concurrent_streams.
+  # HPACK is decoded immediately to keep the dynamic table consistent.
+  # Only END_STREAM requests (no body) are queued; requests with bodies get immediate REFUSED_STREAM.
+  defp maybe_queue_pending_stream(stream_id, payload, flags, state) do
+    # Decode HPACK NOW regardless of whether we queue or refuse
+    fragment = extract_header_fragment(flags, payload)
+
+    case HPAX.decode(fragment, state.recv_hpack_state) do
+      {:ok, headers, new_recv_hpack_state} ->
+        state = %{state | recv_hpack_state: new_recv_hpack_state}
+        end_stream = (flags &&& 0x01) == 0x01
+        queue_or_refuse(state, stream_id, headers, end_stream)
+
+      {:error, reason} ->
+        Logger.error("[HTTP/2] HPACK decode error while queueing: #{inspect(reason)}")
+        {:error, @compression_error, "HPACK decompression failed"}
+    end
+  end
+
+  defp queue_or_refuse(state, stream_id, headers, end_stream) do
+    tenant_id = get_in(state.auth_info || %{}, [:tenant_id])
+    {active, budget} = if tenant_id, do: StreamBudget.get_budget(tenant_id), else: {0, 1}
+    budget_available = active < budget
+
+    cond do
+      !end_stream ->
+        refuse_pending_stream(state, stream_id, :has_body)
+
+      !budget_available ->
+        refuse_pending_stream(state, stream_id, :budget_exhausted)
+
+      state.pending_stream_count >= @max_pending_streams ->
+        refuse_pending_stream(state, stream_id, :queue_full)
+
+      true ->
+        {:continue, enqueue_pending_stream(state, stream_id, headers)}
+    end
+  end
+
+  defp enqueue_pending_stream(state, stream_id, headers) do
+    {pseudo_headers, regular_headers} = parse_http2_headers(headers)
+
+    timer_ref =
+      Process.send_after(self(), {:pending_stream_timeout, stream_id}, @pending_stream_timeout_ms)
+
+    pending_entry = %{
+      stream_id: stream_id,
+      pseudo_headers: pseudo_headers,
+      regular_headers: regular_headers,
+      queued_at: System.monotonic_time(:millisecond),
+      timer_ref: timer_ref
+    }
+
+    Logger.debug(
+      "[HTTP/2] Queuing stream #{stream_id} (pending: #{state.pending_stream_count + 1}/#{@max_pending_streams})"
+    )
+
+    :telemetry.execute(
+      [:reactive_proxy, :inbound, :http2, :stream_queued],
+      %{count: 1, pending: state.pending_stream_count + 1},
+      %{
+        stream_id: stream_id,
+        active_streams: map_size(state.streams),
+        max_streams: state.settings.max_concurrent_streams,
+        connection_id: state.connection_id
+      }
+    )
+
+    %{
+      state
+      | pending_streams: :queue.in(pending_entry, state.pending_streams),
+        pending_stream_count: state.pending_stream_count + 1
+    }
+  end
+
+  defp refuse_pending_stream(state, stream_id, reason) do
+    Logger.warning(
+      "[HTTP/2] Rejecting stream #{stream_id}: at max_concurrent_streams limit " <>
+        "(#{map_size(state.streams)}/#{state.settings.max_concurrent_streams}), #{reason}"
+    )
+
+    :telemetry.execute(
+      [:reactive_proxy, :inbound, :http2, :stream_refused],
+      %{count: 1},
+      %{
+        stream_id: stream_id,
+        active_streams: map_size(state.streams),
+        max_streams: state.settings.max_concurrent_streams,
+        connection_id: state.connection_id,
+        reason: reason
+      }
+    )
+
+    send_rst_stream(state, stream_id, @refused_stream)
+    {:continue, state}
+  end
+
+  # Dequeue pending streams when slots become available.
+  # Called after stream completion to fill freed capacity.
+  # Skip during shutdown — don't spawn new work when closing.
+  defp maybe_dequeue_pending_streams(%{closing: true} = state), do: state
+
+  defp maybe_dequeue_pending_streams(state) do
+    active_stream_count = map_size(state.streams)
+    max_streams = state.settings.max_concurrent_streams
+    available_slots = max_streams - active_stream_count
+
+    if available_slots > 0 && state.pending_stream_count > 0 do
+      dequeue_pending_streams(state, available_slots)
+    else
+      state
+    end
+  end
+
+  defp dequeue_pending_streams(state, 0), do: state
+  defp dequeue_pending_streams(%{pending_stream_count: 0} = state, _remaining), do: state
+
+  defp dequeue_pending_streams(state, remaining) do
+    case :queue.out(state.pending_streams) do
+      {:empty, _} ->
+        if state.pending_stream_count != 0 do
+          Logger.warning(
+            "[HTTP/2] pending_stream_count desync: queue empty but count=#{state.pending_stream_count}, resetting"
+          )
+        end
+
+        %{state | pending_stream_count: 0}
+
+      {{:value, pending_entry}, new_queue} ->
+        # Cancel the timeout timer
+        Process.cancel_timer(pending_entry.timer_ref)
+
+        state = %{
+          state
+          | pending_streams: new_queue,
+            pending_stream_count: state.pending_stream_count - 1
+        }
+
+        stream_id = pending_entry.stream_id
+        wait_time = System.monotonic_time(:millisecond) - pending_entry.queued_at
+
+        Logger.debug("[HTTP/2] Dequeuing pending stream #{stream_id} after #{wait_time}ms wait")
+
+        :telemetry.execute(
+          [:reactive_proxy, :inbound, :http2, :stream_dequeued],
+          %{count: 1, wait_ms: wait_time},
+          %{
+            stream_id: stream_id,
+            connection_id: state.connection_id
+          }
+        )
+
+        # Process the queued stream — create Stream struct and dispatch
+        state = process_pending_stream(state, pending_entry)
+
+        dequeue_pending_streams(state, remaining - 1)
+    end
+  end
+
+  # Process a pending stream entry that was queued when at capacity.
+  # Similar to handle_headers_frame_impl but uses pre-parsed headers.
+  defp process_pending_stream(state, pending_entry) do
+    %{
+      stream_id: stream_id,
+      pseudo_headers: pseudo_headers,
+      regular_headers: regular_headers
+    } = pending_entry
+
+    method = Map.get(pseudo_headers, ":method")
+    path = Map.get(pseudo_headers, ":path")
+    raw_authority = Map.get(pseudo_headers, ":authority")
+    scheme = Map.get(pseudo_headers, ":scheme")
+    authority = resolve_forward_proxy_authority(raw_authority, regular_headers, state)
+
+    # Claim per-tenant stream budget.
+    # tenant_id may be nil for pre-auth h2c streams — StreamBudget.claim_stream(nil)
+    # unconditionally returns :ok, so nil-tenant streams bypass budget enforcement.
+    # This mirrors the same nil-safe pattern in handle_headers_frame_impl.
+    tenant_id = get_in(state.auth_info || %{}, [:tenant_id])
+
+    case StreamBudget.claim_stream(tenant_id) do
+      :ok ->
+        process_start_time = System.monotonic_time(:microsecond)
+
+        stream = %Stream{
+          id: stream_id,
+          state: :half_closed_remote,
+          method: method,
+          path: path,
+          authority: authority,
+          scheme: scheme,
+          headers: regular_headers,
+          request_collector: nil,
+          process_start_time: process_start_time,
+          budget_tenant_id: tenant_id
+        }
+
+        new_state = %{state | streams: Map.put(state.streams, stream_id, stream)}
+
+        Logger.debug(
+          "[HTTP/2] Pending stream #{stream_id}: #{method} #{scheme}://#{authority}#{path}"
+        )
+
+        # Process as complete request (these are always END_STREAM)
+        process_http2_request_async(new_state, stream)
+
+      {:error, :budget_exhausted} ->
+        Logger.warning(
+          "[HTTP/2] Rejecting dequeued stream #{stream_id}: tenant stream budget exhausted"
+        )
+
+        send_rst_stream(state, stream_id, @refused_stream)
+        state
     end
   end
 
@@ -1825,8 +2150,6 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
       {:continue, state}
     else
       # Stream-level WINDOW_UPDATE
-      Logger.debug("[HTTP/2] Stream #{stream_id} WINDOW_UPDATE +#{increment}")
-
       case Map.get(state.active_writers, stream_id) do
         nil ->
           # No active writer for this stream (may have already completed)
@@ -1859,12 +2182,16 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
       _ -> :ok
     end
 
-    {:continue,
-     %{
-       state
-       | streams: Map.delete(state.streams, stream_id),
-         active_writers: Map.delete(state.active_writers, stream_id)
-     }}
+    updated_state = %{
+      state
+      | streams: Map.delete(state.streams, stream_id),
+        active_writers: Map.delete(state.active_writers, stream_id)
+    }
+
+    # Fill freed slot from the pending stream queue
+    updated_state = maybe_dequeue_pending_streams(updated_state)
+
+    {:continue, updated_state}
   end
 
   # Extract header fragment from HEADERS frame payload based on flags
@@ -4068,6 +4395,44 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   defp get_status_text(504), do: "Gateway Timeout"
   defp get_status_text(_), do: "Error"
 
+  # Remove a specific stream_id from the pending streams queue.
+  # Returns {entry_or_nil, updated_queue}.
+  # O(n) linear scan — acceptable since @max_pending_streams = 50.
+  defp queue_remove_by_stream_id(queue, target_stream_id) do
+    queue_remove_by_stream_id(queue, target_stream_id, :queue.new())
+  end
+
+  defp queue_remove_by_stream_id(queue, target_stream_id, acc) do
+    case :queue.out(queue) do
+      {:empty, _} ->
+        {nil, acc}
+
+      {{:value, %{stream_id: ^target_stream_id} = entry}, rest} ->
+        # Found it — join accumulated prefix with remaining suffix (O(1))
+        {entry, :queue.join(acc, rest)}
+
+      {{:value, other}, rest} ->
+        queue_remove_by_stream_id(rest, target_stream_id, :queue.in(other, acc))
+    end
+  end
+
+  # Cancel all pending stream timers (used during terminate — no RST_STREAM sent)
+  defp cancel_pending_stream_timers(queue) do
+    case :queue.out(queue) do
+      {:empty, _} ->
+        :ok
+
+      {{:value, entry}, rest} ->
+        Process.cancel_timer(entry.timer_ref)
+        cancel_pending_stream_timers(rest)
+    end
+  end
+
+  defp classify_close_reason(:normal), do: :normal
+  defp classify_close_reason(:shutdown), do: :shutdown
+  defp classify_close_reason({:shutdown, _}), do: :shutdown
+  defp classify_close_reason(_), do: :error
+
   # Socket abstraction helpers to support both TCP and SSL sockets
 
   defp socket_send(%State{socket: socket, socket_type: :ssl}, data) do
@@ -4084,6 +4449,52 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
 
   defp socket_close(%State{socket: socket, socket_type: :gen_tcp}) do
     :gen_tcp.close(socket)
+  end
+
+  # Record inbound connection for h2c prior-knowledge case (no SSL ALPN).
+  # For SSL ALPN connections, inbound_connection_id is already set in auth_info.
+  # Returns {connection_id, owns_close} — if already recorded (e.g. duplicate
+  # :auth_established), returns existing id without re-recording.
+  defp maybe_record_h2c_inbound_connection(state, tenant_id) do
+    if Map.get(state.auth_info || %{}, :inbound_connection_id) do
+      # Already recorded on a previous :auth_established — return existing id
+      {state.auth_info[:inbound_connection_id], false}
+    else
+      client_port = get_client_port(state.socket, state.socket_type)
+      auth_method = get_in(state.auth_info || %{}, [:method])
+
+      id =
+        ConnectionRecorder.record_inbound_open(%{
+          connection_id: to_string(state.connection_id),
+          connection_type: :http2,
+          client_ip: state.client_ip,
+          client_port: client_port,
+          target_host: nil,
+          target_port: nil,
+          tenant_id: tenant_id,
+          auth_method:
+            if(is_atom(auth_method) and not is_nil(auth_method),
+              do: Atom.to_string(auth_method),
+              else: auth_method
+            )
+        })
+
+      {id, true}
+    end
+  end
+
+  defp get_client_port(socket, :ssl) do
+    case :ssl.peername(socket) do
+      {:ok, {_ip, port}} -> port
+      _ -> nil
+    end
+  end
+
+  defp get_client_port(socket, :gen_tcp) do
+    case :inet.peername(socket) do
+      {:ok, {_ip, port}} -> port
+      _ -> nil
+    end
   end
 
   # Helper functions for routing rules

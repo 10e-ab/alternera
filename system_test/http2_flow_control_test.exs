@@ -176,7 +176,7 @@ defmodule ReactiveProxy.SystemTest.HTTP2FlowControlTest do
       end
 
       # Get base URI from first route
-      base_uri = URI.parse(TestServer.url("/seq-small-1"))
+      _base_uri = URI.parse(TestServer.url("/seq-small-1"))
 
       # Connect via cleartext HTTP/2 (h2c) directly to proxy
       {:ok, conn} =
@@ -238,7 +238,7 @@ defmodule ReactiveProxy.SystemTest.HTTP2FlowControlTest do
       end
 
       # Get base URI from first route
-      base_uri = URI.parse(TestServer.url("/concurrent-small-1"))
+      _base_uri = URI.parse(TestServer.url("/concurrent-small-1"))
 
       # Connect via cleartext HTTP/2 (h2c) directly to proxy
       {:ok, conn} =
@@ -369,7 +369,7 @@ defmodule ReactiveProxy.SystemTest.HTTP2FlowControlTest do
         )
       end
 
-      base_uri = URI.parse(TestServer.url("/large-concurrent-1"))
+      _base_uri = URI.parse(TestServer.url("/large-concurrent-1"))
 
       {:ok, conn} =
         Mint.HTTP2.connect(:http, @proxy_host, @proxy_port, transport_opts: [ip: @client_ip])
@@ -575,7 +575,7 @@ defmodule ReactiveProxy.SystemTest.HTTP2FlowControlTest do
         )
       end
 
-      base_uri = URI.parse(TestServer.url("/concurrent-256k-1"))
+      _base_uri = URI.parse(TestServer.url("/concurrent-256k-1"))
 
       {:ok, conn} =
         Mint.HTTP2.connect(:http, @proxy_host, @proxy_port, transport_opts: [ip: @client_ip])
@@ -636,7 +636,7 @@ defmodule ReactiveProxy.SystemTest.HTTP2FlowControlTest do
         )
       end
 
-      base_uri = URI.parse(TestServer.url("/concurrent-1m-1"))
+      _base_uri = URI.parse(TestServer.url("/concurrent-1m-1"))
 
       {:ok, conn} =
         Mint.HTTP2.connect(:http, @proxy_host, @proxy_port, transport_opts: [ip: @client_ip])
@@ -696,7 +696,7 @@ defmodule ReactiveProxy.SystemTest.HTTP2FlowControlTest do
         )
       end
 
-      base_uri = URI.parse(TestServer.url("/seq-256k-1"))
+      _base_uri = URI.parse(TestServer.url("/seq-256k-1"))
 
       {:ok, conn} =
         Mint.HTTP2.connect(:http, @proxy_host, @proxy_port, transport_opts: [ip: @client_ip])
@@ -979,7 +979,7 @@ defmodule ReactiveProxy.SystemTest.HTTP2FlowControlTest do
         )
       end
 
-      base_uri = URI.parse(TestServer.url("/inbound-sequential-1"))
+      _base_uri = URI.parse(TestServer.url("/inbound-sequential-1"))
 
       {:ok, conn} =
         Mint.HTTP2.connect(:http, @proxy_host, @proxy_port, transport_opts: [ip: @client_ip])
@@ -1045,7 +1045,7 @@ defmodule ReactiveProxy.SystemTest.HTTP2FlowControlTest do
         )
       end
 
-      base_uri = URI.parse(TestServer.url("/inbound-concurrent-1"))
+      _base_uri = URI.parse(TestServer.url("/inbound-concurrent-1"))
 
       {:ok, conn} =
         Mint.HTTP2.connect(:http, @proxy_host, @proxy_port, transport_opts: [ip: @client_ip])

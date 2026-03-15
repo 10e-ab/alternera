@@ -740,6 +740,39 @@ defmodule ReactiveProxy.SystemTest.EdgeCasesTest do
       end
     end
 
+    test "handles fragmented request line (TCP segmentation)", %{tenant: _tenant} do
+      # Regression test: under load, the protocol detector may read a partial
+      # request line via recv(socket, 0). Previously this caused :incomplete_request
+      # → 400 → socket close. Now the proxy reads more data and retries.
+      TestServer.add("/fragmented-request-test",
+        via: :get,
+        to: fn conn ->
+          Plug.Conn.send_resp(conn, 200, "OK-fragmented")
+        end
+      )
+
+      url = TestServer.url("/fragmented-request-test")
+
+      {:ok, socket} = connect_to_proxy()
+
+      try do
+        # Send partial request line (no \r\n yet)
+        :ok = :gen_tcp.send(socket, "GET #{url}")
+        # Small delay to force TCP segmentation
+        Process.sleep(50)
+        # Send the rest of the request
+        :ok = :gen_tcp.send(socket, " HTTP/1.1\r\nHost: #{URI.parse(url).host}:#{URI.parse(url).port}\r\n\r\n")
+
+        {:ok, response} = receive_response(socket)
+
+        # Should get a successful proxy response, not 400 Bad Request
+        assert response =~ "200", "Expected 200 response but got: #{String.slice(response, 0, 200)}"
+        assert response =~ "OK-fragmented"
+      after
+        :gen_tcp.close(socket)
+      end
+    end
+
     test "handles HTTP/0.9 style request" do
       {:ok, socket} = connect_to_proxy()
 

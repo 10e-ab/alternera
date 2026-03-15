@@ -261,16 +261,11 @@ defmodule ReactiveProxy.Proxy.WebSocketHandler do
   defp get_ssl_transport_opts(tenant_id, hostname) do
     Logger.error(
       "WebSocket connection to #{hostname} without tenant TLS settings " <>
-        "(tenant_id=#{inspect(tenant_id)}) — falling back to verify_none. " <>
-        "This bypasses TLS certificate verification."
+        "(tenant_id=#{inspect(tenant_id)}) — refusing to connect. " <>
+        "This is a security boundary violation: tenant_id and hostname must be binaries."
     )
 
-    {:ok,
-     [
-       timeout: 15_000,
-       verify: :verify_none,
-       versions: [:"tlsv1.3", :"tlsv1.2"]
-     ]}
+    {:error, :missing_tenant_context}
   end
 
   defp send_upgrade_request(conn, uri, headers) do

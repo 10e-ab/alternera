@@ -59,6 +59,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   alias ReactiveProxy.Proxy.FlowControl.Config, as: FlowControlConfig
   alias ReactiveProxy.Proxy.MemoryPressure
   alias ReactiveProxy.Proxy.MintPoolHttpClient
+  alias ReactiveProxy.Proxy.StreamBudget
   alias ReactiveProxy.Settings.Defaults, as: SettingsDefaults
   alias ReactiveProxy.StreamBuffer
 
@@ -127,6 +128,9 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     [:reactive_proxy, :exchange_buffer, :flush],
     [:reactive_proxy, :exchange_buffer, :mode_change],
     [:reactive_proxy, :exchange_buffer, :error],
+    # Inbound HTTP/2 pending stream queue
+    [:reactive_proxy, :inbound, :http2, :stream_queued],
+    [:reactive_proxy, :inbound, :http2, :stream_dequeued],
     # Inbound HTTP/2 max_concurrent_streams enforcement
     [:reactive_proxy, :inbound, :http2, :stream_refused],
     # Inbound HTTP/2 max_concurrent_streams SETTINGS update from StreamBudget
@@ -1113,6 +1117,10 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       exchange_buffer_flush_latencies: [],
       exchange_buffer_mode_changes: [],
       exchange_buffer_errors: %{},
+      # Inbound HTTP/2 pending stream queue
+      inbound_http2_streams_queued: 0,
+      inbound_http2_streams_dequeued: 0,
+      inbound_http2_pending_wait_times: [],
       # Inbound HTTP/2 max_concurrent_streams enforcement
       inbound_http2_streams_refused: 0,
       # StreamBudget adaptive concurrency
@@ -1865,6 +1873,28 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     update_in(metrics, [:exchange_buffer_errors], fn errors ->
       Map.update(errors, error_type, 1, &(&1 + 1))
     end)
+  end
+
+  # Inbound HTTP/2 stream queued (pending stream queue)
+  defp record_metric(
+         metrics,
+         [:reactive_proxy, :inbound, :http2, :stream_queued],
+         %{count: count},
+         _meta
+       ) do
+    update_in(metrics, [:inbound_http2_streams_queued], &(&1 + count))
+  end
+
+  # Inbound HTTP/2 stream dequeued (pending stream promoted to active)
+  defp record_metric(
+         metrics,
+         [:reactive_proxy, :inbound, :http2, :stream_dequeued],
+         %{count: _count, wait_ms: wait_ms},
+         _meta
+       ) do
+    metrics
+    |> update_in([:inbound_http2_streams_dequeued], &(&1 + 1))
+    |> update_in([:inbound_http2_pending_wait_times], &[wait_ms | &1])
   end
 
   # Inbound HTTP/2 stream refused (max_concurrent_streams enforcement)
@@ -2932,6 +2962,9 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   end
 
   defp report_inbound_http2_stream_limiting(metrics) do
+    queued = Map.get(metrics, :inbound_http2_streams_queued, 0)
+    dequeued = Map.get(metrics, :inbound_http2_streams_dequeued, 0)
+    wait_times = Map.get(metrics, :inbound_http2_pending_wait_times, [])
     refused = metrics.inbound_http2_streams_refused
     exhausted = Map.get(metrics, :stream_budget_exhausted, 0)
     decreases = Map.get(metrics, :stream_budget_decreases, 0)
@@ -2940,16 +2973,40 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     updates = Map.get(metrics, :inbound_http2_max_streams_updates, [])
 
     has_data =
-      refused > 0 or exhausted > 0 or decreases > 0 or increases > 0 or rst_flow > 0
+      queued > 0 or refused > 0 or exhausted > 0 or decreases > 0 or increases > 0 or
+        rst_flow > 0
 
     if has_data do
       IO.puts("\n  INBOUND HTTP/2 STREAM LIMITING")
       IO.puts("  " <> String.duplicate("-", 40))
 
+      report_pending_queue(queued, dequeued, wait_times)
       report_stream_refusals(refused, exhausted)
       report_rst_flow(rst_flow)
       report_aimd(decreases, increases)
       report_stream_reductions(updates)
+    end
+  end
+
+  defp report_pending_queue(0, _dequeued, _wait_times), do: :ok
+
+  defp report_pending_queue(queued, dequeued, wait_times) do
+    timed_out = max(0, queued - dequeued)
+    IO.puts("  Streams queued (pending): #{queued}")
+    IO.puts("  Streams dequeued (promoted): #{dequeued}")
+    if timed_out > 0, do: IO.puts("  Streams timed out or still pending: #{timed_out}")
+
+    if wait_times != [] do
+      sorted = Enum.sort(wait_times)
+      count = length(sorted)
+      avg = Enum.sum(sorted) / count
+      p50 = Enum.at(sorted, div(count, 2))
+      p95 = Enum.at(sorted, trunc(count * 0.95))
+      max_wait = List.last(sorted)
+
+      IO.puts(
+        "  Queue wait time: avg=#{round(avg)}ms, p50=#{p50}ms, p95=#{p95}ms, max=#{max_wait}ms"
+      )
     end
   end
 
@@ -4339,6 +4396,8 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       http2_queue_wait_count: metrics.http2_queue_wait_count,
       http2_queue_wait_timeout: metrics.http2_queue_wait_timeout,
       http2_fallback_reasons: metrics.http2_fallback_reasons,
+      inbound_http2_streams_queued: Map.get(metrics, :inbound_http2_streams_queued, 0),
+      inbound_http2_streams_dequeued: Map.get(metrics, :inbound_http2_streams_dequeued, 0),
       inbound_http2_streams_refused: metrics.inbound_http2_streams_refused,
       stream_budget_exhausted: Map.get(metrics, :stream_budget_exhausted, 0),
       stream_budget_decreases: Map.get(metrics, :stream_budget_decreases, 0),
@@ -4556,6 +4615,8 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       http2_queue_waits: metrics.http2_queue_wait_count,
       http2_queue_timeouts: metrics.http2_queue_wait_timeout,
       http2_fallbacks: Enum.sum(Map.values(metrics.http2_fallback_reasons || %{})),
+      inbound_http2_streams_queued: Map.get(metrics, :inbound_http2_streams_queued, 0),
+      inbound_http2_streams_dequeued: Map.get(metrics, :inbound_http2_streams_dequeued, 0),
       http2_streams_refused: metrics.inbound_http2_streams_refused,
       stream_budget_exhausted: Map.get(metrics, :stream_budget_exhausted, 0),
       stream_budget_decreases: Map.get(metrics, :stream_budget_decreases, 0),
@@ -5300,7 +5361,28 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       summary: summary,
       pool_config: pool_config,
       perf_metrics: perf_metrics,
-      memory_pressure: build_memory_pressure_stats()
+      memory_pressure: build_memory_pressure_stats(),
+      stream_budget: build_stream_budget_stats()
+    }
+  end
+
+  defp build_stream_budget_stats do
+    stats = StreamBudget.stats()
+    initial = StreamBudget.initial_budget()
+
+    total_active = Enum.reduce(stats, 0, fn %{active: a}, acc -> acc + a end)
+
+    current_budget =
+      case stats do
+        [] -> initial
+        tenants -> Enum.min_by(tenants, & &1.budget) |> Map.get(:budget)
+      end
+
+    %{
+      active_streams: total_active,
+      budget: current_budget,
+      initial: initial,
+      tenant_count: length(stats)
     }
   end
 

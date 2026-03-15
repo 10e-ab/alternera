@@ -494,7 +494,7 @@ defmodule ReactiveProxy.SystemTest.ProtocolRequestHelper do
   #
   # ALTERNATIVE: Use active mode (:once or :passive) which auto-processes WINDOW_UPDATEs,
   # but passive mode gives us more control over timing and is better for tests.
-  defp send_body_streaming(conn, ref, body, chunk_size \\ 512) do
+  defp send_body_streaming(conn, ref, body, chunk_size) do
     # Use small chunks to avoid HTTP/2 flow control issues in passive mode
     # 512 bytes is very conservative and should always work
     send_body_chunks(conn, ref, body, 0, byte_size(body), chunk_size)

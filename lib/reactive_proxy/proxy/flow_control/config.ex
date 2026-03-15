@@ -74,7 +74,12 @@ defmodule ReactiveProxy.Proxy.FlowControl.Config do
     write_batch_threshold_bytes: 65_536,
     # Max delay before flushing - currently unused, flush on empty mailbox
     # milliseconds (not bytes)
-    write_batch_max_delay_ms: 10
+    write_batch_max_delay_ms: 10,
+
+    # Flow control timeout for H2 stream writers (milliseconds).
+    # How long a writer waits for WINDOW_UPDATE before sending RST_STREAM.
+    # Higher values tolerate slow clients; lower values free resources faster.
+    flow_control_timeout_ms: 30_000
   }
 
   @doc """

@@ -492,7 +492,7 @@ defmodule ReactiveProxy.StreamingBodyCollector do
   end
 
   defp handle_memory_chunk(collector, chunk, new_total_size) do
-    if new_total_size >= @inline_threshold do
+    if new_total_size > @inline_threshold do
       # Check if this host is allowed to use file storage
       if should_allow_file_storage?(collector) do
         # Switch to file storage (existing behavior for configured domains)

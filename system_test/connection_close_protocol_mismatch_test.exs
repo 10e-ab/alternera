@@ -122,7 +122,7 @@ defmodule ReactiveProxy.SystemTest.ConnectionCloseProtocolMismatchTest do
       """)
     end
 
-    test "Connection: keep-alive allows connection reuse", %{tenant: tenant} do
+    test "Connection: keep-alive allows connection reuse", %{tenant: _tenant} do
       # Create unique routes for each request
       for i <- 1..3 do
         TestServer.add("/keep-alive-#{i}",
@@ -454,7 +454,7 @@ defmodule ReactiveProxy.SystemTest.ConnectionCloseProtocolMismatchTest do
       %{tenant: tenant}
     end
 
-    test "handles rapid connection open/close cycles", %{tenant: tenant} do
+    test "handles rapid connection open/close cycles", %{tenant: _tenant} do
       # Create unique routes for each rapid request
       for i <- 1..10 do
         TestServer.add("/rapid-cycles-#{i}",

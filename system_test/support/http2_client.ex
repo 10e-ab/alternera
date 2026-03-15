@@ -40,6 +40,12 @@ defmodule ReactiveProxy.SystemTest.Http2Client do
     - `{:ok, %{status: integer, headers: list, body: binary, protocol: atom}}`
     - `{:error, reason}`
   """
+  # Large initial window size to minimize flow control cycles for large transfers.
+  # Default HTTP/2 window (65535) requires ~160 WINDOW_UPDATE cycles for 10MB,
+  # each requiring a round-trip through the proxy handler. A 16MB window size
+  # eliminates stream-level flow control for transfers up to 16MB.
+  @large_initial_window_size 16_777_216
+
   def request_through_proxy(opts) do
     host = Keyword.fetch!(opts, :host)
     port = Keyword.fetch!(opts, :port)
@@ -57,6 +63,8 @@ defmodule ReactiveProxy.SystemTest.Http2Client do
       proxy: proxy,
       # Allow both HTTP/2 and HTTP/1.1, preferring HTTP/2
       protocols: [:http2, :http1],
+      # Use a large initial window to reduce flow control cycles for large files
+      client_settings: [initial_window_size: @large_initial_window_size],
       transport_opts: [
         verify: :verify_none,
         # Skip hostname verification for self-signed certs

@@ -202,8 +202,6 @@ defmodule ReactiveProxy.SystemTest.SSLCertificateTest do
       tenant: tenant,
       initial_error_count: initial_count
     } do
-      # Get the TestServer URL - no route needed because SSL verification will fail
-      # before the request reaches TestServer
       url = TestServer.url("/test")
 
       # Make a request through the proxy - should fail SSL verification
@@ -244,7 +242,6 @@ defmodule ReactiveProxy.SystemTest.SSLCertificateTest do
       tenant: tenant,
       initial_error_count: initial_count
     } do
-      # Get URL - no route needed because SSL verification will fail first
       url = TestServer.url("/hostname-test")
       uri = URI.parse(url)
 
@@ -276,7 +273,6 @@ defmodule ReactiveProxy.SystemTest.SSLCertificateTest do
       tenant: tenant,
       initial_error_count: initial_count
     } do
-      # Get URL - no route needed because SSL verification will fail first
       url = TestServer.url("/error-message-test")
 
       try do
@@ -327,7 +323,6 @@ defmodule ReactiveProxy.SystemTest.SSLCertificateTest do
       # Clear SSL skip hosts for tenant 2 as well
       {:ok, _} = SystemTestHelper.update_tenant_ssl_skip_hosts(tenant2, [])
 
-      # Get URL - no route needed because SSL verification will fail first
       url = TestServer.url("/isolation-test")
 
       # Make request from tenant 1 (127.0.0.3)

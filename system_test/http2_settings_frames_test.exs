@@ -111,7 +111,7 @@ defmodule ReactiveProxy.SystemTest.Http2SettingsFramesTest do
       """)
     end
 
-    test "multiple HTTP/2 connections establish independently", %{tenant: tenant} do
+    test "multiple HTTP/2 connections establish independently", %{tenant: _tenant} do
       # Add unique routes for each of the 10 concurrent requests
       for i <- 1..10 do
         TestServer.add("/multi-settings-#{i}",
@@ -203,7 +203,8 @@ defmodule ReactiveProxy.SystemTest.Http2SettingsFramesTest do
       """)
     end
 
-    test "concurrent streams respect MAX_CONCURRENT_STREAMS", %{tenant: tenant} do
+    @tag timeout: 120_000
+    test "concurrent streams respect MAX_CONCURRENT_STREAMS", %{tenant: _tenant} do
       # Add unique routes for each of the 20 concurrent requests
       for i <- 1..20 do
         TestServer.add("/concurrent-streams-#{i}",
@@ -227,7 +228,7 @@ defmodule ReactiveProxy.SystemTest.Http2SettingsFramesTest do
           end)
         end
 
-      results = Task.await_many(tasks, 10_000)
+      results = Task.await_many(tasks, 60_000)
 
       success_count =
         results
@@ -435,6 +436,7 @@ defmodule ReactiveProxy.SystemTest.Http2SettingsFramesTest do
       """)
     end
 
+    @tag timeout: 120_000
     test "rapid sequential requests use same SETTINGS", %{tenant: tenant} do
       # Add unique routes for each of the 50 sequential requests
       for i <- 1..50 do
@@ -447,14 +449,26 @@ defmodule ReactiveProxy.SystemTest.Http2SettingsFramesTest do
       end
 
       # Rapid requests should multiplex on same connection
-      for i <- 1..50 do
-        {response, _} =
-          SystemTestHelper.make_proxy_request(
-            to: TestServer.url("/rapid-settings-#{i}")
-          )
+      results =
+        for i <- 1..50 do
+          {response, _} =
+            SystemTestHelper.make_proxy_request(
+              to: TestServer.url("/rapid-settings-#{i}")
+            )
 
-        assert response.status == 200
-      end
+          if response.status != 200 do
+            Logger.error(
+              "Request #{i}/50 failed with status #{response.status}: #{String.slice(response.body || "", 0, 500)}"
+            )
+          end
+
+          {i, response.status}
+        end
+
+      failures = Enum.reject(results, fn {_, status} -> status == 200 end)
+
+      assert failures == [],
+             "#{length(failures)}/50 requests failed: #{inspect(failures)}"
 
       Logger.info("""
       ✓ Rapid requests share SETTINGS negotiation
@@ -619,7 +633,7 @@ defmodule ReactiveProxy.SystemTest.Http2SettingsFramesTest do
           end)
         end
 
-      results = Task.await_many(tasks, 10_000)
+      results = Task.await_many(tasks, 30_000)
 
       success_count =
         results

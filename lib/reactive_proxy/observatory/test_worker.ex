@@ -174,6 +174,36 @@ defmodule ReactiveProxy.Observatory.TestWorker do
     LiveOutput.start_run(run_id)
     broadcast_run_started(run_id)
 
+    try do
+      do_run_system_tests(run_id, cmd_args, project_root, actor)
+    rescue
+      e ->
+        stacktrace = __STACKTRACE__
+
+        Logger.error(
+          "Observatory: system test crashed for run #{run_id}: #{Exception.message(e)}\n#{Exception.format_stacktrace(stacktrace)}"
+        )
+
+        log_ash_error(
+          TestRun.complete(
+            run_id,
+            %{
+              status: :error,
+              finished_at: DateTime.utc_now(),
+              raw_output:
+                "Crashed: #{Exception.message(e)}\n#{Exception.format_stacktrace(stacktrace)}"
+            },
+            actor: actor
+          ),
+          "mark crashed system test run #{run_id} as error"
+        )
+
+        broadcast_run_completed(run_id)
+        :ok
+    end
+  end
+
+  defp do_run_system_tests(run_id, cmd_args, project_root, actor) do
     # Execute system tests with streaming output
     # Subtract 2 seconds to account for potential filesystem/VM clock drift
     run_started_at = System.os_time(:second) - 2
@@ -509,7 +539,34 @@ defmodule ReactiveProxy.Observatory.TestWorker do
          ) do
       {:ok, run} ->
         broadcast_run_created(run.id)
-        do_run_load_test_protocol(run, protocol, payload, load_test_opts, project_root, actor)
+
+        try do
+          do_run_load_test_protocol(run, protocol, payload, load_test_opts, project_root, actor)
+        rescue
+          e ->
+            stacktrace = __STACKTRACE__
+
+            Logger.error(
+              "Observatory: load test crashed for #{protocol}/#{payload} run #{run.id}: #{Exception.message(e)}\n#{Exception.format_stacktrace(stacktrace)}"
+            )
+
+            log_ash_error(
+              TestRun.complete(
+                run.id,
+                %{
+                  status: :error,
+                  finished_at: DateTime.utc_now(),
+                  raw_output:
+                    "Crashed: #{Exception.message(e)}\n#{Exception.format_stacktrace(stacktrace)}"
+                },
+                actor: actor
+              ),
+              "mark crashed run #{run.id} as error"
+            )
+
+            broadcast_run_completed(run.id)
+            :error
+        end
 
       {:error, error} ->
         Logger.error(
@@ -1109,21 +1166,27 @@ defmodule ReactiveProxy.Observatory.TestWorker do
         # spawned by the shell script are also terminated
         pgid = "-" <> Integer.to_string(os_pid)
 
-        case System.cmd("kill", ["-TERM", pgid], stderr_to_stdout: true) do
-          {_, 0} ->
-            :ok
+        try do
+          case System.cmd("kill", ["-TERM", pgid], stderr_to_stdout: true) do
+            {_, 0} ->
+              :ok
 
-          {output, code} ->
-            Logger.warning("Observatory: SIGTERM to PGID #{pgid} returned #{code}: #{output}")
+            {output, code} ->
+              Logger.warning("Observatory: SIGTERM to PGID #{pgid} returned #{code}: #{output}")
+          end
+        rescue
+          e ->
+            Logger.warning("Observatory: failed to send SIGTERM to PGID #{pgid}: #{inspect(e)}")
         end
 
         # Fire-and-forget: SIGKILL after grace period so we don't block the Oban worker
         Task.start(fn ->
           Process.sleep(5_000)
 
-          case System.cmd("kill", ["-KILL", pgid], stderr_to_stdout: true) do
-            {_, 0} -> :ok
-            {_, _} -> :ok
+          try do
+            System.cmd("kill", ["-KILL", pgid], stderr_to_stdout: true)
+          rescue
+            _ -> :ok
           end
         end)
 
@@ -1131,6 +1194,10 @@ defmodule ReactiveProxy.Observatory.TestWorker do
         :ok
     end
 
-    if Port.info(port) != nil, do: Port.close(port)
+    try do
+      if Port.info(port) != nil, do: Port.close(port)
+    rescue
+      e -> Logger.debug("Port close during cleanup failed: #{Exception.message(e)}")
+    end
   end
 end

@@ -1,4 +1,5 @@
 defmodule ReactiveProxy.SystemTest.IntegrityHelpers do
+  @compile {:no_warn_undefined, ReactiveProxy.SystemTest.Http2Client}
   @moduledoc """
   Helper functions for verifying data integrity in system tests.
 

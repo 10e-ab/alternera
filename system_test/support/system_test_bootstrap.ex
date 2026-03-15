@@ -1,4 +1,5 @@
 defmodule ReactiveProxy.SystemTest.Bootstrap do
+  @compile {:no_warn_undefined, ReactiveProxy.SystemTest.SystemTestHelper}
   @moduledoc """
   Bootstrap module for system tests.
 

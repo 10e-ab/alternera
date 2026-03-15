@@ -361,8 +361,9 @@
         </div>
       </div>
 
-      <%!-- Memory Pressure --%>
-      <%= if @memory_pressure && @memory_pressure.total_bytes > 0 do %>
+      <%!-- Adaptive Systems --%>
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <%!-- Memory Pressure --%>
         <div class="bg-gradient-to-r from-violet-50 to-violet-100 dark:from-violet-900/20 dark:to-violet-800/20 rounded-lg p-4 border border-violet-200 dark:border-violet-800">
           <div class="flex items-center gap-2 mb-2">
             <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-violet-100 text-violet-800 dark:bg-violet-800 dark:text-violet-200">
@@ -391,7 +392,43 @@
             </div>
           </div>
         </div>
-      <% end %>
+
+        <%!-- Stream Budget --%>
+        <div class="bg-gradient-to-r from-amber-50 to-amber-100 dark:from-amber-900/20 dark:to-amber-800/20 rounded-lg p-4 border border-amber-200 dark:border-amber-800">
+          <div class="flex items-center gap-2 mb-2">
+            <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-amber-100 text-amber-800 dark:bg-amber-800 dark:text-amber-200">
+              Stream Budget
+            </span>
+            <span class="text-xs text-amber-600 dark:text-amber-400">AIMD</span>
+          </div>
+          <div class="flex items-baseline gap-4">
+            <div>
+              <span class="text-xs text-amber-600 dark:text-amber-400">Active</span>
+              <p class="text-xl font-bold text-amber-900 dark:text-amber-100 font-mono">
+                {format_number(@stream_budget.active_streams)}
+              </p>
+            </div>
+            <div>
+              <span class="text-xs text-amber-600 dark:text-amber-400">Budget</span>
+              <p class={[
+                "text-xl font-bold font-mono",
+                if(@stream_budget.budget < @stream_budget.initial,
+                  do: "text-red-600 dark:text-red-400",
+                  else: "text-amber-900 dark:text-amber-100"
+                )
+              ]}>
+                {format_number(@stream_budget.budget)}
+              </p>
+            </div>
+            <div>
+              <span class="text-xs text-amber-600 dark:text-amber-400">Initial</span>
+              <p class="text-lg font-semibold text-amber-700 dark:text-amber-300 font-mono">
+                {format_number(@stream_budget.initial)}
+              </p>
+            </div>
+          </div>
+        </div>
+      </div>
 
       <p class="text-sm text-gray-500 dark:text-gray-400 mb-4">
         Breakdown by processing stage
@@ -760,6 +797,15 @@
           </div>
           <div class="flex items-center justify-between p-3 bg-gray-50 dark:bg-gray-700 rounded-lg">
             <div class="flex items-center">
+              <.icon name="hero-queue-list" class="h-5 w-5 text-gray-400 mr-2" />
+              <span class="text-sm text-gray-700 dark:text-gray-300">Pending Queue</span>
+            </div>
+            <span class="text-sm font-medium text-gray-600 dark:text-gray-300">
+              {"#{@perf_metrics.streams_queued} queued / #{@perf_metrics.streams_dequeued} promoted"}
+            </span>
+          </div>
+          <div class="flex items-center justify-between p-3 bg-gray-50 dark:bg-gray-700 rounded-lg">
+            <div class="flex items-center">
               <.icon name="hero-no-symbol" class="h-5 w-5 text-gray-400 mr-2" />
               <span class="text-sm text-gray-700 dark:text-gray-300">HTTP/2 Streams Refused</span>
             </div>
@@ -790,17 +836,15 @@
               {@perf_metrics.stream_budget_exhausted}
             </span>
           </div>
-          <%= if @perf_metrics.stream_budget_decreases > 0 or @perf_metrics.stream_budget_increases > 0 do %>
-            <div class="flex items-center justify-between p-3 bg-gray-50 dark:bg-gray-700 rounded-lg">
-              <div class="flex items-center">
-                <.icon name="hero-adjustments-horizontal" class="h-5 w-5 text-gray-400 mr-2" />
-                <span class="text-sm text-gray-700 dark:text-gray-300">Stream Budget AIMD</span>
-              </div>
-              <span class="text-sm font-medium text-gray-600 dark:text-gray-300">
-                {"-#{@perf_metrics.stream_budget_decreases} / +#{@perf_metrics.stream_budget_increases}"}
-              </span>
+          <div class="flex items-center justify-between p-3 bg-gray-50 dark:bg-gray-700 rounded-lg">
+            <div class="flex items-center">
+              <.icon name="hero-adjustments-horizontal" class="h-5 w-5 text-gray-400 mr-2" />
+              <span class="text-sm text-gray-700 dark:text-gray-300">Stream Budget AIMD</span>
             </div>
-          <% end %>
+            <span class="text-sm font-medium text-gray-600 dark:text-gray-300">
+              {"-#{@perf_metrics.stream_budget_decreases} / +#{@perf_metrics.stream_budget_increases}"}
+            </span>
+          </div>
           <%= if @perf_metrics.http2_rst_stream_flow_timeout > 0 do %>
             <div class="flex items-center justify-between p-3 bg-gray-50 dark:bg-gray-700 rounded-lg">
               <div class="flex items-center">

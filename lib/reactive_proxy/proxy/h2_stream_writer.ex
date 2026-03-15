@@ -432,18 +432,24 @@ defmodule ReactiveProxy.Proxy.H2StreamWriter do
   defp handle_done(state, upstream_result) do
     done_start = System.monotonic_time(:microsecond)
 
-    # Notify parent BEFORE writing END_STREAM to the socket.
+    # Flush any remaining buffered data with END_STREAM flag on the last frame.
+    # Returns {state, :flushed | :empty} so we know if END_STREAM was already sent.
     #
-    # On low-latency connections (loopback), the client receives END_STREAM and
-    # immediately fires a new HEADERS frame. That TCP data arrives at the handler
-    # before {:stream_writer_complete} does, so drain_pending_completions finds
-    # nothing and the slot still appears occupied — causing a spurious
-    # REFUSED_STREAM at (N/N). Sending the message first ensures the handler
-    # frees the slot before the client can observe stream end and reuse it.
-    #
-    # build_result is called here; bytes_sent may be slightly low when a write
-    # buffer is still pending, but response_collector is already fully populated
-    # (the collector is updated as chunks arrive in handle_data, not at flush time).
+    # IMPORTANT: Flush BEFORE notifying the parent. If we notify first, the
+    # handler removes this writer from active_writers. Any WINDOW_UPDATEs
+    # arriving during the flush would be silently dropped, causing a 10s
+    # flow control timeout for payloads > 64KB.
+    {state, flush_result} = flush_write_buffer(state, end_stream: true)
+
+    state =
+      finalize_stream(state, flush_result, upstream_result)
+
+    # Notify parent AFTER all data (including END_STREAM) has been written.
+    # This ordering (flush → notify) prevents WINDOW_UPDATE drops that cause
+    # 10s flow-control timeouts. The handler's drain_pending_completions
+    # (called at the top of handle_headers_frame) covers the loopback race
+    # where the client sees END_STREAM and sends new HEADERS before this
+    # notification arrives — see handle_headers_frame/2 for details.
     task_complete_time = System.monotonic_time(:microsecond)
 
     send(
@@ -451,13 +457,6 @@ defmodule ReactiveProxy.Proxy.H2StreamWriter do
       {:stream_writer_complete, state.stream_id, upstream_result, task_complete_time,
        build_result(state)}
     )
-
-    # Flush any remaining buffered data with END_STREAM flag on the last frame.
-    # Returns {state, :flushed | :empty} so we know if END_STREAM was already sent.
-    {state, flush_result} = flush_write_buffer(state, end_stream: true)
-
-    state =
-      finalize_stream(state, flush_result, upstream_result)
 
     # Measure completion overhead (flush + END_STREAM/RST_STREAM)
     done_duration = System.monotonic_time(:microsecond) - done_start
@@ -920,49 +919,102 @@ defmodule ReactiveProxy.Proxy.H2StreamWriter do
 
   defp consume_connection_window(_outbound_window, _requested), do: 0
 
-  # Wait for a WINDOW_UPDATE from the Http2Handler
-  @flow_control_timeout 10_000
+  # Poll interval for checking atomics when no messages arrive.
+  # The connection window is updated via atomics (shared memory) by the handler,
+  # but the notification message ({:connection_window_update}) is only sent to
+  # writers in active_writers. If the writer is removed from active_writers
+  # (e.g., due to a race), it won't receive messages but atomics will still be
+  # updated. Polling every 200ms ensures the writer notices the update.
+  @flow_control_poll_ms 200
 
   defp wait_for_window_update(state) do
-    receive do
-      {:connection_window_update, _increment} ->
-        # Connection window already updated via atomics by the handler
-        # Drain any additional pending updates before returning
-        drain_window_updates(state)
+    timeout = FlowControlConfig.get(:flow_control_timeout_ms)
+    deadline = System.monotonic_time(:millisecond) + timeout
+    wait_for_window_update(state, deadline)
+  end
 
-      {:stream_window_update, increment} ->
-        state = %{state | stream_window: state.stream_window + increment}
-        drain_window_updates(state)
+  defp wait_for_window_update(state, deadline) do
+    remaining = deadline - System.monotonic_time(:millisecond)
 
-      {:DOWN, _ref, :process, parent_pid, _reason} when parent_pid == state.parent_pid ->
-        %{state | write_error: :connection_closed}
-    after
-      @flow_control_timeout ->
-        Logger.warning(
-          "[H2StreamWriter] Flow control timeout on stream #{state.stream_id} " <>
-            "(conn_window=#{:atomics.get(state.outbound_window, 1)}, stream_window=#{state.stream_window})"
+    if remaining <= 0 do
+      handle_flow_control_timeout(state)
+    else
+      # Drain any pending WINDOW_UPDATE messages from the mailbox first.
+      state = drain_window_updates(state)
+
+      # Check that BOTH windows have capacity before returning.
+      # Stream window is tracked locally; connection window is shared via atomics.
+      conn_window = :atomics.get(state.outbound_window, 1)
+
+      if state.stream_window > 0 and conn_window > 0 do
+        state
+      else
+        # Use a short poll interval instead of blocking for the full timeout.
+        # The connection window atomics are updated by the handler even if this
+        # writer has been removed from active_writers (no messages sent).
+        # Polling ensures we notice atomics updates without relying on messages.
+        poll_ms = min(remaining, @flow_control_poll_ms)
+
+        receive do
+          {:stream_window_update, increment} ->
+            state = %{state | stream_window: state.stream_window + increment}
+            state = drain_window_updates(state)
+
+            if state.stream_window > 0 and :atomics.get(state.outbound_window, 1) > 0 do
+              state
+            else
+              wait_for_window_update(state, deadline)
+            end
+
+          {:connection_window_update, _increment} ->
+            # Increment is intentionally ignored — connection-level window is tracked
+            # via :atomics (shared memory), not by summing message increments.
+            # The actual available bytes are read from the atomic on the next
+            # consume_connection_window call. This differs from {:stream_window_update}
+            # which updates state.stream_window directly (per-writer, no atomics).
+            state = drain_window_updates(state)
+
+            if state.stream_window > 0 and :atomics.get(state.outbound_window, 1) > 0 do
+              state
+            else
+              wait_for_window_update(state, deadline)
+            end
+
+          {:DOWN, _ref, :process, parent_pid, _reason} when parent_pid == state.parent_pid ->
+            %{state | write_error: :connection_closed}
+        after
+          poll_ms ->
+            # Re-check atomics — connection window may have been updated
+            # without a message (writer not in active_writers).
+            wait_for_window_update(state, deadline)
+        end
+      end
+    end
+  end
+
+  defp handle_flow_control_timeout(state) do
+    Logger.warning(
+      "[H2StreamWriter] Flow control timeout conn=#{state.connection_id} stream=#{state.stream_id} " <>
+        "(conn_window=#{:atomics.get(state.outbound_window, 1)}, stream_window=#{state.stream_window})"
+    )
+
+    # Send RST_STREAM so the client closes the stream immediately.
+    # CANCEL (0x08) signals the server is abandoning the stream.
+    case write_rst_stream(state, 0x08) do
+      :ok ->
+        :telemetry.execute(
+          [:reactive_proxy, :inbound, :http2, :rst_stream_flow_timeout],
+          %{count: 1},
+          %{stream_id: state.stream_id, connection_id: state.connection_id}
         )
 
-        # Send RST_STREAM so the client closes the stream immediately.
-        # Without this the client waits the full stream deadline (typically 60s)
-        # before surfacing a timeout error, because it never receives END_STREAM.
-        # CANCEL (0x08) signals the server is abandoning the stream.
-        case write_rst_stream(state, 0x08) do
-          :ok ->
-            :telemetry.execute(
-              [:reactive_proxy, :inbound, :http2, :rst_stream_flow_timeout],
-              %{count: 1},
-              %{stream_id: state.stream_id, connection_id: state.connection_id}
-            )
-
-          {:error, reason} ->
-            Logger.debug(
-              "[H2StreamWriter] RST_STREAM send failed on flow control timeout: #{inspect(reason)}"
-            )
-        end
-
-        %{state | write_error: :flow_control_timeout}
+      {:error, reason} ->
+        Logger.debug(
+          "[H2StreamWriter] RST_STREAM send failed on flow control timeout: #{inspect(reason)}"
+        )
     end
+
+    %{state | write_error: :flow_control_timeout}
   end
 
   # Drain any additional pending WINDOW_UPDATE messages from the mailbox

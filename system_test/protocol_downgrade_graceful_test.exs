@@ -499,6 +499,7 @@ defmodule ReactiveProxy.SystemTest.ProtocolDowngradeGracefulTest do
       Logger.info("✓ Query parameters preserved during downgrade")
     end
 
+    @tag timeout: 120_000
     test "preserves large request body during downgrade", %{tenant: tenant} do
       large_body = String.duplicate("x", 100_000)
 
@@ -511,17 +512,18 @@ defmodule ReactiveProxy.SystemTest.ProtocolDowngradeGracefulTest do
         end
       )
 
-      Process.sleep(50)  # Give route time to register
+      Process.sleep(50)
 
-      {response, test_id} = try do
-        SystemTestHelper.make_proxy_request(
-          to: TestServer.url("/large-body-downgrade"),
-          method: :post,
-          body: large_body
-        )
-      rescue
-        _ in RuntimeError -> {%{status: 502, body: "", headers: []}, nil}
-      end
+      {response, test_id} =
+        try do
+          SystemTestHelper.make_proxy_request(
+            to: TestServer.url("/large-body-downgrade"),
+            method: :post,
+            body: large_body
+          )
+        rescue
+          _ in RuntimeError -> {%{status: 502, body: "", headers: []}, nil}
+        end
 
       assert response.status == 200
       assert response.body == "Size: 100000"

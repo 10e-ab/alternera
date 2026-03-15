@@ -915,24 +915,24 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
           class="flex-1 flex items-center justify-between text-left text-sm font-medium text-gray-700 dark:text-gray-300 cursor-pointer"
           data-no-expand="true"
         >
+          <span>{@title}</span>
           <div class="flex items-center gap-3">
-            <span>{@title}</span>
             <%= for subtitle <- @subtitle do %>
               {render_slot(subtitle)}
             <% end %>
+            <span>
+              <.icon
+                id={"#{@id}-icon-open"}
+                name="hero-chevron-up"
+                class={["w-4 h-4", if(!@expanded, do: "hidden")]}
+              />
+              <.icon
+                id={"#{@id}-icon-closed"}
+                name="hero-chevron-down"
+                class={["w-4 h-4", if(@expanded, do: "hidden")]}
+              />
+            </span>
           </div>
-          <span>
-            <.icon
-              id={"#{@id}-icon-open"}
-              name="hero-chevron-up"
-              class={["w-4 h-4", if(!@expanded, do: "hidden")]}
-            />
-            <.icon
-              id={"#{@id}-icon-closed"}
-              name="hero-chevron-down"
-              class={["w-4 h-4", if(@expanded, do: "hidden")]}
-            />
-          </span>
         </button>
         <.copy_button
           :if={@copy_text}

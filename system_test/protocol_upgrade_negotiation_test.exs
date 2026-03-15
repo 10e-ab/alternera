@@ -319,7 +319,7 @@ defmodule ReactiveProxy.SystemTest.ProtocolUpgradeNegotiationTest do
       %{tenant: tenant}
     end
 
-    test "handles concurrent requests during protocol negotiation", %{tenant: tenant} do
+    test "handles concurrent requests during protocol negotiation", %{tenant: _tenant} do
       # Add unique routes for each of the 20 concurrent requests
       for i <- 1..20 do
         TestServer.add("/concurrent-upgrade-#{i}",

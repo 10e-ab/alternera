@@ -446,7 +446,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       Logger.debug("Initial data empty, reading HTTP request from socket")
       read_http_request_headers_from_socket(socket, connection_id, client_ip)
     else
-      # For now, let's try to parse the request line from the data
+      # Try to parse the request line from the data
       case parse_http_request_from_binary(initial_data) do
         {:ok, method, uri, version, remaining} ->
           # Now read headers from socket (they might be in remaining data)
@@ -469,6 +469,29 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
               Logger.debug("Failed to read headers: #{inspect(reason)}")
               {:error, reason}
           end
+
+        {:error, :incomplete_request} when byte_size(initial_data) < 65_536 ->
+          # Protocol detector may have read a partial request line due to TCP
+          # fragmentation under load. Read more data from the socket and retry.
+          # Socket may be in :http_bin mode (set by handle_http1_connection),
+          # so switch to :raw to get binary data for concatenation.
+          timeout = get_inbound_timeout(:initial_request_timeout_ms, 30_000)
+          :inet.setopts(socket, [{:packet, :raw}])
+
+          case :gen_tcp.recv(socket, 0, timeout) do
+            {:ok, more_data} ->
+              parse_request_from_data(initial_data <> more_data, socket, connection_id, client_ip)
+
+            {:error, reason} ->
+              Logger.debug(
+                "Failed to read more data after incomplete request: #{inspect(reason)}"
+              )
+
+              {:error, reason}
+          end
+
+        {:error, :incomplete_request} ->
+          {:error, :incomplete_request}
 
         {:error, reason} ->
           {:error, reason}
@@ -1709,9 +1732,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     tenant_id = Map.get(auth_info, :tenant_id)
 
     if should_intercept_connect?(tenant_id, host) do
-      Logger.debug(
-        "[CONNECT] Intercepting traffic for #{host}:#{port} (routing rules configured)"
-      )
+      Logger.debug("[CONNECT] Intercepting traffic for #{host}:#{port} (host not ignored)")
 
       handle_connect_with_protocol_detection(
         socket,
@@ -1730,13 +1751,14 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   defp should_intercept_connect?(nil, _host), do: false
 
   defp should_intercept_connect?(tenant_id, host) do
-    # If the host is explicitly ignored (passthrough), skip interception entirely.
-    # Routing rules should not override an explicit passthrough configuration.
-    if should_ignore_host?(host, tenant_id) do
-      false
-    else
-      has_possible_routing_rules?(tenant_id, host)
-    end
+    # BREAKING CHANGE (vs previous behavior): Previously, CONNECT tunnels were only
+    # intercepted when routing rules existed for the host. Now all non-ignored hosts
+    # are intercepted so HTTPS exchanges are recorded for record_all tenants.
+    # Tenants wanting transparent passthrough should add hosts to ignored_hosts.
+    #
+    # Routing rules can still selectively skip recording for specific hosts,
+    # but that happens after interception (requires decrypted traffic to evaluate rules).
+    not should_ignore_host?(host, tenant_id)
   end
 
   defp has_possible_routing_rules?(tenant_id, host) do
@@ -4970,7 +4992,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
         send_error_response(
           socket,
-          500,
+          502,
           "WebSocket Upgrade Failed",
           request_data.headers,
           reason
@@ -6272,13 +6294,29 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       {:ok, caller_ref, :http2} ->
         # Async HTTP/2 - process messages in real-time
         case execute_realtime_streaming_loop(streaming_state, caller_ref, opts) do
-          {:error, %Mint.HTTPError{reason: {:protocol_error, :http1_fallback}}} = error ->
+          {:error, %Mint.HTTPError{reason: {:protocol_error, :http1_fallback}}} ->
             # h2c connection failed after establishment - fallback to HTTP/1.1
             Logger.info(
-              "[execute_upstream_request] h2c streaming failed, falling back to HTTP/1.1: #{inspect(error)}"
+              "[execute_upstream_request] h2c streaming failed, falling back to HTTP/1.1"
             )
 
             execute_upstream_request_sync(method_atom, url, headers, body, opts, streaming_state)
+
+          {:error, %Mint.TransportError{reason: reason}} ->
+            # Transport error (connection dropped) before response headers were sent.
+            # Safe to retry via sync path which will reconnect the pool.
+            Logger.info(
+              "[execute_upstream_request] Transport error #{inspect(reason)} during streaming, " <>
+                "retrying via sync path"
+            )
+
+            execute_upstream_request_sync(method_atom, url, headers, body, opts, streaming_state)
+
+          {:error, _reason, :headers_sent} = error ->
+            # Error after headers were already sent to the client.
+            # Cannot retry — would corrupt the HTTP response.
+            # Normalize to 2-tuple for upstream callers.
+            {:error, elem(error, 1)}
 
           other_result ->
             other_result
@@ -6330,6 +6368,14 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     tenant_id = Keyword.get(opts, :tenant_id, "default")
     timeout = ReactiveProxy.Settings.get_pool_config(tenant_id).read_timeout_ms
 
+    # Retrieve pool PID and monitor ref set by do_http2_request_async.
+    # If the pool dies mid-request, we detect it via {:DOWN, ...} instead of
+    # waiting for the full read timeout (60s). We demonitor after the loop exits
+    # (with [:flush] to drain any pending {:DOWN, ...} from the mailbox) so the
+    # BEAM monitor table doesn't grow unbounded on successful requests.
+    pool_pid = Process.delete(:http2_pool_pid)
+    pool_monitor_ref = Process.delete(:http2_pool_monitor_ref)
+
     # Initialize loop state - track collector separately so we can update it
     loop_state = %{
       streaming_state: streaming_state,
@@ -6341,10 +6387,17 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       bytes_received: 0,
       chunks_count: 0,
       error: nil,
-      pool_info: nil
+      pool_info: nil,
+      pool_pid: pool_pid
     }
 
-    do_realtime_streaming_loop(loop_state, timeout)
+    result = do_realtime_streaming_loop(loop_state, timeout)
+
+    # Cancel the pool monitor now that the loop is done. [:flush] removes any
+    # pending {:DOWN, ...} message so it doesn't linger in the process mailbox.
+    if pool_monitor_ref, do: Process.demonitor(pool_monitor_ref, [:flush])
+
+    result
   end
 
   # Main real-time streaming receive loop
@@ -6417,9 +6470,26 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       {:http2_completion, ^caller_ref, {:error, reason}} ->
         # Request failed
         finalize_realtime_streaming(loop_state, {:error, reason})
+
+      {:DOWN, _ref, :process, pid, reason}
+      when pid == loop_state.pool_pid and pid != nil ->
+        # Pool process died — fail immediately instead of waiting for timeout
+        Logger.error(
+          "[Async Streaming] HTTP/2 pool #{inspect(pid)} died during request: #{inspect(reason)}, " <>
+            "caller_ref=#{inspect(caller_ref)}"
+        )
+
+        finalize_realtime_streaming(loop_state, {:error, %Mint.TransportError{reason: :closed}})
     after
       timeout ->
-        Logger.warning("[Async Streaming] Timeout waiting for response")
+        Logger.error(
+          "[Async Streaming] Timeout after #{timeout}ms, " <>
+            "caller_ref=#{inspect(caller_ref)}, " <>
+            "status=#{inspect(loop_state.status)}, " <>
+            "headers_sent=#{loop_state.headers_sent}, " <>
+            "bytes_received=#{loop_state.bytes_received}"
+        )
+
         finalize_realtime_streaming(loop_state, {:error, :timeout})
     end
   end
@@ -6680,7 +6750,15 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         # Finalize collector on error too (no content_encoding update needed for errors)
         finalize_result = ReactiveProxy.StreamingBodyCollector.finalize(collector)
         Agent.update(state.result_pid, fn _ -> finalize_result end)
-        {:error, reason}
+
+        # Include headers_sent flag so callers know whether it's safe to retry.
+        # Once headers have been written to the client socket, retrying would
+        # send a second response on the same connection, corrupting it.
+        if loop_state.headers_sent do
+          {:error, reason, :headers_sent}
+        else
+          {:error, reason}
+        end
     end
   end
 
@@ -7284,7 +7362,8 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
       ConnectionRecorder.record_inbound_close(inbound_id, close_reason, %{
         bytes_sent: bytes_sent,
-        bytes_received: bytes_received
+        bytes_received: bytes_received,
+        tenant_id: tenant_id
       })
     end
 
@@ -9262,18 +9341,20 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         _ -> "unknown"
       end
 
-    # Calculate bytes
-    response_body = Map.get(response, :body, "")
+    # Calculate bytes - ensure all values are binaries for byte_size/1
+    response_body = to_binary(Map.get(response, :body, ""))
+    body_bin = to_binary(body || "")
+    url = to_binary(prepared_request.url || "")
 
     bytes_sent =
-      byte_size(method <> " " <> prepared_request.url <> " HTTP/1.1\r\n") +
+      byte_size(method <> " " <> url <> " HTTP/1.1\r\n") +
         estimate_headers_size(headers) +
-        byte_size(body || "")
+        byte_size(body_bin)
 
     bytes_received =
       byte_size("HTTP/1.1 #{response.status}\r\n") +
         estimate_headers_size(response.headers) +
-        byte_size(response_body || "")
+        byte_size(response_body)
 
     # Record to passthrough stats
     PassthroughStatsCollector.record_passthrough_request(
@@ -9305,6 +9386,11 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   end
 
   defp estimate_headers_size(_), do: 2
+
+  defp to_binary(val) when is_binary(val), do: val
+  defp to_binary(val) when is_list(val), do: IO.iodata_to_binary(val)
+  defp to_binary(nil), do: ""
+  defp to_binary(val), do: to_string(val)
 
   # Redirect loop detection using ETS for tracking
   defp check_redirect_loop(request_data, host, location) do

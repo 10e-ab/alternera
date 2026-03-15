@@ -404,30 +404,34 @@ defmodule LoadTest.Scenarios do
   # HTTP2_HTTP1: HTTP/2 inbound → HTTP/1 outbound
   # Client uses HTTP/2, proxy downgrades to HTTP/1.1 for upstream
   #
-  # IMPORTANT: Keep req/worker ≤ 100 AND workers/port ≤ 1 for Heavy/Peak/Overload
-  # to avoid inbound HTTP/2 stream saturation on hot ports.
+  # BOTTLENECK: HTTP/1.1 pool size = 20. The proxy dynamically lowers
+  # max_concurrent_streams as pool slots fill. With the pending stream queue,
+  # streams wait briefly for a slot instead of being immediately refused,
+  # so we can push concurrency higher than before.
+  # Workers/port must be 1 to avoid per-connection stream saturation.
   def for_protocol(:http2_http1) do
     [
-      {"Light load", 10, 100, 10},
-      {"Medium load", 20, 500, 10},
-      {"Heavy load", 35, 3500, 35},
-      {"Peak load", 150, 10000, 75},
-      {"Overload", 300, 20000, 100}
+      {"Light load", 10, 200, 10},
+      {"Medium load", 25, 1000, 25},
+      {"Heavy load", 50, 3000, 50},
+      {"Peak load", 100, 5000, 100},
+      {"Overload", 200, 10000, 100}
     ]
   end
 
   # HTTPS2_HTTPS1: HTTPS/2 inbound → HTTPS/1 outbound
   # Client uses HTTP/2 over TLS, proxy downgrades to HTTP/1.1 for upstream
   #
-  # IMPORTANT: Keep req/worker ≤ 100 AND workers/port ≤ 1 for Heavy/Peak/Overload
-  # to avoid inbound HTTP/2 stream saturation on hot ports.
+  # BOTTLENECK: HTTP/1.1 pool size = 20, same as http2_http1.
+  # TLS cost is per-connection but H2 multiplexes many requests over few
+  # connections, so TLS overhead amortizes well. Match http2_http1 numbers.
   def for_protocol(:https2_https1) do
     [
-      {"Light load", 10, 100, 10},
-      {"Medium load", 20, 500, 10},
-      {"Heavy load", 25, 2500, 25},
-      {"Peak load", 55, 5500, 28},
-      {"Overload", 150, 15000, 75}
+      {"Light load", 10, 200, 10},
+      {"Medium load", 25, 1000, 25},
+      {"Heavy load", 50, 3000, 50},
+      {"Peak load", 100, 5000, 100},
+      {"Overload", 200, 10000, 100}
     ]
   end
 

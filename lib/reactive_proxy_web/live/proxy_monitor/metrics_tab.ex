@@ -13,7 +13,10 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
   use ReactiveProxyWeb, :live_component
   require Logger
 
+  alias ReactiveProxy.Proxy.FlowControl.Config, as: FlowControlConfig
+  alias ReactiveProxy.Proxy.MemoryPressure
   alias ReactiveProxy.Proxy.MintPoolHttpClient
+  alias ReactiveProxy.Proxy.StreamBudget
   alias ReactiveProxy.Settings
   alias ReactiveProxy.Telemetry.PerformanceMetrics
   alias ReactiveProxyWeb.ProxyMonitor.Shared.DatetimeHelpers
@@ -29,7 +32,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
      socket
      |> assign(:initialized, false)
      |> assign(:pool_stats, %{pool_count: 0, pools: []})
-     |> assign(:memory_pressure, nil)
+     |> assign(:memory_pressure, initial_memory_pressure())
+     |> assign(:stream_budget, initial_stream_budget())
      |> assign(:pool_config, %{})
      |> assign(:tenant_pools, [])
      |> assign(:host_search, "")
@@ -80,6 +84,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
         pool_count: stats.summary.total_http1_pools + stats.summary.total_http2_pools
       })
       |> assign(:memory_pressure, Map.get(stats, :memory_pressure, nil))
+      |> assign(:stream_budget, Map.get(stats, :stream_budget, nil))
       |> assign(:last_refresh, System.system_time(:second))
       |> assign(:time_now, DateTime.utc_now())
 
@@ -535,6 +540,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
       http2_queue_waits: 0,
       http2_queue_timeouts: 0,
       http2_fallbacks: 0,
+      streams_queued: 0,
+      streams_dequeued: 0,
       http2_streams_refused: 0,
       stream_budget_exhausted: 0,
       stream_budget_decreases: 0,
@@ -648,6 +655,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
         http2_queue_waits: aggregated.http2_queue_waits,
         http2_queue_timeouts: aggregated.http2_queue_timeouts,
         http2_fallbacks: aggregated.http2_fallbacks,
+        streams_queued: Map.get(aggregated, :inbound_http2_streams_queued, 0),
+        streams_dequeued: Map.get(aggregated, :inbound_http2_streams_dequeued, 0),
         http2_streams_refused: aggregated.http2_streams_refused,
         stream_budget_exhausted: Map.get(aggregated, :stream_budget_exhausted, 0),
         stream_budget_decreases: Map.get(aggregated, :stream_budget_decreases, 0),
@@ -1070,4 +1079,29 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
   end
 
   defp notify_parent(msg), do: send(self(), {:metrics_tab, msg})
+
+  defp initial_memory_pressure do
+    {available, total} = MemoryPressure.read_system_memory()
+    window_bytes = FlowControlConfig.effective_window_bytes()
+    %{window_bytes: window_bytes, available_bytes: available, total_bytes: total}
+  end
+
+  defp initial_stream_budget do
+    initial = StreamBudget.initial_budget()
+    stats = StreamBudget.stats()
+    total_active = Enum.reduce(stats, 0, fn %{active: a}, acc -> acc + a end)
+
+    current_budget =
+      case stats do
+        [] -> initial
+        tenants -> Enum.min_by(tenants, & &1.budget) |> Map.get(:budget)
+      end
+
+    %{
+      active_streams: total_active,
+      budget: current_budget,
+      initial: initial,
+      tenant_count: length(stats)
+    }
+  end
 end
