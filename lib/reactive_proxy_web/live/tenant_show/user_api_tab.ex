@@ -138,37 +138,6 @@ defmodule ReactiveProxyWeb.TenantShow.UserApiTab do
     end
   end
 
-  defp do_create_api_key(socket, params, role, expires_at) do
-    current_user = socket.assigns.current_user
-
-    tenant_id = nilify_blank(params["tenant_id"])
-    default_tenant_id = nilify_blank(params["default_tenant_id"])
-
-    create_params = %{
-      name: params["name"],
-      expires_at: expires_at,
-      role: role,
-      tenant_id: tenant_id,
-      default_tenant_id: default_tenant_id
-    }
-
-    case ApiKey.create(create_params, actor: current_user) do
-      {:ok, api_key} ->
-        socket
-        |> assign(:new_api_key_credentials, api_key.__metadata__[:plaintext_api_key])
-        |> assign(:create_form_error, nil)
-        |> assign(:show_create_modal, true)
-        |> load_api_keys()
-
-      {:error, error} ->
-        Logger.error("Failed to create API key for user #{current_user.id}: #{inspect(error)}")
-        assign(socket, :create_form_error, format_errors(error))
-    end
-  end
-
-  defp nilify_blank(val) when val == "" or is_nil(val), do: nil
-  defp nilify_blank(val), do: val
-
   def handle_event("delete_api_key", %{"api-key-id" => api_key_id}, socket) do
     api_key = Enum.find(socket.assigns.all_api_keys, &(&1.id == api_key_id))
     current_user = socket.assigns.current_user
@@ -276,6 +245,82 @@ defmodule ReactiveProxyWeb.TenantShow.UserApiTab do
     end
   end
 
+  def handle_event("show_regenerate_modal", %{"api-key-id" => key_id}, socket) do
+    {:noreply,
+     socket |> assign(:regenerate_api_key_id, key_id) |> assign(:regenerate_expires_days, "30")}
+  end
+
+  def handle_event("cancel_regenerate", _params, socket) do
+    {:noreply, assign(socket, :regenerate_api_key_id, nil)}
+  end
+
+  def handle_event("confirm_regenerate", %{"expires_in_days" => days_str}, socket) do
+    key_id = socket.assigns.regenerate_api_key_id
+    current_user = socket.assigns.current_user
+
+    case Enum.find(socket.assigns.all_api_keys, &(&1.id == key_id)) do
+      nil ->
+        {:noreply, assign(socket, :regenerate_api_key_id, nil)}
+
+      old_key ->
+        expires_at = DateTime.add(DateTime.utc_now(), String.to_integer(days_str), :day)
+        {:noreply, user_tab_perform_regenerate(old_key, expires_at, current_user, socket)}
+    end
+  end
+
+  def handle_event("revoke_api_key", %{"api-key-id" => key_id}, socket) do
+    current_user = socket.assigns.current_user
+    api_key = Enum.find(socket.assigns.all_api_keys, &(&1.id == key_id))
+
+    if api_key do
+      case ApiKey.update(api_key, %{disabled: true}, actor: current_user) do
+        {:ok, _updated} ->
+          notify_parent({:success, "API key revoked"})
+          {:noreply, load_api_keys(socket)}
+
+        {:error, error} ->
+          Logger.error("Failed to revoke API key #{key_id}: #{inspect(error)}")
+          notify_parent({:error, "Failed to revoke API key"})
+          {:noreply, socket}
+      end
+    else
+      {:noreply, socket}
+    end
+  end
+
+  # Private helpers
+
+  defp do_create_api_key(socket, params, role, expires_at) do
+    current_user = socket.assigns.current_user
+
+    tenant_id = nilify_blank(params["tenant_id"])
+    default_tenant_id = nilify_blank(params["default_tenant_id"])
+
+    create_params = %{
+      name: params["name"],
+      expires_at: expires_at,
+      role: role,
+      tenant_id: tenant_id,
+      default_tenant_id: default_tenant_id
+    }
+
+    case ApiKey.create(create_params, actor: current_user) do
+      {:ok, api_key} ->
+        socket
+        |> assign(:new_api_key_credentials, api_key.__metadata__[:plaintext_api_key])
+        |> assign(:create_form_error, nil)
+        |> assign(:show_create_modal, true)
+        |> load_api_keys()
+
+      {:error, error} ->
+        Logger.error("Failed to create API key for user #{current_user.id}: #{inspect(error)}")
+        assign(socket, :create_form_error, format_errors(error))
+    end
+  end
+
+  defp nilify_blank(val) when val == "" or is_nil(val), do: nil
+  defp nilify_blank(val), do: val
+
   defp do_update_api_key(socket, api_key, params, role, current_user) do
     update_params = %{
       name: params["name"],
@@ -297,29 +342,6 @@ defmodule ReactiveProxyWeb.TenantShow.UserApiTab do
       {:error, error} ->
         Logger.error("Failed to update API key #{api_key.id}: #{inspect(error)}")
         assign(socket, :edit_form_error, format_errors(error))
-    end
-  end
-
-  def handle_event("show_regenerate_modal", %{"api-key-id" => key_id}, socket) do
-    {:noreply,
-     socket |> assign(:regenerate_api_key_id, key_id) |> assign(:regenerate_expires_days, "30")}
-  end
-
-  def handle_event("cancel_regenerate", _params, socket) do
-    {:noreply, assign(socket, :regenerate_api_key_id, nil)}
-  end
-
-  def handle_event("confirm_regenerate", %{"expires_in_days" => days_str}, socket) do
-    key_id = socket.assigns.regenerate_api_key_id
-    current_user = socket.assigns.current_user
-
-    case Enum.find(socket.assigns.all_api_keys, &(&1.id == key_id)) do
-      nil ->
-        {:noreply, assign(socket, :regenerate_api_key_id, nil)}
-
-      old_key ->
-        expires_at = DateTime.add(DateTime.utc_now(), String.to_integer(days_str), :day)
-        {:noreply, user_tab_perform_regenerate(old_key, expires_at, current_user, socket)}
     end
   end
 
@@ -381,28 +403,6 @@ defmodule ReactiveProxyWeb.TenantShow.UserApiTab do
 
     assign(socket, :regenerate_api_key_id, nil)
   end
-
-  def handle_event("revoke_api_key", %{"api-key-id" => key_id}, socket) do
-    current_user = socket.assigns.current_user
-    api_key = Enum.find(socket.assigns.all_api_keys, &(&1.id == key_id))
-
-    if api_key do
-      case ApiKey.update(api_key, %{disabled: true}, actor: current_user) do
-        {:ok, _updated} ->
-          notify_parent({:success, "API key revoked"})
-          {:noreply, load_api_keys(socket)}
-
-        {:error, error} ->
-          Logger.error("Failed to revoke API key #{key_id}: #{inspect(error)}")
-          notify_parent({:error, "Failed to revoke API key"})
-          {:noreply, socket}
-      end
-    else
-      {:noreply, socket}
-    end
-  end
-
-  # Private helpers
 
   defp notify_parent(msg) do
     send(self(), {:user_api_tab_notify, msg})

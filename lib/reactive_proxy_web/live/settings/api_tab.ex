@@ -136,6 +136,32 @@ defmodule ReactiveProxyWeb.Settings.ApiTab do
     end
   end
 
+  def handle_event("revoke_api_key", %{"id" => key_id}, socket) do
+    current_user = socket.assigns.current_user
+
+    case Enum.find(socket.assigns.api_keys, &(&1.id == key_id)) do
+      nil ->
+        {:noreply, socket}
+
+      api_key ->
+        case Ash.update(api_key, %{disabled: true}, actor: current_user) do
+          {:ok, updated_key} ->
+            api_keys =
+              Enum.map(socket.assigns.api_keys, fn k ->
+                if k.id == updated_key.id, do: updated_key, else: k
+              end)
+
+            {:noreply, socket |> assign(:api_keys, api_keys) |> notify_success("API key revoked")}
+
+          {:error, error} ->
+            Logger.error("Failed to revoke API key #{key_id}: #{inspect(error)}")
+            {:noreply, notify_error(socket, "Failed to revoke API key")}
+        end
+    end
+  end
+
+  # Private helpers
+
   defp perform_regenerate(old_key, expires_at, current_tenant, current_user, socket) do
     case Ash.update(old_key, %{disabled: true}, actor: current_user) do
       {:ok, _} ->
@@ -200,32 +226,6 @@ defmodule ReactiveProxyWeb.Settings.ApiTab do
 
     assign(socket, :regenerate_api_key_id, nil)
   end
-
-  def handle_event("revoke_api_key", %{"id" => key_id}, socket) do
-    current_user = socket.assigns.current_user
-
-    case Enum.find(socket.assigns.api_keys, &(&1.id == key_id)) do
-      nil ->
-        {:noreply, socket}
-
-      api_key ->
-        case Ash.update(api_key, %{disabled: true}, actor: current_user) do
-          {:ok, updated_key} ->
-            api_keys =
-              Enum.map(socket.assigns.api_keys, fn k ->
-                if k.id == updated_key.id, do: updated_key, else: k
-              end)
-
-            {:noreply, socket |> assign(:api_keys, api_keys) |> notify_success("API key revoked")}
-
-          {:error, error} ->
-            Logger.error("Failed to revoke API key #{key_id}: #{inspect(error)}")
-            {:noreply, notify_error(socket, "Failed to revoke API key")}
-        end
-    end
-  end
-
-  # Private helpers
 
   defp load_user_api_keys(user_id, current_user) do
     query =

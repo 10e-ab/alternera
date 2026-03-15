@@ -620,6 +620,12 @@ defmodule ReactiveProxyWeb.TestController do
     end
   end
 
+  def compile_and_activate(conn, _params) do
+    conn
+    |> put_status(:bad_request)
+    |> json(%{error: "Missing required parameter: tenant_id"})
+  end
+
   defp do_compile_and_activate(conn, tenant_id, params) do
     alias ReactiveProxy.Proxy.RoutingRuleEngine
     alias ReactiveProxy.RoutingRules.{CompilationSupervisor, RuleEvaluator, Storage}
@@ -690,12 +696,6 @@ defmodule ReactiveProxyWeb.TestController do
         |> put_status(:unprocessable_entity)
         |> json(%{error: "Compilation failed", details: inspect(error)})
     end
-  end
-
-  def compile_and_activate(conn, _params) do
-    conn
-    |> put_status(:bad_request)
-    |> json(%{error: "Missing required parameter: tenant_id"})
   end
 
   @doc """

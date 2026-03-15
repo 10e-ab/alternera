@@ -198,6 +198,33 @@ defmodule ReactiveProxyWeb.TenantShow.ApiTab do
     end
   end
 
+  def handle_event("close_regenerated_key", _params, socket) do
+    {:noreply, assign(socket, :regenerated_key_value, nil)}
+  end
+
+  def handle_event("revoke_api_key", %{"api-key-id" => api_key_id}, socket) do
+    current_user = socket.assigns.current_user
+    tenant = socket.assigns.tenant
+    api_key = Enum.find(socket.assigns.all_api_keys, &(&1.id == api_key_id))
+
+    if api_key do
+      case ApiKey.update(api_key, %{disabled: true}, actor: current_user, tenant: tenant.id) do
+        {:ok, _updated} ->
+          notify_parent({:success, "API key revoked"})
+          {:noreply, load_api_keys(socket)}
+
+        {:error, error} ->
+          Logger.error("Failed to revoke API key #{api_key_id}: #{inspect(error)}")
+          notify_parent({:error, "Failed to revoke API key"})
+          {:noreply, socket}
+      end
+    else
+      {:noreply, socket}
+    end
+  end
+
+  # Private helpers
+
   defp perform_regenerate(old_key, expires_at, current_user, socket) do
     case ApiKey.update(old_key, %{disabled: true}, actor: current_user) do
       {:ok, _} ->
@@ -254,33 +281,6 @@ defmodule ReactiveProxyWeb.TenantShow.ApiTab do
 
     assign(socket, :regenerate_api_key_id, nil)
   end
-
-  def handle_event("close_regenerated_key", _params, socket) do
-    {:noreply, assign(socket, :regenerated_key_value, nil)}
-  end
-
-  def handle_event("revoke_api_key", %{"api-key-id" => api_key_id}, socket) do
-    current_user = socket.assigns.current_user
-    tenant = socket.assigns.tenant
-    api_key = Enum.find(socket.assigns.all_api_keys, &(&1.id == api_key_id))
-
-    if api_key do
-      case ApiKey.update(api_key, %{disabled: true}, actor: current_user, tenant: tenant.id) do
-        {:ok, _updated} ->
-          notify_parent({:success, "API key revoked"})
-          {:noreply, load_api_keys(socket)}
-
-        {:error, error} ->
-          Logger.error("Failed to revoke API key #{api_key_id}: #{inspect(error)}")
-          notify_parent({:error, "Failed to revoke API key"})
-          {:noreply, socket}
-      end
-    else
-      {:noreply, socket}
-    end
-  end
-
-  # Private helpers
 
   @valid_roles ~w(super_admin tenant_admin test_admin log_viewer)
 
