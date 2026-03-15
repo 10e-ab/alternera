@@ -8,6 +8,7 @@ defmodule ReactiveProxyWeb.AdminLive do
   """
 
   use ReactiveProxyWeb, :live_view
+  use ReactiveProxyWeb.PaletteAction
   import ReactiveProxyWeb.NotificationHelpers
   require Logger
 
@@ -54,10 +55,12 @@ defmodule ReactiveProxyWeb.AdminLive do
         |> assign(:user_search, "")
         |> assign(:user_sort_field, :inserted_at)
         |> assign(:user_sort_direction, :desc)
+        |> assign(:user_filters_collapsed, false)
         # Tenant tab params
         |> assign(:tenant_search, "")
         |> assign(:tenant_sort_field, :inserted_at)
         |> assign(:tenant_sort_direction, :desc)
+        |> assign(:tenant_filters_collapsed, false)
 
       {:ok, socket}
     else
@@ -89,6 +92,10 @@ defmodule ReactiveProxyWeb.AdminLive do
       tenant_sort_field = parse_tenant_sort_field(params["tenant_sort_by"])
       tenant_sort_direction = parse_sort_direction(params["tenant_sort_dir"])
 
+      # Read collapsed state from URL
+      user_filters_collapsed = params["user_collapsed"] == "1"
+      tenant_filters_collapsed = params["tenant_collapsed"] == "1"
+
       socket =
         socket
         |> assign(:active_tab, tab)
@@ -100,6 +107,8 @@ defmodule ReactiveProxyWeb.AdminLive do
         |> assign(:user_sort_direction, user_sort_direction)
         |> assign(:tenant_sort_field, tenant_sort_field)
         |> assign(:tenant_sort_direction, tenant_sort_direction)
+        |> assign(:user_filters_collapsed, user_filters_collapsed)
+        |> assign(:tenant_filters_collapsed, tenant_filters_collapsed)
 
       {:noreply, socket}
     else
@@ -107,7 +116,19 @@ defmodule ReactiveProxyWeb.AdminLive do
     end
   end
 
+  @palette_events ~w[switch_tab palette_create_user palette_create_tenant]
+
   @impl true
+  def handle_event("palette_create_user", _params, socket) do
+    send_update(ReactiveProxyWeb.Admin.UsersTab, id: "users-tab", show_create_modal: true)
+    {:noreply, socket}
+  end
+
+  def handle_event("palette_create_tenant", _params, socket) do
+    send_update(ReactiveProxyWeb.Admin.TenantsTab, id: "tenants-tab", show_create_modal: true)
+    {:noreply, socket}
+  end
+
   def handle_event("switch_tab", %{"tab" => tab}, socket) do
     uri = URI.parse(socket.assigns[:current_uri] || "/admin")
 
@@ -200,6 +221,60 @@ defmodule ReactiveProxyWeb.AdminLive do
         Map.delete(existing_params, "tenant")
       else
         Map.put(existing_params, "tenant", query)
+      end
+
+    new_uri =
+      if map_size(updated_params) > 0 do
+        "/admin?" <> URI.encode_query(updated_params)
+      else
+        "/admin"
+      end
+
+    {:noreply, push_patch(socket, to: new_uri, replace: true)}
+  end
+
+  @impl true
+  def handle_info({:update_user_filters_collapsed, collapsed}, socket) do
+    uri = URI.parse(socket.assigns[:current_uri] || "/admin")
+
+    existing_params =
+      case uri.query do
+        nil -> %{}
+        query -> URI.decode_query(query)
+      end
+
+    updated_params =
+      if collapsed do
+        Map.put(existing_params, "user_collapsed", "1")
+      else
+        Map.delete(existing_params, "user_collapsed")
+      end
+
+    new_uri =
+      if map_size(updated_params) > 0 do
+        "/admin?" <> URI.encode_query(updated_params)
+      else
+        "/admin"
+      end
+
+    {:noreply, push_patch(socket, to: new_uri, replace: true)}
+  end
+
+  @impl true
+  def handle_info({:update_tenant_filters_collapsed, collapsed}, socket) do
+    uri = URI.parse(socket.assigns[:current_uri] || "/admin")
+
+    existing_params =
+      case uri.query do
+        nil -> %{}
+        query -> URI.decode_query(query)
+      end
+
+    updated_params =
+      if collapsed do
+        Map.put(existing_params, "tenant_collapsed", "1")
+      else
+        Map.delete(existing_params, "tenant_collapsed")
       end
 
     new_uri =

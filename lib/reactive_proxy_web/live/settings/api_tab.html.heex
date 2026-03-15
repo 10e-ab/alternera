@@ -1,8 +1,8 @@
-<div class="bg-white dark:bg-gray-800 shadow rounded-lg p-6">
+<div data-palette-section="API Keys" class="bg-white dark:bg-gray-800 shadow rounded-lg p-6">
   <h2 class="text-lg font-semibold mb-4 text-gray-900 dark:text-white">API Keys</h2>
   
 <!-- Create new API key -->
-  <div class="mb-6">
+  <div class="mb-6" data-palette-section="Actions">
     <div class="flex flex-col sm:flex-row gap-2">
       <input
         type="text"
@@ -67,13 +67,6 @@
       <h3 class="text-sm font-medium text-gray-700 dark:text-gray-300">
         Active API Keys
       </h3>
-      <button
-        phx-click="toggle_api_keys"
-        phx-target={@myself}
-        class="text-sm text-blue-600 hover:text-blue-800 dark:text-blue-400"
-      >
-        {if @show_api_keys, do: "Hide", else: "Show"} Keys
-      </button>
     </div>
 
     <%= if @api_keys == [] do %>
@@ -97,11 +90,9 @@
                   </span>
                 <% end %>
               </div>
-              <%= if @show_api_keys do %>
-                <code class="text-xs text-gray-600 dark:text-gray-400 font-mono break-all">
-                  ID: {key.id}
-                </code>
-              <% end %>
+              <code class="text-xs text-gray-600 dark:text-gray-400 font-mono break-all">
+                ID: {key.id}
+              </code>
               <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
                 Expires: {Calendar.strftime(key.expires_at, "%Y-%m-%d %H:%M UTC")}
               </p>
@@ -110,7 +101,9 @@
               phx-click="delete_api_key"
               phx-target={@myself}
               phx-value-id={key.id}
-              data-confirm="Are you sure you want to delete this API key?"
+              data-confirm={"Are you sure you want to delete the API key \"#{key.name || "Unnamed key"}\"?"}
+              data-palette-section="Actions"
+              aria-label={"Delete API key \"#{key.name || "Unnamed key"}\""}
               class="ml-4 flex-shrink-0 text-red-600 hover:text-red-900 dark:text-red-400 dark:hover:text-red-300"
             >
               <.icon name="hero-trash" class="w-4 h-4" />

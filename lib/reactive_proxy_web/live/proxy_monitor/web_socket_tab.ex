@@ -71,6 +71,10 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
     {:ok, assign(socket, :expanded_rows, expanded_rows)}
   end
 
+  def update(%{clear_filters: true}, socket) do
+    {:ok, do_clear_ws_session_filters(socket)}
+  end
+
   def update(%{refresh: true}, socket) do
     # Refresh data when tab becomes visible again (after being paused/hidden)
     # Only refresh if on page 1 - if user is browsing history (page > 1), don't disrupt them
@@ -82,6 +86,20 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
     else
       {:ok, socket}
     end
+  end
+
+  def update(%{set_time_range: :custom}, socket) do
+    {:ok, assign(socket, :ws_time_range, :custom)}
+  end
+
+  def update(%{set_time_range: time_range}, socket) do
+    socket =
+      socket
+      |> assign(:ws_time_range, time_range)
+      |> assign(:ws_page, 1)
+      |> load_websocket_data()
+
+    {:ok, socket}
   end
 
   def update(assigns, socket) do
@@ -170,28 +188,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
   end
 
   def handle_event("clear_ws_session_filters", _params, socket) do
-    initial_filters = default_filters()
-
-    socket =
-      socket
-      |> assign(:ws_session_filters, initial_filters)
-      |> assign(:ws_session_filter_form, to_form(initial_filters))
-      |> assign(:ws_session_active_filter_count, 0)
-      |> assign(:ws_page, 1)
-      |> load_websocket_data()
-
-    # Notify parent to update URL
-    notify_parent(
-      {:url_params_changed,
-       %{
-         "url" => "",
-         "status" => "",
-         "upstream_host" => "",
-         "inbound_connection_id" => ""
-       }}
-    )
-
-    {:noreply, socket}
+    {:noreply, do_clear_ws_session_filters(socket)}
   end
 
   def handle_event("change_ws_time_range", %{"time_range" => "custom"}, socket) do
@@ -303,6 +300,27 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
   end
 
   # Private functions
+
+  defp do_clear_ws_session_filters(socket) do
+    initial_filters = default_filters()
+
+    notify_parent(
+      {:url_params_changed,
+       %{
+         "url" => "",
+         "status" => "",
+         "upstream_host" => "",
+         "inbound_connection_id" => ""
+       }}
+    )
+
+    socket
+    |> assign(:ws_session_filters, initial_filters)
+    |> assign(:ws_session_filter_form, to_form(initial_filters))
+    |> assign(:ws_session_active_filter_count, 0)
+    |> assign(:ws_page, 1)
+    |> load_websocket_data()
+  end
 
   defp default_stats do
     %{

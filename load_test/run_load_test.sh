@@ -89,6 +89,16 @@ SETUP_NETWORK=false
 CLEANUP_NETWORK=false
 EXTRA_ARGS=""
 
+# Portable TCP connectivity check: nc if available, otherwise bash /dev/tcp with timeout.
+check_port() {
+  local host=$1 port=$2
+  if command -v nc &>/dev/null; then
+    nc -z -w 3 "$host" "$port" 2>/dev/null
+  else
+    timeout 3 bash -c "echo > /dev/tcp/$1/$2" 2>/dev/null
+  fi
+}
+
 show_usage() {
     echo "Usage: $0 <protocol> [options]"
     echo ""
@@ -218,7 +228,7 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
-if [ -z "$PROTOCOL" ]; then
+if [ -z "$PROTOCOL" ] && [ "$SETUP_NETWORK" = false ]; then
     echo "Error: Protocol argument required"
     echo ""
     show_usage
@@ -313,23 +323,39 @@ if [ "$SETUP_NETWORK" = true ]; then
         echo "ERROR: Network setup script not found at $NETWORK_SCRIPT"
         exit 1
     fi
+    exit 0
 fi
 
 # Verify 127.0.0.4 is reachable — Load Test tenant traffic must arrive on this IP
-# Use bash /dev/tcp as primary check (works in containers without ping installed),
-# fall back to ping if /dev/tcp is unavailable.
+# Use curl with a 3-second timeout (works on macOS, Linux, and Docker without nc).
 LOAD_TEST_IP="127.0.0.4"
-if (echo >/dev/tcp/$LOAD_TEST_IP/$PROXY_PORT) 2>/dev/null; then
-    : # reachable via TCP — proxy is listening on this IP
-elif command -v ping >/dev/null 2>&1 && ping -c 1 -W 1 $LOAD_TEST_IP > /dev/null 2>&1; then
-    : # reachable via ICMP
+if check_port "$LOAD_TEST_IP" "$PROXY_PORT"; then
+    : # reachable — proxy is listening on this IP
 else
+    echo ""
     echo "ERROR: $LOAD_TEST_IP is not reachable."
-    echo "The Load Test tenant is mapped to $LOAD_TEST_IP in proxy_ip_addresses."
-    echo "Add the loopback alias first:"
-    echo "  $0 --setup-network $PROTOCOL"
-    echo "  # or manually: sudo ifconfig lo0 alias $LOAD_TEST_IP up"
-    exit 1
+    echo "The Load Test tenant requires a loopback alias on this IP."
+    echo ""
+    printf "Set it up now? [Y/n] "
+    read -r answer
+    case "$answer" in
+        [nN]*)
+            echo "Aborted. Run manually:"
+            echo "  sudo ifconfig lo0 alias $LOAD_TEST_IP up"
+            echo "  # or: $0 --setup-network $PROTOCOL"
+            exit 1
+            ;;
+        *)
+            echo "Setting up loopback alias..."
+            if sudo ifconfig lo0 alias $LOAD_TEST_IP up; then
+                echo "✓ Loopback alias $LOAD_TEST_IP configured"
+            else
+                echo "✗ Failed to configure loopback alias. Try:"
+                echo "  $0 --setup-network $PROTOCOL"
+                exit 1
+            fi
+            ;;
+    esac
 fi
 
 # Reset and enable PerformanceMetrics on the running Phoenix server (unless --no-metrics)

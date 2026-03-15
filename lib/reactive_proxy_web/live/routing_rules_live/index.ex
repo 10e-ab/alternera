@@ -1,5 +1,6 @@
 defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
   use ReactiveProxyWeb, :live_view
+  use ReactiveProxyWeb.PaletteAction
   import ReactiveProxyWeb.NotificationHelpers
   require Logger
   require Ash.Query
@@ -132,7 +133,11 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
       |> assign(:sort_direction, sort_direction)
       |> assign(:filters_collapsed, filters_collapsed)
 
-    {:noreply, apply_action(socket, socket.assigns.live_action, params)}
+    socket =
+      socket
+      |> apply_action(socket.assigns.live_action, params)
+
+    {:noreply, socket}
   end
 
   defp apply_action(socket, :edit, %{"id" => id} = params) do
@@ -178,6 +183,8 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
     |> assign(:return_to, nil)
     |> load_rules()
   end
+
+  @palette_events ~w[show_compile_modal clear_filters]
 
   @impl true
   def handle_event("delete", %{"id" => id}, socket) do
@@ -1303,7 +1310,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
 
   def compilation_status_bar(assigns) do
     ~H"""
-    <div class="bg-white dark:bg-gray-800 rounded-lg shadow mb-4">
+    <div data-palette-section="Actions" class="bg-white dark:bg-gray-800 rounded-lg shadow mb-4">
       <div class="p-4">
         <div class="flex flex-wrap items-center gap-3">
           <button
@@ -1349,6 +1356,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
             <select
               name="version"
               id="version-select"
+              aria-label="Select compiled version"
               disabled={@compiling}
               class="block w-48 px-3 py-2 text-sm border border-gray-300 dark:border-gray-600 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500 dark:bg-gray-700 dark:text-white"
             >

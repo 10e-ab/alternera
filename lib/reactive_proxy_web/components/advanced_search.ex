@@ -70,6 +70,7 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
         type="button"
         phx-click="toggle_advanced_search"
         phx-target={@target}
+        data-palette-section="Actions"
         class="flex items-center gap-1.5 w-full text-left hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
         aria-label="Expand advanced search"
       >
@@ -87,6 +88,7 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
             type="button"
             phx-click="toggle_advanced_search"
             phx-target={@target}
+            data-palette-section="Actions"
             class="flex items-center gap-1.5 flex-1 text-left hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
             aria-label="Collapse advanced search"
           >

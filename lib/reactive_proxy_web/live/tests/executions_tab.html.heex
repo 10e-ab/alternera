@@ -14,6 +14,19 @@
     filter_form={@filter_form}
     target={@myself}
   >
+    <:collapsed_extra>
+      <select
+        phx-change="change_time_range"
+        phx-target={@myself}
+        name="time_range"
+        aria-label="Time Range"
+        class="text-xs border border-gray-300 dark:border-gray-600 rounded px-2 py-1 bg-white dark:bg-gray-700 dark:text-gray-300 focus:outline-none focus:ring-1 focus:ring-blue-500 cursor-pointer"
+      >
+        <%= for {label, value} <- FilterHelpers.time_range_options() do %>
+          <option value={value} selected={to_string(@time_range) == value}>{label}</option>
+        <% end %>
+      </select>
+    </:collapsed_extra>
     <%!-- Test Name Filter --%>
     <div>
       <.reactive_filter_text_input
@@ -92,7 +105,10 @@
   </.reactive_filter_panel>
 
   <%!-- Executions Table --%>
-  <div class="bg-white dark:bg-gray-800 shadow-sm rounded-lg overflow-hidden">
+  <div
+    data-palette-section="Executions"
+    class="bg-white dark:bg-gray-800 shadow-sm rounded-lg overflow-hidden"
+  >
     <div class="overflow-x-auto">
       <table class="w-full table-fixed divide-y divide-gray-200 dark:divide-gray-700">
         <thead class="bg-gray-100 dark:bg-gray-700/90 border-b-2 border-gray-300 dark:border-gray-500">

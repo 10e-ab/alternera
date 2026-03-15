@@ -113,6 +113,10 @@ defmodule ReactiveProxyWeb.Components.ReactiveExpandableTable do
     default: nil,
     doc: "optional title to show in the expanded section header (e.g., 'Rule Execution Details')"
 
+  attr :row_label, :any,
+    default: nil,
+    doc: "function that takes a row and returns a label string used in the Focus/Jump to palette"
+
   slot :col, required: true do
     attr :label, :string, required: true
     attr :class, :string, doc: "additional CSS classes for the column (th and td)"
@@ -130,6 +134,7 @@ defmodule ReactiveProxyWeb.Components.ReactiveExpandableTable do
         id={"resizable-table-#{@id}"}
         phx-hook={@resizable && "ResizableTable"}
         data-table-id={@id}
+        data-palette-table
         class="bg-white dark:bg-gray-800 shadow-sm rounded-lg overflow-hidden"
       >
         <div class="overflow-x-auto">
@@ -202,6 +207,8 @@ defmodule ReactiveProxyWeb.Components.ReactiveExpandableTable do
               <%= if @resizable do %>
                 <button
                   type="button"
+                  data-palette-section="Actions"
+                  aria-label="Reset column widths"
                   class="reset-column-widths absolute right-0 top-0 bottom-0 flex items-center justify-center px-3 text-gray-400/70 hover:text-blue-500 bg-gray-100 dark:bg-gray-700/90 border-none cursor-pointer transition-colors z-20"
                   title="Reset column widths"
                 >
@@ -253,6 +260,7 @@ defmodule ReactiveProxyWeb.Components.ReactiveExpandableTable do
                   <div
                     id={dom_id || "row-#{row_unique_id}"}
                     data-row-id={row_unique_id}
+                    data-expanded={is_expanded && "true"}
                     class={[
                       "group transition-all duration-150 border-l-2",
                       if(is_expanded,
@@ -267,6 +275,7 @@ defmodule ReactiveProxyWeb.Components.ReactiveExpandableTable do
                       phx-click={server_side_expansion && @expand_event}
                       phx-target={server_side_expansion && @expand_target}
                       phx-value-id={server_side_expansion && row_unique_id}
+                      data-expand-label={@row_label && @row_label.(row)}
                       class={[
                         "main-row-content flex items-center w-full relative cursor-pointer",
                         "phx-click-loading:bg-blue-100 phx-click-loading:dark:bg-blue-900/50 phx-click-loading:opacity-75",
@@ -442,12 +451,17 @@ defmodule ReactiveProxyWeb.Components.ReactiveExpandableTable do
   defp format_table_datetime(nil, _timezone), do: "-"
 
   defp format_table_datetime(datetime, timezone) do
-    case DateTime.shift_zone(datetime, timezone) do
-      {:ok, local_time} ->
-        Calendar.strftime(local_time, "%Y-%m-%d %H:%M:%S")
+    dt =
+      case DateTime.shift_zone(datetime, timezone) do
+        {:ok, local_time} -> local_time
+        {:error, _} -> datetime
+      end
 
-      {:error, _} ->
-        Calendar.strftime(datetime, "%Y-%m-%d %H:%M:%S")
+    base = Calendar.strftime(dt, "%Y-%m-%d %H:%M:%S")
+
+    case dt.microsecond do
+      {_, 0} -> base
+      {us, _} -> "#{base}.#{String.pad_leading(to_string(us), 6, "0")}"
     end
   end
 

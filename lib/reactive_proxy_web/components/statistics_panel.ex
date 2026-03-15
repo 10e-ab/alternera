@@ -76,7 +76,8 @@ defmodule ReactiveProxyWeb.StatisticsPanel do
         :if={@collapsed}
         type="button"
         phx-click="toggle_stats_panel"
-        class="flex items-center gap-1.5 w-full text-left hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
+        data-palette-section="Actions"
+        class="flex items-center gap-1.5 w-full text-left cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
         aria-label="Expand statistics"
       >
         <div class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-400">
@@ -92,7 +93,8 @@ defmodule ReactiveProxyWeb.StatisticsPanel do
         :if={!@collapsed && @subtitle}
         type="button"
         phx-click="toggle_stats_panel"
-        class="flex items-center gap-1.5 mb-3 w-full text-left hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
+        data-palette-section="Actions"
+        class="flex items-center gap-1.5 mb-3 w-full text-left cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
         aria-label="Collapse statistics"
       >
         <div class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-400">
@@ -108,7 +110,8 @@ defmodule ReactiveProxyWeb.StatisticsPanel do
         :if={!@collapsed && !@subtitle}
         type="button"
         phx-click="toggle_stats_panel"
-        class="mb-3 p-0.5 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 transition-colors rounded"
+        data-palette-section="Actions"
+        class="mb-3 p-0.5 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 transition-colors rounded cursor-pointer"
         aria-label="Collapse statistics"
       >
         <.icon name="hero-chevron-down" class="w-4 h-4" />

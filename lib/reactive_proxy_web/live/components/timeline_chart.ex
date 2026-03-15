@@ -56,7 +56,10 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
     assigns = assign(assigns, :graph_types, graph_types)
 
     ~H"""
-    <div class={["mb-4 bg-white dark:bg-gray-800 shadow-sm rounded-lg", @class]}>
+    <div
+      class={["mb-4 bg-white dark:bg-gray-800 shadow-sm rounded-lg", @class]}
+      data-palette-section="Timeline"
+    >
       <%!-- Header with collapse toggle, tabs, and clickable area --%>
       <div class={[
         "flex items-center gap-1.5",
@@ -70,6 +73,7 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
           type="button"
           phx-click="toggle_timeline"
           phx-target={@target}
+          data-palette-section="Actions"
           class="flex items-center gap-1.5 text-left hover:bg-gray-50 dark:hover:bg-gray-700 rounded px-1 py-0.5 transition-colors"
           aria-label={if @collapsed, do: "Expand timeline", else: "Collapse timeline"}
         >
@@ -99,13 +103,14 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
         </button>
 
         <%!-- Graph Type Tabs (only when expanded) --%>
-        <div :if={!@collapsed} class="flex items-center gap-1 ml-2">
+        <div :if={!@collapsed} data-palette-section="Navigation" class="flex items-center gap-1 ml-2">
           <button
             :for={{id, label, _icon} <- @graph_types}
             type="button"
             phx-click="switch_timeline_graph"
             phx-target={@target}
             phx-value-graph={id}
+            aria-label={"Timeline: #{label}"}
             class={[
               "px-2 py-0.5 text-xs font-medium rounded transition-colors",
               if(@graph == id,
@@ -124,8 +129,9 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
           type="button"
           phx-click="toggle_timeline"
           phx-target={@target}
+          data-palette-exclude
           class="flex-1 flex items-center justify-end h-6 cursor-pointer"
-          aria-label="Collapse timeline"
+          aria-label={if @collapsed, do: "Expand timeline", else: "Collapse timeline"}
         >
           <span
             :if={@resolution && !@collapsed}

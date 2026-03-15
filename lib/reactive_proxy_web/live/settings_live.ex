@@ -11,6 +11,7 @@ defmodule ReactiveProxyWeb.SettingsLive do
   - CertificatesTab: SSL certificate viewing/download
   """
   use ReactiveProxyWeb, :live_view
+  use ReactiveProxyWeb.PaletteAction
   require Logger
   require Ash.Query
 
@@ -98,13 +99,16 @@ defmodule ReactiveProxyWeb.SettingsLive do
 
     socket =
       if new_tab != socket.assigns.active_tab do
-        assign(socket, :active_tab, new_tab)
+        socket
+        |> assign(:active_tab, new_tab)
       else
         socket
       end
 
     {:noreply, socket}
   end
+
+  @palette_events ~w[switch_tab]
 
   @impl true
   def handle_event("switch_tab", %{"tab" => tab}, socket) do

@@ -351,3 +351,8 @@
   animation: pulse-fast 0.75s cubic-bezier(0.4, 0, 0.6, 1) infinite;
 }
 
+/* Hide Alpine.js components before they initialize to prevent flash */
+[x-cloak] {
+  display: none !important;
+}
+

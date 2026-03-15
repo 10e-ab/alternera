@@ -150,6 +150,7 @@ defmodule ReactiveProxyWeb.Components.Pagination do
     <nav
       :if={show_pagination?(@rest[:hide_one_page], @total)}
       id={@id}
+      data-palette-pagination
       class={[
         default_classes(),
         color_variant(@variant, @color),

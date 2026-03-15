@@ -135,7 +135,7 @@ setup_tenant() {
     echo "Setting up Load Test tenant and proxy user..."
 
     # Check if server is running
-    if ! nc -z 127.0.0.1 8888 2>/dev/null; then
+    if ! (command -v nc &>/dev/null && nc -z -w 3 127.0.0.1 8888 2>/dev/null) && ! timeout 3 bash -c "echo > /dev/tcp/127.0.0.1/8888" 2>/dev/null; then
         echo -e "${RED}Error: Phoenix server not running on port 8888${NC}"
         echo "Please start the server with: ./scripts/start_server.sh"
         exit 1

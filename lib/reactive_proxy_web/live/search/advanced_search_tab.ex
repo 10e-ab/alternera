@@ -8,6 +8,7 @@ defmodule ReactiveProxyWeb.Search.AdvancedSearchTab do
   require Ash.Query
 
   alias ReactiveProxy.Search.{QueryHelper, SavedSearch}
+  alias ReactiveProxyWeb.ProxyMonitor.FilterHelpers
 
   import ReactiveProxyWeb.Components.AdvancedSearch
 
@@ -61,7 +62,11 @@ defmodule ReactiveProxyWeb.Search.AdvancedSearchTab do
     query = socket.assigns.query_structure
     updated_query = QueryHelper.add_condition(query, path)
     send(self(), {:update_query_structure, updated_query})
-    {:noreply, assign(socket, :query_structure, updated_query)}
+
+    socket =
+      socket |> assign(:query_structure, updated_query) |> push_event("focus_last_condition", %{})
+
+    {:noreply, socket}
   end
 
   @impl true
@@ -239,16 +244,21 @@ defmodule ReactiveProxyWeb.Search.AdvancedSearchTab do
 
   @impl true
   def handle_event("time_range_changed", %{"filters" => filters}, socket) do
+    # Merge new time range into existing filters (don't lose other filter values)
+    updated_filters = Map.merge(socket.assigns.filters, filters)
+
     updated_filters =
-      if filters["time_range"] != "custom" do
-        filters
+      if updated_filters["time_range"] != "custom" do
+        updated_filters
         |> Map.put("date_from", "")
         |> Map.put("date_to", "")
       else
-        filters
+        updated_filters
       end
 
     send(self(), {:update_advanced_filters, updated_filters})
+    # Auto-trigger search so results update immediately
+    send(self(), :advanced_search)
 
     {:noreply,
      socket

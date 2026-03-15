@@ -26,7 +26,7 @@ defmodule ReactiveProxyWeb.CertificateErrorComponents do
       empty_message="No certificate errors found. All SSL/TLS connections are working correctly."
       timezone={@timezone}
     >
-      <:col label="Timestamp" class="hidden sm:block w-48" type="datetime" field={:occurred_at}>
+      <:col label="Timestamp" class="hidden sm:block w-60" type="datetime" field={:occurred_at}>
       </:col>
       <:col :let={error} label="Direction" class="hidden md:block w-32">
         <.direction_badge direction={error.error_direction} />

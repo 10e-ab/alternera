@@ -45,6 +45,21 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
      |> stream(:executions, [], reset: true)}
   end
 
+  def update(%{set_time_range: :custom}, socket) do
+    {:ok, assign(socket, :time_range, :custom)}
+  end
+
+  def update(%{set_time_range: time_range}, socket) do
+    socket =
+      socket
+      |> assign(:time_range, time_range)
+      |> assign(:current_page, 1)
+      |> load_executions()
+      |> notify_url_params_change()
+
+    {:ok, socket}
+  end
+
   @impl true
   def update(assigns, socket) do
     socket =

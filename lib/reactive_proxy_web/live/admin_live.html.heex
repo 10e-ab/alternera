@@ -16,7 +16,10 @@
   </div>
 
   <%!-- Tab Navigation --%>
-  <div class="bg-white dark:bg-gray-800 shadow-sm rounded-lg mb-6 px-6">
+  <div
+    data-palette-section="Navigation"
+    class="bg-white dark:bg-gray-800 shadow-sm rounded-lg mb-6 px-6"
+  >
     <.reactive_tabs
       id="admin-tabs"
       active={@active_tab}
@@ -39,6 +42,7 @@
       user_search={@user_search}
       user_sort_field={@user_sort_field}
       user_sort_direction={@user_sort_direction}
+      filters_collapsed={@user_filters_collapsed}
     />
   <% end %>
 
@@ -53,6 +57,7 @@
       tenant_search={@tenant_search}
       tenant_sort_field={@tenant_sort_field}
       tenant_sort_direction={@tenant_sort_direction}
+      filters_collapsed={@tenant_filters_collapsed}
     />
   <% end %>
 </Layouts.app>

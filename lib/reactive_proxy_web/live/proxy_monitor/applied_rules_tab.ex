@@ -62,6 +62,10 @@ defmodule ReactiveProxyWeb.ProxyMonitor.AppliedRulesTab do
     {:ok, assign(socket, :expanded_rows, expanded_rows)}
   end
 
+  def update(%{clear_filters: true}, socket) do
+    {:ok, do_clear_rules_filters(socket)}
+  end
+
   def update(%{refresh: true}, socket) do
     # Refresh data when tab becomes visible again (after being paused/hidden)
     # Only refresh if on page 1 - if user is browsing history (page > 1), don't disrupt them
@@ -175,32 +179,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.AppliedRulesTab do
   end
 
   def handle_event("clear_rules_filters", _params, socket) do
-    initial_filters = default_filters()
-
-    total_count = count_rule_executions(socket, initial_filters)
-    executions = load_rule_list(socket, filters: initial_filters, page: 1)
-
-    socket =
-      socket
-      |> assign(:rules_filters, initial_filters)
-      |> assign(:filter_form, to_form(initial_filters))
-      |> assign(:rules_active_filter_count, 0)
-      |> assign(:rules_page, 1)
-      |> assign(:rules_total_count, total_count)
-      |> stream(:rule_executions, executions, reset: true)
-
-    notify_parent(
-      {:url_params_changed,
-       %{
-         "rules_rule_name" => "",
-         "rules_host" => "",
-         "rules_method" => "",
-         "rules_status" => "",
-         "rules_path" => ""
-       }}
-    )
-
-    {:noreply, socket}
+    {:noreply, do_clear_rules_filters(socket)}
   end
 
   def handle_event("change_rules_time_range", %{"time_range" => "custom"}, socket) do
@@ -274,6 +253,32 @@ defmodule ReactiveProxyWeb.ProxyMonitor.AppliedRulesTab do
   end
 
   # Private functions
+
+  defp do_clear_rules_filters(socket) do
+    initial_filters = default_filters()
+
+    total_count = count_rule_executions(socket, initial_filters)
+    executions = load_rule_list(socket, filters: initial_filters, page: 1)
+
+    notify_parent(
+      {:url_params_changed,
+       %{
+         "rules_rule_name" => "",
+         "rules_host" => "",
+         "rules_method" => "",
+         "rules_status" => "",
+         "rules_path" => ""
+       }}
+    )
+
+    socket
+    |> assign(:rules_filters, initial_filters)
+    |> assign(:filter_form, to_form(initial_filters))
+    |> assign(:rules_active_filter_count, 0)
+    |> assign(:rules_page, 1)
+    |> assign(:rules_total_count, total_count)
+    |> stream(:rule_executions, executions, reset: true)
+  end
 
   defp default_filters do
     %{

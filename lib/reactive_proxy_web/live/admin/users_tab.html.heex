@@ -42,66 +42,69 @@
   </.reactive_filter_panel>
 
   <%!-- Users Table --%>
-  <.reactive_simple_table
-    id="admin-users-table"
-    rows={@streams.users}
-    empty_message="No users found"
-    timezone={@timezone}
-    sort_field={@user_sort_field}
-    sort_direction={@user_sort_direction}
-    sort_event="sort_users"
-    sort_target={@myself}
-    row_navigate={fn user -> "/users/#{user.id}#{@query_string}" end}
-  >
-    <:col :let={user} label="User" field={:email} sortable={true}>
-      <div
-        class="text-sm font-medium text-gray-900 dark:text-white truncate"
-        title={user.email}
-      >
-        {user.email}
-      </div>
-      <div
-        class="text-sm text-gray-500 dark:text-gray-400 truncate"
-        title={user.name || "No name"}
-      >
-        {user.name || "No name"}
-      </div>
-    </:col>
-    <:col :let={user} label="Status" class="w-36">
-      <div class="flex items-center gap-2 flex-wrap">
-        <.reactive_badge color={if user.disabled, do: "red", else: "green"}>
-          {if user.disabled, do: "Disabled", else: "Active"}
-        </.reactive_badge>
-        <%= if user.is_super_admin do %>
-          <.reactive_badge color="purple">
-            Super Admin
+  <div data-palette-section="Users">
+    <.reactive_simple_table
+      id="admin-users-table"
+      rows={@streams.users}
+      empty_message="No users found"
+      timezone={@timezone}
+      sort_field={@user_sort_field}
+      sort_direction={@user_sort_direction}
+      sort_event="sort_users"
+      sort_target={@myself}
+      row_navigate={fn user -> "/users/#{user.id}#{@query_string}" end}
+      row_label={fn user -> user.email end}
+    >
+      <:col :let={user} label="User" field={:email} sortable={true}>
+        <div
+          class="text-sm font-medium text-gray-900 dark:text-white truncate"
+          title={user.email}
+        >
+          {user.email}
+        </div>
+        <div
+          class="text-sm text-gray-500 dark:text-gray-400 truncate"
+          title={user.name || "No name"}
+        >
+          {user.name || "No name"}
+        </div>
+      </:col>
+      <:col :let={user} label="Status" class="w-36">
+        <div class="flex items-center gap-2 flex-wrap">
+          <.reactive_badge color={if user.disabled, do: "red", else: "green"}>
+            {if user.disabled, do: "Disabled", else: "Active"}
           </.reactive_badge>
-        <% end %>
-      </div>
-    </:col>
-    <:col :let={user} label="Email Confirmed" class="hidden md:block w-40">
-      <.reactive_badge color={if user.confirmed_at, do: "blue", else: "yellow"}>
-        {if user.confirmed_at, do: "Confirmed", else: "Pending"}
-      </.reactive_badge>
-    </:col>
-    <:col :let={user} label="Tenants" class="hidden lg:block w-28">
-      {length(user.tenant_memberships || [])}
-    </:col>
-    <:col
-      label="Created"
-      type="datetime"
-      field={:inserted_at}
-      sortable={true}
-      class="hidden lg:block w-44"
-    />
-    <:col
-      label="Last Sign In"
-      type="datetime"
-      field={:last_signed_in_at}
-      sortable={true}
-      class="hidden xl:block w-44"
-    />
-  </.reactive_simple_table>
+          <%= if user.is_super_admin do %>
+            <.reactive_badge color="purple">
+              Super Admin
+            </.reactive_badge>
+          <% end %>
+        </div>
+      </:col>
+      <:col :let={user} label="Email Confirmed" class="hidden md:block w-40">
+        <.reactive_badge color={if user.confirmed_at, do: "blue", else: "yellow"}>
+          {if user.confirmed_at, do: "Confirmed", else: "Pending"}
+        </.reactive_badge>
+      </:col>
+      <:col :let={user} label="Tenants" class="hidden lg:block w-28">
+        {length(user.tenant_memberships || [])}
+      </:col>
+      <:col
+        label="Created"
+        type="datetime"
+        field={:inserted_at}
+        sortable={true}
+        class="hidden lg:block w-44"
+      />
+      <:col
+        label="Last Sign In"
+        type="datetime"
+        field={:last_signed_in_at}
+        sortable={true}
+        class="hidden xl:block w-44"
+      />
+    </.reactive_simple_table>
+  </div>
 
   <.reactive_pagination
     :if={@total_count > @per_page}

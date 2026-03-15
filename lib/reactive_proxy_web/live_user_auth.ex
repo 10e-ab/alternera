@@ -74,6 +74,18 @@ defmodule ReactiveProxyWeb.LiveUserAuth do
       # Load persistent notifications and subscribe to updates
       socket = load_and_subscribe_notifications(socket)
 
+      # Load user tenant memberships on connected mount only — the tenant_switcher
+      # component already has a nil fallback that re-queries on its own if needed,
+      # so there is no benefit to running this DB query on the initial HTTP render.
+      socket =
+        if Phoenix.LiveView.connected?(socket) do
+          Phoenix.Component.assign_new(socket, :user_tenants, fn ->
+            load_user_tenants(socket.assigns.current_user)
+          end)
+        else
+          socket
+        end
+
       {:cont, socket}
     else
       {:halt, Phoenix.LiveView.redirect(socket, to: ~p"/sign-in")}
@@ -123,6 +135,23 @@ defmodule ReactiveProxyWeb.LiveUserAuth do
   def has_tenant_access?(user, tenant_id) do
     user.is_super_admin ||
       Enum.any?(user.tenant_memberships || [], &(&1.tenant_id == tenant_id))
+  end
+
+  defp load_user_tenants(current_user) do
+    query =
+      ReactiveProxy.Accounts.UserTenantMembership
+      |> Ash.Query.select([:id, :tenant_id, :role])
+      |> Ash.Query.filter(user_id == ^current_user.id)
+      |> Ash.Query.load(tenant: Ash.Query.select(ReactiveProxy.Accounts.Tenant, [:id, :name]))
+
+    case Ash.read(query, actor: current_user) do
+      {:ok, memberships} ->
+        memberships
+
+      {:error, error} ->
+        Logger.error("Failed to load tenant memberships in on_mount: #{inspect(error)}")
+        []
+    end
   end
 
   # Notification loading and hooks

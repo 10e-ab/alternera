@@ -42,38 +42,41 @@
   </.reactive_filter_panel>
 
   <%!-- Tenants Table --%>
-  <.reactive_simple_table
-    id="admin-tenants-table"
-    rows={@streams.tenants}
-    empty_message="No tenants found"
-    timezone={@timezone}
-    sort_field={@tenant_sort_field}
-    sort_direction={@tenant_sort_direction}
-    sort_event="sort_tenants"
-    sort_target={@myself}
-    row_navigate={fn tenant -> "/tenants/#{tenant.id}#{@query_string}" end}
-  >
-    <:col :let={tenant} label="Tenant" field={:name} sortable={true}>
-      <span class="text-sm font-medium text-gray-900 dark:text-white">
-        {tenant.name}
-      </span>
-    </:col>
-    <:col :let={tenant} label="Status" class="w-28">
-      <.reactive_badge color={if tenant.disabled, do: "red", else: "green"}>
-        {if tenant.disabled, do: "Disabled", else: "Active"}
-      </.reactive_badge>
-    </:col>
-    <:col :let={tenant} label="Members" class="hidden sm:block w-28">
-      {tenant.member_count}
-    </:col>
-    <:col
-      label="Created"
-      type="datetime"
-      field={:inserted_at}
-      sortable={true}
-      class="hidden md:block w-44"
-    />
-  </.reactive_simple_table>
+  <div data-palette-section="Tenants">
+    <.reactive_simple_table
+      id="admin-tenants-table"
+      rows={@streams.tenants}
+      empty_message="No tenants found"
+      timezone={@timezone}
+      sort_field={@tenant_sort_field}
+      sort_direction={@tenant_sort_direction}
+      sort_event="sort_tenants"
+      sort_target={@myself}
+      row_navigate={fn tenant -> "/tenants/#{tenant.id}#{@query_string}" end}
+      row_label={fn tenant -> tenant.name end}
+    >
+      <:col :let={tenant} label="Tenant" field={:name} sortable={true}>
+        <span class="text-sm font-medium text-gray-900 dark:text-white">
+          {tenant.name}
+        </span>
+      </:col>
+      <:col :let={tenant} label="Status" class="w-28">
+        <.reactive_badge color={if tenant.disabled, do: "red", else: "green"}>
+          {if tenant.disabled, do: "Disabled", else: "Active"}
+        </.reactive_badge>
+      </:col>
+      <:col :let={tenant} label="Members" class="hidden sm:block w-28">
+        {tenant.member_count}
+      </:col>
+      <:col
+        label="Created"
+        type="datetime"
+        field={:inserted_at}
+        sortable={true}
+        class="hidden md:block w-44"
+      />
+    </.reactive_simple_table>
+  </div>
 
   <.reactive_pagination
     :if={@total_count > @per_page}

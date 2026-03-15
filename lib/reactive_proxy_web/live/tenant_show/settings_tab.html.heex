@@ -1,6 +1,9 @@
 <div class="space-y-6">
   <%!-- Basic Information --%>
-  <div class="bg-white dark:bg-gray-800 shadow rounded-lg">
+  <div
+    data-palette-section="Basic Information"
+    class="bg-white dark:bg-gray-800 shadow rounded-lg"
+  >
     <div class="px-4 py-5 sm:p-6">
       <div class="flex items-center justify-between mb-4">
         <div>
@@ -84,7 +87,7 @@
   </div>
 
   <%!-- Data Masking Settings --%>
-  <div class="bg-white dark:bg-gray-800 shadow rounded-lg">
+  <div data-palette-section="Data Masking" class="bg-white dark:bg-gray-800 shadow rounded-lg">
     <div class="px-4 py-5 sm:p-6">
       <div class="flex items-center justify-between mb-4">
         <div>
@@ -296,7 +299,7 @@
   </div>
 
   <%!-- Data Redaction Settings --%>
-  <div class="bg-white dark:bg-gray-800 shadow rounded-lg">
+  <div data-palette-section="Data Redaction" class="bg-white dark:bg-gray-800 shadow rounded-lg">
     <div class="px-4 py-5 sm:p-6">
       <div class="flex items-center justify-between mb-4">
         <div>
@@ -510,7 +513,7 @@
   </div>
 
   <%!-- Proxy Settings --%>
-  <div class="bg-white dark:bg-gray-800 shadow rounded-lg">
+  <div data-palette-section="Proxy Settings" class="bg-white dark:bg-gray-800 shadow rounded-lg">
     <div class="px-4 py-5 sm:p-6">
       <div class="flex items-center justify-between mb-4">
         <div>
@@ -903,7 +906,7 @@
   </div>
 
   <%!-- File Storage Settings --%>
-  <div class="bg-white dark:bg-gray-800 shadow rounded-lg">
+  <div data-palette-section="File Storage" class="bg-white dark:bg-gray-800 shadow rounded-lg">
     <div class="px-4 py-5 sm:p-6">
       <div class="flex items-center justify-between mb-4">
         <div>
@@ -1005,7 +1008,7 @@
   </div>
 
   <%!-- Rate Limiting Settings --%>
-  <div class="bg-white dark:bg-gray-800 shadow rounded-lg">
+  <div data-palette-section="Rate Limiting" class="bg-white dark:bg-gray-800 shadow rounded-lg">
     <div class="px-4 py-5 sm:p-6">
       <div class="flex items-center justify-between mb-4">
         <div>
@@ -1315,7 +1318,11 @@
   </div>
 
   <%!-- Connection Pool Tuning Settings --%>
-  <div class="bg-white dark:bg-gray-800 shadow rounded-lg" data-section="pool_tuning">
+  <div
+    data-palette-section="Connection Pool"
+    class="bg-white dark:bg-gray-800 shadow rounded-lg"
+    data-section="pool_tuning"
+  >
     <div class="px-4 py-5 sm:p-6">
       <div class="flex items-center justify-between mb-4">
         <div>

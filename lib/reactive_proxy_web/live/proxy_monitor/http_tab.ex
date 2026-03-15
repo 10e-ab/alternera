@@ -51,6 +51,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
      |> assign(:auto_paused, false)
      |> assign(:pending_updates, 0)
      |> assign(:expanded_rows, MapSet.new())
+     |> assign(:last_expanded_exchange_id, nil)
      |> assign(:expanded_exchange_cache, %{})
      # Statistics - received from parent since they're computed centrally
      |> assign(:dropped_messages, 0)
@@ -82,6 +83,27 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
 
   def update(%{stats_update: stats}, socket) do
     {:ok, assign(socket, stats)}
+  end
+
+  def update(%{set_time_range: :custom}, socket) do
+    {:ok, assign(socket, :http_time_range, :custom)}
+  end
+
+  def update(%{set_time_range: time_range}, socket) do
+    socket =
+      socket
+      |> assign(:http_time_range, time_range)
+      |> assign(:http_page, 1)
+      |> assign(:expanded_rows, MapSet.new())
+      |> assign(:last_expanded_exchange_id, nil)
+      |> assign(:expanded_exchange_cache, %{})
+      |> load_http_data()
+
+    {:ok, socket}
+  end
+
+  def update(%{clear_filters: true}, socket) do
+    {:ok, do_clear_filters(socket)}
   end
 
   def update(%{refresh: true}, socket) do
@@ -272,22 +294,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   end
 
   def handle_event("clear_filters", _params, socket) do
-    initial_filters = default_filters()
-
-    socket =
-      socket
-      |> assign(:filters, initial_filters)
-      |> assign(:filter_form, to_form(initial_filters))
-      |> assign(:filter_errors, %{})
-      |> assign(:active_filter_count, 0)
-      |> assign(:http_page, 1)
-      |> load_http_data()
-
-    # Notify parent to update URL and clear storage
-    notify_parent({:url_params_changed, %{}})
-    notify_parent({:clear_filters_storage, nil})
-
-    {:noreply, socket}
+    {:noreply, do_clear_filters(socket)}
   end
 
   def handle_event("change_http_time_range", %{"time_range" => "custom"}, socket) do
@@ -304,6 +311,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
       |> assign(:http_time_range, time_range)
       |> assign(:http_page, 1)
       |> assign(:expanded_rows, MapSet.new())
+      |> assign(:last_expanded_exchange_id, nil)
       |> assign(:expanded_exchange_cache, %{})
       |> load_http_data()
 
@@ -380,30 +388,23 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
         MapSet.delete(expanded_rows, row_id)
       end
 
-    socket = assign(socket, :expanded_rows, updated_rows)
+    # Track the most-recently expanded row so the palette "Copy URL" button always
+    # surfaces the exchange the user just looked at, not an arbitrary set member.
+    last_expanded =
+      if is_expanding, do: row_id, else: socket.assigns[:last_expanded_exchange_id]
 
-    # When expanding, fetch full details from database
-    # When collapsing, re-insert into stream to force DOM update
     socket =
-      if is_expanding do
-        fetch_or_mark_expanded(socket, row_id)
-      else
-        force_restream_exchange(socket, row_id)
-      end
+      socket
+      |> assign(:expanded_rows, updated_rows)
+      |> assign(:last_expanded_exchange_id, last_expanded)
+      |> then(fn s ->
+        if is_expanding,
+          do: fetch_or_mark_expanded(s, row_id),
+          else: force_restream_exchange(s, row_id)
+      end)
 
-    # Auto-pause when expanding rows if enabled, auto-resume when all rows collapsed
-    if socket.assigns.auto_pause_enabled do
-      cond do
-        is_expanding and not socket.assigns.paused ->
-          send(self(), {:http_tab, {:auto_pause_on_expand, true}})
-
-        not is_expanding and socket.assigns.auto_paused and MapSet.size(updated_rows) == 0 ->
-          send(self(), {:http_tab, {:auto_pause_on_expand, false}})
-
-        true ->
-          :ok
-      end
-    end
+    track_expanded_exchange(is_expanding, row_id, updated_rows, last_expanded)
+    maybe_auto_pause(socket.assigns, is_expanding, updated_rows)
 
     {:noreply, socket}
   end
@@ -974,6 +975,58 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   end
 
   # Private functions
+
+  defp do_clear_filters(socket) do
+    initial_filters = default_filters()
+
+    notify_parent({:url_params_changed, %{}})
+    notify_parent({:clear_filters_storage, nil})
+
+    socket
+    |> assign(:filters, initial_filters)
+    |> assign(:filter_form, to_form(initial_filters))
+    |> assign(:filter_errors, %{})
+    |> assign(:active_filter_count, 0)
+    |> assign(:http_page, 1)
+    |> load_http_data()
+  end
+
+  # send(self(), ...) here targets the *parent* LiveView (ProxyMonitorLive), not this
+  # LiveComponent. LiveComponents share the parent's process, so self() is the parent PID.
+  # ProxyMonitorLive.handle_info/2 receives these messages to track selected_exchange_id.
+  defp track_expanded_exchange(true, row_id, _updated_rows, _last_expanded) do
+    send(self(), {:palette_exchange_selected, row_id})
+  end
+
+  defp track_expanded_exchange(false, _row_id, updated_rows, last_expanded) do
+    if MapSet.size(updated_rows) == 0 do
+      send(self(), :palette_exchange_deselected)
+    else
+      # Prefer the most-recently expanded row rather than an arbitrary MapSet member.
+      # MapSet.to_list/1 returns elements in hash order, so hd() would be non-deterministic.
+      selected =
+        if last_expanded && MapSet.member?(updated_rows, last_expanded),
+          do: last_expanded,
+          else: updated_rows |> MapSet.to_list() |> hd()
+
+      send(self(), {:palette_exchange_selected, selected})
+    end
+  end
+
+  defp maybe_auto_pause(%{auto_pause_enabled: false}, _is_expanding, _updated_rows), do: :ok
+
+  defp maybe_auto_pause(assigns, is_expanding, updated_rows) do
+    cond do
+      is_expanding and not assigns.paused ->
+        send(self(), {:http_tab, {:auto_pause_on_expand, true}})
+
+      not is_expanding and assigns.auto_paused and MapSet.size(updated_rows) == 0 ->
+        send(self(), {:http_tab, {:auto_pause_on_expand, false}})
+
+      true ->
+        :ok
+    end
+  end
 
   defp default_filters do
     %{

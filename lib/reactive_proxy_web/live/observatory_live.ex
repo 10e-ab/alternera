@@ -5,6 +5,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   """
 
   use ReactiveProxyWeb, :live_view
+  use ReactiveProxyWeb.PaletteAction
   require Ash.Query
   require Logger
 
@@ -583,6 +584,9 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     {:noreply, push_patch(socket, to: build_observatory_uri(url_params))}
   end
 
+  @palette_events ~w[switch_tab toggle_trends toggle_filters toggle_load_selector
+                     toggle_system_selector clear_filters change_time_range]
+
   def handle_event("chart_zoomed", %{"from" => from_str, "to" => to_str}, socket) do
     with {:ok, from, _} <- DateTime.from_iso8601(from_str),
          {:ok, to, _} <- DateTime.from_iso8601(to_str) do
@@ -971,7 +975,10 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       <div>
         <h1 class="text-2xl font-bold text-gray-900 dark:text-white mb-6">Test Observatory</h1>
 
-        <div class="bg-white dark:bg-gray-800 shadow-sm rounded-lg mb-6 px-6">
+        <div
+          data-palette-section="Navigation"
+          class="bg-white dark:bg-gray-800 shadow-sm rounded-lg mb-6 px-6"
+        >
           <.reactive_tabs
             id="observatory-tabs"
             active={@active_tab}
@@ -1206,6 +1213,18 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
           filter_event="update_filters"
           filter_form={@filter_form}
         >
+          <:collapsed_extra>
+            <select
+              phx-change="change_time_range"
+              name="time_range"
+              aria-label="Time Range"
+              class="text-xs border border-gray-300 dark:border-gray-600 rounded px-2 py-1 bg-white dark:bg-gray-700 dark:text-gray-300 focus:outline-none focus:ring-1 focus:ring-blue-500 cursor-pointer"
+            >
+              <%= for {label, value} <- FilterHelpers.time_range_options() do %>
+                <option value={value} selected={@time_range == value}>{label}</option>
+              <% end %>
+            </select>
+          </:collapsed_extra>
           <.reactive_filter_select
             label="Time Range"
             name="time_range"
@@ -1274,7 +1293,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                 <.icon name="hero-arrows-right-left" class="w-4 h-4 mr-1" /> Compare
               </.link>
             <% end %>
-            <div :if={@active_tab == "system"} class="relative">
+            <div :if={@active_tab == "system"} class="relative" data-palette-section="Actions">
               <button
                 type="button"
                 phx-click="toggle_system_selector"
@@ -1376,7 +1395,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                 </div>
               <% end %>
             </div>
-            <div :if={@active_tab == "load"} class="relative">
+            <div :if={@active_tab == "load"} class="relative" data-palette-section="Actions">
               <button
                 type="button"
                 phx-click="toggle_load_selector"
@@ -1521,187 +1540,199 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
         </.reactive_filter_panel>
 
         <%!-- History Table --%>
-        <.reactive_expandable_table
-          id="observatory-runs"
-          rows={@streams.runs}
-          row_id={fn run -> run.id end}
-          empty_message="No test runs found"
-          expanded_ids={@expanded_ids}
-          expand_event="toggle_expand"
-          expanded_title="Run Details"
-          resizable={true}
-        >
-          <:col :let={run} label={if(@active_tab == "load", do: "Protocol", else: "Run")} class="w-52">
-            <div class="flex items-center gap-2" data-no-expand>
-              <input
-                type="checkbox"
-                checked={MapSet.member?(@selected_runs, run.id)}
-                phx-click="toggle_select"
-                phx-value-id={run.id}
-                class="rounded border-gray-300"
-              />
-              <%= if @active_tab == "load" do %>
-                <span class="font-medium">{run.protocol || "—"}</span>
-                <%= if run.payload do %>
-                  <span class="text-xs text-gray-400">({run.payload})</span>
+        <div data-palette-section="Test Runs">
+          <.reactive_expandable_table
+            id="observatory-runs"
+            rows={@streams.runs}
+            row_id={fn run -> run.id end}
+            row_label={
+              fn run ->
+                type = if run.protocol, do: run.protocol, else: "System"
+                "#{type} run #{String.slice(to_string(run.id), 0, 8)}"
+              end
+            }
+            empty_message="No test runs found"
+            expanded_ids={@expanded_ids}
+            expand_event="toggle_expand"
+            expanded_title="Run Details"
+            resizable={true}
+          >
+            <:col
+              :let={run}
+              label={if(@active_tab == "load", do: "Protocol", else: "Run")}
+              class="w-52"
+            >
+              <div class="flex items-center gap-2" data-no-expand>
+                <input
+                  type="checkbox"
+                  checked={MapSet.member?(@selected_runs, run.id)}
+                  phx-click="toggle_select"
+                  phx-value-id={run.id}
+                  class="rounded border-gray-300"
+                />
+                <%= if @active_tab == "load" do %>
+                  <span class="font-medium">{run.protocol || "—"}</span>
+                  <%= if run.payload do %>
+                    <span class="text-xs text-gray-400">({run.payload})</span>
+                  <% end %>
+                <% else %>
+                  <span class="font-medium">System</span>
                 <% end %>
+              </div>
+            </:col>
+            <:col :let={run} label="Status" class="w-52">
+              <div>
+                <.obs_status_badge status={run.status} />
+                <%= if run.failure_summary do %>
+                  <div
+                    class="text-xs text-red-600 dark:text-red-400 mt-0.5 truncate"
+                    title={run.failure_summary}
+                  >
+                    {run.failure_summary}
+                  </div>
+                <% end %>
+              </div>
+            </:col>
+            <:col :let={run} :if={@active_tab == "load"} label="Scenarios" class="w-28">
+              <span class="text-xs font-mono text-gray-600 dark:text-gray-300">
+                {get_in(run.config || %{}, ["scenarios"]) || "—"}
+              </span>
+            </:col>
+            <:col :let={run} :if={@active_tab == "load"} label="Multiplier" class="w-32">
+              <% mult = get_in(run.config || %{}, ["multiplier"]) %>
+              <%= if mult do %>
+                <span class="text-xs font-mono">{mult}×</span>
               <% else %>
-                <span class="font-medium">System</span>
+                <span class="text-gray-400 text-xs">—</span>
               <% end %>
-            </div>
-          </:col>
-          <:col :let={run} label="Status" class="w-52">
-            <div>
-              <.obs_status_badge status={run.status} />
-              <%= if run.failure_summary do %>
-                <div
-                  class="text-xs text-red-600 dark:text-red-400 mt-0.5 truncate"
-                  title={run.failure_summary}
-                >
-                  {run.failure_summary}
-                </div>
-              <% end %>
-            </div>
-          </:col>
-          <:col :let={run} :if={@active_tab == "load"} label="Scenarios" class="w-28">
-            <span class="text-xs font-mono text-gray-600 dark:text-gray-300">
-              {get_in(run.config || %{}, ["scenarios"]) || "—"}
-            </span>
-          </:col>
-          <:col :let={run} :if={@active_tab == "load"} label="Multiplier" class="w-32">
-            <% mult = get_in(run.config || %{}, ["multiplier"]) %>
-            <%= if mult do %>
-              <span class="text-xs font-mono">{mult}×</span>
-            <% else %>
-              <span class="text-gray-400 text-xs">—</span>
-            <% end %>
-          </:col>
-          <:col :let={run} label="Branch" class="min-w-40">
-            {run.git_branch}
-          </:col>
-          <:col :let={run} label="Started" class="w-44">
-            <span class="text-gray-500">
-              {format_absolute_datetime(run.started_at || run.inserted_at, @timezone)}
-            </span>
-          </:col>
-          <:col :let={run} label="Duration" class="w-32">
-            <%= if run.status == :running && run.started_at do %>
-              <span
-                id={"run-timer-#{run.id}"}
-                phx-hook="PendingTimer"
-                data-requested-at={DateTime.to_iso8601(run.started_at)}
-                class="font-mono text-xs text-yellow-600 dark:text-yellow-400 italic"
-              >
-                ~0s
-              </span>
-            <% else %>
+            </:col>
+            <:col :let={run} label="Branch" class="min-w-40">
+              {run.git_branch}
+            </:col>
+            <:col :let={run} label="Started" class="w-44">
               <span class="text-gray-500">
-                {format_duration(run.started_at, run.finished_at)}
+                {format_absolute_datetime(run.started_at || run.inserted_at, @timezone)}
               </span>
-            <% end %>
-          </:col>
-          <:col :let={run} label="Pass Rate" class="w-48">
-            <%= cond do %>
-              <% run.type == :load -> %>
-                <% nominal = Map.get(run, :nominal_success_rate) %>
-                <% overload = Map.get(run, :overload_success_rate) %>
-                <%= cond do %>
-                  <% is_nil(nominal) and is_nil(overload) -> %>
-                    —
-                  <% is_nil(overload) -> %>
-                    <span class={
-                      if nominal == 100.0,
-                        do: "text-sky-700 dark:text-sky-300 font-medium",
-                        else: "text-amber-700 dark:text-amber-400 font-medium"
-                    }>
-                      {if nominal == 100.0, do: "✓", else: "✗"} {nominal}%
-                    </span>
-                  <% is_nil(nominal) -> %>
-                    <span class="text-gray-500 text-sm">{overload}% overload</span>
-                  <% true -> %>
-                    <span class={
-                      if nominal == 100.0,
-                        do: "text-sky-700 dark:text-sky-300 font-medium",
-                        else: "text-amber-700 dark:text-amber-400 font-medium"
-                    }>
-                      {if nominal == 100.0, do: "✓", else: "✗"} {nominal}%
-                    </span>
-                    <span class={[
-                      "text-xs",
-                      if(overload >= 90.0,
-                        do: "text-gray-400",
-                        else: "text-amber-600 dark:text-amber-400"
-                      )
-                    ]}>
-                      ({overload}% OL)
-                    </span>
-                <% end %>
-              <% run.type == :system && run.total_tests && run.total_tests > 0 -> %>
-                <% passed = run.passed_count || 0
-                failed = run.failed_count || 0
-                executed = passed + failed
-                all_ok = run.status not in [:failed, :error] and failed == 0 %>
-                <span class={
-                  if all_ok,
-                    do: "text-sky-700 dark:text-sky-300 font-medium",
-                    else: "text-amber-700 dark:text-amber-400 font-medium"
-                }>
-                  {if all_ok, do: "✓", else: "✗"}
-                  {passed}/{executed}
+            </:col>
+            <:col :let={run} label="Duration" class="w-32">
+              <%= if run.status == :running && run.started_at do %>
+                <span
+                  id={"run-timer-#{run.id}"}
+                  phx-hook="PendingTimer"
+                  data-requested-at={DateTime.to_iso8601(run.started_at)}
+                  class="font-mono text-xs text-yellow-600 dark:text-yellow-400 italic"
+                >
+                  ~0s
                 </span>
-              <% true -> %>
+              <% else %>
+                <span class="text-gray-500">
+                  {format_duration(run.started_at, run.finished_at)}
+                </span>
+              <% end %>
+            </:col>
+            <:col :let={run} label="Pass Rate" class="w-48">
+              <%= cond do %>
+                <% run.type == :load -> %>
+                  <% nominal = Map.get(run, :nominal_success_rate) %>
+                  <% overload = Map.get(run, :overload_success_rate) %>
+                  <%= cond do %>
+                    <% is_nil(nominal) and is_nil(overload) -> %>
+                      —
+                    <% is_nil(overload) -> %>
+                      <span class={
+                        if nominal == 100.0,
+                          do: "text-sky-700 dark:text-sky-300 font-medium",
+                          else: "text-amber-700 dark:text-amber-400 font-medium"
+                      }>
+                        {if nominal == 100.0, do: "✓", else: "✗"} {nominal}%
+                      </span>
+                    <% is_nil(nominal) -> %>
+                      <span class="text-gray-500 text-sm">{overload}% overload</span>
+                    <% true -> %>
+                      <span class={
+                        if nominal == 100.0,
+                          do: "text-sky-700 dark:text-sky-300 font-medium",
+                          else: "text-amber-700 dark:text-amber-400 font-medium"
+                      }>
+                        {if nominal == 100.0, do: "✓", else: "✗"} {nominal}%
+                      </span>
+                      <span class={[
+                        "text-xs",
+                        if(overload >= 90.0,
+                          do: "text-gray-400",
+                          else: "text-amber-600 dark:text-amber-400"
+                        )
+                      ]}>
+                        ({overload}% OL)
+                      </span>
+                  <% end %>
+                <% run.type == :system && run.total_tests && run.total_tests > 0 -> %>
+                  <% passed = run.passed_count || 0
+                  failed = run.failed_count || 0
+                  executed = passed + failed
+                  all_ok = run.status not in [:failed, :error] and failed == 0 %>
+                  <span class={
+                    if all_ok,
+                      do: "text-sky-700 dark:text-sky-300 font-medium",
+                      else: "text-amber-700 dark:text-amber-400 font-medium"
+                  }>
+                    {if all_ok, do: "✓", else: "✗"}
+                    {passed}/{executed}
+                  </span>
+                <% true -> %>
+                  —
+              <% end %>
+            </:col>
+            <:col :let={run} :if={@active_tab == "load"} label="Min Response" class="w-36">
+              <%= if ms = Map.get(run, :min_response_ms) do %>
+                <span class="font-mono">{ms}</span>
+                <span class="text-xs text-gray-400">ms</span>
+              <% else %>
                 —
-            <% end %>
-          </:col>
-          <:col :let={run} :if={@active_tab == "load"} label="Min Response" class="w-36">
-            <%= if ms = Map.get(run, :min_response_ms) do %>
-              <span class="font-mono">{ms}</span>
-              <span class="text-xs text-gray-400">ms</span>
-            <% else %>
-              —
-            <% end %>
-          </:col>
-          <:col :let={run} :if={@active_tab == "load"} label="Avg Response" class="w-36">
-            <%= if ms = Map.get(run, :avg_response_ms) do %>
-              <span class="font-mono">{ms}</span>
-              <span class="text-xs text-gray-400">ms</span>
-            <% else %>
-              —
-            <% end %>
-          </:col>
-          <:col :let={run} :if={@active_tab == "load"} label="Max Response" class="w-36">
-            <%= if ms = Map.get(run, :max_response_ms) do %>
-              <span class="font-mono">{ms}</span>
-              <span class="text-xs text-gray-400">ms</span>
-            <% else %>
-              —
-            <% end %>
-          </:col>
-          <:col :let={run} :if={@active_tab == "load"} label="Avg" class="w-28">
-            <%= if tp = Map.get(run, :avg_throughput) do %>
-              <span class="font-mono">{format_metric_value(tp, "req/s")}</span>
-              <span class="text-xs text-gray-400">req/s</span>
-            <% else %>
-              —
-            <% end %>
-          </:col>
-          <:col :let={run} :if={@active_tab == "load"} label="Max" class="w-28">
-            <%= if tp = Map.get(run, :max_throughput) do %>
-              <span class="font-mono">{format_metric_value(tp, "req/s")}</span>
-              <span class="text-xs text-gray-400">req/s</span>
-            <% else %>
-              —
-            <% end %>
-          </:col>
+              <% end %>
+            </:col>
+            <:col :let={run} :if={@active_tab == "load"} label="Avg Response" class="w-36">
+              <%= if ms = Map.get(run, :avg_response_ms) do %>
+                <span class="font-mono">{ms}</span>
+                <span class="text-xs text-gray-400">ms</span>
+              <% else %>
+                —
+              <% end %>
+            </:col>
+            <:col :let={run} :if={@active_tab == "load"} label="Max Response" class="w-36">
+              <%= if ms = Map.get(run, :max_response_ms) do %>
+                <span class="font-mono">{ms}</span>
+                <span class="text-xs text-gray-400">ms</span>
+              <% else %>
+                —
+              <% end %>
+            </:col>
+            <:col :let={run} :if={@active_tab == "load"} label="Avg" class="w-28">
+              <%= if tp = Map.get(run, :avg_throughput) do %>
+                <span class="font-mono">{format_metric_value(tp, "req/s")}</span>
+                <span class="text-xs text-gray-400">req/s</span>
+              <% else %>
+                —
+              <% end %>
+            </:col>
+            <:col :let={run} :if={@active_tab == "load"} label="Max" class="w-28">
+              <%= if tp = Map.get(run, :max_throughput) do %>
+                <span class="font-mono">{format_metric_value(tp, "req/s")}</span>
+                <span class="text-xs text-gray-400">req/s</span>
+              <% else %>
+                —
+              <% end %>
+            </:col>
 
-          <:expanded :let={run}>
-            <.expanded_run_details
-              run={run}
-              data={Map.get(@expanded_data, run.id, %{loading: true})}
-              live_output={Map.get(@live_output, run.id)}
-            />
-          </:expanded>
-        </.reactive_expandable_table>
+            <:expanded :let={run}>
+              <.expanded_run_details
+                run={run}
+                data={Map.get(@expanded_data, run.id, %{loading: true})}
+                live_output={Map.get(@live_output, run.id)}
+              />
+            </:expanded>
+          </.reactive_expandable_table>
+        </div>
 
         <%!-- Pagination --%>
         <.reactive_pagination
@@ -1755,6 +1786,8 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       <button
         type="button"
         phx-click={@toggle_event}
+        aria-label={if(@collapsed, do: "Expand #{@title}", else: "Collapse #{@title}")}
+        data-palette-section="Actions"
         class="flex items-center gap-1.5 mb-3 text-left hover:bg-gray-50 dark:hover:bg-gray-800 rounded transition-colors p-1 -m-1"
       >
         <.icon

@@ -107,7 +107,7 @@ defmodule ReactiveProxyWeb.Filters.ReactiveFilterActionBar do
         </div>
       <% end %>
 
-      <div class="flex items-center flex-wrap gap-2">
+      <div data-palette-section="Actions" class="flex items-center flex-wrap gap-2">
         <%!-- Active filter count badge (when no left content) --%>
         <%= if @left_content == [] && @active_filter_count > 0 do %>
           <span class="px-2 py-1 text-xs bg-blue-600 text-white rounded-full whitespace-nowrap">
@@ -137,6 +137,7 @@ defmodule ReactiveProxyWeb.Filters.ReactiveFilterActionBar do
                 )
               ]}
               title={@clear_label}
+              aria-label="Clear Filters"
             >
               <.icon name="hero-x-mark" class="w-4 h-4 sm:mr-1" />
               <span class="hidden sm:inline">Clear</span>

@@ -42,7 +42,7 @@
             Created {Calendar.strftime(@tenant.inserted_at, "%B %d, %Y at %I:%M %p")}
           </p>
         </div>
-        <div class="flex flex-wrap items-center gap-2 sm:gap-3">
+        <div class="flex flex-wrap items-center gap-2 sm:gap-3" data-palette-section="Actions">
           <%= if @is_super_admin do %>
             <button
               phx-click="toggle_tenant_disabled"
@@ -66,7 +66,9 @@
               <span class="hidden sm:inline">
                 {if @tenant.disabled, do: "Enable Tenant", else: "Disable Tenant"}
               </span>
-              <span class="sm:hidden">{if @tenant.disabled, do: "Enable", else: "Disable"}</span>
+              <span class="sm:hidden" aria-hidden="true">
+                {if @tenant.disabled, do: "Enable", else: "Disable"}
+              </span>
             </button>
 
             <button
@@ -76,7 +78,7 @@
             >
               <.icon name="hero-trash" class="w-4 h-4" />
               <span class="hidden sm:inline">Delete Tenant</span>
-              <span class="sm:hidden">Delete</span>
+              <span class="sm:hidden" aria-hidden="true">Delete</span>
             </button>
           <% end %>
         </div>
@@ -111,7 +113,10 @@
     </div>
 
     <%!-- Tab Navigation --%>
-    <div class="bg-white dark:bg-gray-800 shadow-sm rounded-lg mb-6 px-6">
+    <div
+      data-palette-section="Navigation"
+      class="bg-white dark:bg-gray-800 shadow-sm rounded-lg mb-6 px-6"
+    >
       <.reactive_tabs
         id="tenant-tabs"
         active={@active_tab}

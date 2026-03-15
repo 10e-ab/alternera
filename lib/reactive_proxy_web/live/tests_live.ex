@@ -4,6 +4,7 @@ defmodule ReactiveProxyWeb.TestsLive do
   """
 
   use ReactiveProxyWeb, :live_view
+  use ReactiveProxyWeb.PaletteAction
   require Logger
   require Ash.Query
   import ReactiveProxyWeb.NotificationHelpers
@@ -377,6 +378,28 @@ defmodule ReactiveProxyWeb.TestsLive do
     # Build new URL and push patch
     current_uri = build_current_uri(url_params)
     {:noreply, push_patch(socket, to: current_uri, replace: true)}
+  end
+
+  @palette_events ~w[select_tab palette_set_time_range]
+
+  def handle_event("palette_set_time_range", %{"time_range" => value}, socket) do
+    if socket.assigns.active_tab == "executions" do
+      time_range =
+        case value do
+          "custom" ->
+            :custom
+
+          v ->
+            case Integer.parse(v) do
+              {n, ""} -> n
+              _ -> nil
+            end
+        end
+
+      send_update(ExecutionsTab, id: "executions-tab", set_time_range: time_range)
+    end
+
+    {:noreply, socket}
   end
 
   def handle_event("select_tab", %{"tab" => tab_id}, socket) do

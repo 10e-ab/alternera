@@ -4,6 +4,7 @@ defmodule ReactiveProxyWeb.SearchLive do
   """
 
   use ReactiveProxyWeb, :live_view
+  use ReactiveProxyWeb.PaletteAction
   require Logger
   require Ash.Query
   alias ReactiveProxy.Search.{QueryBuilder, QueryEncoder, QueryHelper, SavedSearch, Timeline}
@@ -224,6 +225,13 @@ defmodule ReactiveProxyWeb.SearchLive do
       |> assign(:sort_field, :requested_at)
       |> assign(:sort_direction, :desc)
       |> maybe_load_data()
+      |> then(fn s ->
+        if s.assigns[:focus_new_condition] do
+          s |> assign(:focus_new_condition, false) |> push_event("focus_last_condition", %{})
+        else
+          s
+        end
+      end)
 
     {:noreply, socket}
   end
@@ -252,7 +260,9 @@ defmodule ReactiveProxyWeb.SearchLive do
           |> assign(:search_filters_collapsed, search_filters_collapsed)
 
         true ->
-          assign(socket, :search_filters_collapsed, search_filters_collapsed)
+          socket
+          |> assign(:url_params, params)
+          |> assign(:search_filters_collapsed, search_filters_collapsed)
       end
 
     {:noreply, socket}
@@ -859,6 +869,30 @@ defmodule ReactiveProxyWeb.SearchLive do
 
   # Advanced Search Event Handlers
 
+  @palette_events ~w[switch_search_tab switch_timeline_graph advanced_search clear_advanced_query
+                     add_condition add_group new_search show_save_dialog show_load_dialog
+                     cancel_search search clear_filters palette_set_time_range]
+
+  def handle_event("palette_set_time_range", %{"time_range" => value}, socket) do
+    updated_filters =
+      socket.assigns.filters
+      |> Map.put("time_range", value)
+      |> Map.put("date_from", "")
+      |> Map.put("date_to", "")
+
+    socket =
+      socket
+      |> assign(:filters, updated_filters)
+      |> assign(:filter_form, Phoenix.Component.to_form(%{"filters" => updated_filters}))
+
+    {:noreply, push_patch(socket, to: build_search_url(socket), replace: true)}
+  end
+
+  def handle_event("switch_search_tab", %{"mode" => mode}, socket) do
+    socket = assign(socket, :search_mode, mode)
+    {:noreply, push_patch(socket, to: build_search_url(socket))}
+  end
+
   def handle_event("toggle_search_mode", _, socket) do
     new_mode = if socket.assigns.search_mode == "simple", do: "advanced", else: "simple"
     socket = assign(socket, :search_mode, new_mode)
@@ -868,7 +902,7 @@ defmodule ReactiveProxyWeb.SearchLive do
   def handle_event("add_condition", %{"path" => path}, socket) do
     query = socket.assigns.query_structure
     updated_query = QueryHelper.add_condition(query, path)
-    socket = assign_query_structure(socket, updated_query)
+    socket = socket |> assign_query_structure(updated_query) |> assign(:focus_new_condition, true)
     {:noreply, push_patch(socket, to: build_search_url(socket))}
   end
 
@@ -1094,32 +1128,14 @@ defmodule ReactiveProxyWeb.SearchLive do
 
   def handle_event("toggle_simple_search", _params, socket) do
     new_collapsed = !socket.assigns.search_filters_collapsed
-
-    # Update URL with new collapsed state
-    url_params =
-      if new_collapsed do
-        Map.put(socket.assigns.url_params, "search_filters_collapsed", "true")
-      else
-        Map.delete(socket.assigns.url_params, "search_filters_collapsed")
-      end
-
-    path = build_uri_with_all_params("/search", url_params, socket.assigns.filters)
-    {:noreply, push_patch(socket, to: path, replace: true)}
+    socket = assign(socket, :search_filters_collapsed, new_collapsed)
+    {:noreply, push_patch(socket, to: build_search_url(socket), replace: true)}
   end
 
   def handle_event("toggle_advanced_search", _params, socket) do
     new_collapsed = !socket.assigns.search_filters_collapsed
-
-    # Update URL with new collapsed state (uses same param as simple search)
-    url_params =
-      if new_collapsed do
-        Map.put(socket.assigns.url_params, "search_filters_collapsed", "true")
-      else
-        Map.delete(socket.assigns.url_params, "search_filters_collapsed")
-      end
-
-    path = build_uri_with_all_params("/search", url_params, socket.assigns.filters)
-    {:noreply, push_patch(socket, to: path, replace: true)}
+    socket = assign(socket, :search_filters_collapsed, new_collapsed)
+    {:noreply, push_patch(socket, to: build_search_url(socket), replace: true)}
   end
 
   # Timeline event handlers

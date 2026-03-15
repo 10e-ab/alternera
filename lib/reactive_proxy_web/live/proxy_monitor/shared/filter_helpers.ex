@@ -311,4 +311,29 @@ defmodule ReactiveProxyWeb.ProxyMonitor.FilterHelpers do
       {"Custom Range", "custom"}
     ]
   end
+
+  @doc """
+  Returns a short human-readable label for a time range value, suitable for
+  displaying in collapsed filter panels. Returns nil for "all time" (empty).
+  """
+  @time_range_labels %{
+    "custom" => "Custom",
+    "5" => "5m",
+    "15" => "15m",
+    "30" => "30m",
+    "60" => "1h",
+    "180" => "3h",
+    "360" => "6h",
+    "720" => "12h",
+    "1440" => "24h",
+    "4320" => "3d",
+    "10080" => "7d"
+  }
+
+  def format_time_range_label(value) do
+    case to_string(value) do
+      "" -> nil
+      str -> Map.get(@time_range_labels, str, str)
+    end
+  end
 end

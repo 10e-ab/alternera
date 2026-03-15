@@ -6,6 +6,8 @@ defmodule ReactiveProxyWeb.Search.SimpleSearchTab do
   use ReactiveProxyWeb, :live_component
   require Logger
 
+  alias ReactiveProxyWeb.ProxyMonitor.FilterHelpers
+
   @impl true
   def mount(socket) do
     {:ok, assign(socket, :initialized, false)}
@@ -73,17 +75,21 @@ defmodule ReactiveProxyWeb.Search.SimpleSearchTab do
 
   @impl true
   def handle_event("time_range_changed", %{"filters" => filters}, socket) do
-    # When time range changes, clear custom date fields if not custom
+    # Merge new time range into existing filters (don't lose other filter values)
+    updated_filters = Map.merge(socket.assigns.filters, filters)
+
     updated_filters =
-      if filters["time_range"] != "custom" do
-        filters
+      if updated_filters["time_range"] != "custom" do
+        updated_filters
         |> Map.put("date_from", "")
         |> Map.put("date_to", "")
       else
-        filters
+        updated_filters
       end
 
     send(self(), {:update_simple_filters, updated_filters})
+    # Auto-trigger search so results update immediately
+    send(self(), :simple_search)
 
     {:noreply,
      socket

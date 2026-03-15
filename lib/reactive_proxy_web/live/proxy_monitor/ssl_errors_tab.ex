@@ -67,6 +67,10 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
     {:ok, assign(socket, :expanded_rows, expanded_rows)}
   end
 
+  def update(%{clear_filters: true}, socket) do
+    {:ok, do_clear_error_filters(socket)}
+  end
+
   def update(%{refresh: true}, socket) do
     # Refresh data when tab becomes visible again (after being paused/hidden)
     # Only refresh if on page 1 - if user is browsing history (page > 1), don't disrupt them
@@ -240,26 +244,12 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
     {:noreply, socket}
   end
 
+  def handle_event("toggle_filters", _params, socket) do
+    {:noreply, update(socket, :filters_collapsed, &(!&1))}
+  end
+
   def handle_event("clear_error_filters", _params, socket) do
-    filters = default_filters()
-    time_range = get_effective_time_range(socket)
-
-    total_count = count_errors(socket, time_range, filters)
-    errors = load_error_list(socket, time_range: time_range, filters: filters, page: 1)
-
-    socket =
-      socket
-      |> assign(:error_filters, filters)
-      |> assign(:error_filter_form, to_form(filters))
-      |> assign(:errors_active_filter_count, 0)
-      |> assign(:errors_page, 1)
-      |> assign(:errors_total_count, total_count)
-      |> stream(:error_exchanges, errors, reset: true)
-      |> assign(:errors_displayed_count, length(errors))
-
-    notify_parent({:error_filters_changed, filters})
-
-    {:noreply, socket}
+    {:noreply, do_clear_error_filters(socket)}
   end
 
   def handle_event("add_host_to_skip_list", %{"host" => host, "error-id" => error_id}, socket) do
@@ -361,6 +351,25 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
   end
 
   # Private functions
+
+  defp do_clear_error_filters(socket) do
+    filters = default_filters()
+    time_range = get_effective_time_range(socket)
+
+    total_count = count_errors(socket, time_range, filters)
+    errors = load_error_list(socket, time_range: time_range, filters: filters, page: 1)
+
+    notify_parent({:error_filters_changed, filters})
+
+    socket
+    |> assign(:error_filters, filters)
+    |> assign(:error_filter_form, to_form(filters))
+    |> assign(:errors_active_filter_count, 0)
+    |> assign(:errors_page, 1)
+    |> assign(:errors_total_count, total_count)
+    |> stream(:error_exchanges, errors, reset: true)
+    |> assign(:errors_displayed_count, length(errors))
+  end
 
   defp default_filters do
     %{

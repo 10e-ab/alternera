@@ -19,7 +19,7 @@
 
       <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div class="min-w-0">
-          <div class="flex flex-wrap items-center gap-2 sm:gap-3">
+          <div class="flex flex-wrap items-center gap-2 sm:gap-3" data-palette-section="Actions">
             <h1 class="text-2xl font-bold text-gray-900 dark:text-white truncate">
               {@user.email}
             </h1>
@@ -43,7 +43,7 @@
           </p>
         </div>
 
-        <div class="flex flex-wrap items-center gap-2 sm:gap-3">
+        <div class="flex flex-wrap items-center gap-2 sm:gap-3" data-palette-section="Actions">
           <%= if @user.id != @current_user.id do %>
             <button
               phx-click="toggle_user_disabled"
@@ -63,7 +63,9 @@
               <span class="hidden sm:inline">
                 {if @user.disabled, do: "Enable User", else: "Disable User"}
               </span>
-              <span class="sm:hidden">{if @user.disabled, do: "Enable", else: "Disable"}</span>
+              <span class="sm:hidden" aria-hidden="true">
+                {if @user.disabled, do: "Enable", else: "Disable"}
+              </span>
             </button>
 
             <button
@@ -73,7 +75,7 @@
             >
               <.icon name="hero-trash" class="w-4 h-4" />
               <span class="hidden sm:inline">Delete User</span>
-              <span class="sm:hidden">Delete</span>
+              <span class="sm:hidden" aria-hidden="true">Delete</span>
             </button>
           <% else %>
             <span class="px-3 py-2 text-sm text-gray-500 bg-gray-100 rounded-md dark:bg-gray-700 dark:text-gray-400">
@@ -86,7 +88,7 @@
 
     <div class="space-y-6">
       <%!-- User Details --%>
-      <div class="bg-white dark:bg-gray-800 shadow rounded-lg">
+      <div data-palette-section="User Details" class="bg-white dark:bg-gray-800 shadow rounded-lg">
         <div class="px-4 py-5 sm:p-6">
           <div class="flex items-center justify-between mb-4">
             <div>
@@ -223,7 +225,10 @@
       </div>
 
       <%!-- Account Status & Actions --%>
-      <div class="bg-white dark:bg-gray-800 shadow rounded-lg">
+      <div
+        data-palette-section="Actions"
+        class="bg-white dark:bg-gray-800 shadow rounded-lg"
+      >
         <div class="px-4 py-5 sm:p-6">
           <div class="flex items-center justify-between mb-4">
             <div>
@@ -319,7 +324,10 @@
       </div>
 
       <%!-- Tenant Memberships --%>
-      <div class="bg-white dark:bg-gray-800 shadow rounded-lg">
+      <div
+        data-palette-section="Tenant Memberships"
+        class="bg-white dark:bg-gray-800 shadow rounded-lg"
+      >
         <div class="px-4 py-5 sm:p-6">
           <div class="flex items-center justify-between mb-4">
             <div>
@@ -372,6 +380,12 @@
                   <button
                     phx-click="toggle_membership_disabled"
                     phx-value-membership_id={membership.id}
+                    data-palette-section="Actions"
+                    aria-label={
+                      if membership.disabled,
+                        do: "Enable #{membership.tenant.name}",
+                        else: "Disable #{membership.tenant.name}"
+                    }
                     class={[
                       "ml-4 px-3 py-1.5 text-xs font-medium rounded-md flex items-center gap-1.5",
                       if(membership.disabled,

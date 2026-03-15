@@ -23,7 +23,7 @@ defmodule ReactiveProxyWeb.Components.ConnectionComponents do
       empty_message="No inbound connections found."
       timezone={@timezone}
     >
-      <:col label="Connected" class="w-48" type="datetime" field={:connected_at}></:col>
+      <:col label="Connected" class="w-60" type="datetime" field={:connected_at}></:col>
       <:col :let={conn} label="Type" class="w-32">
         <.connection_type_badge type={conn.connection_type} />
       </:col>
@@ -221,7 +221,7 @@ defmodule ReactiveProxyWeb.Components.ConnectionComponents do
       empty_message="No outbound connections found."
       timezone={@timezone}
     >
-      <:col label="Connected" class="w-48" type="datetime" field={:connected_at}></:col>
+      <:col label="Connected" class="w-60" type="datetime" field={:connected_at}></:col>
       <:col :let={conn} label="Pool" class="w-24">
         <.pool_type_badge type={conn.pool_type} />
       </:col>

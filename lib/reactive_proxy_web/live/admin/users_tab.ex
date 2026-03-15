@@ -18,6 +18,13 @@ defmodule ReactiveProxyWeb.Admin.UsersTab do
   end
 
   @impl true
+  # Called exclusively by palette_create_user via send_update/3 — not a normal update cycle.
+  # Pattern-matched on :show_create_modal only; no map_size guard so the clause is robust
+  # to Phoenix adding internal keys to the assigns map in future versions.
+  def update(%{show_create_modal: true}, socket) do
+    {:ok, open_create_user_modal(socket)}
+  end
+
   def update(assigns, socket) do
     socket =
       socket
@@ -49,7 +56,7 @@ defmodule ReactiveProxyWeb.Admin.UsersTab do
         "password_confirmation" => ""
       })
       |> assign(:user_error, nil)
-      |> assign(:filters_collapsed, false)
+      |> assign(:filters_collapsed, assigns[:filters_collapsed] || false)
       |> assign(:current_page, 1)
       |> assign(:per_page, @page_size)
       |> assign(:total_count, 0)
@@ -76,6 +83,18 @@ defmodule ReactiveProxyWeb.Admin.UsersTab do
     else
       socket
     end
+  end
+
+  defp open_create_user_modal(socket) do
+    socket
+    |> assign(:show_add_user_modal, true)
+    |> assign(:user_form, %{
+      "email" => "",
+      "name" => "",
+      "password" => "",
+      "password_confirmation" => ""
+    })
+    |> assign(:user_error, nil)
   end
 
   @impl true
@@ -141,7 +160,9 @@ defmodule ReactiveProxyWeb.Admin.UsersTab do
 
   @impl true
   def handle_event("toggle_filters", _params, socket) do
-    {:noreply, assign(socket, :filters_collapsed, !socket.assigns.filters_collapsed)}
+    new_collapsed = !socket.assigns.filters_collapsed
+    send(self(), {:update_user_filters_collapsed, new_collapsed})
+    {:noreply, assign(socket, :filters_collapsed, new_collapsed)}
   end
 
   @impl true
@@ -152,18 +173,7 @@ defmodule ReactiveProxyWeb.Admin.UsersTab do
 
   @impl true
   def handle_event("show_create_user_modal", _params, socket) do
-    socket =
-      socket
-      |> assign(:show_add_user_modal, true)
-      |> assign(:user_form, %{
-        "email" => "",
-        "name" => "",
-        "password" => "",
-        "password_confirmation" => ""
-      })
-      |> assign(:user_error, nil)
-
-    {:noreply, socket}
+    {:noreply, open_create_user_modal(socket)}
   end
 
   @impl true

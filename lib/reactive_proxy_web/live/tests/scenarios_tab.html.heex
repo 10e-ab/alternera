@@ -75,7 +75,10 @@
   </.reactive_filter_panel>
 
   <%!-- Scenarios Table --%>
-  <div class="bg-white dark:bg-gray-800 shadow-sm rounded-lg overflow-hidden">
+  <div
+    data-palette-section="Scenarios"
+    class="bg-white dark:bg-gray-800 shadow-sm rounded-lg overflow-hidden"
+  >
     <div class="overflow-x-auto">
       <table class="w-full table-fixed divide-y divide-gray-200 dark:divide-gray-700">
         <thead class="bg-gray-100 dark:bg-gray-700/90 border-b-2 border-gray-300 dark:border-gray-500">
@@ -216,6 +219,11 @@
                     phx-click="toggle_enabled"
                     phx-target={@myself}
                     phx-value-scenario-id={scenario.id}
+                    aria-label={
+                      if scenario.enabled,
+                        do: "Disable scenario: #{scenario.name}",
+                        else: "Enable scenario: #{scenario.name}"
+                    }
                     class={[
                       "inline-flex px-2 py-1 text-xs font-semibold rounded-full cursor-pointer",
                       scenario.enabled &&
@@ -255,6 +263,7 @@
                     phx-click="edit_scenario"
                     phx-target={@myself}
                     phx-value-scenario-id={scenario.id}
+                    aria-label={"Edit scenario: #{scenario.name}"}
                     class="text-indigo-600 hover:text-indigo-900 dark:text-indigo-400 dark:hover:text-indigo-300 mr-3"
                   >
                     <.icon name="hero-pencil" class="h-4 w-4" />
@@ -264,6 +273,7 @@
                     phx-target={@myself}
                     phx-value-scenario-id={scenario.id}
                     data-confirm="Are you sure you want to delete this scenario?"
+                    aria-label={"Delete scenario: #{scenario.name}"}
                     class="text-red-600 hover:text-red-900 dark:text-red-400 dark:hover:text-red-300"
                   >
                     <.icon name="hero-trash" class="h-4 w-4" />

@@ -39,7 +39,6 @@
 ## Maybe/Future Ideas
 Ideas and features that might be worth exploring but aren't committed yet:
 
-- [ ] Find solid solution for keyboard shortcuts, how we can use the UI without a mouse
 - [ ] Show in the scenario view that the verify steps is async(We also need to change back to use async verify steps)
 - [ ] Should we remove "simple search" from search and add support for more "data sources" instead? For example we can have "Search HTTP", "Search WebSockets", "Search SSL Errors", "Search Passthrough Traffic" etc. Each one of them would have the same search form but different data source and maybe some different filters. Can we even support multiple data sources in the same search?
 - [ ] Not happy with the Metrics implementation, we need to rethink it
@@ -89,6 +88,7 @@ Ideas and features that might be worth exploring but aren't committed yet:
 
 
 # Completed Items
+- [x] Find solid solution for keyboard shortcuts, how we can use the UI without a mouse
 - [x] Add remote server support for system_test and load_test (see docs/REMOTE_TESTING_SUPPORT.md)
   - Phase 1: Make host/port configurable via environment variables (2-4 hours)
   - Phase 2-4: Replace IP-based tenant ID with header-based, RPC with HTTP API, direct DB with API calls (1-2 days)

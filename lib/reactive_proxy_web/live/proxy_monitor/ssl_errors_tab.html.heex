@@ -16,7 +16,23 @@
     grid_class="grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6"
     paused={@errors_paused}
     pause_event="toggle_pause"
+    refresh_event="refresh"
   >
+    <:collapsed_extra>
+      <form phx-change="change_errors_time_range" phx-target={@myself}>
+        <select
+          name="time_range"
+          aria-label="Time Range"
+          class="text-xs border border-gray-300 dark:border-gray-600 rounded px-2 py-1 bg-white dark:bg-gray-700 dark:text-gray-300 focus:outline-none focus:ring-1 focus:ring-blue-500 cursor-pointer"
+        >
+          <%= for {label, value} <- FilterHelpers.time_range_options() do %>
+            <option value={value} selected={to_string(@errors_time_range) == value}>
+              {label}
+            </option>
+          <% end %>
+        </select>
+      </form>
+    </:collapsed_extra>
     <%!-- Direction Filter --%>
     <div>
       <.reactive_filter_select
@@ -153,53 +169,55 @@
     </:action>
   </.reactive_filter_panel>
 
-  <.certificate_error_table
-    stream={@streams.error_exchanges}
-    timezone={@timezone}
-    displayed_count={@errors_displayed_count}
-    tenant_id={@tenant_id}
-    target={@myself}
-  />
+  <div data-palette-section="SSL Errors">
+    <.certificate_error_table
+      stream={@streams.error_exchanges}
+      timezone={@timezone}
+      displayed_count={@errors_displayed_count}
+      tenant_id={@tenant_id}
+      target={@myself}
+    />
 
-  <%!-- New Errors Notification --%>
-  <div
-    :if={@errors_page != 1 && @new_errors_count > 0}
-    class="bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-lg p-4 mb-4 flex items-center justify-between"
-  >
-    <div class="flex items-center gap-3">
-      <.icon
-        name="hero-information-circle"
-        class="w-5 h-5 text-blue-600 dark:text-blue-400"
-      />
-      <div>
-        <p class="text-sm font-medium text-blue-900 dark:text-blue-100">
-          {@new_errors_count} new SSL {if @new_errors_count == 1,
-            do: "error",
-            else: "errors"} occurred
-        </p>
-        <p class="text-xs text-blue-700 dark:text-blue-300">
-          New errors are only shown on page 1
-        </p>
-      </div>
-    </div>
-    <.reactive_button
-      variant="outline"
-      size="sm"
-      phx-click="errors_page_change"
-      phx-target={@myself}
-      phx-value-page="1"
+    <%!-- New Errors Notification --%>
+    <div
+      :if={@errors_page != 1 && @new_errors_count > 0}
+      class="bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-lg p-4 mb-4 flex items-center justify-between"
     >
-      Go to Page 1
-    </.reactive_button>
-  </div>
+      <div class="flex items-center gap-3">
+        <.icon
+          name="hero-information-circle"
+          class="w-5 h-5 text-blue-600 dark:text-blue-400"
+        />
+        <div>
+          <p class="text-sm font-medium text-blue-900 dark:text-blue-100">
+            {@new_errors_count} new SSL {if @new_errors_count == 1,
+              do: "error",
+              else: "errors"} occurred
+          </p>
+          <p class="text-xs text-blue-700 dark:text-blue-300">
+            New errors are only shown on page 1
+          </p>
+        </div>
+      </div>
+      <.reactive_button
+        variant="outline"
+        size="sm"
+        phx-click="errors_page_change"
+        phx-target={@myself}
+        phx-value-page="1"
+      >
+        Go to Page 1
+      </.reactive_button>
+    </div>
 
-  <%!-- Pagination Controls --%>
-  <.reactive_pagination
-    current_page={@errors_page}
-    total_pages={ceil(@errors_total_count / @errors_per_page)}
-    total_count={@errors_total_count}
-    per_page={@errors_per_page}
-    page_event="errors_page_change"
-    target={@myself}
-  />
+    <%!-- Pagination Controls --%>
+    <.reactive_pagination
+      current_page={@errors_page}
+      total_pages={ceil(@errors_total_count / @errors_per_page)}
+      total_count={@errors_total_count}
+      per_page={@errors_per_page}
+      page_event="errors_page_change"
+      target={@myself}
+    />
+  </div>
 </div>

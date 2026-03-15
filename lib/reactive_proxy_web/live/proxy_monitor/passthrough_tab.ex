@@ -62,6 +62,10 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTab do
     {:ok, socket}
   end
 
+  def update(%{clear_filters: true}, socket) do
+    {:ok, do_clear_passthrough_filters(socket)}
+  end
+
   def update(%{refresh: true}, socket) do
     # Refresh data when tab becomes visible again (after being paused/hidden)
     {:ok, load_passthrough_data(socket)}
@@ -236,25 +240,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTab do
   end
 
   def handle_event("clear_passthrough_filters", _params, socket) do
-    socket =
-      socket
-      |> assign(:host_filter, "")
-      |> assign(:protocol_filter, "")
-      |> assign(:reason_filter, "")
-      |> assign(:hosts_page, 1)
-      |> assign(:hosts_loading, true)
-      |> load_hosts_data()
-
-    notify_parent(
-      {:url_params_changed,
-       %{
-         "host" => "",
-         "protocol" => "",
-         "reason" => ""
-       }}
-    )
-
-    {:noreply, socket}
+    {:noreply, do_clear_passthrough_filters(socket)}
   end
 
   def handle_event("record_passthrough_host", %{"host" => host}, socket) do
@@ -408,6 +394,25 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTab do
   end
 
   # Private functions
+
+  defp do_clear_passthrough_filters(socket) do
+    notify_parent(
+      {:url_params_changed,
+       %{
+         "host" => "",
+         "protocol" => "",
+         "reason" => ""
+       }}
+    )
+
+    socket
+    |> assign(:host_filter, "")
+    |> assign(:protocol_filter, "")
+    |> assign(:reason_filter, "")
+    |> assign(:hosts_page, 1)
+    |> assign(:hosts_loading, true)
+    |> load_hosts_data()
+  end
 
   defp default_stats do
     %{

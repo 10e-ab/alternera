@@ -55,7 +55,8 @@ defmodule ReactiveProxyWeb.Components.RuleExecutionComponents do
             type="button"
             phx-click="toggle_filters"
             phx-target={@target}
-            class="flex items-center gap-1.5 flex-1 text-left hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
+            data-palette-section="Actions"
+            class="flex items-center gap-1.5 flex-1 min-w-0 text-left cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
             aria-label="Expand filters"
           >
             <div class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-400">
@@ -121,7 +122,8 @@ defmodule ReactiveProxyWeb.Components.RuleExecutionComponents do
           type="button"
           phx-click="toggle_filters"
           phx-target={@target}
-          class="flex items-center gap-1.5 mb-4 w-full text-left hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
+          data-palette-section="Actions"
+          class="flex items-center gap-1.5 mb-4 w-full text-left cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
           aria-label="Collapse filters"
         >
           <div class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-400">
@@ -367,6 +369,7 @@ defmodule ReactiveProxyWeb.Components.RuleExecutionComponents do
                 phx-click="clear_rules_filters"
                 phx-target={@target}
                 disabled={Map.get(assigns, :rules_active_filter_count, 0) == 0}
+                aria-label="Clear Filters"
                 class={[
                   "px-3 py-2 rounded-md focus:outline-none focus:ring-2 focus:ring-gray-500 whitespace-nowrap text-sm flex items-center",
                   if(Map.get(assigns, :rules_active_filter_count, 0) > 0,
@@ -430,7 +433,7 @@ defmodule ReactiveProxyWeb.Components.RuleExecutionComponents do
         timezone={@timezone}
         expanded_title="Rule Execution Details"
       >
-        <:col label="Timestamp" class="hidden sm:block w-48" type="datetime" field={:inserted_at}>
+        <:col label="Timestamp" class="hidden sm:block w-60" type="datetime" field={:inserted_at}>
         </:col>
         <:col :let={execution} label="Rule">
           <div class="truncate">

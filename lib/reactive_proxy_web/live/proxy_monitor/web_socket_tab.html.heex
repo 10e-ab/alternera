@@ -54,7 +54,21 @@
     grid_class="grid-cols-1 md:grid-cols-2 lg:grid-cols-4"
     paused={@paused}
     pause_event="toggle_pause"
+    refresh_event="refresh"
   >
+    <:collapsed_extra>
+      <form phx-change="change_ws_time_range" phx-target={@myself}>
+        <select
+          name="time_range"
+          aria-label="Time Range"
+          class="text-xs border border-gray-300 dark:border-gray-600 rounded px-2 py-1 bg-white dark:bg-gray-700 dark:text-gray-300 focus:outline-none focus:ring-1 focus:ring-blue-500 cursor-pointer"
+        >
+          <%= for {label, value} <- FilterHelpers.time_range_options() do %>
+            <option value={value} selected={to_string(@ws_time_range) == value}>{label}</option>
+          <% end %>
+        </select>
+      </form>
+    </:collapsed_extra>
     <%!-- URL Filter --%>
     <div>
       <.reactive_filter_text_input
@@ -163,14 +177,10 @@
         </svg>
         <%= if @paused do %>
           <.icon name="hero-play" class="w-4 h-4 phx-click-loading:hidden" />
-          <span class="hidden sm:inline ml-1">
-            Resume
-          </span>
+          <span class="hidden sm:inline ml-1">Resume</span>
         <% else %>
           <.icon name="hero-pause" class="w-4 h-4 phx-click-loading:hidden" />
-          <span class="hidden sm:inline ml-1">
-            Pause
-          </span>
+          <span class="hidden sm:inline ml-1">Pause</span>
         <% end %>
       </button>
       <button
@@ -187,225 +197,232 @@
   </.reactive_filter_panel>
 
   <%!-- WebSocket Sessions Table --%>
-  <.reactive_expandable_table
-    id="websocket-sessions-stream"
-    rows={@streams.websocket_sessions}
-    row_id={fn session -> session.id end}
-    empty_message="No WebSocket sessions found"
-    timezone={@timezone}
-  >
-    <:col label="Connected At" class="hidden sm:block w-48" type="datetime" field={:connected_at}>
-    </:col>
-    <:col :let={session} label="URL">
-      <div class="truncate font-mono">
-        <span class="cursor-help" title={session.upstream_url}>
-          {strip_query_params(session.upstream_url)}
-        </span>
-      </div>
-    </:col>
-    <:col :let={session} label="Status" class="w-40">
-      <div class="flex items-center gap-2">
-        <span
-          :if={session.status in ["connected", "connecting"]}
-          class="relative flex h-3 w-3 flex-shrink-0"
-        >
-          <span class={[
-            "animate-ping absolute inline-flex h-full w-full rounded-full opacity-75",
-            if(session.status == "connected", do: "bg-green-400", else: "bg-yellow-400")
-          ]} />
-          <span class={[
-            "relative inline-flex rounded-full h-3 w-3",
-            if(session.status == "connected", do: "bg-green-500", else: "bg-yellow-500")
-          ]} />
-        </span>
-        <span class={[
-          "px-2 inline-flex text-xs leading-5 font-semibold rounded-full whitespace-nowrap",
-          case session.status do
-            "connected" ->
-              "bg-green-100 text-green-800 dark:bg-green-800 dark:text-green-100"
-
-            "connecting" ->
-              "bg-yellow-100 text-yellow-800 dark:bg-yellow-800 dark:text-yellow-100"
-
-            "closed" ->
-              "bg-gray-100 text-gray-800 dark:bg-gray-800 dark:text-gray-100"
-
-            _ ->
-              "bg-red-100 text-red-800 dark:bg-red-800 dark:text-red-100"
-          end
-        ]}>
-          {session.status}
-        </span>
-      </div>
-    </:col>
-    <:col :let={session} label="Upstream Host" class="hidden lg:block w-48">
-      <div class="truncate" title={"#{session.upstream_host}:#{session.upstream_port}"}>
-        {session.upstream_host}:{session.upstream_port}
-      </div>
-    </:col>
-    <:col :let={session} label="Duration" class="hidden md:block w-32">
-      {format_duration(session)}
-    </:col>
-    <:col :let={session} label="Messages" class="hidden lg:block w-40">
-      ↑ {session.messages_sent} ↓ {session.messages_received}
-    </:col>
-    <:col :let={session} label="Bytes" class="hidden xl:block w-40">
-      ↑ {format_bytes(session.bytes_sent)} ↓ {format_bytes(session.bytes_received)}
-    </:col>
-    <:expanded :let={session}>
-      <.details_grid>
-        <%!-- Left Column: Session Details --%>
-        <.details_section title="Session Details">
-          <.details_field
-            label="Session ID"
-            value={session.session_id}
-            id={"copy-session-id-#{session.id}"}
-            monospace
-            copy
-          />
-
-          <.details_field
-            label="Client"
-            value={"#{session.client_ip}:#{session.client_port}"}
-          />
-
-          <.details_field label="Protocol" value={session.protocol} />
-
-          <.details_field
-            label="URL"
-            value={format_session_url(session.upstream_url)}
-            id={"copy-session-url-#{session.id}"}
-            copy_value={session.upstream_url}
-            monospace
-            break_all
-            copy
-          />
-
-          <.details_kv_list
-            :if={session.query_params && map_size(session.query_params) > 0}
-            items={session.query_params}
-            id={"ws-session-query-params-#{session.id}"}
-            label="Query Parameters"
-            format_for_copy={&format_query_params_for_copy/1}
-          />
-
-          <.details_field
-            :if={session.close_code}
-            label="Close Code"
-            value={to_string(session.close_code)}
-          />
-
-          <.details_field
-            :if={session.close_reason}
-            label="Close Reason"
-            value={session.close_reason}
-          />
-        </.details_section>
-
-        <%!-- Right Column: Headers & Metadata --%>
-        <.details_section title="Headers & Metadata">
-          <.details_kv_list
-            :if={session.headers && map_size(session.headers) > 0}
-            items={session.headers}
-            id={"ws-session-headers-#{session.id}"}
-            label="Headers"
-            format_for_copy={&format_headers_for_copy/1}
-          />
-
-          <.details_empty
-            :if={!session.headers || map_size(session.headers) == 0}
-            message="No headers"
-            icon="hero-document"
-          />
-
-          <.details_collapsible
-            :if={session.metadata && map_size(session.metadata) > 0}
-            title="Metadata"
-            id={"ws-session-metadata-#{session.id}"}
-            copy_text={Jason.encode!(session.metadata, pretty: true)}
-          >
-            <pre class="text-xs text-gray-800 dark:text-gray-200 whitespace-pre-wrap break-words font-mono">{Jason.encode!(session.metadata, pretty: true)}</pre>
-          </.details_collapsible>
-        </.details_section>
-      </.details_grid>
-
-      <%!-- Connection Info --%>
-      <div :if={session.inbound_connection_id} class="mt-4">
-        <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-          Connection
-        </h4>
+  <div data-palette-section="WebSocket Sessions">
+    <.reactive_expandable_table
+      id="websocket-sessions-stream"
+      rows={@streams.websocket_sessions}
+      row_id={fn session -> session.id end}
+      empty_message="No WebSocket sessions found"
+      timezone={@timezone}
+    >
+      <:col
+        label="Connected At"
+        class="hidden sm:block w-60"
+        type="datetime"
+        field={:connected_at}
+      >
+      </:col>
+      <:col :let={session} label="URL">
+        <div class="truncate font-mono">
+          <span class="cursor-help" title={session.upstream_url}>
+            {strip_query_params(session.upstream_url)}
+          </span>
+        </div>
+      </:col>
+      <:col :let={session} label="Status" class="w-40">
         <div class="flex items-center gap-2">
-          <span class="text-xs text-gray-500 dark:text-gray-400">Inbound:</span>
-          <code class="text-xs font-mono text-gray-700 dark:text-gray-300">
-            {session.inbound_connection_id}
-          </code>
-          <button
-            type="button"
-            data-no-expand
-            phx-click="show_connection"
-            phx-target={@myself}
-            phx-value-connection-id={session.inbound_connection_id}
-            class="inline-flex items-center px-2 py-0.5 text-xs font-medium text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 hover:underline"
+          <span
+            :if={session.status in ["connected", "connecting"]}
+            class="relative flex h-3 w-3 flex-shrink-0"
           >
-            Show <.icon name="hero-arrow-right" class="w-3 h-3 ml-0.5" />
+            <span class={[
+              "animate-ping absolute inline-flex h-full w-full rounded-full opacity-75",
+              if(session.status == "connected", do: "bg-green-400", else: "bg-yellow-400")
+            ]} />
+            <span class={[
+              "relative inline-flex rounded-full h-3 w-3",
+              if(session.status == "connected", do: "bg-green-500", else: "bg-yellow-500")
+            ]} />
+          </span>
+          <span class={[
+            "px-2 inline-flex text-xs leading-5 font-semibold rounded-full whitespace-nowrap",
+            case session.status do
+              "connected" ->
+                "bg-green-100 text-green-800 dark:bg-green-800 dark:text-green-100"
+
+              "connecting" ->
+                "bg-yellow-100 text-yellow-800 dark:bg-yellow-800 dark:text-yellow-100"
+
+              "closed" ->
+                "bg-gray-100 text-gray-800 dark:bg-gray-800 dark:text-gray-100"
+
+              _ ->
+                "bg-red-100 text-red-800 dark:bg-red-800 dark:text-red-100"
+            end
+          ]}>
+            {session.status}
+          </span>
+        </div>
+      </:col>
+      <:col :let={session} label="Upstream Host" class="hidden lg:block w-48">
+        <div class="truncate" title={"#{session.upstream_host}:#{session.upstream_port}"}>
+          {session.upstream_host}:{session.upstream_port}
+        </div>
+      </:col>
+      <:col :let={session} label="Duration" class="hidden md:block w-32">
+        {format_duration(session)}
+      </:col>
+      <:col :let={session} label="Messages" class="hidden lg:block w-40">
+        ↑ {session.messages_sent} ↓ {session.messages_received}
+      </:col>
+      <:col :let={session} label="Bytes" class="hidden xl:block w-40">
+        ↑ {format_bytes(session.bytes_sent)} ↓ {format_bytes(session.bytes_received)}
+      </:col>
+      <:expanded :let={session}>
+        <.details_grid>
+          <%!-- Left Column: Session Details --%>
+          <.details_section title="Session Details">
+            <.details_field
+              label="Session ID"
+              value={session.session_id}
+              id={"copy-session-id-#{session.id}"}
+              monospace
+              copy
+            />
+
+            <.details_field
+              label="Client"
+              value={"#{session.client_ip}:#{session.client_port}"}
+            />
+
+            <.details_field label="Protocol" value={session.protocol} />
+
+            <.details_field
+              label="URL"
+              value={format_session_url(session.upstream_url)}
+              id={"copy-session-url-#{session.id}"}
+              copy_value={session.upstream_url}
+              monospace
+              break_all
+              copy
+            />
+
+            <.details_kv_list
+              :if={session.query_params && map_size(session.query_params) > 0}
+              items={session.query_params}
+              id={"ws-session-query-params-#{session.id}"}
+              label="Query Parameters"
+              format_for_copy={&format_query_params_for_copy/1}
+            />
+
+            <.details_field
+              :if={session.close_code}
+              label="Close Code"
+              value={to_string(session.close_code)}
+            />
+
+            <.details_field
+              :if={session.close_reason}
+              label="Close Reason"
+              value={session.close_reason}
+            />
+          </.details_section>
+
+          <%!-- Right Column: Headers & Metadata --%>
+          <.details_section title="Headers & Metadata">
+            <.details_kv_list
+              :if={session.headers && map_size(session.headers) > 0}
+              items={session.headers}
+              id={"ws-session-headers-#{session.id}"}
+              label="Headers"
+              format_for_copy={&format_headers_for_copy/1}
+            />
+
+            <.details_empty
+              :if={!session.headers || map_size(session.headers) == 0}
+              message="No headers"
+              icon="hero-document"
+            />
+
+            <.details_collapsible
+              :if={session.metadata && map_size(session.metadata) > 0}
+              title="Metadata"
+              id={"ws-session-metadata-#{session.id}"}
+              copy_text={Jason.encode!(session.metadata, pretty: true)}
+            >
+              <pre class="text-xs text-gray-800 dark:text-gray-200 whitespace-pre-wrap break-words font-mono">{Jason.encode!(session.metadata, pretty: true)}</pre>
+            </.details_collapsible>
+          </.details_section>
+        </.details_grid>
+
+        <%!-- Connection Info --%>
+        <div :if={session.inbound_connection_id} class="mt-4">
+          <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+            Connection
+          </h4>
+          <div class="flex items-center gap-2">
+            <span class="text-xs text-gray-500 dark:text-gray-400">Inbound:</span>
+            <code class="text-xs font-mono text-gray-700 dark:text-gray-300">
+              {session.inbound_connection_id}
+            </code>
+            <button
+              type="button"
+              data-no-expand
+              phx-click="show_connection"
+              phx-target={@myself}
+              phx-value-connection-id={session.inbound_connection_id}
+              class="inline-flex items-center px-2 py-0.5 text-xs font-medium text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 hover:underline"
+            >
+              Show <.icon name="hero-arrow-right" class="w-3 h-3 ml-0.5" />
+            </button>
+          </div>
+        </div>
+
+        <%!-- Actions --%>
+        <div class="mt-6 pt-4 border-t border-gray-300 dark:border-gray-600">
+          <button
+            phx-click="view_ws_messages"
+            phx-target={@myself}
+            phx-value-session-id={session.id}
+            data-no-expand
+            class="inline-flex items-center px-4 py-2 border border-transparent text-sm font-medium rounded-md shadow-sm text-white bg-blue-600 hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 dark:bg-blue-500 dark:hover:bg-blue-600"
+          >
+            View Messages
           </button>
         </div>
-      </div>
+      </:expanded>
+    </.reactive_expandable_table>
 
-      <%!-- Actions --%>
-      <div class="mt-6 pt-4 border-t border-gray-300 dark:border-gray-600">
-        <button
-          phx-click="view_ws_messages"
-          phx-target={@myself}
-          phx-value-session-id={session.id}
-          data-no-expand
-          class="inline-flex items-center px-4 py-2 border border-transparent text-sm font-medium rounded-md shadow-sm text-white bg-blue-600 hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 dark:bg-blue-500 dark:hover:bg-blue-600"
-        >
-          View Messages
-        </button>
-      </div>
-    </:expanded>
-  </.reactive_expandable_table>
-
-  <%!-- New Sessions Notification --%>
-  <div
-    :if={@ws_page != 1 && @new_ws_sessions_count > 0}
-    class="bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-lg p-4 mb-4 flex items-center justify-between"
-  >
-    <div class="flex items-center gap-3">
-      <.icon
-        name="hero-information-circle"
-        class="w-5 h-5 text-blue-600 dark:text-blue-400"
-      />
-      <div>
-        <p class="text-sm font-medium text-blue-900 dark:text-blue-100">
-          {@new_ws_sessions_count} new {if @new_ws_sessions_count == 1,
-            do: "session",
-            else: "sessions"} created
-        </p>
-        <p class="text-xs text-blue-700 dark:text-blue-300">
-          New sessions are only shown on page 1
-        </p>
-      </div>
-    </div>
-    <.reactive_button
-      variant="outline"
-      size="sm"
-      phx-click="ws_page_change"
-      phx-target={@myself}
-      phx-value-page="1"
+    <%!-- New Sessions Notification --%>
+    <div
+      :if={@ws_page != 1 && @new_ws_sessions_count > 0}
+      class="bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-lg p-4 mb-4 flex items-center justify-between"
     >
-      Go to Page 1
-    </.reactive_button>
-  </div>
+      <div class="flex items-center gap-3">
+        <.icon
+          name="hero-information-circle"
+          class="w-5 h-5 text-blue-600 dark:text-blue-400"
+        />
+        <div>
+          <p class="text-sm font-medium text-blue-900 dark:text-blue-100">
+            {@new_ws_sessions_count} new {if @new_ws_sessions_count == 1,
+              do: "session",
+              else: "sessions"} created
+          </p>
+          <p class="text-xs text-blue-700 dark:text-blue-300">
+            New sessions are only shown on page 1
+          </p>
+        </div>
+      </div>
+      <.reactive_button
+        variant="outline"
+        size="sm"
+        phx-click="ws_page_change"
+        phx-target={@myself}
+        phx-value-page="1"
+      >
+        Go to Page 1
+      </.reactive_button>
+    </div>
 
-  <%!-- Pagination Controls --%>
-  <.reactive_pagination
-    current_page={@ws_page}
-    total_pages={ceil(@ws_total_count / @ws_per_page)}
-    total_count={@ws_total_count}
-    per_page={@ws_per_page}
-    page_event="ws_page_change"
-    target={@myself}
-  />
+    <%!-- Pagination Controls --%>
+    <.reactive_pagination
+      current_page={@ws_page}
+      total_pages={ceil(@ws_total_count / @ws_per_page)}
+      total_count={@ws_total_count}
+      per_page={@ws_per_page}
+      page_event="ws_page_change"
+      target={@myself}
+    />
+  </div>
 </div>

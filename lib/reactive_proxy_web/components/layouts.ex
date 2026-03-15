@@ -7,6 +7,8 @@ defmodule ReactiveProxyWeb.Layouts do
   require Ash.Query
   require Logger
 
+  import ReactiveProxyWeb.Components.CommandPalette
+
   # Embed all files in layouts/* within this module.
   # The default root.html.heex file contains the HTML
   # skeleton of your application, namely HTML headers
@@ -62,6 +64,10 @@ defmodule ReactiveProxyWeb.Layouts do
     # Extract query params from current_uri and preserve them across navigation
     # Each page is responsible for maintaining its own current_uri with all relevant params
     # including params from other pages (like tests_tab when on /monitor)
+    # user_tenants is loaded once per mount in LiveUserAuth.on_mount/4 and
+    # stored in socket assigns. :not_loaded means "not yet loaded" (distinct from [] = "no tenants").
+    assigns = assign_new(assigns, :user_tenants, fn -> :not_loaded end)
+
     assigns =
       if assigns[:current_uri] do
         uri = URI.parse(assigns.current_uri)
@@ -115,17 +121,22 @@ defmodule ReactiveProxyWeb.Layouts do
       end
 
     ~H"""
-    <header class="navbar px-4 sm:px-6 lg:px-8 bg-white dark:bg-gray-800 border-b border-gray-200 dark:border-gray-700">
-      <div class="flex-shrink-0 flex items-center gap-3">
-        <.link navigate="/" class="flex items-center gap-2">
-          <.icon name="hero-signal" class="w-8 h-8 text-blue-600" />
-          <span class="hidden min-[600px]:inline text-lg font-bold text-gray-900 dark:text-white">
+    <header class="flex items-center px-4 sm:px-6 lg:px-8 h-14 bg-white dark:bg-gray-800 border-b border-gray-200 dark:border-gray-700">
+      <%!-- Logo (never shrinks) --%>
+      <div class="flex-1 flex items-center gap-3 min-w-0">
+        <.link
+          navigate="/"
+          class="flex items-center gap-2 whitespace-nowrap shrink-0"
+          data-palette-exclude
+        >
+          <.icon name="hero-signal" class="w-7 h-7 text-blue-600" />
+          <span class="hidden xl:inline text-lg font-bold text-gray-900 dark:text-white">
             Reactive Proxy
           </span>
         </.link>
         <div
           :if={@show_navbar_memory && @navbar_memory}
-          class="hidden sm:inline-flex items-center gap-1"
+          class="hidden lg:inline-flex items-center gap-1 whitespace-nowrap shrink-0"
         >
           <span
             :if={@navbar_hibernating}
@@ -148,16 +159,39 @@ defmodule ReactiveProxyWeb.Layouts do
             phx-click="run_gc"
             class="inline-flex items-center px-1.5 py-0.5 rounded text-xs font-medium bg-gray-100 hover:bg-gray-200 dark:bg-gray-700 dark:hover:bg-gray-600 text-gray-600 dark:text-gray-400 transition-colors"
             title="Run garbage collection"
+            data-palette-exclude
           >
             GC
           </button>
         </div>
       </div>
-      
-    <!-- Navigation -->
-      <nav class="flex-1 flex items-center justify-end gap-1 flex-wrap">
+
+      <%!-- Command palette button (centered) --%>
+      <button
+        type="button"
+        x-data
+        x-on:click="$dispatch('palette:open')"
+        class="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs text-gray-400 dark:text-gray-500 bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 hover:text-gray-600 dark:hover:text-gray-300 transition-colors whitespace-nowrap shrink-0"
+        title="Open command palette"
+        data-palette-exclude
+      >
+        <.icon name="hero-magnifying-glass" class="w-3.5 h-3.5" />
+        <span x-cloak x-text="isMac ? 'Command K' : 'Control K'" class="font-mono hidden lg:inline">
+          Command K
+        </span>
+      </button>
+
+      <%!-- Navigation (fills remaining space, right-aligned) --%>
+      <nav
+        class="flex-1 flex items-center justify-end gap-1"
+        data-palette-section="Navigation"
+      >
         <%= if @current_user && @current_user.current_tenant_id do %>
-          <.tenant_switcher current_user={@current_user} current_uri={@current_uri} />
+          <.tenant_switcher
+            current_user={@current_user}
+            current_uri={@current_uri}
+            user_tenants={@user_tenants}
+          />
         <% end %>
 
         <.nav_link
@@ -165,24 +199,32 @@ defmodule ReactiveProxyWeb.Layouts do
           active={String.starts_with?(@current_path, "/monitor")}
           icon="hero-eye"
           label="Live"
+          label_class="hidden sm:inline"
+          shortcut="G L"
         />
         <.nav_link
           navigate={"/search" <> @search_query}
           active={String.starts_with?(@current_path, "/search")}
           icon="hero-magnifying-glass"
           label="Search"
+          label_class="hidden sm:inline"
+          shortcut="G S"
         />
         <.nav_link
           navigate={"/tests" <> @tests_query}
           active={String.starts_with?(@current_path, "/tests")}
           icon="hero-beaker"
           label="Tests"
+          label_class="hidden md:inline"
+          shortcut="G T"
         />
         <.nav_link
           navigate={"/routing-rules" <> @rules_query}
           active={String.starts_with?(@current_path, "/routing-rules")}
           icon="hero-share"
           label="Rules"
+          label_class="hidden md:inline"
+          shortcut="G R"
         />
         <%= if ReactiveProxy.Features.observatory_enabled?() do %>
           <.nav_link
@@ -190,6 +232,8 @@ defmodule ReactiveProxyWeb.Layouts do
             active={String.starts_with?(@current_path, "/observatory")}
             icon="hero-chart-bar-square"
             label="Observatory"
+            label_class="hidden md:inline"
+            shortcut="G O"
           />
         <% end %>
         <.nav_link
@@ -197,6 +241,8 @@ defmodule ReactiveProxyWeb.Layouts do
           active={String.starts_with?(@current_path, "/settings")}
           icon="hero-cog-6-tooth"
           label="Settings"
+          label_class="hidden lg:inline"
+          shortcut="G ,"
         />
         <%= if @current_user do %>
           <%= cond do %>
@@ -209,6 +255,8 @@ defmodule ReactiveProxyWeb.Layouts do
                 }
                 icon="hero-shield-check"
                 label="Admin"
+                label_class="hidden lg:inline"
+                shortcut="G A"
               />
             <% @current_user.current_tenant_id -> %>
               <.nav_link
@@ -219,6 +267,8 @@ defmodule ReactiveProxyWeb.Layouts do
                 }
                 icon="hero-shield-check"
                 label="Admin"
+                label_class="hidden lg:inline"
+                shortcut="G A"
               />
             <% true -> %>
           <% end %>
@@ -228,11 +278,14 @@ defmodule ReactiveProxyWeb.Layouts do
           <.link
             navigate="/sign-out"
             method="delete"
-            class="px-2 py-2 rounded-md text-sm font-medium text-red-600 hover:text-red-700 hover:bg-red-50 dark:text-red-400 dark:hover:text-red-300 dark:hover:bg-red-900/20"
+            data-palette-section="Actions"
+            data-palette-order="999"
+            class="px-2 py-2 rounded-md text-sm font-medium text-red-600 hover:text-red-700 hover:bg-red-50 dark:text-red-400 dark:hover:text-red-300 dark:hover:bg-red-900/20 whitespace-nowrap"
             title="Sign Out"
+            aria-label="Sign Out"
           >
             <.icon name="hero-arrow-right-on-rectangle" class="w-4 h-4" />
-            <span class="hidden lg:inline ml-1">Sign Out</span>
+            <span class="hidden xl:inline ml-1">Sign Out</span>
           </.link>
         <% end %>
       </nav>
@@ -299,6 +352,8 @@ defmodule ReactiveProxyWeb.Layouts do
         <.icon name="hero-x-mark" class="w-4 h-4" />
       </button>
     </div>
+
+    <.command_palette />
 
     <main class="px-4 py-6 sm:px-6 lg:px-8">
       <div class="mx-auto max-w-none space-y-4">
@@ -378,14 +433,24 @@ defmodule ReactiveProxyWeb.Layouts do
   """
   attr :current_user, :map, required: true
   attr :current_uri, :string, default: nil
+  attr :user_tenants, :any, default: :not_loaded
 
   def tenant_switcher(assigns) do
     alias ReactiveProxyWeb.ProxyMonitor.UrlHelpers
 
-    # Load the user's tenants and current tenant info
+    # Load the user's tenants and current tenant info.
+    # :not_loaded means the parent didn't pre-load — fall back to DB query.
+    # An explicit [] means genuinely no tenants (already loaded).
+    # Note: :not_loaded is expected on the initial HTTP render (disconnected mount).
+    # LiveUserAuth.on_mount/4 skips loading user_tenants for disconnected sockets
+    # to avoid a redundant DB query that will be repeated on the connected mount.
+    # The fallback here ensures the HTTP render still shows the correct tenant list.
     assigns =
-      assigns
-      |> assign_new(:user_tenants, fn ->
+      if assigns.user_tenants == :not_loaded do
+        Logger.debug(
+          "tenant_switcher: user_tenants not pre-loaded for user #{assigns.current_user.id} — falling back to synchronous DB query (expected on HTTP render)"
+        )
+
         user_id = assigns.current_user.id
 
         query =
@@ -394,18 +459,26 @@ defmodule ReactiveProxyWeb.Layouts do
           |> Ash.Query.filter(user_id == ^user_id)
           |> Ash.Query.load(tenant: Ash.Query.select(ReactiveProxy.Accounts.Tenant, [:id, :name]))
 
-        case Ash.read(query, actor: assigns.current_user) do
-          {:ok, memberships} ->
-            memberships
+        memberships =
+          case Ash.read(query, actor: assigns.current_user) do
+            {:ok, memberships} ->
+              memberships
 
-          {:error, error} ->
-            Logger.warning(
-              "Failed to load tenant memberships for user #{user_id}: #{inspect(error)}"
-            )
+            {:error, error} ->
+              Logger.warning(
+                "Failed to load tenant memberships for user #{user_id}: #{inspect(error)}"
+              )
 
-            []
-        end
-      end)
+              []
+          end
+
+        assign(assigns, :user_tenants, memberships)
+      else
+        assigns
+      end
+
+    assigns =
+      assigns
       |> assign_new(:current_tenant, fn assigns ->
         Enum.find_value(assigns.user_tenants, fn membership ->
           if membership.tenant_id == assigns.current_user.current_tenant_id do
@@ -423,14 +496,35 @@ defmodule ReactiveProxyWeb.Layouts do
       end)
 
     ~H"""
-    <div class="relative" x-data="{ open: false }">
+    <%!--
+      phx-update="ignore" prevents LiveView from re-rendering the tenant switcher
+      after mount. This means mid-session tenant membership changes (gaining or
+      losing access to a tenant) won't appear until the user reloads the page.
+      This is an intentional trade-off: tenant changes are rare, and the ignore
+      is needed to let Alpine manage open/close state without LiveView resetting
+      it on every render. The tenant list is pre-loaded at mount time so the
+      initial render is always correct. Workaround: reload the page to pick up
+      any membership changes.
+    --%>
+    <div
+      data-palette-section="Actions"
+      class="relative"
+      phx-update="ignore"
+      id="tenant-switcher"
+      x-data="tenantSwitcher"
+      x-on:keydown="handleKey($event)"
+    >
       <button
-        x-on:click="open = !open"
+        x-on:click="toggle()"
         type="button"
+        id="tenant-switcher-button"
+        aria-label="Change tenant"
+        data-focus-target="#tenant-switcher-button"
+        data-palette-order="998"
         class="flex items-center px-3 py-2 rounded-md text-sm font-medium text-gray-700 hover:text-gray-900 hover:bg-gray-100 dark:text-gray-300 dark:hover:text-white dark:hover:bg-gray-700"
       >
         <.icon name="hero-building-office" class="w-4 h-4 mr-2" />
-        <span class="hidden sm:inline">
+        <span class="hidden sm:inline whitespace-nowrap">
           {if @current_tenant, do: @current_tenant.name, else: "Select Tenant"}
         </span>
         <.icon name="hero-chevron-down" class="w-4 h-4 ml-1" />
@@ -438,7 +532,7 @@ defmodule ReactiveProxyWeb.Layouts do
 
       <div
         x-show="open"
-        x-on:click.away="open = false"
+        x-on:click.away="close()"
         x-transition:enter="transition ease-out duration-100"
         x-transition:enter-start="transform opacity-0 scale-95"
         x-transition:enter-end="transform opacity-100 scale-100"
@@ -454,27 +548,33 @@ defmodule ReactiveProxyWeb.Layouts do
               No tenants available
             </div>
           <% else %>
-            <%= for membership <- @user_tenants, membership.tenant != nil do %>
-              <.link
-                navigate={@tenant_switch_paths[membership.tenant_id]}
-                class={[
-                  "block px-4 py-2 text-sm",
-                  if(membership.tenant_id == @current_user.current_tenant_id,
-                    do: "bg-gray-100 dark:bg-gray-700 text-gray-900 dark:text-white font-semibold",
-                    else: "text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700"
-                  )
-                ]}
+            <%= for {membership, i} <- Enum.with_index(Enum.filter(@user_tenants, fn m -> not is_nil(m.tenant) end)) do %>
+              <div
+                data-tenant-item="true"
+                data-tenant-index={i}
+                x-bind:style="activeIndex === parseInt($el.dataset.tenantIndex, 10) ? 'outline: 2px solid rgb(96 165 250); outline-offset: -2px;' : ''"
               >
-                <div class="flex items-center justify-between">
-                  <span>{membership.tenant.name}</span>
-                  <%= if membership.tenant_id == @current_user.current_tenant_id do %>
-                    <.icon name="hero-check" class="w-4 h-4 text-green-600 dark:text-green-400" />
-                  <% end %>
-                </div>
-                <div class="text-xs text-gray-500 dark:text-gray-400 mt-1">
-                  Role: {format_role(membership.role)}
-                </div>
-              </.link>
+                <.link
+                  navigate={@tenant_switch_paths[membership.tenant_id]}
+                  class={[
+                    "block px-4 py-2 text-sm",
+                    if(membership.tenant_id == @current_user.current_tenant_id,
+                      do: "bg-gray-100 dark:bg-gray-700 text-gray-900 dark:text-white font-semibold",
+                      else: "text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700"
+                    )
+                  ]}
+                >
+                  <div class="flex items-center justify-between">
+                    <span>{membership.tenant.name}</span>
+                    <%= if membership.tenant_id == @current_user.current_tenant_id do %>
+                      <.icon name="hero-check" class="w-4 h-4 text-green-600 dark:text-green-400" />
+                    <% end %>
+                  </div>
+                  <div class="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                    Role: {format_role(membership.role)}
+                  </div>
+                </.link>
+              </div>
             <% end %>
           <% end %>
         </div>
@@ -501,11 +601,14 @@ defmodule ReactiveProxyWeb.Layouts do
   attr :active, :boolean, default: false
   attr :icon, :string, required: true
   attr :label, :string, required: true
+  attr :label_class, :string, default: "hidden lg:inline"
+  attr :shortcut, :string, default: nil
 
   def nav_link(assigns) do
     ~H"""
     <.link
       navigate={@navigate}
+      data-shortcut={@shortcut}
       class={[
         "px-2 py-2 rounded-md text-sm font-medium whitespace-nowrap",
         @active && "bg-blue-100 text-blue-700 dark:bg-blue-900 dark:text-blue-200",
@@ -515,7 +618,7 @@ defmodule ReactiveProxyWeb.Layouts do
       title={@label}
     >
       <.icon name={@icon} class="w-4 h-4" />
-      <span class="hidden lg:inline ml-1">{@label}</span>
+      <span class={[@label_class, "ml-1"]}>{@label}</span>
     </.link>
     """
   end

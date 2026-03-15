@@ -97,6 +97,10 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
     {:ok, socket}
   end
 
+  def update(%{clear_filters: true}, socket) do
+    {:ok, do_clear_ws_message_filters(socket)}
+  end
+
   def update(%{refresh: true}, socket) do
     # Refresh data when tab becomes visible again (after being paused/hidden)
     # Only refresh if on page 1 - if user is browsing history (page > 1), don't disrupt them
@@ -203,32 +207,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
   end
 
   def handle_event("clear_ws_message_filters", _params, socket) do
-    initial_filters = default_filters()
-
-    socket =
-      socket
-      |> assign(:ws_message_filters, initial_filters)
-      |> assign(:ws_message_filter_form, to_form(initial_filters))
-      |> assign(:ws_active_filter_count, 0)
-      |> assign(:ws_messages_page, 1)
-      |> load_websocket_messages()
-
-    # Notify parent to update URL
-    notify_parent(
-      {:url_params_changed,
-       %{
-         "session_id" => "",
-         "url" => "",
-         "direction" => "",
-         "message_type" => "",
-         "payload" => "",
-         "size_min" => "",
-         "size_max" => "",
-         "row_limit" => ""
-       }}
-    )
-
-    {:noreply, socket}
+    {:noreply, do_clear_ws_message_filters(socket)}
   end
 
   def handle_event("ws_messages_page_change", %{"page" => page_str}, socket) do
@@ -377,6 +356,31 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
   end
 
   # Private functions
+
+  defp do_clear_ws_message_filters(socket) do
+    initial_filters = default_filters()
+
+    notify_parent(
+      {:url_params_changed,
+       %{
+         "session_id" => "",
+         "url" => "",
+         "direction" => "",
+         "message_type" => "",
+         "payload" => "",
+         "size_min" => "",
+         "size_max" => "",
+         "row_limit" => ""
+       }}
+    )
+
+    socket
+    |> assign(:ws_message_filters, initial_filters)
+    |> assign(:ws_message_filter_form, to_form(initial_filters))
+    |> assign(:ws_active_filter_count, 0)
+    |> assign(:ws_messages_page, 1)
+    |> load_websocket_messages()
+  end
 
   defp default_filters do
     %{

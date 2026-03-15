@@ -92,9 +92,32 @@ done
 
 cd "$PROJECT_DIR"
 
+# Portable TCP connectivity check: nc if available, otherwise bash /dev/tcp with timeout.
+check_port() {
+  local host=$1 port=$2
+  if command -v nc &>/dev/null; then
+    nc -z -w 3 "$host" "$port" 2>/dev/null
+  else
+    timeout 3 bash -c "echo > /dev/tcp/$1/$2" 2>/dev/null
+  fi
+}
+
+# If --setup-network was passed alone (no test files, no --all), just set up and exit
+if [ "$SETUP_NETWORK" = true ] && [ ${#TEST_FILES[@]} -eq 0 ] && [ "$RUN_ALL" = false ]; then
+  echo "Setting up loopback aliases..."
+  if [ -f "system_test/support/setup_test_network.sh" ]; then
+    sudo bash system_test/support/setup_test_network.sh
+    echo "✓ Loopback aliases configured"
+  else
+    echo "ERROR: Network setup script not found at system_test/support/setup_test_network.sh"
+    exit 1
+  fi
+  exit 0
+fi
+
 # Check if proxy is running
 echo "Checking proxy server status..."
-if ! nc -z "$PROXY_HOST" "$PROXY_PORT" 2>/dev/null; then
+if ! check_port "$PROXY_HOST" "$PROXY_PORT"; then
   echo "Error: Proxy server not running on ${PROXY_HOST}:${PROXY_PORT}"
   echo ""
   echo "Please start the server first:"
@@ -105,7 +128,7 @@ fi
 echo "✓ Proxy server is running on ${PROXY_HOST}:${PROXY_PORT}"
 
 # Check if Phoenix is running
-if nc -z "$PHOENIX_HOST" "$PHOENIX_PORT" 2>/dev/null; then
+if check_port "$PHOENIX_HOST" "$PHOENIX_PORT"; then
   echo "✓ Phoenix server is running on ${PHOENIX_HOST}:${PHOENIX_PORT}"
 
   # Check if test mode is enabled (required for compiled rules, rate limiting, and other test endpoints)

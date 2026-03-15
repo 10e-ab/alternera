@@ -46,7 +46,7 @@ defmodule ReactiveProxyWeb.Components.WebSocketMessageComponents do
       expand_event="toggle_expand"
       expand_target={@target}
     >
-      <:col label="Timestamp" class="hidden sm:block w-48" type="datetime" field={:timestamp}></:col>
+      <:col label="Timestamp" class="hidden sm:block w-60" type="datetime" field={:timestamp}></:col>
       <:col :let={message} label="URL">
         <div class="truncate font-mono">
           <span class="cursor-help" title={get_session_url(message)}>

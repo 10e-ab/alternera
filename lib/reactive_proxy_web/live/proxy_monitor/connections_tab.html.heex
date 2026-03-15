@@ -44,10 +44,13 @@
   </.statistics_panel>
 
   <%!-- Filter Panel (Search-style with Inbound/Outbound tabs) --%>
-  <div class={[
-    "mb-6 bg-white dark:bg-gray-800 shadow-sm rounded-lg transition-all",
-    if(@filters_collapsed, do: "px-3 py-1.5", else: "")
-  ]}>
+  <div
+    data-palette-section="Filters"
+    class={[
+      "mb-6 bg-white dark:bg-gray-800 shadow-sm rounded-lg transition-all",
+      if(@filters_collapsed, do: "px-3 py-1.5", else: "")
+    ]}
+  >
     <%= if @filters_collapsed do %>
       <%!-- Collapsed State --%>
       <div class="flex items-center gap-2">
@@ -55,14 +58,16 @@
           type="button"
           phx-click="toggle_filters"
           phx-target={@myself}
-          class="flex items-center gap-1.5 flex-1 text-left hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
-          aria-label="Expand filters"
+          data-palette-section="Actions"
+          data-palette-expand-filters
+          class="flex items-center gap-1.5 flex-1 min-w-0 text-left cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
+          aria-label="Expand Filters"
         >
           <div class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-400">
             <.icon name="hero-chevron-right" class="w-4 h-4" />
           </div>
-          <h3 class="flex-1 text-sm font-semibold text-gray-900 dark:text-white">
-            {if @subtab == "inbound", do: "Inbound", else: "Outbound"} Connections
+          <h3 class="text-sm font-semibold text-gray-900 dark:text-white">
+            Filters
           </h3>
           <span
             :if={@conn_active_filter_count > 0}
@@ -70,33 +75,64 @@
           >
             {@conn_active_filter_count}
           </span>
-          <span class="text-sm text-gray-500 dark:text-gray-400">
-            Showing {@conn_displayed_count} of {@conn_total_count} connections
-          </span>
         </button>
-        <button
-          :if={@conn_active_filter_count > 0}
-          type="button"
-          phx-click="clear_conn_filters"
-          phx-target={@myself}
-          class="p-1.5 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors"
-          title="Clear all filters"
-        >
-          <.icon name="hero-x-mark" class="w-4 h-4" />
-        </button>
-        <button
-          type="button"
-          phx-click="toggle_conn_pause"
-          phx-target={@myself}
-          class={"p-1.5 rounded transition-colors " <> if(@conn_paused, do: "text-amber-600 hover:text-amber-700 dark:text-amber-400 dark:hover:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-900/30", else: "text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700")}
-          title={if @conn_paused, do: "Resume", else: "Pause"}
-        >
-          <%= if @conn_paused do %>
-            <.icon name="hero-play" class="w-4 h-4" />
-          <% else %>
-            <.icon name="hero-pause" class="w-4 h-4" />
-          <% end %>
-        </button>
+        <form phx-change="change_conn_time_range" phx-target={@myself}>
+          <select
+            name="time_range"
+            aria-label="Time Range"
+            class="text-xs border border-gray-300 dark:border-gray-600 rounded px-2 py-1 bg-white dark:bg-gray-700 dark:text-gray-300 focus:outline-none focus:ring-1 focus:ring-blue-500 cursor-pointer"
+          >
+            <%= for {label, value} <- FilterHelpers.time_range_options() do %>
+              <option
+                value={value}
+                selected={
+                  if @conn_time_range == :custom,
+                    do: value == "custom",
+                    else: to_string(@conn_time_range || "") == value
+                }
+              >
+                {label}
+              </option>
+            <% end %>
+          </select>
+        </form>
+        <span class="text-sm text-gray-500 dark:text-gray-400 whitespace-nowrap">
+          Showing {@conn_displayed_count} of {@conn_total_count} connections
+        </span>
+        <div data-palette-section="Actions" class="flex items-center gap-1">
+          <button
+            type="button"
+            phx-click="clear_conn_filters"
+            phx-target={@myself}
+            disabled={@conn_active_filter_count == 0}
+            class={[
+              "p-1.5 rounded transition-colors",
+              if(@conn_active_filter_count > 0,
+                do:
+                  "text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700",
+                else: "text-gray-300 dark:text-gray-600 cursor-not-allowed"
+              )
+            ]}
+            title="Clear all filters"
+            aria-label="Clear Filters"
+          >
+            <.icon name="hero-x-mark" class="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            phx-click="toggle_conn_pause"
+            phx-target={@myself}
+            class={"p-1.5 rounded transition-colors " <> if(@conn_paused, do: "text-amber-600 hover:text-amber-700 dark:text-amber-400 dark:hover:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-900/30", else: "text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700")}
+            title={if @conn_paused, do: "Resume", else: "Pause"}
+            aria-label={if @conn_paused, do: "Resume", else: "Pause"}
+          >
+            <%= if @conn_paused do %>
+              <.icon name="hero-play" class="w-4 h-4" />
+            <% else %>
+              <.icon name="hero-pause" class="w-4 h-4" />
+            <% end %>
+          </button>
+        </div>
       </div>
     <% else %>
       <%!-- Tabs Header --%>
@@ -105,8 +141,9 @@
           type="button"
           phx-click="toggle_filters"
           phx-target={@myself}
-          class="px-3 py-3 text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-300 transition-colors border-b-2 -mb-px border-transparent"
-          aria-label="Collapse filters"
+          data-palette-section="Actions"
+          class="px-3 py-3 text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-300 transition-colors border-b-2 -mb-px border-transparent cursor-pointer"
+          aria-label="Collapse Filters"
         >
           <.icon name="hero-chevron-down" class="w-4 h-4" />
         </button>
@@ -143,6 +180,7 @@
           <.icon name="hero-arrow-up-tray" class="w-4 h-4" /> Outbound
         </button>
         <div
+          data-palette-section="Actions"
           class="flex-1 cursor-pointer"
           phx-click="toggle_filters"
           phx-target={@myself}
@@ -299,61 +337,63 @@
   </div>
 
   <%!-- Connection Table --%>
-  <%= if @subtab == "inbound" do %>
-    <.inbound_connection_table
-      stream={@streams.connections}
-      timezone={@timezone}
-      displayed_count={@conn_displayed_count}
-      target={@myself}
-    />
-  <% else %>
-    <.outbound_connection_table
-      stream={@streams.connections}
-      timezone={@timezone}
-      displayed_count={@conn_displayed_count}
-      target={@myself}
-    />
-  <% end %>
-
-  <%!-- New Connections Notification --%>
-  <div
-    :if={@conn_page != 1 && @new_conn_count > 0}
-    class="bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-lg p-4 mb-4 flex items-center justify-between"
-  >
-    <div class="flex items-center gap-3">
-      <.icon
-        name="hero-information-circle"
-        class="w-5 h-5 text-blue-600 dark:text-blue-400"
+  <div data-palette-section="Connections">
+    <%= if @subtab == "inbound" do %>
+      <.inbound_connection_table
+        stream={@streams.connections}
+        timezone={@timezone}
+        displayed_count={@conn_displayed_count}
+        target={@myself}
       />
-      <div>
-        <p class="text-sm font-medium text-blue-900 dark:text-blue-100">
-          {@new_conn_count} new {if @new_conn_count == 1,
-            do: "connection",
-            else: "connections"} recorded
-        </p>
-        <p class="text-xs text-blue-700 dark:text-blue-300">
-          New connections are only shown on page 1
-        </p>
-      </div>
-    </div>
-    <.reactive_button
-      variant="outline"
-      size="sm"
-      phx-click="conn_page_change"
-      phx-target={@myself}
-      phx-value-page="1"
-    >
-      Go to Page 1
-    </.reactive_button>
-  </div>
+    <% else %>
+      <.outbound_connection_table
+        stream={@streams.connections}
+        timezone={@timezone}
+        displayed_count={@conn_displayed_count}
+        target={@myself}
+      />
+    <% end %>
 
-  <%!-- Pagination Controls --%>
-  <.reactive_pagination
-    current_page={@conn_page}
-    total_pages={ceil(@conn_total_count / @conn_per_page)}
-    total_count={@conn_total_count}
-    per_page={@conn_per_page}
-    page_event="conn_page_change"
-    target={@myself}
-  />
+    <%!-- New Connections Notification --%>
+    <div
+      :if={@conn_page != 1 && @new_conn_count > 0}
+      class="bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-lg p-4 mb-4 flex items-center justify-between"
+    >
+      <div class="flex items-center gap-3">
+        <.icon
+          name="hero-information-circle"
+          class="w-5 h-5 text-blue-600 dark:text-blue-400"
+        />
+        <div>
+          <p class="text-sm font-medium text-blue-900 dark:text-blue-100">
+            {@new_conn_count} new {if @new_conn_count == 1,
+              do: "connection",
+              else: "connections"} recorded
+          </p>
+          <p class="text-xs text-blue-700 dark:text-blue-300">
+            New connections are only shown on page 1
+          </p>
+        </div>
+      </div>
+      <.reactive_button
+        variant="outline"
+        size="sm"
+        phx-click="conn_page_change"
+        phx-target={@myself}
+        phx-value-page="1"
+      >
+        Go to Page 1
+      </.reactive_button>
+    </div>
+
+    <%!-- Pagination Controls --%>
+    <.reactive_pagination
+      current_page={@conn_page}
+      total_pages={ceil(@conn_total_count / @conn_per_page)}
+      total_count={@conn_total_count}
+      per_page={@conn_per_page}
+      page_event="conn_page_change"
+      target={@myself}
+    />
+  </div>
 </div>

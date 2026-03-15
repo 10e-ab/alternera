@@ -40,7 +40,6 @@ defmodule ReactiveProxyWeb.Settings.ApiTab do
       |> assign(:initialized, true)
       |> assign(:api_keys, api_keys)
       |> assign(:new_api_key, nil)
-      |> assign(:show_api_keys, false)
       |> assign(:api_key_name, "")
     end
   end
@@ -100,11 +99,6 @@ defmodule ReactiveProxyWeb.Settings.ApiTab do
   @impl true
   def handle_event("update_api_key_name", %{"value" => name}, socket) do
     {:noreply, assign(socket, :api_key_name, name)}
-  end
-
-  @impl true
-  def handle_event("toggle_api_keys", _params, socket) do
-    {:noreply, assign(socket, :show_api_keys, !socket.assigns.show_api_keys)}
   end
 
   @impl true

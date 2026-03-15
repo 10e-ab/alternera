@@ -5,6 +5,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   """
 
   use ReactiveProxyWeb, :live_view
+  use ReactiveProxyWeb.PaletteAction
   require Logger
   require Ash.Query
 
@@ -50,6 +51,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       |> assign_base_settings(current_user, user_prefs, tenant_settings)
       |> assign_url_state(mount_params)
       |> assign_stream_state()
+      |> assign(:selected_exchange_id, nil)
       |> VisibilityHook.attach(
         on_hidden: &on_tab_hidden/1,
         on_visible: &on_tab_visible/1,
@@ -480,6 +482,16 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     {:noreply, push_event(socket, "clear_filters_storage", %{})}
   end
 
+  # Tracks which exchange is expanded so the server-rendered "Copy URL" palette button
+  # (to be added in a follow-up) can render the correct phx-value-exchange-id.
+  def handle_info({:palette_exchange_selected, exchange_id}, socket) do
+    {:noreply, assign(socket, :selected_exchange_id, exchange_id)}
+  end
+
+  def handle_info(:palette_exchange_deselected, socket) do
+    {:noreply, assign(socket, :selected_exchange_id, nil)}
+  end
+
   # Auto-pause when expanding rows, auto-resume when all collapsed (user setting)
   def handle_info({tab, {:auto_pause_on_expand, should_pause}}, socket)
       when tab in [:http_tab, :websocket_messages_tab] do
@@ -715,6 +727,63 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     {:noreply, push_patch(socket, to: build_monitor_path_with_tab(socket, tab))}
   end
 
+  @palette_events ~w[switch_tab switch_connections_subtab toggle_pause toggle_stats_panel
+                     toggle_filters palette_refresh palette_clear_filters change_time_range
+                     create_test_from_exchange palette_copy_exchange_url]
+
+  # Command palette: refresh the active tab component
+  def handle_event("palette_refresh", _params, socket) do
+    refresh_active_tab(socket.assigns.active_tab)
+    {:noreply, socket}
+  end
+
+  # Tab component mapping for all tabs (including passthrough)
+  @all_tabs %{
+    "http" => {ReactiveProxyWeb.ProxyMonitor.HttpTab, "http-tab"},
+    "websocket" => {ReactiveProxyWeb.ProxyMonitor.WebSocketTab, "websocket-tab"},
+    "websocket_messages" =>
+      {ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab, "websocket-messages-tab"},
+    "ssl_errors" => {ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab, "ssl-errors-tab"},
+    "applied_rules" => {ReactiveProxyWeb.ProxyMonitor.AppliedRulesTab, "applied-rules-tab"},
+    "passthrough" => {ReactiveProxyWeb.ProxyMonitor.PassthroughTab, "passthrough-tab"},
+    "metrics" => {ReactiveProxyWeb.ProxyMonitor.MetricsTab, "metrics-tab"},
+    "connections" => {ReactiveProxyWeb.ProxyMonitor.ConnectionsTab, "connections-tab"}
+  }
+
+  # Command palette: clear filters on the active tab component
+  def handle_event("palette_clear_filters", _params, socket) do
+    case Map.get(@all_tabs, socket.assigns.active_tab) do
+      {module, id} -> send_update(module, id: id, clear_filters: true)
+      nil -> :ok
+    end
+
+    {:noreply, socket}
+  end
+
+  # Command palette: switch connections inbound/outbound subtab
+  def handle_event("switch_connections_subtab", %{"subtab" => subtab}, socket)
+      when subtab in ["inbound", "outbound"] do
+    url_params = Map.put(socket.assigns.url_params, "connection_subtab", subtab)
+    {:noreply, push_patch(socket, to: build_current_uri(url_params))}
+  end
+
+  # Command palette: copy exchange URL to clipboard
+  def handle_event("palette_copy_exchange_url", %{"exchange_id" => exchange_id}, socket) do
+    case Ash.get(ReactiveProxy.Proxy.HttpExchange, exchange_id,
+           actor: socket.assigns.current_user,
+           tenant: socket.assigns.current_tenant_id
+         ) do
+      {:ok, exchange} ->
+        # Use the stored URL directly — it already includes scheme, host, port (if
+        # non-standard), and path, so no manual reconstruction is needed.
+        {:noreply, push_event(socket, "copy_to_clipboard", %{text: exchange.url})}
+
+      {:error, error} ->
+        Logger.error("Failed to fetch exchange #{exchange_id} for URL copy: #{inspect(error)}")
+        {:noreply, socket}
+    end
+  end
+
   def handle_event("toggle_pause", _params, socket) do
     new_paused_state = !socket.assigns.paused
 
@@ -791,19 +860,6 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     "connections" => {ReactiveProxyWeb.ProxyMonitor.ConnectionsTab, "connections-tab"}
   }
 
-  # Tab component mapping for all tabs (including passthrough)
-  @all_tabs %{
-    "http" => {ReactiveProxyWeb.ProxyMonitor.HttpTab, "http-tab"},
-    "websocket" => {ReactiveProxyWeb.ProxyMonitor.WebSocketTab, "websocket-tab"},
-    "websocket_messages" =>
-      {ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab, "websocket-messages-tab"},
-    "ssl_errors" => {ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab, "ssl-errors-tab"},
-    "applied_rules" => {ReactiveProxyWeb.ProxyMonitor.AppliedRulesTab, "applied-rules-tab"},
-    "passthrough" => {ReactiveProxyWeb.ProxyMonitor.PassthroughTab, "passthrough-tab"},
-    "metrics" => {ReactiveProxyWeb.ProxyMonitor.MetricsTab, "metrics-tab"},
-    "connections" => {ReactiveProxyWeb.ProxyMonitor.ConnectionsTab, "connections-tab"}
-  }
-
   # Consolidated row/rule expansion handlers
   def handle_event("client_expanded_row", %{"id" => row_id}, socket) do
     forward_row_event(socket.assigns.active_tab, :expand_row, row_id)
@@ -839,48 +895,26 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   end
 
   def handle_event("change_time_range", %{"time_range" => "custom"}, socket) do
-    # When custom is selected, just update the time_range assign
-    # The user will then need to set date_from and date_to
     updated_params =
       socket.assigns.url_params
       |> Map.put("time_range", "custom")
       |> Map.put("date_from", socket.assigns.date_from)
       |> Map.put("date_to", socket.assigns.date_to)
 
-    current_uri = build_current_uri(updated_params)
-
-    socket =
-      socket
-      |> assign(:time_range, :custom)
-      |> assign(:url_params, updated_params)
-      |> assign(:current_uri, current_uri)
-      |> push_patch(to: current_uri)
-
-    {:noreply, socket}
+    {:noreply, push_patch(socket, to: build_current_uri(updated_params))}
   end
 
   def handle_event("change_time_range", %{"time_range" => time_range_str}, socket) do
-    time_range = SafeParams.to_time_range(time_range_str)
-
-    # Update URL params with new time_range, clear custom date params
+    # Update URL params only — do NOT pre-assign :time_range here.
+    # handle_params will detect the change and call apply_time_range_update,
+    # which sends set_time_range to the active tab component.
     updated_params =
       socket.assigns.url_params
       |> Map.put("time_range", time_range_str)
       |> Map.delete("date_from")
       |> Map.delete("date_to")
 
-    current_uri = build_current_uri(updated_params)
-
-    # Tab components handle their own time range changes via their own events
-    # This handler is for global time_range assignment and URL sync only
-    socket =
-      socket
-      |> assign(:time_range, time_range)
-      |> assign(:url_params, updated_params)
-      |> assign(:current_uri, current_uri)
-      |> push_patch(to: current_uri)
-
-    {:noreply, socket}
+    {:noreply, push_patch(socket, to: build_current_uri(updated_params))}
   end
 
   # add_host_to_ignore and ignore_domain moved to HttpTab
@@ -1446,8 +1480,6 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   defp apply_time_range_update(socket, false, _opts), do: socket
 
   defp apply_time_range_update(socket, true, opts) do
-    # Note: Tab components handle their own data loading and filter state
-    # Parent only updates time range assigns and URL params
     %{
       new_time_range: new_time_range,
       new_date_from: new_date_from,
@@ -1456,6 +1488,12 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     } = opts
 
     current_uri = build_current_uri(url_params)
+
+    # Notify the active tab component so it reloads with the new time range
+    case Map.get(@all_tabs, socket.assigns.active_tab) do
+      {module, id} -> send_update(module, id: id, set_time_range: new_time_range)
+      nil -> :ok
+    end
 
     socket
     |> assign(:time_range, new_time_range)

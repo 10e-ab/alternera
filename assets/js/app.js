@@ -26,6 +26,24 @@ import TimelineChart from "./hooks/timeline_chart";
 import VariableInput from "./hooks/variable_input";
 import ResizableTable from "./hooks/resizable_table";
 import ObservatoryChart from "./hooks/observatory_chart";
+import { commandPaletteData, CommandPaletteHook } from "./hooks/command_palette";
+import { tenantSwitcherData } from "./hooks/tenant_switcher";
+import AdvancedSearchTab from "./hooks/advanced_search_tab";
+import { initKeyboardShortcuts, addTabShortcutHints } from "./hooks/keyboard_shortcuts";
+
+// Platform detection — used by command palette shortcut hints.
+// userAgentData is the modern API (Chromium 90+); navigator.platform is the deprecated
+// fallback for Firefox/Safari. Both return "MacIntel" on Apple Silicon, so the broad
+// .includes("MAC") check is intentional.
+window.ReactiveProxy = window.ReactiveProxy || {};
+window.ReactiveProxy.isMac = (navigator.userAgentData?.platform || navigator.platform).toUpperCase().includes("MAC");
+
+// Register commandPalette as an Alpine component via the alpine:init event,
+// which Alpine fires before starting — immune to loading-order changes.
+document.addEventListener("alpine:init", () => {
+  window.Alpine.data("commandPalette", commandPaletteData);
+  window.Alpine.data("tenantSwitcher", tenantSwitcherData);
+});
 
 // Download hook to handle file downloads from LiveView
 const DownloadHook = {
@@ -2014,6 +2032,8 @@ const liveSocket = new LiveSocket("/live", Socket, {
     ConnectionTimer: ConnectionTimer,
     PendingTimer: PendingTimer,
     ObservatoryChart: ObservatoryChart,
+    CommandPalette: CommandPaletteHook,
+    AdvancedSearchTab: AdvancedSearchTab,
     LiveOutput: {
       mounted() {
         this._userScrolled = false;
@@ -2047,6 +2067,7 @@ window.addEventListener("phx:page-loading-start", (_info) => topbar.show(300));
 window.addEventListener("phx:page-loading-stop", (_info) => topbar.hide());
 // connect if there are any LiveViews on the page
 liveSocket.connect();
+initKeyboardShortcuts();
 // expose liveSocket on window for web console debug logs and latency simulation:
 // >> liveSocket.enableDebug()
 // >> liveSocket.enableLatencySim(1000)  // enabled for duration of browser session

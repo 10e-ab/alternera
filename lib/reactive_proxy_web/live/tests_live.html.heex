@@ -22,7 +22,10 @@
 
     <%!-- Compilation Controls - Only show for Mocks and Spies tabs --%>
     <%= if @active_tab in ["mocks", "spies"] do %>
-      <div class="flex flex-wrap items-center gap-3 bg-gray-50 dark:bg-gray-800 rounded-lg px-4 py-3 border border-gray-200 dark:border-gray-700">
+      <div
+        data-palette-section="Actions"
+        class="flex flex-wrap items-center gap-3 bg-gray-50 dark:bg-gray-800 rounded-lg px-4 py-3 border border-gray-200 dark:border-gray-700"
+      >
         <%!-- Compile Button - changes based on active tab --%>
         <button
           phx-click={"compile_#{@active_tab}"}
@@ -52,6 +55,7 @@
           <select
             name="version"
             id="version-select"
+            aria-label="Select version"
             disabled={@compiling}
             class="block w-48 px-3 py-2 text-sm border border-gray-300 dark:border-gray-600 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500 dark:bg-gray-700 dark:text-white"
           >
@@ -154,7 +158,10 @@
   </div>
 
   <%!-- Tab Navigation --%>
-  <div class="bg-white dark:bg-gray-800 shadow-sm rounded-lg mb-6 px-6">
+  <div
+    data-palette-section="Navigation"
+    class="bg-white dark:bg-gray-800 shadow-sm rounded-lg mb-6 px-6"
+  >
     <.reactive_tabs
       id="tests-tabs"
       active={@active_tab}

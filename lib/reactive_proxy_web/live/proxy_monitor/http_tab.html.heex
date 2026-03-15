@@ -156,22 +156,27 @@
   </.statistics_panel>
 
   <%!-- Filter Panel --%>
-  <div class={[
-    "mb-6 bg-white dark:bg-gray-800 shadow-sm rounded-lg transition-all",
-    if(@filters_collapsed, do: "px-3 py-1.5", else: "p-4")
-  ]}>
+  <div
+    data-palette-section="Filters"
+    class={[
+      "mb-6 bg-white dark:bg-gray-800 shadow-sm rounded-lg transition-all",
+      if(@filters_collapsed, do: "px-3 py-1.5", else: "p-4")
+    ]}
+  >
     <div :if={@filters_collapsed} class="flex items-center gap-2">
       <button
         type="button"
         phx-click="toggle_filters"
         phx-target={@myself}
-        class="flex items-center gap-1.5 flex-1 text-left hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
-        aria-label="Expand filters"
+        data-palette-section="Actions"
+        data-palette-expand-filters
+        class="flex items-center gap-1.5 flex-1 min-w-0 text-left cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
+        aria-label="Expand Filters"
       >
         <div class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-400">
           <.icon name="hero-chevron-right" class="w-4 h-4" />
         </div>
-        <h3 class="flex-1 text-sm font-semibold text-gray-900 dark:text-white">
+        <h3 class="text-sm font-semibold text-gray-900 dark:text-white">
           Filters
         </h3>
         <span
@@ -180,51 +185,74 @@
         >
           {@active_filter_count}
         </span>
-        <span class="text-sm text-gray-500 dark:text-gray-400">
-          Showing {@displayed_count} of {@http_total_count} exchanges
-        </span>
       </button>
-      <button
-        type="button"
-        phx-click="clear_filters"
-        phx-target={@myself}
-        disabled={@active_filter_count == 0}
-        class={[
-          "p-1.5 rounded transition-colors",
-          if(@active_filter_count > 0,
-            do:
-              "text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700",
-            else: "text-gray-300 dark:text-gray-600 cursor-not-allowed"
-          )
-        ]}
-        title="Clear all filters"
-      >
-        <.icon name="hero-x-mark" class="w-4 h-4" />
-      </button>
-      <%!-- Pause/Resume button (icon only in collapsed) --%>
-      <button
-        type="button"
-        phx-click="toggle_pause"
-        phx-target={@myself}
-        class={"p-1.5 rounded transition-colors " <> if(@paused, do: "text-amber-600 hover:text-amber-700 dark:text-amber-400 dark:hover:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-900/30", else: "text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700")}
-        title={if @paused, do: "Resume", else: "Pause"}
-      >
-        <%= if @paused do %>
-          <.icon name="hero-play" class="w-4 h-4" />
-        <% else %>
-          <.icon name="hero-pause" class="w-4 h-4" />
-        <% end %>
-      </button>
-      <%!-- Refresh button (icon only in collapsed) --%>
-      <button
-        type="button"
-        phx-click="refresh"
-        phx-target={@myself}
-        class="p-1.5 text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/30 rounded transition-colors"
-        title="Refresh"
-      >
-        <.icon name="hero-arrow-path" class="w-4 h-4" />
-      </button>
+      <form phx-change="change_http_time_range" phx-target={@myself}>
+        <select
+          name="time_range"
+          aria-label="Time Range"
+          class="text-xs border border-gray-300 dark:border-gray-600 rounded px-2 py-1 bg-white dark:bg-gray-700 dark:text-gray-300 focus:outline-none focus:ring-1 focus:ring-blue-500 cursor-pointer"
+        >
+          <%= for {label, value} <- FilterHelpers.time_range_options() do %>
+            <option
+              value={value}
+              selected={
+                if @http_time_range == :custom,
+                  do: value == "custom",
+                  else: to_string(@http_time_range) == value
+              }
+            >
+              {label}
+            </option>
+          <% end %>
+        </select>
+      </form>
+      <span class="text-sm text-gray-500 dark:text-gray-400 whitespace-nowrap">
+        Showing {@displayed_count} of {@http_total_count} exchanges
+      </span>
+      <div data-palette-section="Actions" class="flex items-center gap-1">
+        <button
+          type="button"
+          phx-click="clear_filters"
+          phx-target={@myself}
+          disabled={@active_filter_count == 0}
+          class={[
+            "p-1.5 rounded transition-colors",
+            if(@active_filter_count > 0,
+              do:
+                "text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700",
+              else: "text-gray-300 dark:text-gray-600 cursor-not-allowed"
+            )
+          ]}
+          title="Clear all filters"
+          aria-label="Clear Filters"
+        >
+          <.icon name="hero-x-mark" class="w-4 h-4" />
+        </button>
+        <button
+          type="button"
+          phx-click="toggle_pause"
+          phx-target={@myself}
+          class={"p-1.5 rounded transition-colors " <> if(@paused, do: "text-amber-600 hover:text-amber-700 dark:text-amber-400 dark:hover:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-900/30", else: "text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700")}
+          title={if @paused, do: "Resume", else: "Pause"}
+          aria-label={if @paused, do: "Resume", else: "Pause"}
+        >
+          <%= if @paused do %>
+            <.icon name="hero-play" class="w-4 h-4" />
+          <% else %>
+            <.icon name="hero-pause" class="w-4 h-4" />
+          <% end %>
+        </button>
+        <button
+          type="button"
+          phx-click="refresh"
+          phx-target={@myself}
+          class="p-1.5 text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/30 rounded transition-colors"
+          title="Refresh"
+          aria-label="Refresh"
+        >
+          <.icon name="hero-arrow-path" class="w-4 h-4" />
+        </button>
+      </div>
     </div>
 
     <button
@@ -232,8 +260,9 @@
       type="button"
       phx-click="toggle_filters"
       phx-target={@myself}
-      class="flex items-center gap-1.5 mb-4 w-full text-left hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
-      aria-label="Collapse filters"
+      data-palette-section="Actions"
+      class="flex items-center gap-1.5 mb-4 w-full text-left cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
+      aria-label="Collapse Filters"
     >
       <div class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-400">
         <.icon name="hero-chevron-down" class="w-4 h-4" />
@@ -570,7 +599,10 @@
   </div>
 
   <%!-- HTTP Exchange Table --%>
-  <div class="bg-white dark:bg-gray-800 shadow-sm rounded-lg overflow-hidden">
+  <div
+    data-palette-section="HTTP Exchanges"
+    class="bg-white dark:bg-gray-800 shadow-sm rounded-lg overflow-hidden"
+  >
     <.http_exchange_table
       stream={@streams.http_exchanges}
       timezone={@timezone}

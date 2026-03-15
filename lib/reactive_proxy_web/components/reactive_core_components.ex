@@ -326,6 +326,10 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
     default: nil,
     doc: "function that takes a row and returns a navigate URL, making the entire row clickable"
 
+  attr :row_label, :any,
+    default: nil,
+    doc: "function that takes a row and returns an aria-label string for the row link"
+
   attr :resizable, :boolean,
     default: true,
     doc: "whether columns can be resized by dragging"
@@ -349,6 +353,7 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
         id={"resizable-table-#{@id}"}
         phx-hook={@resizable && "ResizableTable"}
         data-table-id={@id}
+        data-palette-table
         class={[
           "bg-white dark:bg-gray-800 shadow-sm rounded-lg overflow-hidden",
           @bordered && "border border-gray-200 dark:border-gray-600"
@@ -404,6 +409,8 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
               <%= if @resizable do %>
                 <button
                   type="button"
+                  data-palette-section="Actions"
+                  aria-label="Reset column widths"
                   class="reset-column-widths absolute right-0 top-0 bottom-0 flex items-center justify-center px-3 text-gray-400/70 hover:text-blue-500 bg-gray-100 dark:bg-gray-700/90 border-none cursor-pointer transition-colors z-20"
                   title="Reset column widths"
                 >
@@ -451,6 +458,7 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
                     <.link
                       id={dom_id}
                       navigate={@row_navigate.(row)}
+                      aria-label={@row_label && @row_label.(row)}
                       class={[
                         "flex items-center w-full hover:bg-gray-50 dark:hover:bg-gray-700/50 cursor-pointer",
                         @resizable && "pr-6"
@@ -474,6 +482,7 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
                   <% else %>
                     <div
                       id={dom_id}
+                      data-palette-row
                       class={[
                         "flex items-center w-full hover:bg-gray-50 dark:hover:bg-gray-700/50",
                         @resizable && "pr-6"
@@ -891,6 +900,7 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
     ~H"""
     <div
       :if={@total_count > 0 && @total_pages > 1}
+      data-palette-pagination
       class="px-4 py-3 flex items-center justify-between border-t border-gray-200 dark:border-gray-700 sm:px-6 bg-white dark:bg-gray-800 rounded-b-lg"
     >
       <%!-- Mobile: Simple Previous/Next --%>
@@ -931,9 +941,11 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
           <nav
             class="relative z-0 inline-flex rounded-md shadow-sm -space-x-px"
             aria-label="Pagination"
+            data-palette-pagination
           >
             <button
               type="button"
+              aria-label="Previous page"
               phx-click={@prev_event}
               phx-target={@target}
               phx-value-page={if @use_page_value, do: @prev_page, else: nil}
@@ -952,6 +964,7 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
               <% else %>
                 <button
                   type="button"
+                  aria-label={"Page #{page}#{if page == @current_page, do: " (current)", else: ""}"}
                   phx-click={@goto_event}
                   phx-target={@target}
                   phx-value-page={page}
@@ -972,6 +985,7 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
 
             <button
               type="button"
+              aria-label="Next page"
               phx-click={@next_event}
               phx-target={@target}
               phx-value-page={if @use_page_value, do: @next_page, else: nil}
@@ -1059,7 +1073,7 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
     assigns = assign(assigns, :padding_class, padding_class)
 
     ~H"""
-    <div class={["bg-white dark:bg-gray-800 shadow rounded-lg", @class]}>
+    <div data-palette-section={@title} class={["bg-white dark:bg-gray-800 shadow rounded-lg", @class]}>
       <div class={@padding_class}>
         <div class={[@action != [] && "flex items-center justify-between", "mb-4"]}>
           <div>

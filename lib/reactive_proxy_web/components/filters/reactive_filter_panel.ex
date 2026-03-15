@@ -105,32 +105,71 @@ defmodule ReactiveProxyWeb.Filters.ReactiveFilterPanel do
 
   attr :class, :string, default: "", doc: "Additional CSS classes for the container"
 
+  attr :palette_section, :string,
+    default: "Filters",
+    doc: "Section name shown in the Focus/Jump palette for inputs inside this panel"
+
   attr :paused, :boolean, default: false, doc: "Whether updates are paused"
   attr :pause_event, :string, default: nil, doc: "Event name for toggle pause"
 
+  attr :refresh_event, :string,
+    default: nil,
+    doc: "Event name for refresh (renders icon-only refresh in collapsed view)"
+
   slot :inner_block, required: true, doc: "Filter input components"
-  slot :action, doc: "Custom action buttons (shown next to clear button in expanded view)"
+  slot :action, doc: "Custom action buttons (shown next to clear button in expanded view only)"
+
+  slot :collapsed_extra,
+    doc:
+      "Optional controls rendered on the right side of the collapsed bar (e.g. a compact time range select)."
 
   def reactive_filter_panel(assigns) do
     ~H"""
-    <div class={[
-      "mb-6 bg-white dark:bg-gray-800 shadow-sm rounded-lg transition-all",
-      if(@collapsed, do: "px-3 py-1.5", else: "p-4"),
-      @class
-    ]}>
+    <div
+      data-palette-section={@palette_section}
+      class={[
+        "mb-6 bg-white dark:bg-gray-800 shadow-sm rounded-lg transition-all",
+        if(@collapsed, do: "px-3 py-1.5", else: "p-4"),
+        @class
+      ]}
+    >
+      <%!-- Always-present palette toggle: label reflects current state so the palette
+           always discovers the correct action regardless of scan timing. The visual
+           buttons below are excluded from the palette to avoid duplicates. --%>
+      <button
+        type="button"
+        phx-click={@toggle_event}
+        phx-target={@target}
+        data-palette-section="Actions"
+        data-palette-action
+        aria-label={
+          if @collapsed,
+            do: "Expand #{@item_type} filters",
+            else: "Collapse #{@item_type} filters"
+        }
+        tabindex="-1"
+        aria-hidden="true"
+        class="absolute opacity-0 pointer-events-none w-0 h-0 overflow-hidden"
+      >
+        {if @collapsed, do: "Expand #{@item_type} filters", else: "Collapse #{@item_type} filters"}
+      </button>
+
       <%!-- Collapsed view --%>
       <div :if={@collapsed} class="flex items-center gap-2">
+        <%!-- Expand button: chevron + title + active count badge only --%>
         <button
           type="button"
           phx-click={@toggle_event}
           phx-target={@target}
-          class="flex items-center gap-1.5 flex-1 text-left hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
-          aria-label="Expand filters"
+          data-palette-expand-filters
+          data-palette-section="Actions"
+          class="flex items-center gap-1.5 flex-1 min-w-0 text-left cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
+          aria-label="Expand Filters"
         >
           <div class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-400">
             <.icon name="hero-chevron-right" class="w-4 h-4" />
           </div>
-          <h3 class="flex-1 text-sm font-semibold text-gray-900 dark:text-white">
+          <h3 class="text-sm font-semibold text-gray-900 dark:text-white">
             Filters
           </h3>
           <span
@@ -139,46 +178,71 @@ defmodule ReactiveProxyWeb.Filters.ReactiveFilterPanel do
           >
             {@active_filter_count}
           </span>
-          <span class="text-sm text-gray-500 dark:text-gray-400">
-            Showing {@displayed_count} of {@total_count} {@item_type}
-          </span>
         </button>
-        <button
-          type="button"
-          phx-click={@clear_event}
-          phx-target={@target}
-          disabled={@active_filter_count == 0}
-          class={[
-            "p-1.5 rounded transition-colors",
-            if(@active_filter_count > 0,
-              do:
-                "text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700",
-              else: "text-gray-300 dark:text-gray-600 cursor-not-allowed"
-            )
-          ]}
-          title="Clear all filters"
-        >
-          <.icon name="hero-x-mark" class="w-4 h-4" />
-        </button>
-        <%!-- Pause button in collapsed view --%>
-        <button
-          :if={@pause_event}
-          type="button"
-          phx-click={@pause_event}
-          phx-target={@target}
-          class={"p-1.5 rounded transition-colors " <> if(@paused, do: "text-amber-600 hover:text-amber-700 dark:text-amber-400 dark:hover:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-900/30", else: "text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700")}
-          title={if @paused, do: "Resume", else: "Pause"}
-        >
-          <%= if @paused do %>
-            <.icon name="hero-play" class="w-4 h-4" />
-          <% else %>
-            <.icon name="hero-pause" class="w-4 h-4" />
-          <% end %>
-        </button>
-        <%!-- Action buttons in collapsed view --%>
-        <%= for action <- @action do %>
-          {render_slot(action)}
+        <%!-- Optional collapsed controls (e.g. time range select) --%>
+        <%= for extra <- @collapsed_extra do %>
+          {render_slot(extra)}
         <% end %>
+        <%!-- Item count (right side) --%>
+        <span class="text-sm text-gray-500 dark:text-gray-400 whitespace-nowrap">
+          Showing {@displayed_count} of {@total_count} {@item_type}
+        </span>
+        <%!-- Collapsed action buttons --%>
+        <div data-palette-section="Actions" class="flex items-center gap-2">
+          <%!-- Clear button --%>
+          <button
+            type="button"
+            phx-click={@clear_event}
+            phx-target={@target}
+            disabled={@active_filter_count == 0}
+            class={[
+              "p-1.5 rounded transition-colors",
+              if(@active_filter_count > 0,
+                do:
+                  "text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700",
+                else: "text-gray-300 dark:text-gray-600 cursor-not-allowed"
+              )
+            ]}
+            title="Clear all filters"
+            aria-label="Clear Filters"
+          >
+            <.icon name="hero-x-mark" class="w-4 h-4" />
+          </button>
+          <%!-- Pause button in collapsed view --%>
+          <button
+            :if={@pause_event}
+            type="button"
+            phx-click={@pause_event}
+            phx-target={@target}
+            class={"p-1.5 rounded transition-colors " <> if(@paused, do: "text-amber-600 hover:text-amber-700 dark:text-amber-400 dark:hover:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-900/30", else: "text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700")}
+            title={if @paused, do: "Resume", else: "Pause"}
+            aria-label={if @paused, do: "Resume", else: "Pause"}
+          >
+            <%= if @paused do %>
+              <.icon name="hero-play" class="w-4 h-4" />
+            <% else %>
+              <.icon name="hero-pause" class="w-4 h-4" />
+            <% end %>
+          </button>
+          <%!-- Refresh button in collapsed view --%>
+          <button
+            :if={@refresh_event}
+            type="button"
+            phx-click={@refresh_event}
+            phx-target={@target}
+            class="p-1.5 text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/30 rounded transition-colors"
+            title="Refresh"
+            aria-label="Refresh"
+          >
+            <.icon name="hero-arrow-path" class="w-4 h-4" />
+          </button>
+          <%!-- Action buttons in collapsed view (skip when pause/refresh attrs are used to avoid duplicates) --%>
+          <%= if is_nil(@pause_event) and is_nil(@refresh_event) do %>
+            <%= for action <- @action do %>
+              {render_slot(action)}
+            <% end %>
+          <% end %>
+        </div>
       </div>
 
       <%!-- Expanded view --%>
@@ -187,8 +251,9 @@ defmodule ReactiveProxyWeb.Filters.ReactiveFilterPanel do
         type="button"
         phx-click={@toggle_event}
         phx-target={@target}
-        class="flex items-center gap-1.5 mb-4 w-full text-left hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
-        aria-label="Collapse filters"
+        data-palette-section="Actions"
+        class="flex items-center gap-1.5 mb-4 w-full text-left cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
+        aria-label="Collapse Filters"
       >
         <div class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-400">
           <.icon name="hero-chevron-down" class="w-4 h-4" />
@@ -213,12 +278,13 @@ defmodule ReactiveProxyWeb.Filters.ReactiveFilterPanel do
           <div class="text-sm text-gray-600 dark:text-gray-400">
             Showing {@displayed_count} of {@total_count} {@item_type}
           </div>
-          <div class="flex items-center gap-2">
+          <div data-palette-section="Actions" class="flex items-center gap-2">
             <button
               type="button"
               phx-click={@clear_event}
               phx-target={@target}
               disabled={@active_filter_count == 0}
+              aria-label="Clear Filters"
               class={[
                 "h-[38px] px-4 text-sm rounded-md focus:outline-none focus:ring-2 focus:ring-gray-500 flex items-center",
                 if(@active_filter_count > 0,

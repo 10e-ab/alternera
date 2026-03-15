@@ -157,6 +157,12 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
   end
 
   @impl true
+  # Command palette: clear_filters is a no-op for MetricsTab as it has no filter state,
+  # but we must handle it explicitly to avoid the catch-all silently ignoring it.
+  def update(%{clear_filters: true}, socket) do
+    {:ok, socket}
+  end
+
   def update(%{timeline_zoom: %{"from" => from_iso, "to" => to_iso}}, socket) do
     # Forwarded from parent LiveView (JS hooks pushEvent to parent, not component)
     socket = handle_timeline_zoom(socket, from_iso, to_iso)

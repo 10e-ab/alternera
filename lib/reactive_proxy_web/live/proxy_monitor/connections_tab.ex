@@ -64,6 +64,10 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
     {:ok, assign(socket, :expanded_rows, expanded_rows)}
   end
 
+  def update(%{clear_filters: true}, socket) do
+    {:ok, do_clear_conn_filters(socket)}
+  end
+
   def update(%{refresh: true}, socket) do
     has_expanded = MapSet.size(socket.assigns.expanded_rows) > 0
 
@@ -348,6 +352,10 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
   end
 
   def handle_event("clear_conn_filters", _params, socket) do
+    {:noreply, do_clear_conn_filters(socket)}
+  end
+
+  defp do_clear_conn_filters(socket) do
     filters = default_filters()
     time_range = get_effective_time_range(socket)
 
@@ -357,20 +365,17 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
     stats =
       load_connection_stats(socket.assigns.subtab, socket.assigns.tenant_id, time_range, filters)
 
-    socket =
-      socket
-      |> assign(:conn_filters, filters)
-      |> assign(:conn_filter_form, to_form(filters))
-      |> assign(:conn_active_filter_count, 0)
-      |> assign(:conn_page, 1)
-      |> assign(:conn_total_count, total_count)
-      |> assign(:conn_stats, stats)
-      |> stream(:connections, connections, reset: true)
-      |> assign(:conn_displayed_count, length(connections))
-
     notify_parent({:url_params_changed, conn_filters_to_url_params(filters)})
 
-    {:noreply, socket}
+    socket
+    |> assign(:conn_filters, filters)
+    |> assign(:conn_filter_form, to_form(filters))
+    |> assign(:conn_active_filter_count, 0)
+    |> assign(:conn_page, 1)
+    |> assign(:conn_total_count, total_count)
+    |> assign(:conn_stats, stats)
+    |> stream(:connections, connections, reset: true)
+    |> assign(:conn_displayed_count, length(connections))
   end
 
   # --- Private functions ---
