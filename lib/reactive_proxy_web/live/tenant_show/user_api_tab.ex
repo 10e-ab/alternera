@@ -124,59 +124,50 @@ defmodule ReactiveProxyWeb.TenantShow.UserApiTab do
   end
 
   def handle_event("create_api_key", %{"create_api_key" => params}, socket) do
-    current_user = socket.assigns.current_user
-
     expires_in_days = String.to_integer(params["expires_in_days"] || "30")
     expires_at = DateTime.add(DateTime.utc_now(), expires_in_days, :day)
-
     role_str = params["role"] || "log_viewer"
 
-    with {:ok, role} <- parse_role(role_str) do
-      raw_tenant_id = params["tenant_id"]
+    case parse_role(role_str) do
+      {:ok, role} ->
+        {:noreply, do_create_api_key(socket, params, role, expires_at)}
 
-      tenant_id =
-        if raw_tenant_id == "" or is_nil(raw_tenant_id), do: nil, else: raw_tenant_id
-
-      raw_default_tenant_id = params["default_tenant_id"]
-
-      default_tenant_id =
-        if raw_default_tenant_id == "" or is_nil(raw_default_tenant_id),
-          do: nil,
-          else: raw_default_tenant_id
-
-      create_params = %{
-        name: params["name"],
-        expires_at: expires_at,
-        role: role,
-        tenant_id: tenant_id,
-        default_tenant_id: default_tenant_id
-      }
-
-      case ApiKey.create(create_params, actor: current_user) do
-        {:ok, api_key} ->
-          api_key_string = api_key.__metadata__[:plaintext_api_key]
-
-          socket =
-            socket
-            |> assign(:new_api_key_credentials, api_key_string)
-            |> assign(:create_form_error, nil)
-            |> assign(:show_create_modal, true)
-            |> load_api_keys()
-
-          {:noreply, socket}
-
-        {:error, error} ->
-          Logger.error("Failed to create API key for user #{current_user.id}: #{inspect(error)}")
-
-          socket = assign(socket, :create_form_error, format_errors(error))
-          {:noreply, socket}
-      end
-    else
       {:error, msg} ->
         Logger.error("Invalid role in create_api_key: #{msg}")
         {:noreply, assign(socket, :create_form_error, msg)}
     end
   end
+
+  defp do_create_api_key(socket, params, role, expires_at) do
+    current_user = socket.assigns.current_user
+
+    tenant_id = nilify_blank(params["tenant_id"])
+    default_tenant_id = nilify_blank(params["default_tenant_id"])
+
+    create_params = %{
+      name: params["name"],
+      expires_at: expires_at,
+      role: role,
+      tenant_id: tenant_id,
+      default_tenant_id: default_tenant_id
+    }
+
+    case ApiKey.create(create_params, actor: current_user) do
+      {:ok, api_key} ->
+        socket
+        |> assign(:new_api_key_credentials, api_key.__metadata__[:plaintext_api_key])
+        |> assign(:create_form_error, nil)
+        |> assign(:show_create_modal, true)
+        |> load_api_keys()
+
+      {:error, error} ->
+        Logger.error("Failed to create API key for user #{current_user.id}: #{inspect(error)}")
+        assign(socket, :create_form_error, format_errors(error))
+    end
+  end
+
+  defp nilify_blank(val) when val == "" or is_nil(val), do: nil
+  defp nilify_blank(val), do: val
 
   def handle_event("delete_api_key", %{"api-key-id" => api_key_id}, socket) do
     api_key = Enum.find(socket.assigns.all_api_keys, &(&1.id == api_key_id))
@@ -273,50 +264,39 @@ defmodule ReactiveProxyWeb.TenantShow.UserApiTab do
   def handle_event("update_api_key", %{"edit_api_key" => params}, socket) do
     api_key = socket.assigns.edit_api_key
     current_user = socket.assigns.current_user
-
-    raw_tenant_id = params["tenant_id"]
-
-    tenant_id =
-      if raw_tenant_id == "" or is_nil(raw_tenant_id), do: nil, else: raw_tenant_id
-
-    raw_default_tenant_id = params["default_tenant_id"]
-
-    default_tenant_id =
-      if raw_default_tenant_id == "" or is_nil(raw_default_tenant_id),
-        do: nil,
-        else: raw_default_tenant_id
-
     role_str = params["role"] || to_string(api_key.role)
 
-    with {:ok, role} <- parse_role(role_str) do
-      update_params = %{
-        name: params["name"],
-        role: role,
-        tenant_id: tenant_id,
-        default_tenant_id: default_tenant_id
-      }
+    case parse_role(role_str) do
+      {:ok, role} ->
+        {:noreply, do_update_api_key(socket, api_key, params, role, current_user)}
 
-      case ApiKey.update(api_key, update_params, actor: current_user) do
-        {:ok, _updated} ->
-          socket =
-            socket
-            |> assign(:edit_api_key, nil)
-            |> assign(:edit_form_error, nil)
-            |> assign(:edit_form_selected_tenant_id, nil)
-            |> load_api_keys()
-
-          notify_parent({:success, "API key updated successfully"})
-          {:noreply, socket}
-
-        {:error, error} ->
-          Logger.error("Failed to update API key #{api_key.id}: #{inspect(error)}")
-          socket = assign(socket, :edit_form_error, format_errors(error))
-          {:noreply, socket}
-      end
-    else
       {:error, msg} ->
         Logger.error("Invalid role in update_api_key: #{msg}")
         {:noreply, assign(socket, :edit_form_error, msg)}
+    end
+  end
+
+  defp do_update_api_key(socket, api_key, params, role, current_user) do
+    update_params = %{
+      name: params["name"],
+      role: role,
+      tenant_id: nilify_blank(params["tenant_id"]),
+      default_tenant_id: nilify_blank(params["default_tenant_id"])
+    }
+
+    case ApiKey.update(api_key, update_params, actor: current_user) do
+      {:ok, _updated} ->
+        notify_parent({:success, "API key updated successfully"})
+
+        socket
+        |> assign(:edit_api_key, nil)
+        |> assign(:edit_form_error, nil)
+        |> assign(:edit_form_selected_tenant_id, nil)
+        |> load_api_keys()
+
+      {:error, error} ->
+        Logger.error("Failed to update API key #{api_key.id}: #{inspect(error)}")
+        assign(socket, :edit_form_error, format_errors(error))
     end
   end
 
@@ -339,62 +319,67 @@ defmodule ReactiveProxyWeb.TenantShow.UserApiTab do
 
       old_key ->
         expires_at = DateTime.add(DateTime.utc_now(), String.to_integer(days_str), :day)
-
-        # Disable old key first so there's no window with two active keys
-        case ApiKey.update(old_key, %{disabled: true}, actor: current_user) do
-          {:ok, _disabled_key} ->
-            case ApiKey.create(
-                   %{
-                     tenant_id: old_key.tenant_id,
-                     name: old_key.name,
-                     expires_at: expires_at,
-                     role: old_key.role,
-                     default_tenant_id: old_key.default_tenant_id
-                   },
-                   actor: current_user
-                 ) do
-              {:ok, new_key} ->
-                generated_key = new_key.__metadata__[:plaintext_api_key]
-
-                case ApiKey.destroy(old_key, actor: current_user) do
-                  :ok ->
-                    :ok
-
-                  {:error, e} ->
-                    Logger.error("Failed to destroy old key during regeneration: #{inspect(e)}")
-                end
-
-                socket =
-                  socket
-                  |> assign(:regenerate_api_key_id, nil)
-                  |> assign(:new_api_key_credentials, generated_key)
-                  |> assign(:show_create_modal, true)
-                  |> load_api_keys()
-
-                {:noreply, socket}
-
-              {:error, error} ->
-                Logger.error("Failed to regenerate API key: #{inspect(error)}")
-
-                # Roll back — re-enable the old key since creation failed
-                case ApiKey.update(old_key, %{disabled: false}, actor: current_user) do
-                  {:ok, _} ->
-                    :ok
-
-                  {:error, e} ->
-                    Logger.error(
-                      "Failed to re-enable old key after failed regeneration: #{inspect(e)}"
-                    )
-                end
-
-                {:noreply, assign(socket, :regenerate_api_key_id, nil)}
-            end
-
-          {:error, error} ->
-            Logger.error("Failed to disable old key before regeneration: #{inspect(error)}")
-            {:noreply, assign(socket, :regenerate_api_key_id, nil)}
-        end
+        {:noreply, user_tab_perform_regenerate(old_key, expires_at, current_user, socket)}
     end
+  end
+
+  defp user_tab_perform_regenerate(old_key, expires_at, current_user, socket) do
+    case ApiKey.update(old_key, %{disabled: true}, actor: current_user) do
+      {:ok, _} ->
+        user_tab_regenerate_create(old_key, expires_at, current_user, socket)
+
+      {:error, error} ->
+        Logger.error("Failed to disable old key before regeneration: #{inspect(error)}")
+        notify_parent({:error, "Failed to regenerate API key"})
+        assign(socket, :regenerate_api_key_id, nil)
+    end
+  end
+
+  defp user_tab_regenerate_create(old_key, expires_at, current_user, socket) do
+    case ApiKey.create(
+           %{
+             tenant_id: old_key.tenant_id,
+             name: old_key.name,
+             expires_at: expires_at,
+             role: old_key.role,
+             default_tenant_id: old_key.default_tenant_id
+           },
+           actor: current_user
+         ) do
+      {:ok, new_key} ->
+        generated_key = new_key.__metadata__[:plaintext_api_key]
+
+        case ApiKey.destroy(old_key, actor: current_user) do
+          :ok ->
+            :ok
+
+          {:error, e} ->
+            Logger.error("Failed to destroy old key during regeneration: #{inspect(e)}")
+        end
+
+        socket
+        |> assign(:regenerate_api_key_id, nil)
+        |> assign(:new_api_key_credentials, generated_key)
+        |> assign(:show_create_modal, true)
+        |> load_api_keys()
+
+      {:error, error} ->
+        Logger.error("Failed to regenerate API key: #{inspect(error)}")
+        user_tab_rollback_disable(old_key, current_user, socket)
+    end
+  end
+
+  defp user_tab_rollback_disable(old_key, current_user, socket) do
+    case ApiKey.update(old_key, %{disabled: false}, actor: current_user) do
+      {:ok, _} ->
+        notify_parent({:error, "Failed to regenerate API key"})
+
+      {:error, e} ->
+        Logger.error("Failed to re-enable old key after failed regeneration: #{inspect(e)}")
+        notify_parent({:error, "Failed to regenerate — your old key may be disabled"})
+    end
+
+    assign(socket, :regenerate_api_key_id, nil)
   end
 
   def handle_event("revoke_api_key", %{"api-key-id" => key_id}, socket) do

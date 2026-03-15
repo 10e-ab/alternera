@@ -162,34 +162,54 @@ defmodule ReactiveProxy.Mcp.SessionTools do
               {:error, "Tenant-scoped API keys cannot switch tenants"}
 
             api_key && api_key.role == :super_admin ->
-              # Super admin key — can switch to any tenant
-              case Ash.get(ReactiveProxy.Accounts.Tenant, tenant_id,
-                     actor: ReactiveProxy.SystemActor.new()
-                   ) do
-                {:ok, tenant} ->
-                  SessionStore.set_tenant(session_id, tenant_id)
-
-                  {:ok,
-                   %{
-                     tenant_id: tenant_id,
-                     tenant_name: tenant.name,
-                     role: :super_admin,
-                     message: "Switched to tenant #{tenant.name}"
-                   }}
-
-                {:error, error} ->
-                  Logger.error(
-                    "Failed to load tenant #{tenant_id} for switch_tenant: #{inspect(error)}"
-                  )
-
-                  {:error, "Tenant #{tenant_id} not found"}
-              end
+              switch_tenant_super_admin(session_id, tenant_id, actor)
 
             true ->
               {:error, "Could not determine key scope"}
           end
         end
       end
+    end
+  end
+
+  defp switch_tenant_super_admin(session_id, tenant_id, actor) do
+    import Ash.Query
+
+    membership_query =
+      ReactiveProxy.Accounts.UserTenantMembership
+      |> filter(user_id == ^actor.id and tenant_id == ^tenant_id and not disabled)
+
+    case Ash.read_one(membership_query, actor: ReactiveProxy.SystemActor.new()) do
+      {:ok, nil} ->
+        {:error, "You are not a member of tenant #{tenant_id}"}
+
+      {:ok, _membership} ->
+        case Ash.get(ReactiveProxy.Accounts.Tenant, tenant_id,
+               actor: ReactiveProxy.SystemActor.new()
+             ) do
+          {:ok, tenant} ->
+            SessionStore.set_tenant(session_id, tenant_id)
+
+            {:ok,
+             %{
+               tenant_id: tenant_id,
+               tenant_name: tenant.name,
+               role: :super_admin,
+               message: "Switched to tenant #{tenant.name}"
+             }}
+
+          {:error, error} ->
+            Logger.error(
+              "Failed to load tenant #{tenant_id} for switch_tenant: #{inspect(error)}"
+            )
+
+            {:error, "Tenant #{tenant_id} not found"}
+        end
+
+      {:error, error} ->
+        Logger.error("Failed to verify membership for switch_tenant: #{inspect(error)}")
+
+        {:error, "Could not verify tenant membership"}
     end
   end
 

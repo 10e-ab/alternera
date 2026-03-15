@@ -22,6 +22,8 @@ defmodule ReactiveProxyWeb.Plugs.McpSessionTenant do
   def init(opts), do: opts
 
   @impl true
+  def call(%Plug.Conn{halted: true} = conn, _opts), do: conn
+
   def call(conn, _opts) do
     actor = Ash.PlugHelpers.get_actor(conn)
 
@@ -45,17 +47,21 @@ defmodule ReactiveProxyWeb.Plugs.McpSessionTenant do
         end
 
       if session_id do
-        Ash.PlugHelpers.set_context(conn, %{session_id: session_id})
+        existing_context = Ash.PlugHelpers.get_context(conn) || %{}
+        Ash.PlugHelpers.set_context(conn, Map.merge(existing_context, %{session_id: session_id}))
       else
         conn
       end
     end
   end
 
+  # Cap session IDs to 256 bytes to prevent memory bloat from malicious clients
+  @max_session_id_bytes 256
+
   defp get_session_id(conn) do
     case Plug.Conn.get_req_header(conn, "mcp-session-id") do
-      [session_id | _] -> session_id
-      [] -> nil
+      [session_id | _] when byte_size(session_id) <= @max_session_id_bytes -> session_id
+      _ -> nil
     end
   end
 

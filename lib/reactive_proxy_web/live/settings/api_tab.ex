@@ -132,69 +132,73 @@ defmodule ReactiveProxyWeb.Settings.ApiTab do
           |> DateTime.add(String.to_integer(days_str), :day)
           |> DateTime.truncate(:second)
 
-        # Disable old key first so there's no window with two active keys
-        case Ash.update(old_key, %{disabled: true}, actor: current_user) do
-          {:ok, _disabled_key} ->
-            case Ash.create(
-                   ReactiveProxy.Accounts.ApiKey,
-                   %{
-                     tenant_id: current_tenant.id,
-                     name: old_key.name,
-                     expires_at: expires_at,
-                     role: old_key.role,
-                     default_tenant_id: old_key.default_tenant_id
-                   },
-                   actor: current_user
-                 ) do
-              {:ok, new_key} ->
-                generated_key = new_key.__metadata__[:plaintext_api_key]
-
-                case Ash.destroy(old_key, actor: current_user) do
-                  :ok ->
-                    :ok
-
-                  {:error, e} ->
-                    Logger.error("Failed to destroy old key during regeneration: #{inspect(e)}")
-                end
-
-                api_keys = load_user_api_keys(current_user.id, current_user)
-
-                {:noreply,
-                 socket
-                 |> assign(:api_keys, api_keys)
-                 |> assign(:new_api_key, generated_key)
-                 |> assign(:regenerate_api_key_id, nil)
-                 |> notify_success("API key regenerated")}
-
-              {:error, error} ->
-                Logger.error("Failed to regenerate API key: #{inspect(error)}")
-
-                # Roll back — re-enable the old key since creation failed
-                case Ash.update(old_key, %{disabled: false}, actor: current_user) do
-                  {:ok, _} ->
-                    :ok
-
-                  {:error, e} ->
-                    Logger.error(
-                      "Failed to re-enable old key after failed regeneration: #{inspect(e)}"
-                    )
-                end
-
-                {:noreply,
-                 socket
-                 |> assign(:regenerate_api_key_id, nil)
-                 |> notify_error("Failed to regenerate API key")}
-            end
-
-          {:error, error} ->
-            Logger.error("Failed to disable old key before regeneration: #{inspect(error)}")
-
-            {:noreply,
-             socket
-             |> assign(:regenerate_api_key_id, nil)
-             |> notify_error("Failed to regenerate API key")}
-        end
+        {:noreply, perform_regenerate(old_key, expires_at, current_tenant, current_user, socket)}
     end
+  end
+
+  defp perform_regenerate(old_key, expires_at, current_tenant, current_user, socket) do
+    case Ash.update(old_key, %{disabled: true}, actor: current_user) do
+      {:ok, _} ->
+        regenerate_create(old_key, expires_at, current_tenant, current_user, socket)
+
+      {:error, error} ->
+        Logger.error("Failed to disable old key before regeneration: #{inspect(error)}")
+
+        socket
+        |> assign(:regenerate_api_key_id, nil)
+        |> notify_error("Failed to regenerate API key")
+    end
+  end
+
+  defp regenerate_create(old_key, expires_at, current_tenant, current_user, socket) do
+    case Ash.create(
+           ReactiveProxy.Accounts.ApiKey,
+           %{
+             tenant_id: current_tenant.id,
+             name: old_key.name,
+             expires_at: expires_at,
+             role: old_key.role,
+             default_tenant_id: old_key.default_tenant_id
+           },
+           actor: current_user
+         ) do
+      {:ok, new_key} ->
+        generated_key = new_key.__metadata__[:plaintext_api_key]
+
+        case Ash.destroy(old_key, actor: current_user) do
+          :ok ->
+            :ok
+
+          {:error, e} ->
+            Logger.error("Failed to destroy old key during regeneration: #{inspect(e)}")
+        end
+
+        api_keys = load_user_api_keys(current_user.id, current_user)
+
+        socket
+        |> assign(:api_keys, api_keys)
+        |> assign(:new_api_key, generated_key)
+        |> assign(:regenerate_api_key_id, nil)
+        |> notify_success("API key regenerated")
+
+      {:error, error} ->
+        Logger.error("Failed to regenerate API key: #{inspect(error)}")
+        settings_rollback_disable(old_key, current_user, socket)
+    end
+  end
+
+  defp settings_rollback_disable(old_key, current_user, socket) do
+    socket =
+      case Ash.update(old_key, %{disabled: false}, actor: current_user) do
+        {:ok, _} ->
+          notify_error(socket, "Failed to regenerate API key")
+
+        {:error, e} ->
+          Logger.error("Failed to re-enable old key after failed regeneration: #{inspect(e)}")
+          notify_error(socket, "Failed to regenerate — your old key may be disabled")
+      end
+
+    assign(socket, :regenerate_api_key_id, nil)
   end
 
   def handle_event("revoke_api_key", %{"id" => key_id}, socket) do

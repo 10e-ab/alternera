@@ -194,60 +194,65 @@ defmodule ReactiveProxyWeb.TenantShow.ApiTab do
 
       old_key ->
         expires_at = DateTime.add(DateTime.utc_now(), String.to_integer(days_str), :day)
-
-        # Disable old key first so there's no window with two active keys
-        case ApiKey.update(old_key, %{disabled: true}, actor: current_user) do
-          {:ok, _disabled_key} ->
-            case ApiKey.create(
-                   %{
-                     tenant_id: old_key.tenant_id,
-                     name: old_key.name,
-                     expires_at: expires_at,
-                     role: old_key.role
-                   },
-                   actor: current_user
-                 ) do
-              {:ok, new_key} ->
-                generated_key = new_key.__metadata__[:plaintext_api_key]
-
-                case ApiKey.destroy(old_key, actor: current_user) do
-                  :ok ->
-                    :ok
-
-                  {:error, e} ->
-                    Logger.error("Failed to destroy old key during regeneration: #{inspect(e)}")
-                end
-
-                socket =
-                  socket
-                  |> assign(:regenerate_api_key_id, nil)
-                  |> assign(:regenerated_key_value, generated_key)
-                  |> load_api_keys()
-
-                {:noreply, socket}
-
-              {:error, error} ->
-                Logger.error("Failed to regenerate API key: #{inspect(error)}")
-
-                # Roll back — re-enable the old key since creation failed
-                case ApiKey.update(old_key, %{disabled: false}, actor: current_user) do
-                  {:ok, _} ->
-                    :ok
-
-                  {:error, e} ->
-                    Logger.error(
-                      "Failed to re-enable old key after failed regeneration: #{inspect(e)}"
-                    )
-                end
-
-                {:noreply, assign(socket, :regenerate_api_key_id, nil)}
-            end
-
-          {:error, error} ->
-            Logger.error("Failed to disable old key before regeneration: #{inspect(error)}")
-            {:noreply, assign(socket, :regenerate_api_key_id, nil)}
-        end
+        {:noreply, perform_regenerate(old_key, expires_at, current_user, socket)}
     end
+  end
+
+  defp perform_regenerate(old_key, expires_at, current_user, socket) do
+    case ApiKey.update(old_key, %{disabled: true}, actor: current_user) do
+      {:ok, _} ->
+        regenerate_create(old_key, expires_at, current_user, socket)
+
+      {:error, error} ->
+        Logger.error("Failed to disable old key before regeneration: #{inspect(error)}")
+        notify_parent({:error, "Failed to regenerate API key"})
+        assign(socket, :regenerate_api_key_id, nil)
+    end
+  end
+
+  defp regenerate_create(old_key, expires_at, current_user, socket) do
+    case ApiKey.create(
+           %{
+             tenant_id: old_key.tenant_id,
+             name: old_key.name,
+             expires_at: expires_at,
+             role: old_key.role
+           },
+           actor: current_user
+         ) do
+      {:ok, new_key} ->
+        generated_key = new_key.__metadata__[:plaintext_api_key]
+
+        case ApiKey.destroy(old_key, actor: current_user) do
+          :ok ->
+            :ok
+
+          {:error, e} ->
+            Logger.error("Failed to destroy old key during regeneration: #{inspect(e)}")
+        end
+
+        socket
+        |> assign(:regenerate_api_key_id, nil)
+        |> assign(:regenerated_key_value, generated_key)
+        |> load_api_keys()
+
+      {:error, error} ->
+        Logger.error("Failed to regenerate API key: #{inspect(error)}")
+        rollback_disable(old_key, current_user, socket)
+    end
+  end
+
+  defp rollback_disable(old_key, current_user, socket) do
+    case ApiKey.update(old_key, %{disabled: false}, actor: current_user) do
+      {:ok, _} ->
+        notify_parent({:error, "Failed to regenerate API key"})
+
+      {:error, e} ->
+        Logger.error("Failed to re-enable old key after failed regeneration: #{inspect(e)}")
+        notify_parent({:error, "Failed to regenerate — your old key may be disabled"})
+    end
+
+    assign(socket, :regenerate_api_key_id, nil)
   end
 
   def handle_event("close_regenerated_key", _params, socket) do

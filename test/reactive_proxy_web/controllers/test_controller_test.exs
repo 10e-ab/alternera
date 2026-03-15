@@ -49,6 +49,7 @@ defmodule ReactiveProxyWeb.TestControllerTest do
         tenant_id: tenant.id,
         user_id: user.id,
         name: "Test Controller Security Key",
+        role: :tenant_admin,
         expires_at: DateTime.utc_now() |> DateTime.add(365, :day)
       })
       |> Ash.create!(authorize?: false, tenant: tenant.id)

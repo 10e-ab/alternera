@@ -63,14 +63,17 @@ defmodule ReactiveProxy.Accounts.ApiKey do
     update :update do
       primary? true
       require_atomic? false
-      accept [:name, :disabled, :role, :tenant_id, :default_tenant_id]
+      accept [:name, :disabled, :role, :default_tenant_id]
 
       validate fn changeset, context ->
         role =
           Ash.Changeset.get_attribute(changeset, :role) ||
             Ash.Changeset.get_data(changeset, :role)
 
-        tenant_id = Ash.Changeset.get_attribute(changeset, :tenant_id)
+        tenant_id =
+          Ash.Changeset.get_attribute(changeset, :tenant_id) ||
+            Ash.Changeset.get_data(changeset, :tenant_id)
+
         validate_role_and_tenant(role, tenant_id, context.actor)
       end
     end
@@ -205,11 +208,15 @@ defmodule ReactiveProxy.Accounts.ApiKey do
         {:error, field: :tenant_id, message: "you are not a member of this tenant"}
 
       {:error, error} ->
-        Logger.error("Failed to verify tenant membership for API key role validation: #{inspect(error)}")
+        Logger.error(
+          "Failed to verify tenant membership for API key role validation: #{inspect(error)}"
+        )
+
         {:error, field: :tenant_id, message: "could not verify tenant membership"}
     end
   end
 
+  defp role_weight(:super_admin), do: 4
   defp role_weight(:tenant_admin), do: 3
   defp role_weight(:test_admin), do: 2
   defp role_weight(:log_viewer), do: 1

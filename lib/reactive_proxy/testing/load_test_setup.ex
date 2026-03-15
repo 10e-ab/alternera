@@ -13,6 +13,7 @@ defmodule ReactiveProxy.Testing.LoadTestSetup do
   alias ReactiveProxy.Accounts.ProxyIpAddress
   alias ReactiveProxy.Accounts.ProxyUser
   alias ReactiveProxy.Accounts.Tenant
+  alias ReactiveProxy.Accounts.UserTenantMembership
 
   @tenant_name "Load Test"
   @proxy_user_display_name "Load Test User"
@@ -514,24 +515,59 @@ defmodule ReactiveProxy.Testing.LoadTestSetup do
 
     expires_at = DateTime.add(DateTime.utc_now(), 365 * 24 * 60 * 60, :second)
 
-    case ApiKey.create(
-           %{
-             tenant_id: tenant.id,
-             name: @api_key_name,
-             role: :tenant_admin,
-             expires_at: expires_at
-           },
-           authorize?: false
-         ) do
-      {:ok, api_key} ->
-        plaintext = api_key.__metadata__[:plaintext_api_key]
-        File.write!(key_file, plaintext)
-        Logger.info("Saved Load Test API key to #{key_file}")
-        {:ok, plaintext}
+    case find_setup_user(tenant.id) do
+      {:ok, user_id} ->
+        case ApiKey.create(
+               %{
+                 tenant_id: tenant.id,
+                 name: @api_key_name,
+                 role: :tenant_admin,
+                 expires_at: expires_at,
+                 user_id: user_id
+               },
+               authorize?: false
+             ) do
+          {:ok, api_key} ->
+            plaintext = api_key.__metadata__[:plaintext_api_key]
+            File.write!(key_file, plaintext)
+            Logger.info("Saved Load Test API key to #{key_file}")
+            {:ok, plaintext}
+
+          {:error, reason} ->
+            Logger.error("Failed to create Load Test API key: #{inspect(reason)}")
+            {:error, reason}
+        end
 
       {:error, reason} ->
-        Logger.error("Failed to create Load Test API key: #{inspect(reason)}")
+        Logger.error("Cannot create Load Test API key — no user available: #{inspect(reason)}")
         {:error, reason}
+    end
+  end
+
+  # Find a user to associate with the programmatically-created API key.
+  # Prefers a user who is already a member of the tenant; falls back to any super admin.
+  defp find_setup_user(tenant_id) do
+    import Ash.Query
+
+    case UserTenantMembership
+         |> filter(tenant_id == ^tenant_id)
+         |> limit(1)
+         |> Ash.read_one(authorize?: false) do
+      {:ok, %{user_id: user_id}} when not is_nil(user_id) ->
+        {:ok, user_id}
+
+      _ ->
+        case ReactiveProxy.Accounts.User
+             |> filter(is_super_admin == true)
+             |> limit(1)
+             |> Ash.read_one(authorize?: false) do
+          {:ok, %{id: id}} when not is_nil(id) ->
+            {:ok, id}
+
+          _ ->
+            {:error,
+             "no user found — create a user with Load Test tenant membership or a super admin first"}
+        end
     end
   end
 

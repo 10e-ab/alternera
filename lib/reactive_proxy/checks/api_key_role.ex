@@ -11,6 +11,8 @@ defmodule ReactiveProxy.Checks.ApiKeyRole do
   end
 
   @impl Ash.Policy.SimpleCheck
+  def match?(nil, _context, _opts), do: false
+
   def match?(actor, _context, opts) do
     api_key = get_in(actor, [Access.key(:__metadata__, %{}), :api_key])
 
