@@ -83,7 +83,7 @@ defmodule ReactiveProxy.SystemTest.InboundHttpsStatsTest do
 
       url = TestServer.url(https_instance, "/https-stats")
 
-      {response, _test_id} =
+      {response, test_id} =
         SystemTestHelper.make_proxy_request(
           to: url,
           method: :post,

@@ -70,13 +70,17 @@ defmodule ReactiveProxy.SystemTest.TLSVerificationTest do
       :ok
     end
 
-    test "HTTPS request succeeds against host with valid CA-signed cert", %{tenant: _tenant} do
+    test "HTTPS request succeeds against host with valid CA-signed cert", %{tenant: tenant} do
       # Use a well-known HTTPS site with valid cert
-      {response, _test_id} =
+      {response, test_id} =
         SystemTestHelper.make_proxy_request(to: "https://www.google.com/")
 
       assert response.status in 200..399,
              "Expected success status for valid CA-signed cert, got #{response.status}"
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+      assert exchange.status_code in 200..399
     end
 
     test "HTTPS request returns 502 for self-signed cert (TestServer)", %{tenant: _tenant} do
@@ -111,7 +115,7 @@ defmodule ReactiveProxy.SystemTest.TLSVerificationTest do
       :ok
     end
 
-    test "HTTPS request succeeds regardless of cert validity", %{tenant: _tenant} do
+    test "HTTPS request succeeds regardless of cert validity", %{tenant: tenant} do
       TestServer.start(scheme: :https)
       Process.sleep(100)
 
@@ -122,12 +126,16 @@ defmodule ReactiveProxy.SystemTest.TLSVerificationTest do
 
       url = TestServer.url("/tls-none-test")
 
-      {response, _test_id} = SystemTestHelper.make_proxy_request(to: url)
+      {response, test_id} = SystemTestHelper.make_proxy_request(to: url)
 
       assert response.status == 200,
              "Expected 200 with verify_none, got #{response.status}"
 
       assert response.body == "VERIFY_NONE_OK"
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+      assert exchange.status_code == 200
     end
   end
 
@@ -145,7 +153,7 @@ defmodule ReactiveProxy.SystemTest.TLSVerificationTest do
     end
 
     test "HTTPS request succeeds for host in skip list with self-signed cert", %{
-      tenant: _tenant
+      tenant: tenant
     } do
       TestServer.start(scheme: :https)
       Process.sleep(100)
@@ -157,12 +165,16 @@ defmodule ReactiveProxy.SystemTest.TLSVerificationTest do
 
       url = TestServer.url("/tls-skip-test")
 
-      {response, _test_id} = SystemTestHelper.make_proxy_request(to: url)
+      {response, test_id} = SystemTestHelper.make_proxy_request(to: url)
 
       assert response.status == 200,
              "Expected 200 for host in skip list, got #{response.status}"
 
       assert response.body == "SKIP_LIST_OK"
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+      assert exchange.status_code == 200
     end
   end
 
@@ -205,12 +217,16 @@ defmodule ReactiveProxy.SystemTest.TLSVerificationTest do
         to: fn conn -> Plug.Conn.send_resp(conn, 200, "DYNAMIC_OK") end
       )
 
-      {response2, _} = SystemTestHelper.make_proxy_request(to: url)
+      {response2, test_id2} = SystemTestHelper.make_proxy_request(to: url)
 
       assert response2.status == 200,
              "Step 2: Expected 200 with verify_none, got #{response2.status}"
 
       assert response2.body == "DYNAMIC_OK"
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id2)
+      assert exchange != nil
+      assert exchange.status_code == 200
     end
   end
 end

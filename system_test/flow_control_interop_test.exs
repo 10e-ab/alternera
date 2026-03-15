@@ -132,9 +132,7 @@ defmodule ReactiveProxy.SystemTest.FlowControlInteropTest do
       )
 
       {response, test_id} =
-        SystemTestHelper.make_proxy_request(
-          to: TestServer.url("/large-download")
-        )
+        SystemTestHelper.make_proxy_request(to: TestServer.url("/large-download"))
 
       assert response.status == 200
       assert byte_size(response.body) == 1_000_000
@@ -243,9 +241,7 @@ defmodule ReactiveProxy.SystemTest.FlowControlInteropTest do
       )
 
       {response, test_id} =
-        SystemTestHelper.make_proxy_request(
-          to: TestServer.url("/chunked-stream")
-        )
+        SystemTestHelper.make_proxy_request(to: TestServer.url("/chunked-stream"))
 
       assert response.status == 200
       assert byte_size(response.body) == expected_size
@@ -461,9 +457,7 @@ defmodule ReactiveProxy.SystemTest.FlowControlInteropTest do
       # Start slow request
       slow_task =
         Task.async(fn ->
-          SystemTestHelper.make_proxy_request(
-            to: slow_url
-          )
+          SystemTestHelper.make_proxy_request(to: slow_url)
         end)
 
       # Make fast requests while slow request is in progress
@@ -471,9 +465,7 @@ defmodule ReactiveProxy.SystemTest.FlowControlInteropTest do
 
       for i <- 1..5 do
         {response, _test_id} =
-          SystemTestHelper.make_proxy_request(
-            to: TestServer.url("/fast-response-#{i}")
-          )
+          SystemTestHelper.make_proxy_request(to: TestServer.url("/fast-response-#{i}"))
 
         assert response.status == 200
         assert response.body == "Fast"
@@ -615,7 +607,6 @@ defmodule ReactiveProxy.SystemTest.FlowControlInteropTest do
       Logger.info("✓ Over window-size body (66KB) required WINDOW_UPDATE")
     end
   end
-
 end
 
 # Run the tests and exit with proper code

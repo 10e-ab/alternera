@@ -146,35 +146,46 @@ defmodule ReactiveProxy.SystemTest.HTTP2PoolRecoveryTest do
       Logger.info("All 4 restart cycles completed successfully")
     end
 
-    test "proxy returns error when upstream is down, then recovers", %{tenant: _tenant} do
+    test "proxy returns error when upstream is down, then recovers", %{tenant: tenant} do
       # Phase 1: Establish connection
       {:ok, _pid} = start_h2c_server(@h2c_port)
 
-      {response, _} =
+      {response, test_id1} =
         SystemTestHelper.make_proxy_request(
           to: "http://localhost:#{@h2c_port}/hello?phase=establish"
         )
 
       assert response.status == 200
 
+      exchange1 =
+        SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id1, timeout: 5000)
+
+      assert exchange1 != nil
+
       # Phase 2: Stop upstream — requests should fail with 502
       stop_h2c_server()
       Process.sleep(300)
 
-      {response, _} =
-        SystemTestHelper.make_proxy_request(
-          to: "http://localhost:#{@h2c_port}/hello?phase=down"
-        )
+      {response, test_id2} =
+        SystemTestHelper.make_proxy_request(to: "http://localhost:#{@h2c_port}/hello?phase=down")
 
       assert response.status in [502, 503],
              "Expected 502/503 when upstream is down, got #{response.status}"
 
       Logger.info("Correctly got #{response.status} when upstream is down")
 
+      # Exchange may not be recorded for 502 failures (conditional)
+      exchange2 =
+        SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id2, timeout: 3000)
+
+      if exchange2 != nil do
+        assert exchange2.status_code in [502, 503]
+      end
+
       # Phase 3: Restart upstream — requests should succeed again
       {:ok, _pid} = start_h2c_server(@h2c_port)
 
-      {response, _} =
+      {response, test_id3} =
         SystemTestHelper.make_proxy_request(
           to: "http://localhost:#{@h2c_port}/hello?phase=recovered"
         )
@@ -184,19 +195,29 @@ defmodule ReactiveProxy.SystemTest.HTTP2PoolRecoveryTest do
 
       Logger.info("Recovery successful — requests work after upstream restart")
 
+      exchange3 =
+        SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id3, timeout: 5000)
+
+      assert exchange3 != nil
+
       stop_h2c_server()
     end
 
-    test "concurrent requests succeed after upstream restart", %{tenant: _tenant} do
+    test "concurrent requests succeed after upstream restart", %{tenant: tenant} do
       # Phase 1: Establish pool
       {:ok, _pid} = start_h2c_server(@h2c_port)
 
-      {response, _} =
+      {response, test_id_warmup} =
         SystemTestHelper.make_proxy_request(
           to: "http://localhost:#{@h2c_port}/hello?phase=warmup"
         )
 
       assert response.status == 200
+
+      exchange_warmup =
+        SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id_warmup, timeout: 5000)
+
+      assert exchange_warmup != nil
 
       # Phase 2: Restart upstream
       stop_h2c_server()
@@ -246,9 +267,7 @@ defmodule ReactiveProxy.SystemTest.HTTP2PoolRecoveryTest do
 
       # Request after restart
       {response2, test_id2} =
-        SystemTestHelper.make_proxy_request(
-          to: "http://localhost:#{@h2c_port}/hello?phase=after"
-        )
+        SystemTestHelper.make_proxy_request(to: "http://localhost:#{@h2c_port}/hello?phase=after")
 
       assert response2.status == 200
 

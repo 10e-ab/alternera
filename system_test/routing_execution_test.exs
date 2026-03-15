@@ -105,9 +105,14 @@ defmodule ReactiveProxy.SystemTest.RoutingExecutionTest do
       TestServer.add("/api/test", via: :get, to: &echo_headers/1)
 
       # Make request to trigger rule execution
-      {response, _test_id} = SystemTestHelper.make_proxy_request(to: test_server_url("/api/test"))
+      {response, test_id} = SystemTestHelper.make_proxy_request(to: test_server_url("/api/test"))
       body = Jason.decode!(response.body)
       assert body["x-rule-applied"] == "yes"
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+      assert exchange.status_code == 200
+      assert exchange.method == "GET"
 
       # Wait for execution to be recorded
       Process.sleep(500)
@@ -149,8 +154,13 @@ defmodule ReactiveProxy.SystemTest.RoutingExecutionTest do
 
       TestServer.add("/timing-test", via: :get, to: &echo_headers/1)
 
-      {_response, _test_id} =
+      {_response, test_id} =
         SystemTestHelper.make_proxy_request(to: test_server_url("/timing-test"))
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+      assert exchange.status_code == 200
+      assert exchange.method == "GET"
 
       Process.sleep(500)
 
@@ -186,12 +196,17 @@ defmodule ReactiveProxy.SystemTest.RoutingExecutionTest do
 
       TestServer.add("/transform-test", via: :get, to: &echo_headers/1)
 
-      {response, _test_id} =
+      {response, test_id} =
         SystemTestHelper.make_proxy_request(to: test_server_url("/transform-test"))
 
       body = Jason.decode!(response.body)
       assert body["x-added-header"] == "value1"
       assert body["x-another-header"] == "value2"
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+      assert exchange.status_code == 200
+      assert exchange.method == "GET"
 
       Process.sleep(500)
 
@@ -234,9 +249,14 @@ defmodule ReactiveProxy.SystemTest.RoutingExecutionTest do
       TestServer.add("/cache-test1", via: :get, to: &echo_headers/1)
 
       # Verify initial rule works
-      {response1, _} = SystemTestHelper.make_proxy_request(to: test_server_url("/cache-test1"))
+      {response1, test_id1} = SystemTestHelper.make_proxy_request(to: test_server_url("/cache-test1"))
       body1 = Jason.decode!(response1.body)
       assert body1["x-version"] == "v1"
+
+      exchange1 = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id1)
+      assert exchange1 != nil
+      assert exchange1.status_code == 200
+      assert exchange1.method == "GET"
 
       # Update the rule
       update_rule(
@@ -256,9 +276,14 @@ defmodule ReactiveProxy.SystemTest.RoutingExecutionTest do
       TestServer.add("/cache-test2", via: :get, to: &echo_headers/1)
 
       # Verify updated rule is applied (cache was invalidated)
-      {response2, _} = SystemTestHelper.make_proxy_request(to: test_server_url("/cache-test2"))
+      {response2, test_id2} = SystemTestHelper.make_proxy_request(to: test_server_url("/cache-test2"))
       body2 = Jason.decode!(response2.body)
       assert body2["x-version"] == "v2"
+
+      exchange2 = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id2)
+      assert exchange2 != nil
+      assert exchange2.status_code == 200
+      assert exchange2.method == "GET"
 
       delete_rule(tenant.id, rule.id, api_key)
     end
@@ -284,9 +309,14 @@ defmodule ReactiveProxy.SystemTest.RoutingExecutionTest do
       TestServer.add("/delete-test1", via: :get, to: &echo_headers/1)
 
       # Verify rule works
-      {response1, _} = SystemTestHelper.make_proxy_request(to: test_server_url("/delete-test1"))
+      {response1, test_id1} = SystemTestHelper.make_proxy_request(to: test_server_url("/delete-test1"))
       body1 = Jason.decode!(response1.body)
       assert body1["x-delete-test"] == "exists"
+
+      exchange1 = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id1)
+      assert exchange1 != nil
+      assert exchange1.status_code == 200
+      assert exchange1.method == "GET"
 
       # Delete the rule
       delete_rule(tenant.id, rule.id, api_key)
@@ -297,9 +327,14 @@ defmodule ReactiveProxy.SystemTest.RoutingExecutionTest do
       TestServer.add("/delete-test2", via: :get, to: &echo_headers/1)
 
       # Verify rule is no longer applied
-      {response2, _} = SystemTestHelper.make_proxy_request(to: test_server_url("/delete-test2"))
+      {response2, test_id2} = SystemTestHelper.make_proxy_request(to: test_server_url("/delete-test2"))
       body2 = Jason.decode!(response2.body)
       assert body2["x-delete-test"] == nil
+
+      exchange2 = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id2)
+      assert exchange2 != nil
+      assert exchange2.status_code == 200
+      assert exchange2.method == "GET"
     end
 
     test "cache is cleared via API", %{tenant: tenant, api_key: api_key} do
@@ -323,9 +358,14 @@ defmodule ReactiveProxy.SystemTest.RoutingExecutionTest do
       TestServer.add("/clear-test1", via: :get, to: &echo_headers/1)
 
       # Verify rule works
-      {response1, _} = SystemTestHelper.make_proxy_request(to: test_server_url("/clear-test1"))
+      {response1, test_id1} = SystemTestHelper.make_proxy_request(to: test_server_url("/clear-test1"))
       body1 = Jason.decode!(response1.body)
       assert body1["x-cache-clear"] == "before"
+
+      exchange1 = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id1)
+      assert exchange1 != nil
+      assert exchange1.status_code == 200
+      assert exchange1.method == "GET"
 
       # Clear cache via API
       SystemTestHelper.invalidate_routing_rules_cache(tenant.id)
@@ -334,9 +374,14 @@ defmodule ReactiveProxy.SystemTest.RoutingExecutionTest do
       TestServer.add("/clear-test2", via: :get, to: &echo_headers/1)
 
       # Rule should still work after cache clear (reloaded from DB)
-      {response2, _} = SystemTestHelper.make_proxy_request(to: test_server_url("/clear-test2"))
+      {response2, test_id2} = SystemTestHelper.make_proxy_request(to: test_server_url("/clear-test2"))
       body2 = Jason.decode!(response2.body)
       assert body2["x-cache-clear"] == "before"
+
+      exchange2 = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id2)
+      assert exchange2 != nil
+      assert exchange2.status_code == 200
+      assert exchange2.method == "GET"
 
       delete_rule(tenant.id, rule.id, api_key)
     end
@@ -369,11 +414,16 @@ defmodule ReactiveProxy.SystemTest.RoutingExecutionTest do
       TestServer.add("/fast-path-test", via: :get, to: &echo_headers/1)
 
       # Request to TestServer (127.0.0.1:xxx) should not match the host pattern
-      {response, _} = SystemTestHelper.make_proxy_request(to: test_server_url("/fast-path-test"))
+      {response, test_id} = SystemTestHelper.make_proxy_request(to: test_server_url("/fast-path-test"))
       body = Jason.decode!(response.body)
 
       # Rule should NOT be applied (host doesn't match)
       assert body["x-fast-path"] == nil
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+      assert exchange.status_code == 200
+      assert exchange.method == "GET"
 
       delete_rule(tenant.id, rule.id, api_key)
     end
@@ -404,11 +454,16 @@ defmodule ReactiveProxy.SystemTest.RoutingExecutionTest do
       TestServer.add("/host-match-test", via: :get, to: &echo_headers/1)
 
       # Request should match the host pattern
-      {response, _} = SystemTestHelper.make_proxy_request(to: test_server_url("/host-match-test"))
+      {response, test_id} = SystemTestHelper.make_proxy_request(to: test_server_url("/host-match-test"))
       body = Jason.decode!(response.body)
 
       # Rule should be applied
       assert body["x-host-match"] == "yes"
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+      assert exchange.status_code == 200
+      assert exchange.method == "GET"
 
       delete_rule(tenant.id, rule.id, api_key)
     end
@@ -490,13 +545,18 @@ defmodule ReactiveProxy.SystemTest.RoutingExecutionTest do
         end
       )
 
-      {response, _} = SystemTestHelper.make_proxy_request(to: test_server_url("/cascade-test"))
+      {response, test_id} = SystemTestHelper.make_proxy_request(to: test_server_url("/cascade-test"))
       body = Jason.decode!(response.body)
 
       # All three rules should be applied
       assert body["rule1"] == "applied"
       assert body["rule2"] == "applied"
       assert body["rule3"] == "applied"
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+      assert exchange.status_code == 200
+      assert exchange.method == "GET"
 
       delete_rule(tenant.id, rule1.id, api_key)
       delete_rule(tenant.id, rule2.id, api_key)
@@ -556,12 +616,17 @@ defmodule ReactiveProxy.SystemTest.RoutingExecutionTest do
         end
       )
 
-      {response, _} = SystemTestHelper.make_proxy_request(to: test_server_url("/stop-test"))
+      {response, test_id} = SystemTestHelper.make_proxy_request(to: test_server_url("/stop-test"))
       body = Jason.decode!(response.body)
 
       # Only first rule should be applied (no continue flag)
       assert body["stop1"] == "applied"
       assert body["stop2"] == nil
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+      assert exchange.status_code == 200
+      assert exchange.method == "GET"
 
       delete_rule(tenant.id, rule1.id, api_key)
       delete_rule(tenant.id, rule2.id, api_key)
@@ -600,13 +665,18 @@ defmodule ReactiveProxy.SystemTest.RoutingExecutionTest do
 
       TestServer.add("/compiled-exec-test", via: :get, to: &echo_headers/1)
 
-      {response, _} =
+      {response, test_id} =
         SystemTestHelper.make_proxy_request(to: test_server_url("/compiled-exec-test"))
 
       body = Jason.decode!(response.body)
 
       # Verify rule is applied correctly in compiled mode
       assert body["x-compiled-exec"] == "yes"
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+      assert exchange.status_code == 200
+      assert exchange.method == "GET"
 
       # Note: Execution recording in compiled mode may not work the same as interpreted mode.
       # The main functionality (rule application) is verified above.
@@ -642,9 +712,14 @@ defmodule ReactiveProxy.SystemTest.RoutingExecutionTest do
 
       TestServer.add("/version-test1", via: :get, to: &echo_headers/1)
 
-      {response1, _} = SystemTestHelper.make_proxy_request(to: test_server_url("/version-test1"))
+      {response1, test_id1} = SystemTestHelper.make_proxy_request(to: test_server_url("/version-test1"))
       body1 = Jason.decode!(response1.body)
       assert body1["x-version-track"] == "v1"
+
+      exchange1 = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id1)
+      assert exchange1 != nil
+      assert exchange1.status_code == 200
+      assert exchange1.method == "GET"
 
       # Update rule and recompile
       update_rule(
@@ -669,9 +744,14 @@ defmodule ReactiveProxy.SystemTest.RoutingExecutionTest do
 
       TestServer.add("/version-test2", via: :get, to: &echo_headers/1)
 
-      {response2, _} = SystemTestHelper.make_proxy_request(to: test_server_url("/version-test2"))
+      {response2, test_id2} = SystemTestHelper.make_proxy_request(to: test_server_url("/version-test2"))
       body2 = Jason.decode!(response2.body)
       assert body2["x-version-track"] == "v2"
+
+      exchange2 = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id2)
+      assert exchange2 != nil
+      assert exchange2.status_code == 200
+      assert exchange2.method == "GET"
 
       delete_rule(tenant.id, rule.id, api_key)
     end
@@ -732,13 +812,18 @@ defmodule ReactiveProxy.SystemTest.RoutingExecutionTest do
         end
       )
 
-      {response, _} =
+      {response, test_id} =
         SystemTestHelper.make_proxy_request(to: test_server_url("/compiled-cascade"))
 
       body = Jason.decode!(response.body)
 
       assert body["c1"] == "applied"
       assert body["c2"] == "applied"
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+      assert exchange.status_code == 200
+      assert exchange.method == "GET"
 
       delete_rule(tenant.id, rule1.id, api_key)
       delete_rule(tenant.id, rule2.id, api_key)
@@ -766,10 +851,15 @@ defmodule ReactiveProxy.SystemTest.RoutingExecutionTest do
 
       TestServer.add("/disabled-test", via: :get, to: &echo_headers/1)
 
-      {response, _} = SystemTestHelper.make_proxy_request(to: test_server_url("/disabled-test"))
+      {response, test_id} = SystemTestHelper.make_proxy_request(to: test_server_url("/disabled-test"))
       body = Jason.decode!(response.body)
 
       assert body["x-disabled"] == nil
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+      assert exchange.status_code == 200
+      assert exchange.method == "GET"
 
       delete_rule(tenant.id, rule.id, api_key)
     end
@@ -826,13 +916,18 @@ defmodule ReactiveProxy.SystemTest.RoutingExecutionTest do
         end
       )
 
-      {response, _} =
+      {response, test_id} =
         SystemTestHelper.make_proxy_request(to: test_server_url("/disabled-compiled-test"))
 
       body = Jason.decode!(response.body)
 
       assert body["enabled"] == "yes"
       assert body["disabled"] == nil
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+      assert exchange.status_code == 200
+      assert exchange.method == "GET"
 
       delete_rule(tenant.id, rule1.id, api_key)
       delete_rule(tenant.id, rule2.id, api_key)
@@ -872,9 +967,24 @@ defmodule ReactiveProxy.SystemTest.RoutingExecutionTest do
       TestServer.add("/stats-test2", via: :get, to: &echo_headers/1)
       TestServer.add("/stats-test3", via: :get, to: &echo_headers/1)
 
-      SystemTestHelper.make_proxy_request(to: test_server_url("/stats-test1"))
-      SystemTestHelper.make_proxy_request(to: test_server_url("/stats-test2"))
-      SystemTestHelper.make_proxy_request(to: test_server_url("/stats-test3"))
+      {_response1, test_id1} = SystemTestHelper.make_proxy_request(to: test_server_url("/stats-test1"))
+      {_response2, test_id2} = SystemTestHelper.make_proxy_request(to: test_server_url("/stats-test2"))
+      {_response3, test_id3} = SystemTestHelper.make_proxy_request(to: test_server_url("/stats-test3"))
+
+      exchange1 = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id1)
+      assert exchange1 != nil
+      assert exchange1.status_code == 200
+      assert exchange1.method == "GET"
+
+      exchange2 = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id2)
+      assert exchange2 != nil
+      assert exchange2.status_code == 200
+      assert exchange2.method == "GET"
+
+      exchange3 = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id3)
+      assert exchange3 != nil
+      assert exchange3.status_code == 200
+      assert exchange3.method == "GET"
 
       # Get updated stats
       {:ok, new_stats} = SystemTestHelper.get_routing_engine_stats()

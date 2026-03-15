@@ -268,6 +268,8 @@ defmodule ReactiveProxy.SystemTest.ApiKeyAuthorizationTest do
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant1.id, test_id)
       assert exchange != nil
       assert exchange.tenant_id == tenant1.id
+      assert exchange.status_code == 200
+      assert exchange.method == "GET"
     end
 
     test "requests from tenant 2 IP are recorded to tenant 2", %{tenant2: tenant2} do
@@ -290,6 +292,8 @@ defmodule ReactiveProxy.SystemTest.ApiKeyAuthorizationTest do
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant2.id, test_id)
       assert exchange != nil
       assert exchange.tenant_id == tenant2.id
+      assert exchange.status_code == 200
+      assert exchange.method == "GET"
     end
 
     test "tenant 1 cannot see tenant 2's exchanges via API", %{
@@ -317,6 +321,8 @@ defmodule ReactiveProxy.SystemTest.ApiKeyAuthorizationTest do
       # Verify it's recorded to tenant 2
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant2.id, test_id)
       assert exchange != nil
+      assert exchange.status_code == 200
+      assert exchange.method == "GET"
 
       # Try to access tenant 2's exchanges with tenant 1's API key
       url = "#{@base_url}/api/tenants/#{tenant2.id}/http-exchanges"

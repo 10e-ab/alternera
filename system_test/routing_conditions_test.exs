@@ -107,14 +107,26 @@ defmodule ReactiveProxy.SystemTest.RoutingConditionsTest do
       TestServer.add("/api/users/123", via: :get, to: &echo_headers/1)
 
       # Exact match
-      {response1, _} = SystemTestHelper.make_proxy_request(to: test_server_url("/api/users"))
+      {response1, test_id1} = SystemTestHelper.make_proxy_request(to: test_server_url("/api/users"))
       body1 = Jason.decode!(response1.body)
       assert body1["x-path-match"] == "exact"
 
       # Should not match different path
-      {response2, _} = SystemTestHelper.make_proxy_request(to: test_server_url("/api/users/123"))
+      {response2, test_id2} = SystemTestHelper.make_proxy_request(to: test_server_url("/api/users/123"))
       body2 = Jason.decode!(response2.body)
       assert body2["x-path-match"] == nil
+
+      exchange1 = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id1)
+      assert exchange1 != nil
+      assert exchange1.status_code == 200
+
+      assert exchange1.method == "GET"
+
+      exchange2 = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id2)
+      assert exchange2 != nil
+      assert exchange2.status_code == 200
+
+      assert exchange2.method == "GET"
 
       delete_rule(tenant.id, rule.id, api_key)
     end
@@ -144,14 +156,26 @@ defmodule ReactiveProxy.SystemTest.RoutingConditionsTest do
       TestServer.add("/other/path", via: :get, to: &echo_headers/1)
 
       # Should match
-      {response1, _} = SystemTestHelper.make_proxy_request(to: test_server_url("/api/users"))
+      {response1, test_id1} = SystemTestHelper.make_proxy_request(to: test_server_url("/api/users"))
       body1 = Jason.decode!(response1.body)
       assert body1["x-path-match"] == "prefix"
 
       # Should not match
-      {response2, _} = SystemTestHelper.make_proxy_request(to: test_server_url("/other/path"))
+      {response2, test_id2} = SystemTestHelper.make_proxy_request(to: test_server_url("/other/path"))
       body2 = Jason.decode!(response2.body)
       assert body2["x-path-match"] == nil
+
+      exchange1 = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id1)
+      assert exchange1 != nil
+      assert exchange1.status_code == 200
+
+      assert exchange1.method == "GET"
+
+      exchange2 = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id2)
+      assert exchange2 != nil
+      assert exchange2.status_code == 200
+
+      assert exchange2.method == "GET"
 
       delete_rule(tenant.id, rule.id, api_key)
     end
@@ -181,16 +205,28 @@ defmodule ReactiveProxy.SystemTest.RoutingConditionsTest do
       TestServer.add("/api/public", via: :get, to: &echo_headers/1)
 
       # Should match
-      {response1, _} =
+      {response1, test_id1} =
         SystemTestHelper.make_proxy_request(to: test_server_url("/api/admin/users"))
 
       body1 = Jason.decode!(response1.body)
       assert body1["x-path-match"] == "contains"
 
       # Should not match
-      {response2, _} = SystemTestHelper.make_proxy_request(to: test_server_url("/api/public"))
+      {response2, test_id2} = SystemTestHelper.make_proxy_request(to: test_server_url("/api/public"))
       body2 = Jason.decode!(response2.body)
       assert body2["x-path-match"] == nil
+
+      exchange1 = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id1)
+      assert exchange1 != nil
+      assert exchange1.status_code == 200
+
+      assert exchange1.method == "GET"
+
+      exchange2 = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id2)
+      assert exchange2 != nil
+      assert exchange2.status_code == 200
+
+      assert exchange2.method == "GET"
 
       delete_rule(tenant.id, rule.id, api_key)
     end
@@ -221,19 +257,37 @@ defmodule ReactiveProxy.SystemTest.RoutingConditionsTest do
       TestServer.add("/api/old/data", via: :get, to: &echo_headers/1)
 
       # Should match v1
-      {response1, _} = SystemTestHelper.make_proxy_request(to: test_server_url("/api/v1/users"))
+      {response1, test_id1} = SystemTestHelper.make_proxy_request(to: test_server_url("/api/v1/users"))
       body1 = Jason.decode!(response1.body)
       assert body1["x-path-match"] == "regex"
 
       # Should match v2
-      {response2, _} = SystemTestHelper.make_proxy_request(to: test_server_url("/api/v2/posts"))
+      {response2, test_id2} = SystemTestHelper.make_proxy_request(to: test_server_url("/api/v2/posts"))
       body2 = Jason.decode!(response2.body)
       assert body2["x-path-match"] == "regex"
 
       # Should not match old
-      {response3, _} = SystemTestHelper.make_proxy_request(to: test_server_url("/api/old/data"))
+      {response3, test_id3} = SystemTestHelper.make_proxy_request(to: test_server_url("/api/old/data"))
       body3 = Jason.decode!(response3.body)
       assert body3["x-path-match"] == nil
+
+      exchange1 = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id1)
+      assert exchange1 != nil
+      assert exchange1.status_code == 200
+
+      assert exchange1.method == "GET"
+
+      exchange2 = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id2)
+      assert exchange2 != nil
+      assert exchange2.status_code == 200
+
+      assert exchange2.method == "GET"
+
+      exchange3 = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id3)
+      assert exchange3 != nil
+      assert exchange3.status_code == 200
+
+      assert exchange3.method == "GET"
 
       delete_rule(tenant.id, rule.id, api_key)
     end
@@ -269,7 +323,7 @@ defmodule ReactiveProxy.SystemTest.RoutingConditionsTest do
       TestServer.add("/test", via: :get, to: &echo_headers/1)
 
       # POST should match
-      {response1, _} =
+      {response1, test_id1} =
         SystemTestHelper.make_proxy_request(
           to: test_server_url("/test"),
           method: :post,
@@ -280,7 +334,7 @@ defmodule ReactiveProxy.SystemTest.RoutingConditionsTest do
       assert body1["x-method-match"] == "post"
 
       # GET should not match
-      {response2, _} =
+      {response2, test_id2} =
         SystemTestHelper.make_proxy_request(
           to: test_server_url("/test"),
           method: :get
@@ -288,6 +342,18 @@ defmodule ReactiveProxy.SystemTest.RoutingConditionsTest do
 
       body2 = Jason.decode!(response2.body)
       assert body2["x-method-match"] == nil
+
+      exchange1 = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id1)
+      assert exchange1 != nil
+      assert exchange1.status_code == 200
+
+      assert exchange1.method == "POST"
+
+      exchange2 = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id2)
+      assert exchange2 != nil
+      assert exchange2.status_code == 200
+
+      assert exchange2.method == "GET"
 
       delete_rule(tenant.id, rule.id, api_key)
     end
@@ -317,7 +383,7 @@ defmodule ReactiveProxy.SystemTest.RoutingConditionsTest do
       TestServer.add("/test2", via: :get, to: &echo_headers/1)
 
       # DELETE should match
-      {response1, _} =
+      {response1, test_id1} =
         SystemTestHelper.make_proxy_request(
           to: test_server_url("/test"),
           method: :delete
@@ -327,7 +393,7 @@ defmodule ReactiveProxy.SystemTest.RoutingConditionsTest do
       assert body1["x-method-match"] == "delete"
 
       # GET should not match
-      {response2, _} =
+      {response2, test_id2} =
         SystemTestHelper.make_proxy_request(
           to: test_server_url("/test2"),
           method: :get
@@ -335,6 +401,18 @@ defmodule ReactiveProxy.SystemTest.RoutingConditionsTest do
 
       body2 = Jason.decode!(response2.body)
       assert body2["x-method-match"] == nil
+
+      exchange1 = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id1)
+      assert exchange1 != nil
+      assert exchange1.status_code == 200
+
+      assert exchange1.method == "DELETE"
+
+      exchange2 = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id2)
+      assert exchange2 != nil
+      assert exchange2.status_code == 200
+
+      assert exchange2.method == "GET"
 
       delete_rule(tenant.id, rule.id, api_key)
     end
@@ -372,7 +450,7 @@ defmodule ReactiveProxy.SystemTest.RoutingConditionsTest do
       TestServer.add("/other/path", via: :post, to: &echo_headers/1)
 
       # All conditions met: POST + /api/
-      {response1, _} =
+      {response1, test_id1} =
         SystemTestHelper.make_proxy_request(
           to: test_server_url("/api/users"),
           method: :post,
@@ -383,7 +461,7 @@ defmodule ReactiveProxy.SystemTest.RoutingConditionsTest do
       assert body1["x-combined-match"] == "all"
 
       # Wrong method: GET + /api/
-      {response2, _} =
+      {response2, test_id2} =
         SystemTestHelper.make_proxy_request(
           to: test_server_url("/api/users"),
           method: :get
@@ -393,7 +471,7 @@ defmodule ReactiveProxy.SystemTest.RoutingConditionsTest do
       assert body2["x-combined-match"] == nil
 
       # Wrong path: POST + /other/
-      {response3, _} =
+      {response3, test_id3} =
         SystemTestHelper.make_proxy_request(
           to: test_server_url("/other/path"),
           method: :post,
@@ -402,6 +480,24 @@ defmodule ReactiveProxy.SystemTest.RoutingConditionsTest do
 
       body3 = Jason.decode!(response3.body)
       assert body3["x-combined-match"] == nil
+
+      exchange1 = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id1)
+      assert exchange1 != nil
+      assert exchange1.status_code == 200
+
+      assert exchange1.method == "POST"
+
+      exchange2 = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id2)
+      assert exchange2 != nil
+      assert exchange2.status_code == 200
+
+      assert exchange2.method == "GET"
+
+      exchange3 = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id3)
+      assert exchange3 != nil
+      assert exchange3.status_code == 200
+
+      assert exchange3.method == "POST"
 
       delete_rule(tenant.id, rule.id, api_key)
     end
@@ -438,14 +534,26 @@ defmodule ReactiveProxy.SystemTest.RoutingConditionsTest do
       TestServer.add("/api/other", via: :get, to: &echo_headers/1)
 
       # Should match
-      {response1, _} = SystemTestHelper.make_proxy_request(to: test_server_url("/api/compiled"))
+      {response1, test_id1} = SystemTestHelper.make_proxy_request(to: test_server_url("/api/compiled"))
       body1 = Jason.decode!(response1.body)
       assert body1["x-compiled-match"] == "path-equals"
 
       # Should not match
-      {response2, _} = SystemTestHelper.make_proxy_request(to: test_server_url("/api/other"))
+      {response2, test_id2} = SystemTestHelper.make_proxy_request(to: test_server_url("/api/other"))
       body2 = Jason.decode!(response2.body)
       assert body2["x-compiled-match"] == nil
+
+      exchange1 = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id1)
+      assert exchange1 != nil
+      assert exchange1.status_code == 200
+
+      assert exchange1.method == "GET"
+
+      exchange2 = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id2)
+      assert exchange2 != nil
+      assert exchange2.status_code == 200
+
+      assert exchange2.method == "GET"
 
       delete_rule(tenant.id, rule.id, api_key)
     end
@@ -476,14 +584,26 @@ defmodule ReactiveProxy.SystemTest.RoutingConditionsTest do
       TestServer.add("/v1/users", via: :get, to: &echo_headers/1)
 
       # Should match v2
-      {response1, _} = SystemTestHelper.make_proxy_request(to: test_server_url("/v2/users"))
+      {response1, test_id1} = SystemTestHelper.make_proxy_request(to: test_server_url("/v2/users"))
       body1 = Jason.decode!(response1.body)
       assert body1["x-compiled-match"] == "v2-api"
 
       # Should not match v1
-      {response2, _} = SystemTestHelper.make_proxy_request(to: test_server_url("/v1/users"))
+      {response2, test_id2} = SystemTestHelper.make_proxy_request(to: test_server_url("/v1/users"))
       body2 = Jason.decode!(response2.body)
       assert body2["x-compiled-match"] == nil
+
+      exchange1 = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id1)
+      assert exchange1 != nil
+      assert exchange1.status_code == 200
+
+      assert exchange1.method == "GET"
+
+      exchange2 = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id2)
+      assert exchange2 != nil
+      assert exchange2.status_code == 200
+
+      assert exchange2.method == "GET"
 
       delete_rule(tenant.id, rule.id, api_key)
     end
@@ -516,7 +636,7 @@ defmodule ReactiveProxy.SystemTest.RoutingConditionsTest do
       TestServer.add("/test2", via: :get, to: &echo_headers/1)
 
       # PUT should match
-      {response1, _} =
+      {response1, test_id1} =
         SystemTestHelper.make_proxy_request(
           to: test_server_url("/test"),
           method: :put,
@@ -527,7 +647,7 @@ defmodule ReactiveProxy.SystemTest.RoutingConditionsTest do
       assert body1["x-compiled-match"] == "put-method"
 
       # GET should not match
-      {response2, _} =
+      {response2, test_id2} =
         SystemTestHelper.make_proxy_request(
           to: test_server_url("/test2"),
           method: :get
@@ -535,6 +655,18 @@ defmodule ReactiveProxy.SystemTest.RoutingConditionsTest do
 
       body2 = Jason.decode!(response2.body)
       assert body2["x-compiled-match"] == nil
+
+      exchange1 = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id1)
+      assert exchange1 != nil
+      assert exchange1.status_code == 200
+
+      assert exchange1.method == "PUT"
+
+      exchange2 = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id2)
+      assert exchange2 != nil
+      assert exchange2.status_code == 200
+
+      assert exchange2.method == "GET"
 
       delete_rule(tenant.id, rule.id, api_key)
     end
@@ -569,7 +701,7 @@ defmodule ReactiveProxy.SystemTest.RoutingConditionsTest do
       TestServer.add("/other/path", via: :patch, to: &echo_headers/1)
 
       # Both conditions met
-      {response1, _} =
+      {response1, test_id1} =
         SystemTestHelper.make_proxy_request(
           to: test_server_url("/api/resource"),
           method: :patch,
@@ -580,7 +712,7 @@ defmodule ReactiveProxy.SystemTest.RoutingConditionsTest do
       assert body1["x-compiled-match"] == "patch-api"
 
       # Wrong method
-      {response2, _} =
+      {response2, test_id2} =
         SystemTestHelper.make_proxy_request(
           to: test_server_url("/api/resource2"),
           method: :get
@@ -590,7 +722,7 @@ defmodule ReactiveProxy.SystemTest.RoutingConditionsTest do
       assert body2["x-compiled-match"] == nil
 
       # Wrong path
-      {response3, _} =
+      {response3, test_id3} =
         SystemTestHelper.make_proxy_request(
           to: test_server_url("/other/path"),
           method: :patch,
@@ -599,6 +731,24 @@ defmodule ReactiveProxy.SystemTest.RoutingConditionsTest do
 
       body3 = Jason.decode!(response3.body)
       assert body3["x-compiled-match"] == nil
+
+      exchange1 = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id1)
+      assert exchange1 != nil
+      assert exchange1.status_code == 200
+
+      assert exchange1.method == "PATCH"
+
+      exchange2 = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id2)
+      assert exchange2 != nil
+      assert exchange2.status_code == 200
+
+      assert exchange2.method == "GET"
+
+      exchange3 = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id3)
+      assert exchange3 != nil
+      assert exchange3.status_code == 200
+
+      assert exchange3.method == "PATCH"
 
       delete_rule(tenant.id, rule.id, api_key)
     end
@@ -658,12 +808,18 @@ defmodule ReactiveProxy.SystemTest.RoutingConditionsTest do
         end
       )
 
-      {response, _} = SystemTestHelper.make_proxy_request(to: test_server_url("/test"))
+      {response, test_id} = SystemTestHelper.make_proxy_request(to: test_server_url("/test"))
       body = Jason.decode!(response.body)
 
       # Both rules should be applied due to cascade
       assert body["cascade1"] == "applied"
       assert body["cascade2"] == "applied"
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+      assert exchange.status_code == 200
+
+      assert exchange.method == "GET"
 
       delete_rule(tenant.id, rule1.id, api_key)
       delete_rule(tenant.id, rule2.id, api_key)
