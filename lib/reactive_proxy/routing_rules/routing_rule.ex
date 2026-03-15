@@ -230,11 +230,13 @@ defmodule ReactiveProxy.RoutingRules.RoutingRule do
       authorize_if relates_to_actor_via([:tenant, :memberships, :user])
     end
 
-    # For create: API key actors need tenant_admin role; session actors need membership
+    # For create: API key actors are handled by the bypass above.
+    # Session actors need membership in the target tenant.
+    # (relates_to_actor_via doesn't work for create — record doesn't exist yet)
     policy action_type(:create) do
       forbid_if actor_attribute_equals(:__struct__, ReactiveProxy.Accounts.Tenant)
       forbid_if {ReactiveProxy.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin]}
-      authorize_if relates_to_actor_via([:tenant, :memberships, :user])
+      authorize_if {ReactiveProxy.Checks.ActorTenantMembership, []}
     end
 
     # For update and destroy: API key actors need tenant_admin role; session actors need membership

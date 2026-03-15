@@ -426,6 +426,7 @@ SetupHelper.get_or_create_role_api_key(
 
 # These are always recreated since their state (disabled/expired) matters
 IO.puts("  Creating revoked and expired keys (always recreated)...")
+
 SetupHelper.create_revoked_api_key(
   system_test_tenant_id,
   user.id,
