@@ -1,0 +1,532 @@
+<div data-palette-section="My API Keys">
+  <div class="flex items-center justify-between mb-4">
+    <h3 class="text-lg font-medium text-gray-900 dark:text-white">
+      My API Keys
+    </h3>
+    <.reactive_button
+      type="button"
+      variant="primary"
+      phx-click="show_create_modal"
+      phx-target={@myself}
+      data-palette-section="Actions"
+      data-palette-action
+    >
+      <.icon name="hero-plus" class="w-4 h-4 mr-1" /> Generate API Key
+    </.reactive_button>
+  </div>
+
+  <.reactive_simple_table
+    id="user-api-keys-table"
+    rows={@api_keys}
+    empty_message="You have no API keys yet."
+    timezone={@timezone}
+    resizable={false}
+  >
+    <:col :let={api_key} label="Name" class="flex-1 min-w-[160px]">
+      <div>
+        <div class="font-medium text-gray-900 dark:text-gray-100">
+          {api_key.name || "Unnamed Key"}
+        </div>
+        <div class="text-gray-500 dark:text-gray-400 text-xs">
+          {Calendar.strftime(api_key.inserted_at, "%Y-%m-%d")}
+        </div>
+      </div>
+    </:col>
+    <:col :let={api_key} label="Client ID" class="w-96 hidden lg:block">
+      <div class="flex items-center gap-1">
+        <code class="text-xs font-mono bg-gray-100 dark:bg-gray-700 px-2 py-1 rounded text-gray-900 dark:text-gray-100">
+          {api_key.id}
+        </code>
+        <.copy_button
+          id={"copy-user-client-id-#{api_key.id}"}
+          text={api_key.id}
+          title={"Copy Client ID for #{api_key.name || "Unnamed Key"}"}
+        />
+      </div>
+    </:col>
+    <:col :let={api_key} label="Tenant" class="w-36 hidden md:block">
+      <%= if api_key.tenant do %>
+        <span class="text-sm text-gray-900 dark:text-gray-100">{api_key.tenant.name}</span>
+      <% else %>
+        <.reactive_badge color="red" variant="small">Super Admin</.reactive_badge>
+      <% end %>
+    </:col>
+    <:col :let={api_key} label="Role" class="w-36 hidden md:block">
+      <.reactive_badge
+        color={
+          case api_key.role do
+            :super_admin -> "red"
+            :tenant_admin -> "purple"
+            :test_admin -> "blue"
+            _ -> "gray"
+          end
+        }
+        variant="small"
+      >
+        {case api_key.role do
+          :super_admin -> "Super Admin"
+          :tenant_admin -> "Admin"
+          :test_admin -> "Test Admin"
+          _ -> "Log Viewer"
+        end}
+      </.reactive_badge>
+    </:col>
+    <:col label="Expires" class="w-44 hidden md:block" type="datetime" field={:expires_at}></:col>
+    <:col :let={api_key} label="Status" class="w-24">
+      <%= cond do %>
+        <% api_key.disabled -> %>
+          <.reactive_badge color="yellow" variant="small">Revoked</.reactive_badge>
+        <% DateTime.compare(api_key.expires_at, DateTime.utc_now()) != :gt -> %>
+          <.reactive_badge color="red" variant="small">Expired</.reactive_badge>
+        <% true -> %>
+          <.reactive_badge color="green" variant="small">Valid</.reactive_badge>
+      <% end %>
+    </:col>
+    <:col :let={api_key} label="Actions" class="w-28">
+      <div class="flex items-center gap-2">
+        <button
+          type="button"
+          phx-click="edit_api_key"
+          phx-target={@myself}
+          phx-value-api-key-id={api_key.id}
+          class="text-gray-500 hover:text-indigo-600 dark:text-gray-400 dark:hover:text-indigo-400"
+          title="Edit"
+        >
+          <.icon name="hero-pencil-square" class="w-4 h-4" />
+        </button>
+        <button
+          type="button"
+          phx-click="show_regenerate_modal"
+          phx-target={@myself}
+          phx-value-api-key-id={api_key.id}
+          class="text-gray-500 hover:text-indigo-600 dark:text-gray-400 dark:hover:text-indigo-400"
+          title="Regenerate"
+        >
+          <.icon name="hero-arrow-path" class="w-4 h-4" />
+        </button>
+        <%= if not api_key.disabled do %>
+          <button
+            type="button"
+            phx-click="revoke_api_key"
+            phx-target={@myself}
+            phx-value-api-key-id={api_key.id}
+            data-confirm="Revoke this API key? It will be disabled but not deleted."
+            class="text-orange-500 hover:text-orange-700 dark:text-orange-400 dark:hover:text-orange-300"
+            title="Revoke"
+          >
+            <.icon name="hero-no-symbol" class="w-4 h-4" />
+          </button>
+        <% end %>
+        <button
+          type="button"
+          phx-click="delete_api_key"
+          phx-target={@myself}
+          phx-value-api-key-id={api_key.id}
+          data-confirm="Are you sure you want to delete this API key?"
+          class="text-red-600 hover:text-red-900 dark:text-red-400 dark:hover:text-red-300"
+          title="Delete"
+        >
+          <.icon name="hero-trash" class="w-4 h-4" />
+        </button>
+      </div>
+    </:col>
+  </.reactive_simple_table>
+
+  <.reactive_pagination
+    :if={@api_keys_total_count > 10}
+    current_page={@api_keys_page}
+    total_pages={@api_keys_total_pages}
+    total_count={@api_keys_total_count}
+    per_page={10}
+    page_event="api_keys_page"
+    target={@myself}
+  />
+
+  <%!-- Edit API Key Modal --%>
+  <.reactive_modal
+    id="edit-user-api-key-modal"
+    show={not is_nil(@edit_api_key)}
+    title="Edit API Key"
+    on_cancel="cancel_edit_api_key"
+    on_cancel_target={@myself}
+    size="sm"
+  >
+    <:body>
+      <%= if @edit_api_key do %>
+        <form
+          phx-submit="update_api_key"
+          phx-change="edit_form_change"
+          phx-target={@myself}
+          id="edit-api-key-form"
+        >
+          <div class="space-y-4">
+            <%= if @edit_form_error do %>
+              <div class="rounded-md bg-red-50 dark:bg-red-900/20 p-3">
+                <p class="text-sm text-red-800 dark:text-red-200">{@edit_form_error}</p>
+              </div>
+            <% end %>
+
+            <div>
+              <label
+                for="edit_api_key_name"
+                class="block text-sm font-medium text-gray-700 dark:text-gray-300"
+              >
+                Key Name (Optional)
+              </label>
+              <input
+                type="text"
+                id="edit_api_key_name"
+                name="edit_api_key[name]"
+                value={@edit_api_key.name}
+                class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                placeholder="e.g., Production API Key"
+              />
+            </div>
+
+            <div>
+              <label
+                for="edit_api_key_tenant"
+                class="block text-sm font-medium text-gray-700 dark:text-gray-300"
+              >
+                Tenant
+              </label>
+              <select
+                id="edit_api_key_tenant"
+                name="edit_api_key[tenant_id]"
+                class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+              >
+                <%= if @current_user.is_super_admin do %>
+                  <option value="" selected={is_nil(@edit_form_selected_tenant_id)}>
+                    — No tenant (Super Admin key) —
+                  </option>
+                <% end %>
+                <%= for membership <- @user_memberships do %>
+                  <option
+                    value={membership.tenant_id}
+                    selected={@edit_form_selected_tenant_id == membership.tenant_id}
+                  >
+                    {membership.tenant.name}
+                  </option>
+                <% end %>
+              </select>
+            </div>
+
+            <div>
+              <label
+                for="edit_api_key_role"
+                class="block text-sm font-medium text-gray-700 dark:text-gray-300"
+              >
+                Role
+              </label>
+              <select
+                id="edit_api_key_role"
+                name="edit_api_key[role]"
+                class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+              >
+                <%= for {label, value} <- @edit_form_available_roles do %>
+                  <option value={value} selected={value == @edit_form_selected_role}>
+                    {label}
+                  </option>
+                <% end %>
+              </select>
+            </div>
+
+            <%!-- Default tenant selector: only shown for super admin keys --%>
+            <%= if is_nil(@edit_form_selected_tenant_id) and @current_user.is_super_admin do %>
+              <div>
+                <label
+                  for="edit_api_key_default_tenant"
+                  class="block text-sm font-medium text-gray-700 dark:text-gray-300"
+                >
+                  Default Tenant (Optional)
+                </label>
+                <select
+                  id="edit_api_key_default_tenant"
+                  name="edit_api_key[default_tenant_id]"
+                  class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                >
+                  <option value="" selected={is_nil(@edit_api_key.default_tenant_id)}>
+                    None
+                  </option>
+                  <%= for membership <- @user_memberships do %>
+                    <option
+                      value={membership.tenant_id}
+                      selected={@edit_api_key.default_tenant_id == membership.tenant_id}
+                    >
+                      {membership.tenant.name}
+                    </option>
+                  <% end %>
+                </select>
+                <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                  MCP clients using this key will default to this tenant context.
+                </p>
+              </div>
+            <% end %>
+
+            <div class="flex justify-end space-x-3 pt-4">
+              <button
+                type="button"
+                phx-click="cancel_edit_api_key"
+                phx-target={@myself}
+                class="inline-flex items-center px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                class="px-4 py-2 text-sm font-medium text-white bg-indigo-600 border border-transparent rounded-md hover:bg-indigo-700"
+              >
+                Save
+              </button>
+            </div>
+          </div>
+        </form>
+      <% end %>
+    </:body>
+  </.reactive_modal>
+
+  <%!-- Regenerate API Key Modal --%>
+  <%= if @regenerate_api_key_id do %>
+    <% regen_key = Enum.find(@all_api_keys, &(&1.id == @regenerate_api_key_id)) %>
+    <.reactive_modal
+      id="regenerate-user-api-key-modal"
+      show={true}
+      title="Regenerate API Key"
+      on_cancel="cancel_regenerate"
+      on_cancel_target={@myself}
+      size="sm"
+    >
+      <:body>
+        <form phx-submit="confirm_regenerate" phx-target={@myself}>
+          <div class="space-y-4">
+            <p class="text-sm text-gray-600 dark:text-gray-400">
+              Regenerate <strong class="text-gray-900 dark:text-white">{regen_key && (regen_key.name || "Unnamed Key")}</strong>? The old key will be immediately invalidated.
+            </p>
+            <div>
+              <label
+                for="regen_expires_in_days"
+                class="block text-sm font-medium text-gray-700 dark:text-gray-300"
+              >
+                Expires In
+              </label>
+              <select
+                id="regen_expires_in_days"
+                name="expires_in_days"
+                class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+              >
+                <option value="7">7 days</option>
+                <option value="30" selected>30 days</option>
+                <option value="90">90 days</option>
+                <option value="180">180 days</option>
+                <option value="365">1 year</option>
+              </select>
+            </div>
+            <div class="flex justify-end space-x-3 pt-2">
+              <button
+                type="button"
+                phx-click="cancel_regenerate"
+                phx-target={@myself}
+                class="inline-flex items-center px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                class="px-4 py-2 text-sm font-medium text-white bg-indigo-600 border border-transparent rounded-md hover:bg-indigo-700"
+              >
+                Regenerate
+              </button>
+            </div>
+          </div>
+        </form>
+      </:body>
+    </.reactive_modal>
+  <% end %>
+
+  <%!-- Create API Key Modal --%>
+  <.reactive_modal
+    id="create-api-key-modal"
+    show={@show_create_modal}
+    title="Generate API Key"
+    on_cancel="hide_create_modal"
+    on_cancel_target={@myself}
+    size="sm"
+  >
+    <:body>
+      <%= if @new_api_key_credentials do %>
+        <div class="space-y-4">
+          <div class="rounded-md bg-green-50 dark:bg-green-900/20 p-4">
+            <h3 class="text-sm font-medium text-green-800 dark:text-green-200 mb-2">
+              API Key Generated Successfully!
+            </h3>
+            <p class="text-sm text-green-700 dark:text-green-300 mb-3">
+              Save this API key now. You won't be able to see it again.
+            </p>
+            <div class="bg-white dark:bg-gray-900 p-3 rounded border border-green-300 dark:border-green-700">
+              <code class="block text-sm font-mono text-gray-900 dark:text-gray-100 break-all">
+                {@new_api_key_credentials}
+              </code>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            phx-click="hide_create_modal"
+            phx-target={@myself}
+            class="w-full px-4 py-2 text-sm font-medium text-white bg-indigo-600 border border-transparent rounded-md hover:bg-indigo-700"
+          >
+            Close
+          </button>
+        </div>
+      <% else %>
+        <form
+          phx-submit="create_api_key"
+          phx-change="create_form_change"
+          phx-target={@myself}
+          id="create-api-key-form"
+        >
+          <div class="space-y-4">
+            <%= if @create_form_error do %>
+              <div class="rounded-md bg-red-50 dark:bg-red-900/20 p-3">
+                <p class="text-sm text-red-800 dark:text-red-200">{@create_form_error}</p>
+              </div>
+            <% end %>
+
+            <div>
+              <label
+                for="create_api_key_name"
+                class="block text-sm font-medium text-gray-700 dark:text-gray-300"
+              >
+                Key Name (Optional)
+              </label>
+              <input
+                type="text"
+                id="create_api_key_name"
+                name="create_api_key[name]"
+                class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                placeholder="e.g., Production API Key"
+              />
+            </div>
+
+            <div>
+              <label
+                for="create_api_key_tenant"
+                class="block text-sm font-medium text-gray-700 dark:text-gray-300"
+              >
+                Tenant
+              </label>
+              <select
+                id="create_api_key_tenant"
+                name="create_api_key[tenant_id]"
+                class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+              >
+                <%= if @current_user.is_super_admin do %>
+                  <option value="">— No tenant (Super Admin key) —</option>
+                <% end %>
+                <%= for membership <- @user_memberships do %>
+                  <option
+                    value={membership.tenant_id}
+                    selected={@create_form_selected_tenant_id == membership.tenant_id}
+                  >
+                    {membership.tenant.name}
+                  </option>
+                <% end %>
+              </select>
+            </div>
+
+            <div>
+              <label
+                for="create_api_key_role"
+                class="block text-sm font-medium text-gray-700 dark:text-gray-300"
+              >
+                Role
+              </label>
+              <select
+                id="create_api_key_role"
+                name="create_api_key[role]"
+                class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+              >
+                <%= for {label, value} <- @create_form_available_roles do %>
+                  <option value={value} selected={value == @create_form_selected_role}>
+                    {label}
+                  </option>
+                <% end %>
+              </select>
+            </div>
+
+            <%!-- Default tenant selector: only shown when creating a super admin key (no tenant selected) --%>
+            <%= if is_nil(@create_form_selected_tenant_id) and @current_user.is_super_admin do %>
+              <div>
+                <label
+                  for="create_api_key_default_tenant"
+                  class="block text-sm font-medium text-gray-700 dark:text-gray-300"
+                >
+                  Default Tenant (Optional)
+                </label>
+                <select
+                  id="create_api_key_default_tenant"
+                  name="create_api_key[default_tenant_id]"
+                  class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                >
+                  <option value="">None</option>
+                  <%= for membership <- @user_memberships do %>
+                    <option value={membership.tenant_id}>{membership.tenant.name}</option>
+                  <% end %>
+                </select>
+                <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                  MCP clients using this key will default to this tenant context.
+                </p>
+              </div>
+            <% end %>
+
+            <div>
+              <label
+                for="create_api_key_expires"
+                class="block text-sm font-medium text-gray-700 dark:text-gray-300"
+              >
+                Expires In
+              </label>
+              <select
+                id="create_api_key_expires"
+                name="create_api_key[expires_in_days]"
+                required
+                class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+              >
+                <option value="7" selected={@create_form_selected_expires == "7"}>7 days</option>
+                <option value="30" selected={@create_form_selected_expires == "30"}>
+                  30 days
+                </option>
+                <option value="90" selected={@create_form_selected_expires == "90"}>
+                  90 days
+                </option>
+                <option value="180" selected={@create_form_selected_expires == "180"}>
+                  180 days
+                </option>
+                <option value="365" selected={@create_form_selected_expires == "365"}>
+                  1 year
+                </option>
+              </select>
+            </div>
+
+            <div class="flex justify-end space-x-3 pt-4">
+              <button
+                type="button"
+                phx-click="hide_create_modal"
+                phx-target={@myself}
+                class="inline-flex items-center px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                class="px-4 py-2 text-sm font-medium text-white bg-indigo-600 border border-transparent rounded-md hover:bg-indigo-700"
+              >
+                Generate API Key
+              </button>
+            </div>
+          </div>
+        </form>
+      <% end %>
+    </:body>
+  </.reactive_modal>
+</div>

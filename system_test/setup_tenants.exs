@@ -191,6 +191,129 @@ defmodule SetupHelper do
         })
     end
   end
+
+  def get_or_create_role_api_key(tenant_id, role, key_name, file_path) do
+    alias ReactiveProxy.Accounts.ApiKey
+
+    # Check if file already exists and key is still valid
+    case File.read(file_path) do
+      {:ok, content} ->
+        api_key = String.trim(content)
+
+        if String.length(api_key) > 0 do
+          IO.puts("  API key (#{role}) already exists in #{file_path}")
+          api_key
+        else
+          create_role_api_key(tenant_id, role, key_name, file_path)
+        end
+
+      {:error, :enoent} ->
+        create_role_api_key(tenant_id, role, key_name, file_path)
+
+      {:error, reason} ->
+        IO.puts("  Warning: could not read #{file_path}: #{inspect(reason)}, recreating...")
+        create_role_api_key(tenant_id, role, key_name, file_path)
+    end
+  end
+
+  defp create_role_api_key(tenant_id, role, key_name, file_path) do
+    alias ReactiveProxy.Accounts.ApiKey
+
+    IO.puts("  Creating API key '#{key_name}' with role #{role}")
+
+    expires_at = DateTime.add(DateTime.utc_now(), 365 * 24 * 60 * 60, :second)
+
+    {:ok, api_key} =
+      ApiKey.create(
+        %{
+          tenant_id: tenant_id,
+          name: key_name,
+          role: role,
+          expires_at: expires_at
+        },
+        authorize?: false
+      )
+
+    plaintext_key = api_key.__metadata__[:plaintext_api_key]
+
+    if is_nil(plaintext_key) do
+      raise "Could not retrieve plaintext key for #{key_name} — check GenerateApiKey change"
+    end
+
+    File.write!(file_path, plaintext_key)
+    IO.puts("  Saved #{role} API key to #{file_path}")
+    plaintext_key
+  end
+
+  def create_revoked_api_key(tenant_id, file_path) do
+    alias ReactiveProxy.Accounts.ApiKey
+
+    IO.puts("  Creating revoked (disabled) API key...")
+
+    expires_at = DateTime.add(DateTime.utc_now(), 365 * 24 * 60 * 60, :second)
+
+    {:ok, api_key} =
+      ApiKey.create(
+        %{
+          tenant_id: tenant_id,
+          name: "System Test - Revoked Key",
+          role: :log_viewer,
+          expires_at: expires_at
+        },
+        authorize?: false
+      )
+
+    {:ok, _} = ApiKey.update(api_key, %{disabled: true}, authorize?: false)
+
+    plaintext_key = api_key.__metadata__[:plaintext_api_key]
+
+    if is_nil(plaintext_key) do
+      raise "Could not retrieve plaintext key for revoked key — check GenerateApiKey change"
+    end
+
+    File.write!(file_path, plaintext_key)
+    IO.puts("  Saved revoked API key to #{file_path}")
+    plaintext_key
+  end
+
+  def create_expired_api_key(tenant_id, file_path) do
+    alias ReactiveProxy.Accounts.ApiKey
+    import Ecto.Query
+
+    IO.puts("  Creating expired API key...")
+
+    # Create with a valid future date first (validation rejects past dates),
+    # then backdate via Ecto to simulate an expired key.
+    future_expires_at = DateTime.add(DateTime.utc_now(), 1, :day)
+
+    {:ok, api_key} =
+      ApiKey.create(
+        %{
+          tenant_id: tenant_id,
+          name: "System Test - Expired Key",
+          role: :log_viewer,
+          expires_at: future_expires_at
+        },
+        authorize?: false
+      )
+
+    past_expires_at = DateTime.add(DateTime.utc_now(), -1, :day)
+
+    ReactiveProxy.Repo.update_all(
+      from(k in ReactiveProxy.Accounts.ApiKey, where: k.id == ^api_key.id),
+      set: [expires_at: past_expires_at]
+    )
+
+    plaintext_key = api_key.__metadata__[:plaintext_api_key]
+
+    if is_nil(plaintext_key) do
+      raise "Could not retrieve plaintext key for expired key — check GenerateApiKey change"
+    end
+
+    File.write!(file_path, plaintext_key)
+    IO.puts("  Saved expired API key to #{file_path}")
+    plaintext_key
+  end
 end
 
 # Setup "System Test" tenant (primary)
@@ -260,6 +383,52 @@ IO.puts("\n4. Setting up tenant memberships...")
 SetupHelper.ensure_tenant_membership(user.id, tenant1.id, :tenant_admin)
 SetupHelper.ensure_tenant_membership(user.id, tenant2.id, :tenant_admin)
 
+# Create role-specific API keys for the system test tenant
+IO.puts("\n5. Setting up role-specific API keys for system test tenant...")
+
+project_root = File.cwd!()
+
+# Main system test key (tenant_admin role — needed for general CRUD in most system tests)
+SetupHelper.get_or_create_role_api_key(
+  system_test_tenant_id,
+  :tenant_admin,
+  "System Test Runner API Key",
+  Path.join(project_root, ".system_test_api_key")
+)
+
+SetupHelper.get_or_create_role_api_key(
+  system_test_tenant_id,
+  :tenant_admin,
+  "System Test - Tenant Admin",
+  Path.join(project_root, ".system_test_api_key_tenant_admin")
+)
+
+SetupHelper.get_or_create_role_api_key(
+  system_test_tenant_id,
+  :test_admin,
+  "System Test - Test Admin",
+  Path.join(project_root, ".system_test_api_key_test_admin")
+)
+
+SetupHelper.get_or_create_role_api_key(
+  system_test_tenant_id,
+  :log_viewer,
+  "System Test - Log Viewer",
+  Path.join(project_root, ".system_test_api_key_log_viewer")
+)
+
+# These are always recreated since their state (disabled/expired) matters
+IO.puts("  Creating revoked and expired keys (always recreated)...")
+SetupHelper.create_revoked_api_key(
+  system_test_tenant_id,
+  Path.join(project_root, ".system_test_api_key_revoked")
+)
+
+SetupHelper.create_expired_api_key(
+  system_test_tenant_id,
+  Path.join(project_root, ".system_test_api_key_expired")
+)
+
 IO.puts("\n" <> String.duplicate("=", 50))
 
 IO.puts("""
@@ -279,6 +448,14 @@ Tenant 2: System Test 2
   - IP: 127.0.0.5
   - Proxy User: System Test 2 User
 
+API keys created:
+  - .system_test_api_key              (role: tenant_admin — general-purpose test key)
+  - .system_test_api_key_tenant_admin (role: tenant_admin)
+  - .system_test_api_key_test_admin   (role: test_admin)
+  - .system_test_api_key_log_viewer   (role: log_viewer)
+  - .system_test_api_key_revoked      (disabled — always recreated)
+  - .system_test_api_key_expired      (expired — always recreated)
+
 Next steps:
 1. Set up loopback aliases:
    sudo ifconfig lo0 alias 127.0.0.3 up
@@ -286,8 +463,6 @@ Next steps:
 
 2. Refresh the auth cache if the proxy is running
 
-3. Create API keys for the tenants via the UI:
-   - Log in as #{system_test_email}
-   - Create API key for "System Test" tenant → save to .system_test_api_key
-   - Create API key for "Load Test" tenant → save to .load_test_api_key
+3. Run load test setup to create the Load Test API key automatically:
+   ./load_test/setup_load_test.sh
 """)

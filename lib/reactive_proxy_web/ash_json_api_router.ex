@@ -76,10 +76,11 @@ defmodule ReactiveProxyWeb.AshJsonApiRouter do
         # When using API key auth, restrict access to the API key's tenant
         # regardless of the user's other permissions (including super admin)
         case Map.get(actor.__metadata__ || %{}, :api_key) do
-          %{tenant_id: api_key_tenant_id} when api_key_tenant_id == tenant_id ->
+          %{tenant_id: api_key_tenant_id}
+          when is_binary(api_key_tenant_id) and api_key_tenant_id == tenant_id ->
             {:ok, conn}
 
-          %{tenant_id: api_key_tenant_id} ->
+          %{tenant_id: api_key_tenant_id} when is_binary(api_key_tenant_id) ->
             Logger.warning(
               "[AshJsonApiRouter] API key for tenant #{api_key_tenant_id} attempted to access tenant #{tenant_id}"
             )
@@ -87,7 +88,7 @@ defmodule ReactiveProxyWeb.AshJsonApiRouter do
             {:error, :forbidden}
 
           _ ->
-            # Not via API key - use normal user authorization
+            # Personal user keys (nil tenant_id) or no API key - use normal user authorization
             validate_user_tenant_access(actor, tenant_id)
         end
     end

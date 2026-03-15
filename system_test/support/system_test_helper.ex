@@ -392,6 +392,104 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
     """
   end
 
+  @doc """
+  Get the tenant_admin API key for the system test tenant.
+  Reads from .system_test_api_key_tenant_admin (created by setup_tenants.exs).
+  """
+  def get_tenant_admin_api_key do
+    case Process.get(:tenant_admin_api_key) do
+      nil ->
+        api_key = load_role_api_key(:tenant_admin, ".system_test_api_key_tenant_admin")
+        Process.put(:tenant_admin_api_key, api_key)
+        api_key
+
+      api_key ->
+        api_key
+    end
+  end
+
+  @doc """
+  Get the test_admin API key for the system test tenant.
+  Reads from .system_test_api_key_test_admin (created by setup_tenants.exs).
+  """
+  def get_test_admin_api_key do
+    case Process.get(:test_admin_api_key) do
+      nil ->
+        api_key = load_role_api_key(:test_admin, ".system_test_api_key_test_admin")
+        Process.put(:test_admin_api_key, api_key)
+        api_key
+
+      api_key ->
+        api_key
+    end
+  end
+
+  @doc """
+  Get the log_viewer API key for the system test tenant.
+  Reads from .system_test_api_key_log_viewer (created by setup_tenants.exs).
+  """
+  def get_log_viewer_api_key do
+    case Process.get(:log_viewer_api_key) do
+      nil ->
+        api_key = load_role_api_key(:log_viewer, ".system_test_api_key_log_viewer")
+        Process.put(:log_viewer_api_key, api_key)
+        api_key
+
+      api_key ->
+        api_key
+    end
+  end
+
+  @doc """
+  Get the revoked (disabled) API key for the system test tenant.
+  Reads from .system_test_api_key_revoked (created by setup_tenants.exs).
+  Note: this key is always recreated by setup, so Process caching is not used.
+  """
+  def get_revoked_api_key do
+    load_role_api_key(:revoked, ".system_test_api_key_revoked")
+  end
+
+  @doc """
+  Get the expired API key for the system test tenant.
+  Reads from .system_test_api_key_expired (created by setup_tenants.exs).
+  Note: this key is always recreated by setup, so Process caching is not used.
+  """
+  def get_expired_api_key do
+    load_role_api_key(:expired, ".system_test_api_key_expired")
+  end
+
+  defp load_role_api_key(role, filename) do
+    file_path = Path.join(File.cwd!(), filename)
+
+    case File.read(file_path) do
+      {:ok, content} ->
+        api_key = String.trim(content)
+
+        if String.length(api_key) > 0 do
+          Logger.debug("Loaded #{role} API key from file")
+          api_key
+        else
+          raise_role_api_key_missing_error(role, filename)
+        end
+
+      {:error, :enoent} ->
+        raise_role_api_key_missing_error(role, filename)
+
+      {:error, reason} ->
+        raise "Failed to read #{role} API key file #{file_path}: #{inspect(reason)}"
+    end
+  end
+
+  defp raise_role_api_key_missing_error(role, filename) do
+    raise """
+    #{role} API key not found!
+
+    Please run: mix run system_test/setup_tenants.exs
+
+    This will automatically create and save the #{role} API key to #{filename}.
+    """
+  end
+
   # Test data creation functions
 
   @doc """

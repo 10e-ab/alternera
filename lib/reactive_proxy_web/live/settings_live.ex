@@ -15,6 +15,8 @@ defmodule ReactiveProxyWeb.SettingsLive do
   require Logger
   require Ash.Query
 
+  import ReactiveProxyWeb.NotificationHelpers
+
   alias ReactiveProxyWeb.Live.Hooks.VisibilityHook
 
   on_mount {ReactiveProxyWeb.LiveUserAuth, :live_user_required}
@@ -140,6 +142,19 @@ defmodule ReactiveProxyWeb.SettingsLive do
     end
 
     {:noreply, assign(socket, :memory_usage, format_memory(get_memory()))}
+  end
+
+  # Handle notifications from UserApiTab component
+  def handle_info({:user_api_tab_notify, {:success, message}}, socket) do
+    {:noreply, notify_success(socket, message)}
+  end
+
+  def handle_info({:user_api_tab_notify, {:error, message}}, socket) do
+    {:noreply, notify_error(socket, message)}
+  end
+
+  def handle_info({:user_api_tab_notify, {:warning, message}}, socket) do
+    {:noreply, notify_warning(socket, message)}
   end
 
   # Catch-all for unexpected messages - helps diagnose wake-up issues

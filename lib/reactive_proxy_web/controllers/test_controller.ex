@@ -101,14 +101,30 @@ defmodule ReactiveProxyWeb.TestController do
   end
 
   defp verify_tenant_access(conn, _opts) do
-    tenant_id = conn.assigns.current_tenant.id
+    actor = Ash.PlugHelpers.get_actor(conn)
+
+    tenant_id =
+      cond do
+        # User actor authenticated via API key — get tenant from API key metadata
+        is_struct(actor, ReactiveProxy.Accounts.User) ->
+          api_key = get_in(actor, [Access.key(:__metadata__, %{}), :api_key])
+          api_key && api_key.tenant_id
+
+        # Tenant actor (legacy) — use directly
+        is_struct(actor, ReactiveProxy.Accounts.Tenant) ->
+          actor.id
+
+        true ->
+          nil
+      end
+
     requested_tenant_id = conn.params["id"]
 
-    if tenant_id == requested_tenant_id do
+    if not is_nil(tenant_id) and tenant_id == requested_tenant_id do
       conn
     else
       Logger.warning(
-        "Test API tenant access denied: API key belongs to tenant #{tenant_id}, " <>
+        "Test API tenant access denied: API key belongs to tenant #{inspect(tenant_id)}, " <>
           "but request targets tenant #{requested_tenant_id}"
       )
 

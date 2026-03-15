@@ -20,15 +20,14 @@ defmodule ReactiveProxy.Contract.RoutingRulesApi.DeleteRuleTest do
         |> Ash.Changeset.for_create(
           :create,
           %{
-            tenant_id: tenant.id,
             user_id: admin_user.id,
             name: "Test API Key",
+            role: :super_admin,
             expires_at: DateTime.utc_now() |> DateTime.add(365, :day)
           },
-          authorize?: false,
-          tenant: tenant.id
+          authorize?: false
         )
-        |> Ash.create(tenant: tenant.id)
+        |> Ash.create()
 
       # Get the plaintext API key from metadata
       plaintext_key = api_key.__metadata__[:plaintext_api_key]

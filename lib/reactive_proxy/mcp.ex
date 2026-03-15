@@ -178,11 +178,44 @@ defmodule ReactiveProxy.Mcp do
       Supports filtering by rule_id, success status, and limit.
       """
     end
+
+    # Session tools
+    tool :list_my_tenants, ReactiveProxy.Mcp.SessionTools, :list_my_tenants do
+      description """
+      List the tenants accessible to the current API key.
+
+      Returns tenant IDs, names, and your role in each. Use tenant IDs from this
+      list when calling switch_tenant to change the active tenant context.
+      """
+    end
+
+    tool :get_current_tenant, ReactiveProxy.Mcp.SessionTools, :get_current_tenant do
+      description """
+      Get the active tenant for the current MCP session.
+
+      Returns the tenant ID, name, and your role. For tenant-scoped keys the
+      active tenant is always the key's own tenant.
+      """
+    end
+
+    tool :switch_tenant, ReactiveProxy.Mcp.SessionTools, :switch_tenant do
+      description """
+      Switch the active tenant for the current MCP session.
+
+      Call list_my_tenants first to discover available tenant IDs and your role.
+      Subsequent tool calls in this session will operate in the context of the
+      selected tenant.
+
+      Parameters:
+      - tenant_id: UUID of the tenant to switch to (from list_my_tenants)
+      """
+    end
   end
 
   resources do
     resource ReactiveProxy.Mcp.ProxyTools
     resource ReactiveProxy.Mcp.TestingTools
     resource ReactiveProxy.Mcp.RulesTools
+    resource ReactiveProxy.Mcp.SessionTools
   end
 end

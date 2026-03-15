@@ -1,0 +1,210 @@
+defmodule ReactiveProxy.Mcp.SessionTools do
+  @moduledoc """
+  MCP tools for managing the active tenant session context.
+  Allows MCP clients to list accessible tenants and switch the active tenant.
+  """
+
+  use Ash.Resource, domain: ReactiveProxy.Mcp, authorizers: [Ash.Policy.Authorizer]
+
+  alias ReactiveProxy.Mcp.SessionStore
+
+  require Ash.Query
+  require Logger
+
+  actions do
+    action :list_my_tenants, :map do
+      description """
+      List the tenants accessible to the current API key.
+
+      For API keys associated with a tenant, returns that tenant.
+      For API keys associated with a user (future), returns all tenant memberships.
+      """
+
+      run fn _input, context ->
+        actor = Map.get(context, :actor)
+
+        cond do
+          is_nil(actor) ->
+            {:error, "Authentication required"}
+
+          actor.__struct__ == ReactiveProxy.Accounts.User ->
+            import Ash.Query
+
+            api_key = get_in(actor, [Access.key(:__metadata__, %{}), :api_key])
+
+            cond do
+              # Tenant-scoped key — return only its one tenant
+              api_key && !is_nil(api_key.tenant_id) ->
+                case Ash.get(ReactiveProxy.Accounts.Tenant, api_key.tenant_id,
+                       actor: ReactiveProxy.SystemActor.new()
+                     ) do
+                  {:ok, tenant} ->
+                    {:ok,
+                     %{
+                       tenants: [
+                         %{tenant_id: tenant.id, tenant_name: tenant.name, role: api_key.role}
+                       ],
+                       count: 1
+                     }}
+
+                  {:error, error} ->
+                    Logger.error("Failed to load tenant for scoped key: #{inspect(error)}")
+                    {:error, "Failed to list tenants"}
+                end
+
+              # Super admin key — return all tenants the user is a member of
+              api_key && api_key.role == :super_admin ->
+                query =
+                  ReactiveProxy.Accounts.UserTenantMembership
+                  |> filter(user_id == ^actor.id and not disabled)
+                  |> load([:tenant])
+
+                case Ash.read(query, actor: ReactiveProxy.SystemActor.new()) do
+                  {:ok, memberships} ->
+                    tenants =
+                      Enum.map(memberships, fn m ->
+                        %{
+                          tenant_id: m.tenant_id,
+                          tenant_name: m.tenant && m.tenant.name,
+                          role: :super_admin
+                        }
+                      end)
+
+                    {:ok, %{tenants: tenants, count: length(tenants)}}
+
+                  {:error, error} ->
+                    Logger.error(
+                      "Failed to list memberships for super admin key: #{inspect(error)}"
+                    )
+
+                    {:error, "Failed to list tenants"}
+                end
+
+              true ->
+                {:error, "Could not determine key scope"}
+            end
+
+          true ->
+            {:error, "Unsupported actor type"}
+        end
+      end
+    end
+
+    action :get_current_tenant, :map do
+      description """
+      Get the active tenant for the current MCP session.
+
+      Returns the tenant ID, name, and your role. For tenant-scoped keys the
+      active tenant is always the key's own tenant. For super admin keys it
+      reflects the tenant last set via switch_tenant, or the first membership
+      if no switch has been made.
+      """
+
+      run fn _input, context ->
+        actor = Map.get(context, :actor)
+
+        if is_nil(actor) do
+          {:error, "Authentication required"}
+        else
+          api_key = get_in(actor, [Access.key(:__metadata__, %{}), :api_key])
+          tenant_id = context.tenant
+
+          if is_nil(tenant_id) do
+            {:error, "No active tenant context — use switch_tenant to set one"}
+          else
+            case Ash.get(ReactiveProxy.Accounts.Tenant, tenant_id,
+                   actor: ReactiveProxy.SystemActor.new()
+                 ) do
+              {:ok, tenant} ->
+                {:ok,
+                 %{
+                   tenant_id: tenant.id,
+                   tenant_name: tenant.name,
+                   role: api_key && api_key.role
+                 }}
+
+              {:error, error} ->
+                Logger.error(
+                  "Failed to load tenant #{tenant_id} for get_current_tenant: #{inspect(error)}"
+                )
+
+                {:error, "Could not determine current tenant"}
+            end
+          end
+        end
+      end
+    end
+
+    action :switch_tenant, :map do
+      description """
+      Switch the active tenant for the current MCP session.
+
+      Call list_my_tenants first to discover available tenant IDs and your role in each.
+      """
+
+      argument :tenant_id, :string do
+        description "UUID of the tenant to switch to"
+        allow_nil? false
+      end
+
+      run fn input, context ->
+        actor = Map.get(context, :actor)
+        session_id = context.source_context[:session_id]
+        tenant_id = input.arguments[:tenant_id]
+
+        if is_nil(actor) do
+          {:error, "Authentication required"}
+        else
+          api_key = get_in(actor, [Access.key(:__metadata__, %{}), :api_key])
+
+          cond do
+            api_key && !is_nil(api_key.tenant_id) ->
+              {:error, "Tenant-scoped API keys cannot switch tenants"}
+
+            api_key && api_key.role == :super_admin ->
+              # Super admin key — can switch to any tenant
+              case Ash.get(ReactiveProxy.Accounts.Tenant, tenant_id,
+                     actor: ReactiveProxy.SystemActor.new()
+                   ) do
+                {:ok, tenant} ->
+                  SessionStore.set_tenant(session_id, tenant_id)
+
+                  {:ok,
+                   %{
+                     tenant_id: tenant_id,
+                     tenant_name: tenant.name,
+                     role: :super_admin,
+                     message: "Switched to tenant #{tenant.name}"
+                   }}
+
+                {:error, error} ->
+                  Logger.error(
+                    "Failed to load tenant #{tenant_id} for switch_tenant: #{inspect(error)}"
+                  )
+
+                  {:error, "Tenant #{tenant_id} not found"}
+              end
+
+            true ->
+              {:error, "Could not determine key scope"}
+          end
+        end
+      end
+    end
+  end
+
+  policies do
+    bypass actor_attribute_equals(:system, true) do
+      authorize_if always()
+    end
+
+    policy action([:list_my_tenants, :get_current_tenant]) do
+      authorize_if {ReactiveProxy.Checks.ApiKeyRole,
+                    roles: [:tenant_admin, :test_admin, :log_viewer]}
+    end
+
+    policy action(:switch_tenant) do
+      authorize_if {ReactiveProxy.Checks.ApiKeyRole, roles: [:super_admin]}
+    end
+  end
+end

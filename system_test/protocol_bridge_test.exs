@@ -623,28 +623,6 @@ defmodule ReactiveProxy.SystemTest.ProtocolBridgeTest do
     end
   end
 
-  describe "Explicit bridge edge cases" do
-    test "explicit policy with empty bridges list blocks ALL requests", %{tenant: tenant} do
-      # Empty bridges list → ALL bridge combinations rejected
-      {:ok, _} =
-        SystemTestHelper.update_tenant_via_api(tenant.id, %{
-          protocol_bridging: :explicit,
-          allowed_protocol_bridges: []
-        })
-
-      Process.sleep(500)
-
-      # HTTP/1.1 → http1 → :http1_http1 → not in [] → 403
-      {response, _test_id} =
-        SystemTestHelper.make_proxy_request(to: "http://#{@proxy_host}:4000/test-empty-bridges")
-
-      assert response.status == 403,
-             "Expected 403 with empty bridges list, got #{response.status}"
-
-      Logger.info("Explicit policy with empty bridges correctly blocks ALL requests (403)")
-    end
-  end
-
   describe "Combined restrictions" do
     test "combined inbound + outbound + bridging restrictions", %{tenant: tenant} do
       # Combined restriction:

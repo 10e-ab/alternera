@@ -3,16 +3,11 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
   MCP tools for accessing HTTP log data with filtering capabilities.
   """
 
-  use Ash.Resource, domain: ReactiveProxy.Mcp
+  use Ash.Resource, domain: ReactiveProxy.Mcp, authorizers: [Ash.Policy.Authorizer]
 
   alias ReactiveProxy.DataMasker
   alias ReactiveProxy.Proxy.HttpExchange
   require Ash.Query
-
-  # MCP protocol limit - keep under 1MB
-  @max_text_size 1_000_000
-  # Account for Base64 encoding overhead (~33% increase)
-  @max_binary_size 750_000
 
   actions do
     action :search_http_proxy_logs, :map do
@@ -103,9 +98,9 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
 
       run fn input, context ->
         try do
-          # Get the tenant from the context (authenticated via API key)
-          tenant = Map.get(context, :actor)
-          tenant_id = if tenant, do: tenant.id, else: nil
+          # Get the actor and tenant from the context
+          actor = Map.get(context, :actor)
+          tenant_id = context.tenant
 
           # Build the query with filters
           query = build_filtered_query(input.arguments)
@@ -113,7 +108,7 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
           # Execute the query with tenant context
           read_opts =
             if tenant_id do
-              [actor: tenant, tenant: tenant_id]
+              [actor: actor, tenant: tenant_id]
             else
               [actor: ReactiveProxy.SystemActor.new()]
             end
@@ -125,10 +120,12 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
               {:ok, %{logs: results, count: length(results)}}
 
             {:error, error} ->
+              Logger.error("Failed to fetch HTTP logs: #{inspect(error)}")
               {:error, "Failed to fetch HTTP logs: #{inspect(error)}"}
           end
         rescue
           error ->
+            Logger.error("Error in search_http_proxy_logs: #{Exception.message(error)}")
             {:error, "Error processing request: #{Exception.message(error)}"}
         end
       end
@@ -165,9 +162,9 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
         alias ReactiveProxy.BodyStorage
 
         try do
-          # Get the tenant from the context (authenticated via API key)
-          tenant = Map.get(context, :actor)
-          tenant_id = if tenant, do: tenant.id, else: nil
+          # Get the actor and tenant from the context
+          actor = Map.get(context, :actor)
+          tenant_id = context.tenant
 
           exchange_id = input.arguments[:exchange_id]
           body_type = input.arguments[:body_type]
@@ -175,13 +172,13 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
 
           # Validate body_type
           unless body_type in ["request", "response"] do
-            {:error, "body_type must be 'request' or 'response'"}
+            throw({:error, "body_type must be 'request' or 'response'"})
           end
 
           # Fetch the exchange
           read_opts =
             if tenant_id do
-              [actor: tenant, tenant: tenant_id]
+              [actor: actor, tenant: tenant_id]
             else
               [actor: ReactiveProxy.SystemActor.new()]
             end
@@ -210,8 +207,26 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
           error ->
             Logger.error("Error in get_http_exchange_body: #{Exception.message(error)}")
             {:error, "Error processing request: #{Exception.message(error)}"}
+        catch
+          {:error, msg} -> {:error, msg}
         end
       end
+    end
+  end
+
+  # MCP protocol limit - keep under 1MB
+  @max_text_size 1_000_000
+  # Account for Base64 encoding overhead (~33% increase)
+  @max_binary_size 750_000
+
+  policies do
+    bypass actor_attribute_equals(:system, true) do
+      authorize_if always()
+    end
+
+    policy always() do
+      authorize_if {ReactiveProxy.Checks.ApiKeyRole,
+                    roles: [:tenant_admin, :test_admin, :log_viewer]}
     end
   end
 

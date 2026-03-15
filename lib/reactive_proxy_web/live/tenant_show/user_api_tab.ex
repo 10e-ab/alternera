@@ -1,0 +1,546 @@
+defmodule ReactiveProxyWeb.TenantShow.UserApiTab do
+  @moduledoc """
+  LiveComponent for managing the current user's own API keys.
+
+  Shows all API keys belonging to the current user (both tenant-scoped and super admin).
+  Allows creating new keys with configurable tenant, role, and expiry.
+  Super admin keys can only be created if current_user.is_super_admin is true.
+  """
+
+  use ReactiveProxyWeb, :live_component
+  require Logger
+  require Ash.Query
+
+  alias ReactiveProxy.Accounts.ApiKey
+  alias ReactiveProxy.Accounts.UserTenantMembership
+
+  @per_page 10
+
+  @impl true
+  def mount(socket) do
+    socket =
+      socket
+      |> assign(:all_api_keys, [])
+      |> assign(:api_keys, [])
+      |> assign(:api_keys_page, 1)
+      |> assign(:api_keys_total_pages, 1)
+      |> assign(:api_keys_total_count, 0)
+      |> assign(:show_create_modal, false)
+      |> assign(:create_form_error, nil)
+      |> assign(:new_api_key_credentials, nil)
+      |> assign(:user_memberships, [])
+      |> assign(:create_form_available_roles, default_roles())
+      |> assign(:create_form_selected_tenant_id, nil)
+      |> assign(:create_form_selected_role, "log_viewer")
+      |> assign(:create_form_selected_expires, "30")
+      |> assign(:edit_api_key, nil)
+      |> assign(:edit_form_error, nil)
+      |> assign(:edit_form_available_roles, [])
+      |> assign(:edit_form_selected_tenant_id, nil)
+      |> assign(:edit_form_selected_role, nil)
+      |> assign(:regenerate_api_key_id, nil)
+      |> assign(:regenerate_expires_days, "30")
+
+    {:ok, socket}
+  end
+
+  @impl true
+  def update(%{current_user: current_user} = assigns, socket) do
+    socket =
+      socket
+      |> assign(:current_user, current_user)
+      |> assign(:timezone, assigns[:timezone] || "UTC")
+
+    # Load keys if not already loaded or if user changed
+    socket =
+      if socket.assigns[:all_api_keys] == [] ||
+           Map.get(socket.assigns, :loaded_user_id) != current_user.id do
+        socket
+        |> assign(:loaded_user_id, current_user.id)
+        |> load_api_keys()
+        |> load_user_memberships()
+      else
+        socket
+      end
+
+    {:ok, socket}
+  end
+
+  @impl true
+  def handle_event("show_create_modal", _params, socket) do
+    socket =
+      socket
+      |> assign(:show_create_modal, true)
+      |> assign(:create_form_error, nil)
+      |> assign(:new_api_key_credentials, nil)
+      |> assign(:create_form_selected_tenant_id, nil)
+      |> assign(:create_form_available_roles, default_roles())
+      |> assign(:create_form_selected_role, "log_viewer")
+      |> assign(:create_form_selected_expires, "30")
+
+    {:noreply, socket}
+  end
+
+  def handle_event("hide_create_modal", _params, socket) do
+    socket =
+      socket
+      |> assign(:show_create_modal, false)
+      |> assign(:create_form_error, nil)
+      |> assign(:new_api_key_credentials, nil)
+      |> assign(:regenerate_api_key_id, nil)
+      |> assign(:regenerate_expires_days, "30")
+
+    {:noreply, socket}
+  end
+
+  def handle_event("create_form_change", %{"create_api_key" => params}, socket) do
+    selected_tenant_id = params["tenant_id"]
+    current_user = socket.assigns.current_user
+
+    selected_tenant_id =
+      if selected_tenant_id == "" or is_nil(selected_tenant_id),
+        do: nil,
+        else: selected_tenant_id
+
+    available_roles =
+      compute_available_roles(selected_tenant_id, socket.assigns.user_memberships, current_user)
+
+    # Keep the selected role if it's still valid, otherwise fall back to first available
+    valid_role_values = Enum.map(available_roles, fn {_, v} -> v end)
+
+    selected_role =
+      if params["role"] in valid_role_values,
+        do: params["role"],
+        else: List.first(valid_role_values)
+
+    socket =
+      socket
+      |> assign(:create_form_selected_tenant_id, selected_tenant_id)
+      |> assign(:create_form_available_roles, available_roles)
+      |> assign(:create_form_selected_role, selected_role)
+      |> assign(:create_form_selected_expires, params["expires_in_days"] || "30")
+
+    {:noreply, socket}
+  end
+
+  def handle_event("create_api_key", %{"create_api_key" => params}, socket) do
+    current_user = socket.assigns.current_user
+
+    expires_in_days = String.to_integer(params["expires_in_days"] || "30")
+    expires_at = DateTime.add(DateTime.utc_now(), expires_in_days, :day)
+
+    role_str = params["role"] || "log_viewer"
+
+    with {:ok, role} <- parse_role(role_str) do
+      raw_tenant_id = params["tenant_id"]
+
+      tenant_id =
+        if raw_tenant_id == "" or is_nil(raw_tenant_id), do: nil, else: raw_tenant_id
+
+      raw_default_tenant_id = params["default_tenant_id"]
+
+      default_tenant_id =
+        if raw_default_tenant_id == "" or is_nil(raw_default_tenant_id),
+          do: nil,
+          else: raw_default_tenant_id
+
+      create_params = %{
+        name: params["name"],
+        expires_at: expires_at,
+        role: role,
+        tenant_id: tenant_id,
+        default_tenant_id: default_tenant_id
+      }
+
+      case ApiKey.create(create_params, actor: current_user) do
+        {:ok, api_key} ->
+          api_key_string = api_key.__metadata__[:plaintext_api_key]
+
+          socket =
+            socket
+            |> assign(:new_api_key_credentials, api_key_string)
+            |> assign(:create_form_error, nil)
+            |> assign(:show_create_modal, true)
+            |> load_api_keys()
+
+          {:noreply, socket}
+
+        {:error, error} ->
+          Logger.error("Failed to create API key for user #{current_user.id}: #{inspect(error)}")
+
+          socket = assign(socket, :create_form_error, format_errors(error))
+          {:noreply, socket}
+      end
+    else
+      {:error, msg} ->
+        Logger.error("Invalid role in create_api_key: #{msg}")
+        {:noreply, assign(socket, :create_form_error, msg)}
+    end
+  end
+
+  def handle_event("delete_api_key", %{"api-key-id" => api_key_id}, socket) do
+    api_key = Enum.find(socket.assigns.all_api_keys, &(&1.id == api_key_id))
+    current_user = socket.assigns.current_user
+
+    if api_key do
+      case ApiKey.destroy(api_key, actor: current_user) do
+        :ok ->
+          socket = load_api_keys(socket)
+          notify_parent({:success, "API key deleted successfully"})
+          {:noreply, socket}
+
+        {:error, error} ->
+          Logger.error("Failed to delete API key #{api_key_id}: #{inspect(error)}")
+          notify_parent({:error, "Failed to delete API key"})
+          {:noreply, socket}
+      end
+    else
+      {:noreply, socket}
+    end
+  end
+
+  def handle_event("api_keys_page", %{"page" => page}, socket) do
+    page = page |> String.to_integer() |> max(1) |> min(socket.assigns.api_keys_total_pages)
+    {:noreply, paginate_api_keys(socket, page)}
+  end
+
+  def handle_event("edit_api_key", %{"api-key-id" => api_key_id}, socket) do
+    api_key = Enum.find(socket.assigns.all_api_keys, &(&1.id == api_key_id))
+
+    if api_key do
+      available_roles =
+        compute_available_roles(
+          api_key.tenant_id,
+          socket.assigns.user_memberships,
+          socket.assigns.current_user
+        )
+
+      socket =
+        socket
+        |> assign(:edit_api_key, api_key)
+        |> assign(:edit_form_error, nil)
+        |> assign(:edit_form_selected_tenant_id, api_key.tenant_id)
+        |> assign(:edit_form_available_roles, available_roles)
+        |> assign(:edit_form_selected_role, to_string(api_key.role))
+
+      {:noreply, socket}
+    else
+      {:noreply, socket}
+    end
+  end
+
+  def handle_event("cancel_edit_api_key", _params, socket) do
+    socket =
+      socket
+      |> assign(:edit_api_key, nil)
+      |> assign(:edit_form_error, nil)
+      |> assign(:edit_form_selected_tenant_id, nil)
+
+    {:noreply, socket}
+  end
+
+  def handle_event("edit_form_change", %{"edit_api_key" => params}, socket) do
+    selected_tenant_id = params["tenant_id"]
+
+    selected_tenant_id =
+      if selected_tenant_id == "" or is_nil(selected_tenant_id),
+        do: nil,
+        else: selected_tenant_id
+
+    available_roles =
+      compute_available_roles(
+        selected_tenant_id,
+        socket.assigns.user_memberships,
+        socket.assigns.current_user
+      )
+
+    valid_role_values = Enum.map(available_roles, fn {_, v} -> v end)
+
+    selected_role =
+      if params["role"] in valid_role_values,
+        do: params["role"],
+        else: List.first(valid_role_values)
+
+    socket =
+      socket
+      |> assign(:edit_form_selected_tenant_id, selected_tenant_id)
+      |> assign(:edit_form_available_roles, available_roles)
+      |> assign(:edit_form_selected_role, selected_role)
+
+    {:noreply, socket}
+  end
+
+  def handle_event("update_api_key", %{"edit_api_key" => params}, socket) do
+    api_key = socket.assigns.edit_api_key
+    current_user = socket.assigns.current_user
+
+    raw_tenant_id = params["tenant_id"]
+
+    tenant_id =
+      if raw_tenant_id == "" or is_nil(raw_tenant_id), do: nil, else: raw_tenant_id
+
+    raw_default_tenant_id = params["default_tenant_id"]
+
+    default_tenant_id =
+      if raw_default_tenant_id == "" or is_nil(raw_default_tenant_id),
+        do: nil,
+        else: raw_default_tenant_id
+
+    role_str = params["role"] || to_string(api_key.role)
+
+    with {:ok, role} <- parse_role(role_str) do
+      update_params = %{
+        name: params["name"],
+        role: role,
+        tenant_id: tenant_id,
+        default_tenant_id: default_tenant_id
+      }
+
+      case ApiKey.update(api_key, update_params, actor: current_user) do
+        {:ok, _updated} ->
+          socket =
+            socket
+            |> assign(:edit_api_key, nil)
+            |> assign(:edit_form_error, nil)
+            |> assign(:edit_form_selected_tenant_id, nil)
+            |> load_api_keys()
+
+          notify_parent({:success, "API key updated successfully"})
+          {:noreply, socket}
+
+        {:error, error} ->
+          Logger.error("Failed to update API key #{api_key.id}: #{inspect(error)}")
+          socket = assign(socket, :edit_form_error, format_errors(error))
+          {:noreply, socket}
+      end
+    else
+      {:error, msg} ->
+        Logger.error("Invalid role in update_api_key: #{msg}")
+        {:noreply, assign(socket, :edit_form_error, msg)}
+    end
+  end
+
+  def handle_event("show_regenerate_modal", %{"api-key-id" => key_id}, socket) do
+    {:noreply,
+     socket |> assign(:regenerate_api_key_id, key_id) |> assign(:regenerate_expires_days, "30")}
+  end
+
+  def handle_event("cancel_regenerate", _params, socket) do
+    {:noreply, assign(socket, :regenerate_api_key_id, nil)}
+  end
+
+  def handle_event("confirm_regenerate", %{"expires_in_days" => days_str}, socket) do
+    key_id = socket.assigns.regenerate_api_key_id
+    current_user = socket.assigns.current_user
+
+    case Enum.find(socket.assigns.all_api_keys, &(&1.id == key_id)) do
+      nil ->
+        {:noreply, assign(socket, :regenerate_api_key_id, nil)}
+
+      old_key ->
+        expires_at = DateTime.add(DateTime.utc_now(), String.to_integer(days_str), :day)
+
+        # Disable old key first so there's no window with two active keys
+        case ApiKey.update(old_key, %{disabled: true}, actor: current_user) do
+          {:ok, _disabled_key} ->
+            case ApiKey.create(
+                   %{
+                     tenant_id: old_key.tenant_id,
+                     name: old_key.name,
+                     expires_at: expires_at,
+                     role: old_key.role,
+                     default_tenant_id: old_key.default_tenant_id
+                   },
+                   actor: current_user
+                 ) do
+              {:ok, new_key} ->
+                generated_key = new_key.__metadata__[:plaintext_api_key]
+
+                case ApiKey.destroy(old_key, actor: current_user) do
+                  :ok ->
+                    :ok
+
+                  {:error, e} ->
+                    Logger.error("Failed to destroy old key during regeneration: #{inspect(e)}")
+                end
+
+                socket =
+                  socket
+                  |> assign(:regenerate_api_key_id, nil)
+                  |> assign(:new_api_key_credentials, generated_key)
+                  |> assign(:show_create_modal, true)
+                  |> load_api_keys()
+
+                {:noreply, socket}
+
+              {:error, error} ->
+                Logger.error("Failed to regenerate API key: #{inspect(error)}")
+
+                # Roll back — re-enable the old key since creation failed
+                case ApiKey.update(old_key, %{disabled: false}, actor: current_user) do
+                  {:ok, _} ->
+                    :ok
+
+                  {:error, e} ->
+                    Logger.error(
+                      "Failed to re-enable old key after failed regeneration: #{inspect(e)}"
+                    )
+                end
+
+                {:noreply, assign(socket, :regenerate_api_key_id, nil)}
+            end
+
+          {:error, error} ->
+            Logger.error("Failed to disable old key before regeneration: #{inspect(error)}")
+            {:noreply, assign(socket, :regenerate_api_key_id, nil)}
+        end
+    end
+  end
+
+  def handle_event("revoke_api_key", %{"api-key-id" => key_id}, socket) do
+    current_user = socket.assigns.current_user
+    api_key = Enum.find(socket.assigns.all_api_keys, &(&1.id == key_id))
+
+    if api_key do
+      case ApiKey.update(api_key, %{disabled: true}, actor: current_user) do
+        {:ok, _updated} ->
+          notify_parent({:success, "API key revoked"})
+          {:noreply, load_api_keys(socket)}
+
+        {:error, error} ->
+          Logger.error("Failed to revoke API key #{key_id}: #{inspect(error)}")
+          notify_parent({:error, "Failed to revoke API key"})
+          {:noreply, socket}
+      end
+    else
+      {:noreply, socket}
+    end
+  end
+
+  # Private helpers
+
+  defp notify_parent(msg) do
+    send(self(), {:user_api_tab_notify, msg})
+  end
+
+  defp load_api_keys(socket) do
+    current_user = socket.assigns.current_user
+
+    query =
+      ApiKey
+      |> Ash.Query.filter(user_id == ^current_user.id)
+      |> Ash.Query.load([:tenant, :default_tenant, :user])
+      |> Ash.Query.sort(inserted_at: :desc)
+
+    api_keys =
+      case Ash.read(query, actor: current_user) do
+        {:ok, results} ->
+          results
+
+        {:error, error} ->
+          Logger.error("Error loading user API keys for #{current_user.id}: #{inspect(error)}")
+          []
+      end
+
+    socket
+    |> assign(:all_api_keys, api_keys)
+    |> paginate_api_keys(socket.assigns.api_keys_page)
+  end
+
+  defp load_user_memberships(socket) do
+    current_user = socket.assigns.current_user
+
+    query =
+      UserTenantMembership
+      |> Ash.Query.filter(user_id == ^current_user.id and not disabled)
+      |> Ash.Query.load([:tenant])
+
+    memberships =
+      case Ash.read(query, actor: current_user) do
+        {:ok, results} ->
+          results
+
+        {:error, error} ->
+          Logger.error("Error loading user memberships for #{current_user.id}: #{inspect(error)}")
+          []
+      end
+
+    assign(socket, :user_memberships, memberships)
+  end
+
+  defp paginate_api_keys(socket, page) do
+    all = socket.assigns.all_api_keys
+    total = length(all)
+    total_pages = if total > 0, do: ceil(total / @per_page), else: 1
+    page = min(page, total_pages)
+    page_items = all |> Enum.drop((page - 1) * @per_page) |> Enum.take(@per_page)
+
+    socket
+    |> assign(:api_keys, page_items)
+    |> assign(:api_keys_page, page)
+    |> assign(:api_keys_total_pages, total_pages)
+    |> assign(:api_keys_total_count, total)
+  end
+
+  # Default roles shown when no tenant is selected and user is not super admin
+  defp default_roles do
+    [
+      {"Log Viewer", "log_viewer"},
+      {"Test Admin", "test_admin"},
+      {"Administrator", "tenant_admin"}
+    ]
+  end
+
+  # Compute available roles based on selected tenant and the user's membership level
+  defp compute_available_roles(nil, _memberships, current_user) do
+    if current_user.is_super_admin do
+      # No tenant selected + super admin: only super admin role available
+      [{"Super Admin", "super_admin"}]
+    else
+      # No tenant selected, non-super-admin: default tenant-scoped roles
+      default_roles()
+    end
+  end
+
+  defp compute_available_roles(tenant_id, memberships, _current_user) do
+    # Find the user's membership role for this tenant
+    membership = Enum.find(memberships, fn m -> m.tenant_id == tenant_id end)
+
+    cond do
+      membership && membership.role == :tenant_admin ->
+        [
+          {"Log Viewer", "log_viewer"},
+          {"Test Admin", "test_admin"},
+          {"Administrator", "tenant_admin"}
+        ]
+
+      membership && membership.role == :test_admin ->
+        [{"Log Viewer", "log_viewer"}, {"Test Admin", "test_admin"}]
+
+      membership ->
+        [{"Log Viewer", "log_viewer"}]
+
+      true ->
+        [{"Log Viewer", "log_viewer"}]
+    end
+  end
+
+  @valid_roles ~w(super_admin tenant_admin test_admin log_viewer)
+
+  defp parse_role(role_str) when role_str in @valid_roles,
+    do: {:ok, String.to_existing_atom(role_str)}
+
+  defp parse_role(role_str), do: {:error, "Invalid role: #{role_str}"}
+
+  defp format_errors(%Ash.Changeset{errors: errors}) when errors != [] do
+    Enum.map_join(errors, ", ", fn error ->
+      case error do
+        %{field: field, message: message} -> "#{field}: #{message}"
+        %{message: message} -> message
+        _ -> "Unknown error"
+      end
+    end)
+  end
+
+  defp format_errors(_), do: "Unknown error"
+end

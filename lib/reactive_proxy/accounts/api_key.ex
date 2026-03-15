@@ -8,6 +8,8 @@ defmodule ReactiveProxy.Accounts.ApiKey do
     data_layer: AshPostgres.DataLayer,
     authorizers: [Ash.Policy.Authorizer]
 
+  require Logger
+
   postgres do
     table "api_keys"
     repo ReactiveProxy.Repo
@@ -26,16 +28,51 @@ defmodule ReactiveProxy.Accounts.ApiKey do
 
     create :create do
       primary? true
-      # user_id is now optional - API keys belong to tenants
-      accept [:tenant_id, :expires_at, :name, :user_id]
+      accept [:tenant_id, :expires_at, :name, :user_id, :role, :default_tenant_id]
 
       change {AshAuthentication.Strategy.ApiKey.GenerateApiKey,
               prefix: :apikey, hash: :api_key_hash}
+
+      # Force user_id from actor for User actors — prevents forging another user's keys.
+      # System calls (authorize?: false, no User actor) may still pass user_id directly.
+      change fn changeset, context ->
+        if context.actor && context.actor.__struct__ == ReactiveProxy.Accounts.User do
+          Ash.Changeset.force_change_attribute(changeset, :user_id, context.actor.id)
+        else
+          changeset
+        end
+      end
+
+      validate fn changeset, _context ->
+        expires_at = Ash.Changeset.get_attribute(changeset, :expires_at)
+
+        if expires_at && DateTime.compare(expires_at, DateTime.utc_now()) == :lt do
+          {:error, field: :expires_at, message: "must be in the future"}
+        else
+          :ok
+        end
+      end
+
+      validate fn changeset, context ->
+        role = Ash.Changeset.get_attribute(changeset, :role)
+        tenant_id = Ash.Changeset.get_attribute(changeset, :tenant_id)
+        validate_role_and_tenant(role, tenant_id, context.actor)
+      end
     end
 
     update :update do
       primary? true
-      accept [:name, :disabled]
+      require_atomic? false
+      accept [:name, :disabled, :role, :tenant_id, :default_tenant_id]
+
+      validate fn changeset, context ->
+        role =
+          Ash.Changeset.get_attribute(changeset, :role) ||
+            Ash.Changeset.get_data(changeset, :role)
+
+        tenant_id = Ash.Changeset.get_attribute(changeset, :tenant_id)
+        validate_role_and_tenant(role, tenant_id, context.actor)
+      end
     end
   end
 
@@ -44,24 +81,17 @@ defmodule ReactiveProxy.Accounts.ApiKey do
       authorize_if always()
     end
 
-    # Super admin users can manage all API keys
     bypass actor_attribute_equals(:is_super_admin, true) do
       authorize_if always()
     end
 
-    # System actors can access all resources (for background jobs, workers)
     bypass actor_attribute_equals(:system, true) do
       authorize_if always()
     end
 
-    # Allow tenant actors to access their own API keys (for API authentication)
-    policy actor_attribute_equals(:__struct__, ReactiveProxy.Accounts.Tenant) do
-      authorize_if expr(tenant_id == ^actor(:id))
-    end
-
-    # Users can manage API keys in their current tenant
+    # Users can manage their own API keys
     policy actor_attribute_equals(:__struct__, ReactiveProxy.Accounts.User) do
-      authorize_if expr(tenant_id == ^actor(:current_tenant_id))
+      authorize_if expr(user_id == ^actor(:id))
     end
   end
 
@@ -96,18 +126,28 @@ defmodule ReactiveProxy.Accounts.ApiKey do
       description "Whether this API key is disabled"
     end
 
+    attribute :role, :atom do
+      allow_nil? false
+      default :log_viewer
+      public? true
+      constraints one_of: [:super_admin, :tenant_admin, :test_admin, :log_viewer]
+    end
+
     timestamps()
   end
 
   relationships do
-    # Changed: API keys now belong directly to tenants, not users
     belongs_to :tenant, ReactiveProxy.Accounts.Tenant do
+      allow_nil? true
+      public? true
+    end
+
+    belongs_to :user, ReactiveProxy.Accounts.User do
       allow_nil? false
       public? true
     end
 
-    # Keep user relationship as optional for tracking who created the key
-    belongs_to :user, ReactiveProxy.Accounts.User do
+    belongs_to :default_tenant, ReactiveProxy.Accounts.Tenant do
       allow_nil? true
       public? true
     end
@@ -120,4 +160,58 @@ defmodule ReactiveProxy.Accounts.ApiKey do
   identities do
     identity :unique_api_key, [:api_key_hash]
   end
+
+  defp validate_role_and_tenant(_role, _tenant_id, nil), do: :ok
+
+  defp validate_role_and_tenant(:super_admin, tenant_id, actor) do
+    cond do
+      !Map.get(actor, :is_super_admin) ->
+        {:error, field: :role, message: "only super admins can create super admin keys"}
+
+      !is_nil(tenant_id) ->
+        {:error, field: :role, message: "super admin keys cannot be scoped to a tenant"}
+
+      true ->
+        :ok
+    end
+  end
+
+  defp validate_role_and_tenant(_role, nil, _actor) do
+    {:error, field: :tenant_id, message: "a tenant must be selected"}
+  end
+
+  defp validate_role_and_tenant(role, tenant_id, actor) when not is_nil(actor) do
+    validate_role_cap(role, tenant_id, actor)
+  end
+
+  defp validate_role_and_tenant(_role, _tenant_id, _actor), do: :ok
+
+  defp validate_role_cap(role, tenant_id, actor) do
+    import Ash.Query
+
+    query =
+      ReactiveProxy.Accounts.UserTenantMembership
+      |> filter(user_id == ^actor.id and tenant_id == ^tenant_id)
+
+    case Ash.read(query, actor: ReactiveProxy.SystemActor.new()) do
+      {:ok, [membership | _]} ->
+        if role_weight(role) <= role_weight(membership.role) do
+          :ok
+        else
+          {:error, field: :role, message: "role exceeds your membership level in this tenant"}
+        end
+
+      {:ok, []} ->
+        {:error, field: :tenant_id, message: "you are not a member of this tenant"}
+
+      {:error, error} ->
+        Logger.error("Failed to verify tenant membership for API key role validation: #{inspect(error)}")
+        {:error, field: :tenant_id, message: "could not verify tenant membership"}
+    end
+  end
+
+  defp role_weight(:tenant_admin), do: 3
+  defp role_weight(:test_admin), do: 2
+  defp role_weight(:log_viewer), do: 1
+  defp role_weight(_), do: 0
 end

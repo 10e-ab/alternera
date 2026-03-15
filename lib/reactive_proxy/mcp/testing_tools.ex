@@ -3,7 +3,7 @@ defmodule ReactiveProxy.Mcp.TestingTools do
   MCP tools for managing tests (mocks, spies, and probes) via the MCP protocol.
   """
 
-  use Ash.Resource, domain: ReactiveProxy.Mcp
+  use Ash.Resource, domain: ReactiveProxy.Mcp, authorizers: [Ash.Policy.Authorizer]
 
   alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.Testing.Scenario
@@ -16,21 +16,6 @@ defmodule ReactiveProxy.Mcp.TestingTools do
   alias TestsStorage
   require Ash.Query
   require Logger
-
-  # List of illegal/reserved headers that should never be set in tests
-  @illegal_headers [
-    "content-length",
-    "transfer-encoding",
-    "date",
-    "connection",
-    "keep-alive",
-    "host",
-    "te",
-    "trailer",
-    "upgrade",
-    "proxy-authenticate",
-    "proxy-authorization"
-  ]
 
   actions do
     action :list_tests, :map do
@@ -59,14 +44,14 @@ defmodule ReactiveProxy.Mcp.TestingTools do
 
       run fn input, context ->
         try do
-          tenant = Map.get(context, :actor)
-          tenant_id = if tenant, do: tenant.id, else: nil
+          actor = Map.get(context, :actor)
+          tenant_id = context.tenant
 
           query = build_tests_query(input.arguments)
 
           read_opts =
             if tenant_id do
-              [actor: tenant, tenant: tenant_id]
+              [actor: actor, tenant: tenant_id]
             else
               [actor: ReactiveProxy.SystemActor.new()]
             end
@@ -102,12 +87,12 @@ defmodule ReactiveProxy.Mcp.TestingTools do
 
       run fn input, context ->
         try do
-          tenant = Map.get(context, :actor)
-          tenant_id = if tenant, do: tenant.id, else: nil
+          actor = Map.get(context, :actor)
+          tenant_id = context.tenant
 
           read_opts =
             if tenant_id do
-              [actor: tenant, tenant: tenant_id]
+              [actor: actor, tenant: tenant_id]
             else
               [actor: ReactiveProxy.SystemActor.new()]
             end
@@ -193,11 +178,11 @@ defmodule ReactiveProxy.Mcp.TestingTools do
 
       run fn input, context ->
         try do
-          tenant = Map.get(context, :actor)
-          tenant_id = if tenant, do: tenant.id, else: nil
+          actor = Map.get(context, :actor)
+          tenant_id = context.tenant
 
           unless tenant_id do
-            {:error, "Tenant context required for creating tests"}
+            throw({:error, "Tenant context required for creating tests"})
           end
 
           # Convert type string to atom
@@ -206,7 +191,7 @@ defmodule ReactiveProxy.Mcp.TestingTools do
               "mock" -> :mock
               "spy" -> :spy
               "assert" -> :spy
-              other -> raise "Invalid test type: #{other}. Use 'mock' or 'spy'"
+              other -> throw({:error, "Invalid test type: #{other}. Use 'mock' or 'spy'"})
             end
 
           # Build create attributes
@@ -228,7 +213,7 @@ defmodule ReactiveProxy.Mcp.TestingTools do
           # Remove nil values
           attrs = Map.reject(attrs, fn {_k, v} -> is_nil(v) end)
 
-          create_opts = [actor: tenant, tenant: tenant_id]
+          create_opts = [actor: actor, tenant: tenant_id]
 
           case Ash.create(Test, attrs, create_opts) do
             {:ok, test} ->
@@ -242,6 +227,8 @@ defmodule ReactiveProxy.Mcp.TestingTools do
           error ->
             Logger.error("Error in create_test: #{Exception.message(error)}")
             {:error, "Error processing request: #{Exception.message(error)}"}
+        catch
+          {:error, msg} -> {:error, msg}
         end
       end
     end
@@ -304,12 +291,12 @@ defmodule ReactiveProxy.Mcp.TestingTools do
 
       run fn input, context ->
         try do
-          tenant = Map.get(context, :actor)
-          tenant_id = if tenant, do: tenant.id, else: nil
+          actor = Map.get(context, :actor)
+          tenant_id = context.tenant
 
           read_opts =
             if tenant_id do
-              [actor: tenant, tenant: tenant_id]
+              [actor: actor, tenant: tenant_id]
             else
               [actor: ReactiveProxy.SystemActor.new()]
             end
@@ -326,7 +313,7 @@ defmodule ReactiveProxy.Mcp.TestingTools do
                 |> Map.reject(fn {_k, v} -> is_nil(v) end)
                 |> maybe_convert_type()
 
-              update_opts = [actor: tenant, tenant: tenant_id]
+              update_opts = [actor: actor, tenant: tenant_id]
 
               case Ash.update(test, attrs, update_opts) do
                 {:ok, updated_test} ->
@@ -363,12 +350,12 @@ defmodule ReactiveProxy.Mcp.TestingTools do
 
       run fn input, context ->
         try do
-          tenant = Map.get(context, :actor)
-          tenant_id = if tenant, do: tenant.id, else: nil
+          actor = Map.get(context, :actor)
+          tenant_id = context.tenant
 
           read_opts =
             if tenant_id do
-              [actor: tenant, tenant: tenant_id]
+              [actor: actor, tenant: tenant_id]
             else
               [actor: ReactiveProxy.SystemActor.new()]
             end
@@ -378,7 +365,7 @@ defmodule ReactiveProxy.Mcp.TestingTools do
               {:error, "Test not found"}
 
             {:ok, test} ->
-              delete_opts = [actor: tenant, tenant: tenant_id]
+              delete_opts = [actor: actor, tenant: tenant_id]
 
               case Ash.destroy(test, delete_opts) do
                 :ok ->
@@ -428,14 +415,14 @@ defmodule ReactiveProxy.Mcp.TestingTools do
 
       run fn input, context ->
         try do
-          tenant = Map.get(context, :actor)
-          tenant_id = if tenant, do: tenant.id, else: nil
+          actor = Map.get(context, :actor)
+          tenant_id = context.tenant
 
           query = build_executions_query(input.arguments)
 
           read_opts =
             if tenant_id do
-              [actor: tenant, tenant: tenant_id]
+              [actor: actor, tenant: tenant_id]
             else
               [actor: ReactiveProxy.SystemActor.new()]
             end
@@ -492,8 +479,8 @@ defmodule ReactiveProxy.Mcp.TestingTools do
 
       run fn input, context ->
         try do
-          tenant = Map.get(context, :actor)
-          tenant_id = if tenant, do: tenant.id, else: nil
+          actor = Map.get(context, :actor)
+          tenant_id = context.tenant
 
           unless tenant_id do
             throw({:error, "Tenant context required"})
@@ -509,7 +496,7 @@ defmodule ReactiveProxy.Mcp.TestingTools do
               other -> throw({:error, "Invalid test type: #{other}. Use 'mock' or 'spy'"})
             end
 
-          read_opts = [actor: tenant, tenant: tenant_id]
+          read_opts = [actor: actor, tenant: tenant_id]
 
           # Fetch the exchange
           case Ash.get(HttpExchange, input.arguments[:exchange_id], read_opts) do
@@ -592,7 +579,7 @@ defmodule ReactiveProxy.Mcp.TestingTools do
                 created_from_request_id: exchange.id
               }
 
-              create_opts = [actor: tenant, tenant: tenant_id]
+              create_opts = [actor: actor, tenant: tenant_id]
 
               case Ash.create(Test, test_params, create_opts) do
                 {:ok, test} ->
@@ -645,14 +632,14 @@ defmodule ReactiveProxy.Mcp.TestingTools do
 
       run fn input, context ->
         try do
-          tenant = Map.get(context, :actor)
-          tenant_id = if tenant, do: tenant.id, else: nil
+          actor = Map.get(context, :actor)
+          tenant_id = context.tenant
 
           query = build_scenarios_query(input.arguments)
 
           read_opts =
             if tenant_id do
-              [actor: tenant, tenant: tenant_id]
+              [actor: actor, tenant: tenant_id]
             else
               [actor: ReactiveProxy.SystemActor.new()]
             end
@@ -688,12 +675,12 @@ defmodule ReactiveProxy.Mcp.TestingTools do
 
       run fn input, context ->
         try do
-          tenant = Map.get(context, :actor)
-          tenant_id = if tenant, do: tenant.id, else: nil
+          actor = Map.get(context, :actor)
+          tenant_id = context.tenant
 
           read_opts =
             if tenant_id do
-              [actor: tenant, tenant: tenant_id]
+              [actor: actor, tenant: tenant_id]
             else
               [actor: ReactiveProxy.SystemActor.new()]
             end
@@ -766,8 +753,8 @@ defmodule ReactiveProxy.Mcp.TestingTools do
 
       run fn input, context ->
         try do
-          tenant = Map.get(context, :actor)
-          tenant_id = if tenant, do: tenant.id, else: nil
+          actor = Map.get(context, :actor)
+          tenant_id = context.tenant
 
           unless tenant_id do
             throw({:error, "Tenant context required for creating scenarios"})
@@ -796,7 +783,7 @@ defmodule ReactiveProxy.Mcp.TestingTools do
           # Remove nil values
           attrs = Map.reject(attrs, fn {_k, v} -> is_nil(v) end)
 
-          create_opts = [actor: tenant, tenant: tenant_id]
+          create_opts = [actor: actor, tenant: tenant_id]
 
           case Ash.create(Scenario, attrs, create_opts) do
             {:ok, scenario} ->
@@ -862,12 +849,12 @@ defmodule ReactiveProxy.Mcp.TestingTools do
 
       run fn input, context ->
         try do
-          tenant = Map.get(context, :actor)
-          tenant_id = if tenant, do: tenant.id, else: nil
+          actor = Map.get(context, :actor)
+          tenant_id = context.tenant
 
           read_opts =
             if tenant_id do
-              [actor: tenant, tenant: tenant_id]
+              [actor: actor, tenant: tenant_id]
             else
               [actor: ReactiveProxy.SystemActor.new()]
             end
@@ -883,7 +870,7 @@ defmodule ReactiveProxy.Mcp.TestingTools do
                 |> Map.reject(fn {_k, v} -> is_nil(v) end)
                 |> maybe_convert_failure_mode()
 
-              update_opts = [actor: tenant, tenant: tenant_id]
+              update_opts = [actor: actor, tenant: tenant_id]
 
               case Ash.update(scenario, attrs, update_opts) do
                 {:ok, updated_scenario} ->
@@ -920,12 +907,12 @@ defmodule ReactiveProxy.Mcp.TestingTools do
 
       run fn input, context ->
         try do
-          tenant = Map.get(context, :actor)
-          tenant_id = if tenant, do: tenant.id, else: nil
+          actor = Map.get(context, :actor)
+          tenant_id = context.tenant
 
           read_opts =
             if tenant_id do
-              [actor: tenant, tenant: tenant_id]
+              [actor: actor, tenant: tenant_id]
             else
               [actor: ReactiveProxy.SystemActor.new()]
             end
@@ -935,7 +922,7 @@ defmodule ReactiveProxy.Mcp.TestingTools do
               {:error, "Scenario not found"}
 
             {:ok, scenario} ->
-              delete_opts = [actor: tenant, tenant: tenant_id]
+              delete_opts = [actor: actor, tenant: tenant_id]
 
               case Ash.destroy(scenario, delete_opts) do
                 :ok ->
@@ -973,14 +960,14 @@ defmodule ReactiveProxy.Mcp.TestingTools do
 
       run fn input, context ->
         try do
-          tenant = Map.get(context, :actor)
-          tenant_id = if tenant, do: tenant.id, else: nil
+          actor = Map.get(context, :actor)
+          tenant_id = context.tenant
 
           unless tenant_id do
             throw({:error, "Tenant context required for running scenarios"})
           end
 
-          read_opts = [actor: tenant, tenant: tenant_id]
+          read_opts = [actor: actor, tenant: tenant_id]
 
           case Ash.get(Scenario, input.arguments[:scenario_id], read_opts) do
             {:ok, nil} ->
@@ -993,7 +980,7 @@ defmodule ReactiveProxy.Mcp.TestingTools do
 
               case ScenarioExecutor.execute(scenario, tenant_id,
                      triggered_by: :api,
-                     actor: tenant
+                     actor: actor
                    ) do
                 {:ok, execution} ->
                   {:ok, format_scenario_execution(execution)}
@@ -1044,14 +1031,14 @@ defmodule ReactiveProxy.Mcp.TestingTools do
 
       run fn input, context ->
         try do
-          tenant = Map.get(context, :actor)
-          tenant_id = if tenant, do: tenant.id, else: nil
+          actor = Map.get(context, :actor)
+          tenant_id = context.tenant
 
           query = build_scenario_executions_query(input.arguments)
 
           read_opts =
             if tenant_id do
-              [actor: tenant, tenant: tenant_id]
+              [actor: actor, tenant: tenant_id]
             else
               [actor: ReactiveProxy.SystemActor.new()]
             end
@@ -1087,8 +1074,8 @@ defmodule ReactiveProxy.Mcp.TestingTools do
 
       run fn _input, context ->
         try do
-          tenant = Map.get(context, :actor)
-          tenant_id = if tenant, do: tenant.id, else: nil
+          actor = Map.get(context, :actor)
+          tenant_id = context.tenant
 
           unless tenant_id do
             throw({:error, "Tenant context required for compiling tests"})
@@ -1148,8 +1135,8 @@ defmodule ReactiveProxy.Mcp.TestingTools do
 
       run fn _input, context ->
         try do
-          tenant = Map.get(context, :actor)
-          tenant_id = if tenant, do: tenant.id, else: nil
+          actor = Map.get(context, :actor)
+          tenant_id = context.tenant
 
           unless tenant_id do
             throw({:error, "Tenant context required"})
@@ -1201,8 +1188,8 @@ defmodule ReactiveProxy.Mcp.TestingTools do
 
       run fn input, context ->
         try do
-          tenant = Map.get(context, :actor)
-          tenant_id = if tenant, do: tenant.id, else: nil
+          actor = Map.get(context, :actor)
+          tenant_id = context.tenant
 
           unless tenant_id do
             throw({:error, "Tenant context required"})
@@ -1248,8 +1235,8 @@ defmodule ReactiveProxy.Mcp.TestingTools do
 
       run fn input, context ->
         try do
-          tenant = Map.get(context, :actor)
-          tenant_id = if tenant, do: tenant.id, else: nil
+          actor = Map.get(context, :actor)
+          tenant_id = context.tenant
 
           unless tenant_id do
             throw({:error, "Tenant context required"})
@@ -1303,8 +1290,8 @@ defmodule ReactiveProxy.Mcp.TestingTools do
 
       run fn _input, context ->
         try do
-          tenant = Map.get(context, :actor)
-          tenant_id = if tenant, do: tenant.id, else: nil
+          actor = Map.get(context, :actor)
+          tenant_id = context.tenant
 
           unless tenant_id do
             throw({:error, "Tenant context required"})
@@ -1330,6 +1317,57 @@ defmodule ReactiveProxy.Mcp.TestingTools do
           {:error, msg} -> {:error, msg}
         end
       end
+    end
+  end
+
+  # List of illegal/reserved headers that should never be set in tests
+  @illegal_headers [
+    "content-length",
+    "transfer-encoding",
+    "date",
+    "connection",
+    "keep-alive",
+    "host",
+    "te",
+    "trailer",
+    "upgrade",
+    "proxy-authenticate",
+    "proxy-authorization"
+  ]
+
+  policies do
+    bypass actor_attribute_equals(:system, true) do
+      authorize_if always()
+    end
+
+    policy action([
+             :list_tests,
+             :get_test,
+             :list_test_executions,
+             :list_scenarios,
+             :get_scenario,
+             :list_scenario_executions,
+             :get_compilation_status,
+             :list_compiled_versions
+           ]) do
+      authorize_if {ReactiveProxy.Checks.ApiKeyRole,
+                    roles: [:tenant_admin, :test_admin, :log_viewer]}
+    end
+
+    policy action([
+             :create_test,
+             :update_test,
+             :delete_test,
+             :create_test_from_exchange,
+             :create_scenario,
+             :update_scenario,
+             :delete_scenario,
+             :run_scenario,
+             :compile_tests,
+             :set_compiled_enabled,
+             :set_active_version
+           ]) do
+      authorize_if {ReactiveProxy.Checks.ApiKeyRole, roles: [:tenant_admin, :test_admin]}
     end
   end
 

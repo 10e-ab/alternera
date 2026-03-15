@@ -1,12 +1,14 @@
 <div>
   <.reactive_section title="Personal Preferences">
     <.form for={@user_form} phx-submit="save_user_settings" phx-target={@myself} class="space-y-4">
-      <.reactive_select
-        label="Display Timezone"
-        name="timezone"
-        value={@user_form[:timezone].value}
-        options={@timezone_options}
-      />
+      <div class="max-w-sm">
+        <.reactive_select
+          label="Display Timezone"
+          name="timezone"
+          value={@user_form[:timezone].value}
+          options={@timezone_options}
+        />
+      </div>
 
       <.reactive_checkbox
         label="Auto-pause live updates when expanding rows"
