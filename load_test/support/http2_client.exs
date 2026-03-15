@@ -160,7 +160,7 @@ defmodule LoadTest.Http2Client do
   defp run_multiplexed_on_connection(conn, requests, worker_id, port, mode, delay_ms, scheme) do
     # Check if connection is still open, reconnect if needed
     conn =
-      if Mint.HTTP.open?(conn) do
+      if conn != nil and Mint.HTTP.open?(conn) do
         conn
       else
         # Connection was closed (server-side or error), try to reconnect

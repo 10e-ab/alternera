@@ -96,9 +96,9 @@ defmodule ReactiveProxy.Accounts.Tenant do
     :http2_fallback_to_http1,
     :http2_idle_timeout_ms,
     :read_timeout_ms,
-    # TODO: Wire into Http2Handler — currently stored/displayed but not enforced.
+    # Not yet wired into Http2Handler — currently stored/displayed but not enforced.
     # Http2Handler reads from global :inbound config, not per-tenant settings.
-    # Note: Http2Handler caches max_concurrent_streams in GenServer state at init,
+    # Http2Handler caches max_concurrent_streams in GenServer state at init,
     # so per-tenant enforcement will need per-connection config injection or live lookup.
     :inbound_http2_max_concurrent_streams
   ]

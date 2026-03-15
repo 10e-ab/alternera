@@ -94,11 +94,18 @@ defmodule LoadTest.Common do
           # Get sample ports/endpoints for debugging
           sample_ports = instances |> Enum.map(&Map.get(&1, :port)) |> Enum.uniq() |> Enum.take(3)
 
+          # Collect port_count_at_error values for correlation with resource pressure
+          port_counts =
+            instances
+            |> Enum.map(&Map.get(&1, :port_count_at_error))
+            |> Enum.reject(&is_nil/1)
+
           %{
             type: type,
             message: msg,
             count: length(instances),
             ports: sample_ports,
+            port_counts_at_error: port_counts,
             endpoints:
               instances |> Enum.map(&Map.get(&1, :endpoint)) |> Enum.uniq() |> Enum.take(3)
           }
@@ -500,6 +507,16 @@ defmodule LoadTest.Common do
               ports |> Enum.reject(&is_nil/1) |> Enum.map(&to_string/1) |> Enum.join(", ")
 
             if port_str != "", do: IO.puts("        → affected ports: #{port_str}")
+          end
+
+          # Show BEAM port counts at error time (proves resource pressure correlation)
+          port_counts = error[:port_counts_at_error] || []
+
+          if port_counts != [] do
+            min_pc = Enum.min(port_counts)
+            max_pc = Enum.max(port_counts)
+            avg_pc = div(Enum.sum(port_counts), length(port_counts))
+            IO.puts("        → BEAM ports at error time: min=#{min_pc}, avg=#{avg_pc}, max=#{max_pc}")
           end
         end)
       end

@@ -192,7 +192,9 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
   """
   def child_spec(_opts) do
     children = [
-      # Supervisor for pool instances
+      # Supervisor for pool instances. Children use restart: :temporary (never
+      # auto-restarted), so pool crashes don't increment the restart intensity
+      # counter. Pools are recreated on demand by ensure_http1/http2_pool_exists.
       {DynamicSupervisor, name: @pool_supervisor, strategy: :one_for_one},
       # ETS owner process
       {ReactiveProxy.Proxy.MintPoolHttpClient.ETSOwner, []},
@@ -623,6 +625,15 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
       {:error, %ReactiveProxy.Proxy.TransportError{reason: :pool_checkout_timeout}}
 
     :exit, {:noproc, {NimblePool, :checkout, [^pool_name]}} ->
+      handle_pool_crash_retry(tenant_id, host, port, request_args, opts)
+
+    # Defensive: with {:remove, :idle_timeout} fix this should no longer fire for normal
+    # idle timeout, but covers external pool shutdown or DynamicSupervisor teardown.
+    :exit, {{:shutdown, :idle_timeout}, {NimblePool, :checkout, [^pool_name]}} ->
+      Logger.warning(
+        "HTTP/1.1 pool shut down due to idle timeout for #{host}:#{port}, retrying request"
+      )
+
       handle_pool_crash_retry(tenant_id, host, port, request_args, opts)
   end
 
@@ -1570,12 +1581,75 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
       timeout ->
         elapsed = System.monotonic_time(:millisecond) - request_start
 
-        Logger.error(
-          "[HTTP/2] Request timeout after #{elapsed}ms (idle for #{timeout}ms) for #{host}:#{port} path=#{path} pool=#{pool_name}"
-        )
+        pool_diag = get_pool_diagnostic(pool_name)
+
+        Logger.error("""
+        [HTTP/2] REQUEST TIMEOUT after #{elapsed}ms (idle for #{timeout}ms)
+          host=#{host}:#{port} path=#{path} pool=#{pool_name}
+          POOL DIAGNOSTIC STATE:
+            gen_statem_state=#{Map.get(pool_diag, :gen_statem_state, "?")}
+            conn_open=#{Map.get(pool_diag, :conn_open, "?")}
+            conn_writable=#{Map.get(pool_diag, :conn_writable, "?")}
+            open_streams=#{Map.get(pool_diag, :open_streams, "?")}
+            max_streams=#{inspect(Map.get(pool_diag, :max_streams, "?"))}
+            mailbox_len=#{Map.get(pool_diag, :mailbox_len, "?")}
+            fc_pending_conn_ack=#{Map.get(pool_diag, :fc_pending_connection_ack, "?")}
+            fc_conn_buffer=#{Map.get(pool_diag, :fc_connection_buffer_size, "?")}
+            fc_alarmed=#{Map.get(pool_diag, :fc_connection_alarmed, "?")}
+            fc_cached_window=#{Map.get(pool_diag, :fc_cached_window_bytes, "?")}
+            fc_expanded=#{Map.get(pool_diag, :fc_inbound_windows_expanded, "?")}
+            pending_body_chunks=#{Map.get(pool_diag, :pending_body_chunks, "?")}
+        """)
+
+        # Log individual stream states if available
+        case Map.get(pool_diag, :streams) do
+          [_ | _] = streams ->
+            Enum.each(streams, fn s ->
+              Logger.error(
+                "[TIMEOUT STREAM] age=#{s.age_ms}ms bytes=#{s.bytes_received} " <>
+                  "status=#{s.has_status} headers=#{s.has_headers} done=#{s.has_done} " <>
+                  "responses=#{s.response_count} fc_ack=#{s.fc_pending_ack} fc_buf=#{s.fc_buffer_size} paused=#{s.fc_paused}"
+              )
+            end)
+
+          _ ->
+            :ok
+        end
 
         emit_http1_fallback_telemetry(host, port, tenant_id, :timeout, nil)
         http1_fallback_result(tenant_id, scheme, host, port, path, method, headers, body, opts)
+    end
+  end
+
+  defp get_pool_diagnostic(pool_name) do
+    case MintHttp2Pool.get_diagnostic_state(pool_name) do
+      {:ok, diag} ->
+        diag
+
+      {:error, :timeout_getting_diagnostics} ->
+        get_unresponsive_pool_info(pool_name)
+
+      {:error, reason} ->
+        %{error: reason}
+    end
+  end
+
+  defp get_unresponsive_pool_info(pool_name) do
+    # Pool can't even respond to diagnostic call — likely mailbox overwhelmed
+    case Process.whereis(pool_name) do
+      nil ->
+        %{error: :pool_dead_no_process}
+
+      pid ->
+        info = Process.info(pid, [:message_queue_len, :status, :current_function])
+
+        %{
+          error: :diagnostic_timeout_pool_unresponsive,
+          pid: inspect(pid),
+          mailbox_len: Keyword.get(info || [], :message_queue_len, "?"),
+          status: Keyword.get(info || [], :status, "?"),
+          current_function: inspect(Keyword.get(info || [], :current_function, "?"))
+        }
     end
   end
 
@@ -1708,6 +1782,11 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
       {:ok, _other_ref} ->
         # Unexpected ref - should not happen
         {:error, :unexpected_ref}
+
+      {:error, reason} ->
+        # Catch-all for other errors (e.g., pool shutdown, connection closed)
+        Logger.error("HTTP/2 request failed for #{host}:#{port} #{path}: #{inspect(reason)}")
+        {:error, reason}
     end
   catch
     :exit, {:noproc, _} ->
@@ -2175,9 +2254,8 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
         # Verify the pool process is actually alive
         case Process.whereis(name) do
           nil ->
-            # Pool process doesn't exist, clean up stale ETS entry and recreate
-            Logger.warning("Found stale pool entry for #{name}, cleaning up and recreating pool")
-
+            # Pool process doesn't exist — delete stale entry and delegate to
+            # create_http1_pool which has proper locking to prevent thundering herd.
             :ets.delete(@pool_registry, pool_key)
             create_http1_pool(tenant_id, host, port, opts, 0)
 
@@ -2615,27 +2693,47 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
 
     pool_key = {tenant_id, host, port, :http1}
     pool_name = :"ReactiveProxy.MintPool.#{tenant_id}.#{host}.#{port}.HTTP1"
-    lock_key = {:lock, pool_key}
-    lock_ref = make_ref()
-    now = System.monotonic_time(:millisecond)
 
-    cleanup_stale_lock(lock_key, now, "HTTP/1.1 #{host}:#{port}")
+    # Fast path: check if pool was already created by another caller before
+    # attempting lock acquisition. This avoids unnecessary lock contention when
+    # many concurrent requests arrive for the same host:port.
+    case :ets.lookup(@pool_registry, pool_key) do
+      [{^pool_key, name}] ->
+        name
 
-    if :ets.insert_new(@pool_registry, {lock_key, {lock_ref, now}}) do
-      try do
-        case :ets.lookup(@pool_registry, pool_key) do
-          [{^pool_key, name}] -> name
-          [] -> start_http1_pool_child(tenant_id, pool_key, pool_name, opts)
+      [] ->
+        lock_key = {:lock, pool_key}
+        lock_ref = make_ref()
+        now = System.monotonic_time(:millisecond)
+
+        cleanup_stale_lock(lock_key, now, "HTTP/1.1 #{host}:#{port}")
+
+        if :ets.insert_new(@pool_registry, {lock_key, {lock_ref, now}}) do
+          try do
+            # Double-check under lock
+            case :ets.lookup(@pool_registry, pool_key) do
+              [{^pool_key, name}] -> name
+              [] -> start_http1_pool_child(tenant_id, pool_key, pool_name, opts)
+            end
+          after
+            :ets.delete(@pool_registry, lock_key)
+          end
+        else
+          backoff_ms =
+            min(base_backoff_ms * :math.pow(2, attempt), 500) |> round()
+
+          Process.sleep(backoff_ms)
+
+          create_http1_pool(
+            tenant_id,
+            host,
+            port,
+            opts,
+            attempt + 1,
+            max_retries,
+            base_backoff_ms
+          )
         end
-      after
-        :ets.delete(@pool_registry, lock_key)
-      end
-    else
-      backoff_ms =
-        min(base_backoff_ms * :math.pow(2, attempt), 500) |> round()
-
-      Process.sleep(backoff_ms)
-      create_http1_pool(tenant_id, host, port, opts, attempt + 1, max_retries, base_backoff_ms)
     end
   end
 
@@ -2677,40 +2775,65 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
 
     pool_key = {tenant_id, host, port, :http2, pool_index}
     pool_name = get_http2_pool_name(tenant_id, host, port, pool_index)
-    lock_key = {:lock, pool_key}
-    lock_ref = make_ref()
-    now = System.monotonic_time(:millisecond)
 
-    cleanup_stale_lock(lock_key, now, "HTTP/2 #{host}:#{port} pool #{pool_index}")
+    # Fast path: check if pool was already created by another caller before
+    # attempting lock acquisition. This avoids unnecessary lock contention when
+    # many concurrent requests arrive for the same host:port — the first caller
+    # creates the pool under lock, and all subsequent callers find it here
+    # without needing to serialize through the lock.
+    # No liveness check here — if the pool was :kill'd (bypassing terminate/3),
+    # the ETS entry is stale. Callers handle :noproc and retry via the locked path
+    # which performs cleanup.
+    case :ets.lookup(@pool_registry, pool_key) do
+      [{^pool_key, name}] ->
+        {name, :existing}
 
-    if :ets.insert_new(@pool_registry, {lock_key, {lock_ref, now}}) do
-      try do
-        case :ets.lookup(@pool_registry, pool_key) do
-          [{^pool_key, name}] ->
-            {name, :existing}
+      [] ->
+        lock_key = {:lock, pool_key}
+        lock_ref = make_ref()
+        now = System.monotonic_time(:millisecond)
 
-          [] ->
-            start_http2_pool_child(tenant_id, host, port, pool_index, pool_key, pool_name, opts)
+        cleanup_stale_lock(lock_key, now, "HTTP/2 #{host}:#{port} pool #{pool_index}")
+
+        if :ets.insert_new(@pool_registry, {lock_key, {lock_ref, now}}) do
+          try do
+            # Double-check under lock (another caller may have created it
+            # between our check above and lock acquisition)
+            case :ets.lookup(@pool_registry, pool_key) do
+              [{^pool_key, name}] ->
+                {name, :existing}
+
+              [] ->
+                start_http2_pool_child(
+                  tenant_id,
+                  host,
+                  port,
+                  pool_index,
+                  pool_key,
+                  pool_name,
+                  opts
+                )
+            end
+          after
+            :ets.delete(@pool_registry, lock_key)
+          end
+        else
+          backoff_ms =
+            min(base_backoff_ms * :math.pow(2, attempt), 500) |> round()
+
+          Process.sleep(backoff_ms)
+
+          create_http2_pool_at_index(
+            tenant_id,
+            host,
+            port,
+            pool_index,
+            opts,
+            attempt + 1,
+            max_retries,
+            base_backoff_ms
+          )
         end
-      after
-        :ets.delete(@pool_registry, lock_key)
-      end
-    else
-      backoff_ms =
-        min(base_backoff_ms * :math.pow(2, attempt), 500) |> round()
-
-      Process.sleep(backoff_ms)
-
-      create_http2_pool_at_index(
-        tenant_id,
-        host,
-        port,
-        pool_index,
-        opts,
-        attempt + 1,
-        max_retries,
-        base_backoff_ms
-      )
     end
   end
 

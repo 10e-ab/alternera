@@ -131,6 +131,11 @@ defmodule LoadTest.Http1Client do
 
         {:error, conn, reason} ->
           end_time = System.monotonic_time(:millisecond)
+          port_count = length(:erlang.ports())
+
+          if System.get_env("LOAD_TEST_VERBOSE") == "1" do
+            IO.puts("      ⚠ Worker #{worker_id} req #{i}: #{inspect(reason)} (#{port_count} ports open)")
+          end
 
           result = %{
             status: :error,
@@ -141,7 +146,8 @@ defmodule LoadTest.Http1Client do
             endpoint: "#{method} #{protocol}://localhost:#{assigned_port}#{path}",
             worker_id: worker_id,
             request_id: i,
-            mode: mode
+            mode: mode,
+            port_count_at_error: port_count
           }
 
           # Try to reconnect if connection closed

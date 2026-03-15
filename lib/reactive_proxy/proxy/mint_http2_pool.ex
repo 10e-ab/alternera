@@ -80,11 +80,19 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
     # Connection statistics
     request_count: 0,
     bytes_sent: 0,
-    bytes_received: 0
+    bytes_received: 0,
+    # Count of active requests with a streaming callback (non-nil response_callback).
+    # Used for O(1) check in flow control hot path instead of scanning all requests.
+    streaming_request_count: 0
   ]
 
   # ETS table for capacity caching (shared with MintPoolHttpClient)
   @capacity_ets :mint_tenant_pool_registry
+
+  # Health check interval for detecting stuck streams (10 seconds)
+  @health_check_interval_ms 10_000
+  # Warn if any stream has been open longer than this (15 seconds)
+  @stuck_stream_threshold_us 15_000_000
 
   # Get default idle timeout from config with fallback
   defp default_idle_timeout_ms, do: Defaults.http2_idle_timeout_ms()
@@ -102,7 +110,10 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
   def child_spec(opts) do
     %{
       id: Keyword.get(opts, :name, __MODULE__),
-      start: {__MODULE__, :start_link, [opts]}
+      start: {__MODULE__, :start_link, [opts]},
+      # :temporary — pools are recreated on demand by ensure_http2_pool_exists,
+      # so the supervisor should NOT auto-restart them (avoids counting toward max_restarts).
+      restart: :temporary
     }
   end
 
@@ -242,6 +253,20 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
   end
 
   @doc """
+  Get diagnostic state for debugging stuck pools.
+  Non-blocking: uses a short timeout and catches exits.
+  Returns a map with pool internals or `{:error, reason}`.
+  """
+  @spec get_diagnostic_state(GenServer.server()) :: {:ok, map()} | {:error, term()}
+  def get_diagnostic_state(pool) do
+    :gen_statem.call(pool, :get_diagnostic_state, 2_000)
+  catch
+    :exit, {:timeout, _} -> {:error, :timeout_getting_diagnostics}
+    :exit, {:noproc, _} -> {:error, :pool_dead}
+    :exit, reason -> {:error, {:exit, reason}}
+  end
+
+  @doc """
   Get capacity from ETS cache (fast, non-blocking).
   Returns `{:ok, open_streams, max_streams}` or `:not_found`.
   """
@@ -262,6 +287,59 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
 
   defp remove_ets_capacity(state) do
     :ets.delete(@capacity_ets, {:capacity, state.name})
+  end
+
+  # Build diagnostic state map for debugging stuck pools
+  defp build_diagnostic_state(state, gen_statem_state) do
+    now = System.monotonic_time(:microsecond)
+    {:message_queue_len, mq_len} = Process.info(self(), :message_queue_len)
+    fc = state.flow_control
+
+    stream_details =
+      Enum.map(state.requests, fn {ref, req} ->
+        age_ms = div(now - (Map.get(req, :start_time) || now), 1000)
+        stream_fc = Map.get(fc.streams, ref, %{pending_ack: 0, buffer_size: 0, paused: false})
+
+        has_status? = Enum.any?(req.responses, &match?({:status, _}, &1))
+        has_headers? = Enum.any?(req.responses, &match?({:headers, _}, &1))
+        has_done? = Enum.any?(req.responses, &match?({:done, _}, &1))
+
+        %{
+          ref: inspect(ref),
+          age_ms: age_ms,
+          bytes_received: req.bytes_received,
+          has_status: has_status?,
+          has_headers: has_headers?,
+          has_done: has_done?,
+          response_count: length(req.responses),
+          streaming_body: Map.get(req, :streaming_body, false),
+          body_eof_sent: Map.get(req, :body_eof_sent, false),
+          fc_pending_ack: stream_fc.pending_ack,
+          fc_buffer_size: stream_fc.buffer_size,
+          fc_paused: stream_fc.paused
+        }
+      end)
+
+    %{
+      pool_name: inspect(state.name),
+      host: state.host,
+      port: state.port,
+      gen_statem_state: gen_statem_state,
+      conn_open: state.conn != nil and Mint.HTTP.open?(state.conn),
+      conn_writable: state.conn != nil and Mint.HTTP.open?(state.conn, :write),
+      open_streams: map_size(state.requests),
+      max_streams: state.max_streams,
+      mailbox_len: mq_len,
+      fc_pending_connection_ack: fc.pending_connection_ack,
+      fc_connection_buffer_size: fc.connection_buffer_size,
+      fc_connection_alarmed: fc.connection_alarmed,
+      fc_cached_window_bytes: fc.cached_window_bytes,
+      fc_inbound_windows_expanded: fc.inbound_windows_expanded,
+      fc_stream_count: map_size(fc.streams),
+      pending_body_chunks: map_size(state.pending_body_chunks),
+      request_count: state.request_count,
+      streams: stream_details
+    }
   end
 
   # Signal completion to caller via callback
@@ -480,7 +558,9 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
             new_state = %{
               new_state
               | conn: conn,
-                requests: Map.put(new_state.requests, ref, request_state)
+                requests: Map.put(new_state.requests, ref, request_state),
+                streaming_request_count:
+                  new_state.streaming_request_count + streaming_delta(response_callback)
             }
 
             # Update ETS capacity cache
@@ -504,7 +584,9 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
             new_state = %{
               new_state
               | conn: conn,
-                requests: Map.put(new_state.requests, ref, request_state)
+                requests: Map.put(new_state.requests, ref, request_state),
+                streaming_request_count:
+                  new_state.streaming_request_count + streaming_delta(response_callback)
             }
 
             update_ets_capacity(new_state)
@@ -543,6 +625,11 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
         signal_completion(completion_callback, caller_ref, {:error, fallback_error})
         :keep_state_and_data
     end
+  end
+
+  def disconnected({:call, from}, :get_diagnostic_state, state) do
+    diag = build_diagnostic_state(state, :disconnected)
+    {:keep_state_and_data, [{:reply, from, {:ok, diag}}]}
   end
 
   def disconnected({:call, from}, :get_capacity, _state) do
@@ -607,7 +694,9 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
             new_state = %{
               new_state
               | conn: conn,
-                requests: Map.put(new_state.requests, ref, request_state)
+                requests: Map.put(new_state.requests, ref, request_state),
+                streaming_request_count:
+                  new_state.streaming_request_count + streaming_delta(response_callback)
             }
 
             # Update ETS capacity cache
@@ -632,7 +721,9 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
             new_state = %{
               new_state
               | conn: conn,
-                requests: Map.put(new_state.requests, ref, request_state)
+                requests: Map.put(new_state.requests, ref, request_state),
+                streaming_request_count:
+                  new_state.streaming_request_count + streaming_delta(response_callback)
             }
 
             update_ets_capacity(new_state)
@@ -694,12 +785,18 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
   # State: connected - connection established and active
 
   def connected(:enter, _old_state, state) do
+    # Named event timeout — same name cancels/restarts any existing timer
+    # on re-entry to :connected. Not cancelled automatically on state exit;
+    # handled explicitly in connected_read_only.
+    health_check_action = {{:timeout, :health_check}, @health_check_interval_ms, :health_check}
+
     # Set idle timeout if no pending requests
     if map_size(state.requests) == 0 do
-      {:keep_state_and_data, [{:state_timeout, get_idle_timeout(state), :idle_check}]}
+      {:keep_state_and_data,
+       [health_check_action, {:state_timeout, get_idle_timeout(state), :idle_check}]}
     else
       # Cancel any existing idle timeout when we have active requests
-      {:keep_state_and_data, [{:state_timeout, :infinity, nil}]}
+      {:keep_state_and_data, [health_check_action, {:state_timeout, :infinity, nil}]}
     end
   end
 
@@ -760,6 +857,11 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
     end
   end
 
+  def connected({:call, from}, :get_diagnostic_state, state) do
+    diag = build_diagnostic_state(state, :connected)
+    {:keep_state, state, [{:reply, from, {:ok, diag}}]}
+  end
+
   def connected({:call, from}, :get_capacity, state) do
     # Validate connection state before reporting capacity
     state = validate_connection_state(state)
@@ -772,9 +874,16 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
       {:keep_state, state,
        [{:reply, from, {:ok, %{open_streams: open_streams, max_streams: max_streams}}}]}
     else
-      # Connection was closed - transition to disconnected and report error
-      {:next_state, :disconnected, %{state | conn: nil, requests: %{}},
-       [{:reply, from, {:error, :not_connected}}]}
+      # Connection was closed — signal errors inline and zero requests, since terminate/3
+      # should not re-signal callers that were already notified here.
+      signal_error_to_pending_requests(
+        state.requests,
+        {:error, %Mint.TransportError{reason: :closed}},
+        "get_capacity found closed connection for #{state.host}:#{state.port}"
+      )
+
+      {:stop_and_reply, :normal, [{:reply, from, {:error, :not_connected}}],
+       %{state | conn: nil, requests: %{}, streaming_request_count: 0}}
     end
   end
 
@@ -872,10 +981,13 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
           end
 
         # Clean up both the request and any pending body chunks
+        dec = if streaming_request?(state, request_ref), do: 1, else: 0
+
         new_state = %{
           state
           | conn: new_conn,
-            requests: Map.delete(state.requests, request_ref)
+            requests: Map.delete(state.requests, request_ref),
+            streaming_request_count: max(0, state.streaming_request_count - dec)
         }
 
         new_state = cleanup_pending_body_chunks(new_state, request_ref)
@@ -979,6 +1091,21 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
       # Stream already cleaned up, ignore
       {:keep_state, state}
     end
+  end
+
+  def connected({:timeout, :health_check}, :health_check, state) do
+    now = System.monotonic_time(:microsecond)
+    pending_count = map_size(state.requests)
+    # Named event timeout — the same name cancels any existing timer on re-entry
+    # to :connected. Named timeouts are NOT auto-cancelled on state exit; the timer
+    # persists into connected_read_only where it fires once without rescheduling.
+    reschedule = {{:timeout, :health_check}, @health_check_interval_ms, :health_check}
+
+    if pending_count > 0 do
+      log_health_check_status(state, now, pending_count)
+    end
+
+    {:keep_state, state, [reschedule]}
   end
 
   def connected(:info, message, state) do
@@ -1090,7 +1217,14 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
 
         if state.conn, do: Mint.HTTP.close(state.conn)
         remove_ets_capacity(state)
-        {:next_state, :disconnected, %{state | conn: nil, requests: %{}}, actions}
+
+        # Stop immediately instead of lingering in :disconnected state.
+        # A lingering disconnected pool stays in the ETS registry with no capacity,
+        # causing pool_capacity_ratio to return {:alive, 0.0} — which looks like the
+        # "best" (least loaded) pool, routing new requests to a dead connection.
+        # Stopping triggers terminate/3 which cleans up the registry key.
+        # New pools are created on-demand by ensure_http2_pool_exists.
+        {:stop, :normal, %{state | conn: nil, requests: %{}, streaming_request_count: 0}}
     end
   end
 
@@ -1127,7 +1261,7 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
     end)
 
     remove_ets_capacity(new_state)
-    {:next_state, :disconnected, %{new_state | conn: nil, requests: %{}}}
+    {:stop, :normal, %{new_state | conn: nil, requests: %{}, streaming_request_count: 0}}
   end
 
   defp validate_request_preconditions(state, scheme, host, port, from) do
@@ -1137,11 +1271,11 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
         {:keep_state, state, [{:reply, from, {:error, :host_mismatch}}]}
 
       not connection_open?(state) ->
-        Logger.warning(
-          "[HTTP/2 Pool] Connection closed, transitioning to disconnected for #{host}:#{port}"
-        )
-
-        {:next_state, :disconnected, state, [{:reply, from, {:error, :not_connected}}]}
+        Logger.warning("[HTTP/2 Pool] Connection closed, stopping pool for #{host}:#{port}")
+        # Pass unmodified state (including requests) — terminate/3 iterates state.requests
+        # and signals errors to all pending callers. Do NOT zero requests here or terminate
+        # will have nothing to clean up and callers will hang.
+        {:stop_and_reply, :normal, [{:reply, from, {:error, :not_connected}}], state}
 
       state.protocol == "HTTP/1.1" ->
         Logger.warning("[HTTP/2 Pool] Request rejected: HTTP/1.1 fallback for #{host}:#{port}")
@@ -1244,7 +1378,7 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
         Logger.error("Request failed: #{inspect(reason)}")
         Mint.HTTP.close(conn)
 
-        {:next_state, :disconnected, %{state | conn: nil}, [{:reply, from, {:error, reason}}]}
+        {:stop_and_reply, :normal, [{:reply, from, {:error, reason}}], %{state | conn: nil}}
     end
   end
 
@@ -1292,6 +1426,11 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
      [{:reply, from, {:error, %Mint.HTTPError{reason: :read_only, module: Mint.HTTP2}}}]}
   end
 
+  def connected_read_only({:call, from}, :get_diagnostic_state, state) do
+    diag = build_diagnostic_state(state, :connected_read_only)
+    {:keep_state, state, [{:reply, from, {:ok, diag}}]}
+  end
+
   def connected_read_only({:call, from}, :get_capacity, _state) do
     {:keep_state_and_data, [{:reply, from, {:error, :read_only}}]}
   end
@@ -1333,7 +1472,24 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
     end
   end
 
-  # Handle data sent confirmation from H2StreamWriter (read-only mode)
+  # Handle health check timer that persists from :connected state.
+  # Named event timeouts are NOT auto-cancelled on state exit.
+  # Reschedule while draining so slow connections are still monitored.
+  def connected_read_only({:timeout, :health_check}, :health_check, state) do
+    pending = map_size(state.requests)
+
+    if pending > 0 do
+      Logger.warning(
+        "[HTTP/2 Pool Health] #{state.host}:#{state.port} READ_ONLY: draining #{pending} streams"
+      )
+
+      {:keep_state_and_data,
+       [{{:timeout, :health_check}, @health_check_interval_ms, :health_check}]}
+    else
+      :keep_state_and_data
+    end
+  end
+
   def connected_read_only(:info, {:data_sent, _conn_id, ref, bytes_sent}, state) do
     fc = state.flow_control
     stream_fc = Map.get(fc.streams, ref)
@@ -1377,7 +1533,7 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
           Logger.debug("[HTTP/2] Finished draining connection to #{state.host}:#{state.port}")
           if final_state.conn, do: Mint.HTTP.close(final_state.conn)
           remove_ets_capacity(final_state)
-          {:next_state, :disconnected, %{final_state | conn: nil, requests: %{}}}
+          {:stop, :normal, %{final_state | conn: nil, requests: %{}, streaming_request_count: 0}}
         else
           {:keep_state, final_state}
         end
@@ -1399,7 +1555,7 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
 
         Mint.HTTP.close(conn)
         remove_ets_capacity(new_state)
-        {:next_state, :disconnected, %{new_state | conn: nil, requests: %{}}}
+        {:stop, :normal, %{new_state | conn: nil, requests: %{}, streaming_request_count: 0}}
 
       :unknown ->
         :keep_state_and_data
@@ -1453,7 +1609,15 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
     case Mint.HTTP.stream(state.conn, message) do
       {:ok, conn, responses} ->
         new_state = %{state | conn: conn}
-        new_state = handle_responses_state(new_state, responses)
+
+        # CRITICAL: Must use handle_responses_with_state_check (not handle_responses_state)
+        # to detect completed streams and signal their callers. Previously, responses
+        # (including :done) were stored in request_state.responses but completion detection
+        # never ran, causing streams to be stuck forever with complete responses.
+        # This is the root cause of stuck streams under load: a :call for a new request
+        # arrives and validate_connection_state steals the socket message from the mailbox
+        # before gen_statem's :info handler can process it.
+        {new_state, _actions} = handle_responses_with_state_check(new_state, responses)
 
         # Check if connection is still open after processing
         if Mint.HTTP.open?(conn) do
@@ -1485,12 +1649,12 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
 
           Mint.HTTP.close(conn)
           remove_ets_capacity(new_state)
-          %{new_state | conn: nil, requests: %{}}
+          %{new_state | conn: nil, requests: %{}, streaming_request_count: 0}
         end
 
       {:error, conn, reason, responses} ->
         new_state = %{state | conn: conn}
-        new_state = handle_responses_state(new_state, responses)
+        {new_state, _actions} = handle_responses_with_state_check(new_state, responses)
 
         Logger.debug("[HTTP/2] Connection error detected during validation: #{inspect(reason)}")
 
@@ -1516,7 +1680,7 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
 
         Mint.HTTP.close(conn)
         remove_ets_capacity(new_state)
-        %{new_state | conn: nil, requests: %{}}
+        %{new_state | conn: nil, requests: %{}, streaming_request_count: 0}
 
       :unknown ->
         # Should not happen since we only match socket messages, but handle it just in case
@@ -1576,7 +1740,7 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
          state
        ) do
     Logger.warning(
-      "[HTTP/2 Pool] Connection closed, transitioning to disconnected for #{state.host}:#{state.port}"
+      "[HTTP/2 Pool] Connection closed, stopping pool for #{state.host}:#{state.port}"
     )
 
     # Emit telemetry for connection closed (likely idle timeout from server)
@@ -1595,13 +1759,13 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
       "Connection closed for #{state.host}:#{state.port}"
     )
 
-    new_state = %{state | conn: nil, requests: %{}}
+    new_state = %{state | conn: nil, requests: %{}, streaming_request_count: 0}
 
     # Signal error to the new caller - they will retry with another pool or create a new one
     signal_completion(completion_callback, caller_ref, {:error, :not_connected})
 
-    # Transition to disconnected state - next request will trigger reconnection
-    {:next_state, :disconnected, new_state}
+    # Stop immediately - dead pools linger in ETS registry and get selected as "best" pool
+    {:stop, :normal, new_state}
   end
 
   defp handle_http2_request(
@@ -1700,7 +1864,9 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
       state
       | conn: conn,
         requests: Map.put(state.requests, ref, request_state),
-        last_used_at: System.monotonic_time()
+        last_used_at: System.monotonic_time(),
+        streaming_request_count:
+          state.streaming_request_count + streaming_delta(response_callback)
     }
 
     # Update ETS capacity cache
@@ -1744,7 +1910,8 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
                 requests: %{ref => request_state},
                 last_used_at: System.monotonic_time(),
                 outbound_connection_id: outbound_id,
-                tenant_id: tenant_id
+                tenant_id: tenant_id,
+                streaming_request_count: streaming_delta(response_callback)
             }
 
             {:keep_state, new_state}
@@ -1769,7 +1936,8 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
                 requests: %{ref => request_state},
                 last_used_at: System.monotonic_time(),
                 outbound_connection_id: outbound_id,
-                tenant_id: tenant_id
+                tenant_id: tenant_id,
+                streaming_request_count: streaming_delta(response_callback)
             }
 
             # Spawn body streamer process
@@ -1782,7 +1950,7 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
             maybe_record_outbound_close(outbound_id, :request_failed)
             Mint.HTTP.close(new_conn)
             signal_completion(completion_callback, caller_ref, {:error, reason})
-            {:next_state, :disconnected, %{state | conn: nil, outbound_connection_id: nil}}
+            {:stop, :normal, %{state | conn: nil, outbound_connection_id: nil}}
         end
 
       {:error, reason} ->
@@ -1800,7 +1968,7 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
           end
 
         signal_completion(completion_callback, caller_ref, {:error, fallback_error})
-        {:next_state, :disconnected, %{state | conn: nil}}
+        {:stop, :normal, %{state | conn: nil}}
     end
   end
 
@@ -2546,6 +2714,21 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
         }
       end)
 
+    # Decrement streaming_request_count for completed streaming requests
+    # Uses streaming_delta/1 to stay consistent with the increment path
+    completed_streaming =
+      Enum.count(completed, fn {_ref, req} -> streaming_delta(Map.get(req, :callback)) == 1 end)
+
+    new_count = final_state.streaming_request_count - completed_streaming
+
+    if new_count < 0 do
+      Logger.warning(
+        "[HTTP/2 Pool] streaming_request_count went negative (#{new_count}) for #{state.host}:#{state.port}"
+      )
+    end
+
+    final_state = %{final_state | streaming_request_count: max(0, new_count)}
+
     # Clean up flow control and pending body chunks for completed streams
     final_state =
       Enum.reduce(completed, final_state, fn {ref, _}, acc_state ->
@@ -2827,6 +3010,14 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
     # Check buffer alarm - emergency protection when total buffer exceeds limit
     state = check_buffer_alarm(state)
 
+    # Expand inbound windows on first DATA frame. Previously deferred to {:data_sent},
+    # but non-streaming responses never emit {:data_sent} (data is buffered in memory,
+    # not streamed to client). Without expansion, connection/stream windows stay at the
+    # 64KB default while cached_window_bytes is already 1MB, causing a deadlock:
+    # buffer grows past 1MB → pool stops ACKing → upstream can't send → streams stall.
+    # This call is idempotent (returns immediately once expanded).
+    state = maybe_expand_inbound_windows(state)
+
     # Acknowledge connection window at threshold (batched for efficiency)
     # This keeps connection window large so fast streams aren't blocked by slow ones
     # BUT skip if buffer alarm is active or buffer has reached the inbound window size.
@@ -2840,8 +3031,39 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
         state
 
       state.flow_control.connection_buffer_size >=
-          state.flow_control.cached_window_bytes ->
-        # Buffer has grown to a full window's worth — let it drain before granting more credit
+        state.flow_control.cached_window_bytes and
+        state.flow_control.inbound_windows_expanded and
+          state.streaming_request_count > 0 ->
+        # Buffer has grown to a full window's worth — let it drain before granting more credit.
+        # CRITICAL: Only apply this backpressure when windows have actually been expanded.
+        # When inbound_windows_expanded=false, cached_window_bytes is the TARGET (1MB) but
+        # actual windows are still at the 64KB default. Comparing buffer against a never-applied
+        # target causes a permanent deadlock for non-streaming responses: buffer exceeds the
+        # 1MB target → pool stops ACKing → upstream runs out of window → all streams stall
+        # → buffer never drains (no {:data_sent} for non-streaming) → deadlock.
+        #
+        # CRITICAL: Only apply when at least one streaming (callback-based) request is active.
+        # Non-streaming responses buffer ALL data in gen_statem memory until {:done} — there is
+        # no consumer to "drain" the buffer. Withholding connection WINDOW_UPDATEs when only
+        # non-streaming requests are active causes a total deadlock: buffer can't decrease
+        # (no {:data_sent}), streams can't complete (no connection window), connection window
+        # can't be refreshed (buffer check blocks it). Memory is bounded by
+        # MAX_CONCURRENT_STREAMS × response_size, which HTTP/2 already enforces.
+        :telemetry.execute(
+          [:reactive_proxy, :flow_control, :backpressure_active],
+          %{
+            buffer_size: state.flow_control.connection_buffer_size,
+            window_bytes: state.flow_control.cached_window_bytes,
+            pending_ack: state.flow_control.pending_connection_ack
+          },
+          %{
+            host: state.host,
+            port: state.port,
+            open_streams: map_size(state.requests),
+            expanded: state.flow_control.inbound_windows_expanded
+          }
+        )
+
         state
 
       FlowControlConfig.should_acknowledge_connection?(pending_conn) ->
@@ -2878,37 +3100,55 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
   # (even < 160KB) must be flushed immediately or upstream stalls waiting for a
   # WINDOW_UPDATE that the normal threshold path would defer indefinitely.
   defp maybe_flush_pending_connection_ack(state, force \\ false) do
-    fc = state.flow_control
-
-    should_flush =
-      !fc.connection_alarmed and
-        fc.pending_connection_ack > 0 and
-        fc.connection_buffer_size < fc.cached_window_bytes and
-        (force or FlowControlConfig.should_acknowledge_connection?(fc.pending_connection_ack))
-
-    if should_flush do
-      case Mint.HTTP2.acknowledge_connection_data(state.conn, :all) do
-        {:ok, conn} ->
-          :telemetry.execute(
-            [:reactive_proxy, :flow_control, :window_update],
-            %{bytes: fc.pending_connection_ack},
-            %{level: :connection_deferred, host: state.host, port: state.port}
-          )
-
-          %{state | conn: conn, flow_control: %{fc | pending_connection_ack: 0}}
-
-        {:error, conn, reason} ->
-          Logger.warning("[FC] Failed to flush pending connection ack: #{inspect(reason)}")
-
-          if Mint.HTTP2.open?(conn) do
-            %{state | conn: conn}
-          else
-            Logger.error("[FC] Connection no longer open after failed ack — alarming")
-            %{state | conn: conn, flow_control: %{fc | connection_alarmed: true}}
-          end
-      end
+    if should_flush_connection_ack?(state, force) do
+      do_flush_connection_ack(state)
     else
       state
+    end
+  end
+
+  defp should_flush_connection_ack?(state, force) do
+    fc = state.flow_control
+
+    # Only gate on buffer size when windows have been expanded (so cached_window_bytes
+    # reflects the actual window, not just the target). When not expanded, the 1MB target
+    # is meaningless and blocking flushes causes the same deadlock as in update_flow_control_buffers.
+    # Buffer is OK to flush when:
+    # - buffer hasn't reached window size, OR
+    # - windows haven't been expanded yet (cached_window_bytes is meaningless), OR
+    # - no streaming requests are active (non-streaming data can only drain on stream completion)
+    buffer_ok =
+      fc.connection_buffer_size < fc.cached_window_bytes or !fc.inbound_windows_expanded or
+        state.streaming_request_count == 0
+
+    !fc.connection_alarmed and
+      fc.pending_connection_ack > 0 and
+      buffer_ok and
+      (force or FlowControlConfig.should_acknowledge_connection?(fc.pending_connection_ack))
+  end
+
+  defp do_flush_connection_ack(state) do
+    fc = state.flow_control
+
+    case Mint.HTTP2.acknowledge_connection_data(state.conn, :all) do
+      {:ok, conn} ->
+        :telemetry.execute(
+          [:reactive_proxy, :flow_control, :window_update],
+          %{bytes: fc.pending_connection_ack},
+          %{level: :connection_deferred, host: state.host, port: state.port}
+        )
+
+        %{state | conn: conn, flow_control: %{fc | pending_connection_ack: 0}}
+
+      {:error, conn, reason} ->
+        Logger.warning("[FC] Failed to flush pending connection ack: #{inspect(reason)}")
+
+        if Mint.HTTP2.open?(conn) do
+          %{state | conn: conn}
+        else
+          Logger.error("[FC] Connection no longer open after failed ack — alarming")
+          %{state | conn: conn, flow_control: %{fc | connection_alarmed: true}}
+        end
     end
   end
 
@@ -2971,8 +3211,110 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
       FlowControlConfig.should_acknowledge_stream?(stream_fc.pending_ack) ->
         do_acknowledge_stream_data(state, ref)
 
+      # Non-streaming responses: acknowledge immediately regardless of threshold.
+      # These responses buffer data in memory (no {:data_sent} consumer to drain).
+      # Without immediate ack, pending bytes can land just below the threshold
+      # (e.g. 32767 < 32768) and NEVER trigger a WINDOW_UPDATE — the stream
+      # window stays at 0, upstream can't send remaining data, stream never
+      # completes, and the connection buffer fills until connection-level
+      # WINDOW_UPDATEs are also blocked → total deadlock.
+      stream_fc.pending_ack > 0 and not streaming_request?(state, ref) ->
+        do_acknowledge_stream_data(state, ref)
+
       true ->
         state
+    end
+  end
+
+  # Check if a request has a streaming callback (data is forwarded to writer as it arrives)
+  # vs non-streaming (data is buffered in gen_statem until response is complete)
+  defp streaming_request?(state, ref) do
+    case Map.get(state.requests, ref) do
+      %{callback: cb} when cb != nil -> true
+      _ -> false
+    end
+  end
+
+  defp streaming_delta(nil), do: 0
+  defp streaming_delta(_callback), do: 1
+
+  defp log_health_check_status(state, now, pending_count) do
+    stuck_streams =
+      Enum.filter(state.requests, fn {_ref, req} ->
+        case Map.get(req, :start_time) do
+          nil -> false
+          start -> now - start > @stuck_stream_threshold_us
+        end
+      end)
+
+    stuck_count = length(stuck_streams)
+    fc = state.flow_control
+    {:message_queue_len, mq_len} = Process.info(self(), :message_queue_len)
+
+    oldest_stream_age_ms =
+      state.requests
+      |> Enum.map(fn {_ref, req} ->
+        case Map.get(req, :start_time) do
+          nil -> 0
+          start -> div(now - start, 1000)
+        end
+      end)
+      |> Enum.max(fn -> 0 end)
+
+    if stuck_count > 0 do
+      conn_open? = state.conn != nil and Mint.HTTP.open?(state.conn)
+      conn_writable? = state.conn != nil and Mint.HTTP.open?(state.conn, :write)
+
+      Logger.error("""
+      [HTTP/2 Pool HEALTH CHECK] STUCK STREAMS DETECTED for #{state.host}:#{state.port}
+        pool=#{inspect(state.name)} state=connected
+        open_streams=#{pending_count} stuck_streams=#{stuck_count} max_streams=#{inspect(state.max_streams)}
+        oldest_stream_age=#{oldest_stream_age_ms}ms
+        conn_open=#{conn_open?} conn_writable=#{conn_writable?}
+        mailbox_len=#{mq_len}
+        fc.pending_connection_ack=#{fc.pending_connection_ack}
+        fc.connection_buffer_size=#{fc.connection_buffer_size}
+        fc.connection_alarmed=#{fc.connection_alarmed}
+        fc.cached_window_bytes=#{fc.cached_window_bytes}
+        fc.inbound_windows_expanded=#{fc.inbound_windows_expanded}
+        active_fc_streams=#{map_size(fc.streams)}
+        pending_body_chunks=#{map_size(state.pending_body_chunks)}
+      """)
+
+      # Log details of stuck streams (cap at 5 to avoid log burst)
+      stuck_streams
+      |> Enum.take(5)
+      |> Enum.each(fn {ref, req} ->
+        age_ms = div(now - (Map.get(req, :start_time) || now), 1000)
+        stream_fc = Map.get(fc.streams, ref, %{pending_ack: 0, buffer_size: 0, paused: false})
+
+        response_types =
+          Enum.map_join(req.responses, ", ", fn
+            {:status, s} -> "status:#{s}"
+            {:headers, _} -> "headers"
+            {:data, d} -> "data:#{byte_size(d)}B"
+            {:done, _} -> "done"
+            {:error, e} -> "error:#{inspect(e)}"
+            other -> inspect(other)
+          end)
+
+        Logger.error("""
+        [STUCK STREAM] ref=#{inspect(ref)} age=#{age_ms}ms
+          bytes_received=#{req.bytes_received}
+          responses=[#{response_types}]
+          streaming_body=#{Map.get(req, :streaming_body, false)}
+          body_eof_sent=#{Map.get(req, :body_eof_sent, false)}
+          stream_fc.pending_ack=#{stream_fc.pending_ack}
+          stream_fc.buffer_size=#{stream_fc.buffer_size}
+          stream_fc.paused=#{stream_fc.paused}
+        """)
+      end)
+    else
+      Logger.debug(
+        "[HTTP/2 Pool Health] #{state.host}:#{state.port} ok: " <>
+          "streams=#{pending_count} oldest=#{oldest_stream_age_ms}ms mq=#{mq_len} " <>
+          "fc_pending=#{fc.pending_connection_ack} fc_buffer=#{fc.connection_buffer_size}"
+      )
     end
   end
 

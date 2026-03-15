@@ -22,6 +22,7 @@
 ### Performance & Scalability
 
 ### Features
+- [ ] Investigate per-tenant `inbound_http2_max_concurrent_streams` enforcement. The setting exists in the UI but Http2Handler doesn't read it — needs investigation into the right integration point and interaction with stream budget, upstream mirroring, etc.
 
 ## Testing Infrastructure
 

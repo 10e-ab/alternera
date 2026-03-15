@@ -3165,28 +3165,49 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
         "[HTTP/2 Task] Started task for stream #{stream.id} to #{stream.authority} (stream writer)"
       )
 
-      # Simple callback - just forward to writer
-      stream_callback = H2StreamWriter.build_callback(writer_pid)
-
-      # Make upstream request - callback handles all writes for HTTP/2 streaming
-      # Pass handler PID for h2c connections (auth_info empty) so auth_established is sent early
-      h2c_handler = if auth_info == %{}, do: parent_pid
-
+      # Wrap entire task body in try/catch to guarantee the writer is ALWAYS notified.
+      # Without this, a crash (e.g., pool supervisor dead) orphans the writer and the
+      # HTTP/2 stream hangs until the client's 60s deadline expires.
       result =
-        process_http2_request_sync(
-          client_ip,
-          stream,
-          stream_callback,
-          user_id,
-          auth_info,
-          h2c_handler
-        )
+        try do
+          # Simple callback - just forward to writer
+          stream_callback = H2StreamWriter.build_callback(writer_pid)
 
-      Logger.debug(
-        "[HTTP/2 Task] Completed task for stream #{stream.id}, result: #{elem(result, 0)}"
-      )
+          # Make upstream request - callback handles all writes for HTTP/2 streaming
+          # Pass handler PID for h2c connections (auth_info empty) so auth_established is sent early
+          h2c_handler = if auth_info == %{}, do: parent_pid
 
-      # After successful request, notify handler of upstream's max_concurrent_streams.
+          result =
+            process_http2_request_sync(
+              client_ip,
+              stream,
+              stream_callback,
+              user_id,
+              auth_info,
+              h2c_handler
+            )
+
+          Logger.debug(
+            "[HTTP/2 Task] Completed task for stream #{stream.id}, result: #{elem(result, 0)}"
+          )
+
+          result
+        rescue
+          e ->
+            Logger.error(
+              "[HTTP/2 Task] Task crashed for stream #{stream.id}: #{Exception.format(:error, e, __STACKTRACE__)}"
+            )
+
+            {:error, Exception.message(e)}
+        catch
+          :exit, reason ->
+            Logger.error("[HTTP/2 Task] Task exited for stream #{stream.id}: #{inspect(reason)}")
+
+            {:error, reason}
+        end
+
+      # Best-effort: notify handler of upstream's max_concurrent_streams.
+      # Outside try block so a failure here doesn't mask a successful request.
       # For h2c (cleartext HTTP/2), tenant_id may be nil at connection init —
       # resolve from client_ip since per-stream auth has already happened.
       if match?({:ok, _}, result) do
@@ -3200,7 +3221,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
         )
       end
 
-      # Signal writer to finish
+      # Signal writer to finish — ALWAYS executes, even after crash
       send(writer_pid, {:upstream, {:done, result}})
     end)
 

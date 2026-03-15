@@ -47,7 +47,10 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
   def child_spec(opts) do
     %{
       id: Keyword.get(opts, :name, __MODULE__),
-      start: {__MODULE__, :start_link, [opts]}
+      start: {__MODULE__, :start_link, [opts]},
+      # :temporary — pools are recreated on demand by ensure_http1_pool_exists,
+      # so the supervisor should NOT auto-restart them (avoids counting toward max_restarts).
+      restart: :temporary
     }
   end
 
@@ -508,7 +511,7 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
       }
     )
 
-    {:stop, :idle_timeout}
+    {:remove, :idle_timeout}
   end
 
   # Private functions
