@@ -192,7 +192,7 @@ defmodule SetupHelper do
     end
   end
 
-  def get_or_create_role_api_key(tenant_id, role, key_name, file_path) do
+  def get_or_create_role_api_key(tenant_id, user_id, role, key_name, file_path) do
     alias ReactiveProxy.Accounts.ApiKey
 
     # Check if file already exists and key is still valid
@@ -204,19 +204,19 @@ defmodule SetupHelper do
           IO.puts("  API key (#{role}) already exists in #{file_path}")
           api_key
         else
-          create_role_api_key(tenant_id, role, key_name, file_path)
+          create_role_api_key(tenant_id, user_id, role, key_name, file_path)
         end
 
       {:error, :enoent} ->
-        create_role_api_key(tenant_id, role, key_name, file_path)
+        create_role_api_key(tenant_id, user_id, role, key_name, file_path)
 
       {:error, reason} ->
         IO.puts("  Warning: could not read #{file_path}: #{inspect(reason)}, recreating...")
-        create_role_api_key(tenant_id, role, key_name, file_path)
+        create_role_api_key(tenant_id, user_id, role, key_name, file_path)
     end
   end
 
-  defp create_role_api_key(tenant_id, role, key_name, file_path) do
+  defp create_role_api_key(tenant_id, user_id, role, key_name, file_path) do
     alias ReactiveProxy.Accounts.ApiKey
 
     IO.puts("  Creating API key '#{key_name}' with role #{role}")
@@ -227,6 +227,7 @@ defmodule SetupHelper do
       ApiKey.create(
         %{
           tenant_id: tenant_id,
+          user_id: user_id,
           name: key_name,
           role: role,
           expires_at: expires_at
@@ -245,7 +246,7 @@ defmodule SetupHelper do
     plaintext_key
   end
 
-  def create_revoked_api_key(tenant_id, file_path) do
+  def create_revoked_api_key(tenant_id, user_id, file_path) do
     alias ReactiveProxy.Accounts.ApiKey
 
     IO.puts("  Creating revoked (disabled) API key...")
@@ -256,6 +257,7 @@ defmodule SetupHelper do
       ApiKey.create(
         %{
           tenant_id: tenant_id,
+          user_id: user_id,
           name: "System Test - Revoked Key",
           role: :log_viewer,
           expires_at: expires_at
@@ -276,7 +278,7 @@ defmodule SetupHelper do
     plaintext_key
   end
 
-  def create_expired_api_key(tenant_id, file_path) do
+  def create_expired_api_key(tenant_id, user_id, file_path) do
     alias ReactiveProxy.Accounts.ApiKey
     import Ecto.Query
 
@@ -290,6 +292,7 @@ defmodule SetupHelper do
       ApiKey.create(
         %{
           tenant_id: tenant_id,
+          user_id: user_id,
           name: "System Test - Expired Key",
           role: :log_viewer,
           expires_at: future_expires_at
@@ -391,6 +394,7 @@ project_root = File.cwd!()
 # Main system test key (tenant_admin role — needed for general CRUD in most system tests)
 SetupHelper.get_or_create_role_api_key(
   system_test_tenant_id,
+  user.id,
   :tenant_admin,
   "System Test Runner API Key",
   Path.join(project_root, ".system_test_api_key")
@@ -398,6 +402,7 @@ SetupHelper.get_or_create_role_api_key(
 
 SetupHelper.get_or_create_role_api_key(
   system_test_tenant_id,
+  user.id,
   :tenant_admin,
   "System Test - Tenant Admin",
   Path.join(project_root, ".system_test_api_key_tenant_admin")
@@ -405,6 +410,7 @@ SetupHelper.get_or_create_role_api_key(
 
 SetupHelper.get_or_create_role_api_key(
   system_test_tenant_id,
+  user.id,
   :test_admin,
   "System Test - Test Admin",
   Path.join(project_root, ".system_test_api_key_test_admin")
@@ -412,6 +418,7 @@ SetupHelper.get_or_create_role_api_key(
 
 SetupHelper.get_or_create_role_api_key(
   system_test_tenant_id,
+  user.id,
   :log_viewer,
   "System Test - Log Viewer",
   Path.join(project_root, ".system_test_api_key_log_viewer")
@@ -421,11 +428,13 @@ SetupHelper.get_or_create_role_api_key(
 IO.puts("  Creating revoked and expired keys (always recreated)...")
 SetupHelper.create_revoked_api_key(
   system_test_tenant_id,
+  user.id,
   Path.join(project_root, ".system_test_api_key_revoked")
 )
 
 SetupHelper.create_expired_api_key(
   system_test_tenant_id,
+  user.id,
   Path.join(project_root, ".system_test_api_key_expired")
 )
 
