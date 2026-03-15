@@ -158,7 +158,9 @@ defmodule ReactiveProxy.SystemTest.ConnectionRecordingTest do
       result =
         Repo.one(
           from(e in "http_exchanges",
-            where: e.id == type(^exchange.id, :binary_id),
+            where:
+              e.tenant_id == type(^tenant_id, :binary_id) and
+                e.id == type(^exchange.id, :binary_id),
             select: %{
               inbound_connection_id: type(e.inbound_connection_id, :binary_id),
               outbound_connection_id: type(e.outbound_connection_id, :binary_id)

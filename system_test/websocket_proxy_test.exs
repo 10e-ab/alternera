@@ -515,34 +515,56 @@ defmodule ReactiveProxy.SystemTest.WebSocketProxyTest do
               # Session should be connected (or still connecting in async scenarios)
               assert session.status in ["connecting", "connected"]
 
-              # Close connection
-              WebSocketClient.close(conn)
-
-              # Wait for status update (async, may take time)
-              # Poll for up to 3 seconds for the session to be marked as disconnected
-              updated_session =
-                Enum.reduce_while(1..30, nil, fn _, _ ->
-                  Process.sleep(100)
-
-                  {:ok, session} =
-                    WebSocketSession
-                    |> Ash.get(session.id, authorize?: false, tenant: tenant.id)
-
-                  if session.status == "disconnected" do
-                    {:halt, session}
+              # Wait for status to reach "connected" before closing, so the async
+              # record_connection update has flushed to the DB
+              connected_session =
+                Enum.reduce_while(1..50, session, fn _, acc ->
+                  if acc.status in ["connected", "closed"] do
+                    {:halt, acc}
                   else
-                    {:cont, session}
+                    Process.sleep(100)
+
+                    case Ash.get(WebSocketSession, acc.id, authorize?: false, tenant: tenant.id) do
+                      {:ok, refreshed} ->
+                        {:cont, refreshed}
+
+                      {:error, err} ->
+                        raise "Ash.get failed during pre-close poll: #{inspect(err)}"
+                    end
                   end
                 end)
 
-              # Session should eventually be disconnected (or still connected if async update is slow)
-              assert updated_session.status in ["connected", "disconnected"],
-                     "Expected status to be 'connected' or 'disconnected', got '#{updated_session.status}'"
+              assert connected_session.status in ["connected", "closed"],
+                     "Expected status to reach 'connected' or 'closed' before close, got '#{connected_session.status}'"
 
-              # If disconnected, verify disconnected_at is set
-              if updated_session.status == "disconnected" do
-                assert updated_session.disconnected_at != nil
-              end
+              # Close connection (tolerate error if server already closed)
+              WebSocketClient.close(conn)
+
+              # Poll for up to 5 seconds for the session to be marked as closed
+              updated_session =
+                Enum.reduce_while(1..50, connected_session, fn _, _acc ->
+                  Process.sleep(100)
+
+                  case Ash.get(WebSocketSession, connected_session.id,
+                         authorize?: false,
+                         tenant: tenant.id
+                       ) do
+                    {:ok, refreshed} ->
+                      if refreshed.status == "closed" do
+                        {:halt, refreshed}
+                      else
+                        {:cont, refreshed}
+                      end
+
+                    {:error, err} ->
+                      raise "Ash.get failed during post-close poll: #{inspect(err)}"
+                  end
+                end)
+
+              assert updated_session.status == "closed",
+                     "Expected status to be 'closed', got '#{updated_session.status}'"
+
+              assert updated_session.disconnected_at != nil
 
             {:error, :timeout} ->
               WebSocketClient.close(conn)

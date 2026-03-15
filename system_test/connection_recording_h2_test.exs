@@ -85,7 +85,9 @@ defmodule ReactiveProxy.SystemTest.ConnectionRecordingH2Test do
       result =
         Repo.one(
           from(e in "http_exchanges",
-            where: e.id == type(^exchange.id, :binary_id),
+            where:
+              e.tenant_id == type(^tenant_id, :binary_id) and
+                e.id == type(^exchange.id, :binary_id),
             select: %{
               inbound_connection_id: type(e.inbound_connection_id, :binary_id),
               outbound_connection_id: type(e.outbound_connection_id, :binary_id)
@@ -132,8 +134,11 @@ defmodule ReactiveProxy.SystemTest.ConnectionRecordingH2Test do
   end
 
   defp receive_loop(conn, _ref, acc, _deadline) when acc.done do
-    {%{status: acc.status, headers: acc.headers, body: IO.iodata_to_binary(Enum.reverse(acc.body))},
-     conn}
+    {%{
+       status: acc.status,
+       headers: acc.headers,
+       body: IO.iodata_to_binary(Enum.reverse(acc.body))
+     }, conn}
   end
 
   defp receive_loop(conn, ref, acc, deadline) do
@@ -206,9 +211,7 @@ defmodule ReactiveProxy.SystemTest.ConnectionRecordingH2Test do
 
       # Connect using h2c prior knowledge (HTTP/2 cleartext directly to proxy)
       {:ok, conn} =
-        Mint.HTTP2.connect(:http, "127.0.0.1", 8888,
-          transport_opts: [ip: {127, 0, 0, 3}]
-        )
+        Mint.HTTP2.connect(:http, "127.0.0.1", 8888, transport_opts: [ip: {127, 0, 0, 3}])
 
       path = "http://#{uri.host}:#{uri.port}#{uri.path}"
 
@@ -260,9 +263,7 @@ defmodule ReactiveProxy.SystemTest.ConnectionRecordingH2Test do
 
       # Connect using h2c prior knowledge
       {:ok, conn} =
-        Mint.HTTP2.connect(:http, "127.0.0.1", 8888,
-          transport_opts: [ip: {127, 0, 0, 3}]
-        )
+        Mint.HTTP2.connect(:http, "127.0.0.1", 8888, transport_opts: [ip: {127, 0, 0, 3}])
 
       path = "http://#{uri.host}:#{uri.port}#{uri.path}"
 
@@ -320,9 +321,7 @@ defmodule ReactiveProxy.SystemTest.ConnectionRecordingH2Test do
 
       # Single h2c connection, two sequential requests
       {:ok, conn} =
-        Mint.HTTP2.connect(:http, "127.0.0.1", 8888,
-          transport_opts: [ip: {127, 0, 0, 3}]
-        )
+        Mint.HTTP2.connect(:http, "127.0.0.1", 8888, transport_opts: [ip: {127, 0, 0, 3}])
 
       # First request (may trigger :auth_established)
       path1 = "http://#{uri1.host}:#{uri1.port}#{uri1.path}"

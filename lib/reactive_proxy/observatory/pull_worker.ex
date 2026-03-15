@@ -311,7 +311,12 @@ defmodule ReactiveProxy.Observatory.PullWorker do
   end
 
   defp git_has_uncommitted_changes?(project_root) do
-    case System.cmd("git", ["status", "--porcelain"], cd: project_root, stderr_to_stdout: true) do
+    # Exclude untracked files — they are not uncommitted changes and
+    # should not mark a deployed branch as dirty.
+    case System.cmd("git", ["status", "--porcelain", "--untracked-files=no"],
+           cd: project_root,
+           stderr_to_stdout: true
+         ) do
       {output, 0} -> String.trim(output) != ""
       _ -> false
     end
