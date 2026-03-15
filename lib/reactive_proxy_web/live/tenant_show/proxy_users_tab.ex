@@ -528,12 +528,15 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
     end
   end
 
-  # Efficient single query for all proxy user stats
+  # Efficient single query for all proxy user stats (bounded to last 24 hours).
+  # The PK (tenant_id, requested_at, id) covers this query with the time bound,
+  # so no dedicated proxy_user_id index is needed.
   defp fetch_proxy_user_stats(tenant_id) do
     sql = """
     SELECT proxy_user_id, COUNT(*) as total_requests, MAX(requested_at) as last_used_at
     FROM http_exchanges
     WHERE tenant_id = $1 AND proxy_user_id IS NOT NULL
+      AND requested_at >= NOW() - INTERVAL '24 hours'
     GROUP BY proxy_user_id
     """
 

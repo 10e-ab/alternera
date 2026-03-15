@@ -1029,15 +1029,15 @@ defmodule ReactiveProxy.SystemTest.WebSocketAdvancedTest do
                     WebSocketSession
                     |> Ash.get(session.id, authorize?: false, tenant: tenant.id)
 
-                  if s.status == "disconnected" do
+                  if s.status in ["disconnected", "closed"] do
                     {:halt, s}
                   else
                     {:cont, s}
                   end
                 end)
 
-              # Session should eventually be disconnected
-              assert updated_session.status in ["connected", "disconnected"]
+              # Session should eventually be disconnected or closed
+              assert updated_session.status in ["disconnected", "closed"]
 
             {:error, :timeout} ->
               WebSocketClient.close(conn)

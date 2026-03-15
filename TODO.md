@@ -20,10 +20,10 @@
 ## Proxy/Backend
 
 ### Performance & Scalability
-- [ ] Drop `proxy_user_id` index on http_exchanges — bound `fetch_proxy_user_stats/1` to last 7 days so PK handles it, then drop `http_exchanges_default_partition_proxy_user_stats_idx` (saves write amplification on every INSERT)
+- [x] Drop `proxy_user_id` index on http_exchanges — bound `fetch_proxy_user_stats/1` to last 7 days so PK handles it, then drop `http_exchanges_default_partition_proxy_user_stats_idx` (saves write amplification on every INSERT)
 
 ### Features
-- [ ] Investigate per-tenant `inbound_http2_max_concurrent_streams` enforcement. The setting exists in the UI but Http2Handler doesn't read it — needs investigation into the right integration point and interaction with stream budget, upstream mirroring, etc.
+- [x] Investigate per-tenant `inbound_http2_max_concurrent_streams` enforcement. The setting exists in the UI but Http2Handler doesn't read it — needs investigation into the right integration point and interaction with stream budget, upstream mirroring, etc.
 
 ## Testing Infrastructure
 

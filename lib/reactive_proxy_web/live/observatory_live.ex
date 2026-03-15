@@ -3478,7 +3478,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   defp get_runs_with_count(filters, page, actor, bounds, tab_type) do
     base_query =
       TestRun
-      |> apply_filters(filters)
+      |> apply_filters(filters, tab_type)
       |> maybe_filter_type(tab_type)
       |> maybe_filter_time_range(bounds, :inserted_at)
 
@@ -3589,15 +3589,25 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   defp maybe_put(map, _key, nil, _formatter), do: map
   defp maybe_put(map, key, value, formatter), do: Map.put(map, key, formatter.(value))
 
-  defp apply_filters(query, filters) do
+  defp apply_filters(query, filters, tab_type) do
     query
     # Always hide parent wrapper rows (load runs with no protocol). These are internal
     # orchestrator records that group per-protocol child runs — they should never be
     # surfaced in the UI. Keep in sync with wrapper_run?/1 for PubSub live updates.
     |> Ash.Query.filter(not (type == :load and (is_nil(protocol) or protocol == "")))
     |> maybe_filter_status(filters["status"])
-    |> maybe_filter_payload(filters["payload"])
-    |> maybe_filter_protocol(filters["protocol"])
+    |> then(fn q ->
+      # Payload and protocol filters are load-test-only concepts.
+      # System tests have nil payload/protocol, so applying these filters
+      # on the system tab would exclude all results.
+      if tab_type == "system" do
+        q
+      else
+        q
+        |> maybe_filter_payload(filters["payload"])
+        |> maybe_filter_protocol(filters["protocol"])
+      end
+    end)
   end
 
   defp maybe_filter_type(query, nil), do: query
@@ -3659,8 +3669,8 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     not wrapper_run?(run) and
       run.type == String.to_atom(active_tab) and
       filter_matches?(filters["status"], run.status) and
-      filter_matches?(filters["payload"], run.payload) and
-      filter_matches?(filters["protocol"], run.protocol)
+      (active_tab == "system" or filter_matches?(filters["payload"], run.payload)) and
+      (active_tab == "system" or filter_matches?(filters["protocol"], run.protocol))
   end
 
   defp wrapper_run?(%{type: :load, protocol: nil}), do: true
@@ -3673,7 +3683,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
 
   defp count_filtered_runs(filters, actor, tab_type, bounds) do
     case TestRun
-         |> apply_filters(filters)
+         |> apply_filters(filters, tab_type)
          |> maybe_filter_type(tab_type)
          |> maybe_filter_time_range(bounds, :inserted_at)
          |> Ash.count(actor: actor) do

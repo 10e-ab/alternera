@@ -482,7 +482,9 @@ defmodule ReactiveProxy.SettingsCache do
       http2_idle_timeout_ms: tenant.http2_idle_timeout_ms,
       read_timeout_ms: tenant.read_timeout_ms,
       # Connection quota - nil or 0 means unlimited
-      max_concurrent_connections: tenant.max_concurrent_connections
+      max_concurrent_connections: tenant.max_concurrent_connections,
+      # Inbound HTTP/2 max concurrent streams per connection - nil means use global default
+      inbound_http2_max_concurrent_streams: tenant.inbound_http2_max_concurrent_streams
     }
   end
 

@@ -2113,7 +2113,8 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
       rate_limit_websocket_per_day: nil,
       rate_limit_websocket_per_week: nil,
       rate_limit_websocket_per_month: nil,
-      read_timeout_ms: nil
+      read_timeout_ms: nil,
+      inbound_http2_max_concurrent_streams: nil
     }
 
     case update_tenant_via_api(tenant_id, params) do

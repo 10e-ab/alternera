@@ -438,7 +438,8 @@ defmodule ReactiveProxyWeb.SystemController do
       "http1_pool_timeout_ms",
       "http1_idle_timeout_ms",
       "http2_max_connections_per_host",
-      "http2_busy_threshold"
+      "http2_busy_threshold",
+      "inbound_http2_max_concurrent_streams"
     ]
 
     # List fields that should be passed through as-is (already arrays)

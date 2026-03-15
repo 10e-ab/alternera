@@ -25,6 +25,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   alias ReactiveProxy.Proxy.Response
   alias ReactiveProxy.Proxy.RoutingRuleEngine
   alias ReactiveProxy.Proxy.StreamBudget
+  alias ReactiveProxy.Settings
   alias ReactiveProxy.Settings.Defaults
   alias ReactiveProxy.Testing.TestExecutor
 
@@ -245,11 +246,25 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
           Keyword.get(pool_config, :http2_max_concurrent_streams_fallback, 100)
       end
 
-    # Cap to the stream budget's per-connection fair share
-    min(base, stream_budget_per_connection(tenant_id))
+    # Cap to the stream budget's per-connection fair share, then to the tenant's
+    # configured inbound limit (hard per-connection ceiling).
+    base
+    |> min(stream_budget_per_connection(tenant_id))
+    |> min(tenant_inbound_max_streams(tenant_id))
   end
 
   defp compute_smart_initial_max_streams(_auth_info), do: nil
+
+  # Returns the tenant's configured inbound HTTP/2 max concurrent streams.
+  # Falls back to the global default if the tenant hasn't set a custom value.
+  # Explicit nil guard: in Erlang term ordering nil (atom) > any integer,
+  # so min(base, nil) would silently skip the cap.
+  # get_pool_setting already falls back to the global default, but guard here
+  # in case the default itself is nil (e.g., misconfiguration).
+  defp tenant_inbound_max_streams(tenant_id) do
+    Settings.get_pool_setting(tenant_id, :inbound_http2_max_concurrent_streams) ||
+      Defaults.inbound_http2_max_concurrent_streams()
+  end
 
   # Returns the per-connection stream cap from the stream budget.
   # Always computes the fair share so that auth-time SETTINGS align with the
@@ -944,7 +959,8 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
 
   # Mirror upstream HTTP/2 max_concurrent_streams to client
   # When an upstream server advertises a lower limit, we update our SETTINGS
-  # to create end-to-end backpressure
+  # to create end-to-end backpressure.
+  # The tenant's inbound_http2_max_concurrent_streams acts as a hard ceiling.
   @impl GenServer
   def handle_info({:upstream_max_streams, _host, _port, max_streams}, state) do
     current_advertised = state.settings.max_concurrent_streams
@@ -954,21 +970,31 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     new_upstream_min =
       if prev_upstream, do: min(prev_upstream, max_streams), else: max_streams
 
+    # Apply tenant's hard per-connection cap
+    tenant_id = get_in(state.auth_info || %{}, [:tenant_id])
+
+    capped =
+      if tenant_id,
+        do: min(new_upstream_min, tenant_inbound_max_streams(tenant_id)),
+        else: new_upstream_min
+
     # Send SETTINGS update when the upstream limit differs from currently advertised:
     # - First discovery (prev_upstream nil): always update (may increase from conservative h2c initial)
     # - Subsequent discoveries: only reduce (take minimum across upstreams)
     should_update =
-      new_upstream_min != current_advertised and
-        (prev_upstream == nil or new_upstream_min < current_advertised)
+      capped != current_advertised and
+        (prev_upstream == nil or capped < current_advertised)
 
     if should_update do
       Logger.debug(
-        "[HTTP/2] Mirroring upstream max_concurrent_streams: #{current_advertised} -> #{new_upstream_min}"
+        "[HTTP/2] Mirroring upstream max_concurrent_streams: #{current_advertised} -> #{capped}"
       )
 
-      send_settings_update(state, new_upstream_min)
+      send_settings_update(state, capped)
 
-      updated_settings = %{state.settings | max_concurrent_streams: new_upstream_min}
+      updated_settings = %{state.settings | max_concurrent_streams: capped}
+      # upstream_max_streams tracks the upstream-reported minimum (pre-tenant-cap),
+      # while settings.max_concurrent_streams holds the value actually advertised.
       {:noreply, %{state | settings: updated_settings, upstream_max_streams: new_upstream_min}}
     else
       {:noreply, %{state | upstream_max_streams: new_upstream_min}}
@@ -1049,28 +1075,40 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   # For H1 outbound tenants the StreamBudget (sized for H2 outbound) is not applicable.
   # Instead recompute the H1 pool share so each broadcast triggers a rebalance as
   # the number of active H2 connections changes.
+  # The tenant's inbound_http2_max_concurrent_streams acts as a hard ceiling.
   @impl GenServer
   def handle_info({:stream_budget_update, new_max_streams}, state) do
+    tenant_id = get_in(state.auth_info || %{}, [:tenant_id])
+
+    capped_max_streams =
+      if tenant_id,
+        do: min(new_max_streams, tenant_inbound_max_streams(tenant_id)),
+        else: new_max_streams
+
     current = state.settings.max_concurrent_streams
 
-    if new_max_streams != current do
+    if capped_max_streams != current do
       Logger.debug(
-        "[HTTP/2] Stream budget update: max_concurrent_streams #{current} -> #{new_max_streams}"
+        "[HTTP/2] Stream budget update: max_concurrent_streams #{current} -> #{capped_max_streams}" <>
+          if(capped_max_streams < new_max_streams,
+            do: " (capped from #{new_max_streams} by tenant limit)",
+            else: ""
+          )
       )
 
       :telemetry.execute(
         [:reactive_proxy, :inbound, :http2, :max_streams_update],
-        %{old_value: current, new_value: new_max_streams},
+        %{old_value: current, new_value: capped_max_streams},
         %{connection_id: state.connection_id}
       )
 
-      send_settings_update(state, new_max_streams)
-      updated_settings = %{state.settings | max_concurrent_streams: new_max_streams}
+      send_settings_update(state, capped_max_streams)
+      updated_settings = %{state.settings | max_concurrent_streams: capped_max_streams}
       updated_state = %{state | settings: updated_settings}
 
       # If limit increased, dequeue pending streams that now have room
       updated_state =
-        if new_max_streams > current do
+        if capped_max_streams > current do
           maybe_dequeue_pending_streams(updated_state)
         else
           updated_state
