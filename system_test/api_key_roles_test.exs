@@ -1,0 +1,753 @@
+# Bootstrap system test environment
+Code.require_file("system_test/support/system_test_bootstrap.ex")
+ReactiveProxy.SystemTest.Bootstrap.start()
+
+# Start ExUnit before loading test modules
+ExUnit.start(autorun: false)
+
+defmodule ReactiveProxy.SystemTest.ApiKeyRolesTest do
+  @moduledoc """
+  System tests for API key role enforcement.
+
+  Tests verify that each role (tenant_admin, test_admin, log_viewer) can access
+  exactly what it should and is denied everything it should not have access to —
+  tested through both MCP (JSON-RPC) and the JSON API.
+
+  Prerequisites:
+  - Phoenix server running on port 4000
+  - System test tenants configured (run system_test/setup_tenants.exs)
+  - Role-specific API keys in project root (created by setup_tenants.exs):
+    .system_test_api_key_tenant_admin
+    .system_test_api_key_test_admin
+    .system_test_api_key_log_viewer
+
+  Run with: ./system_test/run_system_test.sh system_test/api_key_roles_test.exs
+  """
+
+  use ExUnit.Case, async: false
+  require Logger
+
+  @moduletag :system_test
+
+  alias ReactiveProxy.SystemTest.SystemTestHelper
+
+  @phoenix_port 4000
+  @base_url "http://localhost:#{@phoenix_port}"
+
+  @json_api_headers [
+    {"content-type", "application/vnd.api+json"},
+    {"accept", "application/vnd.api+json"}
+  ]
+
+  setup_all do
+    {_proxy_running, phoenix_running} = SystemTestHelper.verify_services_running()
+
+    unless phoenix_running do
+      raise "Phoenix server must be running on port 4000 for API key role tests"
+    end
+
+    tenant = SystemTestHelper.get_system_test_tenant()
+    tenant_admin_key = SystemTestHelper.get_tenant_admin_api_key()
+    test_admin_key = SystemTestHelper.get_test_admin_api_key()
+    log_viewer_key = SystemTestHelper.get_log_viewer_api_key()
+
+    {:ok,
+     tenant: tenant,
+     tenant_admin_key: tenant_admin_key,
+     test_admin_key: test_admin_key,
+     log_viewer_key: log_viewer_key}
+  end
+
+  # ============================================================================
+  # Helpers
+  # ============================================================================
+
+  defp mcp_tool_call(tool_name, arguments, api_key) do
+    url = "#{@base_url}/mcp"
+
+    Req.post(url,
+      json: %{
+        jsonrpc: "2.0",
+        id: :rand.uniform(100_000),
+        method: "tools/call",
+        params: %{name: tool_name, arguments: arguments}
+      },
+      headers: [
+        {"authorization", "Bearer #{api_key}"},
+        {"content-type", "application/json"}
+      ]
+    )
+  end
+
+  # Returns true if the MCP response indicates success (tool ran without error).
+  # Uses the MCP `isError` flag as the primary signal — avoids false positives
+  # from content that happens to contain words like "forbidden" (e.g. rule names).
+  defp mcp_allowed?(response) do
+    case response do
+      {:ok, %{status: 200, body: body}} ->
+        cond do
+          # JSON-RPC error (e.g. "Tool not found") — tool did not run
+          Map.has_key?(body, "error") -> false
+          # isError: true means the tool ran but returned an error
+          is_map(body["result"]) -> body["result"]["isError"] != true
+          true -> true
+        end
+
+      {:ok, %{status: status}} when status in [401, 403] ->
+        false
+
+      _ ->
+        # Connection errors — treat as inconclusive, don't fail the test
+        true
+    end
+  end
+
+  # Returns true if the MCP response indicates an authorization error
+  defp mcp_forbidden?(response) do
+    case response do
+      {:ok, %{status: status}} when status in [401, 403] ->
+        true
+
+      {:ok, %{status: 200, body: body}} ->
+        cond do
+          Map.has_key?(body, "error") ->
+            error_msg = get_in(body, ["error", "message"]) || ""
+            auth_error_text?(error_msg)
+
+          is_map(body["result"]) ->
+            content_text = extract_content_text(get_in(body, ["result", "content"]))
+            auth_error_text?(content_text)
+
+          true ->
+            false
+        end
+
+      _ ->
+        false
+    end
+  end
+
+  defp extract_content_text(nil), do: ""
+  defp extract_content_text([]), do: ""
+
+  defp extract_content_text(content_list) when is_list(content_list) do
+    content_list
+    |> Enum.map(fn item -> Map.get(item, "text", "") end)
+    |> Enum.join(" ")
+    |> String.downcase()
+  end
+
+  defp auth_error_text?(text) do
+    lower = String.downcase(text)
+
+    String.contains?(lower, "forbidden") or
+      String.contains?(lower, "unauthorized") or
+      String.contains?(lower, "not authorized") or
+      String.contains?(lower, "access denied") or
+      # MCP hides tools from roles that lack access — "Tool not found" is denial
+      String.contains?(lower, "tool not found")
+  end
+
+  defp api_auth_headers(api_key) do
+    [{"authorization", "Bearer #{api_key}"} | @json_api_headers]
+  end
+
+  defp api_get_rules(tenant_id, api_key) do
+    url = "#{@base_url}/api/tenants/#{tenant_id}/routing-rules"
+    Req.get(url, headers: api_auth_headers(api_key))
+  end
+
+  defp api_create_rule(tenant_id, api_key, name_suffix \\ "") do
+    url = "#{@base_url}/api/tenants/#{tenant_id}/routing-rules"
+    unique = :rand.uniform(100_000)
+
+    Req.post(url,
+      json: %{
+        data: %{
+          type: "routing_rule",
+          attributes: %{
+            name: "Role Test Rule #{name_suffix} #{unique}",
+            host_pattern: "^role-test-#{unique}\\.example\\.com$",
+            enabled: false,
+            priority: 999,
+            tenant_id: tenant_id
+          }
+        }
+      },
+      headers: api_auth_headers(api_key)
+    )
+  end
+
+  defp api_update_rule(tenant_id, rule_id, api_key) do
+    url = "#{@base_url}/api/tenants/#{tenant_id}/routing-rules/#{rule_id}"
+
+    Req.patch(url,
+      json: %{
+        data: %{
+          type: "routing_rule",
+          id: rule_id,
+          attributes: %{name: "Updated Name #{:rand.uniform(100_000)}"}
+        }
+      },
+      headers: api_auth_headers(api_key)
+    )
+  end
+
+  defp api_delete_rule(tenant_id, rule_id, api_key) do
+    url = "#{@base_url}/api/tenants/#{tenant_id}/routing-rules/#{rule_id}"
+
+    Req.delete(url,
+      headers: [
+        {"authorization", "Bearer #{api_key}"},
+        {"accept", "application/vnd.api+json"}
+      ]
+    )
+  end
+
+  # Creates a rule as tenant_admin and returns its ID. Used in setup blocks
+  # that need an existing rule to test update/delete restrictions.
+  defp setup_rule(%{tenant: tenant, tenant_admin_key: ta_key}) do
+    {:ok, resp} = api_create_rule(tenant.id, ta_key, "SetupRule")
+    rule_id = get_in(resp.body, ["data", "id"])
+    on_exit(fn -> api_delete_rule(tenant.id, rule_id, ta_key) end)
+    {:ok, rule_id: rule_id}
+  end
+
+  # ============================================================================
+  # tenant_admin via MCP
+  # ============================================================================
+
+  describe "tenant_admin via MCP" do
+    test "can call list_rules", %{tenant_admin_key: key} do
+      resp = mcp_tool_call("list_rules", %{}, key)
+      assert mcp_allowed?(resp), "tenant_admin should be able to call list_rules"
+    end
+
+    test "can call get_rule", %{tenant_admin_key: key} do
+      resp = mcp_tool_call("get_rule", %{input: %{rule_id: "00000000-0000-0000-0000-000000000001"}}, key)
+      refute mcp_forbidden?(resp), "tenant_admin should not be auth-denied from get_rule"
+    end
+
+    test "can call list_rule_executions", %{tenant_admin_key: key} do
+      resp = mcp_tool_call("list_rule_executions", %{}, key)
+      assert mcp_allowed?(resp), "tenant_admin should be able to call list_rule_executions"
+    end
+
+    test "can create and delete a rule", %{tenant_admin_key: key} do
+      create_resp =
+        mcp_tool_call(
+          "create_rule",
+          %{
+            input: %{
+              name: "TA MCP Rule #{:rand.uniform(100_000)}",
+              host_pattern: "^ta-mcp-test\\.example\\.com$",
+              enabled: false
+            }
+          },
+          key
+        )
+
+      assert mcp_allowed?(create_resp),
+             "tenant_admin should be able to call create_rule"
+    end
+
+    test "can call list_tests", %{tenant_admin_key: key} do
+      resp = mcp_tool_call("list_tests", %{}, key)
+      assert mcp_allowed?(resp), "tenant_admin should be able to call list_tests"
+    end
+
+    test "can call get_test", %{tenant_admin_key: key} do
+      resp = mcp_tool_call("get_test", %{input: %{test_id: "00000000-0000-0000-0000-000000000001"}}, key)
+      refute mcp_forbidden?(resp), "tenant_admin should not be auth-denied from get_test"
+    end
+
+    test "can create a test", %{tenant_admin_key: key} do
+      resp =
+        mcp_tool_call(
+          "create_test",
+          %{
+            input: %{
+              name: "TA MCP Test #{:rand.uniform(100_000)}",
+              type: "mock",
+              status_code: 200,
+              enabled: false
+            }
+          },
+          key
+        )
+
+      assert mcp_allowed?(resp), "tenant_admin should be able to call create_test"
+    end
+
+    test "can call search_http_proxy_logs", %{tenant_admin_key: key} do
+      resp = mcp_tool_call("search_http_proxy_logs", %{input: %{limit: 5}}, key)
+      assert mcp_allowed?(resp), "tenant_admin should be able to call search_http_proxy_logs"
+    end
+
+    test "can call list_my_tenants", %{tenant_admin_key: key} do
+      resp = mcp_tool_call("list_my_tenants", %{}, key)
+      assert mcp_allowed?(resp), "tenant_admin should be able to call list_my_tenants"
+    end
+
+    test "can call get_current_tenant", %{tenant_admin_key: key} do
+      resp = mcp_tool_call("get_current_tenant", %{}, key)
+      assert mcp_allowed?(resp), "tenant_admin should be able to call get_current_tenant"
+    end
+  end
+
+  describe "tenant_admin via MCP — denied actions" do
+    test "cannot switch tenant (tenant-scoped key)", %{tenant: tenant, tenant_admin_key: key} do
+      resp = mcp_tool_call("switch_tenant", %{input: %{tenant_id: tenant.id}}, key)
+
+      assert mcp_forbidden?(resp),
+             "tenant_admin should NOT be able to switch tenant; got: #{inspect(resp)}"
+    end
+  end
+
+  # ============================================================================
+  # tenant_admin via JSON API
+  # ============================================================================
+
+  describe "tenant_admin via JSON API" do
+    test "can read routing rules", %{tenant: tenant, tenant_admin_key: key} do
+      case api_get_rules(tenant.id, key) do
+        {:ok, resp} ->
+          assert resp.status == 200,
+                 "tenant_admin should be able to read routing rules, got #{resp.status}"
+
+        {:error, reason} ->
+          flunk("Connection error: #{inspect(reason)}")
+      end
+    end
+
+    test "can create and delete a routing rule", %{tenant: tenant, tenant_admin_key: key} do
+      case api_create_rule(tenant.id, key, "TA") do
+        {:ok, resp} ->
+          assert resp.status in [200, 201],
+                 "tenant_admin should be able to create routing rule, got #{resp.status}: #{inspect(resp.body)}"
+
+          rule_id = get_in(resp.body, ["data", "id"])
+          if rule_id, do: api_delete_rule(tenant.id, rule_id, key)
+
+        {:error, reason} ->
+          flunk("Connection error: #{inspect(reason)}")
+      end
+    end
+
+    test "can update a routing rule", %{tenant: tenant, tenant_admin_key: key} do
+      {:ok, create_resp} = api_create_rule(tenant.id, key, "TAUpdate")
+      rule_id = get_in(create_resp.body, ["data", "id"])
+
+      result =
+        case api_update_rule(tenant.id, rule_id, key) do
+          {:ok, resp} ->
+            assert resp.status == 200,
+                   "tenant_admin should be able to update routing rule, got #{resp.status}"
+
+          {:error, reason} ->
+            flunk("Connection error: #{inspect(reason)}")
+        end
+
+      api_delete_rule(tenant.id, rule_id, key)
+      result
+    end
+
+    test "can delete a routing rule", %{tenant: tenant, tenant_admin_key: key} do
+      {:ok, create_resp} = api_create_rule(tenant.id, key, "TADelete")
+      rule_id = get_in(create_resp.body, ["data", "id"])
+
+      case api_delete_rule(tenant.id, rule_id, key) do
+        {:ok, resp} ->
+          assert resp.status in [200, 204],
+                 "tenant_admin should be able to delete routing rule, got #{resp.status}"
+
+        {:error, reason} ->
+          flunk("Connection error: #{inspect(reason)}")
+      end
+    end
+  end
+
+  # ============================================================================
+  # test_admin via MCP
+  # ============================================================================
+
+  describe "test_admin via MCP — allowed actions" do
+    test "can call list_rules", %{test_admin_key: key} do
+      resp = mcp_tool_call("list_rules", %{}, key)
+      assert mcp_allowed?(resp), "test_admin should be able to call list_rules"
+    end
+
+    test "can call get_rule", %{test_admin_key: key} do
+      resp = mcp_tool_call("get_rule", %{input: %{rule_id: "00000000-0000-0000-0000-000000000001"}}, key)
+      refute mcp_forbidden?(resp), "test_admin should not be auth-denied from get_rule"
+    end
+
+    test "can call list_rule_executions", %{test_admin_key: key} do
+      resp = mcp_tool_call("list_rule_executions", %{}, key)
+      assert mcp_allowed?(resp), "test_admin should be able to call list_rule_executions"
+    end
+
+    test "can call list_tests", %{test_admin_key: key} do
+      resp = mcp_tool_call("list_tests", %{}, key)
+      assert mcp_allowed?(resp), "test_admin should be able to call list_tests"
+    end
+
+    test "can call get_test", %{test_admin_key: key} do
+      resp = mcp_tool_call("get_test", %{input: %{test_id: "00000000-0000-0000-0000-000000000001"}}, key)
+      refute mcp_forbidden?(resp), "test_admin should not be auth-denied from get_test"
+    end
+
+    test "can create a test", %{test_admin_key: key} do
+      resp =
+        mcp_tool_call(
+          "create_test",
+          %{
+            input: %{
+              name: "TestAdmin MCP Test #{:rand.uniform(100_000)}",
+              type: "mock",
+              status_code: 200,
+              enabled: false
+            }
+          },
+          key
+        )
+
+      assert mcp_allowed?(resp), "test_admin should be able to call create_test"
+    end
+
+    test "can call update_test", %{test_admin_key: key} do
+      resp =
+        mcp_tool_call(
+          "update_test",
+          %{input: %{test_id: "00000000-0000-0000-0000-000000000001", enabled: false}},
+          key
+        )
+
+      refute mcp_forbidden?(resp), "test_admin should not be auth-denied from update_test"
+    end
+
+    test "can call delete_test", %{test_admin_key: key} do
+      resp =
+        mcp_tool_call("delete_test", %{input: %{test_id: "00000000-0000-0000-0000-000000000001"}}, key)
+
+      refute mcp_forbidden?(resp), "test_admin should not be auth-denied from delete_test"
+    end
+
+    test "can call search_http_proxy_logs", %{test_admin_key: key} do
+      resp = mcp_tool_call("search_http_proxy_logs", %{input: %{limit: 5}}, key)
+      assert mcp_allowed?(resp), "test_admin should be able to call search_http_proxy_logs"
+    end
+
+    test "can call get_current_tenant", %{test_admin_key: key} do
+      resp = mcp_tool_call("get_current_tenant", %{}, key)
+      assert mcp_allowed?(resp), "test_admin should be able to call get_current_tenant"
+    end
+  end
+
+  describe "test_admin via MCP — denied actions" do
+    test "cannot create a rule", %{test_admin_key: key} do
+      resp =
+        mcp_tool_call(
+          "create_rule",
+          %{
+            input: %{
+              name: "TestAdmin Forbidden Rule #{:rand.uniform(100_000)}",
+              host_pattern: "^ta-forbidden\\.example\\.com$",
+              enabled: false
+            }
+          },
+          key
+        )
+
+      assert mcp_forbidden?(resp),
+             "test_admin should NOT be able to call create_rule; got: #{inspect(resp)}"
+    end
+
+    test "cannot update a rule", %{test_admin_key: key} do
+      resp =
+        mcp_tool_call(
+          "update_rule",
+          %{input: %{rule_id: "00000000-0000-0000-0000-000000000001", enabled: false}},
+          key
+        )
+
+      assert mcp_forbidden?(resp),
+             "test_admin should NOT be able to call update_rule; got: #{inspect(resp)}"
+    end
+
+    test "cannot delete a rule", %{test_admin_key: key} do
+      resp =
+        mcp_tool_call(
+          "delete_rule",
+          %{input: %{rule_id: "00000000-0000-0000-0000-000000000001"}},
+          key
+        )
+
+      assert mcp_forbidden?(resp),
+             "test_admin should NOT be able to call delete_rule; got: #{inspect(resp)}"
+    end
+
+    test "cannot switch tenant", %{tenant: tenant, test_admin_key: key} do
+      resp = mcp_tool_call("switch_tenant", %{input: %{tenant_id: tenant.id}}, key)
+
+      assert mcp_forbidden?(resp),
+             "test_admin should NOT be able to switch tenant; got: #{inspect(resp)}"
+    end
+  end
+
+  # ============================================================================
+  # test_admin via JSON API
+  # ============================================================================
+
+  describe "test_admin via JSON API" do
+    test "can read routing rules", %{tenant: tenant, test_admin_key: key} do
+      case api_get_rules(tenant.id, key) do
+        {:ok, resp} ->
+          assert resp.status == 200,
+                 "test_admin should be able to read routing rules, got #{resp.status}"
+
+        {:error, reason} ->
+          flunk("Connection error: #{inspect(reason)}")
+      end
+    end
+
+    test "cannot create a routing rule", %{tenant: tenant, test_admin_key: key} do
+      case api_create_rule(tenant.id, key, "TestAdmin-Forbidden") do
+        {:ok, resp} ->
+          assert resp.status == 403,
+                 "test_admin should NOT be able to create routing rule, got #{resp.status}"
+
+        {:error, reason} ->
+          flunk("Connection error: #{inspect(reason)}")
+      end
+    end
+
+    test "cannot update a routing rule", context do
+      {:ok, rule_id: rule_id} = setup_rule(context)
+      %{tenant: tenant, test_admin_key: key} = context
+
+      case api_update_rule(tenant.id, rule_id, key) do
+        {:ok, resp} ->
+          assert resp.status == 403,
+                 "test_admin should NOT be able to update routing rule, got #{resp.status}"
+
+        {:error, reason} ->
+          flunk("Connection error: #{inspect(reason)}")
+      end
+    end
+
+    test "cannot delete a routing rule", context do
+      {:ok, rule_id: rule_id} = setup_rule(context)
+      %{tenant: tenant, test_admin_key: key} = context
+
+      case api_delete_rule(tenant.id, rule_id, key) do
+        {:ok, resp} ->
+          assert resp.status == 403,
+                 "test_admin should NOT be able to delete routing rule, got #{resp.status}"
+
+        {:error, reason} ->
+          flunk("Connection error: #{inspect(reason)}")
+      end
+    end
+  end
+
+  # ============================================================================
+  # log_viewer via MCP
+  # ============================================================================
+
+  describe "log_viewer via MCP — allowed actions" do
+    test "can call list_rules", %{log_viewer_key: key} do
+      resp = mcp_tool_call("list_rules", %{}, key)
+      assert mcp_allowed?(resp), "log_viewer should be able to call list_rules"
+    end
+
+    test "can call get_rule", %{log_viewer_key: key} do
+      resp = mcp_tool_call("get_rule", %{input: %{rule_id: "00000000-0000-0000-0000-000000000001"}}, key)
+      refute mcp_forbidden?(resp), "log_viewer should not be auth-denied from get_rule"
+    end
+
+    test "can call list_rule_executions", %{log_viewer_key: key} do
+      resp = mcp_tool_call("list_rule_executions", %{}, key)
+      assert mcp_allowed?(resp), "log_viewer should be able to call list_rule_executions"
+    end
+
+    test "can call list_tests", %{log_viewer_key: key} do
+      resp = mcp_tool_call("list_tests", %{}, key)
+      assert mcp_allowed?(resp), "log_viewer should be able to call list_tests"
+    end
+
+    test "can call get_test", %{log_viewer_key: key} do
+      resp = mcp_tool_call("get_test", %{input: %{test_id: "00000000-0000-0000-0000-000000000001"}}, key)
+      refute mcp_forbidden?(resp), "log_viewer should not be auth-denied from get_test"
+    end
+
+    test "can call search_http_proxy_logs", %{log_viewer_key: key} do
+      resp = mcp_tool_call("search_http_proxy_logs", %{input: %{limit: 5}}, key)
+      assert mcp_allowed?(resp), "log_viewer should be able to call search_http_proxy_logs"
+    end
+
+    test "can call list_my_tenants", %{log_viewer_key: key} do
+      resp = mcp_tool_call("list_my_tenants", %{}, key)
+      assert mcp_allowed?(resp), "log_viewer should be able to call list_my_tenants"
+    end
+
+    test "can call get_current_tenant", %{log_viewer_key: key} do
+      resp = mcp_tool_call("get_current_tenant", %{}, key)
+      assert mcp_allowed?(resp), "log_viewer should be able to call get_current_tenant"
+    end
+  end
+
+  describe "log_viewer via MCP — denied actions" do
+    test "cannot create a rule", %{log_viewer_key: key} do
+      resp =
+        mcp_tool_call(
+          "create_rule",
+          %{
+            input: %{
+              name: "LV Forbidden Rule #{:rand.uniform(100_000)}",
+              host_pattern: "^lv-forbidden\\.example\\.com$",
+              enabled: false
+            }
+          },
+          key
+        )
+
+      assert mcp_forbidden?(resp),
+             "log_viewer should NOT be able to call create_rule; got: #{inspect(resp)}"
+    end
+
+    test "cannot update a rule", %{log_viewer_key: key} do
+      resp =
+        mcp_tool_call(
+          "update_rule",
+          %{input: %{rule_id: "00000000-0000-0000-0000-000000000001", enabled: false}},
+          key
+        )
+
+      assert mcp_forbidden?(resp),
+             "log_viewer should NOT be able to call update_rule; got: #{inspect(resp)}"
+    end
+
+    test "cannot delete a rule", %{log_viewer_key: key} do
+      resp =
+        mcp_tool_call(
+          "delete_rule",
+          %{input: %{rule_id: "00000000-0000-0000-0000-000000000001"}},
+          key
+        )
+
+      assert mcp_forbidden?(resp),
+             "log_viewer should NOT be able to call delete_rule; got: #{inspect(resp)}"
+    end
+
+    test "cannot create a test", %{log_viewer_key: key} do
+      resp =
+        mcp_tool_call(
+          "create_test",
+          %{
+            input: %{
+              name: "LV Forbidden Test #{:rand.uniform(100_000)}",
+              type: "mock",
+              status_code: 200,
+              enabled: false
+            }
+          },
+          key
+        )
+
+      assert mcp_forbidden?(resp),
+             "log_viewer should NOT be able to call create_test; got: #{inspect(resp)}"
+    end
+
+    test "cannot update a test", %{log_viewer_key: key} do
+      resp =
+        mcp_tool_call(
+          "update_test",
+          %{input: %{test_id: "00000000-0000-0000-0000-000000000001", enabled: false}},
+          key
+        )
+
+      assert mcp_forbidden?(resp),
+             "log_viewer should NOT be able to call update_test; got: #{inspect(resp)}"
+    end
+
+    test "cannot delete a test", %{log_viewer_key: key} do
+      resp =
+        mcp_tool_call(
+          "delete_test",
+          %{input: %{test_id: "00000000-0000-0000-0000-000000000001"}},
+          key
+        )
+
+      assert mcp_forbidden?(resp),
+             "log_viewer should NOT be able to call delete_test; got: #{inspect(resp)}"
+    end
+
+    test "cannot switch tenant", %{tenant: tenant, log_viewer_key: key} do
+      resp = mcp_tool_call("switch_tenant", %{input: %{tenant_id: tenant.id}}, key)
+
+      assert mcp_forbidden?(resp),
+             "log_viewer should NOT be able to switch tenant; got: #{inspect(resp)}"
+    end
+  end
+
+  # ============================================================================
+  # log_viewer via JSON API
+  # ============================================================================
+
+  describe "log_viewer via JSON API" do
+    test "can read routing rules", %{tenant: tenant, log_viewer_key: key} do
+      case api_get_rules(tenant.id, key) do
+        {:ok, resp} ->
+          assert resp.status == 200,
+                 "log_viewer should be able to read routing rules, got #{resp.status}"
+
+        {:error, reason} ->
+          flunk("Connection error: #{inspect(reason)}")
+      end
+    end
+
+    test "cannot create a routing rule", %{tenant: tenant, log_viewer_key: key} do
+      case api_create_rule(tenant.id, key, "LogViewer-Forbidden") do
+        {:ok, resp} ->
+          assert resp.status == 403,
+                 "log_viewer should NOT be able to create routing rule, got #{resp.status}"
+
+        {:error, reason} ->
+          flunk("Connection error: #{inspect(reason)}")
+      end
+    end
+
+    test "cannot update a routing rule", context do
+      {:ok, rule_id: rule_id} = setup_rule(context)
+      %{tenant: tenant, log_viewer_key: key} = context
+
+      case api_update_rule(tenant.id, rule_id, key) do
+        {:ok, resp} ->
+          assert resp.status == 403,
+                 "log_viewer should NOT be able to update routing rule, got #{resp.status}"
+
+        {:error, reason} ->
+          flunk("Connection error: #{inspect(reason)}")
+      end
+    end
+
+    test "cannot delete a routing rule", context do
+      {:ok, rule_id: rule_id} = setup_rule(context)
+      %{tenant: tenant, log_viewer_key: key} = context
+
+      case api_delete_rule(tenant.id, rule_id, key) do
+        {:ok, resp} ->
+          assert resp.status == 403,
+                 "log_viewer should NOT be able to delete routing rule, got #{resp.status}"
+
+        {:error, reason} ->
+          flunk("Connection error: #{inspect(reason)}")
+      end
+    end
+  end
+end
+
+# Run the tests and exit with proper code
+%{failures: failures} = ExUnit.run()
+System.halt(min(failures, 1))

@@ -1,0 +1,244 @@
+{
+  "project": "ReactiveProxy",
+  "branchName": "ralph/api-key-roles",
+  "description": "API Key Roles - Add role-based access control to API keys and MCP tools. API keys get a role field (tenant_admin, test_admin, log_viewer) and an optional default_tenant_id for MCP session tenant resolution. MCP sessions auto-resolve tenant context with tools to list and switch tenants. Remove proxy_user role from UserTenantMembership.",
+  "userStories": [
+    {
+      "id": "US-001",
+      "title": "Add role and default_tenant_id to ApiKey resource",
+      "description": "As a developer, I need the ApiKey resource to carry a role and an optional default tenant so that access can be scoped and MCP sessions can resolve a tenant automatically.",
+      "acceptanceCriteria": [
+        "Add `role` attribute to ApiKey: atom, required, default :log_viewer, public, constraints one_of: [:tenant_admin, :test_admin, :log_viewer]",
+        "Add `default_tenant_id` belongs_to Tenant on ApiKey: optional (allow_nil? true), public",
+        "Run `mix ash.codegen add_roles_to_api_keys` — migration files generated without errors",
+        "Run `mix ash.migrate` — migration applies cleanly",
+        "mix compile passes with no errors"
+      ],
+      "priority": 1,
+      "passes": true,
+      "notes": "Read lib/reactive_proxy/accounts/api_key.ex fully before editing. Do NOT remove tenant_id or make user_id required — those are deferred breaking changes. The role default should be :log_viewer (least privilege). The default_tenant_id is a separate belongs_to relationship — add it in the relationships block as: belongs_to :default_tenant, ReactiveProxy.Accounts.Tenant, allow_nil? true, public? true. Update the accept list in create/update actions to include :role and :default_tenant_id."
+    },
+    {
+      "id": "US-002",
+      "title": "Remove proxy_user role from UserTenantMembership",
+      "description": "As a developer, I need to remove the unused :proxy_user role from the membership constraints and UI so the role model is clean.",
+      "acceptanceCriteria": [
+        "Remove :proxy_user from constraints one_of in UserTenantMembership role attribute — list becomes [:tenant_admin, :test_admin, :log_viewer]",
+        "Remove `<option value=\"proxy_user\">Proxy User</option>` from users_tab.html.heex (all occurrences)",
+        "Remove `defp format_role(:proxy_user), do: \"Proxy User\"` from users_tab.ex",
+        "mix compile passes with no errors"
+      ],
+      "priority": 2,
+      "passes": true,
+      "notes": "Read lib/reactive_proxy/accounts/user_tenant_membership.ex, lib/reactive_proxy_web/live/tenant_show/users_tab.html.heex, and lib/reactive_proxy_web/live/tenant_show/users_tab.ex fully before editing. There are two option occurrences in the heex file (add member form and edit role form). No migration needed — removing a constraint value does not require a DB change."
+    },
+    {
+      "id": "US-003",
+      "title": "Create ApiKeyRole custom Ash policy check",
+      "description": "As a developer, I need a reusable Ash policy check module that verifies an authenticated API key has one of the required roles.",
+      "acceptanceCriteria": [
+        "Create lib/reactive_proxy/checks/api_key_role.ex",
+        "Module is `ReactiveProxy.Checks.ApiKeyRole` using `Ash.Policy.SimpleCheck`",
+        "Implements `describe/1` returning a human-readable string listing the required roles",
+        "Implements `match?/3` — reads `actor.__metadata__[:api_key]` and checks `role in opts[:roles]`",
+        "Returns false if no api_key metadata present (not authenticated via API key)",
+        "mix compile passes with no errors"
+      ],
+      "priority": 3,
+      "passes": true,
+      "notes": "Create the directory lib/reactive_proxy/checks/ if it does not exist. The check must handle the case where actor.__metadata__ is nil or does not have :api_key key — use pattern matching or get_in with a nil default. opts[:roles] should be wrapped with List.wrap/1 to support both single atom and list."
+    },
+    {
+      "id": "US-004",
+      "title": "Add Ash policies to ProxyTools MCP resource",
+      "description": "As a developer, I need the ProxyTools MCP resource to enforce that only authenticated API keys with a valid role can call log search and body retrieval tools.",
+      "acceptanceCriteria": [
+        "Add `authorizers: [Ash.Policy.Authorizer]` to ProxyTools resource",
+        "Add policies block: system actor bypass, then all roles allowed for all actions",
+        "Both actions (search_http_proxy_logs, get_http_exchange_body) are covered",
+        "mix compile passes with no errors"
+      ],
+      "priority": 4,
+      "passes": true,
+      "notes": "Read lib/reactive_proxy/mcp/proxy_tools.ex fully. Add `authorizers: [Ash.Policy.Authorizer]` to the `use Ash.Resource` call. The policy should allow [:tenant_admin, :test_admin, :log_viewer] via ReactiveProxy.Checks.ApiKeyRole. Also add a bypass for system actors using actor_attribute_equals(:system, true) to avoid breaking internal calls. ProxyTools is read-only so all actions get the same permissive policy."
+    },
+    {
+      "id": "US-005",
+      "title": "Add Ash policies to TestingTools MCP resource",
+      "description": "As a developer, I need TestingTools to enforce role-based access: all roles can read tests and executions, but only tenant_admin and test_admin can create, update, or delete tests.",
+      "acceptanceCriteria": [
+        "Add `authorizers: [Ash.Policy.Authorizer]` to TestingTools resource",
+        "Read actions (list_tests, get_test, list_test_executions): allow [:tenant_admin, :test_admin, :log_viewer]",
+        "Write actions (create_test, update_test, delete_test, create_test_from_exchange): allow [:tenant_admin, :test_admin] only",
+        "System actor bypass included",
+        "mix compile passes with no errors"
+      ],
+      "priority": 5,
+      "passes": true,
+      "notes": "Read lib/reactive_proxy/mcp/testing_tools.ex fully first to confirm exact action names. Use `policy action([...]) do` syntax to scope policies to specific actions. Read actions and write actions need separate policy blocks."
+    },
+    {
+      "id": "US-006",
+      "title": "Add Ash policies to RulesTools MCP resource",
+      "description": "As a developer, I need RulesTools to enforce role-based access: all roles can read rules and executions, but only tenant_admin can create, update, or delete rules.",
+      "acceptanceCriteria": [
+        "Add `authorizers: [Ash.Policy.Authorizer]` to RulesTools resource",
+        "Read actions (list_rules, get_rule, list_rule_executions): allow [:tenant_admin, :test_admin, :log_viewer]",
+        "Write actions (create_rule, update_rule, delete_rule): allow [:tenant_admin] only",
+        "System actor bypass included",
+        "mix compile passes with no errors"
+      ],
+      "priority": 6,
+      "passes": true,
+      "notes": "Read lib/reactive_proxy/mcp/rules_tools.ex fully first to confirm exact action names. Same pattern as US-005 but write actions are restricted to :tenant_admin only (rules are more sensitive than tests)."
+    },
+    {
+      "id": "US-007",
+      "title": "Create MCP SessionStore ETS module",
+      "description": "As a developer, I need a lightweight ETS-backed store for MCP session state so the active tenant can be tracked per session across multiple HTTP requests.",
+      "acceptanceCriteria": [
+        "Create lib/reactive_proxy/mcp/session_store.ex as `ReactiveProxy.Mcp.SessionStore`",
+        "Provides get_tenant/1, set_tenant/2, delete/1 functions backed by ETS table :mcp_session_store",
+        "Provides init/0 that creates the ETS table (named, public, set, read_concurrency: true)",
+        "SessionStore.init() is called during application startup in lib/reactive_proxy/application.ex",
+        "mix compile passes with no errors"
+      ],
+      "priority": 7,
+      "passes": true,
+      "notes": "Read lib/reactive_proxy/application.ex to find where other ETS tables are initialised (search for :ets.new). Add SessionStore.init() in the same place. The ETS table should be :set type. get_tenant returns {:ok, tenant_id} or {:error, :not_found}. delete is a no-op if session_id is nil."
+    },
+    {
+      "id": "US-008",
+      "title": "Create MCP SessionTools resource with list_my_tenants and switch_tenant",
+      "description": "As an MCP user, I want to list the tenants I have access to and switch the active tenant for my session so I can work across multiple tenants.",
+      "acceptanceCriteria": [
+        "Create lib/reactive_proxy/mcp/session_tools.ex as `ReactiveProxy.Mcp.SessionTools`",
+        "list_my_tenants action: loads UserTenantMembership for the actor user, returns list of {tenant_id, tenant_name, role}",
+        "switch_tenant action: accepts tenant_id argument, validates actor has active membership, updates SessionStore, returns confirmation with tenant name and role",
+        "switch_tenant returns error if actor has no membership in target tenant",
+        "Both actions have authorizer: all roles allowed (any authenticated API key user can manage their session)",
+        "System actor bypass included",
+        "mix compile passes with no errors"
+      ],
+      "priority": 8,
+      "passes": true,
+      "notes": "The actor in MCP context is currently a Tenant (not User) because we have not yet switched auth. For now, list_my_tenants should handle both cases gracefully — if actor is a Tenant, return just that tenant. If actor is a User (future), load memberships. Check actor.__struct__ to determine type. The session_id comes from context[:context][:session_id] which will be set by the McpSessionTenant plug in US-010. Handle nil session_id gracefully in switch_tenant. Load the :tenant association on memberships so tenant_name is available."
+    },
+    {
+      "id": "US-009",
+      "title": "Register SessionTools in ReactiveProxy.Mcp domain",
+      "description": "As a developer, I need the two new session tools registered in the MCP domain so they appear as available tools to MCP clients.",
+      "acceptanceCriteria": [
+        "Add ReactiveProxy.Mcp.SessionTools to resources block in lib/reactive_proxy/mcp.ex",
+        "Register list_my_tenants tool with description explaining it lists accessible tenants and roles",
+        "Register switch_tenant tool with description explaining usage and that list_my_tenants should be called first",
+        "mix compile passes with no errors"
+      ],
+      "priority": 9,
+      "passes": true,
+      "notes": "Read lib/reactive_proxy/mcp.ex fully. Follow the exact same pattern as existing tool registrations. The tool description should mention using list_my_tenants to discover tenant IDs before calling switch_tenant."
+    },
+    {
+      "id": "US-010",
+      "title": "Create McpSessionTenant plug and add to :mcp pipeline",
+      "description": "As a developer, I need a plug that resolves the active tenant for each MCP request from session state, API key default, user default, or first membership — and injects session_id into Ash context.",
+      "acceptanceCriteria": [
+        "Create lib/reactive_proxy_web/plugs/mcp_session_tenant.ex as `ReactiveProxyWeb.Plugs.McpSessionTenant`",
+        "Tenant resolution order: 1) existing session state, 2) api_key.default_tenant_id, 3) actor.current_tenant_id (if User), 4) first active membership",
+        "Calls Ash.PlugHelpers.set_tenant(conn, tenant_id) with resolved tenant",
+        "Calls Ash.PlugHelpers.set_context(conn, %{session_id: session_id}) so tools can update session state",
+        "Reads session_id from mcp-session-id request header",
+        "Stores resolved tenant in SessionStore keyed by session_id (if session_id present)",
+        "Handles nil actor gracefully (no-op)",
+        "Plug added to :mcp pipeline in router.ex after CachedApiKeyAuth",
+        "mix compile passes with no errors"
+      ],
+      "priority": 10,
+      "passes": true,
+      "notes": "Read lib/reactive_proxy_web/router.ex to find the :mcp pipeline. Read lib/reactive_proxy_web/plugs/cached_api_key_auth.ex for the pattern of a plug in this pipeline. The actor may be a Tenant (current state) or User (future). For Tenant actor: api_key.default_tenant_id → actor.id as fallback (tenant IS the actor). For User actor: api_key.default_tenant_id → actor.current_tenant_id → first membership. Use Ash.PlugHelpers.set_context carefully — check if it merges or replaces context."
+    },
+    {
+      "id": "US-011",
+      "title": "Add role field to API key creation UI",
+      "description": "As a tenant admin, I want to set a role when creating an API key and see the role on existing keys so I understand what each key is allowed to do.",
+      "acceptanceCriteria": [
+        "API key creation form includes role dropdown with options: Administrator (tenant_admin), Test Admin (test_admin), Log Viewer (log_viewer) — default Log Viewer",
+        "Existing API keys in the list show a role badge",
+        "Role badge uses appropriate styling to distinguish the three levels",
+        "mix compile passes with no errors",
+        "Verify in browser using dev-browser skill"
+      ],
+      "priority": 11,
+      "passes": true,
+      "notes": "Read lib/reactive_proxy_web/live/tenant_show/ and find the API keys tab (likely api_tab.ex and api_tab.html.heex or similar). Search for 'api_key' in that directory. Follow the same pattern as the role dropdown in users_tab.html.heex. The badge can reuse existing badge/status component patterns from the codebase."
+    },
+    {
+      "id": "US-012",
+      "title": "Add default_tenant_id selector to API key creation UI",
+      "description": "As a tenant admin, I want to optionally set a default tenant on an API key so MCP clients using that key automatically operate in the right tenant context.",
+      "acceptanceCriteria": [
+        "API key creation form includes optional default tenant dropdown listing tenants the current user has access to",
+        "Dropdown has a blank/none option as default (no default tenant)",
+        "Selected default tenant is saved on the API key",
+        "mix compile passes with no errors",
+        "Verify in browser using dev-browser skill"
+      ],
+      "priority": 12,
+      "passes": true,
+      "notes": "Build on top of US-011 changes. Load the user's tenant memberships to populate the dropdown options. The field is optional so ensure the form handles nil correctly. Follow the same tenant selector pattern used elsewhere in tenant_show (e.g. how current tenant is displayed/switched)."
+    },
+    {
+      "id": "US-013",
+      "title": "Unit tests for ApiKeyRole check and SessionStore",
+      "description": "As a developer, I want unit tests for the new ApiKeyRole policy check and SessionStore so regressions are caught early.",
+      "acceptanceCriteria": [
+        "Create test/reactive_proxy/checks/api_key_role_test.exs — tests match?/3 returns true when actor has matching role, false for wrong role, false when no api_key metadata, false when actor metadata is nil",
+        "Create test/reactive_proxy/mcp/session_store_test.exs — tests set_tenant/get_tenant round-trip, get_tenant returns {:error, :not_found} for unknown session, delete removes the entry",
+        "All tests pass with `mix test test/reactive_proxy/checks/api_key_role_test.exs test/reactive_proxy/mcp/session_store_test.exs`",
+        "Tests pass"
+      ],
+      "priority": 13,
+      "passes": true,
+      "notes": "Read lib/reactive_proxy/checks/api_key_role.ex and lib/reactive_proxy/mcp/session_store.ex before writing tests. For ApiKeyRole tests: build a minimal mock actor struct with __metadata__ set — a plain map works, or use a struct with __metadata__ key. Use Ash.Policy.SimpleCheck behaviour's match?/3 directly. For SessionStore tests: call SessionStore.init() in setup only if the table does not already exist (use :ets.whereis/1 to check). Each test should use a unique session_id (e.g. random UUID via Ecto.UUID.generate()) to avoid inter-test interference."
+    },
+    {
+      "id": "US-014",
+      "title": "Add role-specific API keys to system test tenant setup",
+      "description": "As a developer, I need three pre-created API keys with different roles available in the system test environment so role-enforcement tests can use them without creating/cleaning up keys at test time.",
+      "acceptanceCriteria": [
+        "system_test/setup_tenants.exs creates or updates three API keys for the system test tenant: one with role :tenant_admin, one with role :test_admin, one with role :log_viewer",
+        "Each key is written to a separate file: .system_test_api_key_tenant_admin, .system_test_api_key_test_admin, .system_test_api_key_log_viewer",
+        "Files are added to .gitignore",
+        "system_test/support/system_test_helper.ex gets helper functions: get_tenant_admin_api_key/0, get_test_admin_api_key/0, get_log_viewer_api_key/0",
+        "Setup is idempotent — re-running setup_tenants.exs does not error if keys already exist",
+        "mix compile passes with no errors"
+      ],
+      "priority": 14,
+      "passes": true,
+      "notes": "Read system_test/setup_tenants.exs and system_test/support/system_test_helper.ex fully before editing. Follow the exact same pattern used for the existing system test API key. The setup script creates a User per key (or reuses one) and calls the ApiKey create action with the appropriate role. Write the plaintext key (from __metadata__[:plaintext_api_key]) to the file immediately after creation — it is only available at creation time. The idempotent pattern likely checks if a key with the given name already exists and skips creation."
+    },
+    {
+      "id": "US-015",
+      "title": "System tests for API key role enforcement via MCP and JSON API",
+      "description": "As a developer, I want system tests that verify each role can access exactly what it should and is denied everything it should not have access to — tested through both MCP and the JSON API.",
+      "acceptanceCriteria": [
+        "Create system_test/api_key_roles_test.exs",
+        "tenant_admin via MCP — CAN: list_rules, create_rule, update_rule, delete_rule, list_tests, create_test, delete_test, search_http_proxy_logs, list_my_tenants",
+        "tenant_admin via JSON API — CAN: read routing rules, create routing rule, delete routing rule",
+        "test_admin via MCP — CAN: list_rules, list_tests, create_test, update_test, delete_test, search_http_proxy_logs",
+        "test_admin via MCP — CANNOT: create_rule, update_rule, delete_rule (gets authorization error)",
+        "test_admin via JSON API — CAN: read routing rules",
+        "test_admin via JSON API — CANNOT: create routing rule (gets 403)",
+        "log_viewer via MCP — CAN: list_rules, list_tests, search_http_proxy_logs, list_my_tenants",
+        "log_viewer via MCP — CANNOT: create_rule, update_rule, delete_rule, create_test, update_test, delete_test (gets authorization error)",
+        "log_viewer via JSON API — CAN: read routing rules",
+        "log_viewer via JSON API — CANNOT: create routing rule (gets 403)",
+        "All tests pass via `./system_test/run_system_test.sh system_test/api_key_roles_test.exs`",
+        "Tests pass"
+      ],
+      "priority": 15,
+      "passes": true,
+      "notes": "Read system_test/support/system_test_helper.ex and an existing system test (e.g. system_test/passthrough_mode_test.exs) for structure and patterns. Use get_tenant_admin_api_key/0, get_test_admin_api_key/0, get_log_viewer_api_key/0 from the helper (added in US-014) — no key creation or cleanup needed. MCP calls are JSON-RPC POSTs to /mcp with Authorization: Bearer <key>. JSON API calls use standard REST against /api/json/tenants/:id/. Rules/tests created during the test should be cleaned up in on_exit. Authorization errors from MCP will be in the JSON-RPC response body (not HTTP 403) — check how AshAi surfaces policy errors."
+    }
+  ]
+}

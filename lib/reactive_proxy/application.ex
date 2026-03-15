@@ -12,6 +12,7 @@ defmodule ReactiveProxy.Application do
   use Application
   require Logger
 
+  alias ReactiveProxy.Mcp.SessionStore
   alias ReactiveProxy.Observatory.LiveOutput
   alias ReactiveProxy.Observatory.TestRun, as: ObservatoryTestRun
   alias ReactiveProxy.Proxy.Authenticator
@@ -64,6 +65,9 @@ defmodule ReactiveProxy.Application do
 
     # Initialize Observatory live output ETS table for streaming test output
     LiveOutput.init()
+
+    # Initialize MCP session store ETS table
+    SessionStore.init()
 
     # Setup file logging with rotation using Erlang's built-in :logger_std_h
     setup_file_logging()

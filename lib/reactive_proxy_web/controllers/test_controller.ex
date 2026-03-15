@@ -101,24 +101,55 @@ defmodule ReactiveProxyWeb.TestController do
   end
 
   defp verify_tenant_access(conn, _opts) do
-    tenant_id = conn.assigns.current_tenant.id
+    {tenant_id, role} = actor_tenant_and_role(conn)
     requested_tenant_id = conn.params["id"]
 
-    if tenant_id == requested_tenant_id do
-      conn
-    else
-      Logger.warning(
-        "Test API tenant access denied: API key belongs to tenant #{tenant_id}, " <>
-          "but request targets tenant #{requested_tenant_id}"
-      )
+    cond do
+      is_nil(tenant_id) or tenant_id != requested_tenant_id ->
+        Logger.warning(
+          "Test API tenant access denied: API key belongs to tenant #{inspect(tenant_id)}, " <>
+            "but request targets tenant #{requested_tenant_id}"
+        )
 
-      conn
-      |> put_status(:forbidden)
-      |> json(%{
-        error: "Tenant access denied",
-        message: "API key does not have access to this tenant"
-      })
-      |> halt()
+        conn
+        |> put_status(:forbidden)
+        |> json(%{
+          error: "Tenant access denied",
+          message: "API key does not have access to this tenant"
+        })
+        |> halt()
+
+      role == :log_viewer ->
+        Logger.warning(
+          "Test API write access denied: log_viewer key for tenant #{inspect(tenant_id)}"
+        )
+
+        conn
+        |> put_status(:forbidden)
+        |> json(%{
+          error: "Insufficient role",
+          message: "log_viewer keys cannot perform write operations"
+        })
+        |> halt()
+
+      true ->
+        conn
+    end
+  end
+
+  defp actor_tenant_and_role(conn) do
+    actor = Ash.PlugHelpers.get_actor(conn)
+
+    cond do
+      is_struct(actor, ReactiveProxy.Accounts.User) ->
+        api_key = get_in(actor, [Access.key(:__metadata__, %{}), :api_key])
+        {api_key && api_key.tenant_id, api_key && api_key.role}
+
+      is_struct(actor, ReactiveProxy.Accounts.Tenant) ->
+        {actor.id, :tenant_admin}
+
+      true ->
+        {nil, nil}
     end
   end
 
@@ -575,6 +606,21 @@ defmodule ReactiveProxyWeb.TestController do
   ```
   """
   def compile_and_activate(conn, %{"tenant_id" => tenant_id} = params) do
+    {_tid, role} = actor_tenant_and_role(conn)
+
+    if role == :log_viewer do
+      conn
+      |> put_status(:forbidden)
+      |> json(%{
+        error: "Insufficient role",
+        message: "log_viewer keys cannot perform write operations"
+      })
+    else
+      do_compile_and_activate(conn, tenant_id, params)
+    end
+  end
+
+  defp do_compile_and_activate(conn, tenant_id, params) do
     alias ReactiveProxy.Proxy.RoutingRuleEngine
     alias ReactiveProxy.RoutingRules.{CompilationSupervisor, RuleEvaluator, Storage}
 
@@ -665,15 +711,26 @@ defmodule ReactiveProxyWeb.TestController do
   ```
   """
   def deactivate_compiled(conn, %{"tenant_id" => tenant_id}) do
-    alias ReactiveProxy.Proxy.RoutingRuleEngine
-    alias ReactiveProxy.RoutingRules.{RuleEvaluator, Storage}
+    {_tid, role} = actor_tenant_and_role(conn)
 
-    Storage.set_active_version(tenant_id, nil)
-    RuleEvaluator.invalidate_eval_mode_cache(tenant_id)
-    RuleEvaluator.invalidate_host_rules_cache(tenant_id)
-    RoutingRuleEngine.clear_cache(tenant_id)
+    if role == :log_viewer do
+      conn
+      |> put_status(:forbidden)
+      |> json(%{
+        error: "Insufficient role",
+        message: "log_viewer keys cannot perform write operations"
+      })
+    else
+      alias ReactiveProxy.Proxy.RoutingRuleEngine
+      alias ReactiveProxy.RoutingRules.{RuleEvaluator, Storage}
 
-    json(conn, %{success: true, mode: "interpreted"})
+      Storage.set_active_version(tenant_id, nil)
+      RuleEvaluator.invalidate_eval_mode_cache(tenant_id)
+      RuleEvaluator.invalidate_host_rules_cache(tenant_id)
+      RoutingRuleEngine.clear_cache(tenant_id)
+
+      json(conn, %{success: true, mode: "interpreted"})
+    end
   end
 
   def deactivate_compiled(conn, _params) do

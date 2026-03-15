@@ -450,6 +450,5 @@ defmodule ReactiveProxyWeb.TenantShow.UsersTab do
   defp format_role(:tenant_admin), do: "Administrator"
   defp format_role(:test_admin), do: "Test Admin"
   defp format_role(:log_viewer), do: "Log Viewer"
-  defp format_role(:proxy_user), do: "Proxy User"
   defp format_role(role), do: Phoenix.Naming.humanize(to_string(role))
 end

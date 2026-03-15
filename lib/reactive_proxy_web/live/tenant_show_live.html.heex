@@ -8,210 +8,208 @@
   persistent_notifications={@persistent_notifications}
 >
   <div phx-hook="PageVisibility" id="page-visibility"></div>
-  <div class="max-w-6xl mx-auto">
-    <%!-- Header --%>
-    <div class="mb-4">
-      <%= if @is_super_admin do %>
-        <nav class="mb-2">
-          <.link
-            navigate={"/admin#{@query_string}"}
-            class="text-blue-600 hover:text-blue-800 dark:text-blue-400"
-          >
-            ← Back to Admin
-          </.link>
-        </nav>
-      <% end %>
+  <%!-- Header --%>
+  <div class="mb-4">
+    <%= if @is_super_admin do %>
+      <nav class="mb-2">
+        <.link
+          navigate={"/admin#{@query_string}"}
+          class="text-blue-600 hover:text-blue-800 dark:text-blue-400"
+        >
+          ← Back to Admin
+        </.link>
+      </nav>
+    <% end %>
 
-      <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div class="min-w-0">
-          <div class="flex flex-wrap items-center gap-2 sm:gap-3">
-            <h1 class="text-2xl font-bold text-gray-900 dark:text-white truncate">
-              {@tenant.name}
-            </h1>
-            <span class={[
-              "px-3 py-1 text-sm font-semibold rounded-full whitespace-nowrap",
+    <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+      <div class="min-w-0">
+        <div class="flex flex-wrap items-center gap-2 sm:gap-3">
+          <h1 class="text-2xl font-bold text-gray-900 dark:text-white truncate">
+            {@tenant.name}
+          </h1>
+          <span class={[
+            "px-3 py-1 text-sm font-semibold rounded-full whitespace-nowrap",
+            if(@tenant.disabled,
+              do: "bg-red-100 text-red-800 dark:bg-red-800 dark:text-red-200",
+              else: "bg-green-100 text-green-800 dark:bg-green-800 dark:text-green-200"
+            )
+          ]}>
+            {if @tenant.disabled, do: "Disabled", else: "Active"}
+          </span>
+        </div>
+        <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">
+          Created {Calendar.strftime(@tenant.inserted_at, "%B %d, %Y at %I:%M %p")}
+        </p>
+      </div>
+      <div class="flex flex-wrap items-center gap-2 sm:gap-3" data-palette-section="Actions">
+        <%= if @is_super_admin do %>
+          <button
+            phx-click="toggle_tenant_disabled"
+            title={
+              if @tenant.disabled,
+                do: "Enable tenant and restore access",
+                else: "Disable tenant and all its resources"
+            }
+            class={[
+              "px-3 sm:px-4 py-2 text-sm font-medium text-white rounded-md flex items-center gap-2 whitespace-nowrap",
               if(@tenant.disabled,
-                do: "bg-red-100 text-red-800 dark:bg-red-800 dark:text-red-200",
-                else: "bg-green-100 text-green-800 dark:bg-green-800 dark:text-green-200"
+                do: "bg-green-600 hover:bg-green-700",
+                else: "bg-orange-600 hover:bg-orange-700"
               )
-            ]}>
-              {if @tenant.disabled, do: "Disabled", else: "Active"}
+            ]}
+          >
+            <.icon
+              name={if @tenant.disabled, do: "hero-play", else: "hero-pause"}
+              class="w-4 h-4"
+            />
+            <span class="hidden sm:inline">
+              {if @tenant.disabled, do: "Enable Tenant", else: "Disable Tenant"}
             </span>
-          </div>
-          <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">
-            Created {Calendar.strftime(@tenant.inserted_at, "%B %d, %Y at %I:%M %p")}
-          </p>
-        </div>
-        <div class="flex flex-wrap items-center gap-2 sm:gap-3" data-palette-section="Actions">
-          <%= if @is_super_admin do %>
-            <button
-              phx-click="toggle_tenant_disabled"
-              title={
-                if @tenant.disabled,
-                  do: "Enable tenant and restore access",
-                  else: "Disable tenant and all its resources"
-              }
-              class={[
-                "px-3 sm:px-4 py-2 text-sm font-medium text-white rounded-md flex items-center gap-2 whitespace-nowrap",
-                if(@tenant.disabled,
-                  do: "bg-green-600 hover:bg-green-700",
-                  else: "bg-orange-600 hover:bg-orange-700"
-                )
-              ]}
-            >
-              <.icon
-                name={if @tenant.disabled, do: "hero-play", else: "hero-pause"}
-                class="w-4 h-4"
-              />
-              <span class="hidden sm:inline">
-                {if @tenant.disabled, do: "Enable Tenant", else: "Disable Tenant"}
-              </span>
-              <span class="sm:hidden" aria-hidden="true">
-                {if @tenant.disabled, do: "Enable", else: "Disable"}
-              </span>
-            </button>
+            <span class="sm:hidden" aria-hidden="true">
+              {if @tenant.disabled, do: "Enable", else: "Disable"}
+            </span>
+          </button>
 
-            <button
-              phx-click="delete_tenant"
-              data-confirm="Are you sure you want to delete this tenant? This action cannot be undone."
-              class="px-3 sm:px-4 py-2 text-sm font-medium text-white bg-red-600 hover:bg-red-700 rounded-md flex items-center gap-2 whitespace-nowrap"
-            >
-              <.icon name="hero-trash" class="w-4 h-4" />
-              <span class="hidden sm:inline">Delete Tenant</span>
-              <span class="sm:hidden" aria-hidden="true">Delete</span>
-            </button>
-          <% end %>
-        </div>
+          <button
+            phx-click="delete_tenant"
+            data-confirm="Are you sure you want to delete this tenant? This action cannot be undone."
+            class="px-3 sm:px-4 py-2 text-sm font-medium text-white bg-red-600 hover:bg-red-700 rounded-md flex items-center gap-2 whitespace-nowrap"
+          >
+            <.icon name="hero-trash" class="w-4 h-4" />
+            <span class="hidden sm:inline">Delete Tenant</span>
+            <span class="sm:hidden" aria-hidden="true">Delete</span>
+          </button>
+        <% end %>
       </div>
     </div>
-
-    <%!-- Statistics Summary --%>
-    <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4 mb-6">
-      <.reactive_info_card
-        icon="hero-user-group"
-        label="Members"
-        value={to_string(length(@members))}
-      />
-
-      <.reactive_info_card
-        icon="hero-shield-check"
-        label="Proxy Users"
-        value={to_string(@stats.proxy_user_count)}
-      />
-
-      <.reactive_info_card
-        icon="hero-arrow-path"
-        label="Requests"
-        value={to_string(@stats.exchange_count)}
-      />
-
-      <.reactive_info_card
-        icon="hero-beaker"
-        label="Tests"
-        value={to_string(@stats.mock_count)}
-      />
-    </div>
-
-    <%!-- Tab Navigation --%>
-    <div
-      data-palette-section="Navigation"
-      class="bg-white dark:bg-gray-800 shadow-sm rounded-lg mb-6 px-6"
-    >
-      <.reactive_tabs
-        id="tenant-tabs"
-        active={@active_tab}
-        on_change="switch_tab"
-        class="border-none mb-0"
-      >
-        <:tab id="settings" label="Configuration" />
-        <:tab id="api" label="API & Integration" />
-        <:tab id="users" label="Organization Users" />
-        <:tab id="proxy" label="Proxy Users" />
-        <:tab id="certificates" label="Certificates" />
-        <:tab id="ssl_verification" label="SSL Verification" />
-        <:tab id="variables" label="Variables" />
-        <:tab id="notifications" label="Notifications" />
-        <:tab id="storage" label="Storage" />
-      </.reactive_tabs>
-    </div>
-
-    <%!-- Tab Content --%>
-    <%= case @active_tab do %>
-      <% "settings" -> %>
-        <.live_component
-          module={SettingsTab}
-          id="settings-tab"
-          tenant={@tenant}
-          current_user={@current_user}
-        />
-      <% "api" -> %>
-        <.live_component
-          module={ApiTab}
-          id="api-tab"
-          tenant={@tenant}
-          current_user={@current_user}
-          timezone={@timezone}
-        />
-      <% "users" -> %>
-        <.live_component
-          module={UsersTab}
-          id="users-tab"
-          tenant={@tenant}
-          current_user={@current_user}
-          timezone={@timezone}
-        />
-      <% "proxy" -> %>
-        <.live_component
-          module={ProxyUsersTab}
-          id="proxy-users-tab"
-          tenant={@tenant}
-          current_user={@current_user}
-        />
-      <% "certificates" -> %>
-        <.live_component
-          module={CertificatesTab}
-          id="certificates-tab"
-          tenant={@tenant}
-          current_user={@current_user}
-          timezone={@timezone}
-        />
-      <% "ssl_verification" -> %>
-        <.live_component
-          module={SslVerificationTab}
-          id="ssl-verification-tab"
-          tenant={@tenant}
-          current_user={@current_user}
-          timezone={@timezone}
-        />
-      <% "variables" -> %>
-        <.live_component
-          module={VariablesTab}
-          id="variables-tab"
-          tenant={@tenant}
-          current_user={@current_user}
-        />
-      <% "notifications" -> %>
-        <.live_component
-          module={NotificationsTab}
-          id="notifications-tab"
-          tenant={@tenant}
-          current_user={@current_user}
-          timezone={@timezone}
-        />
-      <% "storage" -> %>
-        <.live_component
-          module={StorageTab}
-          id="storage-tab"
-          tenant={@tenant}
-          current_user={@current_user}
-          is_super_admin={@is_super_admin}
-          data_stats={@data_stats}
-          default_partition_rows={@default_partition_rows}
-        />
-      <% _ -> %>
-        <div class="text-gray-500 dark:text-gray-400 text-center py-8">
-          Unknown tab
-        </div>
-    <% end %>
   </div>
+
+  <%!-- Statistics Summary --%>
+  <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4 mb-6">
+    <.reactive_info_card
+      icon="hero-user-group"
+      label="Members"
+      value={to_string(length(@members))}
+    />
+
+    <.reactive_info_card
+      icon="hero-shield-check"
+      label="Proxy Users"
+      value={to_string(@stats.proxy_user_count)}
+    />
+
+    <.reactive_info_card
+      icon="hero-arrow-path"
+      label="Requests"
+      value={to_string(@stats.exchange_count)}
+    />
+
+    <.reactive_info_card
+      icon="hero-beaker"
+      label="Tests"
+      value={to_string(@stats.mock_count)}
+    />
+  </div>
+
+  <%!-- Tab Navigation --%>
+  <div
+    data-palette-section="Navigation"
+    class="bg-white dark:bg-gray-800 shadow-sm rounded-lg mb-6 px-6"
+  >
+    <.reactive_tabs
+      id="tenant-tabs"
+      active={@active_tab}
+      on_change="switch_tab"
+      class="border-none mb-0"
+    >
+      <:tab id="settings" label="Configuration" />
+      <:tab id="api" label="API & Integration" />
+      <:tab id="users" label="Organization Users" />
+      <:tab id="proxy" label="Proxy Users" />
+      <:tab id="certificates" label="Certificates" />
+      <:tab id="ssl_verification" label="SSL Verification" />
+      <:tab id="variables" label="Variables" />
+      <:tab id="notifications" label="Notifications" />
+      <:tab id="storage" label="Storage" />
+    </.reactive_tabs>
+  </div>
+
+  <%!-- Tab Content --%>
+  <%= case @active_tab do %>
+    <% "settings" -> %>
+      <.live_component
+        module={SettingsTab}
+        id="settings-tab"
+        tenant={@tenant}
+        current_user={@current_user}
+      />
+    <% "api" -> %>
+      <.live_component
+        module={ApiTab}
+        id="api-tab"
+        tenant={@tenant}
+        current_user={@current_user}
+        timezone={@timezone}
+      />
+    <% "users" -> %>
+      <.live_component
+        module={UsersTab}
+        id="users-tab"
+        tenant={@tenant}
+        current_user={@current_user}
+        timezone={@timezone}
+      />
+    <% "proxy" -> %>
+      <.live_component
+        module={ProxyUsersTab}
+        id="proxy-users-tab"
+        tenant={@tenant}
+        current_user={@current_user}
+      />
+    <% "certificates" -> %>
+      <.live_component
+        module={CertificatesTab}
+        id="certificates-tab"
+        tenant={@tenant}
+        current_user={@current_user}
+        timezone={@timezone}
+      />
+    <% "ssl_verification" -> %>
+      <.live_component
+        module={SslVerificationTab}
+        id="ssl-verification-tab"
+        tenant={@tenant}
+        current_user={@current_user}
+        timezone={@timezone}
+      />
+    <% "variables" -> %>
+      <.live_component
+        module={VariablesTab}
+        id="variables-tab"
+        tenant={@tenant}
+        current_user={@current_user}
+      />
+    <% "notifications" -> %>
+      <.live_component
+        module={NotificationsTab}
+        id="notifications-tab"
+        tenant={@tenant}
+        current_user={@current_user}
+        timezone={@timezone}
+      />
+    <% "storage" -> %>
+      <.live_component
+        module={StorageTab}
+        id="storage-tab"
+        tenant={@tenant}
+        current_user={@current_user}
+        is_super_admin={@is_super_admin}
+        data_stats={@data_stats}
+        default_partition_rows={@default_partition_rows}
+      />
+    <% _ -> %>
+      <div class="text-gray-500 dark:text-gray-400 text-center py-8">
+        Unknown tab
+      </div>
+  <% end %>
 </Layouts.app>

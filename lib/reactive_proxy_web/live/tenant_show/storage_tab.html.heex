@@ -601,30 +601,26 @@
                   <% partitions = Map.get(stats, :partitions, []) %>
                   <% has_partitions = length(partitions) > 0 %>
                   <% expanded = MapSet.member?(@expanded_tables, key) %>
-                  <tr>
+                  <tr
+                    class={[
+                      has_partitions &&
+                        "cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700/50"
+                    ]}
+                    phx-click={has_partitions && "toggle_partitions"}
+                    phx-value-table={has_partitions && key}
+                    phx-target={has_partitions && @myself}
+                  >
                     <td class="py-2 px-3 text-gray-900 dark:text-white">
                       <div class="flex items-center gap-1.5">
                         <%= if has_partitions do %>
-                          <button
-                            type="button"
-                            phx-click="toggle_partitions"
-                            phx-value-table={key}
-                            phx-target={@myself}
-                            aria-label={
-                              if expanded,
-                                do: "Collapse #{label}",
-                                else: "Expand #{label}"
-                            }
-                            data-palette-action
-                            class="text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 transition-transform"
-                          >
+                          <span class="text-gray-400">
                             <.icon
                               name={
                                 if expanded, do: "hero-chevron-down", else: "hero-chevron-right"
                               }
                               class="w-3.5 h-3.5"
                             />
-                          </button>
+                          </span>
                         <% else %>
                           <span class="w-3.5"></span>
                         <% end %>

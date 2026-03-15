@@ -203,9 +203,26 @@ defmodule ReactiveProxy.RoutingRules.RoutingRule do
       authorize_if always()
     end
 
-    # Tenant actors (MCP API key authentication) can access their own resources
-    bypass actor_attribute_equals(:__struct__, ReactiveProxy.Accounts.Tenant) do
+    # Super admins can do anything — but not when using a role-limited API key
+    bypass actor_attribute_equals(:is_super_admin, true) do
+      forbid_if {ReactiveProxy.Checks.ApiKeyInsufficientRole, roles: [:super_admin]}
+      authorize_if always()
+    end
+
+    # Tenant actors: read access for any role
+    bypass [
+      actor_attribute_equals(:__struct__, ReactiveProxy.Accounts.Tenant),
+      action_type(:read)
+    ] do
       authorize_if expr(tenant_id == ^actor(:id))
+    end
+
+    # Tenant actors: write access only for tenant_admin role
+    bypass [
+      actor_attribute_equals(:__struct__, ReactiveProxy.Accounts.Tenant),
+      action_type([:create, :update, :destroy])
+    ] do
+      authorize_if {ReactiveProxy.Checks.ApiKeyRole, roles: [:tenant_admin]}
     end
 
     # Users can only access rules in their tenants
@@ -213,15 +230,16 @@ defmodule ReactiveProxy.RoutingRules.RoutingRule do
       authorize_if relates_to_actor_via([:tenant, :memberships, :user])
     end
 
-    # For create actions, we can't use expr() to check attributes as the record doesn't exist yet
-    # The create action already has a change that sets tenant_id from actor's current_tenant_id
-    # so we just need to ensure an actor is present
+    # For create: API key actors need tenant_admin role; session actors need membership
     policy action_type(:create) do
-      authorize_if actor_present()
+      forbid_if actor_attribute_equals(:__struct__, ReactiveProxy.Accounts.Tenant)
+      forbid_if {ReactiveProxy.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin]}
+      authorize_if relates_to_actor_via([:tenant, :memberships, :user])
     end
 
-    # For update and destroy, check the relationship
+    # For update and destroy: API key actors need tenant_admin role; session actors need membership
     policy action_type([:update, :destroy]) do
+      forbid_if {ReactiveProxy.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin]}
       authorize_if relates_to_actor_via([:tenant, :memberships, :user])
     end
   end

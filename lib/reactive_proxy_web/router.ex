@@ -5,19 +5,23 @@ defmodule ReactiveProxyWeb.Router do
 
   import AshAuthentication.Plug.Helpers
 
+  alias ReactiveProxyWeb.Plugs.CachedApiKeyAuth
+
   pipeline :mcp do
     plug ReactiveProxyWeb.Plugs.CachedApiKeyAuth,
-      resource: ReactiveProxy.Accounts.Tenant,
+      resource: ReactiveProxy.Accounts.User,
       strategy: :api_key,
       required?: true
+
+    plug ReactiveProxyWeb.Plugs.McpSessionTenant
   end
 
-  # Tenant API key authentication for system/admin operations
+  # API key authentication for system/admin operations
   pipeline :tenant_api do
     plug :accepts, ["json"]
 
     plug AshAuthentication.Strategy.ApiKey.Plug,
-      resource: ReactiveProxy.Accounts.Tenant,
+      resource: ReactiveProxy.Accounts.User,
       strategy: :api_key,
       required?: true
   end
@@ -44,10 +48,13 @@ defmodule ReactiveProxyWeb.Router do
     plug :load_from_bearer
     plug :set_actor, :user
 
-    plug AshAuthentication.Strategy.ApiKey.Plug,
+    plug ReactiveProxyWeb.Plugs.CachedApiKeyAuth,
       resource: ReactiveProxy.Accounts.User,
-      # API key authentication is required for all API endpoints
-      required?: true
+      strategy: :api_key,
+      required?: false,
+      on_error: &CachedApiKeyAuth.passthrough_on_error/2
+
+    plug :require_authenticated_actor
   end
 
   pipeline :browser_authenticated do
@@ -185,7 +192,11 @@ defmodule ReactiveProxyWeb.Router do
         :create_rule,
         :update_rule,
         :delete_rule,
-        :list_rule_executions
+        :list_rule_executions,
+        # Session tools
+        :list_my_tenants,
+        :get_current_tenant,
+        :switch_tenant
       ],
       protocol_version_statement: "2024-11-05",
       otp_app: :reactive_proxy
@@ -344,6 +355,18 @@ defmodule ReactiveProxyWeb.Router do
 
       live_dashboard "/dashboard", metrics: ReactiveProxyWeb.Telemetry
       forward "/mailbox", Plug.Swoosh.MailboxPreview
+    end
+  end
+
+  defp require_authenticated_actor(conn, _opts) do
+    if Ash.PlugHelpers.get_actor(conn) do
+      conn
+    else
+      conn
+      |> Plug.Conn.put_status(:unauthorized)
+      |> Plug.Conn.put_resp_content_type("application/json")
+      |> Plug.Conn.send_resp(401, ~s({"error":"Unauthorized"}))
+      |> Plug.Conn.halt()
     end
   end
 

@@ -89,7 +89,7 @@ defmodule ReactiveProxy.Accounts.UserTenantMembership do
     attribute :role, :atom do
       allow_nil? false
       public? true
-      constraints one_of: [:tenant_admin, :test_admin, :log_viewer, :proxy_user]
+      constraints one_of: [:tenant_admin, :test_admin, :log_viewer]
       description "The user's role within this tenant"
     end
 

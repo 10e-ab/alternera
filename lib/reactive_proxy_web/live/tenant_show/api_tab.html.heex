@@ -3,16 +3,6 @@
     <h3 class="text-lg font-medium text-gray-900 dark:text-white">
       API Keys
     </h3>
-    <.reactive_button
-      type="button"
-      variant="primary"
-      phx-click="show_add_api_key_modal"
-      phx-target={@myself}
-      data-palette-section="Actions"
-      data-palette-action
-    >
-      <.icon name="hero-plus" class="w-4 h-4 mr-1" /> Generate API Key
-    </.reactive_button>
   </div>
 
   <.reactive_simple_table
@@ -22,17 +12,20 @@
     timezone={@timezone}
     resizable={false}
   >
-    <:col :let={api_key} label="Name" class="flex-1 min-w-0">
+    <:col :let={api_key} label="Name" class="flex-1 min-w-[160px]">
       <div>
         <div class="font-medium text-gray-900 dark:text-gray-100">
           {api_key.name || "Unnamed Key"}
         </div>
         <div class="text-gray-500 dark:text-gray-400 text-xs">
-          Created {Calendar.strftime(api_key.inserted_at, "%Y-%m-%d")}
+          {Calendar.strftime(api_key.inserted_at, "%Y-%m-%d")}
+          <%= if api_key.user do %>
+            · {api_key.user.email}
+          <% end %>
         </div>
       </div>
     </:col>
-    <:col :let={api_key} label="Client ID" class="w-64 hidden md:block">
+    <:col :let={api_key} label="Client ID" class="w-96 hidden lg:block">
       <div class="flex items-center gap-1">
         <code class="text-xs font-mono bg-gray-100 dark:bg-gray-700 px-2 py-1 rounded text-gray-900 dark:text-gray-100">
           {api_key.id}
@@ -44,40 +37,120 @@
         />
       </div>
     </:col>
-    <:col :let={api_key} label="Created By" class="w-40 hidden lg:block">
-      <%= if api_key.user do %>
-        <span class="text-sm">{api_key.user.email}</span>
+    <:col :let={api_key} label="Tenant" class="w-36 hidden md:block">
+      <%= if api_key.tenant do %>
+        <span class="text-sm text-gray-900 dark:text-gray-100">{api_key.tenant.name}</span>
       <% else %>
-        <span class="text-gray-500 dark:text-gray-400 text-sm">Unknown</span>
+        <.reactive_badge color="red" variant="small">Super Admin</.reactive_badge>
       <% end %>
     </:col>
-    <:col label="Expires" class="w-48 hidden md:block" type="datetime" field={:expires_at}></:col>
-    <:col :let={api_key} label="Status" class="w-24">
+    <:col label="Expires" class="w-44 hidden md:block" type="datetime" field={:expires_at}></:col>
+    <:col :let={api_key} label="Role" class="w-36 hidden md:block">
       <.reactive_badge
         color={
-          if DateTime.compare(api_key.expires_at, DateTime.utc_now()) == :gt,
-            do: "green",
-            else: "red"
+          case api_key.role do
+            :super_admin -> "red"
+            :tenant_admin -> "purple"
+            :test_admin -> "blue"
+            _ -> "gray"
+          end
         }
         variant="small"
       >
-        {if DateTime.compare(api_key.expires_at, DateTime.utc_now()) == :gt,
-          do: "Valid",
-          else: "Expired"}
+        {case api_key.role do
+          :super_admin -> "Super Admin"
+          :tenant_admin -> "Admin"
+          :test_admin -> "Test Admin"
+          _ -> "Log Viewer"
+        end}
       </.reactive_badge>
     </:col>
-    <:col :let={api_key} label="Actions" class="w-24">
-      <button
-        type="button"
-        phx-click="delete_api_key"
-        phx-target={@myself}
-        phx-value-api-key-id={api_key.id}
-        data-confirm="Are you sure you want to delete this API key?"
-        class="text-red-600 hover:text-red-900 dark:text-red-400 dark:hover:text-red-300"
-        title="Delete"
-      >
-        <.icon name="hero-trash" class="w-4 h-4" />
-      </button>
+    <:col :let={api_key} label="Default Tenant" class="w-36 hidden xl:block">
+      <%= if api_key.default_tenant do %>
+        <span class="text-sm text-gray-900 dark:text-gray-100">
+          {api_key.default_tenant.name}
+        </span>
+      <% else %>
+        <span class="text-gray-400 dark:text-gray-500 text-sm">—</span>
+      <% end %>
+    </:col>
+    <:col :let={api_key} label="Status" class="w-24">
+      <%= cond do %>
+        <% api_key.disabled -> %>
+          <.reactive_badge color="yellow" variant="small">Disabled</.reactive_badge>
+        <% DateTime.compare(api_key.expires_at, DateTime.utc_now()) != :gt -> %>
+          <.reactive_badge color="red" variant="small">Expired</.reactive_badge>
+        <% true -> %>
+          <.reactive_badge color="green" variant="small">Valid</.reactive_badge>
+      <% end %>
+    </:col>
+    <:col :let={api_key} label="Actions" class="w-32">
+      <div class="flex items-center gap-2">
+        <%!-- Edit and regenerate: tenant-scoped keys always; super admin keys only if viewer is super admin --%>
+        <%= if !is_nil(api_key.tenant_id) or (is_nil(api_key.tenant_id) and @current_user.is_super_admin) do %>
+          <button
+            type="button"
+            phx-click="edit_api_key_role"
+            phx-target={@myself}
+            phx-value-api-key-id={api_key.id}
+            class="text-gray-500 hover:text-indigo-600 dark:text-gray-400 dark:hover:text-indigo-400"
+            title="Change Role"
+          >
+            <.icon name="hero-pencil-square" class="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            phx-click="show_regenerate_modal"
+            phx-target={@myself}
+            phx-value-api-key-id={api_key.id}
+            class="text-gray-500 hover:text-indigo-600 dark:text-gray-400 dark:hover:text-indigo-400"
+            title="Regenerate"
+          >
+            <.icon name="hero-arrow-path" class="w-4 h-4" />
+          </button>
+        <% end %>
+        <%= if not api_key.disabled do %>
+          <button
+            type="button"
+            phx-click="revoke_api_key"
+            phx-target={@myself}
+            phx-value-api-key-id={api_key.id}
+            data-confirm="Revoke this API key? It will be disabled but not deleted."
+            class="text-orange-500 hover:text-orange-700 dark:text-orange-400 dark:hover:text-orange-300"
+            title="Revoke"
+          >
+            <.icon name="hero-no-symbol" class="w-4 h-4" />
+          </button>
+        <% end %>
+        <%!-- Delete: super admin keys require is_super_admin; tenant-scoped keys always shown --%>
+        <%= if is_nil(api_key.tenant_id) and api_key.role == :super_admin do %>
+          <%= if @current_user.is_super_admin do %>
+            <button
+              type="button"
+              phx-click="delete_api_key"
+              phx-target={@myself}
+              phx-value-api-key-id={api_key.id}
+              data-confirm="Are you sure you want to delete this super admin API key?"
+              class="text-red-600 hover:text-red-900 dark:text-red-400 dark:hover:text-red-300"
+              title="Delete"
+            >
+              <.icon name="hero-trash" class="w-4 h-4" />
+            </button>
+          <% end %>
+        <% else %>
+          <button
+            type="button"
+            phx-click="delete_api_key"
+            phx-target={@myself}
+            phx-value-api-key-id={api_key.id}
+            data-confirm="Are you sure you want to delete this API key?"
+            class="text-red-600 hover:text-red-900 dark:text-red-400 dark:hover:text-red-300"
+            title="Delete"
+          >
+            <.icon name="hero-trash" class="w-4 h-4" />
+          </button>
+        <% end %>
+      </div>
     </:col>
   </.reactive_simple_table>
 
@@ -91,77 +164,130 @@
     target={@myself}
   />
 
-  <%!-- Add API Key Modal --%>
+  <%!-- Regenerated Key Banner --%>
+  <%= if @regenerated_key_value do %>
+    <div class="mt-4 p-4 bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800 rounded-lg">
+      <div class="flex items-start justify-between">
+        <div class="flex-1">
+          <p class="text-sm font-medium text-green-800 dark:text-green-200 mb-2">
+            API key regenerated! Copy it now - it won't be shown again.
+          </p>
+          <div class="flex items-center gap-2">
+            <code class="flex-1 px-3 py-2 bg-white dark:bg-gray-800 border border-green-300 dark:border-green-700 rounded text-sm font-mono">
+              {@regenerated_key_value}
+            </code>
+            <.clipboard
+              text={@regenerated_key_value}
+              class="inline-flex items-center"
+              status_class="inline ml-1 text-xs text-green-700 dark:text-green-300"
+            >
+              <:trigger>
+                <span class="px-2 py-1 bg-green-600 text-white rounded hover:bg-green-700 cursor-pointer inline-flex items-center">
+                  <.icon name="hero-clipboard-document" class="w-4 h-4" />
+                </span>
+              </:trigger>
+            </.clipboard>
+          </div>
+        </div>
+        <button
+          phx-click="close_regenerated_key"
+          phx-target={@myself}
+          class="ml-4 text-green-600 hover:text-green-800 dark:text-green-400 dark:hover:text-green-200"
+        >
+          <.icon name="hero-x-mark" class="w-5 h-5" />
+        </button>
+      </div>
+    </div>
+  <% end %>
+
+  <%!-- Edit API Key Modal --%>
   <.reactive_modal
-    id="add-api-key-modal"
-    show={@show_add_api_key_modal}
-    title="Generate API Key"
-    on_cancel="hide_add_api_key_modal"
+    id="edit-api-key-modal"
+    show={not is_nil(@edit_role_api_key_id)}
+    title="Edit API Key"
+    on_cancel="cancel_edit_role"
     on_cancel_target={@myself}
     size="sm"
   >
     <:body>
-      <%= if @api_key_credentials do %>
+      <form phx-submit="update_api_key" phx-target={@myself}>
         <div class="space-y-4">
-          <div class="rounded-md bg-green-50 dark:bg-green-900/20 p-4">
-            <h3 class="text-sm font-medium text-green-800 dark:text-green-200 mb-2">
-              API Key Generated Successfully!
-            </h3>
-            <p class="text-sm text-green-700 dark:text-green-300 mb-3">
-              Save this API key now. You won't be able to see it again.
-            </p>
-            <div class="bg-white dark:bg-gray-900 p-3 rounded border border-green-300 dark:border-green-700">
-              <code class="block text-sm font-mono text-gray-900 dark:text-gray-100 break-all">
-                {@api_key_credentials}
-              </code>
-            </div>
+          <div>
+            <label
+              for="edit_api_key_role"
+              class="block text-sm font-medium text-gray-700 dark:text-gray-300"
+            >
+              Role
+            </label>
+            <select
+              id="edit_api_key_role"
+              name="role"
+              class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+            >
+              <%= if @edit_role_key_is_super_admin do %>
+                <option value="super_admin" selected>Super Admin</option>
+              <% else %>
+                <option value="log_viewer" selected={@edit_role_value == "log_viewer"}>
+                  Log Viewer
+                </option>
+                <option value="test_admin" selected={@edit_role_value == "test_admin"}>
+                  Test Admin
+                </option>
+                <option value="tenant_admin" selected={@edit_role_value == "tenant_admin"}>
+                  Administrator
+                </option>
+              <% end %>
+            </select>
           </div>
 
-          <button
-            type="button"
-            phx-click="hide_add_api_key_modal"
-            phx-target={@myself}
-            class="w-full px-4 py-2 text-sm font-medium text-white bg-indigo-600 border border-transparent rounded-md hover:bg-indigo-700"
-          >
-            Close
-          </button>
+          <div class="flex justify-end space-x-3 pt-4">
+            <button
+              type="button"
+              phx-click="cancel_edit_role"
+              phx-target={@myself}
+              class="inline-flex items-center px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              class="px-4 py-2 text-sm font-medium text-white bg-indigo-600 border border-transparent rounded-md hover:bg-indigo-700"
+            >
+              Save
+            </button>
+          </div>
         </div>
-      <% else %>
-        <form phx-submit="add_api_key" phx-target={@myself}>
+      </form>
+    </:body>
+  </.reactive_modal>
+
+  <%!-- Regenerate API Key Modal --%>
+  <%= if @regenerate_api_key_id do %>
+    <% regen_key = Enum.find(@all_api_keys, &(&1.id == @regenerate_api_key_id)) %>
+    <.reactive_modal
+      id="regenerate-admin-api-key-modal"
+      show={true}
+      title="Regenerate API Key"
+      on_cancel="cancel_regenerate"
+      on_cancel_target={@myself}
+      size="sm"
+    >
+      <:body>
+        <form phx-submit="confirm_regenerate" phx-target={@myself}>
           <div class="space-y-4">
-            <%= if @add_api_key_error do %>
-              <div class="rounded-md bg-red-50 dark:bg-red-900/20 p-3">
-                <p class="text-sm text-red-800 dark:text-red-200">{@add_api_key_error}</p>
-              </div>
-            <% end %>
-
+            <p class="text-sm text-gray-600 dark:text-gray-400">
+              Regenerate <strong class="text-gray-900 dark:text-white">{regen_key && (regen_key.name || "Unnamed Key")}</strong>? The old key will be immediately invalidated.
+            </p>
             <div>
               <label
-                for="api_key_name"
+                for="regen_admin_expires_in_days"
                 class="block text-sm font-medium text-gray-700 dark:text-gray-300"
               >
-                Key Name (Optional)
-              </label>
-              <input
-                type="text"
-                id="api_key_name"
-                name="name"
-                class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                placeholder="e.g., Production API Key"
-              />
-            </div>
-
-            <div>
-              <label
-                for="expires_in_days"
-                class="block text-sm font-medium text-gray-700 dark:text-gray-300"
-              >
-                Expires In (Days)
+                Expires In
               </label>
               <select
-                id="expires_in_days"
+                id="regen_admin_expires_in_days"
                 name="expires_in_days"
-                required
                 class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
               >
                 <option value="7">7 days</option>
@@ -171,11 +297,10 @@
                 <option value="365">1 year</option>
               </select>
             </div>
-
-            <div class="flex justify-end space-x-3 pt-4">
+            <div class="flex justify-end space-x-3 pt-2">
               <button
                 type="button"
-                phx-click="hide_add_api_key_modal"
+                phx-click="cancel_regenerate"
                 phx-target={@myself}
                 class="inline-flex items-center px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600"
               >
@@ -185,12 +310,12 @@
                 type="submit"
                 class="px-4 py-2 text-sm font-medium text-white bg-indigo-600 border border-transparent rounded-md hover:bg-indigo-700"
               >
-                Generate API Key
+                Regenerate
               </button>
             </div>
           </div>
         </form>
-      <% end %>
-    </:body>
-  </.reactive_modal>
+      </:body>
+    </.reactive_modal>
+  <% end %>
 </div>

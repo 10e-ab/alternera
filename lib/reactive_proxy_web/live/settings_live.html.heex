@@ -8,60 +8,58 @@
   persistent_notifications={@persistent_notifications}
 >
   <div phx-hook="PageVisibility" id="page-visibility"></div>
-  <div class="max-w-6xl mx-auto">
-    <div class="mb-4">
-      <h1 class="text-2xl font-bold text-gray-900 dark:text-white">Settings</h1>
-      <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">
-        Manage your personal preferences and organization settings
-      </p>
-    </div>
+  <div class="mb-4">
+    <h1 class="text-2xl font-bold text-gray-900 dark:text-white">Settings</h1>
+    <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">
+      Manage your personal preferences and organization settings
+    </p>
+  </div>
 
-    <%!-- Tab Navigation --%>
-    <div
-      data-palette-section="Navigation"
-      class="bg-white dark:bg-gray-800 shadow-sm rounded-lg mb-6 px-6"
+  <%!-- Tab Navigation --%>
+  <div
+    data-palette-section="Navigation"
+    class="bg-white dark:bg-gray-800 shadow-sm rounded-lg mb-6 px-6"
+  >
+    <.reactive_tabs
+      id="settings-tabs"
+      active={@active_tab}
+      on_change="switch_tab"
+      class="border-none mb-0"
     >
-      <.reactive_tabs
-        id="settings-tabs"
-        active={@active_tab}
-        on_change="switch_tab"
-        class="border-none mb-0"
-      >
-        <:tab :for={tab <- @tabs} id={tab.id} label={tab.label} />
-      </.reactive_tabs>
-    </div>
+      <:tab :for={tab <- @tabs} id={tab.id} label={tab.label} />
+    </.reactive_tabs>
+  </div>
 
-    <%!-- Tab Content --%>
-    <div class="space-y-6">
-      <.live_component
-        :if={@active_tab == "user"}
-        module={ReactiveProxyWeb.Settings.UserTab}
-        id="user-tab"
-        current_user={@current_user}
-      />
+  <%!-- Tab Content --%>
+  <div class="space-y-6">
+    <.live_component
+      :if={@active_tab == "user"}
+      module={ReactiveProxyWeb.Settings.UserTab}
+      id="user-tab"
+      current_user={@current_user}
+    />
 
-      <.live_component
-        :if={@active_tab == "security"}
-        module={ReactiveProxyWeb.Settings.SecurityTab}
-        id="security-tab"
-        current_user={@current_user}
-      />
+    <.live_component
+      :if={@active_tab == "security"}
+      module={ReactiveProxyWeb.Settings.SecurityTab}
+      id="security-tab"
+      current_user={@current_user}
+    />
 
-      <.live_component
-        :if={@active_tab == "api"}
-        module={ReactiveProxyWeb.Settings.ApiTab}
-        id="api-tab"
-        current_user={@current_user}
-        current_tenant={@current_tenant}
-      />
+    <.live_component
+      :if={@active_tab == "api"}
+      module={ReactiveProxyWeb.TenantShow.UserApiTab}
+      id="api-tab"
+      current_user={@current_user}
+      timezone={@current_user.timezone || "UTC"}
+    />
 
-      <.live_component
-        :if={@active_tab == "certificates"}
-        module={ReactiveProxyWeb.Settings.CertificatesTab}
-        id="certificates-tab"
-        current_tenant={@current_tenant}
-        current_user={@current_user}
-      />
-    </div>
+    <.live_component
+      :if={@active_tab == "certificates"}
+      module={ReactiveProxyWeb.Settings.CertificatesTab}
+      id="certificates-tab"
+      current_tenant={@current_tenant}
+      current_user={@current_user}
+    />
   </div>
 </Layouts.app>

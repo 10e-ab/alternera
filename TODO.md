@@ -1,17 +1,7 @@
 # TODO List
-
-## ⚠️ PENDING BREAKING SCHEMA CHANGES (ralph/api-key-roles)
-These changes are deferred because we share the database with other sessions.
-Must be done before the feature is complete:
-- [ ] Remove required `tenant_id` from `ApiKey` (currently kept to avoid breaking shared DB)
-- [ ] Make `user_id` required on `ApiKey` (currently optional)
 - [ ] Run one-off migration script `scripts/migrate_tenant_api_keys.exs` per installation
-- [ ] Should we support a MCP user that is super admin and can access all tenants?
-- [x] Add support for controlling, per tenant, what protocols should be supported. http1, https1, http2, https2
-- [x] The or filter | and , in the filter does not work for all columns. Should we drop the support, since we now have Advanced Search
-- [x] Unify the location of time range
 - [ ] The proxy overhead seams to high for my local tenant
-- [ ] Add support for Roles for the API and the MCP users
+- [ ] Add support for partition by day and by month
 
 ## UI/Frontend
 - [ ] Manually test body transformers
@@ -33,10 +23,8 @@ Must be done before the feature is complete:
 ## Proxy/Backend
 
 ### Performance & Scalability
-- [x] Drop `proxy_user_id` index on http_exchanges — bound `fetch_proxy_user_stats/1` to last 7 days so PK handles it, then drop `http_exchanges_default_partition_proxy_user_stats_idx` (saves write amplification on every INSERT)
 
 ### Features
-- [x] Investigate per-tenant `inbound_http2_max_concurrent_streams` enforcement. The setting exists in the UI but Http2Handler doesn't read it — needs investigation into the right integration point and interaction with stream budget, upstream mirroring, etc.
 
 ## Testing Infrastructure
 
@@ -67,8 +55,6 @@ Ideas and features that might be worth exploring but aren't committed yet:
   - In progress on branch `feature/http2-connect`
   - Authentication, intercept/passthrough modes, and traffic recording implemented
 - [ ] Add support for "sampling" during high load - e.g. only record 1 in N requests when load is high
-- [ ] Should we add "same as inbound" option for http2 outbound support?
-- [ ] Should we add "http/2" only for inbound Protocol?
 
 - [ ] Add auth info to each exchange and save it in the database. The idea is that we should see the auth and then "connection" path. Did we originate from CONNECT or CONNECT h/2
 - [ ] When scaling to more pools we should create new pools asycnhronously so that we dont block the main process, -- Not sure about this
@@ -104,6 +90,17 @@ Ideas and features that might be worth exploring but aren't committed yet:
 
 
 # Completed Items
+- [x] Should we add "same as inbound" option for http2 outbound support?
+- [x] Should we add "http/2" only for inbound Protocol?
+- [x] Investigate per-tenant `inbound_http2_max_concurrent_streams` enforcement. The setting exists in the UI but Http2Handler doesn't read it — needs investigation into the right integration point and interaction with stream budget, upstream mirroring, etc.
+- [x] Drop `proxy_user_id` index on http_exchanges — bound `fetch_proxy_user_stats/1` to last 7 days so PK handles it, then drop `http_exchanges_default_partition_proxy_user_stats_idx` (saves write amplification on every INSERT)
+- [x] Remove required `tenant_id` from `ApiKey` (currently kept to avoid breaking shared DB)
+- [x] Make `user_id` required on `ApiKey` (currently optional)
+- [x] Should we support a MCP user that is super admin and can access all tenants?
+- [x] Add support for controlling, per tenant, what protocols should be supported. http1, https1, http2, https2
+- [x] The or filter | and , in the filter does not work for all columns. Should we drop the support, since we now have Advanced Search
+- [x] Unify the location of time range
+- [x] Add support for Roles for the API and the MCP users
 - [x] Find solid solution for keyboard shortcuts, how we can use the UI without a mouse
 - [x] Add remote server support for system_test and load_test (see docs/REMOTE_TESTING_SUPPORT.md)
   - Phase 1: Make host/port configurable via environment variables (2-4 hours)

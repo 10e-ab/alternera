@@ -9,12 +9,15 @@ defmodule ReactiveProxy.Testing.LoadTestSetup do
   require Logger
   require Ash.Query
 
+  alias ReactiveProxy.Accounts.ApiKey
   alias ReactiveProxy.Accounts.ProxyIpAddress
   alias ReactiveProxy.Accounts.ProxyUser
   alias ReactiveProxy.Accounts.Tenant
+  alias ReactiveProxy.Accounts.UserTenantMembership
 
   @tenant_name "Load Test"
   @proxy_user_display_name "Load Test User"
+  @api_key_name "Load Test Runner API Key"
   @load_test_ip "127.0.0.4"
 
   @all_inbound_protocols [:http1, :https1, :h2c, :h2, :ws, :wss]
@@ -57,7 +60,8 @@ defmodule ReactiveProxy.Testing.LoadTestSetup do
 
     with {:ok, tenant} <- ensure_tenant(),
          {:ok, proxy_user} <- ensure_proxy_user(tenant),
-         {:ok, _ip} <- ensure_ip_address(proxy_user, tenant) do
+         {:ok, _ip} <- ensure_ip_address(proxy_user, tenant),
+         {:ok, _key} <- ensure_api_key(tenant) do
       Logger.info(
         "Load Test setup complete (tenant: #{short_id(tenant.id)}, IP: #{@load_test_ip})"
       )
@@ -481,6 +485,90 @@ defmodule ReactiveProxy.Testing.LoadTestSetup do
       authorize?: false,
       tenant: tenant.id
     )
+  end
+
+  defp ensure_api_key(tenant) do
+    key_file = Path.join(File.cwd!(), ".load_test_api_key")
+
+    if File.exists?(key_file) do
+      case File.read(key_file) do
+        {:ok, content} ->
+          trimmed = String.trim(content)
+
+          if byte_size(trimmed) > 0 do
+            Logger.info("Load Test API key already exists in #{key_file}")
+            {:ok, trimmed}
+          else
+            create_api_key(tenant, key_file)
+          end
+
+        _ ->
+          create_api_key(tenant, key_file)
+      end
+    else
+      create_api_key(tenant, key_file)
+    end
+  end
+
+  defp create_api_key(tenant, key_file) do
+    Logger.info("Creating Load Test API key '#{@api_key_name}'...")
+
+    expires_at = DateTime.add(DateTime.utc_now(), 365 * 24 * 60 * 60, :second)
+
+    case find_setup_user(tenant.id) do
+      {:ok, user_id} ->
+        case ApiKey.create(
+               %{
+                 tenant_id: tenant.id,
+                 name: @api_key_name,
+                 role: :tenant_admin,
+                 expires_at: expires_at,
+                 user_id: user_id
+               },
+               authorize?: false
+             ) do
+          {:ok, api_key} ->
+            plaintext = api_key.__metadata__[:plaintext_api_key]
+            File.write!(key_file, plaintext)
+            Logger.info("Saved Load Test API key to #{key_file}")
+            {:ok, plaintext}
+
+          {:error, reason} ->
+            Logger.error("Failed to create Load Test API key: #{inspect(reason)}")
+            {:error, reason}
+        end
+
+      {:error, reason} ->
+        Logger.error("Cannot create Load Test API key — no user available: #{inspect(reason)}")
+        {:error, reason}
+    end
+  end
+
+  # Find a user to associate with the programmatically-created API key.
+  # Prefers a user who is already a member of the tenant; falls back to any super admin.
+  defp find_setup_user(tenant_id) do
+    import Ash.Query
+
+    case UserTenantMembership
+         |> filter(tenant_id == ^tenant_id)
+         |> limit(1)
+         |> Ash.read_one(authorize?: false) do
+      {:ok, %{user_id: user_id}} when not is_nil(user_id) ->
+        {:ok, user_id}
+
+      _ ->
+        case ReactiveProxy.Accounts.User
+             |> filter(is_super_admin == true)
+             |> limit(1)
+             |> Ash.read_one(authorize?: false) do
+          {:ok, %{id: id}} when not is_nil(id) ->
+            {:ok, id}
+
+          _ ->
+            {:error,
+             "no user found — create a user with Load Test tenant membership or a super admin first"}
+        end
+    end
   end
 
   defp ensure_ip_address(proxy_user, tenant) do

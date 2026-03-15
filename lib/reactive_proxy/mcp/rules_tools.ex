@@ -3,7 +3,7 @@ defmodule ReactiveProxy.Mcp.RulesTools do
   MCP tools for managing routing rules via the MCP protocol.
   """
 
-  use Ash.Resource, domain: ReactiveProxy.Mcp
+  use Ash.Resource, domain: ReactiveProxy.Mcp, authorizers: [Ash.Policy.Authorizer]
 
   alias ReactiveProxy.RoutingRules.RoutingRule
   alias ReactiveProxy.RoutingRules.RuleExecution
@@ -32,14 +32,14 @@ defmodule ReactiveProxy.Mcp.RulesTools do
 
       run fn input, context ->
         try do
-          tenant = Map.get(context, :actor)
-          tenant_id = if tenant, do: tenant.id, else: nil
+          actor = Map.get(context, :actor)
+          tenant_id = context.tenant
 
           query = build_rules_query(input.arguments)
 
           read_opts =
             if tenant_id do
-              [actor: tenant, tenant: tenant_id]
+              [actor: actor, tenant: tenant_id]
             else
               [actor: ReactiveProxy.SystemActor.new()]
             end
@@ -75,12 +75,12 @@ defmodule ReactiveProxy.Mcp.RulesTools do
 
       run fn input, context ->
         try do
-          tenant = Map.get(context, :actor)
-          tenant_id = if tenant, do: tenant.id, else: nil
+          actor = Map.get(context, :actor)
+          tenant_id = context.tenant
 
           read_opts =
             if tenant_id do
-              [actor: tenant, tenant: tenant_id]
+              [actor: actor, tenant: tenant_id]
             else
               [actor: ReactiveProxy.SystemActor.new()]
             end
@@ -183,8 +183,8 @@ defmodule ReactiveProxy.Mcp.RulesTools do
 
       run fn input, context ->
         try do
-          tenant = Map.get(context, :actor)
-          tenant_id = if tenant, do: tenant.id, else: nil
+          actor = Map.get(context, :actor)
+          tenant_id = context.tenant
 
           unless tenant_id do
             throw({:error, "Tenant context required for creating rules"})
@@ -208,7 +208,7 @@ defmodule ReactiveProxy.Mcp.RulesTools do
           # Remove nil values
           attrs = Map.reject(attrs, fn {_k, v} -> is_nil(v) end)
 
-          create_opts = [actor: tenant, tenant: tenant_id]
+          create_opts = [actor: actor, tenant: tenant_id]
 
           case Ash.create(RoutingRule, attrs, create_opts) do
             {:ok, rule} ->
@@ -282,12 +282,12 @@ defmodule ReactiveProxy.Mcp.RulesTools do
 
       run fn input, context ->
         try do
-          tenant = Map.get(context, :actor)
-          tenant_id = if tenant, do: tenant.id, else: nil
+          actor = Map.get(context, :actor)
+          tenant_id = context.tenant
 
           read_opts =
             if tenant_id do
-              [actor: tenant, tenant: tenant_id]
+              [actor: actor, tenant: tenant_id]
             else
               [actor: ReactiveProxy.SystemActor.new()]
             end
@@ -303,7 +303,7 @@ defmodule ReactiveProxy.Mcp.RulesTools do
                 |> Map.drop([:rule_id])
                 |> Map.reject(fn {_k, v} -> is_nil(v) end)
 
-              update_opts = [actor: tenant, tenant: tenant_id]
+              update_opts = [actor: actor, tenant: tenant_id]
 
               case Ash.update(rule, attrs, update_opts) do
                 {:ok, updated_rule} ->
@@ -340,12 +340,12 @@ defmodule ReactiveProxy.Mcp.RulesTools do
 
       run fn input, context ->
         try do
-          tenant = Map.get(context, :actor)
-          tenant_id = if tenant, do: tenant.id, else: nil
+          actor = Map.get(context, :actor)
+          tenant_id = context.tenant
 
           read_opts =
             if tenant_id do
-              [actor: tenant, tenant: tenant_id]
+              [actor: actor, tenant: tenant_id]
             else
               [actor: ReactiveProxy.SystemActor.new()]
             end
@@ -355,7 +355,7 @@ defmodule ReactiveProxy.Mcp.RulesTools do
               {:error, "Rule not found"}
 
             {:ok, rule} ->
-              delete_opts = [actor: tenant, tenant: tenant_id]
+              delete_opts = [actor: actor, tenant: tenant_id]
 
               case Ash.destroy(rule, delete_opts) do
                 :ok ->
@@ -401,14 +401,14 @@ defmodule ReactiveProxy.Mcp.RulesTools do
 
       run fn input, context ->
         try do
-          tenant = Map.get(context, :actor)
-          tenant_id = if tenant, do: tenant.id, else: nil
+          actor = Map.get(context, :actor)
+          tenant_id = context.tenant
 
           query = build_executions_query(input.arguments)
 
           read_opts =
             if tenant_id do
-              [actor: tenant, tenant: tenant_id]
+              [actor: actor, tenant: tenant_id]
             else
               [actor: ReactiveProxy.SystemActor.new()]
             end
@@ -428,6 +428,23 @@ defmodule ReactiveProxy.Mcp.RulesTools do
             {:error, "Error processing request: #{Exception.message(error)}"}
         end
       end
+    end
+  end
+
+  policies do
+    bypass actor_attribute_equals(:system, true) do
+      authorize_if always()
+    end
+
+    # Read operations: any authenticated role can view rules and executions
+    policy action([:list_rules, :get_rule, :list_rule_executions]) do
+      authorize_if {ReactiveProxy.Checks.ApiKeyRole,
+                    roles: [:tenant_admin, :test_admin, :log_viewer]}
+    end
+
+    # Write operations: tenant_admin only
+    policy action([:create_rule, :update_rule, :delete_rule]) do
+      authorize_if {ReactiveProxy.Checks.ApiKeyRole, roles: [:tenant_admin]}
     end
   end
 

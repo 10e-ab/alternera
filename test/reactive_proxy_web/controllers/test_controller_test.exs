@@ -41,12 +41,15 @@ defmodule ReactiveProxyWeb.TestControllerTest do
 
   setup do
     tenant = create_tenant()
+    user = create_user()
 
     api_key =
       ReactiveProxy.Accounts.ApiKey
       |> Ash.Changeset.for_create(:create, %{
         tenant_id: tenant.id,
+        user_id: user.id,
         name: "Test Controller Security Key",
+        role: :tenant_admin,
         expires_at: DateTime.utc_now() |> DateTime.add(365, :day)
       })
       |> Ash.create!(authorize?: false, tenant: tenant.id)

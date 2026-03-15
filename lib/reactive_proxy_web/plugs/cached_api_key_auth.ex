@@ -101,6 +101,15 @@ defmodule ReactiveProxyWeb.Plugs.CachedApiKeyAuth do
   end
 
   defp cache_put(api_key, subject) do
+    ensure_table()
     :ets.insert(@table, {api_key, subject, System.monotonic_time(:millisecond)})
+  rescue
+    ArgumentError -> :ok
   end
+
+  @doc """
+  An `on_error` callback that does nothing, allowing the next plug to try.
+  Used in pipelines that support multiple auth resource types (e.g. Tenant OR User).
+  """
+  def passthrough_on_error(conn, _error), do: conn
 end

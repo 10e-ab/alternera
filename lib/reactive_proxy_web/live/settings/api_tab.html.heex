@@ -80,14 +80,19 @@
                 <span class="font-medium text-gray-900 dark:text-white">
                   {key.name || "Unnamed key"}
                 </span>
-                <%= if key.valid do %>
-                  <span class="px-2 py-0.5 text-xs bg-green-100 text-green-800 dark:bg-green-800 dark:text-green-200 rounded">
-                    Active
-                  </span>
-                <% else %>
-                  <span class="px-2 py-0.5 text-xs bg-red-100 text-red-800 dark:bg-red-800 dark:text-red-200 rounded">
-                    Expired
-                  </span>
+                <%= cond do %>
+                  <% key.disabled -> %>
+                    <span class="px-2 py-0.5 text-xs bg-orange-100 text-orange-800 dark:bg-orange-800 dark:text-orange-200 rounded">
+                      Revoked
+                    </span>
+                  <% not key.valid -> %>
+                    <span class="px-2 py-0.5 text-xs bg-red-100 text-red-800 dark:bg-red-800 dark:text-red-200 rounded">
+                      Expired
+                    </span>
+                  <% true -> %>
+                    <span class="px-2 py-0.5 text-xs bg-green-100 text-green-800 dark:bg-green-800 dark:text-green-200 rounded">
+                      Active
+                    </span>
                 <% end %>
               </div>
               <code class="text-xs text-gray-600 dark:text-gray-400 font-mono break-all">
@@ -96,21 +101,110 @@
               <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
                 Expires: {Calendar.strftime(key.expires_at, "%Y-%m-%d %H:%M UTC")}
               </p>
+              <%= if key.default_tenant do %>
+                <p class="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
+                  Default tenant:
+                  <span class="font-medium text-gray-700 dark:text-gray-300">
+                    {key.default_tenant.name}
+                  </span>
+                </p>
+              <% end %>
             </div>
-            <button
-              phx-click="delete_api_key"
-              phx-target={@myself}
-              phx-value-id={key.id}
-              data-confirm={"Are you sure you want to delete the API key \"#{key.name || "Unnamed key"}\"?"}
-              data-palette-section="Actions"
-              aria-label={"Delete API key \"#{key.name || "Unnamed key"}\""}
-              class="ml-4 flex-shrink-0 text-red-600 hover:text-red-900 dark:text-red-400 dark:hover:text-red-300"
-            >
-              <.icon name="hero-trash" class="w-4 h-4" />
-            </button>
+            <div class="ml-4 flex-shrink-0 flex items-center gap-2">
+              <button
+                phx-click="show_regenerate_modal"
+                phx-target={@myself}
+                phx-value-id={key.id}
+                title="Regenerate"
+                class="text-gray-500 hover:text-indigo-600 dark:text-gray-400 dark:hover:text-indigo-400"
+              >
+                <.icon name="hero-arrow-path" class="w-4 h-4" />
+              </button>
+              <%= if not key.disabled do %>
+                <button
+                  phx-click="revoke_api_key"
+                  phx-target={@myself}
+                  phx-value-id={key.id}
+                  data-confirm="Revoke this API key? It will be disabled but not deleted."
+                  title="Revoke"
+                  class="text-orange-500 hover:text-orange-700 dark:text-orange-400 dark:hover:text-orange-300"
+                >
+                  <.icon name="hero-no-symbol" class="w-4 h-4" />
+                </button>
+              <% end %>
+              <button
+                phx-click="delete_api_key"
+                phx-target={@myself}
+                phx-value-id={key.id}
+                data-confirm={"Are you sure you want to delete the API key \"#{key.name || "Unnamed key"}\"?"}
+                data-palette-section="Actions"
+                aria-label={"Delete API key \"#{key.name || "Unnamed key"}\""}
+                class="text-red-600 hover:text-red-900 dark:text-red-400 dark:hover:text-red-300"
+              >
+                <.icon name="hero-trash" class="w-4 h-4" />
+              </button>
+            </div>
           </div>
         <% end %>
       </div>
     <% end %>
   </div>
+
+  <%!-- Regenerate API Key Modal --%>
+  <%= if @regenerate_api_key_id do %>
+    <% regen_key = Enum.find(@api_keys, &(&1.id == @regenerate_api_key_id)) %>
+    <.reactive_modal
+      id="regenerate-api-key-modal"
+      show={true}
+      title="Regenerate API Key"
+      on_cancel="cancel_regenerate"
+      on_cancel_target={@myself}
+      size="sm"
+    >
+      <:body>
+        <form phx-submit="confirm_regenerate" phx-target={@myself}>
+          <div class="space-y-4">
+            <p class="text-sm text-gray-600 dark:text-gray-400">
+              Regenerate <strong class="text-gray-900 dark:text-white">{regen_key && (regen_key.name || "Unnamed key")}</strong>? The old key will be immediately invalidated.
+            </p>
+            <div>
+              <label
+                for="regen_expires_in_days"
+                class="block text-sm font-medium text-gray-700 dark:text-gray-300"
+              >
+                Expires In
+              </label>
+              <select
+                id="regen_expires_in_days"
+                name="expires_in_days"
+                class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+              >
+                <option value="7">7 days</option>
+                <option value="30" selected>30 days</option>
+                <option value="90">90 days</option>
+                <option value="180">180 days</option>
+                <option value="365">1 year</option>
+              </select>
+            </div>
+            <div class="flex justify-end space-x-3 pt-2">
+              <button
+                type="button"
+                phx-click="cancel_regenerate"
+                phx-target={@myself}
+                class="inline-flex items-center px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                class="px-4 py-2 text-sm font-medium text-white bg-indigo-600 border border-transparent rounded-md hover:bg-indigo-700"
+              >
+                Regenerate
+              </button>
+            </div>
+          </div>
+        </form>
+      </:body>
+    </.reactive_modal>
+  <% end %>
 </div>
