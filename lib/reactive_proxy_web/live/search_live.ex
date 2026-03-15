@@ -19,7 +19,7 @@ defmodule ReactiveProxyWeb.SearchLive do
   # Page size for pagination and stream limits
   @page_size 20
 
-  # Memory check interval (5 seconds)
+  # Memory check interval (30 seconds)
   @memory_check_interval 30_000
 
   # Search task watchdog — fires if the async DB query hasn't responded in time.
@@ -30,6 +30,20 @@ defmodule ReactiveProxyWeb.SearchLive do
   # Number of time buckets queried per timeline Task (amortises the send→handle_info
   # round-trip overhead: 5 buckets/task reduces 84 round-trips to ~17 for a 14-day range)
   @timeline_batch_size 5
+
+  # Chunked search: initial rows per chunk window. Adapts based on query speed.
+  @initial_chunk_size 100_000
+  @min_chunk_size 10_000
+  @max_chunk_size 1_000_000
+  # Target chunk duration in ms — chunks faster than this grow, slower shrink
+  @chunk_target_fast_ms 2_000
+  @chunk_target_slow_ms 8_000
+
+  # Per-chunk result limit — prevents any single chunk query from returning too many rows
+  @chunk_result_limit 500
+
+  # Maximum accumulated results across all chunks — prevents unbounded memory growth
+  @max_accumulated_results 10_000
 
   # Timeline loading watchdog: @query_timeout (15s) × @timeline_batch_size (5) = 75s max
   # per task. Add headroom for DB pool wait time.
@@ -133,12 +147,8 @@ defmodule ReactiveProxyWeb.SearchLive do
       |> assign_timeline_state(params)
       |> stream(:http_exchanges, [], reset: true)
 
-    # Defer data loading to after mount completes
-    if connected?(socket) and active_count > 0 do
-      send(self(), :load_data)
-    end
-
-    {:ok, socket}
+    # Don't auto-search on initial navigation — let the user review filters and press Search.
+    {:ok, socket |> assign(:initial_mount, true) |> assign(:skip_search, false)}
   end
 
   @impl true
@@ -152,10 +162,33 @@ defmodule ReactiveProxyWeb.SearchLive do
 
     socket = maybe_update_timeline_collapsed(socket, changes.timeline_collapsed_changed, params)
 
-    if changes.should_reload do
-      handle_params_with_reload(socket, params, filters, changes, search_filters_collapsed)
+    # Skip search execution on:
+    # 1. Initial navigation (mount) — user must press Search
+    # 2. Filter updates (skip_search flag) — URL updates live but search waits for button
+    skip = socket.assigns[:initial_mount] || socket.assigns[:skip_search]
+
+    if skip do
+      socket =
+        socket
+        |> assign(:initial_mount, false)
+        |> assign(:skip_search, false)
+        |> assign(:url_params, params)
+        |> assign(:filters, filters)
+        |> assign(:filter_form, to_form(filters))
+        |> assign(:active_filter_count, count_active_filters(filters))
+        |> assign(:current_uri, build_uri_with_all_params("/search", params, filters))
+        |> assign(:search_mode, changes.new_search_mode)
+        |> assign(:query_structure, changes.new_query_structure)
+        |> assign(:timeline_graph, changes.new_timeline_graph)
+        |> assign(:search_filters_collapsed, search_filters_collapsed)
+
+      {:noreply, socket}
     else
-      handle_params_without_reload(socket, params, filters, changes, search_filters_collapsed)
+      if changes.should_reload do
+        handle_params_with_reload(socket, params, filters, changes, search_filters_collapsed)
+      else
+        handle_params_without_reload(socket, params, filters, changes, search_filters_collapsed)
+      end
     end
   end
 
@@ -344,21 +377,25 @@ defmodule ReactiveProxyWeb.SearchLive do
     # Update filter count
     active_count = count_active_filters(normalized_filters)
 
+    current_uri =
+      build_uri_with_all_params("/search", socket.assigns.url_params, normalized_filters)
+
     socket =
       socket
       |> assign(:filters, normalized_filters)
       |> assign(:filter_form, to_form(normalized_filters))
       |> assign(:active_filter_count, active_count)
-      |> assign(
-        :current_uri,
-        build_uri_with_all_params("/search", socket.assigns.url_params, normalized_filters)
-      )
+      |> assign(:current_uri, current_uri)
+      |> assign(:skip_search, true)
 
-    # Don't auto-search, wait for user to click Search button
-    {:noreply, socket}
+    # Update URL to reflect filters, but don't auto-search
+    {:noreply, push_patch(socket, to: current_uri, replace: true)}
   end
 
   def handle_event("clear_filters", _params, socket) do
+    # Preserve current time range settings when clearing filters
+    current_filters = socket.assigns.filters
+
     initial_filters = %{
       "id" => "",
       "methods" => [],
@@ -374,9 +411,9 @@ defmodule ReactiveProxyWeb.SearchLive do
       "request_body_size" => "",
       "response_body_size" => "",
       "row_limit" => "100",
-      "time_range" => "5",
-      "date_from" => "",
-      "date_to" => ""
+      "time_range" => current_filters["time_range"] || "5",
+      "date_from" => current_filters["date_from"] || "",
+      "date_to" => current_filters["date_to"] || ""
     }
 
     # Preserve non-search params like tab when clearing filters
@@ -391,7 +428,7 @@ defmodule ReactiveProxyWeb.SearchLive do
     new_url_params =
       socket.assigns.url_params
       |> Map.drop(Map.keys(initial_filters))
-      |> Map.put("time_range", "5")
+      |> Map.put("time_range", initial_filters["time_range"])
       |> Map.put("search_tab", socket.assigns.search_mode)
 
     socket =
@@ -401,6 +438,7 @@ defmodule ReactiveProxyWeb.SearchLive do
       |> assign(:filter_form, to_form(initial_filters))
       |> assign(:active_filter_count, 0)
       |> assign(:current_uri, path)
+      |> assign(:skip_search, true)
       |> push_patch(to: path, replace: true)
 
     {:noreply, socket}
@@ -459,14 +497,18 @@ defmodule ReactiveProxyWeb.SearchLive do
         filters
       end
 
-    # Just update the filters without triggering a search
-    # The search will be triggered when the user clicks the Search button
+    current_uri =
+      build_uri_with_all_params("/search", socket.assigns.url_params, updated_filters)
+
     socket =
       socket
       |> assign(:filters, updated_filters)
       |> assign(:filter_form, Phoenix.Component.to_form(%{"filters" => updated_filters}))
+      |> assign(:active_filter_count, count_active_filters(updated_filters))
+      |> assign(:current_uri, current_uri)
+      |> assign(:skip_search, true)
 
-    {:noreply, socket}
+    {:noreply, push_patch(socket, to: current_uri, replace: true)}
   end
 
   def handle_event("next_page", _params, socket) do
@@ -476,9 +518,15 @@ defmodule ReactiveProxyWeb.SearchLive do
     # complete within the same handle_event call, so Cancel is correctly disabled.
     socket =
       if socket.assigns.has_more_pages do
-        socket
-        |> assign(:current_page, socket.assigns.current_page + 1)
-        |> load_and_filter_data(skip_timeline: true)
+        new_page = socket.assigns.current_page + 1
+
+        socket =
+          socket
+          |> assign(:current_page, new_page)
+          |> load_and_filter_data(skip_timeline: true)
+
+        # If chunked search is paused and we need more results, resume scanning
+        maybe_resume_chunked_search(socket)
       else
         socket
       end
@@ -500,35 +548,21 @@ defmodule ReactiveProxyWeb.SearchLive do
   # browser sessions don't raise on unhandled events.
   def handle_event("goto_page", _params, socket), do: {:noreply, socket}
 
+  # Resume chunked search to scan deeper into history
+  def handle_event("search_deeper", _params, socket) do
+    if socket.assigns.chunked_search_active and not socket.assigns.scan_complete and
+         not socket.assigns.search_loading do
+      {:noreply, resume_chunked_search(socket)}
+    else
+      {:noreply, socket}
+    end
+  end
+
   def handle_event("cancel_search", _, socket) do
-    # Terminate in-flight tasks so they release DB connections immediately rather than
-    # running to completion while their results are ignored.
-    if pid = socket.assigns.search_task_pid do
-      Task.Supervisor.terminate_child(ReactiveProxy.TaskSupervisor, pid)
-    end
+    terminate_search_tasks(socket)
+    cancel_search_timers(socket)
 
-    if pid = socket.assigns.timeline_task_pid do
-      Task.Supervisor.terminate_child(ReactiveProxy.TaskSupervisor, pid)
-    end
-
-    # Preserve total_count and sort_restricted where possible:
-    # - Fully loaded: use the final count and real sort state.
-    # - Still loading but partial data: use accumulated count (better than nil).
-    # - No data loaded yet: reset to nil / conservatively restricted.
-    {total_count, sort_restricted} =
-      cond do
-        is_integer(socket.assigns.total_count) and not socket.assigns.timeline_loading ->
-          {socket.assigns.total_count, sort_restricted?(socket)}
-
-        socket.assigns.timeline_count_accumulator > 0 ->
-          {socket.assigns.timeline_count_accumulator, sort_restricted?(socket)}
-
-        true ->
-          {nil, true}
-      end
-
-    if ref = socket.assigns.search_timeout_ref, do: Process.cancel_timer(ref)
-    if ref = socket.assigns.timeline_timeout_ref, do: Process.cancel_timer(ref)
+    {total_count, sort_restricted} = preserve_count_on_cancel(socket)
 
     {:noreply,
      socket
@@ -543,7 +577,9 @@ defmodule ReactiveProxyWeb.SearchLive do
      |> assign(:timeline_count_accumulator, 0)
      |> assign(:sort_row_threshold, sort_row_threshold())
      |> assign(:sort_restricted, sort_restricted)
-     |> assign(:total_count, total_count)}
+     |> assign(:total_count, total_count)
+     |> assign(:chunked_search_active, false)
+     |> assign(:scan_complete, true)}
   end
 
   def handle_event("sort", %{"field" => field, "direction" => direction}, socket) do
@@ -884,6 +920,7 @@ defmodule ReactiveProxyWeb.SearchLive do
       socket
       |> assign(:filters, updated_filters)
       |> assign(:filter_form, Phoenix.Component.to_form(%{"filters" => updated_filters}))
+      |> assign(:skip_search, true)
 
     {:noreply, push_patch(socket, to: build_search_url(socket), replace: true)}
   end
@@ -1212,8 +1249,7 @@ defmodule ReactiveProxyWeb.SearchLive do
       from_formatted = format_datetime_local(from, timezone)
       to_formatted = format_datetime_local(to, timezone)
 
-      # Build URL params directly - don't update socket.assigns.filters here
-      # Let handle_params detect the change and trigger the search
+      # Update filters and URL but don't auto-search — user must click Search
       existing_params = socket.assigns[:url_params] || %{}
 
       new_params =
@@ -1224,7 +1260,7 @@ defmodule ReactiveProxyWeb.SearchLive do
 
       path = build_uri_with_all_params("/search", new_params, %{})
       Logger.info("[Timeline] Patching to: #{path}")
-      {:noreply, push_patch(socket, to: path)}
+      {:noreply, socket |> assign(:skip_search, true) |> push_patch(to: path)}
     else
       _ ->
         Logger.error("[Timeline] Invalid zoom timestamps: from=#{from_str}, to=#{to_str}")
@@ -1244,6 +1280,7 @@ defmodule ReactiveProxyWeb.SearchLive do
       socket
       |> assign(:filters, filters)
       |> assign(:filter_form, to_form(filters))
+      |> assign(:skip_search, true)
 
     # Build new URL and patch
     path = build_search_url(socket)
@@ -1562,6 +1599,42 @@ defmodule ReactiveProxyWeb.SearchLive do
   # threshold, but sort_restricted stays true because the full table size is unknown.
   defp sort_restricted?(socket), do: socket.assigns.sort_restricted
 
+  # Terminate in-flight search/timeline tasks so they release DB connections immediately.
+  defp terminate_search_tasks(socket) do
+    if pid = socket.assigns.search_task_pid do
+      Task.Supervisor.terminate_child(ReactiveProxy.TaskSupervisor, pid)
+    end
+
+    if pid = socket.assigns.timeline_task_pid do
+      Task.Supervisor.terminate_child(ReactiveProxy.TaskSupervisor, pid)
+    end
+  end
+
+  defp cancel_search_timers(socket) do
+    if ref = socket.assigns.search_timeout_ref, do: Process.cancel_timer(ref)
+    if ref = socket.assigns.timeline_timeout_ref, do: Process.cancel_timer(ref)
+  end
+
+  # Preserve total_count and sort_restricted where possible on cancel:
+  # - Fully loaded: use the final count and real sort state.
+  # - Still loading but partial data: use accumulated count (better than nil).
+  # - No data loaded yet: reset to nil / conservatively restricted.
+  defp preserve_count_on_cancel(socket) do
+    cond do
+      is_integer(socket.assigns.total_count) and not socket.assigns.timeline_loading ->
+        {socket.assigns.total_count, sort_restricted?(socket)}
+
+      socket.assigns.timeline_count_accumulator > 0 ->
+        {socket.assigns.timeline_count_accumulator, sort_restricted?(socket)}
+
+      socket.assigns.chunked_search_active and socket.assigns.accumulated_count > 0 ->
+        {socket.assigns.accumulated_count, true}
+
+      true ->
+        {nil, true}
+    end
+  end
+
   @impl true
   def handle_info(:load_data, socket) do
     {:noreply, load_and_filter_data(socket)}
@@ -1581,6 +1654,17 @@ defmodule ReactiveProxyWeb.SearchLive do
       log_search_results(exchanges, current_page, socket.assigns)
 
       if timeout_ref = socket.assigns.search_timeout_ref, do: Process.cancel_timer(timeout_ref)
+
+      # When the main query returns 0 results, cancel the in-flight timeline task.
+      # There's no point counting per-bucket totals when we know the full result set is empty.
+      # This avoids N unnecessary full-scan COUNT queries on large time ranges.
+      socket =
+        if raw_exchanges == [] and is_nil(read_error) and is_nil(query_error) and
+             socket.assigns.timeline_loading do
+          cancel_timeline(socket)
+        else
+          socket
+        end
 
       {:noreply,
        socket
@@ -1639,6 +1723,118 @@ defmodule ReactiveProxyWeb.SearchLive do
     else
       # Stale watchdog from a completed or cancelled search
       {:noreply, socket}
+    end
+  end
+
+  # Chunked search: process next chunk
+  def handle_info({:search_next_chunk, ref, query, tenant_id, current_user}, socket) do
+    if ref != socket.assigns.search_ref do
+      # Stale ref — search was cancelled or superseded
+      {:noreply, socket}
+    else
+      lv_pid = self()
+      chunk_index = socket.assigns.current_chunk_index
+      chunk_upper = socket.assigns.next_chunk_upper
+      chunk_size = socket.assigns.current_chunk_size
+      {from_date, _to_date} = socket.assigns.chunked_date_range
+
+      # Terminate any previous chunk task
+      if old_pid = socket.assigns.search_task_pid do
+        Task.Supervisor.terminate_child(ReactiveProxy.TaskSupervisor, old_pid)
+      end
+
+      assigns_snapshot = %{
+        sort_restricted: true,
+        sort_field: :requested_at,
+        sort_direction: :desc
+      }
+
+      start_result =
+        Task.Supervisor.start_child(ReactiveProxy.TaskSupervisor, fn ->
+          start_time = System.monotonic_time(:millisecond)
+
+          # Compute just the lower boundary for THIS chunk (one query, fast)
+          chunk_lower = find_chunk_lower_boundary(tenant_id, from_date, chunk_upper, chunk_size)
+          is_last_chunk = chunk_lower == nil
+
+          # For the last chunk, use from_date as the lower bound
+          effective_lower = chunk_lower || from_date
+
+          chunk_query = constrain_query_to_chunk(query, effective_lower, chunk_upper)
+
+          result =
+            try do
+              load_exchanges(
+                chunk_query,
+                assigns_snapshot,
+                current_user,
+                tenant_id,
+                @chunk_result_limit,
+                0
+              )
+            rescue
+              e ->
+                Logger.error("[Search] Chunk task exception: #{Exception.message(e)}")
+                {[], Exception.message(e)}
+            end
+
+          elapsed_ms = System.monotonic_time(:millisecond) - start_time
+
+          send(
+            lv_pid,
+            {:chunk_result, ref, result, chunk_index, chunk_size, elapsed_ms, chunk_lower,
+             is_last_chunk, query, tenant_id, current_user}
+          )
+        end)
+
+      case start_result do
+        {:ok, task_pid} ->
+          {:noreply, assign(socket, :search_task_pid, task_pid)}
+
+        {:error, reason} ->
+          Logger.error("[Search] Failed to start chunk task: #{inspect(reason)}")
+          {:noreply, finish_chunked_search(socket)}
+      end
+    end
+  end
+
+  # Handle chunk result — each chunk sends back its lower boundary, timing, and whether it's the last
+  def handle_info(
+        {:chunk_result, ref, result, chunk_index, chunk_size, elapsed_ms, chunk_lower,
+         is_last_chunk, query, tenant_id, current_user},
+        socket
+      ) do
+    if ref != socket.assigns.search_ref do
+      {:noreply, socket}
+    else
+      {raw_exchanges, read_error} = result
+
+      # Abort on error — notify user and stop scanning
+      if read_error do
+        Logger.error("[Search] Chunk #{chunk_index + 1} failed: #{inspect(read_error)}")
+
+        {:noreply,
+         socket
+         |> assign(:search_loading, false)
+         |> assign(:scan_complete, true)
+         |> assign(:chunked_search_active, false)
+         |> assign(:search_task_pid, nil)
+         |> notify_error("Search failed. Please try a narrower time range or simpler filters.")}
+      else
+        handle_successful_chunk(
+          socket,
+          ref,
+          raw_exchanges,
+          chunk_index,
+          chunk_size,
+          elapsed_ms,
+          chunk_lower,
+          is_last_chunk,
+          query,
+          tenant_id,
+          current_user
+        )
+      end
     end
   end
 
@@ -1864,7 +2060,143 @@ defmodule ReactiveProxyWeb.SearchLive do
       Task.Supervisor.terminate_child(ReactiveProxy.TaskSupervisor, pid)
     end
 
+    if ref = socket.assigns[:search_timeout_ref], do: Process.cancel_timer(ref)
+    if ref = socket.assigns[:timeline_timeout_ref], do: Process.cancel_timer(ref)
+
     :ok
+  end
+
+  defp handle_successful_chunk(
+         socket,
+         ref,
+         raw_exchanges,
+         chunk_index,
+         chunk_size,
+         elapsed_ms,
+         chunk_lower,
+         is_last_chunk,
+         query,
+         tenant_id,
+         current_user
+       ) do
+    # Reset watchdog timer for next chunk
+    if old_ref = socket.assigns.search_timeout_ref, do: Process.cancel_timer(old_ref)
+
+    socket =
+      assign(
+        socket,
+        :search_timeout_ref,
+        Process.send_after(self(), {:search_timeout, ref}, @search_timeout_ms)
+      )
+
+    # Take up to @chunk_result_limit results from this chunk
+    chunk_results = Enum.take(raw_exchanges, @chunk_result_limit)
+
+    # Accumulate results (capped to prevent unbounded memory growth)
+    # Append: chunks scan newest→oldest, so each chunk has older results than the last.
+    # O(length(accumulated)) per chunk, bounded by @max_accumulated_results (10K).
+    # At 10K cap, each ++ is ~microseconds in BEAM; acceptable for infrequent chunk callbacks.
+    accumulated = socket.assigns.accumulated_results ++ chunk_results
+    accumulated_capped = length(accumulated) > @max_accumulated_results
+    accumulated = Enum.take(accumulated, @max_accumulated_results)
+
+    # Track approximate rows scanned (chunk_size is the time window, not exact row count)
+    rows_scanned = socket.assigns.rows_scanned + chunk_size
+
+    # Adapt chunk size based on how long this chunk took
+    next_chunk_size = adapt_chunk_size(chunk_size, elapsed_ms)
+
+    Logger.info(
+      "[Search] Chunk #{chunk_index + 1} (#{chunk_size} rows, #{elapsed_ms}ms): " <>
+        "found #{length(chunk_results)} matches, #{length(accumulated)} total, ~#{rows_scanned} rows scanned" <>
+        if(next_chunk_size != chunk_size,
+          do: ", next chunk: #{next_chunk_size}",
+          else: ""
+        ) <>
+        if(is_last_chunk, do: " (last chunk)", else: "")
+    )
+
+    per_page = @page_size
+    current_page = socket.assigns.current_page
+
+    # Set next_chunk_upper to this chunk's lower boundary (for the next chunk)
+    socket =
+      socket
+      |> assign(:accumulated_results, accumulated)
+      |> assign(:accumulated_count, length(accumulated))
+      |> assign(:rows_scanned, rows_scanned)
+      |> assign(:search_task_pid, nil)
+      |> assign(:current_chunk_index, chunk_index + 1)
+      |> assign(:next_chunk_upper, chunk_lower)
+      |> assign(:current_chunk_size, next_chunk_size)
+
+    # Stream page results to UI
+    offset = (current_page - 1) * per_page
+    page_results = Enum.slice(accumulated, offset, per_page)
+    has_more = length(accumulated) > offset + per_page
+
+    socket =
+      socket
+      |> stream(:http_exchanges, page_results, reset: true)
+      |> assign(:displayed_count, length(page_results))
+
+    # Decide whether to continue scanning
+    enough_for_page = length(accumulated) >= current_page * per_page + 1
+
+    if is_last_chunk or accumulated_capped do
+      {:noreply, finish_chunked_search(socket)}
+    else
+      if enough_for_page do
+        # Pause scanning — we have enough results for current page.
+        # User can page forward or click "Search deeper" to resume.
+        # Cancel the watchdog timer to prevent a false "Search timed out" error.
+        if ref = socket.assigns.search_timeout_ref, do: Process.cancel_timer(ref)
+
+        {:noreply,
+         socket
+         |> assign(:search_loading, false)
+         |> assign(:search_timeout_ref, nil)
+         |> assign(:has_more_pages, true)}
+      else
+        # Continue to next chunk
+        send(self(), {:search_next_chunk, ref, query, tenant_id, current_user})
+        {:noreply, assign(socket, :has_more_pages, has_more)}
+      end
+    end
+  end
+
+  defp finish_chunked_search(socket) do
+    accumulated = socket.assigns.accumulated_results
+    per_page = @page_size
+    current_page = socket.assigns.current_page
+    offset = (current_page - 1) * per_page
+
+    page_results = Enum.slice(accumulated, offset, per_page)
+    has_more = length(accumulated) > offset + per_page
+
+    if ref = socket.assigns.search_timeout_ref, do: Process.cancel_timer(ref)
+
+    socket
+    |> assign(:search_loading, false)
+    |> assign(:scan_complete, true)
+    |> assign(:search_task_pid, nil)
+    |> assign(:search_timeout_ref, nil)
+    |> stream(:http_exchanges, page_results, reset: true)
+    |> assign(:displayed_count, length(page_results))
+    |> assign(:has_more_pages, has_more)
+    |> assign(:total_count, length(accumulated))
+  end
+
+  defp constrain_query_to_chunk(query, chunk_from, chunk_to) do
+    import Ash.Query
+
+    query
+    |> then(fn q ->
+      if chunk_from, do: filter(q, requested_at >= ^chunk_from), else: q
+    end)
+    |> then(fn q ->
+      if chunk_to, do: filter(q, requested_at <= ^chunk_to), else: q
+    end)
   end
 
   defp handle_timeline_batch(socket, request, continuation, is_first, graph_type) do
@@ -2277,7 +2609,7 @@ defmodule ReactiveProxyWeb.SearchLive do
         test_type_name = test_type_titlecase(test_type)
 
         {:noreply,
-         notify_success(socket, "#{test_type_name} created (without REACTIVE_MOCK_ID condition)")}
+         notify_warning(socket, "#{test_type_name} created (without REACTIVE_MOCK_ID condition)")}
     end
   end
 
@@ -2335,18 +2667,24 @@ defmodule ReactiveProxyWeb.SearchLive do
     socket = maybe_load_timeline_data(socket, skip_timeline, tenant_id, date_range)
 
     if skip_timeline do
-      # Sort/page changes — always fast (LIMIT 20 with PK sort), run synchronously.
-      # Use a short timeout so pool exhaustion blocks the LiveView for at most 10 s.
-      {exchanges, read_error} =
-        load_exchanges(query, socket.assigns, current_user, tenant_id, per_page, offset,
-          timeout: 10_000
-        )
+      # Sort/page changes: if chunked search is active, paginate from accumulated results.
+      # Otherwise, use the existing synchronous query path.
+      if socket.assigns.chunked_search_active and socket.assigns.accumulated_results != [] do
+        paginate_accumulated_results(socket)
+      else
+        # Sort/page changes — always fast (LIMIT 20 with PK sort), run synchronously.
+        # Use a short timeout so pool exhaustion blocks the LiveView for at most 10 s.
+        {exchanges, read_error} =
+          load_exchanges(query, socket.assigns, current_user, tenant_id, per_page, offset,
+            timeout: 10_000
+          )
 
-      log_search_results(Enum.take(exchanges, per_page), current_page, socket.assigns)
+        log_search_results(Enum.take(exchanges, per_page), current_page, socket.assigns)
 
-      socket
-      |> apply_search_results(exchanges, per_page, current_page)
-      |> handle_search_errors(query_error, read_error)
+        socket
+        |> apply_search_results(exchanges, per_page, current_page)
+        |> handle_search_errors(query_error, read_error)
+      end
     else
       if query_error do
         # Query failed to build — no point running a task; just show the error.
@@ -2357,74 +2695,268 @@ defmodule ReactiveProxyWeb.SearchLive do
         |> clear_timeline_data()
         |> handle_search_errors(query_error, nil)
       else
-        # Full search — run async so the LiveView stays responsive and cancel works
-        search_ref = make_ref()
-        lv_pid = self()
+        # Check if chunked search is needed: text filters active + large dataset
+        should_chunk = should_use_chunked_search?(socket.assigns.filters, date_range, tenant_id)
 
-        # Capture sort/filter state so the async task uses a consistent snapshot.
-        # LiveView assigns can change between task spawn and result delivery (e.g.
-        # sort restriction activating mid-search), so the task uses this frozen copy.
-        # Snapshot must contain every field read by build_paginated_query/4.
-        assigns_snapshot = %{
-          sort_restricted: socket.assigns.sort_restricted,
-          sort_field: socket.assigns.sort_field,
-          sort_direction: socket.assigns.sort_direction
-        }
+        if should_chunk do
+          # Build query WITHOUT date range — chunks provide their own time windows
+          # via constrain_query_to_chunk to avoid duplicate date conditions in SQL.
+          {chunk_query, chunk_query_error} = build_search_query(socket.assigns, {nil, nil})
 
-        # Terminate any stale in-flight search task so it releases its DB connection
-        # immediately rather than waiting up to 60s for the Ecto timeout.
-        # The result would be rejected via search_ref mismatch anyway.
-        if old_pid = socket.assigns.search_task_pid do
-          Task.Supervisor.terminate_child(ReactiveProxy.TaskSupervisor, old_pid)
-        end
-
-        start_result =
-          Task.Supervisor.start_child(ReactiveProxy.TaskSupervisor, fn ->
-            result =
-              try do
-                load_exchanges(query, assigns_snapshot, current_user, tenant_id, per_page, offset)
-              rescue
-                e ->
-                  Logger.error(
-                    "[Search] Task exception: #{Exception.message(e)}\n#{Exception.format_stacktrace(__STACKTRACE__)}"
-                  )
-
-                  {[], Exception.message(e)}
-              end
-
-            send(
-              lv_pid,
-              {:search_result, search_ref, result, query_error, per_page, current_page}
-            )
-          end)
-
-        case start_result do
-          {:ok, task_pid} ->
-            # Watchdog: if the task stalls (e.g. pool exhausted, lock wait beyond Ecto timeout),
-            # wake the LiveView so it can reset loading state instead of staying stuck.
-            # Cancel the previous watchdog first — its search_ref no longer matches anyway,
-            # but cancelling avoids unnecessary process mailbox noise.
-            if ref = socket.assigns.search_timeout_ref, do: Process.cancel_timer(ref)
-
-            search_timeout_ref =
-              Process.send_after(lv_pid, {:search_timeout, search_ref}, @search_timeout_ms)
-
-            socket
-            |> assign(:search_task_pid, task_pid)
-            |> assign(:search_loading, true)
-            |> assign(:search_ref, search_ref)
-            |> assign(:search_timeout_ref, search_timeout_ref)
-            |> assign(:has_more_pages, false)
-
-          {:error, reason} ->
-            Logger.error("[Search] Failed to start search task: #{inspect(reason)}")
-
+          if chunk_query_error do
             socket
             |> assign(:search_loading, false)
-            |> notify_error("Search failed to start. Please try again.")
+            |> clear_timeline_data()
+            |> handle_search_errors(chunk_query_error, nil)
+          else
+            start_chunked_search(socket, chunk_query, date_range, tenant_id, current_user)
+          end
+        else
+          # Standard single-query async search
+          start_standard_async_search(
+            socket,
+            query,
+            query_error,
+            current_user,
+            tenant_id,
+            per_page,
+            offset
+          )
         end
       end
     end
+  end
+
+  # Standard single-query async search (extracted from load_and_filter_data)
+  defp start_standard_async_search(
+         socket,
+         query,
+         query_error,
+         current_user,
+         tenant_id,
+         per_page,
+         offset
+       ) do
+    search_ref = make_ref()
+    lv_pid = self()
+    current_page = socket.assigns.current_page
+
+    assigns_snapshot = %{
+      sort_restricted: socket.assigns.sort_restricted,
+      sort_field: socket.assigns.sort_field,
+      sort_direction: socket.assigns.sort_direction
+    }
+
+    if old_pid = socket.assigns.search_task_pid do
+      Task.Supervisor.terminate_child(ReactiveProxy.TaskSupervisor, old_pid)
+    end
+
+    start_result =
+      Task.Supervisor.start_child(ReactiveProxy.TaskSupervisor, fn ->
+        result =
+          try do
+            load_exchanges(query, assigns_snapshot, current_user, tenant_id, per_page, offset)
+          rescue
+            e ->
+              Logger.error(
+                "[Search] Task exception: #{Exception.message(e)}\n#{Exception.format_stacktrace(__STACKTRACE__)}"
+              )
+
+              {[], Exception.message(e)}
+          end
+
+        send(
+          lv_pid,
+          {:search_result, search_ref, result, query_error, per_page, current_page}
+        )
+      end)
+
+    case start_result do
+      {:ok, task_pid} ->
+        if ref = socket.assigns.search_timeout_ref, do: Process.cancel_timer(ref)
+
+        search_timeout_ref =
+          Process.send_after(lv_pid, {:search_timeout, search_ref}, @search_timeout_ms)
+
+        socket
+        |> assign(:search_task_pid, task_pid)
+        |> assign(:search_loading, true)
+        |> assign(:search_ref, search_ref)
+        |> assign(:search_timeout_ref, search_timeout_ref)
+        |> assign(:has_more_pages, false)
+        |> assign(:chunked_search_active, false)
+
+      {:error, reason} ->
+        Logger.error("[Search] Failed to start search task: #{inspect(reason)}")
+
+        socket
+        |> assign(:search_loading, false)
+        |> notify_error("Search failed to start. Please try again.")
+    end
+  end
+
+  # Determine if the search should use chunked scanning.
+  # Only triggers when text filters (url, headers, body) are active — these produce
+  # ILIKE/sequential scans that can timeout on large tables. Status, method, and
+  # time-range-only searches use indexed lookups and don't need chunking.
+  # For small datasets, the first boundary query returns nil and it completes in
+  # a single chunk (same perf as non-chunked path).
+  defp should_use_chunked_search?(filters, _date_range, tenant_id) do
+    tenant_id != nil and has_text_search_filters?(filters)
+  end
+
+  # Check if any text/ILIKE filters are active (URL, headers, body, query_params)
+  defp has_text_search_filters?(filters) do
+    text_filter_keys = ["url", "headers", "body", "query_params"]
+
+    Enum.any?(text_filter_keys, fn key ->
+      value = filters[key]
+      value != nil and value != ""
+    end)
+  end
+
+  # Find the lower boundary for a chunk: the timestamp `chunk_size` rows before chunk_upper.
+  # Returns nil if fewer than chunk_size rows remain (this is the last chunk).
+  defp find_chunk_lower_boundary(tenant_id, from_date, chunk_upper, chunk_size) do
+    import Ecto.Query
+
+    case Ecto.UUID.dump(tenant_id) do
+      {:ok, tenant_uuid} ->
+        query =
+          from(e in "http_exchanges",
+            where: e.tenant_id == ^tenant_uuid,
+            where: e.requested_at <= ^chunk_upper,
+            order_by: [desc: e.requested_at],
+            offset: ^chunk_size,
+            limit: 1,
+            select: e.requested_at
+          )
+
+        query =
+          if from_date, do: from(e in query, where: e.requested_at >= ^from_date), else: query
+
+        case ReactiveProxy.SearchRepo.one(query, timeout: 30_000) do
+          nil -> nil
+          %NaiveDateTime{} = ndt -> DateTime.from_naive!(ndt, "Etc/UTC")
+          %DateTime{} = dt -> dt
+        end
+
+      :error ->
+        Logger.warning(
+          "[Search] Invalid tenant_id in find_chunk_lower_boundary, treating as last chunk"
+        )
+
+        nil
+    end
+  rescue
+    e ->
+      Logger.warning("[Search] Boundary query failed: #{Exception.message(e)}")
+      # Treat as last chunk — scan everything remaining
+      nil
+  end
+
+  # Adapt chunk size based on how long the previous chunk took.
+  # Fast chunks → grow (scan more per round), slow chunks → shrink (avoid timeouts).
+  defp adapt_chunk_size(current_size, elapsed_ms) do
+    next =
+      cond do
+        elapsed_ms < @chunk_target_fast_ms -> current_size * 2
+        elapsed_ms > @chunk_target_slow_ms -> div(current_size, 2)
+        true -> current_size
+      end
+
+    next |> max(@min_chunk_size) |> min(@max_chunk_size)
+  end
+
+  # Start a chunked search: set state and send message to begin scanning.
+  # Boundary computation is deferred to the async task to avoid blocking the LiveView.
+  defp start_chunked_search(socket, query, date_range, tenant_id, current_user) do
+    Logger.info("[Search] Starting chunked search for large dataset")
+
+    search_ref = make_ref()
+
+    # Terminate any existing search task
+    if old_pid = socket.assigns.search_task_pid do
+      Task.Supervisor.terminate_child(ReactiveProxy.TaskSupervisor, old_pid)
+    end
+
+    if ref = socket.assigns.search_timeout_ref, do: Process.cancel_timer(ref)
+
+    {_from_date, to_date} = date_range
+
+    socket =
+      socket
+      |> assign(:chunked_search_active, true)
+      |> assign(:chunked_date_range, date_range)
+      |> assign(:next_chunk_upper, to_date || DateTime.utc_now())
+      |> assign(:current_chunk_index, 0)
+      |> assign(:current_chunk_size, @initial_chunk_size)
+      |> assign(:accumulated_results, [])
+      |> assign(:accumulated_count, 0)
+      |> assign(:rows_scanned, 0)
+      |> assign(:scan_complete, false)
+      |> assign(:search_loading, true)
+      |> assign(:search_ref, search_ref)
+      |> assign(:search_task_pid, nil)
+      |> assign(
+        :search_timeout_ref,
+        Process.send_after(self(), {:search_timeout, search_ref}, @search_timeout_ms)
+      )
+      |> assign(:has_more_pages, false)
+
+    # Start scanning — boundaries will be computed in the first async task
+    send(self(), {:search_next_chunk, search_ref, query, tenant_id, current_user})
+
+    socket
+  end
+
+  # Paginate from accumulated results (used during chunked search for page changes)
+  defp paginate_accumulated_results(socket) do
+    per_page = @page_size
+    current_page = socket.assigns.current_page
+    offset = (current_page - 1) * per_page
+    accumulated = socket.assigns.accumulated_results
+
+    page_results = Enum.slice(accumulated, offset, per_page)
+    has_more = length(accumulated) > offset + per_page or not socket.assigns.scan_complete
+
+    socket
+    |> stream(:http_exchanges, page_results, reset: true)
+    |> assign(:displayed_count, length(page_results))
+    |> assign(:has_more_pages, has_more)
+  end
+
+  # Resume chunked search if paginating beyond accumulated results
+  defp maybe_resume_chunked_search(socket) do
+    if socket.assigns.chunked_search_active and not socket.assigns.scan_complete and
+         not socket.assigns.search_loading do
+      per_page = @page_size
+      current_page = socket.assigns.current_page
+      needed = current_page * per_page + 1
+      available = length(socket.assigns.accumulated_results)
+
+      if available < needed do
+        resume_chunked_search(socket)
+      else
+        socket
+      end
+    else
+      socket
+    end
+  end
+
+  # Resume scanning from where we left off
+  defp resume_chunked_search(socket) do
+    ref = socket.assigns.search_ref
+    # Build query WITHOUT date range — chunks provide their own time windows
+    # (same as start_chunked_search to avoid duplicate date conditions)
+    {query, _query_error} = build_search_query(socket.assigns, {nil, nil})
+    tenant_id = get_tenant_id(socket.assigns)
+    current_user = socket.assigns[:current_user]
+
+    socket = assign(socket, :search_loading, true)
+    send(self(), {:search_next_chunk, ref, query, tenant_id, current_user})
+    socket
   end
 
   defp build_search_query(assigns, date_range) do
@@ -2471,8 +3003,15 @@ defmodule ReactiveProxyWeb.SearchLive do
 
   defp load_exchanges(query, assigns, current_user, tenant_id, per_page, offset, opts \\ []) do
     # Fetch one extra row to detect whether more pages exist (sentinel row pattern)
-    paginated_query = build_paginated_query(query, assigns, per_page + 1, offset)
-    timeout = Keyword.get(opts, :timeout, 60_000)
+    paginated_query =
+      query
+      |> build_paginated_query(assigns, per_page + 1, offset)
+      # Route through SearchRepo (separate pool, 30s statement_timeout)
+      |> Ash.Query.set_context(%{data_layer: %{repo: ReactiveProxy.SearchRepo}})
+
+    # Ash timeout should exceed SearchRepo's 30s statement_timeout so PostgreSQL
+    # cancels the query gracefully before Ash kills the Task.
+    timeout = Keyword.get(opts, :timeout, 35_000)
 
     case Ash.read(paginated_query, actor: current_user, tenant: tenant_id, timeout: timeout) do
       {:ok, results} ->
@@ -2557,16 +3096,58 @@ defmodule ReactiveProxyWeb.SearchLive do
     cond do
       query_error ->
         Logger.error("[Search] Query build failed, notifying user: #{inspect(query_error)}")
-        notify_error(socket, "Search query is invalid")
+
+        socket
+        |> assign(:error_message, "Search query is invalid")
+        |> clear_timeline_data()
+        |> notify_error("Search query is invalid")
+
+      read_error && timeout_error?(read_error) ->
+        Logger.error("[Search] Query timed out: #{inspect(read_error)}")
+
+        msg = "Query timed out. Try a shorter time range or more specific filters."
+
+        socket
+        |> assign(:error_message, msg)
+        |> clear_timeline_data()
+        |> notify_error(msg)
 
       read_error ->
         Logger.error("[Search] Read query failed: #{inspect(read_error)}")
-        notify_error(socket, "Failed to load results. Please try again.")
+
+        socket
+        |> assign(:error_message, "Failed to load results. Please try again.")
+        |> clear_timeline_data()
+        |> notify_error("Failed to load results. Please try again.")
 
       true ->
         socket
+        |> assign(:error_message, nil)
     end
   end
+
+  defp timeout_error?(%Ash.Error.Invalid{errors: errors}) do
+    Enum.any?(errors, &match?(%Ash.Error.Invalid.Timeout{}, &1))
+  end
+
+  defp timeout_error?(%Ash.Error.Unknown{errors: errors}) do
+    Enum.any?(errors, fn
+      # Match Postgrex.Error with SQLSTATE 57014 (query_canceled) — locale-independent
+      %Ash.Error.Unknown.UnknownError{
+        error: %Postgrex.Error{postgres: %{code: :query_canceled}}
+      } ->
+        true
+
+      # Fallback: match wrapped string errors for DBConnection timeouts
+      %Ash.Error.Unknown.UnknownError{error: msg} when is_binary(msg) ->
+        String.contains?(msg, "due to a timeout")
+
+      _ ->
+        false
+    end)
+  end
+
+  defp timeout_error?(_), do: false
 
   defp maybe_load_timeline_data(socket, true, _tenant_id, _date_range), do: socket
 
@@ -2581,6 +3162,25 @@ defmodule ReactiveProxyWeb.SearchLive do
 
   defp maybe_load_timeline_data(socket, false, _tenant_id, _date_range) do
     clear_timeline_data(socket)
+  end
+
+  # Cancel in-flight timeline when we already know the answer (e.g. main query returned 0 rows).
+  # Unlike clear_timeline_data, this sets total_count to 0 (known) rather than nil (unknown).
+  defp cancel_timeline(socket) do
+    if pid = socket.assigns.timeline_task_pid do
+      Task.Supervisor.terminate_child(ReactiveProxy.TaskSupervisor, pid)
+    end
+
+    if ref = socket.assigns.timeline_timeout_ref, do: Process.cancel_timer(ref)
+
+    socket
+    |> assign(:timeline_load_ref, make_ref())
+    |> assign(:timeline_loading, false)
+    |> assign(:timeline_has_data, false)
+    |> assign(:timeline_task_pid, nil)
+    |> assign(:timeline_timeout_ref, nil)
+    |> assign(:timeline_count_accumulator, 0)
+    |> assign(:total_count, 0)
   end
 
   defp clear_timeline_data(socket) do
@@ -2768,9 +3368,10 @@ defmodule ReactiveProxyWeb.SearchLive do
     |> Enum.count(fn
       {"methods", methods} -> methods != nil and methods != []
       {"row_limit", _} -> false
-      # Don't count default time_range value
-      {"time_range", "5"} -> false
-      {"time_range", value} -> value != nil and value != ""
+      # Time range controls are not search filters
+      {"time_range", _} -> false
+      {"date_from", _} -> false
+      {"date_to", _} -> false
       {_, value} -> value != nil and value != ""
     end)
   end
@@ -3592,6 +4193,17 @@ defmodule ReactiveProxyWeb.SearchLive do
     |> assign(:search_ref, nil)
     |> assign(:search_task_pid, nil)
     |> assign(:search_timeout_ref, nil)
+    |> assign(:error_message, nil)
+    # Chunked search state
+    |> assign(:chunked_search_active, false)
+    |> assign(:next_chunk_upper, nil)
+    |> assign(:current_chunk_size, @initial_chunk_size)
+    |> assign(:chunked_date_range, {nil, nil})
+    |> assign(:current_chunk_index, 0)
+    |> assign(:accumulated_results, [])
+    |> assign(:accumulated_count, 0)
+    |> assign(:rows_scanned, 0)
+    |> assign(:scan_complete, false)
   end
 
   defp get_memory do

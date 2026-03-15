@@ -26,6 +26,10 @@ defmodule ReactiveProxyWeb.Search.SimpleSearchTab do
       |> assign(:total_count, assigns.total_count)
       |> assign(:timeline_loading, assigns.timeline_loading)
       |> assign(:search_loading, assigns[:search_loading] || false)
+      |> assign(:chunked_search_active, assigns[:chunked_search_active] || false)
+      |> assign(:rows_scanned, assigns[:rows_scanned] || 0)
+      |> assign(:accumulated_count, assigns[:accumulated_count] || 0)
+      |> assign(:scan_complete, assigns[:scan_complete] || false)
       |> assign(:initialized, true)
 
     {:ok, socket}
@@ -88,8 +92,6 @@ defmodule ReactiveProxyWeb.Search.SimpleSearchTab do
       end
 
     send(self(), {:update_simple_filters, updated_filters})
-    # Auto-trigger search so results update immediately
-    send(self(), :simple_search)
 
     {:noreply,
      socket

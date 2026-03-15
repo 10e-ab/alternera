@@ -46,6 +46,12 @@
         total_count={@total_count}
         timeline_loading={@timeline_loading}
         search_loading={@search_loading}
+        chunked_search_active={@chunked_search_active}
+        rows_scanned={
+          if(@search_loading, do: @rows_scanned + @current_chunk_size, else: @rows_scanned)
+        }
+        accumulated_count={@accumulated_count}
+        scan_complete={@scan_complete}
       />
     <% else %>
       <.live_component
@@ -68,6 +74,12 @@
         save_form={@save_form}
         current_user={@current_user}
         current_tenant_id={@current_tenant_id}
+        chunked_search_active={@chunked_search_active}
+        rows_scanned={
+          if(@search_loading, do: @rows_scanned + @current_chunk_size, else: @rows_scanned)
+        }
+        accumulated_count={@accumulated_count}
+        scan_complete={@scan_complete}
       />
     <% end %>
 
@@ -77,6 +89,7 @@
         stream={@streams.http_exchanges}
         timezone={@timezone}
         displayed_count={@displayed_count}
+        empty_message={@error_message || "No HTTP exchanges found"}
         show_ignore_buttons={@recording_mode == :record_all}
         show_file_storage_buttons={true}
         show_filter_buttons={@search_mode == "advanced"}
@@ -94,30 +107,13 @@
       />
 
       <%!-- Pagination Controls --%>
-      <div
-        :if={@displayed_count > 0}
-        data-palette-pagination
-        class="mt-4 flex items-center justify-between text-sm text-gray-500 dark:text-gray-400"
-      >
-        <span>Showing {format_integer(@displayed_count)} results</span>
-        <div class="flex items-center gap-2">
-          <button
-            :if={@current_page > 1}
-            phx-click="prev_page"
-            class="px-3 py-1.5 rounded-md bg-gray-100 dark:bg-gray-700 hover:bg-gray-200 dark:hover:bg-gray-600"
-          >
-            Previous
-          </button>
-          <span>Page {@current_page}</span>
-          <button
-            :if={@has_more_pages}
-            phx-click="next_page"
-            class="px-3 py-1.5 rounded-md bg-gray-100 dark:bg-gray-700 hover:bg-gray-200 dark:hover:bg-gray-600"
-          >
-            Next
-          </button>
-        </div>
-      </div>
+      <.reactive_pagination
+        current_page={@current_page}
+        has_next_page={@has_more_pages}
+        displayed_count={@displayed_count}
+        prev_event="prev_page"
+        next_event="next_page"
+      />
     </div>
   </div>
 </Layouts.app>

@@ -15,6 +15,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
   alias ReactiveProxy.Settings
   alias ReactiveProxy.SSL.CertificateExtractor
   alias ReactiveProxy.SSL.UpstreamCaCertificate
+  alias ReactiveProxyWeb.ProxyMonitor.PaginationHelpers
+  alias ReactiveProxyWeb.ProxyMonitor.Shared.ScanCap
 
   import ReactiveProxyWeb.NotificationHelpers
   import ReactiveProxyWeb.CertificateErrorComponents
@@ -35,12 +37,15 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
      |> assign(:error_filters, default_filters())
      |> assign(:error_filter_form, to_form(default_filters()))
      |> assign(:errors_active_filter_count, 0)
-     |> assign(:errors_total_count, 0)
      |> assign(:errors_displayed_count, 0)
+     |> assign(:has_next_page, false)
      |> assign(:new_errors_count, 0)
      |> assign(:date_from, "")
      |> assign(:date_to, "")
+     |> assign(:loading, false)
      |> assign(:expanded_rows, MapSet.new())
+     |> assign(:scan_capped_from, nil)
+     |> assign(:scan_cap_limit, nil)
      |> stream(:error_exchanges, [])}
   end
 
@@ -65,6 +70,24 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
   def update(%{collapse_row: row_id}, socket) do
     expanded_rows = MapSet.delete(socket.assigns.expanded_rows, row_id)
     {:ok, assign(socket, :expanded_rows, expanded_rows)}
+  end
+
+  def update(%{set_time_range: :custom}, socket) do
+    {:ok,
+     socket
+     |> assign(:errors_time_range, :custom)
+     |> assign(:errors_custom_range, true)}
+  end
+
+  def update(%{set_time_range: time_range}, socket) do
+    {:ok,
+     socket
+     |> assign(:errors_time_range, time_range)
+     |> assign(:errors_custom_range, false)
+     |> assign(:date_from, "")
+     |> assign(:date_to, "")
+     |> assign(:errors_page, 1)
+     |> load_errors()}
   end
 
   def update(%{clear_filters: true}, socket) do
@@ -147,13 +170,10 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
   def handle_event("errors_page_change", %{"page" => page_str}, socket) do
     page = SafeParams.to_page(page_str)
 
-    errors = load_error_list(socket, page: page)
-
     socket =
       socket
       |> assign(:errors_page, page)
-      |> stream(:error_exchanges, errors, reset: true)
-      |> assign(:errors_displayed_count, length(errors))
+      |> load_errors()
       |> then(fn s ->
         if page == 1, do: assign(s, :new_errors_count, 0), else: s
       end)
@@ -197,17 +217,12 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
   def handle_event("change_errors_time_range", %{"time_range" => time_range_str}, socket) do
     time_range = SafeParams.to_time_range(time_range_str)
 
-    total_count = count_errors(socket, time_range)
-    errors = load_error_list(socket, time_range: time_range, page: 1)
-
     socket =
       socket
       |> assign(:errors_time_range, time_range)
       |> assign(:errors_custom_range, false)
       |> assign(:errors_page, 1)
-      |> assign(:errors_total_count, total_count)
-      |> stream(:error_exchanges, errors, reset: true)
-      |> assign(:errors_displayed_count, length(errors))
+      |> load_errors()
 
     notify_parent({:url_params_changed, %{"time_range" => time_range_str}})
 
@@ -224,10 +239,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
 
   def handle_event("update_error_filters", %{"error_filters" => filters}, socket) do
     active_count = count_active_filters(filters)
-    time_range = get_effective_time_range(socket)
-
-    total_count = count_errors(socket, time_range, filters)
-    errors = load_error_list(socket, time_range: time_range, filters: filters, page: 1)
 
     socket =
       socket
@@ -235,9 +246,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
       |> assign(:error_filter_form, to_form(filters))
       |> assign(:errors_active_filter_count, active_count)
       |> assign(:errors_page, 1)
-      |> assign(:errors_total_count, total_count)
-      |> stream(:error_exchanges, errors, reset: true)
-      |> assign(:errors_displayed_count, length(errors))
+      |> load_errors()
 
     notify_parent({:error_filters_changed, filters})
 
@@ -354,10 +363,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
 
   defp do_clear_error_filters(socket) do
     filters = default_filters()
-    time_range = get_effective_time_range(socket)
-
-    total_count = count_errors(socket, time_range, filters)
-    errors = load_error_list(socket, time_range: time_range, filters: filters, page: 1)
 
     notify_parent({:error_filters_changed, filters})
 
@@ -366,9 +371,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
     |> assign(:error_filter_form, to_form(filters))
     |> assign(:errors_active_filter_count, 0)
     |> assign(:errors_page, 1)
-    |> assign(:errors_total_count, total_count)
-    |> stream(:error_exchanges, errors, reset: true)
-    |> assign(:errors_displayed_count, length(errors))
+    |> load_errors()
   end
 
   defp default_filters do
@@ -381,34 +384,65 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
   end
 
   defp load_errors(socket) do
+    socket = assign(socket, :loading, true)
     time_range = get_effective_time_range(socket)
     filters = socket.assigns.error_filters
+    page = socket.assigns.errors_page
+    per_page = socket.assigns.errors_per_page
+    tenant_id = socket.assigns.tenant_id
 
-    total_count = count_errors(socket, time_range, filters)
-    errors = load_error_list(socket, time_range: time_range, filters: filters, page: 1)
+    # Compute from_date for scan cap (single utc_now to avoid drift)
+    now = DateTime.utc_now()
+    from_date = DateTime.add(now, -time_range, :minute)
+
+    # When column filters are active, cap the scan window to prevent slow scans
+    {capped_from_date, scan_capped_from, scan_cap_limit} =
+      ScanCap.maybe_tighten_date_range(
+        from_date,
+        nil,
+        [
+          table: "certificate_errors",
+          timestamp_column: :occurred_at,
+          active_filter_count: count_active_filters(filters)
+        ],
+        tenant_id
+      )
+
+    effective_time_range =
+      DateTime.diff(now, capped_from_date, :minute) |> max(1)
+
+    {all_results, socket} =
+      case load_error_exchanges(effective_time_range, filters, socket.assigns.current_user,
+             page: page,
+             per_page: per_page + 1
+           ) do
+        {:ok, results} ->
+          {results, socket}
+
+        {:error, :timeout} ->
+          {[],
+           push_event(socket, "notification", %{
+             type: "error",
+             message: "SSL errors query timed out. Try a shorter time range or fewer filters."
+           })}
+
+        {:error, _reason} ->
+          {[],
+           push_event(socket, "notification", %{
+             type: "error",
+             message: "Failed to load SSL errors. Please try again."
+           })}
+      end
+
+    {errors, has_next_page} = PaginationHelpers.sentinel_pagination(all_results, per_page)
 
     socket
-    |> assign(:errors_total_count, total_count)
-    |> assign(:errors_page, 1)
+    |> assign(:loading, false)
+    |> assign(:has_next_page, has_next_page)
+    |> assign(:scan_capped_from, scan_capped_from)
+    |> assign(:scan_cap_limit, scan_cap_limit)
     |> stream(:error_exchanges, errors, reset: true)
     |> assign(:errors_displayed_count, length(errors))
-  end
-
-  defp load_error_list(socket, opts) do
-    time_range = Keyword.get(opts, :time_range, get_effective_time_range(socket))
-    filters = Keyword.get(opts, :filters, socket.assigns.error_filters)
-    page = Keyword.get(opts, :page, socket.assigns.errors_page)
-    per_page = socket.assigns.errors_per_page
-
-    load_error_exchanges(time_range, filters, socket.assigns.current_user,
-      page: page,
-      per_page: per_page
-    )
-  end
-
-  defp count_errors(socket, time_range, filters \\ nil) do
-    filters = filters || socket.assigns.error_filters
-    count_error_exchanges(time_range, filters, socket.assigns.current_user)
   end
 
   defp get_effective_time_range(socket) do
@@ -471,7 +505,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
         socket
         |> stream_insert(:error_exchanges, error, at: 0, limit: @page_size)
         |> update(:errors_displayed_count, &min(&1 + 1, @page_size))
-        |> update(:errors_total_count, &(&1 + 1))
       else
         update(socket, :new_errors_count, &(&1 + 1))
       end
@@ -513,12 +546,10 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
   end
 
   defp reload_errors(socket, action_description, host) do
-    errors = load_error_list(socket, [])
-
     socket
+    |> assign(:errors_page, 1)
     |> notify_success("Certificate #{action_description} for #{host}")
-    |> stream(:error_exchanges, errors, reset: true)
-    |> assign(:errors_displayed_count, length(errors))
+    |> load_errors()
   end
 
   defp count_active_filters(filters) do
@@ -542,31 +573,26 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
 
     actor = current_user || :system
 
-    case Ash.read(query, actor: actor, authorize?: current_user != nil) do
+    case Ash.read(query, actor: actor, authorize?: current_user != nil, timeout: 5_000) do
       {:ok, errors} ->
         Logger.info(
           "Loaded #{length(errors)} certificate errors (page #{page}, offset #{offset})"
         )
 
-        errors
+        {:ok, errors}
+
+      {:error, %Ash.Error.Invalid{errors: errors} = reason} ->
+        if Enum.any?(errors, &match?(%Ash.Error.Invalid.Timeout{}, &1)) do
+          Logger.error("SSL errors query timed out after 5s: #{inspect(reason)}")
+          {:error, :timeout}
+        else
+          Logger.error("Failed to load certificate errors: #{inspect(reason)}")
+          {:error, :query_failed}
+        end
 
       {:error, reason} ->
         Logger.error("Failed to load certificate errors: #{inspect(reason)}")
-        []
-    end
-  end
-
-  defp count_error_exchanges(time_range_minutes, filters, current_user) do
-    query = build_error_query(time_range_minutes, filters, current_user)
-    actor = current_user || :system
-
-    case Ash.count(query, actor: actor, authorize?: current_user != nil) do
-      {:ok, count} ->
-        count
-
-      {:error, reason} ->
-        Logger.error("Failed to count certificate errors: #{inspect(reason)}")
-        0
+        {:error, :query_failed}
     end
   end
 
@@ -625,8 +651,15 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
 
   defp apply_inbound_connection_id_filter(query, filters) do
     case Map.get(filters, "inbound_connection_id", "") do
-      "" -> query
-      conn_id -> Ash.Query.filter(query, inbound_connection_id == ^conn_id)
+      "" ->
+        query
+
+      conn_id ->
+        case Ecto.UUID.cast(conn_id) do
+          {:ok, _uuid} -> Ash.Query.filter(query, inbound_connection_id == ^conn_id)
+          # Not a valid UUID — no rows can match; use a literal impossible filter.
+          :error -> Ash.Query.filter(query, id == ^"00000000-0000-0000-0000-000000000000")
+        end
     end
   end
 

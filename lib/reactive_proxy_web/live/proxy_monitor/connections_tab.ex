@@ -13,6 +13,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
   import ReactiveProxyWeb.Components.ConnectionComponents
 
   alias ReactiveProxy.Repo
+  alias ReactiveProxyWeb.ProxyMonitor.PaginationHelpers
   alias ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers
 
   @page_size 20
@@ -32,11 +33,12 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
      |> assign(:conn_filters, default_filters())
      |> assign(:conn_filter_form, to_form(default_filters()))
      |> assign(:conn_active_filter_count, 0)
-     |> assign(:conn_total_count, 0)
+     |> assign(:has_next_page, false)
      |> assign(:conn_displayed_count, 0)
      |> assign(:new_conn_count, 0)
      |> assign(:date_from, "")
      |> assign(:date_to, "")
+     |> assign(:loading, false)
      |> assign(:expanded_rows, MapSet.new())
      |> assign(:stats_collapsed, false)
      |> assign(:conn_stats, default_stats())
@@ -227,11 +229,12 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
 
   def handle_event("conn_page_change", %{"page" => page_str}, socket) do
     page = SafeParams.to_page(page_str)
-    connections = load_connection_list(socket, page: page)
+    {connections, has_next_page} = load_connection_list(socket, page: page)
 
     socket =
       socket
       |> assign(:conn_page, page)
+      |> assign(:has_next_page, has_next_page)
       |> stream(:connections, connections, reset: true)
       |> assign(:conn_displayed_count, length(connections))
       |> then(fn s ->
@@ -265,8 +268,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
     time_range = SafeParams.to_time_range(time_range_str)
     filters = socket.assigns.conn_filters
 
-    total_count = count_connections(socket, time_range)
-    connections = load_connection_list(socket, time_range: time_range, page: 1)
+    {connections, has_next_page} = load_connection_list(socket, time_range: time_range, page: 1)
 
     stats =
       load_connection_stats(socket.assigns.subtab, socket.assigns.tenant_id, time_range, filters)
@@ -276,7 +278,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
       |> assign(:conn_time_range, time_range)
       |> assign(:conn_custom_range, false)
       |> assign(:conn_page, 1)
-      |> assign(:conn_total_count, total_count)
+      |> assign(:has_next_page, has_next_page)
       |> assign(:conn_stats, stats)
       |> stream(:connections, connections, reset: true)
       |> assign(:conn_displayed_count, length(connections))
@@ -300,8 +302,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
     active_count = count_active_filters(filters, socket.assigns.subtab)
     time_range = get_effective_time_range(socket)
 
-    total_count = count_connections(socket, time_range, filters)
-    connections = load_connection_list(socket, time_range: time_range, filters: filters, page: 1)
+    {connections, has_next_page} =
+      load_connection_list(socket, time_range: time_range, filters: filters, page: 1)
 
     stats =
       load_connection_stats(socket.assigns.subtab, socket.assigns.tenant_id, time_range, filters)
@@ -312,7 +314,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
       |> assign(:conn_filter_form, to_form(filters))
       |> assign(:conn_active_filter_count, active_count)
       |> assign(:conn_page, 1)
-      |> assign(:conn_total_count, total_count)
+      |> assign(:has_next_page, has_next_page)
       |> assign(:conn_stats, stats)
       |> stream(:connections, connections, reset: true)
       |> assign(:conn_displayed_count, length(connections))
@@ -359,8 +361,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
     filters = default_filters()
     time_range = get_effective_time_range(socket)
 
-    total_count = count_connections(socket, time_range, filters)
-    connections = load_connection_list(socket, time_range: time_range, filters: filters, page: 1)
+    {connections, has_next_page} =
+      load_connection_list(socket, time_range: time_range, filters: filters, page: 1)
 
     stats =
       load_connection_stats(socket.assigns.subtab, socket.assigns.tenant_id, time_range, filters)
@@ -372,7 +374,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
     |> assign(:conn_filter_form, to_form(filters))
     |> assign(:conn_active_filter_count, 0)
     |> assign(:conn_page, 1)
-    |> assign(:conn_total_count, total_count)
+    |> assign(:has_next_page, has_next_page)
     |> assign(:conn_stats, stats)
     |> stream(:connections, connections, reset: true)
     |> assign(:conn_displayed_count, length(connections))
@@ -391,17 +393,19 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
   end
 
   defp load_connections(socket) do
+    socket = assign(socket, :loading, true)
     time_range = get_effective_time_range(socket)
     filters = socket.assigns.conn_filters
 
-    total_count = count_connections(socket, time_range, filters)
-    connections = load_connection_list(socket, time_range: time_range, filters: filters, page: 1)
+    {connections, has_next_page} =
+      load_connection_list(socket, time_range: time_range, filters: filters, page: 1)
 
     stats =
       load_connection_stats(socket.assigns.subtab, socket.assigns.tenant_id, time_range, filters)
 
     socket
-    |> assign(:conn_total_count, total_count)
+    |> assign(:loading, false)
+    |> assign(:has_next_page, has_next_page)
     |> assign(:conn_page, 1)
     |> assign(:conn_stats, stats)
     |> stream(:connections, connections, reset: true)
@@ -415,15 +419,14 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
     per_page = socket.assigns.conn_per_page
     offset = (page - 1) * per_page
 
-    query_connections(socket.assigns.subtab, socket.assigns.tenant_id, time_range, filters,
-      limit: per_page,
-      offset: offset
-    )
-  end
+    all_results =
+      query_connections(socket.assigns.subtab, socket.assigns.tenant_id, time_range, filters,
+        limit: per_page + 1,
+        offset: offset
+      )
 
-  defp count_connections(socket, time_range, filters \\ nil) do
-    filters = filters || socket.assigns.conn_filters
-    count_connection_query(socket.assigns.subtab, socket.assigns.tenant_id, time_range, filters)
+    {connections, has_next_page} = PaginationHelpers.sentinel_pagination(all_results, per_page)
+    {connections, has_next_page}
   end
 
   defp get_effective_time_range(socket) do
@@ -492,7 +495,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
           socket
           |> stream_insert(:connections, conn_data, at: 0, limit: @page_size)
           |> update(:conn_displayed_count, &min(&1 + 1, @page_size))
-          |> update(:conn_total_count, &(&1 + 1))
         else
           update(socket, :new_conn_count, &(&1 + 1))
         end
@@ -746,28 +748,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
     error ->
       Logger.error("Failed to query outbound connections: #{inspect(error)}")
       []
-  end
-
-  defp count_connection_query("inbound", tenant_id, time_range, filters) do
-    "inbound_connections"
-    |> base_inbound_query(tenant_id, time_range)
-    |> apply_inbound_filters(filters)
-    |> Repo.aggregate(:count)
-  rescue
-    error ->
-      Logger.error("Failed to count inbound connections: #{inspect(error)}")
-      0
-  end
-
-  defp count_connection_query("outbound", tenant_id, time_range, filters) do
-    "outbound_connections"
-    |> base_outbound_query(tenant_id, time_range)
-    |> apply_outbound_filters(filters)
-    |> Repo.aggregate(:count)
-  rescue
-    error ->
-      Logger.error("Failed to count outbound connections: #{inspect(error)}")
-      0
   end
 
   defp base_inbound_query(table, tenant_id, time_range) do

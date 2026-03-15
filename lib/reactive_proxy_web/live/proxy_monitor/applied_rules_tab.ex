@@ -12,6 +12,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.AppliedRulesTab do
   require Ash.Query
 
   alias ReactiveProxy.RoutingRules.RuleExecution
+  alias ReactiveProxyWeb.ProxyMonitor.PaginationHelpers
+  alias ReactiveProxyWeb.ProxyMonitor.Shared.ScanCap
 
   import ReactiveProxyWeb.Components.RuleExecutionComponents, only: [applied_rules_table: 1]
 
@@ -24,7 +26,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.AppliedRulesTab do
      |> assign(:initialized, false)
      |> assign(:rules_page, 1)
      |> assign(:rules_per_page, @page_size)
-     |> assign(:rules_total_count, 0)
+     |> assign(:has_next_page, false)
      |> assign(:new_rules_count, 0)
      |> assign(:paused, false)
      |> assign(:pending_updates, 0)
@@ -33,9 +35,12 @@ defmodule ReactiveProxyWeb.ProxyMonitor.AppliedRulesTab do
      |> assign(:rules_filters, default_filters())
      |> assign(:filter_form, to_form(default_filters()))
      |> assign(:rules_active_filter_count, 0)
+     |> assign(:loading, false)
      |> assign(:expanded_rows, MapSet.new())
      |> assign(:date_from, "")
      |> assign(:date_to, "")
+     |> assign(:scan_capped_from, nil)
+     |> assign(:scan_cap_limit, nil)
      |> stream(:rule_executions, [])}
   end
 
@@ -64,6 +69,24 @@ defmodule ReactiveProxyWeb.ProxyMonitor.AppliedRulesTab do
 
   def update(%{clear_filters: true}, socket) do
     {:ok, do_clear_rules_filters(socket)}
+  end
+
+  def update(%{set_time_range: :custom}, socket) do
+    {:ok,
+     socket
+     |> assign(:rules_time_range, :custom)
+     |> assign(:rules_custom_range, true)}
+  end
+
+  def update(%{set_time_range: time_range}, socket) do
+    {:ok,
+     socket
+     |> assign(:rules_time_range, time_range)
+     |> assign(:rules_custom_range, false)
+     |> assign(:date_from, "")
+     |> assign(:date_to, "")
+     |> assign(:rules_page, 1)
+     |> load_rule_executions()}
   end
 
   def update(%{refresh: true}, socket) do
@@ -160,17 +183,13 @@ defmodule ReactiveProxyWeb.ProxyMonitor.AppliedRulesTab do
 
     active_count = count_active_filters(normalized_filters)
 
-    total_count = count_rule_executions(socket, normalized_filters)
-    executions = load_rule_list(socket, filters: normalized_filters, page: 1)
-
     socket =
       socket
       |> assign(:rules_filters, normalized_filters)
       |> assign(:filter_form, to_form(normalized_filters))
       |> assign(:rules_active_filter_count, active_count)
       |> assign(:rules_page, 1)
-      |> assign(:rules_total_count, total_count)
-      |> stream(:rule_executions, executions, reset: true)
+      |> load_rule_executions()
 
     # Notify parent for URL sync
     notify_parent({:url_params_changed, filters_to_url_params(normalized_filters)})
@@ -196,18 +215,12 @@ defmodule ReactiveProxyWeb.ProxyMonitor.AppliedRulesTab do
   def handle_event("change_rules_time_range", %{"time_range" => time_range_str}, socket) do
     time_range = String.to_integer(time_range_str)
 
-    total_count =
-      count_rule_executions(socket, socket.assigns.rules_filters, time_range: time_range)
-
-    executions = load_rule_list(socket, time_range: time_range, page: 1)
-
     socket =
       socket
       |> assign(:rules_time_range, time_range)
       |> assign(:rules_custom_range, false)
       |> assign(:rules_page, 1)
-      |> assign(:rules_total_count, total_count)
-      |> stream(:rule_executions, executions, reset: true)
+      |> load_rule_executions()
 
     notify_parent({:url_params_changed, %{"time_range" => time_range_str}})
 
@@ -225,12 +238,10 @@ defmodule ReactiveProxyWeb.ProxyMonitor.AppliedRulesTab do
   def handle_event("rules_page_change", %{"page" => page_str}, socket) do
     page = String.to_integer(page_str)
 
-    executions = load_rule_list(socket, page: page)
-
     socket =
       socket
       |> assign(:rules_page, page)
-      |> stream(:rule_executions, executions, reset: true)
+      |> load_rule_executions()
       # Reset counter when navigating to page 1
       |> then(fn socket ->
         if page == 1 do
@@ -257,9 +268,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.AppliedRulesTab do
   defp do_clear_rules_filters(socket) do
     initial_filters = default_filters()
 
-    total_count = count_rule_executions(socket, initial_filters)
-    executions = load_rule_list(socket, filters: initial_filters, page: 1)
-
     notify_parent(
       {:url_params_changed,
        %{
@@ -276,8 +284,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.AppliedRulesTab do
     |> assign(:filter_form, to_form(initial_filters))
     |> assign(:rules_active_filter_count, 0)
     |> assign(:rules_page, 1)
-    |> assign(:rules_total_count, total_count)
-    |> stream(:rule_executions, executions, reset: true)
+    |> load_rule_executions()
   end
 
   defp default_filters do
@@ -318,13 +325,9 @@ defmodule ReactiveProxyWeb.ProxyMonitor.AppliedRulesTab do
     # Only reload if we have both dates
     socket =
       if date_from != "" and date_to != "" do
-        total_count = count_rule_executions(socket, socket.assigns.rules_filters)
-        executions = load_rule_list(socket, page: 1)
-
         socket
         |> assign(:rules_page, 1)
-        |> assign(:rules_total_count, total_count)
-        |> stream(:rule_executions, executions, reset: true)
+        |> load_rule_executions()
       else
         socket
       end
@@ -460,44 +463,73 @@ defmodule ReactiveProxyWeb.ProxyMonitor.AppliedRulesTab do
   # Data loading functions
 
   defp load_rule_executions(socket) do
+    socket = assign(socket, :loading, true)
+    page = socket.assigns.rules_page
+    per_page = socket.assigns.rules_per_page
     filters = socket.assigns.rules_filters
-    total_count = count_rule_executions(socket, filters)
-    executions = load_rule_list(socket, page: 1)
-
-    socket
-    |> assign(:rules_total_count, total_count)
-    |> stream(:rule_executions, executions, reset: true)
-  end
-
-  defp count_rule_executions(socket, filters, opts \\ []) do
     tenant_id = socket.assigns.tenant_id
-    current_user = socket.assigns.current_user
-    time_range = Keyword.get(opts, :time_range, socket.assigns.rules_time_range)
 
+    # Compute from_date for scan cap
     time_range_minutes =
       get_time_range_minutes(
-        time_range,
+        socket.assigns.rules_time_range,
         socket.assigns.date_from,
         socket.assigns.date_to,
         socket.assigns.timezone
       )
 
-    if tenant_id && current_user do
-      query =
-        RuleExecution
-        |> Ash.Query.for_read(:recent_executions_minutes, %{
-          tenant_id: tenant_id,
-          minutes: time_range_minutes
-        })
-        |> apply_filters(filters)
+    # Single utc_now to avoid drift between from_date and effective_time_range
+    now = DateTime.utc_now()
+    from_date = DateTime.add(now, -time_range_minutes, :minute)
 
-      case Ash.count(query, actor: current_user, tenant: tenant_id) do
-        {:ok, count} -> count
-        _ -> 0
+    # When column filters are active, cap the scan window to prevent slow scans
+    {capped_from_date, scan_capped_from, scan_cap_limit} =
+      ScanCap.maybe_tighten_date_range(
+        from_date,
+        nil,
+        [
+          table: "rule_executions",
+          timestamp_column: :inserted_at,
+          active_filter_count: count_active_filters(filters)
+        ],
+        tenant_id
+      )
+
+    effective_time_range =
+      DateTime.diff(now, capped_from_date, :minute) |> max(1)
+
+    {all_results, socket} =
+      case load_rule_list(socket,
+             page: page,
+             per_page: per_page + 1,
+             time_range: effective_time_range
+           ) do
+        {:ok, results} ->
+          {results, socket}
+
+        {:error, :timeout} ->
+          {[],
+           push_event(socket, "notification", %{
+             type: "error",
+             message: "Applied rules query timed out. Try a shorter time range or fewer filters."
+           })}
+
+        {:error, _reason} ->
+          {[],
+           push_event(socket, "notification", %{
+             type: "error",
+             message: "Failed to load applied rules. Please try again."
+           })}
       end
-    else
-      0
-    end
+
+    {executions, has_next_page} = PaginationHelpers.sentinel_pagination(all_results, per_page)
+
+    socket
+    |> assign(:loading, false)
+    |> assign(:has_next_page, has_next_page)
+    |> assign(:scan_capped_from, scan_capped_from)
+    |> assign(:scan_cap_limit, scan_cap_limit)
+    |> stream(:rule_executions, executions, reset: true)
   end
 
   defp load_rule_list(socket, opts) do
@@ -531,22 +563,31 @@ defmodule ReactiveProxyWeb.ProxyMonitor.AppliedRulesTab do
         |> Ash.Query.offset(offset)
         |> Ash.Query.limit(per_page)
 
-      case Ash.read(query, actor: current_user, tenant: tenant_id) do
+      case Ash.read(query, actor: current_user, tenant: tenant_id, timeout: 5_000) do
         {:ok, executions} ->
           Logger.info("Loaded #{length(executions)} rule executions for page #{page}")
-          executions
+          {:ok, executions}
+
+        {:error, %Ash.Error.Invalid{errors: errors} = reason} ->
+          if Enum.any?(errors, &match?(%Ash.Error.Invalid.Timeout{}, &1)) do
+            Logger.error("Rule executions query timed out after 5s: #{inspect(reason)}")
+            {:error, :timeout}
+          else
+            Logger.error("Failed to load rule executions: #{inspect(reason)}")
+            {:error, :query_failed}
+          end
 
         {:error, error} ->
           Logger.error("Failed to load rule executions: #{inspect(error)}")
-          []
+          {:error, :query_failed}
       end
     else
-      []
+      {:ok, []}
     end
   rescue
     e ->
       Logger.error("Failed to load rule executions: #{inspect(e)}")
-      []
+      {:error, :query_failed}
   end
 
   defp apply_filters(query, filters) do

@@ -37,6 +37,10 @@ defmodule ReactiveProxy.DataCase do
   setup tags do
     ReactiveProxy.DataCase.setup_sandbox(tags)
 
+    # In tests, route timeline queries through the sandboxed Repo so they can
+    # see data inserted via Ash (which uses Repo). In prod/dev, SearchRepo is used.
+    Process.put(:timeline_repo, ReactiveProxy.Repo)
+
     # For async tests, start isolated instances of singletons
     if tags[:async] do
       {:ok, cache_pid} = SettingsCache.start_test_instance(self())
@@ -90,10 +94,12 @@ defmodule ReactiveProxy.DataCase do
   def setup_sandbox(tags) do
     pid = Sandbox.start_owner!(ReactiveProxy.Repo, shared: not tags[:async])
     oban_pid = Sandbox.start_owner!(ReactiveProxy.ObanRepo, shared: not tags[:async])
+    search_pid = Sandbox.start_owner!(ReactiveProxy.SearchRepo, shared: not tags[:async])
 
     on_exit(fn ->
       Sandbox.stop_owner(pid)
       Sandbox.stop_owner(oban_pid)
+      Sandbox.stop_owner(search_pid)
     end)
   end
 

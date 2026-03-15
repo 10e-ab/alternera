@@ -10,7 +10,6 @@ defmodule ReactiveProxy.Search.TimelineStatusCodes do
   import Ecto.Query
   require Logger
 
-  alias ReactiveProxy.Repo
   alias ReactiveProxy.Search.Timeline
 
   @type status_bucket :: %{
@@ -70,7 +69,9 @@ defmodule ReactiveProxy.Search.TimelineStatusCodes do
           )
       })
 
-    {time_us, result} = :timer.tc(fn -> Repo.one(query, timeout: Timeline.query_timeout()) end)
+    {time_us, result} =
+      :timer.tc(fn -> Timeline.repo().one(query, timeout: Timeline.query_timeout()) end)
+
     time_ms = div(time_us, 1000)
 
     if time_ms > Timeline.slow_query_threshold_ms() do

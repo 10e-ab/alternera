@@ -40,6 +40,15 @@ config :reactive_proxy, ReactiveProxy.TrafficRepo,
   pool: Ecto.Adapters.SQL.Sandbox,
   pool_size: System.schedulers_online() * 2
 
+# SearchRepo for search queries (separate pool, higher statement_timeout)
+config :reactive_proxy, ReactiveProxy.SearchRepo,
+  username: "postgres",
+  password: "postgres",
+  hostname: System.get_env("DATABASE_HOST") || System.get_env("DB_HOST") || "localhost",
+  database: "reactive_proxy_test#{System.get_env("MIX_TEST_PARTITION")}",
+  pool: Ecto.Adapters.SQL.Sandbox,
+  pool_size: System.schedulers_online() * 2
+
 # ObanRepo for background jobs (keeps Oban queries out of app metrics)
 config :reactive_proxy, ReactiveProxy.ObanRepo,
   username: "postgres",

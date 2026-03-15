@@ -63,6 +63,21 @@ config :reactive_proxy, ReactiveProxy.TrafficRepo,
   queue_target: 5_000,
   queue_interval: 5_000
 
+# SearchRepo for search queries (separate pool, higher statement_timeout)
+# Higher queue_target/interval so checkout waits for a free connection
+# instead of failing immediately when all 3 are busy with long queries.
+config :reactive_proxy, ReactiveProxy.SearchRepo,
+  username: System.get_env("DB_USER") || "postgres",
+  password: System.get_env("DB_PASSWORD") || "postgres",
+  hostname: System.get_env("DB_HOST") || "localhost",
+  database: System.get_env("DB_NAME") || "reactive_proxy_dev",
+  port: String.to_integer(System.get_env("DB_PORT") || "5432"),
+  stacktrace: true,
+  show_sensitive_data_on_connection_error: true,
+  pool_size: 3,
+  queue_target: 10_000,
+  queue_interval: 30_000
+
 # ObanRepo for background jobs (keeps Oban queries out of app metrics)
 config :reactive_proxy, ReactiveProxy.ObanRepo,
   username: System.get_env("DB_USER") || "postgres",

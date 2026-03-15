@@ -99,7 +99,15 @@ defmodule ReactiveProxy.Observatory.PullWorker do
     with {:ok, has_changes} <- check_for_changes_safe(project_root, fetch_ok),
          {:ok, git_info} <- get_git_info(project_root, dirty?) do
       if has_changes do
-        handle_new_code(project_root, test_type, :scheduled, git_info, ssh_env, load_config, dirty?)
+        handle_new_code(
+          project_root,
+          test_type,
+          :scheduled,
+          git_info,
+          ssh_env,
+          load_config,
+          dirty?
+        )
       else
         handle_no_changes(test_type, :scheduled, git_info, load_config)
       end

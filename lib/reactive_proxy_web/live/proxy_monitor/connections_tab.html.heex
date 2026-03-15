@@ -97,7 +97,11 @@
           </select>
         </form>
         <span class="text-sm text-gray-500 dark:text-gray-400 whitespace-nowrap">
-          Showing {@conn_displayed_count} of {@conn_total_count} connections
+          <%= if @loading do %>
+            Loading...
+          <% else %>
+            Showing {@conn_displayed_count} connections
+          <% end %>
         </span>
         <div data-palette-section="Actions" class="flex items-center gap-1">
           <button
@@ -282,7 +286,11 @@
             target={@myself}
           >
             <:left_content>
-              Showing {@conn_displayed_count} of {@conn_total_count} connections
+              <%= if @loading do %>
+                Loading...
+              <% else %>
+                Showing {@conn_displayed_count} connections
+              <% end %>
             </:left_content>
             <:action>
               <button
@@ -323,10 +331,19 @@
                 type="button"
                 phx-click="refresh"
                 phx-target={@myself}
-                class="h-[38px] px-3 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 whitespace-nowrap flex items-center phx-click-loading:opacity-75"
+                class={[
+                  "h-[38px] px-3 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 whitespace-nowrap flex items-center phx-change-loading:opacity-75",
+                  @loading && "opacity-75"
+                ]}
                 title="Refresh"
               >
-                <.icon name="hero-arrow-path" class="w-4 h-4 phx-click-loading:animate-spin" />
+                <.icon
+                  name="hero-arrow-path"
+                  class={[
+                    "w-4 h-4 phx-change-loading:animate-spin",
+                    @loading && "animate-spin"
+                  ]}
+                />
                 <span class="hidden sm:inline ml-1">Refresh</span>
               </button>
             </:action>
@@ -389,8 +406,8 @@
     <%!-- Pagination Controls --%>
     <.reactive_pagination
       current_page={@conn_page}
-      total_pages={ceil(@conn_total_count / @conn_per_page)}
-      total_count={@conn_total_count}
+      has_next_page={@has_next_page}
+      displayed_count={@conn_displayed_count}
       per_page={@conn_per_page}
       page_event="conn_page_change"
       target={@myself}

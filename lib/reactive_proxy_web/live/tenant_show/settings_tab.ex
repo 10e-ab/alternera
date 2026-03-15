@@ -15,7 +15,7 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
   alias ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers
 
   # Valid section names for settings - prevents atom table exhaustion from user input
-  @valid_sections ~w(basic masking redaction proxy file_storage rate_limits pool_tuning storage_tuning)a
+  @valid_sections ~w(basic masking redaction proxy file_storage rate_limits pool_tuning storage_tuning monitor)a
 
   @rate_limit_fields [
     :rate_limit_enabled,
@@ -54,6 +54,10 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
     :websocket_max_body_size_bytes
   ]
 
+  @monitor_fields [
+    :monitor_max_scan_rows
+  ]
+
   @impl true
   def mount(socket) do
     # Merge general defaults with pool defaults and storage defaults
@@ -62,10 +66,15 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
       websocket_max_body_size_bytes: Defaults.websocket_max_body_size_bytes()
     }
 
+    monitor_defaults = %{
+      monitor_max_scan_rows: Defaults.monitor_max_scan_rows()
+    }
+
     all_defaults =
       Defaults.all()
       |> Map.merge(Defaults.pool_defaults())
       |> Map.merge(storage_defaults)
+      |> Map.merge(monitor_defaults)
 
     socket =
       socket
@@ -275,6 +284,13 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
     end)
   end
 
+  defp build_section_form_data("monitor", tenant, _defaults) do
+    Map.new(@monitor_fields, fn field ->
+      tenant_value = Map.get(tenant, field)
+      {to_string(field), format_pool_setting(tenant_value)}
+    end)
+  end
+
   defp build_section_form_data(_section, _tenant, _defaults), do: %{}
 
   defp build_section_update_params("basic", params), do: %{name: params["name"]}
@@ -362,6 +378,12 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
     %{
       body_max_size_bytes: parse_integer_field(params["body_max_size_bytes"]),
       websocket_max_body_size_bytes: parse_integer_field(params["websocket_max_body_size_bytes"])
+    }
+  end
+
+  defp build_section_update_params("monitor", params) do
+    %{
+      monitor_max_scan_rows: parse_integer_field(params["monitor_max_scan_rows"])
     }
   end
 

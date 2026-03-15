@@ -75,7 +75,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     tab_changed = new_tab != socket.assigns.active_tab
 
     # Check for time_range parameter change
-    new_time_range = DatetimeHelpers.parse_time_range(Map.get(params, "time_range"), 5)
+    new_time_range = DatetimeHelpers.parse_time_range(Map.get(params, "time_range"), 60)
     time_range_changed = new_time_range != socket.assigns.time_range
 
     # Check for custom date range parameter changes
@@ -453,13 +453,19 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       ~w(error_host error_message error_direction inbound_connection_id time_range date_from date_to)
   }
 
+  # Keys that should only be stripped from URL when the incoming params explicitly replace them.
+  # This prevents time_range from resetting to the default when a filter change doesn't include it.
+  @preserved_url_keys ~w(time_range date_from date_to)
+
   def handle_info({tab, {:url_params_changed, params}}, socket)
       when is_map_key(@tab_filter_keys, tab) do
     filter_keys = Map.fetch!(@tab_filter_keys, tab)
 
     url_params =
       socket.assigns.url_params
-      |> Enum.reject(fn {key, _value} -> key in filter_keys end)
+      |> Enum.reject(fn {key, _value} ->
+        key in filter_keys and (key not in @preserved_url_keys or Map.has_key?(params, key))
+      end)
       |> Enum.into(%{})
       |> Map.merge(params)
 
@@ -480,6 +486,12 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
   def handle_info({:http_tab, {:clear_filters_storage, _}}, socket) do
     {:noreply, push_event(socket, "clear_filters_storage", %{})}
+  end
+
+  # Deferred data refresh from tabs (so loading spinner renders before the blocking query)
+  def handle_info({:http_tab, {:refresh_data}}, socket) do
+    send_update(ReactiveProxyWeb.ProxyMonitor.HttpTab, id: "http-tab", refresh: true)
+    {:noreply, socket}
   end
 
   # Tracks which exchange is expanded so the server-rendered "Copy URL" palette button
@@ -535,10 +547,10 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     apply_ws_message_filters: "websocket-messages-tab"
   }
 
-  def handle_info({event, module, filters}, socket)
+  def handle_info({event, module, filters, ref}, socket)
       when is_map_key(@debounced_filter_ids, event) do
     id = Map.fetch!(@debounced_filter_ids, event)
-    send_update(module, id: id, apply_filters: filters)
+    send_update(module, id: id, apply_filters: filters, filter_ref: ref)
     {:noreply, socket}
   end
 
@@ -1323,7 +1335,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
   defp parse_mount_params(params) do
     filters = load_filters_from_params(params, FilterHelpers.default_http_filters())
-    time_range = DatetimeHelpers.parse_time_range(Map.get(params, "time_range"), 5)
+    time_range = DatetimeHelpers.parse_time_range(Map.get(params, "time_range"), 60)
     date_from = Map.get(params, "date_from", "")
     date_to = Map.get(params, "date_to", "")
     active_tab = Map.get(params, "monitor_tab", "http")

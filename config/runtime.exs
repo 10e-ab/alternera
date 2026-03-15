@@ -427,7 +427,12 @@ if config_env() in [:dev, :test] do
 
   if db_overrides != [] do
     # Merge into existing config (config/3 replaces, so we must merge manually)
-    for repo <- [ReactiveProxy.Repo, ReactiveProxy.TrafficRepo, ReactiveProxy.ObanRepo] do
+    for repo <- [
+          ReactiveProxy.Repo,
+          ReactiveProxy.TrafficRepo,
+          ReactiveProxy.ObanRepo,
+          ReactiveProxy.SearchRepo
+        ] do
       existing = Application.get_env(:reactive_proxy, repo, [])
       config :reactive_proxy, repo, Keyword.merge(existing, db_overrides)
     end
@@ -464,6 +469,16 @@ if config_env() == :prod do
     pool_size: env_int_or.("TRAFFIC_POOL_SIZE", 20),
     queue_target: 5_000,
     queue_interval: 5_000,
+    socket_options: maybe_ipv6
+
+  # SearchRepo for search queries (separate pool, higher statement_timeout)
+  # Higher queue_target/interval so checkout waits for a free connection
+  # instead of failing immediately when all 3 are busy with long queries.
+  config :reactive_proxy, ReactiveProxy.SearchRepo,
+    url: database_url,
+    pool_size: env_int_or.("SEARCH_POOL_SIZE", 3),
+    queue_target: 10_000,
+    queue_interval: 30_000,
     socket_options: maybe_ipv6
 
   # ObanRepo for background jobs (keeps Oban queries out of app metrics)

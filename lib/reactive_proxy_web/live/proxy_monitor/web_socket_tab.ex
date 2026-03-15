@@ -17,6 +17,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
 
   alias ReactiveProxy.Proxy.WebSocketSession
   alias ReactiveProxy.Repo
+  alias ReactiveProxyWeb.ProxyMonitor.PaginationHelpers
+  alias ReactiveProxyWeb.ProxyMonitor.Shared.ScanCap
 
   @page_size 20
 
@@ -34,13 +36,17 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
      |> assign(:date_to, "")
      |> assign(:ws_page, 1)
      |> assign(:ws_per_page, @page_size)
-     |> assign(:ws_total_count, 0)
      |> assign(:ws_displayed_count, 0)
+     |> assign(:has_next_page, false)
      |> assign(:new_ws_sessions_count, 0)
      |> assign(:paused, false)
      |> assign(:pending_updates, 0)
      |> assign(:ws_session_filter_timer, nil)
+     |> assign(:ws_session_filter_ref, nil)
+     |> assign(:loading, false)
      |> assign(:expanded_rows, MapSet.new())
+     |> assign(:scan_capped_from, nil)
+     |> assign(:scan_cap_limit, nil)
      |> stream(:websocket_sessions, [])}
   end
 
@@ -55,10 +61,13 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
     {:ok, assign(socket, :ws_stats, stats)}
   end
 
-  def update(%{apply_filters: filters}, socket) do
-    # Handle debounced filter application from parent
-    socket = apply_filters_immediately(socket, filters)
-    {:ok, socket}
+  def update(%{apply_filters: filters, filter_ref: ref}, socket) do
+    # Handle debounced filter application — ignore stale refs
+    if ref == socket.assigns.ws_session_filter_ref do
+      {:ok, apply_filters_immediately(socket, filters)}
+    else
+      {:ok, assign(socket, :loading, false)}
+    end
   end
 
   def update(%{expand_row: row_id}, socket) do
@@ -96,6 +105,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
     socket =
       socket
       |> assign(:ws_time_range, time_range)
+      |> assign(:date_from, "")
+      |> assign(:date_to, "")
       |> assign(:ws_page, 1)
       |> load_websocket_data()
 
@@ -171,18 +182,28 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
 
     if should_debounce do
       # Debounce text inputs by 300ms
-      timer = Process.send_after(self(), {:apply_ws_session_filters, __MODULE__, filters}, 300)
+      ref = make_ref()
+
+      timer =
+        Process.send_after(self(), {:apply_ws_session_filters, __MODULE__, filters, ref}, 300)
 
       socket =
         socket
         |> assign(:ws_session_filters, filters)
         |> assign(:ws_session_filter_form, to_form(filters))
         |> assign(:ws_session_filter_timer, timer)
+        |> assign(:ws_session_filter_ref, ref)
+        |> assign(:loading, true)
 
       {:noreply, socket}
     else
       # Apply filters immediately for dropdowns or when clearing
-      socket = apply_filters_immediately(socket, filters)
+      # Invalidate any pending debounce so a stale timer can't overwrite
+      socket =
+        socket
+        |> assign(:ws_session_filter_ref, nil)
+        |> apply_filters_immediately(filters)
+
       {:noreply, socket}
     end
   end
@@ -483,7 +504,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
 
   defp has_text_input_changes?(old_filters, new_filters) do
     old_filters["url"] != new_filters["url"] or
-      old_filters["upstream_host"] != new_filters["upstream_host"]
+      old_filters["upstream_host"] != new_filters["upstream_host"] or
+      old_filters["inbound_connection_id"] != new_filters["inbound_connection_id"]
   end
 
   defp notify_parent(msg) do
@@ -512,81 +534,92 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
     tenant_id = socket.assigns.tenant_id
 
     if tenant_id do
-      ws_time_range = socket.assigns[:ws_time_range] || 60
-      page = socket.assigns[:ws_page] || 1
-      per_page = socket.assigns[:ws_per_page] || @page_size
-      filters = socket.assigns[:ws_session_filters] || %{}
-      timezone = socket.assigns[:timezone] || "UTC"
-
-      # Calculate date range (handle custom date range)
-      {from_date, to_date} =
-        if ws_time_range == :custom do
-          calculate_date_range(
-            :custom,
-            socket.assigns[:date_from],
-            socket.assigns[:date_to],
-            timezone
-          )
-        else
-          start_time = DateTime.add(DateTime.utc_now(), -ws_time_range * 60, :second)
-          {start_time, nil}
-        end
-
-      # Use from_date for backward compatibility with existing Ash query
-      start_time = from_date || DateTime.add(DateTime.utc_now(), -5 * 60, :second)
-
-      # Build base query with time range filter
-      base_query =
-        WebSocketSession
-        |> Ash.Query.new()
-        |> Ash.Query.filter(connected_at > ^start_time)
-        |> then(fn query ->
-          if to_date do
-            Ash.Query.filter(query, connected_at <= ^to_date)
-          else
-            query
-          end
-        end)
-        |> Ash.Query.sort(connected_at: :desc)
-        |> apply_session_filters(filters)
-
-      current_user = socket.assigns.current_user
-
-      # Get total count for pagination
-      total_count =
-        base_query
-        |> Ash.count!(tenant: tenant_id, actor: current_user)
-
-      # Calculate offset for pagination
-      offset = (page - 1) * per_page
-
-      # Load paginated sessions
-      sessions =
-        base_query
-        |> Ash.Query.select(websocket_session_display_fields())
-        |> Ash.Query.limit(per_page)
-        |> Ash.Query.offset(offset)
-        |> Ash.read!(tenant: tenant_id, actor: current_user)
-
-      Logger.info(
-        "[WebSocket Tab] Loading #{length(sessions)} sessions (page #{page}, #{per_page} per page, time_range: #{inspect(ws_time_range)}) for tenant #{tenant_id}"
-      )
-
-      Logger.debug("WebSocket sessions: #{inspect(Enum.map(sessions, & &1.session_id))}")
-
-      # Calculate statistics using database aggregation (efficient - no need to load all sessions)
-      stats = calculate_stats_from_db(tenant_id, from_date, to_date, filters)
-
-      # ALWAYS reset the stream
-      socket
-      |> assign(:ws_stats, stats)
-      |> assign(:ws_total_count, total_count)
-      |> assign(:ws_displayed_count, length(sessions))
-      |> assign(:ws_sessions_empty, Enum.empty?(sessions))
-      |> stream(:websocket_sessions, sessions, reset: true)
+      do_load_websocket_data(socket, tenant_id)
     else
       socket
     end
+  end
+
+  defp do_load_websocket_data(socket, tenant_id) do
+    ws_time_range = socket.assigns[:ws_time_range] || 60
+    page = socket.assigns[:ws_page] || 1
+    per_page = socket.assigns[:ws_per_page] || @page_size
+    filters = socket.assigns[:ws_session_filters] || %{}
+    timezone = socket.assigns[:timezone] || "UTC"
+
+    {from_date, to_date} = resolve_ws_date_range(ws_time_range, socket, timezone)
+
+    # When column filters are active, cap the scan window to prevent slow scans
+    {from_date, scan_capped_from, scan_cap_limit} =
+      ScanCap.maybe_tighten_date_range(
+        from_date,
+        to_date,
+        [
+          table: "websocket_sessions",
+          timestamp_column: :connected_at,
+          active_filter_count: count_active_filters(filters)
+        ],
+        tenant_id
+      )
+
+    # Use from_date for backward compatibility with existing Ash query
+    start_time = from_date || DateTime.add(DateTime.utc_now(), -5 * 60, :second)
+
+    query = build_session_query(start_time, to_date, filters, page, per_page)
+
+    {all_results, socket} =
+      execute_session_query(query, tenant_id, socket.assigns.current_user, socket)
+
+    {sessions, has_next_page} = PaginationHelpers.sentinel_pagination(all_results, per_page)
+
+    Logger.info(
+      "[WebSocket Tab] Loading #{length(sessions)} sessions (page #{page}, #{per_page} per page, time_range: #{inspect(ws_time_range)}) for tenant #{tenant_id}"
+    )
+
+    Logger.debug("WebSocket sessions: #{inspect(Enum.map(sessions, & &1.session_id))}")
+
+    # Calculate statistics using database aggregation (efficient - no need to load all sessions)
+    stats = calculate_stats_from_db(tenant_id, from_date, to_date, filters)
+
+    # ALWAYS reset the stream
+    socket
+    |> assign(:loading, false)
+    |> assign(:ws_stats, stats)
+    |> assign(:has_next_page, has_next_page)
+    |> assign(:ws_displayed_count, length(sessions))
+    |> assign(:ws_sessions_empty, Enum.empty?(sessions))
+    |> assign(:scan_capped_from, scan_capped_from)
+    |> assign(:scan_cap_limit, scan_cap_limit)
+    |> stream(:websocket_sessions, sessions, reset: true)
+  end
+
+  defp resolve_ws_date_range(:custom, socket, timezone) do
+    calculate_date_range(:custom, socket.assigns[:date_from], socket.assigns[:date_to], timezone)
+  end
+
+  defp resolve_ws_date_range(minutes, _socket, _timezone) do
+    start_time = DateTime.add(DateTime.utc_now(), -minutes * 60, :second)
+    {start_time, nil}
+  end
+
+  defp build_session_query(start_time, to_date, filters, page, per_page) do
+    offset = (page - 1) * per_page
+
+    WebSocketSession
+    |> Ash.Query.new()
+    |> Ash.Query.filter(connected_at > ^start_time)
+    |> then(fn query ->
+      if to_date do
+        Ash.Query.filter(query, connected_at <= ^to_date)
+      else
+        query
+      end
+    end)
+    |> Ash.Query.sort(connected_at: :desc)
+    |> apply_session_filters(filters)
+    |> Ash.Query.select(websocket_session_display_fields())
+    |> Ash.Query.limit(per_page + 1)
+    |> Ash.Query.offset(offset)
   end
 
   defp apply_session_filters(query, filters) do
@@ -630,7 +663,51 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
   defp apply_inbound_connection_id_filter(query, ""), do: query
 
   defp apply_inbound_connection_id_filter(query, conn_id) do
-    Ash.Query.filter(query, inbound_connection_id == ^conn_id)
+    # Validate UUID format before filtering to avoid InvalidFilterValue errors
+    case Ecto.UUID.cast(conn_id) do
+      {:ok, _uuid} ->
+        Ash.Query.filter(query, inbound_connection_id == ^conn_id)
+
+      :error ->
+        # Not a valid UUID — no rows can match; use a literal impossible filter.
+        Ash.Query.filter(query, id == ^"00000000-0000-0000-0000-000000000000")
+    end
+  end
+
+  defp execute_session_query(query, tenant_id, current_user, socket) do
+    case Ash.read(query, tenant: tenant_id, actor: current_user, timeout: 5_000) do
+      {:ok, results} ->
+        {results, socket}
+
+      {:error, %Ash.Error.Invalid{errors: errors} = reason} ->
+        if Enum.any?(errors, &match?(%Ash.Error.Invalid.Timeout{}, &1)) do
+          Logger.error("WebSocket sessions query timed out after 5s: #{inspect(reason)}")
+
+          {[],
+           push_event(socket, "notification", %{
+             type: "error",
+             message:
+               "WebSocket sessions query timed out. Try a shorter time range or fewer filters."
+           })}
+        else
+          Logger.error("Failed to load WebSocket sessions: #{inspect(reason)}")
+
+          {[],
+           push_event(socket, "notification", %{
+             type: "error",
+             message: "Failed to load WebSocket sessions. Please try again."
+           })}
+        end
+
+      {:error, reason} ->
+        Logger.error("Failed to load WebSocket sessions: #{inspect(reason)}")
+
+        {[],
+         push_event(socket, "notification", %{
+           type: "error",
+           message: "Failed to load WebSocket sessions. Please try again."
+         })}
+    end
   end
 
   defp calculate_stats_from_db(tenant_id, from_date, to_date, filters) do

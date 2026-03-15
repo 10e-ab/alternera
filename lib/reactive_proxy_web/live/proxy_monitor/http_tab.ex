@@ -22,11 +22,20 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   alias ReactiveProxy.Settings
   alias ReactiveProxy.Testing.Test
   alias ReactiveProxyWeb.JsonFormatter
+  alias ReactiveProxyWeb.ProxyMonitor.PaginationHelpers
+  alias ReactiveProxyWeb.ProxyMonitor.Shared.ScanCap
 
   import ReactiveProxyWeb.Components.HttpExchangeComponents, only: [http_exchange_table: 1]
   import ReactiveProxyWeb.NotificationHelpers
 
   @page_size 20
+
+  # Maximum rows the monitor will scan when column filters (URL, headers, body, etc.)
+  # are active. Without this cap, an ILIKE filter over a 7-day range could scan millions
+  # of rows since those columns aren't indexed. The cap works by finding the timestamp
+  # at the Nth most recent row and using it to tighten the date range — the PK index
+  # (tenant_id, requested_at, id) makes this lookup fast.
+  # Configurable per tenant via Settings.get_monitor_max_scan_rows/1 (default: 1,000,000).
 
   @impl true
   def mount(socket) do
@@ -39,12 +48,13 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
      |> assign(:filter_errors, %{})
      |> assign(:active_filter_count, 0)
      |> assign(:filter_timer, nil)
+     |> assign(:filter_ref, nil)
      |> assign(:http_time_range, 60)
      |> assign(:date_from, "")
      |> assign(:date_to, "")
      |> assign(:http_page, 1)
      |> assign(:http_per_page, @page_size)
-     |> assign(:http_total_count, 0)
+     |> assign(:has_next_page, false)
      |> assign(:displayed_count, 0)
      |> assign(:new_messages_count, 0)
      |> assign(:paused, false)
@@ -53,6 +63,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
      |> assign(:expanded_rows, MapSet.new())
      |> assign(:last_expanded_exchange_id, nil)
      |> assign(:expanded_exchange_cache, %{})
+     |> assign(:scan_capped_from, nil)
+     |> assign(:scan_cap_limit, nil)
      # Statistics - received from parent since they're computed centrally
      |> assign(:dropped_messages, 0)
      |> assign(:buffer_queue_len, 0)
@@ -62,6 +74,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
      |> assign(:active_connections, 0)
      |> assign(:circuit_breaker_open, false)
      |> assign(:rate_limit_stats, default_rate_limit_stats())
+     |> assign(:loading, false)
+     |> assign(:error_message, nil)
      |> stream_configure(:http_exchanges,
        dom_id: &"http_exchanges-#{&1.id}"
      )
@@ -93,6 +107,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     socket =
       socket
       |> assign(:http_time_range, time_range)
+      |> assign(:date_from, "")
+      |> assign(:date_to, "")
       |> assign(:http_page, 1)
       |> assign(:expanded_rows, MapSet.new())
       |> assign(:last_expanded_exchange_id, nil)
@@ -121,10 +137,14 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     end
   end
 
-  def update(%{apply_filters: filters}, socket) do
-    # Handle debounced filter application from parent
-    socket = apply_filters_immediately(socket, filters)
-    {:ok, socket}
+  def update(%{apply_filters: filters, filter_ref: ref}, socket) do
+    # Handle debounced filter application from parent — ignore stale refs
+    if ref == socket.assigns.filter_ref do
+      socket = apply_filters_immediately(socket, filters)
+      {:ok, socket}
+    else
+      {:ok, assign(socket, :loading, false)}
+    end
   end
 
   def update(%{expand_row: row_id}, socket) do
@@ -208,6 +228,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     |> assign(:mask_query_params, assigns[:mask_query_params] || [])
     |> assign(:pending_updates, assigns[:pending_updates] || 0)
     |> assign(:auto_pause_enabled, assigns[:auto_pause_enabled] || false)
+    |> assign(:current_uri, assigns[:current_uri])
   end
 
   defp sync_optional_assigns(socket, assigns) do
@@ -277,18 +298,26 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
 
     if should_debounce do
       # Debounce text inputs by 300ms
-      timer = Process.send_after(self(), {:apply_http_filters, __MODULE__, filters}, 300)
+      ref = make_ref()
+      timer = Process.send_after(self(), {:apply_http_filters, __MODULE__, filters, ref}, 300)
 
       socket =
         socket
         |> assign(:filters, filters)
         |> assign(:filter_form, to_form(filters))
         |> assign(:filter_timer, timer)
+        |> assign(:filter_ref, ref)
+        |> assign(:loading, true)
 
       {:noreply, socket}
     else
       # Apply filters immediately for checkboxes, dropdowns, or when clearing
-      socket = apply_filters_immediately(socket, filters)
+      # Invalidate any pending debounce so a stale timer can't overwrite
+      socket =
+        socket
+        |> assign(:filter_ref, nil)
+        |> apply_filters_immediately(filters)
+
       {:noreply, socket}
     end
   end
@@ -370,7 +399,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     socket =
       socket
       |> assign(:http_page, 1)
-      |> load_http_data()
+      |> assign(:loading, true)
+
+    # Defer the actual query so the loading spinner renders first.
+    # LiveComponent can't receive handle_info, so route through parent.
+    notify_parent({:refresh_data})
 
     {:noreply, socket}
   end
@@ -809,27 +842,34 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     current_user = socket.assigns.current_user
     tenant_id = socket.assigns.tenant_id
 
-    case Ash.get(HttpExchange, exchange_id, actor: current_user, tenant: tenant_id) do
-      {:ok, exchange} ->
-        case URI.parse(exchange.url) do
-          %URI{host: host, port: port, scheme: scheme} when not is_nil(host) ->
-            port = port || if scheme == "https", do: 443, else: 80
+    # Validate UUID format before querying
+    case Ecto.UUID.cast(exchange_id) do
+      :error ->
+        {:noreply, notify_with_push(socket, :error, "Invalid exchange ID")}
 
-            redirect_url =
-              "/tenants/#{tenant_id}?tenants_tab=ssl_verification&extract_host=#{host}&extract_port=#{port}"
+      {:ok, _uuid} ->
+        case Ash.get(HttpExchange, exchange_id, actor: current_user, tenant: tenant_id) do
+          {:ok, exchange} ->
+            case URI.parse(exchange.url) do
+              %URI{host: host, port: port, scheme: scheme} when not is_nil(host) ->
+                port = port || if scheme == "https", do: 443, else: 80
 
-            {:noreply,
-             socket
-             |> put_flash(:info, "Redirecting to extract certificate from #{host}:#{port}")
-             |> redirect(to: redirect_url)}
+                redirect_url =
+                  "/tenants/#{tenant_id}?tenants_tab=ssl_verification&extract_host=#{host}&extract_port=#{port}"
 
-          _ ->
-            {:noreply, notify_with_push(socket, :error, "Could not extract host from URL")}
+                {:noreply,
+                 socket
+                 |> put_flash(:info, "Redirecting to extract certificate from #{host}:#{port}")
+                 |> redirect(to: redirect_url)}
+
+              _ ->
+                {:noreply, notify_with_push(socket, :error, "Could not extract host from URL")}
+            end
+
+          {:error, error} ->
+            Logger.error("Failed to find exchange #{exchange_id}: #{inspect(error)}")
+            {:noreply, notify_with_push(socket, :error, "Could not find exchange")}
         end
-
-      {:error, error} ->
-        Logger.error("Failed to find exchange #{exchange_id}: #{inspect(error)}")
-        {:noreply, notify_with_push(socket, :error, "Could not find exchange")}
     end
   end
 
@@ -1587,19 +1627,56 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     # Calculate date range
     {from_date, to_date} = calculate_date_range(socket, timezone)
 
-    # Get total count
-    total_count = count_http_exchanges(from_date, to_date, current_user)
-
-    # Load exchanges
-    exchanges =
-      load_http_exchanges(from_date, to_date, filters, current_user,
-        page: page,
-        per_page: per_page
+    # When column filters are active (URL, headers, body, etc.), cap the scan window
+    # to the configured max scan rows. This prevents slow full-partition scans
+    # since those columns aren't indexed — only (tenant_id, requested_at) is.
+    {from_date, scan_capped_from, scan_cap_limit} =
+      ScanCap.maybe_tighten_date_range(
+        from_date,
+        to_date,
+        [
+          table: "http_exchanges",
+          timestamp_column: :requested_at,
+          active_filter_count: count_active_filters(filters)
+        ],
+        socket.assigns.tenant_id
       )
 
+    # Load per_page + 1 exchanges (sentinel pattern - no COUNT query needed)
+    query_result =
+      load_http_exchanges(from_date, to_date, filters, current_user,
+        page: page,
+        per_page: per_page + 1
+      )
+
+    {all_results, error_message, socket} =
+      case query_result do
+        {:ok, results} ->
+          {results, nil, socket}
+
+        {:error, :timeout} ->
+          msg = "Query timed out. Try a shorter time range or fewer filters."
+
+          {[], msg,
+           push_event(socket, "notification", %{
+             type: "error",
+             message: msg
+           })}
+
+        {:error, _reason} ->
+          msg = "Failed to load exchanges. Please try again."
+
+          {[], msg,
+           push_event(socket, "notification", %{
+             type: "error",
+             message: msg
+           })}
+      end
+
+    {exchanges, has_next_page} = PaginationHelpers.sentinel_pagination(all_results, per_page)
     displayed_count = length(exchanges)
 
-    Logger.info("[HTTP Tab] Loaded #{displayed_count} of #{total_count} exchanges (page #{page})")
+    Logger.info("[HTTP Tab] Loaded #{displayed_count} exchanges (page #{page})")
 
     # Clean up expanded_rows to only keep IDs that exist in the loaded exchanges
     # Note: expanded_rows contains string IDs (from phx-value-id), so convert exchange.id to string
@@ -1611,7 +1688,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
       enrich_expanded_exchanges(exchanges, cleaned_expanded_rows, current_user, socket)
 
     socket
-    |> assign(:http_total_count, total_count)
+    |> assign(:loading, false)
+    |> assign(:error_message, error_message)
+    |> assign(:scan_capped_from, scan_capped_from)
+    |> assign(:scan_cap_limit, scan_cap_limit)
+    |> assign(:has_next_page, has_next_page)
     |> assign(:displayed_count, displayed_count)
     |> assign(:expanded_rows, cleaned_expanded_rows)
     |> assign(:expanded_exchange_cache, %{})
@@ -1726,67 +1807,12 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     end
   end
 
-  defp count_http_exchanges(nil, nil, current_user) do
-    count_http_exchanges_with_time(5, current_user)
-  end
-
-  defp count_http_exchanges(from_date, to_date, current_user) do
-    query =
-      HttpExchange
-      |> then(fn q ->
-        if from_date, do: Ash.Query.filter(q, requested_at >= ^from_date), else: q
-      end)
-      |> then(fn q ->
-        if to_date, do: Ash.Query.filter(q, requested_at <= ^to_date), else: q
-      end)
-
-    query =
-      if current_user && current_user.current_tenant_id do
-        Ash.Query.set_tenant(query, current_user.current_tenant_id)
-      else
-        query
-      end
-
-    actor = current_user || :system
-
-    case Ash.count(query, actor: actor, authorize?: current_user != nil) do
-      {:ok, count} ->
-        count
-
-      {:error, reason} ->
-        Logger.error("Failed to count HTTP exchanges: #{inspect(reason)}")
-        0
-    end
-  end
-
-  defp count_http_exchanges_with_time(time_range_minutes, current_user) do
-    cutoff_time = DateTime.add(DateTime.utc_now(), -time_range_minutes, :minute)
-
-    query =
-      HttpExchange
-      |> Ash.Query.filter(requested_at >= ^cutoff_time)
-
-    query =
-      if current_user && current_user.current_tenant_id do
-        Ash.Query.set_tenant(query, current_user.current_tenant_id)
-      else
-        query
-      end
-
-    actor = current_user || :system
-
-    case Ash.count(query, actor: actor, authorize?: current_user != nil) do
-      {:ok, count} ->
-        count
-
-      {:error, reason} ->
-        Logger.error("Failed to count HTTP exchanges: #{inspect(reason)}")
-        0
-    end
-  end
+  # Delegate scan cap helpers to shared module
+  defp format_scan_cap_time(dt, timezone), do: ScanCap.format_scan_cap_time(dt, timezone)
+  defp search_url_from_current_uri(uri), do: ScanCap.search_url_from_current_uri(uri)
 
   defp load_http_exchanges(nil, nil, filters, current_user, opts) do
-    load_http_exchanges_with_time(5, filters, current_user, opts)
+    load_http_exchanges_with_time(60, filters, current_user, opts)
   end
 
   defp load_http_exchanges(from_date, to_date, filters, current_user, opts) do
@@ -2171,20 +2197,32 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   defp execute_exchange_query(query, current_user) do
     actor = current_user || :system
 
-    case Ash.read(query, actor: actor, authorize?: current_user != nil) do
+    case Ash.read(query, actor: actor, authorize?: current_user != nil, timeout: 5_000) do
       {:ok, exchanges} ->
         # Convert Ash structs to minimal maps immediately to reduce memory usage.
         # Don't load proxy_user here - it's only needed for expanded rows and
         # will be loaded on-demand in maybe_fetch_row_details.
-        Enum.map(exchanges, fn exchange ->
-          exchange
-          |> Map.take(exchange_base_fields())
-          |> Map.put(:expanded, false)
-        end)
+        results =
+          Enum.map(exchanges, fn exchange ->
+            exchange
+            |> Map.take(exchange_base_fields())
+            |> Map.put(:expanded, false)
+          end)
+
+        {:ok, results}
+
+      {:error, %Ash.Error.Invalid{errors: errors} = reason} ->
+        if Enum.any?(errors, &match?(%Ash.Error.Invalid.Timeout{}, &1)) do
+          Logger.error("HTTP exchange query timed out after 5s: #{inspect(reason)}")
+          {:error, :timeout}
+        else
+          Logger.error("Failed to load HTTP exchanges: #{inspect(reason)}")
+          {:error, :query_failed}
+        end
 
       {:error, reason} ->
         Logger.error("Failed to load HTTP exchanges: #{inspect(reason)}")
-        []
+        {:error, :query_failed}
     end
   end
 
@@ -2711,6 +2749,14 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     current_user = socket.assigns[:current_user]
     tenant_id = socket.assigns[:tenant_id]
 
+    # Validate UUID format before querying
+    case Ecto.UUID.cast(exchange_id) do
+      {:ok, _uuid} -> fetch_exchange_by_id(socket, exchange_id, current_user, tenant_id)
+      :error -> socket
+    end
+  end
+
+  defp fetch_exchange_by_id(socket, exchange_id, current_user, tenant_id) do
     # Use a filtered query instead of Ash.get to include requested_at range.
     # The http_exchanges table is partitioned by (tenant_id, requested_at),
     # so without a requested_at filter, Postgres scans ALL partitions (~165ms).

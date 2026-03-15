@@ -22,6 +22,7 @@ defmodule ReactiveProxy.Settings do
   """
 
   alias ReactiveProxy.Accounts.Tenant
+  alias ReactiveProxy.Settings.Defaults
 
   # Delegate cache operations to internal SettingsCache GenServer
   defdelegate get_settings(tenant_id \\ nil), to: ReactiveProxy.SettingsCache
@@ -222,6 +223,22 @@ defmodule ReactiveProxy.Settings do
     }
   end
 
+  # Monitor Settings
+
+  @doc """
+  Get monitor_max_scan_rows for a tenant.
+  Maximum rows the monitor will scan when column filters are active.
+  Returns integer (default: 1,000,000).
+  """
+  def get_monitor_max_scan_rows(tenant_id) do
+    settings = get_settings(tenant_id)
+
+    case Map.get(settings, :monitor_max_scan_rows) do
+      nil -> Defaults.monitor_max_scan_rows()
+      value -> value
+    end
+  end
+
   @doc """
   Get a specific tenant setting field value.
   Returns {:ok, value} or {:error, :not_found}.
@@ -238,8 +255,6 @@ defmodule ReactiveProxy.Settings do
   # ============================================================================
   # Pool Tuning Settings
   # ============================================================================
-
-  alias ReactiveProxy.Settings.Defaults
 
   @pool_setting_keys [
     :http1_pool_size,

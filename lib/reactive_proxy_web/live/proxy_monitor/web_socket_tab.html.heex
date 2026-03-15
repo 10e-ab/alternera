@@ -43,7 +43,6 @@
     collapsed={@filters_collapsed}
     active_filter_count={@ws_session_active_filter_count}
     displayed_count={@ws_displayed_count}
-    total_count={@ws_total_count}
     item_type="sessions"
     filter_description="Filter WebSocket sessions"
     toggle_event="toggle_filters"
@@ -55,6 +54,7 @@
     paused={@paused}
     pause_event="toggle_pause"
     refresh_event="refresh"
+    loading={@loading}
   >
     <:collapsed_extra>
       <form phx-change="change_ws_time_range" phx-target={@myself}>
@@ -187,14 +187,39 @@
         type="button"
         phx-click="refresh"
         phx-target={@myself}
-        class="h-[38px] px-3 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 whitespace-nowrap flex items-center phx-click-loading:opacity-75"
+        class={[
+          "h-[38px] px-3 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 whitespace-nowrap flex items-center",
+          @loading && "opacity-75"
+        ]}
         title="Refresh"
       >
-        <.icon name="hero-arrow-path" class="w-4 h-4 phx-click-loading:animate-spin" />
+        <.icon name="hero-arrow-path" class={["w-4 h-4", @loading && "animate-spin"]} />
         <span class="hidden sm:inline ml-1">Refresh</span>
       </button>
     </:action>
   </.reactive_filter_panel>
+
+  <%!-- Scan cap indicator --%>
+  <div
+    :if={@scan_capped_from}
+    class="mb-2 flex items-center gap-1.5 text-xs text-amber-600 dark:text-amber-400"
+  >
+    <.icon name="hero-exclamation-triangle-mini" class="w-4 h-4 flex-shrink-0" />
+    <span>
+      Filtered search limited to most recent {format_integer(@scan_cap_limit)} rows (from {ScanCap.format_scan_cap_time(
+        @scan_capped_from,
+        @timezone
+      )}).
+      Use
+      <.link
+        navigate="/search"
+        class="underline hover:text-amber-700 dark:hover:text-amber-300"
+      >
+        Search
+      </.link>
+      for full history.
+    </span>
+  </div>
 
   <%!-- WebSocket Sessions Table --%>
   <div data-palette-section="WebSocket Sessions">
@@ -418,8 +443,8 @@
     <%!-- Pagination Controls --%>
     <.reactive_pagination
       current_page={@ws_page}
-      total_pages={ceil(@ws_total_count / @ws_per_page)}
-      total_count={@ws_total_count}
+      has_next_page={@has_next_page}
+      displayed_count={@ws_displayed_count}
       per_page={@ws_per_page}
       page_event="ws_page_change"
       target={@myself}

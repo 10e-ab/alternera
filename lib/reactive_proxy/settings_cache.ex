@@ -386,6 +386,7 @@ defmodule ReactiveProxy.SettingsCache do
     |> Map.merge(protocol_settings(tenant, active_certificate_id))
     |> Map.merge(rate_limit_settings(tenant))
     |> Map.merge(rate_limit_persist_settings(tenant))
+    |> Map.merge(monitor_settings(tenant))
     |> Map.merge(pool_tuning_settings(tenant))
     |> Map.put(:auto_pause_on_expand, false)
     |> Map.put(:timezone, "UTC")
@@ -457,6 +458,12 @@ defmodule ReactiveProxy.SettingsCache do
       rate_limit_persist_day: tenant.rate_limit_persist_day || true,
       rate_limit_persist_week: tenant.rate_limit_persist_week || true,
       rate_limit_persist_month: tenant.rate_limit_persist_month || true
+    }
+  end
+
+  defp monitor_settings(tenant) do
+    %{
+      monitor_max_scan_rows: tenant.monitor_max_scan_rows
     }
   end
 

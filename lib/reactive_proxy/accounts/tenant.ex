@@ -108,6 +108,10 @@ defmodule ReactiveProxy.Accounts.Tenant do
     :websocket_max_body_size_bytes
   ]
 
+  @monitor_fields [
+    :monitor_max_scan_rows
+  ]
+
   @connection_quota_fields [
     :max_concurrent_connections
   ]
@@ -121,6 +125,7 @@ defmodule ReactiveProxy.Accounts.Tenant do
                             @rate_limit_fields ++
                             @pool_tuning_fields ++
                             @storage_tuning_fields ++
+                            @monitor_fields ++
                             @connection_quota_fields
 
   authentication do
@@ -802,6 +807,14 @@ defmodule ReactiveProxy.Accounts.Tenant do
       allow_nil? true
       public? true
       constraints min: 0, max: 524_288_000
+    end
+
+    # Monitor settings
+    attribute :monitor_max_scan_rows, :integer do
+      description "Maximum rows the monitor will scan when column filters are active (nil = global default 1,000,000)"
+      allow_nil? true
+      public? true
+      constraints min: 1_000, max: 10_000_000
     end
 
     # Connection quota settings

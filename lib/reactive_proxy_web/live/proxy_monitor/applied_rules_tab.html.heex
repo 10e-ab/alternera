@@ -8,7 +8,7 @@
     date_to={@date_to}
     page={@rules_page}
     per_page={@rules_per_page}
-    total_count={@rules_total_count}
+    has_next_page={@has_next_page}
     new_rules_count={@new_rules_count}
     paused={@paused}
     pending_updates={@pending_updates}
@@ -18,5 +18,8 @@
     return_to={@return_to}
     filters_collapsed={@filters_collapsed}
     target={@myself}
+    loading={@loading}
+    scan_capped_from={@scan_capped_from}
+    scan_cap_limit={@scan_cap_limit}
   />
 </div>

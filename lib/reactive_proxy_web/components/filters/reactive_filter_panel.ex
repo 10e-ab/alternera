@@ -116,6 +116,8 @@ defmodule ReactiveProxyWeb.Filters.ReactiveFilterPanel do
     default: nil,
     doc: "Event name for refresh (renders icon-only refresh in collapsed view)"
 
+  attr :loading, :boolean, default: false, doc: "Whether data is currently loading"
+
   slot :inner_block, required: true, doc: "Filter input components"
   slot :action, doc: "Custom action buttons (shown next to clear button in expanded view only)"
 
@@ -185,7 +187,11 @@ defmodule ReactiveProxyWeb.Filters.ReactiveFilterPanel do
         <% end %>
         <%!-- Item count (right side) --%>
         <span class="text-sm text-gray-500 dark:text-gray-400 whitespace-nowrap">
-          Showing {@displayed_count} of {@total_count} {@item_type}
+          <%= if @loading do %>
+            Loading...
+          <% else %>
+            Showing {@displayed_count}<span :if={is_integer(@total_count) and @total_count > 0}> of {@total_count}</span> {@item_type}
+          <% end %>
         </span>
         <%!-- Collapsed action buttons --%>
         <div data-palette-section="Actions" class="flex items-center gap-2">
@@ -230,11 +236,17 @@ defmodule ReactiveProxyWeb.Filters.ReactiveFilterPanel do
             type="button"
             phx-click={@refresh_event}
             phx-target={@target}
-            class="p-1.5 text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/30 rounded transition-colors"
+            class={[
+              "p-1.5 text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/30 rounded transition-colors",
+              @loading && "opacity-75"
+            ]}
             title="Refresh"
             aria-label="Refresh"
           >
-            <.icon name="hero-arrow-path" class="w-4 h-4" />
+            <.icon
+              name="hero-arrow-path"
+              class={"w-4 h-4" <> if(@loading, do: " animate-spin", else: "")}
+            />
           </button>
           <%!-- Action buttons in collapsed view (skip when pause/refresh attrs are used to avoid duplicates) --%>
           <%= if is_nil(@pause_event) and is_nil(@refresh_event) do %>
@@ -276,7 +288,11 @@ defmodule ReactiveProxyWeb.Filters.ReactiveFilterPanel do
 
         <div class="mt-4 flex flex-wrap justify-between items-center gap-2">
           <div class="text-sm text-gray-600 dark:text-gray-400">
-            Showing {@displayed_count} of {@total_count} {@item_type}
+            <%= if @loading do %>
+              Loading...
+            <% else %>
+              Showing {@displayed_count}<span :if={is_integer(@total_count) and @total_count > 0}> of {@total_count}</span> {@item_type}
+            <% end %>
           </div>
           <div data-palette-section="Actions" class="flex items-center gap-2">
             <button

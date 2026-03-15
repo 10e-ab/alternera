@@ -432,6 +432,11 @@ defmodule ReactiveProxy.Settings.Defaults do
   def inbound_http2_max_concurrent_streams,
     do: pool_defaults().inbound_http2_max_concurrent_streams
 
+  # Monitor defaults
+
+  @doc "Default maximum rows the monitor will scan when column filters are active"
+  def monitor_max_scan_rows, do: 1_000_000
+
   # Body storage defaults
 
   @doc "Body size threshold for inline DB storage vs file storage (bytes)"

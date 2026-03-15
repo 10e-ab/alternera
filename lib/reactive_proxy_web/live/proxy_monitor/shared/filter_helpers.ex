@@ -297,7 +297,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.FilterHelpers do
   """
   def time_range_options do
     [
-      {"All Time", ""},
       {"Last 5 minutes", "5"},
       {"Last 15 minutes", "15"},
       {"Last 30 minutes", "30"},
@@ -314,7 +313,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.FilterHelpers do
 
   @doc """
   Returns a short human-readable label for a time range value, suitable for
-  displaying in collapsed filter panels. Returns nil for "all time" (empty).
+  displaying in collapsed filter panels. Returns nil for empty values.
   """
   @time_range_labels %{
     "custom" => "Custom",

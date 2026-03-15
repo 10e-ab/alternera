@@ -19,6 +19,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
   alias ReactiveProxy.Proxy.StreamBudget
   alias ReactiveProxy.Settings
   alias ReactiveProxy.Telemetry.PerformanceMetrics
+  alias ReactiveProxy.Telemetry.PerformanceMetricSnapshot
   alias ReactiveProxyWeb.ProxyMonitor.Shared.DatetimeHelpers
   alias ReactiveProxyWeb.SafeParams
 
@@ -876,8 +877,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
 
   # Timeline data loading functions
   # Uses PerformanceMetricSnapshot data (saved every minute) for timeline visualization
-
-  alias ReactiveProxy.Telemetry.PerformanceMetricSnapshot
 
   defp load_timeline_data(socket) do
     tenant_id = socket.assigns.tenant_id

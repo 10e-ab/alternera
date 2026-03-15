@@ -38,6 +38,10 @@ defmodule ReactiveProxyWeb.Search.AdvancedSearchTab do
       |> assign(:save_form, assigns.save_form)
       |> assign(:current_user, assigns.current_user)
       |> assign(:current_tenant_id, assigns.current_tenant_id)
+      |> assign(:chunked_search_active, assigns[:chunked_search_active] || false)
+      |> assign(:rows_scanned, assigns[:rows_scanned] || 0)
+      |> assign(:accumulated_count, assigns[:accumulated_count] || 0)
+      |> assign(:scan_complete, assigns[:scan_complete] || false)
       |> assign(:initialized, true)
 
     {:ok, socket}
@@ -257,8 +261,6 @@ defmodule ReactiveProxyWeb.Search.AdvancedSearchTab do
       end
 
     send(self(), {:update_advanced_filters, updated_filters})
-    # Auto-trigger search so results update immediately
-    send(self(), :advanced_search)
 
     {:noreply,
      socket

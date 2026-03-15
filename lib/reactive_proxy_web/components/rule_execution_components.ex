@@ -11,6 +11,7 @@ defmodule ReactiveProxyWeb.Components.RuleExecutionComponents do
   import ReactiveProxyWeb.Components.ReactiveDetailsView
   import ReactiveProxyWeb.Components.ReactiveExpandableTable
   import ReactiveProxyWeb.Components.HttpExchangeComponents, only: [method_badge: 1]
+  import ReactiveProxyWeb.CoreComponents, only: [format_integer: 1]
 
   alias ReactiveProxyWeb.ProxyMonitor.FilterHelpers
 
@@ -30,7 +31,7 @@ defmodule ReactiveProxyWeb.Components.RuleExecutionComponents do
   attr :date_to, :string, default: ""
   attr :page, :integer, default: 1
   attr :per_page, :integer, default: 20
-  attr :total_count, :integer, default: 0
+  attr :has_next_page, :boolean, default: false
   attr :new_rules_count, :integer, default: 0
   attr :paused, :boolean, default: false
   attr :pending_updates, :integer, default: 0
@@ -40,6 +41,9 @@ defmodule ReactiveProxyWeb.Components.RuleExecutionComponents do
   attr :return_to, :string, default: nil
   attr :filters_collapsed, :boolean, default: false
   attr :target, :any, default: nil
+  attr :loading, :boolean, default: false
+  attr :scan_capped_from, :any, default: nil
+  attr :scan_cap_limit, :any, default: nil
 
   def applied_rules_table(assigns) do
     ~H"""
@@ -72,7 +76,11 @@ defmodule ReactiveProxyWeb.Components.RuleExecutionComponents do
               {@rules_active_filter_count}
             </span>
             <span class="text-sm text-gray-500 dark:text-gray-400">
-              Showing {@total_count} rule executions
+              <%= if @loading do %>
+                Loading...
+              <% else %>
+                Rule executions
+              <% end %>
             </span>
           </button>
           <button
@@ -109,10 +117,13 @@ defmodule ReactiveProxyWeb.Components.RuleExecutionComponents do
             type="button"
             phx-click="refresh"
             phx-target={@target}
-            class="p-1.5 text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/30 rounded transition-colors"
+            class={[
+              "p-1.5 text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/30 rounded transition-colors",
+              @loading && "opacity-75"
+            ]}
             title="Refresh"
           >
-            <.icon name="hero-arrow-path" class="w-4 h-4" />
+            <.icon name="hero-arrow-path" class={["w-4 h-4", @loading && "animate-spin"]} />
           </button>
         </div>
 
@@ -138,6 +149,7 @@ defmodule ReactiveProxyWeb.Components.RuleExecutionComponents do
           :if={!@filters_collapsed}
           for={Map.get(assigns, :filter_form, %{})}
           phx-change="update_rules_filters"
+          phx-debounce="300"
           phx-target={@target}
           id="rules-filter-form"
         >
@@ -301,7 +313,6 @@ defmodule ReactiveProxyWeb.Components.RuleExecutionComponents do
                     selected={
                       cond do
                         value == "custom" -> @time_range == :custom or @time_range == "custom"
-                        value == "" -> @time_range == nil or @time_range == ""
                         true -> to_string(@time_range) == value
                       end
                     }
@@ -349,7 +360,11 @@ defmodule ReactiveProxyWeb.Components.RuleExecutionComponents do
           <%!-- Filter Actions --%>
           <div class="flex flex-wrap items-center justify-between gap-2 mt-4">
             <div class="text-sm text-gray-600 dark:text-gray-400">
-              Showing {@total_count} rule executions
+              <%= if @loading do %>
+                Loading...
+              <% else %>
+                Rule executions
+              <% end %>
             </div>
             <div class="flex items-center gap-2">
               <span
@@ -413,15 +428,44 @@ defmodule ReactiveProxyWeb.Components.RuleExecutionComponents do
                 type="button"
                 phx-click="refresh"
                 phx-target={@target}
-                class="px-3 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 whitespace-nowrap text-sm flex items-center phx-click-loading:opacity-75"
+                class={[
+                  "px-3 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 whitespace-nowrap text-sm flex items-center",
+                  @loading && "opacity-75"
+                ]}
                 title="Refresh"
               >
-                <.icon name="hero-arrow-path" class="w-4 h-4 phx-click-loading:animate-spin" />
+                <.icon
+                  name="hero-arrow-path"
+                  class={["w-4 h-4", @loading && "animate-spin"]}
+                />
                 <span class="hidden sm:inline ml-1">Refresh</span>
               </button>
             </div>
           </div>
         </.form>
+      </div>
+
+      <%!-- Scan cap indicator --%>
+      <div
+        :if={@scan_capped_from}
+        class="mb-2 flex items-center gap-1.5 text-xs text-amber-600 dark:text-amber-400"
+      >
+        <.icon name="hero-exclamation-triangle-mini" class="w-4 h-4 flex-shrink-0" />
+        <span>
+          Filtered search limited to most recent {format_integer(@scan_cap_limit)} rows
+          (from {ReactiveProxyWeb.ProxyMonitor.Shared.ScanCap.format_scan_cap_time(
+            @scan_capped_from,
+            @timezone
+          )}).
+          Use
+          <.link
+            navigate="/search"
+            class="underline hover:text-amber-700 dark:hover:text-amber-300"
+          >
+            Search
+          </.link>
+          for full history.
+        </span>
       </div>
 
       <%!-- Rules Table --%>
@@ -645,8 +689,7 @@ defmodule ReactiveProxyWeb.Components.RuleExecutionComponents do
       <%!-- Pagination Controls --%>
       <.reactive_pagination
         current_page={@page}
-        total_pages={ceil(@total_count / @per_page)}
-        total_count={@total_count}
+        has_next_page={@has_next_page}
         per_page={@per_page}
         page_event="rules_page_change"
         target={@target}

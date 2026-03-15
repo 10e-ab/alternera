@@ -292,13 +292,15 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
     default: nil,
     doc: "MapSet of expanded row IDs (if nil, falls back to Map.get(exchange, :expanded))"
 
+  attr :empty_message, :string, default: "No HTTP exchanges found"
+
   def http_exchange_table(assigns) do
     ~H"""
     <.reactive_expandable_table
       id={@id}
       rows={@stream}
       row_id={&get_row_id_for_expand/1}
-      empty_message="No HTTP exchanges found"
+      empty_message={@empty_message}
       timezone={@timezone}
       sort_field={@sort_field}
       sort_direction={@sort_direction}

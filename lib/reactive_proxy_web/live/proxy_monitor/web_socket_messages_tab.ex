@@ -14,6 +14,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
 
   alias ReactiveProxy.Proxy.WebSocketMessage
   alias ReactiveProxy.Search.QueryBuilder
+  alias ReactiveProxyWeb.ProxyMonitor.PaginationHelpers
+  alias ReactiveProxyWeb.ProxyMonitor.Shared.ScanCap
 
   @page_size 50
 
@@ -26,7 +28,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
      |> assign(:ws_message_filter_form, to_form(default_filters()))
      |> assign(:ws_active_filter_count, 0)
      |> assign(:ws_messages_displayed_count, 0)
-     |> assign(:ws_messages_total_count, 0)
+     |> assign(:has_next_page, false)
      |> assign(:ws_messages_page, 1)
      |> assign(:ws_messages_per_page, @page_size)
      |> assign(:new_ws_messages_count, 0)
@@ -35,10 +37,14 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
      |> assign(:paused, false)
      |> assign(:pending_updates, 0)
      |> assign(:ws_message_filter_timer, nil)
+     |> assign(:ws_message_filter_ref, nil)
+     |> assign(:loading, false)
      |> assign(:expanded_rows, MapSet.new())
      |> assign(:expanded_message_cache, %{})
      |> assign(:auto_pause_enabled, false)
      |> assign(:auto_paused, false)
+     |> assign(:scan_capped_from, nil)
+     |> assign(:scan_cap_limit, nil)
      |> stream(:ws_messages_stream, [])}
   end
 
@@ -55,10 +61,13 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
     {:ok, socket}
   end
 
-  def update(%{apply_filters: filters}, socket) do
-    # Handle debounced filter application from parent
-    socket = apply_filters_immediately(socket, filters)
-    {:ok, socket}
+  def update(%{apply_filters: filters, filter_ref: ref}, socket) do
+    # Handle debounced filter application — ignore stale refs
+    if ref == socket.assigns.ws_message_filter_ref do
+      {:ok, apply_filters_immediately(socket, filters)}
+    else
+      {:ok, assign(socket, :loading, false)}
+    end
   end
 
   def update(%{session_filter: session_id}, socket) do
@@ -95,6 +104,31 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
       |> force_restream_message(row_id)
 
     {:ok, socket}
+  end
+
+  def update(%{set_time_range: :custom}, socket) do
+    # Custom selected but no dates yet — just update the filter, don't reload
+    filters = Map.put(socket.assigns.ws_message_filters, "time_range", "custom")
+
+    {:ok,
+     socket
+     |> assign(:ws_message_filters, filters)
+     |> assign(:ws_message_filter_form, to_form(filters))}
+  end
+
+  def update(%{set_time_range: time_range}, socket) do
+    filters =
+      socket.assigns.ws_message_filters
+      |> Map.put("time_range", to_string(time_range))
+      |> Map.put("date_from", "")
+      |> Map.put("date_to", "")
+
+    {:ok,
+     socket
+     |> assign(:ws_message_filters, filters)
+     |> assign(:ws_message_filter_form, to_form(filters))
+     |> assign(:ws_messages_page, 1)
+     |> load_websocket_messages()}
   end
 
   def update(%{clear_filters: true}, socket) do
@@ -183,26 +217,49 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
     # Check if time_range changed (should apply immediately)
     time_range_changed = filters["time_range"] != socket.assigns.ws_message_filters["time_range"]
 
-    # For text inputs, use debounce (unless clearing or time_range changed)
-    should_debounce =
-      has_text_input_changes?(socket.assigns.ws_message_filters, filters) and
-        not is_clearing and not time_range_changed
-
-    if should_debounce do
-      # Debounce text inputs by 300ms
-      timer = Process.send_after(self(), {:apply_ws_message_filters, __MODULE__, filters}, 300)
-
+    # Switching to "custom" should NOT trigger a query — just show the date inputs
+    if time_range_changed and filters["time_range"] == "custom" do
       socket =
         socket
+        |> assign(:ws_message_filter_ref, nil)
         |> assign(:ws_message_filters, filters)
         |> assign(:ws_message_filter_form, to_form(filters))
-        |> assign(:ws_message_filter_timer, timer)
+        |> assign(:ws_message_filter_timer, nil)
 
+      notify_parent({:url_params_changed, filters_to_url_params(filters)})
       {:noreply, socket}
     else
-      # Apply filters immediately for dropdowns, clearing, or time_range changes
-      socket = apply_filters_immediately(socket, filters)
-      {:noreply, socket}
+      # For text inputs, use debounce (unless clearing or time_range changed)
+      should_debounce =
+        has_text_input_changes?(socket.assigns.ws_message_filters, filters) and
+          not is_clearing and not time_range_changed
+
+      if should_debounce do
+        # Debounce text inputs by 300ms
+        ref = make_ref()
+
+        timer =
+          Process.send_after(self(), {:apply_ws_message_filters, __MODULE__, filters, ref}, 300)
+
+        socket =
+          socket
+          |> assign(:ws_message_filters, filters)
+          |> assign(:ws_message_filter_form, to_form(filters))
+          |> assign(:ws_message_filter_timer, timer)
+          |> assign(:ws_message_filter_ref, ref)
+          |> assign(:loading, true)
+
+        {:noreply, socket}
+      else
+        # Apply filters immediately for dropdowns, clearing, or time_range changes
+        # Invalidate any pending debounce so a stale timer can't overwrite
+        socket =
+          socket
+          |> assign(:ws_message_filter_ref, nil)
+          |> apply_filters_immediately(filters)
+
+        {:noreply, socket}
+      end
     end
   end
 
@@ -358,7 +415,14 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
   # Private functions
 
   defp do_clear_ws_message_filters(socket) do
-    initial_filters = default_filters()
+    # Preserve time range and date settings when clearing filters
+    current = socket.assigns.ws_message_filters
+
+    cleared_filters =
+      default_filters()
+      |> Map.put("time_range", current["time_range"] || "60")
+      |> Map.put("date_from", current["date_from"] || "")
+      |> Map.put("date_to", current["date_to"] || "")
 
     notify_parent(
       {:url_params_changed,
@@ -375,8 +439,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
     )
 
     socket
-    |> assign(:ws_message_filters, initial_filters)
-    |> assign(:ws_message_filter_form, to_form(initial_filters))
+    |> assign(:ws_message_filters, cleared_filters)
+    |> assign(:ws_message_filter_form, to_form(cleared_filters))
     |> assign(:ws_active_filter_count, 0)
     |> assign(:ws_messages_page, 1)
     |> load_websocket_messages()
@@ -421,9 +485,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
         if message_passes_filters?(message, socket.assigns.ws_message_filters) do
           message = cache_session_url(message)
 
+          per_page = socket.assigns[:ws_messages_per_page] || @page_size
+
           socket
           |> maybe_trim_expanded_state()
-          |> stream_insert(:ws_messages_stream, message, at: 0, limit: @page_size)
+          |> stream_insert(:ws_messages_stream, message, at: 0, limit: per_page)
         else
           socket
         end
@@ -481,6 +547,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
       |> assign(:ws_active_filter_count, active_count)
       |> assign(:ws_messages_page, 1)
       |> assign(:ws_message_filter_timer, nil)
+      |> assign(:loading, true)
       |> load_websocket_messages()
 
     # Notify parent to update URL
@@ -533,6 +600,18 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
       old_filters["size_max"] != new_filters["size_max"]
   end
 
+  defp parse_row_limit(nil), do: @page_size
+  defp parse_row_limit(""), do: @page_size
+
+  defp parse_row_limit(value) when is_binary(value) do
+    case Integer.parse(value) do
+      {n, _} when n > 0 -> n
+      _ -> @page_size
+    end
+  end
+
+  defp parse_row_limit(_), do: @page_size
+
   defp notify_parent(msg) do
     send(self(), {:websocket_messages_tab, msg})
   end
@@ -554,56 +633,94 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
   defp do_load_websocket_messages(socket, tenant_id, current_user) do
     filters = socket.assigns[:ws_message_filters] || default_filters()
     page = socket.assigns[:ws_messages_page] || 1
-    per_page = socket.assigns[:ws_messages_per_page] || @page_size
+    per_page = parse_row_limit(filters["row_limit"])
     timezone = socket.assigns[:timezone] || "UTC"
 
     # Get time range from filters
     {cutoff, time_range_desc} = calculate_time_cutoff(filters, socket, timezone)
 
-    # Build base query
-    count_query =
+    # When column filters are active, cap the scan window to prevent slow scans
+    {cutoff, scan_capped_from, scan_cap_limit} =
+      ScanCap.maybe_tighten_date_range(
+        cutoff,
+        nil,
+        [
+          table: "websocket_messages",
+          timestamp_column: :timestamp,
+          active_filter_count: count_active_filters(filters)
+        ],
+        tenant_id
+      )
+
+    # Calculate offset for pagination
+    offset = (page - 1) * per_page
+
+    # Build paginated query with per_page + 1 (sentinel pattern - no COUNT query needed)
+    query =
       WebSocketMessage
       |> Ash.Query.filter(session.connected_at > ^cutoff or session.disconnected_at > ^cutoff)
+      |> apply_message_filters(filters, timezone)
+      |> Ash.Query.sort(timestamp: :desc)
+      |> Ash.Query.limit(per_page + 1)
+      |> Ash.Query.offset(offset)
+      |> Ash.Query.select(ws_message_base_fields())
+      |> Ash.Query.load(session: ws_session_fields_for_rows())
 
-    # Apply message filters to count query
-    count_query = apply_message_filters(count_query, filters, timezone)
+    # Execute query
+    {all_results, socket} =
+      case Ash.read(query, actor: current_user, tenant: tenant_id, timeout: 5_000) do
+        {:ok, results} ->
+          {results, socket}
 
-    # Get total count
-    total_count =
-      Ash.count!(count_query, actor: current_user, tenant: tenant_id)
+        {:error, %Ash.Error.Invalid{errors: errors} = reason} ->
+          if Enum.any?(errors, &match?(%Ash.Error.Invalid.Timeout{}, &1)) do
+            Logger.error("WebSocket messages query timed out after 5s: #{inspect(reason)}")
+
+            {[],
+             push_event(socket, "notification", %{
+               type: "error",
+               message:
+                 "WebSocket messages query timed out. Try a shorter time range or fewer filters."
+             })}
+          else
+            Logger.error("Failed to load WebSocket messages: #{inspect(reason)}")
+
+            {[],
+             push_event(socket, "notification", %{
+               type: "error",
+               message: "Failed to load WebSocket messages. Please try again."
+             })}
+          end
+
+        {:error, reason} ->
+          Logger.error("Failed to load WebSocket messages: #{inspect(reason)}")
+
+          {[],
+           push_event(socket, "notification", %{
+             type: "error",
+             message: "Failed to load WebSocket messages. Please try again."
+           })}
+      end
+
+    {messages, has_next_page} = PaginationHelpers.sentinel_pagination(all_results, per_page)
+    displayed_count = length(messages)
 
     Logger.info(
-      "[WS Messages] Found #{total_count} messages for tenant #{tenant_id} within last #{time_range_desc}"
+      "[WS Messages] Found #{displayed_count} messages for tenant #{tenant_id} within last #{time_range_desc} (page #{page})"
     )
 
     # If no messages, return empty result
-    if total_count == 0 do
+    if displayed_count == 0 do
       socket
-      |> assign(:ws_messages_total_count, 0)
+      |> assign(:loading, false)
+      |> assign(:has_next_page, false)
       |> assign(:ws_messages_displayed_count, 0)
+      |> assign(:ws_messages_per_page, per_page)
       |> assign(:expanded_message_cache, %{})
+      |> assign(:scan_capped_from, scan_capped_from)
+      |> assign(:scan_cap_limit, scan_cap_limit)
       |> stream(:ws_messages_stream, [], reset: true)
     else
-      # Calculate offset for pagination
-      offset = (page - 1) * per_page
-
-      # Build paginated query with base fields only (expand fields loaded on-demand)
-      query =
-        WebSocketMessage
-        |> Ash.Query.filter(session.connected_at > ^cutoff or session.disconnected_at > ^cutoff)
-        |> apply_message_filters(filters, timezone)
-        |> Ash.Query.sort(timestamp: :desc)
-        |> Ash.Query.limit(per_page)
-        |> Ash.Query.offset(offset)
-        |> Ash.Query.select(ws_message_base_fields())
-        |> Ash.Query.load(session: ws_session_fields_for_rows())
-
-      # Execute query
-      messages = Ash.read!(query, actor: current_user, tenant: tenant_id)
-      displayed_count = length(messages)
-
-      Logger.info("[WS Messages] Displaying #{displayed_count} messages (page #{page})")
-
       # Cache session URLs on each message for resilient display
       messages = Enum.map(messages, &cache_session_url/1)
 
@@ -617,10 +734,14 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
         )
 
       socket
-      |> assign(:ws_messages_total_count, total_count)
+      |> assign(:loading, false)
+      |> assign(:has_next_page, has_next_page)
       |> assign(:ws_messages_displayed_count, displayed_count)
+      |> assign(:ws_messages_per_page, per_page)
       |> assign(:expanded_rows, cleaned_expanded_rows)
       |> assign(:expanded_message_cache, %{})
+      |> assign(:scan_capped_from, scan_capped_from)
+      |> assign(:scan_cap_limit, scan_cap_limit)
       |> stream(:ws_messages_stream, messages, reset: true)
     end
   end
@@ -713,8 +834,13 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
 
   defp filter_by_custom_date_range(query, _, _, _), do: query
 
+  # Filters on payload_text (full stored payload) so large payloads are searchable.
+  # Falls back to payload_preview only when payload_text is nil (binary-only messages).
   defp filter_by_payload(query, payload) when is_binary(payload) and payload != "" do
-    Ash.Query.filter(query, contains(payload, ^payload))
+    Ash.Query.filter(
+      query,
+      contains(payload_text, ^payload) or contains(payload_preview, ^payload)
+    )
   end
 
   defp filter_by_payload(query, _), do: query
@@ -726,8 +852,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
   end
 
   defp apply_size_min_filter(query, size_min) when is_binary(size_min) and size_min != "" do
-    case Integer.parse(size_min) do
-      {min_bytes, _} -> Ash.Query.filter(query, payload_size >= ^min_bytes)
+    case parse_size_filter(size_min, :>=) do
+      {:ok, op, bytes} -> apply_size_comparison(query, op, bytes)
       :error -> query
     end
   end
@@ -735,13 +861,65 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
   defp apply_size_min_filter(query, _), do: query
 
   defp apply_size_max_filter(query, size_max) when is_binary(size_max) and size_max != "" do
-    case Integer.parse(size_max) do
-      {max_bytes, _} -> Ash.Query.filter(query, payload_size <= ^max_bytes)
+    case parse_size_filter(size_max, :<=) do
+      {:ok, op, bytes} -> apply_size_comparison(query, op, bytes)
       :error -> query
     end
   end
 
   defp apply_size_max_filter(query, _), do: query
+
+  defp parse_size_filter(size_str, default_op) do
+    regex = ~r/^([<>]=?|=?)?\s*(\d+(?:\.\d+)?)\s*(B|KB|MB|GB)?$/i
+
+    case Regex.run(regex, String.trim(size_str)) do
+      [_ | _] = match ->
+        operator = Enum.at(match, 1, "")
+        number = Enum.at(match, 2, "")
+        unit = Enum.at(match, 3, "")
+
+        case Float.parse(number) do
+          {num, _} ->
+            multiplier = unit_to_bytes(String.upcase(if(unit == "", do: "B", else: unit)))
+            size_bytes = round(num * multiplier)
+            op = if(operator == "", do: default_op, else: parse_operator(operator))
+            {:ok, op, size_bytes}
+
+          :error ->
+            :error
+        end
+
+      _ ->
+        :error
+    end
+  end
+
+  defp unit_to_bytes("B"), do: 1
+  defp unit_to_bytes("KB"), do: 1024
+  defp unit_to_bytes("MB"), do: 1024 * 1024
+  defp unit_to_bytes("GB"), do: 1024 * 1024 * 1024
+  defp unit_to_bytes(_), do: 1
+
+  defp parse_operator(">="), do: :>=
+  defp parse_operator(">"), do: :>
+  defp parse_operator("<="), do: :<=
+  defp parse_operator("<"), do: :<
+  defp parse_operator("="), do: :==
+  defp parse_operator(""), do: :>=
+  defp parse_operator(nil), do: :>=
+
+  defp apply_size_comparison(query, :>=, bytes),
+    do: Ash.Query.filter(query, payload_size >= ^bytes)
+
+  defp apply_size_comparison(query, :>, bytes), do: Ash.Query.filter(query, payload_size > ^bytes)
+
+  defp apply_size_comparison(query, :<=, bytes),
+    do: Ash.Query.filter(query, payload_size <= ^bytes)
+
+  defp apply_size_comparison(query, :<, bytes), do: Ash.Query.filter(query, payload_size < ^bytes)
+
+  defp apply_size_comparison(query, :==, bytes),
+    do: Ash.Query.filter(query, payload_size == ^bytes)
 
   # Date range calculation helpers
   defp calculate_date_range(:custom, date_from, date_to, timezone) do

@@ -43,13 +43,31 @@
           </select>
         </form>
         <span class="text-sm text-gray-500 dark:text-gray-400 whitespace-nowrap">
-          <%= case @total_count do %>
-            <% :loading -> %>
-              Showing {format_integer(@displayed_count)} results
-            <% nil -> %>
-              Showing {format_integer(@displayed_count)} results
-            <% count -> %>
-              Showing {format_integer(@displayed_count)} of {format_integer(count)} results
+          <%= if @chunked_search_active do %>
+            <%= if @search_loading do %>
+              Scanning... ~{format_integer(@rows_scanned)} rows, {format_integer(
+                @accumulated_count
+              )} matches
+            <% else %>
+              <%= if @scan_complete do %>
+                Searched all ~{format_integer(@rows_scanned)} rows. {format_integer(
+                  @accumulated_count
+                )} results found.
+              <% else %>
+                {format_integer(@accumulated_count)} matches found (~{format_integer(
+                  @rows_scanned
+                )} rows scanned)
+              <% end %>
+            <% end %>
+          <% else %>
+            <%= case @total_count do %>
+              <% :loading -> %>
+                Showing {format_integer(@displayed_count)} results
+              <% nil -> %>
+                Showing {format_integer(@displayed_count)} results
+              <% count -> %>
+                Showing {format_integer(@displayed_count)} of {format_integer(count)} results
+            <% end %>
           <% end %>
         </span>
         <div data-palette-section="Actions" class="flex items-center gap-2">
@@ -321,13 +339,43 @@
             target={@myself}
           >
             <:left_content>
-              <%= case @total_count do %>
-                <% :loading -> %>
-                  Showing {format_integer(@displayed_count)} results (counting...)
-                <% nil -> %>
-                  Showing {format_integer(@displayed_count)} results
-                <% count -> %>
-                  Showing {format_integer(@displayed_count)} of {format_integer(count)} results
+              <%= if @chunked_search_active do %>
+                <%= if @search_loading do %>
+                  <.icon name="hero-arrow-path" class="w-3 h-3 animate-spin inline-block mr-1" />
+                  Scanning... ~{format_integer(@rows_scanned)} rows, {format_integer(
+                    @accumulated_count
+                  )} matches
+                <% else %>
+                  <%= if @scan_complete do %>
+                    <.icon
+                      name="hero-check-circle"
+                      class="w-3 h-3 inline-block mr-1 text-green-500"
+                    />
+                    Searched all ~{format_integer(@rows_scanned)} rows. {format_integer(
+                      @accumulated_count
+                    )} results found.
+                  <% else %>
+                    {format_integer(@accumulated_count)} matches found (~{format_integer(
+                      @rows_scanned
+                    )} rows scanned)
+                    <button
+                      type="button"
+                      phx-click="search_deeper"
+                      class="ml-2 px-2 py-0.5 text-xs bg-blue-600 text-white rounded hover:bg-blue-700"
+                    >
+                      Search deeper
+                    </button>
+                  <% end %>
+                <% end %>
+              <% else %>
+                <%= case @total_count do %>
+                  <% :loading -> %>
+                    Showing {format_integer(@displayed_count)} results (counting...)
+                  <% nil -> %>
+                    Showing {format_integer(@displayed_count)} results
+                  <% count -> %>
+                    Showing {format_integer(@displayed_count)} of {format_integer(count)} results
+                <% end %>
               <% end %>
             </:left_content>
             <:action>

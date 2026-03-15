@@ -19,8 +19,6 @@ defmodule ReactiveProxy.Search.Timeline do
   import Ecto.Query
   require Logger
 
-  alias ReactiveProxy.Repo
-
   @query_timeout 30_000
   @slow_query_threshold_ms 500
 
@@ -29,6 +27,21 @@ defmodule ReactiveProxy.Search.Timeline do
 
   @doc "Slow-query warning threshold (ms) shared by all timeline modules."
   def slow_query_threshold_ms, do: @slow_query_threshold_ms
+
+  @doc """
+  Returns the repo to use for timeline queries.
+
+  Defaults to `SearchRepo` (separate pool with higher statement_timeout).
+  Can be overridden per-process via `Process.put(:timeline_repo, repo)`,
+  which is used in tests to route queries through the sandboxed `Repo`.
+
+  **Note:** The process dictionary is not inherited by spawned Tasks.
+  Background tasks (e.g. timeline batch tasks in SearchLive) will use
+  `SearchRepo` regardless of the parent's override. This is safe in tests
+  because `DataCase.setup_sandbox` enrolls `SearchRepo` in the SQL sandbox,
+  but test data visibility depends on sandbox allowances being set correctly.
+  """
+  def repo, do: Process.get(:timeline_repo, ReactiveProxy.SearchRepo)
 
   @type resolution ::
           :one_second | :seconds | :minutes | :quarter_hours | :hours | :four_hours | :days
@@ -156,7 +169,7 @@ defmodule ReactiveProxy.Search.Timeline do
       |> where([e], e.requested_at >= ^bucket_start and e.requested_at < ^bucket_end)
       |> select([e], count(e.id))
 
-    {time_us, result} = :timer.tc(fn -> Repo.one(query, timeout: @query_timeout) end)
+    {time_us, result} = :timer.tc(fn -> repo().one(query, timeout: @query_timeout) end)
 
     time_ms = div(time_us, 1000)
 

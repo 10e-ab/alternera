@@ -13,7 +13,7 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
   alias Phoenix.LiveView.JS
 
   # Import icon from CoreComponents for use in these components
-  import ReactiveProxyWeb.CoreComponents, only: [icon: 1]
+  import ReactiveProxyWeb.CoreComponents, only: [icon: 1, format_integer: 1]
 
   @doc """
   Renders a modal dialog with backdrop.
@@ -856,9 +856,10 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
       />
   """
   attr :current_page, :integer, required: true
-  attr :total_pages, :integer, required: true
-  attr :total_count, :integer, required: true
-  attr :per_page, :integer, required: true
+  attr :total_pages, :integer, default: nil
+  attr :total_count, :integer, default: nil
+  attr :per_page, :integer, default: 20
+  attr :has_next_page, :boolean, default: nil
 
   attr :page_event, :string,
     default: nil,
@@ -877,11 +878,18 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
     default: "goto_page",
     doc: "Phoenix event name for going to specific page (ignored if page_event is set)"
 
+  attr :displayed_count, :integer,
+    default: nil,
+    doc: "Number of results currently displayed (shown on the left)"
+
   attr :target, :any,
     default: nil,
     doc: "Target for phx-click events (e.g., @myself for LiveComponents)"
 
   def reactive_pagination(assigns) do
+    # Determine if we're in sentinel mode (no total_count) or legacy mode
+    sentinel_mode = is_nil(assigns.total_count)
+
     # Calculate event names and attributes based on pattern
     assigns =
       if assigns.page_event do
@@ -891,149 +899,64 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
           next_event: assigns.page_event,
           next_page: assigns.current_page + 1,
           goto_event: assigns.page_event,
-          use_page_value: true
+          use_page_value: true,
+          sentinel_mode: sentinel_mode
         )
       else
-        assign(assigns, use_page_value: false)
+        assign(assigns,
+          use_page_value: false,
+          sentinel_mode: sentinel_mode
+        )
       end
+
+    has_next =
+      if assigns.sentinel_mode,
+        do: assigns.has_next_page,
+        else: assigns.current_page < (assigns.total_pages || 1)
+
+    show =
+      if assigns.sentinel_mode,
+        do: assigns.current_page > 1 || assigns.has_next_page,
+        else: (assigns.total_count || 0) > 0 && (assigns.total_pages || 1) > 1
+
+    assigns = assign(assigns, has_next: has_next, show: show)
 
     ~H"""
     <div
-      :if={@total_count > 0 && @total_pages > 1}
+      :if={@show}
       data-palette-pagination
-      class="px-4 py-3 flex items-center justify-between border-t border-gray-200 dark:border-gray-700 sm:px-6 bg-white dark:bg-gray-800 rounded-b-lg"
+      class="mt-2 flex items-center justify-between text-sm text-gray-500 dark:text-gray-400 rounded-md px-3 py-2 dark:bg-gray-900"
     >
-      <%!-- Mobile: Simple Previous/Next --%>
-      <div class="flex-1 flex justify-between sm:hidden">
+      <span :if={@displayed_count}>Showing {format_integer(@displayed_count)} results</span>
+      <span :if={!@displayed_count && @total_count}>
+        {format_integer(@total_count)} total ({format_integer(@per_page)} per page)
+      </span>
+      <span :if={!@displayed_count && !@total_count}></span>
+      <div class="flex items-center gap-2">
         <button
+          :if={@current_page > 1}
           type="button"
           phx-click={@prev_event}
           phx-target={@target}
           phx-value-page={if @use_page_value, do: @prev_page, else: nil}
-          disabled={@current_page == 1}
-          class="relative inline-flex items-center px-4 py-2 border border-gray-300 dark:border-gray-600 text-sm font-medium rounded-md text-gray-700 dark:text-gray-300 bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700 disabled:opacity-50 disabled:cursor-not-allowed"
+          class="px-3 py-1.5 rounded-md bg-gray-100 dark:bg-gray-700 hover:bg-gray-200 dark:hover:bg-gray-600"
         >
           Previous
         </button>
+        <span>Page {@current_page}</span>
         <button
+          :if={@has_next}
           type="button"
           phx-click={@next_event}
           phx-target={@target}
           phx-value-page={if @use_page_value, do: @next_page, else: nil}
-          disabled={@current_page == @total_pages}
-          class="ml-3 relative inline-flex items-center px-4 py-2 border border-gray-300 dark:border-gray-600 text-sm font-medium rounded-md text-gray-700 dark:text-gray-300 bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700 disabled:opacity-50 disabled:cursor-not-allowed"
+          class="px-3 py-1.5 rounded-md bg-gray-100 dark:bg-gray-700 hover:bg-gray-200 dark:hover:bg-gray-600"
         >
           Next
         </button>
       </div>
-      <%!-- Desktop: Full Pagination --%>
-      <div class="hidden sm:flex-1 sm:flex sm:items-center sm:justify-between">
-        <div>
-          <p class="text-sm text-gray-700 dark:text-gray-300">
-            Showing page <span class="font-medium">{@current_page}</span>
-            of <span class="font-medium">{@total_pages}</span>
-            <span class="ml-2">
-              ({(@current_page - 1) * @per_page + 1} - {min(@current_page * @per_page, @total_count)} of {@total_count} results)
-            </span>
-          </p>
-        </div>
-        <div>
-          <nav
-            class="relative z-0 inline-flex rounded-md shadow-sm -space-x-px"
-            aria-label="Pagination"
-            data-palette-pagination
-          >
-            <button
-              type="button"
-              aria-label="Previous page"
-              phx-click={@prev_event}
-              phx-target={@target}
-              phx-value-page={if @use_page_value, do: @prev_page, else: nil}
-              disabled={@current_page == 1}
-              class="relative inline-flex items-center px-2 py-2 rounded-l-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-sm font-medium text-gray-500 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-700 disabled:opacity-50 disabled:cursor-not-allowed"
-            >
-              <span class="sr-only">Previous</span>
-              <.icon name="hero-chevron-left" class="h-5 w-5" />
-            </button>
-
-            <%= for page <- pagination_links(@current_page, @total_pages) do %>
-              <%= if page == "..." do %>
-                <span class="relative inline-flex items-center px-4 py-2 border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-sm font-medium text-gray-700 dark:text-gray-300">
-                  ...
-                </span>
-              <% else %>
-                <button
-                  type="button"
-                  aria-label={"Page #{page}#{if page == @current_page, do: " (current)", else: ""}"}
-                  phx-click={@goto_event}
-                  phx-target={@target}
-                  phx-value-page={page}
-                  class={[
-                    "relative inline-flex items-center px-4 py-2 border text-sm font-medium",
-                    if(page == @current_page,
-                      do:
-                        "z-10 bg-blue-50 dark:bg-blue-900 border-blue-500 text-blue-600 dark:text-blue-300",
-                      else:
-                        "bg-white dark:bg-gray-800 border-gray-300 dark:border-gray-600 text-gray-500 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-700"
-                    )
-                  ]}
-                >
-                  {page}
-                </button>
-              <% end %>
-            <% end %>
-
-            <button
-              type="button"
-              aria-label="Next page"
-              phx-click={@next_event}
-              phx-target={@target}
-              phx-value-page={if @use_page_value, do: @next_page, else: nil}
-              disabled={@current_page == @total_pages}
-              class="relative inline-flex items-center px-2 py-2 rounded-r-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-sm font-medium text-gray-500 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-700 disabled:opacity-50 disabled:cursor-not-allowed"
-            >
-              <span class="sr-only">Next</span>
-              <.icon name="hero-chevron-right" class="h-5 w-5" />
-            </button>
-          </nav>
-        </div>
-      </div>
     </div>
     """
-  end
-
-  # Helper function for pagination links
-  defp pagination_links(_current_page, total_pages) when total_pages <= 7 do
-    1..total_pages |> Enum.to_list()
-  end
-
-  defp pagination_links(current_page, total_pages) do
-    # Show first page, last page, current page, and 2 pages on each side
-    pages = [1]
-
-    # Add ellipsis if needed before current page range
-    pages =
-      if current_page > 4 do
-        pages ++ ["..."]
-      else
-        pages
-      end
-
-    # Add pages around current page
-    start_page = max(2, current_page - 2)
-    end_page = min(total_pages - 1, current_page + 2)
-    pages = pages ++ (start_page..end_page |> Enum.to_list())
-
-    # Add ellipsis if needed after current page range
-    pages =
-      if current_page < total_pages - 3 do
-        pages ++ ["..."]
-      else
-        pages
-      end
-
-    # Always show last page
-    pages ++ [total_pages]
   end
 
   @doc """
