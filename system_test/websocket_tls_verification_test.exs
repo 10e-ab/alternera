@@ -41,7 +41,7 @@ defmodule ReactiveProxy.SystemTest.WebSocketTLSVerificationTest do
     tenant = SystemTestHelper.get_system_test_tenant()
     original_skip_hosts = tenant.ssl_skip_verification_hostnames || []
     original_mode = tenant.ssl_verification_mode || :verify_peer
-    original_ws_enabled = tenant.websocket_enabled
+    original_inbound_protocols = tenant.allowed_inbound_protocols || [:http1, :https1, :h2c, :h2, :ws, :wss]
 
     on_exit(fn ->
       tenant = SystemTestHelper.get_system_test_tenant()
@@ -49,7 +49,7 @@ defmodule ReactiveProxy.SystemTest.WebSocketTLSVerificationTest do
       SystemTestHelper.update_tenant_via_api(tenant.id, %{
         ssl_verification_mode: to_string(original_mode),
         ssl_skip_verification_hostnames: original_skip_hosts,
-        websocket_enabled: original_ws_enabled
+        allowed_inbound_protocols: Enum.map(original_inbound_protocols, &to_string/1)
       })
 
       Process.sleep(200)
@@ -64,7 +64,7 @@ defmodule ReactiveProxy.SystemTest.WebSocketTLSVerificationTest do
   end
 
   # Send a WebSocket upgrade request through the proxy using an absolute HTTPS URI.
-  # This triggers the proxy's WebSocket handler path (when websocket_enabled=true),
+  # This triggers the proxy's WebSocket handler path (when :ws/:wss in allowed_inbound_protocols),
   # which uses CertificateVerifier for the upstream TLS connection.
   defp send_wss_upgrade_through_proxy(target_host, target_port, path) do
     tcp_opts = [:binary, active: false, ip: {127, 0, 0, 3}]
@@ -141,7 +141,7 @@ defmodule ReactiveProxy.SystemTest.WebSocketTLSVerificationTest do
         SystemTestHelper.update_tenant_via_api(tenant.id, %{
           ssl_verification_mode: "verify_peer",
           ssl_skip_verification_hostnames: [],
-          websocket_enabled: true
+          allowed_inbound_protocols: ["http1", "https1", "h2c", "h2", "ws", "wss"]
         })
 
       Process.sleep(300)
@@ -184,7 +184,7 @@ defmodule ReactiveProxy.SystemTest.WebSocketTLSVerificationTest do
         SystemTestHelper.update_tenant_via_api(tenant.id, %{
           ssl_verification_mode: "verify_none",
           ssl_skip_verification_hostnames: [],
-          websocket_enabled: true
+          allowed_inbound_protocols: ["http1", "https1", "h2c", "h2", "ws", "wss"]
         })
 
       Process.sleep(300)
@@ -218,7 +218,7 @@ defmodule ReactiveProxy.SystemTest.WebSocketTLSVerificationTest do
         SystemTestHelper.update_tenant_via_api(tenant.id, %{
           ssl_verification_mode: "verify_peer",
           ssl_skip_verification_hostnames: ["localhost"],
-          websocket_enabled: true
+          allowed_inbound_protocols: ["http1", "https1", "h2c", "h2", "ws", "wss"]
         })
 
       Process.sleep(300)

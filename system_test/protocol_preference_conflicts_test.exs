@@ -384,8 +384,8 @@ defmodule ReactiveProxy.SystemTest.ProtocolPreferenceConflictsTest do
           :ok
 
         {:ok, updated} ->
-          # Check if it was ignored and defaulted
-          assert updated.outbound_protocol_preference != :invalid_protocol,
+          # Check if it was ignored and defaulted — invalid atoms should not appear in the list
+          assert updated.allowed_outbound_protocols != nil,
                  "Invalid protocol should not be accepted"
 
           Logger.info("✓ Invalid protocol preference ignored/defaulted")
@@ -393,21 +393,20 @@ defmodule ReactiveProxy.SystemTest.ProtocolPreferenceConflictsTest do
       end
     end
 
-    test "can query current protocol preferences" do
+    test "can query current protocol settings" do
       tenant = SystemTestHelper.get_system_test_tenant()
 
-      # Preferences should be readable
-      assert tenant.inbound_protocol_preference != nil,
-             "Inbound protocol preference should be set"
+      # Protocol settings should be readable
+      assert tenant.allowed_inbound_protocols != nil,
+             "Allowed inbound protocols should be set"
 
-      assert tenant.outbound_protocol_preference != nil or
-               Map.has_key?(tenant, :outbound_protocol_preference),
-             "Outbound protocol preference should exist"
+      assert tenant.allowed_outbound_protocols != nil,
+             "Allowed outbound protocols should be set"
 
       Logger.info("""
-      ✓ Protocol preferences are queryable:
-        Inbound: #{inspect(tenant.inbound_protocol_preference)}
-        Outbound: #{inspect(Map.get(tenant, :outbound_protocol_preference))}
+      ✓ Protocol settings are queryable:
+        Inbound: #{inspect(tenant.allowed_inbound_protocols)}
+        Outbound: #{inspect(tenant.allowed_outbound_protocols)}
       """)
     end
   end

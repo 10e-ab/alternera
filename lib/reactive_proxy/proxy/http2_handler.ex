@@ -2573,11 +2573,18 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     # Clean up direct streaming ETS entry
     H2DirectWriter.disable_direct_streaming(state.connection_id, stream_id)
 
+    # Get stream info before deletion for stats tracking
+    stream = Map.get(state.streams, stream_id)
+
     # Release stream budget slot — guard against double-release if RST_STREAM already fired
-    case state.streams[stream_id] do
+    case stream do
       %{budget_tenant_id: tid} when tid != nil -> StreamBudget.release_stream(tid)
       _ -> :ok
     end
+
+    # Update inbound connection stats
+    response_bytes = Map.get(stream_data, :bytes_sent, 0)
+    request_bytes = if stream, do: stream.total_received, else: 0
 
     # Clean up streams, streaming_responses, and active_writers to free the stream slot
     # This is essential for max_concurrent_streams enforcement
@@ -2585,7 +2592,10 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
       state
       | streams: Map.delete(state.streams, stream_id),
         streaming_responses: Map.delete(state.streaming_responses, stream_id),
-        active_writers: Map.delete(state.active_writers, stream_id)
+        active_writers: Map.delete(state.active_writers, stream_id),
+        request_count: state.request_count + 1,
+        bytes_sent: state.bytes_sent + response_bytes,
+        bytes_received: state.bytes_received + request_bytes
     }
 
     case result do
@@ -2684,6 +2694,8 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
 
     # Update inbound connection stats (bytes_sent = response bytes to client)
     response_bytes = task_metadata[:bytes_sent] || 0
+    # bytes_received = request body bytes from client (tracked per-stream via DATA frames)
+    request_bytes = if stream, do: stream.total_received, else: 0
 
     # Release stream budget slot — guard against double-release if RST_STREAM already fired
     case state.streams[stream_id] do
@@ -2698,7 +2710,8 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
         streaming_responses: Map.delete(state.streaming_responses, stream_id),
         active_writers: Map.delete(state.active_writers, stream_id),
         request_count: state.request_count + 1,
-        bytes_sent: state.bytes_sent + response_bytes
+        bytes_sent: state.bytes_sent + response_bytes,
+        bytes_received: state.bytes_received + request_bytes
     }
 
     # Extract tenant_id for telemetry
@@ -3551,10 +3564,10 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     end
   end
 
-  # Check if HTTP/2 is allowed for tenant (inbound connections)
+  # Check if HTTP/2 cleartext (h2c) is allowed for tenant (inbound connections)
   defp http2_allowed_for_tenant?(tenant_id) do
-    settings = ReactiveProxy.SettingsCache.get_settings(tenant_id)
-    Map.get(settings, :inbound_protocol_preference, :http1_only) == :auto
+    allowed_inbound = ReactiveProxy.Settings.get_allowed_inbound_protocols_set(tenant_id)
+    MapSet.member?(allowed_inbound, :h2c)
   end
 
   # Apply routing rules to request data
@@ -3643,11 +3656,11 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   end
 
   # Reject HTTP/2 request when not allowed for tenant
-  defp reject_http2_not_allowed(request_data, url, user_id, auth_info, stream) do
+  defp reject_http2_not_allowed(request_data, url, user_id, auth_info, _stream) do
     tenant_id = Map.get(auth_info, :tenant_id)
 
     Logger.warning(
-      "[HTTP/2] Stream #{stream.id} rejecting - tenant #{tenant_id} has inbound_protocol_preference: http1_only"
+      "Protocol not allowed: tenant=#{tenant_id} protocol=h2c client_ip=#{inspect(Map.get(request_data, :client_ip))}"
     )
 
     prepared_request =
@@ -3948,68 +3961,89 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
          should_record,
          stream_callback
        ) do
-    # Note: [:reactive_proxy, :pool, :request] telemetry is emitted by MintHttp2Pool
-    # to avoid double-counting. Only emit total_request here.
+    error_status = upstream_error_status(reason)
+
     :telemetry.execute(
       [:reactive_proxy, :hot_path, :total_request],
       %{duration: response_time * 1000},
       %{
         host: stream.authority,
         port: 443,
-        status: 502,
+        status: error_status,
         protocol: :http2,
         tenant_id: tenant_id
       }
     )
 
-    # Report pressure to stream budget for AIMD adjustment.
-    # Timeouts indicate outbound overload → aggressive halving via report_timeout.
-    # Capacity exhaustion means the inbound budget is working correctly (rejecting
-    # excess streams) → gentle 20% nudge via report_outbound_pressure is sufficient.
-    # Only explicit transport timeouts trigger AIMD halving. The response_time
-    # heuristic (>= 30s) was removed because it misclassifies slow-but-legitimate
-    # error responses — real timeouts surface as TransportError{reason: :timeout}.
-    is_timeout =
-      match?(%ReactiveProxy.Proxy.TransportError{reason: :pool_checkout_timeout}, reason) or
-        match?(%ReactiveProxy.Proxy.TransportError{reason: :timeout}, reason)
+    report_stream_budget_pressure(reason, tenant_id)
 
-    cond do
-      is_timeout ->
-        StreamBudget.report_timeout(tenant_id)
-
-      reason == :http2_capacity_exhausted ->
-        StreamBudget.report_outbound_pressure(tenant_id)
-
-      true ->
-        :ok
-    end
-
-    # Use warning for timeouts since they're expected under high load
-    log_level =
-      if match?(%ReactiveProxy.Proxy.TransportError{reason: :pool_checkout_timeout}, reason),
-        do: :warning,
-        else: :error
+    log_level = upstream_error_log_level(reason)
 
     Logger.log(
       log_level,
       "[HTTP/2] Stream #{stream.id} upstream request failed: #{inspect(reason)} (#{response_time}ms)"
     )
 
-    error_message = format_transport_error(reason)
+    error_message = upstream_error_message(reason)
 
     if should_record && stream_callback == nil do
       HttpExchangeRecorder.record_failed_exchange_async(
         prepared_request,
         reason,
         response_time,
-        502,
+        error_status,
         error_message,
         "text/plain"
       )
     end
 
-    {:error, {502, error_message}}
+    {:error, {error_status, error_message}}
   end
+
+  # Determine status code — protocol restriction errors get 403, others get 502
+  defp upstream_error_status(:protocol_not_allowed), do: 403
+  defp upstream_error_status(:bridge_not_allowed), do: 403
+  defp upstream_error_status(_), do: 502
+
+  defp upstream_error_message(:protocol_not_allowed),
+    do: "Outbound protocol not allowed for this tenant"
+
+  defp upstream_error_message(:bridge_not_allowed),
+    do: "Protocol bridge not allowed for this tenant"
+
+  defp upstream_error_message(reason), do: format_transport_error(reason)
+
+  # Use warning for timeouts since they're expected under high load
+  defp upstream_error_log_level(%ReactiveProxy.Proxy.TransportError{
+         reason: :pool_checkout_timeout
+       }),
+       do: :warning
+
+  defp upstream_error_log_level(_), do: :error
+
+  # Report pressure to stream budget for AIMD adjustment.
+  # Timeouts indicate outbound overload → aggressive halving via report_timeout.
+  # Capacity exhaustion means the inbound budget is working correctly (rejecting
+  # excess streams) → gentle 20% nudge via report_outbound_pressure is sufficient.
+  defp report_stream_budget_pressure(
+         %ReactiveProxy.Proxy.TransportError{reason: :pool_checkout_timeout},
+         tenant_id
+       ) do
+    StreamBudget.report_timeout(tenant_id)
+  end
+
+  defp report_stream_budget_pressure(
+         %ReactiveProxy.Proxy.TransportError{reason: :timeout},
+         tenant_id
+       ) do
+    StreamBudget.report_timeout(tenant_id)
+  end
+
+  defp report_stream_budget_pressure(:http2_capacity_exhausted, tenant_id) do
+    StreamBudget.report_outbound_pressure(tenant_id)
+  end
+
+  defp report_stream_budget_pressure(_reason, _tenant_id), do: :ok
 
   # Synchronous version for processing within a task
   # Uses connection-level auth if available, otherwise authenticates per-stream (for h2c)
@@ -4164,7 +4198,8 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
       tenant_id: effective_tenant_id,
       timeout: tenant_timeout,
       follow_redirects: false,
-      decode_body: false
+      decode_body: false,
+      inbound_protocol: Map.get(request_data, :client_protocol, "HTTP/2")
     ]
 
     opts =

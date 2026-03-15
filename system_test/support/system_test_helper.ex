@@ -633,21 +633,30 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   """
   def update_tenant_inbound_protocol(tenant, preference)
       when preference in [:auto, :http1_only] do
-    # Use HTTP API to update tenant settings on the running server
-    case update_tenant_via_api(tenant.id, %{inbound_protocol_preference: preference}) do
+    # Map legacy preference to new allowed_inbound_protocols field
+    protocols =
+      case preference do
+        :auto -> [:http1, :https1, :h2c, :h2, :ws, :wss]
+        :http1_only -> [:http1, :https1]
+      end
+
+    # Also set legacy inbound_protocol_preference for code paths that still use it
+    case update_tenant_via_api(tenant.id, %{
+           allowed_inbound_protocols: protocols,
+           inbound_protocol_preference: preference
+         }) do
       {:ok, _response} ->
-        # Fetch the updated tenant from the database
         alias ReactiveProxy.Accounts.Tenant
         {:ok, updated_tenant} = Tenant.get_by_id(%{id: tenant.id}, authorize?: false)
 
         Logger.info(
-          "Updated inbound_protocol_preference to #{preference} for tenant #{tenant.id}"
+          "Updated allowed_inbound_protocols to #{inspect(protocols)} (from #{preference}) for tenant #{tenant.id}"
         )
 
         {:ok, updated_tenant}
 
       {:error, error} ->
-        Logger.error("Failed to update inbound_protocol_preference: #{inspect(error)}")
+        Logger.error("Failed to update allowed_inbound_protocols: #{inspect(error)}")
         {:error, error}
     end
   end
@@ -669,21 +678,33 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   """
   def update_tenant_outbound_protocol(tenant, preference)
       when preference in [:auto, :http1, :http2] do
-    # Use HTTP API to update tenant settings on the running server
-    case update_tenant_via_api(tenant.id, %{outbound_protocol_preference: preference}) do
+    # Map legacy preference to new allowed_outbound_protocols field
+    protocols =
+      case preference do
+        :auto -> [:http1, :https1, :h2c, :h2]
+        :http1 -> [:http1, :https1]
+        :http2 -> [:http1, :https1, :h2c, :h2]
+      end
+
+    # Also set legacy outbound_protocol_preference for protocol selection logic,
+    # and ensure http2_fallback_to_http1 is true for graceful downgrade
+    case update_tenant_via_api(tenant.id, %{
+           allowed_outbound_protocols: protocols,
+           outbound_protocol_preference: preference,
+           http2_fallback_to_http1: true
+         }) do
       {:ok, _response} ->
-        # Fetch the updated tenant from the database
         alias ReactiveProxy.Accounts.Tenant
         {:ok, updated_tenant} = Tenant.get_by_id(%{id: tenant.id}, authorize?: false)
 
         Logger.info(
-          "Updated outbound_protocol_preference to #{preference} for tenant #{tenant.id}"
+          "Updated allowed_outbound_protocols to #{inspect(protocols)} (from #{preference}) for tenant #{tenant.id}"
         )
 
         {:ok, updated_tenant}
 
       {:error, error} ->
-        Logger.error("Failed to update outbound_protocol_preference: #{inspect(error)}")
+        Logger.error("Failed to update allowed_outbound_protocols: #{inspect(error)}")
         {:error, error}
     end
   end
@@ -762,17 +783,107 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   Returns the updated tenant.
   """
   def update_tenant_websocket_enabled(tenant, enabled) when is_boolean(enabled) do
-    # Use HTTP API to update tenant settings on the running server
-    case update_tenant_via_api(tenant.id, %{websocket_enabled: enabled}) do
+    # Map legacy websocket_enabled to new allowed_inbound_protocols field
+    protocols =
+      if enabled do
+        [:http1, :https1, :h2c, :h2, :ws, :wss]
+      else
+        [:http1, :https1, :h2c, :h2]
+      end
+
+    case update_tenant_via_api(tenant.id, %{allowed_inbound_protocols: protocols}) do
       {:ok, _response} ->
-        # Fetch the updated tenant from the database
         alias ReactiveProxy.Accounts.Tenant
         {:ok, updated_tenant} = Tenant.get_by_id(%{id: tenant.id}, authorize?: false)
-        Logger.info("Updated websocket_enabled to #{enabled} for tenant #{tenant.id}")
+
+        Logger.info(
+          "Updated allowed_inbound_protocols to #{inspect(protocols)} (websocket_enabled=#{enabled}) for tenant #{tenant.id}"
+        )
+
         {:ok, updated_tenant}
 
       {:error, error} ->
-        Logger.error("Failed to update websocket_enabled: #{inspect(error)}")
+        Logger.error("Failed to update allowed_inbound_protocols: #{inspect(error)}")
+        {:error, error}
+    end
+  end
+
+  @doc """
+  Update tenant's allowed inbound protocols.
+
+  ## Parameters
+    - `tenant` - The tenant struct
+    - `protocols` - List of protocol atoms (e.g., [:http1, :https1, :h2c, :h2, :ws, :wss])
+
+  Returns the updated tenant.
+  """
+  def update_tenant_allowed_inbound_protocols(tenant, protocols) when is_list(protocols) do
+    case update_tenant_via_api(tenant.id, %{allowed_inbound_protocols: protocols}) do
+      {:ok, _response} ->
+        alias ReactiveProxy.Accounts.Tenant
+        {:ok, updated_tenant} = Tenant.get_by_id(%{id: tenant.id}, authorize?: false)
+
+        Logger.info(
+          "Updated allowed_inbound_protocols to #{inspect(protocols)} for tenant #{tenant.id}"
+        )
+
+        {:ok, updated_tenant}
+
+      {:error, error} ->
+        Logger.error("Failed to update allowed_inbound_protocols: #{inspect(error)}")
+        {:error, error}
+    end
+  end
+
+  @doc """
+  Update tenant's allowed outbound protocols.
+
+  ## Parameters
+    - `tenant` - The tenant struct
+    - `protocols` - List of protocol atoms (e.g., [:http1, :https1, :h2c, :h2])
+
+  Returns the updated tenant.
+  """
+  def update_tenant_allowed_outbound_protocols(tenant, protocols) when is_list(protocols) do
+    case update_tenant_via_api(tenant.id, %{allowed_outbound_protocols: protocols}) do
+      {:ok, _response} ->
+        alias ReactiveProxy.Accounts.Tenant
+        {:ok, updated_tenant} = Tenant.get_by_id(%{id: tenant.id}, authorize?: false)
+
+        Logger.info(
+          "Updated allowed_outbound_protocols to #{inspect(protocols)} for tenant #{tenant.id}"
+        )
+
+        {:ok, updated_tenant}
+
+      {:error, error} ->
+        Logger.error("Failed to update allowed_outbound_protocols: #{inspect(error)}")
+        {:error, error}
+    end
+  end
+
+  @doc """
+  Update tenant's protocol bridging policy.
+
+  ## Parameters
+    - `tenant` - The tenant struct
+    - `policy` - Bridging policy atom (:any, :same_only, :upgrade_only, :explicit)
+
+  Returns the updated tenant.
+  """
+  def update_tenant_protocol_bridging(tenant, policy)
+      when policy in [:any, :same_only, :upgrade_only, :explicit] do
+    case update_tenant_via_api(tenant.id, %{protocol_bridging: policy}) do
+      {:ok, _response} ->
+        alias ReactiveProxy.Accounts.Tenant
+        {:ok, updated_tenant} = Tenant.get_by_id(%{id: tenant.id}, authorize?: false)
+
+        Logger.info("Updated protocol_bridging to #{inspect(policy)} for tenant #{tenant.id}")
+
+        {:ok, updated_tenant}
+
+      {:error, error} ->
+        Logger.error("Failed to update protocol_bridging: #{inspect(error)}")
         {:error, error}
     end
   end
@@ -938,7 +1049,7 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
 
   ## Parameters
     - `tenant_id` - The tenant's UUID
-    - `params` - Map of settings to update (e.g., `%{inbound_protocol_preference: :auto}`)
+    - `params` - Map of settings to update (e.g., `%{allowed_inbound_protocols: ["http1", "https1"]}`)
 
   Returns `{:ok, response_body}` or `{:error, reason}`.
   """
@@ -948,7 +1059,7 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
     # Convert values for JSON encoding:
     # - atom values (except nil) → string (e.g. :http2 → "http2")
     # - nil → kept as nil (JSON null), so integer fields can be cleared
-    # - lists → kept as-is
+    # - lists → kept as-is (Jason encodes atoms in lists as strings)
     # - other values → kept as-is
     json_params =
       params
@@ -2082,19 +2193,29 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   Called automatically by Bootstrap.start/0 for the primary system test tenant.
 
   Resets:
-  - outbound_protocol_preference → :http1
+  - allowed_inbound_protocols → all 6, allowed_outbound_protocols → all 4
+  - protocol_bridging → :any, allowed_protocol_bridges → []
   - ssl_skip_verification_hostnames → []
   - recording_mode → :record_all, recorded_hosts → [], ignored_hosts → []
   - save_large_payload_to_file_domains → []
   - rate_limit_enabled → false, all rate limit thresholds → nil
   - read_timeout_ms → nil
 
-  Does NOT reset websocket_enabled (system test tenant keeps it true).
-  Does NOT reset inbound_protocol_preference (stays :auto for the test tenant).
+  Resets protocol fields to full access:
+  - allowed_inbound_protocols → all 6 protocols
+  - allowed_outbound_protocols → all 4 protocols
+  - protocol_bridging → :any
+  - allowed_protocol_bridges → []
   """
   def reset_tenant_to_defaults(tenant_id) do
     params = %{
-      outbound_protocol_preference: :http1,
+      allowed_inbound_protocols: [:http1, :https1, :h2c, :h2, :ws, :wss],
+      allowed_outbound_protocols: [:http1, :https1, :h2c, :h2],
+      protocol_bridging: :any,
+      allowed_protocol_bridges: [],
+      inbound_protocol_preference: :auto,
+      outbound_protocol_preference: :auto,
+      websocket_enabled: true,
       ssl_skip_verification_hostnames: [],
       recording_mode: :record_all,
       recorded_hosts: [],

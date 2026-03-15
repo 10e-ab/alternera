@@ -1623,27 +1623,39 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
     Logger.debug("✓ Authenticated - Method: #{auth_method}, IP: #{auth_ip}")
 
-    # Record plain HTTP inbound connection (once per connection)
-    inbound_id = maybe_record_plain_http_connection(socket, request_data, tenant_id)
+    # Check if HTTP/1.1 cleartext is allowed for this tenant
+    allowed_inbound = Settings.get_allowed_inbound_protocols_set(tenant_id)
 
-    # Enrich auth_info so inbound_connection_id flows to exchange recording
-    auth_info = Map.put(auth_info, :inbound_connection_id, inbound_id)
+    if MapSet.member?(allowed_inbound, :http1) do
+      # Record plain HTTP inbound connection (once per connection)
+      inbound_id = maybe_record_plain_http_connection(socket, request_data, tenant_id)
 
-    request_data_with_user =
-      request_data
-      |> Map.put(:user_id, user_id)
-      |> Map.put(:auth_info, auth_info)
+      # Enrich auth_info so inbound_connection_id flows to exchange recording
+      auth_info = Map.put(auth_info, :inbound_connection_id, inbound_id)
 
-    # Now read the body with tenant context (after authentication)
-    case read_deferred_body(socket, request_data_with_user, tenant_id) do
-      {:ok, request_data_with_body} ->
-        conn_stats = %{request_count: 0, bytes_sent: 0, bytes_received: 0}
-        handle_http_request(socket, request_data_with_body, conn_stats)
+      request_data_with_user =
+        request_data
+        |> Map.put(:user_id, user_id)
+        |> Map.put(:auth_info, auth_info)
 
-      {:error, reason} ->
-        Logger.error("Failed to read request body: #{inspect(reason)}")
-        send_error_response(socket, 400, "Bad Request - Failed to read body")
-        close_connection(socket, inbound_id, :normal)
+      # Now read the body with tenant context (after authentication)
+      case read_deferred_body(socket, request_data_with_user, tenant_id) do
+        {:ok, request_data_with_body} ->
+          conn_stats = %{request_count: 0, bytes_sent: 0, bytes_received: 0}
+          handle_http_request(socket, request_data_with_body, conn_stats)
+
+        {:error, reason} ->
+          Logger.error("Failed to read request body: #{inspect(reason)}")
+          send_error_response(socket, 400, "Bad Request - Failed to read body")
+          close_connection(socket, inbound_id, :normal)
+      end
+    else
+      Logger.warning(
+        "Protocol not allowed: tenant=#{tenant_id} protocol=http1 client_ip=#{request_data.client_ip}"
+      )
+
+      send_error_response(socket, 403, "Protocol not allowed for this tenant")
+      close_connection(socket, nil, :normal)
     end
   end
 
@@ -2554,20 +2566,24 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     end
   end
 
-  # Get ALPN protocols based on tenant's inbound protocol preference
+  # Get ALPN protocols based on tenant's allowed_inbound_protocols
   defp get_alpn_protocols(tenant_id) do
-    settings = ReactiveProxy.SettingsCache.get_settings(tenant_id)
-    inbound_protocol_preference = Map.get(settings, :inbound_protocol_preference, :http1_only)
+    inbound_set = ReactiveProxy.Settings.get_allowed_inbound_protocols_set(tenant_id)
 
     alpn_protocols =
-      case inbound_protocol_preference do
-        :auto -> ["h2", "http/1.1"]
-        :http1_only -> ["http/1.1"]
+      []
+      |> then(fn acc ->
+        if MapSet.member?(inbound_set, :https1), do: ["http/1.1" | acc], else: acc
+      end)
+      |> then(fn acc -> if MapSet.member?(inbound_set, :h2), do: ["h2" | acc], else: acc end)
+
+    alpn_protocols =
+      case alpn_protocols do
+        [] -> nil
+        list -> list
       end
 
-    Logger.debug(
-      "[ALPN] Tenant #{tenant_id} inbound_protocol_preference: #{inbound_protocol_preference}, ALPN: #{inspect(alpn_protocols)}"
-    )
+    Logger.debug("[ALPN] Tenant #{tenant_id} allowed_inbound ALPN: #{inspect(alpn_protocols)}")
 
     alpn_protocols
   end
@@ -2578,23 +2594,48 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     # Update last activity timestamp for this connection
     touch_connection_activity()
 
+    tenant_id = if auth_info, do: Map.get(auth_info, :tenant_id), else: nil
+    inbound_id = if auth_info, do: Map.get(auth_info, :inbound_connection_id)
     negotiated_protocol = :ssl.negotiated_protocol(ssl_socket)
     Logger.debug("[SSL] ALPN negotiated: #{inspect(negotiated_protocol)} for #{host}")
 
+    inbound_set =
+      if tenant_id,
+        do: ReactiveProxy.Settings.get_allowed_inbound_protocols_set(tenant_id),
+        else: MapSet.new([:http1, :https1, :h2c, :h2, :ws, :wss])
+
     case negotiated_protocol do
       {:ok, "h2"} ->
-        handle_http2_negotiated(ssl_socket, host, client_ip, user_id, auth_info)
+        if MapSet.member?(inbound_set, :h2) do
+          handle_http2_negotiated(ssl_socket, host, client_ip, user_id, auth_info)
+        else
+          Logger.warning(
+            "Protocol not allowed: tenant=#{tenant_id} protocol=h2 client_ip=#{client_ip}"
+          )
+
+          send_ssl_error_response(ssl_socket, 403, "Protocol not allowed for this tenant")
+          close_connection(ssl_socket, inbound_id, :normal, conn_stats)
+        end
 
       _ ->
-        handle_http1_ssl_request(
-          ssl_socket,
-          host,
-          port,
-          client_ip,
-          user_id,
-          auth_info,
-          conn_stats
-        )
+        if MapSet.member?(inbound_set, :https1) do
+          handle_http1_ssl_request(
+            ssl_socket,
+            host,
+            port,
+            client_ip,
+            user_id,
+            auth_info,
+            conn_stats
+          )
+        else
+          Logger.warning(
+            "Protocol not allowed: tenant=#{tenant_id} protocol=https1 client_ip=#{client_ip}"
+          )
+
+          send_ssl_error_response(ssl_socket, 403, "Protocol not allowed for this tenant")
+          close_connection(ssl_socket, inbound_id, :normal, conn_stats)
+        end
     end
   end
 
@@ -3729,7 +3770,10 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       %{host: host, port: port, status: 502, tenant_id: tenant_id}
     )
 
-    Logger.warning("Upstream HTTPS request failed for #{host}: #{inspect(reason)}")
+    # Protocol rejections are policy-driven (already logged as warnings at rejection site)
+    unless reason in [:protocol_not_allowed, :bridge_not_allowed] do
+      Logger.warning("Upstream HTTPS request failed for #{host}: #{inspect(reason)}")
+    end
 
     # Determine appropriate error code based on the error type
     {status_code, status_text} = determine_error_status(reason)
@@ -3789,11 +3833,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   defp handle_normal_http_request(socket, request_data, conn_stats) do
     auth_info = Map.get(request_data, :auth_info, %{})
     tenant_id = Map.get(auth_info, :tenant_id)
-    settings = Settings.get_settings(tenant_id)
-    websocket_enabled = Map.get(settings, :websocket_enabled, false)
 
-    # Check if this is a WebSocket upgrade request AND websocket is enabled
-    if websocket_enabled and WebSocketHandler.websocket_upgrade?(request_data.headers) do
+    # Check if WebSocket upgrade is requested — protocol check happens in handle_websocket_upgrade
+    if WebSocketHandler.websocket_upgrade?(request_data.headers) do
       handle_websocket_upgrade(socket, request_data)
     else
       # Check if this is an HTTP/2 upgrade request (h2c)
@@ -4503,7 +4545,10 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
          should_record,
          conn_stats
        ) do
-    Logger.error("Failed to make upstream request: #{inspect(reason)}")
+    # Protocol rejections are policy-driven (already logged as warnings at rejection site)
+    unless reason in [:protocol_not_allowed, :bridge_not_allowed] do
+      Logger.error("Failed to make upstream request: #{inspect(reason)}")
+    end
 
     {status_code, status_text} = determine_error_status(reason)
     Logger.debug("Error #{inspect(reason)} mapped to #{status_code} #{status_text}")
@@ -4721,7 +4766,11 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   end
 
   defp handle_passthrough_error(socket, request_data, reason, tracking_ctx, conn_stats) do
-    Logger.error("Failed to make passthrough request: #{inspect(reason)}")
+    # Protocol rejections are policy-driven (already logged as warnings at rejection site)
+    unless reason in [:protocol_not_allowed, :bridge_not_allowed] do
+      Logger.error("Failed to make passthrough request: #{inspect(reason)}")
+    end
+
     emit_passthrough_telemetry(tracking_ctx, request_data, nil, nil, :error)
     maybe_record_upstream_certificate_error(reason, request_data, nil)
 
@@ -4914,10 +4963,12 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     Logger.debug("WebSocket auth_info: #{inspect(auth_info)}")
     Logger.debug("WebSocket tenant_id: #{inspect(tenant_id)}, user_id: #{inspect(user_id)}")
 
-    settings = Settings.get_settings(tenant_id)
-    websocket_enabled = Map.get(settings, :websocket_enabled, false)
+    # Check :ws (cleartext) or :wss (TLS) based on connection type
+    ws_protocol = if is_ssl, do: :wss, else: :ws
+    allowed_inbound = Settings.get_allowed_inbound_protocols_set(tenant_id)
+    ws_allowed = MapSet.member?(allowed_inbound, ws_protocol)
 
-    if websocket_enabled do
+    if ws_allowed do
       process_websocket_upgrade(
         socket,
         request_data,
@@ -4928,6 +4979,10 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         upgrade_start
       )
     else
+      Logger.warning(
+        "Protocol not allowed: tenant=#{tenant_id} protocol=#{ws_protocol} client_ip=#{request_data.client_ip}"
+      )
+
       :telemetry.execute(
         [:reactive_proxy, :websocket, :rejected],
         %{count: 1},
@@ -5983,7 +6038,8 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       tenant_id: tenant_id || "default",
       timeout: rule_overrides[:timeout_ms] || tenant_timeout,
       follow_redirects: false,
-      decode_body: false
+      decode_body: false,
+      inbound_protocol: Map.get(request_data, :client_protocol, "HTTP/1.1")
     ]
     |> maybe_add_override(:retry_policy, rule_overrides[:retry_policy])
     |> maybe_add_override(:protocol_preference, rule_overrides[:protocol_preference])
@@ -6357,6 +6413,14 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       {:fallback_to_sync, _reason} ->
         # HTTP/1.1 or async not available - use blocking path
         execute_upstream_request_sync(method_atom, url, headers, body, opts, streaming_state)
+
+      {:error, _reason} = error ->
+        # Protocol policy rejection (e.g., :protocol_not_allowed, :bridge_not_allowed)
+        if streaming_state do
+          cleanup_inline_state_with_terminator(streaming_state.streaming_request_id)
+        end
+
+        error
     end
   end
 
@@ -8635,6 +8699,13 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     do: {400, "Bad Request"}
 
   defp determine_error_status({:error, :body_too_large}), do: {413, "Payload Too Large"}
+
+  # Protocol restriction errors
+  defp determine_error_status(:protocol_not_allowed),
+    do: {403, "Outbound protocol not allowed for this tenant"}
+
+  defp determine_error_status(:bridge_not_allowed),
+    do: {403, "Protocol bridge not allowed for this tenant"}
 
   # Timeout errors
   defp determine_error_status(%ReactiveProxy.Proxy.TransportError{reason: :timeout}) do

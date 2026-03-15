@@ -60,7 +60,7 @@ defmodule ReactiveProxy.Proxy.HttpClientAdapter do
       url,
       headers,
       body,
-      opts_with_retry
+      add_protocol_opts(opts_with_retry, settings)
     )
   end
 
@@ -98,7 +98,13 @@ defmodule ReactiveProxy.Proxy.HttpClientAdapter do
         Keyword.put(opts, :retry_policy, retry_policy)
       end
 
-    MintPoolHttpClient.request_async(method, url, headers, body, opts)
+    MintPoolHttpClient.request_async(
+      method,
+      url,
+      headers,
+      body,
+      add_protocol_opts(opts, settings)
+    )
   end
 
   @doc """
@@ -106,5 +112,19 @@ defmodule ReactiveProxy.Proxy.HttpClientAdapter do
   """
   def get_pool_stats(_host, _port) do
     MintPoolHttpClient.get_stats()
+  end
+
+  # Add outbound protocol control settings for enforcement in MintPoolHttpClient
+  defp add_protocol_opts(opts, settings) do
+    opts
+    |> Keyword.put_new_lazy(:allowed_outbound_protocols_set, fn ->
+      Map.get(settings, :allowed_outbound_protocols_set) ||
+        MapSet.new(Map.get(settings, :allowed_outbound_protocols, [:http1, :https1, :h2c, :h2]))
+    end)
+    |> Keyword.put_new(:protocol_bridging, Map.get(settings, :protocol_bridging, :any))
+    |> Keyword.put_new(
+      :allowed_protocol_bridges,
+      Map.get(settings, :allowed_protocol_bridges, [])
+    )
   end
 end

@@ -58,7 +58,9 @@ defmodule ReactiveProxy.SystemTest.LargePayloadTest do
     original_redaction_enabled = tenant.redaction_enabled
     original_redact_body_patterns = tenant.redact_body_patterns || []
     original_ssl_skip_hosts = tenant.ssl_skip_verification_hostnames || []
-    original_outbound_protocol = tenant.outbound_protocol_preference
+
+    original_outbound_protocols =
+      tenant.allowed_outbound_protocols || [:http1, :https1, :h2c, :h2]
 
     # Reset outbound protocol to HTTP/1.1 at start (in case previous runs left it on auto)
     {:ok, _} = SystemTestHelper.update_tenant_outbound_protocol(tenant, :http1)
@@ -74,10 +76,10 @@ defmodule ReactiveProxy.SystemTest.LargePayloadTest do
 
       SystemTestHelper.update_tenant_ssl_skip_hosts(tenant, original_ssl_skip_hosts)
 
-      # Restore outbound protocol
-      SystemTestHelper.update_tenant_outbound_protocol(
+      # Restore outbound protocols
+      SystemTestHelper.update_tenant_allowed_outbound_protocols(
         tenant,
-        original_outbound_protocol || :http1
+        original_outbound_protocols
       )
     end)
 
@@ -880,6 +882,18 @@ defmodule ReactiveProxy.SystemTest.LargePayloadTest do
     setup %{tenant: tenant} do
       # Enable file storage for localhost
       {:ok, _} = SystemTestHelper.update_tenant_file_storage_domains(tenant, ["localhost"])
+
+      # Ensure WebSocket inbound protocols are enabled
+      # (may have been disabled by a preceding describe block's on_exit)
+      {:ok, _} =
+        SystemTestHelper.update_tenant_allowed_inbound_protocols(tenant, [
+          :http1,
+          :https1,
+          :h2c,
+          :h2,
+          :ws,
+          :wss
+        ])
 
       # Start TestServer with WebSocket endpoint
       TestServer.start()

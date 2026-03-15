@@ -195,8 +195,10 @@ defmodule ReactiveProxyWeb.TestController do
             tenant: %{
               id: tenant.id,
               name: tenant.name,
-              websocket_enabled: tenant.websocket_enabled,
-              inbound_protocol_preference: tenant.inbound_protocol_preference
+              allowed_inbound_protocols: Enum.map(tenant.allowed_inbound_protocols, &to_string/1),
+              allowed_outbound_protocols:
+                Enum.map(tenant.allowed_outbound_protocols, &to_string/1),
+              protocol_bridging: to_string(tenant.protocol_bridging)
             }
           })
 

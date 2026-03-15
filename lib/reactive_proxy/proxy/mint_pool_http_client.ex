@@ -415,39 +415,138 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
     Logger.debug("MintPoolHttpClient.request for #{url}")
     Logger.debug("  Tenant: #{tenant_id}, Protocol preference: #{inspect(protocol_pref)}")
 
-    # Check if explicitly forced to HTTP/1.1
-    if protocol_pref == :http1 do
-      make_http1_request(tenant_id, scheme, host, port, path, method, headers, body, opts)
-    else
-      # For plain HTTP with explicit :http2 preference, enable h2c (HTTP/2 cleartext)
-      # Only force h2c when explicitly configured - :auto defaults to HTTP/1.1
-      # since h2c is rarely supported by servers
-      force_http2 = scheme == :http and protocol_pref == :http2
+    request_with_protocol(
+      protocol_pref,
+      tenant_id,
+      scheme,
+      host,
+      port,
+      path,
+      method,
+      headers,
+      body,
+      opts
+    )
+  end
 
-      # Use protocol detection to determine the best protocol
-      protocol =
-        ProtocolCache.get_protocol(scheme, host, port, tenant_id, force_http2: force_http2)
+  defp request_with_protocol(
+         :http1,
+         tenant_id,
+         scheme,
+         host,
+         port,
+         path,
+         method,
+         headers,
+         body,
+         opts
+       ) do
+    outbound_protocol = outbound_protocol_atom(scheme, :http1)
 
-      case protocol do
-        :http1 ->
-          Logger.debug("Using HTTP/1.1 for #{host}:#{port} (detected/cached)")
-          make_http1_request(tenant_id, scheme, host, port, path, method, headers, body, opts)
+    case check_outbound_policy(outbound_protocol, opts, tenant_id) do
+      :ok ->
+        make_http1_request(tenant_id, scheme, host, port, path, method, headers, body, opts)
 
-        :http2 ->
-          Logger.debug("Using HTTP/2 for #{host}:#{port} (detected/cached, h2c=#{force_http2})")
+      {:error, _} = error ->
+        error
+    end
+  end
 
-          make_http2_request_with_fallback(
-            tenant_id,
-            scheme,
-            host,
-            port,
-            path,
-            method,
-            headers,
-            body,
-            opts
-          )
-      end
+  defp request_with_protocol(
+         _pref,
+         tenant_id,
+         scheme,
+         host,
+         port,
+         path,
+         method,
+         headers,
+         body,
+         opts
+       ) do
+    # For plain HTTP with explicit :http2 preference, enable h2c (HTTP/2 cleartext)
+    # Only force h2c when explicitly configured - :auto defaults to HTTP/1.1
+    # since h2c is rarely supported by servers
+    protocol_pref = Keyword.get(opts, :protocol_preference)
+    force_http2 = scheme == :http and protocol_pref == :http2
+
+    # Use protocol detection to determine the best protocol
+    protocol =
+      ProtocolCache.get_protocol(scheme, host, port, tenant_id, force_http2: force_http2)
+
+    request_with_detected_protocol(
+      protocol,
+      tenant_id,
+      scheme,
+      host,
+      port,
+      path,
+      method,
+      headers,
+      body,
+      opts,
+      force_http2
+    )
+  end
+
+  defp request_with_detected_protocol(
+         :http1,
+         tenant_id,
+         scheme,
+         host,
+         port,
+         path,
+         method,
+         headers,
+         body,
+         opts,
+         _force_http2
+       ) do
+    outbound_protocol = outbound_protocol_atom(scheme, :http1)
+
+    case check_outbound_policy(outbound_protocol, opts, tenant_id) do
+      :ok ->
+        Logger.debug("Using HTTP/1.1 for #{host}:#{port} (detected/cached)")
+        make_http1_request(tenant_id, scheme, host, port, path, method, headers, body, opts)
+
+      {:error, _} = error ->
+        error
+    end
+  end
+
+  defp request_with_detected_protocol(
+         :http2,
+         tenant_id,
+         scheme,
+         host,
+         port,
+         path,
+         method,
+         headers,
+         body,
+         opts,
+         force_http2
+       ) do
+    outbound_protocol = outbound_protocol_atom(scheme, :http2)
+
+    case check_outbound_policy(outbound_protocol, opts, tenant_id) do
+      :ok ->
+        Logger.debug("Using HTTP/2 for #{host}:#{port} (detected/cached, h2c=#{force_http2})")
+
+        make_http2_request_with_fallback(
+          tenant_id,
+          scheme,
+          host,
+          port,
+          path,
+          method,
+          headers,
+          body,
+          opts
+        )
+
+      {:error, _} = error ->
+        error
     end
   end
 
@@ -478,23 +577,79 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
     client_preference = ProtocolDetector.detect_client_preference(headers)
     protocol_pref = Keyword.get(opts, :protocol_preference, client_preference)
 
-    if protocol_pref == :http1 do
-      {:fallback_to_sync, :http1_forced}
-    else
-      # For plain HTTP with explicit :http2 preference, enable h2c (HTTP/2 cleartext)
-      # Only force h2c when explicitly configured - :auto defaults to HTTP/1.1
-      force_http2 = scheme == :http and protocol_pref == :http2
+    request_async_with_protocol(
+      protocol_pref,
+      tenant_id,
+      scheme,
+      host,
+      port,
+      path,
+      method,
+      headers,
+      body,
+      opts
+    )
+  end
 
-      protocol =
-        ProtocolCache.get_protocol(scheme, host, port, tenant_id, force_http2: force_http2)
+  defp request_async_with_protocol(
+         :http1,
+         _tenant_id,
+         _scheme,
+         _host,
+         _port,
+         _path,
+         _method,
+         _headers,
+         _body,
+         _opts
+       ) do
+    {:fallback_to_sync, :http1_forced}
+  end
 
-      case protocol do
-        :http1 ->
-          {:fallback_to_sync, :http1_detected}
+  defp request_async_with_protocol(
+         _pref,
+         tenant_id,
+         scheme,
+         host,
+         port,
+         path,
+         method,
+         headers,
+         body,
+         opts
+       ) do
+    # For plain HTTP with explicit :http2 preference, enable h2c (HTTP/2 cleartext)
+    # Only force h2c when explicitly configured - :auto defaults to HTTP/1.1
+    protocol_pref = Keyword.get(opts, :protocol_preference)
+    force_http2 = scheme == :http and protocol_pref == :http2
 
-        :http2 ->
-          do_http2_request_async(tenant_id, scheme, host, port, path, method, headers, body, opts)
-      end
+    protocol =
+      ProtocolCache.get_protocol(scheme, host, port, tenant_id, force_http2: force_http2)
+
+    case protocol do
+      :http1 ->
+        {:fallback_to_sync, :http1_detected}
+
+      :http2 ->
+        outbound_protocol = outbound_protocol_atom(scheme, :http2)
+
+        case check_outbound_policy(outbound_protocol, opts, tenant_id) do
+          :ok ->
+            do_http2_request_async(
+              tenant_id,
+              scheme,
+              host,
+              port,
+              path,
+              method,
+              headers,
+              body,
+              opts
+            )
+
+          {:error, _} = error ->
+            error
+        end
     end
   end
 
@@ -552,6 +707,138 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
   end
 
   # Private functions
+
+  # Map scheme + protocol version to outbound protocol atom
+  defp outbound_protocol_atom(:http, :http1), do: :http1
+  defp outbound_protocol_atom(:https, :http1), do: :https1
+  defp outbound_protocol_atom(:http, :http2), do: :h2c
+  defp outbound_protocol_atom(:https, :http2), do: :h2
+
+  # Check outbound protocol against allowed set and bridge policy
+  defp check_outbound_policy(outbound_protocol, opts, tenant_id) do
+    allowed_set = Keyword.get(opts, :allowed_outbound_protocols_set)
+
+    # Skip checks if no allowed set provided — this happens when callers invoke
+    # MintPoolHttpClient directly without going through HttpClientAdapter (e.g. internal
+    # health checks, pool warmup). HttpClientAdapter always injects the set from tenant
+    # settings. Once all external callers go through HttpClientAdapter, this bypass can
+    # be removed.
+    if allowed_set == nil do
+      Logger.debug("Protocol policy bypass: no allowed_outbound_protocols_set in opts")
+      :ok
+    else
+      case check_outbound_allowed(outbound_protocol, allowed_set, tenant_id) do
+        :ok -> check_bridge_policy(outbound_protocol, opts, tenant_id)
+        error -> error
+      end
+    end
+  end
+
+  defp check_outbound_allowed(outbound_protocol, allowed_set, tenant_id) do
+    if MapSet.member?(allowed_set, outbound_protocol) do
+      :ok
+    else
+      Logger.warning(
+        "Outbound protocol not allowed: tenant=#{tenant_id} protocol=#{outbound_protocol} allowed=#{inspect(MapSet.to_list(allowed_set))}"
+      )
+
+      {:error, :protocol_not_allowed}
+    end
+  end
+
+  defp check_bridge_policy(outbound_protocol, opts, tenant_id) do
+    bridging = Keyword.get(opts, :protocol_bridging, :any)
+
+    case bridging do
+      :any ->
+        :ok
+
+      policy ->
+        inbound = resolve_inbound_protocol(opts, tenant_id)
+        enforce_bridge_policy(policy, inbound, outbound_protocol, opts, tenant_id)
+    end
+  end
+
+  defp resolve_inbound_protocol(opts, tenant_id) do
+    case Keyword.fetch(opts, :inbound_protocol) do
+      {:ok, value} ->
+        value
+
+      :error ->
+        Logger.warning(
+          "Missing :inbound_protocol in opts for bridge policy check (tenant=#{tenant_id}), defaulting to HTTP/1.1"
+        )
+
+        "HTTP/1.1"
+    end
+  end
+
+  defp enforce_bridge_policy(:same_only, inbound, outbound_protocol, _opts, tenant_id) do
+    if inbound_protocol_version(inbound) == outbound_protocol_version(outbound_protocol) do
+      :ok
+    else
+      Logger.warning(
+        "Protocol bridge not allowed: tenant=#{tenant_id} policy=same_only inbound=#{inbound} outbound=#{outbound_protocol}"
+      )
+
+      {:error, :bridge_not_allowed}
+    end
+  end
+
+  defp enforce_bridge_policy(:upgrade_only, inbound, outbound_protocol, _opts, tenant_id) do
+    if inbound_protocol_version(inbound) <= outbound_protocol_version(outbound_protocol) do
+      :ok
+    else
+      Logger.warning(
+        "Protocol bridge not allowed: tenant=#{tenant_id} policy=upgrade_only inbound=#{inbound} outbound=#{outbound_protocol} (downgrade rejected)"
+      )
+
+      {:error, :bridge_not_allowed}
+    end
+  end
+
+  defp enforce_bridge_policy(:explicit, inbound, outbound_protocol, opts, tenant_id) do
+    bridges = Keyword.get(opts, :allowed_protocol_bridges, [])
+    bridge_key = bridge_key(inbound, outbound_protocol)
+
+    if bridge_key in bridges do
+      :ok
+    else
+      Logger.warning(
+        "Protocol bridge not allowed: tenant=#{tenant_id} policy=explicit bridge=#{bridge_key} allowed=#{inspect(bridges)}"
+      )
+
+      {:error, :bridge_not_allowed}
+    end
+  end
+
+  # Map inbound protocol string to version number (1 = HTTP/1.x, 2 = HTTP/2)
+  defp inbound_protocol_version("HTTP/1.1"), do: 1
+  defp inbound_protocol_version("HTTP/2"), do: 2
+
+  defp inbound_protocol_version(unknown) do
+    Logger.warning("Unknown inbound protocol version: #{inspect(unknown)}, defaulting to 1")
+    1
+  end
+
+  # Map outbound protocol atom to version number
+  defp outbound_protocol_version(:http1), do: 1
+  defp outbound_protocol_version(:https1), do: 1
+  defp outbound_protocol_version(:h2c), do: 2
+  defp outbound_protocol_version(:h2), do: 2
+
+  # Build bridge key atom from inbound protocol string + outbound protocol atom.
+  # For TLS context: if outbound is TLS (:https1/:h2), inbound is TLS too (:https1/:h2).
+  # For cleartext context: if outbound is cleartext (:http1/:h2c), inbound is cleartext (:http1/:h2c).
+  defp bridge_key("HTTP/1.1", :http1), do: :http1_http1
+  defp bridge_key("HTTP/1.1", :https1), do: :https1_https1
+  defp bridge_key("HTTP/1.1", :h2c), do: :http1_h2c
+  defp bridge_key("HTTP/1.1", :h2), do: :https1_h2
+  defp bridge_key("HTTP/2", :http1), do: :h2c_http1
+  defp bridge_key("HTTP/2", :https1), do: :h2_https1
+  defp bridge_key("HTTP/2", :h2c), do: :h2c_h2c
+  defp bridge_key("HTTP/2", :h2), do: :h2_h2
+  defp bridge_key(_, _), do: :unknown_bridge
 
   defp default_port(:http), do: 80
   defp default_port(:https), do: 443

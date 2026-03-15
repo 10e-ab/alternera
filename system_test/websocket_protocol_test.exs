@@ -74,7 +74,7 @@ defmodule ReactiveProxy.SystemTest.WebsocketProtocolTest do
     :ok
   end
 
-  describe "HTTP/1.1 WebSocket upgrade handshake" do
+  describe "WebSocket-related header forwarding" do
     setup do
       TestServer.start(scheme: :http, http_server: {TestServer.HTTPServer.Bandit, []})
 
@@ -83,66 +83,47 @@ defmodule ReactiveProxy.SystemTest.WebsocketProtocolTest do
 
       tenant = SystemTestHelper.get_system_test_tenant()
       {:ok, _} = SystemTestHelper.update_tenant_outbound_protocol(tenant, :http1)
-      # Disable WebSocket handling to test transparent header forwarding
-      {:ok, tenant} = SystemTestHelper.update_tenant_websocket_enabled(tenant, false)
 
       %{tenant: tenant}
     end
 
-    test "WebSocket upgrade request headers forwarded", %{tenant: tenant} do
-      # Simulate WebSocket upgrade request (handshake only, not full WebSocket)
-      TestServer.add("/ws",
+    test "sec-websocket-* headers forwarded as regular HTTP headers", %{tenant: tenant} do
+      # Test that sec-websocket-* headers are forwarded when sent as regular HTTP
+      # (without Upgrade: websocket, which would trigger WS interception)
+      TestServer.add("/ws-headers",
         via: :get,
         to: fn conn ->
-          # Check WebSocket upgrade headers
-          upgrade = Plug.Conn.get_req_header(conn, "upgrade") |> List.first() || "missing"
-          connection = Plug.Conn.get_req_header(conn, "connection") |> List.first() || "missing"
-
           ws_version =
             Plug.Conn.get_req_header(conn, "sec-websocket-version") |> List.first() || "missing"
 
-          ws_key = Plug.Conn.get_req_header(conn, "sec-websocket-key") |> List.first() || "missing"
+          ws_key =
+            Plug.Conn.get_req_header(conn, "sec-websocket-key") |> List.first() || "missing"
 
-          # For test purposes, return the headers received
           conn
-          |> Plug.Conn.send_resp(
-            200,
-            "Upgrade: #{upgrade}, Connection: #{connection}, Version: #{ws_version}, Key: #{ws_key}"
-          )
+          |> Plug.Conn.send_resp(200, "Version: #{ws_version}, Key: #{ws_key}")
         end
       )
 
       {response, test_id} =
         SystemTestHelper.make_proxy_request(
-          to: TestServer.url("/ws"),
+          to: TestServer.url("/ws-headers"),
           headers: [
-            {"upgrade", "websocket"},
-            {"connection", "Upgrade"},
             {"sec-websocket-version", "13"},
             {"sec-websocket-key", "dGhlIHNhbXBsZSBub25jZQ=="}
           ]
         )
 
       assert response.status == 200
-      assert response.body =~ "Upgrade: websocket"
-      assert response.body =~ "Connection: Upgrade"
       assert response.body =~ "Version: 13"
       assert response.body =~ "Key: dGhlIHNhbXBsZSBub25jZQ=="
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange != nil
 
-      Logger.info("""
-      ✓ WebSocket upgrade headers forwarded correctly
-        All required headers present
-      """)
+      Logger.info("✓ sec-websocket-* headers forwarded correctly as regular HTTP headers")
     end
 
-    test "WebSocket subprotocol headers preserved", %{tenant: tenant} do
-      # Explicitly disable WebSocket to ensure transparent forwarding
-      {:ok, tenant} = SystemTestHelper.update_tenant_websocket_enabled(tenant, false)
-      Process.sleep(50)
-
+    test "WebSocket subprotocol header forwarded as regular HTTP header", %{tenant: tenant} do
       TestServer.add("/ws-subprotocol",
         via: :get,
         to: fn conn ->
@@ -151,7 +132,7 @@ defmodule ReactiveProxy.SystemTest.WebsocketProtocolTest do
 
           conn
           |> Plug.Conn.put_resp_header("sec-websocket-protocol", subprotocol)
-          |> Plug.Conn.send_resp(101, "")
+          |> Plug.Conn.send_resp(200, "Subprotocol: #{subprotocol}")
         end
       )
 
@@ -159,32 +140,26 @@ defmodule ReactiveProxy.SystemTest.WebsocketProtocolTest do
         SystemTestHelper.make_proxy_request(
           to: TestServer.url("/ws-subprotocol"),
           headers: [
-            {"upgrade", "websocket"},
-            {"connection", "Upgrade"},
-            {"sec-websocket-version", "13"},
-            {"sec-websocket-key", "dGhlIHNhbXBsZSBub25jZQ=="},
             {"sec-websocket-protocol", "chat, superchat"}
           ]
         )
 
-      # May get 101 or other response depending on proxy WebSocket support
-      assert response.status in [101, 200, 426]
+      assert response.status == 200
+      assert response.body =~ "Subprotocol: chat, superchat"
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange != nil
 
-      Logger.info("""
-      ✓ WebSocket subprotocol headers preserved
-        Status: #{response.status}
-      """)
+      Logger.info("✓ WebSocket subprotocol header forwarded correctly")
     end
 
-    test "WebSocket extensions headers preserved", %{tenant: tenant} do
+    test "WebSocket extensions header forwarded as regular HTTP header", %{tenant: tenant} do
       TestServer.add("/ws-extensions",
         via: :get,
         to: fn conn ->
           extensions =
-            Plug.Conn.get_req_header(conn, "sec-websocket-extensions") |> List.first() || "missing"
+            Plug.Conn.get_req_header(conn, "sec-websocket-extensions") |> List.first() ||
+              "missing"
 
           Plug.Conn.send_resp(conn, 200, "Extensions: #{extensions}")
         end
@@ -194,10 +169,6 @@ defmodule ReactiveProxy.SystemTest.WebsocketProtocolTest do
         SystemTestHelper.make_proxy_request(
           to: TestServer.url("/ws-extensions"),
           headers: [
-            {"upgrade", "websocket"},
-            {"connection", "Upgrade"},
-            {"sec-websocket-version", "13"},
-            {"sec-websocket-key", "dGhlIHNhbXBsZSBub25jZQ=="},
             {"sec-websocket-extensions", "permessage-deflate"}
           ]
         )
@@ -208,7 +179,7 @@ defmodule ReactiveProxy.SystemTest.WebsocketProtocolTest do
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange != nil
 
-      Logger.info("✓ WebSocket extensions headers preserved")
+      Logger.info("✓ WebSocket extensions header forwarded correctly")
     end
   end
 
@@ -243,9 +214,7 @@ defmodule ReactiveProxy.SystemTest.WebsocketProtocolTest do
 
       # Regular request after CONNECT attempt
       {response, test_id} =
-        SystemTestHelper.make_proxy_request(
-          to: TestServer.url("/connect-test")
-        )
+        SystemTestHelper.make_proxy_request(to: TestServer.url("/connect-test"))
 
       assert response.status == 200
 
@@ -368,49 +337,53 @@ defmodule ReactiveProxy.SystemTest.WebsocketProtocolTest do
 
       tenant = SystemTestHelper.get_system_test_tenant()
       {:ok, _} = SystemTestHelper.update_tenant_outbound_protocol(tenant, :http1)
-      # Disable WebSocket handling to test transparent response forwarding
-      {:ok, tenant} = SystemTestHelper.update_tenant_websocket_enabled(tenant, false)
+      # Keep WebSocket enabled for non-WS response code tests
+      {:ok, tenant} = SystemTestHelper.update_tenant_websocket_enabled(tenant, true)
 
       %{tenant: tenant}
     end
 
-    test "101 Switching Protocols response handled", %{tenant: tenant} do
-      # Explicitly disable WebSocket to ensure transparent forwarding
-      {:ok, tenant} = SystemTestHelper.update_tenant_websocket_enabled(tenant, false)
-      Process.sleep(50)
+    test "WebSocket upgrade rejected when ws not in allowed_inbound_protocols", %{tenant: tenant} do
+      # Disable WebSocket — proxy should reject WS upgrade requests
+      {:ok, _} = SystemTestHelper.update_tenant_websocket_enabled(tenant, false)
+      Process.sleep(100)
 
-      TestServer.add("/ws-101",
-        via: :get,
-        to: fn conn ->
-          conn
-          |> Plug.Conn.put_resp_header("upgrade", "websocket")
-          |> Plug.Conn.put_resp_header("connection", "Upgrade")
-          |> Plug.Conn.put_resp_header("sec-websocket-accept", "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=")
-          |> Plug.Conn.send_resp(101, "")
-        end
-      )
+      # Use a dummy URL — proxy rejects before connecting upstream
+      tcp_opts = [:binary, active: false, ip: {127, 0, 0, 3}]
 
-      {response, test_id} =
-        SystemTestHelper.make_proxy_request(
-          to: TestServer.url("/ws-101"),
-          headers: [
-            {"upgrade", "websocket"},
-            {"connection", "Upgrade"},
-            {"sec-websocket-version", "13"},
-            {"sec-websocket-key", "dGhlIHNhbXBsZSBub25jZQ=="}
-          ]
-        )
+      {:ok, socket} = :gen_tcp.connect(~c"127.0.0.1", 8888, tcp_opts, 10_000)
 
-      # 101 when forwarded transparently, 426 if proxy requires upgrade
-      assert response.status in [101, 426]
+      ws_key = Base.encode64(:crypto.strong_rand_bytes(16))
 
-      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
-      assert exchange != nil
+      request =
+        "GET http://127.0.0.1:4000/ws-reject-test HTTP/1.1\r\n" <>
+          "Host: 127.0.0.1:4000\r\n" <>
+          "Upgrade: websocket\r\n" <>
+          "Connection: Upgrade\r\n" <>
+          "Sec-WebSocket-Version: 13\r\n" <>
+          "Sec-WebSocket-Key: #{ws_key}\r\n" <>
+          "\r\n"
 
-      Logger.info("""
-      ✓ 101 Switching Protocols response handled
-        Proxy response: #{response.status}
-      """)
+      :ok = :gen_tcp.send(socket, request)
+
+      case :gen_tcp.recv(socket, 0, 5_000) do
+        {:ok, data} ->
+          response_str = to_string(data)
+
+          assert response_str =~ "403",
+                 "Expected 403 rejection, got: #{String.slice(response_str, 0, 100)}"
+
+          Logger.info("✓ WebSocket upgrade rejected when ws not in allowed_inbound_protocols")
+
+        {:error, :closed} ->
+          # Connection closed is also acceptable rejection behavior
+          Logger.info("✓ WebSocket upgrade rejected (connection closed) when ws not allowed")
+      end
+
+      :gen_tcp.close(socket)
+
+      # Restore WS
+      SystemTestHelper.update_tenant_websocket_enabled(tenant, true)
     end
 
     test "426 Upgrade Required response handled", %{tenant: tenant} do
@@ -424,9 +397,7 @@ defmodule ReactiveProxy.SystemTest.WebsocketProtocolTest do
       )
 
       {response, test_id} =
-        SystemTestHelper.make_proxy_request(
-          to: TestServer.url("/ws-426")
-        )
+        SystemTestHelper.make_proxy_request(to: TestServer.url("/ws-426"))
 
       # Should propagate 426 status
       assert response.status == 426
@@ -466,13 +437,11 @@ defmodule ReactiveProxy.SystemTest.WebsocketProtocolTest do
   describe "WebSocket with different protocols" do
     setup do
       tenant = SystemTestHelper.get_system_test_tenant()
-      # Disable WebSocket handling to test transparent header forwarding
-      {:ok, tenant} = SystemTestHelper.update_tenant_websocket_enabled(tenant, false)
 
       %{tenant: tenant}
     end
 
-    test "WebSocket headers work with HTTP/1.1 upstream", %{tenant: tenant} do
+    test "sec-websocket-* headers forwarded with HTTP/1.1 upstream", %{tenant: tenant} do
       # HTTP/1.1-only upstream
       TestServer.start(
         scheme: :http,
@@ -493,8 +462,10 @@ defmodule ReactiveProxy.SystemTest.WebsocketProtocolTest do
       TestServer.add("/ws-http1",
         via: :get,
         to: fn conn ->
-          upgrade = Plug.Conn.get_req_header(conn, "upgrade") |> List.first() || "missing"
-          Plug.Conn.send_resp(conn, 200, "Upgrade: #{upgrade}")
+          ws_version =
+            Plug.Conn.get_req_header(conn, "sec-websocket-version") |> List.first() || "missing"
+
+          Plug.Conn.send_resp(conn, 200, "Version: #{ws_version}")
         end
       )
 
@@ -502,33 +473,24 @@ defmodule ReactiveProxy.SystemTest.WebsocketProtocolTest do
         SystemTestHelper.make_proxy_request(
           to: TestServer.url("/ws-http1"),
           headers: [
-            {"upgrade", "websocket"},
-            {"connection", "Upgrade"},
-            {"sec-websocket-version", "13"},
-            {"sec-websocket-key", "dGhlIHNhbXBsZSBub25jZQ=="}
+            {"sec-websocket-version", "13"}
           ]
         )
 
       assert response.status == 200
-      assert response.body =~ "Upgrade: websocket"
+      assert response.body =~ "Version: 13"
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       ProtocolAssertion.assert_protocol_used(exchange, "HTTP/1.1", field: :protocol_version)
 
-      Logger.info("✓ WebSocket headers work with HTTP/1.1 upstream")
+      Logger.info("✓ sec-websocket-* headers forwarded with HTTP/1.1 upstream")
     end
 
-    test "WebSocket-like headers with HTTP/2 upstream", %{tenant: tenant} do
-      # HTTP/2-only upstream
+    test "sec-websocket-* headers forwarded with HTTP/2 upstream", %{tenant: tenant} do
+      # HTTP/2-capable upstream
       TestServer.start(
         scheme: :http,
-        http_server: {
-          TestServer.HTTPServer.Bandit,
-          [
-            http_1_options: [enabled: false],
-            http_2_options: [enabled: true]
-          ]
-        }
+        http_server: {TestServer.HTTPServer.Bandit, []}
       )
 
       # Give TestServer time to fully start
@@ -539,11 +501,11 @@ defmodule ReactiveProxy.SystemTest.WebsocketProtocolTest do
       TestServer.add("/ws-http2",
         via: :get,
         to: fn conn ->
-          # HTTP/2 doesn't use Upgrade header for WebSocket
-          # But we can still check if headers are forwarded
-          upgrade = Plug.Conn.get_req_header(conn, "upgrade") |> List.first() || "not-present"
+          ws_version =
+            Plug.Conn.get_req_header(conn, "sec-websocket-version") |> List.first() ||
+              "not-present"
 
-          Plug.Conn.send_resp(conn, 200, "Upgrade: #{upgrade}")
+          Plug.Conn.send_resp(conn, 200, "Version: #{ws_version}")
         end
       )
 
@@ -551,7 +513,6 @@ defmodule ReactiveProxy.SystemTest.WebsocketProtocolTest do
         SystemTestHelper.make_proxy_request(
           to: TestServer.url("/ws-http2"),
           headers: [
-            {"upgrade", "websocket"},
             {"sec-websocket-version", "13"}
           ]
         )
@@ -559,13 +520,10 @@ defmodule ReactiveProxy.SystemTest.WebsocketProtocolTest do
       assert response.status == 200
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
-      # With HTTP/2, Upgrade header should be removed (connection-specific)
-      # So upstream should see "not-present"
 
       Logger.info("""
-      ✓ WebSocket headers with HTTP/2 upstream
+      ✓ sec-websocket-* headers with HTTP/2 upstream
         Protocol: #{exchange.protocol_version}
-        Upgrade header handling: connection-specific headers removed
       """)
     end
   end

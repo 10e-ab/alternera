@@ -43,7 +43,7 @@ defmodule ReactiveProxy.SystemTest.HTTP2InboundTest do
     {:ok, _updated} = SystemTestHelper.update_tenant_inbound_protocol(tenant, :auto)
 
     Logger.info(
-      "Enabled inbound HTTP/2 (inbound_protocol_preference: auto) for tenant #{tenant.id}"
+      "Enabled inbound HTTP/2 (allowed_inbound_protocols includes :h2c) for tenant #{tenant.id}"
     )
 
     on_exit(fn ->

@@ -7,11 +7,11 @@ Must be done before the feature is complete:
 - [ ] Make `user_id` required on `ApiKey` (currently optional)
 - [ ] Run one-off migration script `scripts/migrate_tenant_api_keys.exs` per installation
 - [ ] Should we support a MCP user that is super admin and can access all tenants?
+- [x] Add support for controlling, per tenant, what protocols should be supported. http1, https1, http2, https2
 - [x] The or filter | and , in the filter does not work for all columns. Should we drop the support, since we now have Advanced Search
-- [x] Unify the location of time range 
+- [x] Unify the location of time range
 - [ ] The proxy overhead seams to high for my local tenant
 - [ ] Add support for Roles for the API and the MCP users
-
 
 ## UI/Frontend
 - [ ] Manually test body transformers

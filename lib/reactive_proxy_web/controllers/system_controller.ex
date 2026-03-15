@@ -95,9 +95,15 @@ defmodule ReactiveProxyWeb.SystemController do
               tenant: %{
                 id: updated_tenant.id,
                 name: updated_tenant.name,
+                # Legacy fields (kept during transition)
                 inbound_protocol_preference: updated_tenant.inbound_protocol_preference,
                 outbound_protocol_preference: updated_tenant.outbound_protocol_preference,
-                websocket_enabled: updated_tenant.websocket_enabled
+                websocket_enabled: updated_tenant.websocket_enabled,
+                # New protocol control fields
+                allowed_inbound_protocols: updated_tenant.allowed_inbound_protocols,
+                allowed_outbound_protocols: updated_tenant.allowed_outbound_protocols,
+                protocol_bridging: updated_tenant.protocol_bridging,
+                allowed_protocol_bridges: updated_tenant.allowed_protocol_bridges
               }
             })
 
@@ -392,7 +398,15 @@ defmodule ReactiveProxyWeb.SystemController do
       "outbound_protocol_preference",
       "recording_mode",
       "retry_policy",
-      "ssl_verification_mode"
+      "ssl_verification_mode",
+      "protocol_bridging"
+    ]
+
+    # Array-of-atom fields: each element is converted from string to existing atom
+    atom_list_fields = [
+      "allowed_inbound_protocols",
+      "allowed_outbound_protocols",
+      "allowed_protocol_bridges"
     ]
 
     boolean_fields = [
@@ -457,7 +471,8 @@ defmodule ReactiveProxyWeb.SystemController do
     ]
 
     # Combine all allowed fields - only these can be converted to atoms
-    allowed_fields = atom_fields ++ boolean_fields ++ integer_fields ++ list_fields
+    allowed_fields =
+      atom_fields ++ atom_list_fields ++ boolean_fields ++ integer_fields ++ list_fields
 
     params
     |> Enum.reduce(%{}, fn {key, value}, acc ->
@@ -467,38 +482,39 @@ defmodule ReactiveProxyWeb.SystemController do
         atom_key = String.to_existing_atom(key)
 
         converted_value =
-          cond do
-            key in atom_fields and is_binary(value) ->
-              # SECURITY FIX: Use String.to_existing_atom/1 for predefined atom values
-              # If the value isn't a known atom, this will raise ArgumentError
-              # This is better than creating unlimited new atoms
-              try do
-                String.to_existing_atom(value)
-              rescue
-                ArgumentError ->
-                  # If atom doesn't exist, keep as string and let Ash handle validation
-                  value
-              end
-
-            key in boolean_fields and is_binary(value) ->
-              value in ["true", "1"]
-
-            key in list_fields ->
-              # List fields are passed through as-is (already arrays from JSON)
-              value
-
-            true ->
-              value
-          end
+          convert_param_value(key, value, atom_fields, atom_list_fields, boolean_fields)
 
         Map.put(acc, atom_key, converted_value)
       else
         # Unknown parameter - skip it to prevent atom creation
-        # Log warning for debugging
         require Logger
         Logger.warning("Skipping unknown parameter: #{key}")
         acc
       end
     end)
+  end
+
+  defp convert_param_value(key, value, atom_fields, atom_list_fields, boolean_fields) do
+    cond do
+      key in atom_fields and is_binary(value) ->
+        safe_to_existing_atom(value)
+
+      key in atom_list_fields and is_list(value) ->
+        Enum.map(value, fn elem when is_binary(elem) -> safe_to_existing_atom(elem) end)
+
+      key in boolean_fields and is_binary(value) ->
+        value in ["true", "1"]
+
+      true ->
+        value
+    end
+  end
+
+  # SECURITY: Use String.to_existing_atom/1 for predefined atom values
+  # If the value isn't a known atom, keep as string and let Ash handle validation
+  defp safe_to_existing_atom(value) do
+    String.to_existing_atom(value)
+  rescue
+    ArgumentError -> value
   end
 end

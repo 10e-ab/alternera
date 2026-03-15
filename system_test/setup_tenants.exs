@@ -25,9 +25,12 @@ IO.puts("=" |> String.duplicate(50))
 
 # Helper to create or update a tenant
 defmodule SetupHelper do
+  @all_inbound_protocols [:http1, :https1, :h2c, :h2, :ws, :wss]
+  @all_outbound_protocols [:http1, :https1, :h2c, :h2]
+
   def get_or_create_tenant(id, name, opts \\ []) do
-    websocket_enabled = Keyword.get(opts, :websocket_enabled, false)
-    inbound_protocol_preference = Keyword.get(opts, :inbound_protocol_preference, :auto)
+    allowed_inbound = Keyword.get(opts, :allowed_inbound_protocols, @all_inbound_protocols)
+    allowed_outbound = Keyword.get(opts, :allowed_outbound_protocols, @all_outbound_protocols)
 
     case Tenant
          |> Ash.Query.filter(id == ^id)
@@ -38,13 +41,13 @@ defmodule SetupHelper do
         updates = if tenant.name != name, do: Map.put(updates, :name, name), else: updates
 
         updates =
-          if tenant.websocket_enabled != websocket_enabled,
-            do: Map.put(updates, :websocket_enabled, websocket_enabled),
+          if tenant.allowed_inbound_protocols != allowed_inbound,
+            do: Map.put(updates, :allowed_inbound_protocols, allowed_inbound),
             else: updates
 
         updates =
-          if tenant.inbound_protocol_preference != inbound_protocol_preference,
-            do: Map.put(updates, :inbound_protocol_preference, inbound_protocol_preference),
+          if tenant.allowed_outbound_protocols != allowed_outbound,
+            do: Map.put(updates, :allowed_outbound_protocols, allowed_outbound),
             else: updates
 
         if map_size(updates) > 0 do
@@ -56,7 +59,7 @@ defmodule SetupHelper do
         end
 
       _ ->
-        IO.puts("  Creating tenant '#{name}' (websocket_enabled: #{websocket_enabled})")
+        IO.puts("  Creating tenant '#{name}' (allowed_inbound: #{inspect(allowed_inbound)})")
 
         Ash.Seed.seed!(Tenant, %{
           id: id,
@@ -71,8 +74,8 @@ defmodule SetupHelper do
           redact_query_params: [],
           redact_body_patterns: [],
           save_large_payload_to_file_domains: [],
-          websocket_enabled: websocket_enabled,
-          inbound_protocol_preference: inbound_protocol_preference
+          allowed_inbound_protocols: allowed_inbound,
+          allowed_outbound_protocols: allowed_outbound
         })
     end
   end
@@ -198,8 +201,8 @@ tenant1 =
   SetupHelper.get_or_create_tenant(
     system_test_tenant_id,
     "System Test",
-    websocket_enabled: true,
-    inbound_protocol_preference: :auto
+    allowed_inbound_protocols: [:http1, :https1, :h2c, :h2, :ws, :wss],
+    allowed_outbound_protocols: [:http1, :https1, :h2c, :h2]
   )
 
 proxy_user1 =

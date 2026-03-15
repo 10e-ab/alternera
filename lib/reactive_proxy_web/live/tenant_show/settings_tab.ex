@@ -247,10 +247,18 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
       "recording_mode" => to_string(tenant.recording_mode || :record_all),
       "ignored_hosts" => Enum.join(tenant.ignored_hosts || [], "\n"),
       "recorded_hosts" => Enum.join(tenant.recorded_hosts || [], "\n"),
-      "outbound_protocol_preference" => to_string(tenant.outbound_protocol_preference || :auto),
-      "inbound_protocol_preference" =>
-        to_string(tenant.inbound_protocol_preference || :http1_only),
-      "websocket_enabled" => tenant.websocket_enabled || false,
+      "allowed_inbound_protocols" =>
+        Enum.map(
+          tenant.allowed_inbound_protocols || [:http1, :https1, :h2c, :h2, :ws, :wss],
+          &to_string/1
+        ),
+      "allowed_outbound_protocols" =>
+        Enum.map(
+          tenant.allowed_outbound_protocols || [:http1, :https1, :h2c, :h2],
+          &to_string/1
+        ),
+      "protocol_bridging" => to_string(tenant.protocol_bridging || :any),
+      "allowed_protocol_bridges" => Enum.map(tenant.allowed_protocol_bridges || [], &to_string/1),
       "retry_policy" => to_string(tenant.retry_policy || :safe),
       "enable_response_decompression" => tenant.enable_response_decompression != false
     }
@@ -318,9 +326,10 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
       recording_mode: safe_to_existing_atom(params["recording_mode"]),
       ignored_hosts: parse_list_field(params["ignored_hosts"]),
       recorded_hosts: parse_list_field(params["recorded_hosts"]),
-      outbound_protocol_preference: safe_to_existing_atom(params["outbound_protocol_preference"]),
-      inbound_protocol_preference: safe_to_existing_atom(params["inbound_protocol_preference"]),
-      websocket_enabled: params["websocket_enabled"] == "true",
+      allowed_inbound_protocols: parse_atom_list_field(params["allowed_inbound_protocols"]),
+      allowed_outbound_protocols: parse_atom_list_field(params["allowed_outbound_protocols"]),
+      protocol_bridging: safe_to_existing_atom(params["protocol_bridging"]),
+      allowed_protocol_bridges: parse_atom_list_field(params["allowed_protocol_bridges"]),
       retry_policy: safe_to_existing_atom(params["retry_policy"]),
       enable_response_decompression: params["enable_response_decompression"] == "true"
     }
@@ -412,13 +421,16 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
   end
 
   defp maybe_clear_connection_pools("proxy", update_params, tenant) do
-    outbound_changed = outbound_protocol_preference_changed?(update_params, tenant)
-    inbound_changed = inbound_protocol_preference_changed?(update_params, tenant)
+    outbound_changed = protocol_field_changed?(update_params, :allowed_outbound_protocols, tenant)
+    inbound_changed = protocol_field_changed?(update_params, :allowed_inbound_protocols, tenant)
+    bridging_changed = protocol_field_changed?(update_params, :protocol_bridging, tenant)
 
-    if outbound_changed || inbound_changed do
+    if outbound_changed || inbound_changed || bridging_changed do
       MintPoolHttpClient.remove_pools(tenant.id)
-      reason = pool_clear_reason(outbound_changed, inbound_changed)
-      Logger.info("Cleared connection pools for tenant #{tenant.id} due to #{reason}")
+
+      Logger.info(
+        "Cleared connection pools for tenant #{tenant.id} due to protocol settings change"
+      )
     end
   end
 
@@ -445,21 +457,10 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
 
   defp maybe_clear_connection_pools(_section, _update_params, _tenant), do: :ok
 
-  defp outbound_protocol_preference_changed?(params, tenant) do
-    Map.has_key?(params, :outbound_protocol_preference) &&
-      params.outbound_protocol_preference != tenant.outbound_protocol_preference
+  defp protocol_field_changed?(params, field, tenant) do
+    Map.has_key?(params, field) &&
+      Map.get(params, field) != Map.get(tenant, field)
   end
-
-  defp inbound_protocol_preference_changed?(params, tenant) do
-    Map.has_key?(params, :inbound_protocol_preference) &&
-      params.inbound_protocol_preference != tenant.inbound_protocol_preference
-  end
-
-  defp pool_clear_reason(true, true),
-    do: "outbound and inbound protocol preference changes"
-
-  defp pool_clear_reason(true, false), do: "outbound protocol preference change"
-  defp pool_clear_reason(false, true), do: "inbound protocol preference change"
 
   defp pool_tuning_settings_changed?(params, tenant) do
     Enum.any?(@pool_tuning_fields, fn field ->
@@ -477,6 +478,21 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
   end
 
   defp parse_list_field(_), do: []
+
+  # Parse checkbox group values to atom list. Unchecked checkboxes send no value,
+  # so missing key = empty list.
+  defp parse_atom_list_field(nil), do: []
+
+  defp parse_atom_list_field(values) when is_list(values) do
+    Enum.map(values, &safe_to_existing_atom/1)
+    |> Enum.reject(&is_nil/1)
+  end
+
+  defp parse_atom_list_field(value) when is_binary(value) do
+    [safe_to_existing_atom(value)] |> Enum.reject(&is_nil/1)
+  end
+
+  defp parse_atom_list_field(_), do: []
 
   defp parse_integer_field(nil), do: nil
   defp parse_integer_field(""), do: nil

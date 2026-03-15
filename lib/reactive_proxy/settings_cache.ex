@@ -420,11 +420,35 @@ defmodule ReactiveProxy.SettingsCache do
     }
   end
 
+  @default_inbound_protocols [:http1, :https1, :h2c, :h2, :ws, :wss]
+  @default_outbound_protocols [:http1, :https1, :h2c, :h2]
+
   defp protocol_settings(tenant, active_certificate_id) do
+    allowed_inbound = tenant.allowed_inbound_protocols || @default_inbound_protocols
+    allowed_outbound = tenant.allowed_outbound_protocols || @default_outbound_protocols
+
+    Map.merge(
+      protocol_control_settings(tenant, allowed_inbound, allowed_outbound),
+      ssl_and_retry_settings(tenant, active_certificate_id)
+    )
+  end
+
+  defp protocol_control_settings(tenant, allowed_inbound, allowed_outbound) do
     %{
       outbound_protocol_preference: tenant.outbound_protocol_preference || :auto,
       inbound_protocol_preference: tenant.inbound_protocol_preference || :http1_only,
       websocket_enabled: tenant.websocket_enabled || false,
+      allowed_inbound_protocols: allowed_inbound,
+      allowed_outbound_protocols: allowed_outbound,
+      protocol_bridging: tenant.protocol_bridging || :any,
+      allowed_protocol_bridges: tenant.allowed_protocol_bridges || [],
+      allowed_inbound_protocols_set: MapSet.new(allowed_inbound),
+      allowed_outbound_protocols_set: MapSet.new(allowed_outbound)
+    }
+  end
+
+  defp ssl_and_retry_settings(tenant, active_certificate_id) do
+    %{
       retry_policy: tenant.retry_policy || :safe,
       active_certificate_id: active_certificate_id,
       ssl_verification_mode: tenant.ssl_verification_mode || :verify_peer,

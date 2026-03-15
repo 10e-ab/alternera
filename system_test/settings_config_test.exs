@@ -178,79 +178,86 @@ defmodule ReactiveProxy.SystemTest.SettingsConfigTest do
     end
   end
 
-  describe "protocol preference settings" do
-    test "can set inbound protocol preference to http1_only", %{tenant: tenant} do
+  describe "protocol control settings" do
+    test "can set allowed inbound protocols to http1 only", %{tenant: tenant} do
       {:ok, _} =
         SystemTestHelper.update_tenant_via_api(tenant.id, %{
-          inbound_protocol_preference: "http1_only"
+          allowed_inbound_protocols: ["http1", "https1"]
         })
 
       Process.sleep(200)
 
       settings = get_all_settings(tenant.id)
-      assert settings.inbound_protocol_preference == :http1_only
+      assert settings.allowed_inbound_protocols == [:http1, :https1]
     end
 
-    test "can set inbound protocol preference to auto", %{tenant: tenant} do
+    test "can set allowed inbound protocols to all (auto equivalent)", %{tenant: tenant} do
       {:ok, _} =
         SystemTestHelper.update_tenant_via_api(tenant.id, %{
-          inbound_protocol_preference: "auto"
+          allowed_inbound_protocols: ["http1", "https1", "h2c", "h2", "ws", "wss"]
         })
 
       Process.sleep(200)
 
       settings = get_all_settings(tenant.id)
-      assert settings.inbound_protocol_preference == :auto
+      assert :http1 in settings.allowed_inbound_protocols
+      assert :h2c in settings.allowed_inbound_protocols
+      assert :ws in settings.allowed_inbound_protocols
     end
 
-    test "can set outbound protocol preference", %{tenant: tenant} do
+    test "can set allowed outbound protocols", %{tenant: tenant} do
       # Set to HTTP/1.1 only
       {:ok, _} =
         SystemTestHelper.update_tenant_via_api(tenant.id, %{
-          outbound_protocol_preference: "http1"
+          allowed_outbound_protocols: ["http1", "https1"]
         })
 
       Process.sleep(200)
 
       settings = get_all_settings(tenant.id)
-      assert settings.outbound_protocol_preference == :http1
+      assert settings.allowed_outbound_protocols == [:http1, :https1]
 
-      # Set back to auto
+      # Set back to all
       {:ok, _} =
         SystemTestHelper.update_tenant_via_api(tenant.id, %{
-          outbound_protocol_preference: "auto"
+          allowed_outbound_protocols: ["http1", "https1", "h2c", "h2"]
         })
 
       Process.sleep(200)
 
       settings = get_all_settings(tenant.id)
-      assert settings.outbound_protocol_preference == :auto
+      assert :h2c in settings.allowed_outbound_protocols
+      assert :h2 in settings.allowed_outbound_protocols
     end
   end
 
-  describe "websocket settings" do
-    test "can enable and disable websocket support", %{tenant: tenant} do
-      # Disable WebSocket
+  describe "websocket protocol settings" do
+    test "can enable and disable websocket support via allowed_inbound_protocols", %{
+      tenant: tenant
+    } do
+      # Disable WebSocket (remove :ws and :wss from inbound protocols)
       {:ok, _} =
         SystemTestHelper.update_tenant_via_api(tenant.id, %{
-          websocket_enabled: false
+          allowed_inbound_protocols: ["http1", "https1", "h2c", "h2"]
         })
 
       Process.sleep(200)
 
       settings = get_all_settings(tenant.id)
-      assert settings.websocket_enabled == false
+      refute :ws in settings.allowed_inbound_protocols
+      refute :wss in settings.allowed_inbound_protocols
 
-      # Re-enable WebSocket
+      # Re-enable WebSocket (add :ws and :wss back)
       {:ok, _} =
         SystemTestHelper.update_tenant_via_api(tenant.id, %{
-          websocket_enabled: true
+          allowed_inbound_protocols: ["http1", "https1", "h2c", "h2", "ws", "wss"]
         })
 
       Process.sleep(200)
 
       settings = get_all_settings(tenant.id)
-      assert settings.websocket_enabled == true
+      assert :ws in settings.allowed_inbound_protocols
+      assert :wss in settings.allowed_inbound_protocols
     end
   end
 
@@ -552,11 +559,11 @@ defmodule ReactiveProxy.SystemTest.SettingsConfigTest do
 
   describe "settings cache synchronization" do
     test "settings changes are persisted and retrievable", %{tenant: tenant} do
-      # Set initial settings
+      # Set initial settings (with websocket enabled = ws/wss in inbound protocols)
       {:ok, _} =
         SystemTestHelper.update_tenant_via_api(tenant.id, %{
           recording_mode: "record_all",
-          websocket_enabled: true
+          allowed_inbound_protocols: ["http1", "https1", "h2c", "h2", "ws", "wss"]
         })
 
       Process.sleep(200)
@@ -564,14 +571,14 @@ defmodule ReactiveProxy.SystemTest.SettingsConfigTest do
       # Verify initial settings
       settings1 = get_all_settings(tenant.id)
       assert settings1.recording_mode == :record_all
-      assert settings1.websocket_enabled == true
+      assert :ws in settings1.allowed_inbound_protocols
 
-      # Change settings
+      # Change settings (disable websocket = remove ws/wss)
       {:ok, _} =
         SystemTestHelper.update_tenant_via_api(tenant.id, %{
           recording_mode: "record_selected",
           recorded_hosts: ["example.com"],
-          websocket_enabled: false
+          allowed_inbound_protocols: ["http1", "https1", "h2c", "h2"]
         })
 
       Process.sleep(200)
@@ -580,13 +587,13 @@ defmodule ReactiveProxy.SystemTest.SettingsConfigTest do
       settings2 = get_all_settings(tenant.id)
       assert settings2.recording_mode == :record_selected
       assert "example.com" in settings2.recorded_hosts
-      assert settings2.websocket_enabled == false
+      refute :ws in settings2.allowed_inbound_protocols
 
       # Change back
       {:ok, _} =
         SystemTestHelper.update_tenant_via_api(tenant.id, %{
           recording_mode: "record_all",
-          websocket_enabled: true
+          allowed_inbound_protocols: ["http1", "https1", "h2c", "h2", "ws", "wss"]
         })
 
       Process.sleep(200)
@@ -594,7 +601,7 @@ defmodule ReactiveProxy.SystemTest.SettingsConfigTest do
       # Verify reverted
       settings3 = get_all_settings(tenant.id)
       assert settings3.recording_mode == :record_all
-      assert settings3.websocket_enabled == true
+      assert :ws in settings3.allowed_inbound_protocols
     end
   end
 
@@ -603,7 +610,7 @@ defmodule ReactiveProxy.SystemTest.SettingsConfigTest do
       {:ok, _} =
         SystemTestHelper.update_tenant_via_api(tenant.id, %{
           recording_mode: "record_all",
-          websocket_enabled: true,
+          allowed_inbound_protocols: ["http1", "https1", "h2c", "h2", "ws", "wss"],
           read_timeout_ms: 60000,
           retry_policy: "safe",
           enable_response_decompression: true
@@ -613,7 +620,7 @@ defmodule ReactiveProxy.SystemTest.SettingsConfigTest do
 
       settings = get_all_settings(tenant.id)
       assert settings.recording_mode == :record_all
-      assert settings.websocket_enabled == true
+      assert :ws in settings.allowed_inbound_protocols
       assert settings.read_timeout_ms == 60000
       assert settings.retry_policy == :safe
       assert settings.enable_response_decompression == true
@@ -634,9 +641,10 @@ defmodule ReactiveProxy.SystemTest.SettingsConfigTest do
           ignored_hosts: tenant.ignored_hosts || [],
 
           # Protocol settings
-          inbound_protocol_preference: tenant.inbound_protocol_preference,
-          outbound_protocol_preference: tenant.outbound_protocol_preference,
-          websocket_enabled: tenant.websocket_enabled,
+          allowed_inbound_protocols: tenant.allowed_inbound_protocols || [:http1, :https1, :h2c, :h2, :ws, :wss],
+          allowed_outbound_protocols: tenant.allowed_outbound_protocols || [:http1, :https1, :h2c, :h2],
+          protocol_bridging: tenant.protocol_bridging || :any,
+          allowed_protocol_bridges: tenant.allowed_protocol_bridges || [],
           retry_policy: tenant.retry_policy,
           enable_response_decompression: tenant.enable_response_decompression,
 
@@ -677,9 +685,10 @@ defmodule ReactiveProxy.SystemTest.SettingsConfigTest do
       recording_mode: to_string(settings[:recording_mode] || :record_all),
       recorded_hosts: settings[:recorded_hosts] || [],
       ignored_hosts: settings[:ignored_hosts] || [],
-      inbound_protocol_preference: to_string(settings[:inbound_protocol_preference] || :auto),
-      outbound_protocol_preference: to_string(settings[:outbound_protocol_preference] || :auto),
-      websocket_enabled: settings[:websocket_enabled],
+      allowed_inbound_protocols: Enum.map(settings[:allowed_inbound_protocols] || [:http1, :https1, :h2c, :h2, :ws, :wss], &to_string/1),
+      allowed_outbound_protocols: Enum.map(settings[:allowed_outbound_protocols] || [:http1, :https1, :h2c, :h2], &to_string/1),
+      protocol_bridging: to_string(settings[:protocol_bridging] || :any),
+      allowed_protocol_bridges: Enum.map(settings[:allowed_protocol_bridges] || [], &to_string/1),
       retry_policy: to_string(settings[:retry_policy] || :disabled),
       enable_response_decompression: settings[:enable_response_decompression],
       ssl_verification_mode: to_string(settings[:ssl_verification_mode] || :verify_peer),

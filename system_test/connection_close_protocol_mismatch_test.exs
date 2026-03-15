@@ -253,7 +253,7 @@ defmodule ReactiveProxy.SystemTest.ConnectionCloseProtocolMismatchTest do
 
       on_exit(fn ->
         tenant = SystemTestHelper.get_system_test_tenant()
-        SystemTestHelper.update_tenant_outbound_protocol(tenant, :http2)
+        SystemTestHelper.update_tenant_outbound_protocol(tenant, :auto)
       end)
 
       %{tenant: tenant}
@@ -297,7 +297,7 @@ defmodule ReactiveProxy.SystemTest.ConnectionCloseProtocolMismatchTest do
       ProtocolAssertion.assert_protocol_used(exchange1, "HTTP/1.1", field: :protocol_version)
 
       # Switch to auto (will still use HTTP/1.1 for this server)
-      {:ok, _} = SystemTestHelper.update_tenant_outbound_protocol(tenant, :http2)
+      {:ok, _} = SystemTestHelper.update_tenant_outbound_protocol(tenant, :auto)
 
       {response2, test_id2} =
         SystemTestHelper.make_proxy_request(

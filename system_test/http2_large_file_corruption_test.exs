@@ -72,8 +72,8 @@ defmodule ReactiveProxy.SystemTest.HTTP2LargeFileCorruptionTest do
 
     # Configure tenant for HTTP/2
     tenant = SystemTestHelper.get_system_test_tenant()
-    original_inbound = tenant.inbound_protocol_preference
-    original_outbound = tenant.outbound_protocol_preference
+    original_inbound = tenant.allowed_inbound_protocols || [:http1, :https1, :h2c, :h2, :ws, :wss]
+    original_outbound = tenant.allowed_outbound_protocols || [:http1, :https1, :h2c, :h2]
     original_ssl_skip = tenant.ssl_skip_verification_hostnames || []
 
     {:ok, _} = SystemTestHelper.update_tenant_inbound_protocol(tenant, :auto)
@@ -85,8 +85,8 @@ defmodule ReactiveProxy.SystemTest.HTTP2LargeFileCorruptionTest do
     on_exit(fn ->
       # Restore original settings
       tenant = SystemTestHelper.get_system_test_tenant()
-      SystemTestHelper.update_tenant_inbound_protocol(tenant, original_inbound || :http1_only)
-      SystemTestHelper.update_tenant_outbound_protocol(tenant, original_outbound || :http1)
+      SystemTestHelper.update_tenant_allowed_inbound_protocols(tenant, original_inbound)
+      SystemTestHelper.update_tenant_allowed_outbound_protocols(tenant, original_outbound)
       SystemTestHelper.update_tenant_ssl_skip_hosts(tenant, original_ssl_skip)
       Logger.info("Restored original tenant settings")
     end)

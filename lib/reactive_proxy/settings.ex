@@ -151,6 +151,70 @@ defmodule ReactiveProxy.Settings do
     Map.get(settings, :save_large_payload_to_file_domains, @default_empty_list)
   end
 
+  # Protocol Control Settings
+
+  @default_inbound_protocols [:http1, :https1, :h2c, :h2, :ws, :wss]
+  @default_outbound_protocols [:http1, :https1, :h2c, :h2]
+
+  @doc """
+  Get allowed inbound protocols list for a tenant.
+  Returns list of protocol atoms (e.g. [:http1, :https1, :h2c, :h2, :ws, :wss]).
+  """
+  def get_allowed_inbound_protocols(tenant_id) do
+    settings = get_settings(tenant_id)
+    Map.get(settings, :allowed_inbound_protocols, @default_inbound_protocols)
+  end
+
+  @doc """
+  Get allowed outbound protocols list for a tenant.
+  Returns list of protocol atoms (e.g. [:http1, :https1, :h2c, :h2]).
+  """
+  def get_allowed_outbound_protocols(tenant_id) do
+    settings = get_settings(tenant_id)
+    Map.get(settings, :allowed_outbound_protocols, @default_outbound_protocols)
+  end
+
+  @doc """
+  Get protocol bridging policy for a tenant.
+  Returns atom: :any, :same_only, :upgrade_only, or :explicit.
+  """
+  def get_protocol_bridging(tenant_id) do
+    settings = get_settings(tenant_id)
+    Map.get(settings, :protocol_bridging, :any)
+  end
+
+  @doc """
+  Get allowed protocol bridges list for a tenant.
+  Only relevant when protocol_bridging is :explicit.
+  Returns list of bridge atoms (e.g. [:http1_http1, :http1_h2c]).
+  """
+  def get_allowed_protocol_bridges(tenant_id) do
+    settings = get_settings(tenant_id)
+    Map.get(settings, :allowed_protocol_bridges, @default_empty_list)
+  end
+
+  @doc """
+  Get pre-computed MapSet of allowed inbound protocols for O(1) membership checks.
+  """
+  def get_allowed_inbound_protocols_set(tenant_id) do
+    settings = get_settings(tenant_id)
+
+    Map.get_lazy(settings, :allowed_inbound_protocols_set, fn ->
+      MapSet.new(Map.get(settings, :allowed_inbound_protocols, @default_inbound_protocols))
+    end)
+  end
+
+  @doc """
+  Get pre-computed MapSet of allowed outbound protocols for O(1) membership checks.
+  """
+  def get_allowed_outbound_protocols_set(tenant_id) do
+    settings = get_settings(tenant_id)
+
+    Map.get_lazy(settings, :allowed_outbound_protocols_set, fn ->
+      MapSet.new(Map.get(settings, :allowed_outbound_protocols, @default_outbound_protocols))
+    end)
+  end
+
   @doc """
   Check if response decompression is enabled for a tenant.
   When enabled, gzip/deflate/brotli responses are decompressed for storage and inspection.

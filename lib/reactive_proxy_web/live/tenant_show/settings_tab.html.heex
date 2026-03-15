@@ -553,77 +553,287 @@
         >
           <div class="space-y-4">
             <div>
-              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                Outbound Protocol Preference
+              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                Allowed Inbound Protocols
               </label>
-              <select
-                name="form[outbound_protocol_preference]"
-                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-              >
-                <option
-                  value="auto"
-                  selected={@form_data["outbound_protocol_preference"] == "auto"}
-                >
-                  Auto (Negotiate best available)
-                </option>
-                <option
-                  value="http1"
-                  selected={@form_data["outbound_protocol_preference"] == "http1"}
-                >
-                  Force HTTP/1.1
-                </option>
-              </select>
+              <div class="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                <label class="flex items-center cursor-pointer">
+                  <input
+                    type="checkbox"
+                    name="form[allowed_inbound_protocols][]"
+                    value="http1"
+                    checked={"http1" in (@form_data["allowed_inbound_protocols"] || [])}
+                    class="h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600"
+                  />
+                  <span class="ml-2 text-sm text-gray-700 dark:text-gray-300">
+                    HTTP/1.1 (cleartext)
+                  </span>
+                </label>
+                <label class="flex items-center cursor-pointer">
+                  <input
+                    type="checkbox"
+                    name="form[allowed_inbound_protocols][]"
+                    value="https1"
+                    checked={"https1" in (@form_data["allowed_inbound_protocols"] || [])}
+                    class="h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600"
+                  />
+                  <span class="ml-2 text-sm text-gray-700 dark:text-gray-300">
+                    HTTPS/1.1 (TLS)
+                  </span>
+                </label>
+                <label class="flex items-center cursor-pointer">
+                  <input
+                    type="checkbox"
+                    name="form[allowed_inbound_protocols][]"
+                    value="h2c"
+                    checked={"h2c" in (@form_data["allowed_inbound_protocols"] || [])}
+                    class="h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600"
+                  />
+                  <span class="ml-2 text-sm text-gray-700 dark:text-gray-300">
+                    HTTP/2 (cleartext, h2c)
+                  </span>
+                </label>
+                <label class="flex items-center cursor-pointer">
+                  <input
+                    type="checkbox"
+                    name="form[allowed_inbound_protocols][]"
+                    value="h2"
+                    checked={"h2" in (@form_data["allowed_inbound_protocols"] || [])}
+                    class="h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600"
+                  />
+                  <span class="ml-2 text-sm text-gray-700 dark:text-gray-300">
+                    HTTP/2 (TLS, h2)
+                  </span>
+                </label>
+                <label class="flex items-center cursor-pointer">
+                  <input
+                    type="checkbox"
+                    name="form[allowed_inbound_protocols][]"
+                    value="ws"
+                    checked={"ws" in (@form_data["allowed_inbound_protocols"] || [])}
+                    class="h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600"
+                  />
+                  <span class="ml-2 text-sm text-gray-700 dark:text-gray-300">
+                    WebSocket (ws)
+                  </span>
+                </label>
+                <label class="flex items-center cursor-pointer">
+                  <input
+                    type="checkbox"
+                    name="form[allowed_inbound_protocols][]"
+                    value="wss"
+                    checked={"wss" in (@form_data["allowed_inbound_protocols"] || [])}
+                    class="h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600"
+                  />
+                  <span class="ml-2 text-sm text-gray-700 dark:text-gray-300">
+                    WebSocket Secure (wss)
+                  </span>
+                </label>
+              </div>
               <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
-                Controls which HTTP protocol version to use for outbound connections to backend servers.
-                Auto will negotiate the best available protocol.
+                Select which protocols clients can use for inbound connections. WebSocket (ws) requires HTTP/1.1, WebSocket Secure (wss) requires HTTPS/1.1.
+              </p>
+            </div>
+
+            <div>
+              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                Allowed Outbound Protocols
+              </label>
+              <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                <label class="flex items-center cursor-pointer">
+                  <input
+                    type="checkbox"
+                    name="form[allowed_outbound_protocols][]"
+                    value="http1"
+                    checked={"http1" in (@form_data["allowed_outbound_protocols"] || [])}
+                    class="h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600"
+                  />
+                  <span class="ml-2 text-sm text-gray-700 dark:text-gray-300">
+                    HTTP/1.1 (cleartext)
+                  </span>
+                </label>
+                <label class="flex items-center cursor-pointer">
+                  <input
+                    type="checkbox"
+                    name="form[allowed_outbound_protocols][]"
+                    value="https1"
+                    checked={"https1" in (@form_data["allowed_outbound_protocols"] || [])}
+                    class="h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600"
+                  />
+                  <span class="ml-2 text-sm text-gray-700 dark:text-gray-300">
+                    HTTPS/1.1 (TLS)
+                  </span>
+                </label>
+                <label class="flex items-center cursor-pointer">
+                  <input
+                    type="checkbox"
+                    name="form[allowed_outbound_protocols][]"
+                    value="h2c"
+                    checked={"h2c" in (@form_data["allowed_outbound_protocols"] || [])}
+                    class="h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600"
+                  />
+                  <span class="ml-2 text-sm text-gray-700 dark:text-gray-300">
+                    HTTP/2 (cleartext, h2c)
+                  </span>
+                </label>
+                <label class="flex items-center cursor-pointer">
+                  <input
+                    type="checkbox"
+                    name="form[allowed_outbound_protocols][]"
+                    value="h2"
+                    checked={"h2" in (@form_data["allowed_outbound_protocols"] || [])}
+                    class="h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600"
+                  />
+                  <span class="ml-2 text-sm text-gray-700 dark:text-gray-300">
+                    HTTP/2 (TLS, h2)
+                  </span>
+                </label>
+              </div>
+              <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                Select which protocols the proxy can use for outbound connections to upstream servers.
               </p>
             </div>
 
             <div>
               <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                Inbound Protocol Preference
+                Protocol Bridging
               </label>
               <select
-                name="form[inbound_protocol_preference]"
+                name="form[protocol_bridging]"
                 class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
               >
-                <option
-                  value="auto"
-                  selected={@form_data["inbound_protocol_preference"] == "auto"}
-                >
-                  Auto (Allow HTTP/2 and HTTP/1.1)
+                <option value="any" selected={@form_data["protocol_bridging"] == "any"}>
+                  Allow all bridging
                 </option>
                 <option
-                  value="http1_only"
-                  selected={@form_data["inbound_protocol_preference"] == "http1_only"}
+                  value="same_only"
+                  selected={@form_data["protocol_bridging"] == "same_only"}
                 >
-                  HTTP/1.1 Only
+                  Same protocol version only
+                </option>
+                <option
+                  value="upgrade_only"
+                  selected={@form_data["protocol_bridging"] == "upgrade_only"}
+                >
+                  Allow upgrades, block downgrades
+                </option>
+                <option
+                  value="explicit"
+                  selected={@form_data["protocol_bridging"] == "explicit"}
+                >
+                  Explicit bridge list only
                 </option>
               </select>
               <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
-                Controls which protocols clients can use for inbound connections to the proxy.
-                HTTP/1.1 Only will disable HTTP/2 for inbound connections.
+                Controls how inbound and outbound protocol versions can differ.
+                "Same only" blocks cross-version bridging (e.g. HTTP/1.1 to HTTP/2).
               </p>
             </div>
 
-            <div>
-              <label class="flex items-center">
-                <input
-                  type="checkbox"
-                  name="form[websocket_enabled]"
-                  value="true"
-                  checked={
-                    @form_data["websocket_enabled"] == true ||
-                      @form_data["websocket_enabled"] == "true"
-                  }
-                  class="mr-2 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600"
-                />
-                <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
-                  Enable WebSocket Support
-                </span>
+            <div :if={@form_data["protocol_bridging"] == "explicit"}>
+              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                Allowed Protocol Bridges
               </label>
-              <p class="text-xs text-gray-500 dark:text-gray-400 mt-1 ml-6">
-                Allow WebSocket connections through the proxy for this tenant.
+              <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                <label class="flex items-center cursor-pointer">
+                  <input
+                    type="checkbox"
+                    name="form[allowed_protocol_bridges][]"
+                    value="http1_http1"
+                    checked={"http1_http1" in (@form_data["allowed_protocol_bridges"] || [])}
+                    class="h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600"
+                  />
+                  <span class="ml-2 text-xs text-gray-700 dark:text-gray-300">
+                    HTTP/1.1 &rarr; HTTP/1.1
+                  </span>
+                </label>
+                <label class="flex items-center cursor-pointer">
+                  <input
+                    type="checkbox"
+                    name="form[allowed_protocol_bridges][]"
+                    value="http1_h2c"
+                    checked={"http1_h2c" in (@form_data["allowed_protocol_bridges"] || [])}
+                    class="h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600"
+                  />
+                  <span class="ml-2 text-xs text-gray-700 dark:text-gray-300">
+                    HTTP/1.1 &rarr; h2c
+                  </span>
+                </label>
+                <label class="flex items-center cursor-pointer">
+                  <input
+                    type="checkbox"
+                    name="form[allowed_protocol_bridges][]"
+                    value="h2c_http1"
+                    checked={"h2c_http1" in (@form_data["allowed_protocol_bridges"] || [])}
+                    class="h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600"
+                  />
+                  <span class="ml-2 text-xs text-gray-700 dark:text-gray-300">
+                    h2c &rarr; HTTP/1.1
+                  </span>
+                </label>
+                <label class="flex items-center cursor-pointer">
+                  <input
+                    type="checkbox"
+                    name="form[allowed_protocol_bridges][]"
+                    value="h2c_h2c"
+                    checked={"h2c_h2c" in (@form_data["allowed_protocol_bridges"] || [])}
+                    class="h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600"
+                  />
+                  <span class="ml-2 text-xs text-gray-700 dark:text-gray-300">
+                    h2c &rarr; h2c
+                  </span>
+                </label>
+                <label class="flex items-center cursor-pointer">
+                  <input
+                    type="checkbox"
+                    name="form[allowed_protocol_bridges][]"
+                    value="https1_https1"
+                    checked={"https1_https1" in (@form_data["allowed_protocol_bridges"] || [])}
+                    class="h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600"
+                  />
+                  <span class="ml-2 text-xs text-gray-700 dark:text-gray-300">
+                    HTTPS/1.1 &rarr; HTTPS/1.1
+                  </span>
+                </label>
+                <label class="flex items-center cursor-pointer">
+                  <input
+                    type="checkbox"
+                    name="form[allowed_protocol_bridges][]"
+                    value="https1_h2"
+                    checked={"https1_h2" in (@form_data["allowed_protocol_bridges"] || [])}
+                    class="h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600"
+                  />
+                  <span class="ml-2 text-xs text-gray-700 dark:text-gray-300">
+                    HTTPS/1.1 &rarr; h2
+                  </span>
+                </label>
+                <label class="flex items-center cursor-pointer">
+                  <input
+                    type="checkbox"
+                    name="form[allowed_protocol_bridges][]"
+                    value="h2_https1"
+                    checked={"h2_https1" in (@form_data["allowed_protocol_bridges"] || [])}
+                    class="h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600"
+                  />
+                  <span class="ml-2 text-xs text-gray-700 dark:text-gray-300">
+                    h2 &rarr; HTTPS/1.1
+                  </span>
+                </label>
+                <label class="flex items-center cursor-pointer">
+                  <input
+                    type="checkbox"
+                    name="form[allowed_protocol_bridges][]"
+                    value="h2_h2"
+                    checked={"h2_h2" in (@form_data["allowed_protocol_bridges"] || [])}
+                    class="h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600"
+                  />
+                  <span class="ml-2 text-xs text-gray-700 dark:text-gray-300">
+                    h2 &rarr; h2
+                  </span>
+                </label>
+              </div>
+              <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                Select which specific inbound &rarr; outbound protocol combinations are allowed.
               </p>
             </div>
 
@@ -807,29 +1017,59 @@
         </.reactive_inline_form>
       <% else %>
         <.reactive_detail_list>
-          <:item label="Outbound Protocol Preference">
-            <%= case @tenant.outbound_protocol_preference || :auto do %>
-              <% :auto -> %>
-                Auto (Negotiate best available)
-              <% :http1 -> %>
-                Force HTTP/1.1
-            <% end %>
+          <:item label="Allowed Inbound Protocols">
+            <div class="flex flex-wrap gap-1">
+              <%= for proto <- @tenant.allowed_inbound_protocols || [] do %>
+                <.reactive_badge color="blue" variant="small">
+                  {to_string(proto)}
+                </.reactive_badge>
+              <% end %>
+              <%= if (@tenant.allowed_inbound_protocols || []) == [] do %>
+                <span class="text-gray-400 dark:text-gray-500 italic text-sm">None</span>
+              <% end %>
+            </div>
           </:item>
-          <:item label="Inbound Protocol Preference">
-            <%= case @tenant.inbound_protocol_preference || :http1_only do %>
-              <% :auto -> %>
-                Auto (Allow HTTP/2 and HTTP/1.1)
-              <% :http1_only -> %>
-                HTTP/1.1 Only
-            <% end %>
+          <:item label="Allowed Outbound Protocols">
+            <div class="flex flex-wrap gap-1">
+              <%= for proto <- @tenant.allowed_outbound_protocols || [] do %>
+                <.reactive_badge color="purple" variant="small">
+                  {to_string(proto)}
+                </.reactive_badge>
+              <% end %>
+              <%= if (@tenant.allowed_outbound_protocols || []) == [] do %>
+                <span class="text-gray-400 dark:text-gray-500 italic text-sm">None</span>
+              <% end %>
+            </div>
           </:item>
-          <:item label="WebSocket Support">
-            <.reactive_badge
-              color={if @tenant.websocket_enabled, do: "green", else: "gray"}
-              variant="small"
-            >
-              {if @tenant.websocket_enabled, do: "Enabled", else: "Disabled"}
-            </.reactive_badge>
+          <:item label="Protocol Bridging">
+            <%= case @tenant.protocol_bridging || :any do %>
+              <% :any -> %>
+                <.reactive_badge color="green" variant="small">
+                  Allow all bridging
+                </.reactive_badge>
+              <% :same_only -> %>
+                <.reactive_badge color="yellow" variant="small">
+                  Same version only
+                </.reactive_badge>
+              <% :upgrade_only -> %>
+                <.reactive_badge color="blue" variant="small">Upgrades only</.reactive_badge>
+              <% :explicit -> %>
+                <.reactive_badge color="purple" variant="small">Explicit list</.reactive_badge>
+            <% end %>
+            <%= if @tenant.protocol_bridging == :explicit do %>
+              <div class="flex flex-wrap gap-1 mt-1">
+                <%= for bridge <- @tenant.allowed_protocol_bridges || [] do %>
+                  <.reactive_badge color="gray" variant="small">
+                    {to_string(bridge)}
+                  </.reactive_badge>
+                <% end %>
+                <%= if (@tenant.allowed_protocol_bridges || []) == [] do %>
+                  <span class="text-gray-400 dark:text-gray-500 italic text-sm">
+                    No bridges configured
+                  </span>
+                <% end %>
+              </div>
+            <% end %>
           </:item>
           <:item label="HTTP Retry Policy">
             <%= case @tenant.retry_policy || :safe do %>

@@ -40,6 +40,10 @@ defmodule ReactiveProxy.Accounts.Tenant do
     :outbound_protocol_preference,
     :inbound_protocol_preference,
     :websocket_enabled,
+    :allowed_inbound_protocols,
+    :allowed_outbound_protocols,
+    :protocol_bridging,
+    :allowed_protocol_bridges,
     :retry_policy,
     :enable_response_decompression,
     :ssl_verification_mode,
@@ -140,6 +144,9 @@ defmodule ReactiveProxy.Accounts.Tenant do
   postgres do
     table "tenants"
     repo ReactiveProxy.Repo
+
+    migration_defaults allowed_inbound_protocols: "nil",
+                       allowed_outbound_protocols: "nil"
   end
 
   code_interface do
@@ -328,6 +335,15 @@ defmodule ReactiveProxy.Accounts.Tenant do
 
     validate {Ash.Resource.Validation.Function,
               [fun: &__MODULE__.validate_outbound_connections_retention_weeks/2]}
+
+    validate {Ash.Resource.Validation.Function,
+              [fun: &__MODULE__.validate_allowed_inbound_protocols/2]}
+
+    validate {Ash.Resource.Validation.Function,
+              [fun: &__MODULE__.validate_allowed_outbound_protocols/2]}
+
+    validate {Ash.Resource.Validation.Function,
+              [fun: &__MODULE__.validate_allowed_protocol_bridges/2]}
   end
 
   attributes do
@@ -439,6 +455,31 @@ defmodule ReactiveProxy.Accounts.Tenant do
     attribute :websocket_enabled, :boolean do
       description "Enable WebSocket support for this tenant"
       default false
+      public? true
+    end
+
+    attribute :allowed_inbound_protocols, {:array, :atom} do
+      description "List of allowed inbound protocols for this tenant"
+      default [:http1, :https1, :h2c, :h2, :ws, :wss]
+      public? true
+    end
+
+    attribute :allowed_outbound_protocols, {:array, :atom} do
+      description "List of allowed outbound protocols for this tenant"
+      default [:http1, :https1, :h2c, :h2]
+      public? true
+    end
+
+    attribute :protocol_bridging, :atom do
+      description "Protocol bridging policy: any, same_only, upgrade_only, explicit"
+      default :any
+      public? true
+      constraints one_of: [:any, :same_only, :upgrade_only, :explicit]
+    end
+
+    attribute :allowed_protocol_bridges, {:array, :atom} do
+      description "List of allowed protocol bridges when bridging policy is explicit"
+      default []
       public? true
     end
 
@@ -1147,6 +1188,106 @@ defmodule ReactiveProxy.Accounts.Tenant do
           true ->
             :ok
         end
+    end
+  end
+
+  @valid_inbound_protocols [:http1, :https1, :h2c, :h2, :ws, :wss]
+  @valid_outbound_protocols [:http1, :https1, :h2c, :h2]
+  @valid_protocol_bridges [
+    :http1_http1,
+    :http1_h2c,
+    :h2c_http1,
+    :h2c_h2c,
+    :https1_https1,
+    :https1_h2,
+    :h2_https1,
+    :h2_h2
+  ]
+
+  def valid_inbound_protocols, do: @valid_inbound_protocols
+  def valid_outbound_protocols, do: @valid_outbound_protocols
+  def valid_protocol_bridges, do: @valid_protocol_bridges
+
+  def validate_allowed_inbound_protocols(changeset, _context) do
+    protocols = Ash.Changeset.get_attribute(changeset, :allowed_inbound_protocols)
+
+    cond do
+      is_nil(protocols) ->
+        :ok
+
+      protocols == [] ->
+        {:error, field: :allowed_inbound_protocols, message: "must not be empty"}
+
+      true ->
+        invalid = Enum.reject(protocols, &(&1 in @valid_inbound_protocols))
+
+        cond do
+          invalid != [] ->
+            {:error,
+             field: :allowed_inbound_protocols,
+             message: "contains invalid protocols: #{Enum.map_join(invalid, ", ", &to_string/1)}"}
+
+          :ws in protocols and :http1 not in protocols ->
+            {:error,
+             field: :allowed_inbound_protocols,
+             message: ":ws requires :http1 to be in the allowed list"}
+
+          :wss in protocols and :https1 not in protocols ->
+            {:error,
+             field: :allowed_inbound_protocols,
+             message: ":wss requires :https1 to be in the allowed list"}
+
+          true ->
+            :ok
+        end
+    end
+  end
+
+  def validate_allowed_outbound_protocols(changeset, _context) do
+    protocols = Ash.Changeset.get_attribute(changeset, :allowed_outbound_protocols)
+
+    cond do
+      is_nil(protocols) ->
+        :ok
+
+      protocols == [] ->
+        {:error, field: :allowed_outbound_protocols, message: "must not be empty"}
+
+      true ->
+        invalid = Enum.reject(protocols, &(&1 in @valid_outbound_protocols))
+
+        if invalid != [] do
+          {:error,
+           field: :allowed_outbound_protocols,
+           message: "contains invalid protocols: #{Enum.map_join(invalid, ", ", &to_string/1)}"}
+        else
+          :ok
+        end
+    end
+  end
+
+  def validate_allowed_protocol_bridges(changeset, _context) do
+    bridging = Ash.Changeset.get_attribute(changeset, :protocol_bridging)
+    bridges = Ash.Changeset.get_attribute(changeset, :allowed_protocol_bridges)
+
+    if bridging == :explicit and is_list(bridges) do
+      if bridges == [] do
+        {:error,
+         field: :allowed_protocol_bridges,
+         message: "must contain at least one bridge when policy is :explicit"}
+      else
+        invalid = Enum.reject(bridges, &(&1 in @valid_protocol_bridges))
+
+        if invalid != [] do
+          {:error,
+           field: :allowed_protocol_bridges,
+           message: "contains invalid bridges: #{Enum.map_join(invalid, ", ", &to_string/1)}"}
+        else
+          :ok
+        end
+      end
+    else
+      :ok
     end
   end
 end
