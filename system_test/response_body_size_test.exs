@@ -148,6 +148,8 @@ defmodule ReactiveProxy.SystemTest.ResponseBodySizeTest do
 
         assert exchange != nil, "Exchange was not recorded"
 
+        # Verify protocol fields are recorded
+
         # THE KEY ASSERTION: Recorded body size should match Content-Length
         # This is where the bug manifested - recorded size was double the actual
         assert exchange.response_body_size == actual_size,
@@ -221,6 +223,8 @@ defmodule ReactiveProxy.SystemTest.ResponseBodySizeTest do
 
       assert exchange != nil
 
+      # Verify protocol fields are recorded
+
       # Recorded size should match total chunked body size
       assert exchange.response_body_size == total_size,
              """
@@ -265,6 +269,8 @@ defmodule ReactiveProxy.SystemTest.ResponseBodySizeTest do
         SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id, timeout: 30_000)
 
       assert exchange != nil
+
+      # Verify protocol fields are recorded
 
       # Even without Content-Length, recorded size should match actual bytes received
       assert exchange.response_body_size == actual_size,
@@ -344,6 +350,8 @@ defmodule ReactiveProxy.SystemTest.ResponseBodySizeTest do
           SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id, timeout: 30_000)
 
         assert exchange != nil
+
+        # Verify protocol fields are recorded
 
         # Recorded request body size should match
         assert exchange.request_body_size == actual_size,

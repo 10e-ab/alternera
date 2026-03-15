@@ -114,8 +114,16 @@ defmodule ReactiveProxy.SystemTest.ConnectionPoolTest do
       exchange3 = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id3)
 
       assert exchange1 != nil
+      assert exchange1.status_code == 200
+      assert exchange1.method == "GET"
+
       assert exchange2 != nil
+      assert exchange2.status_code == 200
+      assert exchange2.method == "GET"
+
       assert exchange3 != nil
+      assert exchange3.status_code == 200
+      assert exchange3.method == "GET"
     end
 
     test "handles concurrent requests through pool", %{tenant: tenant} do
@@ -153,6 +161,8 @@ defmodule ReactiveProxy.SystemTest.ConnectionPoolTest do
       for {_response, test_id} <- results do
         exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
         assert exchange != nil, "Exchange not found for test_id: #{test_id}"
+        assert exchange.status_code == 200
+        assert exchange.method == "GET"
       end
     end
 
@@ -183,6 +193,8 @@ defmodule ReactiveProxy.SystemTest.ConnectionPoolTest do
           SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id, timeout: 5000)
 
         assert exchange != nil, "Exchange not found for burst request"
+        assert exchange.status_code == 200
+        assert exchange.method == "GET"
       end
     end
   end
@@ -222,7 +234,14 @@ defmodule ReactiveProxy.SystemTest.ConnectionPoolTest do
       exchange1 = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id1)
       exchange2 = SystemTestHelper.wait_for_exchange_by_test_id(tenant_2.id, test_id2)
 
+      assert exchange1 != nil
+      assert exchange1.status_code == 200
+      assert exchange1.method == "GET"
       assert exchange1.tenant_id == tenant.id
+
+      assert exchange2 != nil
+      assert exchange2.status_code == 200
+      assert exchange2.method == "GET"
       assert exchange2.tenant_id == tenant_2.id
     end
 
@@ -271,6 +290,8 @@ defmodule ReactiveProxy.SystemTest.ConnectionPoolTest do
         expected_tenant_id = if ip == {127, 0, 0, 3}, do: tenant.id, else: tenant_2.id
         exchange = SystemTestHelper.wait_for_exchange_by_test_id(expected_tenant_id, test_id)
         assert exchange != nil
+        assert exchange.status_code == 200
+        assert exchange.method == "GET"
         assert exchange.tenant_id == expected_tenant_id
       end
     end
@@ -302,6 +323,8 @@ defmodule ReactiveProxy.SystemTest.ConnectionPoolTest do
       for test_id <- test_ids do
         exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
         assert exchange != nil
+        assert exchange.status_code == 200
+        assert exchange.method == "GET"
       end
     end
   end
@@ -335,7 +358,12 @@ defmodule ReactiveProxy.SystemTest.ConnectionPoolTest do
       exchange2 = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id2)
 
       assert exchange1 != nil
+      assert exchange1.status_code == 200
+      assert exchange1.method == "GET"
+
       assert exchange2 != nil
+      assert exchange2.status_code == 200
+      assert exchange2.method == "GET"
     end
   end
 
@@ -382,6 +410,8 @@ defmodule ReactiveProxy.SystemTest.ConnectionPoolTest do
         for {_response, test_id} <- results do
           exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
           assert exchange != nil
+          assert exchange.status_code == 200
+          assert exchange.method == "GET"
         end
       after
         # Cleanup

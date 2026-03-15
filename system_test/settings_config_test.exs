@@ -122,7 +122,7 @@ defmodule ReactiveProxy.SystemTest.SettingsConfigTest do
       test_id = "record-selected-#{System.unique_integer([:positive])}"
       url = TestServer.url("/record-selected-test")
 
-      {response, _} =
+      {response, test_id} =
         SystemTestHelper.make_proxy_request(
           to: url,
           test_id: test_id
@@ -133,6 +133,8 @@ defmodule ReactiveProxy.SystemTest.SettingsConfigTest do
       # Verify it was recorded
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange != nil, "Request should be recorded when host is in recorded_hosts"
+      assert exchange.status_code == 200
+      assert exchange.method == "GET"
     end
 
     test "record_all mode with ignored_hosts skips specified hosts", %{tenant: tenant} do

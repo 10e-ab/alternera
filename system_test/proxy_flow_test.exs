@@ -80,6 +80,8 @@ defmodule ReactiveProxy.SystemTest.ProxyFlowTest do
       assert response.status == 200
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+      assert exchange.status_code == 200
       assert exchange.method == "GET"
     end
 
@@ -106,6 +108,8 @@ defmodule ReactiveProxy.SystemTest.ProxyFlowTest do
       assert response.status == 200
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+      assert exchange.status_code == 200
       assert exchange.method == "POST"
       assert exchange.request_text_body =~ "Test User"
     end
@@ -132,6 +136,8 @@ defmodule ReactiveProxy.SystemTest.ProxyFlowTest do
       assert response.status == 200
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+      assert exchange.status_code == 200
       assert exchange.method == "PUT"
     end
 
@@ -157,6 +163,8 @@ defmodule ReactiveProxy.SystemTest.ProxyFlowTest do
       assert response.status == 200
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+      assert exchange.status_code == 200
       assert exchange.method == "PATCH"
     end
 
@@ -177,6 +185,8 @@ defmodule ReactiveProxy.SystemTest.ProxyFlowTest do
       assert response.status == 200
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+      assert exchange.status_code == 200
       assert exchange.method == "DELETE"
     end
   end
@@ -205,6 +215,9 @@ defmodule ReactiveProxy.SystemTest.ProxyFlowTest do
       assert response.status == 200
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+      assert exchange.status_code == 200
+      assert exchange.method == "GET"
       assert exchange.request_headers["x-custom-header"] == "custom-value"
       assert exchange.request_headers["x-request-id"] == "abc-123-def"
     end
@@ -226,6 +239,9 @@ defmodule ReactiveProxy.SystemTest.ProxyFlowTest do
       assert response.status == 200
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+      assert exchange.status_code == 200
+      assert exchange.method == "GET"
       assert exchange.query_params["q"] == "elixir"
       assert exchange.query_params["page"] == "2"
     end

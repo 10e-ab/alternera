@@ -148,14 +148,17 @@ defmodule ReactiveProxy.SystemTest.WebSocketTLSVerificationTest do
       :ok
     end
 
-    test "HTTPS to valid CA-signed host succeeds with verify_peer", %{tenant: _tenant} do
+    test "HTTPS to valid CA-signed host succeeds with verify_peer", %{tenant: tenant} do
       # Use a well-known HTTPS site with valid CA cert
       # With verify_peer, TLS to a valid CA-signed cert should succeed
-      {response, _test_id} =
+      {response, test_id} =
         SystemTestHelper.make_proxy_request(to: "https://www.google.com/")
 
       assert response.status in 200..399,
              "Expected success for valid CA cert, got #{response.status}"
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil, "Exchange should be recorded"
     end
 
     test "WSS to self-signed host fails", %{tenant: _tenant} do

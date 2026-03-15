@@ -136,14 +136,14 @@ defmodule ReactiveProxy.SystemTest.TLSVerification502Test do
     end
   end
 
-  test "proxy returns 502 when upstream has untrusted cert with verify_peer", %{tenant: _tenant} do
+  test "proxy returns 502 when upstream has untrusted cert with verify_peer", %{tenant: tenant} do
     TestServer.start(scheme: :https)
     Process.sleep(100)
 
     # Don't add a route — TLS verification fails before reaching TestServer
     url = TestServer.url("/tls-502-test")
 
-    {response, _test_id} =
+    {response, test_id} =
       try do
         SystemTestHelper.make_proxy_request(to: url)
       rescue
@@ -152,6 +152,15 @@ defmodule ReactiveProxy.SystemTest.TLSVerification502Test do
 
     assert response.status == 502,
            "Expected 502 for self-signed cert with verify_peer, got #{response.status}"
+
+    if test_id do
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id, timeout: 1000)
+
+      if exchange do
+        assert exchange.status_code == 502
+        assert exchange.method == "GET"
+      end
+    end
   end
 
   test "502 response body indicates TLS/certificate verification failure", %{tenant: _tenant} do

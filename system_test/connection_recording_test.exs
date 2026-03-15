@@ -243,6 +243,8 @@ defmodule ReactiveProxy.SystemTest.ConnectionRecordingTest do
       # Wait for the exchange to be recorded first
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange != nil
+      assert exchange.status_code == 200
+      assert exchange.method == "GET"
 
       # Now wait for the inbound connection (since: filters in SQL already)
       inbound =
@@ -303,6 +305,8 @@ defmodule ReactiveProxy.SystemTest.ConnectionRecordingTest do
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange != nil
+      assert exchange.status_code == 200
+      assert exchange.method == "GET"
 
       # Wait for an inbound connection with TLS info (since: filters in SQL already)
       inbound =
@@ -345,6 +349,8 @@ defmodule ReactiveProxy.SystemTest.ConnectionRecordingTest do
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange != nil
+      assert exchange.status_code == 200
+      assert exchange.method == "GET"
 
       # Wait for the outbound connection (since: filters in SQL already)
       outbound =
@@ -382,6 +388,8 @@ defmodule ReactiveProxy.SystemTest.ConnectionRecordingTest do
       # Wait for the exchange and get connection IDs
       {exchange, conn_ids} = get_exchange_connection_ids(tenant.id, test_id)
       assert exchange != nil, "Exchange not found"
+      assert exchange.status_code == 200
+      assert exchange.method == "GET"
 
       assert conn_ids.inbound_connection_id != nil,
              "inbound_connection_id should be set on the exchange"
@@ -414,6 +422,8 @@ defmodule ReactiveProxy.SystemTest.ConnectionRecordingTest do
 
       {exchange, conn_ids} = get_exchange_connection_ids(tenant.id, test_id)
       assert exchange != nil, "Exchange not found"
+      assert exchange.status_code == 200
+      assert exchange.method == "GET"
 
       assert conn_ids.outbound_connection_id != nil,
              "outbound_connection_id should be set on the exchange"
@@ -751,7 +761,12 @@ defmodule ReactiveProxy.SystemTest.ConnectionRecordingTest do
       exchange1 = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id1)
       exchange2 = SystemTestHelper.wait_for_exchange_by_test_id(tenant2.id, test_id2)
       assert exchange1 != nil, "Exchange for tenant 1 not found"
+      assert exchange1.status_code == 200
+      assert exchange1.method == "GET"
+
       assert exchange2 != nil, "Exchange for tenant 2 not found"
+      assert exchange2.status_code == 200
+      assert exchange2.method == "GET"
 
       # Wait for inbound connections to be recorded
       Process.sleep(500)

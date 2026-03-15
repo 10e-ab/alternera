@@ -319,6 +319,8 @@ defmodule ReactiveProxy.SystemTest.ConnectionPoolAdvancedTest do
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id2)
       assert exchange != nil
+      assert exchange.status_code == 200
+      assert exchange.method == "GET"
     end
 
     test "pool handles connection after idle period", %{tenant: tenant} do
@@ -348,6 +350,8 @@ defmodule ReactiveProxy.SystemTest.ConnectionPoolAdvancedTest do
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id2)
       assert exchange != nil
+      assert exchange.status_code == 200
+      assert exchange.method == "GET"
     end
   end
 
@@ -399,7 +403,12 @@ defmodule ReactiveProxy.SystemTest.ConnectionPoolAdvancedTest do
       slow_exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, slow_test_id)
 
       assert fast_exchange != nil
+      assert fast_exchange.status_code == 200
+      assert fast_exchange.method == "GET"
+
       assert slow_exchange != nil
+      assert slow_exchange.status_code == 200
+      assert slow_exchange.method == "GET"
 
       Logger.info("Slow upstream handling: fast=#{fast_duration}ms")
     end
@@ -478,7 +487,12 @@ defmodule ReactiveProxy.SystemTest.ConnectionPoolAdvancedTest do
       exchange2 = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id2)
 
       assert exchange1 != nil
+      assert exchange1.status_code == 200
+      assert exchange1.method == "GET"
+
       assert exchange2 != nil
+      assert exchange2.status_code == 200
+      assert exchange2.method == "GET"
     end
 
     test "concurrent requests to different hosts work correctly", %{tenant: tenant} do
@@ -505,6 +519,7 @@ defmodule ReactiveProxy.SystemTest.ConnectionPoolAdvancedTest do
       tasks =
         for server <- servers do
           url = TestServer.url(server, "/multi-host")
+
           Task.async(fn ->
             SystemTestHelper.make_proxy_request(to: url)
           end)
@@ -520,6 +535,8 @@ defmodule ReactiveProxy.SystemTest.ConnectionPoolAdvancedTest do
       for {_, test_id} <- results do
         exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
         assert exchange != nil
+        assert exchange.status_code == 200
+        assert exchange.method == "GET"
       end
     end
   end
@@ -579,6 +596,8 @@ defmodule ReactiveProxy.SystemTest.ConnectionPoolAdvancedTest do
         if response.status == 200 do
           exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
           assert exchange != nil
+          assert exchange.status_code == 200
+          assert exchange.method == "GET"
         end
       end
 
@@ -657,7 +676,12 @@ defmodule ReactiveProxy.SystemTest.ConnectionPoolAdvancedTest do
       exchange2 = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id2)
 
       assert exchange1 != nil
+      assert exchange1.status_code == 500
+      assert exchange1.method == "GET"
+
       assert exchange2 != nil
+      assert exchange2.status_code == 200
+      assert exchange2.method == "GET"
     end
 
     test "pool continues after mixed success and error responses", %{tenant: tenant} do

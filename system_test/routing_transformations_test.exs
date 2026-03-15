@@ -201,11 +201,16 @@ defmodule ReactiveProxy.SystemTest.RoutingTransformationsTest do
         end
       )
 
-      {response, _test_id} =
+      {response, test_id} =
         SystemTestHelper.make_proxy_request(to: test_server_url("/header-add"))
 
       assert response.status == 200
       assert response.body == "custom-value"
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+      assert exchange.status_code == 200
+      assert exchange.method == "GET"
 
       delete_rule(tenant.id, rule.id, api_key)
     end
@@ -236,7 +241,7 @@ defmodule ReactiveProxy.SystemTest.RoutingTransformationsTest do
         end
       )
 
-      {response, _test_id} =
+      {response, test_id} =
         SystemTestHelper.make_proxy_request(
           to: test_server_url("/header-remove"),
           headers: [{"X-Remove-Me", "should-be-gone"}]
@@ -244,6 +249,11 @@ defmodule ReactiveProxy.SystemTest.RoutingTransformationsTest do
 
       assert response.status == 200
       assert response.body == "removed"
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+      assert exchange.status_code == 200
+      assert exchange.method == "GET"
 
       delete_rule(tenant.id, rule.id, api_key)
     end
@@ -274,7 +284,7 @@ defmodule ReactiveProxy.SystemTest.RoutingTransformationsTest do
         end
       )
 
-      {response, _test_id} =
+      {response, test_id} =
         SystemTestHelper.make_proxy_request(
           to: test_server_url("/header-modify"),
           headers: [{"X-Modify-Me", "original-value"}]
@@ -282,6 +292,11 @@ defmodule ReactiveProxy.SystemTest.RoutingTransformationsTest do
 
       assert response.status == 200
       assert response.body == "modified-value"
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+      assert exchange.status_code == 200
+      assert exchange.method == "GET"
 
       delete_rule(tenant.id, rule.id, api_key)
     end
@@ -315,11 +330,16 @@ defmodule ReactiveProxy.SystemTest.RoutingTransformationsTest do
         end
       )
 
-      {response, _test_id} =
+      {response, test_id} =
         SystemTestHelper.make_proxy_request(to: test_server_url("/query-add"))
 
       assert response.status == 200
       assert response.body == "added_value"
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+      assert exchange.status_code == 200
+      assert exchange.method == "GET"
 
       delete_rule(tenant.id, rule.id, api_key)
     end
@@ -351,13 +371,18 @@ defmodule ReactiveProxy.SystemTest.RoutingTransformationsTest do
         end
       )
 
-      {response, _test_id} =
+      {response, test_id} =
         SystemTestHelper.make_proxy_request(
           to: test_server_url("/query-remove?remove_me=should-be-gone")
         )
 
       assert response.status == 200
       assert response.body == "removed"
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+      assert exchange.status_code == 200
+      assert exchange.method == "GET"
 
       delete_rule(tenant.id, rule.id, api_key)
     end
@@ -389,13 +414,18 @@ defmodule ReactiveProxy.SystemTest.RoutingTransformationsTest do
         end
       )
 
-      {response, _test_id} =
+      {response, test_id} =
         SystemTestHelper.make_proxy_request(
           to: test_server_url("/query-modify?modify_me=old_value")
         )
 
       assert response.status == 200
       assert response.body == "new_value"
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+      assert exchange.status_code == 200
+      assert exchange.method == "GET"
 
       delete_rule(tenant.id, rule.id, api_key)
     end
@@ -428,11 +458,16 @@ defmodule ReactiveProxy.SystemTest.RoutingTransformationsTest do
         end
       )
 
-      {response, _test_id} =
+      {response, test_id} =
         SystemTestHelper.make_proxy_request(to: test_server_url("/original-path"))
 
       assert response.status == 200
       assert response.body == "path=/api/v1/original-path"
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+      assert exchange.status_code == 200
+      assert exchange.method == "GET"
 
       delete_rule(tenant.id, rule.id, api_key)
     end
@@ -463,11 +498,16 @@ defmodule ReactiveProxy.SystemTest.RoutingTransformationsTest do
         end
       )
 
-      {response, _test_id} =
+      {response, test_id} =
         SystemTestHelper.make_proxy_request(to: test_server_url("/api/v1/users"))
 
       assert response.status == 200
       assert response.body == "path=/users"
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+      assert exchange.status_code == 200
+      assert exchange.method == "GET"
 
       delete_rule(tenant.id, rule.id, api_key)
     end
@@ -497,11 +537,16 @@ defmodule ReactiveProxy.SystemTest.RoutingTransformationsTest do
         end
       )
 
-      {response, _test_id} =
+      {response, test_id} =
         SystemTestHelper.make_proxy_request(to: test_server_url("/old-path"))
 
       assert response.status == 200
       assert response.body == "path=/new-destination"
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+      assert exchange.status_code == 200
+      assert exchange.method == "GET"
 
       delete_rule(tenant.id, rule.id, api_key)
     end
@@ -531,11 +576,16 @@ defmodule ReactiveProxy.SystemTest.RoutingTransformationsTest do
         end
       )
 
-      {response, _test_id} =
+      {response, test_id} =
         SystemTestHelper.make_proxy_request(to: test_server_url("/any-path"))
 
       assert response.status == 200
       assert response.body == "path=/legacy-destination"
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+      assert exchange.status_code == 200
+      assert exchange.method == "GET"
 
       delete_rule(tenant.id, rule.id, api_key)
     end
@@ -568,7 +618,7 @@ defmodule ReactiveProxy.SystemTest.RoutingTransformationsTest do
         end
       )
 
-      {response, _test_id} =
+      {response, test_id} =
         SystemTestHelper.make_proxy_request(
           method: :post,
           to: test_server_url("/body-replace"),
@@ -577,6 +627,11 @@ defmodule ReactiveProxy.SystemTest.RoutingTransformationsTest do
 
       assert response.status == 200
       assert response.body == "received=replaced-body"
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+      assert exchange.status_code == 200
+      assert exchange.method == "POST"
 
       delete_rule(tenant.id, rule.id, api_key)
     end
@@ -607,7 +662,7 @@ defmodule ReactiveProxy.SystemTest.RoutingTransformationsTest do
         end
       )
 
-      {response, _test_id} =
+      {response, test_id} =
         SystemTestHelper.make_proxy_request(
           method: :post,
           to: test_server_url("/body-append"),
@@ -616,6 +671,11 @@ defmodule ReactiveProxy.SystemTest.RoutingTransformationsTest do
 
       assert response.status == 200
       assert response.body == "received=original-appended"
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+      assert exchange.status_code == 200
+      assert exchange.method == "POST"
 
       delete_rule(tenant.id, rule.id, api_key)
     end
@@ -646,7 +706,7 @@ defmodule ReactiveProxy.SystemTest.RoutingTransformationsTest do
         end
       )
 
-      {response, _test_id} =
+      {response, test_id} =
         SystemTestHelper.make_proxy_request(
           method: :post,
           to: test_server_url("/body-prepend"),
@@ -655,6 +715,11 @@ defmodule ReactiveProxy.SystemTest.RoutingTransformationsTest do
 
       assert response.status == 200
       assert response.body == "received=prepended-original"
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+      assert exchange.status_code == 200
+      assert exchange.method == "POST"
 
       delete_rule(tenant.id, rule.id, api_key)
     end
@@ -690,7 +755,7 @@ defmodule ReactiveProxy.SystemTest.RoutingTransformationsTest do
         end
       )
 
-      {response, _test_id} =
+      {response, test_id} =
         SystemTestHelper.make_proxy_request(
           method: :post,
           to: test_server_url("/body-regex"),
@@ -699,6 +764,11 @@ defmodule ReactiveProxy.SystemTest.RoutingTransformationsTest do
 
       assert response.status == 200
       assert response.body == "received=data with REDACTED inside"
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+      assert exchange.status_code == 200
+      assert exchange.method == "POST"
 
       delete_rule(tenant.id, rule.id, api_key)
     end
@@ -735,7 +805,7 @@ defmodule ReactiveProxy.SystemTest.RoutingTransformationsTest do
         end
       )
 
-      {response, _test_id} =
+      {response, test_id} =
         SystemTestHelper.make_proxy_request(
           method: :post,
           to: test_server_url("/body-json-set"),
@@ -745,6 +815,11 @@ defmodule ReactiveProxy.SystemTest.RoutingTransformationsTest do
 
       assert response.status == 200
       assert response.body == "injected-value"
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+      assert exchange.status_code == 200
+      assert exchange.method == "POST"
 
       delete_rule(tenant.id, rule.id, api_key)
     end
@@ -777,7 +852,7 @@ defmodule ReactiveProxy.SystemTest.RoutingTransformationsTest do
         end
       )
 
-      {response, _test_id} =
+      {response, test_id} =
         SystemTestHelper.make_proxy_request(
           method: :post,
           to: test_server_url("/body-json-remove"),
@@ -787,6 +862,11 @@ defmodule ReactiveProxy.SystemTest.RoutingTransformationsTest do
 
       assert response.status == 200
       assert response.body == "removed"
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+      assert exchange.status_code == 200
+      assert exchange.method == "POST"
 
       delete_rule(tenant.id, rule.id, api_key)
     end
@@ -816,7 +896,7 @@ defmodule ReactiveProxy.SystemTest.RoutingTransformationsTest do
         to: fn conn -> Plug.Conn.send_resp(conn, 200, "OK") end
       )
 
-      {response, _test_id} =
+      {response, test_id} =
         SystemTestHelper.make_proxy_request(to: test_server_url("/response-header-add"))
 
       assert response.status == 200
@@ -835,6 +915,11 @@ defmodule ReactiveProxy.SystemTest.RoutingTransformationsTest do
         end)
 
       assert added_header == "true" or added_header == ["true"]
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+      assert exchange.status_code == 200
+      assert exchange.method == "GET"
 
       delete_rule(tenant.id, rule.id, api_key)
     end
@@ -866,7 +951,7 @@ defmodule ReactiveProxy.SystemTest.RoutingTransformationsTest do
         end
       )
 
-      {response, _test_id} =
+      {response, test_id} =
         SystemTestHelper.make_proxy_request(to: test_server_url("/response-header-remove"))
 
       assert response.status == 200
@@ -885,6 +970,11 @@ defmodule ReactiveProxy.SystemTest.RoutingTransformationsTest do
         end)
 
       assert internal_header == nil
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+      assert exchange.status_code == 200
+      assert exchange.method == "GET"
 
       delete_rule(tenant.id, rule.id, api_key)
     end
@@ -924,11 +1014,16 @@ defmodule ReactiveProxy.SystemTest.RoutingTransformationsTest do
         end
       )
 
-      {response, _test_id} =
+      {response, test_id} =
         SystemTestHelper.make_proxy_request(to: test_server_url("/multi-transform"))
 
       assert response.status == 200
       assert response.body == "first=1,second=2,added=true"
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+      assert exchange.status_code == 200
+      assert exchange.method == "GET"
 
       delete_rule(tenant.id, rule.id, api_key)
     end
@@ -962,7 +1057,7 @@ defmodule ReactiveProxy.SystemTest.RoutingTransformationsTest do
         end
       )
 
-      {response, _test_id} =
+      {response, test_id} =
         SystemTestHelper.make_proxy_request(to: test_server_url("/req-resp-transform"))
 
       assert response.status == 200
@@ -982,6 +1077,11 @@ defmodule ReactiveProxy.SystemTest.RoutingTransformationsTest do
         end)
 
       assert resp_header == "applied" or resp_header == ["applied"]
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+      assert exchange.status_code == 200
+      assert exchange.method == "GET"
 
       delete_rule(tenant.id, rule.id, api_key)
     end
@@ -1023,6 +1123,8 @@ defmodule ReactiveProxy.SystemTest.RoutingTransformationsTest do
       assert exchange.rules_applied == true
       assert is_list(exchange.applied_rule_ids)
       assert rule.id in exchange.applied_rule_ids
+      assert exchange.status_code == 200
+      assert exchange.method == "GET"
 
       delete_rule(tenant.id, rule.id, api_key)
     end

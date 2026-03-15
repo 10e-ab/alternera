@@ -198,12 +198,14 @@ defmodule ReactiveProxy.SystemTest.ProxyAuthenticationTest do
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange != nil
       assert exchange.tenant_id == tenant.id
+      assert exchange.status_code == 200
+      assert exchange.method == "GET"
     end
 
     @tag :requires_loopback_alias_127_0_0_99
     test "rejects requests from unauthorized IP addresses without Basic auth" do
       # Request from 127.0.0.99 (not authorized for any tenant)
-      # This should return 407 Proxy Authentication Required
+      # Should return 407 Proxy Authentication Required
       # NOTE: Requires `sudo ifconfig lo0 alias 127.0.0.99 up` to run
       {status, _body} =
         make_raw_proxy_request(
@@ -241,6 +243,8 @@ defmodule ReactiveProxy.SystemTest.ProxyAuthenticationTest do
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant2.id, test_id)
       assert exchange != nil
       assert exchange.tenant_id == tenant2.id
+      assert exchange.status_code == 200
+      assert exchange.method == "GET"
     end
 
     test "different loopback IPs map to different tenants", %{tenant: tenant1} do
@@ -313,6 +317,7 @@ defmodule ReactiveProxy.SystemTest.ProxyAuthenticationTest do
           from_ip: {127, 0, 0, 99}
         )
 
+      # Should return 407 (auth failed)
       assert status == 407
     end
   end
@@ -330,7 +335,6 @@ defmodule ReactiveProxy.SystemTest.ProxyAuthenticationTest do
           from_ip: {127, 0, 0, 99}
         )
 
-      # Should return 407 (auth failed)
       assert status == 407
     end
 
@@ -424,6 +428,8 @@ defmodule ReactiveProxy.SystemTest.ProxyAuthenticationTest do
         exchange = SystemTestHelper.wait_for_exchange_by_test_id(expected_tenant_id, test_id)
         assert exchange != nil
         assert exchange.tenant_id == expected_tenant_id
+        assert exchange.status_code == 200
+        assert exchange.method == "GET"
       end
     end
   end
@@ -476,6 +482,8 @@ defmodule ReactiveProxy.SystemTest.ProxyAuthenticationTest do
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange != nil
       assert exchange.proxy_user_id == proxy_user.id
+      assert exchange.status_code == 200
+      assert exchange.method == "GET"
     end
   end
 
@@ -491,13 +499,18 @@ defmodule ReactiveProxy.SystemTest.ProxyAuthenticationTest do
         end
       )
 
-      {response, _test_id} =
+      {response, test_id} =
         SystemTestHelper.make_proxy_request(
           to: TestServer.url("/test"),
           from_ip: {127, 0, 0, 3}
         )
 
       assert response.status == 200
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+      assert exchange.status_code == 200
+      assert exchange.method == "GET"
     end
   end
 
@@ -523,6 +536,8 @@ defmodule ReactiveProxy.SystemTest.ProxyAuthenticationTest do
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange != nil
       assert exchange.proxy_user_id == proxy_user.id
+      assert exchange.status_code == 200
+      assert exchange.method == "GET"
     end
   end
 end

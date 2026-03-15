@@ -166,6 +166,7 @@ defmodule ReactiveProxy.SystemTest.SSLMitmTest do
       # Verify exchange was recorded (proves MITM worked)
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange != nil
+      assert exchange.status_code == 200
     end
 
     test "multiple HTTPS requests to same host use cached certificate", %{
@@ -198,7 +199,10 @@ defmodule ReactiveProxy.SystemTest.SSLMitmTest do
       exchange2 = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id2)
 
       assert exchange1 != nil
+      assert exchange1.status_code == 200
+
       assert exchange2 != nil
+      assert exchange2.status_code == 200
     end
 
     test "wildcard siblings share certificate behavior", %{tenant: _tenant} do
@@ -250,6 +254,7 @@ defmodule ReactiveProxy.SystemTest.SSLMitmTest do
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange != nil
       assert exchange.url =~ "/sni-test"
+      assert exchange.status_code == 200
     end
 
     test "correct wildcard certificate name generated for SNI hostname", %{tenant: _tenant} do
@@ -312,6 +317,7 @@ defmodule ReactiveProxy.SystemTest.SSLMitmTest do
         # Verify exchange was recorded
         exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
         assert exchange != nil
+        assert exchange.status_code == 200
       end
     end
   end

@@ -291,7 +291,11 @@ defmodule ReactiveProxy.SystemTest.MultitenancyTest do
 
       # Verify exchanges are isolated
       assert exchange1 != nil
+      assert exchange1.status_code == 200
+      assert exchange1.method == "GET"
       assert exchange2 != nil
+      assert exchange2.status_code == 200
+      assert exchange2.method == "GET"
       assert exchange1.tenant_id == tenant1.id
       assert exchange2.tenant_id == tenant2.id
       assert exchange1.tenant_id != exchange2.tenant_id
@@ -349,6 +353,14 @@ defmodule ReactiveProxy.SystemTest.MultitenancyTest do
       exchange1 = SystemTestHelper.wait_for_exchange_by_test_id(tenant1.id, test_id1)
       exchange2 = SystemTestHelper.wait_for_exchange_by_test_id(tenant2.id, test_id2)
 
+      # Verify exchange recording
+      assert exchange1 != nil
+      assert exchange1.status_code == 200
+      assert exchange1.method == "GET"
+      assert exchange2 != nil
+      assert exchange2.status_code == 200
+      assert exchange2.method == "GET"
+
       # Verify proxy users are correct
       assert exchange1.proxy_user_id == proxy_user1.id
       assert exchange2.proxy_user_id == proxy_user2.id
@@ -360,7 +372,7 @@ defmodule ReactiveProxy.SystemTest.MultitenancyTest do
   describe "Routing rules isolation" do
     test "routing rules only apply to their tenant", %{
       tenant1: tenant1,
-      tenant2: _tenant2,
+      tenant2: tenant2,
       api_key: api_key
     } do
       # Create a rule that only applies to tenant 1
@@ -398,7 +410,7 @@ defmodule ReactiveProxy.SystemTest.MultitenancyTest do
       end
 
       # Request from tenant 1 - rule should apply
-      {response1, _} =
+      {response1, test_id1} =
         SystemTestHelper.make_proxy_request(
           to: TestServer.url("/test"),
           from_ip: {127, 0, 0, 3}
@@ -408,7 +420,7 @@ defmodule ReactiveProxy.SystemTest.MultitenancyTest do
       assert body1["rule_applied"] == "applied"
 
       # Request from tenant 2 - rule should NOT apply
-      {response2, _} =
+      {response2, test_id2} =
         SystemTestHelper.make_proxy_request(
           to: TestServer.url("/test"),
           from_ip: {127, 0, 0, 5}
@@ -416,6 +428,17 @@ defmodule ReactiveProxy.SystemTest.MultitenancyTest do
 
       body2 = Jason.decode!(response2.body)
       assert body2["rule_applied"] == nil
+
+      # Validate exchanges were recorded
+      exchange1 = SystemTestHelper.wait_for_exchange_by_test_id(tenant1.id, test_id1)
+      assert exchange1 != nil
+      assert exchange1.status_code == 200
+      assert exchange1.method == "GET"
+
+      exchange2 = SystemTestHelper.wait_for_exchange_by_test_id(tenant2.id, test_id2)
+      assert exchange2 != nil
+      assert exchange2.status_code == 200
+      assert exchange2.method == "GET"
 
       # Cleanup
       delete_rule(tenant1.id, rule.id, api_key)
@@ -425,7 +448,7 @@ defmodule ReactiveProxy.SystemTest.MultitenancyTest do
   describe "Mock/test isolation" do
     test "mocks only apply to their tenant", %{
       tenant1: tenant1,
-      tenant2: _tenant2,
+      tenant2: tenant2,
       api_key: api_key
     } do
       # Create a mock that only applies to tenant 1
@@ -455,7 +478,7 @@ defmodule ReactiveProxy.SystemTest.MultitenancyTest do
       )
 
       # Request from tenant 1 to a mocked path - should get mocked response
-      {response1, _} =
+      {response1, test_id1} =
         SystemTestHelper.make_proxy_request(
           to: TestServer.url("/mock-test"),
           from_ip: {127, 0, 0, 3}
@@ -466,7 +489,7 @@ defmodule ReactiveProxy.SystemTest.MultitenancyTest do
       assert response1.body == "Mocked by tenant 1"
 
       # Request from tenant 2 to the same path - should get real response
-      {response2, _} =
+      {response2, test_id2} =
         SystemTestHelper.make_proxy_request(
           to: TestServer.url("/mock-test"),
           from_ip: {127, 0, 0, 5}
@@ -475,6 +498,17 @@ defmodule ReactiveProxy.SystemTest.MultitenancyTest do
       # Should get real server response (200)
       assert response2.status == 200
       assert response2.body == "Real server response"
+
+      # Validate exchanges were recorded
+      exchange1 = SystemTestHelper.wait_for_exchange_by_test_id(tenant1.id, test_id1)
+      assert exchange1 != nil
+      assert exchange1.status_code == 201
+      assert exchange1.method == "GET"
+
+      exchange2 = SystemTestHelper.wait_for_exchange_by_test_id(tenant2.id, test_id2)
+      assert exchange2 != nil
+      assert exchange2.status_code == 200
+      assert exchange2.method == "GET"
 
       # Cleanup
       delete_mock(tenant1.id, mock.id, api_key)
@@ -542,12 +576,16 @@ defmodule ReactiveProxy.SystemTest.MultitenancyTest do
       for {:tenant1, _, test_id} <- tenant1_results do
         exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant1.id, test_id)
         assert exchange != nil
+        assert exchange.status_code == 200
+        assert exchange.method == "GET"
         assert exchange.tenant_id == tenant1.id
       end
 
       for {:tenant2, _, test_id} <- tenant2_results do
         exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant2.id, test_id)
         assert exchange != nil
+        assert exchange.status_code == 200
+        assert exchange.method == "GET"
         assert exchange.tenant_id == tenant2.id
       end
     end
@@ -601,6 +639,14 @@ defmodule ReactiveProxy.SystemTest.MultitenancyTest do
 
       exchange1 = SystemTestHelper.wait_for_exchange_by_test_id(tenant1.id, test_id1)
       exchange2 = SystemTestHelper.wait_for_exchange_by_test_id(tenant2.id, test_id2)
+
+      # Verify exchange recording
+      assert exchange1 != nil
+      assert exchange1.status_code == 200
+      assert exchange1.method == "GET"
+      assert exchange2 != nil
+      assert exchange2.status_code == 200
+      assert exchange2.method == "GET"
 
       # Tenant 1's header should be redacted
       assert exchange1.request_headers["x-secret-header"] == "[REDACTED]"
@@ -671,6 +717,8 @@ defmodule ReactiveProxy.SystemTest.MultitenancyTest do
           SystemTestHelper.wait_for_exchange_by_test_id(expected_tenant.id, test_id)
 
         assert exchange != nil
+        assert exchange.status_code == 200
+        assert exchange.method == "GET"
         assert exchange.tenant_id == expected_tenant.id
       end
     end

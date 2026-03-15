@@ -81,8 +81,7 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   # Convert API response map to a struct-like map that supports dot notation
   # This makes API responses compatible with tests that expect Ash structs
   defp struct_from_map(ex) do
-    %{
-      __struct__: ReactiveProxy.Proxy.HttpExchange,
+    struct(ReactiveProxy.Proxy.HttpExchange,
       id: ex["id"],
       tenant_id: ex["tenant_id"],
       proxy_user_id: Map.get(ex, "proxy_user_id"),
@@ -97,8 +96,14 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
       request_is_truncated: ex["request_body_truncated"] || false,
       response_is_truncated: ex["response_body_truncated"] || false,
       rule_evaluation_mode: parse_atom(ex["rule_evaluation_mode"]),
-      inserted_at: parse_datetime(ex["inserted_at"])
-    }
+      inserted_at: parse_datetime(ex["inserted_at"]),
+      client_protocol: ex["client_protocol"],
+      protocol_version: ex["protocol_version"],
+      protocol_negotiated: ex["protocol_negotiated"],
+      alpn_protocol: ex["alpn_protocol"],
+      http2_stream_id: ex["http2_stream_id"],
+      http2_multiplexed: ex["http2_multiplexed"]
+    )
   end
 
   defp parse_datetime(nil), do: nil
@@ -110,11 +115,9 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
 
   defp parse_atom("interpreted"), do: :interpreted
   defp parse_atom("compiled"), do: :compiled
-
-  defp parse_atom(val) when is_binary(val) do
-    # Fallback for versioned modes like "compiled_v81" — safe since values come from our own API
-    String.to_atom(val)
-  end
+  defp parse_atom("interpreted_cached"), do: :interpreted_cached
+  defp parse_atom("no_host_rules"), do: :no_host_rules
+  defp parse_atom(val) when is_binary(val), do: String.to_existing_atom(val)
 
   # Query exchanges via direct database access (fallback).
   defp database_get_exchanges(tenant_id, test_id) do

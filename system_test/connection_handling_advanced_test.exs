@@ -106,6 +106,8 @@ defmodule ReactiveProxy.SystemTest.ConnectionHandlingAdvancedTest do
           SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id, timeout: 5000)
 
         assert exchange != nil, "Exchange #{i} not recorded"
+        assert exchange.status_code == 200
+        assert exchange.method == "GET"
       end
     end
 
@@ -623,7 +625,7 @@ defmodule ReactiveProxy.SystemTest.ConnectionHandlingAdvancedTest do
 
       test_id = "check-ip-#{System.unique_integer([:positive])}"
 
-      {response, _} =
+      {response, _test_id} =
         SystemTestHelper.make_proxy_request(
           to: TestServer.url("/check-ip"),
           test_id: test_id
@@ -634,6 +636,8 @@ defmodule ReactiveProxy.SystemTest.ConnectionHandlingAdvancedTest do
       # Verify exchange has client_ip recorded (give more time)
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id, timeout: 5000)
       assert exchange != nil
+      assert exchange.status_code == 200
+      assert exchange.method == "GET"
 
       # Client IP should be the configured test IP (127.0.0.3)
       assert exchange.client_ip == "127.0.0.3"
@@ -777,6 +781,8 @@ defmodule ReactiveProxy.SystemTest.ConnectionHandlingAdvancedTest do
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange != nil
+      assert exchange.status_code == 200
+      assert exchange.method == "GET"
     end
 
     test "recovers from upstream connection failures", %{tenant: tenant} do
@@ -812,6 +818,8 @@ defmodule ReactiveProxy.SystemTest.ConnectionHandlingAdvancedTest do
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id2)
       assert exchange != nil
+      assert exchange.status_code == 200
+      assert exchange.method == "GET"
     end
   end
 

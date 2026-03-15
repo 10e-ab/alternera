@@ -105,6 +105,8 @@ defmodule ReactiveProxy.SystemTest.BodyConversionHttp2ToChunkedTest do
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange != nil
+      assert exchange.client_protocol == "HTTP/1.1"
+      assert exchange.method == "GET"
 
       # Verify upstream used HTTP/2
       ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :protocol_version)
@@ -152,6 +154,9 @@ defmodule ReactiveProxy.SystemTest.BodyConversionHttp2ToChunkedTest do
       assert response.body == full_response
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+      assert exchange.client_protocol == "HTTP/1.1"
+      assert exchange.method == "GET"
       ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :protocol_version)
 
       ProtocolAssertion.assert_body_integrity(
@@ -187,6 +192,9 @@ defmodule ReactiveProxy.SystemTest.BodyConversionHttp2ToChunkedTest do
       assert byte_size(response.body) == 1_000_000
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+      assert exchange.client_protocol == "HTTP/1.1"
+      assert exchange.method == "GET"
       assert exchange.response_body_size == 1_000_000
       ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :protocol_version)
 
@@ -232,6 +240,9 @@ defmodule ReactiveProxy.SystemTest.BodyConversionHttp2ToChunkedTest do
       assert byte_size(response.body) == expected_size
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+      assert exchange.client_protocol == "HTTP/1.1"
+      assert exchange.method == "GET"
       assert exchange.response_body_size == expected_size
       ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :protocol_version)
 
@@ -260,6 +271,9 @@ defmodule ReactiveProxy.SystemTest.BodyConversionHttp2ToChunkedTest do
       assert response.body == ""
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+      assert exchange.client_protocol == "HTTP/1.1"
+      assert exchange.method == "GET"
       assert exchange.response_body_size == 0
       ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :protocol_version)
 
@@ -295,6 +309,9 @@ defmodule ReactiveProxy.SystemTest.BodyConversionHttp2ToChunkedTest do
       assert headers_map["x-another"] == "another-value"
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+      assert exchange.client_protocol == "HTTP/1.1"
+      assert exchange.method == "GET"
       ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :protocol_version)
 
       Logger.info("✓ Response headers preserved during HTTP/2 → HTTP/1.1 conversion")
@@ -355,6 +372,9 @@ defmodule ReactiveProxy.SystemTest.BodyConversionHttp2ToChunkedTest do
       assert response.body =~ request_body
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+      assert exchange.client_protocol == "HTTP/1.1"
+      assert exchange.method == "POST"
       # Upstream should be HTTP/1.1
       ProtocolAssertion.assert_protocol_used(exchange, "HTTP/1.1", field: :protocol_version)
 
@@ -414,6 +434,9 @@ defmodule ReactiveProxy.SystemTest.BodyConversionHttp2ToChunkedTest do
       assert response.body == binary_data
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+      assert exchange.client_protocol == "HTTP/1.1"
+      assert exchange.method == "GET"
       ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :protocol_version)
 
       # Verify binary integrity
@@ -458,6 +481,9 @@ defmodule ReactiveProxy.SystemTest.BodyConversionHttp2ToChunkedTest do
       assert response.body == gzipped
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+      assert exchange.client_protocol == "HTTP/1.1"
+      assert exchange.method == "GET"
       ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :protocol_version)
 
       Logger.info("""
@@ -500,6 +526,9 @@ defmodule ReactiveProxy.SystemTest.BodyConversionHttp2ToChunkedTest do
       assert received_data["nested"]["key"] == "value"
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+      assert exchange.client_protocol == "HTTP/1.1"
+      assert exchange.method == "GET"
       ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :protocol_version)
 
       Logger.info("✓ JSON response integrity preserved")
@@ -549,7 +578,11 @@ defmodule ReactiveProxy.SystemTest.BodyConversionHttp2ToChunkedTest do
       assert response.body == ""
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+      assert exchange.client_protocol == "HTTP/1.1"
+      assert exchange.method == "DELETE"
       assert exchange.response_body_size == 0
+      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :protocol_version)
 
       Logger.info("✓ HTTP/2 204 No Content handled correctly")
     end
@@ -573,6 +606,9 @@ defmodule ReactiveProxy.SystemTest.BodyConversionHttp2ToChunkedTest do
       assert response.status == 304
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+      assert exchange.client_protocol == "HTTP/1.1"
+      assert exchange.method == "GET"
       ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :protocol_version)
 
       Logger.info("✓ HTTP/2 304 Not Modified handled correctly")
@@ -608,9 +644,15 @@ defmodule ReactiveProxy.SystemTest.BodyConversionHttp2ToChunkedTest do
       results = Task.await_many(tasks, 5000)
 
       # All should succeed
-      for {{response, _test_id}, i} <- Enum.with_index(results, 1) do
+      for {{response, test_id}, i} <- Enum.with_index(results, 1) do
         assert response.status == 200
         assert response.body == "Response #{i}"
+
+        exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+        assert exchange != nil
+        assert exchange.client_protocol == "HTTP/1.1"
+        assert exchange.method == "GET"
+        ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :protocol_version)
       end
 
       Logger.info("✓ Multiple concurrent HTTP/2 streams handled correctly")

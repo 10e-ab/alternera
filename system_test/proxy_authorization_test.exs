@@ -89,6 +89,8 @@ defmodule ReactiveProxy.SystemTest.ProxyAuthorizationTest do
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant1.id, test_id)
       assert exchange != nil
       assert exchange.tenant_id == tenant1.id
+      assert exchange.status_code == 200
+      assert exchange.method == "GET"
 
       # Should NOT be visible to tenant 2
       exchange_t2 = SystemTestHelper.wait_for_exchange_by_test_id(tenant2.id, test_id, timeout: 500)
@@ -116,6 +118,8 @@ defmodule ReactiveProxy.SystemTest.ProxyAuthorizationTest do
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant2.id, test_id)
       assert exchange != nil
       assert exchange.tenant_id == tenant2.id
+      assert exchange.status_code == 200
+      assert exchange.method == "GET"
 
       # Should NOT be visible to tenant 1
       exchange_t1 = SystemTestHelper.wait_for_exchange_by_test_id(tenant1.id, test_id, timeout: 500)
@@ -166,6 +170,10 @@ defmodule ReactiveProxy.SystemTest.ProxyAuthorizationTest do
       assert exchange2 != nil
       assert exchange1.tenant_id == tenant1.id
       assert exchange2.tenant_id == tenant2.id
+      assert exchange1.status_code == 200
+      assert exchange1.method == "GET"
+      assert exchange2.status_code == 200
+      assert exchange2.method == "GET"
 
       # Verify cross-tenant isolation
       cross1 = SystemTestHelper.wait_for_exchange_by_test_id(tenant2.id, test_id1, timeout: 100)
@@ -200,6 +208,8 @@ defmodule ReactiveProxy.SystemTest.ProxyAuthorizationTest do
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant1.id, test_id)
       assert exchange != nil
       assert exchange.proxy_user_id == proxy_user1.id
+      assert exchange.status_code == 200
+      assert exchange.method == "GET"
     end
 
     test "tenant 2 requests use tenant 2's proxy user", %{tenant2: tenant2} do
@@ -221,6 +231,8 @@ defmodule ReactiveProxy.SystemTest.ProxyAuthorizationTest do
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant2.id, test_id)
       assert exchange != nil
       assert exchange.proxy_user_id == proxy_user2.id
+      assert exchange.status_code == 200
+      assert exchange.method == "GET"
     end
   end
 
@@ -249,6 +261,8 @@ defmodule ReactiveProxy.SystemTest.ProxyAuthorizationTest do
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant1.id, test_id)
       assert exchange != nil
       assert exchange.tenant_id == tenant1.id
+      assert exchange.status_code == 200
+      assert exchange.method == "GET"
     end
   end
 end
