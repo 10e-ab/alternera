@@ -482,7 +482,9 @@ defmodule ReactiveProxy.SystemTest.BodyStorageThresholdTest do
       assert response.status == 200
       Logger.info("HTTP/2 truncation test - negotiated protocol: #{response.protocol}")
 
-      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id, timeout: 10_000)
+      exchange =
+        SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id, timeout: 10_000)
+
       assert exchange != nil, "Exchange should be recorded"
 
       # CRITICAL ASSERTION: With empty domains list, large payloads should be TRUNCATED
@@ -542,7 +544,9 @@ defmodule ReactiveProxy.SystemTest.BodyStorageThresholdTest do
 
       assert response.status == 200
 
-      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id, timeout: 10_000)
+      exchange =
+        SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id, timeout: 10_000)
+
       assert exchange != nil
 
       # CRITICAL: Request body should NOT be stored to file with empty domains list
@@ -610,7 +614,9 @@ defmodule ReactiveProxy.SystemTest.BodyStorageThresholdTest do
 
       assert response.status == 200
 
-      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id, timeout: 10_000)
+      exchange =
+        SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id, timeout: 10_000)
+
       assert exchange != nil
 
       # NOTE: This test will likely PASS even with the bug, because:

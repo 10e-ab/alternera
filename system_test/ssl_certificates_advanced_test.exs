@@ -127,6 +127,8 @@ defmodule ReactiveProxy.SystemTest.SSLCertificatesAdvancedTest do
       # Verify exchange was recorded
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange != nil
+      assert exchange.status_code == 200
+      assert exchange.method == "GET"
     end
 
     test "TLS configuration provides correct server options" do
@@ -245,6 +247,8 @@ defmodule ReactiveProxy.SystemTest.SSLCertificatesAdvancedTest do
       # Verify exchange shows HTTPS
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange != nil
+      assert exchange.status_code == 200
+      assert exchange.method == "GET"
       # URL should have been captured
       assert exchange.url =~ "/mitm-tunnel-test"
     end
@@ -277,6 +281,8 @@ defmodule ReactiveProxy.SystemTest.SSLCertificatesAdvancedTest do
       for {_response, test_id} <- results do
         exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
         assert exchange != nil
+        assert exchange.status_code == 200
+        assert exchange.method == "GET"
       end
 
       Logger.info("Successfully made 3 HTTPS requests to same host")
@@ -315,6 +321,8 @@ defmodule ReactiveProxy.SystemTest.SSLCertificatesAdvancedTest do
         assert response.status == 200
         exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
         assert exchange != nil
+        assert exchange.status_code == 200
+        assert exchange.method == "GET"
       end
 
       Logger.info("Successfully made 5 concurrent HTTPS requests")

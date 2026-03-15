@@ -93,9 +93,7 @@ defmodule ReactiveProxy.SystemTest.Http2SettingsFramesTest do
       )
 
       {response, test_id} =
-        SystemTestHelper.make_proxy_request(
-          to: TestServer.url("/settings-test")
-        )
+        SystemTestHelper.make_proxy_request(to: TestServer.url("/settings-test"))
 
       assert response.status == 200
       assert response.body =~ "HTTP/2"
@@ -186,9 +184,7 @@ defmodule ReactiveProxy.SystemTest.Http2SettingsFramesTest do
       # (MAX_CONCURRENT_STREAMS=100, INITIAL_WINDOW_SIZE=65535, etc.)
 
       {response, test_id} =
-        SystemTestHelper.make_proxy_request(
-          to: TestServer.url("/default-settings")
-        )
+        SystemTestHelper.make_proxy_request(to: TestServer.url("/default-settings"))
 
       assert response.status == 200
 
@@ -326,9 +322,7 @@ defmodule ReactiveProxy.SystemTest.Http2SettingsFramesTest do
       )
 
       {response, test_id} =
-        SystemTestHelper.make_proxy_request(
-          to: TestServer.url("/empty-settings")
-        )
+        SystemTestHelper.make_proxy_request(to: TestServer.url("/empty-settings"))
 
       assert response.status == 200
 
@@ -356,9 +350,7 @@ defmodule ReactiveProxy.SystemTest.Http2SettingsFramesTest do
       # Make multiple requests (SETTINGS ACK happens once per connection)
       for i <- 1..5 do
         {response, _} =
-          SystemTestHelper.make_proxy_request(
-            to: TestServer.url("/settings-ack-#{i}")
-          )
+          SystemTestHelper.make_proxy_request(to: TestServer.url("/settings-ack-#{i}"))
 
         assert response.status == 200
       end
@@ -409,9 +401,7 @@ defmodule ReactiveProxy.SystemTest.Http2SettingsFramesTest do
 
       # First request establishes connection with SETTINGS
       {response1, test_id1} =
-        SystemTestHelper.make_proxy_request(
-          to: TestServer.url("/reuse-settings-1")
-        )
+        SystemTestHelper.make_proxy_request(to: TestServer.url("/reuse-settings-1"))
 
       assert response1.status == 200
 
@@ -421,9 +411,7 @@ defmodule ReactiveProxy.SystemTest.Http2SettingsFramesTest do
       # Subsequent requests reuse connection (no new SETTINGS exchange)
       for i <- 2..10 do
         {response, _} =
-          SystemTestHelper.make_proxy_request(
-            to: TestServer.url("/reuse-settings-#{i}")
-          )
+          SystemTestHelper.make_proxy_request(to: TestServer.url("/reuse-settings-#{i}"))
 
         assert response.status == 200
       end
@@ -452,9 +440,7 @@ defmodule ReactiveProxy.SystemTest.Http2SettingsFramesTest do
       results =
         for i <- 1..50 do
           {response, _} =
-            SystemTestHelper.make_proxy_request(
-              to: TestServer.url("/rapid-settings-#{i}")
-            )
+            SystemTestHelper.make_proxy_request(to: TestServer.url("/rapid-settings-#{i}"))
 
           if response.status != 200 do
             Logger.error(
@@ -508,9 +494,7 @@ defmodule ReactiveProxy.SystemTest.Http2SettingsFramesTest do
       {:ok, _} = SystemTestHelper.update_tenant_outbound_protocol(tenant, :http1)
 
       {response1, test_id1} =
-        SystemTestHelper.make_proxy_request(
-          to: TestServer.url("/upgrade-settings-1")
-        )
+        SystemTestHelper.make_proxy_request(to: TestServer.url("/upgrade-settings-1"))
 
       assert response1.status == 200
 
@@ -521,9 +505,7 @@ defmodule ReactiveProxy.SystemTest.Http2SettingsFramesTest do
       {:ok, _} = SystemTestHelper.update_tenant_outbound_protocol(tenant, :http2)
 
       {response2, test_id2} =
-        SystemTestHelper.make_proxy_request(
-          to: TestServer.url("/upgrade-settings-2")
-        )
+        SystemTestHelper.make_proxy_request(to: TestServer.url("/upgrade-settings-2"))
 
       assert response2.status == 200
 
@@ -566,9 +548,7 @@ defmodule ReactiveProxy.SystemTest.Http2SettingsFramesTest do
       # Auto should select HTTP/2 and negotiate SETTINGS once
       for i <- 1..10 do
         {response, test_id} =
-          SystemTestHelper.make_proxy_request(
-            to: TestServer.url("/auto-settings-#{i}")
-          )
+          SystemTestHelper.make_proxy_request(to: TestServer.url("/auto-settings-#{i}"))
 
         assert response.status == 200
 
@@ -774,9 +754,7 @@ defmodule ReactiveProxy.SystemTest.Http2SettingsFramesTest do
       )
 
       {response, test_id} =
-        SystemTestHelper.make_proxy_request(
-          to: TestServer.url("/large-settings-download")
-        )
+        SystemTestHelper.make_proxy_request(to: TestServer.url("/large-settings-download"))
 
       assert response.status == 200
       assert byte_size(response.body) == 10_000_000

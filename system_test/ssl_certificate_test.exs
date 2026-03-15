@@ -207,13 +207,14 @@ defmodule ReactiveProxy.SystemTest.SSLCertificateTest do
       # Make a request through the proxy - should fail SSL verification
       # Use the standard helper which will trigger proxy SSL verification
       # This will fail because SSL verification fails before reaching TestServer
-      try do
-        SystemTestHelper.make_proxy_request(to: url)
-      rescue
-        _ -> :expected_failure
-      catch
-        _, _ -> :expected_failure
-      end
+      proxy_result =
+        try do
+          SystemTestHelper.make_proxy_request(to: url)
+        rescue
+          _ -> :expected_failure
+        catch
+          _, _ -> :expected_failure
+        end
 
       # Wait a bit for the error to be recorded
       Process.sleep(1000)
@@ -246,13 +247,14 @@ defmodule ReactiveProxy.SystemTest.SSLCertificateTest do
       uri = URI.parse(url)
 
       # Trigger SSL verification failure
-      try do
-        SystemTestHelper.make_proxy_request(to: url)
-      rescue
-        _ -> :expected
-      catch
-        _, _ -> :expected
-      end
+      proxy_result_hostname =
+        try do
+          SystemTestHelper.make_proxy_request(to: url)
+        rescue
+          _ -> :expected
+        catch
+          _, _ -> :expected
+        end
 
       Process.sleep(1000)
 
@@ -275,13 +277,14 @@ defmodule ReactiveProxy.SystemTest.SSLCertificateTest do
     } do
       url = TestServer.url("/error-message-test")
 
-      try do
-        SystemTestHelper.make_proxy_request(to: url)
-      rescue
-        _ -> :expected
-      catch
-        _, _ -> :expected
-      end
+      proxy_result_errmsg =
+        try do
+          SystemTestHelper.make_proxy_request(to: url)
+        rescue
+          _ -> :expected
+        catch
+          _, _ -> :expected
+        end
 
       Process.sleep(1000)
 
@@ -326,13 +329,14 @@ defmodule ReactiveProxy.SystemTest.SSLCertificateTest do
       url = TestServer.url("/isolation-test")
 
       # Make request from tenant 1 (127.0.0.3)
-      try do
-        SystemTestHelper.make_proxy_request(to: url)
-      rescue
-        _ -> :expected
-      catch
-        _, _ -> :expected
-      end
+      proxy_result_isolation =
+        try do
+          SystemTestHelper.make_proxy_request(to: url)
+        rescue
+          _ -> :expected
+        catch
+          _, _ -> :expected
+        end
 
       Process.sleep(1000)
 
@@ -418,10 +422,15 @@ defmodule ReactiveProxy.SystemTest.SSLCertificateTest do
       url = TestServer.url("/skip-list-test")
 
       # This should succeed now that localhost is in skip list
-      {response, _test_id} = SystemTestHelper.make_proxy_request(to: url)
+      {response, test_id} = SystemTestHelper.make_proxy_request(to: url)
 
       assert response.status == 200
       assert response.body == "SUCCESS"
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+      assert exchange.status_code == 200
+      assert exchange.method == "GET"
     end
 
     test "no error recorded when host is in skip list", %{
@@ -440,9 +449,14 @@ defmodule ReactiveProxy.SystemTest.SSLCertificateTest do
 
       url = TestServer.url("/no-error-test")
 
-      {response, _test_id} = SystemTestHelper.make_proxy_request(to: url)
+      {response, test_id} = SystemTestHelper.make_proxy_request(to: url)
 
       assert response.status == 200
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+      assert exchange.status_code == 200
+      assert exchange.method == "GET"
 
       # Wait briefly and check that no new errors were recorded
       Process.sleep(500)

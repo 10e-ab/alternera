@@ -268,11 +268,16 @@ defmodule ReactiveProxy.SystemTest.RoutingTransformationsAdvancedTest do
         end
       )
 
-      {response_interpreted, _} =
+      {response_interpreted, test_id1} =
         SystemTestHelper.make_proxy_request(to: test_server_url("/mode-header-add-1"))
 
       assert response_interpreted.status == 200
       assert response_interpreted.body == "added-value"
+
+      exchange1 = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id1)
+      assert exchange1 != nil
+      assert exchange1.status_code == 200
+      assert exchange1.method == "GET"
 
       # Compile rules and switch to compiled mode
       {:ok, _version} = enable_compiled_mode(tenant.id, api_key)
@@ -286,11 +291,16 @@ defmodule ReactiveProxy.SystemTest.RoutingTransformationsAdvancedTest do
         end
       )
 
-      {response_compiled, _} =
+      {response_compiled, test_id2} =
         SystemTestHelper.make_proxy_request(to: test_server_url("/mode-header-add-2"))
 
       assert response_compiled.status == 200
       assert response_compiled.body == "added-value"
+
+      exchange2 = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id2)
+      assert exchange2 != nil
+      assert exchange2.status_code == 200
+      assert exchange2.method == "GET"
 
       # Verify results are identical
       assert response_interpreted.body == response_compiled.body
@@ -325,7 +335,7 @@ defmodule ReactiveProxy.SystemTest.RoutingTransformationsAdvancedTest do
         end
       )
 
-      {response_interpreted, _} =
+      {response_interpreted, test_id1} =
         SystemTestHelper.make_proxy_request(
           to: test_server_url("/mode-header-remove-1"),
           headers: [{"X-Should-Remove", "original-value"}]
@@ -333,6 +343,11 @@ defmodule ReactiveProxy.SystemTest.RoutingTransformationsAdvancedTest do
 
       assert response_interpreted.status == 200
       assert response_interpreted.body == "removed"
+
+      exchange1 = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id1)
+      assert exchange1 != nil
+      assert exchange1.status_code == 200
+      assert exchange1.method == "GET"
 
       # Compile rules and switch to compiled mode
       {:ok, _version} = enable_compiled_mode(tenant.id, api_key)
@@ -346,7 +361,7 @@ defmodule ReactiveProxy.SystemTest.RoutingTransformationsAdvancedTest do
         end
       )
 
-      {response_compiled, _} =
+      {response_compiled, test_id2} =
         SystemTestHelper.make_proxy_request(
           to: test_server_url("/mode-header-remove-2"),
           headers: [{"X-Should-Remove", "original-value"}]
@@ -354,6 +369,11 @@ defmodule ReactiveProxy.SystemTest.RoutingTransformationsAdvancedTest do
 
       assert response_compiled.status == 200
       assert response_compiled.body == "removed"
+
+      exchange2 = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id2)
+      assert exchange2 != nil
+      assert exchange2.status_code == 200
+      assert exchange2.method == "GET"
 
       delete_rule(tenant.id, rule.id, api_key)
     end
@@ -385,7 +405,7 @@ defmodule ReactiveProxy.SystemTest.RoutingTransformationsAdvancedTest do
         end
       )
 
-      {response_interpreted, _} =
+      {response_interpreted, test_id1} =
         SystemTestHelper.make_proxy_request(
           to: test_server_url("/mode-header-modify-1"),
           headers: [{"X-Modify-Header", "old-value"}]
@@ -393,6 +413,11 @@ defmodule ReactiveProxy.SystemTest.RoutingTransformationsAdvancedTest do
 
       assert response_interpreted.status == 200
       assert response_interpreted.body == "new-value"
+
+      exchange1 = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id1)
+      assert exchange1 != nil
+      assert exchange1.status_code == 200
+      assert exchange1.method == "GET"
 
       # Compile rules and switch to compiled mode
       {:ok, _version} = enable_compiled_mode(tenant.id, api_key)
@@ -406,7 +431,7 @@ defmodule ReactiveProxy.SystemTest.RoutingTransformationsAdvancedTest do
         end
       )
 
-      {response_compiled, _} =
+      {response_compiled, test_id2} =
         SystemTestHelper.make_proxy_request(
           to: test_server_url("/mode-header-modify-2"),
           headers: [{"X-Modify-Header", "old-value"}]
@@ -414,6 +439,11 @@ defmodule ReactiveProxy.SystemTest.RoutingTransformationsAdvancedTest do
 
       assert response_compiled.status == 200
       assert response_compiled.body == "new-value"
+
+      exchange2 = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id2)
+      assert exchange2 != nil
+      assert exchange2.status_code == 200
+      assert exchange2.method == "GET"
 
       delete_rule(tenant.id, rule.id, api_key)
     end
@@ -447,7 +477,7 @@ defmodule ReactiveProxy.SystemTest.RoutingTransformationsAdvancedTest do
         end
       )
 
-      {response_interpreted, _} =
+      {response_interpreted, test_id1} =
         SystemTestHelper.make_proxy_request(
           method: :post,
           to: test_server_url("/mode-body-replace-1"),
@@ -456,6 +486,11 @@ defmodule ReactiveProxy.SystemTest.RoutingTransformationsAdvancedTest do
 
       assert response_interpreted.status == 200
       assert response_interpreted.body == "body=replaced-content"
+
+      exchange1 = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id1)
+      assert exchange1 != nil
+      assert exchange1.status_code == 200
+      assert exchange1.method == "POST"
 
       # Compile rules and switch to compiled mode
       {:ok, _version} = enable_compiled_mode(tenant.id, api_key)
@@ -469,7 +504,7 @@ defmodule ReactiveProxy.SystemTest.RoutingTransformationsAdvancedTest do
         end
       )
 
-      {response_compiled, _} =
+      {response_compiled, test_id2} =
         SystemTestHelper.make_proxy_request(
           method: :post,
           to: test_server_url("/mode-body-replace-2"),
@@ -478,6 +513,11 @@ defmodule ReactiveProxy.SystemTest.RoutingTransformationsAdvancedTest do
 
       assert response_compiled.status == 200
       assert response_compiled.body == "body=replaced-content"
+
+      exchange2 = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id2)
+      assert exchange2 != nil
+      assert exchange2.status_code == 200
+      assert exchange2.method == "POST"
 
       delete_rule(tenant.id, rule.id, api_key)
     end
@@ -517,7 +557,7 @@ defmodule ReactiveProxy.SystemTest.RoutingTransformationsAdvancedTest do
         end
       )
 
-      {response_interpreted, _} =
+      {response_interpreted, test_id1} =
         SystemTestHelper.make_proxy_request(
           method: :post,
           to: test_server_url("/mode-body-regex-1"),
@@ -526,6 +566,11 @@ defmodule ReactiveProxy.SystemTest.RoutingTransformationsAdvancedTest do
 
       assert response_interpreted.status == 200
       assert response_interpreted.body == "user=john&password=REDACTED"
+
+      exchange1 = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id1)
+      assert exchange1 != nil
+      assert exchange1.status_code == 200
+      assert exchange1.method == "POST"
 
       # Compile rules and switch to compiled mode
       {:ok, _version} = enable_compiled_mode(tenant.id, api_key)
@@ -539,7 +584,7 @@ defmodule ReactiveProxy.SystemTest.RoutingTransformationsAdvancedTest do
         end
       )
 
-      {response_compiled, _} =
+      {response_compiled, test_id2} =
         SystemTestHelper.make_proxy_request(
           method: :post,
           to: test_server_url("/mode-body-regex-2"),
@@ -548,6 +593,11 @@ defmodule ReactiveProxy.SystemTest.RoutingTransformationsAdvancedTest do
 
       assert response_compiled.status == 200
       assert response_compiled.body == "user=john&password=REDACTED"
+
+      exchange2 = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id2)
+      assert exchange2 != nil
+      assert exchange2.status_code == 200
+      assert exchange2.method == "POST"
 
       delete_rule(tenant.id, rule.id, api_key)
     end
@@ -580,11 +630,16 @@ defmodule ReactiveProxy.SystemTest.RoutingTransformationsAdvancedTest do
         end
       )
 
-      {response_interpreted, _} =
+      {response_interpreted, test_id1} =
         SystemTestHelper.make_proxy_request(to: test_server_url("/api-endpoint"))
 
       assert response_interpreted.status == 200
       assert response_interpreted.body == "path=/v2/api-endpoint"
+
+      exchange1 = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id1)
+      assert exchange1 != nil
+      assert exchange1.status_code == 200
+      assert exchange1.method == "GET"
 
       # Compile rules and switch to compiled mode
       {:ok, _version} = enable_compiled_mode(tenant.id, api_key)
@@ -597,11 +652,16 @@ defmodule ReactiveProxy.SystemTest.RoutingTransformationsAdvancedTest do
         end
       )
 
-      {response_compiled, _} =
+      {response_compiled, test_id2} =
         SystemTestHelper.make_proxy_request(to: test_server_url("/api-endpoint-2"))
 
       assert response_compiled.status == 200
       assert response_compiled.body == "path=/v2/api-endpoint-2"
+
+      exchange2 = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id2)
+      assert exchange2 != nil
+      assert exchange2.status_code == 200
+      assert exchange2.method == "GET"
 
       delete_rule(tenant.id, rule.id, api_key)
     end
@@ -635,11 +695,16 @@ defmodule ReactiveProxy.SystemTest.RoutingTransformationsAdvancedTest do
         end
       )
 
-      {response_interpreted, _} =
+      {response_interpreted, test_id1} =
         SystemTestHelper.make_proxy_request(to: test_server_url("/api/v1/resource-1"))
 
       assert response_interpreted.status == 200
       assert response_interpreted.body == "path=/resource-1"
+
+      exchange1 = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id1)
+      assert exchange1 != nil
+      assert exchange1.status_code == 200
+      assert exchange1.method == "GET"
 
       # Compile rules and switch to compiled mode
       {:ok, _version} = enable_compiled_mode(tenant.id, api_key)
@@ -652,11 +717,16 @@ defmodule ReactiveProxy.SystemTest.RoutingTransformationsAdvancedTest do
         end
       )
 
-      {response_compiled, _} =
+      {response_compiled, test_id2} =
         SystemTestHelper.make_proxy_request(to: test_server_url("/api/v1/resource-2"))
 
       assert response_compiled.status == 200
       assert response_compiled.body == "path=/resource-2"
+
+      exchange2 = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id2)
+      assert exchange2 != nil
+      assert exchange2.status_code == 200
+      assert exchange2.method == "GET"
 
       delete_rule(tenant.id, rule.id, api_key)
     end
@@ -691,11 +761,16 @@ defmodule ReactiveProxy.SystemTest.RoutingTransformationsAdvancedTest do
         end
       )
 
-      {response_interpreted, _} =
+      {response_interpreted, test_id1} =
         SystemTestHelper.make_proxy_request(to: test_server_url("/mode-query-add-1"))
 
       assert response_interpreted.status == 200
       assert response_interpreted.body == "injected=true"
+
+      exchange1 = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id1)
+      assert exchange1 != nil
+      assert exchange1.status_code == 200
+      assert exchange1.method == "GET"
 
       # Compile rules and switch to compiled mode
       {:ok, _version} = enable_compiled_mode(tenant.id, api_key)
@@ -710,11 +785,16 @@ defmodule ReactiveProxy.SystemTest.RoutingTransformationsAdvancedTest do
         end
       )
 
-      {response_compiled, _} =
+      {response_compiled, test_id2} =
         SystemTestHelper.make_proxy_request(to: test_server_url("/mode-query-add-2"))
 
       assert response_compiled.status == 200
       assert response_compiled.body == "injected=true"
+
+      exchange2 = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id2)
+      assert exchange2 != nil
+      assert exchange2.status_code == 200
+      assert exchange2.method == "GET"
 
       delete_rule(tenant.id, rule.id, api_key)
     end
@@ -748,7 +828,7 @@ defmodule ReactiveProxy.SystemTest.RoutingTransformationsAdvancedTest do
         to: fn conn -> Plug.Conn.send_resp(conn, 200, "OK") end
       )
 
-      {response_interpreted, _} =
+      {response_interpreted, test_id1} =
         SystemTestHelper.make_proxy_request(to: test_server_url("/mode-resp-header-1"))
 
       assert response_interpreted.status == 200
@@ -767,6 +847,11 @@ defmodule ReactiveProxy.SystemTest.RoutingTransformationsAdvancedTest do
 
       assert interpreted_header == "proxy" or interpreted_header == ["proxy"]
 
+      exchange1 = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id1)
+      assert exchange1 != nil
+      assert exchange1.status_code == 200
+      assert exchange1.method == "GET"
+
       # Compile rules and switch to compiled mode
       {:ok, _version} = enable_compiled_mode(tenant.id, api_key)
 
@@ -776,7 +861,7 @@ defmodule ReactiveProxy.SystemTest.RoutingTransformationsAdvancedTest do
         to: fn conn -> Plug.Conn.send_resp(conn, 200, "OK") end
       )
 
-      {response_compiled, _} =
+      {response_compiled, test_id2} =
         SystemTestHelper.make_proxy_request(to: test_server_url("/mode-resp-header-2"))
 
       assert response_compiled.status == 200
@@ -794,6 +879,11 @@ defmodule ReactiveProxy.SystemTest.RoutingTransformationsAdvancedTest do
         end)
 
       assert compiled_header == "proxy" or compiled_header == ["proxy"]
+
+      exchange2 = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id2)
+      assert exchange2 != nil
+      assert exchange2.status_code == 200
+      assert exchange2.method == "GET"
 
       delete_rule(tenant.id, rule.id, api_key)
     end
@@ -841,7 +931,7 @@ defmodule ReactiveProxy.SystemTest.RoutingTransformationsAdvancedTest do
         end
       )
 
-      {response_interpreted, _} =
+      {response_interpreted, test_id1} =
         SystemTestHelper.make_proxy_request(to: test_server_url("/chain-test-1"))
 
       assert response_interpreted.status == 200
@@ -864,6 +954,11 @@ defmodule ReactiveProxy.SystemTest.RoutingTransformationsAdvancedTest do
 
       assert resp_step_interpreted == "done" or resp_step_interpreted == ["done"]
 
+      exchange1 = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id1)
+      assert exchange1 != nil
+      assert exchange1.status_code == 200
+      assert exchange1.method == "GET"
+
       # Compile rules and switch to compiled mode
       {:ok, _version} = enable_compiled_mode(tenant.id, api_key)
 
@@ -881,13 +976,18 @@ defmodule ReactiveProxy.SystemTest.RoutingTransformationsAdvancedTest do
         end
       )
 
-      {response_compiled, _} =
+      {response_compiled, test_id2} =
         SystemTestHelper.make_proxy_request(to: test_server_url("/chain-test-2"))
 
       assert response_compiled.status == 200
 
       assert response_compiled.body ==
                "step1=first,step2=second,tracked=yes,path=/prefixed/chain-test-2"
+
+      exchange2 = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id2)
+      assert exchange2 != nil
+      assert exchange2.status_code == 200
+      assert exchange2.method == "GET"
 
       delete_rule(tenant.id, rule.id, api_key)
     end
@@ -940,11 +1040,16 @@ defmodule ReactiveProxy.SystemTest.RoutingTransformationsAdvancedTest do
         end
       )
 
-      {response_interpreted, _} =
+      {response_interpreted, test_id1} =
         SystemTestHelper.make_proxy_request(to: test_server_url("/priority-test-1"))
 
       assert response_interpreted.status == 200
       assert response_interpreted.body == "p1=1,p2=10"
+
+      exchange1 = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id1)
+      assert exchange1 != nil
+      assert exchange1.status_code == 200
+      assert exchange1.method == "GET"
 
       # Compile rules and switch to compiled mode
       {:ok, _version} = enable_compiled_mode(tenant.id, api_key)
@@ -959,11 +1064,16 @@ defmodule ReactiveProxy.SystemTest.RoutingTransformationsAdvancedTest do
         end
       )
 
-      {response_compiled, _} =
+      {response_compiled, test_id2} =
         SystemTestHelper.make_proxy_request(to: test_server_url("/priority-test-2"))
 
       assert response_compiled.status == 200
       assert response_compiled.body == "p1=1,p2=10"
+
+      exchange2 = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id2)
+      assert exchange2 != nil
+      assert exchange2.status_code == 200
+      assert exchange2.method == "GET"
 
       delete_rule(tenant.id, rule_low.id, api_key)
       delete_rule(tenant.id, rule_high.id, api_key)
@@ -1014,11 +1124,16 @@ defmodule ReactiveProxy.SystemTest.RoutingTransformationsAdvancedTest do
         end
       )
 
-      {response_interpreted, _} =
+      {response_interpreted, test_id1} =
         SystemTestHelper.make_proxy_request(to: test_server_url("/cascade-stop-1"))
 
       assert response_interpreted.status == 200
       assert response_interpreted.body == "first=applied,second="
+
+      exchange1 = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id1)
+      assert exchange1 != nil
+      assert exchange1.status_code == 200
+      assert exchange1.method == "GET"
 
       # Compile rules and switch to compiled mode
       {:ok, _version} = enable_compiled_mode(tenant.id, api_key)
@@ -1033,11 +1148,16 @@ defmodule ReactiveProxy.SystemTest.RoutingTransformationsAdvancedTest do
         end
       )
 
-      {response_compiled, _} =
+      {response_compiled, test_id2} =
         SystemTestHelper.make_proxy_request(to: test_server_url("/cascade-stop-2"))
 
       assert response_compiled.status == 200
       assert response_compiled.body == "first=applied,second="
+
+      exchange2 = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id2)
+      assert exchange2 != nil
+      assert exchange2.status_code == 200
+      assert exchange2.method == "GET"
 
       delete_rule(tenant.id, rule_stop.id, api_key)
       delete_rule(tenant.id, rule_skip.id, api_key)
@@ -1075,10 +1195,15 @@ defmodule ReactiveProxy.SystemTest.RoutingTransformationsAdvancedTest do
         end
       )
 
-      {response_get_interpreted, _} =
+      {response_get_interpreted, test_id1} =
         SystemTestHelper.make_proxy_request(to: test_server_url("/method-cond-get-1"))
 
       assert response_get_interpreted.body == "header="
+
+      exchange1 = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id1)
+      assert exchange1 != nil
+      assert exchange1.status_code == 200
+      assert exchange1.method == "GET"
 
       # Test POST in interpreted mode (should match)
       TestServer.add("/method-cond-post-1",
@@ -1089,7 +1214,7 @@ defmodule ReactiveProxy.SystemTest.RoutingTransformationsAdvancedTest do
         end
       )
 
-      {response_post_interpreted, _} =
+      {response_post_interpreted, test_id2} =
         SystemTestHelper.make_proxy_request(
           method: :post,
           to: test_server_url("/method-cond-post-1"),
@@ -1097,6 +1222,11 @@ defmodule ReactiveProxy.SystemTest.RoutingTransformationsAdvancedTest do
         )
 
       assert response_post_interpreted.body == "header=true"
+
+      exchange2 = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id2)
+      assert exchange2 != nil
+      assert exchange2.status_code == 200
+      assert exchange2.method == "POST"
 
       # Compile rules and switch to compiled mode
       {:ok, _version} = enable_compiled_mode(tenant.id, api_key)
@@ -1110,10 +1240,15 @@ defmodule ReactiveProxy.SystemTest.RoutingTransformationsAdvancedTest do
         end
       )
 
-      {response_get_compiled, _} =
+      {response_get_compiled, test_id3} =
         SystemTestHelper.make_proxy_request(to: test_server_url("/method-cond-get-2"))
 
       assert response_get_compiled.body == "header="
+
+      exchange3 = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id3)
+      assert exchange3 != nil
+      assert exchange3.status_code == 200
+      assert exchange3.method == "GET"
 
       # Test POST in compiled mode (should match)
       TestServer.add("/method-cond-post-2",
@@ -1124,7 +1259,7 @@ defmodule ReactiveProxy.SystemTest.RoutingTransformationsAdvancedTest do
         end
       )
 
-      {response_post_compiled, _} =
+      {response_post_compiled, test_id4} =
         SystemTestHelper.make_proxy_request(
           method: :post,
           to: test_server_url("/method-cond-post-2"),
@@ -1132,6 +1267,11 @@ defmodule ReactiveProxy.SystemTest.RoutingTransformationsAdvancedTest do
         )
 
       assert response_post_compiled.body == "header=true"
+
+      exchange4 = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id4)
+      assert exchange4 != nil
+      assert exchange4.status_code == 200
+      assert exchange4.method == "POST"
 
       delete_rule(tenant.id, rule.id, api_key)
     end
@@ -1166,10 +1306,15 @@ defmodule ReactiveProxy.SystemTest.RoutingTransformationsAdvancedTest do
         end
       )
 
-      {response_other_interpreted, _} =
+      {response_other_interpreted, test_id1} =
         SystemTestHelper.make_proxy_request(to: test_server_url("/other/path-1"))
 
       assert response_other_interpreted.body == "header="
+
+      exchange1 = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id1)
+      assert exchange1 != nil
+      assert exchange1.status_code == 200
+      assert exchange1.method == "GET"
 
       # Test matching path in interpreted mode
       TestServer.add("/api/resource-1",
@@ -1180,10 +1325,15 @@ defmodule ReactiveProxy.SystemTest.RoutingTransformationsAdvancedTest do
         end
       )
 
-      {response_api_interpreted, _} =
+      {response_api_interpreted, test_id2} =
         SystemTestHelper.make_proxy_request(to: test_server_url("/api/resource-1"))
 
       assert response_api_interpreted.body == "header=true"
+
+      exchange2 = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id2)
+      assert exchange2 != nil
+      assert exchange2.status_code == 200
+      assert exchange2.method == "GET"
 
       # Compile rules and switch to compiled mode
       {:ok, _version} = enable_compiled_mode(tenant.id, api_key)
@@ -1197,10 +1347,15 @@ defmodule ReactiveProxy.SystemTest.RoutingTransformationsAdvancedTest do
         end
       )
 
-      {response_other_compiled, _} =
+      {response_other_compiled, test_id3} =
         SystemTestHelper.make_proxy_request(to: test_server_url("/other/path-2"))
 
       assert response_other_compiled.body == "header="
+
+      exchange3 = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id3)
+      assert exchange3 != nil
+      assert exchange3.status_code == 200
+      assert exchange3.method == "GET"
 
       # Test matching path in compiled mode
       TestServer.add("/api/resource-2",
@@ -1211,10 +1366,15 @@ defmodule ReactiveProxy.SystemTest.RoutingTransformationsAdvancedTest do
         end
       )
 
-      {response_api_compiled, _} =
+      {response_api_compiled, test_id4} =
         SystemTestHelper.make_proxy_request(to: test_server_url("/api/resource-2"))
 
       assert response_api_compiled.body == "header=true"
+
+      exchange4 = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id4)
+      assert exchange4 != nil
+      assert exchange4.status_code == 200
+      assert exchange4.method == "GET"
 
       delete_rule(tenant.id, rule.id, api_key)
     end

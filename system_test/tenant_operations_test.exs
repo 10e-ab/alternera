@@ -288,13 +288,18 @@ defmodule ReactiveProxy.SystemTest.TenantOperationsTest do
       test_id = "quota-within-#{System.unique_integer([:positive])}"
 
       # Make a request - should succeed
-      {response, _} =
+      {response, test_id} =
         SystemTestHelper.make_proxy_request(
           to: TestServer.url("/quota-test"),
           headers: [{"x-test-request-id", test_id}]
         )
 
       assert response.status == 200
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+      assert exchange.status_code == 200
+      assert exchange.method == "GET"
     end
 
     test "requests work with unlimited quota (nil)", %{tenant: tenant} do
@@ -314,13 +319,18 @@ defmodule ReactiveProxy.SystemTest.TenantOperationsTest do
 
       test_id = "unlimited-quota-#{System.unique_integer([:positive])}"
 
-      {response, _} =
+      {response, test_id} =
         SystemTestHelper.make_proxy_request(
           to: TestServer.url("/unlimited-quota-test"),
           headers: [{"x-test-request-id", test_id}]
         )
 
       assert response.status == 200
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+      assert exchange.status_code == 200
+      assert exchange.method == "GET"
     end
   end
 

@@ -2,6 +2,9 @@
 Code.require_file("system_test/support/system_test_bootstrap.ex")
 ReactiveProxy.SystemTest.Bootstrap.start()
 
+# Load protocol helpers
+Code.require_file("system_test/support/protocol_assertion.ex")
+
 # Start ExUnit before loading test modules
 ExUnit.start(autorun: false)
 
@@ -100,7 +103,7 @@ defmodule ReactiveProxy.SystemTest.H2OutboundBufferAlarmTest do
 
     @tag timeout: 120_000
     test "20MB download through H2 upstream completes without buffer alarm stall", %{
-      tenant: _tenant
+      tenant: tenant
     } do
       payload = String.duplicate("x", @payload_size)
       expected_hash = :crypto.hash(:sha256, payload) |> Base.encode16(case: :lower)
@@ -120,7 +123,7 @@ defmodule ReactiveProxy.SystemTest.H2OutboundBufferAlarmTest do
 
       start_ms = System.monotonic_time(:millisecond)
 
-      {response, _test_id} = SystemTestHelper.make_proxy_request(to: url)
+      {response, test_id} = SystemTestHelper.make_proxy_request(to: url)
 
       elapsed_ms = System.monotonic_time(:millisecond) - start_ms
 
@@ -147,6 +150,11 @@ defmodule ReactiveProxy.SystemTest.H2OutboundBufferAlarmTest do
       assert elapsed_ms < @max_request_ms,
              "Request took #{elapsed_ms}ms (limit #{@max_request_ms}ms). " <>
                "Slow completion indicates H2 buffer alarm stalled the connection."
+
+      # Verify exchange is recorded with protocol info
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id, timeout: 5000)
+      assert exchange != nil, "Exchange should be recorded"
+      assert exchange.status_code == 200
     end
   end
 end

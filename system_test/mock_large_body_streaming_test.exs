@@ -231,12 +231,15 @@ defmodule ReactiveProxy.SystemTest.MockLargeBodyStreamingTest do
       assert mock.id != nil
 
       # Make request through proxy using SystemTestHelper
-      {response, _test_id} =
+      {response, test_id} =
         SystemTestHelper.make_proxy_request(to: TestServer.url("/small-body-test"))
 
       assert response.status == 200
       assert response.body == small_body
       assert byte_size(response.body) == @small_body_size
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
     end
   end
 
@@ -268,12 +271,15 @@ defmodule ReactiveProxy.SystemTest.MockLargeBodyStreamingTest do
       assert mock.id != nil
 
       # Make request through proxy using SystemTestHelper
-      {response, _test_id} =
+      {response, test_id} =
         SystemTestHelper.make_proxy_request(to: TestServer.url("/large-body-test"))
 
       assert response.status == 200
       assert response.body == large_body
       assert byte_size(response.body) == @large_body_size
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
 
       # Verify chunked transfer encoding is used (no content-length)
       # Note: Mint HTTP client returns headers as list of tuples
@@ -313,7 +319,7 @@ defmodule ReactiveProxy.SystemTest.MockLargeBodyStreamingTest do
       assert mock.id != nil
 
       # Make request through proxy using SystemTestHelper
-      {response, _test_id} =
+      {response, test_id} =
         SystemTestHelper.make_proxy_request(to: TestServer.url("/very-large-body-test"))
 
       assert response.status == 200
@@ -321,6 +327,9 @@ defmodule ReactiveProxy.SystemTest.MockLargeBodyStreamingTest do
 
       # Verify content matches (compare hashes for efficiency)
       assert :crypto.hash(:sha256, response.body) == :crypto.hash(:sha256, very_large_body)
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
 
       # Verify chunked encoding was used
       transfer_encoding = find_header(response.headers, "transfer-encoding")
@@ -361,7 +370,7 @@ defmodule ReactiveProxy.SystemTest.MockLargeBodyStreamingTest do
       assert mock.id != nil
 
       # Make request through proxy using SystemTestHelper
-      {response, _test_id} =
+      {response, test_id} =
         SystemTestHelper.make_proxy_request(to: TestServer.url("/large-body-headers-test"))
 
       assert response.status == 200
@@ -371,6 +380,9 @@ defmodule ReactiveProxy.SystemTest.MockLargeBodyStreamingTest do
       # Verify custom headers are present
       custom_header = find_header(response.headers, "x-custom-header")
       assert custom_header == "custom-value"
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
     end
 
     test "multiple concurrent requests for large mock body", %{tenant: tenant, api_key: api_key} do
@@ -456,12 +468,15 @@ defmodule ReactiveProxy.SystemTest.MockLargeBodyStreamingTest do
       assert mock.id != nil
 
       # Make request through proxy using SystemTestHelper
-      {response, _test_id} =
+      {response, test_id} =
         SystemTestHelper.make_proxy_request(to: TestServer.url("/binary-body-test"))
 
       assert response.status == 200
       # Response is base64 encoded
       assert response.body == encoded_body
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
     end
   end
 end

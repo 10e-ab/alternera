@@ -113,6 +113,10 @@ defmodule ReactiveProxy.SystemTest.HeaderTranslationHttp1ToHttp2Test do
       assert response.body == "Custom1: value1, Custom2: value2"
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+      assert exchange.status_code == 200
+      assert exchange.client_protocol == "HTTP/1.1"
+      assert exchange.method == "GET"
       ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :protocol_version)
 
       Logger.info("✓ Custom headers preserved during HTTP/1.1 → HTTP/2 translation")
@@ -143,6 +147,10 @@ defmodule ReactiveProxy.SystemTest.HeaderTranslationHttp1ToHttp2Test do
       assert response.body =~ "Accept: application/json"
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+      assert exchange.status_code == 200
+      assert exchange.client_protocol == "HTTP/1.1"
+      assert exchange.method == "GET"
       ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :protocol_version)
 
       Logger.info("✓ Standard headers (User-Agent, Accept) preserved")
@@ -152,7 +160,9 @@ defmodule ReactiveProxy.SystemTest.HeaderTranslationHttp1ToHttp2Test do
       TestServer.add("/content-type",
         via: :post,
         to: fn conn ->
-          content_type = Plug.Conn.get_req_header(conn, "content-type") |> List.first() || "missing"
+          content_type =
+            Plug.Conn.get_req_header(conn, "content-type") |> List.first() || "missing"
+
           {:ok, body, conn} = Plug.Conn.read_body(conn)
 
           Plug.Conn.send_resp(conn, 200, "Content-Type: #{content_type}, Body: #{body}")
@@ -171,6 +181,10 @@ defmodule ReactiveProxy.SystemTest.HeaderTranslationHttp1ToHttp2Test do
       assert response.body =~ "Content-Type: application/json"
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+      assert exchange.status_code == 200
+      assert exchange.client_protocol == "HTTP/1.1"
+      assert exchange.method == "POST"
       ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :protocol_version)
 
       Logger.info("✓ Content-Type header preserved")
@@ -195,6 +209,10 @@ defmodule ReactiveProxy.SystemTest.HeaderTranslationHttp1ToHttp2Test do
       assert response.body == "Auth: Bearer token123"
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+      assert exchange.status_code == 200
+      assert exchange.client_protocol == "HTTP/1.1"
+      assert exchange.method == "GET"
       ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :protocol_version)
 
       Logger.info("✓ Authorization header preserved")
@@ -220,6 +238,10 @@ defmodule ReactiveProxy.SystemTest.HeaderTranslationHttp1ToHttp2Test do
       assert response.body =~ "user=john"
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+      assert exchange.status_code == 200
+      assert exchange.client_protocol == "HTTP/1.1"
+      assert exchange.method == "GET"
       ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :protocol_version)
 
       Logger.info("✓ Cookie headers preserved")
@@ -261,7 +283,9 @@ defmodule ReactiveProxy.SystemTest.HeaderTranslationHttp1ToHttp2Test do
         via: :get,
         to: fn conn ->
           # Connection header should not be present in HTTP/2
-          connection = Plug.Conn.get_req_header(conn, "connection") |> List.first() || "not-present"
+          connection =
+            Plug.Conn.get_req_header(conn, "connection") |> List.first() || "not-present"
+
           Plug.Conn.send_resp(conn, 200, "Connection: #{connection}")
         end
       )
@@ -278,6 +302,10 @@ defmodule ReactiveProxy.SystemTest.HeaderTranslationHttp1ToHttp2Test do
       assert response.body == "Connection: not-present"
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+      assert exchange.status_code == 200
+      assert exchange.client_protocol == "HTTP/1.1"
+      assert exchange.method == "GET"
       ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :protocol_version)
 
       Logger.info("✓ Connection header correctly removed for HTTP/2")
@@ -287,7 +315,9 @@ defmodule ReactiveProxy.SystemTest.HeaderTranslationHttp1ToHttp2Test do
       TestServer.add("/keep-alive",
         via: :get,
         to: fn conn ->
-          keep_alive = Plug.Conn.get_req_header(conn, "keep-alive") |> List.first() || "not-present"
+          keep_alive =
+            Plug.Conn.get_req_header(conn, "keep-alive") |> List.first() || "not-present"
+
           Plug.Conn.send_resp(conn, 200, "Keep-Alive: #{keep_alive}")
         end
       )
@@ -303,6 +333,10 @@ defmodule ReactiveProxy.SystemTest.HeaderTranslationHttp1ToHttp2Test do
       assert response.body == "Keep-Alive: not-present"
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+      assert exchange.status_code == 200
+      assert exchange.client_protocol == "HTTP/1.1"
+      assert exchange.method == "GET"
       ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :protocol_version)
 
       Logger.info("✓ Keep-Alive header correctly removed for HTTP/2")
@@ -315,7 +349,9 @@ defmodule ReactiveProxy.SystemTest.HeaderTranslationHttp1ToHttp2Test do
         via: :post,
         to: fn conn ->
           {:ok, body, conn} = Plug.Conn.read_body(conn)
-          te = Plug.Conn.get_req_header(conn, "transfer-encoding") |> List.first() || "not-present"
+
+          te =
+            Plug.Conn.get_req_header(conn, "transfer-encoding") |> List.first() || "not-present"
 
           Plug.Conn.send_resp(conn, 200, "TE: #{te}, Body: #{body}")
         end
@@ -337,6 +373,10 @@ defmodule ReactiveProxy.SystemTest.HeaderTranslationHttp1ToHttp2Test do
       assert response.body =~ "Body: #{body_data}"
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+      assert exchange.status_code == 200
+      assert exchange.client_protocol == "HTTP/1.1"
+      assert exchange.method == "POST"
       ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :protocol_version)
 
       Logger.info("✓ Transfer-Encoding header correctly removed for HTTP/2")
@@ -392,6 +432,10 @@ defmodule ReactiveProxy.SystemTest.HeaderTranslationHttp1ToHttp2Test do
       assert response.body == "Custom: test-value"
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+      assert exchange.status_code == 200
+      assert exchange.client_protocol == "HTTP/1.1"
+      assert exchange.method == "GET"
       ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :protocol_version)
 
       Logger.info("✓ Header names normalized to lowercase for HTTP/2")
@@ -422,6 +466,10 @@ defmodule ReactiveProxy.SystemTest.HeaderTranslationHttp1ToHttp2Test do
       assert response.body =~ "value2"
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+      assert exchange.status_code == 200
+      assert exchange.client_protocol == "HTTP/1.1"
+      assert exchange.method == "GET"
       ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :protocol_version)
 
       Logger.info("✓ Multiple same-name headers merged correctly")
@@ -467,14 +515,16 @@ defmodule ReactiveProxy.SystemTest.HeaderTranslationHttp1ToHttp2Test do
       )
 
       {response, test_id} =
-        SystemTestHelper.make_proxy_request(
-          to: TestServer.url("/host-test")
-        )
+        SystemTestHelper.make_proxy_request(to: TestServer.url("/host-test"))
 
       assert response.status == 200
       # Host should be preserved (translated from :authority in HTTP/2)
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+      assert exchange.status_code == 200
+      assert exchange.client_protocol == "HTTP/1.1"
+      assert exchange.method == "GET"
       ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :protocol_version)
 
       Logger.info("✓ Host header correctly translated to :authority")
@@ -510,6 +560,10 @@ defmodule ReactiveProxy.SystemTest.HeaderTranslationHttp1ToHttp2Test do
       assert response.body =~ "Body-Size: #{byte_size(body_data)}"
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+      assert exchange.status_code == 200
+      assert exchange.client_protocol == "HTTP/1.1"
+      assert exchange.method == "POST"
       assert exchange.request_body_size == byte_size(body_data)
 
       Logger.info("✓ Content-Length preserved correctly")
@@ -539,6 +593,10 @@ defmodule ReactiveProxy.SystemTest.HeaderTranslationHttp1ToHttp2Test do
       assert response.body =~ "text/html"
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+      assert exchange.status_code == 200
+      assert exchange.client_protocol == "HTTP/1.1"
+      assert exchange.method == "GET"
       ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :protocol_version)
 
       Logger.info("✓ Multiple header values preserved")
@@ -614,6 +672,10 @@ defmodule ReactiveProxy.SystemTest.HeaderTranslationHttp1ToHttp2Test do
       assert response.body =~ "Size: 100000"
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+      assert exchange.status_code == 200
+      assert exchange.client_protocol == "HTTP/1.1"
+      assert exchange.method == "POST"
       assert exchange.request_body_size == 100_000
 
       Logger.info("✓ Headers preserved with large body (100KB)")
@@ -648,6 +710,10 @@ defmodule ReactiveProxy.SystemTest.HeaderTranslationHttp1ToHttp2Test do
       assert response.body == "H1: value-1, H10: value-10, H20: value-20"
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+      assert exchange.status_code == 200
+      assert exchange.client_protocol == "HTTP/1.1"
+      assert exchange.method == "GET"
       ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :protocol_version)
 
       Logger.info("✓ Many custom headers (20) all preserved")

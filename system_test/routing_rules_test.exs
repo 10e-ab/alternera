@@ -228,12 +228,17 @@ defmodule ReactiveProxy.SystemTest.RoutingRulesTest do
         end
       )
 
-      {response, _test_id} =
+      {response, test_id} =
         SystemTestHelper.make_proxy_request(to: test_server_url("/test"))
 
       assert response.status == 200
       body = Jason.decode!(response.body)
       assert body["matched"] == "true"
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+      assert exchange.status_code == 200
+      assert exchange.method == "GET"
 
       delete_rule(tenant.id, rule.id, api_key)
     end
@@ -267,12 +272,17 @@ defmodule ReactiveProxy.SystemTest.RoutingRulesTest do
         end
       )
 
-      {response, _test_id} =
+      {response, test_id} =
         SystemTestHelper.make_proxy_request(to: test_server_url("/test"))
 
       assert response.status == 200
       body = Jason.decode!(response.body)
       assert body["matched"] == nil
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+      assert exchange.status_code == 200
+      assert exchange.method == "GET"
 
       delete_rule(tenant.id, rule.id, api_key)
     end
@@ -322,17 +332,27 @@ defmodule ReactiveProxy.SystemTest.RoutingRulesTest do
         end
       )
 
-      {response1, _} =
+      {response1, test_id1} =
         SystemTestHelper.make_proxy_request(to: test_server_url("/api/users"))
 
       body1 = Jason.decode!(response1.body)
       assert body1["matched"] == "exact"
 
-      {response2, _} =
+      exchange1 = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id1)
+      assert exchange1 != nil
+      assert exchange1.status_code == 200
+      assert exchange1.method == "GET"
+
+      {response2, test_id2} =
         SystemTestHelper.make_proxy_request(to: test_server_url("/api/posts"))
 
       body2 = Jason.decode!(response2.body)
       assert body2["matched"] == nil
+
+      exchange2 = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id2)
+      assert exchange2 != nil
+      assert exchange2.status_code == 200
+      assert exchange2.method == "GET"
 
       delete_rule(tenant.id, rule.id, api_key)
     end
@@ -382,7 +402,7 @@ defmodule ReactiveProxy.SystemTest.RoutingRulesTest do
         end
       )
 
-      {response1, _} =
+      {response1, test_id1} =
         SystemTestHelper.make_proxy_request(
           to: test_server_url("/test"),
           method: :post,
@@ -392,7 +412,12 @@ defmodule ReactiveProxy.SystemTest.RoutingRulesTest do
       body1 = Jason.decode!(response1.body)
       assert body1["is_post"] == "true"
 
-      {response2, _} =
+      exchange1 = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id1)
+      assert exchange1 != nil
+      assert exchange1.status_code == 200
+      assert exchange1.method == "POST"
+
+      {response2, test_id2} =
         SystemTestHelper.make_proxy_request(
           to: test_server_url("/test"),
           method: :get
@@ -400,6 +425,11 @@ defmodule ReactiveProxy.SystemTest.RoutingRulesTest do
 
       body2 = Jason.decode!(response2.body)
       assert body2["is_post"] == nil
+
+      exchange2 = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id2)
+      assert exchange2 != nil
+      assert exchange2.status_code == 200
+      assert exchange2.method == "GET"
 
       delete_rule(tenant.id, rule.id, api_key)
     end
@@ -448,12 +478,17 @@ defmodule ReactiveProxy.SystemTest.RoutingRulesTest do
         end
       )
 
-      {response, _} =
+      {response, test_id} =
         SystemTestHelper.make_proxy_request(to: test_server_url("/test"))
 
       body = Jason.decode!(response.body)
       assert body["custom"] == "custom-value"
       assert body["another"] == "another-value"
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+      assert exchange.status_code == 200
+      assert exchange.method == "GET"
 
       delete_rule(tenant.id, rule.id, api_key)
     end
@@ -499,7 +534,7 @@ defmodule ReactiveProxy.SystemTest.RoutingRulesTest do
         end
       )
 
-      {response, _} =
+      {response, test_id} =
         SystemTestHelper.make_proxy_request(
           to: test_server_url("/test"),
           headers: [
@@ -513,6 +548,11 @@ defmodule ReactiveProxy.SystemTest.RoutingRulesTest do
       assert body["remove_me"] == nil
       assert body["also_remove"] == nil
       assert body["keep_me"] == "still-here"
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+      assert exchange.status_code == 200
+      assert exchange.method == "GET"
 
       delete_rule(tenant.id, rule.id, api_key)
     end
@@ -547,7 +587,7 @@ defmodule ReactiveProxy.SystemTest.RoutingRulesTest do
         end
       )
 
-      {response, _} =
+      {response, test_id} =
         SystemTestHelper.make_proxy_request(to: test_server_url("/test"))
 
       assert response.status == 200
@@ -560,6 +600,11 @@ defmodule ReactiveProxy.SystemTest.RoutingRulesTest do
       assert custom_header != nil
       {_, value} = custom_header
       assert value == "response-value"
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+      assert exchange.status_code == 200
+      assert exchange.method == "GET"
 
       delete_rule(tenant.id, rule.id, api_key)
     end
@@ -595,7 +640,7 @@ defmodule ReactiveProxy.SystemTest.RoutingRulesTest do
         end
       )
 
-      {response, _} =
+      {response, test_id} =
         SystemTestHelper.make_proxy_request(to: test_server_url("/test"))
 
       assert response.status == 200
@@ -613,6 +658,11 @@ defmodule ReactiveProxy.SystemTest.RoutingRulesTest do
         end)
 
       assert public_header != nil
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+      assert exchange.status_code == 200
+      assert exchange.method == "GET"
 
       delete_rule(tenant.id, rule.id, api_key)
     end
@@ -648,11 +698,16 @@ defmodule ReactiveProxy.SystemTest.RoutingRulesTest do
         end
       )
 
-      {response, _} =
+      {response, test_id} =
         SystemTestHelper.make_proxy_request(to: test_server_url("/test"))
 
       body = Jason.decode!(response.body)
       assert body["applied"] == nil
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+      assert exchange.status_code == 200
+      assert exchange.method == "GET"
 
       delete_rule(tenant.id, rule.id, api_key)
     end
@@ -703,11 +758,16 @@ defmodule ReactiveProxy.SystemTest.RoutingRulesTest do
         end
       )
 
-      {response, _} =
+      {response, test_id} =
         SystemTestHelper.make_proxy_request(to: test_server_url("/test"))
 
       body = Jason.decode!(response.body)
       assert body["rule"] == "high"
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+      assert exchange.status_code == 200
+      assert exchange.method == "GET"
 
       delete_rule(tenant.id, rule_low.id, api_key)
       delete_rule(tenant.id, rule_high.id, api_key)
@@ -767,12 +827,17 @@ defmodule ReactiveProxy.SystemTest.RoutingRulesTest do
         end
       )
 
-      {response, _} =
+      {response, test_id} =
         SystemTestHelper.make_proxy_request(to: test_server_url("/test"))
 
       body = Jason.decode!(response.body)
       assert body["first"] == "applied"
       assert body["second"] == "applied"
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+      assert exchange.status_code == 200
+      assert exchange.method == "GET"
 
       delete_rule(tenant.id, rule1.id, api_key)
       delete_rule(tenant.id, rule2.id, api_key)

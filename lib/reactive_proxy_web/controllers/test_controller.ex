@@ -469,7 +469,13 @@ defmodule ReactiveProxyWeb.TestController do
           request_body_truncated: ex.request_is_truncated,
           response_body_truncated: ex.response_is_truncated,
           rule_evaluation_mode: ex.rule_evaluation_mode,
-          inserted_at: ex.created_at
+          inserted_at: ex.created_at,
+          client_protocol: ex.client_protocol,
+          protocol_version: ex.protocol_version,
+          protocol_negotiated: ex.protocol_negotiated,
+          alpn_protocol: ex.alpn_protocol,
+          http2_stream_id: ex.http2_stream_id,
+          http2_multiplexed: ex.http2_multiplexed
         }
       end)
 
@@ -522,7 +528,14 @@ defmodule ReactiveProxyWeb.TestController do
             response_body: exchange.response_text_body || exchange.response_binary_body,
             request_body_truncated: exchange.request_is_truncated,
             response_body_truncated: exchange.response_is_truncated,
-            inserted_at: exchange.created_at
+            inserted_at: exchange.created_at,
+            client_protocol: exchange.client_protocol,
+            protocol_version: exchange.protocol_version,
+            protocol_negotiated: exchange.protocol_negotiated,
+            alpn_protocol: exchange.alpn_protocol,
+            http2_stream_id: exchange.http2_stream_id,
+            http2_multiplexed: exchange.http2_multiplexed,
+            rule_evaluation_mode: exchange.rule_evaluation_mode
           }
         })
 

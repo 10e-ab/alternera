@@ -132,6 +132,8 @@ defmodule ReactiveProxy.SystemTest.ProxyUserRuleVersionTest do
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id, timeout: 5000)
       assert exchange != nil, "Exchange not found for test_id: #{test_id}"
       assert exchange.rule_evaluation_mode == :interpreted
+      assert exchange.status_code == 200
+      assert exchange.method == "GET"
 
       delete_rule(tenant.id, rule.id, api_key)
     end
@@ -180,6 +182,8 @@ defmodule ReactiveProxy.SystemTest.ProxyUserRuleVersionTest do
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id, timeout: 5000)
       assert exchange != nil, "Exchange not found for test_id: #{test_id}"
       assert exchange.rule_evaluation_mode == :compiled
+      assert exchange.status_code == 200
+      assert exchange.method == "GET"
 
       deactivate_compiled_mode(tenant.id)
       delete_rule(tenant.id, rule.id, api_key)
@@ -232,6 +236,8 @@ defmodule ReactiveProxy.SystemTest.ProxyUserRuleVersionTest do
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id, timeout: 5000)
       assert exchange != nil, "Exchange not found for test_id: #{test_id}"
       assert exchange.rule_evaluation_mode == :interpreted
+      assert exchange.status_code == 200
+      assert exchange.method == "GET"
 
       deactivate_compiled_mode(tenant.id)
       delete_rule(tenant.id, rule.id, api_key)
@@ -304,6 +310,8 @@ defmodule ReactiveProxy.SystemTest.ProxyUserRuleVersionTest do
       assert exchange != nil, "Exchange not found for test_id: #{test_id}"
       assert exchange.rule_evaluation_mode == :compiled
       assert exchange.compiled_rules_version == version1
+      assert exchange.status_code == 200
+      assert exchange.method == "GET"
 
       deactivate_compiled_mode(tenant.id)
       delete_rule(tenant.id, rule.id, api_key)

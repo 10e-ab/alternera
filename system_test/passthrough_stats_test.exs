@@ -102,7 +102,7 @@ defmodule ReactiveProxy.SystemTest.PassthroughStatsTest do
 
       # Make multiple requests
       for _ <- 1..3 do
-        SystemTestHelper.make_proxy_request(to: test_url("/test"))
+        {_response, _test_id} = SystemTestHelper.make_proxy_request(to: test_url("/test"))
       end
 
       # Wait for stats to be recorded
@@ -135,12 +135,13 @@ defmodule ReactiveProxy.SystemTest.PassthroughStatsTest do
 
       before_request = DateTime.utc_now()
 
-      SystemTestHelper.make_proxy_request(
-        to: test_url("/data"),
-        method: :post,
-        headers: [{"Content-Type", "text/plain"}],
-        body: request_body
-      )
+      {_response, _test_id} =
+        SystemTestHelper.make_proxy_request(
+          to: test_url("/data"),
+          method: :post,
+          headers: [{"Content-Type", "text/plain"}],
+          body: request_body
+        )
 
       # Force flush stats to database
       flush_stats()
@@ -196,7 +197,7 @@ defmodule ReactiveProxy.SystemTest.PassthroughStatsTest do
         end
       )
 
-      SystemTestHelper.make_proxy_request(to: test_url("/slow"))
+      {_response, _test_id} = SystemTestHelper.make_proxy_request(to: test_url("/slow"))
 
       # Force flush stats to database before querying
       flush_stats()
@@ -263,10 +264,10 @@ defmodule ReactiveProxy.SystemTest.PassthroughStatsTest do
       )
 
       # Make requests with various status codes
-      SystemTestHelper.make_proxy_request(to: test_url("/success"))
-      SystemTestHelper.make_proxy_request(to: test_url("/created"))
-      SystemTestHelper.make_proxy_request(to: test_url("/bad"))
-      SystemTestHelper.make_proxy_request(to: test_url("/error"))
+      {_response, _test_id} = SystemTestHelper.make_proxy_request(to: test_url("/success"))
+      {_response, _test_id} = SystemTestHelper.make_proxy_request(to: test_url("/created"))
+      {_response, _test_id} = SystemTestHelper.make_proxy_request(to: test_url("/bad"))
+      {_response, _test_id} = SystemTestHelper.make_proxy_request(to: test_url("/error"))
 
       # Wait for stats to be recorded
       Process.sleep(1000)
@@ -294,7 +295,7 @@ defmodule ReactiveProxy.SystemTest.PassthroughStatsTest do
 
       # Make requests to same host
       for _ <- 1..3 do
-        SystemTestHelper.make_proxy_request(to: test_url("/test"))
+        {_response, _test_id} = SystemTestHelper.make_proxy_request(to: test_url("/test"))
       end
 
       # Wait for stats to be recorded
@@ -356,7 +357,7 @@ defmodule ReactiveProxy.SystemTest.PassthroughStatsTest do
         to: fn conn -> Plug.Conn.send_resp(conn, 200, "OK") end
       )
 
-      SystemTestHelper.make_proxy_request(to: test_url("/timed"))
+      {_response, _test_id} = SystemTestHelper.make_proxy_request(to: test_url("/timed"))
 
       # Wait for stats to be recorded
       Process.sleep(1000)
@@ -390,7 +391,7 @@ defmodule ReactiveProxy.SystemTest.PassthroughStatsTest do
         to: fn conn -> Plug.Conn.send_resp(conn, 200, "OK") end
       )
 
-      SystemTestHelper.make_proxy_request(to: test_url("/last"))
+      {_response, _test_id} = SystemTestHelper.make_proxy_request(to: test_url("/last"))
 
       after_request = DateTime.utc_now()
 
