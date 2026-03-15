@@ -11,23 +11,32 @@ defmodule ReactiveProxyWeb.Plugs.CachedApiKeyAuth do
   @behaviour Plug
 
   alias AshAuthentication.Strategy.ApiKey.Plug, as: ApiKeyPlug
+  alias ReactiveProxy.Settings.Defaults
 
   @table :mcp_api_key_cache
-  @ttl_ms 60_000
 
   @impl true
   def init(opts) do
     inner_opts = ApiKeyPlug.init(opts)
+    # Note: plug init/1 runs at compile time in router pipelines, so we cannot
+    # read runtime config here. TTL is read in call/2 via persistent_term instead.
     %{inner_opts: inner_opts}
   end
 
   @impl true
   def call(conn, %{inner_opts: inner_opts}) do
+    # persistent_term seeded by HttpProxyServer.init/1; falls back to Defaults in tests.
+    ttl_ms =
+      :persistent_term.get(
+        {__MODULE__, :ttl_ms},
+        Defaults.api_key_cache_ttl_ms()
+      )
+
     ensure_table()
 
     case extract_api_key(conn, inner_opts.header_prefix) do
       {:ok, api_key} ->
-        case cache_lookup(api_key) do
+        case cache_lookup(api_key, ttl_ms) do
           {:ok, subject} ->
             conn
             |> Ash.PlugHelpers.set_actor(subject)
@@ -76,10 +85,10 @@ defmodule ReactiveProxyWeb.Plugs.CachedApiKeyAuth do
     end
   end
 
-  defp cache_lookup(api_key) do
+  defp cache_lookup(api_key, ttl_ms) do
     case :ets.lookup(@table, api_key) do
       [{^api_key, subject, inserted_at}] ->
-        if System.monotonic_time(:millisecond) - inserted_at < @ttl_ms do
+        if System.monotonic_time(:millisecond) - inserted_at < ttl_ms do
           {:ok, subject}
         else
           :ets.delete(@table, api_key)

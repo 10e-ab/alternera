@@ -27,15 +27,25 @@ defmodule ReactiveProxy.Proxy.WebSocketSessionBuffer do
   use GenServer
   require Logger
 
+  alias ReactiveProxy.Settings.Defaults
   alias ReactiveProxy.StreamBuffer
   alias ReactiveProxy.TrafficRepo
 
   # Configuration defaults - lower than ExchangeBuffer since WS sessions are less frequent
-  @default_buffer_threshold 100
-  @default_flush_interval 50
-  @default_flush_batch_size 50
-  @default_rate_window 5
-  @default_cooldown_threshold 50
+  defp default_buffer_threshold,
+    do: Defaults.websocket_session_buffer(:buffer_threshold, 100)
+
+  defp default_flush_interval,
+    do: Defaults.websocket_session_buffer(:flush_interval_ms, 50)
+
+  defp default_flush_batch_size,
+    do: Defaults.websocket_session_buffer(:flush_batch_size, 50)
+
+  defp default_rate_window,
+    do: Defaults.websocket_session_buffer(:rate_window_s, 5)
+
+  defp default_cooldown_threshold,
+    do: Defaults.websocket_session_buffer(:cooldown_threshold, 50)
 
   # ETS tables
   @buffer_table :websocket_session_buffer
@@ -96,11 +106,11 @@ defmodule ReactiveProxy.Proxy.WebSocketSessionBuffer do
 
     # Configuration
     config = %{
-      buffer_threshold: Keyword.get(opts, :buffer_threshold, @default_buffer_threshold),
-      cooldown_threshold: Keyword.get(opts, :cooldown_threshold, @default_cooldown_threshold),
-      flush_interval: Keyword.get(opts, :flush_interval, @default_flush_interval),
-      flush_batch_size: Keyword.get(opts, :flush_batch_size, @default_flush_batch_size),
-      rate_window: Keyword.get(opts, :rate_window, @default_rate_window)
+      buffer_threshold: Keyword.get(opts, :buffer_threshold, default_buffer_threshold()),
+      cooldown_threshold: Keyword.get(opts, :cooldown_threshold, default_cooldown_threshold()),
+      flush_interval: Keyword.get(opts, :flush_interval, default_flush_interval()),
+      flush_batch_size: Keyword.get(opts, :flush_batch_size, default_flush_batch_size()),
+      rate_window: Keyword.get(opts, :rate_window, default_rate_window())
     }
 
     state = %{

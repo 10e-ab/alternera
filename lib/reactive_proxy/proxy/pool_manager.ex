@@ -13,10 +13,14 @@ defmodule ReactiveProxy.Proxy.PoolManager do
   require Logger
 
   alias ReactiveProxy.Proxy.MintPoolHttpClient
+  alias ReactiveProxy.Settings.Defaults
 
   @ets_table :pool_recreation_state
-  @default_drain_timeout_ms 30_000
-  @default_poll_interval_ms 100
+  defp default_drain_timeout_ms,
+    do: Defaults.pool_internal(:drain_timeout_ms, 30_000)
+
+  defp default_poll_interval_ms,
+    do: Defaults.pool_internal(:drain_poll_interval_ms, 100)
 
   # ============================================================================
   # Client API
@@ -195,8 +199,8 @@ defmodule ReactiveProxy.Proxy.PoolManager do
   # ============================================================================
 
   defp do_recreate_pools(tenant_id, new_settings, opts) do
-    drain_timeout = Keyword.get(opts, :drain_timeout_ms, @default_drain_timeout_ms)
-    _poll_interval = Keyword.get(opts, :poll_interval_ms, @default_poll_interval_ms)
+    drain_timeout = Keyword.get(opts, :drain_timeout_ms, default_drain_timeout_ms())
+    _poll_interval = Keyword.get(opts, :poll_interval_ms, default_poll_interval_ms())
 
     # Create recreation state
     recreation_state = %{

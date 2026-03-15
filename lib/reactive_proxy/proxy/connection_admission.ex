@@ -24,10 +24,7 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
 
   alias ReactiveProxy.Proxy.ConnectionTracker
   alias ReactiveProxy.Settings
-
-  @default_max_pending_handshakes 500
-  @default_max_total_connections 10_000
-  @default_max_connections_per_ip 50
+  alias ReactiveProxy.Settings.Defaults
 
   # ETS table for tenant connection counts
   @tenant_connections_table :tenant_connection_counts
@@ -104,7 +101,12 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
   @spec request_admission_for_ip(tuple() | binary(), pid()) :: :ok | {:error, :ip_limit_exceeded}
   def request_admission_for_ip(client_ip, pid) when is_pid(pid) do
     ip_key = normalize_ip(client_ip)
-    max_per_ip = get_config(:max_connections_per_ip)
+
+    max_per_ip =
+      :persistent_term.get(
+        {__MODULE__, :max_connections_per_ip},
+        get_config(:max_connections_per_ip)
+      )
 
     current = get_ip_connection_count(ip_key)
 
@@ -355,6 +357,11 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
 
     max_per_ip = get_config(:max_connections_per_ip)
 
+    # Cache max_connections_per_ip in persistent_term for zero-cost reads.
+    # request_admission_for_ip/2 is called directly from connection handlers
+    # (not via GenServer), so GenServer state caching is not an option.
+    :persistent_term.put({__MODULE__, :max_connections_per_ip}, max_per_ip)
+
     Logger.info(
       "[ConnectionAdmission] Started with max_pending_handshakes=#{max_pending}, " <>
         "max_total_connections=#{max_total}, max_connections_per_ip=#{max_per_ip}"
@@ -473,32 +480,14 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
 
   # Private
 
-  # Precedence: :proxy (env var overrides) -> :proxy_defaults (config.exs)
+  # Precedence: :proxy (env var overrides) -> :proxy_defaults (config.exs).
+  # These values are read once at init/1 and cached in GenServer state,
+  # so changes via env vars require an application restart to take effect.
   defp get_config(key) do
-    proxy_config = Application.get_env(:reactive_proxy, :proxy, [])
-    proxy_defaults = Application.get_env(:reactive_proxy, :proxy_defaults, [])
-
     case key do
-      :max_pending_handshakes ->
-        Keyword.get(
-          proxy_config,
-          :max_pending_handshakes,
-          Keyword.get(proxy_defaults, :max_pending_handshakes, @default_max_pending_handshakes)
-        )
-
-      :max_total_connections ->
-        Keyword.get(
-          proxy_config,
-          :max_total_connections,
-          Keyword.get(proxy_defaults, :max_total_connections, @default_max_total_connections)
-        )
-
-      :max_connections_per_ip ->
-        Keyword.get(
-          proxy_config,
-          :max_connections_per_ip,
-          Keyword.get(proxy_defaults, :max_connections_per_ip, @default_max_connections_per_ip)
-        )
+      :max_pending_handshakes -> Defaults.max_pending_handshakes()
+      :max_total_connections -> Defaults.max_total_connections()
+      :max_connections_per_ip -> Defaults.max_connections_per_ip()
     end
   end
 

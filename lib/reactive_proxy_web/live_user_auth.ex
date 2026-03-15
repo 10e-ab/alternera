@@ -18,6 +18,7 @@ defmodule ReactiveProxyWeb.LiveUserAuth do
 
   alias AshAuthentication.Phoenix.LiveSession
   alias ReactiveProxy.Accounts.{Notification, UserTenantMembership}
+  alias ReactiveProxy.Settings.Defaults
 
   # This is used for nested liveviews to fetch the current user.
   # To use, place the following at the top of that liveview:
@@ -229,8 +230,7 @@ defmodule ReactiveProxyWeb.LiveUserAuth do
 
   # Tenant resolution helpers
 
-  # Cache TTL: 5 minutes (in milliseconds)
-  @tenant_cache_ttl_ms 5 * 60 * 1000
+  defp tenant_cache_ttl_ms, do: Defaults.tenant_membership_cache_ttl_ms()
 
   defp get_tenant(tenant_id) do
     # Use process dictionary cache to avoid repeated DB queries during the same LiveView session
@@ -238,7 +238,7 @@ defmodule ReactiveProxyWeb.LiveUserAuth do
 
     case Process.get(cache_key) do
       {result, cached_at} ->
-        if System.monotonic_time(:millisecond) - cached_at < @tenant_cache_ttl_ms do
+        if System.monotonic_time(:millisecond) - cached_at < tenant_cache_ttl_ms() do
           result
         else
           # Cache expired, refetch

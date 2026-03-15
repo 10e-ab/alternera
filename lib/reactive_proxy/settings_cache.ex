@@ -23,10 +23,10 @@ defmodule ReactiveProxy.SettingsCache do
   require Ash.Query
 
   alias ReactiveProxy.Accounts.Tenant
+  alias ReactiveProxy.Settings.Defaults
   alias ReactiveProxy.SSL.TenantCertificate
 
-  # Refresh cache every 5 minutes as a safety measure
-  @refresh_interval :timer.minutes(5)
+  defp refresh_interval, do: Defaults.settings_refresh_ms()
 
   # Default ETS table for concurrent settings lookups (hot path)
   @default_table :settings_cache_ets
@@ -480,7 +480,7 @@ defmodule ReactiveProxy.SettingsCache do
   end
 
   defp schedule_refresh do
-    Process.send_after(self(), :scheduled_refresh, @refresh_interval)
+    Process.send_after(self(), :scheduled_refresh, refresh_interval())
   end
 
   # Helper function to get active certificate ID from database for a specific tenant

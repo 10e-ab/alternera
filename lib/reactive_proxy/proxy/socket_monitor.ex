@@ -8,12 +8,16 @@ defmodule ReactiveProxy.Proxy.SocketMonitor do
   use GenServer
   require Logger
 
-  # Check every 30 seconds
-  @check_interval 30_000
-  # Warn if more than 500 ports open
-  @warning_threshold 500
-  # Critical if more than 1000 ports open
-  @critical_threshold 1000
+  alias ReactiveProxy.Settings.Defaults
+
+  defp check_interval,
+    do: Defaults.monitoring(:socket_check_interval_ms, 30_000)
+
+  defp warning_threshold,
+    do: Defaults.monitoring(:socket_warning_threshold, 500)
+
+  defp critical_threshold,
+    do: Defaults.monitoring(:socket_critical_threshold, 1_000)
 
   def start_link(_opts) do
     GenServer.start_link(__MODULE__, %{}, name: __MODULE__)
@@ -29,33 +33,32 @@ defmodule ReactiveProxy.Proxy.SocketMonitor do
   @impl true
   def init(state) do
     # Schedule first check
-    Process.send_after(self(), :check_ports, @check_interval)
+    Process.send_after(self(), :check_ports, check_interval())
     {:ok, state}
   end
 
   @impl true
   def handle_info(:check_ports, state) do
     count = port_count()
+    critical = critical_threshold()
+    warning = warning_threshold()
+    interval = check_interval()
 
     cond do
-      count > @critical_threshold ->
-        Logger.error(
-          "[SocketMonitor] CRITICAL: #{count} ports open (threshold: #{@critical_threshold})"
-        )
+      count > critical ->
+        Logger.error("[SocketMonitor] CRITICAL: #{count} ports open (threshold: #{critical})")
 
         log_port_sample()
 
-      count > @warning_threshold ->
-        Logger.warning(
-          "[SocketMonitor] High port count: #{count} (threshold: #{@warning_threshold})"
-        )
+      count > warning ->
+        Logger.warning("[SocketMonitor] High port count: #{count} (threshold: #{warning})")
 
       true ->
         Logger.debug("[SocketMonitor] Port count normal: #{count}")
     end
 
     # Schedule next check
-    Process.send_after(self(), :check_ports, @check_interval)
+    Process.send_after(self(), :check_ports, interval)
     {:noreply, state}
   end
 

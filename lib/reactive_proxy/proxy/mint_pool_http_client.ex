@@ -18,13 +18,10 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
   alias ReactiveProxy.Proxy.ProtocolDetector
   alias ReactiveProxy.Proxy.Response
   alias ReactiveProxy.Proxy.StreamBudget
+  alias ReactiveProxy.Settings.Defaults
 
   @pool_registry :mint_tenant_pool_registry
   @pool_supervisor ReactiveProxy.MintTenantPoolSupervisor
-  @max_pool_lock_retries 15
-  @base_backoff_ms 10
-  # Lock TTL in milliseconds - locks older than this are considered stale
-  @lock_ttl_ms 5_000
 
   # Outbound pool configuration - cached in persistent_term for fast access.
   # Precedence: :outbound (env var overrides) -> :proxy_defaults (config.exs)
@@ -251,13 +248,10 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
 
     require Logger
 
+    alias ReactiveProxy.Settings.Defaults
+
     @pool_registry :mint_tenant_pool_registry
     @pool_supervisor ReactiveProxy.MintTenantPoolSupervisor
-
-    # Sweep every 2 minutes
-    @sweep_interval_ms 120_000
-    # HTTP/1 pools idle for more than 5 minutes get reaped
-    @http1_idle_threshold_ms 300_000
 
     def start_link(_opts) do
       GenServer.start_link(__MODULE__, [], name: __MODULE__)
@@ -288,7 +282,7 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
     end
 
     defp schedule_sweep do
-      Process.send_after(self(), :sweep, @sweep_interval_ms)
+      Process.send_after(self(), :sweep, Defaults.pool_sweep_interval_ms())
     end
 
     defp do_sweep do
@@ -353,7 +347,7 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
     defp http1_pool_idle?(pool_name, now) do
       case :ets.lookup(@pool_registry, {:last_used, pool_name}) do
         [{_, last_used_at}] ->
-          now - last_used_at > @http1_idle_threshold_ms
+          now - last_used_at > Defaults.pool_http1_idle_threshold_ms()
 
         [] ->
           # No last_used entry means pool was never used or predates tracking.
@@ -2384,7 +2378,6 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
 
   # Wait for HTTP/2 capacity with polling
   # Returns pool_name if capacity found, otherwise returns first pool to trigger fallback
-  @http2_queue_poll_interval_ms 20
 
   defp wait_for_http2_capacity(tenant_id, host, port, count, threshold, timeout) do
     deadline = System.monotonic_time(:millisecond) + timeout
@@ -2427,6 +2420,8 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
 
   defp poll_for_http2_capacity(tenant_id, host, port, count, threshold, deadline) do
     start_time = System.monotonic_time(:millisecond)
+    # Cache poll interval before entering the loop to avoid Application.get_env per iteration
+    poll_interval_ms = Defaults.http2_queue_poll_interval_ms()
     # Pass emitted_start? = false to track if we've emitted queue_wait_start
     do_poll_for_http2_capacity(
       tenant_id,
@@ -2436,7 +2431,8 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
       threshold,
       deadline,
       start_time,
-      false
+      false,
+      poll_interval_ms
     )
   end
 
@@ -2448,7 +2444,8 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
          threshold,
          deadline,
          start_time,
-         emitted_start?
+         emitted_start?,
+         poll_interval_ms
        ) do
     now = System.monotonic_time(:millisecond)
 
@@ -2481,7 +2478,7 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
             end
 
           # Sleep and retry
-          Process.sleep(@http2_queue_poll_interval_ms)
+          Process.sleep(poll_interval_ms)
 
           do_poll_for_http2_capacity(
             tenant_id,
@@ -2491,7 +2488,8 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
             threshold,
             deadline,
             start_time,
-            emitted_start?
+            emitted_start?,
+            poll_interval_ms
           )
 
         :no_connections ->
@@ -2512,7 +2510,7 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
       [{^lock_key, {_old_ref, lock_time}}] when is_integer(lock_time) ->
         age = now - lock_time
 
-        if age > @lock_ttl_ms do
+        if age > Defaults.pool_lock_ttl_ms() do
           Logger.warning("[#{context}] Cleaning up stale lock (age: #{age}ms)")
           :ets.delete(@pool_registry, lock_key)
         end
@@ -2599,16 +2597,22 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
     end
   end
 
-  defp create_http1_pool(tenant_id, host, port, _opts, attempt)
-       when attempt >= @max_pool_lock_retries do
-    Logger.error(
-      "Failed to acquire pool lock for tenant #{tenant_id} host #{host}:#{port} after #{attempt} attempts"
-    )
-
-    raise "Failed to acquire HTTP/1.1 pool lock after #{@max_pool_lock_retries} attempts"
+  defp create_http1_pool(tenant_id, host, port, opts, attempt) do
+    # Read once before the retry loop to avoid Application.get_env per retry
+    max_retries = Defaults.pool_lock_max_retries()
+    base_backoff_ms = Defaults.pool_lock_base_backoff_ms()
+    create_http1_pool(tenant_id, host, port, opts, attempt, max_retries, base_backoff_ms)
   end
 
-  defp create_http1_pool(tenant_id, host, port, opts, attempt) do
+  defp create_http1_pool(tenant_id, host, port, opts, attempt, max_retries, base_backoff_ms) do
+    if attempt >= max_retries do
+      Logger.error(
+        "Failed to acquire pool lock for tenant #{tenant_id} host #{host}:#{port} after #{attempt} attempts"
+      )
+
+      raise "Failed to acquire HTTP/1.1 pool lock after #{max_retries} attempts"
+    end
+
     pool_key = {tenant_id, host, port, :http1}
     pool_name = :"ReactiveProxy.MintPool.#{tenant_id}.#{host}.#{port}.HTTP1"
     lock_key = {:lock, pool_key}
@@ -2627,23 +2631,50 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
         :ets.delete(@pool_registry, lock_key)
       end
     else
-      backoff_ms = min(@base_backoff_ms * :math.pow(2, attempt), 500) |> round()
+      backoff_ms =
+        min(base_backoff_ms * :math.pow(2, attempt), 500) |> round()
+
       Process.sleep(backoff_ms)
-      create_http1_pool(tenant_id, host, port, opts, attempt + 1)
+      create_http1_pool(tenant_id, host, port, opts, attempt + 1, max_retries, base_backoff_ms)
     end
-  end
-
-  defp create_http2_pool_at_index(tenant_id, host, port, pool_index, _opts, attempt)
-       when attempt >= @max_pool_lock_retries do
-    Logger.error(
-      "Failed to acquire pool lock for tenant #{tenant_id} host #{host}:#{port} pool #{pool_index} after #{attempt} attempts"
-    )
-
-    raise "Failed to acquire HTTP/2 pool lock after #{@max_pool_lock_retries} attempts"
   end
 
   # Returns {pool_name, :created | :existing} to allow callers to emit telemetry only for new pools
   defp create_http2_pool_at_index(tenant_id, host, port, pool_index, opts, attempt) do
+    # Read once before the retry loop to avoid Application.get_env per retry
+    max_retries = Defaults.pool_lock_max_retries()
+    base_backoff_ms = Defaults.pool_lock_base_backoff_ms()
+
+    create_http2_pool_at_index(
+      tenant_id,
+      host,
+      port,
+      pool_index,
+      opts,
+      attempt,
+      max_retries,
+      base_backoff_ms
+    )
+  end
+
+  defp create_http2_pool_at_index(
+         tenant_id,
+         host,
+         port,
+         pool_index,
+         opts,
+         attempt,
+         max_retries,
+         base_backoff_ms
+       ) do
+    if attempt >= max_retries do
+      Logger.error(
+        "Failed to acquire pool lock for tenant #{tenant_id} host #{host}:#{port} pool #{pool_index} after #{attempt} attempts"
+      )
+
+      raise "Failed to acquire HTTP/2 pool lock after #{max_retries} attempts"
+    end
+
     pool_key = {tenant_id, host, port, :http2, pool_index}
     pool_name = get_http2_pool_name(tenant_id, host, port, pool_index)
     lock_key = {:lock, pool_key}
@@ -2665,9 +2696,21 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
         :ets.delete(@pool_registry, lock_key)
       end
     else
-      backoff_ms = min(@base_backoff_ms * :math.pow(2, attempt), 500) |> round()
+      backoff_ms =
+        min(base_backoff_ms * :math.pow(2, attempt), 500) |> round()
+
       Process.sleep(backoff_ms)
-      create_http2_pool_at_index(tenant_id, host, port, pool_index, opts, attempt + 1)
+
+      create_http2_pool_at_index(
+        tenant_id,
+        host,
+        port,
+        pool_index,
+        opts,
+        attempt + 1,
+        max_retries,
+        base_backoff_ms
+      )
     end
   end
 

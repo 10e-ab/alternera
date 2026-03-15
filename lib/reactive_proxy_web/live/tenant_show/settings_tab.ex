@@ -12,9 +12,10 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
   alias ReactiveProxy.Proxy.PoolManager
   alias ReactiveProxy.Settings
   alias ReactiveProxy.Settings.Defaults
+  alias ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers
 
   # Valid section names for settings - prevents atom table exhaustion from user input
-  @valid_sections ~w(basic masking redaction proxy file_storage rate_limits pool_tuning)a
+  @valid_sections ~w(basic masking redaction proxy file_storage rate_limits pool_tuning storage_tuning)a
 
   @rate_limit_fields [
     :rate_limit_enabled,
@@ -38,18 +39,33 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
     :http1_idle_timeout_ms,
     :http2_max_connections_per_host,
     :http2_busy_threshold,
+    :http2_call_timeout_ms,
     :http2_queue_timeout_ms,
     :http2_retry_max_attempts,
     :http2_retry_wait_increment_ms,
     :http2_fallback_to_http1,
     :http2_idle_timeout_ms,
-    :read_timeout_ms
+    :read_timeout_ms,
+    :inbound_http2_max_concurrent_streams
+  ]
+
+  @storage_tuning_fields [
+    :body_max_size_bytes,
+    :websocket_max_body_size_bytes
   ]
 
   @impl true
   def mount(socket) do
-    # Merge general defaults with pool defaults
-    all_defaults = Map.merge(Defaults.all(), Defaults.pool_defaults())
+    # Merge general defaults with pool defaults and storage defaults
+    storage_defaults = %{
+      body_max_size_bytes: Defaults.body_max_size_bytes(),
+      websocket_max_body_size_bytes: Defaults.websocket_max_body_size_bytes()
+    }
+
+    all_defaults =
+      Defaults.all()
+      |> Map.merge(Defaults.pool_defaults())
+      |> Map.merge(storage_defaults)
 
     socket =
       socket
@@ -73,7 +89,7 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
 
   @impl true
   def handle_event("edit_section", %{"section" => section}, socket) do
-    form_data = build_section_form_data(section, socket.assigns.tenant)
+    form_data = build_section_form_data(section, socket.assigns.tenant, socket.assigns.defaults)
 
     socket =
       socket
@@ -111,6 +127,10 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
         handle_successful_section_update(socket, updated_tenant, section, update_params, tenant)
 
       {:error, changeset} ->
+        Logger.error(
+          "Failed to update tenant #{tenant.id} section #{section}: #{inspect(changeset)}"
+        )
+
         {:noreply, assign(socket, :error, format_changeset_errors(changeset))}
     end
   end
@@ -191,11 +211,11 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
     send(self(), {:settings_tab_notify, msg})
   end
 
-  defp build_section_form_data("basic", tenant) do
+  defp build_section_form_data("basic", tenant, _defaults) do
     %{"name" => tenant.name}
   end
 
-  defp build_section_form_data("masking", tenant) do
+  defp build_section_form_data("masking", tenant, _defaults) do
     %{
       "mask_headers" => Enum.join(tenant.mask_headers || [], "\n"),
       "mask_query_params" => Enum.join(tenant.mask_query_params || [], "\n"),
@@ -204,7 +224,7 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
     }
   end
 
-  defp build_section_form_data("redaction", tenant) do
+  defp build_section_form_data("redaction", tenant, _defaults) do
     %{
       "redaction_enabled" => to_string(tenant.redaction_enabled || false),
       "redact_headers" => Enum.join(tenant.redact_headers || [], "\n"),
@@ -213,7 +233,7 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
     }
   end
 
-  defp build_section_form_data("proxy", tenant) do
+  defp build_section_form_data("proxy", tenant, _defaults) do
     %{
       "recording_mode" => to_string(tenant.recording_mode || :record_all),
       "ignored_hosts" => Enum.join(tenant.ignored_hosts || [], "\n"),
@@ -227,32 +247,35 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
     }
   end
 
-  defp build_section_form_data("file_storage", tenant) do
+  defp build_section_form_data("file_storage", tenant, _defaults) do
     %{
       "save_large_payload_to_file_domains" =>
         Enum.join(tenant.save_large_payload_to_file_domains || [], "\n")
     }
   end
 
-  defp build_section_form_data("rate_limits", tenant) do
+  defp build_section_form_data("rate_limits", tenant, _defaults) do
     Map.new(@rate_limit_fields, fn field ->
       default = if field == :rate_limit_enabled, do: false, else: ""
       {to_string(field), to_string(Map.get(tenant, field) || default)}
     end)
   end
 
-  defp build_section_form_data("pool_tuning", tenant) do
-    defaults = Defaults.pool_defaults()
-
+  defp build_section_form_data("pool_tuning", tenant, _defaults) do
     Map.new(@pool_tuning_fields, fn field ->
       tenant_value = Map.get(tenant, field)
-      default_value = Map.get(defaults, field)
-      # Store both the tenant value (or empty) and whether it's using default
-      {to_string(field), format_pool_setting(tenant_value, default_value)}
+      {to_string(field), format_pool_setting(tenant_value)}
     end)
   end
 
-  defp build_section_form_data(_section, _tenant), do: %{}
+  defp build_section_form_data("storage_tuning", tenant, _defaults) do
+    Map.new(@storage_tuning_fields, fn field ->
+      tenant_value = Map.get(tenant, field)
+      {to_string(field), format_pool_setting(tenant_value)}
+    end)
+  end
+
+  defp build_section_form_data(_section, _tenant, _defaults), do: %{}
 
   defp build_section_update_params("basic", params), do: %{name: params["name"]}
 
@@ -276,14 +299,13 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
 
   defp build_section_update_params("proxy", params) do
     %{
-      recording_mode: String.to_existing_atom(params["recording_mode"]),
+      recording_mode: safe_to_existing_atom(params["recording_mode"]),
       ignored_hosts: parse_list_field(params["ignored_hosts"]),
       recorded_hosts: parse_list_field(params["recorded_hosts"]),
-      outbound_protocol_preference:
-        String.to_existing_atom(params["outbound_protocol_preference"]),
-      inbound_protocol_preference: String.to_existing_atom(params["inbound_protocol_preference"]),
+      outbound_protocol_preference: safe_to_existing_atom(params["outbound_protocol_preference"]),
+      inbound_protocol_preference: safe_to_existing_atom(params["inbound_protocol_preference"]),
       websocket_enabled: params["websocket_enabled"] == "true",
-      retry_policy: String.to_existing_atom(params["retry_policy"]),
+      retry_policy: safe_to_existing_atom(params["retry_policy"]),
       enable_response_decompression: params["enable_response_decompression"] == "true"
     }
   end
@@ -324,12 +346,22 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
       http2_max_connections_per_host:
         parse_integer_field(params["http2_max_connections_per_host"]),
       http2_busy_threshold: parse_float_field(params["http2_busy_threshold"]),
+      http2_call_timeout_ms: parse_integer_field(params["http2_call_timeout_ms"]),
       http2_queue_timeout_ms: parse_integer_field(params["http2_queue_timeout_ms"]),
       http2_retry_max_attempts: parse_integer_field(params["http2_retry_max_attempts"]),
       http2_retry_wait_increment_ms: parse_integer_field(params["http2_retry_wait_increment_ms"]),
       http2_fallback_to_http1: parse_boolean_field(params["http2_fallback_to_http1"]),
       http2_idle_timeout_ms: parse_integer_field(params["http2_idle_timeout_ms"]),
-      read_timeout_ms: parse_integer_field(params["read_timeout_ms"])
+      read_timeout_ms: parse_integer_field(params["read_timeout_ms"]),
+      inbound_http2_max_concurrent_streams:
+        parse_integer_field(params["inbound_http2_max_concurrent_streams"])
+    }
+  end
+
+  defp build_section_update_params("storage_tuning", params) do
+    %{
+      body_max_size_bytes: parse_integer_field(params["body_max_size_bytes"]),
+      websocket_max_body_size_bytes: parse_integer_field(params["websocket_max_body_size_bytes"])
     }
   end
 
@@ -429,8 +461,8 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
 
   defp parse_integer_field(value) when is_binary(value) do
     case Integer.parse(value) do
-      {int, _} -> int
-      :error -> nil
+      {int, ""} -> int
+      _ -> nil
     end
   end
 
@@ -441,8 +473,8 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
 
   defp parse_float_field(value) when is_binary(value) do
     case Float.parse(value) do
-      {float, _} -> float
-      :error -> nil
+      {float, ""} -> float
+      _ -> nil
     end
   end
 
@@ -456,9 +488,22 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
   defp parse_boolean_field("false"), do: false
   defp parse_boolean_field(value) when is_boolean(value), do: value
 
+  # Safely convert string to existing atom, returning nil for unknown values.
+  # Unknown values are logged and passed as nil — Ash changeset validation
+  # will reject nil on non-nullable enum fields.
+  defp safe_to_existing_atom(nil), do: nil
+
+  defp safe_to_existing_atom(value) when is_binary(value) do
+    String.to_existing_atom(value)
+  rescue
+    ArgumentError ->
+      Logger.warning("[SettingsTab] Unknown atom value in form submission: #{inspect(value)}")
+      nil
+  end
+
   # Format pool setting for display in form
-  defp format_pool_setting(nil, _default), do: ""
-  defp format_pool_setting(value, _default), do: to_string(value)
+  defp format_pool_setting(nil), do: ""
+  defp format_pool_setting(value), do: to_string(value)
 
   defp format_changeset_errors(%Ash.Changeset{errors: errors}) when errors != [] do
     Enum.map_join(errors, ", ", fn error ->
@@ -471,4 +516,6 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
   end
 
   defp format_changeset_errors(_), do: "Unknown error"
+
+  defp format_bytes(bytes), do: FormatHelpers.format_bytes(bytes)
 end

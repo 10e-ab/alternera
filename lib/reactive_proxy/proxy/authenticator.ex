@@ -19,9 +19,9 @@ defmodule ReactiveProxy.Proxy.Authenticator do
   require Logger
   alias ReactiveProxy.Accounts.ProxyUser
   alias ReactiveProxy.Proxy.AuthRateLimiter
+  alias ReactiveProxy.Settings.Defaults
 
-  # Cache TTL: 5 minutes
-  @cache_ttl_ms 5 * 60 * 1000
+  defp cache_ttl_ms, do: Defaults.auth_cache_ttl_ms()
 
   # Default table names
   @default_auth_table :proxy_auth_cache
@@ -397,8 +397,10 @@ defmodule ReactiveProxy.Proxy.Authenticator do
     current_time = System.monotonic_time(:millisecond)
 
     # Check if cache was recently refreshed successfully (not just locked)
+    ttl = cache_ttl_ms()
+
     case :ets.lookup(ip_table, :last_refresh) do
-      [{:last_refresh, last_refresh}] when current_time - last_refresh < @cache_ttl_ms ->
+      [{:last_refresh, last_refresh}] when current_time - last_refresh < ttl ->
         # Cache is still valid, no refresh needed
         :ok
 
@@ -527,7 +529,7 @@ defmodule ReactiveProxy.Proxy.Authenticator do
       case ReactiveProxy.Repo.all(query) do
         ip_addresses when is_list(ip_addresses) ->
           current_time = System.monotonic_time(:millisecond)
-          expiry = current_time + @cache_ttl_ms
+          expiry = current_time + cache_ttl_ms()
 
           # Clear old IP entries (keep lock and last_refresh markers)
           :ets.match_delete(ip_table, {:_, :_, :_, :_, :_, :_, :_, :_, :_})
@@ -625,7 +627,7 @@ defmodule ReactiveProxy.Proxy.Authenticator do
 
   defp update_cache(cache_key, value) do
     auth_table = auth_table_name()
-    expiry = System.monotonic_time(:millisecond) + @cache_ttl_ms
+    expiry = System.monotonic_time(:millisecond) + cache_ttl_ms()
     :ets.insert(auth_table, {cache_key, value, expiry})
   end
 

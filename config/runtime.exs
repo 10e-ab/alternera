@@ -1,5 +1,43 @@
 import Config
 
+# Safe environment variable parsing helpers.
+# Return nil when the env var is unset; raise with the var name on bad values.
+# Note: these validate format (strict integer/float, no trailing chars) but not
+# range. Range validation is intentionally left to each consumer (Ash constraints,
+# GenServer init, etc.) since valid ranges differ per setting.
+env_int = fn env_var ->
+  case System.get_env(env_var) do
+    nil ->
+      nil
+
+    val ->
+      case Integer.parse(val) do
+        {int, ""} -> int
+        _ -> raise ArgumentError, "expected #{env_var} to be an integer, got: #{inspect(val)}"
+      end
+  end
+end
+
+env_int_or = fn env_var, default ->
+  case env_int.(env_var) do
+    nil -> default
+    val -> val
+  end
+end
+
+env_float = fn env_var ->
+  case System.get_env(env_var) do
+    nil ->
+      nil
+
+    val ->
+      case Float.parse(val) do
+        {float, ""} -> float
+        _ -> raise ArgumentError, "expected #{env_var} to be a float, got: #{inspect(val)}"
+      end
+  end
+end
+
 # config/runtime.exs is executed for all environments, including
 # during releases. It is executed after compilation and before the
 # system starts, so it is typically used to load production configuration
@@ -111,31 +149,34 @@ end
 # REACTIVE_PROXY_MAX_TOTAL_CONNECTIONS: Max total connections across all tenants
 proxy_overrides =
   [
-    if(env = System.get_env("REACTIVE_PROXY_PORT"), do: {:port, String.to_integer(env)}),
-    if(env = System.get_env("REACTIVE_PROXY_ACCEPT_WORKERS"),
-      do: {:accept_workers, String.to_integer(env)}
+    if(val = env_int.("REACTIVE_PROXY_PORT"), do: {:port, val}),
+    if(val = env_int.("REACTIVE_PROXY_ACCEPT_WORKERS"),
+      do: {:accept_workers, val}
     ),
-    if(env = System.get_env("REACTIVE_PROXY_MAX_PENDING_HANDSHAKES"),
-      do: {:max_pending_handshakes, String.to_integer(env)}
+    if(val = env_int.("REACTIVE_PROXY_MAX_PENDING_HANDSHAKES"),
+      do: {:max_pending_handshakes, val}
     ),
-    if(env = System.get_env("REACTIVE_PROXY_MAX_TOTAL_CONNECTIONS"),
-      do: {:max_total_connections, String.to_integer(env)}
+    if(val = env_int.("REACTIVE_PROXY_MAX_TOTAL_CONNECTIONS"),
+      do: {:max_total_connections, val}
     ),
     # Security hardening settings
-    if(env = System.get_env("REACTIVE_PROXY_MAX_CONNECTIONS_PER_IP"),
-      do: {:max_connections_per_ip, String.to_integer(env)}
+    if(val = env_int.("REACTIVE_PROXY_MAX_CONNECTIONS_PER_IP"),
+      do: {:max_connections_per_ip, val}
     ),
-    if(env = System.get_env("REACTIVE_PROXY_MAX_HEADER_COUNT"),
-      do: {:max_header_count, String.to_integer(env)}
+    if(val = env_int.("REACTIVE_PROXY_MAX_HEADER_COUNT"),
+      do: {:max_header_count, val}
     ),
-    if(env = System.get_env("REACTIVE_PROXY_MAX_HEADER_SIZE_BYTES"),
-      do: {:max_header_size_bytes, String.to_integer(env)}
+    if(val = env_int.("REACTIVE_PROXY_MAX_HEADER_SIZE_BYTES"),
+      do: {:max_header_size_bytes, val}
     ),
-    if(env = System.get_env("REACTIVE_PROXY_FAILED_AUTH_MAX_ATTEMPTS"),
-      do: {:failed_auth_max_attempts, String.to_integer(env)}
+    if(val = env_int.("REACTIVE_PROXY_FAILED_AUTH_MAX_ATTEMPTS"),
+      do: {:failed_auth_max_attempts, val}
     ),
-    if(env = System.get_env("REACTIVE_PROXY_FAILED_AUTH_BLOCK_DURATION_MS"),
-      do: {:failed_auth_block_duration_ms, String.to_integer(env)}
+    if(val = env_int.("REACTIVE_PROXY_FAILED_AUTH_BLOCK_DURATION_MS"),
+      do: {:failed_auth_block_duration_ms, val}
+    ),
+    if(val = env_int.("REACTIVE_PROXY_FAILED_AUTH_CLEANUP_INTERVAL_MS"),
+      do: {:failed_auth_cleanup_interval_ms, val}
     )
   ]
   |> Enum.reject(&is_nil/1)
@@ -154,26 +195,26 @@ if proxy_overrides != [], do: config(:reactive_proxy, :proxy, proxy_overrides)
 # REACTIVE_PROXY_INBOUND_HTTP2_MAX_CONCURRENT_STREAMS: HTTP/2 max concurrent streams
 inbound_overrides =
   [
-    if(env = System.get_env("REACTIVE_PROXY_INBOUND_INITIAL_REQUEST_TIMEOUT_MS"),
-      do: {:initial_request_timeout_ms, String.to_integer(env)}
+    if(val = env_int.("REACTIVE_PROXY_INBOUND_INITIAL_REQUEST_TIMEOUT_MS"),
+      do: {:initial_request_timeout_ms, val}
     ),
-    if(env = System.get_env("REACTIVE_PROXY_INBOUND_HEADERS_TIMEOUT_MS"),
-      do: {:headers_timeout_ms, String.to_integer(env)}
+    if(val = env_int.("REACTIVE_PROXY_INBOUND_HEADERS_TIMEOUT_MS"),
+      do: {:headers_timeout_ms, val}
     ),
-    if(env = System.get_env("REACTIVE_PROXY_INBOUND_BODY_TIMEOUT_MS"),
-      do: {:body_timeout_ms, String.to_integer(env)}
+    if(val = env_int.("REACTIVE_PROXY_INBOUND_BODY_TIMEOUT_MS"),
+      do: {:body_timeout_ms, val}
     ),
-    if(env = System.get_env("REACTIVE_PROXY_INBOUND_IDLE_TIMEOUT_MS"),
-      do: {:idle_timeout_ms, String.to_integer(env)}
+    if(val = env_int.("REACTIVE_PROXY_INBOUND_IDLE_TIMEOUT_MS"),
+      do: {:idle_timeout_ms, val}
     ),
-    if(env = System.get_env("REACTIVE_PROXY_INBOUND_TUNNEL_IDLE_TIMEOUT_MS"),
-      do: {:tunnel_idle_timeout_ms, String.to_integer(env)}
+    if(val = env_int.("REACTIVE_PROXY_INBOUND_TUNNEL_IDLE_TIMEOUT_MS"),
+      do: {:tunnel_idle_timeout_ms, val}
     ),
-    if(env = System.get_env("REACTIVE_PROXY_INBOUND_HTTP2_MAX_CONCURRENT_STREAMS"),
-      do: {:http2_max_concurrent_streams, String.to_integer(env)}
+    if(val = env_int.("REACTIVE_PROXY_INBOUND_HTTP2_MAX_CONCURRENT_STREAMS"),
+      do: {:http2_max_concurrent_streams, val}
     ),
-    if(env = System.get_env("REACTIVE_PROXY_INBOUND_HTTP2_INITIAL_MAX_CONCURRENT_STREAMS"),
-      do: {:http2_initial_max_concurrent_streams, String.to_integer(env)}
+    if(val = env_int.("REACTIVE_PROXY_INBOUND_HTTP2_INITIAL_MAX_CONCURRENT_STREAMS"),
+      do: {:http2_initial_max_concurrent_streams, val}
     )
   ]
   |> Enum.reject(&is_nil/1)
@@ -194,81 +235,144 @@ if inbound_overrides != [], do: config(:reactive_proxy, :inbound, inbound_overri
 # REACTIVE_PROXY_OUTBOUND_RESPONSE_TIMEOUT_MS: Wait for upstream server to respond
 outbound_overrides =
   [
-    if(env = System.get_env("REACTIVE_PROXY_OUTBOUND_HTTP1_POOL_SIZE"),
-      do: {:http1_pool_size, String.to_integer(env)}
+    if(val = env_int.("REACTIVE_PROXY_OUTBOUND_HTTP1_POOL_SIZE"),
+      do: {:http1_pool_size, val}
     ),
-    if(env = System.get_env("REACTIVE_PROXY_OUTBOUND_HTTP1_POOL_TIMEOUT_MS"),
-      do: {:http1_pool_timeout_ms, String.to_integer(env)}
+    if(val = env_int.("REACTIVE_PROXY_OUTBOUND_HTTP1_POOL_TIMEOUT_MS"),
+      do: {:http1_pool_timeout_ms, val}
     ),
-    if(env = System.get_env("REACTIVE_PROXY_OUTBOUND_HTTP1_IDLE_TIMEOUT_MS"),
-      do: {:http1_idle_timeout_ms, String.to_integer(env)}
+    if(val = env_int.("REACTIVE_PROXY_OUTBOUND_HTTP1_IDLE_TIMEOUT_MS"),
+      do: {:http1_idle_timeout_ms, val}
     ),
-    if(env = System.get_env("REACTIVE_PROXY_OUTBOUND_HTTP2_MAX_CONCURRENT_STREAMS_FALLBACK"),
-      do: {:http2_max_concurrent_streams_fallback, String.to_integer(env)}
+    if(val = env_int.("REACTIVE_PROXY_OUTBOUND_HTTP2_MAX_CONCURRENT_STREAMS_FALLBACK"),
+      do: {:http2_max_concurrent_streams_fallback, val}
     ),
-    if(env = System.get_env("REACTIVE_PROXY_OUTBOUND_HTTP2_MAX_CONNECTIONS_PER_HOST"),
-      do: {:http2_max_connections_per_host, String.to_integer(env)}
+    if(val = env_int.("REACTIVE_PROXY_OUTBOUND_HTTP2_MAX_CONNECTIONS_PER_HOST"),
+      do: {:http2_max_connections_per_host, val}
     ),
-    if(env = System.get_env("REACTIVE_PROXY_OUTBOUND_HTTP2_BUSY_THRESHOLD"),
-      do: {:http2_busy_threshold, String.to_float(env)}
+    if(val = env_float.("REACTIVE_PROXY_OUTBOUND_HTTP2_BUSY_THRESHOLD"),
+      do: {:http2_busy_threshold, val}
     ),
-    if(env = System.get_env("REACTIVE_PROXY_OUTBOUND_HTTP2_QUEUE_TIMEOUT_MS"),
-      do: {:http2_queue_timeout_ms, String.to_integer(env)}
+    if(val = env_int.("REACTIVE_PROXY_OUTBOUND_HTTP2_QUEUE_TIMEOUT_MS"),
+      do: {:http2_queue_timeout_ms, val}
     ),
-    if(env = System.get_env("REACTIVE_PROXY_OUTBOUND_HTTP2_RETRY_MAX_ATTEMPTS"),
-      do: {:http2_retry_max_attempts, String.to_integer(env)}
+    if(val = env_int.("REACTIVE_PROXY_OUTBOUND_HTTP2_RETRY_MAX_ATTEMPTS"),
+      do: {:http2_retry_max_attempts, val}
     ),
-    if(env = System.get_env("REACTIVE_PROXY_OUTBOUND_HTTP2_RETRY_WAIT_INCREMENT_MS"),
-      do: {:http2_retry_wait_increment_ms, String.to_integer(env)}
+    if(val = env_int.("REACTIVE_PROXY_OUTBOUND_HTTP2_RETRY_WAIT_INCREMENT_MS"),
+      do: {:http2_retry_wait_increment_ms, val}
     ),
-    # Support both old and new env var names for backward compatibility
+    # Support both old and new env var names for backward compatibility.
+    # env_int returns nil when unset, so || chains to the fallback var.
     if(
-      env =
-        System.get_env("REACTIVE_PROXY_OUTBOUND_READ_TIMEOUT_MS") ||
-          System.get_env("REACTIVE_PROXY_OUTBOUND_RESPONSE_TIMEOUT_MS"),
-      do: {:read_timeout_ms, String.to_integer(env)}
+      val =
+        env_int.("REACTIVE_PROXY_OUTBOUND_READ_TIMEOUT_MS") ||
+          env_int.("REACTIVE_PROXY_OUTBOUND_RESPONSE_TIMEOUT_MS"),
+      do: {:read_timeout_ms, val}
     )
   ]
   |> Enum.reject(&is_nil/1)
 
 if outbound_overrides != [], do: config(:reactive_proxy, :outbound, outbound_overrides)
 
+# Body storage thresholds
+# Override the default inline/max body size limits
+#
+# NOTE: The sections above (:proxy, :inbound, :outbound) use `config/3` which
+# REPLACES the entire key — this works because `proxy_setting/2` in Defaults
+# falls through both `:proxy` (env overrides) and `:proxy_defaults` (config.exs).
+# The sections below merge INTO :proxy_defaults directly via Keyword.merge,
+# because their keys live in :proxy_defaults and aren't read via proxy_setting/2.
+body_storage_overrides =
+  [
+    if(val = env_int.("REACTIVE_PROXY_BODY_INLINE_THRESHOLD_BYTES"),
+      do: {:body_inline_threshold_bytes, val}
+    ),
+    if(val = env_int.("REACTIVE_PROXY_BODY_MAX_SIZE_BYTES"),
+      do: {:body_max_size_bytes, val}
+    ),
+    if(val = env_int.("REACTIVE_PROXY_WEBSOCKET_MAX_BODY_SIZE_BYTES"),
+      do: {:websocket_max_body_size_bytes, val}
+    ),
+    if(val = env_int.("REACTIVE_PROXY_WEBSOCKET_MAX_IN_MEMORY_SESSIONS"),
+      do: {:websocket_max_in_memory_sessions, val}
+    )
+  ]
+  |> Enum.reject(&is_nil/1)
+
+if body_storage_overrides != [] do
+  existing = Application.get_env(:reactive_proxy, :proxy_defaults, [])
+  config :reactive_proxy, :proxy_defaults, Keyword.merge(existing, body_storage_overrides)
+end
+
+# Cache TTL overrides
+cache_ttl_overrides =
+  [
+    if(val = env_int.("REACTIVE_PROXY_AUTH_CACHE_TTL_MS"),
+      do: {:auth_cache_ttl_ms, val}
+    ),
+    if(val = env_int.("REACTIVE_PROXY_API_KEY_CACHE_TTL_MS"),
+      do: {:api_key_cache_ttl_ms, val}
+    ),
+    if(val = env_int.("REACTIVE_PROXY_SETTINGS_REFRESH_MS"),
+      do: {:settings_refresh_ms, val}
+    ),
+    if(val = env_int.("REACTIVE_PROXY_PROTOCOL_CACHE_TTL_MS"),
+      do: {:protocol_cache_ttl_ms, val}
+    ),
+    if(val = env_int.("REACTIVE_PROXY_PROTOCOL_BLACKLIST_TTL_MS"),
+      do: {:protocol_blacklist_ttl_ms, val}
+    )
+  ]
+  |> Enum.reject(&is_nil/1)
+
+if cache_ttl_overrides != [] do
+  existing = Application.get_env(:reactive_proxy, :cache_ttls, [])
+  config :reactive_proxy, :cache_ttls, Keyword.merge(existing, cache_ttl_overrides)
+end
+
+# Monitoring overrides
+monitoring_overrides =
+  [
+    if(val = env_int.("REACTIVE_PROXY_SOCKET_WARNING_THRESHOLD"),
+      do: {:socket_warning_threshold, val}
+    ),
+    if(val = env_int.("REACTIVE_PROXY_SOCKET_CRITICAL_THRESHOLD"),
+      do: {:socket_critical_threshold, val}
+    ),
+    if(val = env_int.("REACTIVE_PROXY_CONNECTION_IDLE_TIMEOUT_S"),
+      do: {:connection_idle_timeout_s, val}
+    ),
+    if(val = env_int.("REACTIVE_PROXY_STATS_FLUSH_INTERVAL_MS"),
+      do: {:stats_flush_interval_ms, val}
+    )
+  ]
+  |> Enum.reject(&is_nil/1)
+
+if monitoring_overrides != [] do
+  existing = Application.get_env(:reactive_proxy, :monitoring, [])
+  config :reactive_proxy, :monitoring, Keyword.merge(existing, monitoring_overrides)
+end
+
 # Partition-based retention configuration
 # Controls how long data is kept before cleanup
+retention_default = env_int_or.("RETENTION_DEFAULT_WEEKS", 4)
+
 config :reactive_proxy, :retention,
-  min_weeks: String.to_integer(System.get_env("RETENTION_MIN_WEEKS") || "1"),
-  max_weeks: String.to_integer(System.get_env("RETENTION_MAX_WEEKS") || "12"),
-  default_weeks: String.to_integer(System.get_env("RETENTION_DEFAULT_WEEKS") || "4"),
-  websocket_default_weeks:
-    String.to_integer(
-      System.get_env("WEBSOCKET_RETENTION_DEFAULT_WEEKS") ||
-        System.get_env("RETENTION_DEFAULT_WEEKS") || "4"
-    ),
+  min_weeks: env_int_or.("RETENTION_MIN_WEEKS", 1),
+  max_weeks: env_int_or.("RETENTION_MAX_WEEKS", 12),
+  default_weeks: retention_default,
+  websocket_default_weeks: env_int_or.("WEBSOCKET_RETENTION_DEFAULT_WEEKS", retention_default),
   rule_executions_default_weeks:
-    String.to_integer(
-      System.get_env("RULE_EXECUTIONS_RETENTION_DEFAULT_WEEKS") ||
-        System.get_env("RETENTION_DEFAULT_WEEKS") || "4"
-    ),
+    env_int_or.("RULE_EXECUTIONS_RETENTION_DEFAULT_WEEKS", retention_default),
   test_executions_default_weeks:
-    String.to_integer(
-      System.get_env("TEST_EXECUTIONS_RETENTION_DEFAULT_WEEKS") ||
-        System.get_env("RETENTION_DEFAULT_WEEKS") || "4"
-    ),
+    env_int_or.("TEST_EXECUTIONS_RETENTION_DEFAULT_WEEKS", retention_default),
   passthrough_stats_default_weeks:
-    String.to_integer(
-      System.get_env("PASSTHROUGH_STATS_RETENTION_DEFAULT_WEEKS") ||
-        System.get_env("RETENTION_DEFAULT_WEEKS") || "4"
-    ),
+    env_int_or.("PASSTHROUGH_STATS_RETENTION_DEFAULT_WEEKS", retention_default),
   certificate_errors_default_weeks:
-    String.to_integer(
-      System.get_env("CERTIFICATE_ERRORS_RETENTION_DEFAULT_WEEKS") ||
-        System.get_env("RETENTION_DEFAULT_WEEKS") || "4"
-    ),
+    env_int_or.("CERTIFICATE_ERRORS_RETENTION_DEFAULT_WEEKS", retention_default),
   performance_metrics_default_weeks:
-    String.to_integer(
-      System.get_env("PERFORMANCE_METRICS_RETENTION_DEFAULT_WEEKS") ||
-        System.get_env("RETENTION_DEFAULT_WEEKS") || "4"
-    )
+    env_int_or.("PERFORMANCE_METRICS_RETENTION_DEFAULT_WEEKS", retention_default)
 
 # Log rotation configuration from environment variables
 # These override the defaults set in config.exs
@@ -282,25 +386,25 @@ if log_rotation_enabled do
     debug: [
       filename: "debug.log",
       # Default 50MB, override with LOG_DEBUG_MAX_BYTES (in bytes)
-      max_no_bytes: String.to_integer(System.get_env("LOG_DEBUG_MAX_BYTES") || "52428800"),
+      max_no_bytes: env_int_or.("LOG_DEBUG_MAX_BYTES", 52_428_800),
       # Default 3 files, override with LOG_DEBUG_MAX_FILES
-      max_no_files: String.to_integer(System.get_env("LOG_DEBUG_MAX_FILES") || "3"),
+      max_no_files: env_int_or.("LOG_DEBUG_MAX_FILES", 3),
       compress_on_rotate: true
     ],
     info: [
       filename: "reactive_proxy.log",
       # Default 50MB, override with LOG_INFO_MAX_BYTES (in bytes)
-      max_no_bytes: String.to_integer(System.get_env("LOG_INFO_MAX_BYTES") || "52428800"),
+      max_no_bytes: env_int_or.("LOG_INFO_MAX_BYTES", 52_428_800),
       # Default 5 files, override with LOG_INFO_MAX_FILES
-      max_no_files: String.to_integer(System.get_env("LOG_INFO_MAX_FILES") || "5"),
+      max_no_files: env_int_or.("LOG_INFO_MAX_FILES", 5),
       compress_on_rotate: true
     ],
     error: [
       filename: "error.log",
       # Default 10MB, override with LOG_ERROR_MAX_BYTES (in bytes)
-      max_no_bytes: String.to_integer(System.get_env("LOG_ERROR_MAX_BYTES") || "10485760"),
+      max_no_bytes: env_int_or.("LOG_ERROR_MAX_BYTES", 10_485_760),
       # Default 10 files, override with LOG_ERROR_MAX_FILES
-      max_no_files: String.to_integer(System.get_env("LOG_ERROR_MAX_FILES") || "10"),
+      max_no_files: env_int_or.("LOG_ERROR_MAX_FILES", 10),
       compress_on_rotate: true
     ]
 else
@@ -317,7 +421,7 @@ if config_env() in [:dev, :test] do
       if(env = System.get_env("DB_PASSWORD"), do: {:password, env}),
       if(env = System.get_env("DB_HOST"), do: {:hostname, env}),
       if(env = System.get_env("DB_NAME"), do: {:database, env}),
-      if(env = System.get_env("DB_PORT"), do: {:port, String.to_integer(env)})
+      if(val = env_int.("DB_PORT"), do: {:port, val})
     ]
     |> Enum.reject(&is_nil/1)
 
@@ -329,9 +433,8 @@ if config_env() in [:dev, :test] do
     end
   end
 
-  if env = System.get_env("PORT") do
-    config :reactive_proxy, ReactiveProxyWeb.Endpoint,
-      http: [ip: {0, 0, 0, 0}, port: String.to_integer(env)]
+  if val = env_int.("PORT") do
+    config :reactive_proxy, ReactiveProxyWeb.Endpoint, http: [ip: {0, 0, 0, 0}, port: val]
   end
 end
 
@@ -348,7 +451,7 @@ if config_env() == :prod do
   config :reactive_proxy, ReactiveProxy.Repo,
     # ssl: true,
     url: database_url,
-    pool_size: String.to_integer(System.get_env("POOL_SIZE") || "10"),
+    pool_size: env_int_or.("POOL_SIZE", 10),
     # For machines with several cores, consider starting multiple pools of `pool_size`
     # pool_count: 4,
     socket_options: maybe_ipv6
@@ -358,7 +461,7 @@ if config_env() == :prod do
   # Higher queue_target/interval to tolerate bursts under heavy proxy load
   config :reactive_proxy, ReactiveProxy.TrafficRepo,
     url: database_url,
-    pool_size: String.to_integer(System.get_env("TRAFFIC_POOL_SIZE") || "20"),
+    pool_size: env_int_or.("TRAFFIC_POOL_SIZE", 20),
     queue_target: 5_000,
     queue_interval: 5_000,
     socket_options: maybe_ipv6
@@ -366,7 +469,7 @@ if config_env() == :prod do
   # ObanRepo for background jobs (keeps Oban queries out of app metrics)
   config :reactive_proxy, ReactiveProxy.ObanRepo,
     url: database_url,
-    pool_size: String.to_integer(System.get_env("OBAN_POOL_SIZE") || "1"),
+    pool_size: env_int_or.("OBAN_POOL_SIZE", 1),
     socket_options: maybe_ipv6
 
   # The secret key base is used to sign/encrypt cookies and other secrets.
@@ -382,7 +485,7 @@ if config_env() == :prod do
       """
 
   host = System.get_env("PHX_HOST") || "example.com"
-  port = String.to_integer(System.get_env("PORT") || "4000")
+  port = env_int_or.("PORT", 4000)
 
   # DNS clustering for distributed Elixir nodes
   # Only configure if DNS_CLUSTER_QUERY is explicitly set and not empty
@@ -476,7 +579,7 @@ if config_env() == :prod do
     config :reactive_proxy, ReactiveProxy.Mailer,
       adapter: Swoosh.Adapters.SMTP,
       relay: System.get_env("SMTP_RELAY"),
-      port: String.to_integer(System.get_env("SMTP_PORT") || "587"),
+      port: env_int_or.("SMTP_PORT", 587),
       username: System.get_env("SMTP_USERNAME"),
       password: System.get_env("SMTP_PASSWORD"),
       ssl: System.get_env("SMTP_SSL") == "true",

@@ -253,7 +253,8 @@ defmodule ReactiveProxy.Settings do
     :http2_retry_wait_increment_ms,
     :http2_fallback_to_http1,
     :http2_idle_timeout_ms,
-    :read_timeout_ms
+    :read_timeout_ms,
+    :inbound_http2_max_concurrent_streams
   ]
 
   @doc """
@@ -317,6 +318,56 @@ defmodule ReactiveProxy.Settings do
   Get the list of pool setting keys.
   """
   def pool_setting_keys, do: @pool_setting_keys
+
+  # ============================================================================
+  # Storage & Buffer Settings (per-tenant with global fallback)
+  # ============================================================================
+
+  @storage_setting_keys [
+    :body_max_size_bytes,
+    :websocket_max_body_size_bytes
+  ]
+
+  @doc """
+  Get all storage/buffer tuning settings for a tenant with global default fallback.
+  """
+  def get_storage_config(tenant_id) do
+    tenant_settings = get_settings(tenant_id)
+
+    defaults = %{
+      body_max_size_bytes: Defaults.body_max_size_bytes(),
+      websocket_max_body_size_bytes: Defaults.websocket_max_body_size_bytes()
+    }
+
+    Map.new(@storage_setting_keys, fn key ->
+      case Map.get(tenant_settings, key) do
+        nil -> {key, Map.get(defaults, key)}
+        value -> {key, value}
+      end
+    end)
+  end
+
+  @doc """
+  Get a specific storage/buffer setting for a tenant with global default fallback.
+  """
+  def get_storage_setting(tenant_id, key) when key in @storage_setting_keys do
+    tenant_settings = get_settings(tenant_id)
+
+    case Map.get(tenant_settings, key) do
+      nil -> storage_default(key)
+      value -> value
+    end
+  end
+
+  defp storage_default(:body_max_size_bytes), do: Defaults.body_max_size_bytes()
+
+  defp storage_default(:websocket_max_body_size_bytes),
+    do: Defaults.websocket_max_body_size_bytes()
+
+  @doc """
+  Get the list of storage setting keys.
+  """
+  def storage_setting_keys, do: @storage_setting_keys
 
   # ============================================================================
   # Ignore List Management

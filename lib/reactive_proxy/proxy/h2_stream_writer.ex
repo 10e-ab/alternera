@@ -42,6 +42,7 @@ defmodule ReactiveProxy.Proxy.H2StreamWriter do
   alias ReactiveProxy.Proxy.FlowControl.Config, as: FlowControlConfig
   alias ReactiveProxy.Proxy.HPAXWriterAgent
   alias ReactiveProxy.Proxy.Response
+  alias ReactiveProxy.Settings.Defaults
   alias ReactiveProxy.StreamingBodyCollector
 
   @frame_type_data 0x00
@@ -83,6 +84,7 @@ defmodule ReactiveProxy.Proxy.H2StreamWriter do
     high_watermark_bytes: 524_288,
     low_watermark_bytes: 65_536,
     batch_threshold_bytes: 65_536,
+    flow_control_poll_ms: 200,
     # Stream-level window (local to this writer)
     stream_window: 65_535
   ]
@@ -145,6 +147,7 @@ defmodule ReactiveProxy.Proxy.H2StreamWriter do
       high_watermark_bytes: Map.get(flow_config, :writer_high_watermark_bytes, 524_288),
       low_watermark_bytes: Map.get(flow_config, :writer_low_watermark_bytes, 65_536),
       batch_threshold_bytes: Map.get(flow_config, :write_batch_threshold_bytes, 65_536),
+      flow_control_poll_ms: flow_control_poll_ms(),
       outbound_window: outbound_window,
       stream_window: stream_window
     }
@@ -924,8 +927,9 @@ defmodule ReactiveProxy.Proxy.H2StreamWriter do
   # but the notification message ({:connection_window_update}) is only sent to
   # writers in active_writers. If the writer is removed from active_writers
   # (e.g., due to a race), it won't receive messages but atomics will still be
-  # updated. Polling every 200ms ensures the writer notices the update.
-  @flow_control_poll_ms 200
+  # updated. Polling ensures the writer notices the update.
+  defp flow_control_poll_ms,
+    do: Defaults.pool_internal(:flow_control_poll_ms, 200)
 
   defp wait_for_window_update(state) do
     timeout = FlowControlConfig.get(:flow_control_timeout_ms)
@@ -953,7 +957,7 @@ defmodule ReactiveProxy.Proxy.H2StreamWriter do
         # The connection window atomics are updated by the handler even if this
         # writer has been removed from active_writers (no messages sent).
         # Polling ensures we notice atomics updates without relying on messages.
-        poll_ms = min(remaining, @flow_control_poll_ms)
+        poll_ms = min(remaining, state.flow_control_poll_ms)
 
         receive do
           {:stream_window_update, increment} ->

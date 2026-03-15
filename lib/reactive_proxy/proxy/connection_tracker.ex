@@ -14,9 +14,11 @@ defmodule ReactiveProxy.Proxy.ConnectionTracker do
 
   require Logger
 
+  alias ReactiveProxy.Settings.Defaults
+
   @table :proxy_connections
-  # 5 minutes
-  @idle_timeout_seconds 300
+  defp idle_timeout_seconds,
+    do: Defaults.monitoring(:connection_idle_timeout_s, 300)
 
   @type conn_type :: :pending | :http | :https | :http2 | :websocket
 
@@ -137,7 +139,7 @@ defmodule ReactiveProxy.Proxy.ConnectionTracker do
   def cleanup_stale do
     if table_exists?() do
       now = :os.system_time(:second)
-      stale_threshold = now - @idle_timeout_seconds
+      stale_threshold = now - idle_timeout_seconds()
 
       # Select connections where last_activity < stale_threshold
       stale =
@@ -154,7 +156,7 @@ defmodule ReactiveProxy.Proxy.ConnectionTracker do
           type_str = format_conn_type(conn_type)
 
           Logger.warning(
-            "Killing stale #{type_str} connection #{conn_id} (idle for >#{@idle_timeout_seconds}s)"
+            "Killing stale #{type_str} connection #{conn_id} (idle for >#{idle_timeout_seconds()}s)"
           )
 
           Process.exit(pid, :timeout)

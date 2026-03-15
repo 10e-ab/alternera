@@ -9,12 +9,17 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
   use GenServer
   require Logger
 
+  alias ReactiveProxy.Settings.Defaults
   alias ReactiveProxy.TrafficRepo
 
   @ets_table :passthrough_stats
-  @default_flush_interval :timer.minutes(1)
   # Removed broadcast interval - now broadcasting immediately
-  @default_cleanup_interval :timer.minutes(5)
+
+  defp default_flush_interval,
+    do: Defaults.monitoring(:stats_flush_interval_ms, 60_000)
+
+  defp default_cleanup_interval,
+    do: Defaults.monitoring(:stats_cleanup_interval_ms, 300_000)
 
   # Client API
 
@@ -92,8 +97,8 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
     end
 
     # Get intervals from opts or use defaults
-    flush_interval = Keyword.get(opts, :flush_interval, @default_flush_interval)
-    cleanup_interval = Keyword.get(opts, :cleanup_interval, @default_cleanup_interval)
+    flush_interval = Keyword.get(opts, :flush_interval, default_flush_interval())
+    cleanup_interval = Keyword.get(opts, :cleanup_interval, default_cleanup_interval())
 
     # Schedule periodic tasks
     schedule_flush(flush_interval)

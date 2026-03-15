@@ -2,17 +2,27 @@ defmodule ReactiveProxy.BodyStorage do
   @moduledoc """
   Handles storage and retrieval of request/response bodies.
 
-  For small bodies (< 64KB), stores inline in the database.
-  For large bodies (>= 64KB), stores on disk and saves file path in database.
+  For small bodies (< inline threshold), stores inline in the database.
+  For large bodies (>= inline threshold), stores on disk and saves file path in database.
 
+  Thresholds are configured via proxy_defaults config (see `ReactiveProxy.Settings.Defaults`).
   """
 
   require Logger
 
-  # 64KB
-  @inline_threshold 64 * 1024
-  # 100MB max
-  @max_body_size 100 * 1024 * 1024
+  alias ReactiveProxy.Settings.Defaults
+
+  # Falls back to Defaults when HttpProxyServer hasn't started yet (e.g. in tests).
+  # HttpProxyServer.init/1 caches this value into persistent_term for zero-cost hot-path reads.
+  defp inline_threshold do
+    :persistent_term.get(
+      {ReactiveProxy.Proxy.HttpProxyServer, :streaming_threshold},
+      Defaults.body_inline_threshold_bytes()
+    )
+  end
+
+  defp max_body_size(tenant_id),
+    do: ReactiveProxy.Settings.get_storage_setting(tenant_id, :body_max_size_bytes)
 
   # Content type to file extension mapping
   @content_type_extensions %{
@@ -94,9 +104,9 @@ defmodule ReactiveProxy.BodyStorage do
   Call decompress_response_body/2 first if you need to decompress.
 
   Storage logic:
-  - Bodies <64KB: stored inline
-  - Bodies >64KB from domains in save_large_payload_to_file_domains: stored to file
-  - Bodies >64KB from other domains: truncated to 64KB and stored inline
+  - Bodies below inline threshold: stored inline in DB
+  - Bodies above inline threshold from domains in save_large_payload_to_file_domains: stored to file
+  - Bodies above inline threshold from other domains: truncated to inline threshold and stored inline
   """
   @spec store_body(
           binary(),
@@ -128,12 +138,14 @@ defmodule ReactiveProxy.BodyStorage do
     # Use original_body_size if provided (for streaming uploads where body is a placeholder)
     # Otherwise calculate from actual body
     size = original_body_size || byte_size(body_to_store)
+    threshold = inline_threshold()
 
     cond do
-      size > @max_body_size ->
+      # limit=0 means "no limit" — skip size check, fall through to inline/file storage.
+      (limit = max_body_size(tenant_id)) > 0 and size > limit ->
         {:error, :body_too_large}
 
-      size <= @inline_threshold ->
+      size <= threshold ->
         # Small payloads always stored inline
         store_inline(body_to_store, content_type, size, headers, false, was_decompressed)
 
@@ -151,9 +163,9 @@ defmodule ReactiveProxy.BodyStorage do
         )
 
       true ->
-        # Large payload from non-listed domain - truncate to 64KB and store inline
+        # Large payload from non-listed domain - truncate to inline threshold and store inline
         # Use min to handle cases where body is smaller than threshold (e.g., streaming placeholders)
-        truncate_size = min(byte_size(body_to_store), @inline_threshold)
+        truncate_size = min(byte_size(body_to_store), threshold)
         truncated_body = binary_part(body_to_store, 0, truncate_size)
         # Pass original size and mark as truncated
         store_inline(truncated_body, content_type, size, headers, true, was_decompressed)
@@ -426,7 +438,7 @@ defmodule ReactiveProxy.BodyStorage do
 
     # CRITICAL: Always use original_size - this represents the actual payload size
     # sent over the wire (from Content-Length header or actual bytes for chunked).
-    # The body content may be truncated to 64KB for storage, but the size field
+    # The body content may be truncated to the inline threshold for storage, but the size field
     # should always reflect the true payload size for accurate metrics.
     actual_size = original_size
 
@@ -458,7 +470,7 @@ defmodule ReactiveProxy.BodyStorage do
          file_path <- generate_file_path(record_id, tenant_id, url, content_type),
          :ok <- File.write(file_path, body) do
       # File storage preserves the complete body - not truncated
-      # The UI may only display first 64KB, but the full content is available in the file
+      # File storage preserves the full body; the UI may only show a preview
       result = %{
         storage_type: :file,
         content: nil,

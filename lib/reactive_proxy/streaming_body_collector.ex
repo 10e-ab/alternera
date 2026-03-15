@@ -7,16 +7,22 @@ defmodule ReactiveProxy.StreamingBodyCollector do
 
   File storage is organized by week for efficient partition-based cleanup:
   `{storage_dir}/{tenant_id}/http/{year}w{week}/{record_id}/body.{ext}`
+
+  Thresholds are configured via proxy_defaults config (see `ReactiveProxy.Settings.Defaults`).
   """
 
   require Logger
 
   alias ReactiveProxy.Partition.Naming
+  alias ReactiveProxy.Settings.Defaults
 
-  # 64KB
-  @inline_threshold 64 * 1024
-  # 100MB max
-  @max_body_size 100 * 1024 * 1024
+  # Called once during start_collection/2 to populate the struct field.
+  # Hot-path code reads collector.inline_threshold (cached in struct).
+  defp inline_threshold,
+    do: Defaults.body_inline_threshold_bytes()
+
+  defp max_body_size(tenant_id),
+    do: ReactiveProxy.Settings.get_storage_setting(tenant_id, :body_max_size_bytes)
 
   defstruct [
     :record_id,
@@ -38,6 +44,9 @@ defmodule ReactiveProxy.StreamingBodyCollector do
     :was_decompressed,
     # Timestamp for week-aligned storage path
     :requested_at,
+    # Cached at creation time to avoid repeated ETS/Application.get_env lookups on every chunk
+    :max_body_size,
+    :inline_threshold,
     decompression_enabled: true,
     # Flag to track when collection was stopped at inline threshold
     truncated_at_inline_threshold: false
@@ -61,6 +70,8 @@ defmodule ReactiveProxy.StreamingBodyCollector do
           z_stream: reference() | nil,
           was_decompressed: boolean(),
           requested_at: DateTime.t() | nil,
+          max_body_size: non_neg_integer(),
+          inline_threshold: non_neg_integer(),
           decompression_enabled: boolean(),
           truncated_at_inline_threshold: boolean()
         }
@@ -101,6 +112,8 @@ defmodule ReactiveProxy.StreamingBodyCollector do
     %__MODULE__{
       record_id: record_id,
       tenant_id: tenant_id,
+      max_body_size: max_body_size(tenant_id),
+      inline_threshold: inline_threshold(),
       request_host: request_host,
       save_large_payload_domains: save_large_payload_domains,
       content_type: content_type,
@@ -227,9 +240,11 @@ defmodule ReactiveProxy.StreamingBodyCollector do
     new_total_size = collector.current_size + chunk_size
 
     # Check for maximum size limit - stop collecting but allow proxy to continue
-    if new_total_size > @max_body_size do
+    # 0 means no limit
+    if collector.max_body_size > 0 and
+         new_total_size > collector.max_body_size do
       Logger.info(
-        "Body size #{new_total_size} exceeds limit #{@max_body_size}, stopping collection but continuing proxy"
+        "Body size #{new_total_size} exceeds limit #{collector.max_body_size}, stopping collection but continuing proxy"
       )
 
       {:stop_collecting, :size_limit_reached, collector}
@@ -328,27 +343,7 @@ defmodule ReactiveProxy.StreamingBodyCollector do
           :inline_binary
       end
 
-    # Check if body was truncated due to:
-    # 1. Max body size limit reached
-    # 2. Expected size mismatch (didn't receive all expected bytes)
-    # 3. Collection stopped at inline threshold (large payload not stored to file)
-    # CRITICAL: Compare original_size (wire bytes) with expected_size (Content-Length)
-    # NOT current_size, which is decompressed bytes when was_decompressed=true
-    is_truncated =
-      collector.truncated_at_inline_threshold or
-        collector.current_size >= @max_body_size or
-        (is_integer(collector.expected_size) and collector.expected_size > collector.original_size)
-
-    # CRITICAL: For size reporting, use original_size (compressed/wire bytes).
-    # If body was truncated and we have expected_size from Content-Length, use that
-    # as it represents the full wire size that was expected.
-    size =
-      if is_truncated and is_integer(collector.expected_size) do
-        collector.expected_size
-      else
-        # Use original_size (wire bytes before decompression)
-        collector.original_size
-      end
+    {is_truncated, size} = truncation_info(collector)
 
     Logger.debug(
       "[COLLECTOR] finalize: was_decompressed=#{inspect(collector.was_decompressed)}, " <>
@@ -379,22 +374,7 @@ defmodule ReactiveProxy.StreamingBodyCollector do
          {:ok, final_path} <- move_to_final_storage(temp_path, collector) do
       content_type = collector.content_type || "application/octet-stream"
 
-      # Check if body was truncated due to size limit or expected size mismatch
-      # CRITICAL: Compare original_size (wire bytes) with expected_size (Content-Length)
-      # NOT current_size, which is decompressed bytes when was_decompressed=true
-      is_truncated =
-        collector.current_size >= @max_body_size or
-          (is_integer(collector.expected_size) and
-             collector.expected_size > collector.original_size)
-
-      # CRITICAL: Use original_size (wire bytes before decompression) for reporting.
-      # If truncated and we have expected_size, use that as it's the full wire size.
-      size =
-        if is_truncated and is_integer(collector.expected_size) do
-          collector.expected_size
-        else
-          collector.original_size
-        end
+      {is_truncated, size} = truncation_info(collector)
 
       {:ok,
        %{
@@ -421,6 +401,27 @@ defmodule ReactiveProxy.StreamingBodyCollector do
     close_file(collector)
     if collector.temp_file_path, do: File.rm(collector.temp_file_path)
     {:error, :invalid_state}
+  end
+
+  # Determines whether the body was truncated and the size to report.
+  # CRITICAL: Compare original_size (wire bytes) with expected_size (Content-Length),
+  # NOT current_size, which is decompressed bytes when was_decompressed=true.
+  defp truncation_info(collector) do
+    is_truncated =
+      collector.truncated_at_inline_threshold or
+        (collector.max_body_size > 0 and collector.current_size > collector.max_body_size) or
+        (is_integer(collector.expected_size) and collector.expected_size > collector.original_size)
+
+    # Use original_size (wire bytes). If truncated and we have expected_size
+    # from Content-Length, use that as it represents the full wire size.
+    size =
+      if is_truncated and is_integer(collector.expected_size) do
+        collector.expected_size
+      else
+        collector.original_size
+      end
+
+    {is_truncated, size}
   end
 
   @doc """
@@ -492,7 +493,7 @@ defmodule ReactiveProxy.StreamingBodyCollector do
   end
 
   defp handle_memory_chunk(collector, chunk, new_total_size) do
-    if new_total_size > @inline_threshold do
+    if new_total_size > collector.inline_threshold do
       # Check if this host is allowed to use file storage
       if should_allow_file_storage?(collector) do
         # Switch to file storage (existing behavior for configured domains)
@@ -503,7 +504,7 @@ defmodule ReactiveProxy.StreamingBodyCollector do
       else
         # Stop collection at inline threshold for non-configured domains
         # CRITICAL: Capture up to exactly the threshold, then stop
-        bytes_available = @inline_threshold - collector.current_size
+        bytes_available = collector.inline_threshold - collector.current_size
 
         updated_collector =
           if bytes_available > 0 do
@@ -552,7 +553,7 @@ defmodule ReactiveProxy.StreamingBodyCollector do
 
   defp handle_file_chunk(collector, chunk, new_total_size) do
     # Write subsequent chunks without redaction for performance
-    # The first ~64KB is already redacted when switching to file storage
+    # The initial buffer (up to inline threshold) is already redacted when switching to file storage
     # Subsequent chunk-by-chunk redaction would miss boundary patterns anyway
     case ensure_file_open(collector) do
       {:ok, updated_collector} ->
@@ -576,13 +577,13 @@ defmodule ReactiveProxy.StreamingBodyCollector do
     # Convert buffer to binary for redaction
     buffer_binary = IO.iodata_to_binary(collector.buffer)
 
-    # REDACT the full buffer (complete ~64KB in memory) and current chunk
-    # This ensures the first 64KB+ is fully redacted with no boundary issues
+    # REDACT the full buffer (up to inline threshold in memory) and current chunk
+    # This ensures the initial portion is fully redacted with no boundary issues
     redacted_buffer = ReactiveProxy.DataRedactor.redact_body(buffer_binary, collector.tenant_id)
     redacted_chunk = ReactiveProxy.DataRedactor.redact_body(current_chunk, collector.tenant_id)
 
     # Use delayed_write to buffer writes for better performance
-    # Buffer size: 64KB, flush after 2000ms if buffer not full
+    # Buffer size: 64KB write buffer, flush after 2000ms if buffer not full
     case File.open(temp_path, [:write, :binary, {:delayed_write, 64 * 1024, 2000}]) do
       {:ok, file} ->
         # File opened successfully, now try to write redacted data

@@ -30,9 +30,7 @@ defmodule ReactiveProxy.Proxy.AuthRateLimiter do
   use GenServer
   require Logger
 
-  @default_max_attempts 10
-  @default_block_duration_ms 60_000
-  @cleanup_interval_ms 60_000
+  alias ReactiveProxy.Settings.Defaults
 
   # ETS table for tracking failed attempts per IP
   # Key: ip_key (string), Value: {failure_count, first_failure_time, blocked_until}
@@ -73,8 +71,15 @@ defmodule ReactiveProxy.Proxy.AuthRateLimiter do
   def record_failure(client_ip) do
     ip_key = normalize_ip(client_ip)
     now = System.monotonic_time(:millisecond)
-    max_attempts = get_config(:failed_auth_max_attempts, @default_max_attempts)
-    block_duration = get_config(:failed_auth_block_duration_ms, @default_block_duration_ms)
+
+    max_attempts =
+      :persistent_term.get({__MODULE__, :max_attempts}, Defaults.failed_auth_max_attempts())
+
+    block_duration =
+      :persistent_term.get(
+        {__MODULE__, :block_duration_ms},
+        Defaults.failed_auth_block_duration_ms()
+      )
 
     # Only proceed if table exists (GenServer must be running)
     if table_exists?() do
@@ -159,8 +164,13 @@ defmodule ReactiveProxy.Proxy.AuthRateLimiter do
       %{
         total_tracked_ips: length(all_entries),
         currently_blocked: blocked_count,
-        max_attempts: get_config(:failed_auth_max_attempts, @default_max_attempts),
-        block_duration_ms: get_config(:failed_auth_block_duration_ms, @default_block_duration_ms)
+        max_attempts:
+          :persistent_term.get({__MODULE__, :max_attempts}, Defaults.failed_auth_max_attempts()),
+        block_duration_ms:
+          :persistent_term.get(
+            {__MODULE__, :block_duration_ms},
+            Defaults.failed_auth_block_duration_ms()
+          )
       }
     else
       %{total_tracked_ips: 0, currently_blocked: 0}
@@ -183,8 +193,13 @@ defmodule ReactiveProxy.Proxy.AuthRateLimiter do
     # Schedule periodic cleanup
     schedule_cleanup()
 
-    max_attempts = get_config(:failed_auth_max_attempts, @default_max_attempts)
-    block_duration = get_config(:failed_auth_block_duration_ms, @default_block_duration_ms)
+    max_attempts = Defaults.failed_auth_max_attempts()
+    block_duration = Defaults.failed_auth_block_duration_ms()
+
+    # Cache in persistent_term for zero-cost reads from record_failure/1
+    # (called directly from connection handlers, not via GenServer)
+    :persistent_term.put({__MODULE__, :max_attempts}, max_attempts)
+    :persistent_term.put({__MODULE__, :block_duration_ms}, block_duration)
 
     Logger.info(
       "[AuthRateLimiter] Started with max_attempts=#{max_attempts}, block_duration=#{block_duration}ms"
@@ -227,21 +242,14 @@ defmodule ReactiveProxy.Proxy.AuthRateLimiter do
     ArgumentError -> nil
   end
 
-  defp get_config(key, default) do
-    proxy_config = Application.get_env(:reactive_proxy, :proxy, [])
-    proxy_defaults = Application.get_env(:reactive_proxy, :proxy_defaults, [])
-
-    Keyword.get(proxy_config, key, Keyword.get(proxy_defaults, key, default))
-  end
-
   defp schedule_cleanup do
-    Process.send_after(self(), :cleanup, @cleanup_interval_ms)
+    Process.send_after(self(), :cleanup, Defaults.failed_auth_cleanup_interval_ms())
   end
 
   defp cleanup_expired_entries do
     if table_exists?() do
       now = System.monotonic_time(:millisecond)
-      block_duration = get_config(:failed_auth_block_duration_ms, @default_block_duration_ms)
+      block_duration = Defaults.failed_auth_block_duration_ms()
       # Clean up entries that are expired (blocked_until has passed or never blocked but old)
       max_age = block_duration * 2
 

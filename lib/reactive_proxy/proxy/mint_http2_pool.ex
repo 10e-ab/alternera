@@ -18,6 +18,7 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
   alias ReactiveProxy.Proxy.ProtocolCache
   alias ReactiveProxy.Proxy.Response
   alias ReactiveProxy.Proxy.TlsInfoExtractor
+  alias ReactiveProxy.Settings.Defaults
   alias ReactiveProxy.SSL.CertificateVerifier
 
   defstruct [
@@ -85,15 +86,8 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
   # ETS table for capacity caching (shared with MintPoolHttpClient)
   @capacity_ets :mint_tenant_pool_registry
 
-  # Default idle timeout for connections with no active requests (2 minutes)
-  # Read from config, with fallback to this value
-  @default_idle_timeout_ms 120_000
-
   # Get default idle timeout from config with fallback
-  defp default_idle_timeout_ms do
-    proxy_defaults = Application.get_env(:reactive_proxy, :proxy_defaults, [])
-    Keyword.get(proxy_defaults, :outbound_http2_idle_timeout_ms, @default_idle_timeout_ms)
-  end
+  defp default_idle_timeout_ms, do: Defaults.http2_idle_timeout_ms()
 
   # Get idle timeout from state, handling pools created before the field was added
   defp get_idle_timeout(state) do
@@ -133,16 +127,22 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
     on success or `{:error, caller_ref, reason}` on failure.
   - `:caller_ref` - Optional reference for correlation (defaults to make_ref())
   """
-  # Default call timeout for request acceptance - used when not configured per-tenant
-  @default_call_timeout 30_000
-
   def request(pool, scheme, host, port, path, method, headers, body, opts) do
     caller_ref = Keyword.get(opts, :caller_ref, make_ref())
     tenant_id = Keyword.get(opts, :tenant_id, "default")
     response_callback = Keyword.get(opts, :response_callback)
     completion_callback = Keyword.fetch!(opts, :completion_callback)
 
-    call_timeout = Keyword.get(opts, :call_timeout_ms, @default_call_timeout)
+    # persistent_term seeded by HttpProxyServer.init/1; falls back to Defaults in tests.
+    call_timeout =
+      Keyword.get(
+        opts,
+        :call_timeout_ms,
+        :persistent_term.get(
+          {__MODULE__, :http2_call_timeout_ms},
+          Defaults.http2_call_timeout_ms()
+        )
+      )
 
     # Pre-check capacity via ETS (fast, non-blocking) before making call
     # This prevents calls from queueing behind :info messages when pool is busy
@@ -236,7 +236,7 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
   Use this to check if a connection has room before sending a request.
   """
   def get_capacity(pool) do
-    :gen_statem.call(pool, :get_capacity, @default_call_timeout)
+    :gen_statem.call(pool, :get_capacity, Defaults.http2_call_timeout_ms())
   catch
     :exit, _ -> {:error, :not_available}
   end
@@ -2314,10 +2314,6 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
     end)
   end
 
-  # Timeout for body chunk calls - shorter to fail fast under overload
-  # 5 minutes for very large payloads (system tests with 1MB+ bodies)
-  @body_chunk_call_timeout 300_000
-
   defp stream_body_chunks_to_pool(pool, request_ref, stream_fn) do
     case stream_fn.() do
       {:ok, chunk, next_fn} when is_binary(chunk) ->
@@ -2325,7 +2321,7 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
         case :gen_statem.call(
                pool,
                {:stream_body_chunk, request_ref, chunk},
-               @body_chunk_call_timeout
+               Defaults.body_chunk_call_timeout_ms()
              ) do
           :ok ->
             # Chunk accepted, continue with next

@@ -135,8 +135,14 @@ config :reactive_proxy,
   # Per-tenant settings (via UI) override these when configured.
   proxy_defaults: [
     # Proxy server (client -> proxy)
+    # NOTE: port, accept_workers, backlog, and max_connections are config-file-only —
+    # no env var overrides are provided. Changing them requires a redeploy.
     port: 8888,
     accept_workers: 10,
+    # TCP listen backlog — how many connections queue in the kernel before acceptance
+    backlog: 1024,
+    # Hard cap on simultaneous proxy connections (new connections rejected above this)
+    max_connections: 5000,
 
     # Connection admission control (overload protection)
     # Limits concurrent connections in handshake phase to prevent CPU exhaustion
@@ -222,10 +228,130 @@ config :reactive_proxy,
     # Failed authentication rate limiting
     failed_auth_max_attempts: 10,
     failed_auth_block_duration_ms: 60_000,
+    # How often expired auth blocks are cleaned up (ms)
+    failed_auth_cleanup_interval_ms: 60_000,
 
     # Maximum result set size that allows sorting by non-PK fields.
     # When total_count exceeds this, only requested_at sort is allowed (uses PK index).
-    sort_row_threshold: 100_000
+    sort_row_threshold: 100_000,
+
+    # Body storage thresholds (shared across BodyStorage, StreamingBodyCollector,
+    # WebSocketRecorder, and HttpProxyServer streaming threshold)
+    # Bodies smaller than inline_threshold are stored in the DB; larger go to disk.
+    body_inline_threshold_bytes: 65_536,
+    # Maximum body size to store (request or response). Larger bodies are truncated.
+    body_max_size_bytes: 104_857_600,
+
+    # HTTP/2 handler internal limits (performance tuning)
+    # NOTE: These are config-file-only — no env var overrides are provided.
+    # Changing them requires a redeploy.
+    # Max messages processed in a single GenServer receive pass
+    http2_handler_active_message_count: 100,
+    # Max HTTP/2 frames parsed before yielding to process other messages
+    http2_handler_max_frames_per_yield: 8,
+    # Max streams queued while waiting for capacity
+    http2_handler_max_pending_streams: 100,
+    # Timeout for pending streams before they are rejected (ms)
+    http2_handler_pending_stream_timeout_ms: 5_000,
+    # Stream writer completions drained per GenServer pass
+    http2_handler_max_drain_per_pass: 64,
+
+    # WebSocket storage limits
+    websocket_max_body_size_bytes: 104_857_600,
+    # NOTE: Config-file-only — no env var override. Changing requires a redeploy.
+    websocket_max_in_memory_sessions: 10_000,
+
+    # NOTE: The following are config-file-only — no env var overrides are provided.
+    # Changing them requires a redeploy.
+
+    # Timeout for streaming body chunks through HTTP/2 pool (ms).
+    # Needs to be high (5 min) for very large payloads (1MB+).
+    body_chunk_call_timeout_ms: 300_000,
+    # Bytes included in body preview for real-time monitoring.
+    # Full body is loaded on demand when a row is expanded.
+    body_preview_size: 1024
+  ],
+  # Cache TTLs - how long various caches hold data before refreshing
+  # Lower values = fresher data but more DB/compute load
+  # Higher values = less load but staler data
+  cache_ttls: [
+    # Credential/tenant lookup cache (Authenticator)
+    auth_cache_ttl_ms: 300_000,
+    # API key validation cache (CachedApiKeyAuth plug)
+    api_key_cache_ttl_ms: 60_000,
+    # Settings cache refresh interval (SettingsCache GenServer)
+    settings_refresh_ms: 300_000,
+    # Protocol negotiation result cache (ProtocolCache)
+    protocol_cache_ttl_ms: 86_400_000,
+    # Protocol blacklist cache - hosts that failed negotiation (ProtocolCache)
+    protocol_blacklist_ttl_ms: 3_600_000,
+    # LiveView tenant membership cache (LiveUserAuth)
+    tenant_membership_cache_ttl_ms: 300_000
+  ],
+  # Exchange buffer - batches HTTP exchange inserts to reduce DB round-trips
+  # Higher thresholds = fewer inserts but more memory and delayed visibility
+  exchange_buffer: [
+    buffer_threshold: 500,
+    flush_interval_ms: 100,
+    flush_batch_size: 100,
+    rate_window_s: 5,
+    cooldown_threshold: 300
+  ],
+  # WebSocket message buffer - batches WS message inserts
+  websocket_message_buffer: [
+    buffer_threshold: 200,
+    flush_interval_ms: 50,
+    flush_batch_size: 200,
+    rate_window_s: 5,
+    cooldown_threshold: 100
+  ],
+  # WebSocket session buffer - batches WS session updates
+  websocket_session_buffer: [
+    buffer_threshold: 100,
+    flush_interval_ms: 50,
+    flush_batch_size: 50,
+    rate_window_s: 5,
+    cooldown_threshold: 50
+  ],
+  # Monitoring & cleanup intervals
+  monitoring: [
+    # Socket/port monitor
+    socket_check_interval_ms: 30_000,
+    socket_warning_threshold: 500,
+    socket_critical_threshold: 1_000,
+    # Connection tracker idle reaping
+    connection_idle_timeout_s: 300,
+    # Passthrough stats collection
+    stats_flush_interval_ms: 60_000,
+    stats_cleanup_interval_ms: 300_000,
+    # Stats aggregation retention
+    stats_minute_retention_hours: 24,
+    stats_hourly_retention_days: 7,
+    stats_daily_retention_days: 30,
+    # WebSocket session cleanup
+    websocket_cleanup_interval_ms: 3_600_000,
+    websocket_stale_minutes: 5,
+    # Connection cleanup
+    connection_cleanup_interval_ms: 3_600_000
+  ],
+  # Pool internal tuning - rarely changed, but available for production tuning
+  pool_internals: [
+    # Pool lock contention handling
+    lock_max_retries: 15,
+    lock_base_backoff_ms: 10,
+    lock_ttl_ms: 5_000,
+    # Idle pool sweeping (PoolSweeper)
+    idle_sweep_interval_ms: 120_000,
+    http1_idle_threshold_ms: 300_000,
+    # HTTP/2 queue polling
+    http2_queue_poll_interval_ms: 20,
+    # Pool drain (graceful shutdown)
+    drain_timeout_ms: 30_000,
+    drain_poll_interval_ms: 100,
+    # Flow control retry interval (H2StreamWriter)
+    flow_control_poll_ms: 200,
+    # Memory pressure check interval
+    memory_pressure_poll_ms: 5_000
   ],
   # TLS configuration
   tls: [

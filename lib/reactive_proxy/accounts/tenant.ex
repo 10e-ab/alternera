@@ -89,12 +89,23 @@ defmodule ReactiveProxy.Accounts.Tenant do
     :http1_idle_timeout_ms,
     :http2_max_connections_per_host,
     :http2_busy_threshold,
+    :http2_call_timeout_ms,
     :http2_queue_timeout_ms,
     :http2_retry_max_attempts,
     :http2_retry_wait_increment_ms,
     :http2_fallback_to_http1,
     :http2_idle_timeout_ms,
-    :read_timeout_ms
+    :read_timeout_ms,
+    # TODO: Wire into Http2Handler — currently stored/displayed but not enforced.
+    # Http2Handler reads from global :inbound config, not per-tenant settings.
+    # Note: Http2Handler caches max_concurrent_streams in GenServer state at init,
+    # so per-tenant enforcement will need per-connection config injection or live lookup.
+    :inbound_http2_max_concurrent_streams
+  ]
+
+  @storage_tuning_fields [
+    :body_max_size_bytes,
+    :websocket_max_body_size_bytes
   ]
 
   @connection_quota_fields [
@@ -109,6 +120,7 @@ defmodule ReactiveProxy.Accounts.Tenant do
                             @retention_fields ++
                             @rate_limit_fields ++
                             @pool_tuning_fields ++
+                            @storage_tuning_fields ++
                             @connection_quota_fields
 
   authentication do
@@ -226,6 +238,12 @@ defmodule ReactiveProxy.Accounts.Tenant do
       accept @pool_tuning_fields
       require_atomic? false
       description "Update connection pool tuning settings"
+    end
+
+    update :update_storage_settings do
+      accept @storage_tuning_fields
+      require_atomic? false
+      description "Update body storage and buffer tuning settings"
     end
 
     update :update_connection_quota do
@@ -752,6 +770,38 @@ defmodule ReactiveProxy.Accounts.Tenant do
       allow_nil? true
       public? true
       constraints min: 1_000, max: 600_000
+    end
+
+    # HTTP/2 call timeout (completes the set - already in proxy_defaults but was missing per-tenant)
+    attribute :http2_call_timeout_ms, :integer do
+      description "HTTP/2 pool call timeout in milliseconds (nil = global default 30s)"
+      allow_nil? true
+      public? true
+      constraints min: 1_000, max: 120_000
+    end
+
+    # Inbound HTTP/2 stream limit
+    attribute :inbound_http2_max_concurrent_streams, :integer do
+      description "Max concurrent HTTP/2 streams from client (nil = global default 128)"
+      allow_nil? true
+      public? true
+      constraints min: 1, max: 1_000
+    end
+
+    # Body storage limits
+    attribute :body_max_size_bytes, :integer do
+      description "Maximum body size to store in bytes (nil = global default, 0 = no limit)"
+      allow_nil? true
+      public? true
+      constraints min: 0, max: 524_288_000
+    end
+
+    # WebSocket limits
+    attribute :websocket_max_body_size_bytes, :integer do
+      description "Maximum WebSocket message body size to store in bytes (nil = global default, 0 = no limit)"
+      allow_nil? true
+      public? true
+      constraints min: 0, max: 524_288_000
     end
 
     # Connection quota settings

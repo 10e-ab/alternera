@@ -13,11 +13,18 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsAggregator do
   require Logger
   alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.Proxy.PassthroughStats
+  alias ReactiveProxy.Settings.Defaults
 
   @aggregation_interval :timer.hours(1)
-  @minute_retention_hours 24
-  @hourly_retention_days 7
-  @daily_retention_days 30
+
+  defp minute_retention_hours,
+    do: Defaults.monitoring(:stats_minute_retention_hours, 24)
+
+  defp hourly_retention_days,
+    do: Defaults.monitoring(:stats_hourly_retention_days, 7)
+
+  defp daily_retention_days,
+    do: Defaults.monitoring(:stats_daily_retention_days, 30)
 
   def start_link(_opts) do
     GenServer.start_link(__MODULE__, %{}, name: __MODULE__)
@@ -67,8 +74,8 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsAggregator do
 
   defp aggregate_hourly_data(tenant_id, now) do
     # Aggregate minute-level data older than 24 hours into hourly data
-    start_time = DateTime.add(now, -@hourly_retention_days * 24 * 60 * 60, :second)
-    end_time = DateTime.add(now, -@minute_retention_hours * 60 * 60, :second)
+    start_time = DateTime.add(now, -hourly_retention_days() * 24 * 60 * 60, :second)
+    end_time = DateTime.add(now, -minute_retention_hours() * 60 * 60, :second)
 
     # Query minute-level data that needs to be aggregated
     import Ash.Query
@@ -111,8 +118,8 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsAggregator do
 
   defp aggregate_daily_data(tenant_id, now) do
     # Aggregate hourly data older than 7 days into daily data
-    start_time = DateTime.add(now, -@daily_retention_days * 24 * 60 * 60, :second)
-    end_time = DateTime.add(now, -@hourly_retention_days * 24 * 60 * 60, :second)
+    start_time = DateTime.add(now, -daily_retention_days() * 24 * 60 * 60, :second)
+    end_time = DateTime.add(now, -hourly_retention_days() * 24 * 60 * 60, :second)
 
     import Ash.Query
 
@@ -155,7 +162,8 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsAggregator do
   defp cleanup_old_data do
     # Delete data older than 30 days
     # Use Ecto directly to bypass Ash multitenancy requirement for cross-tenant cleanup
-    cutoff_time = DateTime.add(DateTime.utc_now(), -@daily_retention_days * 24 * 60 * 60, :second)
+    cutoff_time =
+      DateTime.add(DateTime.utc_now(), -daily_retention_days() * 24 * 60 * 60, :second)
 
     import Ecto.Query
 

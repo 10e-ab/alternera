@@ -8,9 +8,11 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
   Similar to HTTP exchange recording, WebSocket payloads are stored based on size
   and tenant configuration:
 
-  - Small payloads (<64KB): Stored inline in the database
-  - Large payloads (>=64KB) from domains in `save_large_payload_to_file_domains`: Stored to file
-  - Large payloads (>=64KB) from other domains: Truncated to 64KB and stored inline
+  - Small payloads (< inline threshold): Stored inline in the database
+  - Large payloads (>= inline threshold) from domains in `save_large_payload_to_file_domains`: Stored to file
+  - Large payloads (>= inline threshold) from other domains: Truncated to inline threshold and stored inline
+
+  Thresholds are configured via proxy_defaults config (see `ReactiveProxy.Settings.Defaults`).
   """
   require Logger
 
@@ -20,16 +22,29 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
   alias ReactiveProxy.Proxy.WebSocketSessionBuffer
   alias ReactiveProxy.RateLimiting.RateLimitChecker
   alias ReactiveProxy.Settings
+  alias ReactiveProxy.Settings.Defaults
   alias ReactiveProxy.TrafficRepo
 
   use GenServer
 
-  # 64KB inline threshold - same as HTTP exchanges
-  @inline_threshold 64 * 1024
-  # 100MB max body size
-  @max_body_size 100 * 1024 * 1024
-  # Maximum in-memory sessions (safety limit to prevent unbounded growth)
-  @max_in_memory_sessions 10_000
+  # Cached in persistent_term at init for zero-cost reads from helper functions
+  # that don't have access to GenServer state.
+  defp inline_threshold,
+    do:
+      :persistent_term.get(
+        {__MODULE__, :inline_threshold},
+        Defaults.body_inline_threshold_bytes()
+      )
+
+  defp max_body_size(tenant_id),
+    do: ReactiveProxy.Settings.get_storage_setting(tenant_id, :websocket_max_body_size_bytes)
+
+  defp max_in_memory_sessions,
+    do:
+      :persistent_term.get(
+        {__MODULE__, :max_in_memory_sessions},
+        Defaults.websocket_max_in_memory_sessions()
+      )
 
   # Client API
 
@@ -159,7 +174,16 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
 
   @impl true
   def init(_opts) do
-    # Store active sessions in memory for quick access
+    # Cache config values in persistent_term for zero-cost reads.
+    # Helper functions (store_payload, store_to_file) don't receive state,
+    # so persistent_term is used instead of GenServer state caching.
+    :persistent_term.put({__MODULE__, :inline_threshold}, Defaults.body_inline_threshold_bytes())
+
+    :persistent_term.put(
+      {__MODULE__, :max_in_memory_sessions},
+      Defaults.websocket_max_in_memory_sessions()
+    )
+
     state = %{
       sessions: %{},
       message_counters: %{},
@@ -174,10 +198,12 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
     # Check if we're at the memory limit
     current_count = map_size(state.sessions)
 
-    if current_count >= @max_in_memory_sessions do
+    limit = max_in_memory_sessions()
+
+    if current_count >= limit do
       # Log warning but still create in database - just don't track in memory
       Logger.warning(
-        "[WebSocketRecorder] In-memory session limit reached (#{@max_in_memory_sessions}), " <>
+        "[WebSocketRecorder] In-memory session limit reached (#{limit}), " <>
           "session will be created in database but not tracked in memory"
       )
 
@@ -252,9 +278,11 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
     # Check if we're at the memory limit
     current_count = map_size(state.sessions)
 
-    if current_count >= @max_in_memory_sessions do
+    limit = max_in_memory_sessions()
+
+    if current_count >= limit do
       Logger.warning(
-        "[WebSocketRecorder] In-memory session limit reached (#{@max_in_memory_sessions}), " <>
+        "[WebSocketRecorder] In-memory session limit reached (#{limit}), " <>
           "session will not be tracked in memory"
       )
 
@@ -752,17 +780,23 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
       end
 
     cond do
-      # Payload too large - reject
-      payload_size > @max_body_size ->
+      # Payload too large - truncate and store inline (0 = no limit).
+      # Note: Unlike BodyStorage which rejects with {:error, :body_too_large},
+      # WebSocket messages are truncated because WS frames can't be rebuffered.
+      (limit = max_body_size(tenant_id)) > 0 and payload_size > limit ->
+        # Clamp to min(payload_size, inline_threshold) to avoid ArgumentError
+        # when max_body_size < inline_threshold (e.g. tenant sets 32KB limit, threshold is 64KB)
+        truncate_size = min(byte_size(masked_payload), inline_threshold())
+
         Logger.warning(
-          "[WebSocketRecorder] Payload too large (#{payload_size} bytes), truncating to inline threshold"
+          "[WebSocketRecorder] Payload #{payload_size} bytes exceeds limit #{limit}; storing truncated to #{truncate_size} bytes"
         )
 
-        truncated = binary_part(masked_payload, 0, @inline_threshold)
+        truncated = binary_part(masked_payload, 0, truncate_size)
         store_inline(truncated, true)
 
       # Small payloads: store inline
-      payload_size < @inline_threshold ->
+      payload_size < inline_threshold() ->
         store_inline(masked_payload, false)
 
       # Large payloads: check if domain should use file storage
@@ -771,7 +805,7 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
 
       # Large payload from non-listed domain - truncate to inline threshold
       true ->
-        truncated = binary_part(masked_payload, 0, @inline_threshold)
+        truncated = binary_part(masked_payload, 0, inline_threshold())
         store_inline(truncated, true)
     end
   end
@@ -816,7 +850,9 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
                 )
 
                 # Fall back to truncated inline storage
-                truncated = binary_part(payload, 0, min(byte_size(payload), @inline_threshold))
+                truncated =
+                  binary_part(payload, 0, min(byte_size(payload), inline_threshold()))
+
                 store_inline(truncated, true)
             end
 
@@ -826,7 +862,9 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
             )
 
             # Fall back to truncated inline storage
-            truncated = binary_part(payload, 0, min(byte_size(payload), @inline_threshold))
+            truncated =
+              binary_part(payload, 0, min(byte_size(payload), inline_threshold()))
+
             store_inline(truncated, true)
         end
 
@@ -834,7 +872,7 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
         Logger.error("[WebSocketRecorder] Failed to ensure storage directory: #{inspect(reason)}")
 
         # Fall back to truncated inline storage
-        truncated = binary_part(payload, 0, min(byte_size(payload), @inline_threshold))
+        truncated = binary_part(payload, 0, min(byte_size(payload), inline_threshold()))
         store_inline(truncated, true)
     end
   end

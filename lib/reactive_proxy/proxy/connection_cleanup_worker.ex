@@ -14,8 +14,10 @@ defmodule ReactiveProxy.Proxy.ConnectionCleanupWorker do
   import Ecto.Query
 
   alias ReactiveProxy.Repo
+  alias ReactiveProxy.Settings.Defaults
 
-  @default_interval :timer.hours(1)
+  defp default_interval,
+    do: Defaults.monitoring(:connection_cleanup_interval_ms, 3_600_000)
 
   def start_link(opts \\ []) do
     GenServer.start_link(__MODULE__, opts, name: __MODULE__)
@@ -23,7 +25,7 @@ defmodule ReactiveProxy.Proxy.ConnectionCleanupWorker do
 
   @impl true
   def init(opts) do
-    interval = Keyword.get(opts, :interval, @default_interval)
+    interval = Keyword.get(opts, :interval, default_interval())
 
     # Run cleanup immediately on startup
     cleanup_orphaned_connections()

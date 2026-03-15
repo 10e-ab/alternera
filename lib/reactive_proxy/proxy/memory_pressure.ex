@@ -20,7 +20,10 @@ defmodule ReactiveProxy.Proxy.MemoryPressure do
   use GenServer
   require Logger
 
-  @poll_interval_ms 5_000
+  alias ReactiveProxy.Settings.Defaults
+
+  defp poll_interval_ms,
+    do: Defaults.pool_internal(:memory_pressure_poll_ms, 5_000)
 
   @term_key {__MODULE__, :window_bytes}
   @memory_term_key {__MODULE__, :system_memory}
@@ -167,7 +170,7 @@ defmodule ReactiveProxy.Proxy.MemoryPressure do
   end
 
   defp schedule_tick do
-    Process.send_after(self(), :tick, @poll_interval_ms)
+    Process.send_after(self(), :tick, poll_interval_ms())
   end
 
   defp format_bytes(65_535), do: "65535 B (H2 default)"

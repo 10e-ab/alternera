@@ -9,7 +9,7 @@ defmodule ReactiveProxy.Settings.PoolSettingsTest do
   alias ReactiveProxy.Settings.Defaults
 
   describe "pool_defaults/0" do
-    test "returns map with all 12 pool settings" do
+    test "returns map with all 13 pool settings" do
       defaults = Defaults.pool_defaults()
 
       assert is_map(defaults)
@@ -25,7 +25,8 @@ defmodule ReactiveProxy.Settings.PoolSettingsTest do
       assert Map.has_key?(defaults, :http2_idle_timeout_ms)
       assert Map.has_key?(defaults, :http2_fallback_to_http1)
       assert Map.has_key?(defaults, :read_timeout_ms)
-      assert map_size(defaults) == 12
+      assert Map.has_key?(defaults, :inbound_http2_max_concurrent_streams)
+      assert map_size(defaults) == 13
     end
 
     test "http1_pool_size has sensible default" do
@@ -117,7 +118,7 @@ defmodule ReactiveProxy.Settings.PoolSettingsTest do
   end
 
   describe "get_pool_config/1" do
-    test "returns map with all 12 pool settings" do
+    test "returns map with all 13 pool settings" do
       # Using a non-existent tenant should return all defaults
       config = Settings.get_pool_config("non-existent-tenant")
 
@@ -134,7 +135,8 @@ defmodule ReactiveProxy.Settings.PoolSettingsTest do
       assert Map.has_key?(config, :http2_idle_timeout_ms)
       assert Map.has_key?(config, :http2_fallback_to_http1)
       assert Map.has_key?(config, :read_timeout_ms)
-      assert map_size(config) == 12
+      assert Map.has_key?(config, :inbound_http2_max_concurrent_streams)
+      assert map_size(config) == 13
     end
 
     test "returns global defaults when tenant has no custom settings" do
@@ -175,7 +177,7 @@ defmodule ReactiveProxy.Settings.PoolSettingsTest do
       keys = Settings.pool_setting_keys()
 
       assert is_list(keys)
-      assert length(keys) == 12
+      assert length(keys) == 13
       assert :http1_pool_size in keys
       assert :http1_pool_timeout_ms in keys
       assert :http1_idle_timeout_ms in keys

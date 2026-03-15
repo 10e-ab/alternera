@@ -1,30 +1,40 @@
 defmodule ReactiveProxy.Settings.Defaults do
   @moduledoc """
-  Provides configurable default values for tenant settings.
+  Central accessor for all runtime-configurable default values.
 
-  Defaults are read from application configuration at `:reactive_proxy, :default_settings`.
-  This allows operators to customize default values per environment without code changes.
+  Each setting is read from application config at boot (set in `config.exs`,
+  overridable via environment variables in `runtime.exs`).  Modules should call
+  the accessor functions here rather than reading `Application.get_env` directly
+  so that the config key layout stays in one place.
 
-  ## Configuration
+  ## Config keys consumed
 
-  In `config/config.exs`:
-
-      config :reactive_proxy, :default_settings,
-        mask_headers: ["authorization", "cookie", "x-api-key"],
-        mask_query_params: ["token", "api_key", "password"],
-        mask_body_patterns: ["password"],
-        ...
+  | Key                                  | What it controls                                    |
+  |--------------------------------------|-----------------------------------------------------|
+  | `:default_settings`                  | Per-tenant defaults (masking, redaction, recording)  |
+  | `:proxy_defaults`                    | Pool tuning, body storage, HTTP/2 handler params     |
+  | `:proxy`                             | Server listener, DoS protection, auth rate limits    |
+  | `:inbound`                           | Inbound timeout & HTTP/2 stream limits               |
+  | `:outbound`                          | Outbound pool sizes, timeouts, retry settings        |
+  | `:cache_ttls`                        | Auth, API key, settings, protocol cache TTLs         |
+  | `:exchange_buffer`                   | Exchange buffer flush interval & batch size          |
+  | `:websocket_message_buffer`          | WebSocket message buffer settings                    |
+  | `:websocket_session_buffer`          | WebSocket session buffer settings                    |
+  | `:monitoring`                        | Socket thresholds, idle timeouts, stats flush        |
+  | `:pool_internals`                    | Pool sweep, lock backoff, HTTP/2 queue polling       |
+  | `:retention`                         | Partition-based data retention (weeks)               |
+  | `:liveview_hibernate_delay_ms`       | LiveView tab-switch hibernation delay                |
 
   ## Usage
 
-      # Get all defaults as a map
-      Settings.Defaults.all()
+      # Type-safe accessor (preferred)
+      Defaults.http1_pool_size()
 
-      # Get a specific default value
-      Settings.Defaults.get(:mask_headers)
+      # Section-based bulk load
+      Defaults.section(:pool_tuning)
 
-      # Get with type-safe accessor
-      Settings.Defaults.mask_headers()
+      # Generic key lookup for buffer configs
+      Defaults.exchange_buffer(:flush_interval_ms, 1_000)
   """
 
   @doc """
@@ -262,6 +272,13 @@ defmodule ReactiveProxy.Settings.Defaults do
     pool_defaults()
   end
 
+  def section(:storage_tuning) do
+    %{
+      body_max_size_bytes: body_max_size_bytes(),
+      websocket_max_body_size_bytes: websocket_max_body_size_bytes()
+    }
+  end
+
   def section(_), do: %{}
 
   # Pool tuning defaults
@@ -353,9 +370,27 @@ defmodule ReactiveProxy.Settings.Defaults do
           outbound_config,
           :read_timeout_ms,
           Keyword.get(proxy_defaults, :outbound_read_timeout_ms, 30_000)
+        ),
+      # Inbound setting — read from :inbound config (env var overrides), not :outbound
+      inbound_http2_max_concurrent_streams:
+        Keyword.get(
+          Application.get_env(:reactive_proxy, :inbound, []),
+          :http2_max_concurrent_streams,
+          Keyword.get(proxy_defaults, :inbound_http2_max_concurrent_streams, 128)
         )
     }
   end
+
+  # Convenience wrappers for individual pool settings.
+  #
+  # ⚠ PERFORMANCE NOTE: Each wrapper calls pool_defaults/0, which rebuilds the
+  # full 13-key map (~2 Application.get_env reads + map construction) on every call.
+  #
+  # - For ONE setting at init/startup time: these wrappers are fine.
+  # - For MULTIPLE settings: call pool_defaults/0 once and destructure.
+  # - For hot paths (per-request/per-frame): cache in GenServer state or persistent_term.
+  #
+  # Currently all callers are in pool init/startup code (not hot paths).
 
   @doc "Get default HTTP/1.1 pool size per host"
   def http1_pool_size, do: pool_defaults().http1_pool_size
@@ -389,6 +424,220 @@ defmodule ReactiveProxy.Settings.Defaults do
 
   @doc "Get default read timeout in ms"
   def read_timeout_ms, do: pool_defaults().read_timeout_ms
+
+  @doc "Get default HTTP/2 idle timeout in ms"
+  def http2_idle_timeout_ms, do: pool_defaults().http2_idle_timeout_ms
+
+  @doc "Get default inbound HTTP/2 max concurrent streams"
+  def inbound_http2_max_concurrent_streams,
+    do: pool_defaults().inbound_http2_max_concurrent_streams
+
+  # Body storage defaults
+
+  @doc "Body size threshold for inline DB storage vs file storage (bytes)"
+  def body_inline_threshold_bytes do
+    proxy_defaults = Application.get_env(:reactive_proxy, :proxy_defaults, [])
+    Keyword.get(proxy_defaults, :body_inline_threshold_bytes, 65_536)
+  end
+
+  @doc "Maximum body size to store (bytes)"
+  def body_max_size_bytes do
+    proxy_defaults = Application.get_env(:reactive_proxy, :proxy_defaults, [])
+    Keyword.get(proxy_defaults, :body_max_size_bytes, 104_857_600)
+  end
+
+  @doc "Maximum WebSocket message body size to store (bytes)"
+  def websocket_max_body_size_bytes do
+    proxy_defaults = Application.get_env(:reactive_proxy, :proxy_defaults, [])
+    Keyword.get(proxy_defaults, :websocket_max_body_size_bytes, 104_857_600)
+  end
+
+  @doc "Maximum WebSocket sessions tracked in memory"
+  def websocket_max_in_memory_sessions do
+    proxy_defaults = Application.get_env(:reactive_proxy, :proxy_defaults, [])
+    Keyword.get(proxy_defaults, :websocket_max_in_memory_sessions, 10_000)
+  end
+
+  # Cache TTL defaults
+
+  @doc "Get a cache TTL value by key"
+  def cache_ttl(key, default \\ nil) do
+    config = Application.get_env(:reactive_proxy, :cache_ttls, [])
+    Keyword.get(config, key, default)
+  end
+
+  def auth_cache_ttl_ms, do: cache_ttl(:auth_cache_ttl_ms, 300_000)
+  def api_key_cache_ttl_ms, do: cache_ttl(:api_key_cache_ttl_ms, 60_000)
+  def settings_refresh_ms, do: cache_ttl(:settings_refresh_ms, 300_000)
+  def protocol_cache_ttl_ms, do: cache_ttl(:protocol_cache_ttl_ms, 86_400_000)
+  def protocol_blacklist_ttl_ms, do: cache_ttl(:protocol_blacklist_ttl_ms, 3_600_000)
+  def tenant_membership_cache_ttl_ms, do: cache_ttl(:tenant_membership_cache_ttl_ms, 300_000)
+
+  # Exchange buffer defaults
+
+  @doc "Get exchange buffer config value"
+  def exchange_buffer(key, default \\ nil) do
+    config = Application.get_env(:reactive_proxy, :exchange_buffer, [])
+    Keyword.get(config, key, default)
+  end
+
+  # WebSocket message buffer defaults
+
+  @doc "Get websocket message buffer config value"
+  def websocket_message_buffer(key, default \\ nil) do
+    config = Application.get_env(:reactive_proxy, :websocket_message_buffer, [])
+    Keyword.get(config, key, default)
+  end
+
+  # WebSocket session buffer defaults
+
+  @doc "Get websocket session buffer config value"
+  def websocket_session_buffer(key, default \\ nil) do
+    config = Application.get_env(:reactive_proxy, :websocket_session_buffer, [])
+    Keyword.get(config, key, default)
+  end
+
+  # Monitoring defaults
+
+  @doc "Get monitoring config value"
+  def monitoring(key, default \\ nil) do
+    config = Application.get_env(:reactive_proxy, :monitoring, [])
+    Keyword.get(config, key, default)
+  end
+
+  # Pool internals defaults
+
+  @doc "Get pool internals config value"
+  def pool_internal(key, default \\ nil) do
+    config = Application.get_env(:reactive_proxy, :pool_internals, [])
+    Keyword.get(config, key, default)
+  end
+
+  # HTTP/2 handler defaults
+  # These are config-file-only (no env var overrides), so we read only from
+  # :proxy_defaults — intentionally bypassing proxy_setting/2's :proxy check.
+
+  defp http2_handler_setting(key, default) do
+    proxy_defaults = Application.get_env(:reactive_proxy, :proxy_defaults, [])
+    Keyword.get(proxy_defaults, key, default)
+  end
+
+  @doc "HTTP/2 handler active message count before yielding"
+  def http2_handler_active_message_count,
+    do: http2_handler_setting(:http2_handler_active_message_count, 100)
+
+  @doc "HTTP/2 handler max frames processed per yield"
+  def http2_handler_max_frames_per_yield,
+    do: http2_handler_setting(:http2_handler_max_frames_per_yield, 8)
+
+  @doc "HTTP/2 handler max pending streams"
+  def http2_handler_max_pending_streams,
+    do: http2_handler_setting(:http2_handler_max_pending_streams, 100)
+
+  @doc "HTTP/2 handler pending stream timeout in ms"
+  def http2_handler_pending_stream_timeout_ms,
+    do: http2_handler_setting(:http2_handler_pending_stream_timeout_ms, 5_000)
+
+  @doc "HTTP/2 handler max drain completions per pass"
+  def http2_handler_max_drain_per_pass,
+    do: http2_handler_setting(:http2_handler_max_drain_per_pass, 64)
+
+  # Server listener defaults
+  # These are config-file-only (not runtime-overridable via env vars) — changing requires a redeploy.
+
+  @doc "Proxy listen port"
+  def server_port, do: proxy_setting(:port, 8888)
+
+  @doc "Number of Ranch acceptor workers"
+  def server_accept_workers, do: proxy_setting(:accept_workers, 10)
+
+  @doc "TCP listen backlog — queued connections before the app accepts them"
+  def server_backlog, do: proxy_default(:backlog, 1024)
+
+  @doc "Hard cap on simultaneous proxy connections"
+  def server_max_connections, do: proxy_default(:max_connections, 5000)
+
+  # Reads from :proxy config (env var overrides) with :proxy_defaults fallback.
+  defp proxy_setting(key, default) do
+    proxy_config = Application.get_env(:reactive_proxy, :proxy, [])
+    proxy_defaults = Application.get_env(:reactive_proxy, :proxy_defaults, [])
+    Keyword.get(proxy_config, key, Keyword.get(proxy_defaults, key, default))
+  end
+
+  # Reads only from :proxy_defaults (config.exs). Used for config-file-only keys
+  # that have no env var overrides — avoids accidentally picking up stray keys from :proxy.
+  defp proxy_default(key, default) do
+    proxy_defaults = Application.get_env(:reactive_proxy, :proxy_defaults, [])
+    Keyword.get(proxy_defaults, key, default)
+  end
+
+  # Connection admission defaults (DoS protection)
+
+  @doc "Max connections in TLS/HTTP handshake phase — prevents slowloris-style attacks"
+  def max_pending_handshakes, do: proxy_setting(:max_pending_handshakes, 500)
+
+  @doc "System-wide connection cap across all tenants"
+  def max_total_connections, do: proxy_setting(:max_total_connections, 10_000)
+
+  @doc "Per-IP connection limit — prevents a single client from consuming all capacity"
+  def max_connections_per_ip, do: proxy_setting(:max_connections_per_ip, 5_000)
+
+  # Auth rate limiting defaults
+
+  @doc "Failed auth attempts before blocking an IP"
+  def failed_auth_max_attempts, do: proxy_setting(:failed_auth_max_attempts, 10)
+
+  @doc "How long a blocked IP stays blocked after too many failed auth attempts (ms)"
+  def failed_auth_block_duration_ms, do: proxy_setting(:failed_auth_block_duration_ms, 60_000)
+
+  @doc "How often the auth rate limiter cleans up expired block entries (ms)"
+  def failed_auth_cleanup_interval_ms, do: proxy_setting(:failed_auth_cleanup_interval_ms, 60_000)
+
+  # Pool maintenance defaults
+
+  @doc "How often the pool sweeper runs to close dead/idle connections (ms)"
+  def pool_sweep_interval_ms do
+    pool_internal(:idle_sweep_interval_ms, 120_000)
+  end
+
+  @doc "HTTP/1.1 connections idle longer than this get swept (ms)"
+  def pool_http1_idle_threshold_ms do
+    pool_internal(:http1_idle_threshold_ms, 300_000)
+  end
+
+  @doc "Pool lock contention — max retries before giving up"
+  def pool_lock_max_retries do
+    pool_internal(:lock_max_retries, 15)
+  end
+
+  @doc "Pool lock contention — base backoff between retries (ms, exponential)"
+  def pool_lock_base_backoff_ms do
+    pool_internal(:lock_base_backoff_ms, 10)
+  end
+
+  @doc "Pool lock TTL — locks older than this are considered stale and cleaned up (ms)"
+  def pool_lock_ttl_ms do
+    pool_internal(:lock_ttl_ms, 5_000)
+  end
+
+  @doc "HTTP/2 queue polling interval when waiting for stream capacity (ms)"
+  def http2_queue_poll_interval_ms do
+    pool_internal(:http2_queue_poll_interval_ms, 20)
+  end
+
+  # Request/response handling defaults
+
+  @doc "Timeout for streaming body chunks through the HTTP/2 pool (ms). Needs to be high for large payloads."
+  def body_chunk_call_timeout_ms do
+    proxy_defaults = Application.get_env(:reactive_proxy, :proxy_defaults, [])
+    Keyword.get(proxy_defaults, :body_chunk_call_timeout_ms, 300_000)
+  end
+
+  @doc "Number of bytes included in body preview for real-time monitoring. Full body is loaded on demand."
+  def body_preview_size do
+    proxy_defaults = Application.get_env(:reactive_proxy, :proxy_defaults, [])
+    Keyword.get(proxy_defaults, :body_preview_size, 1024)
+  end
 
   # LiveView configuration
 

@@ -16,6 +16,7 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
   alias ReactiveProxy.Proxy.ConnectionRecorder
   alias ReactiveProxy.Proxy.Response
   alias ReactiveProxy.Proxy.TlsInfoExtractor
+  alias ReactiveProxy.Settings.Defaults
   alias ReactiveProxy.SSL.CertificateVerifier
 
   defmodule State do
@@ -50,14 +51,17 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
     }
   end
 
-  # Connection idle timeout - close idle connections to free sockets
-  @conn_idle_timeout_ms 10_000
-
   def start_link(opts) do
     name = Keyword.fetch!(opts, :name)
     # Increased default from 10 to reduce connection establishment overhead
     pool_size = Keyword.get(opts, :pool_size, 50)
-    conn_max_idle_time = Keyword.get(opts, :conn_max_idle_time, @conn_idle_timeout_ms)
+
+    conn_max_idle_time =
+      Keyword.get(
+        opts,
+        :conn_max_idle_time,
+        Defaults.http1_idle_timeout_ms()
+      )
 
     NimblePool.start_link(
       worker: {__MODULE__, opts},

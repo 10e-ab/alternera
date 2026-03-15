@@ -26,15 +26,24 @@ defmodule ReactiveProxy.Proxy.ExchangeBuffer do
 
   alias ReactiveProxy.Proxy.HttpExchangeRecorder
   alias ReactiveProxy.Proxy.RoutingRuleEngine
+  alias ReactiveProxy.Settings.Defaults
   alias ReactiveProxy.StreamBuffer
   alias ReactiveProxy.TrafficRepo
 
   # Configuration defaults
-  @default_buffer_threshold 500
-  @default_flush_interval 100
-  @default_flush_batch_size 100
-  @default_rate_window 5
-  @default_cooldown_threshold 300
+  defp default_buffer_threshold,
+    do: Defaults.exchange_buffer(:buffer_threshold, 500)
+
+  defp default_flush_interval,
+    do: Defaults.exchange_buffer(:flush_interval_ms, 100)
+
+  defp default_flush_batch_size,
+    do: Defaults.exchange_buffer(:flush_batch_size, 100)
+
+  defp default_rate_window, do: Defaults.exchange_buffer(:rate_window_s, 5)
+
+  defp default_cooldown_threshold,
+    do: Defaults.exchange_buffer(:cooldown_threshold, 300)
 
   # ETS tables
   @buffer_table :exchange_buffer
@@ -95,11 +104,11 @@ defmodule ReactiveProxy.Proxy.ExchangeBuffer do
 
     # Configuration
     config = %{
-      buffer_threshold: Keyword.get(opts, :buffer_threshold, @default_buffer_threshold),
-      cooldown_threshold: Keyword.get(opts, :cooldown_threshold, @default_cooldown_threshold),
-      flush_interval: Keyword.get(opts, :flush_interval, @default_flush_interval),
-      flush_batch_size: Keyword.get(opts, :flush_batch_size, @default_flush_batch_size),
-      rate_window: Keyword.get(opts, :rate_window, @default_rate_window)
+      buffer_threshold: Keyword.get(opts, :buffer_threshold, default_buffer_threshold()),
+      cooldown_threshold: Keyword.get(opts, :cooldown_threshold, default_cooldown_threshold()),
+      flush_interval: Keyword.get(opts, :flush_interval, default_flush_interval()),
+      flush_batch_size: Keyword.get(opts, :flush_batch_size, default_flush_batch_size()),
+      rate_window: Keyword.get(opts, :rate_window, default_rate_window())
     }
 
     state = %{

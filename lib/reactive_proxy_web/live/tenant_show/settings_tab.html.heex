@@ -142,11 +142,15 @@
                   </h3>
                   <div class="mt-2 text-sm text-blue-700 dark:text-blue-400">
                     <p>
-                      <strong>Bodies &lt; 64KB:</strong> Fully masked (stored in database).
+                      <strong>Bodies below inline threshold:</strong>
+                      Fully masked (stored in database).
                     </p>
                     <p class="mt-1">
-                      <strong>Bodies &ge; 64KB (saved to disk):</strong>
-                      First ~70KB fully masked, remainder unmasked for performance.
+                      <strong>Bodies above inline threshold (saved to disk):</strong>
+                      Only the first portion is masked; remainder unmasked for performance.
+                    </p>
+                    <p class="mt-1 text-xs text-blue-600 dark:text-blue-300">
+                      The inline threshold is configurable in Storage &amp; Buffer Tuning settings.
                     </p>
                   </div>
                 </div>
@@ -364,11 +368,15 @@
                   </h3>
                   <div class="mt-2 text-sm text-blue-700 dark:text-blue-400">
                     <p>
-                      <strong>Bodies &lt; 64KB:</strong> Fully redacted (stored in database).
+                      <strong>Bodies below inline threshold:</strong>
+                      Fully redacted (stored in database).
                     </p>
                     <p class="mt-1">
-                      <strong>Bodies &ge; 64KB (saved to disk):</strong>
-                      First ~70KB fully redacted, remainder unredacted for performance.
+                      <strong>Bodies above inline threshold (saved to disk):</strong>
+                      Only the first portion is redacted; remainder unredacted for performance.
+                    </p>
+                    <p class="mt-1 text-xs text-blue-600 dark:text-blue-300">
+                      The inline threshold is configurable in Storage &amp; Buffer Tuning settings.
                     </p>
                   </div>
                 </div>
@@ -1049,7 +1057,7 @@
             </div>
 
             <%!-- HTTP Rate Limits --%>
-            <div>
+            <div class="pt-4 border-t border-gray-200 dark:border-gray-700">
               <h4 class="text-md font-semibold text-gray-900 dark:text-white mb-3">
                 HTTP Traffic Limits
               </h4>
@@ -1136,7 +1144,7 @@
             </div>
 
             <%!-- WebSocket Rate Limits --%>
-            <div>
+            <div class="pt-4 mt-4 border-t border-gray-200 dark:border-gray-700">
               <h4 class="text-md font-semibold text-gray-900 dark:text-white mb-3">
                 WebSocket Traffic Limits
               </h4>
@@ -1366,7 +1374,7 @@
             </div>
 
             <%!-- HTTP/1.1 Settings --%>
-            <div>
+            <div class="pt-4 border-t border-gray-200 dark:border-gray-700">
               <h4 class="text-md font-semibold text-gray-900 dark:text-white mb-3">
                 HTTP/1.1 Pool Settings
               </h4>
@@ -1424,7 +1432,7 @@
             </div>
 
             <%!-- HTTP/2 Settings --%>
-            <div>
+            <div class="pt-4 mt-4 border-t border-gray-200 dark:border-gray-700">
               <h4 class="text-md font-semibold text-gray-900 dark:text-white mb-3">
                 HTTP/2 Pool Settings
               </h4>
@@ -1462,6 +1470,23 @@
                   />
                   <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
                     Stream utilization before scaling (0.1-1.0)
+                  </p>
+                </div>
+                <div>
+                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                    Call Timeout (ms)
+                  </label>
+                  <input
+                    type="number"
+                    name="form[http2_call_timeout_ms]"
+                    value={@form_data["http2_call_timeout_ms"]}
+                    placeholder={"#{@defaults.http2_call_timeout_ms} (default)"}
+                    min="1000"
+                    max="120000"
+                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                  />
+                  <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                    Total time for pool call (1s-2min)
                   </p>
                 </div>
                 <div>
@@ -1560,13 +1585,32 @@
                     Close idle connections after this time
                   </p>
                 </div>
+                <div>
+                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                    Inbound Max Concurrent Streams
+                  </label>
+                  <input
+                    type="number"
+                    name="form[inbound_http2_max_concurrent_streams]"
+                    value={@form_data["inbound_http2_max_concurrent_streams"]}
+                    placeholder={"#{@defaults.inbound_http2_max_concurrent_streams} (default)"}
+                    min="1"
+                    max="1000"
+                    disabled
+                    class="w-full px-3 py-2 border border-gray-300 rounded-md bg-gray-100 text-gray-500 cursor-not-allowed dark:bg-gray-800 dark:border-gray-600 dark:text-gray-400"
+                  />
+                  <p class="text-xs text-amber-500 dark:text-amber-400 mt-1">
+                    Planned — per-tenant enforcement not yet implemented.
+                    Configure globally via REACTIVE_PROXY_INBOUND_HTTP2_MAX_CONCURRENT_STREAMS.
+                  </p>
+                </div>
               </div>
             </div>
 
-            <%!-- Shared Settings --%>
-            <div>
+            <%!-- General Settings --%>
+            <div class="pt-4 mt-4 border-t border-gray-200 dark:border-gray-700">
               <h4 class="text-md font-semibold text-gray-900 dark:text-white mb-3">
-                Shared Settings
+                General
               </h4>
               <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
                 <div>
@@ -1659,6 +1703,15 @@
               </span>
             <% end %>
           </:item>
+          <:item label="HTTP/2 Call Timeout">
+            <%= if @tenant.http2_call_timeout_ms do %>
+              {@tenant.http2_call_timeout_ms} ms
+            <% else %>
+              <span class="text-gray-400 dark:text-gray-500 italic">
+                {@defaults.http2_call_timeout_ms} ms (global default)
+              </span>
+            <% end %>
+          </:item>
           <:item label="HTTP/2 Queue Timeout">
             <%= if @tenant.http2_queue_timeout_ms do %>
               {@tenant.http2_queue_timeout_ms} ms
@@ -1704,6 +1757,15 @@
               </span>
             <% end %>
           </:item>
+          <:item label="Inbound HTTP/2 Max Streams">
+            <%= if @tenant.inbound_http2_max_concurrent_streams do %>
+              {@tenant.inbound_http2_max_concurrent_streams}
+            <% else %>
+              <span class="text-gray-400 dark:text-gray-500 italic">
+                {@defaults.inbound_http2_max_concurrent_streams} (global default)
+              </span>
+            <% end %>
+          </:item>
           <:item label="Read Timeout">
             <%= if @tenant.read_timeout_ms do %>
               {@tenant.read_timeout_ms} ms
@@ -1732,6 +1794,152 @@
             </button>
           </div>
         </div>
+      <% end %>
+    </div>
+  </div>
+
+  <%!-- Storage & Buffer Tuning Settings --%>
+  <div class="bg-white dark:bg-gray-800 shadow rounded-lg" data-section="storage_tuning">
+    <div class="px-4 py-5 sm:p-6">
+      <div class="flex items-center justify-between mb-4">
+        <div>
+          <h3 class="text-lg font-medium text-gray-900 dark:text-white">
+            Storage & Buffer Tuning
+          </h3>
+          <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
+            Configure body storage thresholds and exchange buffer settings. Leave empty to use global defaults.
+          </p>
+        </div>
+        <%= if @editing_section != "storage_tuning" do %>
+          <.reactive_action_link
+            variant="edit"
+            phx-click="edit_section"
+            phx-target={@myself}
+            phx-value-section="storage_tuning"
+            class="text-sm"
+            data-edit-section="storage_tuning"
+          >
+            Edit
+          </.reactive_action_link>
+        <% end %>
+      </div>
+
+      <%= if @editing_section == "storage_tuning" do %>
+        <.reactive_inline_form
+          id="edit-storage-tuning-form"
+          for={%{}}
+          phx-submit="save_section"
+          phx-change="update_form"
+          phx-target={@myself}
+          on_cancel="cancel_edit"
+          on_cancel_target={@myself}
+        >
+          <div class="space-y-6">
+            <%!-- Body Storage Settings --%>
+            <div>
+              <h4 class="text-md font-semibold text-gray-900 dark:text-white mb-3">
+                Body Storage
+              </h4>
+              <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                    Max Body Size (bytes)
+                  </label>
+                  <input
+                    type="number"
+                    name="form[body_max_size_bytes]"
+                    value={@form_data["body_max_size_bytes"]}
+                    placeholder={"#{format_bytes(@defaults.body_max_size_bytes)} (default)"}
+                    min="0"
+                    max="524288000"
+                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                  />
+                  <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                    Bodies larger than this won't be recorded (traffic still passes through). Set to 0 for no limit.
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <%!-- WebSocket Storage Settings --%>
+            <div class="pt-4 mt-4 border-t border-gray-200 dark:border-gray-700">
+              <h4 class="text-md font-semibold text-gray-900 dark:text-white mb-3">
+                WebSocket Storage
+              </h4>
+              <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                    Max Message Body Size (bytes)
+                  </label>
+                  <input
+                    type="number"
+                    name="form[websocket_max_body_size_bytes]"
+                    value={@form_data["websocket_max_body_size_bytes"]}
+                    placeholder={"#{format_bytes(@defaults.websocket_max_body_size_bytes)} (default)"}
+                    min="0"
+                    max="524288000"
+                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                  />
+                  <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                    Messages larger than this won't be recorded. Set to 0 for no limit.
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <%= if @error do %>
+              <div class="rounded-md bg-red-50 dark:bg-red-900/20 p-3">
+                <p class="text-sm text-red-800 dark:text-red-200">{@error}</p>
+              </div>
+            <% end %>
+
+            <div class="flex justify-end space-x-3">
+              <button
+                type="button"
+                phx-click="cancel_edit"
+                phx-target={@myself}
+                class="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                class="px-4 py-2 text-sm font-medium text-white bg-indigo-600 rounded-md hover:bg-indigo-700"
+              >
+                Save
+              </button>
+            </div>
+          </div>
+        </.reactive_inline_form>
+      <% else %>
+        <.reactive_detail_list>
+          <:item label="Max Body Size">
+            <%= if not is_nil(@tenant.body_max_size_bytes) do %>
+              <%= if @tenant.body_max_size_bytes == 0 do %>
+                No limit
+              <% else %>
+                {format_bytes(@tenant.body_max_size_bytes)}
+              <% end %>
+            <% else %>
+              <span class="text-gray-400 dark:text-gray-500 italic">
+                {format_bytes(@defaults.body_max_size_bytes)} (global default)
+              </span>
+            <% end %>
+          </:item>
+          <:item label="WebSocket Max Body Size">
+            <%= if not is_nil(@tenant.websocket_max_body_size_bytes) do %>
+              <%= if @tenant.websocket_max_body_size_bytes == 0 do %>
+                No limit
+              <% else %>
+                {format_bytes(@tenant.websocket_max_body_size_bytes)}
+              <% end %>
+            <% else %>
+              <span class="text-gray-400 dark:text-gray-500 italic">
+                {format_bytes(@defaults.websocket_max_body_size_bytes)} (global default)
+              </span>
+            <% end %>
+          </:item>
+        </.reactive_detail_list>
       <% end %>
     </div>
   </div>

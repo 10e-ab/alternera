@@ -10,9 +10,13 @@ defmodule ReactiveProxy.Proxy.WebSocketSessionCleanupWorker do
   require Logger
 
   alias ReactiveProxy.Proxy.WebSocketSessionCleanup
+  alias ReactiveProxy.Settings.Defaults
 
-  @default_interval :timer.hours(1)
-  @default_stale_minutes 5
+  defp default_interval,
+    do: Defaults.monitoring(:websocket_cleanup_interval_ms, 3_600_000)
+
+  defp default_stale_minutes,
+    do: Defaults.monitoring(:websocket_stale_minutes, 5)
 
   def start_link(opts \\ []) do
     GenServer.start_link(__MODULE__, opts, name: __MODULE__)
@@ -20,8 +24,8 @@ defmodule ReactiveProxy.Proxy.WebSocketSessionCleanupWorker do
 
   @impl true
   def init(opts) do
-    interval = Keyword.get(opts, :interval, @default_interval)
-    stale_minutes = Keyword.get(opts, :stale_after_minutes, @default_stale_minutes)
+    interval = Keyword.get(opts, :interval, default_interval())
+    stale_minutes = Keyword.get(opts, :stale_after_minutes, default_stale_minutes())
 
     Logger.info(
       "WebSocket session cleanup worker started (interval: #{div(interval, 60_000)}min, stale_threshold: #{stale_minutes}min)"

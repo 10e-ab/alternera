@@ -32,21 +32,26 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   alias ReactiveProxy.RateLimiting.RateLimitChecker
   alias ReactiveProxy.RoutingRules.RuleEvaluator
   alias ReactiveProxy.Settings
+  alias ReactiveProxy.Settings.Defaults
   alias ReactiveProxy.SSL.CertificateManager
   alias ReactiveProxy.Testing.Test
   alias ReactiveProxy.Testing.TestExecutor
   alias ReactiveProxy.Testing.TestMatcher
 
-  @default_port 8888
-  @default_backlog 1024
-  @default_max_connections 5000
-  @default_accept_workers 10
-  # Streaming threshold: only stream request bodies >= 64KB
+  # These defaults match config.exs :proxy_defaults and are only used as
+  # last-resort fallbacks when no config is present (e.g. in tests).
+  # In production, values come from Defaults which reads :proxy_defaults.
+  # Streaming threshold: only stream request bodies >= configured threshold
   # Smaller bodies are buffered in memory to ensure redaction works
   # Larger bodies use streaming for memory efficiency (redaction limited for file-stored bodies)
   # Chunked encoding is always streamed regardless of size
   # Trade-off: Performance/stability prioritized over complete redaction for large payloads
-  @streaming_threshold 64 * 1024
+  defp streaming_threshold do
+    :persistent_term.get(
+      {__MODULE__, :streaming_threshold},
+      Defaults.body_inline_threshold_bytes()
+    )
+  end
 
   # Helper to get inbound timeout configuration (client -> proxy)
   # Precedence: :inbound (env var overrides) -> :proxy_defaults (config.exs)
@@ -93,10 +98,31 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
   @impl true
   def init(opts) do
-    port = Keyword.get(opts, :port, @default_port)
-    backlog = Keyword.get(opts, :backlog, @default_backlog)
-    max_connections = Keyword.get(opts, :max_connections, @default_max_connections)
-    accept_workers = Keyword.get(opts, :accept_workers, @default_accept_workers)
+    port = Keyword.get(opts, :port, Defaults.server_port())
+    backlog = Keyword.get(opts, :backlog, Defaults.server_backlog())
+    max_connections = Keyword.get(opts, :max_connections, Defaults.server_max_connections())
+    accept_workers = Keyword.get(opts, :accept_workers, Defaults.server_accept_workers())
+
+    # Cache config values in persistent_term for zero-cost reads on hot paths
+    :persistent_term.put(
+      {__MODULE__, :streaming_threshold},
+      Defaults.body_inline_threshold_bytes()
+    )
+
+    :persistent_term.put(
+      {ReactiveProxy.Proxy.HttpExchangeRecorder, :body_preview_size},
+      Defaults.body_preview_size()
+    )
+
+    :persistent_term.put(
+      {ReactiveProxy.Proxy.MintHttp2Pool, :http2_call_timeout_ms},
+      Defaults.http2_call_timeout_ms()
+    )
+
+    :persistent_term.put(
+      {ReactiveProxyWeb.Plugs.CachedApiKeyAuth, :ttl_ms},
+      Defaults.api_key_cache_ttl_ms()
+    )
 
     case :gen_tcp.listen(port, [
            :binary,
@@ -179,7 +205,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
        port: port,
        status: :running,
        active_connections: ConnectionTracker.count(),
-       max_connections: Map.get(state, :max_connections, @default_max_connections)
+       max_connections: Map.get(state, :max_connections, Defaults.server_max_connections())
      }, state}
   end
 
@@ -842,7 +868,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         {:ok, binary_part(buffer, 0, content_length)}
 
       # Large body - use streaming (buffer will be handled by streaming)
-      content_length >= @streaming_threshold ->
+      content_length >= streaming_threshold() ->
         Logger.debug(
           "Large request body detected (#{content_length} bytes), using streaming with capture"
         )
@@ -6606,7 +6632,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         {:ok, updated}
 
       {:stop_collecting, :inline_threshold_reached, partial} ->
-        # Collector hit 64KB inline threshold - switch to streaming
+        # Collector hit inline threshold - switch to streaming
         {:switch_to_streaming, partial}
 
       {:stop_collecting, _other_reason, partial} ->
@@ -7266,8 +7292,8 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           Enum.any?(List.wrap(values), fn v -> String.downcase(v) =~ "chunked" end)
       end)
 
-    # Check for large Content-Length (>= 64KB threshold)
-    # This matches the StreamingBodyCollector's inline_threshold to ensure
+    # Check for large Content-Length (>= streaming threshold)
+    # This matches the configured inline threshold to ensure
     # responses larger than what we can store inline are streamed to the client
     large_content? =
       Enum.any?(headers, fn {key, values} ->
@@ -7275,8 +7301,8 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           case List.wrap(values) do
             [value | _] ->
               case Integer.parse(value) do
-                # 64KB - matches StreamingBodyCollector.inline_threshold
-                {size, _} -> size >= 65_536
+                # Compare against configured streaming threshold
+                {size, _} -> size >= streaming_threshold()
                 :error -> false
               end
 
@@ -8221,8 +8247,8 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     else
       # Regular content-length based reading
       if is_integer(content_length) and content_length > 0 do
-        if content_length >= @streaming_threshold do
-          # Stream large bodies (>= 64KB) with body capture
+        if content_length >= streaming_threshold() do
+          # Stream large bodies (>= streaming threshold) with body capture
           Logger.info(
             "Large SSL request body detected (#{content_length} bytes), using streaming with capture"
           )
@@ -8235,7 +8261,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
             request_host
           )
         else
-          # Buffer small bodies (< 64KB) in memory
+          # Buffer small bodies (< streaming threshold) in memory
           :ssl.setopts(ssl_socket, [{:packet, :raw}])
           body_timeout = get_inbound_timeout(:body_timeout_ms, 60_000)
           :ssl.recv(ssl_socket, content_length, body_timeout)
@@ -9953,10 +9979,10 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
          tenant_id,
          url
        ) do
-    # Read first 64KB from file for storage
+    # Read first portion from file for inline storage
     case File.open(file_path, [:read, :binary, :raw]) do
       {:ok, file} ->
-        data = IO.binread(file, 64 * 1024)
+        data = IO.binread(file, streaming_threshold())
         File.close(file)
 
         case data do

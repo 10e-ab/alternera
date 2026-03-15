@@ -25,6 +25,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   alias ReactiveProxy.Proxy.Response
   alias ReactiveProxy.Proxy.RoutingRuleEngine
   alias ReactiveProxy.Proxy.StreamBudget
+  alias ReactiveProxy.Settings.Defaults
   alias ReactiveProxy.Testing.TestExecutor
 
   # HTTP/2 Frame Types (RFC 7540)
@@ -72,7 +73,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   # Number of messages to buffer in active mode before receiving a passive notification.
   # Balances throughput (batching) with memory safety (bounded buffer).
   # When the counter reaches 0, we get tcp_passive/ssl_passive and re-enable.
-  @active_message_count 100
+  defp active_message_count, do: Defaults.http2_handler_active_message_count()
 
   # Maximum number of HTTP/2 frames to process before yielding to the GenServer mailbox.
   # This prevents head-of-line blocking: without yielding, a burst of inbound frames
@@ -80,16 +81,16 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   # processing stream completion messages, WINDOW_UPDATE forwarding, and other critical
   # inter-process messages. Each HEADERS frame involves HPACK decoding + Task spawning,
   # so even a small batch can take several milliseconds.
-  @max_frames_per_yield 8
+  defp max_frames_per_yield, do: Defaults.http2_handler_max_frames_per_yield()
 
   # Maximum pending streams waiting for a concurrent stream slot.
   # When the queue is full, new streams are immediately refused.
-  @max_pending_streams 100
+  defp max_pending_streams, do: Defaults.http2_handler_max_pending_streams()
 
   # How long a pending stream waits for a slot before being refused (ms).
   # Must be long enough to survive outbound HTTP/1.1 pool checkout + new
   # connection establishment under peak load (avg ~1.7s for new TLS connections).
-  @pending_stream_timeout_ms 5_000
+  defp pending_stream_timeout_ms, do: Defaults.http2_handler_pending_stream_timeout_ms()
 
   # Use shared flow control configuration
   alias ReactiveProxy.Proxy.FlowControl.Config, as: FlowControlConfig
@@ -162,7 +163,13 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
       # Pending streams waiting for a concurrent stream slot (decoded headers stored
       # to maintain HPACK state consistency — HPACK is decoded immediately at queue time)
       pending_streams: :queue.new(),
-      pending_stream_count: 0
+      pending_stream_count: 0,
+      # Cached tuning parameters (read once at init, avoid Application.get_env on hot path)
+      active_message_count: nil,
+      max_frames_per_yield: nil,
+      max_pending_streams: nil,
+      pending_stream_timeout_ms: nil,
+      max_drain_per_pass: nil
     ]
   end
 
@@ -449,6 +456,16 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
       | settings: %{state.settings | max_concurrent_streams: max_concurrent_streams}
     }
 
+    # Cache tuning parameters once at init (avoids Application.get_env on hot path)
+    state = %{
+      state
+      | active_message_count: active_message_count(),
+        max_frames_per_yield: max_frames_per_yield(),
+        max_pending_streams: max_pending_streams(),
+        pending_stream_timeout_ms: pending_stream_timeout_ms(),
+        max_drain_per_pass: max_drain_per_pass()
+    }
+
     # Initialize outbound flow control atomics for connection-level window
     # RFC 7540 Section 6.9.2: initial connection window is 65,535 bytes
     outbound_window = :atomics.new(1, signed: true)
@@ -482,10 +499,10 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     # This ensures WINDOW_UPDATE frames are sent promptly.
     case state.socket_type do
       :ssl ->
-        :ssl.setopts(state.socket, active: @active_message_count)
+        :ssl.setopts(state.socket, active: state.active_message_count)
 
       :gen_tcp ->
-        :inet.setopts(state.socket, active: @active_message_count)
+        :inet.setopts(state.socket, active: state.active_message_count)
     end
 
     # Initialize HPAXWriterAgent for direct HEADERS writes
@@ -549,7 +566,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     # Update last activity for this connection
     ConnectionTracker.touch(state.connection_id)
 
-    # Process frames in buffer (yields to mailbox after @max_frames_per_yield)
+    # Process frames in buffer (yields to mailbox after max_frames_per_yield())
     updated_state = process_buffered_frames(new_state)
 
     {:noreply, updated_state}
@@ -563,7 +580,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     # Update last activity for this connection
     ConnectionTracker.touch(state.connection_id)
 
-    # Process frames in buffer (yields to mailbox after @max_frames_per_yield)
+    # Process frames in buffer (yields to mailbox after max_frames_per_yield())
     updated_state = process_buffered_frames(new_state)
 
     {:noreply, updated_state}
@@ -604,15 +621,15 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
 
   @impl GenServer
   def handle_info({:ssl_passive, socket}, %{socket: socket, socket_type: :ssl} = state) do
-    # Active counter reached 0, re-enable for next 100 messages
-    :ssl.setopts(socket, active: @active_message_count)
+    # Active counter reached 0, re-enable for next batch
+    :ssl.setopts(socket, active: state.active_message_count)
     {:noreply, state}
   end
 
   @impl GenServer
   def handle_info({:tcp_passive, socket}, %{socket: socket, socket_type: :gen_tcp} = state) do
-    # Active counter reached 0, re-enable for next 100 messages
-    :inet.setopts(socket, active: @active_message_count)
+    # Active counter reached 0, re-enable for next batch
+    :inet.setopts(socket, active: state.active_message_count)
     {:noreply, state}
   end
 
@@ -1220,73 +1237,77 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     socket_send(state, frame)
   end
 
-  # Process complete frames from buffer, yielding to the mailbox after @max_frames_per_yield.
+  # Process complete frames from buffer, yielding to the mailbox after max_frames_per_yield().
   # This prevents head-of-line blocking under high concurrency: without yielding, a burst of
   # inbound frames monopolizes the GenServer and delays WINDOW_UPDATE forwarding, stream
   # completion handling, and other messages that are critical for throughput.
   defp process_buffered_frames(state, frames_processed \\ 0)
 
-  defp process_buffered_frames(state, frames_processed)
-       when frames_processed >= @max_frames_per_yield do
-    if byte_size(state.buffer) >= 9 do
-      # More frames likely available - yield to mailbox then continue
-      send(self(), :continue_frame_processing)
-    end
+  defp process_buffered_frames(state, frames_processed) do
+    if frames_processed >= state.max_frames_per_yield do
+      if byte_size(state.buffer) >= 9 do
+        # More frames likely available - yield to mailbox then continue
+        send(self(), :continue_frame_processing)
+      end
 
-    state
+      state
+    else
+      case try_parse_frame(state.buffer) do
+        {:ok, frame, remaining} ->
+          # Got a complete frame - update buffer and handle it
+          new_state = %{state | buffer: remaining}
+
+          # Handle the frame
+          case handle_frame(frame, new_state) do
+            {:continue, updated_state} ->
+              # Continue processing, tracking frame count for yield
+              process_buffered_frames(updated_state, frames_processed + 1)
+
+            {:stop, reason} ->
+              # Connection should be closed
+              Logger.debug("[HTTP/2] Connection closing: #{inspect(reason)}")
+              send_goaway(new_state, 0x00, "")
+              begin_graceful_shutdown(new_state)
+
+            {:error, error_code, debug_data} ->
+              # Protocol error - send GOAWAY. debug_data is always a binary string here;
+              # HTTP/1.1 client detection happens at the TCP layer before this handler
+              # runs, so :http1_fallback is never returned from handle_frame.
+              Logger.error("[HTTP/2] Protocol error: #{inspect(debug_data)}")
+
+              send_goaway(new_state, error_code, debug_data)
+              new_state
+          end
+
+        :need_more_data ->
+          # Not enough data for a complete frame - wait for more
+          state
+      end
+    end
   end
 
-  defp process_buffered_frames(state, frames_processed) do
-    case try_parse_frame(state.buffer) do
-      {:ok, frame, remaining} ->
-        # Got a complete frame - update buffer and handle it
-        new_state = %{state | buffer: remaining}
+  # Initiates graceful shutdown, deferring if writers are still active.
+  defp begin_graceful_shutdown(state) do
+    cond do
+      not is_nil(state.shutdown_timer) ->
+        # Already shutting down
+        %{state | closing: true}
 
-        # Handle the frame
-        case handle_frame(frame, new_state) do
-          {:continue, updated_state} ->
-            # Continue processing, tracking frame count for yield
-            process_buffered_frames(updated_state, frames_processed + 1)
+      map_size(state.active_writers) > 0 ->
+        # Writers still active — defer so they can finish recording exchanges.
+        timer = Process.send_after(self(), :deferred_shutdown_timeout, 5_000)
 
-          {:stop, reason} ->
-            # Connection should be closed
-            Logger.debug("[HTTP/2] Connection closing: #{inspect(reason)}")
-            send_goaway(new_state, 0x00, "")
+        Logger.debug(
+          "[HTTP/2] Deferring shutdown from GOAWAY - #{map_size(state.active_writers)} writers still active"
+        )
 
-            if is_nil(new_state.shutdown_timer) do
-              if map_size(new_state.active_writers) > 0 do
-                # Writers still active — defer so they can finish recording exchanges.
-                # Schedule a safety-net timeout in case writers stall.
-                timer = Process.send_after(self(), :deferred_shutdown_timeout, 5_000)
+        %{state | closing: true, shutdown_timer: timer}
 
-                Logger.debug(
-                  "[HTTP/2] Deferring shutdown from GOAWAY - #{map_size(new_state.active_writers)} writers still active"
-                )
-
-                %{new_state | closing: true, shutdown_timer: timer}
-              else
-                # No writers active — trigger immediate stop via message so the
-                # GenServer loop processes any already-queued messages first.
-                send(self(), :deferred_shutdown_timeout)
-                %{new_state | closing: true}
-              end
-            else
-              %{new_state | closing: true}
-            end
-
-          {:error, error_code, debug_data} ->
-            # Protocol error - send GOAWAY. debug_data is always a binary string here;
-            # HTTP/1.1 client detection happens at the TCP layer before this handler
-            # runs, so :http1_fallback is never returned from handle_frame.
-            Logger.error("[HTTP/2] Protocol error: #{inspect(debug_data)}")
-
-            send_goaway(new_state, error_code, debug_data)
-            new_state
-        end
-
-      :need_more_data ->
-        # Not enough data for a complete frame - wait for more
-        state
+      true ->
+        # No writers active — trigger immediate stop via message so the
+        # GenServer loop processes any already-queued messages first.
+        send(self(), :deferred_shutdown_timeout)
+        %{state | closing: true}
     end
   end
 
@@ -1520,7 +1541,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
       !budget_available ->
         refuse_pending_stream(state, stream_id, :budget_exhausted)
 
-      state.pending_stream_count >= @max_pending_streams ->
+      state.pending_stream_count >= state.max_pending_streams ->
         refuse_pending_stream(state, stream_id, :queue_full)
 
       true ->
@@ -1532,7 +1553,11 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     {pseudo_headers, regular_headers} = parse_http2_headers(headers)
 
     timer_ref =
-      Process.send_after(self(), {:pending_stream_timeout, stream_id}, @pending_stream_timeout_ms)
+      Process.send_after(
+        self(),
+        {:pending_stream_timeout, stream_id},
+        state.pending_stream_timeout_ms
+      )
 
     pending_entry = %{
       stream_id: stream_id,
@@ -1543,7 +1568,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     }
 
     Logger.debug(
-      "[HTTP/2] Queuing stream #{stream_id} (pending: #{state.pending_stream_count + 1}/#{@max_pending_streams})"
+      "[HTTP/2] Queuing stream #{stream_id} (pending: #{state.pending_stream_count + 1}/#{state.max_pending_streams})"
     )
 
     :telemetry.execute(
@@ -2549,12 +2574,13 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   # After processing one completion, immediately process any others that arrived
   # rather than re-entering the GenServer loop for each. This reduces queue delay
   # under burst load (e.g., 10-20 completions processed in one pass).
-  # Capped at @max_drain_per_pass to leave room for PING, WINDOW_UPDATE, etc.
+  # Capped at max_drain_per_pass() to leave room for PING, WINDOW_UPDATE, etc.
   # At 64 there is a narrow margin for scenarios beyond ~60 concurrent streams;
   # revisit alongside max_concurrent_streams if concurrency grows significantly.
-  @max_drain_per_pass 64
+  defp max_drain_per_pass, do: Defaults.http2_handler_max_drain_per_pass()
 
-  defp drain_pending_completions(state, remaining \\ @max_drain_per_pass)
+  defp drain_pending_completions(state),
+    do: drain_pending_completions(state, state.max_drain_per_pass)
 
   defp drain_pending_completions(state, 0), do: state
 
@@ -4397,7 +4423,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
 
   # Remove a specific stream_id from the pending streams queue.
   # Returns {entry_or_nil, updated_queue}.
-  # O(n) linear scan — acceptable since @max_pending_streams = 50.
+  # O(n) linear scan — acceptable since max_pending_streams is small (default 100).
   defp queue_remove_by_stream_id(queue, target_stream_id) do
     queue_remove_by_stream_id(queue, target_stream_id, :queue.new())
   end

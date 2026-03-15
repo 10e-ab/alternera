@@ -13,11 +13,19 @@ defmodule ReactiveProxy.Proxy.ProtocolCache do
   use GenServer
   require Logger
 
+  alias ReactiveProxy.Settings.Defaults
+
   @protocol_cache_table :http_protocol_cache
-  # Normal cache: 24 hours
-  @cache_ttl_ms :timer.hours(24)
-  # Blacklist: 1 hour
-  @blacklist_ttl_ms :timer.hours(1)
+
+  # TTLs are cached in persistent_term at init for zero-cost reads on the hot path.
+  # store_protocol/4 and blacklist_http2/2 are called directly from caller processes
+  # (not via GenServer), so GenServer state caching is not an option.
+  defp cache_ttl_ms,
+    do: :persistent_term.get({__MODULE__, :cache_ttl_ms}, Defaults.protocol_cache_ttl_ms())
+
+  defp blacklist_ttl_ms,
+    do:
+      :persistent_term.get({__MODULE__, :blacklist_ttl_ms}, Defaults.protocol_blacklist_ttl_ms())
 
   # Client API
 
@@ -71,7 +79,7 @@ defmodule ReactiveProxy.Proxy.ProtocolCache do
   """
   def store_protocol(host, port, protocol, source) do
     now = System.monotonic_time(:millisecond)
-    expires_at = now + @cache_ttl_ms
+    expires_at = now + cache_ttl_ms()
 
     entry = {protocol, now, expires_at, source}
     :ets.insert(@protocol_cache_table, {{host, port}, entry})
@@ -84,10 +92,10 @@ defmodule ReactiveProxy.Proxy.ProtocolCache do
   Forces HTTP/1.1 for the blacklist duration.
   """
   def blacklist_http2(host, port) do
-    Logger.warning("Blacklisting HTTP/2 for #{host}:#{port} for #{@blacklist_ttl_ms}ms")
+    Logger.warning("Blacklisting HTTP/2 for #{host}:#{port} for #{blacklist_ttl_ms()}ms")
 
     now = System.monotonic_time(:millisecond)
-    entry = {:http1, now, now + @blacklist_ttl_ms, :blacklisted}
+    entry = {:http1, now, now + blacklist_ttl_ms(), :blacklisted}
     :ets.insert(@protocol_cache_table, {{host, port}, entry})
 
     # Update stats asynchronously
@@ -120,6 +128,10 @@ defmodule ReactiveProxy.Proxy.ProtocolCache do
       {:read_concurrency, true},
       {:write_concurrency, true}
     ])
+
+    # Cache TTLs in persistent_term for zero-cost reads from caller processes
+    :persistent_term.put({__MODULE__, :cache_ttl_ms}, Defaults.protocol_cache_ttl_ms())
+    :persistent_term.put({__MODULE__, :blacklist_ttl_ms}, Defaults.protocol_blacklist_ttl_ms())
 
     {:ok, %{hits: 0, blacklists: 0}}
   end

@@ -23,6 +23,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
   alias ReactiveProxy.Proxy.Response
   alias ReactiveProxy.Proxy.RoutingRuleEngine
   alias ReactiveProxy.Settings
+  alias ReactiveProxy.Settings.Defaults
   alias ReactiveProxy.TrafficRepo
 
   @doc """
@@ -1057,10 +1058,6 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
     )
   end
 
-  # Body preview size for real-time filtering (1KB)
-  # Full body is fetched on-demand when rows are expanded
-  @body_preview_size 1024
-
   defp body_preview(nil), do: nil
 
   # Handle deferred bodies (not yet read)
@@ -1079,9 +1076,24 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
   defp body_preview({:ok, {:stream, size, _socket, _collector, _pid, _read_timeout}}),
     do: "[Streaming body: #{size} bytes]"
 
-  defp body_preview(body) when is_binary(body) and byte_size(body) <= @body_preview_size, do: body
-  # Use binary_part instead of String.slice to safely handle non-UTF-8 binaries
-  defp body_preview(body) when is_binary(body), do: binary_part(body, 0, @body_preview_size)
+  # Full body is fetched on-demand when rows are expanded
+  defp body_preview(body) when is_binary(body) do
+    # Read from persistent_term (seeded by HttpProxyServer.init) for zero-cost hot-path reads.
+    # Falls back to Defaults when HttpProxyServer hasn't started yet (e.g. in tests).
+    preview_size =
+      :persistent_term.get(
+        {__MODULE__, :body_preview_size},
+        Defaults.body_preview_size()
+      )
+
+    if byte_size(body) <= preview_size do
+      body
+    else
+      # Use binary_part instead of String.slice to safely handle non-UTF-8 binaries
+      binary_part(body, 0, preview_size)
+    end
+  end
+
   # Catch-all for unexpected body types
   defp body_preview(other), do: "[Unknown body type: #{inspect(other, limit: 50)}]"
 
