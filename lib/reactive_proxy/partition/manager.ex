@@ -49,10 +49,10 @@ defmodule ReactiveProxy.Partition.Manager do
     timestamp_column = Naming.timestamp_column(table_type)
 
     sql = """
-    CREATE TABLE IF NOT EXISTS #{partition_name}
-    PARTITION OF #{parent_table}
+    CREATE TABLE IF NOT EXISTS "#{partition_name}"
+    PARTITION OF "#{parent_table}"
     FOR VALUES IN ('#{tenant_id}')
-    PARTITION BY RANGE (#{timestamp_column})
+    PARTITION BY RANGE ("#{timestamp_column}")
     """
 
     case Repo.query(sql) do
@@ -100,7 +100,8 @@ defmodule ReactiveProxy.Partition.Manager do
     tenant_partition = Naming.tenant_partition_name(table_type, tenant_id)
     default_name = Naming.tenant_default_partition_name(table_type, tenant_id)
 
-    sql = "CREATE TABLE IF NOT EXISTS #{default_name} PARTITION OF #{tenant_partition} DEFAULT"
+    sql =
+      ~s(CREATE TABLE IF NOT EXISTS "#{default_name}" PARTITION OF "#{tenant_partition}" DEFAULT)
 
     case Repo.query(sql) do
       {:ok, _result} ->
@@ -193,8 +194,8 @@ defmodule ReactiveProxy.Partition.Manager do
     week_end = Date.add(week_start, 7)
 
     sql = """
-    CREATE TABLE IF NOT EXISTS #{week_partition}
-    PARTITION OF #{tenant_partition}
+    CREATE TABLE IF NOT EXISTS "#{week_partition}"
+    PARTITION OF "#{tenant_partition}"
     FOR VALUES FROM ('#{week_start}') TO ('#{week_end}')
     """
 
@@ -255,7 +256,7 @@ defmodule ReactiveProxy.Partition.Manager do
       when is_atom(table_type) and is_binary(tenant_id) and is_integer(year) and is_integer(week) do
     partition_name = Naming.week_partition_name(table_type, tenant_id, year, week)
 
-    sql = "DROP TABLE IF EXISTS #{partition_name}"
+    sql = ~s(DROP TABLE IF EXISTS "#{partition_name}")
 
     case Repo.query(sql) do
       {:ok, _result} ->
@@ -264,6 +265,40 @@ defmodule ReactiveProxy.Partition.Manager do
 
       {:error, reason} = error ->
         Logger.error("Failed to drop partition #{partition_name}: #{inspect(reason)}")
+        error
+    end
+  end
+
+  @doc """
+  Truncates a week partition, removing all rows but keeping the partition structure.
+
+  This is useful for the current week's partition where dropping would cause
+  inserts to land in the default partition until the maintenance worker recreates it.
+
+  **Note:** TRUNCATE acquires an ACCESS EXCLUSIVE lock, which briefly blocks
+  concurrent reads and writes to the partition. Expect a short stall on writers
+  if truncating a partition under active load.
+
+  ## Examples
+
+      iex> Manager.truncate_partition(:http_exchanges, "88db662f-...", 2026, 11)
+      :ok
+  """
+  @spec truncate_partition(Naming.table_type(), String.t(), integer(), integer()) ::
+          :ok | {:error, term()}
+  def truncate_partition(table_type, tenant_id, year, week)
+      when is_atom(table_type) and is_binary(tenant_id) and is_integer(year) and is_integer(week) do
+    partition_name = Naming.week_partition_name(table_type, tenant_id, year, week)
+
+    sql = ~s(TRUNCATE TABLE "#{partition_name}")
+
+    case Repo.query(sql) do
+      {:ok, _result} ->
+        Logger.info("Truncated partition: #{partition_name}")
+        :ok
+
+      {:error, reason} = error ->
+        Logger.error("Failed to truncate partition #{partition_name}: #{inspect(reason)}")
         error
     end
   end

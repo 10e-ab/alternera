@@ -511,7 +511,10 @@
 
     <%!-- Database Storage --%>
     <%= if @data_stats && @data_stats != %{} do %>
-      <div class="bg-white dark:bg-gray-800 shadow rounded-lg">
+      <div
+        data-palette-section="Database Storage"
+        class="bg-white dark:bg-gray-800 shadow rounded-lg"
+      >
         <div class="px-4 py-5 sm:p-6">
           <div class="flex items-center justify-between mb-4">
             <h3 class="text-lg font-medium text-gray-900 dark:text-white">
@@ -559,15 +562,15 @@
           </dl>
 
           <% table_config = [
-            {:http_exchanges, "HTTP Exchanges", "show_delete_exchanges_modal"},
-            {:websocket_sessions, "WebSocket Sessions", "delete_all_websocket_sessions"},
-            {:websocket_messages, "WebSocket Messages", "delete_all_websocket_messages"},
-            {:rule_executions, "Rule Executions", "delete_all_rule_executions"},
-            {:passthrough_stats, "Passthrough Stats", "delete_all_passthrough_stats"},
-            {:certificate_errors, "Certificate Errors", "delete_all_certificate_errors"},
-            {:test_executions, "Test Executions", "delete_all_test_executions"},
-            {:inbound_connections, "Inbound Connections", "delete_all_inbound_connections"},
-            {:outbound_connections, "Outbound Connections", "delete_all_outbound_connections"}
+            {:http_exchanges, "HTTP Exchanges"},
+            {:websocket_sessions, "WebSocket Sessions"},
+            {:websocket_messages, "WebSocket Messages"},
+            {:rule_executions, "Rule Executions"},
+            {:passthrough_stats, "Passthrough Stats"},
+            {:certificate_errors, "Certificate Errors"},
+            {:test_executions, "Test Executions"},
+            {:inbound_connections, "Inbound Connections"},
+            {:outbound_connections, "Outbound Connections"}
           ] %>
 
           <div class="overflow-x-auto">
@@ -589,16 +592,44 @@
                   <th class="text-right py-2 px-3 text-xs font-medium text-gray-500 dark:text-gray-400">
                     Beyond Retention
                   </th>
-                  <th class="text-right py-2 px-3 text-xs font-medium text-gray-500 dark:text-gray-400">
-                  </th>
+                  <th class="w-8 py-2 px-3"></th>
                 </tr>
               </thead>
               <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
-                <%= for {key, label, delete_event} <- table_config do %>
+                <%= for {key, label} <- table_config do %>
                   <% stats = Map.get(@data_stats, key, %{total: 0, old: 0, total_bytes: 0}) %>
+                  <% partitions = Map.get(stats, :partitions, []) %>
+                  <% has_partitions = length(partitions) > 0 %>
+                  <% expanded = MapSet.member?(@expanded_tables, key) %>
                   <tr>
                     <td class="py-2 px-3 text-gray-900 dark:text-white">
-                      {label}
+                      <div class="flex items-center gap-1.5">
+                        <%= if has_partitions do %>
+                          <button
+                            type="button"
+                            phx-click="toggle_partitions"
+                            phx-value-table={key}
+                            phx-target={@myself}
+                            aria-label={
+                              if expanded,
+                                do: "Collapse #{label}",
+                                else: "Expand #{label}"
+                            }
+                            data-palette-action
+                            class="text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 transition-transform"
+                          >
+                            <.icon
+                              name={
+                                if expanded, do: "hero-chevron-down", else: "hero-chevron-right"
+                              }
+                              class="w-3.5 h-3.5"
+                            />
+                          </button>
+                        <% else %>
+                          <span class="w-3.5"></span>
+                        <% end %>
+                        {label}
+                      </div>
                     </td>
                     <td class="py-2 px-3 text-right text-gray-700 dark:text-gray-300 tabular-nums">
                       ~{format_number(stats.total)}
@@ -622,35 +653,57 @@
                         <span class="text-gray-400">—</span>
                       <% end %>
                     </td>
-                    <td class="py-2 px-3 text-right">
-                      <%= if delete_event == "show_delete_exchanges_modal" do %>
-                        <button
-                          type="button"
-                          phx-click={delete_event}
-                          phx-target={@myself}
-                          aria-label={"Delete all #{label}"}
-                          data-palette-section="Actions"
-                          class="text-xs text-red-600 hover:text-red-800 dark:text-red-400 dark:hover:text-red-300"
-                          title="Delete all"
-                        >
-                          <.icon name="hero-trash" class="w-3.5 h-3.5" />
-                        </button>
-                      <% else %>
-                        <button
-                          type="button"
-                          phx-click={delete_event}
-                          phx-target={@myself}
-                          aria-label={"Delete all #{label}"}
-                          data-palette-section="Actions"
-                          data-confirm="Are you sure? This action cannot be undone."
-                          class="text-xs text-red-600 hover:text-red-800 dark:text-red-400 dark:hover:text-red-300"
-                          title="Delete all"
-                        >
-                          <.icon name="hero-trash" class="w-3.5 h-3.5" />
-                        </button>
-                      <% end %>
-                    </td>
+                    <td class="py-2 px-3"></td>
                   </tr>
+                  <%!-- Expanded partition rows --%>
+                  <%= if expanded do %>
+                    <%= for part <- partitions do %>
+                      <tr class="bg-gray-50 dark:bg-gray-700/50">
+                        <td class="py-1.5 px-3 pl-10 text-gray-500 dark:text-gray-400 text-xs font-mono">
+                          {format_partition_label(part.name)}
+                        </td>
+                        <td class="py-1.5 px-3 text-right text-gray-500 dark:text-gray-400 tabular-nums text-xs">
+                          ~{format_number(part.rows)}
+                        </td>
+                        <td class="py-1.5 px-3 text-right text-gray-500 dark:text-gray-400 tabular-nums text-xs">
+                          {format_disk_size(part.bytes)}
+                        </td>
+                        <td class="py-1.5 px-3"></td>
+                        <td class="py-1.5 px-3"></td>
+                        <td class="py-1.5 px-3 text-right">
+                          <%= if @is_super_admin do %>
+                            <%= cond do %>
+                              <% partition_droppable?(part.name, @current_week) -> %>
+                                <button
+                                  type="button"
+                                  phx-click="drop_partition"
+                                  phx-value-partition={part.name}
+                                  phx-target={@myself}
+                                  data-confirm={"Drop partition #{part.name}? This permanently deletes all data in this partition."}
+                                  class="text-xs text-red-500 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300"
+                                  title={"Drop partition #{part.name}"}
+                                >
+                                  <.icon name="hero-trash" class="w-3 h-3" />
+                                </button>
+                              <% partition_truncatable?(part.name, @current_week) -> %>
+                                <button
+                                  type="button"
+                                  phx-click="truncate_partition"
+                                  phx-value-partition={part.name}
+                                  phx-target={@myself}
+                                  data-confirm={"Truncate partition #{part.name}? This deletes all rows but keeps the partition."}
+                                  class="text-xs text-amber-500 hover:text-amber-700 dark:text-amber-400 dark:hover:text-amber-300"
+                                  title={"Truncate partition #{part.name} (keeps partition structure)"}
+                                >
+                                  <.icon name="hero-archive-box-x-mark" class="w-3 h-3" />
+                                </button>
+                              <% true -> %>
+                            <% end %>
+                          <% end %>
+                        </td>
+                      </tr>
+                    <% end %>
+                  <% end %>
                 <% end %>
               </tbody>
               <tfoot>
@@ -704,44 +757,6 @@
           class="px-4 py-2 text-sm font-medium text-white bg-red-600 rounded-md hover:bg-red-700"
         >
           Delete All Files
-        </button>
-      </div>
-    </:body>
-  </.reactive_modal>
-
-  <%!-- Delete Exchanges Confirmation Modal --%>
-  <.reactive_modal
-    id="delete-exchanges-modal"
-    show={@show_delete_exchanges_modal}
-    title="Confirm Delete All Exchanges"
-    on_cancel="cancel_delete_exchanges"
-    on_cancel_target={@myself}
-    size="sm"
-  >
-    <:body>
-      <p class="text-sm text-gray-600 dark:text-gray-400 mb-2">
-        This will permanently delete <strong>{@exchanges_count}</strong>
-        HTTP exchange records for this tenant.
-      </p>
-      <p class="text-sm text-red-600 dark:text-red-400 mb-6">
-        This action cannot be undone.
-      </p>
-      <div class="flex justify-end space-x-3">
-        <button
-          type="button"
-          phx-click="cancel_delete_exchanges"
-          phx-target={@myself}
-          class="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600"
-        >
-          Cancel
-        </button>
-        <button
-          type="button"
-          phx-click="confirm_delete_exchanges"
-          phx-target={@myself}
-          class="px-4 py-2 text-sm font-medium text-white bg-red-600 rounded-md hover:bg-red-700"
-        >
-          Delete All Exchanges
         </button>
       </div>
     </:body>

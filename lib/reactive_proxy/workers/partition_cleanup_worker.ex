@@ -28,7 +28,7 @@ defmodule ReactiveProxy.Workers.PartitionCleanupWorker do
   """
 
   use Oban.Worker,
-    queue: :cleanup,
+    queue: :maintenance,
     max_attempts: 3,
     unique: [period: 300, fields: [:args, :queue]]
 

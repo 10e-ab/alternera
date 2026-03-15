@@ -17,7 +17,7 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
   """
 
   use Oban.Worker,
-    queue: :cleanup,
+    queue: :maintenance,
     max_attempts: 3,
     unique: [period: :timer.minutes(50)]
 

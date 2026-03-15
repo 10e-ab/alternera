@@ -675,9 +675,7 @@ config :reactive_proxy, Oban,
   ],
   queues: [
     default: 10,
-    cleanup: 1,
     maintenance: 1,
-    staleness_check: 2,
     probes: 5,
     scenarios: 3,
     observatory: 1

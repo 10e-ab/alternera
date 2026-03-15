@@ -34,7 +34,7 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
   """
 
   use Oban.Worker,
-    queue: :staleness_check,
+    queue: :maintenance,
     max_attempts: 3,
     unique: [period: :timer.hours(23)]
 

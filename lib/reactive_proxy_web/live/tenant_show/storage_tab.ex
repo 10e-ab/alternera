@@ -6,16 +6,12 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
 
   use ReactiveProxyWeb, :live_component
   require Logger
-  require Ash.Query
-  import Ash.Expr
-
   alias ReactiveProxy.Accounts.Tenant
-  alias ReactiveProxy.Proxy.CertificateError
-  alias ReactiveProxy.Proxy.{HttpExchange, PassthroughStats, WebSocketMessage, WebSocketSession}
-  alias ReactiveProxy.RoutingRules.RuleExecution
+  alias ReactiveProxy.Partition.FileCleanup
+  alias ReactiveProxy.Partition.Manager, as: PartitionManager
+  alias ReactiveProxy.Partition.Naming, as: PartitionNaming
   alias ReactiveProxy.Settings
   alias ReactiveProxy.Settings.Defaults
-  alias ReactiveProxy.Testing.TestExecution
   alias ReactiveProxy.Workers.DataCleanupWorker
 
   @impl true
@@ -29,11 +25,10 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
       |> assign(:data_stats_loading, true)
       |> assign(:storage_stats, %{})
       |> assign(:show_cleanup_confirmation, false)
-      |> assign(:show_delete_exchanges_modal, false)
-      |> assign(:exchanges_count, 0)
       |> assign(:retention_min_weeks, Defaults.retention_min_weeks())
       |> assign(:retention_max_weeks, Defaults.retention_max_weeks())
       |> assign(:default_partition_rows, nil)
+      |> assign(:expanded_tables, MapSet.new())
 
     {:ok, socket}
   end
@@ -67,6 +62,7 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
       |> assign(:data_stats, data_stats)
       |> assign(:data_stats_loading, data_stats_loading)
       |> assign(:default_partition_rows, default_partition_rows)
+      |> assign(:current_week, PartitionNaming.current_week())
 
     # Load storage stats (file stats - this is fast)
     socket =
@@ -229,315 +225,171 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
     end
   end
 
-  def handle_event("show_delete_exchanges_modal", _params, socket) do
-    tenant = socket.assigns.tenant
-    current_user = socket.assigns.current_user
+  @expandable_tables MapSet.new([
+                       :http_exchanges,
+                       :websocket_sessions,
+                       :websocket_messages,
+                       :rule_executions,
+                       :passthrough_stats,
+                       :certificate_errors,
+                       :test_executions,
+                       :inbound_connections,
+                       :outbound_connections
+                     ])
 
-    query = HttpExchange |> Ash.Query.new()
+  @expandable_table_strings MapSet.new(@expandable_tables, &Atom.to_string/1)
 
-    case Ash.count(query, tenant: tenant.id, actor: current_user) do
-      {:ok, count} ->
-        {:noreply,
-         socket
-         |> assign(:exchanges_count, count)
-         |> assign(:show_delete_exchanges_modal, true)}
+  def handle_event("toggle_partitions", %{"table" => table}, socket) do
+    if MapSet.member?(@expandable_table_strings, table) do
+      table_atom = String.to_existing_atom(table)
+      expanded = socket.assigns.expanded_tables
 
-      {:error, error} ->
-        Logger.error("Failed to count exchanges for tenant #{tenant.id}: #{inspect(error)}")
-        notify_parent({:error, "Failed to count exchanges"})
-        {:noreply, socket}
+      expanded =
+        if MapSet.member?(expanded, table_atom) do
+          MapSet.delete(expanded, table_atom)
+        else
+          MapSet.put(expanded, table_atom)
+        end
+
+      {:noreply, assign(socket, :expanded_tables, expanded)}
+    else
+      {:noreply, socket}
     end
   end
 
-  def handle_event("cancel_delete_exchanges", _params, socket) do
-    {:noreply, assign(socket, :show_delete_exchanges_modal, false)}
-  end
+  def handle_event("drop_partition", %{"partition" => partition_name}, socket) do
+    if socket.assigns.current_user.is_super_admin do
+      case PartitionNaming.parse_partition_name(partition_name) do
+        {:ok, %{table_type: table_type, year: year, week: week}} when not is_nil(year) ->
+          {current_year, current_week} = socket.assigns.current_week
 
-  def handle_event("confirm_delete_exchanges", _params, socket) do
-    tenant = socket.assigns.tenant
-    current_user = socket.assigns.current_user
+          if {year, week} >= {current_year, current_week} do
+            notify_parent(
+              {:error, "Cannot drop current or future partitions — use truncate instead"}
+            )
 
-    if current_user.is_super_admin do
-      query = HttpExchange |> Ash.Query.new()
+            {:noreply, socket}
+          else
+            # table_type/year/week from parsed name; tenant.id from socket —
+            # the actual partition operated on is always this tenant's.
+            tenant = socket.assigns.tenant
 
-      case Ash.bulk_destroy(query, :destroy, %{},
-             tenant: tenant.id,
-             actor: current_user,
-             return_errors?: true,
-             return_records?: false
-           ) do
-        %Ash.BulkResult{status: :success} ->
-          Logger.info("Successfully deleted exchanges for tenant #{tenant.id}")
+            case PartitionManager.drop_partition(table_type, tenant.id, year, week) do
+              :ok ->
+                Logger.info("Dropped partition #{partition_name} for tenant #{tenant.id}")
+                FileCleanup.delete_week_files(table_type, tenant.id, year, week)
 
-          send(self(), {:load_storage_tab_data, tenant.id, analyze: true})
+                socket =
+                  update_partition_in_stats(socket, table_type, partition_name, :remove)
 
-          socket =
-            socket
-            |> assign(:show_delete_exchanges_modal, false)
-            |> assign(:exchanges_count, 0)
-            |> zero_data_stats_for(:http_exchanges)
+                send(self(), {:load_storage_tab_data, tenant.id, analyze: true})
+                notify_parent({:success, "Partition #{partition_name} dropped successfully"})
+                {:noreply, socket}
 
-          notify_parent({:success, "All HTTP exchanges have been deleted successfully"})
+              {:error, reason} ->
+                Logger.error("Failed to drop partition #{partition_name}: #{inspect(reason)}")
+                notify_parent({:error, "Failed to drop partition — see server logs for details"})
+                {:noreply, socket}
+            end
+          end
+
+        {:ok, %{year: nil}} ->
+          notify_parent({:error, "Cannot drop the default partition"})
           {:noreply, socket}
 
-        result ->
-          Logger.error("Failed to delete exchanges: #{inspect(result)}")
-
-          socket = assign(socket, :show_delete_exchanges_modal, false)
-          notify_parent({:error, "Failed to delete exchanges: #{inspect(result.errors)}"})
+        :error ->
+          notify_parent({:error, "Invalid partition name"})
           {:noreply, socket}
       end
     else
-      notify_parent({:error, "You must be a super admin to delete exchanges"})
+      notify_parent({:error, "You must be a super admin to drop partitions"})
       {:noreply, socket}
     end
   end
 
-  def handle_event("delete_all_websocket_sessions", _params, socket) do
-    tenant = socket.assigns.tenant
-    current_user = socket.assigns.current_user
+  def handle_event("truncate_partition", %{"partition" => partition_name}, socket) do
+    if socket.assigns.current_user.is_super_admin do
+      case PartitionNaming.parse_partition_name(partition_name) do
+        {:ok, %{table_type: table_type, year: year, week: week}} when not is_nil(year) ->
+          {current_year, current_week} = socket.assigns.current_week
 
-    if current_user.is_super_admin do
-      query = WebSocketSession |> Ash.Query.new()
+          if {year, week} < {current_year, current_week} do
+            notify_parent({:error, "Cannot truncate past partitions — use drop instead"})
 
-      case Ash.bulk_destroy(query, :destroy, %{},
-             tenant: tenant.id,
-             actor: current_user,
-             return_errors?: true,
-             return_records?: false
-           ) do
-        %Ash.BulkResult{status: :success} ->
-          Logger.info("Successfully deleted WebSocket sessions for tenant #{tenant.id}")
-          send(self(), {:load_storage_tab_data, tenant.id, analyze: true})
-          socket = zero_data_stats_for(socket, :websocket_sessions)
-          notify_parent({:success, "All WebSocket sessions have been deleted successfully"})
+            {:noreply, socket}
+          else
+            tenant = socket.assigns.tenant
+
+            case PartitionManager.truncate_partition(table_type, tenant.id, year, week) do
+              :ok ->
+                Logger.info("Truncated partition #{partition_name} for tenant #{tenant.id}")
+
+                socket =
+                  update_partition_in_stats(socket, table_type, partition_name, :zero)
+
+                send(self(), {:load_storage_tab_data, tenant.id, analyze: true})
+                notify_parent({:success, "Partition #{partition_name} truncated successfully"})
+                {:noreply, socket}
+
+              {:error, reason} ->
+                Logger.error("Failed to truncate partition #{partition_name}: #{inspect(reason)}")
+
+                notify_parent(
+                  {:error, "Failed to truncate partition — see server logs for details"}
+                )
+
+                {:noreply, socket}
+            end
+          end
+
+        {:ok, %{year: nil}} ->
+          notify_parent({:error, "Cannot truncate the default partition"})
           {:noreply, socket}
 
-        result ->
-          Logger.error("Failed to delete WebSocket sessions: #{inspect(result)}")
-          notify_parent({:error, "Failed to delete WebSocket sessions"})
+        :error ->
+          notify_parent({:error, "Invalid partition name"})
           {:noreply, socket}
       end
     else
-      notify_parent({:error, "You must be a super admin to delete WebSocket sessions"})
+      notify_parent({:error, "You must be a super admin to truncate partitions"})
       {:noreply, socket}
     end
-  end
-
-  def handle_event("delete_all_websocket_messages", _params, socket) do
-    tenant = socket.assigns.tenant
-    current_user = socket.assigns.current_user
-
-    if current_user.is_super_admin do
-      # WebSocket messages need to be deleted via sessions relationship
-      query =
-        WebSocketMessage
-        |> Ash.Query.filter(expr(session.tenant_id == ^tenant.id))
-
-      case Ash.bulk_destroy(query, :destroy, %{},
-             actor: current_user,
-             return_errors?: true,
-             return_records?: false
-           ) do
-        %Ash.BulkResult{status: :success} ->
-          Logger.info("Successfully deleted WebSocket messages for tenant #{tenant.id}")
-          send(self(), {:load_storage_tab_data, tenant.id, analyze: true})
-          socket = zero_data_stats_for(socket, :websocket_messages)
-          notify_parent({:success, "All WebSocket messages have been deleted successfully"})
-          {:noreply, socket}
-
-        result ->
-          Logger.error("Failed to delete WebSocket messages: #{inspect(result)}")
-          notify_parent({:error, "Failed to delete WebSocket messages"})
-          {:noreply, socket}
-      end
-    else
-      notify_parent({:error, "You must be a super admin to delete WebSocket messages"})
-      {:noreply, socket}
-    end
-  end
-
-  def handle_event("delete_all_rule_executions", _params, socket) do
-    tenant = socket.assigns.tenant
-    current_user = socket.assigns.current_user
-
-    if current_user.is_super_admin do
-      query = RuleExecution |> Ash.Query.new()
-
-      case Ash.bulk_destroy(query, :destroy, %{},
-             tenant: tenant.id,
-             actor: current_user,
-             return_errors?: true,
-             return_records?: false
-           ) do
-        %Ash.BulkResult{status: :success} ->
-          Logger.info("Successfully deleted rule executions for tenant #{tenant.id}")
-          send(self(), {:load_storage_tab_data, tenant.id, analyze: true})
-          socket = zero_data_stats_for(socket, :rule_executions)
-          notify_parent({:success, "All rule executions have been deleted successfully"})
-          {:noreply, socket}
-
-        result ->
-          Logger.error("Failed to delete rule executions: #{inspect(result)}")
-          notify_parent({:error, "Failed to delete rule executions"})
-          {:noreply, socket}
-      end
-    else
-      notify_parent({:error, "You must be a super admin to delete rule executions"})
-      {:noreply, socket}
-    end
-  end
-
-  def handle_event("delete_all_passthrough_stats", _params, socket) do
-    tenant = socket.assigns.tenant
-    current_user = socket.assigns.current_user
-
-    if current_user.is_super_admin do
-      query = PassthroughStats |> Ash.Query.new()
-
-      case Ash.bulk_destroy(query, :destroy, %{},
-             tenant: tenant.id,
-             actor: current_user,
-             return_errors?: true,
-             return_records?: false
-           ) do
-        %Ash.BulkResult{status: :success} ->
-          Logger.info("Successfully deleted passthrough stats for tenant #{tenant.id}")
-          send(self(), {:load_storage_tab_data, tenant.id, analyze: true})
-          socket = zero_data_stats_for(socket, :passthrough_stats)
-          notify_parent({:success, "All passthrough statistics have been deleted successfully"})
-          {:noreply, socket}
-
-        result ->
-          Logger.error("Failed to delete passthrough stats: #{inspect(result)}")
-          notify_parent({:error, "Failed to delete passthrough statistics"})
-          {:noreply, socket}
-      end
-    else
-      notify_parent({:error, "You must be a super admin to delete passthrough statistics"})
-      {:noreply, socket}
-    end
-  end
-
-  def handle_event("delete_all_certificate_errors", _params, socket) do
-    tenant = socket.assigns.tenant
-    current_user = socket.assigns.current_user
-
-    if current_user.is_super_admin do
-      query = CertificateError |> Ash.Query.new()
-
-      case Ash.bulk_destroy(query, :destroy, %{},
-             tenant: tenant.id,
-             actor: current_user,
-             return_errors?: true,
-             return_records?: false
-           ) do
-        %Ash.BulkResult{status: :success} ->
-          Logger.info("Successfully deleted certificate errors for tenant #{tenant.id}")
-          send(self(), {:load_storage_tab_data, tenant.id, analyze: true})
-          socket = zero_data_stats_for(socket, :certificate_errors)
-          notify_parent({:success, "All certificate errors have been deleted successfully"})
-          {:noreply, socket}
-
-        result ->
-          Logger.error("Failed to delete certificate errors: #{inspect(result)}")
-          notify_parent({:error, "Failed to delete certificate errors"})
-          {:noreply, socket}
-      end
-    else
-      notify_parent({:error, "You must be a super admin to delete certificate errors"})
-      {:noreply, socket}
-    end
-  end
-
-  def handle_event("delete_all_test_executions", _params, socket) do
-    tenant = socket.assigns.tenant
-    current_user = socket.assigns.current_user
-
-    if current_user.is_super_admin do
-      query = TestExecution |> Ash.Query.new()
-
-      case Ash.bulk_destroy(query, :destroy, %{},
-             tenant: tenant.id,
-             actor: current_user,
-             return_errors?: true,
-             return_records?: false
-           ) do
-        %Ash.BulkResult{status: :success} ->
-          Logger.info("Successfully deleted test executions for tenant #{tenant.id}")
-          send(self(), {:load_storage_tab_data, tenant.id, analyze: true})
-          socket = zero_data_stats_for(socket, :test_executions)
-          notify_parent({:success, "All test executions have been deleted successfully"})
-          {:noreply, socket}
-
-        result ->
-          Logger.error("Failed to delete test executions: #{inspect(result)}")
-          notify_parent({:error, "Failed to delete test executions"})
-          {:noreply, socket}
-      end
-    else
-      notify_parent({:error, "You must be a super admin to delete test executions"})
-      {:noreply, socket}
-    end
-  end
-
-  def handle_event("delete_all_inbound_connections", _params, socket) do
-    tenant = socket.assigns.tenant
-    current_user = socket.assigns.current_user
-
-    if current_user.is_super_admin do
-      import Ecto.Query
-      tenant_uuid = Ecto.UUID.dump!(tenant.id)
-
-      {count, _} =
-        from(c in "inbound_connections", where: c.tenant_id == ^tenant_uuid)
-        |> ReactiveProxy.TrafficRepo.delete_all()
-
-      Logger.info("Deleted #{count} inbound connections for tenant #{tenant.id}")
-      send(self(), {:load_storage_tab_data, tenant.id, analyze: true})
-      socket = zero_data_stats_for(socket, :inbound_connections)
-      notify_parent({:success, "Deleted #{count} inbound connections"})
-      {:noreply, socket}
-    else
-      notify_parent({:error, "You must be a super admin to delete inbound connections"})
-      {:noreply, socket}
-    end
-  rescue
-    error ->
-      Logger.error("Failed to delete inbound connections: #{inspect(error)}")
-      notify_parent({:error, "Failed to delete inbound connections"})
-      {:noreply, socket}
-  end
-
-  def handle_event("delete_all_outbound_connections", _params, socket) do
-    tenant = socket.assigns.tenant
-    current_user = socket.assigns.current_user
-
-    if current_user.is_super_admin do
-      import Ecto.Query
-      tenant_uuid = Ecto.UUID.dump!(tenant.id)
-
-      {count, _} =
-        from(c in "outbound_connections", where: c.tenant_id == ^tenant_uuid)
-        |> ReactiveProxy.TrafficRepo.delete_all()
-
-      Logger.info("Deleted #{count} outbound connections for tenant #{tenant.id}")
-      send(self(), {:load_storage_tab_data, tenant.id, analyze: true})
-      socket = zero_data_stats_for(socket, :outbound_connections)
-      notify_parent({:success, "Deleted #{count} outbound connections"})
-      {:noreply, socket}
-    else
-      notify_parent({:error, "You must be a super admin to delete outbound connections"})
-      {:noreply, socket}
-    end
-  rescue
-    error ->
-      Logger.error("Failed to delete outbound connections: #{inspect(error)}")
-      notify_parent({:error, "Failed to delete outbound connections"})
-      {:noreply, socket}
   end
 
   # Private helpers
+
+  defp update_partition_in_stats(socket, table_type, partition_name, mode) do
+    with data_stats when is_map(data_stats) <- socket.assigns[:data_stats],
+         entry when not is_nil(entry) <- Map.get(data_stats, table_type) do
+      partitions = Map.get(entry, :partitions, [])
+      target = Enum.find(partitions, &(&1.name == partition_name))
+      delta_rows = if target, do: target.rows, else: 0
+      delta_bytes = if target, do: target.bytes, else: 0
+
+      updated_partitions =
+        case mode do
+          :remove ->
+            Enum.reject(partitions, &(&1.name == partition_name))
+
+          :zero ->
+            Enum.map(
+              partitions,
+              &if(&1.name == partition_name, do: %{&1 | rows: 0, bytes: 0}, else: &1)
+            )
+        end
+
+      updated_entry = %{
+        entry
+        | total: max(entry.total - delta_rows, 0),
+          total_bytes: max(entry.total_bytes - delta_bytes, 0),
+          partitions: updated_partitions
+      }
+
+      assign(socket, :data_stats, Map.put(data_stats, table_type, updated_entry))
+    else
+      _ -> socket
+    end
+  end
 
   defp notify_parent(msg) do
     send(self(), {:storage_tab_notify, msg})
@@ -618,19 +470,34 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
   defp do_insert_commas(<<chunk::binary-size(3), rest::binary>>),
     do: "," <> chunk <> do_insert_commas(rest)
 
-  defp zero_data_stats_for(socket, key) do
-    case socket.assigns[:data_stats] do
-      nil ->
-        socket
+  defp format_partition_label(name) do
+    case PartitionNaming.parse_partition_name(name) do
+      {:ok, %{year: y, week: w}} when not is_nil(y) ->
+        "#{y}-W#{String.pad_leading(Integer.to_string(w), 2, "0")}"
 
-      data_stats when is_map(data_stats) ->
-        updated =
-          case Map.get(data_stats, key) do
-            nil -> data_stats
-            entry -> Map.put(data_stats, key, %{entry | total: 0, old: 0, total_bytes: 0})
-          end
+      _ ->
+        if String.ends_with?(name, "_default"), do: "default", else: name
+    end
+  end
 
-        assign(socket, :data_stats, updated)
+  defp partition_droppable?(name, current_week) do
+    case partition_week(name) do
+      {y, w} -> {y, w} < current_week
+      nil -> false
+    end
+  end
+
+  defp partition_truncatable?(name, current_week) do
+    case partition_week(name) do
+      {y, w} -> {y, w} >= current_week
+      nil -> false
+    end
+  end
+
+  defp partition_week(name) do
+    case PartitionNaming.parse_partition_name(name) do
+      {:ok, %{year: y, week: w}} when not is_nil(y) -> {y, w}
+      _ -> nil
     end
   end
 

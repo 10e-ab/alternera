@@ -320,14 +320,20 @@ defmodule ReactiveProxyWeb.TenantShowLive do
     |> Enum.reduce(%{}, fn {key, prefix, retention_weeks}, acc ->
       tenant_prefix = "#{prefix}_tenant_#{short_id}"
 
-      {total_rows, total_bytes} =
-        Enum.reduce(partition_data, {0, 0}, fn [relname, rows, bytes], {r_acc, b_acc} ->
+      # Collect per-partition details and totals in one pass
+      {total_rows, total_bytes, partitions} =
+        Enum.reduce(partition_data, {0, 0, []}, fn [relname, rows, bytes],
+                                                   {r_acc, b_acc, parts} ->
           if String.starts_with?(relname, tenant_prefix) do
-            {r_acc + rows, b_acc + bytes}
+            part = %{name: relname, rows: rows, bytes: bytes}
+            {r_acc + rows, b_acc + bytes, [part | parts]}
           else
-            {r_acc, b_acc}
+            {r_acc, b_acc, parts}
           end
         end)
+
+      # Sort partitions by name (newest first via reverse)
+      partitions = Enum.sort_by(partitions, & &1.name, :desc)
 
       retention_days =
         if retention_weeks, do: retention_weeks * 7, else: nil
@@ -336,7 +342,8 @@ defmodule ReactiveProxyWeb.TenantShowLive do
         total: total_rows,
         old: 0,
         retention_days: retention_days,
-        total_bytes: total_bytes
+        total_bytes: total_bytes,
+        partitions: partitions
       }
 
       entry =
