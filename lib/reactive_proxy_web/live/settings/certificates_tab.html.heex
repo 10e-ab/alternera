@@ -72,6 +72,736 @@
       </div>
     </div>
 
+    <%!-- How to Install Certificate Guide --%>
+    <div class="border border-gray-200 dark:border-gray-700 rounded-lg overflow-hidden mb-4">
+      <button
+        phx-click="toggle_install_guide"
+        phx-target={@myself}
+        class="w-full flex items-center justify-between p-4 text-left bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors"
+        aria-expanded={to_string(@show_install_guide)}
+      >
+        <div class="flex items-center gap-2">
+          <.icon name="hero-book-open" class="w-5 h-5 text-gray-500 dark:text-gray-400" />
+          <span class="text-sm font-medium text-gray-900 dark:text-gray-100">
+            How to Install the Certificate
+          </span>
+        </div>
+        <.icon
+          name={if @show_install_guide, do: "hero-chevron-up", else: "hero-chevron-down"}
+          class="w-4 h-4 text-gray-400 flex-shrink-0"
+        />
+      </button>
+      <%= if @show_install_guide do %>
+        <div class="border-t border-gray-200 dark:border-gray-700">
+          <%!-- Tab bar --%>
+          <div class="flex overflow-x-auto bg-white dark:bg-gray-800 px-4 gap-0.5 pt-2 border-b border-gray-200 dark:border-gray-700">
+            <%= for {tab_id, label} <- [
+              {"macos", "macOS"},
+              {"ubuntu", "Ubuntu/Debian"},
+              {"rhel", "RHEL/Fedora"},
+              {"windows", "Windows"},
+              {"java", "Java"},
+              {"chrome", "Chrome (Linux)"},
+              {"firefox", "Firefox"},
+              {"android", "Android"},
+              {"ios", "iOS"}
+            ] do %>
+              <button
+                phx-click="select_install_tab"
+                phx-value-tab={tab_id}
+                phx-target={@myself}
+                class={[
+                  "px-3 py-2 text-xs font-medium whitespace-nowrap border-b-2 -mb-px transition-colors focus:outline-none",
+                  if(@install_tab == tab_id,
+                    do: "border-blue-500 text-blue-600 dark:text-blue-400",
+                    else:
+                      "border-transparent text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-300 hover:border-gray-300 dark:hover:border-gray-600"
+                  )
+                ]}
+              >
+                {label}
+              </button>
+            <% end %>
+          </div>
+          <%!-- Tab content --%>
+          <div class="p-5 bg-gray-50 dark:bg-gray-800/50 space-y-3">
+            <p class="text-xs text-gray-500 dark:text-gray-400">
+              After downloading the certificate above, follow these steps to add it to your system's trusted roots.
+            </p>
+            <%= cond do %>
+              <% @install_tab == "macos" -> %>
+                <p class="text-sm font-medium text-gray-700 dark:text-gray-300">Option 1 — GUI (Keychain Access):</p>
+                <ol class="space-y-1.5 text-sm text-gray-700 dark:text-gray-300 list-decimal list-inside">
+                  <li>Download the CA certificate using the button above.</li>
+                  <li>Double-click <code class="px-1 bg-gray-200 dark:bg-gray-700 rounded text-xs">ReactiveProxy-CA.pem</code> — Keychain Access opens and adds it to your login keychain.</li>
+                  <li>In Keychain Access, find <strong>ReactiveProxy Root CA</strong> and double-click it.</li>
+                  <li>Expand <strong>Trust</strong> → set <em>When using this certificate</em> to <strong>Always Trust</strong>.</li>
+                  <li>Close the window and enter your password to confirm.</li>
+                  <li>Restart your browser.</li>
+                </ol>
+                <p class="text-sm font-medium text-gray-700 dark:text-gray-300 pt-1">Option 2 — Terminal (one step, sets trust immediately):</p>
+                <div class="relative">
+                  <pre class="p-3 pr-10 bg-gray-950 dark:bg-gray-900 rounded-lg text-xs text-green-400 font-mono overflow-x-auto leading-relaxed">sudo security add-trusted-cert -d -r trustRoot \
+  -k /Library/Keychains/System.keychain \
+  ~/Downloads/ReactiveProxy-CA.pem</pre>
+                  <button
+                    id="copy-install-macos"
+                    phx-hook="CopyContent"
+                    data-copy-text="sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain ~/Downloads/ReactiveProxy-CA.pem"
+                    class="absolute top-2 right-2 p-1 text-gray-500 hover:text-gray-200 rounded transition-colors"
+                    aria-label="Copy command"
+                  >
+                    <.icon name="hero-clipboard-document" class="w-4 h-4" />
+                  </button>
+                </div>
+                <p class="text-xs text-gray-500 dark:text-gray-400">
+                  Adjust the path if you saved the file elsewhere. Restart your browser after installing.
+                </p>
+
+              <% @install_tab == "ubuntu" -> %>
+                <ol class="space-y-1.5 text-sm text-gray-700 dark:text-gray-300 list-decimal list-inside">
+                  <li>Download the CA certificate using the button above.</li>
+                  <li>Open <strong>Terminal</strong> and run:</li>
+                </ol>
+                <div class="relative">
+                  <pre class="p-3 pr-10 bg-gray-950 dark:bg-gray-900 rounded-lg text-xs text-green-400 font-mono overflow-x-auto leading-relaxed">sudo cp ~/Downloads/ReactiveProxy-CA.pem \
+  /usr/local/share/ca-certificates/ReactiveProxy-CA.crt
+sudo update-ca-certificates</pre>
+                  <button
+                    id="copy-install-ubuntu"
+                    phx-hook="CopyContent"
+                    data-copy-text="sudo cp ~/Downloads/ReactiveProxy-CA.pem /usr/local/share/ca-certificates/ReactiveProxy-CA.crt && sudo update-ca-certificates"
+                    class="absolute top-2 right-2 p-1 text-gray-500 hover:text-gray-200 rounded transition-colors"
+                    aria-label="Copy command"
+                  >
+                    <.icon name="hero-clipboard-document" class="w-4 h-4" />
+                  </button>
+                </div>
+                <p class="text-xs text-gray-500 dark:text-gray-400">
+                  Restart your browser and any other applications after installing.
+                </p>
+
+              <% @install_tab == "rhel" -> %>
+                <ol class="space-y-1.5 text-sm text-gray-700 dark:text-gray-300 list-decimal list-inside">
+                  <li>Download the CA certificate using the button above.</li>
+                  <li>Open <strong>Terminal</strong> and run:</li>
+                </ol>
+                <div class="relative">
+                  <pre class="p-3 pr-10 bg-gray-950 dark:bg-gray-900 rounded-lg text-xs text-green-400 font-mono overflow-x-auto leading-relaxed">sudo cp ~/Downloads/ReactiveProxy-CA.pem \
+  /etc/pki/ca-trust/source/anchors/ReactiveProxy-CA.crt
+sudo update-ca-trust</pre>
+                  <button
+                    id="copy-install-rhel"
+                    phx-hook="CopyContent"
+                    data-copy-text="sudo cp ~/Downloads/ReactiveProxy-CA.pem /etc/pki/ca-trust/source/anchors/ReactiveProxy-CA.crt && sudo update-ca-trust"
+                    class="absolute top-2 right-2 p-1 text-gray-500 hover:text-gray-200 rounded transition-colors"
+                    aria-label="Copy command"
+                  >
+                    <.icon name="hero-clipboard-document" class="w-4 h-4" />
+                  </button>
+                </div>
+                <p class="text-xs text-gray-500 dark:text-gray-400">
+                  Restart your browser and any other applications after installing.
+                </p>
+
+              <% @install_tab == "windows" -> %>
+                <p class="text-sm font-medium text-gray-700 dark:text-gray-300">Option 1 — Double-click (recommended):</p>
+                <ol class="space-y-1.5 text-sm text-gray-700 dark:text-gray-300 list-decimal list-inside">
+                  <li>Download the CA certificate and rename it from <code class="px-1 bg-gray-200 dark:bg-gray-700 rounded text-xs">.pem</code> to <code class="px-1 bg-gray-200 dark:bg-gray-700 rounded text-xs">.crt</code>.</li>
+                  <li>Double-click the <code class="px-1 bg-gray-200 dark:bg-gray-700 rounded text-xs">.crt</code> file — the Certificate Import Wizard opens.</li>
+                  <li>Click <strong>Install Certificate…</strong> → select <strong>Local Machine</strong> → <strong>Next</strong>.</li>
+                  <li>Choose <strong>Place all certificates in the following store</strong> → click <strong>Browse…</strong></li>
+                  <li>Select <strong>Trusted Root Certification Authorities</strong> → <strong>OK</strong> → <strong>Next</strong> → <strong>Finish</strong>.</li>
+                </ol>
+                <p class="text-sm font-medium text-gray-700 dark:text-gray-300 pt-1">Option 2 — PowerShell (Admin):</p>
+                <div class="relative">
+                  <pre class="p-3 pr-10 bg-gray-950 dark:bg-gray-900 rounded-lg text-xs text-green-400 font-mono overflow-x-auto leading-relaxed">Import-Certificate `
+  -FilePath "$env:USERPROFILE\Downloads\ReactiveProxy-CA.crt" `
+  -CertStoreLocation Cert:\LocalMachine\Root</pre>
+                  <button
+                    id="copy-install-windows"
+                    phx-hook="CopyContent"
+                    data-copy-text="Import-Certificate -FilePath &quot;$env:USERPROFILE\Downloads\ReactiveProxy-CA.crt&quot; -CertStoreLocation Cert:\LocalMachine\Root"
+                    class="absolute top-2 right-2 p-1 text-gray-500 hover:text-gray-200 rounded transition-colors"
+                    aria-label="Copy command"
+                  >
+                    <.icon name="hero-clipboard-document" class="w-4 h-4" />
+                  </button>
+                </div>
+
+              <% @install_tab == "java" -> %>
+                <ol class="space-y-1.5 text-sm text-gray-700 dark:text-gray-300 list-decimal list-inside">
+                  <li>Download the CA certificate using the button above.</li>
+                  <li>Ensure <code class="px-1 bg-gray-200 dark:bg-gray-700 rounded text-xs">JAVA_HOME</code> is set, then run:</li>
+                </ol>
+                <div class="relative">
+                  <pre class="p-3 pr-10 bg-gray-950 dark:bg-gray-900 rounded-lg text-xs text-green-400 font-mono overflow-x-auto leading-relaxed">keytool -importcert \
+  -trustcacerts \
+  -keystore "$JAVA_HOME/lib/security/cacerts" \
+  -storepass changeit \
+  -alias ReactiveProxy-CA \
+  -file ~/Downloads/ReactiveProxy-CA.pem \
+  -noprompt</pre>
+                  <button
+                    id="copy-install-java"
+                    phx-hook="CopyContent"
+                    data-copy-text="keytool -importcert -trustcacerts -keystore &quot;$JAVA_HOME/lib/security/cacerts&quot; -storepass changeit -alias ReactiveProxy-CA -file ~/Downloads/ReactiveProxy-CA.pem -noprompt"
+                    class="absolute top-2 right-2 p-1 text-gray-500 hover:text-gray-200 rounded transition-colors"
+                    aria-label="Copy command"
+                  >
+                    <.icon name="hero-clipboard-document" class="w-4 h-4" />
+                  </button>
+                </div>
+                <p class="text-xs text-gray-500 dark:text-gray-400">
+                  The default keystore password is <code class="px-1 bg-gray-200 dark:bg-gray-700 rounded text-xs">changeit</code>. On Windows use <code class="px-1 bg-gray-200 dark:bg-gray-700 rounded text-xs">%JAVA_HOME%\lib\security\cacerts</code> and run as Administrator.
+                </p>
+
+              <% @install_tab == "chrome" -> %>
+                <p class="text-sm text-gray-700 dark:text-gray-300">
+                  On <strong>macOS</strong> and <strong>Windows</strong>, Chrome uses the system trust store — follow the macOS or Windows tab instead.
+                  On <strong>Linux</strong>, Chrome uses its own NSS database:
+                </p>
+                <ol class="space-y-1.5 text-sm text-gray-700 dark:text-gray-300 list-decimal list-inside">
+                  <li>Download the CA certificate using the button above.</li>
+                  <li>Install <code class="px-1 bg-gray-200 dark:bg-gray-700 rounded text-xs">certutil</code> if not already installed:</li>
+                </ol>
+                <div class="relative">
+                  <pre class="p-3 pr-10 bg-gray-950 dark:bg-gray-900 rounded-lg text-xs text-green-400 font-mono overflow-x-auto leading-relaxed">sudo apt-get install -y libnss3-tools</pre>
+                  <button
+                    id="copy-install-chrome-certutil"
+                    phx-hook="CopyContent"
+                    data-copy-text="sudo apt-get install -y libnss3-tools"
+                    class="absolute top-2 right-2 p-1 text-gray-500 hover:text-gray-200 rounded transition-colors"
+                    aria-label="Copy command"
+                  >
+                    <.icon name="hero-clipboard-document" class="w-4 h-4" />
+                  </button>
+                </div>
+                <p class="text-sm text-gray-700 dark:text-gray-300">3. Add the certificate to Chrome's NSS database:</p>
+                <div class="relative">
+                  <pre class="p-3 pr-10 bg-gray-950 dark:bg-gray-900 rounded-lg text-xs text-green-400 font-mono overflow-x-auto leading-relaxed">certutil -d sql:$HOME/.pki/nssdb \
+  -A -t "C,," \
+  -n "ReactiveProxy-CA" \
+  -i ~/Downloads/ReactiveProxy-CA.pem</pre>
+                  <button
+                    id="copy-install-chrome-add"
+                    phx-hook="CopyContent"
+                    data-copy-text="certutil -d sql:$HOME/.pki/nssdb -A -t &quot;C,,&quot; -n &quot;ReactiveProxy-CA&quot; -i ~/Downloads/ReactiveProxy-CA.pem"
+                    class="absolute top-2 right-2 p-1 text-gray-500 hover:text-gray-200 rounded transition-colors"
+                    aria-label="Copy command"
+                  >
+                    <.icon name="hero-clipboard-document" class="w-4 h-4" />
+                  </button>
+                </div>
+                <p class="text-xs text-gray-500 dark:text-gray-400">Restart Chrome to apply.</p>
+
+              <% @install_tab == "firefox" -> %>
+                <p class="text-sm font-medium text-gray-700 dark:text-gray-300">Option 1 — GUI (all platforms):</p>
+                <ol class="space-y-1.5 text-sm text-gray-700 dark:text-gray-300 list-decimal list-inside">
+                  <li>Download the CA certificate using the button above.</li>
+                  <li>Open Firefox → Menu (☰) → <strong>Settings</strong>.</li>
+                  <li>Search <em>cert</em>, then click <strong>View Certificates…</strong></li>
+                  <li>Go to the <strong>Authorities</strong> tab → click <strong>Import…</strong></li>
+                  <li>Select the downloaded <code class="px-1 bg-gray-200 dark:bg-gray-700 rounded text-xs">ReactiveProxy-CA.pem</code> file.</li>
+                  <li>Check <strong>Trust this CA to identify websites</strong> → click <strong>OK</strong>.</li>
+                </ol>
+                <p class="text-sm font-medium text-gray-700 dark:text-gray-300 pt-1">Option 2 — Terminal (Linux/macOS):</p>
+                <div class="relative">
+                  <pre class="p-3 pr-10 bg-gray-950 dark:bg-gray-900 rounded-lg text-xs text-green-400 font-mono overflow-x-auto leading-relaxed">certutil -d sql:$HOME/.mozilla/firefox/*.default-release \
+  -A -t "C,," \
+  -n "ReactiveProxy-CA" \
+  -i ~/Downloads/ReactiveProxy-CA.pem</pre>
+                  <button
+                    id="copy-install-firefox"
+                    phx-hook="CopyContent"
+                    data-copy-text="certutil -d sql:$HOME/.mozilla/firefox/*.default-release -A -t &quot;C,,&quot; -n &quot;ReactiveProxy-CA&quot; -i ~/Downloads/ReactiveProxy-CA.pem"
+                    class="absolute top-2 right-2 p-1 text-gray-500 hover:text-gray-200 rounded transition-colors"
+                    aria-label="Copy command"
+                  >
+                    <.icon name="hero-clipboard-document" class="w-4 h-4" />
+                  </button>
+                </div>
+                <p class="text-xs text-gray-500 dark:text-gray-400">
+                  Replace <code class="px-1 bg-gray-200 dark:bg-gray-700 rounded text-xs">*.default-release</code> with your actual Firefox profile folder name if needed.
+                </p>
+
+              <% @install_tab == "android" -> %>
+                <ol class="space-y-1.5 text-sm text-gray-700 dark:text-gray-300 list-decimal list-inside">
+                  <li>Download the CA certificate to your device.</li>
+                  <li>Go to <strong>Settings</strong> → <strong>Security</strong> → <strong>Encryption &amp; Credentials</strong> (exact path varies by Android version and manufacturer).</li>
+                  <li>Tap <strong>Install a certificate</strong> → <strong>CA certificate</strong>.</li>
+                  <li>Accept the warning and select the downloaded <code class="px-1 bg-gray-200 dark:bg-gray-700 rounded text-xs">ReactiveProxy-CA.pem</code> file.</li>
+                </ol>
+                <div class="flex items-start gap-2 p-3 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg">
+                  <.icon
+                    name="hero-exclamation-triangle"
+                    class="w-4 h-4 text-amber-600 dark:text-amber-400 flex-shrink-0 mt-0.5"
+                  />
+                  <p class="text-xs text-amber-800 dark:text-amber-200">
+                    <strong>Android 7+ limitation:</strong> user-installed CAs are only trusted for browser traffic. API calls from apps are not intercepted unless the app explicitly trusts user CAs or the device is managed via MDM.
+                  </p>
+                </div>
+
+              <% true -> %>
+                <%!-- iOS --%>
+                <ol class="space-y-1.5 text-sm text-gray-700 dark:text-gray-300 list-decimal list-inside">
+                  <li>Open this page in <strong>Safari</strong> on your iPhone/iPad and tap <strong>Download CA</strong> above.</li>
+                  <li>Go to <strong>Settings</strong> → <strong>General</strong> → <strong>VPN & Device Management</strong>.</li>
+                  <li>Tap the profile under <strong>Downloaded Profile</strong> and tap <strong>Install</strong>.</li>
+                  <li>After installing, go to <strong>Settings</strong> → <strong>General</strong> → <strong>About</strong> → <strong>Certificate Trust Settings</strong>.</li>
+                  <li>Enable <strong>Full Trust</strong> for the ReactiveProxy CA and tap <strong>Continue</strong>.</li>
+                </ol>
+                <div class="flex items-start gap-2 p-3 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg">
+                  <.icon
+                    name="hero-exclamation-triangle"
+                    class="w-4 h-4 text-amber-600 dark:text-amber-400 flex-shrink-0 mt-0.5"
+                  />
+                  <p class="text-xs text-amber-800 dark:text-amber-200">
+                    Step 4 is required — without enabling full trust, iOS installs the certificate but does not trust it for HTTPS.
+                  </p>
+                </div>
+            <% end %>
+            <%!-- Bundle note --%>
+            <div class="flex items-start gap-2 p-3 bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-lg mt-2">
+              <.icon
+                name="hero-document-duplicate"
+                class="w-4 h-4 text-blue-600 dark:text-blue-400 flex-shrink-0 mt-0.5"
+              />
+              <p class="text-xs text-blue-800 dark:text-blue-200">
+                <strong>Installing a bundle?</strong>
+                Domain certificate bundles (downloaded with the <em>Bundle</em> button) contain multiple certificates in one <code class="px-1 bg-blue-100 dark:bg-blue-800 rounded">.pem</code> file.
+                On macOS and Linux the same commands above work — just substitute the bundle filename.
+                On Windows, double-click works if your tool supports multi-cert PEM files; otherwise split and import each certificate separately.
+                In Java, each certificate in the bundle must be imported individually with <code class="px-1 bg-blue-100 dark:bg-blue-800 rounded">keytool</code>.
+              </p>
+            </div>
+          </div>
+        </div>
+      <% end %>
+    </div>
+
+    <%!-- Configure Your Tool to Use the Proxy --%>
+    <div class="border border-gray-200 dark:border-gray-700 rounded-lg overflow-hidden mb-4">
+      <button
+        phx-click="toggle_proxy_guide"
+        phx-target={@myself}
+        class="w-full flex items-center justify-between p-4 text-left bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors"
+        aria-expanded={to_string(@show_proxy_guide)}
+      >
+        <div class="flex items-center gap-2">
+          <.icon name="hero-arrow-path-rounded-square" class="w-5 h-5 text-gray-500 dark:text-gray-400" />
+          <span class="text-sm font-medium text-gray-900 dark:text-gray-100">
+            Configure Your Tool to Use the Proxy
+          </span>
+        </div>
+        <.icon
+          name={if @show_proxy_guide, do: "hero-chevron-up", else: "hero-chevron-down"}
+          class="w-4 h-4 text-gray-400 flex-shrink-0"
+        />
+      </button>
+      <%= if @show_proxy_guide do %>
+        <div class="border-t border-gray-200 dark:border-gray-700">
+          <%!-- Tool tab bar --%>
+          <div class="flex overflow-x-auto bg-white dark:bg-gray-800 px-4 gap-0.5 pt-2 border-b border-gray-200 dark:border-gray-700">
+            <%= for {tool_id, label} <- [
+              {"postman", "Postman"},
+              {"readyapi", "ReadyAPI"},
+              {"soapui", "SoapUI"},
+              {"insomnia", "Insomnia"},
+              {"curl", "curl"},
+              {"terminal", "Terminal"},
+              {"java", "Java"},
+              {"nodejs", "Node.js"},
+              {"npm", "npm"},
+              {"maven", "Maven"},
+              {"gradle", "Gradle"},
+              {"intellij", "IntelliJ"},
+              {"chrome", "Chrome"}
+            ] do %>
+              <button
+                phx-click="select_proxy_tool"
+                phx-value-tool={tool_id}
+                phx-target={@myself}
+                class={[
+                  "px-3 py-2 text-xs font-medium whitespace-nowrap border-b-2 -mb-px transition-colors focus:outline-none",
+                  if(@proxy_tool == tool_id,
+                    do: "border-blue-500 text-blue-600 dark:text-blue-400",
+                    else:
+                      "border-transparent text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-300 hover:border-gray-300 dark:hover:border-gray-600"
+                  )
+                ]}
+              >
+                {label}
+              </button>
+            <% end %>
+          </div>
+          <%!-- Tool tab content --%>
+          <div class="p-5 bg-gray-50 dark:bg-gray-800/50 space-y-3">
+            <div class="flex items-center gap-3 text-xs text-gray-500 dark:text-gray-400">
+              <span>Proxy address:</span>
+              <code class="px-2 py-0.5 bg-gray-200 dark:bg-gray-700 rounded font-mono text-gray-800 dark:text-gray-200">localhost:8888</code>
+            </div>
+            <%= cond do %>
+              <% @proxy_tool == "postman" -> %>
+                <ol class="space-y-1.5 text-sm text-gray-700 dark:text-gray-300 list-decimal list-inside">
+                  <li>Open Postman → <strong>Settings</strong> (gear icon) → <strong>Proxy</strong> tab.</li>
+                  <li>Enable <strong>Use Custom Proxy Configuration</strong>.</li>
+                  <li>Set <strong>Proxy Server</strong> to <code class="px-1 bg-gray-200 dark:bg-gray-700 rounded text-xs">localhost</code> and <strong>Port</strong> to <code class="px-1 bg-gray-200 dark:bg-gray-700 rounded text-xs">8888</code>.</li>
+                  <li>Check both <strong>HTTP</strong> and <strong>HTTPS</strong> under Proxy Type.</li>
+                  <li>Click <strong>Save</strong> and restart Postman.</li>
+                </ol>
+                <p class="text-xs text-gray-500 dark:text-gray-400">
+                  Postman also has a built-in proxy capture feature (Capture requests &amp; cookies). The proxy settings above route outgoing Postman requests through ReactiveProxy.
+                </p>
+                <div class="flex items-start gap-2 p-3 bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-lg">
+                  <.icon name="hero-information-circle" class="w-4 h-4 text-blue-600 dark:text-blue-400 flex-shrink-0 mt-0.5" />
+                  <p class="text-xs text-blue-800 dark:text-blue-200">
+                    <strong>CA certificate:</strong> Postman v10+ on macOS/Windows reads from the system trust store, so the CA cert is trusted after OS installation. On Linux or with older versions, add it explicitly via <strong>Settings → Certificates → CA Certificates</strong> → select the downloaded <code class="px-1 bg-blue-100 dark:bg-blue-800 rounded">ReactiveProxy-CA.pem</code>.
+                  </p>
+                </div>
+
+              <% @proxy_tool == "readyapi" -> %>
+                <ol class="space-y-1.5 text-sm text-gray-700 dark:text-gray-300 list-decimal list-inside">
+                  <li>Open ReadyAPI → <strong>File</strong> → <strong>Preferences</strong>.</li>
+                  <li>Go to the <strong>Proxy</strong> tab.</li>
+                  <li>Check <strong>Enable Proxy</strong>.</li>
+                  <li>Set <strong>Host</strong> to <code class="px-1 bg-gray-200 dark:bg-gray-700 rounded text-xs">localhost</code> and <strong>Port</strong> to <code class="px-1 bg-gray-200 dark:bg-gray-700 rounded text-xs">8888</code>.</li>
+                  <li>Click <strong>OK</strong> to save.</li>
+                </ol>
+                <p class="text-xs text-gray-500 dark:text-gray-400">
+                  ReadyAPI applies the proxy to all HTTP/HTTPS requests made by test cases and services.
+                </p>
+                <div class="flex items-start gap-2 p-3 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg">
+                  <.icon name="hero-exclamation-triangle" class="w-4 h-4 text-amber-600 dark:text-amber-400 flex-shrink-0 mt-0.5" />
+                  <p class="text-xs text-amber-800 dark:text-amber-200">
+                    <strong>CA certificate required:</strong> ReadyAPI is Java-based and does not use the OS trust store. You must also install the CA certificate into the Java trust store — see <em>How to Install the Certificate → Java</em> above.
+                  </p>
+                </div>
+
+              <% @proxy_tool == "soapui" -> %>
+                <ol class="space-y-1.5 text-sm text-gray-700 dark:text-gray-300 list-decimal list-inside">
+                  <li>Open SoapUI → <strong>File</strong> → <strong>Preferences</strong> → <strong>Proxy Settings</strong> tab.</li>
+                  <li>Set <strong>Host</strong> to <code class="px-1 bg-gray-200 dark:bg-gray-700 rounded text-xs">localhost</code> and <strong>Port</strong> to <code class="px-1 bg-gray-200 dark:bg-gray-700 rounded text-xs">8888</code>.</li>
+                  <li>Leave <strong>Excludes</strong> blank (or add hosts to bypass).</li>
+                  <li>Click <strong>OK</strong>.</li>
+                </ol>
+                <p class="text-xs text-gray-500 dark:text-gray-400">
+                  SoapUI's proxy settings apply globally to all requests. You can also override per-project via the project's WSS settings.
+                </p>
+                <div class="flex items-start gap-2 p-3 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg">
+                  <.icon name="hero-exclamation-triangle" class="w-4 h-4 text-amber-600 dark:text-amber-400 flex-shrink-0 mt-0.5" />
+                  <p class="text-xs text-amber-800 dark:text-amber-200">
+                    <strong>CA certificate required:</strong> SoapUI is Java-based and does not use the OS trust store. You must also install the CA certificate into the Java trust store — see <em>How to Install the Certificate → Java</em> above.
+                  </p>
+                </div>
+
+              <% @proxy_tool == "java" -> %>
+                <p class="text-sm text-gray-700 dark:text-gray-300">Pass as JVM system properties at launch:</p>
+                <div class="relative">
+                  <pre class="p-3 pr-10 bg-gray-950 dark:bg-gray-900 rounded-lg text-xs text-green-400 font-mono overflow-x-auto leading-relaxed">-Dhttp.proxyHost=localhost \
+-Dhttp.proxyPort=8888 \
+-Dhttps.proxyHost=localhost \
+-Dhttps.proxyPort=8888</pre>
+                  <button
+                    id="copy-proxy-java-jvm"
+                    phx-hook="CopyContent"
+                    data-copy-text="-Dhttp.proxyHost=localhost -Dhttp.proxyPort=8888 -Dhttps.proxyHost=localhost -Dhttps.proxyPort=8888"
+                    class="absolute top-2 right-2 p-1 text-gray-500 hover:text-gray-200 rounded transition-colors"
+                    aria-label="Copy command"
+                  >
+                    <.icon name="hero-clipboard-document" class="w-4 h-4" />
+                  </button>
+                </div>
+                <p class="text-sm text-gray-700 dark:text-gray-300">Or set programmatically at startup:</p>
+                <div class="relative">
+                  <pre class="p-3 pr-10 bg-gray-950 dark:bg-gray-900 rounded-lg text-xs text-green-400 font-mono overflow-x-auto leading-relaxed">System.setProperty("http.proxyHost", "localhost");
+System.setProperty("http.proxyPort", "8888");
+System.setProperty("https.proxyHost", "localhost");
+System.setProperty("https.proxyPort", "8888");</pre>
+                  <button
+                    id="copy-proxy-java-code"
+                    phx-hook="CopyContent"
+                    data-copy-text="System.setProperty(&quot;http.proxyHost&quot;, &quot;localhost&quot;); System.setProperty(&quot;http.proxyPort&quot;, &quot;8888&quot;); System.setProperty(&quot;https.proxyHost&quot;, &quot;localhost&quot;); System.setProperty(&quot;https.proxyPort&quot;, &quot;8888&quot;);"
+                    class="absolute top-2 right-2 p-1 text-gray-500 hover:text-gray-200 rounded transition-colors"
+                    aria-label="Copy command"
+                  >
+                    <.icon name="hero-clipboard-document" class="w-4 h-4" />
+                  </button>
+                </div>
+                <div class="flex items-start gap-2 p-3 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg">
+                  <.icon name="hero-exclamation-triangle" class="w-4 h-4 text-amber-600 dark:text-amber-400 flex-shrink-0 mt-0.5" />
+                  <p class="text-xs text-amber-800 dark:text-amber-200">
+                    <strong>CA certificate required:</strong> This is a Java-based tool and does not use the OS trust store. You must also install the CA certificate into the Java trust store — see <em>How to Install the Certificate → Java</em> above.
+                  </p>
+                </div>
+
+              <% @proxy_tool == "terminal" -> %>
+                <p class="text-sm text-gray-700 dark:text-gray-300">Add to your shell session or <code class="px-1 bg-gray-200 dark:bg-gray-700 rounded text-xs">~/.zshrc</code> / <code class="px-1 bg-gray-200 dark:bg-gray-700 rounded text-xs">~/.bashrc</code>:</p>
+                <div class="relative">
+                  <pre class="p-3 pr-10 bg-gray-950 dark:bg-gray-900 rounded-lg text-xs text-green-400 font-mono overflow-x-auto leading-relaxed">export http_proxy=http://localhost:8888
+export https_proxy=http://localhost:8888
+export HTTP_PROXY=http://localhost:8888
+export HTTPS_PROXY=http://localhost:8888</pre>
+                  <button
+                    id="copy-proxy-terminal"
+                    phx-hook="CopyContent"
+                    data-copy-text="export http_proxy=http://localhost:8888&#10;export https_proxy=http://localhost:8888&#10;export HTTP_PROXY=http://localhost:8888&#10;export HTTPS_PROXY=http://localhost:8888"
+                    class="absolute top-2 right-2 p-1 text-gray-500 hover:text-gray-200 rounded transition-colors"
+                    aria-label="Copy command"
+                  >
+                    <.icon name="hero-clipboard-document" class="w-4 h-4" />
+                  </button>
+                </div>
+                <p class="text-xs text-gray-500 dark:text-gray-400">
+                  Most CLI tools (curl, wget, npm, pip, etc.) respect these environment variables automatically.
+                  To bypass the proxy for specific hosts, set <code class="px-1 bg-gray-200 dark:bg-gray-700 rounded text-xs">no_proxy=127.0.0.1,localhost</code>.
+                </p>
+
+              <% @proxy_tool == "maven" -> %>
+                <p class="text-sm text-gray-700 dark:text-gray-300">Add a proxy entry to <code class="px-1 bg-gray-200 dark:bg-gray-700 rounded text-xs">~/.m2/settings.xml</code>:</p>
+                <div class="relative">
+                  <pre class="p-3 pr-10 bg-gray-950 dark:bg-gray-900 rounded-lg text-xs text-green-400 font-mono overflow-x-auto leading-relaxed" phx-no-curly-interpolation>&lt;settings&gt;
+  &lt;proxies&gt;
+    &lt;proxy&gt;
+      &lt;active&gt;true&lt;/active&gt;
+      &lt;protocol&gt;https&lt;/protocol&gt;
+      &lt;host&gt;localhost&lt;/host&gt;
+      &lt;port&gt;8888&lt;/port&gt;
+    &lt;/proxy&gt;
+  &lt;/proxies&gt;
+&lt;/settings&gt;</pre>
+                  <button
+                    id="copy-proxy-maven-xml"
+                    phx-hook="CopyContent"
+                    data-copy-text="&lt;settings&gt;&lt;proxies&gt;&lt;proxy&gt;&lt;active&gt;true&lt;/active&gt;&lt;protocol&gt;https&lt;/protocol&gt;&lt;host&gt;localhost&lt;/host&gt;&lt;port&gt;8888&lt;/port&gt;&lt;/proxy&gt;&lt;/proxies&gt;&lt;/settings&gt;"
+                    class="absolute top-2 right-2 p-1 text-gray-500 hover:text-gray-200 rounded transition-colors"
+                    aria-label="Copy command"
+                  >
+                    <.icon name="hero-clipboard-document" class="w-4 h-4" />
+                  </button>
+                </div>
+                <div class="flex items-start gap-2 p-3 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg">
+                  <.icon name="hero-exclamation-triangle" class="w-4 h-4 text-amber-600 dark:text-amber-400 flex-shrink-0 mt-0.5" />
+                  <p class="text-xs text-amber-800 dark:text-amber-200">
+                    <strong>CA certificate required:</strong> This is a Java-based tool and does not use the OS trust store. You must also install the CA certificate into the Java trust store — see <em>How to Install the Certificate → Java</em> above.
+                  </p>
+                </div>
+
+              <% @proxy_tool == "insomnia" -> %>
+                <ol class="space-y-1.5 text-sm text-gray-700 dark:text-gray-300 list-decimal list-inside">
+                  <li>Open Insomnia → <strong>Application</strong> menu → <strong>Preferences</strong> (or <kbd class="px-1 bg-gray-200 dark:bg-gray-700 rounded text-xs">⌘,</kbd>).</li>
+                  <li>Go to the <strong>Proxy</strong> tab.</li>
+                  <li>Enable <strong>Use proxy</strong>.</li>
+                  <li>Set <strong>HTTP Proxy</strong> and <strong>HTTPS Proxy</strong> to <code class="px-1 bg-gray-200 dark:bg-gray-700 rounded text-xs">http://localhost:8888</code>.</li>
+                  <li>Click <strong>Done</strong>.</li>
+                </ol>
+                <div class="flex items-start gap-2 p-3 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg">
+                  <.icon name="hero-exclamation-triangle" class="w-4 h-4 text-amber-600 dark:text-amber-400 flex-shrink-0 mt-0.5" />
+                  <p class="text-xs text-amber-800 dark:text-amber-200">
+                    <strong>CA certificate required:</strong> Insomnia does not use the OS trust store. Add the CA cert via <strong>Preferences → Security → CA Certificates</strong> → select the downloaded <code class="px-1 bg-amber-100 dark:bg-amber-800 rounded">ReactiveProxy-CA.pem</code>.
+                  </p>
+                </div>
+
+              <% @proxy_tool == "curl" -> %>
+                <p class="text-sm text-gray-700 dark:text-gray-300">Per-request flag:</p>
+                <div class="relative">
+                  <pre class="p-3 pr-10 bg-gray-950 dark:bg-gray-900 rounded-lg text-xs text-green-400 font-mono overflow-x-auto leading-relaxed">curl --proxy http://localhost:8888 https://example.com</pre>
+                  <button
+                    id="copy-proxy-curl-flag"
+                    phx-hook="CopyContent"
+                    data-copy-text="curl --proxy http://localhost:8888 https://example.com"
+                    class="absolute top-2 right-2 p-1 text-gray-500 hover:text-gray-200 rounded transition-colors"
+                    aria-label="Copy command"
+                  >
+                    <.icon name="hero-clipboard-document" class="w-4 h-4" />
+                  </button>
+                </div>
+                <p class="text-sm text-gray-700 dark:text-gray-300">Or point curl to the CA cert explicitly (useful if cert is not in the system trust store yet):</p>
+                <div class="relative">
+                  <pre class="p-3 pr-10 bg-gray-950 dark:bg-gray-900 rounded-lg text-xs text-green-400 font-mono overflow-x-auto leading-relaxed">curl --proxy http://localhost:8888 \
+  --proxy-cacert ~/Downloads/ReactiveProxy-CA.pem \
+  https://example.com</pre>
+                  <button
+                    id="copy-proxy-curl-cacert"
+                    phx-hook="CopyContent"
+                    data-copy-text="curl --proxy http://localhost:8888 --proxy-cacert ~/Downloads/ReactiveProxy-CA.pem https://example.com"
+                    class="absolute top-2 right-2 p-1 text-gray-500 hover:text-gray-200 rounded transition-colors"
+                    aria-label="Copy command"
+                  >
+                    <.icon name="hero-clipboard-document" class="w-4 h-4" />
+                  </button>
+                </div>
+                <p class="text-xs text-gray-500 dark:text-gray-400">
+                  curl also respects the <code class="px-1 bg-gray-200 dark:bg-gray-700 rounded text-xs">HTTPS_PROXY</code> environment variable — see the Terminal tab.
+                </p>
+
+              <% @proxy_tool == "nodejs" -> %>
+                <div class="flex items-start gap-2 p-3 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg">
+                  <.icon name="hero-exclamation-triangle" class="w-4 h-4 text-amber-600 dark:text-amber-400 flex-shrink-0 mt-0.5" />
+                  <p class="text-xs text-amber-800 dark:text-amber-200">
+                    <strong>CA certificate required:</strong> Node.js bundles its own CA list and does not use the OS trust store. The <code class="px-1 bg-amber-100 dark:bg-amber-800 rounded">NODE_EXTRA_CA_CERTS</code> step below is required for HTTPS interception to work.
+                  </p>
+                </div>
+                <p class="text-sm text-gray-700 dark:text-gray-300">Set the CA cert path so Node trusts the proxy's certificates:</p>
+                <div class="relative">
+                  <pre class="p-3 pr-10 bg-gray-950 dark:bg-gray-900 rounded-lg text-xs text-green-400 font-mono overflow-x-auto leading-relaxed">export NODE_EXTRA_CA_CERTS=~/Downloads/ReactiveProxy-CA.pem</pre>
+                  <button
+                    id="copy-proxy-node-cert"
+                    phx-hook="CopyContent"
+                    data-copy-text="export NODE_EXTRA_CA_CERTS=~/Downloads/ReactiveProxy-CA.pem"
+                    class="absolute top-2 right-2 p-1 text-gray-500 hover:text-gray-200 rounded transition-colors"
+                    aria-label="Copy command"
+                  >
+                    <.icon name="hero-clipboard-document" class="w-4 h-4" />
+                  </button>
+                </div>
+                <p class="text-sm text-gray-700 dark:text-gray-300">Most Node.js HTTP libraries (<code class="px-1 bg-gray-200 dark:bg-gray-700 rounded text-xs">axios</code>, <code class="px-1 bg-gray-200 dark:bg-gray-700 rounded text-xs">node-fetch</code>, <code class="px-1 bg-gray-200 dark:bg-gray-700 rounded text-xs">got</code>) also respect the <code class="px-1 bg-gray-200 dark:bg-gray-700 rounded text-xs">HTTPS_PROXY</code> env var. For per-request config with <code class="px-1 bg-gray-200 dark:bg-gray-700 rounded text-xs">axios</code>:</p>
+                <div class="relative">
+                  <pre class="p-3 pr-10 bg-gray-950 dark:bg-gray-900 rounded-lg text-xs text-green-400 font-mono overflow-x-auto leading-relaxed" phx-no-curly-interpolation>import { HttpsProxyAgent } from 'https-proxy-agent';
+
+const agent = new HttpsProxyAgent('http://localhost:8888');
+axios.get('https://example.com', { httpsAgent: agent });</pre>
+                  <button
+                    id="copy-proxy-node-axios"
+                    phx-hook="CopyContent"
+                    data-copy-text="import { HttpsProxyAgent } from 'https-proxy-agent'; const agent = new HttpsProxyAgent('http://localhost:8888'); axios.get('https://example.com', { httpsAgent: agent });"
+                    class="absolute top-2 right-2 p-1 text-gray-500 hover:text-gray-200 rounded transition-colors"
+                    aria-label="Copy command"
+                  >
+                    <.icon name="hero-clipboard-document" class="w-4 h-4" />
+                  </button>
+                </div>
+
+              <% @proxy_tool == "npm" -> %>
+                <div class="relative">
+                  <pre class="p-3 pr-10 bg-gray-950 dark:bg-gray-900 rounded-lg text-xs text-green-400 font-mono overflow-x-auto leading-relaxed">npm config set proxy http://localhost:8888
+npm config set https-proxy http://localhost:8888
+npm config set cafile ~/Downloads/ReactiveProxy-CA.pem</pre>
+                  <button
+                    id="copy-proxy-npm"
+                    phx-hook="CopyContent"
+                    data-copy-text="npm config set proxy http://localhost:8888 && npm config set https-proxy http://localhost:8888 && npm config set cafile ~/Downloads/ReactiveProxy-CA.pem"
+                    class="absolute top-2 right-2 p-1 text-gray-500 hover:text-gray-200 rounded transition-colors"
+                    aria-label="Copy command"
+                  >
+                    <.icon name="hero-clipboard-document" class="w-4 h-4" />
+                  </button>
+                </div>
+                <p class="text-sm text-gray-700 dark:text-gray-300">To restore defaults when done:</p>
+                <div class="relative">
+                  <pre class="p-3 pr-10 bg-gray-950 dark:bg-gray-900 rounded-lg text-xs text-green-400 font-mono overflow-x-auto leading-relaxed">npm config delete proxy
+npm config delete https-proxy
+npm config delete cafile</pre>
+                  <button
+                    id="copy-proxy-npm-clear"
+                    phx-hook="CopyContent"
+                    data-copy-text="npm config delete proxy && npm config delete https-proxy && npm config delete cafile"
+                    class="absolute top-2 right-2 p-1 text-gray-500 hover:text-gray-200 rounded transition-colors"
+                    aria-label="Copy command"
+                  >
+                    <.icon name="hero-clipboard-document" class="w-4 h-4" />
+                  </button>
+                </div>
+                <div class="flex items-start gap-2 p-3 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg">
+                  <.icon name="hero-exclamation-triangle" class="w-4 h-4 text-amber-600 dark:text-amber-400 flex-shrink-0 mt-0.5" />
+                  <p class="text-xs text-amber-800 dark:text-amber-200">
+                    <strong>CA certificate required:</strong> npm (and Node.js) does not use the OS trust store. The <code class="px-1 bg-amber-100 dark:bg-amber-800 rounded">cafile</code> setting above is required for HTTPS requests to succeed through the proxy. The same applies to <code class="px-1 bg-amber-100 dark:bg-amber-800 rounded">yarn</code> (<code class="px-1 bg-amber-100 dark:bg-amber-800 rounded">yarn config set cafile ...</code>) and <code class="px-1 bg-amber-100 dark:bg-amber-800 rounded">pnpm</code>.
+                  </p>
+                </div>
+
+              <% @proxy_tool == "gradle" -> %>
+                <p class="text-sm text-gray-700 dark:text-gray-300">Add to <code class="px-1 bg-gray-200 dark:bg-gray-700 rounded text-xs">~/.gradle/gradle.properties</code>:</p>
+                <div class="relative">
+                  <pre class="p-3 pr-10 bg-gray-950 dark:bg-gray-900 rounded-lg text-xs text-green-400 font-mono overflow-x-auto leading-relaxed">systemProp.http.proxyHost=localhost
+systemProp.http.proxyPort=8888
+systemProp.https.proxyHost=localhost
+systemProp.https.proxyPort=8888</pre>
+                  <button
+                    id="copy-proxy-gradle"
+                    phx-hook="CopyContent"
+                    data-copy-text="systemProp.http.proxyHost=localhost&#10;systemProp.http.proxyPort=8888&#10;systemProp.https.proxyHost=localhost&#10;systemProp.https.proxyPort=8888"
+                    class="absolute top-2 right-2 p-1 text-gray-500 hover:text-gray-200 rounded transition-colors"
+                    aria-label="Copy command"
+                  >
+                    <.icon name="hero-clipboard-document" class="w-4 h-4" />
+                  </button>
+                </div>
+                <div class="flex items-start gap-2 p-3 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg">
+                  <.icon name="hero-exclamation-triangle" class="w-4 h-4 text-amber-600 dark:text-amber-400 flex-shrink-0 mt-0.5" />
+                  <p class="text-xs text-amber-800 dark:text-amber-200">
+                    <strong>CA certificate required:</strong> This is a Java-based tool and does not use the OS trust store. You must also install the CA certificate into the Java trust store — see <em>How to Install the Certificate → Java</em> above.
+                  </p>
+                </div>
+
+              <% @proxy_tool == "intellij" -> %>
+                <ol class="space-y-1.5 text-sm text-gray-700 dark:text-gray-300 list-decimal list-inside">
+                  <li>Open <strong>Settings</strong> → <strong>Appearance &amp; Behavior</strong> → <strong>System Settings</strong> → <strong>HTTP Proxy</strong>.</li>
+                  <li>Select <strong>Manual proxy configuration</strong>.</li>
+                  <li>Set <strong>Host</strong> to <code class="px-1 bg-gray-200 dark:bg-gray-700 rounded text-xs">localhost</code> and <strong>Port</strong> to <code class="px-1 bg-gray-200 dark:bg-gray-700 rounded text-xs">8888</code>.</li>
+                  <li>Add <code class="px-1 bg-gray-200 dark:bg-gray-700 rounded text-xs">127.0.0.1,localhost</code> to <strong>No proxy for</strong> to avoid looping local requests.</li>
+                  <li>Click <strong>OK</strong>.</li>
+                </ol>
+                <p class="text-sm text-gray-700 dark:text-gray-300 pt-1">To trust the CA certificate inside IntelliJ:</p>
+                <ol class="space-y-1.5 text-sm text-gray-700 dark:text-gray-300 list-decimal list-inside" start="6">
+                  <li>Go to <strong>Settings</strong> → <strong>Tools</strong> → <strong>Server Certificates</strong>.</li>
+                  <li>Click <strong>+</strong>, select the downloaded <code class="px-1 bg-gray-200 dark:bg-gray-700 rounded text-xs">ReactiveProxy-CA.pem</code>, and click <strong>OK</strong>.</li>
+                </ol>
+                <p class="text-xs text-gray-500 dark:text-gray-400">
+                  Applies to all JetBrains IDEs: Rider, PyCharm, WebStorm, GoLand, etc.
+                </p>
+
+              <% true -> %>
+                <%!-- Chrome --%>
+                <p class="text-sm text-gray-700 dark:text-gray-300">Launch Chrome with a proxy flag from the command line:</p>
+                <p class="text-xs font-medium text-gray-500 dark:text-gray-400">macOS:</p>
+                <div class="relative">
+                  <pre class="p-3 pr-10 bg-gray-950 dark:bg-gray-900 rounded-lg text-xs text-green-400 font-mono overflow-x-auto leading-relaxed">open -a "Google Chrome" --args --proxy-server="localhost:8888"</pre>
+                  <button
+                    id="copy-proxy-chrome-macos"
+                    phx-hook="CopyContent"
+                    data-copy-text="open -a &quot;Google Chrome&quot; --args --proxy-server=&quot;localhost:8888&quot;"
+                    class="absolute top-2 right-2 p-1 text-gray-500 hover:text-gray-200 rounded transition-colors"
+                    aria-label="Copy command"
+                  >
+                    <.icon name="hero-clipboard-document" class="w-4 h-4" />
+                  </button>
+                </div>
+                <p class="text-xs font-medium text-gray-500 dark:text-gray-400">Linux:</p>
+                <div class="relative">
+                  <pre class="p-3 pr-10 bg-gray-950 dark:bg-gray-900 rounded-lg text-xs text-green-400 font-mono overflow-x-auto leading-relaxed">google-chrome --proxy-server="localhost:8888"</pre>
+                  <button
+                    id="copy-proxy-chrome-linux"
+                    phx-hook="CopyContent"
+                    data-copy-text="google-chrome --proxy-server=&quot;localhost:8888&quot;"
+                    class="absolute top-2 right-2 p-1 text-gray-500 hover:text-gray-200 rounded transition-colors"
+                    aria-label="Copy command"
+                  >
+                    <.icon name="hero-clipboard-document" class="w-4 h-4" />
+                  </button>
+                </div>
+                <p class="text-xs font-medium text-gray-500 dark:text-gray-400">Windows:</p>
+                <div class="relative">
+                  <pre class="p-3 pr-10 bg-gray-950 dark:bg-gray-900 rounded-lg text-xs text-green-400 font-mono overflow-x-auto leading-relaxed">chrome.exe --proxy-server="localhost:8888"</pre>
+                  <button
+                    id="copy-proxy-chrome-windows"
+                    phx-hook="CopyContent"
+                    data-copy-text="chrome.exe --proxy-server=&quot;localhost:8888&quot;"
+                    class="absolute top-2 right-2 p-1 text-gray-500 hover:text-gray-200 rounded transition-colors"
+                    aria-label="Copy command"
+                  >
+                    <.icon name="hero-clipboard-document" class="w-4 h-4" />
+                  </button>
+                </div>
+                <p class="text-xs text-gray-500 dark:text-gray-400">
+                  Alternatively, set the system proxy in macOS Network Settings or Windows Internet Options — Chrome will use it automatically without a flag.
+                  On Linux, also install the CA cert into Chrome's NSS database (see <em>How to Install the Certificate → Chrome (Linux)</em> above).
+                </p>
+            <% end %>
+          </div>
+        </div>
+      <% end %>
+    </div>
+
     <%!-- Tenant-Specific Certificates --%>
     <%= if length(@tenant_certificates) > 0 do %>
       <div class="space-y-4">

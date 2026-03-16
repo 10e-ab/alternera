@@ -1,8 +1,8 @@
 defmodule ReactiveProxyWeb.Settings.CertificatesTab do
   @moduledoc """
   SSL Certificates tab for Settings.
-  Displays application CA and tenant-specific certificates for download.
-  Read-only - no event handlers.
+  Displays application CA and tenant-specific certificates for download,
+  along with collapsible guides for certificate installation and proxy configuration.
   """
   use ReactiveProxyWeb, :live_component
   require Logger
@@ -10,7 +10,35 @@ defmodule ReactiveProxyWeb.Settings.CertificatesTab do
 
   @impl true
   def mount(socket) do
-    {:ok, assign(socket, :initialized, false)}
+    socket =
+      socket
+      |> assign(:initialized, false)
+      |> assign(:show_install_guide, false)
+      |> assign(:install_tab, "macos")
+      |> assign(:show_proxy_guide, false)
+      |> assign(:proxy_tool, "postman")
+
+    {:ok, socket}
+  end
+
+  @impl true
+  def handle_event("toggle_install_guide", _params, socket) do
+    {:noreply, assign(socket, :show_install_guide, !socket.assigns.show_install_guide)}
+  end
+
+  @impl true
+  def handle_event("select_install_tab", %{"tab" => tab}, socket) do
+    {:noreply, assign(socket, :install_tab, tab)}
+  end
+
+  @impl true
+  def handle_event("toggle_proxy_guide", _params, socket) do
+    {:noreply, assign(socket, :show_proxy_guide, !socket.assigns.show_proxy_guide)}
+  end
+
+  @impl true
+  def handle_event("select_proxy_tool", %{"tool" => tool}, socket) do
+    {:noreply, assign(socket, :proxy_tool, tool)}
   end
 
   @impl true
