@@ -472,11 +472,16 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
     current_uri = build_current_uri(url_params)
 
+    # Use replace: false when explicitly navigating to a different tab so the
+    # browser back/forward buttons work. Filter updates within the same tab
+    # use replace: true to avoid polluting history with every keystroke.
+    is_tab_navigation = Map.has_key?(params, "monitor_tab")
+
     socket =
       socket
       |> assign(:url_params, url_params)
       |> assign(:current_uri, current_uri)
-      |> push_patch(to: current_uri, replace: true)
+      |> push_patch(to: current_uri, replace: not is_tab_navigation)
 
     {:noreply, socket}
   end
