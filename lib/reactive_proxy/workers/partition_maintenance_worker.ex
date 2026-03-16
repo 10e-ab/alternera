@@ -29,11 +29,10 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorker do
   alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.Partition.Manager
   alias ReactiveProxy.Partition.Naming
+  alias ReactiveProxy.Partition.Period
   alias ReactiveProxy.Repo
 
   import Ecto.Query
-
-  @weeks_ahead 4
 
   # All partitioned table types
   @table_types [
@@ -114,10 +113,13 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorker do
   end
 
   defp maintain_table_for_tenant(table_type, tenant_id) do
+    interval = get_tenant_interval(tenant_id)
+    periods_ahead = Period.default_periods_ahead(interval)
+
     case Manager.create_tenant_partition(table_type, tenant_id) do
       :ok ->
         with :ok <- Manager.create_default_partition(table_type, tenant_id) do
-          Manager.ensure_future_partitions(table_type, tenant_id, @weeks_ahead)
+          Manager.ensure_future_periods(table_type, tenant_id, interval, periods_ahead)
         end
 
       {:error, %Postgrex.Error{postgres: %{code: :check_violation}}} ->
@@ -131,7 +133,13 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorker do
           {:ok, _count} ->
             with :ok <- Manager.create_tenant_partition(table_type, tenant_id),
                  :ok <- Manager.create_default_partition(table_type, tenant_id),
-                 :ok <- Manager.ensure_future_partitions(table_type, tenant_id, @weeks_ahead) do
+                 :ok <-
+                   Manager.ensure_future_periods(
+                     table_type,
+                     tenant_id,
+                     interval,
+                     periods_ahead
+                   ) do
               :ok
             else
               {:error, reason} ->
@@ -157,6 +165,14 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorker do
         )
 
         {:error, reason}
+    end
+  end
+
+  # Cache tenant interval lookups per maintenance run
+  defp get_tenant_interval(tenant_id) do
+    case Repo.get(Tenant, tenant_id) do
+      %Tenant{partition_interval: interval} when interval in [:day, :week, :month] -> interval
+      _ -> :week
     end
   end
 
@@ -195,12 +211,11 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorker do
     default_table = Naming.default_partition(table_type)
     timestamp_col = timestamp_column_for(table_type)
 
-    # Cast tenant_id to text to get proper UUID string format
-    # Without this, PostgreSQL returns raw 16-byte binary which corrupts SQL when interpolated
+    # Query distinct tenant/time groups from the default partition.
+    # We get the raw date so we can determine the correct period per tenant's interval.
     sql = """
     SELECT DISTINCT tenant_id::text,
-           DATE_PART('isoyear', #{timestamp_col})::integer AS year,
-           DATE_PART('week', #{timestamp_col})::integer AS week
+           #{timestamp_col}::date AS row_date
     FROM #{default_table}
     LIMIT 1000
     """
@@ -245,31 +260,42 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorker do
   end
 
   defp move_rows_for_partitions(table_type, rows) do
+    # Group rows by {tenant_id, period} based on tenant's interval
     rows
-    |> Enum.reduce(0, fn [tenant_id, year, week], count ->
-      case move_partition_rows(table_type, tenant_id, trunc(year), trunc(week)) do
-        {:ok, moved} -> count + moved
-        {:error, _} -> count
-      end
+    |> Enum.group_by(fn [tenant_id, _date] -> tenant_id end)
+    |> Enum.reduce(0, fn {tenant_id, tenant_rows}, count ->
+      interval = get_tenant_interval(tenant_id)
+
+      # Get unique periods for this tenant
+      periods =
+        tenant_rows
+        |> Enum.map(fn [_tid, date] -> Period.from_date(interval, date) end)
+        |> Enum.uniq_by(& &1.start_date)
+
+      Enum.reduce(periods, count, fn period, acc ->
+        case move_partition_rows(table_type, tenant_id, period) do
+          {:ok, moved} -> acc + moved
+          {:error, _} -> acc
+        end
+      end)
     end)
   end
 
-  defp move_partition_rows(table_type, tenant_id, year, week) do
+  defp move_partition_rows(table_type, tenant_id, %Period{} = period) do
     default_table = Naming.default_partition(table_type)
     parent_table = Naming.parent_table(table_type)
     timestamp_col = timestamp_column_for(table_type)
 
-    week_start_date = Naming.week_start_date(year, week)
-    week_end_date = Date.add(week_start_date, 7)
+    {range_start, range_end} = Period.date_range(period)
 
     # Convert dates to NaiveDateTime for timestamp columns
-    week_start = NaiveDateTime.new!(week_start_date, ~T[00:00:00])
-    week_end = NaiveDateTime.new!(week_end_date, ~T[00:00:00])
+    period_start = NaiveDateTime.new!(range_start, ~T[00:00:00])
+    period_end = NaiveDateTime.new!(range_end, ~T[00:00:00])
 
     # Convert string UUID to binary for Postgrex parameterized queries
     {:ok, tenant_uuid_binary} = Ecto.UUID.dump(tenant_id)
 
-    # Check if rows exist in the default partition for this tenant/week
+    # Check if rows exist in the default partition for this tenant/period
     count_sql = """
     SELECT COUNT(*)
     FROM #{default_table}
@@ -278,32 +304,30 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorker do
       AND #{timestamp_col} < $3
     """
 
-    case Repo.query(count_sql, [tenant_uuid_binary, week_start, week_end]) do
+    case Repo.query(count_sql, [tenant_uuid_binary, period_start, period_end]) do
       {:ok, %{rows: [[0]]}} ->
         # No rows to move, just ensure partitions exist
         with :ok <- Manager.create_tenant_partition(table_type, tenant_id),
-             :ok <- Manager.create_week_partition(table_type, tenant_id, year, week) do
+             :ok <- Manager.create_time_partition(table_type, tenant_id, period) do
           {:ok, 0}
         end
 
       {:ok, %{rows: [[row_count]]}} ->
         # Rows exist - must move them before creating partition
-        # PostgreSQL won't let us create a partition while conflicting rows exist in default
         Logger.info(
-          "Moving #{row_count} rows from #{default_table} for tenant #{tenant_id} week #{year}-W#{week}"
+          "Moving #{row_count} rows from #{default_table} for tenant #{tenant_id} period #{Period.name_suffix(period)}"
         )
 
         move_rows_via_temp_table(
           table_type,
           tenant_id,
           tenant_uuid_binary,
-          year,
-          week,
+          period,
           default_table,
           parent_table,
           timestamp_col,
-          week_start,
-          week_end
+          period_start,
+          period_end
         )
 
       {:error, _} = error ->
@@ -321,13 +345,12 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorker do
          table_type,
          tenant_id,
          tenant_uuid_binary,
-         year,
-         week,
+         %Period{} = period,
          default_table,
          parent_table,
          timestamp_col,
-         week_start,
-         week_end
+         period_start,
+         period_end
        ) do
     staging_table = "partition_staging_#{:erlang.unique_integer([:positive])}"
 
@@ -348,16 +371,16 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorker do
               staging_table,
               tenant_uuid_binary,
               timestamp_col,
-              week_start,
-              week_end,
+              period_start,
+              period_end,
               0
             )
 
           Logger.info("Moved #{total_moved} rows to staging table for tenant #{tenant_id}")
 
-          # 3. Create partitions (now that default is cleared for this tenant/week)
+          # 3. Create partitions (now that default is cleared for this tenant/period)
           with :ok <- Manager.create_tenant_partition(table_type, tenant_id),
-               :ok <- Manager.create_week_partition(table_type, tenant_id, year, week) do
+               :ok <- Manager.create_time_partition(table_type, tenant_id, period) do
             # 4. Insert from staging to parent (routes to new partition)
             insert_back_count =
               insert_from_staging_in_batches(
@@ -368,7 +391,7 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorker do
               )
 
             Logger.info(
-              "Moved #{insert_back_count} rows to partition for tenant #{tenant_id} week #{year}-W#{week}"
+              "Moved #{insert_back_count} rows to partition for tenant #{tenant_id} period #{Period.name_suffix(period)}"
             )
 
             {:ok, insert_back_count}

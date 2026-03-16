@@ -11,6 +11,7 @@ defmodule ReactiveProxy.Partition.FileCleanup do
   require Logger
 
   alias ReactiveProxy.Partition.Naming
+  alias ReactiveProxy.Partition.Period
 
   @doc """
   Deletes all files for a specific table type, tenant, and week.
@@ -79,6 +80,43 @@ defmodule ReactiveProxy.Partition.FileCleanup do
   end
 
   @doc """
+  Deletes all files for a specific table type, tenant, and Period.
+
+  Works with any interval (day, week, month).
+  For table types without file storage, this is a no-op.
+  """
+  @spec delete_period_files(Naming.table_type(), String.t(), Period.t()) ::
+          :ok | {:error, term()}
+  def delete_period_files(table_type, tenant_id, %Period{} = period)
+      when is_atom(table_type) and is_binary(tenant_id) do
+    case Naming.storage_path(table_type, tenant_id, period) do
+      nil ->
+        :ok
+
+      relative_path ->
+        storage_dir = get_storage_dir()
+        full_path = Path.join(storage_dir, relative_path)
+
+        if File.exists?(full_path) do
+          case File.rm_rf(full_path) do
+            {:ok, _files} ->
+              Logger.info("Deleted #{table_type} period files: #{full_path}")
+              :ok
+
+            {:error, reason, file} ->
+              Logger.error(
+                "Failed to delete #{table_type} period files #{full_path}: #{inspect(reason)} at #{file}"
+              )
+
+              {:error, {reason, file}}
+          end
+        else
+          :ok
+        end
+    end
+  end
+
+  @doc """
   Returns the base storage directory for body files.
   """
   @spec get_storage_dir() :: String.t()
@@ -105,6 +143,28 @@ defmodule ReactiveProxy.Partition.FileCleanup do
       |> Enum.map(&parse_week_dir/1)
       |> Enum.reject(&is_nil/1)
       |> Enum.sort(:desc)
+    else
+      []
+    end
+  end
+
+  @doc """
+  Lists all period directories for a tenant (day, week, and month).
+
+  Returns a list of Period structs for directories that exist.
+  """
+  @spec list_tenant_periods(String.t()) :: [Period.t()]
+  def list_tenant_periods(tenant_id) when is_binary(tenant_id) do
+    storage_dir = get_storage_dir()
+    http_path = Path.join([storage_dir, tenant_id, "http"])
+
+    if File.exists?(http_path) do
+      http_path
+      |> File.ls!()
+      |> Enum.map(&Period.parse_suffix/1)
+      |> Enum.filter(&match?({:ok, _}, &1))
+      |> Enum.map(fn {:ok, period} -> period end)
+      |> Enum.sort_by(& &1.start_date, :desc)
     else
       []
     end

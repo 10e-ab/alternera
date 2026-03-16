@@ -51,15 +51,15 @@ defmodule ReactiveProxy.Accounts.Tenant do
   ]
 
   @retention_fields [
-    :http_exchanges_retention_weeks,
-    :websocket_sessions_retention_weeks,
-    :rule_executions_retention_weeks,
-    :test_executions_retention_weeks,
-    :passthrough_stats_retention_weeks,
-    :certificate_errors_retention_weeks,
-    :performance_metrics_retention_weeks,
-    :inbound_connections_retention_weeks,
-    :outbound_connections_retention_weeks,
+    :http_exchanges_retention,
+    :websocket_sessions_retention,
+    :rule_executions_retention,
+    :test_executions_retention,
+    :passthrough_stats_retention,
+    :certificate_errors_retention,
+    :performance_metrics_retention,
+    :inbound_connections_retention,
+    :outbound_connections_retention,
     :max_http_exchanges_storage_mb,
     :max_websocket_messages_storage_mb,
     :cleanup_interval_hours
@@ -154,7 +154,7 @@ defmodule ReactiveProxy.Accounts.Tenant do
 
     create :create do
       primary? true
-      accept @tenant_settings_fields
+      accept @tenant_settings_fields ++ [:partition_interval]
 
       # Apply default settings from configuration for any fields not explicitly provided
       change fn changeset, _context ->
@@ -194,7 +194,7 @@ defmodule ReactiveProxy.Accounts.Tenant do
 
     update :update do
       primary? true
-      accept @tenant_settings_fields
+      accept @tenant_settings_fields ++ [:partition_interval]
       require_atomic? false
     end
 
@@ -296,31 +296,31 @@ defmodule ReactiveProxy.Accounts.Tenant do
     validate {Ash.Resource.Validation.Function, [fun: &__MODULE__.validate_rate_limits/2]}
 
     validate {Ash.Resource.Validation.Function,
-              [fun: &__MODULE__.validate_http_exchanges_retention_weeks/2]}
+              [fun: &__MODULE__.validate_http_exchanges_retention/2]}
 
     validate {Ash.Resource.Validation.Function,
-              [fun: &__MODULE__.validate_websocket_sessions_retention_weeks/2]}
+              [fun: &__MODULE__.validate_websocket_sessions_retention/2]}
 
     validate {Ash.Resource.Validation.Function,
-              [fun: &__MODULE__.validate_rule_executions_retention_weeks/2]}
+              [fun: &__MODULE__.validate_rule_executions_retention/2]}
 
     validate {Ash.Resource.Validation.Function,
-              [fun: &__MODULE__.validate_test_executions_retention_weeks/2]}
+              [fun: &__MODULE__.validate_test_executions_retention/2]}
 
     validate {Ash.Resource.Validation.Function,
-              [fun: &__MODULE__.validate_passthrough_stats_retention_weeks/2]}
+              [fun: &__MODULE__.validate_passthrough_stats_retention/2]}
 
     validate {Ash.Resource.Validation.Function,
-              [fun: &__MODULE__.validate_certificate_errors_retention_weeks/2]}
+              [fun: &__MODULE__.validate_certificate_errors_retention/2]}
 
     validate {Ash.Resource.Validation.Function,
-              [fun: &__MODULE__.validate_performance_metrics_retention_weeks/2]}
+              [fun: &__MODULE__.validate_performance_metrics_retention/2]}
 
     validate {Ash.Resource.Validation.Function,
-              [fun: &__MODULE__.validate_inbound_connections_retention_weeks/2]}
+              [fun: &__MODULE__.validate_inbound_connections_retention/2]}
 
     validate {Ash.Resource.Validation.Function,
-              [fun: &__MODULE__.validate_outbound_connections_retention_weeks/2]}
+              [fun: &__MODULE__.validate_outbound_connections_retention/2]}
 
     validate {Ash.Resource.Validation.Function,
               [fun: &__MODULE__.validate_allowed_inbound_protocols/2]}
@@ -497,74 +497,74 @@ defmodule ReactiveProxy.Accounts.Tenant do
     end
 
     # Partition-based retention (weeks) for table partitioning
-    attribute :http_exchanges_retention_weeks, :integer do
-      description "Number of weeks to retain HTTP exchanges (for partition-based cleanup)"
+    attribute :http_exchanges_retention, :integer do
+      description "Retention periods for HTTP exchanges (for partition-based cleanup)"
       allow_nil? false
-      default &Defaults.retention_default_weeks/0
+      default &Defaults.retention_default/0
       public? true
       constraints min: 1
     end
 
-    attribute :websocket_sessions_retention_weeks, :integer do
-      description "Number of weeks to retain WebSocket sessions and messages (for partition-based cleanup)"
+    attribute :websocket_sessions_retention, :integer do
+      description "Retention periods for WebSocket sessions and messages (for partition-based cleanup)"
       allow_nil? false
-      default &Defaults.websocket_retention_default_weeks/0
+      default &Defaults.websocket_retention_default/0
       public? true
       constraints min: 1
     end
 
-    attribute :rule_executions_retention_weeks, :integer do
-      description "Number of weeks to retain rule executions (for partition-based cleanup)"
+    attribute :rule_executions_retention, :integer do
+      description "Retention periods for rule executions (for partition-based cleanup)"
       allow_nil? false
-      default &Defaults.rule_executions_retention_default_weeks/0
+      default &Defaults.rule_executions_retention_default/0
       public? true
       constraints min: 1
     end
 
-    attribute :test_executions_retention_weeks, :integer do
-      description "Number of weeks to retain test executions (for partition-based cleanup)"
+    attribute :test_executions_retention, :integer do
+      description "Retention periods for test executions (for partition-based cleanup)"
       allow_nil? false
-      default &Defaults.test_executions_retention_default_weeks/0
+      default &Defaults.test_executions_retention_default/0
       public? true
       constraints min: 1
     end
 
-    attribute :passthrough_stats_retention_weeks, :integer do
-      description "Number of weeks to retain passthrough stats (for partition-based cleanup)"
+    attribute :passthrough_stats_retention, :integer do
+      description "Retention periods for passthrough stats (for partition-based cleanup)"
       allow_nil? false
-      default &Defaults.passthrough_stats_retention_default_weeks/0
+      default &Defaults.passthrough_stats_retention_default/0
       public? true
       constraints min: 1
     end
 
-    attribute :certificate_errors_retention_weeks, :integer do
-      description "Number of weeks to retain certificate errors (for partition-based cleanup)"
+    attribute :certificate_errors_retention, :integer do
+      description "Retention periods for certificate errors (for partition-based cleanup)"
       allow_nil? false
-      default &Defaults.certificate_errors_retention_default_weeks/0
+      default &Defaults.certificate_errors_retention_default/0
       public? true
       constraints min: 1
     end
 
-    attribute :performance_metrics_retention_weeks, :integer do
-      description "Number of weeks to retain performance metrics (for partition-based cleanup)"
+    attribute :performance_metrics_retention, :integer do
+      description "Retention periods for performance metrics (for partition-based cleanup)"
       allow_nil? false
-      default &Defaults.performance_metrics_retention_default_weeks/0
+      default &Defaults.performance_metrics_retention_default/0
       public? true
       constraints min: 1
     end
 
-    attribute :inbound_connections_retention_weeks, :integer do
-      description "Number of weeks to retain inbound connections (for partition-based cleanup)"
+    attribute :inbound_connections_retention, :integer do
+      description "Retention periods for inbound connections (for partition-based cleanup)"
       allow_nil? false
-      default &Defaults.inbound_connections_retention_default_weeks/0
+      default &Defaults.inbound_connections_retention_default/0
       public? true
       constraints min: 1
     end
 
-    attribute :outbound_connections_retention_weeks, :integer do
-      description "Number of weeks to retain outbound connections (for partition-based cleanup)"
+    attribute :outbound_connections_retention, :integer do
+      description "Retention periods for outbound connections (for partition-based cleanup)"
       allow_nil? false
-      default &Defaults.outbound_connections_retention_default_weeks/0
+      default &Defaults.outbound_connections_retention_default/0
       public? true
       constraints min: 1
     end
@@ -852,6 +852,15 @@ defmodule ReactiveProxy.Accounts.Tenant do
       constraints min: 1
     end
 
+    # Partition interval setting (immutable after creation)
+    attribute :partition_interval, :atom do
+      description "Partition interval for time-based partitions (day, week, month). Set at tenant creation, cannot be changed."
+      allow_nil? false
+      default :week
+      public? true
+      constraints one_of: [:day, :week, :month]
+    end
+
     create_timestamp :inserted_at, public?: true
     update_timestamp :updated_at, public?: true
   end
@@ -946,24 +955,24 @@ defmodule ReactiveProxy.Accounts.Tenant do
     end)
   end
 
-  # Custom validation function for http_exchanges_retention_weeks bounds
-  def validate_http_exchanges_retention_weeks(changeset, _context) do
-    case Ash.Changeset.get_attribute(changeset, :http_exchanges_retention_weeks) do
+  # Custom validation function for http_exchanges_retention bounds
+  def validate_http_exchanges_retention(changeset, _context) do
+    case Ash.Changeset.get_attribute(changeset, :http_exchanges_retention) do
       nil ->
         :ok
 
       value ->
-        min = Defaults.retention_min_weeks()
-        max = Defaults.retention_max_weeks()
+        min = Defaults.retention_min()
+        max = Defaults.retention_max()
 
         cond do
           value < min ->
             {:error,
-             field: :http_exchanges_retention_weeks, message: "must be at least #{min} week(s)"}
+             field: :http_exchanges_retention, message: "must be at least #{min} period(s)"}
 
           value > max ->
             {:error,
-             field: :http_exchanges_retention_weeks, message: "must be at most #{max} week(s)"}
+             field: :http_exchanges_retention, message: "must be at most #{max} period(s)"}
 
           true ->
             :ok
@@ -971,25 +980,24 @@ defmodule ReactiveProxy.Accounts.Tenant do
     end
   end
 
-  # Custom validation function for websocket_sessions_retention_weeks bounds
-  def validate_websocket_sessions_retention_weeks(changeset, _context) do
-    case Ash.Changeset.get_attribute(changeset, :websocket_sessions_retention_weeks) do
+  # Custom validation function for websocket_sessions_retention bounds
+  def validate_websocket_sessions_retention(changeset, _context) do
+    case Ash.Changeset.get_attribute(changeset, :websocket_sessions_retention) do
       nil ->
         :ok
 
       value ->
-        min = Defaults.retention_min_weeks()
-        max = Defaults.retention_max_weeks()
+        min = Defaults.retention_min()
+        max = Defaults.retention_max()
 
         cond do
           value < min ->
             {:error,
-             field: :websocket_sessions_retention_weeks,
-             message: "must be at least #{min} week(s)"}
+             field: :websocket_sessions_retention, message: "must be at least #{min} period(s)"}
 
           value > max ->
             {:error,
-             field: :websocket_sessions_retention_weeks, message: "must be at most #{max} week(s)"}
+             field: :websocket_sessions_retention, message: "must be at most #{max} period(s)"}
 
           true ->
             :ok
@@ -997,24 +1005,24 @@ defmodule ReactiveProxy.Accounts.Tenant do
     end
   end
 
-  # Custom validation function for rule_executions_retention_weeks bounds
-  def validate_rule_executions_retention_weeks(changeset, _context) do
-    case Ash.Changeset.get_attribute(changeset, :rule_executions_retention_weeks) do
+  # Custom validation function for rule_executions_retention bounds
+  def validate_rule_executions_retention(changeset, _context) do
+    case Ash.Changeset.get_attribute(changeset, :rule_executions_retention) do
       nil ->
         :ok
 
       value ->
-        min = Defaults.retention_min_weeks()
-        max = Defaults.retention_max_weeks()
+        min = Defaults.retention_min()
+        max = Defaults.retention_max()
 
         cond do
           value < min ->
             {:error,
-             field: :rule_executions_retention_weeks, message: "must be at least #{min} week(s)"}
+             field: :rule_executions_retention, message: "must be at least #{min} period(s)"}
 
           value > max ->
             {:error,
-             field: :rule_executions_retention_weeks, message: "must be at most #{max} week(s)"}
+             field: :rule_executions_retention, message: "must be at most #{max} period(s)"}
 
           true ->
             :ok
@@ -1022,24 +1030,24 @@ defmodule ReactiveProxy.Accounts.Tenant do
     end
   end
 
-  # Custom validation function for test_executions_retention_weeks bounds
-  def validate_test_executions_retention_weeks(changeset, _context) do
-    case Ash.Changeset.get_attribute(changeset, :test_executions_retention_weeks) do
+  # Custom validation function for test_executions_retention bounds
+  def validate_test_executions_retention(changeset, _context) do
+    case Ash.Changeset.get_attribute(changeset, :test_executions_retention) do
       nil ->
         :ok
 
       value ->
-        min = Defaults.retention_min_weeks()
-        max = Defaults.retention_max_weeks()
+        min = Defaults.retention_min()
+        max = Defaults.retention_max()
 
         cond do
           value < min ->
             {:error,
-             field: :test_executions_retention_weeks, message: "must be at least #{min} week(s)"}
+             field: :test_executions_retention, message: "must be at least #{min} period(s)"}
 
           value > max ->
             {:error,
-             field: :test_executions_retention_weeks, message: "must be at most #{max} week(s)"}
+             field: :test_executions_retention, message: "must be at most #{max} period(s)"}
 
           true ->
             :ok
@@ -1047,24 +1055,24 @@ defmodule ReactiveProxy.Accounts.Tenant do
     end
   end
 
-  # Custom validation function for passthrough_stats_retention_weeks bounds
-  def validate_passthrough_stats_retention_weeks(changeset, _context) do
-    case Ash.Changeset.get_attribute(changeset, :passthrough_stats_retention_weeks) do
+  # Custom validation function for passthrough_stats_retention bounds
+  def validate_passthrough_stats_retention(changeset, _context) do
+    case Ash.Changeset.get_attribute(changeset, :passthrough_stats_retention) do
       nil ->
         :ok
 
       value ->
-        min = Defaults.retention_min_weeks()
-        max = Defaults.retention_max_weeks()
+        min = Defaults.retention_min()
+        max = Defaults.retention_max()
 
         cond do
           value < min ->
             {:error,
-             field: :passthrough_stats_retention_weeks, message: "must be at least #{min} week(s)"}
+             field: :passthrough_stats_retention, message: "must be at least #{min} period(s)"}
 
           value > max ->
             {:error,
-             field: :passthrough_stats_retention_weeks, message: "must be at most #{max} week(s)"}
+             field: :passthrough_stats_retention, message: "must be at most #{max} period(s)"}
 
           true ->
             :ok
@@ -1072,25 +1080,24 @@ defmodule ReactiveProxy.Accounts.Tenant do
     end
   end
 
-  # Custom validation function for certificate_errors_retention_weeks bounds
-  def validate_certificate_errors_retention_weeks(changeset, _context) do
-    case Ash.Changeset.get_attribute(changeset, :certificate_errors_retention_weeks) do
+  # Custom validation function for certificate_errors_retention bounds
+  def validate_certificate_errors_retention(changeset, _context) do
+    case Ash.Changeset.get_attribute(changeset, :certificate_errors_retention) do
       nil ->
         :ok
 
       value ->
-        min = Defaults.retention_min_weeks()
-        max = Defaults.retention_max_weeks()
+        min = Defaults.retention_min()
+        max = Defaults.retention_max()
 
         cond do
           value < min ->
             {:error,
-             field: :certificate_errors_retention_weeks,
-             message: "must be at least #{min} week(s)"}
+             field: :certificate_errors_retention, message: "must be at least #{min} period(s)"}
 
           value > max ->
             {:error,
-             field: :certificate_errors_retention_weeks, message: "must be at most #{max} week(s)"}
+             field: :certificate_errors_retention, message: "must be at most #{max} period(s)"}
 
           true ->
             :ok
@@ -1098,26 +1105,24 @@ defmodule ReactiveProxy.Accounts.Tenant do
     end
   end
 
-  # Custom validation function for performance_metrics_retention_weeks bounds
-  def validate_performance_metrics_retention_weeks(changeset, _context) do
-    case Ash.Changeset.get_attribute(changeset, :performance_metrics_retention_weeks) do
+  # Custom validation function for performance_metrics_retention bounds
+  def validate_performance_metrics_retention(changeset, _context) do
+    case Ash.Changeset.get_attribute(changeset, :performance_metrics_retention) do
       nil ->
         :ok
 
       value ->
-        min = Defaults.retention_min_weeks()
-        max = Defaults.retention_max_weeks()
+        min = Defaults.retention_min()
+        max = Defaults.retention_max()
 
         cond do
           value < min ->
             {:error,
-             field: :performance_metrics_retention_weeks,
-             message: "must be at least #{min} week(s)"}
+             field: :performance_metrics_retention, message: "must be at least #{min} period(s)"}
 
           value > max ->
             {:error,
-             field: :performance_metrics_retention_weeks,
-             message: "must be at most #{max} week(s)"}
+             field: :performance_metrics_retention, message: "must be at most #{max} period(s)"}
 
           true ->
             :ok
@@ -1125,25 +1130,23 @@ defmodule ReactiveProxy.Accounts.Tenant do
     end
   end
 
-  def validate_inbound_connections_retention_weeks(changeset, _context) do
-    case Ash.Changeset.get_attribute(changeset, :inbound_connections_retention_weeks) do
+  def validate_inbound_connections_retention(changeset, _context) do
+    case Ash.Changeset.get_attribute(changeset, :inbound_connections_retention) do
       nil ->
         :ok
 
       value ->
-        min = Defaults.retention_min_weeks()
-        max = Defaults.retention_max_weeks()
+        min = Defaults.retention_min()
+        max = Defaults.retention_max()
 
         cond do
           value < min ->
             {:error,
-             field: :inbound_connections_retention_weeks,
-             message: "must be at least #{min} week(s)"}
+             field: :inbound_connections_retention, message: "must be at least #{min} period(s)"}
 
           value > max ->
             {:error,
-             field: :inbound_connections_retention_weeks,
-             message: "must be at most #{max} week(s)"}
+             field: :inbound_connections_retention, message: "must be at most #{max} period(s)"}
 
           true ->
             :ok
@@ -1151,25 +1154,23 @@ defmodule ReactiveProxy.Accounts.Tenant do
     end
   end
 
-  def validate_outbound_connections_retention_weeks(changeset, _context) do
-    case Ash.Changeset.get_attribute(changeset, :outbound_connections_retention_weeks) do
+  def validate_outbound_connections_retention(changeset, _context) do
+    case Ash.Changeset.get_attribute(changeset, :outbound_connections_retention) do
       nil ->
         :ok
 
       value ->
-        min = Defaults.retention_min_weeks()
-        max = Defaults.retention_max_weeks()
+        min = Defaults.retention_min()
+        max = Defaults.retention_max()
 
         cond do
           value < min ->
             {:error,
-             field: :outbound_connections_retention_weeks,
-             message: "must be at least #{min} week(s)"}
+             field: :outbound_connections_retention, message: "must be at least #{min} period(s)"}
 
           value > max ->
             {:error,
-             field: :outbound_connections_retention_weeks,
-             message: "must be at most #{max} week(s)"}
+             field: :outbound_connections_retention, message: "must be at most #{max} period(s)"}
 
           true ->
             :ok

@@ -20,16 +20,16 @@ defmodule ReactiveProxy.Integration.DataCleanupTest do
   describe "perform/1 with tenant_id" do
     setup do
       # Create a test tenant with retention policies
-      # Note: all retention settings now use *_retention_weeks format
+      # Note: all retention settings now use *_retention format
       tenant =
         Tenant
         |> Ash.Changeset.for_create(:create, %{
           name: "Test Tenant",
-          http_exchanges_retention_weeks: 4,
-          websocket_sessions_retention_weeks: 4,
-          rule_executions_retention_weeks: 4,
-          passthrough_stats_retention_weeks: 4,
-          certificate_errors_retention_weeks: 4
+          http_exchanges_retention: 4,
+          websocket_sessions_retention: 4,
+          rule_executions_retention: 4,
+          passthrough_stats_retention: 4,
+          certificate_errors_retention: 4
         })
         |> Ash.create!(authorize?: false)
 
@@ -97,7 +97,7 @@ defmodule ReactiveProxy.Integration.DataCleanupTest do
         Tenant
         |> Ash.Changeset.for_create(:create, %{
           name: "Interval Test Tenant",
-          http_exchanges_retention_weeks: 4,
+          http_exchanges_retention: 4,
           cleanup_interval_hours: 6
         })
         |> Ash.create!(authorize?: false)
@@ -144,7 +144,7 @@ defmodule ReactiveProxy.Integration.DataCleanupTest do
         Tenant
         |> Ash.Changeset.for_create(:create, %{
           name: "No Interval Tenant",
-          http_exchanges_retention_weeks: 4
+          http_exchanges_retention: 4
         })
         |> Ash.create!(authorize?: false)
 

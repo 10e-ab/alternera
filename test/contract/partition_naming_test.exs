@@ -13,6 +13,7 @@ defmodule ReactiveProxy.Contract.PartitionNamingTest do
   use ExUnit.Case, async: true
 
   alias ReactiveProxy.Partition.Naming
+  alias ReactiveProxy.Partition.Period
 
   @tenant_id "88db662f-f514-439a-b1cc-11c0c67085bb"
 
@@ -126,6 +127,140 @@ defmodule ReactiveProxy.Contract.PartitionNamingTest do
       assert {:ok, parsed} = Naming.parse_partition_name(name)
 
       assert parsed.tenant_short_id == Naming.short_tenant_id(@tenant_id)
+    end
+  end
+
+  # ============================================================================
+  # Generic Period-based functions
+  # ============================================================================
+
+  describe "partition_name/3" do
+    test "generates day partition name" do
+      period = Period.new(:day, ~D[2026-03-16])
+      name = Naming.partition_name(:http_exchanges, @tenant_id, period)
+      assert name == "http_exchanges_tenant_88db662f_d20260316"
+    end
+
+    test "generates week partition name (same as week_partition_name)" do
+      period = Period.new(:week, {2025, 48})
+      name = Naming.partition_name(:http_exchanges, @tenant_id, period)
+      assert name == "http_exchanges_tenant_88db662f_2025w48"
+    end
+
+    test "generates month partition name" do
+      period = Period.new(:month, {2026, 3})
+      name = Naming.partition_name(:http_exchanges, @tenant_id, period)
+      assert name == "http_exchanges_tenant_88db662f_m202603"
+    end
+
+    test "works with different table types" do
+      period = Period.new(:day, ~D[2026-03-16])
+      name = Naming.partition_name(:websocket_sessions, @tenant_id, period)
+      assert name == "ws_sessions_tenant_88db662f_d20260316"
+    end
+  end
+
+  describe "storage_path/3" do
+    test "generates day storage path" do
+      period = Period.new(:day, ~D[2026-03-16])
+      path = Naming.storage_path(:http_exchanges, @tenant_id, period)
+      assert path == "#{@tenant_id}/http/d20260316"
+    end
+
+    test "generates week storage path" do
+      period = Period.new(:week, {2025, 48})
+      path = Naming.storage_path(:http_exchanges, @tenant_id, period)
+      assert path == "#{@tenant_id}/http/2025w48"
+    end
+
+    test "generates month storage path" do
+      period = Period.new(:month, {2026, 3})
+      path = Naming.storage_path(:http_exchanges, @tenant_id, period)
+      assert path == "#{@tenant_id}/http/m202603"
+    end
+
+    test "returns nil for table types without file storage" do
+      period = Period.new(:day, ~D[2026-03-16])
+      assert nil == Naming.storage_path(:rule_executions, @tenant_id, period)
+    end
+  end
+
+  describe "parse_partition_name/1 with day and month" do
+    test "parses day partition name" do
+      assert {:ok, parsed} =
+               Naming.parse_partition_name("http_exchanges_tenant_88db662f_d20260316")
+
+      assert parsed.table_type == :http_exchanges
+      assert parsed.tenant_short_id == "88db662f"
+      assert parsed.period.interval == :day
+      assert parsed.period.start_date == ~D[2026-03-16]
+      # year/week are nil for day partitions
+      assert parsed.year == nil
+      assert parsed.week == nil
+    end
+
+    test "parses month partition name" do
+      assert {:ok, parsed} =
+               Naming.parse_partition_name("http_exchanges_tenant_88db662f_m202603")
+
+      assert parsed.table_type == :http_exchanges
+      assert parsed.tenant_short_id == "88db662f"
+      assert parsed.period.interval == :month
+      assert parsed.period.start_date == ~D[2026-03-01]
+      assert parsed.year == nil
+      assert parsed.week == nil
+    end
+
+    test "week partition includes period in result" do
+      assert {:ok, parsed} =
+               Naming.parse_partition_name("http_exchanges_tenant_88db662f_2025w48")
+
+      assert parsed.year == 2025
+      assert parsed.week == 48
+      assert parsed.period.interval == :week
+    end
+
+    test "tenant partition has nil period" do
+      assert {:ok, parsed} = Naming.parse_partition_name("http_exchanges_tenant_88db662f")
+      assert parsed.period == nil
+    end
+
+    test "parses day partition for different table types" do
+      assert {:ok, parsed} =
+               Naming.parse_partition_name("ws_sessions_tenant_88db662f_d20260316")
+
+      assert parsed.table_type == :websocket_sessions
+      assert parsed.period.interval == :day
+    end
+
+    test "parses month partition for different table types" do
+      assert {:ok, parsed} =
+               Naming.parse_partition_name("rule_exec_tenant_88db662f_m202603")
+
+      assert parsed.table_type == :rule_executions
+      assert parsed.period.interval == :month
+    end
+  end
+
+  describe "partition_name/3 round-trip" do
+    test "day partition name can be parsed back" do
+      period = Period.new(:day, ~D[2026-03-16])
+      name = Naming.partition_name(:http_exchanges, @tenant_id, period)
+      assert {:ok, parsed} = Naming.parse_partition_name(name)
+
+      assert parsed.tenant_short_id == Naming.short_tenant_id(@tenant_id)
+      assert parsed.period.interval == :day
+      assert parsed.period.start_date == ~D[2026-03-16]
+    end
+
+    test "month partition name can be parsed back" do
+      period = Period.new(:month, {2026, 3})
+      name = Naming.partition_name(:http_exchanges, @tenant_id, period)
+      assert {:ok, parsed} = Naming.parse_partition_name(name)
+
+      assert parsed.tenant_short_id == Naming.short_tenant_id(@tenant_id)
+      assert parsed.period.interval == :month
+      assert parsed.period.start_date == ~D[2026-03-01]
     end
   end
 end

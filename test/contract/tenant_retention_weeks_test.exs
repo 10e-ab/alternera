@@ -1,9 +1,9 @@
 defmodule ReactiveProxy.Contract.TenantRetentionWeeksTest do
   @moduledoc """
-  Contract test for Tenant http_exchanges_retention_weeks attribute.
+  Contract test for Tenant http_exchanges_retention attribute.
 
   Tests that:
-  - New tenant gets default http_exchanges_retention_weeks from Settings.Defaults
+  - New tenant gets default http_exchanges_retention from Settings.Defaults
   - Update rejects value below RETENTION_MIN_WEEKS
   - Update rejects value above RETENTION_MAX_WEEKS
   - Update accepts value within bounds
@@ -35,20 +35,20 @@ defmodule ReactiveProxy.Contract.TenantRetentionWeeksTest do
     :ok
   end
 
-  describe "http_exchanges_retention_weeks attribute" do
-    test "tenant has http_exchanges_retention_weeks attribute" do
+  describe "http_exchanges_retention attribute" do
+    test "tenant has http_exchanges_retention attribute" do
       tenant = create_tenant()
-      assert Map.has_key?(tenant, :http_exchanges_retention_weeks)
+      assert Map.has_key?(tenant, :http_exchanges_retention)
     end
   end
 
-  describe "new tenant gets default http_exchanges_retention_weeks" do
+  describe "new tenant gets default http_exchanges_retention" do
     test "uses configured default_weeks when set" do
       Application.put_env(:reactive_proxy, :retention, default_weeks: 8)
 
       tenant = create_tenant()
 
-      assert tenant.http_exchanges_retention_weeks == 8
+      assert tenant.http_exchanges_retention == 8
     end
 
     test "uses fallback default (4) when config not set" do
@@ -56,7 +56,7 @@ defmodule ReactiveProxy.Contract.TenantRetentionWeeksTest do
 
       tenant = create_tenant()
 
-      assert tenant.http_exchanges_retention_weeks == 4
+      assert tenant.http_exchanges_retention == 4
     end
   end
 
@@ -67,7 +67,7 @@ defmodule ReactiveProxy.Contract.TenantRetentionWeeksTest do
 
       assert {:error, error} =
                tenant
-               |> Ash.Changeset.for_update(:update, %{http_exchanges_retention_weeks: 1})
+               |> Ash.Changeset.for_update(:update, %{http_exchanges_retention: 1})
                |> Ash.update(authorize?: false)
 
       assert error_message_contains?(error, "at least 2")
@@ -79,7 +79,7 @@ defmodule ReactiveProxy.Contract.TenantRetentionWeeksTest do
 
       assert {:error, error} =
                tenant
-               |> Ash.Changeset.for_update(:update, %{http_exchanges_retention_weeks: 0})
+               |> Ash.Changeset.for_update(:update, %{http_exchanges_retention: 0})
                |> Ash.update(authorize?: false)
 
       # May be caught by Ash constraint ("more than or equal to") or custom validation ("at least")
@@ -93,7 +93,7 @@ defmodule ReactiveProxy.Contract.TenantRetentionWeeksTest do
 
       assert {:error, _error} =
                tenant
-               |> Ash.Changeset.for_update(:update, %{http_exchanges_retention_weeks: -1})
+               |> Ash.Changeset.for_update(:update, %{http_exchanges_retention: -1})
                |> Ash.update(authorize?: false)
     end
   end
@@ -105,7 +105,7 @@ defmodule ReactiveProxy.Contract.TenantRetentionWeeksTest do
 
       assert {:error, error} =
                tenant
-               |> Ash.Changeset.for_update(:update, %{http_exchanges_retention_weeks: 13})
+               |> Ash.Changeset.for_update(:update, %{http_exchanges_retention: 13})
                |> Ash.update(authorize?: false)
 
       assert error_message_contains?(error, "at most 12")
@@ -117,7 +117,7 @@ defmodule ReactiveProxy.Contract.TenantRetentionWeeksTest do
 
       assert {:error, error} =
                tenant
-               |> Ash.Changeset.for_update(:update, %{http_exchanges_retention_weeks: 100})
+               |> Ash.Changeset.for_update(:update, %{http_exchanges_retention: 100})
                |> Ash.update(authorize?: false)
 
       assert error_message_contains?(error, "at most 12")
@@ -131,10 +131,10 @@ defmodule ReactiveProxy.Contract.TenantRetentionWeeksTest do
 
       assert {:ok, updated} =
                tenant
-               |> Ash.Changeset.for_update(:update, %{http_exchanges_retention_weeks: 2})
+               |> Ash.Changeset.for_update(:update, %{http_exchanges_retention: 2})
                |> Ash.update(authorize?: false)
 
-      assert updated.http_exchanges_retention_weeks == 2
+      assert updated.http_exchanges_retention == 2
     end
 
     test "accepts value equal to maximum" do
@@ -143,10 +143,10 @@ defmodule ReactiveProxy.Contract.TenantRetentionWeeksTest do
 
       assert {:ok, updated} =
                tenant
-               |> Ash.Changeset.for_update(:update, %{http_exchanges_retention_weeks: 12})
+               |> Ash.Changeset.for_update(:update, %{http_exchanges_retention: 12})
                |> Ash.update(authorize?: false)
 
-      assert updated.http_exchanges_retention_weeks == 12
+      assert updated.http_exchanges_retention == 12
     end
 
     test "accepts value in middle of range" do
@@ -155,10 +155,10 @@ defmodule ReactiveProxy.Contract.TenantRetentionWeeksTest do
 
       assert {:ok, updated} =
                tenant
-               |> Ash.Changeset.for_update(:update, %{http_exchanges_retention_weeks: 6})
+               |> Ash.Changeset.for_update(:update, %{http_exchanges_retention: 6})
                |> Ash.update(authorize?: false)
 
-      assert updated.http_exchanges_retention_weeks == 6
+      assert updated.http_exchanges_retention == 6
     end
   end
 
@@ -170,15 +170,15 @@ defmodule ReactiveProxy.Contract.TenantRetentionWeeksTest do
       # 52 weeks should be accepted
       assert {:ok, updated} =
                tenant
-               |> Ash.Changeset.for_update(:update, %{http_exchanges_retention_weeks: 52})
+               |> Ash.Changeset.for_update(:update, %{http_exchanges_retention: 52})
                |> Ash.update(authorize?: false)
 
-      assert updated.http_exchanges_retention_weeks == 52
+      assert updated.http_exchanges_retention == 52
 
       # 53 weeks should be rejected
       assert {:error, _} =
                updated
-               |> Ash.Changeset.for_update(:update, %{http_exchanges_retention_weeks: 53})
+               |> Ash.Changeset.for_update(:update, %{http_exchanges_retention: 53})
                |> Ash.update(authorize?: false)
     end
 
@@ -192,12 +192,12 @@ defmodule ReactiveProxy.Contract.TenantRetentionWeeksTest do
       tenant = create_tenant()
 
       # Default should be 2
-      assert tenant.http_exchanges_retention_weeks == 2
+      assert tenant.http_exchanges_retention == 2
 
       # 5 weeks should be rejected
       assert {:error, _} =
                tenant
-               |> Ash.Changeset.for_update(:update, %{http_exchanges_retention_weeks: 5})
+               |> Ash.Changeset.for_update(:update, %{http_exchanges_retention: 5})
                |> Ash.update(authorize?: false)
     end
   end

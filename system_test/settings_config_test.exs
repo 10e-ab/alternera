@@ -394,17 +394,17 @@ defmodule ReactiveProxy.SystemTest.SettingsConfigTest do
     test "can configure retention periods", %{tenant: tenant} do
       {:ok, _} =
         SystemTestHelper.update_tenant_via_api(tenant.id, %{
-          http_exchanges_retention_weeks: 4,
-          websocket_sessions_retention_weeks: 2,
-          rule_executions_retention_weeks: 1
+          http_exchanges_retention: 4,
+          websocket_sessions_retention: 2,
+          rule_executions_retention: 1
         })
 
       Process.sleep(200)
 
       settings = get_all_settings(tenant.id)
-      assert settings.http_exchanges_retention_weeks == 4
-      assert settings.websocket_sessions_retention_weeks == 2
-      assert settings.rule_executions_retention_weeks == 1
+      assert settings.http_exchanges_retention == 4
+      assert settings.websocket_sessions_retention == 2
+      assert settings.rule_executions_retention == 1
     end
 
     test "can configure storage limits", %{tenant: tenant} do
@@ -658,9 +658,9 @@ defmodule ReactiveProxy.SystemTest.SettingsConfigTest do
           read_timeout_ms: tenant.read_timeout_ms,
 
           # Retention settings
-          http_exchanges_retention_weeks: tenant.http_exchanges_retention_weeks,
-          websocket_sessions_retention_weeks: tenant.websocket_sessions_retention_weeks,
-          rule_executions_retention_weeks: tenant.rule_executions_retention_weeks,
+          http_exchanges_retention: tenant.http_exchanges_retention,
+          websocket_sessions_retention: tenant.websocket_sessions_retention,
+          rule_executions_retention: tenant.rule_executions_retention,
           max_http_exchanges_storage_mb: tenant.max_http_exchanges_storage_mb,
           max_websocket_messages_storage_mb: tenant.max_websocket_messages_storage_mb,
 

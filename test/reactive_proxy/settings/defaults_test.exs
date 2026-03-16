@@ -90,38 +90,38 @@ defmodule ReactiveProxy.Settings.DefaultsTest do
       assert pref == :http1
     end
 
-    test "retention_default_weeks/0 returns integer (default 4)" do
-      weeks = Defaults.retention_default_weeks()
+    test "retention_default/0 returns integer (default 4)" do
+      weeks = Defaults.retention_default()
       assert is_integer(weeks)
       assert weeks == 4
     end
 
-    test "websocket_retention_default_weeks/0 returns integer (default 4)" do
-      weeks = Defaults.websocket_retention_default_weeks()
+    test "websocket_retention_default/0 returns integer (default 4)" do
+      weeks = Defaults.websocket_retention_default()
       assert is_integer(weeks)
       assert weeks == 4
     end
 
-    test "certificate_errors_retention_default_weeks/0 returns integer (default 4)" do
-      weeks = Defaults.certificate_errors_retention_default_weeks()
+    test "certificate_errors_retention_default/0 returns integer (default 4)" do
+      weeks = Defaults.certificate_errors_retention_default()
       assert is_integer(weeks)
       assert weeks == 4
     end
 
-    test "passthrough_stats_retention_default_weeks/0 returns integer (default 4)" do
-      weeks = Defaults.passthrough_stats_retention_default_weeks()
+    test "passthrough_stats_retention_default/0 returns integer (default 4)" do
+      weeks = Defaults.passthrough_stats_retention_default()
       assert is_integer(weeks)
       assert weeks == 4
     end
 
-    test "rule_executions_retention_default_weeks/0 returns integer (default 4)" do
-      weeks = Defaults.rule_executions_retention_default_weeks()
+    test "rule_executions_retention_default/0 returns integer (default 4)" do
+      weeks = Defaults.rule_executions_retention_default()
       assert is_integer(weeks)
       assert weeks == 4
     end
 
-    test "test_executions_retention_default_weeks/0 returns integer (default 4)" do
-      weeks = Defaults.test_executions_retention_default_weeks()
+    test "test_executions_retention_default/0 returns integer (default 4)" do
+      weeks = Defaults.test_executions_retention_default()
       assert is_integer(weeks)
       assert weeks == 4
     end
@@ -158,15 +158,15 @@ defmodule ReactiveProxy.Settings.DefaultsTest do
       section = Defaults.section(:retention)
 
       assert is_map(section)
-      assert Map.has_key?(section, :http_exchanges_retention_weeks)
-      assert Map.has_key?(section, :websocket_sessions_retention_weeks)
-      assert Map.has_key?(section, :certificate_errors_retention_weeks)
-      assert Map.has_key?(section, :passthrough_stats_retention_weeks)
-      assert Map.has_key?(section, :rule_executions_retention_weeks)
-      assert Map.has_key?(section, :test_executions_retention_weeks)
-      assert Map.has_key?(section, :performance_metrics_retention_weeks)
-      assert Map.has_key?(section, :inbound_connections_retention_weeks)
-      assert Map.has_key?(section, :outbound_connections_retention_weeks)
+      assert Map.has_key?(section, :http_exchanges_retention)
+      assert Map.has_key?(section, :websocket_sessions_retention)
+      assert Map.has_key?(section, :certificate_errors_retention)
+      assert Map.has_key?(section, :passthrough_stats_retention)
+      assert Map.has_key?(section, :rule_executions_retention)
+      assert Map.has_key?(section, :test_executions_retention)
+      assert Map.has_key?(section, :performance_metrics_retention)
+      assert Map.has_key?(section, :inbound_connections_retention)
+      assert Map.has_key?(section, :outbound_connections_retention)
       assert Map.has_key?(section, :cleanup_interval_hours)
       assert length(Map.keys(section)) == 10
     end

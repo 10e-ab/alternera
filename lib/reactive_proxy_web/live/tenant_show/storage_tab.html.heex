@@ -45,9 +45,9 @@
               Rows in default partitions
             </h3>
             <p class="mt-1 text-sm text-amber-700 dark:text-amber-300">
-              Some rows landed in default (catch-all) partitions instead of their weekly partitions.
-              This usually means a week partition was missing at insert time. These rows are safe but
-              won't be cleaned up by retention policies until moved to the correct weekly partitions.
+              Some rows landed in default (catch-all) partitions instead of their time partitions.
+              This usually means a partition was missing at insert time. These rows are safe but
+              won't be cleaned up by retention policies until moved to the correct partitions.
             </p>
             <ul class="mt-2 text-sm text-amber-700 dark:text-amber-300 list-disc list-inside">
               <%= for {table_type, count} <- @default_partition_rows, count > 0 do %>
@@ -145,11 +145,15 @@
               id="edit-retention-policies-form"
               for={%{}}
               phx-submit="save_retention_policies"
+              phx-change="update_retention_form"
               phx-target={@myself}
               on_cancel="cancel_edit"
               on_cancel_target={@myself}
               class="space-y-4"
             >
+              <% editing_interval = @editing_partition_interval || @tenant.partition_interval %>
+              <% unit = retention_unit(editing_interval) %>
+              <% {ret_min, ret_max} = retention_bounds(editing_interval) %>
               <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <.reactive_input
                   label="Cleanup Interval (hours)"
@@ -168,151 +172,50 @@
                   }
                 />
 
-                <div></div>
+                <div>
+                  <label
+                    for="partition_interval"
+                    class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+                  >
+                    Partition Interval
+                  </label>
+                  <select
+                    id="partition_interval"
+                    name="partition_interval"
+                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                  >
+                    <option value="day" selected={editing_interval == :day}>
+                      Daily (retention in days)
+                    </option>
+                    <option value="week" selected={editing_interval == :week}>
+                      Weekly (retention in weeks)
+                    </option>
+                    <option value="month" selected={editing_interval == :month}>
+                      Monthly (retention in months)
+                    </option>
+                  </select>
+                  <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                    Changing interval only affects new partitions. Existing partitions remain and are cleaned up normally. Retention values are NOT auto-converted — review them after changing.
+                  </p>
+                </div>
 
-                <.reactive_input
-                  label="HTTP Exchanges (weeks)"
-                  type="number"
-                  name="http_exchanges_retention_weeks"
-                  min={@retention_min_weeks}
-                  max={@retention_max_weeks}
-                  help={"#{@retention_min_weeks}-#{@retention_max_weeks} weeks. Partitions older than this are dropped."}
-                  value={
-                    Map.get(
-                      @form_data,
-                      "http_exchanges_retention_weeks",
-                      @tenant.http_exchanges_retention_weeks
-                    )
-                  }
-                />
-
-                <.reactive_input
-                  label="WebSocket Sessions & Messages (weeks)"
-                  type="number"
-                  name="websocket_sessions_retention_weeks"
-                  min={@retention_min_weeks}
-                  max={@retention_max_weeks}
-                  help={"#{@retention_min_weeks}-#{@retention_max_weeks} weeks. Partitions older than this are dropped."}
-                  value={
-                    Map.get(
-                      @form_data,
-                      "websocket_sessions_retention_weeks",
-                      @tenant.websocket_sessions_retention_weeks
-                    )
-                  }
-                />
-
-                <.reactive_input
-                  label="Rule Executions (weeks)"
-                  type="number"
-                  name="rule_executions_retention_weeks"
-                  min={@retention_min_weeks}
-                  max={@retention_max_weeks}
-                  help={"#{@retention_min_weeks}-#{@retention_max_weeks} weeks. Partitions older than this are dropped."}
-                  value={
-                    Map.get(
-                      @form_data,
-                      "rule_executions_retention_weeks",
-                      @tenant.rule_executions_retention_weeks
-                    )
-                  }
-                />
-
-                <.reactive_input
-                  label="Passthrough Stats (weeks)"
-                  type="number"
-                  name="passthrough_stats_retention_weeks"
-                  min={@retention_min_weeks}
-                  max={@retention_max_weeks}
-                  help={"#{@retention_min_weeks}-#{@retention_max_weeks} weeks. Partitions older than this are dropped."}
-                  value={
-                    Map.get(
-                      @form_data,
-                      "passthrough_stats_retention_weeks",
-                      @tenant.passthrough_stats_retention_weeks
-                    )
-                  }
-                />
-
-                <.reactive_input
-                  label="Certificate Errors (weeks)"
-                  type="number"
-                  name="certificate_errors_retention_weeks"
-                  min={@retention_min_weeks}
-                  max={@retention_max_weeks}
-                  help={"#{@retention_min_weeks}-#{@retention_max_weeks} weeks. Partitions older than this are dropped."}
-                  value={
-                    Map.get(
-                      @form_data,
-                      "certificate_errors_retention_weeks",
-                      @tenant.certificate_errors_retention_weeks
-                    )
-                  }
-                />
-
-                <.reactive_input
-                  label="Performance Metrics (weeks)"
-                  type="number"
-                  name="performance_metrics_retention_weeks"
-                  min={@retention_min_weeks}
-                  max={@retention_max_weeks}
-                  help={"#{@retention_min_weeks}-#{@retention_max_weeks} weeks. Partitions older than this are dropped."}
-                  value={
-                    Map.get(
-                      @form_data,
-                      "performance_metrics_retention_weeks",
-                      @tenant.performance_metrics_retention_weeks
-                    )
-                  }
-                />
-
-                <.reactive_input
-                  label="Test Executions (weeks)"
-                  type="number"
-                  name="test_executions_retention_weeks"
-                  min={@retention_min_weeks}
-                  max={@retention_max_weeks}
-                  help={"#{@retention_min_weeks}-#{@retention_max_weeks} weeks. Partitions older than this are dropped."}
-                  value={
-                    Map.get(
-                      @form_data,
-                      "test_executions_retention_weeks",
-                      @tenant.test_executions_retention_weeks
-                    )
-                  }
-                />
-
-                <.reactive_input
-                  label="Inbound Connections (weeks)"
-                  type="number"
-                  name="inbound_connections_retention_weeks"
-                  min={@retention_min_weeks}
-                  max={@retention_max_weeks}
-                  help={"#{@retention_min_weeks}-#{@retention_max_weeks} weeks. Partitions older than this are dropped."}
-                  value={
-                    Map.get(
-                      @form_data,
-                      "inbound_connections_retention_weeks",
-                      @tenant.inbound_connections_retention_weeks
-                    )
-                  }
-                />
-
-                <.reactive_input
-                  label="Outbound Connections (weeks)"
-                  type="number"
-                  name="outbound_connections_retention_weeks"
-                  min={@retention_min_weeks}
-                  max={@retention_max_weeks}
-                  help={"#{@retention_min_weeks}-#{@retention_max_weeks} weeks. Partitions older than this are dropped."}
-                  value={
-                    Map.get(
-                      @form_data,
-                      "outbound_connections_retention_weeks",
-                      @tenant.outbound_connections_retention_weeks
-                    )
-                  }
-                />
+                <%= for {key, label} <- retention_table_configs() do %>
+                  <.reactive_input
+                    label={"#{label} (#{unit})"}
+                    type="number"
+                    name={"#{key}_retention"}
+                    min={ret_min}
+                    max={ret_max}
+                    help={"#{ret_min}-#{ret_max} #{unit}. Partitions older than this are dropped."}
+                    value={
+                      Map.get(
+                        @form_data,
+                        "#{key}_retention",
+                        Map.get(@tenant, :"#{key}_retention")
+                      )
+                    }
+                  />
+                <% end %>
               </div>
 
               <div class="flex items-center gap-3 pt-4">
@@ -347,91 +250,42 @@
                   <% end %>
                 </dd>
               </div>
-              <div></div>
               <div>
                 <dt class="text-xs font-medium text-gray-500 dark:text-gray-400">
-                  HTTP Exchanges
+                  Partition Interval
                 </dt>
                 <dd class="text-sm text-gray-900 dark:text-white">
-                  <%= if @tenant.http_exchanges_retention_weeks do %>
-                    {@tenant.http_exchanges_retention_weeks} week(s)
-                  <% else %>
-                    <span class="text-gray-500">Not set</span>
-                  <% end %>
+                  <span class={[
+                    "inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium",
+                    (@tenant.partition_interval == :day &&
+                       "bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200") ||
+                      (@tenant.partition_interval == :month &&
+                         "bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200") ||
+                      "bg-gray-100 text-gray-800 dark:bg-gray-600 dark:text-gray-200"
+                  ]}>
+                    {format_partition_interval(@tenant.partition_interval)}
+                  </span>
+                  <span class="ml-1 text-xs text-gray-400 dark:text-gray-500">
+                    (affects new partitions only)
+                  </span>
                 </dd>
               </div>
-
-              <div>
-                <dt class="text-xs font-medium text-gray-500 dark:text-gray-400">
-                  WebSocket Sessions & Messages
-                </dt>
-                <dd class="text-sm text-gray-900 dark:text-white">
-                  {@tenant.websocket_sessions_retention_weeks} week(s)
-                </dd>
-              </div>
-
-              <div>
-                <dt class="text-xs font-medium text-gray-500 dark:text-gray-400">
-                  Rule Executions
-                </dt>
-                <dd class="text-sm text-gray-900 dark:text-white">
-                  {@tenant.rule_executions_retention_weeks} week(s)
-                </dd>
-              </div>
-
-              <div>
-                <dt class="text-xs font-medium text-gray-500 dark:text-gray-400">
-                  Passthrough Stats
-                </dt>
-                <dd class="text-sm text-gray-900 dark:text-white">
-                  {@tenant.passthrough_stats_retention_weeks} week(s)
-                </dd>
-              </div>
-
-              <div>
-                <dt class="text-xs font-medium text-gray-500 dark:text-gray-400">
-                  Certificate Errors
-                </dt>
-                <dd class="text-sm text-gray-900 dark:text-white">
-                  {@tenant.certificate_errors_retention_weeks} week(s)
-                </dd>
-              </div>
-
-              <div>
-                <dt class="text-xs font-medium text-gray-500 dark:text-gray-400">
-                  Performance Metrics
-                </dt>
-                <dd class="text-sm text-gray-900 dark:text-white">
-                  {@tenant.performance_metrics_retention_weeks} week(s)
-                </dd>
-              </div>
-
-              <div>
-                <dt class="text-xs font-medium text-gray-500 dark:text-gray-400">
-                  Test Executions
-                </dt>
-                <dd class="text-sm text-gray-900 dark:text-white">
-                  {@tenant.test_executions_retention_weeks} week(s)
-                </dd>
-              </div>
-
-              <div>
-                <dt class="text-xs font-medium text-gray-500 dark:text-gray-400">
-                  Inbound Connections
-                </dt>
-                <dd class="text-sm text-gray-900 dark:text-white">
-                  {@tenant.inbound_connections_retention_weeks} week(s)
-                </dd>
-              </div>
-
-              <div>
-                <dt class="text-xs font-medium text-gray-500 dark:text-gray-400">
-                  Outbound Connections
-                </dt>
-                <dd class="text-sm text-gray-900 dark:text-white">
-                  {@tenant.outbound_connections_retention_weeks} week(s)
-                </dd>
-              </div>
+              <% unit = retention_unit(@tenant.partition_interval) %>
+              <%= for {key, label} <- retention_table_configs() do %>
+                <div>
+                  <dt class="text-xs font-medium text-gray-500 dark:text-gray-400">
+                    {label}
+                  </dt>
+                  <dd class="text-sm text-gray-900 dark:text-white">
+                    <% value = Map.get(@tenant, :"#{key}_retention") %>
+                    <%= if value do %>
+                      {value} {unit}
+                    <% else %>
+                      <span class="text-gray-400">Not set</span>
+                    <% end %>
+                  </dd>
+                </div>
+              <% end %>
             </dl>
           <% end %>
         </div>
@@ -517,9 +371,21 @@
       >
         <div class="px-4 py-5 sm:p-6">
           <div class="flex items-center justify-between mb-4">
-            <h3 class="text-lg font-medium text-gray-900 dark:text-white">
-              Database Storage
-            </h3>
+            <div class="flex items-center gap-3">
+              <h3 class="text-lg font-medium text-gray-900 dark:text-white">
+                Database Storage
+              </h3>
+              <span class={[
+                "inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium",
+                (@tenant.partition_interval == :day &&
+                   "bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200") ||
+                  (@tenant.partition_interval == :month &&
+                     "bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200") ||
+                  "bg-gray-100 text-gray-800 dark:bg-gray-600 dark:text-gray-200"
+              ]}>
+                {format_partition_interval(@tenant.partition_interval)} partitions
+              </span>
+            </div>
             <span class="text-xs text-gray-400 dark:text-gray-500">
               Estimated counts from PostgreSQL catalog
             </span>
@@ -634,16 +500,14 @@
                       {format_disk_size(Map.get(stats, :total_bytes, 0))}
                     </td>
                     <td class="py-2 px-3 text-right text-gray-700 dark:text-gray-300">
-                      <%= if stats[:retention_weeks] && stats.retention_weeks > 0 do %>
-                        {stats.retention_weeks} {if stats.retention_weeks == 1,
-                          do: "week",
-                          else: "weeks"}
+                      <%= if stats[:retention] && stats.retention > 0 do %>
+                        {stats.retention} {retention_unit(@tenant.partition_interval)}
                       <% else %>
                         <span class="text-gray-400">—</span>
                       <% end %>
                     </td>
                     <td class="py-2 px-3 text-right text-gray-700 dark:text-gray-300 tabular-nums">
-                      <%= if stats[:retention_weeks] && stats.retention_weeks > 0 do %>
+                      <%= if stats[:retention] && stats.retention > 0 do %>
                         {format_number(stats.old)}
                       <% else %>
                         <span class="text-gray-400">—</span>

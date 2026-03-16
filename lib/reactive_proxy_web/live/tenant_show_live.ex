@@ -264,26 +264,23 @@ defmodule ReactiveProxyWeb.TenantShowLive do
 
     short_id = Naming.short_tenant_id(tenant.id)
 
-    # Map from table type atom to {prefix, retention_weeks}
+    # Map from table type atom to {prefix, retention_value}
     table_configs = [
-      {:http_exchanges, Naming.table_prefix(:http_exchanges),
-       tenant.http_exchanges_retention_weeks},
+      {:http_exchanges, Naming.table_prefix(:http_exchanges), tenant.http_exchanges_retention},
       {:websocket_sessions, Naming.table_prefix(:websocket_sessions),
-       tenant.websocket_sessions_retention_weeks},
+       tenant.websocket_sessions_retention},
       {:websocket_messages, Naming.table_prefix(:websocket_messages),
-       tenant.websocket_sessions_retention_weeks},
-      {:rule_executions, Naming.table_prefix(:rule_executions),
-       tenant.rule_executions_retention_weeks},
+       tenant.websocket_sessions_retention},
+      {:rule_executions, Naming.table_prefix(:rule_executions), tenant.rule_executions_retention},
       {:passthrough_stats, Naming.table_prefix(:passthrough_stats),
-       tenant.passthrough_stats_retention_weeks},
+       tenant.passthrough_stats_retention},
       {:certificate_errors, Naming.table_prefix(:certificate_errors),
-       tenant.certificate_errors_retention_weeks},
-      {:test_executions, Naming.table_prefix(:test_executions),
-       tenant.test_executions_retention_weeks},
+       tenant.certificate_errors_retention},
+      {:test_executions, Naming.table_prefix(:test_executions), tenant.test_executions_retention},
       {:inbound_connections, Naming.table_prefix(:inbound_connections),
-       tenant.inbound_connections_retention_weeks},
+       tenant.inbound_connections_retention},
       {:outbound_connections, Naming.table_prefix(:outbound_connections),
-       tenant.outbound_connections_retention_weeks}
+       tenant.outbound_connections_retention}
     ]
 
     # Single query: get estimated row counts + disk sizes for ALL tenant partitions
@@ -317,7 +314,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
 
     # Group partition data by table type prefix
     table_configs
-    |> Enum.reduce(%{}, fn {key, prefix, retention_weeks}, acc ->
+    |> Enum.reduce(%{}, fn {key, prefix, retention_value}, acc ->
       tenant_prefix = "#{prefix}_tenant_#{short_id}"
 
       # Collect per-partition details and totals in one pass
@@ -335,19 +332,17 @@ defmodule ReactiveProxyWeb.TenantShowLive do
       # Sort partitions by name (newest first via reverse)
       partitions = Enum.sort_by(partitions, & &1.name, :desc)
 
-      retention_days =
-        if retention_weeks, do: retention_weeks * 7, else: nil
-
       entry = %{
         total: total_rows,
         old: 0,
-        retention_days: retention_days,
         total_bytes: total_bytes,
         partitions: partitions
       }
 
       entry =
-        if retention_weeks, do: Map.put(entry, :retention_weeks, retention_weeks), else: entry
+        if retention_value,
+          do: Map.put(entry, :retention, retention_value),
+          else: entry
 
       Map.put(acc, key, entry)
     end)
