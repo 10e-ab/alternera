@@ -73,9 +73,6 @@ defmodule ReactiveProxy.RoutingRules.CacheOptimizationTest do
       assert Enum.map(applied_rules1, & &1.id) == Enum.map(applied_rules2, & &1.id)
 
       # Cache should still be valid after a short time (TTL is 10 minutes)
-      # Use minimal sleep just to verify cache doesn't expire immediately
-      Process.sleep(10)
-
       {:ok, _, applied_rules3} =
         GenServer.call(RoutingRuleEngine.server_name(), {:apply_rules, request, tenant.id})
 

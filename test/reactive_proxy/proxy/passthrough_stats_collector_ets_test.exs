@@ -2,6 +2,8 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollectorEtsTest do
   # Uses unique tenant IDs per test, safe for parallel execution
   use ExUnit.Case, async: true
 
+  import ReactiveProxy.TestHelpers, only: [assert_eventually: 2]
+
   alias ReactiveProxy.Proxy.PassthroughStatsCollector
 
   describe "ETS table management with tenant isolation" do
@@ -25,19 +27,19 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollectorEtsTest do
         host: "test.com"
       })
 
-      # Give time for async processing
-      Process.sleep(10)
-
-      # Check ETS table structure - filter for this tenant's entries
-      all_entries = :ets.tab2list(:passthrough_stats)
-
+      # Poll until the GenServer has processed the cast and written to ETS
       tenant_entries =
-        Enum.filter(all_entries, fn {{tid, _period}, _data} ->
-          tid == tenant_id
-        end)
+        assert_eventually(
+          fn ->
+            entries =
+              :ets.tab2list(:passthrough_stats)
+              |> Enum.filter(fn {{tid, _period}, _data} -> tid == tenant_id end)
 
-      # Verify we have entries for this tenant
-      assert tenant_entries != [], "Should have entries for this tenant"
+            assert entries != [], "Should have entries for this tenant"
+            entries
+          end,
+          timeout: 200
+        )
 
       # Verify all this tenant's entries have the correct tenant_id as first key element
       for {{key_tenant_id, _period}, _value} <- tenant_entries do
@@ -63,7 +65,7 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollectorEtsTest do
         request_count: 1
       })
 
-      # Get stats for each tenant (will fail initially)
+      # get_current_stats is a call — it's enqueued after both casts, so both are processed first
       stats1 = PassthroughStatsCollector.get_current_stats(tenant1_id)
       stats2 = PassthroughStatsCollector.get_current_stats(tenant2_id)
 
@@ -82,24 +84,23 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollectorEtsTest do
         reason: :ssl_handshake_failed
       })
 
-      # Give time for async processing
-      Process.sleep(10)
-
-      # Check key structure - get all entries and filter by tenant
-      all_entries = :ets.tab2list(:passthrough_stats)
-
+      # Poll until the GenServer has processed the cast and written to ETS
       tenant_entries =
-        Enum.filter(all_entries, fn {{tid, _period}, _data} ->
-          tid == tenant_id
-        end)
+        assert_eventually(
+          fn ->
+            entries =
+              :ets.tab2list(:passthrough_stats)
+              |> Enum.filter(fn {{tid, _period}, _data} -> tid == tenant_id end)
 
-      if tenant_entries == [] do
-        flunk("No entries found for tenant")
-      else
-        for {{_tid, period}, _data} <- tenant_entries do
-          assert %DateTime{} = period,
-                 "Period should be a DateTime"
-        end
+            assert entries != [], "No entries found for tenant"
+            entries
+          end,
+          timeout: 200
+        )
+
+      for {{_tid, period}, _data} <- tenant_entries do
+        assert %DateTime{} = period,
+               "Period should be a DateTime"
       end
     end
 

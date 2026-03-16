@@ -62,10 +62,8 @@ defmodule ReactiveProxy.RateLimiting.RateLimitCheckerContractTest do
       # Synchronize to ensure all increments are processed
       :sys.get_state(server)
 
-      # Wait minimum time for window to expire, then manually trigger reset check
-      Process.sleep(1100)
-
-      # Manually trigger the window reset check instead of waiting for periodic timer
+      # Expire counters immediately and trigger reset check
+      RateLimitManager.expire_counters_for_test(tenant.id)
       send(server, :check_window_resets)
       :sys.get_state(server)
 

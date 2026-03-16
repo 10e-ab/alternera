@@ -135,12 +135,9 @@ defmodule ReactiveProxy.RateLimiting.RateLimitManagerContractTest do
       # Set to passthrough mode
       RateLimitManager.set_mode(tenant.id, :http, :passthrough, "limit exceeded")
 
-      # Wait for second window to reset (1.1 seconds is minimum for 1-second window)
-      Process.sleep(1100)
-
-      # Manually trigger the window reset check instead of waiting for periodic timer
+      # Expire counters immediately and trigger reset check
+      RateLimitManager.expire_counters_for_test(tenant.id)
       send(server, :check_window_resets)
-      # Synchronize - wait for handle_info to complete
       :sys.get_state(server)
 
       # Counter should be reset to 0

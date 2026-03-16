@@ -5,76 +5,28 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorderTest do
   Tests recording of inbound/outbound connections with stats, auth_method,
   initial_window_size, server_cert_san, and close_reason values.
 
-  Uses async: false because setup_all changes global sandbox mode for DDL
-  (partition creation), which would interfere with other async test modules.
-  Per-test sandbox checkout with $callers propagation ensures Task.start
-  processes spawned by ConnectionRecorder inherit the sandbox connection,
-  giving test-to-test isolation within this module.
+  Uses async: true because the tenant and partitions are pre-created in
+  test_helper.exs (committed to DB before the sandbox is set to :manual mode),
+  so no DDL is needed here. Each test runs in an isolated sandbox transaction
+  via DataCase; Task.start processes spawned by ConnectionRecorder inherit the
+  sandbox connection via $callers propagation.
   """
-  use ExUnit.Case, async: false
+  use ReactiveProxy.DataCase, async: true
 
-  alias Ecto.Adapters.SQL.Sandbox
-  alias ReactiveProxy.Partition.Manager
+  # Opt-in TrafficRepo sandbox: ConnectionRecorder writes via TrafficRepo,
+  # and Task.start processes inherit the sandbox via $callers.
+  @moduletag :use_traffic_repo
+
   alias ReactiveProxy.Proxy.ConnectionRecorder
   alias ReactiveProxy.TrafficRepo
 
   import Ecto.Query
   import ReactiveProxy.TestHelpers, only: [assert_eventually: 1]
 
-  setup_all do
-    # Auto mode for DDL operations (tenant + partition creation).
-    # These are committed immediately and visible to all transactions.
-    Sandbox.mode(ReactiveProxy.Repo, :auto)
-    Sandbox.mode(TrafficRepo, :auto)
-
-    tenant =
-      ReactiveProxy.TestHelpers.create_tenant(%{
-        name: "ConnRecorder #{Ecto.UUID.generate()}"
-      })
-
-    for table_type <- [:inbound_connections, :outbound_connections] do
-      Manager.create_tenant_partition(table_type, tenant.id)
-      Manager.create_default_partition(table_type, tenant.id)
-      Manager.ensure_future_partitions(table_type, tenant.id, 1)
-    end
-
-    # Reset to manual so per-test sandbox checkout works
-    Sandbox.mode(ReactiveProxy.Repo, :manual)
-    Sandbox.mode(TrafficRepo, :manual)
-
-    on_exit(fn ->
-      Sandbox.mode(ReactiveProxy.Repo, :auto)
-      Sandbox.mode(TrafficRepo, :auto)
-
-      dumped_id = Ecto.UUID.dump!(tenant.id)
-      TrafficRepo.query!("DELETE FROM inbound_connections WHERE tenant_id = $1", [dumped_id])
-      TrafficRepo.query!("DELETE FROM outbound_connections WHERE tenant_id = $1", [dumped_id])
-
-      try do
-        Ash.destroy!(tenant, authorize?: false)
-      rescue
-        _ -> :ok
-      end
-
-      Sandbox.mode(ReactiveProxy.Repo, :manual)
-      Sandbox.mode(TrafficRepo, :manual)
-    end)
-
-    %{tenant: tenant}
-  end
-
   setup do
-    # Per-test sandbox checkout. Task.start propagates $callers, so spawned
-    # tasks automatically inherit this sandbox connection.
-    pid1 = Sandbox.start_owner!(ReactiveProxy.Repo)
-    pid2 = Sandbox.start_owner!(TrafficRepo)
-
-    on_exit(fn ->
-      Sandbox.stop_owner(pid1)
-      Sandbox.stop_owner(pid2)
-    end)
-
-    :ok
+    # Use the shared tenant pre-created in test_helper.exs (partitions already exist).
+    tenant_id = Application.fetch_env!(:reactive_proxy, :connection_recorder_test_tenant_id)
+    %{tenant: %{id: tenant_id}}
   end
 
   defp get_inbound(id) do

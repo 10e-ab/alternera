@@ -81,8 +81,8 @@ defmodule ReactiveProxy.Integration.RateLimiting.WebsocketRateLimitIntegrationTe
         RateLimitManager.increment_counter(tenant.id, :websocket, :minute)
       end
 
-      # Small delay to ensure casts are processed
-      Process.sleep(50)
+      # Flush pending casts before reading counters
+      :sys.get_state(RateLimitManager.server_name())
 
       # Verify counters are tracked independently
       assert RateLimitManager.get_counter(tenant.id, :http, :minute) == 5

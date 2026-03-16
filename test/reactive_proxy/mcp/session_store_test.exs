@@ -1,11 +1,20 @@
 defmodule ReactiveProxy.Mcp.SessionStoreTest do
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
 
   alias ReactiveProxy.Mcp.SessionStore
 
   setup do
     if :ets.whereis(:mcp_session_store) == :undefined do
-      SessionStore.init()
+      # Guard against a concurrent async test racing to init the same named table.
+      try do
+        SessionStore.init()
+      rescue
+        e in [ArgumentError] ->
+          case :ets.whereis(:mcp_session_store) do
+            :undefined -> reraise(e, __STACKTRACE__)
+            _ -> :ok
+          end
+      end
     end
 
     :ok

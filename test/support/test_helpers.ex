@@ -43,20 +43,25 @@ defmodule ReactiveProxy.TestHelpers do
   def assert_eventually(fun, opts) when is_function(fun, 0) do
     timeout = Keyword.get(opts, :timeout, 50)
     interval = Keyword.get(opts, :interval, 2)
-    do_assert_eventually(fun, timeout, interval)
+    do_assert_eventually(fun, timeout, interval, nil)
   end
 
-  defp do_assert_eventually(_fun, timeout, _interval) when timeout <= 0 do
-    raise ExUnit.AssertionError,
-      message: "assert_eventually timed out waiting for assertion to pass"
+  defp do_assert_eventually(_fun, timeout, _interval, last_error) when timeout <= 0 do
+    message =
+      case last_error do
+        nil -> "assert_eventually timed out waiting for assertion to pass"
+        %{message: msg} -> "assert_eventually timed out. Last failure: #{msg}"
+      end
+
+    raise ExUnit.AssertionError, message: message
   end
 
-  defp do_assert_eventually(fun, timeout, interval) do
+  defp do_assert_eventually(fun, timeout, interval, _last_error) do
     fun.()
   rescue
-    ExUnit.AssertionError ->
+    e in ExUnit.AssertionError ->
       Process.sleep(interval)
-      do_assert_eventually(fun, timeout - interval, interval)
+      do_assert_eventually(fun, timeout - interval, interval, e)
   end
 
   @doc """

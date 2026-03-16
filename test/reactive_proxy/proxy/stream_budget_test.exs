@@ -301,8 +301,12 @@ defmodule ReactiveProxy.Proxy.StreamBudgetTest do
 
       # Second timeout within same tick should be debounced (stays at 500)
       StreamBudget.report_timeout(tenant_id)
-      # Give GenServer time to process the cast
-      Process.sleep(20)
+      # :sys.get_state/1 flushes the global StreamBudget mailbox — all casts queued
+      # before this call are processed before it returns. StreamBudget is a global
+      # singleton (no per-test isolation), so casts from other concurrent tests may
+      # also be flushed. That is fine: the ETS read below is scoped to this test's
+      # unique tenant_id, so other tests' state cannot affect the assertion.
+      :sys.get_state(StreamBudget)
 
       {_active, budget} = StreamBudget.get_budget(tenant_id)
       assert budget == 500

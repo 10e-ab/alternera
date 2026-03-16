@@ -1,5 +1,5 @@
 defmodule ReactiveProxy.Integration.RoutingRules.WildcardMatchingTest do
-  use ReactiveProxy.DataCase, async: false
+  use ReactiveProxy.DataCase, async: true
   @moduletag :integration
   import ReactiveProxy.RoutingRuleFactory
 

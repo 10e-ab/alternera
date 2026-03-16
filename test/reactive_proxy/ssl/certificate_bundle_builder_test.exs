@@ -1,7 +1,12 @@
 defmodule ReactiveProxy.SSL.CertificateBundleBuilderTest do
-  # Must be async: false because it:
-  # - Modifies global Application config (storage_paths)
-  # - Stops/starts the global CertificateManager singleton
+  # async: false — three sources of shared global state make parallel execution unsafe:
+  # 1. Application.put_env(:reactive_proxy, :storage_paths, ...) in setup mutates global app env;
+  #    concurrent tests would race on each other's path configuration.
+  # 2. CertificateManager.start_link/0 registers under the atom name `CertificateManager`
+  #    (hardcoded `name: __MODULE__`); setup stops the singleton and starts a fresh one —
+  #    concurrent tests would conflict on that single registered name.
+  # 3. CertificateManager.init/1 creates a named ETS table :ssl_cert_path_cache; a second
+  #    concurrent test trying to (re)start the manager would crash with a table-exists error.
   use ReactiveProxy.DataCase, async: false
   import ReactiveProxy.TestHelpers
 

@@ -242,6 +242,16 @@ defmodule ReactiveProxy.RateLimiting.RateLimitManager do
     GenServer.call(server_name(), {:reset_tenant_all, tenant_id})
   end
 
+  if Mix.env() == :test do
+    @doc false
+    # Test helper only: immediately expires all counters for a tenant so that
+    # auto-resume checks see them as expired without waiting for real time to pass.
+    @spec expire_counters_for_test(Ecto.UUID.t()) :: :ok
+    def expire_counters_for_test(tenant_id) do
+      GenServer.call(server_name(), {:expire_counters_for_test, tenant_id})
+    end
+  end
+
   # Server Callbacks
 
   @impl true
@@ -399,6 +409,22 @@ defmodule ReactiveProxy.RateLimiting.RateLimitManager do
     )
 
     {:reply, :ok, state}
+  end
+
+  if Mix.env() == :test do
+    def handle_call({:expire_counters_for_test, tenant_id}, _from, state) do
+      past = DateTime.add(DateTime.utc_now(), -10, :second)
+      counter_table = state.counter_table
+
+      :ets.select(counter_table, [
+        {{{:"$1", :"$2", :"$3"}, :"$4"}, [{:==, :"$1", tenant_id}], [:"$_"]}
+      ])
+      |> Enum.each(fn {key, counter} ->
+        :ets.insert(counter_table, {key, %{counter | window_end: past}})
+      end)
+
+      {:reply, :ok, state}
+    end
   end
 
   @impl true
