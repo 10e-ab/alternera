@@ -340,15 +340,7 @@ defmodule ReactiveProxy.Proxy.RoutingRuleMatcher do
     port = request[:port]
     path = request[:path] || "/"
     query = request[:query_string]
-
-    base =
-      cond do
-        scheme == "https" and port in [nil, 443] -> "https://#{host}"
-        scheme == "http" and port in [nil, 80] -> "http://#{host}"
-        is_nil(port) -> "#{scheme}://#{host}"
-        true -> "#{scheme}://#{host}:#{port}"
-      end
-
+    base = build_base_url(scheme, host, port)
     if query && query != "", do: "#{base}#{path}?#{query}", else: "#{base}#{path}"
   end
 
@@ -360,20 +352,22 @@ defmodule ReactiveProxy.Proxy.RoutingRuleMatcher do
         url
 
       %URI{scheme: scheme, host: host, port: port, path: path, query: query} ->
-        base =
-          cond do
-            scheme == "https" and port in [nil, 443] -> "https://#{host}"
-            scheme == "http" and port in [nil, 80] -> "http://#{host}"
-            is_nil(port) -> "#{scheme}://#{host}"
-            true -> "#{scheme}://#{host}:#{port}"
-          end
-
+        base = build_base_url(scheme, host, port)
         normalized_path = path || "/"
         if query, do: "#{base}#{normalized_path}?#{query}", else: "#{base}#{normalized_path}"
     end
   end
 
   defp normalize_url(url), do: url
+
+  defp build_base_url(scheme, host, port) do
+    cond do
+      scheme == "https" and port in [nil, 443] -> "https://#{host}"
+      scheme == "http" and port in [nil, 80] -> "http://#{host}"
+      is_nil(port) -> "#{scheme}://#{host}"
+      true -> "#{scheme}://#{host}:#{port}"
+    end
+  end
 
   defp strip_url_query(url) when is_binary(url) do
     case String.split(url, "?", parts: 2) do

@@ -276,8 +276,9 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
       specific_hosts =
         tests_by_host
         |> Enum.reject(fn {pattern, _} -> pattern == :any end)
-        |> Enum.map(fn {host, _} -> "  def has_tests_for_host?(#{inspect(host)}), do: true" end)
-        |> Enum.join("\n")
+        |> Enum.map_join("\n", fn {host, _} ->
+          "  def has_tests_for_host?(#{inspect(host)}), do: true"
+        end)
 
       if specific_hosts == "" do
         "def has_tests_for_host?(_host), do: false"

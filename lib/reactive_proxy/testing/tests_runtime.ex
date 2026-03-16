@@ -27,9 +27,9 @@ defmodule ReactiveProxy.Testing.TestsRuntime do
   use GenServer
   require Logger
 
+  alias ReactiveProxy.Proxy.HttpUtils
   alias ReactiveProxy.Testing.TestsCompiler
   alias ReactiveProxy.Testing.TestsStorage
-  alias ReactiveProxy.Proxy.HttpUtils
 
   # Client API
 
@@ -234,45 +234,46 @@ defmodule ReactiveProxy.Testing.TestsRuntime do
         {:ok, mock_data, Map.put(match_info, :test_type, :mock)}
 
       {:error, :no_host_tests} ->
-        # Compiled mock module confirmed: this host has no mock tests at all.
-        # Check spies — if they also have no tests for this host (either confirmed
-        # by compiled module or because there is no compiled spy module at all),
-        # propagate no_host_tests so the caller can safely cache.
-        case execute_spy_match(tenant_id, request, spy_override) do
-          {:ok, spy_data, match_info} ->
-            {:ok, spy_data, Map.put(match_info, :test_type, :spy)}
-
-          {:error, :no_host_tests} ->
-            {:error, :no_host_tests}
-
-          {:fallback, :interpreted} ->
-            # No compiled spy module — mocks confirmed no tests for host, and there
-            # are no compiled spies to check. Safe to propagate so caller can cache.
-            {:error, :no_host_tests}
-
-          other ->
-            other
-        end
+        try_spy_after_no_host_tests(tenant_id, request, spy_override)
 
       {:error, :no_match} ->
-        # No mock matched, try spies
-        case execute_spy_match(tenant_id, request, spy_override) do
-          {:ok, spy_data, match_info} ->
-            {:ok, spy_data, Map.put(match_info, :test_type, :spy)}
-
-          other ->
-            other
-        end
+        try_spy_match(tenant_id, request, spy_override)
 
       {:fallback, :interpreted} ->
-        # Try spies in case they have compiled versions
-        case execute_spy_match(tenant_id, request, spy_override) do
-          {:ok, spy_data, match_info} ->
-            {:ok, spy_data, Map.put(match_info, :test_type, :spy)}
+        try_spy_match_or_fallback(tenant_id, request, spy_override)
+    end
+  end
 
-          _ ->
-            {:fallback, :interpreted}
-        end
+  # Mock compiled module confirmed no tests for this host. Spies get one more
+  # chance; if they also have no host tests (or no compiled module at all),
+  # propagate :no_host_tests so the caller can safely cache the miss.
+  defp try_spy_after_no_host_tests(tenant_id, request, spy_override) do
+    case execute_spy_match(tenant_id, request, spy_override) do
+      {:ok, spy_data, match_info} ->
+        {:ok, spy_data, Map.put(match_info, :test_type, :spy)}
+
+      {:error, :no_host_tests} ->
+        {:error, :no_host_tests}
+
+      {:fallback, :interpreted} ->
+        {:error, :no_host_tests}
+
+      other ->
+        other
+    end
+  end
+
+  defp try_spy_match(tenant_id, request, spy_override) do
+    case execute_spy_match(tenant_id, request, spy_override) do
+      {:ok, spy_data, match_info} -> {:ok, spy_data, Map.put(match_info, :test_type, :spy)}
+      other -> other
+    end
+  end
+
+  defp try_spy_match_or_fallback(tenant_id, request, spy_override) do
+    case execute_spy_match(tenant_id, request, spy_override) do
+      {:ok, spy_data, match_info} -> {:ok, spy_data, Map.put(match_info, :test_type, :spy)}
+      _ -> {:fallback, :interpreted}
     end
   end
 
