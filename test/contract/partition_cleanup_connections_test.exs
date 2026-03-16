@@ -50,22 +50,22 @@ defmodule ReactiveProxy.Contract.PartitionCleanupConnectionsTest do
   end
 
   describe "Settings.Defaults" do
-    test "provides inbound_connections_retention_default_weeks" do
-      result = Defaults.inbound_connections_retention_default_weeks()
+    test "provides inbound_connections_retention_default" do
+      result = Defaults.inbound_connections_retention_default()
       assert is_integer(result)
       assert result > 0
     end
 
-    test "provides outbound_connections_retention_default_weeks" do
-      result = Defaults.outbound_connections_retention_default_weeks()
+    test "provides outbound_connections_retention_default" do
+      result = Defaults.outbound_connections_retention_default()
       assert is_integer(result)
       assert result > 0
     end
 
     test "retention section includes connection defaults" do
       section = Defaults.section(:retention)
-      assert Map.has_key?(section, :inbound_connections_retention_weeks)
-      assert Map.has_key?(section, :outbound_connections_retention_weeks)
+      assert Map.has_key?(section, :inbound_connections_retention)
+      assert Map.has_key?(section, :outbound_connections_retention)
     end
   end
 

@@ -8,14 +8,14 @@ defmodule ReactiveProxy.Workers.PartitionCleanupWorker do
   3. Delete the week's file directory (instant file cleanup)
 
   Supports multiple table types:
-  - :http_exchanges - uses http_exchanges_retention_weeks
-  - :websocket_sessions - uses websocket_sessions_retention_weeks
-  - :websocket_messages - uses websocket_sessions_retention_weeks (linked to sessions)
-  - :rule_executions - uses rule_executions_retention_weeks
-  - :test_executions - uses test_executions_retention_weeks
-  - :passthrough_stats - uses passthrough_stats_retention_weeks
-  - :certificate_errors - uses certificate_errors_retention_weeks
-  - :performance_metrics - uses performance_metrics_retention_weeks
+  - :http_exchanges - uses http_exchanges_retention
+  - :websocket_sessions - uses websocket_sessions_retention
+  - :websocket_messages - uses websocket_sessions_retention (linked to sessions)
+  - :rule_executions - uses rule_executions_retention
+  - :test_executions - uses test_executions_retention
+  - :passthrough_stats - uses passthrough_stats_retention
+  - :certificate_errors - uses certificate_errors_retention
+  - :performance_metrics - uses performance_metrics_retention
 
   ## Usage
 
@@ -37,6 +37,7 @@ defmodule ReactiveProxy.Workers.PartitionCleanupWorker do
   alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.Partition.FileCleanup
   alias ReactiveProxy.Partition.Manager
+  alias ReactiveProxy.Partition.Period
   alias ReactiveProxy.Repo
   alias ReactiveProxy.Settings.Defaults
 
@@ -112,9 +113,15 @@ defmodule ReactiveProxy.Workers.PartitionCleanupWorker do
   defp cleanup_table_type(table_type, tenant) do
     # Only process if the parent table exists
     if Manager.parent_table_exists?(table_type) do
-      retention_weeks = get_retention_weeks(table_type, tenant)
+      interval = tenant.partition_interval || :week
+      {retention_value, retention_interval} = get_retention(table_type, tenant, interval)
 
-      case Manager.get_expired_partitions(table_type, tenant.id, retention_weeks) do
+      case Manager.get_expired_periods(
+             table_type,
+             tenant.id,
+             retention_value,
+             retention_interval
+           ) do
         {:ok, expired} ->
           cleanup_partitions(table_type, tenant.id, expired)
 
@@ -132,70 +139,79 @@ defmodule ReactiveProxy.Workers.PartitionCleanupWorker do
     end
   end
 
-  # Get retention weeks for a table type from tenant settings
-  defp get_retention_weeks(:http_exchanges, tenant) do
-    tenant.http_exchanges_retention_weeks
-  end
+  # Table type base names for building retention field names
+  @table_type_retention_keys %{
+    http_exchanges: :http_exchanges,
+    websocket_sessions: :websocket_sessions,
+    websocket_messages: :websocket_sessions,
+    rule_executions: :rule_executions,
+    test_executions: :test_executions,
+    passthrough_stats: :passthrough_stats,
+    certificate_errors: :certificate_errors,
+    performance_metrics: :performance_metrics,
+    inbound_connections: :inbound_connections,
+    outbound_connections: :outbound_connections
+  }
 
-  defp get_retention_weeks(:websocket_sessions, tenant) do
-    tenant.websocket_sessions_retention_weeks
-  end
-
-  defp get_retention_weeks(:websocket_messages, tenant) do
-    # Use same retention as sessions (messages are linked to sessions)
-    tenant.websocket_sessions_retention_weeks
-  end
-
-  defp get_retention_weeks(:rule_executions, tenant) do
-    tenant.rule_executions_retention_weeks
-  end
-
-  defp get_retention_weeks(:test_executions, tenant) do
-    tenant.test_executions_retention_weeks
-  end
-
-  defp get_retention_weeks(:passthrough_stats, tenant) do
-    tenant.passthrough_stats_retention_weeks
-  end
-
-  defp get_retention_weeks(:certificate_errors, tenant) do
-    tenant.certificate_errors_retention_weeks
-  end
-
-  defp get_retention_weeks(:performance_metrics, tenant) do
-    tenant.performance_metrics_retention_weeks
-  end
-
-  defp get_retention_weeks(:inbound_connections, tenant) do
-    tenant.inbound_connections_retention_weeks
-  end
-
-  defp get_retention_weeks(:outbound_connections, tenant) do
-    tenant.outbound_connections_retention_weeks
+  # Returns {retention_value, interval} for a table type.
+  # Reads from the single *_retention column. The value's meaning depends on the interval:
+  # :day = days, :week = weeks, :month = months.
+  defp get_retention(table_type, tenant, interval) do
+    base = Map.fetch!(@table_type_retention_keys, table_type)
+    field = :"#{base}_retention"
+    value = Map.get(tenant, field) || Defaults.retention_default_for(interval)
+    {value, interval}
   end
 
   defp cleanup_partitions(table_type, tenant_id, expired_partitions) do
     expired_partitions
-    |> Enum.reduce(0, fn %{year: year, week: week}, count ->
-      # Drop database partition first
-      case Manager.drop_partition(table_type, tenant_id, year, week) do
-        :ok ->
-          # Then delete files (for table types that have file storage)
-          FileCleanup.delete_week_files(table_type, tenant_id, year, week)
-          count + 1
+    |> Enum.reduce(0, fn partition, count ->
+      period = partition[:period]
 
-        {:error, reason} ->
-          Logger.error("Failed to drop partition",
-            table_type: table_type,
-            tenant_id: tenant_id,
-            year: year,
-            week: week,
-            error: inspect(reason)
-          )
-
-          count
+      case drop_and_cleanup(table_type, tenant_id, partition, period) do
+        :ok -> count + 1
+        {:error, _} -> count
       end
     end)
+  end
+
+  defp drop_and_cleanup(table_type, tenant_id, _partition, %Period{} = period) do
+    case Manager.drop_time_partition(table_type, tenant_id, period) do
+      :ok ->
+        FileCleanup.delete_period_files(table_type, tenant_id, period)
+        :ok
+
+      {:error, reason} = error ->
+        Logger.error("Failed to drop partition",
+          table_type: table_type,
+          tenant_id: tenant_id,
+          period: Period.name_suffix(period),
+          error: inspect(reason)
+        )
+
+        error
+    end
+  end
+
+  # Legacy fallback for partitions without Period
+  defp drop_and_cleanup(table_type, tenant_id, %{year: year, week: week}, nil)
+       when not is_nil(year) do
+    case Manager.drop_partition(table_type, tenant_id, year, week) do
+      :ok ->
+        FileCleanup.delete_week_files(table_type, tenant_id, year, week)
+        :ok
+
+      {:error, reason} = error ->
+        Logger.error("Failed to drop partition",
+          table_type: table_type,
+          tenant_id: tenant_id,
+          year: year,
+          week: week,
+          error: inspect(reason)
+        )
+
+        error
+    end
   end
 
   # Skip interval check for manual cleanup

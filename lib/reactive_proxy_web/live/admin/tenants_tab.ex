@@ -185,9 +185,20 @@ defmodule ReactiveProxyWeb.Admin.TenantsTab do
   def handle_event("create_tenant", %{"tenant" => tenant_params}, socket) do
     current_user = socket.assigns.current_user
 
+    create_params = %{name: tenant_params["name"]}
+
+    create_params =
+      case tenant_params["partition_interval"] do
+        interval when interval in ["day", "week", "month"] ->
+          Map.put(create_params, :partition_interval, String.to_existing_atom(interval))
+
+        _ ->
+          create_params
+      end
+
     result =
       Tenant
-      |> Ash.Changeset.for_create(:create, %{name: tenant_params["name"]})
+      |> Ash.Changeset.for_create(:create, create_params)
       |> Ash.create(actor: current_user)
 
     case result do

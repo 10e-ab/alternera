@@ -16,7 +16,9 @@ defmodule ReactiveProxy.Partition.Naming do
 
   Partition names follow the format:
   - Tenant partition: `{prefix}_tenant_{short_id}`
-  - Week partition: `{prefix}_tenant_{short_id}_{year}w{week}`
+  - Day partition:    `{prefix}_tenant_{short_id}_d{YYYYMMDD}`
+  - Week partition:   `{prefix}_tenant_{short_id}_{YYYY}w{WW}`
+  - Month partition:  `{prefix}_tenant_{short_id}_m{YYYYMM}`
 
   Where:
   - `prefix` is the table-specific prefix (e.g., http_exchanges, ws_sessions)
@@ -24,6 +26,8 @@ defmodule ReactiveProxy.Partition.Naming do
   - `year` is the 4-digit year
   - `week` is the ISO week number, zero-padded to 2 digits
   """
+
+  alias ReactiveProxy.Partition.Period
 
   @type table_type ::
           :http_exchanges
@@ -364,18 +368,61 @@ defmodule ReactiveProxy.Partition.Naming do
     prefixes = Map.keys(@prefix_to_table_type) |> Enum.join("|")
 
     cond do
+      # Day partition format: {prefix}_tenant_{short_id}_d{YYYYMMDD}
+      match =
+          Regex.run(~r/^(#{prefixes})_tenant_([a-f0-9]{8})_d(\d{8})$/, name) ->
+        [_, prefix, short_id, date_str] = match
+
+        case Period.parse_suffix("d" <> date_str) do
+          {:ok, period} ->
+            {:ok,
+             %{
+               table_type: Map.fetch!(@prefix_to_table_type, prefix),
+               tenant_short_id: short_id,
+               year: nil,
+               week: nil,
+               period: period
+             }}
+
+          :error ->
+            :error
+        end
+
       # Week partition format: {prefix}_tenant_{short_id}_{year}w{week}
       match =
           Regex.run(~r/^(#{prefixes})_tenant_([a-f0-9]{8})_(\d{4})w(\d{2})$/, name) ->
         [_, prefix, short_id, year_str, week_str] = match
+        year = String.to_integer(year_str)
+        week = String.to_integer(week_str)
 
         {:ok,
          %{
            table_type: Map.fetch!(@prefix_to_table_type, prefix),
            tenant_short_id: short_id,
-           year: String.to_integer(year_str),
-           week: String.to_integer(week_str)
+           year: year,
+           week: week,
+           period: Period.new(:week, {year, week})
          }}
+
+      # Month partition format: {prefix}_tenant_{short_id}_m{YYYYMM}
+      match =
+          Regex.run(~r/^(#{prefixes})_tenant_([a-f0-9]{8})_m(\d{6})$/, name) ->
+        [_, prefix, short_id, month_str] = match
+
+        case Period.parse_suffix("m" <> month_str) do
+          {:ok, period} ->
+            {:ok,
+             %{
+               table_type: Map.fetch!(@prefix_to_table_type, prefix),
+               tenant_short_id: short_id,
+               year: nil,
+               week: nil,
+               period: period
+             }}
+
+          :error ->
+            :error
+        end
 
       # Tenant partition format: {prefix}_tenant_{short_id}
       match = Regex.run(~r/^(#{prefixes})_tenant_([a-f0-9]{8})$/, name) ->
@@ -386,7 +433,8 @@ defmodule ReactiveProxy.Partition.Naming do
            table_type: Map.fetch!(@prefix_to_table_type, prefix),
            tenant_short_id: short_id,
            year: nil,
-           week: nil
+           week: nil,
+           period: nil
          }}
 
       true ->
@@ -488,6 +536,55 @@ defmodule ReactiveProxy.Partition.Naming do
   @spec week_storage_path(String.t(), integer(), integer()) :: String.t()
   def week_storage_path(tenant_id, year, week) do
     week_storage_path(@default_table_type, tenant_id, year, week)
+  end
+
+  # ============================================================================
+  # Generic Period-based Functions
+  # ============================================================================
+
+  @doc """
+  Returns the partition name for a given table type, tenant, and Period.
+
+  ## Examples
+
+      iex> Naming.partition_name(:http_exchanges, "88db662f-...", Period.new(:day, ~D[2026-03-16]))
+      "http_exchanges_tenant_88db662f_d20260316"
+
+      iex> Naming.partition_name(:http_exchanges, "88db662f-...", Period.new(:week, {2026, 11}))
+      "http_exchanges_tenant_88db662f_2026w11"
+
+      iex> Naming.partition_name(:http_exchanges, "88db662f-...", Period.new(:month, {2026, 3}))
+      "http_exchanges_tenant_88db662f_m202603"
+  """
+  @spec partition_name(table_type(), String.t(), Period.t()) :: String.t()
+  def partition_name(table_type, tenant_id, %Period{} = period)
+      when is_atom(table_type) and is_binary(tenant_id) do
+    "#{tenant_partition_name(table_type, tenant_id)}_#{Period.name_suffix(period)}"
+  end
+
+  @doc """
+  Returns the file storage path for a given table type, tenant, and Period.
+
+  Returns nil for table types that don't use file storage.
+
+  ## Examples
+
+      iex> Naming.storage_path(:http_exchanges, "tenant-id", Period.new(:day, ~D[2026-03-16]))
+      "tenant-id/http/d20260316"
+
+      iex> Naming.storage_path(:http_exchanges, "tenant-id", Period.new(:week, {2026, 11}))
+      "tenant-id/http/2026w11"
+
+      iex> Naming.storage_path(:http_exchanges, "tenant-id", Period.new(:month, {2026, 3}))
+      "tenant-id/http/m202603"
+  """
+  @spec storage_path(table_type(), String.t(), Period.t()) :: String.t() | nil
+  def storage_path(table_type, tenant_id, %Period{} = period)
+      when is_atom(table_type) and is_binary(tenant_id) do
+    case get_config(table_type, :storage_subdir) do
+      nil -> nil
+      subdir -> Path.join([tenant_id, subdir, Period.name_suffix(period)])
+    end
   end
 
   # ============================================================================

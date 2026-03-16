@@ -18,6 +18,7 @@ defmodule ReactiveProxy.Partition.Manager do
   require Logger
 
   alias ReactiveProxy.Partition.Naming
+  alias ReactiveProxy.Partition.Period
   alias ReactiveProxy.Repo
 
   # Default table for backward compatibility
@@ -233,6 +234,188 @@ defmodule ReactiveProxy.Partition.Manager do
   end
 
   # ============================================================================
+  # Generic Period-based Operations
+  # ============================================================================
+
+  @doc """
+  Creates a RANGE partition for a specific Period within a tenant's partition.
+
+  Works with any interval (day, week, month). The tenant partition must exist first.
+  The operation is idempotent.
+  """
+  @spec create_time_partition(Naming.table_type(), String.t(), Period.t()) ::
+          :ok | {:error, term()}
+  def create_time_partition(table_type, tenant_id, %Period{} = period)
+      when is_atom(table_type) and is_binary(tenant_id) do
+    tenant_partition = Naming.tenant_partition_name(table_type, tenant_id)
+    partition_name = Naming.partition_name(table_type, tenant_id, period)
+    {range_start, range_end} = Period.date_range(period)
+
+    sql = """
+    CREATE TABLE IF NOT EXISTS "#{partition_name}"
+    PARTITION OF "#{tenant_partition}"
+    FOR VALUES FROM ('#{range_start}') TO ('#{range_end}')
+    """
+
+    case Repo.query(sql) do
+      {:ok, _result} ->
+        Logger.debug("Created time partition: #{partition_name}")
+        :ok
+
+      {:error, %Postgrex.Error{postgres: %{code: :duplicate_table}}} ->
+        :ok
+
+      {:error, %Postgrex.Error{postgres: %{code: :undefined_table}}} = error ->
+        Logger.error("Tenant partition #{tenant_partition} does not exist")
+        error
+
+      {:error, reason} = error ->
+        Logger.error("Failed to create time partition #{partition_name}: #{inspect(reason)}")
+        error
+    end
+  end
+
+  @doc """
+  Drops a partition identified by Period.
+  """
+  @spec drop_time_partition(Naming.table_type(), String.t(), Period.t()) ::
+          :ok | {:error, term()}
+  def drop_time_partition(table_type, tenant_id, %Period{} = period)
+      when is_atom(table_type) and is_binary(tenant_id) do
+    partition_name = Naming.partition_name(table_type, tenant_id, period)
+
+    sql = ~s(DROP TABLE IF EXISTS "#{partition_name}")
+
+    case Repo.query(sql) do
+      {:ok, _result} ->
+        Logger.info("Dropped partition: #{partition_name}")
+        :ok
+
+      {:error, reason} = error ->
+        Logger.error("Failed to drop partition #{partition_name}: #{inspect(reason)}")
+        error
+    end
+  end
+
+  @doc """
+  Truncates a partition identified by Period.
+  """
+  @spec truncate_time_partition(Naming.table_type(), String.t(), Period.t()) ::
+          :ok | {:error, term()}
+  def truncate_time_partition(table_type, tenant_id, %Period{} = period)
+      when is_atom(table_type) and is_binary(tenant_id) do
+    partition_name = Naming.partition_name(table_type, tenant_id, period)
+
+    sql = ~s(TRUNCATE TABLE "#{partition_name}")
+
+    case Repo.query(sql) do
+      {:ok, _result} ->
+        Logger.info("Truncated partition: #{partition_name}")
+        :ok
+
+      {:error, reason} = error ->
+        Logger.error("Failed to truncate partition #{partition_name}: #{inspect(reason)}")
+        error
+    end
+  end
+
+  @doc """
+  Ensures partitions exist for the current period and N periods ahead.
+
+  Works with any interval. Creates any missing partitions. Safe to call repeatedly.
+
+  When the interval has changed (e.g., weekly → daily), existing partitions from the
+  old interval may cover dates in the future. New partitions are only created starting
+  after the latest existing partition's end_date to avoid overlapping RANGE constraints.
+  """
+  @spec ensure_future_periods(Naming.table_type(), String.t(), Period.interval(), integer()) ::
+          :ok | {:error, term()}
+  def ensure_future_periods(table_type, tenant_id, interval, periods_ahead_count)
+      when is_atom(table_type) and is_binary(tenant_id) and is_atom(interval) and
+             is_integer(periods_ahead_count) do
+    # Find the latest existing partition's end_date to avoid overlaps
+    latest_end_date =
+      case list_partitions(table_type, tenant_id) do
+        {:ok, partitions} ->
+          partitions
+          |> Enum.filter(&match?(%{period: %Period{}}, &1))
+          |> Enum.map(& &1.period.end_date)
+          |> Enum.max(Date, fn -> nil end)
+
+        _ ->
+          nil
+      end
+
+    # Generate candidate periods
+    periods = Period.periods_ahead(interval, periods_ahead_count)
+
+    # Filter out periods that would overlap with existing partitions
+    periods =
+      if latest_end_date do
+        Enum.filter(periods, fn period ->
+          Date.compare(period.start_date, latest_end_date) != :lt
+        end)
+      else
+        periods
+      end
+
+    results =
+      for period <- periods do
+        create_time_partition(table_type, tenant_id, period)
+      end
+
+    case Enum.find(results, &match?({:error, _}, &1)) do
+      nil -> :ok
+      error -> error
+    end
+  end
+
+  @doc """
+  Returns partitions that are expired based on retention value and interval.
+
+  The retention value is interpreted based on the interval:
+  - `:day` — value in days
+  - `:week` — value in weeks (cutoff = today - value * 7)
+  - `:month` — value in calendar months
+
+  The 3-arity version assumes weeks for backward compatibility.
+  """
+  @spec get_expired_periods(
+          Naming.table_type(),
+          String.t(),
+          integer(),
+          Period.interval()
+        ) ::
+          {:ok, [%{period: Period.t()}]} | {:error, term()}
+  def get_expired_periods(table_type, tenant_id, retention_value, interval \\ :week)
+      when is_atom(table_type) and is_binary(tenant_id) and is_integer(retention_value) do
+    case list_partitions(table_type, tenant_id) do
+      {:ok, partitions} ->
+        expired =
+          partitions
+          |> Enum.filter(fn partition ->
+            case partition do
+              %{period: %Period{} = period} ->
+                Period.expired?(period, retention_value, interval)
+
+              # Legacy week-only entries - fall back to date comparison
+              %{year: y, week: w} when not is_nil(y) ->
+                period = Period.new(:week, {y, w})
+                Period.expired?(period, retention_value, interval)
+
+              _ ->
+                false
+            end
+          end)
+
+        {:ok, expired}
+
+      error ->
+        error
+    end
+  end
+
+  # ============================================================================
   # Drop Partition Operations
   # ============================================================================
 
@@ -366,15 +549,31 @@ defmodule ReactiveProxy.Partition.Manager do
           rows
           |> Enum.map(fn [name, _size, row_count] ->
             case Naming.parse_partition_name(name) do
+              {:ok, %{period: %Period{} = period} = parsed} ->
+                %{
+                  year: parsed.year,
+                  week: parsed.week,
+                  period: period,
+                  row_count: row_count || 0,
+                  name: name
+                }
+
               {:ok, %{year: year, week: week}} when not is_nil(year) ->
-                %{year: year, week: week, row_count: row_count || 0}
+                # Legacy: week partition without period (shouldn't happen with updated parser)
+                %{year: year, week: week, row_count: row_count || 0, name: name}
 
               _ ->
                 nil
             end
           end)
           |> Enum.reject(&is_nil/1)
-          |> Enum.sort_by(fn %{year: y, week: w} -> {y, w} end, :desc)
+          |> Enum.sort_by(
+            fn
+              %{period: %Period{start_date: d}} -> d
+              %{year: y, week: w} -> {y, w}
+            end,
+            :desc
+          )
 
         {:ok, partitions}
 

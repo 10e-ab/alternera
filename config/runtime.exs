@@ -355,10 +355,12 @@ if monitoring_overrides != [] do
 end
 
 # Partition-based retention configuration
-# Controls how long data is kept before cleanup
+# Controls how long data is kept before cleanup.
+# Unit depends on tenant's partition_interval: days, weeks, or months.
 retention_default = env_int_or.("RETENTION_DEFAULT_WEEKS", 4)
 
 config :reactive_proxy, :retention,
+  # Weekly retention (used when partition_interval is :week)
   min_weeks: env_int_or.("RETENTION_MIN_WEEKS", 1),
   max_weeks: env_int_or.("RETENTION_MAX_WEEKS", 12),
   default_weeks: retention_default,
@@ -372,7 +374,15 @@ config :reactive_proxy, :retention,
   certificate_errors_default_weeks:
     env_int_or.("CERTIFICATE_ERRORS_RETENTION_DEFAULT_WEEKS", retention_default),
   performance_metrics_default_weeks:
-    env_int_or.("PERFORMANCE_METRICS_RETENTION_DEFAULT_WEEKS", retention_default)
+    env_int_or.("PERFORMANCE_METRICS_RETENTION_DEFAULT_WEEKS", retention_default),
+  # Daily retention (used when partition_interval is :day)
+  min_days: env_int_or.("RETENTION_MIN_DAYS", 1),
+  max_days: env_int_or.("RETENTION_MAX_DAYS", 365),
+  default_days: env_int_or.("RETENTION_DEFAULT_DAYS", 30),
+  # Monthly retention (used when partition_interval is :month)
+  min_months: env_int_or.("RETENTION_MIN_MONTHS", 1),
+  max_months: env_int_or.("RETENTION_MAX_MONTHS", 24),
+  default_months: env_int_or.("RETENTION_DEFAULT_MONTHS", 1)
 
 # Log rotation configuration from environment variables
 # These override the defaults set in config.exs

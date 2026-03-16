@@ -15,6 +15,7 @@ defmodule ReactiveProxy.Contract.PartitionManagerTest do
 
   alias ReactiveProxy.Partition.Manager
   alias ReactiveProxy.Partition.Naming
+  alias ReactiveProxy.Partition.Period
 
   @tenant_id "88db662f-f514-439a-b1cc-11c0c67085bb"
 
@@ -267,6 +268,192 @@ defmodule ReactiveProxy.Contract.PartitionManagerTest do
     end
   end
 
+  # ============================================================================
+  # Generic Period-based Operations
+  # ============================================================================
+
+  describe "create_time_partition/3 with day period" do
+    setup do
+      :ok = Manager.create_tenant_partition(@tenant_id)
+      :ok
+    end
+
+    test "creates day partition" do
+      period = Period.new(:day, ~D[2026-03-16])
+      assert :ok = Manager.create_time_partition(:http_exchanges, @tenant_id, period)
+
+      partition_name = Naming.partition_name(:http_exchanges, @tenant_id, period)
+      assert partition_exists?(partition_name)
+    end
+
+    test "day partition is idempotent" do
+      period = Period.new(:day, ~D[2026-03-16])
+      assert :ok = Manager.create_time_partition(:http_exchanges, @tenant_id, period)
+      assert :ok = Manager.create_time_partition(:http_exchanges, @tenant_id, period)
+    end
+
+    test "day partition has correct date range" do
+      period = Period.new(:day, ~D[2026-03-16])
+      assert :ok = Manager.create_time_partition(:http_exchanges, @tenant_id, period)
+
+      partition_name = Naming.partition_name(:http_exchanges, @tenant_id, period)
+      assert partition_has_date_range?(partition_name, ~D[2026-03-16], ~D[2026-03-17])
+    end
+  end
+
+  describe "create_time_partition/3 with month period" do
+    setup do
+      :ok = Manager.create_tenant_partition(@tenant_id)
+      :ok
+    end
+
+    test "creates month partition" do
+      period = Period.new(:month, {2026, 3})
+      assert :ok = Manager.create_time_partition(:http_exchanges, @tenant_id, period)
+
+      partition_name = Naming.partition_name(:http_exchanges, @tenant_id, period)
+      assert partition_exists?(partition_name)
+    end
+
+    test "month partition has correct date range" do
+      period = Period.new(:month, {2026, 3})
+      assert :ok = Manager.create_time_partition(:http_exchanges, @tenant_id, period)
+
+      partition_name = Naming.partition_name(:http_exchanges, @tenant_id, period)
+      assert partition_has_date_range?(partition_name, ~D[2026-03-01], ~D[2026-04-01])
+    end
+  end
+
+  describe "drop_time_partition/3" do
+    setup do
+      :ok = Manager.create_tenant_partition(@tenant_id)
+      :ok
+    end
+
+    test "drops day partition" do
+      period = Period.new(:day, ~D[2020-06-15])
+      :ok = Manager.create_time_partition(:http_exchanges, @tenant_id, period)
+      partition_name = Naming.partition_name(:http_exchanges, @tenant_id, period)
+      assert partition_exists?(partition_name)
+
+      assert :ok = Manager.drop_time_partition(:http_exchanges, @tenant_id, period)
+      refute partition_exists?(partition_name)
+    end
+
+    test "drops month partition" do
+      period = Period.new(:month, {2020, 6})
+      :ok = Manager.create_time_partition(:http_exchanges, @tenant_id, period)
+      partition_name = Naming.partition_name(:http_exchanges, @tenant_id, period)
+      assert partition_exists?(partition_name)
+
+      assert :ok = Manager.drop_time_partition(:http_exchanges, @tenant_id, period)
+      refute partition_exists?(partition_name)
+    end
+  end
+
+  describe "ensure_future_periods/4" do
+    setup do
+      :ok = Manager.create_tenant_partition(@tenant_id)
+      :ok
+    end
+
+    test "creates day partitions" do
+      assert :ok = Manager.ensure_future_periods(:http_exchanges, @tenant_id, :day, 3)
+      assert {:ok, partitions} = Manager.list_partitions(:http_exchanges, @tenant_id)
+
+      day_partitions =
+        Enum.filter(partitions, fn p -> match?(%{period: %Period{interval: :day}}, p) end)
+
+      # Should have current day + 3 ahead = 4 day partitions
+      assert length(day_partitions) >= 4
+    end
+
+    test "creates month partitions" do
+      assert :ok = Manager.ensure_future_periods(:http_exchanges, @tenant_id, :month, 2)
+      assert {:ok, partitions} = Manager.list_partitions(:http_exchanges, @tenant_id)
+
+      month_partitions =
+        Enum.filter(partitions, fn p -> match?(%{period: %Period{interval: :month}}, p) end)
+
+      # Should have current month + 2 ahead = 3 month partitions
+      assert length(month_partitions) >= 3
+    end
+
+    test "is idempotent" do
+      assert :ok = Manager.ensure_future_periods(:http_exchanges, @tenant_id, :day, 3)
+      assert :ok = Manager.ensure_future_periods(:http_exchanges, @tenant_id, :day, 3)
+
+      assert {:ok, partitions} = Manager.list_partitions(:http_exchanges, @tenant_id)
+      names = Enum.map(partitions, & &1.name)
+      assert length(names) == length(Enum.uniq(names))
+    end
+  end
+
+  describe "get_expired_periods/3" do
+    setup do
+      :ok = Manager.create_tenant_partition(@tenant_id)
+      :ok
+    end
+
+    test "returns expired day partitions" do
+      old_period = Period.new(:day, Date.add(Date.utc_today(), -60))
+      recent_period = Period.current(:day)
+
+      :ok = Manager.create_time_partition(:http_exchanges, @tenant_id, old_period)
+      :ok = Manager.create_time_partition(:http_exchanges, @tenant_id, recent_period)
+
+      assert {:ok, expired} = Manager.get_expired_periods(:http_exchanges, @tenant_id, 4)
+      assert length(expired) == 1
+      assert hd(expired).period.start_date == old_period.start_date
+    end
+
+    test "returns expired month partitions" do
+      # Create a month partition from 6 months ago
+      today = Date.utc_today()
+      old_month = {today.year - 1, today.month}
+      old_period = Period.new(:month, old_month)
+      current_period = Period.current(:month)
+
+      :ok = Manager.create_time_partition(:http_exchanges, @tenant_id, old_period)
+      :ok = Manager.create_time_partition(:http_exchanges, @tenant_id, current_period)
+
+      assert {:ok, expired} = Manager.get_expired_periods(:http_exchanges, @tenant_id, 4)
+      assert length(expired) == 1
+    end
+  end
+
+  describe "list_partitions/2 includes period" do
+    setup do
+      :ok = Manager.create_tenant_partition(@tenant_id)
+      :ok
+    end
+
+    test "week partitions include period in results" do
+      {year, week} = current_week()
+      :ok = Manager.create_week_partition(@tenant_id, year, week)
+
+      assert {:ok, [partition]} = Manager.list_partitions(:http_exchanges, @tenant_id)
+      assert %Period{interval: :week} = partition.period
+    end
+
+    test "day partitions include period in results" do
+      period = Period.new(:day, Date.utc_today())
+      :ok = Manager.create_time_partition(:http_exchanges, @tenant_id, period)
+
+      assert {:ok, [partition]} = Manager.list_partitions(:http_exchanges, @tenant_id)
+      assert %Period{interval: :day} = partition.period
+    end
+
+    test "month partitions include period in results" do
+      today = Date.utc_today()
+      period = Period.new(:month, {today.year, today.month})
+      :ok = Manager.create_time_partition(:http_exchanges, @tenant_id, period)
+
+      assert {:ok, [partition]} = Manager.list_partitions(:http_exchanges, @tenant_id)
+      assert %Period{interval: :month} = partition.period
+    end
+  end
+
   # Helper functions to verify partition state in PostgreSQL
 
   defp partition_exists?(partition_name) do
@@ -291,6 +478,33 @@ defmodule ReactiveProxy.Contract.PartitionManagerTest do
     case ReactiveProxy.Repo.query(query, [partition_name]) do
       {:ok, %{rows: [[expr]]}} when is_binary(expr) ->
         String.contains?(expr, tenant_id)
+
+      _ ->
+        false
+    end
+  end
+
+  defp partition_has_date_range?(partition_name, expected_start, expected_end) do
+    query = """
+    SELECT pg_get_expr(c.relpartbound, c.oid)
+    FROM pg_class c
+    WHERE c.relname = $1
+    """
+
+    case ReactiveProxy.Repo.query(query, [partition_name]) do
+      {:ok, %{rows: [[expr]]}} when is_binary(expr) ->
+        case Regex.run(
+               ~r/FOR VALUES FROM \('(\d{4}-\d{2}-\d{2})(?: \d{2}:\d{2}:\d{2})?'\) TO \('(\d{4}-\d{2}-\d{2})(?: \d{2}:\d{2}:\d{2})?'\)/,
+               expr
+             ) do
+          [_, from_str, to_str] ->
+            actual_start = Date.from_iso8601!(from_str)
+            actual_end = Date.from_iso8601!(to_str)
+            actual_start == expected_start and actual_end == expected_end
+
+          _ ->
+            false
+        end
 
       _ ->
         false

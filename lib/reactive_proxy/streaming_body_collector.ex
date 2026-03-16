@@ -15,6 +15,7 @@ defmodule ReactiveProxy.StreamingBodyCollector do
 
   alias ReactiveProxy.Compression
   alias ReactiveProxy.Partition.Naming
+  alias ReactiveProxy.Partition.Period
   alias ReactiveProxy.Settings.Defaults
 
   # Called once during start_collection/2 to populate the struct field.
@@ -752,20 +753,32 @@ defmodule ReactiveProxy.StreamingBodyCollector do
     end
   end
 
-  # Build storage path with week-aligned directory structure
-  # Path format: {storage_dir}/{tenant_id}/http/{year}w{week}/{record_id}
+  # Build storage path with period-aligned directory structure
+  # Path format: {storage_dir}/{tenant_id}/http/{period_suffix}/{record_id}
   defp build_week_aligned_storage_path(storage_dir, collector) do
     tenant_id = collector.tenant_id || "default"
 
-    # Get year/week from requested_at timestamp
+    # Get date from requested_at timestamp
     requested_at = collector.requested_at || DateTime.utc_now()
     date = DateTime.to_date(requested_at)
-    {year, week} = :calendar.iso_week_number(Date.to_erl(date))
 
-    # Build week-aligned path using Naming module
-    week_path = Naming.week_storage_path(tenant_id, year, week)
+    # Determine partition interval for this tenant
+    interval = get_tenant_interval(tenant_id)
+    period = Period.from_date(interval, date)
 
-    Path.join([storage_dir, week_path, collector.record_id])
+    # Build period-aligned path using Naming module
+    period_path = Naming.storage_path(:http_exchanges, tenant_id, period)
+
+    Path.join([storage_dir, period_path, collector.record_id])
+  end
+
+  defp get_tenant_interval("default"), do: :week
+
+  defp get_tenant_interval(tenant_id) do
+    case ReactiveProxy.Settings.get_tenant_setting(tenant_id, :partition_interval) do
+      {:ok, interval} when interval in [:day, :week, :month] -> interval
+      _ -> :week
+    end
   end
 
   defp get_file_extension(nil), do: "bin"

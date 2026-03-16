@@ -55,19 +55,19 @@ defmodule ReactiveProxy.Accounts.TenantDefaultsTest do
         |> Ash.Changeset.for_create(:create, %{name: "Test Tenant"})
         |> Ash.create(authorize?: false)
 
-      assert tenant.http_exchanges_retention_weeks == Defaults.retention_default_weeks()
+      assert tenant.http_exchanges_retention == Defaults.retention_default()
 
-      assert tenant.websocket_sessions_retention_weeks ==
-               Defaults.websocket_retention_default_weeks()
+      assert tenant.websocket_sessions_retention ==
+               Defaults.websocket_retention_default()
 
-      assert tenant.certificate_errors_retention_weeks ==
-               Defaults.certificate_errors_retention_default_weeks()
+      assert tenant.certificate_errors_retention ==
+               Defaults.certificate_errors_retention_default()
 
-      assert tenant.passthrough_stats_retention_weeks ==
-               Defaults.passthrough_stats_retention_default_weeks()
+      assert tenant.passthrough_stats_retention ==
+               Defaults.passthrough_stats_retention_default()
 
-      assert tenant.rule_executions_retention_weeks ==
-               Defaults.rule_executions_retention_default_weeks()
+      assert tenant.rule_executions_retention ==
+               Defaults.rule_executions_retention_default()
     end
 
     test "new tenant gets default recording_mode" do

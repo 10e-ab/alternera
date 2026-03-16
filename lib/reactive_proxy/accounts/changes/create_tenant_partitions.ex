@@ -15,6 +15,7 @@ defmodule ReactiveProxy.Accounts.Changes.CreateTenantPartitions do
   require Logger
 
   alias ReactiveProxy.Partition.Manager
+  alias ReactiveProxy.Partition.Period
 
   # All partitioned table types that need tenant partitions
   @table_types [
@@ -30,12 +31,11 @@ defmodule ReactiveProxy.Accounts.Changes.CreateTenantPartitions do
     :outbound_connections
   ]
 
-  @weeks_ahead 4
-
   @impl true
   def change(changeset, _opts, _context) do
     Ash.Changeset.after_action(changeset, fn _changeset, tenant ->
       tenant_id = tenant.id
+      interval = tenant.partition_interval || :week
 
       # Skip async partition creation in test environment (sandbox mode)
       # Tests use pre-existing tenant fixtures with partitions already created
@@ -44,7 +44,7 @@ defmodule ReactiveProxy.Accounts.Changes.CreateTenantPartitions do
         # Run partition creation asynchronously to not block tenant creation
         # but log any errors that occur
         Task.start(fn ->
-          create_partitions_for_tenant(tenant_id)
+          create_partitions_for_tenant(tenant_id, interval)
         end)
       end
 
@@ -57,13 +57,17 @@ defmodule ReactiveProxy.Accounts.Changes.CreateTenantPartitions do
     Keyword.get(repo_config, :pool) == Ecto.Adapters.SQL.Sandbox
   end
 
-  defp create_partitions_for_tenant(tenant_id) do
-    Logger.info("[CreateTenantPartitions] Creating partitions for new tenant #{tenant_id}")
+  defp create_partitions_for_tenant(tenant_id, interval) do
+    Logger.info(
+      "[CreateTenantPartitions] Creating partitions for new tenant #{tenant_id} (interval: #{interval})"
+    )
+
+    periods_ahead = Period.default_periods_ahead(interval)
 
     results =
       for table_type <- @table_types do
         if Manager.parent_table_exists?(table_type) do
-          create_partitions_for_table(table_type, tenant_id)
+          create_partitions_for_table(table_type, tenant_id, interval, periods_ahead)
         else
           :ok
         end
@@ -82,10 +86,11 @@ defmodule ReactiveProxy.Accounts.Changes.CreateTenantPartitions do
     end
   end
 
-  defp create_partitions_for_table(table_type, tenant_id) do
+  defp create_partitions_for_table(table_type, tenant_id, interval, periods_ahead) do
     with :ok <- Manager.create_tenant_partition(table_type, tenant_id),
          :ok <- Manager.create_default_partition(table_type, tenant_id),
-         :ok <- Manager.ensure_future_partitions(table_type, tenant_id, @weeks_ahead) do
+         :ok <-
+           Manager.ensure_future_periods(table_type, tenant_id, interval, periods_ahead) do
       Logger.debug(
         "[CreateTenantPartitions] Created #{table_type} partitions for tenant #{tenant_id}"
       )

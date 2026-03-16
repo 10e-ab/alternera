@@ -114,6 +114,42 @@
           required
         />
 
+        <div>
+          <label
+            for="tenant_partition_interval"
+            class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+          >
+            Partition Interval
+          </label>
+          <select
+            id="tenant_partition_interval"
+            name="tenant[partition_interval]"
+            class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+          >
+            <option
+              value="week"
+              selected={Map.get(@tenant_form, "partition_interval", "week") == "week"}
+            >
+              Weekly (default)
+            </option>
+            <option
+              value="day"
+              selected={Map.get(@tenant_form, "partition_interval") == "day"}
+            >
+              Daily (high-traffic tenants)
+            </option>
+            <option
+              value="month"
+              selected={Map.get(@tenant_form, "partition_interval") == "month"}
+            >
+              Monthly (low-traffic tenants)
+            </option>
+          </select>
+          <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+            Controls how data is partitioned for retention and cleanup. Can be changed later in tenant settings.
+          </p>
+        </div>
+
         <.reactive_alert_box :if={@tenant_error} variant="error" message={@tenant_error} />
       </form>
     </:body>

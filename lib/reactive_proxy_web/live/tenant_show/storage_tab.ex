@@ -10,6 +10,7 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
   alias ReactiveProxy.Partition.FileCleanup
   alias ReactiveProxy.Partition.Manager, as: PartitionManager
   alias ReactiveProxy.Partition.Naming, as: PartitionNaming
+  alias ReactiveProxy.Partition.Period
   alias ReactiveProxy.Settings
   alias ReactiveProxy.Settings.Defaults
   alias ReactiveProxy.Workers.DataCleanupWorker
@@ -25,10 +26,9 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
       |> assign(:data_stats_loading, true)
       |> assign(:storage_stats, %{})
       |> assign(:show_cleanup_confirmation, false)
-      |> assign(:retention_min_weeks, Defaults.retention_min_weeks())
-      |> assign(:retention_max_weeks, Defaults.retention_max_weeks())
       |> assign(:default_partition_rows, nil)
       |> assign(:expanded_tables, MapSet.new())
+      |> assign(:editing_partition_interval, nil)
 
     {:ok, socket}
   end
@@ -94,6 +94,34 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
       |> assign(:editing_section, nil)
       |> assign(:form_data, %{})
       |> assign(:error, nil)
+      |> assign(:editing_partition_interval, nil)
+
+    {:noreply, socket}
+  end
+
+  def handle_event("update_retention_form", params, socket) do
+    new_interval =
+      case params["partition_interval"] do
+        "day" -> :day
+        "month" -> :month
+        _ -> :week
+      end
+
+    old_interval =
+      socket.assigns.editing_partition_interval || socket.assigns.tenant.partition_interval
+
+    # Auto-convert retention values when interval changes
+    form_data =
+      if new_interval != old_interval do
+        convert_retention_values(params, old_interval, new_interval)
+      else
+        socket.assigns.form_data
+      end
+
+    socket =
+      socket
+      |> assign(:editing_partition_interval, new_interval)
+      |> assign(:form_data, form_data)
 
     {:noreply, socket}
   end
@@ -102,27 +130,22 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
     tenant = socket.assigns.tenant
     current_user = socket.assigns.current_user
 
-    update_params = %{
-      http_exchanges_retention_weeks:
-        parse_integer_field(params["http_exchanges_retention_weeks"]),
-      websocket_sessions_retention_weeks:
-        parse_integer_field(params["websocket_sessions_retention_weeks"]),
-      rule_executions_retention_weeks:
-        parse_integer_field(params["rule_executions_retention_weeks"]),
-      test_executions_retention_weeks:
-        parse_integer_field(params["test_executions_retention_weeks"]),
-      passthrough_stats_retention_weeks:
-        parse_integer_field(params["passthrough_stats_retention_weeks"]),
-      certificate_errors_retention_weeks:
-        parse_integer_field(params["certificate_errors_retention_weeks"]),
-      performance_metrics_retention_weeks:
-        parse_integer_field(params["performance_metrics_retention_weeks"]),
-      inbound_connections_retention_weeks:
-        parse_integer_field(params["inbound_connections_retention_weeks"]),
-      outbound_connections_retention_weeks:
-        parse_integer_field(params["outbound_connections_retention_weeks"]),
-      cleanup_interval_hours: parse_integer_field(params["cleanup_interval_hours"])
-    }
+    update_params =
+      retention_table_configs()
+      |> Enum.reduce(%{}, fn {key, _label}, acc ->
+        field = :"#{key}_retention"
+        Map.put(acc, field, parse_integer_field(params["#{key}_retention"]))
+      end)
+      |> Map.put(:cleanup_interval_hours, parse_integer_field(params["cleanup_interval_hours"]))
+
+    update_params =
+      case params["partition_interval"] do
+        interval when interval in ["day", "week", "month"] ->
+          Map.put(update_params, :partition_interval, String.to_existing_atom(interval))
+
+        _ ->
+          update_params
+      end
 
     case Tenant.update(tenant, update_params, actor: current_user) do
       {:ok, updated_tenant} ->
@@ -133,6 +156,7 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
           |> assign(:editing_section, nil)
           |> assign(:form_data, %{})
           |> assign(:error, nil)
+          |> assign(:editing_partition_interval, nil)
 
         notify_parent({:tenant_updated, updated_tenant})
         notify_parent({:success, "Retention policies updated successfully"})
@@ -260,24 +284,14 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
   def handle_event("drop_partition", %{"partition" => partition_name}, socket) do
     if socket.assigns.current_user.is_super_admin do
       case PartitionNaming.parse_partition_name(partition_name) do
-        {:ok, %{table_type: table_type, year: year, week: week}} when not is_nil(year) ->
-          {current_year, current_week} = socket.assigns.current_week
-
-          if {year, week} >= {current_year, current_week} do
-            notify_parent(
-              {:error, "Cannot drop current or future partitions — use truncate instead"}
-            )
-
-            {:noreply, socket}
-          else
-            # table_type/year/week from parsed name; tenant.id from socket —
-            # the actual partition operated on is always this tenant's.
+        {:ok, %{table_type: table_type, period: %Period{} = period}} ->
+          if partition_droppable?(partition_name, socket.assigns.current_week) do
             tenant = socket.assigns.tenant
 
-            case PartitionManager.drop_partition(table_type, tenant.id, year, week) do
+            case PartitionManager.drop_time_partition(table_type, tenant.id, period) do
               :ok ->
                 Logger.info("Dropped partition #{partition_name} for tenant #{tenant.id}")
-                FileCleanup.delete_week_files(table_type, tenant.id, year, week)
+                FileCleanup.delete_period_files(table_type, tenant.id, period)
 
                 socket =
                   update_partition_in_stats(socket, table_type, partition_name, :remove)
@@ -291,9 +305,15 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
                 notify_parent({:error, "Failed to drop partition — see server logs for details"})
                 {:noreply, socket}
             end
+          else
+            notify_parent(
+              {:error, "Cannot drop current or future partitions — use truncate instead"}
+            )
+
+            {:noreply, socket}
           end
 
-        {:ok, %{year: nil}} ->
+        {:ok, %{period: nil}} ->
           notify_parent({:error, "Cannot drop the default partition"})
           {:noreply, socket}
 
@@ -310,17 +330,11 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
   def handle_event("truncate_partition", %{"partition" => partition_name}, socket) do
     if socket.assigns.current_user.is_super_admin do
       case PartitionNaming.parse_partition_name(partition_name) do
-        {:ok, %{table_type: table_type, year: year, week: week}} when not is_nil(year) ->
-          {current_year, current_week} = socket.assigns.current_week
-
-          if {year, week} < {current_year, current_week} do
-            notify_parent({:error, "Cannot truncate past partitions — use drop instead"})
-
-            {:noreply, socket}
-          else
+        {:ok, %{table_type: table_type, period: %Period{} = period}} ->
+          if partition_truncatable?(partition_name, socket.assigns.current_week) do
             tenant = socket.assigns.tenant
 
-            case PartitionManager.truncate_partition(table_type, tenant.id, year, week) do
+            case PartitionManager.truncate_time_partition(table_type, tenant.id, period) do
               :ok ->
                 Logger.info("Truncated partition #{partition_name} for tenant #{tenant.id}")
 
@@ -340,9 +354,13 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
 
                 {:noreply, socket}
             end
+          else
+            notify_parent({:error, "Cannot truncate past partitions — use drop instead"})
+
+            {:noreply, socket}
           end
 
-        {:ok, %{year: nil}} ->
+        {:ok, %{period: nil}} ->
           notify_parent({:error, "Cannot truncate the default partition"})
           {:noreply, socket}
 
@@ -396,18 +414,10 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
   end
 
   defp build_section_form_data("retention_policies", tenant) do
-    retention_fields = [
-      :http_exchanges_retention_weeks,
-      :websocket_sessions_retention_weeks,
-      :rule_executions_retention_weeks,
-      :test_executions_retention_weeks,
-      :passthrough_stats_retention_weeks,
-      :certificate_errors_retention_weeks,
-      :performance_metrics_retention_weeks,
-      :inbound_connections_retention_weeks,
-      :outbound_connections_retention_weeks,
-      :cleanup_interval_hours
-    ]
+    retention_fields =
+      retention_table_configs()
+      |> Enum.map(fn {key, _label} -> :"#{key}_retention" end)
+      |> Kernel.++([:cleanup_interval_hours])
 
     Map.new(retention_fields, fn field ->
       {to_string(field), to_string(Map.get(tenant, field) || "")}
@@ -472,8 +482,20 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
 
   defp format_partition_label(name) do
     case PartitionNaming.parse_partition_name(name) do
+      {:ok, %{period: %Period{interval: :day, start_date: date}}} ->
+        Calendar.strftime(date, "%Y-%m-%d")
+
+      {:ok, %{period: %Period{interval: :month, start_date: date}}} ->
+        Calendar.strftime(date, "%Y-%m")
+
       {:ok, %{year: y, week: w}} when not is_nil(y) ->
         "#{y}-W#{String.pad_leading(Integer.to_string(w), 2, "0")}"
+
+      {:ok, %{period: %Period{interval: :week} = p}} ->
+        case Period.to_year_week(p) do
+          {y, w} -> "#{y}-W#{String.pad_leading(Integer.to_string(w), 2, "0")}"
+          nil -> name
+        end
 
       _ ->
         if String.ends_with?(name, "_default"), do: "default", else: name
@@ -481,16 +503,37 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
   end
 
   defp partition_droppable?(name, current_week) do
-    case partition_week(name) do
-      {y, w} -> {y, w} < current_week
-      nil -> false
+    case partition_period(name) do
+      %Period{} = period ->
+        current_period = Period.from_date(period.interval, Date.utc_today())
+        Period.compare(period, current_period) == :lt
+
+      nil ->
+        case partition_week(name) do
+          {y, w} -> {y, w} < current_week
+          nil -> false
+        end
     end
   end
 
   defp partition_truncatable?(name, current_week) do
-    case partition_week(name) do
-      {y, w} -> {y, w} >= current_week
-      nil -> false
+    case partition_period(name) do
+      %Period{} = period ->
+        current_period = Period.from_date(period.interval, Date.utc_today())
+        Period.compare(period, current_period) != :lt
+
+      nil ->
+        case partition_week(name) do
+          {y, w} -> {y, w} >= current_week
+          nil -> false
+        end
+    end
+  end
+
+  defp partition_period(name) do
+    case PartitionNaming.parse_partition_name(name) do
+      {:ok, %{period: %Period{} = period}} -> period
+      _ -> nil
     end
   end
 
@@ -501,6 +544,11 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
     end
   end
 
+  defp format_partition_interval(:day), do: "Daily"
+  defp format_partition_interval(:week), do: "Weekly"
+  defp format_partition_interval(:month), do: "Monthly"
+  defp format_partition_interval(_), do: "Weekly"
+
   defp format_disk_size(nil), do: "—"
   defp format_disk_size(bytes) when not is_integer(bytes), do: "—"
   defp format_disk_size(bytes) when bytes < 1024, do: "#{bytes} B"
@@ -510,4 +558,61 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
     do: "#{Float.round(bytes / 1_048_576, 1)} MB"
 
   defp format_disk_size(bytes), do: "#{Float.round(bytes / 1_073_741_824, 2)} GB"
+
+  defp retention_unit(:day), do: "days"
+  defp retention_unit(:month), do: "months"
+  defp retention_unit(_), do: "weeks"
+
+  defp retention_bounds(interval), do: Defaults.retention_bounds(interval)
+
+  # Convert retention values when interval changes in the edit form.
+  # Normalizes to days first, then converts to the target unit.
+  defp convert_retention_values(params, from_interval, to_interval) do
+    retention_table_configs()
+    |> Enum.reduce(%{}, fn {key, _label}, acc ->
+      raw = params["#{key}_retention"]
+
+      converted =
+        case parse_integer_field(raw) do
+          nil -> nil
+          value -> convert_retention(value, from_interval, to_interval)
+        end
+
+      Map.put(acc, "#{key}_retention", if(converted, do: to_string(converted), else: ""))
+    end)
+    |> Map.put(
+      "cleanup_interval_hours",
+      params["cleanup_interval_hours"] || ""
+    )
+  end
+
+  # Convert a retention value between intervals via days as intermediate unit
+  defp convert_retention(value, same, same), do: value
+
+  defp convert_retention(value, from, to) do
+    days = to_days(value, from)
+    from_days(days, to)
+  end
+
+  defp to_days(value, :day), do: value
+  defp to_days(value, :week), do: value * 7
+  defp to_days(value, :month), do: value * 30
+
+  defp from_days(days, :day), do: max(1, round(days))
+  defp from_days(days, :week), do: max(1, round(days / 7))
+  defp from_days(days, :month), do: max(1, round(days / 30))
+
+  defp retention_table_configs do
+    [
+      {"http_exchanges", "HTTP Exchanges"},
+      {"websocket_sessions", "WebSocket Sessions & Messages"},
+      {"rule_executions", "Rule Executions"},
+      {"passthrough_stats", "Passthrough Stats"},
+      {"certificate_errors", "Certificate Errors"},
+      {"performance_metrics", "Performance Metrics"},
+      {"test_executions", "Test Executions"},
+      {"inbound_connections", "Inbound Connections"},
+      {"outbound_connections", "Outbound Connections"}
+    ]
+  end
 end

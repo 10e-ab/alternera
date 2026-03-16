@@ -25,7 +25,7 @@ defmodule ReactiveProxy.Integration.PartitionCleanupTest do
       Tenant
       |> Ash.Changeset.for_create(:create, %{
         name: "Cleanup Test Tenant #{System.unique_integer([:positive])}",
-        http_exchanges_retention_weeks: 4
+        http_exchanges_retention: 4
       })
       |> Ash.create!(authorize?: false)
 

@@ -190,7 +190,7 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
   # which drops entire partitions instantly instead of row-by-row deletion.
 
   defp cleanup_websocket_sessions(tenant, stats) do
-    retention_days = weeks_to_days(tenant.websocket_sessions_retention_weeks)
+    retention_days = weeks_to_days(tenant.websocket_sessions_retention)
 
     if retention_days && retention_days > 0 do
       cutoff_date = Date.utc_today() |> Date.add(-retention_days) |> DateTime.new!(~T[00:00:00])
@@ -212,7 +212,7 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
   defp cleanup_websocket_messages(tenant, stats) do
     # Use same retention as sessions (messages are typically cleaned with sessions via CASCADE)
     # But also clean orphaned messages older than retention period
-    retention_days = weeks_to_days(tenant.websocket_sessions_retention_weeks)
+    retention_days = weeks_to_days(tenant.websocket_sessions_retention)
 
     if retention_days && retention_days > 0 do
       cutoff_date = Date.utc_today() |> Date.add(-retention_days) |> DateTime.new!(~T[00:00:00])
@@ -315,7 +315,7 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
   end
 
   defp cleanup_rule_executions(tenant, stats) do
-    retention_days = weeks_to_days(tenant.rule_executions_retention_weeks)
+    retention_days = weeks_to_days(tenant.rule_executions_retention)
 
     if retention_days && retention_days > 0 do
       cutoff_date = Date.utc_today() |> Date.add(-retention_days) |> DateTime.new!(~T[00:00:00])
@@ -335,7 +335,7 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
   end
 
   defp cleanup_passthrough_stats(tenant, stats) do
-    retention_days = weeks_to_days(tenant.passthrough_stats_retention_weeks)
+    retention_days = weeks_to_days(tenant.passthrough_stats_retention)
 
     if retention_days && retention_days > 0 do
       cutoff_date = Date.utc_today() |> Date.add(-retention_days) |> DateTime.new!(~T[00:00:00])
@@ -355,7 +355,7 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
   end
 
   defp cleanup_certificate_errors(tenant, stats) do
-    retention_days = weeks_to_days(tenant.certificate_errors_retention_weeks)
+    retention_days = weeks_to_days(tenant.certificate_errors_retention)
 
     if retention_days && retention_days > 0 do
       cutoff_date = Date.utc_today() |> Date.add(-retention_days) |> DateTime.new!(~T[00:00:00])
@@ -375,7 +375,7 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
   end
 
   defp cleanup_test_executions(tenant, stats) do
-    retention_days = weeks_to_days(tenant.test_executions_retention_weeks)
+    retention_days = weeks_to_days(tenant.test_executions_retention)
 
     if retention_days && retention_days > 0 do
       cutoff_date = Date.utc_today() |> Date.add(-retention_days) |> DateTime.new!(~T[00:00:00])
@@ -395,7 +395,7 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
   end
 
   defp cleanup_performance_metric_snapshots(tenant, stats) do
-    retention_days = weeks_to_days(tenant.performance_metrics_retention_weeks)
+    retention_days = weeks_to_days(tenant.performance_metrics_retention)
 
     if retention_days && retention_days > 0 do
       cutoff_date = Date.utc_today() |> Date.add(-retention_days) |> DateTime.new!(~T[00:00:00])
