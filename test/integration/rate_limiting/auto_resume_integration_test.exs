@@ -1,5 +1,5 @@
 defmodule ReactiveProxy.Integration.RateLimiting.AutoResumeIntegrationTest do
-  # async: false required - tests time-sensitive rate limit window resets
+  # async: false required - uses global RateLimitManager singleton (not test-isolated)
   use ReactiveProxy.DataCase, async: false
 
   alias ReactiveProxy.Accounts.Tenant
@@ -9,6 +9,8 @@ defmodule ReactiveProxy.Integration.RateLimiting.AutoResumeIntegrationTest do
 
   describe "Scenario 5: Auto-resuming recording" do
     test "system automatically resumes when window resets" do
+      server = RateLimitManager.server_name()
+
       {:ok, tenant} =
         Tenant.create(
           %{
@@ -24,14 +26,19 @@ defmodule ReactiveProxy.Integration.RateLimiting.AutoResumeIntegrationTest do
         RateLimitManager.increment_counter(tenant.id, :http, :second)
       end
 
+      # Flush pending casts before switching mode
+      :sys.get_state(server)
+
       # Switch to passthrough
       RateLimitManager.set_mode(tenant.id, :http, :passthrough, "10/second exceeded")
 
       # Verify it's in passthrough mode
       assert RateLimitManager.get_mode(tenant.id, :http) == :passthrough
 
-      # Wait for window to reset (1.1 seconds)
-      Process.sleep(1100)
+      # Expire counters immediately and trigger reset check
+      RateLimitManager.expire_counters_for_test(tenant.id)
+      send(server, :check_window_resets)
+      :sys.get_state(server)
 
       # Should auto-resume to recording
       mode = RateLimitManager.get_mode(tenant.id, :http)
@@ -43,6 +50,8 @@ defmodule ReactiveProxy.Integration.RateLimiting.AutoResumeIntegrationTest do
     end
 
     test "auto-resume resets counter and mode after window expires" do
+      server = RateLimitManager.server_name()
+
       {:ok, tenant} =
         Tenant.create(
           %{
@@ -61,12 +70,17 @@ defmodule ReactiveProxy.Integration.RateLimiting.AutoResumeIntegrationTest do
       # Manually set to passthrough (simulating rate limit trigger)
       RateLimitManager.set_mode(tenant.id, :http, :passthrough, "5/second exceeded")
 
+      # Flush pending casts
+      :sys.get_state(server)
+
       # Verify state before window reset
       assert RateLimitManager.get_mode(tenant.id, :http) == :passthrough
       assert RateLimitManager.get_counter(tenant.id, :http, :second) == 5
 
-      # Wait for window to reset (1.1 seconds)
-      Process.sleep(1100)
+      # Expire counters immediately and trigger reset check
+      RateLimitManager.expire_counters_for_test(tenant.id)
+      send(server, :check_window_resets)
+      :sys.get_state(server)
 
       # After reset, mode should be back to recording
       assert RateLimitManager.get_mode(tenant.id, :http) == :recording
@@ -76,12 +90,13 @@ defmodule ReactiveProxy.Integration.RateLimiting.AutoResumeIntegrationTest do
 
       # Can now increment counter again (verify it's functioning)
       RateLimitManager.increment_counter(tenant.id, :http, :second)
-      counter_after_increment = RateLimitManager.get_counter(tenant.id, :http, :second)
-      # Counter might be 0 if window just reset, or 1 if we caught it
-      assert counter_after_increment in [0, 1]
+      :sys.get_state(server)
+      assert RateLimitManager.get_counter(tenant.id, :http, :second) == 1
     end
 
     test "WebSocket rate limit auto-resumes independently from HTTP" do
+      server = RateLimitManager.server_name()
+
       {:ok, tenant} =
         Tenant.create(
           %{
@@ -107,12 +122,17 @@ defmodule ReactiveProxy.Integration.RateLimiting.AutoResumeIntegrationTest do
 
       RateLimitManager.set_mode(tenant.id, :websocket, :passthrough, "5/second exceeded")
 
+      # Flush pending casts
+      :sys.get_state(server)
+
       # Both should be in passthrough
       assert RateLimitManager.get_mode(tenant.id, :http) == :passthrough
       assert RateLimitManager.get_mode(tenant.id, :websocket) == :passthrough
 
-      # Wait for window reset
-      Process.sleep(1100)
+      # Expire counters immediately and trigger reset check
+      RateLimitManager.expire_counters_for_test(tenant.id)
+      send(server, :check_window_resets)
+      :sys.get_state(server)
 
       # Both should auto-resume
       assert RateLimitManager.get_mode(tenant.id, :http) == :recording

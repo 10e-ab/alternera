@@ -7,6 +7,15 @@ defmodule ReactiveProxy.SSL.CertificateManagerTest do
   and file system operations that don't work well in test environment.
   """
 
+  # async: false — three sources of shared global state make parallel execution unsafe:
+  # 1. Application.put_env(:reactive_proxy, :storage_paths, ...) in setup mutates global app env;
+  #    concurrent tests would race on each other's path configuration.
+  # 2. CertificateManager.start_link/0 registers under the atom name `CertificateManager`
+  #    (hardcoded `name: __MODULE__` in the module); only one instance can exist at a time.
+  # 3. The GenServer creates a named ETS table `:ssl_cert_path_cache`; a second concurrent
+  #    test trying to start a new manager would crash with a table-already-exists error.
+  # To make this async-safe, CertificateManager.start_link/1 would need to accept an optional
+  # :name and :ets_table option, and tests would need unique temp dirs instead of test/tmp/ssl.
   use ReactiveProxy.DataCase, async: false
   alias ReactiveProxy.SSL.CertificateManager
 

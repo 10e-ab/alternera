@@ -257,8 +257,8 @@ defmodule ReactiveProxy.StreamBufferTest do
     test "handles unknown PID gracefully" do
       # Update streams for non-existent subscriber
       unknown_pid = spawn(fn -> :ok end)
-      Process.sleep(10)
-      # PID is now dead
+      # Poll until the spawned process has terminated
+      assert_eventually(fn -> refute Process.alive?(unknown_pid) end)
 
       # Should not crash
       assert :ok = StreamBuffer.update_active_streams(unknown_pid, [:http_exchanges])
@@ -293,7 +293,8 @@ defmodule ReactiveProxy.StreamBufferTest do
 
     test "handles unknown PID gracefully" do
       unknown_pid = spawn(fn -> :ok end)
-      Process.sleep(10)
+      # Poll until the spawned process has terminated
+      assert_eventually(fn -> refute Process.alive?(unknown_pid) end)
 
       # Should not crash
       assert :ok = StreamBuffer.update_pause_state(unknown_pid, :http_exchanges, true)
@@ -329,7 +330,8 @@ defmodule ReactiveProxy.StreamBufferTest do
 
       # Kill the process - should not trigger :DOWN handler
       Process.exit(subscriber, :kill)
-      Process.sleep(10)
+      # Flush any pending :DOWN messages through the StreamBuffer GenServer to verify no crash
+      :sys.get_state(StreamBuffer.server_name())
 
       # If monitor not removed, would see duplicate cleanup attempts
       # This test mainly verifies no crash occurs

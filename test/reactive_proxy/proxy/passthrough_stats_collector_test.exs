@@ -34,9 +34,7 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollectorTest do
         bytes_received: 200
       })
 
-      # Give async process time
-      Process.sleep(10)
-
+      # GenServer.call guarantees the preceding cast has been processed first (mailbox ordering)
       stats = PassthroughStatsCollector.get_current_stats(tenant_id)
 
       assert is_map(stats)

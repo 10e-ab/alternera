@@ -1,4 +1,13 @@
 defmodule ReactiveProxy.Proxy.MintPoolHttpClientTest do
+  # async: false — two reasons make parallel execution unsafe:
+  # 1. All tests share the fixed module-level @test_tenant_id "test-tenant-mint-pool".
+  #    The "removes all pools for a tenant" test calls MintPoolHttpClient.remove_pools/1 with
+  #    this tenant ID, which deletes ALL pools for that tenant — it would silently corrupt any
+  #    concurrently running test that created pools under the same tenant ID.
+  # 2. Tests make real outgoing TCP/TLS connections to httpbin.org and example.com; running
+  #    multiple concurrent tests against the same external host is flaky by nature.
+  # To make this async-safe, each test would need a unique tenant ID (e.g. via make_ref()) and
+  # the tests would need cleanup in on_exit to remove that test's pools after the test finishes.
   use ExUnit.Case, async: false
 
   # These tests make real network calls to httpbin.org

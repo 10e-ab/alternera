@@ -5,6 +5,12 @@ defmodule ReactiveProxy.Proxy.PoolSweeperTest do
   These tests manipulate the shared ETS pool registry directly and must
   run non-async to avoid interference with other pool operations.
   """
+  # async: false — PoolSweeper.sweep_now/0 scans the entire global :mint_tenant_pool_registry ETS
+  # table on every call. Concurrent tests inserting their own entries and calling sweep_now/0
+  # simultaneously would race: test A's zombie/idle entry could be swept by test B's sweep call
+  # before test A's own sweep runs, causing assertions like `stats.zombie >= 1` to fail
+  # non-deterministically. The global sweep operation makes per-test isolation impossible without
+  # a major redesign of PoolSweeper to accept a scoped registry reference.
   use ExUnit.Case, async: false
 
   alias ReactiveProxy.Proxy.MintPoolHttpClient.PoolSweeper

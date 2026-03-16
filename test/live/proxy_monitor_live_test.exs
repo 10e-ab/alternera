@@ -227,12 +227,15 @@ defmodule ReactiveProxyWeb.ProxyMonitorLiveTest do
         %{exchange: nil}
       )
 
-      Process.sleep(20)
-
-      # Should still show 0 due to pause (pagination doesn't render for 0 results)
-      html = render(view)
-      # Just verify the page is in paused state or renders without error
-      assert html =~ "Paused" || refute(html =~ "Something went wrong")
+      # Give the view time to process any incoming messages, then confirm it remains paused.
+      # Without this, the test could pass for the wrong reason (asserting before the message arrives).
+      assert_eventually(
+        fn ->
+          html = render(view)
+          assert html =~ "Paused"
+        end,
+        timeout: 50
+      )
     end
 
     test "resumes updates after unpause", %{conn: conn, user: user, tenant: tenant} do
@@ -299,8 +302,6 @@ defmodule ReactiveProxyWeb.ProxyMonitorLiveTest do
         %{invalid: "data"},
         %{malformed: true}
       )
-
-      Process.sleep(20)
 
       # View should still be responsive
       html = render(view)

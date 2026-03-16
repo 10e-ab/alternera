@@ -44,9 +44,6 @@ defmodule ReactiveProxy.Integration.RateLimiting.PassthroughStatsDisplayIntegrat
     test "passthrough tab is accessible and shows statistics panel", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/monitor?monitor_tab=passthrough")
 
-      # Wait for component to fully load
-      Process.sleep(100)
-
       # Should show the passthrough tab with statistics panel
       html = render(view)
 
@@ -67,8 +64,8 @@ defmodule ReactiveProxy.Integration.RateLimiting.PassthroughStatsDisplayIntegrat
         request_count: 1
       })
 
-      # Small delay for ETS to be updated
-      Process.sleep(50)
+      # Flush the GenServer cast before mounting LiveView
+      :sys.get_state(PassthroughStatsCollector)
 
       {:ok, view, _html} = live(conn, "/monitor?monitor_tab=passthrough")
 
@@ -88,7 +85,7 @@ defmodule ReactiveProxy.Integration.RateLimiting.PassthroughStatsDisplayIntegrat
         request_count: 1
       })
 
-      Process.sleep(50)
+      :sys.get_state(PassthroughStatsCollector)
 
       {:ok, view, _html} = live(conn, "/monitor?monitor_tab=passthrough")
 
@@ -107,7 +104,7 @@ defmodule ReactiveProxy.Integration.RateLimiting.PassthroughStatsDisplayIntegrat
         bytes_received: 2048
       })
 
-      Process.sleep(50)
+      :sys.get_state(PassthroughStatsCollector)
 
       {:ok, view, _html} = live(conn, "/monitor?monitor_tab=passthrough")
 
@@ -134,7 +131,7 @@ defmodule ReactiveProxy.Integration.RateLimiting.PassthroughStatsDisplayIntegrat
         request_count: 5
       })
 
-      Process.sleep(50)
+      :sys.get_state(PassthroughStatsCollector)
 
       {:ok, view, _html} = live(conn, "/monitor?monitor_tab=passthrough")
 

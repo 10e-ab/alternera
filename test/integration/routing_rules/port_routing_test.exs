@@ -18,6 +18,15 @@ defmodule ReactiveProxy.Integration.RoutingRules.PortRoutingTest do
       {year, week} = Naming.current_week()
       :ok = Manager.create_week_partition(:rule_executions, tenant_id, year, week)
 
+      # Drop the tenant partition (CASCADE removes week sub-partitions too)
+      # so test runs don't accumulate orphaned partition tables.
+      on_exit(fn ->
+        partition_name = Naming.tenant_partition_name(:rule_executions, tenant_id)
+        # partition_name is derived from a UUID so there is no injection risk,
+        # but we document that here for future readers.
+        ReactiveProxy.Repo.query!("DROP TABLE IF EXISTS \"#{partition_name}\" CASCADE")
+      end)
+
       # Create a rule that redirects from port 8082 to 8089
       rule =
         insert_routing_rule(%{

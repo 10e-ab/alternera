@@ -96,6 +96,13 @@ defmodule ReactiveProxy.DataCase do
     oban_pid = Sandbox.start_owner!(ReactiveProxy.ObanRepo, shared: not tags[:async])
     search_pid = Sandbox.start_owner!(ReactiveProxy.SearchRepo, shared: not tags[:async])
 
+    # Opt-in: checkout TrafficRepo sandbox for tests tagged with :use_traffic_repo.
+    # Required by ConnectionRecorder tests where Task.start processes write via TrafficRepo.
+    if tags[:use_traffic_repo] do
+      traffic_pid = Sandbox.start_owner!(ReactiveProxy.TrafficRepo, shared: not tags[:async])
+      on_exit(fn -> Sandbox.stop_owner(traffic_pid) end)
+    end
+
     on_exit(fn ->
       Sandbox.stop_owner(pid)
       Sandbox.stop_owner(oban_pid)
