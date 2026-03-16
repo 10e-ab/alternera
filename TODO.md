@@ -1,7 +1,7 @@
 # TODO List
-- [ ] Run one-off migration script `scripts/migrate_tenant_api_keys.exs` per installation
 - [ ] The proxy overhead seams to high for my local tenant
 - [ ] Add support for partition by day and by month
+- [ ] Remove Experimental notice for http2
 
 ## UI/Frontend
 - [ ] Manually test body transformers
@@ -57,7 +57,7 @@ Ideas and features that might be worth exploring but aren't committed yet:
 - [ ] Add support for "sampling" during high load - e.g. only record 1 in N requests when load is high
 
 - [ ] Add auth info to each exchange and save it in the database. The idea is that we should see the auth and then "connection" path. Did we originate from CONNECT or CONNECT h/2
-- [ ] When scaling to more pools we should create new pools asycnhronously so that we dont block the main process, -- Not sure about this
+- [ ] When scaling to more pools we should create new pools asynchronously so that we don't block the main process, -- Not sure about this
 - [ ] Add auto shrink/grow of pool based on max number of "ports" per tenant. 
 - [ ] Add per host(per tenant) pool settings
 - [ ] Should we listen to multiple ports that only allow http, https or https/2?
@@ -65,7 +65,7 @@ Ideas and features that might be worth exploring but aren't committed yet:
   - 8887 https only
   - 8886 http only
   - 8885 https/2 only
-- [ ] Add "Simlulator" feataure to /tests. The idea is to have a way to simulate traffic based on recorded exchanges. So you can replay traffic to a target system based on recorded exchanges. Or maybe we have to use use Probes
+- [ ] Add "Simulator" feature to /tests. The idea is to have a way to simulate traffic based on recorded exchanges. So you can replay traffic to a target system based on recorded exchanges. Or maybe we have to use use Probes
 - [ ] **XPath Namespace Wildcard Support**: Add automatic conversion of `/*:element` and `//*:element` to `//*[local-name()='element']` for better UX
   - Currently requires verbose XPath 1.0 syntax: `//*[local-name()='identifier']`
   - Could auto-convert user-friendly `/*:identifier` pattern (XPath 2.0 style)
@@ -90,6 +90,7 @@ Ideas and features that might be worth exploring but aren't committed yet:
 
 
 # Completed Items
+- [x] Investigate solution for helping user to install certificates
 - [x] Should we add "same as inbound" option for http2 outbound support?
 - [x] Should we add "http/2" only for inbound Protocol?
 - [x] Investigate per-tenant `inbound_http2_max_concurrent_streams` enforcement. The setting exists in the UI but Http2Handler doesn't read it — needs investigation into the right integration point and interaction with stream budget, upstream mirroring, etc.
