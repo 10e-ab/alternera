@@ -210,6 +210,8 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
 
       #{generate_match_function(test_type, tests_by_host)}
 
+      #{generate_has_tests_for_host_function(tests_by_host)}
+
       #{generate_helper_functions()}
     end
     """
@@ -229,7 +231,10 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
   end
 
   defp extract_host_from_test(test) do
-    conditions = get_conditions(test)
+    conditions =
+      test
+      |> get_conditions()
+      |> Enum.filter(fn c -> is_map(c) and Map.get(c, "enabled", true) end)
 
     # Try to get host from URL condition first
     url_condition = find_condition_by_type(conditions, "url")
@@ -255,6 +260,32 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
   end
 
   defp extract_host_from_url(_), do: :any
+
+  # Generates has_tests_for_host?/1 — returns true if this host has any compiled tests.
+  # Used to distinguish "host has no tests" (safe to cache) from "request didn't match"
+  # (unsafe to cache, since a different request could still match).
+  defp generate_has_tests_for_host_function(tests_by_host) do
+    has_any = Enum.any?(tests_by_host, fn {pattern, _} -> pattern == :any end)
+
+    if has_any do
+      # A test with :any host matches all hosts — always return true
+      """
+      def has_tests_for_host?(_host), do: true
+      """
+    else
+      specific_hosts =
+        tests_by_host
+        |> Enum.reject(fn {pattern, _} -> pattern == :any end)
+        |> Enum.map(fn {host, _} -> "  def has_tests_for_host?(#{inspect(host)}), do: true" end)
+        |> Enum.join("\n")
+
+      if specific_hosts == "" do
+        "def has_tests_for_host?(_host), do: false"
+      else
+        specific_hosts <> "\n  def has_tests_for_host?(_host), do: false"
+      end
+    end
+  end
 
   # credo:disable-for-this-file Credo.Check.Readability.TrailingWhiteSpace
   defp generate_match_function(test_type, tests_by_host) do

@@ -273,20 +273,26 @@ defmodule ReactiveProxy.Testing.TestMatcher do
           fetch_test_by_id(test_data.id, tenant_id, match_info)
         end
 
-      {:error, :no_match} ->
-        # No compiled match - cache the host as no-match
-        Logger.debug("[TestMatcher] No compiled test match")
+      {:error, :no_host_tests} ->
+        # Compiled module confirmed: this host has no tests at all. Safe to cache.
+        Logger.debug("[TestMatcher] No compiled tests for host #{host}")
         cache_host_no_match(tenant_id, host, effective_mock_version)
         {:error, :no_match}
 
+      {:error, :no_match} ->
+        # Compiled tests exist for this host but this specific request didn't match.
+        # Do NOT cache — a different request (path/method/headers) could still match.
+        Logger.debug("[TestMatcher] No compiled test match")
+        {:error, :no_match}
+
       {:fallback, :interpreted} ->
-        # Compiled tests disabled or not available, use interpreted matching
+        # No compiled module — use interpreted matching.
         Logger.debug("[TestMatcher] Using interpreted test matching")
         result = find_test_by_conditions(request, tenant_id)
 
-        # Cache if no match found
         case result do
-          {:error, :no_match} ->
+          {:error, :no_host_tests} ->
+            Logger.debug("[TestMatcher] No interpreted tests for host #{host}")
             cache_host_no_match(tenant_id, host, effective_mock_version)
 
           {:error, :no_tests} ->
@@ -299,6 +305,48 @@ defmodule ReactiveProxy.Testing.TestMatcher do
         result
     end
   end
+
+  # Returns true if any test in the list could potentially match this host.
+  # A test with no host/URL condition is treated as matching any host.
+  defp has_tests_for_host?([], _host), do: false
+
+  defp has_tests_for_host?(tests, host) do
+    Enum.any?(tests, fn test ->
+      conditions = Map.values(test.conditions || %{})
+
+      url_cond =
+        Enum.find(conditions, fn c ->
+          is_map(c) and Map.get(c, "enabled", true) and c["type"] == "url"
+        end)
+
+      host_cond =
+        Enum.find(conditions, fn c ->
+          is_map(c) and Map.get(c, "enabled", true) and c["type"] == "host"
+        end)
+
+      cond do
+        url_cond ->
+          test_host = url_cond |> Map.get("pattern", "") |> extract_host_from_pattern()
+          test_host == :any or test_host == host
+
+        host_cond ->
+          Map.get(host_cond, "value", "") == host
+
+        # No host or URL condition — test can match any host
+        true ->
+          true
+      end
+    end)
+  end
+
+  defp extract_host_from_pattern(pattern) when is_binary(pattern) do
+    case URI.parse(pattern) do
+      %URI{host: h} when is_binary(h) and h != "" -> h
+      _ -> :any
+    end
+  end
+
+  defp extract_host_from_pattern(_), do: :any
 
   # Check if the compiled test data has inline response data
   # Mock tests with status_code have inline response data
@@ -616,19 +664,23 @@ defmodule ReactiveProxy.Testing.TestMatcher do
     # Exclude :probe type tests - they are executed manually, not by matching traffic
     # Uses ETS cache with thundering herd protection to avoid DB pool exhaustion
     tests = load_test_list(tenant_id)
+    host = request[:host] || ""
 
     case tests do
       [] ->
         {:error, :no_tests}
 
       tests ->
-        # Find first matching test
-        case find_first_match(tests, request) do
-          {:ok, test, matched_conditions} ->
-            {:ok, test, %{match_type: :conditions, matched_conditions: matched_conditions}}
+        if has_tests_for_host?(tests, host) do
+          case find_first_match(tests, request) do
+            {:ok, test, matched_conditions} ->
+              {:ok, test, %{match_type: :conditions, matched_conditions: matched_conditions}}
 
-          :no_match ->
-            {:error, :no_match}
+            :no_match ->
+              {:error, :no_match}
+          end
+        else
+          {:error, :no_host_tests}
         end
     end
   rescue

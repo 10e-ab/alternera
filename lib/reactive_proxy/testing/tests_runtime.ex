@@ -29,6 +29,7 @@ defmodule ReactiveProxy.Testing.TestsRuntime do
 
   alias ReactiveProxy.Testing.TestsCompiler
   alias ReactiveProxy.Testing.TestsStorage
+  alias ReactiveProxy.Proxy.HttpUtils
 
   # Client API
 
@@ -231,6 +232,27 @@ defmodule ReactiveProxy.Testing.TestsRuntime do
     case execute_mock_match(tenant_id, request, mock_override) do
       {:ok, mock_data, match_info} ->
         {:ok, mock_data, Map.put(match_info, :test_type, :mock)}
+
+      {:error, :no_host_tests} ->
+        # Compiled mock module confirmed: this host has no mock tests at all.
+        # Check spies — if they also have no tests for this host (either confirmed
+        # by compiled module or because there is no compiled spy module at all),
+        # propagate no_host_tests so the caller can safely cache.
+        case execute_spy_match(tenant_id, request, spy_override) do
+          {:ok, spy_data, match_info} ->
+            {:ok, spy_data, Map.put(match_info, :test_type, :spy)}
+
+          {:error, :no_host_tests} ->
+            {:error, :no_host_tests}
+
+          {:fallback, :interpreted} ->
+            # No compiled spy module — mocks confirmed no tests for host, and there
+            # are no compiled spies to check. Safe to propagate so caller can cache.
+            {:error, :no_host_tests}
+
+          other ->
+            other
+        end
 
       {:error, :no_match} ->
         # No mock matched, try spies
@@ -526,11 +548,18 @@ defmodule ReactiveProxy.Testing.TestsRuntime do
     {method, path, host, headers, query_params, body, scheme} =
       extract_request_components(request)
 
-    function_name = if test_type == :mock, do: :match_mock, else: :match_spy
+    # Fast host check: if the compiled module knows this host has no tests at all,
+    # return :no_host_tests so the caller can safely cache the miss.
+    if function_exported?(module_name, :has_tests_for_host?, 1) and
+         not module_name.has_tests_for_host?(host) do
+      {:error, :no_host_tests}
+    else
+      function_name = if test_type == :mock, do: :match_mock, else: :match_spy
 
-    module_name
-    |> apply(function_name, [method, path, host, headers, query_params, body, scheme])
-    |> handle_match_result(tenant_id, test_type)
+      module_name
+      |> apply(function_name, [method, path, host, headers, query_params, body, scheme])
+      |> handle_match_result(tenant_id, test_type)
+    end
   rescue
     error ->
       log_match_error(:rescue, test_type, tenant_id, error)
@@ -548,7 +577,7 @@ defmodule ReactiveProxy.Testing.TestsRuntime do
   defp extract_request_components(request) do
     method = String.upcase(to_string(request[:method] || "GET"))
     path = request[:path] || "/"
-    host = request[:host] || ""
+    host = HttpUtils.get_host_from_request(request)
     headers = normalize_header_keys(request[:headers] || %{})
     query_params = request[:query_params] || %{}
     body = request[:body] || request[:request_body]
