@@ -26,8 +26,6 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
       |> assign(:data_stats_loading, true)
       |> assign(:storage_stats, %{})
       |> assign(:show_cleanup_confirmation, false)
-      |> assign(:retention_min, Defaults.retention_min())
-      |> assign(:retention_max, Defaults.retention_max())
       |> assign(:default_partition_rows, nil)
       |> assign(:expanded_tables, MapSet.new())
       |> assign(:editing_partition_interval, nil)
@@ -287,13 +285,7 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
     if socket.assigns.current_user.is_super_admin do
       case PartitionNaming.parse_partition_name(partition_name) do
         {:ok, %{table_type: table_type, period: %Period{} = period}} ->
-          if not partition_droppable?(partition_name, socket.assigns.current_week) do
-            notify_parent(
-              {:error, "Cannot drop current or future partitions — use truncate instead"}
-            )
-
-            {:noreply, socket}
-          else
+          if partition_droppable?(partition_name, socket.assigns.current_week) do
             tenant = socket.assigns.tenant
 
             case PartitionManager.drop_time_partition(table_type, tenant.id, period) do
@@ -313,6 +305,12 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
                 notify_parent({:error, "Failed to drop partition — see server logs for details"})
                 {:noreply, socket}
             end
+          else
+            notify_parent(
+              {:error, "Cannot drop current or future partitions — use truncate instead"}
+            )
+
+            {:noreply, socket}
           end
 
         {:ok, %{period: nil}} ->
@@ -333,11 +331,7 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
     if socket.assigns.current_user.is_super_admin do
       case PartitionNaming.parse_partition_name(partition_name) do
         {:ok, %{table_type: table_type, period: %Period{} = period}} ->
-          if not partition_truncatable?(partition_name, socket.assigns.current_week) do
-            notify_parent({:error, "Cannot truncate past partitions — use drop instead"})
-
-            {:noreply, socket}
-          else
+          if partition_truncatable?(partition_name, socket.assigns.current_week) do
             tenant = socket.assigns.tenant
 
             case PartitionManager.truncate_time_partition(table_type, tenant.id, period) do
@@ -360,6 +354,10 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
 
                 {:noreply, socket}
             end
+          else
+            notify_parent({:error, "Cannot truncate past partitions — use drop instead"})
+
+            {:noreply, socket}
           end
 
         {:ok, %{period: nil}} ->

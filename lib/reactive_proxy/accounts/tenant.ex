@@ -854,7 +854,7 @@ defmodule ReactiveProxy.Accounts.Tenant do
 
     # Partition interval setting (immutable after creation)
     attribute :partition_interval, :atom do
-      description "Partition interval for time-based partitions (day, week, month). Set at tenant creation, cannot be changed."
+      description "Partition interval for time-based partitions (day, week, month). Changing only affects new partitions."
       allow_nil? false
       default :week
       public? true
@@ -962,8 +962,8 @@ defmodule ReactiveProxy.Accounts.Tenant do
         :ok
 
       value ->
-        min = Defaults.retention_min()
-        max = Defaults.retention_max()
+        interval = Ash.Changeset.get_attribute(changeset, :partition_interval) || :week
+        {min, max} = Defaults.retention_bounds(interval)
 
         cond do
           value < min ->
@@ -987,8 +987,8 @@ defmodule ReactiveProxy.Accounts.Tenant do
         :ok
 
       value ->
-        min = Defaults.retention_min()
-        max = Defaults.retention_max()
+        interval = Ash.Changeset.get_attribute(changeset, :partition_interval) || :week
+        {min, max} = Defaults.retention_bounds(interval)
 
         cond do
           value < min ->
@@ -1012,8 +1012,8 @@ defmodule ReactiveProxy.Accounts.Tenant do
         :ok
 
       value ->
-        min = Defaults.retention_min()
-        max = Defaults.retention_max()
+        interval = Ash.Changeset.get_attribute(changeset, :partition_interval) || :week
+        {min, max} = Defaults.retention_bounds(interval)
 
         cond do
           value < min ->
@@ -1037,8 +1037,8 @@ defmodule ReactiveProxy.Accounts.Tenant do
         :ok
 
       value ->
-        min = Defaults.retention_min()
-        max = Defaults.retention_max()
+        interval = Ash.Changeset.get_attribute(changeset, :partition_interval) || :week
+        {min, max} = Defaults.retention_bounds(interval)
 
         cond do
           value < min ->
@@ -1062,8 +1062,8 @@ defmodule ReactiveProxy.Accounts.Tenant do
         :ok
 
       value ->
-        min = Defaults.retention_min()
-        max = Defaults.retention_max()
+        interval = Ash.Changeset.get_attribute(changeset, :partition_interval) || :week
+        {min, max} = Defaults.retention_bounds(interval)
 
         cond do
           value < min ->
@@ -1087,8 +1087,8 @@ defmodule ReactiveProxy.Accounts.Tenant do
         :ok
 
       value ->
-        min = Defaults.retention_min()
-        max = Defaults.retention_max()
+        interval = Ash.Changeset.get_attribute(changeset, :partition_interval) || :week
+        {min, max} = Defaults.retention_bounds(interval)
 
         cond do
           value < min ->
@@ -1112,8 +1112,8 @@ defmodule ReactiveProxy.Accounts.Tenant do
         :ok
 
       value ->
-        min = Defaults.retention_min()
-        max = Defaults.retention_max()
+        interval = Ash.Changeset.get_attribute(changeset, :partition_interval) || :week
+        {min, max} = Defaults.retention_bounds(interval)
 
         cond do
           value < min ->
@@ -1136,8 +1136,8 @@ defmodule ReactiveProxy.Accounts.Tenant do
         :ok
 
       value ->
-        min = Defaults.retention_min()
-        max = Defaults.retention_max()
+        interval = Ash.Changeset.get_attribute(changeset, :partition_interval) || :week
+        {min, max} = Defaults.retention_bounds(interval)
 
         cond do
           value < min ->
@@ -1160,8 +1160,8 @@ defmodule ReactiveProxy.Accounts.Tenant do
         :ok
 
       value ->
-        min = Defaults.retention_min()
-        max = Defaults.retention_max()
+        interval = Ash.Changeset.get_attribute(changeset, :partition_interval) || :week
+        {min, max} = Defaults.retention_bounds(interval)
 
         cond do
           value < min ->
