@@ -310,11 +310,98 @@ defmodule ReactiveProxy.Proxy.RoutingRuleMatcher do
     actual_value == expected_bool
   end
 
+  defp evaluate_condition_object(%{"type" => "url"} = condition, request) do
+    pattern = String.trim(Map.get(condition, "pattern") || Map.get(condition, "value", ""))
+    operator = Map.get(condition, "operator", "equals")
+
+    request_url = build_url_from_request(request)
+    normalized_request = normalize_url(request_url)
+    normalized_pattern = normalize_url(pattern)
+
+    {final_request, final_pattern} =
+      if operator == "equals_without_query",
+        do: {strip_url_query(normalized_request), strip_url_query(normalized_pattern)},
+        else: {normalized_request, normalized_pattern}
+
+    evaluate_url_comparison(operator, final_request, final_pattern)
+  end
+
   defp evaluate_condition_object(condition, _request) do
     Logger.debug("Unknown condition format: #{inspect(condition)}")
     # Unknown conditions don't block matching
     true
   end
+
+  # URL comparison helpers
+
+  defp build_url_from_request(request) do
+    scheme = request[:scheme] || "http"
+    host = get_request_host(request)
+    port = request[:port]
+    path = request[:path] || "/"
+    query = request[:query_string]
+
+    base =
+      cond do
+        scheme == "https" and port in [nil, 443] -> "https://#{host}"
+        scheme == "http" and port in [nil, 80] -> "http://#{host}"
+        is_nil(port) -> "#{scheme}://#{host}"
+        true -> "#{scheme}://#{host}:#{port}"
+      end
+
+    if query && query != "", do: "#{base}#{path}?#{query}", else: "#{base}#{path}"
+  end
+
+  # Strips the default port for the scheme so that https://host/path and
+  # https://host:443/path compare as equal, and likewise for http/:80.
+  defp normalize_url(url) when is_binary(url) do
+    case URI.parse(url) do
+      %URI{host: nil} ->
+        url
+
+      %URI{scheme: scheme, host: host, port: port, path: path, query: query} ->
+        base =
+          cond do
+            scheme == "https" and port in [nil, 443] -> "https://#{host}"
+            scheme == "http" and port in [nil, 80] -> "http://#{host}"
+            is_nil(port) -> "#{scheme}://#{host}"
+            true -> "#{scheme}://#{host}:#{port}"
+          end
+
+        normalized_path = path || "/"
+        if query, do: "#{base}#{normalized_path}?#{query}", else: "#{base}#{normalized_path}"
+    end
+  end
+
+  defp normalize_url(url), do: url
+
+  defp strip_url_query(url) when is_binary(url) do
+    case String.split(url, "?", parts: 2) do
+      [base, _] -> base
+      [base] -> base
+    end
+  end
+
+  defp strip_url_query(url), do: url
+
+  defp evaluate_url_comparison("starts_with", request_url, pattern),
+    do: String.starts_with?(request_url, pattern)
+
+  defp evaluate_url_comparison("contains", request_url, pattern),
+    do: String.contains?(request_url, pattern)
+
+  defp evaluate_url_comparison("regex", request_url, pattern),
+    do: RegexCache.match?(pattern, request_url)
+
+  defp evaluate_url_comparison("wildcard", request_url, pattern) do
+    case do_compile_pattern(pattern) do
+      %Regex{} = regex -> Regex.match?(regex, request_url)
+      nil -> false
+    end
+  end
+
+  defp evaluate_url_comparison(_other, request_url, pattern),
+    do: request_url == pattern
 
   # Helper functions for path comparison
   defp evaluate_path_comparison("matches", request_path, pattern) do
