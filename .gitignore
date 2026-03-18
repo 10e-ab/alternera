@@ -93,6 +93,13 @@ download_test/tmp/*
 ralph/prd.json
 ralph/progress.txt
 ralph/.last-branch
+ralph/archive/
 
 # Claude scheduled tasks lock file
 .claude/scheduled_tasks.lock
+
+# Claude Code temporary worktrees
+.claude/worktrees/
+
+# Ralph/spec-kit PRD artifacts
+tasks/prd-*.md
