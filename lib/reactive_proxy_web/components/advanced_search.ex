@@ -315,18 +315,18 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
     ~H"""
     <div
       class={[
-        "condition-row flex flex-wrap items-center gap-2 p-3 rounded-md border transition-colors cursor-move",
+        "condition-row flex flex-wrap items-center gap-2 p-3 rounded-md border transition-colors cursor-grab active:cursor-grabbing",
         @enabled &&
           "bg-white dark:bg-gray-800 border-gray-200 dark:border-gray-700 hover:border-gray-300 dark:hover:border-gray-600",
         !@enabled && "bg-gray-100 dark:bg-gray-900 border-gray-300 dark:border-gray-800 opacity-60"
       ]}
       data-condition-index={@index}
       data-condition-path={@path}
-      id={"condition-#{@path}-#{@index}"}
+      id={"condition-#{@path}-#{Map.get(@condition, "id", to_string(@index))}"}
     >
-      <%!-- Drag handle --%>
+      <%!-- Drag handle (visual hint only — whole row is draggable) --%>
       <div
-        class="drag-handle flex-shrink-0 cursor-move text-gray-400 hover:text-gray-600 dark:text-gray-500 dark:hover:text-gray-300"
+        class="drag-handle flex-shrink-0 text-gray-400 hover:text-gray-600 dark:text-gray-500 dark:hover:text-gray-300"
         title="Drag to reorder or move to another group"
       >
         <svg
@@ -342,7 +342,7 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
 
       <%!-- Enable/disable checkbox --%>
       <label
-        class="flex-shrink-0 flex items-center cursor-pointer"
+        class="flex-shrink-0 flex items-center cursor-pointer no-drag"
         title={if @enabled, do: "Disable this condition", else: "Enable this condition"}
       >
         <input

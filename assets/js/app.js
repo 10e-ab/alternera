@@ -1320,14 +1320,14 @@ const SortableSteps = {
 const SortableConditions = {
   mounted() {
     const hook = this;
-    const groupPath = this.el.dataset.groupPath;
 
-    new Sortable(this.el, {
+    this.sortable = new Sortable(this.el, {
       group: 'conditions',  // Enable cross-group dragging
       animation: 150,
-      delay: 100,
-      handle: '.drag-handle',  // Only allow dragging from the drag handle
+      delay: 0,
+      delayOnTouchOnly: true,
       draggable: '.condition-row',  // Only these elements are draggable
+      filter: 'input, select, button, label, .no-drag',  // Don't start drag from interactive elements
       ghostClass: 'opacity-50',  // Class for the drop placeholder
       dragClass: 'opacity-75',  // Class for the item being dragged
       forceFallback: true,
@@ -1361,6 +1361,13 @@ const SortableConditions = {
         }
       }
     });
+  },
+
+  destroyed() {
+    if (this.sortable) {
+      this.sortable.destroy();
+      this.sortable = null;
+    }
   }
 };
 

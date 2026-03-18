@@ -32,7 +32,8 @@ defmodule ReactiveProxy.Search.QueryHelper do
       "field" => "url",
       "operator" => "contains",
       "value" => "",
-      "enabled" => true
+      "enabled" => true,
+      "id" => generate_condition_id()
     }
 
     update_at_path(query, path, fn group ->
@@ -49,7 +50,8 @@ defmodule ReactiveProxy.Search.QueryHelper do
       "field" => field,
       "operator" => operator,
       "value" => value,
-      "enabled" => true
+      "enabled" => true,
+      "id" => generate_condition_id()
     }
 
     update_at_path(query, path, fn group ->
@@ -301,5 +303,9 @@ defmodule ReactiveProxy.Search.QueryHelper do
     field_config = Map.get(fields, field, %{})
     operators = Map.get(field_config, :operators, [:contains])
     operators |> List.first() |> to_string()
+  end
+
+  defp generate_condition_id do
+    :erlang.unique_integer([:positive]) |> to_string()
   end
 end
